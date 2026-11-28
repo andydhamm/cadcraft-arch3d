@@ -1140,22 +1140,16 @@ fn layout_lookups_by_name_cost_about_the_same_for_any_table_size() {
 /// callers can `use cadcraft_doc::RoofEdge` (phase-4 roof-edge export).
 #[test]
 fn roof_edge_types_are_reexported() {
-    let e = crate::RoofEdge { kind: crate::RoofEdgeKind::Ridge, a: Vec2::ZERO, b: Vec2::X, z_a: 0.0, z_b: 0.0 };
+    let e = crate::RoofEdge { kind: crate::RoofEdgeKind::Ridge, a: Vec2::ZERO, b: Vec2::X, za: 0.0, zb: 0.0 };
     assert_eq!(e.kind, crate::RoofEdgeKind::Ridge);
 }
 
 #[test]
 fn roof_edge_all_kinds_roundtrip() {
-    let kinds = [
-        crate::RoofEdgeKind::Ridge,
-        crate::RoofEdgeKind::Valley,
-        crate::RoofEdgeKind::Hip,
-        crate::RoofEdgeKind::Eave,
-        crate::RoofEdgeKind::Rake,
-        crate::RoofEdgeKind::GableEnd,
-    ];
+    let kinds =
+        [crate::RoofEdgeKind::Ridge, crate::RoofEdgeKind::Valley, crate::RoofEdgeKind::Hip, crate::RoofEdgeKind::Eave, crate::RoofEdgeKind::GableEnd];
     for kind in kinds {
-        let e = crate::RoofEdge { kind, a: Vec2::new(1.0, 2.0), b: Vec2::new(3.0, 4.0), z_a: 1.5, z_b: 2.5 };
+        let e = crate::RoofEdge { kind, a: Vec2::new(1.0, 2.0), b: Vec2::new(3.0, 4.0), za: 1.5, zb: 2.5 };
         let s = serde_json::to_string(&e).unwrap();
         let back: crate::RoofEdge = serde_json::from_str(&s).unwrap();
         assert_eq!(e, back);
@@ -1164,7 +1158,7 @@ fn roof_edge_all_kinds_roundtrip() {
 
 #[test]
 fn roof_edge_zero_length_roundtrips() {
-    let e = crate::RoofEdge { kind: crate::RoofEdgeKind::Ridge, a: Vec2::new(1.0, 1.0), b: Vec2::new(1.0, 1.0), z_a: 0.0, z_b: 0.0 };
+    let e = crate::RoofEdge { kind: crate::RoofEdgeKind::Ridge, a: Vec2::new(1.0, 1.0), b: Vec2::new(1.0, 1.0), za: 0.0, zb: 0.0 };
     let s = serde_json::to_string(&e).unwrap();
     let back: crate::RoofEdge = serde_json::from_str(&s).unwrap();
     assert_eq!(e, back);
@@ -1172,7 +1166,7 @@ fn roof_edge_zero_length_roundtrips() {
 
 #[test]
 fn roof_edge_sloped_heights_roundtrip() {
-    let e = crate::RoofEdge { kind: crate::RoofEdgeKind::Hip, a: Vec2::ZERO, b: Vec2::new(10.0, 0.0), z_a: 1.0, z_b: 5.0 };
+    let e = crate::RoofEdge { kind: crate::RoofEdgeKind::Hip, a: Vec2::ZERO, b: Vec2::new(10.0, 0.0), za: 1.0, zb: 5.0 };
     let s = serde_json::to_string(&e).unwrap();
     let back: crate::RoofEdge = serde_json::from_str(&s).unwrap();
     assert_eq!(e, back);
@@ -1183,7 +1177,7 @@ fn roof_edge_huge_and_nan_values_roundtrip() {
     // Non-finite values are rejected by serialization checks in some contexts,
     // but here we test that valid huge numbers roundtrip, and NaN handling if applicable.
     // Assuming standard serde behavior for f64.
-    let e = crate::RoofEdge { kind: crate::RoofEdgeKind::Ridge, a: Vec2::new(f64::MAX, f64::MIN), b: Vec2::ZERO, z_a: f64::MAX, z_b: f64::MIN };
+    let e = crate::RoofEdge { kind: crate::RoofEdgeKind::Ridge, a: Vec2::new(f64::MAX, f64::MIN), b: Vec2::ZERO, za: f64::MAX, zb: f64::MIN };
     let s = serde_json::to_string(&e).unwrap();
     let back: crate::RoofEdge = serde_json::from_str(&s).unwrap();
     assert_eq!(e, back);
