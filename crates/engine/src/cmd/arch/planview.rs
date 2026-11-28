@@ -231,7 +231,7 @@ fn parse_fields(cmd: &str, p: &Map<String, Value>, view: &mut PlanView, d: &Draw
         if let Some(c) = m.get("capture")
             && boolean(cmd, "layers.capture", c)?
         {
-            view.layers.layers = d.layers.clone();
+            view.layers.layers = d.layers.to_vec();
         }
     }
     if let Some(v) = p.get("annotation") {

@@ -15,6 +15,7 @@ mod format;
 mod gdt;
 mod header;
 pub mod library;
+mod names;
 mod plotstyle;
 mod plotter;
 mod raster;
@@ -44,6 +45,7 @@ pub use extents::{
 pub use format::Format;
 pub use gdt::*;
 pub use header::{HVal, Header};
+pub use names::{Named, NamedList, NamedMap};
 pub use plotstyle::*;
 pub use plotter::*;
 pub use raster::{Raster, Rasters};
@@ -109,7 +111,8 @@ pub struct Drawing {
     pub header: Header,
     /// File data CADCraft does not model, written back on save.
     pub foreign: std::sync::Arc<foreign::Foreign>,
-    pub layers: Vec<Layer>,
+    /// Layers in table order; [`Drawing::layer`] looks them up by name.
+    pub layers: NamedList<Layer>,
     pub linetypes: Vec<Linetype>,
     pub text_styles: Vec<TextStyle>,
     pub dim_styles: Vec<DimStyle>,
@@ -117,7 +120,8 @@ pub struct Drawing {
     pub table_styles: Vec<TableStyle>,
     /// Multiline styles (MLSTYLE); STANDARD is always there.
     pub mline_styles: Vec<MLineStyle>,
-    pub blocks: BTreeMap<String, std::sync::Arc<Block>>,
+    /// Block definitions by name; [`Drawing::block`] looks them up.
+    pub blocks: NamedMap<std::sync::Arc<Block>>,
     pub model: EntityStore,
     /// Model layout's page setup, or the default extents-to-fit setup for a new drawing.
     pub model_page: Option<PageSetup>,
@@ -220,7 +224,8 @@ impl Drawing {
                 Layer { name: "A-SECT".into(), ..Layer::default() },
                 Layer { name: "A-SECT-MCUT".into(), ..Layer::default() },
                 Layer { name: "A-ANNO-DIMS".into(), ..Layer::default() },
-            ],
+            ]
+            .into(),
             linetypes: vec![
                 Linetype { name: "ByBlock".into(), description: String::new(), pattern: Vec::new() },
                 Linetype { name: "ByLayer".into(), description: String::new(), pattern: Vec::new() },
@@ -231,7 +236,7 @@ impl Drawing {
             mleader_styles: vec![MLeaderStyle::default()],
             table_styles: vec![TableStyle::default()],
             mline_styles: vec![MLineStyle::default()],
-            blocks: BTreeMap::new(),
+            blocks: NamedMap::default(),
             model: EntityStore::new(),
             model_page: None,
             layouts: vec![Layout::new("Layout1", 1), Layout::new("Layout2", 2)],
@@ -340,6 +345,7 @@ impl Drawing {
         }
     }
 
+    /// The first layer named `name`, without case.
     /// Bump the architectural revision counter (call after any edit to `self.arch`).
     pub fn touch_arch(&mut self) {
         self.arch_revision = self.arch_revision.saturating_add(1);
@@ -355,10 +361,12 @@ impl Drawing {
     }
 
     pub fn layer(&self, name: &str) -> Option<&Layer> {
-        self.layers.iter().find(|l| l.name.eq_ignore_ascii_case(name))
+        self.layers.by_name(name)
     }
+    /// The first layer named `name`, without case, to change.
     pub fn layer_mut(&mut self, name: &str) -> Option<&mut Layer> {
-        self.layers.iter_mut().find(|l| l.name.eq_ignore_ascii_case(name))
+        let i = self.layers.position_by_name(name)?;
+        self.layers.get_mut(i)
     }
     pub fn linetype(&self, name: &str) -> Option<&Linetype> {
         self.linetypes.iter().find(|l| l.name.eq_ignore_ascii_case(name))
@@ -435,8 +443,9 @@ impl Drawing {
             }
         }
     }
+    /// The block named exactly `name`, else the first by name order named `name` without case.
     pub fn block(&self, name: &str) -> Option<&std::sync::Arc<Block>> {
-        self.blocks.get(name).or_else(|| self.blocks.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v))
+        self.blocks.by_name(name)
     }
     pub fn layout(&self, name: &str) -> Option<&Layout> {
         self.layouts.iter().find(|l| l.name.eq_ignore_ascii_case(name))
