@@ -70,6 +70,7 @@ fn install_io() {
         sample: cadcraft_io::library::sample_files,
     });
     cadcraft_engine::cmd::file::set_dwg_compat_lost(cadcraft_io::dwg_compat_lost);
+    cadcraft_engine::cmd::file::set_dwg_notes(cadcraft_io::dwg_notes);
 }
 
 /// `path` as text, for the engine and io calls that take a file name as a string.
