@@ -40,8 +40,16 @@ fn write_tables(w: &mut W, plan: TableWritePlan<'_>) -> (HashMap<String, String>
     let mut ltype_handles: HashMap<String, String> = HashMap::new();
     let mut ltype_style_refs: Vec<(usize, Option<String>, bool)> = Vec::new();
     let mut linetypes_cut = 0usize;
-    let th = table_head(w, "LTYPE", d.linetypes.len());
-    for lt in &d.linetypes {
+    // Dashed stair proxies need a DASHED linetype; add the library one for this save only.
+    let extra_dashed: Option<cadcraft_doc::Linetype> = if d.linetypes.iter().any(|l| l.name.eq_ignore_ascii_case("DASHED"))
+        || !crate::dxf_stair::needs_dashed(&crate::dxf_stair::proxy_stair_entities(&d.arch))
+    {
+        None
+    } else {
+        cadcraft_doc::library::standard_linetypes().into_iter().find(|l| l.name.eq_ignore_ascii_case("DASHED"))
+    };
+    let th = table_head(w, "LTYPE", d.linetypes.len() + usize::from(extra_dashed.is_some()));
+    for lt in d.linetypes.iter().chain(extra_dashed.iter()) {
         let pattern = plan.max_dashes.and_then(|max| lt.pattern.get(..max)).unwrap_or(&lt.pattern);
         if pattern.len() < lt.pattern.len() {
             linetypes_cut = linetypes_cut.saturating_add(1);
