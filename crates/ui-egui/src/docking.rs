@@ -552,6 +552,8 @@ impl PanelGlyph {
         static LAYERS: PanelGlyph = PanelGlyph(Icon::Layers);
         static PROPERTIES: PanelGlyph = PanelGlyph(Icon::Properties);
         static EXTERNAL_REFS: PanelGlyph = PanelGlyph(Icon::Attach);
+        static DETECTION_REVIEW: PanelGlyph = PanelGlyph(Icon::Table);
+        static LIBRARY: PanelGlyph = PanelGlyph(Icon::Table);
         static BLOCKS: PanelGlyph = PanelGlyph(Icon::Blocks);
         match panel {
             Panel::Canvas => None,
@@ -560,6 +562,8 @@ impl PanelGlyph {
             Panel::Layers => Some(&LAYERS),
             Panel::Properties => Some(&PROPERTIES),
             Panel::ExternalRefs => Some(&EXTERNAL_REFS),
+            Panel::DetectionReview => Some(&DETECTION_REVIEW),
+            Panel::Library => Some(&LIBRARY),
             Panel::Blocks => Some(&BLOCKS),
         }
     }
@@ -753,6 +757,7 @@ fn panel_limits(panel: &Panel) -> SizeLimits {
         Panel::QuickCalc => (vec2(240.0, 160.0), 600.0),
         Panel::ToolSets => (vec2(220.0, 150.0), 480.0),
         Panel::Layers | Panel::Properties | Panel::ExternalRefs => (vec2(220.0, 100.0), 720.0),
+        Panel::DetectionReview | Panel::Library => (vec2(240.0, 160.0), 720.0),
         Panel::Blocks => (vec2(240.0, 260.0), 720.0),
     };
     SizeLimits::new(min, vec2(max_width, SizeLimits::BOUND))
