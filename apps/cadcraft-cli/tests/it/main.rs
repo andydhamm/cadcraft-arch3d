@@ -2,6 +2,9 @@ mod cli;
 mod commands_file;
 mod drafting_spacing;
 mod help;
+// DWG output needs craft-dwg's bridge.
+#[cfg(not(any(target_arch = "wasm32", all(target_os = "freebsd", target_arch = "aarch64"))))]
+mod ltype_dwg_note;
 mod mcp_connect;
 mod mcp_examples;
 mod pdf_import;
