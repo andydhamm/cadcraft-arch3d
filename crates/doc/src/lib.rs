@@ -211,7 +211,21 @@ impl Drawing {
         Drawing {
             header: Header::default(),
             foreign: std::sync::Arc::default(),
-            layers: vec![Layer::default(), Layer { name: "Defpoints".into(), plot: false, ..Layer::default() }].into(),
+            layers: vec![
+                Layer::default(),
+                Layer { name: "Defpoints".into(), plot: false, ..Layer::default() },
+                Layer { name: "A-WALL".into(), ..Layer::default() },
+                Layer { name: "A-DOOR".into(), ..Layer::default() },
+                Layer { name: "A-GLAZ".into(), ..Layer::default() },
+                Layer { name: "A-ROOF".into(), ..Layer::default() },
+                Layer { name: "A-STAIR".into(), ..Layer::default() },
+                Layer { name: "A-RAIL".into(), ..Layer::default() },
+                Layer { name: "A-ELEV".into(), ..Layer::default() },
+                Layer { name: "A-SECT".into(), ..Layer::default() },
+                Layer { name: "A-SECT-MCUT".into(), ..Layer::default() },
+                Layer { name: "A-ANNO-DIMS".into(), ..Layer::default() },
+            ]
+            .into(),
             linetypes: vec![
                 Linetype { name: "ByBlock".into(), description: String::new(), pattern: Vec::new() },
                 Linetype { name: "ByLayer".into(), description: String::new(), pattern: Vec::new() },
@@ -332,6 +346,20 @@ impl Drawing {
     }
 
     /// The first layer named `name`, without case.
+    /// Bump the architectural revision counter (call after any edit to `self.arch`).
+    pub fn touch_arch(&mut self) {
+        self.arch_revision = self.arch_revision.saturating_add(1);
+        if !self.arch.is_empty() {
+            self.make_metric_units();
+        }
+    }
+
+    /// The arch model is in metres, so a drawing that holds arch objects is a metre drawing.
+    pub fn make_metric_units(&mut self) {
+        self.header.set_i64("INSUNITS", 6);
+        self.header.set_i64("MEASUREMENT", 1);
+    }
+
     pub fn layer(&self, name: &str) -> Option<&Layer> {
         self.layers.by_name(name)
     }

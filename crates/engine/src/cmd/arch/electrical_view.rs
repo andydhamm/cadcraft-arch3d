@@ -42,7 +42,7 @@ fn run_view_electrical(s: &mut Session, params: &Value) -> Result<Value, EngineE
         ensure_plan_layers(d, &v);
         if !active || !d.layer_states.iter().any(|st| st.name == name) {
             // The layers from before the view's rules (plus those just created, at their defaults).
-            let saved = d.layers.clone();
+            let saved = d.layers.to_vec();
             d.layer_states.retain(|st| st.name != name);
             d.layer_states.push(LayerState { name: name.to_string(), layers: saved, ..Default::default() });
         }
