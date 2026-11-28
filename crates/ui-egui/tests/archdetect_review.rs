@@ -51,7 +51,7 @@ fn review_panel_and_3d_pane_render_the_apartment() {
     if let Some(rs) = &rs {
         app.set_wgpu(rs, None);
     }
-    let mut builder = Harness::builder().with_size(vec2(SIZE.0, SIZE.1));
+    let mut builder = Harness::builder().with_context_setup(cadcraft_ui_egui::framework::install_headless).with_size(vec2(SIZE.0, SIZE.1));
     if let Some(rs) = &rs {
         builder = builder.renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(rs.clone()));
     }

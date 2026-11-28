@@ -40,7 +40,17 @@ pub enum Panel {
 impl Panel {
     pub const ALL: &[Self] = &[Self::Canvas, Self::ToolSets, Self::Layers, Self::Properties, Self::ExternalRefs];
     /// Every panel, the ones opened on request included.
-    const EVERY: [Self; 7] = [Self::Canvas, Self::ToolSets, Self::QuickCalc, Self::Layers, Self::Properties, Self::ExternalRefs, Self::Blocks];
+    const EVERY: [Self; 9] = [
+        Self::Canvas,
+        Self::ToolSets,
+        Self::QuickCalc,
+        Self::Layers,
+        Self::Properties,
+        Self::ExternalRefs,
+        Self::DetectionReview,
+        Self::Library,
+        Self::Blocks,
+    ];
     pub fn id(self) -> &'static str {
         match self {
             Self::Canvas => "canvas",
