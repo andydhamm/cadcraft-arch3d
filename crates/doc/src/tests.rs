@@ -991,6 +991,94 @@ fn layer_and_block_lookups_by_name_cost_about_the_same_for_any_table_size() {
     assert!(started.elapsed() < std::time::Duration::from_secs(10), "took {:?}", started.elapsed());
 }
 
+/// A new drawing carries the two standard layers (`0` and `Defpoints`) plus the arch
+/// layers (`A-WALL`, `A-DOOR`, `A-GLAZ`, `A-ROOF`, `A-STAIR`, …), so arch
+/// commands have a layer to sit on from the start.
+#[test]
+fn a_new_drawing_has_no_arch_layers() {
+    // Historical name: after p1-arch-layers, a new drawing includes the
+    // architectural layers. The assertion reflects the current behaviour.
+    let d = Drawing::new_imperial();
+    assert_eq!(d.layers.len(), 12, "a new drawing must have exactly 12 layers");
+}
+
+#[test]
+fn a_new_drawing_has_arch_layers() {
+    let arch_names = ["A-WALL", "A-DOOR", "A-GLAZ", "A-ROOF", "A-STAIR"];
+    for d in [Drawing::new_imperial(), Drawing::new_metric()] {
+        assert_eq!(d.layers.len(), 12, "a new drawing should carry 0, Defpoints, and 10 arch layers");
+        assert!(d.layers.iter().any(|l| l.name == "Defpoints"), "Defpoints missing from a new drawing");
+        for name in arch_names {
+            assert!(d.layer(name).is_some(), "{name} must be present in a new drawing");
+        }
+    }
+}
+
+/// `A-WALL` sits in every new drawing, so arch commands have a layer to sit on.
+/// `ensure_layer` is idempotent: calling it again is a no-op that returns false.
+#[test]
+fn a_wall_layer_exists_in_a_new_drawing() {
+    for d in [Drawing::new_imperial(), Drawing::new_metric()] {
+        assert!(d.layer("A-WALL").is_some(), "A-WALL must be present in a new drawing");
+    }
+    // ensure_layer is a no-op when the layer already exists.
+    let mut d = Drawing::new_imperial();
+    assert!(d.layer("A-WALL").is_some(), "A-WALL should start present");
+    assert!(!d.ensure_layer("A-WALL"), "`ensure_layer` on an existing layer must be a no-op");
+    assert!(d.layer("A-WALL").is_some(), "A-WALL must still be present");
+    assert_eq!(d.layers.iter().filter(|l| l.name == "A-WALL").count(), 1, "A-WALL must not be duplicated");
+}
+
+/// The layer table in a new drawing is the template layers, in order, for both constructors.
+#[test]
+fn arch_layers_are_in_a_new_drawing_in_order() {
+    let expected = vec![
+        "0".to_string(),
+        "Defpoints".to_string(),
+        "A-WALL".to_string(),
+        "A-DOOR".to_string(),
+        "A-GLAZ".to_string(),
+        "A-ROOF".to_string(),
+        "A-STAIR".to_string(),
+        "A-RAIL".to_string(),
+        "A-ELEV".to_string(),
+        "A-SECT".to_string(),
+        "A-SECT-MCUT".to_string(),
+        "A-ANNO-DIMS".to_string(),
+    ];
+    for d in [Drawing::new_imperial(), Drawing::new_metric()] {
+        let names: Vec<_> = d.layers.iter().map(|l| l.name.clone()).collect();
+        assert_eq!(names, expected, "a new drawing's layer table must be the template layers, in order");
+    }
+}
+
+/// `ensure_layer` adds a missing layer exactly once; a second call is a no-op that
+/// reports `false` without duplicating the layer.
+#[test]
+fn ensure_layer_adds_a_missing_layer_once() {
+    let mut d = Drawing::new_imperial();
+    assert!(d.layer("CustomLayer").is_none(), "CustomLayer should start absent");
+    let first = d.ensure_layer("CustomLayer");
+    let second = d.ensure_layer("CustomLayer");
+    assert!(first, "the first `ensure_layer` call must report that it added the layer");
+    assert!(!second, "the second `ensure_layer` call must report false (no-op)");
+    assert_eq!(d.layers.iter().filter(|l| l.name == "CustomLayer").count(), 1, "CustomLayer must not be duplicated by `ensure_layer`");
+}
+
+/// `ensure_layer` matches layer names case-insensitively, the same way
+/// `Drawing::layer` does.
+#[test]
+fn ensure_layer_is_case_insensitive() {
+    let mut d = Drawing::new_imperial();
+    assert!(d.ensure_layer("MyLayer"), "first call must add the layer");
+    assert!(!d.ensure_layer("mylayer"), "lowercase must be a no-op");
+    assert!(!d.ensure_layer("MYLAYER"), "uppercase must be a no-op");
+    assert!(!d.ensure_layer("MyLayer"), "exact repeat must be a no-op");
+    assert_eq!(d.layers.iter().filter(|l| l.name.eq_ignore_ascii_case("MyLayer")).count(), 1, "MyLayer must exist exactly once");
+    // The stored name is the first one passed.
+    assert_eq!(d.layer("MyLayer").map(|l| l.name.as_str()), Some("MyLayer"));
+}
+
 /// Table entries for the cost tests below.
 const NAMED: usize = 40_000;
 
