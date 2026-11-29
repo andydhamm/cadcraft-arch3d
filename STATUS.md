@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-11-29 07:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-11-29 07:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Phase 23 — 26 of 27 segments merged**
 
@@ -33,7 +33,7 @@ Updated 2026-11-29 07:30 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Phase 23 | pending | — | 64.4 h so far · expected done Nov 29 09:06–Dec 01 06:12 UTC |
+| 23 | Phase 23 | pending | — | 64.6 h so far · expected done Nov 29 09:21–Dec 01 06:27 UTC |
 
 ## Phase 23 segments
 
@@ -64,8 +64,8 @@ Updated 2026-11-29 07:30 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | idle | 1529 |
-| bonsai-b | bonsai2-27b | idle | 1458 |
+| bonsai-a | bonsai2-27b | down | 1529 |
+| bonsai-b | bonsai2-27b | down | 1458 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 184 |
