@@ -50,7 +50,8 @@ impl Arrangement {
             ids.iter().zip(ids.iter().cycle().skip(1)).filter_map(|(&u, &v)| self.g.edge_src.get(&(u.min(v), u.max(v))).copied()).collect();
         outer_sources.sort_unstable();
         outer_sources.dedup();
-        Some(Boundary { outer, islands, outer_sources })
+        let outer_edges = edge_owners(&self.g, &ids);
+        Some(Boundary { outer, islands, outer_sources, outer_edges })
     }
 }
 
@@ -544,7 +545,7 @@ fn islands_in(g: &Graph, comp: &[usize], core: &Graph, outer: &[usize], p: Vec2)
             continue;
         }
         let steps = edges.get(&c).copied().unwrap_or(0).saturating_add(4);
-        let Some((lp, edges)) = outside(&core, u, steps) else { continue };
+        let Some((lp, edges)) = outside(core, u, steps) else { continue };
         let area = shoelace(&lp);
         let ib = Bounds2::from_points(lp.iter().copied());
         if lp.len() < 3 || !area.is_finite() || area <= 0.0 || !ob.contains_box(&ib) {
@@ -683,16 +684,7 @@ pub fn boundary_at(polys: &[Vec<Vec2>], p: Vec2, tol: f64) -> Option<Boundary> {
 
 /// [`boundary_at`], with gaps of up to `gap` between curve ends closed (HPGAPTOL).
 pub fn boundary_at_gap(polys: &[Vec<Vec2>], p: Vec2, tol: f64, gap: f64) -> Option<Boundary> {
-    let g = build_gap(polys, tol, gap)?;
-    let ids = outer_face(&g, p)?;
-    let outer = points(&g, &ids)?;
-    let islands = islands(&g, &ids, p)?;
-    let mut outer_sources: Vec<usize> =
-        ids.iter().zip(ids.iter().cycle().skip(1)).filter_map(|(&u, &v)| g.edge_src.get(&(u.min(v), u.max(v))).copied()).collect();
-    outer_sources.sort_unstable();
-    outer_sources.dedup();
-    let outer_edges = edge_owners(&g, &ids);
-    Some(Boundary { outer, islands, outer_sources, outer_edges })
+    Arrangement::new(polys, tol, gap)?.boundary_at(p)
 }
 
 /// The outside outline of curves that together enclose an area (counter-clockwise, dangling

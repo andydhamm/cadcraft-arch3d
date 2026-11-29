@@ -217,6 +217,23 @@ pub fn write_framed_noted(d: &Drawing, name: impl AsRef<Path>, window: Option<Bo
     {
         check_window(w)?;
     }
+    // glTF binary (arch3d): not a drawing format, chosen by extension alone.
+    if ext(name) == "glb" {
+        return Ok((glb::write_drawing(d), Vec::new()));
+    }
+    // Wavefront OBJ and its MTL (arch3d, phase 12): chosen by extension alone.
+    if ext(name) == "obj" {
+        let stem = name.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        return Ok((obj::write_obj(&cadcraft_arch3d::Scene3d::build(&d.arch), &format!("{stem}.mtl")).into_bytes(), Vec::new()));
+    }
+    if ext(name) == "mtl" {
+        return Ok((obj::write_mtl(&cadcraft_arch3d::Scene3d::build(&d.arch)).into_bytes(), Vec::new()));
+    }
+    // IFC4 (arch3d, phase 12): the arch model only, chosen by extension alone.
+    if ext(name) == "ifc" {
+        let file_name = name.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        return Ok((ifc::write_drawing(d, &ifc::IfcOptions::from_env(&file_name)).into_bytes(), Vec::new()));
+    }
     let (bytes, undashed) = match format {
         Some(Format::Dxf | Format::Dwg) => (write_with(d, name, &SaveOptions::default())?, 0),
         Some(Format::Svg) => {

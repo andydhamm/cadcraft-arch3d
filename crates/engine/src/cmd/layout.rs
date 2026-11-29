@@ -406,7 +406,7 @@ fn show_window(s: &mut Session, h: Handle, w: Bounds2) -> Result<()> {
     Ok(())
 }
 
-fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
+pub(crate) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_param(p, "name").ok_or_else(|| bad("layout.delete", "`name` is required"))?;
     let name = layout_name("layout.delete", s.doc()?, name)?;
     if s.doc()?.layouts.len() <= 1 {

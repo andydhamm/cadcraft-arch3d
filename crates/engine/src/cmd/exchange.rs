@@ -43,7 +43,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("export", "Export...", run_export)
             .menu(&["File", "Export..."])
             .alias(&["exp"])
-            .params("{path? (else returns base64 `data`), format?: dxf|dwg|svg|png|pdf (default: the path's extension)} → {format, bytes, path? | data, warnings?: what an image draws short of the drawing}")
+            .params("{path? (else returns base64 `data`), format?: dxf|dwg|svg|png|pdf (default: the path's extension), view?: \"v<n>\" (png/svg/pdf of that elevation or section only, framed with a 5 % margin), level?: name|index (the plan of that level; the shown level is restored), planView?: name (the plan as that saved plan view shows it; the session keeps its tabs and layers)} → {format, bytes, path? | data, warnings?: what an image draws short of the drawing}")
             .noundo(),
         CommandSpec::new("preview", "Plot Preview", run_preview)
             .menu(&["File", "Plot Preview"])
@@ -279,7 +279,15 @@ fn export_inner(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("export", "`format` must be dxf, dwg, svg, png, pdf, glb, obj or ifc (or give a `path` with one of those extensions)"));
     }
     let file = format!("export.{format}");
-    let (bytes, notes) = super::file::write_noted(hooks, s.doc()?, &file).map_err(|e| bad("export", e))?;
+    // Determine the name passed to the writer hook.
+    // If a path is given, use the file name so the writer can name internal references
+    // correctly (e.g. the OBJ's MTL), otherwise use a generic name.
+    let hook_name = if let Some(p) = path {
+        std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| format!("export.{format}"))
+    } else {
+        format!("export.{format}")
+    };
+    let (bytes, notes) = super::file::write_noted(hooks, s.doc()?, &hook_name).map_err(|e| bad("export", e))?;
     let folder = path.and_then(super::file::new_folder);
     let mut r = match path {
         Some(path) => {

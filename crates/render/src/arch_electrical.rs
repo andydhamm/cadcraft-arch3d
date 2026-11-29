@@ -14,6 +14,17 @@ fn ink_for(d: &Drawing, layer: &str, fallback: Color) -> crate::Ink {
     crate::ink(Color::ByLayer, d.layer(layer).map(|l| l.color).unwrap_or(fallback), fallback)
 }
 
+/// The dashes of arch plan symbols are not charged to the build's dash budget: each run is short
+/// and still held to the linetype's own per-run limit.
+struct Uncharged;
+
+impl crate::linetype::Budget for Uncharged {
+    fn take(&mut self, _: usize) -> bool {
+        true
+    }
+    fn refused(&mut self) {}
+}
+
 pub(crate) fn dashed_segments(d: &Drawing, layer: &str, pts: &[Vec2]) -> Vec<Vec<Vec2>> {
     if pts.len() < 2 {
         return Vec::new();
@@ -22,7 +33,7 @@ pub(crate) fn dashed_segments(d: &Drawing, layer: &str, pts: &[Vec2]) -> Vec<Vec
         .layer(layer)
         .and_then(|l| d.linetype(&l.linetype).filter(|lt| !lt.pattern.is_empty()).cloned())
         .unwrap_or_else(|| cadcraft_doc::Linetype::simple("DASHED", "", &[0.1, -0.05]));
-    let segments = crate::linetype::apply(pts, &lt, 1.0, 0.0);
+    let segments = crate::linetype::apply(pts, &lt, 1.0, 0.0, &mut Uncharged);
     if segments.is_empty() { vec![pts.to_vec()] } else { segments }
 }
 

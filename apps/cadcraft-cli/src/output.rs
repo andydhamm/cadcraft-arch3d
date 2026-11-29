@@ -149,6 +149,12 @@ pub(crate) fn export_framed(s: &Session, out: &Path, window: Option<Bounds2>, io
     let folder = write_atomic(out, &bytes)?;
     report_new_folder(folder, io);
     io.errln(format_args!("wrote {} ({} bytes)", out.display(), bytes.len()));
+    if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("obj")) {
+        let mtl = out.with_extension("mtl");
+        let bytes = cadcraft_io::write_framed(d, &mtl, None)?;
+        write_atomic(&mtl, &bytes)?;
+        io.errln(format_args!("wrote {} ({} bytes)", mtl.display(), bytes.len()));
+    }
     // What the image draws short of the drawing (dashed runs past a dash limit drawn continuous).
     for note in notes {
         io.errln(format_args!("{}: {note}", out.display()));
