@@ -46,7 +46,7 @@ use pen::Pen;
 pub use arch::{arch_handle, build_arch};
 pub use dim::{ArrowGeom, Arrowhead, DimGeometry, DimText, LineRole, arrowhead, dimension_geometry, dimension_geometry_with, format_linear_value};
 pub use fill::triangulate_evenodd;
-pub use hatch::{fill_loops as hatch_fill_loops, pattern_swatch};
+pub use hatch::{fill_loop_indices as hatch_fill_loop_indices, fill_loops as hatch_fill_loops, pattern_swatch, probe as hatch_loop_probe};
 pub use paper::{PAPER_SIZES, PaperSize, Sheet, paper_size, sheet};
 pub use tolerance::{gdt_points, tolerance_in};
 
@@ -147,6 +147,10 @@ struct Builder<'a> {
     points: &'a std::sync::atomic::AtomicUsize,
     /// The most points the build may hold: [`MAX_DISPLAY_POINTS`] (less in tests).
     max_points: usize,
+    /// Dash pattern elements the whole build has laid out so far, shared like `points`.
+    dashes: &'a std::sync::atomic::AtomicUsize,
+    /// The most dash pattern elements the build may lay out: [`MAX_DASH_ELEMENTS`] (less in tests).
+    max_dashes: usize,
     /// The loops of the drawing's block graph, worked out once for the whole build when a search
     /// near a dimension's block does not settle whether it leads back (see [`loops`]).
     loops: &'a std::sync::OnceLock<loops::BlockLoops>,
@@ -167,6 +171,21 @@ pub const MAX_BLOCK_EXPANSION: usize = 2_000_000;
 /// drawing (a million objects with tens of thousands of texts, drawn at screen detail or in full
 /// for a plot) is expected to hold a few tens of millions.
 pub const MAX_DISPLAY_POINTS: usize = 64_000_000;
+
+/// Upper bound on the dash pattern elements one dashed run (a line, an arc, a polyline segment or
+/// a PLINEGEN polyline) is laid out over: a longer pattern repeated more often is drawn
+/// continuous, and [`DisplayList::undashed`] counts it. A plot keeps the dashes of a run of any
+/// number of periods up to this (#1069).
+pub const MAX_RUN_DASH_ELEMENTS: usize = 2_000_000;
+
+/// Upper bound on the dash pattern elements one display list lays out over all its dashed runs.
+/// Each run may visit up to [`MAX_RUN_DASH_ELEMENTS`], and a pattern of mostly gaps visits many
+/// elements for each point it draws, so a small file of many long lines walked millions of
+/// elements per line with nothing to stop it, [`MAX_DISPLAY_POINTS`] included (#1923). The limit is
+/// as many elements as the list may hold points: a dash and its gap make about one point per
+/// element, so a drawing whose dashes fit the point budget keeps them. Past it later dashed runs
+/// are drawn continuous, and [`DisplayList::undashed`] counts them.
+pub const MAX_DASH_ELEMENTS: usize = 64_000_000;
 
 impl<'a> Builder<'a> {
     /// `color` and `lw` as the plot style table prints them.
@@ -400,6 +419,8 @@ impl<'a> Builder<'a> {
             transparency: self.transparency,
             points: self.points,
             max_points: self.max_points,
+            dashes: self.dashes,
+            max_dashes: self.max_dashes,
             loops: self.loops,
         }
     }
@@ -437,6 +458,21 @@ impl<'a> Builder<'a> {
             self.list.truncated = true;
         }
         ok
+    }
+}
+
+/// The build's dash budget ([`MAX_DASH_ELEMENTS`]), charged as [`Builder::charge`] charges
+/// points: once a run does not fit, the count is past the limit and every later run is drawn
+/// continuous. The runs laid out never pass the limit; the count itself passes it by at most one
+/// run per thread building in parallel.
+impl linetype::Budget for Builder<'_> {
+    fn take(&mut self, visits: usize) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.dashes.load(Relaxed) < self.max_dashes && self.dashes.fetch_add(visits, Relaxed).saturating_add(visits) <= self.max_dashes
+    }
+    fn refused(&mut self) {
+        self.list.undashed = self.list.undashed.saturating_add(1);
+        self.list.truncated = true;
     }
 }
 
