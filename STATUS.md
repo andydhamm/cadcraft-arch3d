@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-11-29 00:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-11-29 00:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Phase 23 — 22 of 23 segments merged**
 
@@ -33,7 +33,7 @@ Updated 2026-11-29 00:00 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Phase 23 | pending | — | 56.9 h so far · expected done Nov 29 01:36–Nov 30 22:42 UTC |
+| 23 | Phase 23 | pending | — | 57.1 h so far · expected done Nov 29 02:05–Dec 01 10:32 UTC |
 
 ## Phase 23 segments
 
@@ -72,7 +72,7 @@ Updated 2026-11-29 00:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 195 |
 | claude-sonnet-c | sonnet | idle | 128 |
 | claude-sonnet-d | sonnet | idle | 125 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1470 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1471 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 131 |
 | mai-flash-b | mai-code-1.1-flash | idle | 85 |
