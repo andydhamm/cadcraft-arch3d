@@ -48,6 +48,9 @@ pub struct DocState {
     /// The fonts missing on Windows that a save last named: the next save names them again only
     /// when they change.
     pub(crate) fonts_noted: String,
+    /// The per-document 3D scene cache. Kept on `DocState` (not `Drawing`) because undo
+    /// snapshots share `Drawing` through `Arc`; a cache there would be cloned and go stale.
+    pub(crate) scene_cache: Option<cadcraft_arch3d::SceneCache>,
     /// The files the user linked with DATALINK since the drawing was opened, as the file system
     /// resolves them, each with when it was last chosen (a larger number is later):
     /// DATALINKUPDATE reads these also outside the drawing's folder ([`crate::doc_path`]). Kept
@@ -82,6 +85,7 @@ impl DocState {
             ucs_tilted_noted: false,
             erased: Default::default(),
             fonts_noted: String::new(),
+            scene_cache: None,
             chosen_links: Default::default(),
         }
     }
