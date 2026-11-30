@@ -1,8 +1,8 @@
 # arch3d build status
 
-Updated 2026-11-30 22:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-11-30 23:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Phase 23 — 29 of 29 segments merged**
+**Phase 23 of 23: Phase 23 — 29 of 30 segments merged**
 
 14,008 workspace tests passing at the last merge · 1522 segments merged in all · 0 of 15 seats working
 
@@ -33,12 +33,15 @@ Updated 2026-11-30 22:45 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Phase 23 | pending | — | 103.6 h so far · expected done Nov 30 22:45–Dec 23 01:14 UTC |
+| 23 | Phase 23 | pending | — | 103.9 h so far · expected done Dec 01 03:48–Dec 24 07:29 UTC |
 
 ## Phase 23 segments
 
-29 merged, 1 abandoned
+29 merged, 1 abandoned, 1 gate
 
+| Segment | What | State | Seat |
+|---|---|---|---|
+| `upstream-sync-e056946bd` | merge upstream upstream/main up to e056946bd (10 commits) | gate | darwin-ws3 |
 
 ## Recent merges
 
@@ -69,10 +72,10 @@ Updated 2026-11-30 22:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 197 |
 | claude-sonnet-c | sonnet | idle | 128 |
 | claude-sonnet-d | sonnet | idle | 127 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1472 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1472 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | idle | 131 |
-| mai-flash-b | mai-code-1.1-flash | idle | 85 |
+| mai-flash | mai-code-1.1-flash | down | 131 |
+| mai-flash-b | mai-code-1.1-flash | down | 85 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 178 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1354 |
 | tturbo-mac2 | tturbo-ultraheretic | down | 763 |
