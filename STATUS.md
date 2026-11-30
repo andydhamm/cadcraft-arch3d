@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-11-30 16:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-11-30 17:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Phase 23 — 28 of 29 segments merged**
+**Phase 23 of 23: Phase 23 — 29 of 29 segments merged**
 
-13,982 workspace tests passing at the last merge · 1521 segments merged in all · 0 of 15 seats working
+14,008 workspace tests passing at the last merge · 1522 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,20 +33,18 @@ Updated 2026-11-30 16:45 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Phase 23 | pending | — | 97.6 h so far · expected done Nov 30 17:04–Dec 04 08:07 UTC |
+| 23 | Phase 23 | pending | — | 97.9 h so far · expected done Nov 30 17:00–Dec 22 19:29 UTC |
 
 ## Phase 23 segments
 
-28 merged, 1 abandoned, 1 merging
+29 merged, 1 abandoned
 
-| Segment | What | State | Seat |
-|---|---|---|---|
-| `upstream-sync-1bdf4273f` | merge upstream upstream/main up to 1bdf4273f (7 commits) | merging | tturbo-mac |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Nov 30 16:55 | `upstream-sync-1bdf4273f` | merged | 14,008 pass | tturbo-mac |
 | Nov 30 03:33 | `upstream-sync-cb12bc798` | merged | 13,982 pass | claude-sonnet-d |
 | Nov 29 18:18 | `upstream-sync-32ad922df-v2` | merged | 13,994 pass | claude-sonnet-d |
 | Nov 29 04:45 | `upstream-sync-dd423db3a` | merged | 13,908 pass | claude-sonnet-b |
@@ -58,7 +56,6 @@ Updated 2026-11-30 16:45 UTC. This page and the card in the README are regenerat
 | Nov 28 18:26 | `upstream-sync-414e54428` | merged | 13,750 pass | claude-sonnet-c |
 | Nov 28 16:15 | `upstream-sync-966d12819` | merged | 13,679 pass | claude-sonnet-d |
 | Nov 28 15:13 | `upstream-sync-6e48d4b25` | merged | 13,670 pass | claude-sonnet-b |
-| Nov 28 14:21 | `upstream-sync-6e48d4b25` | refused | 13,670 pass | claude-sonnet-a |
 
 ## Seats active in the last hour
 
