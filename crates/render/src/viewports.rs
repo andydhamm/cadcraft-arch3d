@@ -8,8 +8,8 @@ use super::draw::entity;
 use super::pipeline::PARALLEL_CHUNK;
 use super::pipeline::{Options, style_table, top_ctx, with_point_view};
 use super::{
-    Bounds2, Builder, Ctx, Drawing, Entity, EntityKind, Handle, MAX_BLOCK_EXPANSION, MAX_DASH_ELEMENTS, MAX_DISPLAY_POINTS, Mat3, Pen, Space, Vec2,
-    clip, paper, pen, plotstyle,
+    Bounds2, Builder, Ctx, Drawing, Entity, EntityKind, Fade, Handle, MAX_BLOCK_EXPANSION, MAX_DASH_ELEMENTS, MAX_DISPLAY_POINTS, Mat3, Pen, Space,
+    Vec2, clip, paper, pen, plotstyle,
 };
 
 /// Upper bound on viewports drawn per layout (hostile files).
@@ -78,6 +78,7 @@ pub fn viewport_content(d: &Drawing, space: &Space, handle: Handle, area: Bounds
     let styler = style_table(d, space, opts, false).map(|t| plotstyle::Styler::new(d, t));
     let (points, dashes) = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
     let loops = std::sync::OnceLock::new();
+    let fade = Fade::of(d);
     let mut b = Builder {
         list: DisplayList::default(),
         opts,
@@ -91,6 +92,7 @@ pub fn viewport_content(d: &Drawing, space: &Space, handle: Handle, area: Bounds
         dashes: &dashes,
         max_dashes: MAX_DASH_ELEMENTS,
         loops: &loops,
+        fade: fade.as_ref(),
     };
     contents(&mut b, d, vp, area, &Clip::Rect(area), paper::unit_mm_of(d, handle));
     b.list
@@ -148,6 +150,7 @@ fn contents(b: &mut Builder, d: &Drawing, vp: &cadcraft_doc::Viewport, area: Bou
         dashes: b.dashes,
         max_dashes: b.max_dashes,
         loops: b.loops,
+        fade: b.fade,
     };
     #[cfg(not(target_arch = "wasm32"))]
     let parallel = !b.plotting && b.styles.is_none() && d.model.len() >= 2 * PARALLEL_CHUNK;
@@ -159,7 +162,8 @@ fn contents(b: &mut Builder, d: &Drawing, vp: &cadcraft_doc::Viewport, area: Bou
             // As `build_parallel`: chunks built side by side, joined in drawing order.
             use rayon::prelude::*;
             let ents: Vec<&std::sync::Arc<Entity>> = d.model.iter().collect();
-            let (opts, points, max_points, dashes, max_dashes, loops) = (b.opts, b.points, b.max_points, b.dashes, b.max_dashes, b.loops);
+            let (opts, points, max_points, dashes, max_dashes, loops, fade) =
+                (b.opts, b.points, b.max_points, b.dashes, b.max_dashes, b.loops, b.fade);
             let parts: Vec<DisplayList> = ents
                 .par_chunks(PARALLEL_CHUNK)
                 .map(|chunk| {
@@ -176,6 +180,7 @@ fn contents(b: &mut Builder, d: &Drawing, vp: &cadcraft_doc::Viewport, area: Bou
                         dashes,
                         max_dashes,
                         loops,
+                        fade,
                     };
                     let c = ctx();
                     for me in chunk.iter().filter(|me| seen(me)) {
