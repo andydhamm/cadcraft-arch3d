@@ -82,6 +82,8 @@ struct Rx {
     /// into the drawing, as an allocator out of memory refuses, so the error paths run without
     /// exhausting memory. `None` when reading.
     entities_refused_past: Option<usize>,
+    /// Handles of architecture proxy entities found while reading.
+    arch_proxies: HashSet<Handle>,
 }
 
 /// Order `items` as the file's table lists them (`order`, names in any case), after the `pinned`
