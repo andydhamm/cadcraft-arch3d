@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-01 23:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-01 23:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Phase 23 — 40 of 41 segments merged**
+**Phase 23 of 23: Phase 23 — 41 of 42 segments merged**
 
-14,345 workspace tests passing at the last merge · 1533 segments merged in all · 0 of 15 seats working
+14,346 workspace tests passing at the last merge · 1534 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,20 +33,21 @@ Updated 2026-12-01 23:30 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Phase 23 | pending | — | 128.4 h so far · expected done Dec 02 01:41–Dec 05 04:34 UTC |
+| 23 | Phase 23 | pending | — | 128.6 h so far · expected done Dec 02 01:56–Dec 05 04:49 UTC |
 
 ## Phase 23 segments
 
-40 merged, 1 abandoned, 1 merging
+41 merged, 1 abandoned, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-0f7940a98` | merge upstream upstream/main up to 0f7940a98 (1 commits) | merging | claude-sonnet-d |
+| `upstream-sync-5f751ee30` | merge upstream upstream/main up to 5f751ee30 (1 commits) | gate | claude-sonnet-d |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 01 23:41 | `upstream-sync-0f7940a98` | merged | 14,346 pass | claude-sonnet-d |
 | Dec 01 16:24 | `upstream-sync-a79b9feca` | merged | 14,345 pass | tturbo-mac |
 | Dec 01 14:43 | `upstream-sync-d7eb43d2d` | merged | 14,285 pass | tturbo-mac |
 | Dec 01 13:26 | `upstream-sync-452a3b22e` | merged | 14,276 pass | claude-sonnet-b |
@@ -58,7 +59,6 @@ Updated 2026-12-01 23:30 UTC. This page and the card in the README are regenerat
 | Dec 01 05:15 | `upstream-sync-080ae3110` | merged | 14,078 pass | claude-sonnet-a |
 | Dec 01 04:06 | `upstream-sync-080ae3110` | refused | 14,077 pass, 1 fail | claude-sonnet-c |
 | Dec 01 01:57 | `upstream-sync-b1345be25` | merged | 14,042 pass | darwin-ws3 |
-| Dec 01 00:07 | `upstream-sync-e056946bd` | merged | 14,010 pass | darwin-ws3 |
 
 ## Seats active in the last hour
 
@@ -71,7 +71,7 @@ Updated 2026-12-01 23:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-a | sonnet | idle | 186 |
 | claude-sonnet-b | sonnet | idle | 198 |
 | claude-sonnet-c | sonnet | idle | 129 |
-| claude-sonnet-d | sonnet | idle | 129 |
+| claude-sonnet-d | sonnet | gate | 129 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1475 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 132 |
