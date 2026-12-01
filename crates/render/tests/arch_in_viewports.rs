@@ -31,6 +31,7 @@ fn house(vp_on: bool, frozen: &[&str]) -> Drawing {
         layer_colors: Vec::new(),
         clip: None,
         on: vp_on,
+        ..Default::default()
     };
     d.add(&paper(), Common::default(), EntityKind::Viewport(vp)).unwrap();
     d
@@ -123,6 +124,7 @@ fn two_viewports_with_independent_layer_freezes() {
         layer_colors: Vec::new(),
         clip: None,
         on: true,
+        ..Default::default()
     };
     let vp2 = Viewport {
         center: Vec2::new(400.0, 100.0).to3(0.0),
@@ -137,6 +139,7 @@ fn two_viewports_with_independent_layer_freezes() {
         layer_colors: Vec::new(),
         clip: None,
         on: true,
+        ..Default::default()
     };
     d1.add(&paper(), Common::default(), EntityKind::Viewport(vp1.clone())).unwrap();
     d1.add(&paper(), Common::default(), EntityKind::Viewport(vp2.clone())).unwrap();
@@ -174,6 +177,7 @@ fn empty_arch_model_shows_nothing_in_viewport() {
         layer_colors: Vec::new(),
         clip: None,
         on: true,
+        ..Default::default()
     };
     d.add(&paper(), Common::default(), EntityKind::Viewport(vp)).unwrap();
     let l = build(&d, &paper(), &Options::default());
@@ -198,6 +202,7 @@ fn viewport_with_zero_width_shows_nothing() {
             layer_colors: Vec::new(),
             clip: None,
             on: true,
+            ..Default::default()
         }
     };
     let mut d2 = Drawing::new_imperial();
@@ -227,6 +232,7 @@ fn viewport_with_nan_center_shows_nothing() {
             layer_colors: Vec::new(),
             clip: None,
             on: true,
+            ..Default::default()
         }
     };
     let mut d2 = Drawing::new_imperial();
@@ -261,6 +267,7 @@ fn per_viewport_layer_color_changes_arch_linework_color() {
         layer_colors: Vec::new(),
         clip: None,
         on: true,
+        ..Default::default()
     };
     d1.add(&paper(), Common::default(), EntityKind::Viewport(vp1.clone())).unwrap();
     let l1 = build(&d1, &paper(), &Options::default());
