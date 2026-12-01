@@ -532,6 +532,7 @@ impl Interactive for StairM {
             accept,
             base: self.base,
             corner: false,
+            xy: false,
             grip: None,
             picker: None,
             distance: false,

@@ -318,6 +318,7 @@ impl Interactive for DeckM {
             accept: Accept::POINT,
             base: self.base,
             corner: false,
+            xy: false,
             grip: None,
             picker: None,
             distance: false,
