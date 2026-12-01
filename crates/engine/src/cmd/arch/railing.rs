@@ -217,6 +217,7 @@ impl Interactive for RailingM {
             accept: Accept::POINT,
             base: self.base,
             corner: false,
+            xy: false,
             grip: None,
             picker: None,
             distance: false,

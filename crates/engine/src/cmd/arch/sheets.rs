@@ -559,6 +559,8 @@ fn apply_views(s: &mut Session, layout: &str, sheet: &str, placed: &[Placed]) ->
             rotation: 0.0,
             width_factor: 1.0,
             oblique: 0.0,
+            backwards: false,
+            upside_down: false,
             style: "Standard".into(),
             halign: HAlign::Left,
             valign: VAlign::Baseline,
