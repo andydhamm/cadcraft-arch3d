@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-01 13:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-01 13:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Phase 23 — 37 of 38 segments merged**
+**Phase 23 of 23: Phase 23 — 38 of 39 segments merged**
 
-14,261 workspace tests passing at the last merge · 1530 segments merged in all · 0 of 15 seats working
+14,276 workspace tests passing at the last merge · 1531 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,20 +33,21 @@ Updated 2026-12-01 13:15 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Phase 23 | pending | — | 118.1 h so far · expected done Dec 01 14:37–Dec 03 05:17 UTC |
+| 23 | Phase 23 | pending | — | 118.4 h so far · expected done Dec 01 14:42–Dec 03 00:32 UTC |
 
 ## Phase 23 segments
 
-37 merged, 1 abandoned, 1 merging
+38 merged, 1 abandoned, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-452a3b22e` | merge upstream upstream/main up to 452a3b22e (24 commits) | merging | claude-sonnet-b |
+| `upstream-sync-d7eb43d2d` | merge upstream upstream/main up to d7eb43d2d (24 commits) | working | tturbo-mac |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 01 13:26 | `upstream-sync-452a3b22e` | merged | 14,276 pass | claude-sonnet-b |
 | Dec 01 11:38 | `upstream-sync-8bece2548` | merged | 14,261 pass | mai-flash |
 | Dec 01 10:33 | `upstream-sync-c9471b09d` | merged | 14,242 pass | mai-flash-b |
 | Dec 01 08:56 | `upstream-sync-5b145ab60` | merged | 14,239 pass | claude-sonnet-d |
@@ -58,7 +59,6 @@ Updated 2026-12-01 13:15 UTC. This page and the card in the README are regenerat
 | Dec 01 00:07 | `upstream-sync-e056946bd` | merged | 14,010 pass | darwin-ws3 |
 | Nov 30 16:55 | `upstream-sync-1bdf4273f` | merged | 14,008 pass | tturbo-mac |
 | Nov 30 03:33 | `upstream-sync-cb12bc798` | merged | 13,982 pass | claude-sonnet-d |
-| Nov 29 18:18 | `upstream-sync-32ad922df-v2` | merged | 13,994 pass | claude-sonnet-d |
 
 ## Seats active in the last hour
 
@@ -77,5 +77,5 @@ Updated 2026-12-01 13:15 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 132 |
 | mai-flash-b | mai-code-1.1-flash | idle | 87 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 178 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1354 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1354 |
 | tturbo-mac2 | tturbo-ultraheretic | down | 763 |
