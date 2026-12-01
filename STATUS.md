@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-01 15:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-01 15:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Phase 23 — 39 of 40 segments merged**
 
@@ -33,7 +33,7 @@ Updated 2026-12-01 15:15 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Phase 23 | pending | — | 120.1 h so far · expected done Dec 01 16:27–Dec 03 02:16 UTC |
+| 23 | Phase 23 | pending | — | 120.4 h so far · expected done Dec 01 16:42–Dec 03 02:32 UTC |
 
 ## Phase 23 segments
 
@@ -77,5 +77,5 @@ Updated 2026-12-01 15:15 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 132 |
 | mai-flash-b | mai-code-1.1-flash | idle | 87 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 178 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1358 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1359 |
 | tturbo-mac2 | tturbo-ultraheretic | down | 763 |
