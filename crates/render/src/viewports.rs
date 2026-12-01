@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+use super::display::append;
 use super::display::{DImage, DPrim, DisplayList, Kind, NO_LAYER, PlotText, VIEWPORT_CONTENT};
 use super::draw::entity;
 #[cfg(not(target_arch = "wasm32"))]
@@ -7,6 +9,7 @@ use super::{
     Bounds2, Builder, Ctx, Drawing, Entity, EntityKind, Fade, Handle, MAX_BLOCK_EXPANSION, MAX_DASH_ELEMENTS, MAX_DISPLAY_POINTS, MAX_DISPLAY_PRIMS,
     Mat3, Pen, Space, Vec2, clip, paper, pen, plotstyle,
 };
+use cadcraft_doc::{is_opening_handle, is_railing_handle, is_roof_handle, is_room_handle, is_stair_handle};
 
 /// Upper bound on viewports drawn per layout (hostile files).
 pub(crate) const MAX_VIEWPORTS: usize = 256;

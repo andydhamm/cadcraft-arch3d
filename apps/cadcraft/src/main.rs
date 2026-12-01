@@ -760,8 +760,11 @@ fn main() -> eframe::Result {
 
 #[cfg(test)]
 mod tests {
-    use super::{filters_for_save, follow_desktop, nightly_version_line, saved_window, version_string, window_options, without_tiny_window};
+    use super::{
+        filters_for_save, follow_desktop, install_io, nightly_version_line, saved_window, version_string, window_options, without_tiny_window,
+    };
     use crate::renderer::STENCIL_BITS;
+    use cadcraft_engine::Session;
 
     #[test]
     fn save_dialog_offers_dwg_with_the_drawing_format_first() {
