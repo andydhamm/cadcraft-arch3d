@@ -1956,6 +1956,7 @@
 	Turned off, CADCraft never offers an update on its own; Help ▸ Check for Updates… still looks.	Якщо вимкнено, CADCraft ніколи сам не пропонує оновлення; Довідка ▸ Перевірити оновлення… усе одно перевіряє.
 	Who Has	Хто відкрив креслення
 	Edit Reference	Редагування посилання
+	Reference Nesting Levels	Рівні вкладеності посилань
 	Saving writes {file}	Збереження записує {file}
 	{n} in the working set	{n} у робочому наборі
 	Remove from Working Set	Вилучити з робочого набору
