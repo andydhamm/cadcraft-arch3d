@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-01 07:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-01 07:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Phase 23 — 33 of 34 segments merged**
 
@@ -33,15 +33,15 @@ Updated 2026-12-01 07:15 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Phase 23 | pending | — | 112.1 h so far · expected done Dec 01 09:25–Dec 04 12:19 UTC |
+| 23 | Phase 23 | pending | — | 112.4 h so far · expected done Dec 01 09:41–Dec 04 12:34 UTC |
 
 ## Phase 23 segments
 
-33 merged, 1 abandoned, 1 gate
+33 merged, 1 abandoned, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-a1927ea89` | merge upstream upstream/main up to a1927ea89 (62 commits) | gate | mai-flash-b |
+| `upstream-sync-a1927ea89` | merge upstream upstream/main up to a1927ea89 (62 commits) | merging | mai-flash-b |
 
 ## Recent merges
 
@@ -75,7 +75,7 @@ Updated 2026-12-01 07:15 UTC. This page and the card in the README are regenerat
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1475 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 131 |
-| mai-flash-b | mai-code-1.1-flash | gate | 85 |
+| mai-flash-b | mai-code-1.1-flash | idle | 86 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 178 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1354 |
 | tturbo-mac2 | tturbo-ultraheretic | down | 763 |
