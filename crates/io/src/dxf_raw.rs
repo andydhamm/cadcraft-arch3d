@@ -66,14 +66,15 @@ fn modelled_xdict_key(key: &str, of_insert: bool) -> bool {
     MODELLED_XDICT_KEYS.contains(&k.as_str()) && !(of_insert && k == CONTEXTS_KEY)
 }
 
-/// Applications whose xdata CADCraft reads and writes itself. `ACAD` holds dimension overrides
-/// (DSTYLE) on dimensions and dimension styles; elsewhere it is kept.
-const OWN_APPS: &[&str] = &["CADCRAFT", "ACADANNOTATIVE", "ACCMTRANSPARENCY", "ACAECLAYERSTANDARD"];
+/// Applications whose xdata CADCraft reads and writes itself
+/// ([`cadcraft_doc::RESERVED_XDATA_APPS`]). `ACAD` holds dimension overrides (DSTYLE) on
+/// dimensions and dimension styles; elsewhere it is kept.
+const OWN_APPS: &[&str] = cadcraft_doc::RESERVED_XDATA_APPS;
 
 /// Most objects kept from one file.
 const MAX_OBJECTS: usize = 1_000_000;
 /// Most xdata groups kept per record (AutoCAD allows 16 KB of xdata per object).
-const MAX_XDATA_GROUPS: usize = 16_384;
+const MAX_XDATA_GROUPS: usize = cadcraft_doc::MAX_XDATA_GROUPS;
 /// Longest ownership chain followed.
 const MAX_DEPTH: usize = 64;
 
@@ -115,7 +116,7 @@ fn handle(s: &str) -> Option<Handle> {
 }
 
 /// Group codes whose values are handles of other objects (DXF Reference, group code ranges).
-fn is_pointer(code: i32) -> bool {
+pub(crate) fn is_pointer(code: i32) -> bool {
     matches!(code, 320..=369 | 390..=399 | 480..=481 | 1005)
 }
 
@@ -485,6 +486,9 @@ pub(crate) fn read(secs: &[SectionRef<'_>], d: &mut Drawing) {
     }
     for e in all_entities(d) {
         note(&e.common.xdata);
+        if let EntityKind::Viewport(v) = &e.kind {
+            note(&v.extra);
+        }
     }
     for e in all_entities(d) {
         if let EntityKind::Unknown(u) = &e.kind {
@@ -1322,6 +1326,24 @@ fn reconcile(
     out
 }
 
+/// AutoCAD's current annotation scale, kept with its variable dictionary (the named object
+/// dictionary's `AcDbVariableDictionary`, a DICTIONARYVAR `CANNOSCALE` with the scale's name in
+/// group 1), brought up to date with the drawing's: AutoCAD opens the drawing at that scale. It
+/// names the scale the contexts are written at ([`Drawing::current_anno_scale`]), 1:1 when the
+/// drawing's names none of its scales. `None` when the file had none.
+fn current_scale(f: &Foreign, d: &Drawing) -> Option<(String, ForeignObject)> {
+    let vars = f.dictionary.iter().find(|(k, _)| k.trim().eq_ignore_ascii_case("AcDbVariableDictionary"))?.1;
+    let object = |h: &str| f.objects.iter().find(|o| o.handle.hex() == norm(h));
+    let dict = object(&vars.hex())?;
+    let at = dict.tags.iter().position(|t| t.code == 3 && t.value.trim().eq_ignore_ascii_case("CANNOSCALE"))?;
+    let var = dict.tags.get(at + 1).filter(|t| matches!(t.code, 350 | 360))?;
+    let mut o = object(&var.value)?.clone();
+    let name = d.current_anno_scale().name;
+    let value = o.tags.iter_mut().find(|t| t.code == 1)?;
+    value.value = name;
+    Some((o.handle.hex(), o))
+}
+
 /// The kept annotation scale context objects (each `AcDbContextDataManager` an extension
 /// dictionary lists, and everything owned below it), by handle: what a DWG save leaves out. The
 /// dictionaries that list them drop the entry when the manager isn't written.
@@ -1450,6 +1472,7 @@ fn refreshed_contexts(
     let mut contexts = block_contexts(f, d, owners);
     let attribute = attribute_contexts(f, d, owners, &contexts);
     contexts.extend(attribute);
+    contexts.extend(current_scale(f, d));
     let rec = reconcile(f, d, owners, roles, &mut contexts, seed(tags).max(max_handle(tags)));
     for o in &rec.added {
         if let Some(parent) = o.tags.iter().find(|t| t.code == 330) {
@@ -1728,17 +1751,41 @@ fn extra_for<'a>(
     }
 }
 
-/// Entities' own xdata ([`cadcraft_doc::Common::xdata`]), by handle.
-type XdataOf<'a> = HashMap<Handle, &'a [RawTag]>;
+/// What an entity carries itself (so its copies carry it too), by handle: its xdata
+/// ([`cadcraft_doc::Common::xdata`]) and a viewport's unmodelled groups
+/// ([`cadcraft_doc::Viewport::extra`]).
+type XdataOf<'a> = HashMap<Handle, Own<'a>>;
 
-/// The extras of entity `h`: what the drawing keeps for it, with the entity's own xdata.
+#[derive(Clone, Copy)]
+struct Own<'a> {
+    xdata: &'a [RawTag],
+    tail: &'a [RawTag],
+}
+
+/// The [`Own`] data of every entity that carries any.
+fn own_data(d: &Drawing) -> XdataOf<'_> {
+    all_entities(d)
+        .filter_map(|e| {
+            let tail: &[RawTag] = match &e.kind {
+                EntityKind::Viewport(v) => &v.extra,
+                _ => &[],
+            };
+            (!e.common.xdata.is_empty() || !tail.is_empty()).then_some((e.handle, Own { xdata: &e.common.xdata, tail }))
+        })
+        .collect()
+}
+
+/// The extras of entity `h`: what the drawing keeps for it, with what the entity carries itself.
 fn entity_extra<'a>(f: &'a Foreign, xd: &XdataOf, h: Handle) -> Option<Cow<'a, ForeignExtra>> {
     let kept = f.entities.get(&h);
     match xd.get(&h) {
         None => kept.map(Cow::Borrowed),
-        Some(xdata) => {
+        Some(own) => {
             let mut x = kept.cloned().unwrap_or_default();
-            x.xdata = xdata.to_vec();
+            if !own.xdata.is_empty() {
+                x.xdata = own.xdata.to_vec();
+            }
+            x.tail = own.tail.to_vec();
             Some(Cow::Owned(x))
         }
     }
@@ -1802,7 +1849,7 @@ pub(crate) fn finish(
 ) -> HashSet<Handle> {
     let f = d.foreign.as_ref();
     let unknown = unknown_handles(d);
-    let xd: XdataOf = all_entities(d).filter(|e| !e.common.xdata.is_empty()).map(|e| (e.handle, e.common.xdata.as_slice())).collect();
+    let xd = own_data(d);
     if f.is_empty() && unknown.is_empty() && xd.is_empty() {
         return HashSet::new();
     }
@@ -2276,6 +2323,7 @@ fn record(map: &Map, r: &Rec, b: &[Tag], x: Option<&ForeignExtra>, unknown: Opti
         if i == xdata_at
             && let Some(x) = x
         {
+            out.extend(x.tail.iter().map(|p| map.group(p)));
             xdata(map, x, &own_apps, out);
         }
         if t.code == 102 {
@@ -2321,6 +2369,7 @@ fn record(map: &Map, r: &Rec, b: &[Tag], x: Option<&ForeignExtra>, unknown: Opti
             out.extend(x.props.iter().map(|p| map.group(p)));
         }
         if xdata_at == b.len() {
+            out.extend(x.tail.iter().map(|p| map.group(p)));
             xdata(map, x, &own_apps, out);
         }
     }
