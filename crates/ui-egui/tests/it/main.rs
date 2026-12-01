@@ -1,5 +1,5 @@
 mod animation_effects;
-mod attedit_dialog;
+mod archdetect_review_panel;
 mod block_description_palette;
 mod chrome_geometry;
 mod clipboard_between_drawings;
