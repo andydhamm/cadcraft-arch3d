@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-01 16:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-01 16:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Phase 23 — 39 of 40 segments merged**
+**Phase 23 of 23: Phase 23 — 40 of 40 segments merged**
 
-14,285 workspace tests passing at the last merge · 1532 segments merged in all · 0 of 15 seats working
+14,345 workspace tests passing at the last merge · 1533 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,20 +33,18 @@ Updated 2026-12-01 16:15 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Phase 23 | pending | — | 121.1 h so far · expected done Dec 01 17:27–Dec 03 03:17 UTC |
+| 23 | Phase 23 | pending | — | 121.4 h so far · expected done Dec 01 16:30–Dec 02 21:58 UTC |
 
 ## Phase 23 segments
 
-39 merged, 1 abandoned, 1 merging
+40 merged, 1 abandoned
 
-| Segment | What | State | Seat |
-|---|---|---|---|
-| `upstream-sync-a79b9feca` | merge upstream upstream/main up to a79b9feca (31 commits) | merging | tturbo-mac |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 01 16:24 | `upstream-sync-a79b9feca` | merged | 14,345 pass | tturbo-mac |
 | Dec 01 14:43 | `upstream-sync-d7eb43d2d` | merged | 14,285 pass | tturbo-mac |
 | Dec 01 13:26 | `upstream-sync-452a3b22e` | merged | 14,276 pass | claude-sonnet-b |
 | Dec 01 11:38 | `upstream-sync-8bece2548` | merged | 14,261 pass | mai-flash |
@@ -58,7 +56,6 @@ Updated 2026-12-01 16:15 UTC. This page and the card in the README are regenerat
 | Dec 01 04:06 | `upstream-sync-080ae3110` | refused | 14,077 pass, 1 fail | claude-sonnet-c |
 | Dec 01 01:57 | `upstream-sync-b1345be25` | merged | 14,042 pass | darwin-ws3 |
 | Dec 01 00:07 | `upstream-sync-e056946bd` | merged | 14,010 pass | darwin-ws3 |
-| Nov 30 16:55 | `upstream-sync-1bdf4273f` | merged | 14,008 pass | tturbo-mac |
 
 ## Seats active in the last hour
 
