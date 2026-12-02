@@ -1,3 +1,4 @@
+mod block_resources;
 mod cli;
 mod commands_file;
 mod dash_limit_note;
