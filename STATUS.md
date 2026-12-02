@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-02 00:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-02 01:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Phase 23 — 41 of 42 segments merged**
+**Phase 23 of 23: Phase 23 — 42 of 42 segments merged**
 
-14,346 workspace tests passing at the last merge · 1534 segments merged in all · 0 of 15 seats working
+14,401 workspace tests passing at the last merge · 1535 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,20 +33,18 @@ Updated 2026-12-02 00:45 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Phase 23 | pending | — | 129.6 h so far · expected done Dec 02 02:56–Dec 05 05:49 UTC |
+| 23 | Phase 23 | pending | — | 129.9 h so far · expected done Dec 02 01:00–Dec 04 08:10 UTC |
 
 ## Phase 23 segments
 
-41 merged, 1 abandoned, 1 merging
+42 merged, 1 abandoned
 
-| Segment | What | State | Seat |
-|---|---|---|---|
-| `upstream-sync-5f751ee30` | merge upstream upstream/main up to 5f751ee30 (1 commits) | merging | claude-sonnet-d |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 02 00:55 | `upstream-sync-5f751ee30` | merged | 14,401 pass | claude-sonnet-d |
 | Dec 01 23:41 | `upstream-sync-0f7940a98` | merged | 14,346 pass | claude-sonnet-d |
 | Dec 01 16:24 | `upstream-sync-a79b9feca` | merged | 14,345 pass | tturbo-mac |
 | Dec 01 14:43 | `upstream-sync-d7eb43d2d` | merged | 14,285 pass | tturbo-mac |
@@ -58,7 +56,6 @@ Updated 2026-12-02 00:45 UTC. This page and the card in the README are regenerat
 | Dec 01 06:24 | `upstream-sync-23f60b50a` | merged | 14,111 pass | claude-sonnet-a |
 | Dec 01 05:15 | `upstream-sync-080ae3110` | merged | 14,078 pass | claude-sonnet-a |
 | Dec 01 04:06 | `upstream-sync-080ae3110` | refused | 14,077 pass, 1 fail | claude-sonnet-c |
-| Dec 01 01:57 | `upstream-sync-b1345be25` | merged | 14,042 pass | darwin-ws3 |
 
 ## Seats active in the last hour
 
