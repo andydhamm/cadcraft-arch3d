@@ -919,6 +919,8 @@ name = "cadcraft-io"
 version = "0.21.0"
 dependencies = [
  "acadrust 0.6.6 (git+https://github.com/storytold/acadrust.git?rev=5d5c482b3fcb3dc77e8281474461760f32959436)",
+ "cadcraft-arch",
+ "cadcraft-arch3d",
  "cadcraft-color",
  "cadcraft-doc",
  "cadcraft-fonts",
