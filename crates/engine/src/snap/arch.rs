@@ -110,7 +110,7 @@ pub fn arch_snap(d: &Drawing, cursor: Vec2, aperture: f64, osmode: u32) -> Optio
     // opening edge > nearest).
     let best = cands.iter().min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
 
-    best.map(|(_, _, m, point, name)| SnapHit { point: *point, mode: *m, name: *name, viewport: None, deferred: None })
+    best.map(|(_, _, m, point, name)| SnapHit { point: *point, mode: *m, name: *name, viewport: None, deferred: None, source: None })
 }
 
 #[cfg(test)]
