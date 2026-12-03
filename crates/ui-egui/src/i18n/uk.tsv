@@ -608,7 +608,6 @@
 	New from Template...	Створити із шаблону...
 	New layout	Новий аркуш
 	New state name	Назва нового стану
-	Next Change	Наступна зміна
 	No	Ні
 	No blocks defined in this drawing.	У цьому кресленні немає визначених блоків.
 	No contributor data was built into this copy.	Ця збірка не містить даних про учасників.
@@ -736,7 +735,10 @@
 	Position Z	Позиція Z
 	Previous	Попередній
 	Previous Change	Попередня зміна
+	Previous Drawing	Попереднє креслення
 	Previous Layer	Попередній шар
+	Next Change	Наступна зміна
+	Next Drawing	Наступне креслення
 	Primitives	Примітиви
 	Print	Друк
 	Print...	Друк...
