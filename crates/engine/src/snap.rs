@@ -317,7 +317,10 @@ pub(crate) fn osnap_with_neighborhood(
     if *space == Space::Model
         && let Some(arch_hit) = arch::arch_snap(d, cursor, aperture, osmode)
     {
-        all.push(arch_hit);
+        let rank = Rank { tier: 0, score: snap_score(arch_hit.mode, arch_hit.point, cursor, aperture) };
+        if best.as_ref().is_none_or(|(_, b)| rank.beats(b)) {
+            best = Some((arch_hit, rank));
+        }
     }
     let views = viewport::near(d, space, cursor, aperture);
     if views.is_empty() {
