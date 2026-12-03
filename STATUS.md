@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-03 22:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-03 22:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Phase 23 — 51 of 52 segments merged**
 
@@ -33,7 +33,7 @@ Updated 2026-12-03 22:00 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Phase 23 | pending | — | 174.9 h so far · expected done Dec 03 23:36–Dec 05 20:42 UTC |
+| 23 | Phase 23 | pending | — | 175.1 h so far · expected done Dec 04 00:06–Dec 06 08:32 UTC |
 
 ## Phase 23 segments
 
