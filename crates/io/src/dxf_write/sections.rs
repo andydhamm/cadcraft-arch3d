@@ -1,7 +1,7 @@
 use cadcraft_doc::Layer;
 
 use super::assoc::std_assoc_refs;
-use super::blocks::{arrow_block_entities, dim_block_entities, dim_block_plan, reuse_handles, table_block_entities};
+use super::blocks::{arrow_block_entities, dim_block_plan, reuse_handles, table_block_entities};
 use super::common::annotative_xdata;
 use super::ctx::{AssocObj, Ctx};
 use super::entity::{entity, hatch_reactors};
@@ -13,6 +13,7 @@ use super::{
     Space, TableStyle, Tag, Ucs, Vec2, Vec3, Version, W, dxf_ext,
 };
 use super::{entity_handles, structural_start};
+use cadcraft_render::dim_block_entities;
 
 struct TableWritePlan<'a> {
     d: &'a Drawing,
