@@ -24,7 +24,14 @@ fn apply_transform(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: i
         room_for_furnishings(s, furnishings.len())?;
     }
     let ordinary: Vec<Handle> = hs.iter().copied().filter(|h| !furnishings.iter().any(|(fh, _)| fh == h)).collect();
-    let mut out = if ordinary.is_empty() { Vec::new() } else { edit_entities(s, &ordinary, copy, edit)? };
+    let mut out = if ordinary.is_empty() {
+        Vec::new()
+    } else {
+        edit_entities(s, &ordinary, copy, |e| {
+            edit(e);
+            e.common.transform_moves(m);
+        })?
+    };
     if furnishings.is_empty() {
         return Ok(out);
     }
@@ -128,6 +135,7 @@ pub(crate) fn scale_entities(s: &mut Session, hs: &[Handle], base: Vec3, f: f64,
     refuse_ole_frames(s, hs, &m, copy)?;
     edit_entities(s, hs, copy, |e| {
         e.kind.transform(&m);
+        e.common.transform_moves(&m);
         e.kind.scale_heights(base.z, f);
         e.common.thickness *= f;
     })
