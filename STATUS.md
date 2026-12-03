@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-03 21:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-03 21:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Phase 23 — 50 of 51 segments merged**
 
@@ -33,15 +33,15 @@ Updated 2026-12-03 21:00 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Phase 23 | pending | — | 173.9 h so far · expected done Dec 03 22:51–Dec 06 07:17 UTC |
+| 23 | Phase 23 | pending | — | 174.1 h so far · expected done Dec 03 23:06–Dec 06 07:32 UTC |
 
 ## Phase 23 segments
 
-50 merged, 1 abandoned, 1 gate
+50 merged, 1 abandoned, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-5ab5e6f34` | merge upstream upstream/main up to 5ab5e6f34 (72 commits) | gate | claude-sonnet-a |
+| `upstream-sync-5ab5e6f34` | merge upstream upstream/main up to 5ab5e6f34 (72 commits) | merging | claude-sonnet-a |
 
 ## Recent merges
 
@@ -68,7 +68,7 @@ Updated 2026-12-03 21:00 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | idle | 1461 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | gate | 186 |
+| claude-sonnet-a | sonnet | idle | 187 |
 | claude-sonnet-b | sonnet | idle | 199 |
 | claude-sonnet-c | sonnet | idle | 129 |
 | claude-sonnet-d | sonnet | idle | 131 |
