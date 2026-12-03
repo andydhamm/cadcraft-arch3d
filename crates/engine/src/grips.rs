@@ -4,7 +4,14 @@
 //! The UI calls [`Session::grip_edit`]; every edit runs through a `grip.*` command so it is
 //! undoable and reachable from scripts, the control channel and MCP.
 
-use cadcraft_doc::{DimKind, Drawing, Entity, EntityKind, Handle, LwPolyline};
+use cadcraft_doc::arch::ROOM_HANDLE_OFFSET;
+use cadcraft_doc::arch::{
+    CONNECTION_HANDLE_OFFSET, ELECTRICAL_HANDLE_OFFSET, Opening, is_connection_handle, is_countertop_handle, is_electrical_handle,
+};
+use cadcraft_doc::{
+    ARCH_HANDLE_BASE, ArchId, DimKind, Drawing, Entity, EntityKind, Handle, LwPolyline, OPENING_HANDLE_OFFSET, is_arch_handle, is_opening_handle,
+    is_room_handle,
+};
 use cadcraft_geom::{Arc, EPS, Mat3, Polyline, Vec2, Vec3, norm_angle};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -721,6 +728,61 @@ impl Session {
 
     /// Grip points of an object (the indices `grip_edit` takes).
     pub fn grips_of(&self, handle: Handle) -> Result<Vec<Vec2>> {
+        if is_casework_handle(handle) {
+            return Ok(Vec::new());
+        }
+        if let Some(target) = arch_id_from_handle(handle) {
+            let d = self.doc()?;
+            return match target {
+                ArchTarget::Opening(id) => {
+                    let o = d.arch.opening(id).ok_or_else(|| EngineError::Other("no such object".into()))?;
+                    let w = d.arch.wall(o.host).ok_or_else(|| EngineError::Other("no such wall".into()))?;
+                    let dir = (w.end - w.start).normalized();
+                    let perp = dir.perp();
+                    let centre = w.start + dir * o.offset;
+                    let half_w = o.width / 2.0;
+                    let half_t = w.thickness / 2.0;
+                    let hinge = centre + perp * half_t - dir * half_w;
+                    let far = centre + perp * half_t + dir * half_w;
+                    Ok(vec![centre, hinge, far])
+                }
+                ArchTarget::Room(id) => {
+                    let room = d.arch.room(id).ok_or_else(|| EngineError::Other("no such object".into()))?;
+                    Ok(cadcraft_arch::label::label_point(&room.polygon, &room.holes).into_iter().collect())
+                }
+                ArchTarget::Electrical(_) | ArchTarget::Connection(_) => Ok(Vec::new()),
+                ArchTarget::View(id) => {
+                    let v = d.arch.view(id).ok_or_else(|| EngineError::Other("no such object".into()))?;
+                    Ok(vec![Vec2::new(v.insert[0], v.insert[1])])
+                }
+                ArchTarget::Wall(id) => match d.arch.wall(id) {
+                    Some(w) => Ok(vec![w.start, w.end]),
+                    None => Err(EngineError::Other("no such object".into())),
+                },
+                ArchTarget::Countertop(id) => {
+                    let ct = d.arch.countertop(id).ok_or_else(|| EngineError::Other("no such object".into()))?;
+                    let mut out = ct.polygon.clone();
+                    let mut midpoints = Vec::new();
+                    for i in 0..ct.polygon.len() {
+                        let a = ct.polygon[i];
+                        let b = ct.polygon[(i + 1) % ct.polygon.len()];
+                        let mid = (a + b) * 0.5;
+                        if ct.edge(i).sagitta.abs() > 1e-12 {
+                            let chord = b - a;
+                            let dir = chord / chord.len();
+                            let sag = ct.edge(i).sagitta;
+                            let ring = cadcraft_arch::countertop_edit::sampled_ring(&[a, b], &[sag]);
+                            let pt = ring.get(ring.len().saturating_sub(1) / 2).copied().unwrap_or(mid);
+                            midpoints.push(pt);
+                        } else {
+                            midpoints.push(mid);
+                        }
+                    }
+                    out.extend(midpoints);
+                    Ok(out)
+                }
+            };
+        }
         let d = self.doc()?;
         d.entity(handle).map(|e| shown_grips(d, e, self.anno_view())).ok_or_else(|| EngineError::Other("no such object".into()))
     }
