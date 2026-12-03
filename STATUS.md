@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-03 13:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-03 14:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Phase 23 — 48 of 49 segments merged**
 
@@ -33,15 +33,15 @@ Updated 2026-12-03 13:45 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Phase 23 | pending | — | 166.6 h so far · expected done Dec 03 16:25–Dec 08 05:51 UTC |
+| 23 | Phase 23 | pending | — | 166.9 h so far · expected done Dec 03 16:40–Dec 08 06:06 UTC |
 
 ## Phase 23 segments
 
-48 merged, 1 abandoned, 1 working
+48 merged, 1 abandoned, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-e90f00dcf` | merge upstream upstream/main up to e90f00dcf (42 commits) | working | tturbo-mac2 |
+| `upstream-sync-e90f00dcf` | merge upstream upstream/main up to e90f00dcf (42 commits) | gate | tturbo-mac2 |
 
 ## Recent merges
 
@@ -78,4 +78,4 @@ Updated 2026-12-03 13:45 UTC. This page and the card in the README are regenerat
 | mai-flash-b | mai-code-1.1-flash | idle | 87 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 179 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1360 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 772 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 772 |
