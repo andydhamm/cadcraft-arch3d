@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-04 06:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-04 06:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Phase 23 — 52 of 53 segments merged**
+**Phase 23 of 23: Phase 23 — 53 of 54 segments merged**
 
-14,715 workspace tests passing at the last merge · 1545 segments merged in all · 0 of 15 seats working
+14,736 workspace tests passing at the last merge · 1546 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,20 +33,21 @@ Updated 2026-12-04 06:00 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Phase 23 | pending | — | 182.9 h so far · expected done Dec 04 08:40–Dec 08 22:06 UTC |
+| 23 | Phase 23 | pending | — | 183.1 h so far · expected done Dec 04 08:26–Dec 07 11:19 UTC |
 
 ## Phase 23 segments
 
-52 merged, 1 abandoned, 1 merging
+53 merged, 1 abandoned, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-c870f8390` | merge upstream upstream/main up to c870f8390 (13 commits) | merging | claude-sonnet-a |
+| `upstream-sync-26bd9f171` | merge upstream upstream/main up to 26bd9f171 (23 commits) | gate | bonsai-b |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 04 06:09 | `upstream-sync-c870f8390` | merged | 14,736 pass | claude-sonnet-a |
 | Dec 03 22:36 | `upstream-sync-668153154` | merged | 14,715 pass | mai-flash |
 | Dec 03 21:21 | `upstream-sync-5ab5e6f34` | merged | 14,690 pass | claude-sonnet-a |
 | Dec 03 19:51 | `upstream-sync-4610454c5` | merged | 14,664 pass | mai-flash-esc |
@@ -58,14 +59,13 @@ Updated 2026-12-04 06:00 UTC. This page and the card in the README are regenerat
 | Dec 02 19:51 | `upstream-sync-8e329e42b` | merged | 14,450 pass | tturbo-mac2 |
 | Dec 02 16:25 | `upstream-sync-46ebd11c1` | merged | 14,434 pass | mai-flash-esc |
 | Dec 02 00:55 | `upstream-sync-5f751ee30` | merged | 14,401 pass | claude-sonnet-d |
-| Dec 01 23:41 | `upstream-sync-0f7940a98` | merged | 14,346 pass | claude-sonnet-d |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | idle | 1529 |
-| bonsai-b | bonsai2-27b | idle | 1461 |
+| bonsai-b | bonsai2-27b | gate | 1461 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 188 |
