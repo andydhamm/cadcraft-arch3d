@@ -1,3 +1,4 @@
+mod agents_window;
 mod animation_effects;
 mod archdetect_review_panel;
 mod block_description_palette;
