@@ -235,6 +235,10 @@ mod tests {
         fn describe(&self) -> String {
             "probe".into()
         }
+
+        fn agent_folders(&mut self) -> Result<Value, String> {
+            Ok(json!({}))
+        }
     }
 
     #[test]

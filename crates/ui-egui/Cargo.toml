@@ -43,6 +43,7 @@ craft-update = { workspace = true }
 # Agents in the open window: the agent link host and the Agents page of Options.
 craft-automation = { workspace = true, features = ["ui", "agents"] }
 craft-control = { workspace = true, features = ["agents"] }
+rfd = { workspace = true }
 
 [dev-dependencies]
 # `Updater::ready_for_tests`.
