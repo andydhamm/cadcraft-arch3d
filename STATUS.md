@@ -1,8 +1,8 @@
 # arch3d build status
 
-Updated 2026-12-04 07:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-05 07:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Phase 23 — 53 of 54 segments merged**
+**Phase 23 of 23: Phase 23 — 53 of 53 segments merged**
 
 14,736 workspace tests passing at the last merge · 1546 segments merged in all · 0 of 15 seats working
 
@@ -33,15 +33,12 @@ Updated 2026-12-04 07:00 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Phase 23 | pending | — | 183.9 h so far · expected done Dec 04 09:11–Dec 07 12:04 UTC |
+| 23 | Phase 23 | pending | — | 208.4 h so far · expected done Dec 05 07:30–Dec 08 18:11 UTC |
 
 ## Phase 23 segments
 
-53 merged, 1 abandoned, 1 escalate
+53 merged, 2 abandoned
 
-| Segment | What | State | Seat |
-|---|---|---|---|
-| `upstream-sync-26bd9f171` | merge upstream upstream/main up to 26bd9f171 (23 commits) | escalate |  |
 
 ## Recent merges
 
