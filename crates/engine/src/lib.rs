@@ -78,6 +78,28 @@ pub const MAX_ANNO_OTHERS: usize = 200;
 /// (each selected object can support many scales).
 pub const MAX_ANNO_FADED: usize = 1000;
 
+/// The draw look used for the active view: the active camera's own look or the global one plus
+/// the camera's overview state when the active camera is an overview.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ViewLook {
+    pub look: cadcraft_doc::arch::Look,
+    pub sun_dir: Option<[f64; 3]>,
+    pub overview: Option<(u32, bool)>,
+}
+
+/// The active view look in the current drawing: the saved camera's look wins, else the global one.
+pub fn view_look(doc: &Drawing) -> ViewLook {
+    let arch = &doc.arch;
+    let camera = arch.active_camera.as_deref().and_then(|name| arch.camera_by_name(name));
+    let look = effective_look(arch, camera);
+    let sun_dir = effective_sun_dir(arch, &look, None);
+    let overview = camera.filter(|c| c.kind == cadcraft_doc::arch::CameraKind::Overview).map(|c| {
+        let level = c.level.unwrap_or_else(|| arch.plan_level.unwrap_or(0));
+        (level, c.lower_levels.unwrap_or(true))
+    });
+    ViewLook { look, sun_dir, overview }
+}
+
 mod doc_state;
 mod error;
 mod last_used;

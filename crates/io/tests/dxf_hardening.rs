@@ -20,7 +20,10 @@ fn binary_reals_that_are_not_finite_become_zero() {
             b.extend_from_slice(&bits.to_le_bytes());
         });
         let tags = parse(&b).unwrap();
-        assert_eq!(tags[0], Tag::f(10, 0.0), "{bits}");
+        // Kept as an invalid value, which still reads as zero.
+        assert_eq!(tags[0], Tag::invalid(10, bits.to_string()), "{bits}");
+        assert_eq!(tags[0].f64(), 0.0, "{bits}");
+        assert_eq!(tags[0].i64(), 0, "{bits}");
     }
 }
 
@@ -107,15 +110,18 @@ fn trailing_spaces_keep_sections_and_eof() {
 #[test]
 fn integer_groups_reject_non_finite_and_clamp() {
     let t = parse(b"70\ninf\n70\nNaN\n70\n1e30\n70\n-1e30\n90\n1e30\n160\n1e30\n160\n-inf\n62\n12.0\n0\nEOF\n").unwrap();
-    assert_eq!(t[0], Tag::i(70, 0));
-    assert_eq!(t[1], Tag::i(70, 0));
+    assert_eq!(t[0], Tag::invalid(70, "inf"));
+    assert_eq!(t[0].i64(), 0);
+    assert_eq!(t[1], Tag::invalid(70, "NaN"));
+    assert_eq!(t[1].i64(), 0);
     // Clamped to what the group's width holds, unsigned values included (the binary writer
     // keeps up to 65535 and 4294967295 as their bit patterns).
     assert_eq!(t[2], Tag::i(70, i64::from(u16::MAX)));
     assert_eq!(t[3], Tag::i(70, i64::from(i16::MIN)));
     assert_eq!(t[4], Tag::i(90, i64::from(u32::MAX)));
     assert_eq!(t[5], Tag::i(160, i64::MAX));
-    assert_eq!(t[6], Tag::i(160, 0));
+    assert_eq!(t[6], Tag::invalid(160, "-inf"));
+    assert_eq!(t[6].i64(), 0);
     assert_eq!(t[7], Tag::i(62, 12));
     assert_eq!(Value::Str("inf".into()).as_i64(), 0);
 }
@@ -139,7 +145,7 @@ fn hex_groups_pad_odd_digits_and_drop_junk() {
     assert_eq!(t[2].value, Value::Hex(String::new()));
     assert_eq!(t[3].value, Value::Hex("0aF0".into()));
     // The binary writer agrees with the reader: the odd digit is padded, nothing shifts.
-    let back = parse(&write_binary(&[Tag::new(310, Value::Hex("ABC".into())), Tag::s(0, "EOF")], true)).unwrap();
+    let back = parse(&write_binary(&[Tag::new(310, Value::Hex("ABC".into())), Tag::s(0, "EOF")], true).unwrap()).unwrap();
     assert_eq!(back[0].value, Value::Hex("ABC0".into()));
 }
 
@@ -171,7 +177,7 @@ fn binary_sixteen_and_thirty_two_bit_values_wrap_in_range_and_clamp_outside() {
         Tag::i(90, -(1 << 40)),
         Tag::s(0, "EOF"),
     ];
-    let back = parse(&write_binary(&tags, true)).unwrap();
+    let back = parse(&write_binary(&tags, true).unwrap()).unwrap();
     assert_eq!(back[0], Tag::i(70, -1));
     assert_eq!(back[1], Tag::i(70, 40000 - 65536));
     assert_eq!(back[2], Tag::i(70, i64::from(i16::MAX)));
