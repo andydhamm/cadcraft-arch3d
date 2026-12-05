@@ -20,6 +20,7 @@ pub mod blockedit;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod capped_read;
 pub mod cmd;
+pub mod disk_stamp;
 pub mod doc_path;
 pub mod drawlock;
 pub mod file_access;
@@ -70,27 +71,12 @@ pub use cmd::hatch::{HatchPicks, PatternChoice, PickMode, pattern_choices, patte
 pub use cmd::{CommandInfo, CommandSpec, command_specs, find_command};
 pub use prompt::{Accept, AttribAsk, AttribEntry, DisplayOnly, Drag, EditorKind, Input, Interactive, Picker, Prompt, Step, TextEditor};
 
-/// The draw look used for the active view: the active camera's own look or the global one plus
-/// the camera's overview state when the active camera is an overview.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ViewLook {
-    pub look: cadcraft_doc::arch::Look,
-    pub sun_dir: Option<[f64; 3]>,
-    pub overview: Option<(u32, bool)>,
-}
-
-/// The active view look in the current drawing: the saved camera's look wins, else the global one.
-pub fn view_look(doc: &Drawing) -> ViewLook {
-    let arch = &doc.arch;
-    let camera = arch.active_camera.as_deref().and_then(|name| arch.camera_by_name(name));
-    let look = effective_look(arch, camera);
-    let sun_dir = effective_sun_dir(arch, &look, None);
-    let overview = camera.filter(|c| c.kind == cadcraft_doc::arch::CameraKind::Overview).map(|c| {
-        let level = c.level.unwrap_or_else(|| arch.plan_level.unwrap_or(0));
-        (level, c.lower_levels.unwrap_or(true))
-    });
-    ViewLook { look, sun_dir, overview }
-}
+/// The most selected objects [`Session::selection_anno_others`] shows at their other scales (as
+/// grips, a big selection is drawn without them).
+pub const MAX_ANNO_OTHERS: usize = 200;
+/// The most faded representations [`Session::selection_anno_others`] makes for a whole selection
+/// (each selected object can support many scales).
+pub const MAX_ANNO_FADED: usize = 1000;
 
 mod doc_state;
 mod error;
