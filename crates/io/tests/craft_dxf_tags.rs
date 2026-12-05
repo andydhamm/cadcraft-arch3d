@@ -18,7 +18,7 @@ fn literal_escape_text_roundtrips() {
             let tags = vec![Tag::s(8, text)];
             let back = parse_ascii(&write_ascii_as(&tags, utf8)).unwrap();
             assert_eq!(back, tags, "utf8={utf8} {text}");
-            let back = parse_binary(&write_binary(&tags, utf8)).unwrap();
+            let back = parse_binary(&write_binary(&tags, utf8).unwrap()).unwrap();
             assert_eq!(back[1..], tags[..], "binary utf8={utf8} {text}");
         }
     }
