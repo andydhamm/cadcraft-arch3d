@@ -189,8 +189,11 @@ for im in man.get('images', []):
     kind = im.get('kind')
     lo = (0.005 if kind in ('plan', 'electrical', 'elevation', 'section')
           else 0.002 if kind in ('planview', 'rcp', 'roofplan', 'siteplan', 'interior', 'sheet') else 0.05)
-    if not (lo <= frac <= 0.99) or sd <= 2:
-        fail(f"{rel} renders non-blank: {frac * 100:.1f} % foreground ({lo * 100:g}..99 %), luma sd {sd:.2f} (> 2)")
+    # Revised 2026-12-06 (operator): the gallery now commits the phase-22 photoreal stills. An interior still fills
+    # its frame (photoreal-kitchen.png: 99.1 % against its corner colour), so a photoreal image has no upper bound.
+    hi = 1.0 if kind == 'photoreal' else 0.99
+    if not (lo <= frac <= hi) or sd <= 2:
+        fail(f"{rel} renders non-blank: {frac * 100:.1f} % foreground ({lo * 100:g}..{hi * 100:g} %), luma sd {sd:.2f} (> 2)")
     kinds.setdefault(im.get('kind'), []).append(im)
     total += os.path.getsize(f)
 for k, n in NEED.items():

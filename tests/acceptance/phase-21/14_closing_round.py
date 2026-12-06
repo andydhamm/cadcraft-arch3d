@@ -440,10 +440,10 @@ look = lambda n: cam[n].get('look') if isinstance(cam[n].get('look'), dict) else
 if pv_xy(cam['Front'].get('eye'), 'Front eye')[1] != -24.0 or cam['Front'].get('eyeHeight') != 4.5:
     fail(f"(5) Front stands back at y = -24, 4.5 m up: {cam['Front'].get('eye')}, {cam['Front'].get('eyeHeight')}")
 d = look('dusk')
-if (d.get('sun') or {}).get('angle') != 'dusk' or d.get('lightSet') != 'Evening' or d.get('exposure') != {"ev100": 8.0} \
+if (d.get('sun') or {}).get('angle') != 'dusk' or d.get('lightSet') != 'Evening' or d.get('exposure') != {"ev100": 3.0} \
         or d.get('technique') != 'path' or (d.get('backdrop') or {}).get('kind') != 'sky' \
         or pv_xy(cam['dusk'].get('eye'), 'dusk eye') != (16.0, -12.0):
-    fail(f"(5) dusk: path-traced at EV100 8 under the sky at the dusk sun angle with the Evening lights, from "
+    fail(f"(5) dusk: path-traced at EV100 3 under the sky at the dusk sun angle with the Evening lights, from "
          f"(16, -12): {json.dumps(cam['dusk'])[:500]}")
 nb = look('noon-hdri').get('backdrop') or {}
 if look('noon-hdri').get('technique') != 'path' or nb.get('kind') != 'hdri' or nb.get('image') != "polyhaven:kloofendal-puresky":
@@ -451,8 +451,8 @@ if look('noon-hdri').get('technique') != 'path' or nb.get('kind') != 'hdri' or n
 if cam['overview'].get('kind') != 'overview' or look('overview').get('cutaway') is not True:
     fail(f"(5) overview: a cutaway overview: {json.dumps(cam['overview'])[:300]}")
 angles = {a.get('name'): a for a in insp.get('sunAngles') or [] if isinstance(a, dict)}
-if 'noon' not in angles or 'dusk' not in angles or abs(num(angles['dusk'].get('sunElevation'), 'dusk elevation') + 3.0) > 1e-9:
-    fail(f"(5) the sun angles noon and dusk (3 degrees under the horizon): {angles}")
+if 'noon' not in angles or 'dusk' not in angles or abs(num(angles['dusk'].get('sunElevation'), 'dusk elevation') + 5.0) > 1e-9:
+    fail(f"(5) the sun angles noon and dusk (5 degrees under the horizon): {angles}")
 lights = objects_named(insp, 'lights', 'lights')
 if sum(1 for l in lights if l.get('kind') == 'strip') != 3:
     fail(f"(5) three strip lights: {[l.get('id') for l in lights if l.get('kind') == 'strip']}")
