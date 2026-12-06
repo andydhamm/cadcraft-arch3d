@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import tempfile
 import hashlib
 import json
 import os
@@ -25,6 +26,10 @@ ELECTRICAL_LEVELS = ['Lower', 'Main']
 PHOTO_CAMERA_NAMES = ['Kitchen-photo', 'Living-photo', 'Dusk-photo']
 PHOTO_FOLDERS = ('kitchen', 'living', 'dusk')
 PHOTO_KINDS = ('ladder', 'photoreal')
+# Sheet images for the gallery are plotted at screen resolution through a device of their own: the built-in PNG device
+# plots at 300 dpi, 7746 x 5164 px for an ARCH D sheet (2026-12-06). `main` makes the device in a settings folder of its
+# own, so the user's plotters are not touched.
+SHEET_DEVICE, SHEET_DPI = 'Gallery PNG', 72
 PHOTO_SCRIPT_NAME = 'phase-22-showcase.json'
 PHOTO_SCRIPT = os.path.join(ROOT, 'docs', 'arch3d', 'showcase', PHOTO_SCRIPT_NAME)
 TILE_W, BAND = 320, 12
@@ -61,14 +66,19 @@ class Runner:
     def __init__(self, base, dxf):
         self.base, self.dxf = base, dxf
 
-    def run(self, step, cmds, file=True, extra=(), allow_refusal=False):
-        """One cadcraft-cli run. Returns (replies, error_lines); a refusal fails the step unless allowed."""
+    def run(self, step, cmds, file=True, extra=(), allow_refusal=False, env_extra=None, first=False):
+        """One cadcraft-cli run. Returns (replies, error_lines); a refusal fails the step unless allowed. `extra`
+        arguments follow the commands, or come before them with `first` (steps run in command-line order)."""
         args = self.base + ['run'] + ([self.dxf] if file else ['--metric'])
+        if first:
+            args += list(extra)
         for c in cmds:
             args += ['--cmd', c]
-        args += list(extra)
+        if not first:
+            args += list(extra)
         env = dict(os.environ)
         env.setdefault('CADCRAFT_RENDER_ADAPTER', 'fallback')
+        env.update(env_extra or {})
         try:
             p = subprocess.run(args, capture_output=True, text=True, env=env, cwd=ROOT)
         except OSError as e:
@@ -311,8 +321,21 @@ def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=Fa
     for sh in sheets:
         if isinstance(sh, dict) and isinstance(sh.get('number'), str) and isinstance(sh.get('layout'), str):
             f = file_name('sheet', sh['number'], '.png')
-            add(f, 'sheet', sh['number'], [('plot', {'layout': sh['layout'], 'device': 'CADCraft PNG', 'path': f})])
+            add(f, 'sheet', sh['number'], [('plot', {'layout': sh['layout'], 'device': SHEET_DEVICE, 'path': f})])
     return rows
+
+
+def set_plot_run(rows):
+    """The one cadcraft-cli run that plots the drawing set: (run arguments, commands). It replays the set's scripts
+    (the `set.dxf` row's arguments without the save), makes the gallery's PNG device and plots the PDF and every
+    sheet. A sheet's camera image is held by the session that rendered it, not by the saved DXF, so a sheet plotted
+    from set.dxf shows an empty frame where the render belongs (2026-12-06). ([], []) without a drawing set."""
+    replay = next((r[3] for r in rows if r[0] == 'set.dxf' and r[1] == 'replay'), None)
+    plots = [c for r in rows if r[1] in ('drawingset', 'sheet') for c in r[3]]
+    if replay is None or not plots:
+        return [], []
+    device = ('plottermanager', {'action': 'new', 'name': SHEET_DEVICE, 'from': 'CADCraft PNG', 'resolution': SHEET_DPI})
+    return list(replay[:replay.index('--save')]), [device] + plots
 
 
 def manifest(images, exports, skipped, script_sha256, set_scripts, drawing_set,
@@ -426,7 +449,13 @@ def main(argv):
         for lv in ELECTRICAL_LEVELS:
             if lv not in {l['name'] for l in levels}:
                 raise Step(f'electrical {lv}', 'no such level')
-        for file, kind, view, commands in plan(levels, views, sheets, not skip_set, size=(w, h), spp=a.spp, with_photo=photo):
+        rows = plan(levels, views, sheets, not skip_set, size=(w, h), spp=a.spp, with_photo=photo)
+        plot_args, plot_cmds = set_plot_run(rows)
+        if plot_cmds:
+            with tempfile.TemporaryDirectory() as settings:
+                r.run('plot the drawing set', [resolve(c) for c in plot_cmds], file=False, extra=plot_args, first=True,
+                      env_extra={'XDG_CONFIG_HOME': settings})
+        for file, kind, view, commands in rows:
             if kind == 'replay':
                 continue
             if kind in ('elevation', 'section') and view not in names:
@@ -451,7 +480,9 @@ def main(argv):
                 runner = rs
             else:
                 runner = r
-            _, errs = runner.run(f'{kind} {view}', [resolve(c) for c in commands], allow_refusal=(kind == 'technical'))
+            errs = []
+            if kind not in ('sheet', 'drawingset'):                 # those two were plotted above, in one run
+                _, errs = runner.run(f'{kind} {view}', [resolve(c) for c in commands], allow_refusal=(kind == 'technical'))
             if kind == 'technical' and errs:
                 if not any('not available yet' in e for e in errs):
                     raise Step('technical', ' | '.join(errs[:3]))

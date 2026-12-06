@@ -39,6 +39,28 @@ def files(rows):
 
 
 class RenderAll(unittest.TestCase):
+    def test_sheets_plot_through_the_gallery_device_at_screen_resolution(self):
+        """12-06: the sheet images were 7746 x 5164 px (the built-in PNG device's 300 dpi on ARCH D)."""
+        rows = [r for r in ra.plan(LEVELS, VIEWS, SHEETS, True) if r[1] == 'sheet']
+        self.assertEqual(len(rows), len(NUMBERS))
+        for _f, _k, _v, commands in rows:
+            self.assertEqual([c[0] for c in commands], ['plot'])
+            self.assertEqual(commands[0][1]['device'], ra.SHEET_DEVICE)
+        self.assertLessEqual(ra.SHEET_DPI, 100)
+
+    def test_the_drawing_set_is_plotted_in_the_run_that_replays_it(self):
+        """12-06: a sheet's camera image lives in the session, not in the saved DXF, so sheets plotted from set.dxf
+        showed an empty frame on the cover. One run replays the scripts, makes the device and plots everything."""
+        rows = ra.plan(LEVELS, VIEWS, SHEETS, True)
+        args, commands = ra.set_plot_run(rows)
+        replay = next(r[3] for r in rows if r[0] == 'set.dxf')
+        self.assertEqual(args, replay[:replay.index('--save')], 'the same scripts, nothing saved')
+        self.assertEqual(commands[0], ('plottermanager', {'action': 'new', 'name': ra.SHEET_DEVICE, 'from': 'CADCraft PNG',
+                                                         'resolution': ra.SHEET_DPI}))
+        paths = [c[1]['path'] for c in commands[1:]]
+        self.assertEqual(paths, ['drawing-set.pdf'] + [f'sheet-{n.lower()}.png' for n in NUMBERS])
+        self.assertEqual(ra.set_plot_run(ra.plan(LEVELS, VIEWS, SHEETS, False)), ([], []))
+
     def test_plan_lists_every_gallery_step(self):
         got = files(ra.plan(LEVELS, VIEWS, SHEETS, True))
         self.assertEqual(len(got), len(set(got)), 'each file once')
@@ -141,8 +163,8 @@ class RenderAll(unittest.TestCase):
         # Leading dot in name does not leak into the file name
         f = ra.file_name('plan', '.hidden', '.png')
         self.assertFalse(f.startswith('.'))
-        # Prefix and suffix consume most of the 80-char budget
-        prefix = 'p' * 75
+        # Prefix and suffix consume most of the 80-char budget (75 left no room for the hyphen, one character and '.png')
+        prefix = 'p' * 74
         f = ra.file_name(prefix, 'name', '.png')
         self.assertLessEqual(len(f), 80)
 
@@ -320,9 +342,10 @@ class RenderAll(unittest.TestCase):
         rows = ra.plan(LEVELS, VIEWS, SHEETS, True)
         names = [r[0] for r in rows]
         self.assertEqual(len(names), len(set(names)), 'every file name in the plan is unique')
-        # Specifically check that no -2 suffix appears (would indicate a collision)
+        # Specifically check that no -2 suffix appears (would indicate a collision); a sheet number ends in digits too
         for n in names:
-            self.assertFalse(re.search(r'-\d+\.\w+$', n), f'unexpected dedup suffix in {n}')
+            if not n.startswith('sheet-'):
+                self.assertFalse(re.search(r'-\d+\.\w+$', n), f'unexpected dedup suffix in {n}')
 
     def test_plan_lists_ladders_and_photoreal_finals(self):
         rows = ra.plan(LEVELS, VIEWS, SHEETS, True, with_photo=True)

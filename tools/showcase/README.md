@@ -40,7 +40,7 @@ It replays `bilevel.json` into `DIR/bilevel.dxf`, writes the house images from i
 | `planview-<level>-rcp.png` (reflected ceiling) | `rcp` |
 | `planview-roof.png`, `planview-site.png` | `roofplan`, `siteplan` |
 | `interior-<view name>.png` for every interior elevation | `interior` |
-| `sheet-<sheet number>.png` for every sheet, in sheet order (`plot` of the sheet's layout to PNG) | `sheet` |
+| `sheet-<sheet number>.png` for every sheet, in sheet order (`plot` of the sheet's layout to PNG at 72 dpi, 2592 x 1728 px for ARCH D, in the run that replays the set so a sheet's camera image is there) | `sheet` |
 | `drawing-set.pdf` (`plot {"sheets": "all"}`) | `drawingSet` in the manifest, not an image |
 | `set.dxf` | the replayed drawing set (input to the steps above) |
 | `manifest.json`, `contact-sheet.png` | index, and a grid of every image at 320 px wide |
