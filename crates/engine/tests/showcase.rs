@@ -1307,8 +1307,12 @@ fn the_showcase_has_its_phase19_look_cameras() {
     let dusk = look("dusk");
     assert_eq!(dusk.pointer("/sun/angle").and_then(|v| v.as_str()), Some("dusk"), "{dusk}");
     assert_eq!(strd(&dusk, "lightSet", ""), "Evening");
-    assert_eq!(dusk.pointer("/exposure/ev100").and_then(|v| v.as_f64()), Some(8.0), "{dusk}");
-    assert_eq!(strd(&dusk, "technique", ""), "path", "the dusk camera path-traces (its fixed EV100 4 raster washed the sky out): {dusk}");
+    assert_eq!(dusk.pointer("/exposure/ev100").and_then(|v| v.as_f64()), Some(3.0), "{dusk}");
+    assert_eq!(
+        strd(&dusk, "technique", ""),
+        "path",
+        "the dusk camera path-traces (-5 degrees at EV100 3 since 12-06: at -3 and EV100 8 two front windows were black): {dusk}"
+    );
     assert_eq!(dusk.pointer("/backdrop/kind").and_then(|v| v.as_str()), Some("sky"), "{dusk}");
     let d = cam("dusk");
     assert_eq!(xy(&d, "eye"), Some((16.0, -12.0)), "the dusk camera frames the south windows: {d}");
@@ -1324,7 +1328,7 @@ fn the_showcase_has_its_phase19_look_cameras() {
 
     let angles = house_rows("sunAngles");
     let dusk_angle = angles.iter().find(|a| strd(a, "name", "") == "dusk").expect("sun angle `dusk`");
-    assert!((num(dusk_angle, "sunElevation") + 3.0).abs() < 1e-9, "dusk sun elevation {}", num(dusk_angle, "sunElevation"));
+    assert!((num(dusk_angle, "sunElevation") + 5.0).abs() < 1e-9, "dusk sun elevation {}", num(dusk_angle, "sunElevation"));
     assert!(angles.iter().any(|a| strd(a, "name", "") == "noon"), "sun angle `noon`");
 
     let lights = house_rows("lights");
@@ -1464,7 +1468,7 @@ fn the_showcase_has_phase19_look_cameras() {
     let dusk_look = dusk.get("look").cloned().unwrap_or(Value::Null);
     assert_eq!(dusk_look.pointer("/sun/angle").and_then(|v| v.as_str()), Some("dusk"), "dusk sun angle");
     assert_eq!(strd(&dusk_look, "lightSet", ""), "Evening", "dusk light set");
-    assert_eq!(dusk_look.pointer("/exposure/ev100").and_then(|v| v.as_f64()), Some(8.0), "dusk exposure");
+    assert_eq!(dusk_look.pointer("/exposure/ev100").and_then(|v| v.as_f64()), Some(3.0), "dusk exposure");
     assert_eq!(strd(&dusk_look, "technique", ""), "path", "dusk technique");
 
     // Verify noon-hdri camera settings
