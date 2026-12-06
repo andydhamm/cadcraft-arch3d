@@ -219,16 +219,11 @@ pub fn fit(img: &ImageRgbe, max_w: u32, max_h: u32) -> ImageRgbe {
     ImageRgbe { width: target_w, height: target_h, rgbe: out, ..Default::default() }
 }
 
-/// The ACES display OETF: maps linear HDR luminance to a bounded, filmic
-/// display-linear value in [0, 1].
-fn aces_oetf(t: f64) -> f64 {
+/// A filmic tone curve (the Narkowicz fit to the ACES reference transform): maps scene-linear
+/// values to display-linear [0, 1], with 0.18 landing near 0.27 and highlights rolling off.
+fn aces_filmic(t: f64) -> f64 {
     let t = t.max(0.0);
-    if t == 0.0 {
-        0.0
-    } else {
-        let y = 1.0005 * t.powf(1.0 / 2.0285) - 0.018081;
-        (y * 2.0).clamp(0.0, 1.0)
-    }
+    ((t * (2.51 * t + 0.03)) / (t * (2.43 * t + 0.59) + 0.14)).clamp(0.0, 1.0)
 }
 
 /// The sRGB gamma (OETF) used for the sRGB-encoded display image.
@@ -238,7 +233,7 @@ fn srgb_encode(t: f64) -> f64 {
 }
 
 /// Create a thumbnail from an HDR image. The log-average luminance of the non-black
-/// pixels is exposed to middle grey, an ACES tone curve is applied, and the result
+/// pixels is exposed to middle grey (0.18), a filmic tone curve is applied, and the result
 /// is sRGB-encoded, so the whole image reads as a picture rather than a single
 /// flat colour when a bright sun dominates one pixel.
 pub fn display_image(img: &ImageRgbe, max_side: u32) -> ImageRgba {
@@ -262,7 +257,7 @@ pub fn display_image(img: &ImageRgbe, max_side: u32) -> ImageRgba {
         1.0
     } else {
         let mean = (log_sum / non_black as f64).exp().max(1e-30);
-        (0.5 / mean).clamp(1e-12, 1e6)
+        (0.18 / mean).clamp(1e-12, 1e6)
     };
 
     for px in scaled.rgbe.chunks_exact(4) {
@@ -270,7 +265,7 @@ pub fn display_image(img: &ImageRgbe, max_side: u32) -> ImageRgba {
         let mut out = [0u8; 3];
         for c in 0..3 {
             let t = (linear[c] * exposure).max(0.0);
-            out[c] = (srgb_encode(aces_oetf(t)) * 255.0).round().clamp(0.0, 255.0) as u8;
+            out[c] = (srgb_encode(aces_filmic(t)) * 255.0).round().clamp(0.0, 255.0) as u8;
         }
         rgba.extend_from_slice(&[out[0], out[1], out[2], 255]);
     }
@@ -526,6 +521,27 @@ mod tests {
         let pixels: Vec<[u8; 3]> = thumb.rgba.chunks_exact(4).map(|px| [px[0], px[1], px[2]]).collect();
         let colors: std::collections::HashSet<_> = pixels.iter().clone().collect();
         assert!(colors.len() > 30, "sample HDRI has only {} distinct colours", colors.len());
+    }
+
+    #[test]
+    fn display_image_of_the_sample_hdri_is_not_washed_out() {
+        let path =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/library/sample/hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr");
+        let img = read_hdr(&std::fs::read(path).expect("sample HDR should exist")).expect("sample HDR should decode");
+        let thumb = display_image(&img, 256);
+        let n = (thumb.width * thumb.height) as f64;
+        let white = thumb.rgba.chunks_exact(4).filter(|px| px[0] >= 250 && px[1] >= 250 && px[2] >= 250).count() as f64;
+        let mean = thumb.rgba.chunks_exact(4).map(|px| (px[0] as f64 + px[1] as f64 + px[2] as f64) / 3.0).sum::<f64>() / n;
+        assert!(white / n < 0.05, "{:.0} % of the sky picture is white", 100.0 * white / n);
+        assert!((70.0..=180.0).contains(&mean), "mean level {mean:.0} is not a mid-toned picture");
+    }
+
+    #[test]
+    fn display_image_shows_middle_grey_as_middle_grey() {
+        // A uniform image is its own log average: it must come out mid-toned, not white.
+        let rgbe: Vec<u8> = (0..64).flat_map(|_| encode_linear_to_rgbe([3.0, 3.0, 3.0])).collect();
+        let thumb = display_image(&ImageRgbe { width: 8, height: 8, rgbe, ..Default::default() }, 8);
+        assert!((90..=150).contains(&thumb.rgba[0]), "uniform image shown at level {}", thumb.rgba[0]);
     }
 
     #[test]
