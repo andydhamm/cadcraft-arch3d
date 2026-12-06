@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-06 12:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-06 12:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Phase 23 — 55 of 56 segments merged**
+**Phase 23 of 23: Phase 23 — 56 of 56 segments merged**
 
-14,842 workspace tests passing at the last merge · 1548 segments merged in all · 0 of 15 seats working
+14,890 workspace tests passing at the last merge · 1549 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,20 +33,18 @@ Updated 2026-12-06 12:00 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Phase 23 | pending | — | 236.9 h so far · expected done Dec 06 16:48–Dec 29 20:29 UTC |
+| 23 | Phase 23 | pending | — | 237.1 h so far · expected done Dec 06 12:15–Dec 14 05:55 UTC |
 
 ## Phase 23 segments
 
-55 merged, 2 abandoned, 1 merging
+56 merged, 2 abandoned
 
-| Segment | What | State | Seat |
-|---|---|---|---|
-| `upstream-sync-787864e05` | merge upstream upstream/main up to 787864e05 (41 commits) | merging | claude-sonnet-b |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 06 12:00 | `upstream-sync-787864e05` | merged | 14,890 pass | claude-sonnet-b |
 | Dec 06 10:37 | `upstream-sync-2b392c34d` | merged | 14,842 pass | bonsai-a |
 | Dec 05 15:37 | `upstream-sync-0fcbe92a4` | merged | 14,836 pass | claude-sonnet-d |
 | Dec 04 06:09 | `upstream-sync-c870f8390` | merged | 14,736 pass | claude-sonnet-a |
@@ -58,7 +56,6 @@ Updated 2026-12-06 12:00 UTC. This page and the card in the README are regenerat
 | Dec 03 11:39 | `upstream-sync-c974978fc` | merged | 14,490 pass | mai-flash |
 | Dec 03 10:09 | `upstream-sync-6295b6093` | merged | 14,469 pass | darwin-ws3 |
 | Dec 02 21:10 | `upstream-sync-9d2d4085d` | merged | 14,450 pass | claude-sonnet-b |
-| Dec 02 19:51 | `upstream-sync-8e329e42b` | merged | 14,450 pass | tturbo-mac2 |
 
 ## Seats active in the last hour
 
