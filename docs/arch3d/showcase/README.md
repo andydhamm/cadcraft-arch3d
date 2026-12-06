@@ -54,7 +54,7 @@ The Main level carries the casework (base and wall cabinets with bar pulls in th
 
 The script saves seven cameras: Front, Back, Kitchen and Living for the plan-style views, and **dusk**, **noon-hdri** and **overview**, each with its own look:
 
-- **dusk** — the `dusk` sun angle (azimuth 300°, elevation -3°), a sky backdrop and the light set Evening: the windows and the LED strips are lit.
+- **dusk** — the `dusk` sun angle (azimuth 300°, elevation -5°) exposed at EV100 3, a sky backdrop and the light set Evening: the windows and the LED strips are lit.
 - **noon-hdri** — the `noon` sun angle (21 June, solar noon), the `polyhaven:kloofendal-puresky` HDRI backdrop and the light set Day; its technique path-traces by itself.
 - **overview** — a cutaway overview of the Main level under the noon sun.
 
@@ -64,7 +64,7 @@ The script saves seven cameras: Front, Back, Kitchen and Living for the plan-sty
 |---|---|---|
 | **Kitchen-photo** | the pose of `Kitchen` | Panini 0.7, noon sun, light set Day, auto exposure |
 | **Living-photo** | the pose of `Living` | Panini 0.7, aperture f/8, focus 6.0 m, noon sun, light set Day |
-| **Dusk-photo** | the exterior pose of `dusk` | shift 0.15, dusk sun, sky on, light set Evening, EV100 8 |
+| **Dusk-photo** | the exterior pose of `dusk` | shift 0.15, dusk sun, sky on, light set Evening, EV100 3 |
 
 ### Realism ladders
 
