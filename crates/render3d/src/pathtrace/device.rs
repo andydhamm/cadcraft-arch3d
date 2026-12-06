@@ -32,12 +32,28 @@ pub struct ComputeGpu {
     /// binary dispatches the same few entries hundreds of times; building one for each call made
     /// the software adapter spend about 45 s a call (2026-11-24: the crate's tests ran over an hour).
     pub(crate) entry_pipelines: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, wgpu::ComputePipeline>>>,
+    /// The ray-query kernel's pipelines, built on first use and shared by every clone
+    /// (`RqPtPipelines::shared`); as `pipelines`, for a device with ray queries.
+    pub(crate) rq_pipelines: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<super::shaders::RqPtPipelines>>>>,
+    /// As `entry_pipelines`, for the entries `run_entry_rq` built from the ray-query kernel module.
+    pub(crate) rq_entry_pipelines: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, wgpu::ComputePipeline>>>,
 }
 
 impl ComputeGpu {
     /// Builds a compute device description from the concrete adapter state.
     pub fn new(device: wgpu::Device, queue: wgpu::Queue, info: DeviceInfo, ray_query: bool, pipeline_cache: bool, adapter_key: String) -> Self {
-        Self { device, queue, info, ray_query, pipeline_cache, adapter_key, pipelines: Default::default(), entry_pipelines: Default::default() }
+        Self {
+            device,
+            queue,
+            info,
+            ray_query,
+            pipeline_cache,
+            adapter_key,
+            pipelines: Default::default(),
+            entry_pipelines: Default::default(),
+            rq_pipelines: Default::default(),
+            rq_entry_pipelines: Default::default(),
+        }
     }
 }
 

@@ -5,7 +5,7 @@
 
 use super::device::ComputeGpu;
 use super::scene_gpu::{FRAME_FURNACE, FRAME_SUN, GpuFrame, GpuMaterial, GpuProbe, GpuScene, build_gpu_scene, material_for};
-use super::shaders::{PtPipelines, kernel_source};
+use super::shaders::PtPipelines;
 use super::spec_albedo::{spec_albedo_lookup, spec_albedo_table};
 use super::tracer::{run_entry, upload_scene};
 use super::{Furnace, luminance};
@@ -216,23 +216,9 @@ fn trace_accumulates_luminance_squares_after_the_colours() {
         ..camera_frame([2.0, 2.0, 1.2], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0])
     };
     let pipelines = PtPipelines::shared(&gpu, None).unwrap();
-    let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("pt test kernel"),
-        source: wgpu::ShaderSource::Wgsl(kernel_source().into()),
-    });
-    let layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("pt test"),
-        bind_group_layouts: &[Some(&pipelines.kernel_layout)],
-        immediate_size: 0,
-    });
-    let pipeline = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("trace_main"),
-        layout: Some(&layout),
-        module: &module,
-        entry_point: Some("trace_main"),
-        compilation_options: Default::default(),
-        cache: None,
-    });
+    // The device's own `trace_main` pipeline: the same kernel source, entry point and layout as one
+    // built here, without compiling the kernel again.
+    let pipeline = &pipelines.trace;
     let frame_buf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("sq frame"),
         contents: bytemuck::bytes_of(&frame),
@@ -273,7 +259,7 @@ fn trace_accumulates_luminance_squares_after_the_colours() {
     let mut enc = d.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("sq trace") });
     {
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("trace_main"), timestamp_writes: None });
-        pass.set_pipeline(&pipeline);
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &bind, &[]);
         pass.dispatch_workgroups(1, 1, 1);
     }
@@ -686,21 +672,9 @@ fn run_with_aov(gpu: &ComputeGpu, scene: &GpuScene, frame: &GpuFrame) -> Vec<[f3
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let module =
-        d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("aov kernel"), source: wgpu::ShaderSource::Wgsl(kernel_source().into()) });
-    let layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("aov"),
-        bind_group_layouts: &[Some(&pipelines.kernel_layout)],
-        immediate_size: 0,
-    });
-    let pipeline = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("trace_main"),
-        layout: Some(&layout),
-        module: &module,
-        entry_point: Some("trace_main"),
-        compilation_options: Default::default(),
-        cache: None,
-    });
+    // The device's own `trace_main` pipeline: the same kernel source, entry point and layout as one
+    // built here, without compiling the kernel again.
+    let pipeline = &pipelines.trace;
     let bind = d.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("aov"),
         layout: &pipelines.kernel_layout,
@@ -719,7 +693,7 @@ fn run_with_aov(gpu: &ComputeGpu, scene: &GpuScene, frame: &GpuFrame) -> Vec<[f3
     let mut enc = d.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("aov") });
     {
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("aov"), timestamp_writes: None });
-        pass.set_pipeline(&pipeline);
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &bind, &[]);
         pass.dispatch_workgroups(1, 1, 1);
     }

@@ -86,6 +86,7 @@ pub struct PtPipelines {
 
 /// The ray-query kernel pipelines. Built only when the device supports ray queries; the layout
 /// takes the same group-0 kernel layout plus group 1 (the TLAS).
+#[derive(Debug)]
 pub struct RqPtPipelines {
     /// The two-group layout shared by all rq pipelines (group 0 = kernel buffers, group 1 = TLAS).
     pub rq_pipeline_layout: wgpu::PipelineLayout,
@@ -188,6 +189,24 @@ impl PtPipelines {
     }
 }
 
+impl RqPtPipelines {
+    /// The ray-query pipelines of `gpu`: built on the first call and kept with the device (and its
+    /// clones), as [`PtPipelines::shared`]. A build that fails is not kept, so every call reports it.
+    ///
+    /// Operator 2026-12-06: each ray-traced still and each `run_entry_rq` call compiled the
+    /// ray-query kernel three times over; on the software adapter that was the bulk of the time of
+    /// every test on that path.
+    pub fn shared(gpu: &ComputeGpu, cache: Option<&wgpu::PipelineCache>) -> Result<std::sync::Arc<RqPtPipelines>, String> {
+        let mut slot = gpu.rq_pipelines.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(built) = slot.as_ref() {
+            return Ok(built.clone());
+        }
+        let built = std::sync::Arc::new(build_rq_pipelines(gpu, cache)?);
+        *slot = Some(built.clone());
+        Ok(built)
+    }
+}
+
 /// Build the ray-query kernel pipelines on `gpu`. `Err` carries the first validation error.
 pub fn build_rq_pipelines(gpu: &ComputeGpu, cache: Option<&wgpu::PipelineCache>) -> Result<RqPtPipelines, String> {
     let device = &gpu.device;
@@ -237,7 +256,9 @@ mod tests {
             eprintln!("SKIP: no compute device");
             return;
         };
-        if let Err(e) = PtPipelines::new(&gpu, None) {
+        // The device's one build: a build that fails is returned (and not kept), so this still fails
+        // on WGSL that does not compile, without compiling the kernel a second time.
+        if let Err(e) = PtPipelines::shared(&gpu, None) {
             assert!(false, "the path tracer's WGSL must compile: {e}");
         }
     }
@@ -299,11 +320,11 @@ mod tests {
             eprintln!("SKIP: no compute device");
             return;
         };
-        if let Err(e) = PtPipelines::new(&gpu, None) {
+        if let Err(e) = PtPipelines::shared(&gpu, None) {
             assert!(false, "the kernel with the hook files must compile: {e}");
         }
         if gpu.ray_query {
-            if let Err(e) = build_rq_pipelines(&gpu, None) {
+            if let Err(e) = RqPtPipelines::shared(&gpu, None) {
                 assert!(false, "the ray-query kernel with the hook files must compile: {e}");
             }
         }

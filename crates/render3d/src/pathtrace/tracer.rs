@@ -10,7 +10,7 @@ use super::scene_gpu::{
     FRAME_CLIP, FRAME_FURNACE, FRAME_GROUND, FRAME_MOON, FRAME_SKY, FRAME_SUN, FRAME_SUN_NO_SHADOW, GpuFrame, GpuProbe, GpuScene, MAX_GPU_TRIANGLES,
     PHOTO_ADAPTIVE, PHOTO_CLAMP, build_gpu_scene,
 };
-use super::shaders::{PtPipelines, RqPtPipelines, build_rq_pipelines};
+use super::shaders::{PtPipelines, RqPtPipelines};
 use super::{DAY_EXPOSURE, Exposure, MAX_SNAPSHOTS, MAX_SPP, SKY_HORIZON_NITS, SKY_ZENITH_NITS};
 use super::{PathOptions, PathStats, PathStatus};
 use crate::camera::Camera;
@@ -45,7 +45,7 @@ pub struct PathTracer {
     probes_buf: wgpu::Buffer,
     pipelines: std::sync::Arc<PtPipelines>,
     rq_build: Option<RqBuild>,
-    rq_pipelines: Option<RqPtPipelines>,
+    rq_pipelines: Option<std::sync::Arc<RqPtPipelines>>,
     spp_done: u32,
     snapshot_idx: usize,
     backdrop: Option<Backdrop>,
@@ -203,7 +203,7 @@ impl PathTracer {
         let rq_build = if opts.rt && gpu.ray_query { RqBuild::build(gpu, &gpu_scene) } else { None };
         // A ray-query kernel that does not build renders the compute path, and says why (rt_error): until
         // 2026-11-03 `.ok()` dropped the error and the kernel had never compiled on any adapter.
-        let (rq_pipelines, rt_error) = match rq_build.as_ref().map(|_| build_rq_pipelines(gpu, cache)) {
+        let (rq_pipelines, rt_error) = match rq_build.as_ref().map(|_| RqPtPipelines::shared(gpu, cache)) {
             Some(Ok(p)) => (Some(p), None),
             Some(Err(e)) => (None, Some(e)),
             None => (None, None),
@@ -1182,7 +1182,8 @@ pub fn upload_scene(gpu: &ComputeGpu, scene: &GpuScene) -> SceneBuffers {
 /// Dispatch the kernel module's `entry` (a `@workgroup_size(64)` entry over `frame.probe_count`
 /// probes, e.g. `traverse_test_main`, `irradiance_main`, or a test entry a segment adds) once with
 /// `frame` and `probes`, and read back `accum[0..probes.len()]` (zeroed before the dispatch).
-/// The entry's pipeline is built on the first call and kept on the device (`ComputeGpu::entry_pipelines`).
+/// The entry's pipeline is built on the first call and kept on the device (`ComputeGpu::entry_pipelines`;
+/// `rq_entry_pipelines` for [`run_entry_rq`]).
 pub fn run_entry(gpu: &ComputeGpu, buffers: &SceneBuffers, entry: &str, frame: &GpuFrame, probes: &[GpuProbe]) -> Result<Vec<[f32; 4]>, String> {
     run_entry_on(gpu, buffers, entry, frame, probes, None)
 }
@@ -1218,15 +1219,16 @@ fn run_entry_on(
     let rq = match rq_scene {
         Some(scene) => {
             let build = RqBuild::build(gpu, scene).ok_or("no acceleration structure for this scene (empty, or no ray queries)")?;
-            Some((build, build_rq_pipelines(gpu, None)?))
+            Some((build, RqPtPipelines::shared(gpu, None)?))
         }
         None => None,
     };
     let kernel_layout = rq.as_ref().map_or(&pipelines.kernel_layout, |(_, p)| &p.kernel_bind_group_layout);
-    // An entry of the plain kernel is built once per device and kept after a dispatch that raised no
-    // validation error. The ray-query kernel's are built per call (few tests; its layouts belong to
-    // the call's `build_rq_pipelines`).
-    let kept = if rq.is_none() { gpu.entry_pipelines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(entry).cloned() } else { None };
+    // An entry is built once per device and kept after a dispatch that raised no validation error:
+    // the plain kernel's and the ray-query kernel's each in their own map (the ray-query layouts are
+    // the device's shared ones, so a kept pipeline fits every later call's bind groups).
+    let kept_entries = if rq.is_some() { &gpu.rq_entry_pipelines } else { &gpu.entry_pipelines };
+    let kept = kept_entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(entry).cloned();
     let fresh = kept.is_none();
     let pipeline = match kept {
         Some(p) => p,
@@ -1310,8 +1312,8 @@ fn run_entry_on(
     if let Some(e) = futures::executor::block_on(scope.pop()) {
         return Err(e.to_string());
     }
-    if fresh && rq.is_none() {
-        gpu.entry_pipelines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(entry.to_string(), pipeline.clone());
+    if fresh {
+        kept_entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(entry.to_string(), pipeline.clone());
     }
     let slice = read.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1925,7 +1927,9 @@ mod tests {
             eprintln!("SKIP: the software adapter offers no ray queries ({})", gpu.info.name);
             return;
         }
-        if let Err(e) = super::super::shaders::build_rq_pipelines(&gpu, None) {
+        // The device's one build: a failed build is returned and never kept, so this still fails when
+        // the ray-query kernel does not compile.
+        if let Err(e) = super::super::shaders::RqPtPipelines::shared(&gpu, None) {
             panic!("the ray-query pipelines must build: {e}");
         }
     }
