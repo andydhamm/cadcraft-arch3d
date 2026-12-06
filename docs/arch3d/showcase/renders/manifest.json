@@ -111,6 +111,21 @@
       "view": "overview"
     },
     {
+      "file": "photoreal-kitchen.png",
+      "kind": "photoreal",
+      "view": "Kitchen-photo"
+    },
+    {
+      "file": "photoreal-living.png",
+      "kind": "photoreal",
+      "view": "Living-photo"
+    },
+    {
+      "file": "photoreal-dusk.png",
+      "kind": "photoreal",
+      "view": "Dusk-photo"
+    },
+    {
       "file": "planview-lower-floor.png",
       "kind": "planview",
       "view": "Lower Floor Plan"
@@ -238,11 +253,22 @@
   },
   "contactSheet": "contact-sheet.png",
   "technicalSkipped": false,
-  "scriptSha256": "668349fe42a13ecf098149c5537adc486912d6788b9bfd06ecd9b2f7e699b45a",
+  "scriptSha256": "a3429305bf0fea5bcf56700a638ceafd44165394fb10b252c6ec19357556da0f",
   "setScripts": {
     "phase-20-showcase.json": "16ec1544e4d45ae7ea80a22c71ed80d1fa0bf28d5f4caec2e103be6037789a79",
     "phase-21-showcase.json": "f2b32dec3e48be2cddaebfd42bab54a6998678115358556c482644225ec8aa34"
   },
   "drawingSet": "drawing-set.pdf",
+  "photoScript": "4778fd027654120e314d54f3b0319d3a2f4ed4f711a2aa4273141795530eea92",
+  "ladders": [
+    "ladder-kitchen",
+    "ladder-living",
+    "ladder-dusk"
+  ],
+  "photoreal": [
+    "photoreal-kitchen.png",
+    "photoreal-living.png",
+    "photoreal-dusk.png"
+  ],
   "sheetImages": true
 }
