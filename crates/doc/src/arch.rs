@@ -268,6 +268,9 @@ pub const MAX_VIEW_LINES: usize = 200_000;
 pub const MAX_HDR_IMAGES: usize = 4;
 /// Maximum size of the raw RGBE payload a drawing keeps, in bytes.
 pub const MAX_HDR_BYTES: usize = 8 * 1024 * 1024;
+/// The most base64 text a drawing keeps for its sheets' camera images, all together (24 MiB of PNG files). The
+/// architectural record is refused whole past 64 MiB, so an image over this budget is left out, never stored.
+pub const MAX_SHEET_IMAGE_TEXT: usize = 32 * 1024 * 1024;
 
 /// The synthetic proxy handle for an architectural view.
 pub fn view_handle(id: ArchId) -> Handle {
@@ -2013,6 +2016,10 @@ pub struct ArchModel {
     /// HDR environment images keyed by library item id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub hdr_images: std::collections::BTreeMap<String, ImageRgbe>,
+    /// The rendered images of sheets' camera views, by image path: each a PNG file as base64 text. An image on a
+    /// sheet names a file; these have none, so the drawing carries them ([`MAX_SHEET_IMAGE_TEXT`] in all).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub sheet_images: std::collections::BTreeMap<String, String>,
     /// Paint by surface key.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub paints: std::collections::BTreeMap<String, Paint>,
@@ -2111,6 +2118,7 @@ impl Default for ArchModel {
             symbols: Default::default(),
             images: Default::default(),
             hdr_images: Default::default(),
+            sheet_images: Default::default(),
             paints: Default::default(),
             backdrop: None,
             look: Look::default(),
@@ -2244,6 +2252,7 @@ impl ArchModel {
             && self.symbols.is_empty()
             && self.images.is_empty()
             && self.hdr_images.is_empty()
+            && self.sheet_images.is_empty()
             && self.paints.is_empty()
             && self.backdrop.is_none()
             && self.look.is_default()
@@ -2742,6 +2751,19 @@ impl ArchModel {
         } else {
             false
         }
+    }
+
+    /// Store `png` (base64 text) as the sheet camera image at `path`, after dropping the stored images whose path
+    /// `in_use` does not hold. False, and nothing stored for `path`, when it would pass [`MAX_SHEET_IMAGE_TEXT`].
+    pub fn store_sheet_image(&mut self, path: &str, png: String, in_use: &std::collections::BTreeSet<String>) -> bool {
+        self.sheet_images.remove(path);
+        self.sheet_images.retain(|key, _| in_use.contains(key));
+        let held: usize = self.sheet_images.values().map(String::len).sum();
+        if held.saturating_add(png.len()) > MAX_SHEET_IMAGE_TEXT {
+            return false;
+        }
+        self.sheet_images.insert(path.to_string(), png);
+        true
     }
 
     /// Keep only the HDR backdrop images still referenced by the current scene while enforcing

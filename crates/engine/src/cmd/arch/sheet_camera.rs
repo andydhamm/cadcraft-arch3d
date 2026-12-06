@@ -143,6 +143,15 @@ pub(crate) fn place_camera_image(s: &mut Session, layout: &str, sheet: &str, vie
         set_link(&mut e.common.xdata, LINK_SHEET_IMAGE, sheet_name, view.number);
     })?;
 
+    // The image names a file that does not exist: the drawing carries the PNG, so a reopened sheet shows it.
+    let in_use = crate::cmd::image::image_paths(s.doc()?);
+    if !s.doc_mut()?.arch.store_sheet_image(&image_name, base64_encode(&bytes), &in_use) {
+        s.echo(format!(
+            "Sheet {sheet_name}: the drawing already holds {} MB of sheet images, so this one is not saved with it; make the sheet again after reopening",
+            cadcraft_doc::arch::MAX_SHEET_IMAGE_TEXT / 4 * 3 >> 20
+        ));
+    }
+
     // No record yet while the sheet is being made: `make_sheet` stores the records `apply_views` returns.
     let mut doc = s.doc_mut()?;
     if let Some(sheet) = doc.arch.sheet_mut(sheet_name) {
@@ -208,6 +217,71 @@ pub(crate) mod tests {
         let found = paper.iter().find(|e| read_link(&e.common.xdata) == Some((LINK_SHEET_IMAGE.to_string(), "Cover".to_string(), 1))).unwrap();
         assert!(matches!(found.kind, cadcraft_doc::EntityKind::Image(_)));
         assert_eq!(s.state().unwrap().space, Space::Model);
+    }
+
+    fn cover_with_a_camera_view(s: &mut Session) -> SheetView {
+        s.new_drawing(true);
+        s.state_mut().unwrap().space = Space::Model;
+        let d = s.doc_mut().unwrap();
+        d.arch.sheets.clear();
+        d.layouts.push(cadcraft_doc::Layout::new("Cover", 3));
+        d.arch.sheets.push(Sheet { name: "Cover".into(), number: "1".into(), title: "Cover".into(), ..Sheet::default() });
+        d.arch.set_camera(Camera3d { name: "front".into(), ..Camera3d::default() }).unwrap();
+        let view = SheetView {
+            number: 1,
+            source: SheetSource::Camera { name: "front".into(), width: 200.0, pixels: [200, 100] },
+            ..Default::default()
+        };
+        d.arch.sheet_mut("Cover").unwrap().views.push(view.clone());
+        view
+    }
+
+    #[test]
+    fn camera_image_is_still_there_after_save_and_reopen() {
+        ensure_renderer();
+        let mut s = Session::new();
+        let view = cover_with_a_camera_view(&mut s);
+        place_camera_image(&mut s, "Cover", "Cover", &view).unwrap().unwrap();
+        let shown = s.doc().unwrap().rasters.get("sheet-Cover-1.png").cloned().expect("the image is shown in the session that made it");
+
+        // The saved file, opened in a new session: no `sheet-Cover-1.png` exists on any disk.
+        let back = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
+        let mut s2 = Session::new();
+        let i = s2.open_drawing(back, "reopened.dxf", None);
+        crate::cmd::image::after_open(&mut s2, i);
+        let reopened = s2.doc().unwrap().rasters.get("sheet-Cover-1.png").cloned().expect("the sheet's camera image is lost on reopen");
+        assert_eq!(reopened.rgba(), shown.rgba());
+        assert!(!s2.state().unwrap().is_dirty(), "loading the image is not a change to the drawing");
+    }
+
+    #[test]
+    fn a_remade_camera_image_replaces_the_stored_one_and_orphans_are_dropped() {
+        ensure_renderer();
+        let mut s = Session::new();
+        let view = cover_with_a_camera_view(&mut s);
+        s.doc_mut().unwrap().arch.sheet_images.insert("sheet-Gone-9.png".into(), "AAAA".into());
+        place_camera_image(&mut s, "Cover", "Cover", &view).unwrap().unwrap();
+        let stored: Vec<String> = s.doc().unwrap().arch.sheet_images.keys().cloned().collect();
+        assert_eq!(stored, ["sheet-Cover-1.png"]);
+    }
+
+    #[test]
+    fn a_camera_image_past_the_drawing_budget_is_not_stored() {
+        ensure_renderer();
+        let mut s = Session::new();
+        let view = cover_with_a_camera_view(&mut s);
+        // Another sheet's image, still placed, already fills the budget.
+        let filler = "A".repeat(cadcraft_doc::arch::MAX_SHEET_IMAGE_TEXT);
+        s.doc_mut().unwrap().arch.sheet_images.insert("sheet-Other-1.png".into(), filler);
+        let raster = std::sync::Arc::new(cadcraft_doc::Raster::new(1, 1, vec![0, 0, 0, 255]).unwrap());
+        s.doc_mut().unwrap().rasters.insert("sheet-Other-1.png", raster);
+        let other = cadcraft_doc::Image { path: "sheet-Other-1.png".into(), name: "other".into(), ..Default::default() };
+        s.add_entity(cadcraft_doc::EntityKind::Image(other)).unwrap();
+        place_camera_image(&mut s, "Cover", "Cover", &view).unwrap().unwrap();
+        let arch = &s.doc().unwrap().arch;
+        assert!(arch.sheet_images.contains_key("sheet-Other-1.png"));
+        assert!(!arch.sheet_images.contains_key("sheet-Cover-1.png"), "the budget was passed");
+        assert!(s.doc().unwrap().rasters.get("sheet-Cover-1.png").is_some(), "the image is still shown in this session");
     }
 
     #[test]
