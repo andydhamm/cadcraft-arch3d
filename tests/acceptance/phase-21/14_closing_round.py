@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # The phase-21 closing round, through the CLI.
-# (1) A wall with a window, and a wall with a door, on a level that is not at elevation 0 keep their solid, with the
-#     hole at the opening's own height. The 10 x 8 house (walls 2.7 high) with its one level at 0, at 1.5 and at -1.2:
-#     a 1.2 x 1.2 window (sill 1.0) at x = 6 on the south wall and a 0.9 x 2.1 door at x = 6 on the north wall. At every
-#     elevation E the south wall is solid beside, under and over the window from E to E + 2.7, open from E + 1.0 to
-#     E + 2.2 with the glass at E + 1.6, and whole on both faces away from the window (its GLB mesh has the triangle
-#     count of the wall at elevation 0 and every vertex height moved by E); the north wall is open from E to E + 2.1 at the door and solid
-#     over it. So the same wall's hole stands at another absolute height on each level.
+# (1) A wall with a window and a door, on a level that is not at elevation 0, keeps its solid, with each hole at the
+#     opening's own height. The 10 x 8 house (walls 2.7 high) with its one level at 0, at 1.5 and at -1.2: on the
+#     south wall a 0.9 x 2.1 door at x = 3 and a 1.2 x 1.2 window (sill 1.0) at x = 6. At every elevation E the wall is
+#     solid beside the openings, between them, under and over the window and over the door, from E to E + 2.7; the
+#     window is open from E + 1.0 to E + 2.2 (no wall at its centre, the glass at E + 1.6) although the door notches
+#     the same wall; the doorway is open from E to E + 2.1; the wall is whole on both faces away from the two openings
+#     (its GLB mesh has the triangle count of the wall at elevation 0 and every vertex height moved by E). So the same
+#     wall's holes stand at another absolute height on each level.
 # (2) A wall with both a window and a niche keeps its whole face: on the 26 x 16 house's north wall (the showcase's
 #     window at x = 21 and niche at x = 25.2, in either order) every sample point of the outer face away from the
 #     window, and of the inner face away from both, has the face there; the window is open; the niche's back is 0.1 m
@@ -32,8 +33,6 @@
 #     floor; and the Entry landing's three plan views (from the Floor Plan, Electrical and Reflected Ceiling
 #     templates, bound to the landing, each labelling the Entry room) on sheet A-121 "Entry Plans" at 1:50, between
 #     A-112 and A-201 in a set of 14 sheets with unique numbers.
-# In (1) the door and the window stand on different walls: at 6f56e0610 a wall with a door at floor level and a
-# window has no hole at the window (at any elevation), which is reported, not asserted here.
 # needs: p21t-showcase-house-c, p21t-wall-window-and-niche-b, p21t-counter-outlets-level, p21t-cli-run-defers-views, p21t-entry-landing-views-b
 import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p21lib.inc')).read())
@@ -91,19 +90,21 @@ def face_gaps(tris, grid, south_y, north_y, skip):
 # ---- (1) openings on a level that is not at elevation 0 -----------------------------------------------------------
 RING = cmd('wall', {"points": [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]], "thickness": 0.2, "height": 2.7, "exterior": True})
 WINDOW = cmd('window', {"wall": "w0", "offset": 6.0, "width": 1.2, "height": 1.2, "sill": 1.0})     # x = 6 on y = 0
-DOOR = cmd('door', {"wall": "w2", "offset": 4.0, "width": 0.9, "height": 2.1})                      # x = 6 on y = 8
+DOOR = cmd('door', {"wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1})                      # x = 3 on y = 0
 ELEVATIONS = (0.0, 1.5, -1.2)
 GLASS = {e: [6.0, -0.05, e + 1.6] for e in ELEVATIONS}
-near_window = lambda e: (lambda x, z: 5.25 <= x <= 6.75 and e + 0.85 <= z <= e + 2.35)
+# Within 0.15 m of the window's rough opening (x 5.34..6.66, z E + 1.0..E + 2.32) or the door's (x 2.49..3.51, to E + 2.22).
+near_openings = lambda e: (lambda x, z: (5.25 <= x <= 6.75 and e + 0.85 <= z <= e + 2.35) or (2.4 <= x <= 3.6 and z <= e + 2.35))
 wall_z, glass_at = {}, {}
 for e in ELEVATIONS:
     # ([x, y, z], the wall the point is inside, or None for no wall there)
-    cases = [([3, 0, e + 1.0], 'w0'), ([3, 0, e + 0.1], 'w0'), ([3, 0, e + 2.6], 'w0'),          # beside the window
-             ([3, 0, e + 2.8], None), ([3, 0, e - 0.1], None),                                   # over and under the wall
-             ([6, 0, e + 0.7], 'w0'), ([6, 0, e + 2.62], 'w0'),                                  # under and over the hole
-             ([6, 0, e + 1.1], None), ([6, 0, e + 1.6], None), ([6, 0, e + 2.1], None),          # in the hole
-             ([3, 8, e + 0.5], 'w2'), ([6, 8, e + 2.5], 'w2'),                                   # beside and over the door
-             ([6, 8, e + 0.1], None), ([6, 8, e + 2.0], None)]                                   # in the doorway
+    cases = [([1.5, 0, e + 1.0], 'w0'), ([1.5, 0, e + 0.1], 'w0'), ([1.5, 0, e + 2.6], 'w0'),    # beside the openings
+             ([4.5, 0, e + 1.0], 'w0'), ([8.5, 0, e + 1.6], 'w0'),                               # between and past them
+             ([1.5, 0, e + 2.8], None), ([1.5, 0, e - 0.1], None),                               # over and under the wall
+             ([6, 0, e + 0.7], 'w0'), ([6, 0, e + 2.62], 'w0'),                                  # under and over the window
+             ([6, 0, e + 1.1], None), ([6, 0, e + 1.6], None), ([6, 0, e + 2.1], None),          # in the window's hole
+             ([3, 0, e + 2.5], 'w0'),                                                            # over the door
+             ([3, 0, e + 0.1], None), ([3, 0, e + 1.0], None), ([3, 0, e + 2.0], None)]          # in the doorway
     pts = [p for p, _ in cases] + [GLASS[k] for k in ELEVATIONS]
     rr, (j, binc) = export_glb([cmd('level.edit', {"level": 0, "elevation": e}), RING, WINDOW, DOOR,
                                 cmd('arch.inspect', {"walls": True, "openings": True, "levels": True}),
@@ -114,14 +115,15 @@ for e in ELEVATIONS:
     near(w0.get('bottom'), e, 1e-9, f"(1) E = {e}: the south wall's bottom")
     near(w0.get('top'), e + 2.7, 1e-9, f"(1) E = {e}: the south wall's top")
     o0 = by_id(objects_named(insp, 'openings', 'openings'), 'o0', 'openings')
-    if o0.get('kind') != 'window' or o0.get('host') != 'w0':
-        fail(f"(1) o0 is the window in w0: {o0}")
+    o1 = by_id(objects_named(insp, 'openings', 'openings'), 'o1', 'openings')
+    if (o0.get('kind'), o0.get('host'), o1.get('kind'), o1.get('host')) != ('window', 'w0', 'door', 'w0'):
+        fail(f"(1) o0 is the window and o1 the door, both in w0: {o0}, {o1}")
     near((o0.get('glassCentre') or [0, 0, None])[2], e + 1.6, 1e-6, f"(1) E = {e}: the window's glass centre height")
     got = probed(rr, pts, what=f"(1) E = {e}")
     for (p, want), g in zip(cases, got):
         is_wall = isinstance(g, dict) and part(g) == 'wall'
         if want is None and is_wall:
-            fail(f"(1) E = {e}: {p} is in an opening or outside the wall, the probe answered {g}")
+            fail(f"(1) E = {e}: {p} is in the window's hole, in the doorway or outside the wall, the probe answered {g}")
         if want is not None and not (is_wall and g.get('id') == want):
             fail(f"(1) E = {e}: {p} is inside wall {want} (a wall with an opening keeps its solid), the probe answered {g}")
     for k, g in zip(ELEVATIONS, got[len(cases):]):
@@ -132,14 +134,20 @@ for e in ELEVATIONS:
     glass_at[e] = GLASS[e][2]
     tris = wall_triangles(j, binc, 'w0')
     grid = [(0.5 + 0.5 * i, e + 0.1 + 0.25 * k) for i in range(19) for k in range(11)]
-    south, north = face_gaps(tris, grid, -0.1, 0.1, near_window(e))
+    south, north = face_gaps(tris, grid, -0.1, 0.1, near_openings(e))
     if south or north:
-        fail(f"(1) E = {e}: the south wall is whole on both faces away from its window: no face at "
+        fail(f"(1) E = {e}: the south wall is whole on both faces away from its window and door: no face at "
              f"{len(south)} outer and {len(north)} inner sample points, e.g. {(south + north)[:6]}")
     open_pts = [(x, e + z) for x in (5.5, 6.0, 6.5) for z in (1.1, 1.35, 1.6, 1.85, 2.1)]
     shut = [q for q in open_pts if crossings(tris, *q)]
     if shut:
         fail(f"(1) E = {e}: the window's hole is open from z = {e + 1.0} to {e + 2.2}: wall faces at {shut[:6]}")
+    shut = [(3.0, e + z) for z in (0.1, 0.6, 1.1, 1.6, 2.1) if crossings(tris, 3.0, e + z)]
+    if shut:
+        fail(f"(1) E = {e}: the doorway is open from z = {e} to {e + 2.1}: wall faces at {shut}")
+    over = crossings(tris, 3.0, e + 2.5)
+    if not over or abs(over[0] + 0.1) > 1e-3 or abs(over[-1] - 0.1) > 1e-3:
+        fail(f"(1) E = {e}: the wall has both faces over the door at z = {e + 2.5}: {over}")
     wall_z[e] = (len(tris), sorted(p[2] for t in tris for p in t))
 n0, z0 = wall_z[0.0]
 for e in ELEVATIONS[1:]:
@@ -149,8 +157,8 @@ for e in ELEVATIONS[1:]:
              f"z {z[0]:.3f}..{z[-1]:.3f} against {z0[0]:.3f}..{z0[-1]:.3f}")
 if len(set(glass_at.values())) != len(ELEVATIONS):
     fail(f"(1) the hole stands at a different absolute height on each level: {glass_at}")
-print(f"ok: (1) the window wall keeps its solid at elevations {list(ELEVATIONS)} ({n0} triangles each), its hole at "
-      f"{[round(glass_at[e], 3) for e in ELEVATIONS]}; the door's notch is door high")
+print(f"ok: (1) the wall with a window and a door keeps its solid at elevations {list(ELEVATIONS)} ({n0} triangles each), its hole at "
+      f"{[round(glass_at[e], 3) for e in ELEVATIONS]}, with a door-high doorway in the same wall")
 
 # ---- (2) a window and a niche in one wall ---------------------------------------------------------------------------
 # The north wall w2 runs from (26, 16) to (0, 16): outer face y = 16.1, inner face y = 15.9. Window: offset 5 (x = 21),
