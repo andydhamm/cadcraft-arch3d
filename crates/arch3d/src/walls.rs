@@ -92,6 +92,15 @@ pub(crate) fn opening_holes(openings: &[&Opening], base: f64, _len: f64, _max_v:
             }
         };
 
+        // A hole wholly inside the outline is taken as it is. The clip and the edge test below treat `outer` as
+        // convex, which a wall with a door notch is not: beside a notch they dropped every window (2026-12-06).
+        if polygon_area(&rect) > 1e-6 && wholly_inside(&rect, outer, HOLE_INSET) {
+            let mut cw = rect;
+            cw.reverse();
+            holes.push(cw);
+            continue;
+        }
+
         let clipped = clip_polygon(&rect, outer);
         if clipped.len() < 3 || polygon_area(&clipped) <= 1e-6 {
             continue;
@@ -122,6 +131,37 @@ pub(crate) fn opening_holes(openings: &[&Opening], base: f64, _len: f64, _max_v:
         holes.push(cw);
     }
     holes
+}
+
+/// Whether polygon `inner` lies inside the simple polygon `outer` (convex or not), every point of it more than `inset`
+/// from `outer`'s boundary: each vertex is inside and further than `inset` from every edge, no edge of one crosses an
+/// edge of the other, and no vertex of `outer` lies in `inner`. False for a non-finite coordinate.
+fn wholly_inside(inner: &[Vec2], outer: &[Vec2], inset: f64) -> bool {
+    if inner.len() < 3 || outer.len() < 3 || inner.iter().chain(outer).any(|p| !(p.x.is_finite() && p.y.is_finite())) {
+        return false;
+    }
+    let edges = |ring: &[Vec2]| -> Vec<(Vec2, Vec2)> { (0..ring.len()).map(|i| (ring[i], ring[(i + 1) % ring.len()])).collect() };
+    let inside = |p: Vec2, ring: &[Vec2]| {
+        let mut odd = false;
+        for (a, b) in edges(ring) {
+            if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+                odd = !odd;
+            }
+        }
+        odd
+    };
+    let dist = |p: Vec2, a: Vec2, b: Vec2| {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let l2 = dx * dx + dy * dy;
+        let t = if l2 > 0.0 { (((p.x - a.x) * dx + (p.y - a.y) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+        ((p.x - a.x - t * dx).powi(2) + (p.y - a.y - t * dy).powi(2)).sqrt()
+    };
+    let side = |a: Vec2, b: Vec2, c: Vec2| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let crosses = |(a, b): (Vec2, Vec2), (c, d): (Vec2, Vec2)| side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0;
+    let outer_edges = edges(outer);
+    inner.iter().all(|&p| inside(p, outer) && outer_edges.iter().all(|&(a, b)| dist(p, a, b) > inset))
+        && !edges(inner).iter().any(|&e| outer_edges.iter().any(|&f| crosses(e, f)))
+        && !outer.iter().any(|&q| inside(q, inner))
 }
 
 fn bottom_door_notches(openings: &[&Opening], base: f64, len: f64) -> Vec<(f64, f64, f64)> {
@@ -619,7 +659,8 @@ pub(crate) fn profile_prism(outer: &[Vec2], holes: &[Vec<Vec2>], wall: &Wall, ba
                     }
                 }
             }
-            if all_inset { Some(h.clone()) } else { None }
+            // The edge test above is right only for a convex outline; a wall with a door notch is not (2026-12-06).
+            if all_inset || wholly_inside(h, outer, HOLE_INSET) { Some(h.clone()) } else { None }
         })
         .collect();
 
@@ -785,6 +826,32 @@ mod tests {
 
     fn rect_outer() -> Vec<Vec2> {
         vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 2.4), Vec2::new(0.0, 2.4)]
+    }
+
+    /// 12-06: a wall with a floor-level door and a window drew no window hole (the glass stood buried in the wall).
+    /// The door's notch makes the wall's outline concave, and the hole was tested against every edge of it as if it
+    /// were convex: a window right of the door is "outside" the notch's far side.
+    #[test]
+    fn a_window_beside_a_door_notch_keeps_its_hole() {
+        let notched = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.5, 0.0),
+            Vec2::new(2.5, 2.1),
+            Vec2::new(3.5, 2.1),
+            Vec2::new(3.5, 0.0),
+            Vec2::new(10.0, 0.0),
+            Vec2::new(10.0, 2.4),
+            Vec2::new(0.0, 2.4),
+        ];
+        for offset in [1.2, 6.0] {
+            let op = Opening { width: 1.2, height: 1.2, sill: 0.9, offset, ..Default::default() };
+            let holes = opening_holes(&[&op], 0.0, 10.0, 2.4, &notched, None);
+            assert_eq!(holes.len(), 1, "a window at {offset} beside the door notch");
+            assert_eq!(holes, opening_holes(&[&op], 0.0, 10.0, 2.4, &rect_outer(), None), "the same hole as without the door");
+        }
+        // A window that runs into the notch is still no hole.
+        let op = Opening { width: 1.2, height: 1.2, sill: 0.9, offset: 3.0, ..Default::default() };
+        assert!(opening_holes(&[&op], 0.0, 10.0, 2.4, &notched, None).is_empty());
     }
 
     #[test]
@@ -1320,6 +1387,37 @@ mod tests {
         }
         vol /= 6.0;
         assert!(vol > 0.0, "signed volume must be > 0, got {vol}");
+    }
+
+    /// 12-06: the prism dropped a hole beside a door notch for the same reason `opening_holes` did.
+    #[test]
+    fn profile_prism_cuts_a_hole_beside_a_door_notch() {
+        let outer = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.5, 0.0),
+            Vec2::new(2.5, 2.1),
+            Vec2::new(3.5, 2.1),
+            Vec2::new(3.5, 0.0),
+            Vec2::new(10.0, 0.0),
+            Vec2::new(10.0, 2.4),
+            Vec2::new(0.0, 2.4),
+        ];
+        let hole = vec![Vec2::new(5.4, 0.9), Vec2::new(5.4, 2.1), Vec2::new(6.6, 2.1), Vec2::new(6.6, 0.9)];
+        let wall = Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, height: 2.4, ..Default::default() };
+        let volume = |mesh: &Mesh| {
+            let mut vol = 0.0;
+            for tri in mesh.indices.chunks(3) {
+                let [pa, pb, pc] = [tri[0], tri[1], tri[2]].map(|i| mesh.positions[i as usize].map(f64::from));
+                vol += pa[0] * (pb[1] * pc[2] - pb[2] * pc[1]) + pa[1] * (pb[2] * pc[0] - pb[0] * pc[2]) + pa[2] * (pb[0] * pc[1] - pb[1] * pc[0]);
+            }
+            vol / 6.0
+        };
+        let solid = profile_prism(&outer, &[], &wall, 0.0, "wall", ArchId(7)).unwrap();
+        let cut = profile_prism(&outer, &[hole], &wall, 0.0, "wall", ArchId(7)).unwrap();
+        assert!(cut.is_manifold());
+        let (want_solid, want_cut) = ((24.0 - 2.1) * 0.2, (24.0 - 2.1 - 1.44) * 0.2);
+        assert!((volume(&solid) - want_solid).abs() < 1e-3, "{}", volume(&solid));
+        assert!((volume(&cut) - want_cut).abs() < 1e-3, "the window's 1.2 x 1.2 x 0.2 is gone: {}", volume(&cut));
     }
 
     /// An opening at exactly the wall start (offset 0) is clipped and dropped.
