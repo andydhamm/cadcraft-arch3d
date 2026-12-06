@@ -100,11 +100,11 @@ fn ensure_master_title_block(s: &mut Session) -> Result<()> {
     }
 
     for (tag, default, height, x, y) in [
-        ("PROJECT", "%project%", 5.0, -8.0, 32.0),
-        ("SHEETTITLE", "%sheet_title%", 5.0, -8.0, 112.0),
-        ("SCALE", "%scale%", 3.5, -8.0, 210.0),
-        ("DATE", "%date%", 3.5, -8.0, 302.0),
-        ("SHEETNO", "%sheet_number%", 10.0, -8.0, 430.0),
+        ("PROJECT", "%project%", 5.0, -95.0, 32.0),
+        ("SHEETTITLE", "%sheet_title%", 5.0, -95.0, 112.0),
+        ("SCALE", "%scale%", 3.5, -95.0, 210.0),
+        ("DATE", "%date%", 3.5, -95.0, 302.0),
+        ("SHEETNO", "%sheet_number%", 10.0, -95.0, 430.0),
     ] {
         block.entities.push(Entity {
             handle: d.new_handle(),
@@ -186,7 +186,10 @@ fn apply_title_values(s: &mut Session, sheet: &cadcraft_doc::arch::sheet::Sheet)
         let st = s.state_mut()?;
         st.space = cadcraft_doc::Space::Paper(layout_name.clone());
     }
-    let result = blocks::insert_with(s, TITLE_BLOCK, Vec2::new(layout.page.width_mm - 10.0, 10.0), Vec2::new(1.0, 1.0), 0.0, None, &values);
+    // `page.width_mm` and `height_mm` are the paper's portrait size; a landscape sheet is as wide as the longer one.
+    let (lo, hi) = (layout.page.width_mm.min(layout.page.height_mm), layout.page.width_mm.max(layout.page.height_mm));
+    let sheet_width = if layout.page.landscape { hi } else { lo };
+    let result = blocks::insert_with(s, TITLE_BLOCK, Vec2::new(sheet_width - 10.0, 10.0), Vec2::new(1.0, 1.0), 0.0, None, &values);
     {
         let st = s.state_mut()?;
         st.space = current_space;
@@ -232,6 +235,69 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    /// 12-06: every sheet of the showcase drawing set had its title block in the middle of the page (at 610 - 10 mm on
+    /// a 914 mm wide sheet): `page.width_mm` is the paper's portrait width, whatever the orientation.
+    #[test]
+    fn the_title_block_stands_at_the_right_edge_of_a_landscape_sheet() {
+        let mut s = Session::new();
+        {
+            let mut d = s.doc_mut().unwrap();
+            d.arch.sheets.push(make_sheet("Plans", "A-101", "Floor Plan"));
+            let l = d.layouts.iter_mut().find(|l| l.name == "Layout1").unwrap();
+            l.name = "Plans".to_string();
+            (l.page.width_mm, l.page.height_mm, l.page.landscape) = (609.6, 914.4, true);
+        }
+        refresh_title_blocks(&mut s).unwrap();
+        let layout = s.doc().unwrap().layout("Plans").unwrap();
+        let at = layout.entities.iter().find_map(|e| match &e.kind {
+            EntityKind::Insert(i) if i.block == TITLE_BLOCK => Some(i.insert),
+            _ => None,
+        });
+        let at = at.expect("a title block insert");
+        assert!((at.x - 904.4).abs() < 1e-9 && (at.y - 10.0).abs() < 1e-9, "{at:?}");
+    }
+
+    #[test]
+    fn the_title_block_of_a_portrait_sheet_keeps_to_the_portrait_width() {
+        let mut s = Session::new();
+        {
+            let mut d = s.doc_mut().unwrap();
+            let mut sheet = make_sheet("Plans", "A-101", "Floor Plan");
+            sheet.landscape = false;
+            d.arch.sheets.push(sheet);
+            let l = d.layouts.iter_mut().find(|l| l.name == "Layout1").unwrap();
+            l.name = "Plans".to_string();
+            (l.page.width_mm, l.page.height_mm, l.page.landscape) = (609.6, 914.4, false);
+        }
+        refresh_title_blocks(&mut s).unwrap();
+        let layout = s.doc().unwrap().layout("Plans").unwrap();
+        let x = layout.entities.iter().find_map(|e| match &e.kind {
+            EntityKind::Insert(i) if i.block == TITLE_BLOCK => Some(i.insert.x),
+            _ => None,
+        });
+        assert!((x.expect("a title block insert") - 599.6).abs() < 1e-9, "{x:?}");
+    }
+
+    /// 12-06: the fields started 8 mm inside the block's right edge and ran out of it to the right.
+    #[test]
+    fn the_title_fields_start_inside_the_block() {
+        let mut s = Session::new();
+        refresh_title_blocks(&mut s).unwrap();
+        let d = s.doc().unwrap();
+        let fields: Vec<f64> = d
+            .block(TITLE_BLOCK)
+            .unwrap()
+            .entities
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntityKind::AttDef(a) => Some(a.text.insert.x),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fields.len(), 5);
+        assert!(fields.iter().all(|x| (-100.0..=-90.0).contains(x)), "{fields:?}");
     }
 
     #[test]
