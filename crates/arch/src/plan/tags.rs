@@ -71,6 +71,9 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
 
     // Cabinets in deterministic order
     for cabinet in &model.cabinets {
+        if level.is_some_and(|lvl| cabinet.level != lvl) {
+            continue;
+        }
         let number = match numbers.get(&(ArchKind::Cabinet, cabinet.id)) {
             Some(n) => n,
             None => continue,
@@ -209,6 +212,20 @@ mod tests {
         assert!(texts.contains(&"D01"), "D01 missing: {:?}", texts);
         assert!(texts.contains(&"W01"), "W01 missing: {:?}", texts);
         assert!(!texts.contains(&"D02"), "D02 should not be on level 0: {:?}", texts);
+    }
+
+    #[test]
+    fn a_cabinet_is_numbered_on_its_own_level_only() {
+        let model = test_model();
+        let show = RoomLabelShow { numbers: true, ..Default::default() };
+        let cabinet_labels = |level: Option<u32>| {
+            let mut out = PlanAnnotation::default();
+            schedule_labels(&model, level, show, &mut out);
+            out.labels.iter().filter(|l| l.layer == LAYER_CASE_TAG).count()
+        };
+        assert_eq!(cabinet_labels(Some(0)), 1, "the cabinet stands on level 0");
+        assert_eq!(cabinet_labels(Some(1)), 0, "a level-0 cabinet is numbered on level 1's plan");
+        assert_eq!(cabinet_labels(None), 1, "every level at once shows it");
     }
 
     #[test]
