@@ -29,7 +29,11 @@ pub fn restore(ui: &mut UiState, saved: &str) -> Result<(), String> {
         return Err("panel layout exceeds 64 KiB".into());
     }
     let value: Value = serde_json::from_str(saved).map_err(|error| error.to_string())?;
-    if value.get("version").and_then(Value::as_u64) != Some(u64::from(docking::LAYOUT_VERSION)) {
+    let supported = value
+        .get("version")
+        .and_then(Value::as_u64)
+        .is_some_and(|version| (u64::from(docking::MIN_LAYOUT_VERSION)..=u64::from(docking::LAYOUT_VERSION)).contains(&version));
+    if !supported {
         return Err("unsupported panel layout version".into());
     }
     let workspace: docking::Workspace =
@@ -87,6 +91,17 @@ mod tests {
             assert!(restore(&mut ui, &invalid).is_err());
             assert_eq!(serde_json::to_value(&ui).unwrap(), before);
         }
+    }
+
+    #[test]
+    fn a_version_2_panel_layout_restores() {
+        let mut source = CadApp::new(Session::default(), Services::default());
+        source.run("ui.dock", json!({"operation":"float","panel":"toolSets","rect":[120,90,340,410]})).unwrap();
+        let mut record: Value = serde_json::from_str(&save(&source.ui).unwrap()).unwrap();
+        record["version"] = json!(2);
+        let mut ui = UiState::default();
+        restore(&mut ui, &record.to_string()).unwrap();
+        assert_eq!(ui.docking, source.ui.docking);
     }
 
     #[test]
