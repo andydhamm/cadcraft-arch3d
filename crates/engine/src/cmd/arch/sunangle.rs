@@ -93,7 +93,7 @@ fn list_json(s: &Session) -> Result<Value, EngineError> {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("sunangle", "Sun Angle", run_sunangle)
-            .menu(&["Architecture", "Sun Angle"])
+            .menu(&["Architecture", "Render", "Sun Angle"])
             .params("{name?, date?, time?, azimuth?, elevation?, replace?, delete?, list?}"),
     ]
 }

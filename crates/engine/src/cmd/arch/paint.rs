@@ -26,15 +26,15 @@ const SCOPES: [&str; 5] = ["component", "object", "room", "floor", "plan"];
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("paint.material", "Material Painter", run_material)
-            .menu(&["Architecture", "Material Painter"])
+            .menu(&["Architecture", "Render", "Material Painter"])
             .params("{material: \"siding\" | \"#c04020\" | \"material-oak\", target: \"wall/w3/left\", scope: \"component\"|\"object\"|\"room\"|\"floor\"|\"plan\", mode?: \"paint\"|\"blend\"}")
             .interactive(|_| Ok(Box::new(PaintM::new(Kind::Material)))),
         CommandSpec::new("paint.object", "Object Painter", run_object)
-            .menu(&["Architecture", "Object Painter"])
+            .menu(&["Architecture", "Render", "Object Painter"])
             .params("{item: \"own:pull-knob-32\", target: \"cabinet/cb0/pull\", scope: \"component\"|\"object\"|\"room\"|\"floor\"|\"plan\"}")
             .interactive(|_| Ok(Box::new(PaintM::new(Kind::Object)))),
         CommandSpec::new("paint.pick", "Material Eyedropper", run_pick)
-            .menu(&["Architecture", "Material Eyedropper"])
+            .menu(&["Architecture", "Render", "Material Eyedropper"])
             .noundo()
             .params("{target: \"wall/w3/left\"}")
             .interactive(|_| Ok(Box::new(PaintM::new(Kind::Pick)))),
