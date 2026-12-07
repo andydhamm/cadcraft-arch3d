@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-07 13:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-07 14:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 56 of 57 segments merged**
 
@@ -33,15 +33,15 @@ Updated 2026-12-07 13:45 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | pending | — | 262.6 h so far · expected done Dec 07 14:03–Dec 11 05:06 UTC |
+| 23 | Home Design workspace | pending | — | 262.9 h so far · expected done Dec 07 14:18–Dec 11 05:21 UTC |
 
 ## Phase 23 segments
 
-56 merged, 2 abandoned, 1 working
+56 merged, 2 abandoned, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-c775949ba` | merge upstream upstream/main up to c775949ba (39 commits) | working | mai-flash |
+| `upstream-sync-c775949ba` | merge upstream upstream/main up to c775949ba (39 commits) | gate | mai-flash |
 
 ## Recent merges
 
@@ -74,7 +74,7 @@ Updated 2026-12-07 13:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-d | sonnet | idle | 132 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1476 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | agent | 134 |
+| mai-flash | mai-code-1.1-flash | gate | 134 |
 | mai-flash-b | mai-code-1.1-flash | idle | 87 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 182 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1360 |
