@@ -1,0 +1,136 @@
+{
+  "version": 1,
+  "workspace": {
+    "collapsedGroups": [],
+    "docking": {
+      "floated": [
+        [
+          "properties",
+          {
+            "anchor": "layers",
+            "floating": null,
+            "group": {
+              "column": {
+                "iconic": false,
+                "iconic_width": null,
+                "side": "End",
+                "width": 300.0
+              },
+              "height": null,
+              "minimized": false
+            },
+            "placement": {
+              "Column": {
+                "after": false
+              }
+            },
+            "sibling": [],
+            "size": null,
+            "stack": null
+          }
+        ]
+      ],
+      "hidden": [],
+      "layout": {
+        "floating": [
+          {
+            "active": 0,
+            "id": 0,
+            "panels": [
+              "properties"
+            ],
+            "rect": [
+              120.0,
+              90.0,
+              340.0,
+              410.0
+            ]
+          }
+        ],
+        "root": {
+          "Split": {
+            "axis": "X",
+            "first": {
+              "Dock": {
+                "columns": [
+                  {
+                    "groups": [
+                      {
+                        "active": 0,
+                        "height": null,
+                        "minimized": false,
+                        "panels": [
+                          "toolSets"
+                        ]
+                      }
+                    ],
+                    "iconic": false,
+                    "iconic_width": null,
+                    "width": 220.0
+                  }
+                ],
+                "side": "Start"
+              }
+            },
+            "second": {
+              "Split": {
+                "axis": "X",
+                "first": {
+                  "Tabs": {
+                    "active": 0,
+                    "panels": [
+                      "canvas"
+                    ]
+                  }
+                },
+                "second": {
+                  "Dock": {
+                    "columns": [
+                      {
+                        "groups": [
+                          {
+                            "active": 0,
+                            "height": null,
+                            "minimized": false,
+                            "panels": [
+                              "layers"
+                            ]
+                          }
+                        ],
+                        "iconic": false,
+                        "iconic_width": null,
+                        "width": 300.0
+                      }
+                    ],
+                    "side": "End"
+                  }
+                },
+                "size": {
+                  "FixedSecond": 300.0
+                }
+              }
+            },
+            "size": {
+              "FixedFirst": 220.0
+            }
+          }
+        }
+      },
+      "version": 4
+    },
+    "dockingVersion": 2,
+    "historyLines": 3,
+    "inWindowMenu": true,
+    "propertiesAll": true,
+    "showCommandLine": true,
+    "showFileTabs": true,
+    "showLayerList": false,
+    "showPalettes": true,
+    "showStatusBar": true,
+    "showToolbar": true,
+    "showToolsets": true,
+    "showViewcube": true,
+    "systemTitleBar": false,
+    "toolsetTab": "Drafting"
+  }
+}
