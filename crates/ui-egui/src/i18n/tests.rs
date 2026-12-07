@@ -142,6 +142,37 @@ fn missing_property_labels(language: &str) -> Vec<String> {
         .collect()
 }
 
+#[test]
+fn uk_catalog_has_every_architecture_group_name() {
+    let catalog = catalog("uk").unwrap();
+    for name in [
+        "Walls",
+        "Doors and Windows",
+        "Rooms and Levels",
+        "Stairs and Railings",
+        "Roof and Ceilings",
+        "Foundation and Deck",
+        "Kitchen and Bath",
+        "Electrical and Lighting",
+        "Site and Terrain",
+        "Dimensions and Schedules",
+        "Views and Sheets",
+        "Render",
+        "Library",
+        "Detect",
+    ] {
+        let entry = catalog.get(&("", name)).expect("missing empty-context uk entry for architecture group");
+        assert_ne!(*entry, name, "uk translation should differ from English");
+    }
+    for name in ["User Catalog"] {
+        let entry = catalog.get(&("", name)).expect("missing empty-context uk entry for user catalog");
+        assert_ne!(*entry, name, "uk translation should differ from English");
+    }
+
+    let archdetect = crate::menus::UI_COMMANDS.iter().find(|(id, _, _, _)| *id == "archdetect.review").expect("archdetect.review command missing");
+    assert_eq!(archdetect.2, &["Architecture", "Detect", "Detection Review"]);
+}
+
 fn missing_commands_menus_tools_and_snap_labels(language: &str) -> Vec<String> {
     let catalog = catalog(language).unwrap();
     let mut sources = BTreeSet::new();
