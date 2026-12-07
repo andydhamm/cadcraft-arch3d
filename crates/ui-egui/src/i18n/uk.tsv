@@ -1968,3 +1968,42 @@
 	Capture hatch tile	Захопити плитку штрихування
 	Use system title bar	Використовувати системний заголовок вікна
 	Show a basic title bar for the window buttons above CADCraft's own. GNOME doesn't draw title bars for apps, so this one doesn't follow its theme.	Показує простий заголовок вікна з кнопками над заголовком CADCraft. GNOME не малює заголовки для застосунків, тому цей не відповідає його темі.
+	Cased Opening	Прорізь з лиштвою
+	Furnishing	Меблі
+	Exterior	Зовнішня
+	Wall type	Тип стіни
+	To ceiling	До стелі
+	Width	Ширина
+	Sill	Підвіконня
+	Room type	Тип кімнати
+	Floor height	Висота підлоги
+	Flat ceiling	Плоска стеля
+	Deck height	Висота тераси
+	Board angle	Кут дощок
+	Open risers	Відкриті підйоми
+	Underside	Низ
+	Plan cut	Розріз на плані
+	Rise	Підйом
+	Riser height	Висота підйому
+	Tread depth	Глибина проступу
+	Post spacing	Крок стояків
+	Inset	Відступ
+	Pitch rise	Підйом ухилу
+	Pitch run	Закладення ухилу
+	Overhang	Звис
+	Fascia	Лобова дошка
+	Foundation type	Тип фундаменту
+	Footing depth	Глибина підошви
+	Depth	Глибина
+	Doors	Дверцята
+	Drawers	Шухляди
+	Counter	Стільниця
+	Side	Сторона
+	Tilt	Нахил
+	Lumens	Люмени
+	Color temperature	Колірна температура
+	Cone angle	Кут конуса
+	Falloff	Спад
+	Species	Вид
+	Age	Вік
+	Fields without an edit command are shown read-only.	Поля без команди редагування показано лише для читання.

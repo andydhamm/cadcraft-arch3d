@@ -1,0 +1,318 @@
+//! The Properties rows of one selected architectural object: the fields its own edit command
+//! takes, read from the model, shown in the drawing's units. An edit runs that command (one undo
+//! step); the palette never writes the model. A kind with no edit command shows its fields
+//! read-only, with the reason, instead of pretending they can be changed.
+
+use cadcraft_doc::Handle;
+use cadcraft_doc::arch::{
+    ArchModel, OpeningKind, arch_handle, backsplash_handle, backsplash_label, cabinet_handle, cabinet_label, countertop_handle, countertop_label,
+    electrical_handle, electrical_label, fixture_handle, fixture_label, foundation_handle, foundation_label, furnishing_handle, furnishing_label,
+    light_handle, light_label, molding_line_handle, molding_line_label, opening_handle, opening_label, plant_handle, plant_label, railing_handle,
+    railing_label, roof_handle, roof_label, room_handle, room_label, soffit_handle, soffit_label, stair_handle, stair_label, tray_handle, tray_label,
+    wall_label,
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use super::{edit_field, number, pick_menu, prop_row, read_only, report_bad};
+use crate::CadApp;
+
+/// How a field's value is entered.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Input {
+    /// A length, shown and read back in the drawing's units.
+    Length,
+    /// A plain number.
+    Number,
+    /// One line of text.
+    Text,
+    /// A yes/no switch.
+    Bool,
+    /// One of these values (the command's own spelling).
+    Choice(&'static [&'static str]),
+}
+
+/// One row: the command parameter it sets, its label and its current value.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ArchField {
+    /// The edit command's parameter.
+    pub key: &'static str,
+    /// The row label (English; translated when drawn).
+    pub label: &'static str,
+    /// The current value as the model holds it (`null` when unset).
+    pub value: Value,
+    pub input: Input,
+    /// The command that changes it; `None`: no command edits it, the row is read-only.
+    pub command: Option<&'static str>,
+}
+
+/// The Properties of one architectural object.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ArchObject {
+    /// The kind, as the group header names it.
+    pub title: &'static str,
+    /// The object's id as commands take it (`w0`, `o1`, ...).
+    pub id: String,
+    pub fields: Vec<ArchField>,
+}
+
+/// A row definition: the parameter, its label, the key in the stored object, how it is entered.
+type Spec = (&'static str, &'static str, &'static str, Input);
+
+use Input::{Bool, Choice, Length, Number, Text};
+
+const WALL: &[Spec] = &[
+    ("thickness", "Thickness", "thickness", Length),
+    ("height", "Height", "height", Length),
+    ("exterior", "Exterior", "exterior", Bool),
+    ("type", "Wall type", "wall_type", Text),
+    ("toCeiling", "To ceiling", "to_ceiling", Bool),
+];
+const OPENING: &[Spec] = &[
+    ("width", "Width", "width", Length),
+    ("height", "Height", "height", Length),
+    ("sill", "Sill", "sill", Length),
+    ("style", "Style", "style", Text),
+];
+const ROOM: &[Spec] = &[
+    ("name", "Name", "name", Text),
+    ("type", "Room type", "room_type", Text),
+    ("ceiling", "Ceiling height", "ceiling_height", Length),
+    ("floor", "Floor height", "floor_height", Length),
+    ("flatCeiling", "Flat ceiling", "flat_ceiling", Bool),
+];
+const DECK: &[Spec] = &[("height", "Deck height", "deck_height", Length), ("boards", "Board angle", "deck_boards", Number)];
+const STAIR: &[Spec] = &[
+    ("openRisers", "Open risers", "open_risers", Bool),
+    ("underside", "Underside", "underside", Number),
+    ("planCut", "Plan cut", "plan_cut", Number),
+];
+const STAIR_FACTS: &[Spec] = &[
+    ("width", "Width", "width", Length),
+    ("rise", "Rise", "rise", Length),
+    ("riserHeight", "Riser height", "riser_height", Length),
+    ("treadDepth", "Tread depth", "tread_depth", Length),
+];
+const RAILING: &[Spec] = &[
+    ("height", "Height", "height", Length),
+    ("thickness", "Thickness", "thickness", Length),
+    ("postSpacing", "Post spacing", "post_spacing", Length),
+    ("inset", "Inset", "inset", Length),
+];
+const ROOF: &[Spec] = &[
+    ("pitchRise", "Pitch rise", "pitch_rise", Number),
+    ("pitchRun", "Pitch run", "pitch_run", Number),
+    ("overhang", "Overhang", "overhang", Length),
+    ("thickness", "Thickness", "thickness", Length),
+    ("fascia", "Fascia", "fascia", Bool),
+    ("soffit", "Soffit", "soffit", Bool),
+];
+const FOUNDATION: &[Spec] =
+    &[("type", "Foundation type", "kind", Choice(&["stem", "slab"])), ("footingDepth", "Footing depth", "footing_depth", Length)];
+const CABINET: &[Spec] = &[
+    ("width", "Width", "width", Length),
+    ("depth", "Depth", "depth", Length),
+    ("height", "Height", "height", Length),
+    ("elevation", "Elevation", "elevation", Length),
+    ("doors", "Doors", "doors", Number),
+    ("drawers", "Drawers", "drawers", Number),
+    ("counter", "Counter", "counter", Bool),
+];
+const FIXTURE: &[Spec] = &[
+    ("width", "Width", "width", Length),
+    ("depth", "Depth", "depth", Length),
+    ("height", "Height", "height", Length),
+    ("elevation", "Elevation", "elevation", Length),
+];
+const COUNTERTOP: &[Spec] = &[("top", "Top", "top", Length), ("thickness", "Thickness", "thickness", Length)];
+const BACKSPLASH: &[Spec] = &[("height", "Height", "height", Length)];
+const BACKSPLASH_FACTS: &[Spec] = &[("thickness", "Thickness", "thickness", Length)];
+const ELECTRICAL: &[Spec] =
+    &[("offset", "Offset", "offset", Length), ("height", "Height", "height", Length), ("side", "Side", "side", Choice(&["left", "right"]))];
+const LIGHT: &[Spec] = &[
+    ("height", "Height", "height", Length),
+    ("tilt", "Tilt", "tilt", Number),
+    ("lumens", "Lumens", "lumens", Number),
+    ("kelvin", "Color temperature", "kelvin", Number),
+    ("cone", "Cone angle", "cone", Number),
+    ("falloff", "Falloff", "falloff", Number),
+    ("width", "Width", "width", Length),
+    ("length", "Length", "length", Length),
+    ("on", "On", "on", Bool),
+];
+const TRAY: &[Spec] = &[("inset", "Inset", "inset", Length), ("depth", "Depth", "depth", Length)];
+const SOFFIT: &[Spec] = &[("bottom", "Bottom", "bottom", Length), ("depth", "Depth", "depth", Length), ("material", "Material", "material", Text)];
+const MOLDING: &[Spec] =
+    &[("elevation", "Elevation", "elevation", Length), ("inset", "Inset", "inset", Length), ("closed", "Closed", "closed", Bool)];
+const FURNISHING: &[Spec] = &[("elevation", "Elevation", "elevation", Length)];
+const FURNISHING_FACTS: &[Spec] = &[("name", "Name", "name", Text), ("category", "Category", "category", Text)];
+const PLANT: &[Spec] = &[("species", "Species", "species", Text), ("age", "Age", "age", Number), ("name", "Name", "name", Text)];
+
+/// The fields of stored object `obj` the specs name, set by `command` (`None`: read-only).
+fn fields<T: Serialize>(obj: &T, specs: &[Spec], command: Option<&'static str>) -> Vec<ArchField> {
+    let stored = serde_json::to_value(obj).unwrap_or(Value::Null);
+    specs
+        .iter()
+        .map(|&(key, label, src, input)| ArchField { key, label, value: stored.get(src).cloned().unwrap_or(Value::Null), input, command })
+        .collect()
+}
+
+/// The object `h` names in `model` with its own fields, or `None` when `h` is no arch object
+/// (or one the Properties palette has no rows for).
+pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
+    let make = |title, id: String, f: Vec<ArchField>| Some(ArchObject { title, id, fields: f });
+    if let Some(w) = model.walls.iter().find(|w| arch_handle(w.id) == h) {
+        return make("Wall", wall_label(w.id), fields(w, WALL, None));
+    }
+    if let Some(o) = model.openings.iter().find(|o| opening_handle(o.id) == h) {
+        let title = match o.kind {
+            OpeningKind::Door => "Door",
+            OpeningKind::Window => "Window",
+            OpeningKind::GarageDoor => "Garage Door",
+            OpeningKind::CasedOpening => "Cased Opening",
+            OpeningKind::Niche => "Niche",
+        };
+        return make(title, opening_label(o.id), fields(o, OPENING, Some("opening.edit")));
+    }
+    if let Some(r) = model.rooms.iter().find(|r| room_handle(r.id) == h) {
+        let mut f = fields(r, ROOM, Some("room"));
+        if r.deck_height.is_some() {
+            f.extend(fields(r, DECK, Some("deck.edit")));
+            return make("Deck", room_label(r.id), f);
+        }
+        return make("Room", room_label(r.id), f);
+    }
+    if let Some(r) = model.roofs.iter().find(|r| roof_handle(r.id) == h) {
+        return make("Roof", roof_label(r.id), fields(r, ROOF, None));
+    }
+    if let Some(s) = model.stairs.iter().find(|s| stair_handle(s.id) == h) {
+        let mut f = fields(s, STAIR, Some("stair.edit"));
+        f.extend(fields(s, STAIR_FACTS, None));
+        return make("Stair", stair_label(s.id), f);
+    }
+    if let Some(r) = model.railings.iter().find(|r| railing_handle(r.id) == h) {
+        return make("Railing", railing_label(r.id), fields(r, RAILING, None));
+    }
+    if let Some(f) = model.foundations.iter().find(|f| foundation_handle(f.id) == h) {
+        return make("Foundation", foundation_label(f.id), fields(f, FOUNDATION, Some("foundation.edit")));
+    }
+    if let Some(c) = model.cabinets.iter().find(|c| cabinet_handle(c.id) == h) {
+        return make("Cabinet", cabinet_label(c.id), fields(c, CABINET, Some("cabinet.edit")));
+    }
+    if let Some(c) = model.fixtures.iter().find(|c| fixture_handle(c.id) == h) {
+        return make("Fixture", fixture_label(c.id), fields(c, FIXTURE, Some("fixture.edit")));
+    }
+    if let Some(c) = model.countertops.iter().find(|c| countertop_handle(c.id) == h) {
+        return make("Countertop", countertop_label(c.id), fields(c, COUNTERTOP, Some("countertop.edit")));
+    }
+    if let Some(b) = model.backsplashes.iter().find(|b| backsplash_handle(b.id) == h) {
+        let mut f = fields(b, BACKSPLASH, Some("backsplash.edit"));
+        f.extend(fields(b, BACKSPLASH_FACTS, None));
+        return make("Backsplash", backsplash_label(b.id), f);
+    }
+    if let Some(e) = model.electrical.iter().find(|e| electrical_handle(e.id) == h) {
+        return make("Electrical", electrical_label(e.id), fields(e, ELECTRICAL, Some("electrical.edit")));
+    }
+    if let Some(l) = model.lights.iter().find(|l| light_handle(l.id) == h) {
+        return make("Light Fixture", light_label(l.id), fields(l, LIGHT, Some("lightfixture.edit")));
+    }
+    if let Some(t) = model.trays.iter().find(|t| tray_handle(t.id) == h) {
+        return make("Tray Ceiling", tray_label(t.id), fields(t, TRAY, Some("tray.edit")));
+    }
+    if let Some(s) = model.soffits.iter().find(|s| soffit_handle(s.id) == h) {
+        return make("Soffit", soffit_label(s.id), fields(s, SOFFIT, Some("soffit.edit")));
+    }
+    if let Some(m) = model.molding_lines.iter().find(|m| molding_line_handle(m.id) == h) {
+        return make("Molding Line", molding_line_label(m.id), fields(m, MOLDING, Some("moldingline.edit")));
+    }
+    if let Some(f) = model.furnishings.iter().find(|f| furnishing_handle(f.id) == h) {
+        let mut rows = fields(f, FURNISHING, Some("furnishing.edit"));
+        rows.extend(fields(f, FURNISHING_FACTS, None));
+        return make("Furnishing", furnishing_label(f.id), rows);
+    }
+    if let Some(p) = model.plants.iter().find(|p| plant_handle(p.id) == h) {
+        return make("Plant", plant_label(p.id), fields(p, PLANT, None));
+    }
+    None
+}
+
+/// The value as the row shows it: lengths in the drawing's units (LUNITS, LUPREC), so what is
+/// shown reads back through the same parser.
+pub(super) fn display(f: &ArchField, lunits: i64, luprec: i64) -> String {
+    match (&f.value, f.input) {
+        (Value::Null, _) => String::new(),
+        (Value::Number(n), Length) => cadcraft_engine::units::format_distance(n.as_f64().unwrap_or(0.0), lunits, luprec),
+        (Value::Number(n), _) => n.as_f64().map_or_else(|| n.to_string(), |v| format!("{v:.4}")),
+        (Value::Bool(b), _) => crate::i18n::t(if *b { "Yes" } else { "No" }).to_string(),
+        (Value::String(s), Choice(options)) => options.iter().find(|o| o.eq_ignore_ascii_case(s)).map_or_else(|| s.clone(), |o| (*o).to_string()),
+        (Value::String(s), _) => s.clone(),
+        (other, _) => other.to_string(),
+    }
+}
+
+/// The command and parameters that set field `key` of `obj` to `value`; `None` when no command
+/// edits that field.
+pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'static str, Value)> {
+    let f = obj.fields.iter().find(|f| f.key == key)?;
+    Some((f.command?, json!({ "id": obj.id, key: value })))
+}
+
+/// Draws `obj`'s rows; returns the command call an edit made.
+pub(super) fn rows(ui: &mut egui::Ui, obj: &ArchObject, lunits: i64, luprec: i64, bad: &mut Option<String>) -> Option<(&'static str, Value)> {
+    let mut call = None;
+    for f in &obj.fields {
+        let shown = display(f, lunits, luprec);
+        let label = f.label;
+        // The row's label names its control for screen readers.
+        ui.name_inputs(crate::i18n::t(label).to_string(), |ui| {
+            prop_row(ui, label, |ui| {
+                let id = ui.scope_id().with(("arch", &obj.id, f.key));
+                if f.command.is_none() {
+                    read_only(ui, &shown);
+                    return;
+                }
+                let value = match f.input {
+                    Length | Number => number(edit_field(ui, id, shown.clone()), bad).map(|v| json!(v)),
+                    Text => edit_field(ui, id, shown.clone()).map(Value::String),
+                    Bool => {
+                        let mut on = f.value.as_bool().unwrap_or(false);
+                        let text = crate::i18n::t(if on { "Yes" } else { "No" });
+                        ui.checkbox(&mut on, text).changed().then(|| json!(on))
+                    }
+                    Choice(options) => pick_menu(ui, &shown, options.iter().map(|o| (*o).to_string())).map(Value::String),
+                };
+                if let Some(v) = value {
+                    call = edit_call(obj, f.key, v);
+                }
+            });
+        });
+    }
+    call
+}
+
+/// A group header, as the palette draws General and Geometry.
+fn group(ui: &mut egui::Ui, title: &str) {
+    let t = crate::theme::Tokens::get();
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), egui::Sense::hover());
+    ui.painter().rect_filled(r.shrink2(egui::vec2(6.0, 1.0)), 2.0, t.chrome_dark);
+    ui.painter().text(egui::pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, crate::i18n::t(title), crate::theme::small(), t.text_dim);
+}
+
+/// Draws the arch object `h` when it is one; `true` when the palette drew it. An edit runs the
+/// kind's edit command.
+pub(super) fn section(ui: &mut egui::Ui, app: &mut CadApp, h: Handle, lunits: i64, luprec: i64) -> bool {
+    let Some(obj) = app.session.doc().ok().and_then(|d| describe(&d.arch, h)) else { return false };
+    group(ui, obj.title);
+    let mut bad = None;
+    let call = rows(ui, &obj, lunits, luprec, &mut bad);
+    if obj.fields.iter().any(|f| f.command.is_none()) {
+        ui.label(crate::tl!("Fields without an edit command are shown read-only."));
+    }
+    if let Some((cmd, params)) = call
+        && let Err(e) = app.run(cmd, params)
+    {
+        app.session.echo(e.to_string());
+    }
+    report_bad(app, bad);
+    true
+}

@@ -10,6 +10,9 @@ use crate::icons::{self, Icon};
 use crate::theme::Tokens;
 
 /// Rows the engine describes (text, mtext, dimensions).
+mod arch_fields;
+#[cfg(test)]
+mod arch_fields_tests;
 mod described;
 #[cfg(test)]
 mod layer_menu_tests;
@@ -1164,6 +1167,10 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
         }
     }
     let Some(e) = first else {
+        // One architectural object: its own fields, set through its edit command.
+        if let [only] = sel[..] {
+            arch_fields::section(ui, app, only, lu, lp);
+        }
         if let Some(key) = library_key
             && let Err(e) = crate::library_panel::narrow(app, &key)
         {
