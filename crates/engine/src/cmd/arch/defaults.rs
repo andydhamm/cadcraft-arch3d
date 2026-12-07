@@ -348,4 +348,39 @@ mod tests {
         assert_eq!(first.map(|o| o.width), Some(1.5));
         assert_eq!(first.map(|o| o.sill), Some(1.0));
     }
+
+    /// The menu paths of the Library group and the Detect group: `library` and the other
+    /// Library commands sit under `Architecture → Library`, the five
+    /// `library.add`/`copy`/`edit`/`delete`/`trash` commands under the `User Catalog` submenu,
+    /// and `archdetect` under `Architecture → Detect`.
+    #[test]
+    fn library_and_detect_commands_sit_in_their_menu_groups() {
+        let table: &[(&str, &[&str])] = &[
+            ("library", &["Architecture", "Library", "Library"]),
+            ("library.item", &["Architecture", "Library", "Library Item"]),
+            ("library.tag", &["Architecture", "Library", "Tag Library Item"]),
+            ("library.filter", &["Architecture", "Library", "Library Filters"]),
+            ("library.install", &["Architecture", "Library", "Install Catalog"]),
+            ("library.local", &["Architecture", "Library", "Local Catalog"]),
+            ("library.icon", &["Architecture", "Library", "Library Icon"]),
+            ("library.place", &["Architecture", "Library", "Place From Library"]),
+            ("furnishing.edit", &["Architecture", "Library", "Edit Furnishing"]),
+            ("furnishing.delete", &["Architecture", "Library", "Delete Furnishing"]),
+            ("furnishing.centre", &["Architecture", "Library", "Center Furnishing"]),
+            ("arch.default", &["Architecture", "Library", "Set as Default"]),
+            ("library.add", &["Architecture", "Library", "User Catalog", "Add to User Catalog"]),
+            ("library.copy", &["Architecture", "Library", "User Catalog", "Copy to User Catalog"]),
+            ("library.edit", &["Architecture", "Library", "User Catalog", "Edit Library Item"]),
+            ("library.delete", &["Architecture", "Library", "User Catalog", "Delete Library Item"]),
+            ("library.trash", &["Architecture", "Library", "User Catalog", "Library Trash"]),
+            ("archdetect", &["Architecture", "Detect", "Detect from Linework"]),
+        ];
+        for (id, expected) in table {
+            let Some(spec) = crate::cmd::command_specs().iter().find(|c| c.id == id) else {
+                panic!("command `{id}` is not registered in `command_specs()`");
+            };
+            let expected: Vec<String> = expected.iter().copied().map(String::from).collect();
+            assert_eq!(spec.menu, expected, "the menu of command `{id}`");
+        }
+    }
 }

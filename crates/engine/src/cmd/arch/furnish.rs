@@ -45,17 +45,17 @@ const MAX_ELEVATION: f64 = 100.0;
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(PLACE, "Place From Library", run_place)
-            .menu(&["Architecture", "Place From Library"])
+            .menu(&["Architecture", "Library", "Place From Library"])
             .params(
                 "{item: \"armchair\", at: [x, y], rotation?, level?, elevation?, size?: [w, d, h], colour?, top?, bottom?, projection? (backdrop items)}",
             )
             .interactive(|_| Ok(Box::new(PlaceM::default()))),
         CommandSpec::new(EDIT, "Edit Furnishing", run_edit)
-            .menu(&["Architecture", "Edit Furnishing"])
+            .menu(&["Architecture", "Library", "Edit Furnishing"])
             .params("{id: \"f0\", at?: [x, y], rotation?, elevation?, size?: [w, d, h], mirrored?}"),
-        CommandSpec::new(DELETE, "Delete Furnishing", run_delete).menu(&["Architecture", "Delete Furnishing"]).params("{id: \"f0\"}"),
+        CommandSpec::new(DELETE, "Delete Furnishing", run_delete).menu(&["Architecture", "Library", "Delete Furnishing"]).params("{id: \"f0\"}"),
         CommandSpec::new(CENTRE, "Center Furnishing", run_centre)
-            .menu(&["Architecture", "Center Furnishing"])
+            .menu(&["Architecture", "Library", "Center Furnishing"])
             .params("{id: \"f0\", on: \"room\" | \"wall\"}"),
     ]
 }

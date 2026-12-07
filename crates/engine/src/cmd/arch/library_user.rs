@@ -172,27 +172,27 @@ fn store_group_objects(s: &Session, refs: &[String], insertion: Option<[f64; 2]>
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(ADD, "Add to User Catalog", run_add)
-            .menu(&["Architecture", "Add to User Catalog"])
+            .menu(&["Architecture", "Library", "User Catalog", "Add to User Catalog"])
             .enabled(always)
             .noundo()
             .params("{objects: [\"f0\", \"cb1\"], name, insertionPoint?: [x, y]}"),
         CommandSpec::new(COPY, "Copy to User Catalog", run_copy)
-            .menu(&["Architecture", "Copy to User Catalog"])
+            .menu(&["Architecture", "Library", "User Catalog", "Copy to User Catalog"])
             .enabled(always)
             .noundo()
             .params("{item: \"armchair\"}"),
         CommandSpec::new(EDIT, "Edit Library Item", run_edit)
-            .menu(&["Architecture", "Edit Library Item"])
+            .menu(&["Architecture", "Library", "User Catalog", "Edit Library Item"])
             .enabled(always)
             .noundo()
             .params("{item, name?, keywords?: [..], notes?, size?}"),
         CommandSpec::new(DELETE, "Delete Library Item", run_delete)
-            .menu(&["Architecture", "Delete Library Item"])
+            .menu(&["Architecture", "Library", "User Catalog", "Delete Library Item"])
             .enabled(always)
             .noundo()
             .params("{item}"),
         CommandSpec::new(TRASH, "Library Trash", run_trash)
-            .menu(&["Architecture", "Library Trash"])
+            .menu(&["Architecture", "Library", "User Catalog", "Library Trash"])
             .enabled(always)
             .noundo()
             .params("{action: \"list\" | \"restore\" | \"empty\", item?}"),
