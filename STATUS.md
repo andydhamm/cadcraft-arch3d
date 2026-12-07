@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-07 21:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-07 21:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 60 of 84 segments merged · 0 of 9 acceptance checks**
 
@@ -33,11 +33,11 @@ Updated 2026-12-07 21:30 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 0 / 9 | 4.9 h so far · expected done Dec 08 23:23–Dec 12 02:38 UTC |
+| 23 | Home Design workspace | building | 0 / 9 | 5.1 h so far · expected done Dec 09 00:57–Dec 12 08:03 UTC |
 
 ## Phase 23 segments
 
-60 merged, 18 queued, 3 merging, 2 abandoned, 2 replaced, 2 gate, 1 working
+60 merged, 18 queued, 4 merging, 2 abandoned, 2 replaced, 2 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -45,7 +45,7 @@ Updated 2026-12-07 21:30 UTC. This page and the card in the README are regenerat
 | `p23-arch-properties` | Properties shows every arch object's own fields | merging | claude-sonnet-a |
 | `p23v-view3d-tab-with-plan` | The 3D view can be a tab of the plan's own group | gate | claude-sonnet-a |
 | `p23v-view3d-menu-status` | View menu entry and status bar toggle for the 3D view | gate | claude-sonnet-c |
-| `p23v-layout-version-3` | LAYOUT_VERSION 3: a version-2 layout loads unchanged with the 3D view closed | working | claude-sonnet-d |
+| `p23v-layout-version-3` | LAYOUT_VERSION 3: a version-2 layout loads unchanged with the 3D view closed | merging | claude-sonnet-d |
 | `p23m-uk-group-rows` | Ukrainian rows for the Architecture group names; Detection Review moves under Detect | merging | claude-sonnet-c |
 
 ## Recent merges
@@ -76,7 +76,7 @@ Updated 2026-12-07 21:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-a | sonnet | gate | 194 |
 | claude-sonnet-b | sonnet | idle | 202 |
 | claude-sonnet-c | sonnet | gate | 132 |
-| claude-sonnet-d | sonnet | agent | 133 |
+| claude-sonnet-d | sonnet | idle | 134 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1476 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 138 |
