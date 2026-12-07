@@ -26,22 +26,27 @@ macro_rules! view_fields {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("planview", "New Plan View", run_new).menu(&["Architecture", MENU, "New Plan View"]).params(concat!(
+        CommandSpec::new("planview", "New Plan View", run_new).menu(&["Architecture", "Views and Sheets", MENU, "New Plan View"]).params(concat!(
             "{name, from?: view name (default \"Working\"), ",
             view_fields!(),
             ", open?: bool (default true)}"
         )),
-        CommandSpec::new("planview.edit", "Edit Plan View", run_edit).menu(&["Architecture", MENU, "Edit Plan View"]).params(concat!(
-            "{name, rename?, ",
-            view_fields!(),
-            "}"
-        )),
-        CommandSpec::new("planview.delete", "Delete Plan View", run_delete).menu(&["Architecture", MENU, "Delete Plan View"]).params("{name}"),
-        CommandSpec::new("planview.open", "Open Plan View", run_open).menu(&["Architecture", MENU, "Open Plan View"]).params("{name}"),
+        CommandSpec::new("planview.edit", "Edit Plan View", run_edit)
+            .menu(&["Architecture", "Views and Sheets", MENU, "Edit Plan View"])
+            .params(concat!("{name, rename?, ", view_fields!(), "}")),
+        CommandSpec::new("planview.delete", "Delete Plan View", run_delete)
+            .menu(&["Architecture", "Views and Sheets", MENU, "Delete Plan View"])
+            .params("{name}"),
+        CommandSpec::new("planview.open", "Open Plan View", run_open)
+            .menu(&["Architecture", "Views and Sheets", MENU, "Open Plan View"])
+            .params("{name}"),
         CommandSpec::new("planview.close", "Close Plan View", run_close)
-            .menu(&["Architecture", MENU, "Close Plan View"])
+            .menu(&["Architecture", "Views and Sheets", MENU, "Close Plan View"])
             .params("{name?: default the active view}"),
-        CommandSpec::new("planview.list", "List Plan Views", run_list).menu(&["Architecture", MENU, "List Plan Views"]).params("{}").noundo(),
+        CommandSpec::new("planview.list", "List Plan Views", run_list)
+            .menu(&["Architecture", "Views and Sheets", MENU, "List Plan Views"])
+            .params("{}")
+            .noundo(),
     ]
 }
 
@@ -875,5 +880,49 @@ mod tests {
         // Transparency out of range refused.
         let err = s.execute("planview", &json!({ "name": "V3", "layers": { "rules": [{ "pattern": "*", "transparency": 100 }] } })).unwrap_err();
         assert!(err.to_string().contains("transparency"));
+    }
+}
+
+#[cfg(test)]
+mod menu_group_tests {
+    #[test]
+    fn schedule_view_and_sheet_commands_sit_in_their_menu_groups() {
+        const DS: &str = "Dimensions and Schedules";
+        const VS: &str = "Views and Sheets";
+        let three = |g: &'static str, l: &'static str| vec!["Architecture", g, l];
+        let table: Vec<(&str, Vec<&str>)> = vec![
+            ("schedule", three(DS, "Schedule")),
+            ("schedule.edit", three(DS, "Edit Schedule")),
+            ("schedule.delete", three(DS, "Delete Schedule")),
+            ("view.note", three(DS, "View Note")),
+            ("view.dim", three(DS, "View Dimension")),
+            ("view.note.delete", three(DS, "Delete View Note")),
+            ("elevation", three(VS, "Elevation")),
+            ("section", three(VS, "Section")),
+            ("view.delete", three(VS, "Delete View")),
+            ("viewsheet", three(VS, "View Sheet")),
+            ("view3d", three(VS, "3D View")),
+            ("walkthrough", three(VS, "Walkthrough")),
+            ("sheet", three(VS, "Sheet")),
+            ("sheet.edit", three(VS, "Edit Sheet")),
+            ("sheet.delete", three(VS, "Delete Sheet")),
+            ("sheet.list", three(VS, "List Sheets")),
+            ("sheet.open", three(VS, "Open Sheet")),
+            ("sheetset", three(VS, "Sheet Set")),
+            ("planview", vec!["Architecture", VS, "Plan Views", "New Plan View"]),
+            ("planview.edit", vec!["Architecture", VS, "Plan Views", "Edit Plan View"]),
+            ("planview.delete", vec!["Architecture", VS, "Plan Views", "Delete Plan View"]),
+            ("planview.open", vec!["Architecture", VS, "Plan Views", "Open Plan View"]),
+            ("planview.close", vec!["Architecture", VS, "Plan Views", "Close Plan View"]),
+            ("planview.list", vec!["Architecture", VS, "Plan Views", "List Plan Views"]),
+        ];
+        let specs = crate::cmd::command_specs();
+        for (id, expected) in &table {
+            let c = specs.iter().find(|c| c.id == *id);
+            assert!(c.is_some(), "command {id} missing");
+            if let Some(c) = c {
+                assert_eq!(&c.menu[..], &expected[..], "menu path of {id}");
+            }
+        }
     }
 }
