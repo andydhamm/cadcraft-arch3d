@@ -376,7 +376,7 @@ mod tests {
             ("archdetect", &["Architecture", "Detect", "Detect from Linework"]),
         ];
         for (id, expected) in table {
-            let Some(spec) = crate::cmd::command_specs().iter().find(|c| c.id == id) else {
+            let Some(spec) = crate::cmd::command_specs().iter().find(|c| c.id == *id) else {
                 panic!("command `{id}` is not registered in `command_specs()`");
             };
             let expected: Vec<String> = expected.iter().copied().map(String::from).collect();
