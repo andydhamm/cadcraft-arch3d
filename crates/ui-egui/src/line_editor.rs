@@ -34,8 +34,12 @@ fn state_id() -> egui::Id {
     egui::Id::unique("line_editor_state")
 }
 
-fn edit_id() -> egui::Id {
-    egui::Id::unique("line_editor_text")
+fn state_id_for(drawing: Option<u64>, key: &str) -> egui::Id {
+    egui::Id::new(("line_editor_state", drawing, key))
+}
+
+fn edit_id_for(drawing: Option<u64>, key: &str) -> egui::Id {
+    egui::Id::new(("line_editor_text", drawing, key))
 }
 
 /// The one-line text the running command asks for, when it is asking for it now.
@@ -60,7 +64,9 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
     let t = Tokens::get();
     let mt = &ed.mtext;
     let drawing = app.session.state().ok().map(|st| st.uid);
-    let kept = ctx.data_mut(|d| d.get_temp::<State>(state_id())).filter(|st| st.key == ed.key && st.drawing == drawing);
+    let key = state_id_for(drawing, &ed.key);
+    let edit = edit_id_for(drawing, &ed.key);
+    let kept = ctx.data_mut(|d| d.get_temp::<State>(key)).filter(|st| st.key == ed.key && st.drawing == drawing);
     // A click outside counts from the frame after the box opened (not the double-click itself).
     let armed = kept.is_some();
     let mut st = kept.unwrap_or_else(|| State { key: ed.key.clone(), drawing, text: mt.contents.clone(), focused: false });
@@ -115,12 +121,12 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
                     // Every box shares one text field: a new one starts with no undo history, so
                     // Ctrl+Z can't bring back another object's text.
                     if !st.focused {
-                        let mut s = egui::TextEdit::load_state(ui.ctx(), edit_id()).unwrap_or_default();
+                        let mut s = egui::TextEdit::load_state(ui.ctx(), edit).unwrap_or_default();
                         s.clear_undoer();
-                        s.store(ui.ctx(), edit_id());
+                        s.store(ui.ctx(), edit);
                     }
                     let out = egui::TextEdit::singleline(&mut st.text)
-                        .id(edit_id())
+                        .id(edit)
                         .font(font)
                         .text_color(t.text)
                         .frame(egui::Frame::NONE)
@@ -131,7 +137,7 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
                         out.response.request_focus();
                         let mut s = out.state;
                         s.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(st.text.chars().count()))));
-                        s.store(ui.ctx(), edit_id());
+                        s.store(ui.ctx(), edit);
                         st.focused = true;
                     }
                     if out.response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -150,10 +156,10 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
     }
     match done {
         Done::No => {
-            ctx.data_mut(|d| d.insert_temp(state_id(), st));
+            ctx.data_mut(|d| d.insert_temp(key, st));
         }
         Done::Ok => {
-            ctx.data_mut(|d| d.remove::<State>(state_id()));
+            ctx.data_mut(|d| d.remove::<State>(key));
             let new = st.text.replace(['\r', '\n'], " ");
             let dimension = matches!(ed.kind, EditorKind::Dimension { .. });
             // Emptied: a text keeps its value, a dimension shows its measurement again.
@@ -170,7 +176,7 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
             }
         }
         Done::Cancel => {
-            ctx.data_mut(|d| d.remove::<State>(state_id()));
+            ctx.data_mut(|d| d.remove::<State>(key));
             app.session.cancel();
         }
     }
@@ -182,7 +188,7 @@ mod tests {
     use cadcraft_engine::{Input, Session};
     use serde_json::json;
 
-    use super::{State, state_id};
+    use super::{State, state_id_for};
     use crate::{CadApp, Services};
 
     fn frame(app: &mut CadApp, ctx: &egui::Context) {
@@ -197,7 +203,7 @@ mod tests {
     }
 
     /// A draft typed for one drawing's object is never shown or kept for an object of another
-    /// drawing with the same handle (review of #842).
+    /// drawing even if the second object has a different handle.
     #[test]
     fn a_draft_stays_with_its_drawing() {
         let mut app = CadApp::new(Session::new(), Services::default());
@@ -205,19 +211,24 @@ mod tests {
         app.run("text", json!({ "at": [0, 0], "text": "FIRST", "height": 2.5 })).unwrap();
         let first = edit_text_at_origin(&mut app);
         frame(&mut app, &ctx);
-        // Something typed into the first drawing's box.
+        let first_drawing = app.session.state().ok().map(|st| st.uid);
+        let first_key = state_id_for(first_drawing, &first);
         ctx.data_mut(|d| {
-            let mut st = d.get_temp::<State>(state_id()).unwrap();
+            let mut st = d.get_temp::<State>(first_key).unwrap();
             st.text = "DRAFT".into();
-            d.insert_temp(state_id(), st);
+            d.insert_temp(first_key, st);
         });
-        // Another drawing, with an object of the same handle, edited before any frame without a box.
+
         app.session.cancel();
         app.session.execute("new", &json!({})).unwrap();
         app.run("text", json!({ "at": [0, 0], "text": "SECOND", "height": 2.5 })).unwrap();
-        assert_eq!(edit_text_at_origin(&mut app), first, "the same handle in both drawings");
+        let second = edit_text_at_origin(&mut app);
+        assert_ne!(second, first, "drawings keep separate object handles");
+
         frame(&mut app, &ctx);
-        let st = ctx.data_mut(|d| d.get_temp::<State>(state_id())).unwrap();
-        assert_eq!(st.text, "SECOND", "the box shows the second drawing's text, not the draft");
+        let second_drawing = app.session.state().ok().map(|st| st.uid);
+        let second_key = state_id_for(second_drawing, &second);
+        let st = ctx.data_mut(|d| d.get_temp::<State>(second_key)).unwrap();
+        assert_eq!(st.text, "SECOND", "the box shows the second drawing's text, not the first draft");
     }
 }

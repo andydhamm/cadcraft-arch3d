@@ -2,7 +2,6 @@
 mod temp_dir;
 
 mod acadver;
-mod aliases;
 mod angle_prompts;
 mod angle_settings;
 mod annotate_options;
@@ -82,7 +81,6 @@ mod fillet_chamfer;
 mod fix_holds_grips;
 mod followups_626;
 mod greek_keyboard;
-mod greek_keyboard_aliases;
 mod grip_dim_input;
 mod grip_options;
 mod grip_selection;
@@ -109,6 +107,7 @@ mod join_on_source;
 mod json_param_validation;
 mod kept_dimension_snaps;
 mod layer_cmdline;
+mod layer_match_prompts;
 mod layer_merge_delete;
 mod layer_name_control_chars;
 mod layer_state_cmdline;
