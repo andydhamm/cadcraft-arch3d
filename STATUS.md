@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-07 18:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-07 19:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 57 of 84 segments merged · 0 of 9 acceptance checks**
 
@@ -33,20 +33,20 @@ Updated 2026-12-07 18:45 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 0 / 9 | 2.1 h so far · expected done Dec 08 03:08–Dec 16 11:41 UTC |
+| 23 | Home Design workspace | building | 0 / 9 | 2.4 h so far · expected done Dec 08 03:23–Dec 16 11:56 UTC |
 
 ## Phase 23 segments
 
-57 merged, 21 queued, 4 merging, 2 abandoned, 2 replaced, 1 gate, 1 working
+57 merged, 21 queued, 6 merging, 2 abandoned, 2 replaced
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-4d6c74419` | merge upstream upstream/main up to 4d6c74419 (37 commits) | gate | claude-sonnet-d |
+| `upstream-sync-4d6c74419` | merge upstream upstream/main up to 4d6c74419 (37 commits) | merging | claude-sonnet-d |
 | `p23-ui-script` | The UI script driver test and the workspace file's shared read/write | merging | claude-sonnet-a |
 | `p23-arch-toolset` | The Architecture tool set tab and workspace.catalog's tool set | merging | claude-sonnet-b |
 | `p23-arch-properties` | Properties shows every arch object's own fields | merging | claude-sonnet-a |
 | `p23v-view3d-panel-core` | Panel::View3d: the 3D view is a dock panel beside the plan, mirrored by show_three_d | merging | claude-sonnet-c |
-| `p23m-uk-group-rows` | Ukrainian rows for the Architecture group names; Detection Review moves under Detect | working | claude-sonnet-c |
+| `p23m-uk-group-rows` | Ukrainian rows for the Architecture group names; Detection Review moves under Detect | merging | claude-sonnet-c |
 
 ## Recent merges
 
@@ -75,8 +75,8 @@ Updated 2026-12-07 18:45 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 194 |
 | claude-sonnet-b | sonnet | idle | 202 |
-| claude-sonnet-c | sonnet | agent | 131 |
-| claude-sonnet-d | sonnet | gate | 132 |
+| claude-sonnet-c | sonnet | idle | 132 |
+| claude-sonnet-d | sonnet | idle | 133 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1476 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 138 |
