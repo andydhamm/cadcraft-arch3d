@@ -23,35 +23,10 @@ pub struct Workspace {
     last_write: Option<Instant>,
 }
 
+/// The `workspace` object of the file for `ui`, within the saved limits.
 fn snapshot(ui: &UiState) -> Result<Value, String> {
-    cadcraft_ui_egui::docking::validate(&ui.docking)?;
-    if !matches!(ui.toolset_tab.as_str(), "Drafting" | "Modeling") {
-        return Err("toolsetTab must be Drafting or Modeling".into());
-    }
-    if ui.collapsed_groups.len() > 64 || ui.collapsed_groups.iter().any(|name| name.len() > 256) {
-        return Err("collapsedGroups exceeds the workspace size limit".into());
-    }
-    if ui.history_lines > 12 {
-        return Err("historyLines must be between 0 and 12".into());
-    }
-    Ok(json!({
-        "docking": ui.docking,
-        "dockingVersion": cadcraft_ui_egui::docking::LAYOUT_VERSION,
-        "showToolsets": ui.show_toolsets,
-        "showPalettes": ui.show_palettes,
-        "showToolbar": ui.show_toolbar,
-        "showFileTabs": ui.show_file_tabs,
-        "showStatusBar": ui.show_status_bar,
-        "showCommandLine": ui.show_command_line,
-        "showViewcube": ui.show_viewcube,
-        "showLayerList": ui.show_layer_list,
-        "toolsetTab": ui.toolset_tab,
-        "collapsedGroups": ui.collapsed_groups,
-        "propertiesAll": ui.properties_all,
-        "inWindowMenu": ui.in_window_menu,
-        "historyLines": ui.history_lines,
-        "systemTitleBar": ui.system_title_bar,
-    }))
+    let mut file = cadcraft_ui_egui::workspace_file::to_file_value(ui)?;
+    file.get_mut("workspace").map(Value::take).ok_or_else(|| "workspace object missing".to_string())
 }
 
 fn read(path: &Path) -> Result<Option<UiState>, String> {
@@ -66,32 +41,7 @@ fn read(path: &Path) -> Result<Option<UiState>, String> {
         return Err(format!("{}: workspace file exceeds 64 KiB", path.display()));
     }
     let value: Value = serde_json::from_slice(&bytes).map_err(|error| format!("{}: invalid workspace JSON: {error}", path.display()))?;
-    if value.get("version").and_then(Value::as_u64) != Some(1) {
-        return Err(format!("{}: unsupported workspace version", path.display()));
-    }
-    let workspace =
-        value.get("workspace").filter(|value| value.is_object()).ok_or_else(|| format!("{}: missing workspace object", path.display()))?;
-    // Dock schemas can evolve independently of the other saved workspace preferences.
-    // Recover only this optional field; runtime UiState deserialization remains strict.
-    // A layout from before the current shape (split frames, saved without `dockingVersion`)
-    // gives way to the default, its hidden panels with it.
-    let mut fields = workspace.clone();
-    let (docking, version) = match fields.as_object_mut() {
-        Some(fields) => (fields.remove("docking"), fields.remove("dockingVersion")),
-        None => (None, None),
-    };
-    let current = version.and_then(|version| version.as_u64()).is_some_and(|version| version >= u64::from(cadcraft_ui_egui::docking::LAYOUT_VERSION));
-    let mut ui: UiState = serde_json::from_value(fields).map_err(|error| format!("{}: invalid workspace: {error}", path.display()))?;
-    if let Some(docking) = docking.filter(|_| current)
-        && let Ok(docking) = serde_json::from_value::<cadcraft_ui_egui::docking::Workspace>(docking)
-        && cadcraft_ui_egui::docking::validate(&docking).is_ok()
-    {
-        ui.docking = docking;
-    }
-    // Old or hand-edited files cannot reopen a dialog or replace the active drawing view.
-    ui.dialog = None;
-    ui.start_tab = false;
-    snapshot(&ui).map_err(|error| format!("{}: {error}", path.display()))?;
+    let ui = cadcraft_ui_egui::workspace_file::from_file_value(&value).map_err(|error| format!("{}: {error}", path.display()))?;
     Ok(Some(ui))
 }
 
