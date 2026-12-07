@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-07 23:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-07 23:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 63 of 84 segments merged · 0 of 9 acceptance checks**
 
@@ -33,17 +33,17 @@ Updated 2026-12-07 23:30 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 0 / 9 | 6.9 h so far · expected done Dec 08 18:40–Dec 10 06:42 UTC |
+| 23 | Home Design workspace | building | 0 / 9 | 7.1 h so far · expected done Dec 08 19:39–Dec 10 09:01 UTC |
 
 ## Phase 23 segments
 
-63 merged, 11 queued, 6 working, 2 abandoned, 2 merging, 2 replaced, 2 gate
+63 merged, 11 queued, 5 working, 3 merging, 2 abandoned, 2 replaced, 2 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-4d6c74419` | merge upstream upstream/main up to 4d6c74419 (37 commits) | merging | claude-sonnet-d |
 | `p23-arch-properties` | Properties shows every arch object's own fields | merging | claude-sonnet-a |
-| `p23v-view3d-menu-status` | View menu entry and status bar toggle for the 3D view | working | claude-sonnet-c |
+| `p23v-view3d-menu-status` | View menu entry and status bar toggle for the 3D view | merging | claude-sonnet-c |
 | `p23m-menu-shell` | Menu paths: Walls, Doors and Windows, Rooms and Levels | working | claude-sonnet-b |
 | `p23m-menu-structure` | Menu paths: Stairs and Railings, Roof and Ceilings, Foundation and Deck | gate | mai-flash |
 | `p23m-menu-kitchen` | Menu paths: Kitchen and Bath | working | mai-flash-b |
@@ -79,9 +79,9 @@ Updated 2026-12-07 23:30 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | agent | 196 |
 | claude-sonnet-b | sonnet | agent | 203 |
-| claude-sonnet-c | sonnet | agent | 133 |
+| claude-sonnet-c | sonnet | idle | 134 |
 | claude-sonnet-d | sonnet | agent | 135 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1478 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1479 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 138 |
 | mai-flash-b | mai-code-1.1-flash | agent | 88 |
