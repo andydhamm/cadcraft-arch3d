@@ -1261,6 +1261,7 @@ fn look_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
 /// shown. When a scene exists it is rendered through the paint callback set up by [`install`];
 /// dragging orbits and the wheel zooms.
 pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
+    pane.last_rect = Some(ui.available_rect_before_wrap());
     let scene = pane.scene.clone().filter(|_| pane.available && pane.has_content);
     let Some(scene) = scene else {
         egui::Frame::default().show(ui, |ui| {

@@ -35,12 +35,15 @@ pub enum Panel {
     /// The Library: categories, folders, search, chips, history, tags and details.
     Library,
     Blocks,
+    /// The 3D view of the drawing's building, beside the plan.
+    #[serde(rename = "view3d")]
+    View3d,
 }
 
 impl Panel {
     pub const ALL: &[Self] = &[Self::Canvas, Self::ToolSets, Self::Layers, Self::Properties, Self::ExternalRefs];
     /// Every panel, the ones opened on request included.
-    const EVERY: [Self; 9] = [
+    const EVERY: [Self; 10] = [
         Self::Canvas,
         Self::ToolSets,
         Self::QuickCalc,
@@ -50,6 +53,7 @@ impl Panel {
         Self::DetectionReview,
         Self::Library,
         Self::Blocks,
+        Self::View3d,
     ];
     pub fn id(self) -> &'static str {
         match self {
@@ -62,6 +66,7 @@ impl Panel {
             Self::DetectionReview => "detection-review",
             Self::Library => "library",
             Self::Blocks => "blocks",
+            Self::View3d => "view3d",
         }
     }
     fn label(self) -> &'static str {
@@ -75,6 +80,7 @@ impl Panel {
             Self::DetectionReview => "Detection Review",
             Self::Library => "Library",
             Self::Blocks => "Blocks",
+            Self::View3d => "3D View",
         }
     }
     /// The icon a palette shows in a column collapsed to icons.
@@ -90,10 +96,11 @@ impl Panel {
             Self::DetectionReview => Some(Icon::Table),
             Self::Library => Some(Icon::Table),
             Self::Blocks => Some(Icon::Blocks),
+            Self::View3d => Some(Icon::Orbit),
         }
     }
     /// Palettes outside the default arrangement, opened on request (QUICKCALC).
-    pub const ON_DEMAND: &[Self] = &[Self::QuickCalc, Self::Blocks, Self::DetectionReview, Self::Library];
+    pub const ON_DEMAND: &[Self] = &[Self::QuickCalc, Self::Blocks, Self::DetectionReview, Self::Library, Self::View3d];
 }
 
 /// The drawing view never moves, floats, closes or takes tabs; palettes dock beside it.
@@ -177,7 +184,7 @@ fn docked(layout: &Layout<Panel>, panel: Panel) -> bool {
 /// below them, Tool Sets at the top of the left dock.
 fn home_anchor(layout: &Layout<Panel>, panel: Panel) -> Option<(Panel, bool)> {
     let neighbours: &[(Panel, bool)] = match panel {
-        Panel::Canvas | Panel::ToolSets => &[],
+        Panel::Canvas | Panel::ToolSets | Panel::View3d => &[],
         Panel::Layers => &[(Panel::Properties, false), (Panel::ExternalRefs, false)],
         Panel::Properties => &[(Panel::Layers, true), (Panel::ExternalRefs, false)],
         Panel::ExternalRefs => &[(Panel::Properties, true), (Panel::Layers, true)],
@@ -202,6 +209,10 @@ fn home_anchor(layout: &Layout<Panel>, panel: Panel) -> Option<(Panel, bool)> {
 /// The actions that open a panel with no recorded place in its dock: a new group beside its
 /// docked neighbour, else a new dock on its side at its default width.
 fn home(layout: &Layout<Panel>, panel: Panel) -> Vec<Action<Panel>> {
+    if panel == Panel::View3d {
+        // Its own frame to the right of the drawing, at half the centre width.
+        return vec![Action::open_at(panel, Panel::Canvas, DockPlacement::Split(DockSide::End))];
+    }
     if let Some((anchor, below)) = home_anchor(layout, panel) {
         return vec![Action::open_at(panel, anchor, DockPlacement::group(below, None))];
     }
@@ -254,8 +265,16 @@ pub fn validate(workspace: &Workspace) -> Result<(), String> {
 pub fn reveal_panel(workspace: &mut Workspace, panel: Panel) -> Result<(), String> {
     let mut next = workspace.clone();
     if next.layout().contains(&panel) || next.hidden().iter().any(|(id, _)| *id == panel) {
-        let fallback = home_anchor(next.layout(), panel).map(|(anchor, _)| anchor);
-        next.set_visible(panel, true, fallback, false, permissions).map_err(|error| error.to_string())?;
+        // The 3D view never falls back into a palette dock column: no anchor, and the home actions when its place is gone.
+        let fallback = if panel == Panel::View3d { None } else { home_anchor(next.layout(), panel).map(|(anchor, _)| anchor) };
+        if let Err(error) = next.set_visible(panel, true, fallback, false, permissions) {
+            if panel != Panel::View3d {
+                return Err(error.to_string());
+            }
+            next = workspace.clone();
+            let actions: Vec<_> = home(next.layout(), panel).into_iter().chain([Action::activate(panel)]).collect();
+            next.apply_all(actions, false, permissions).map_err(|error| error.to_string())?;
+        }
     } else {
         let actions: Vec<_> = home(next.layout(), panel).into_iter().chain([Action::activate(panel)]).collect();
         next.apply_all(actions, false, permissions).map_err(|error| error.to_string())?;
@@ -456,12 +475,25 @@ fn sync(workspace: &mut Workspace, app: &crate::CadApp) -> Result<(), String> {
         set_visible(workspace, Panel::Properties, true)?;
         set_visible(workspace, Panel::Layers, true)?;
     }
+    set_visible(workspace, Panel::View3d, app.ui.show_three_d)?;
+    Ok(())
+}
+
+/// Bring the saved workspace in line with the app's switches now, without a frame, so a panel a
+/// command switched on is in `app.ui.docking` before the next draw.
+pub fn sync_now(app: &mut crate::CadApp) -> Result<(), String> {
+    let mut workspace = app.ui.docking.clone();
+    sync(&mut workspace, app)?;
+    validate(&workspace)?;
+    publish_visibility(app, &workspace);
+    app.ui.docking = workspace;
     Ok(())
 }
 
 fn publish_visibility(app: &mut crate::CadApp, workspace: &Workspace) {
     app.ui.show_toolsets = workspace.layout().contains(&Panel::ToolSets);
     app.ui.show_palettes = workspace.layout().contains(&Panel::Layers) || workspace.layout().contains(&Panel::Properties);
+    app.ui.show_three_d = workspace.layout().contains(&Panel::View3d);
 }
 
 pub fn command(app: &mut crate::CadApp, reset: bool, params: &Value) -> Result<Value, String> {
@@ -565,6 +597,7 @@ impl PanelGlyph {
         static DETECTION_REVIEW: PanelGlyph = PanelGlyph(Icon::Table);
         static LIBRARY: PanelGlyph = PanelGlyph(Icon::Table);
         static BLOCKS: PanelGlyph = PanelGlyph(Icon::Blocks);
+        static VIEW3D: PanelGlyph = PanelGlyph(Icon::Orbit);
         match panel {
             Panel::Canvas => None,
             Panel::ToolSets => Some(&TOOL_SETS),
@@ -575,6 +608,7 @@ impl PanelGlyph {
             Panel::DetectionReview => Some(&DETECTION_REVIEW),
             Panel::Library => Some(&LIBRARY),
             Panel::Blocks => Some(&BLOCKS),
+            Panel::View3d => Some(&VIEW3D),
         }
     }
 }
@@ -733,6 +767,7 @@ impl DockPanels<Panel> for Panels<'_> {
                     .auto_shrink([false, false])
                     .show(ui, |ui| crate::blocks_palette::section(app, ui));
             }
+            Panel::View3d => crate::view3d_panel::body(app, ui),
         }
         let viewport = ui.ctx().viewport_id();
         if viewport != egui::ViewportId::ROOT {
@@ -763,7 +798,7 @@ impl DockPanels<Panel> for Panels<'_> {
 /// The panels' body limits: a minimum size and a maximum width.
 fn panel_limits(panel: &Panel) -> SizeLimits {
     let (min, max_width) = match panel {
-        Panel::Canvas => (vec2(300.0, 180.0), SizeLimits::BOUND),
+        Panel::Canvas | Panel::View3d => (vec2(300.0, 180.0), SizeLimits::BOUND),
         Panel::QuickCalc => (vec2(240.0, 160.0), 600.0),
         Panel::ToolSets => (vec2(220.0, 150.0), 480.0),
         Panel::Layers | Panel::Properties | Panel::ExternalRefs => (vec2(220.0, 100.0), 720.0),
