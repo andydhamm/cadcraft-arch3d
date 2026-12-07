@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-07 21:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-07 22:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 60 of 84 segments merged · 0 of 9 acceptance checks**
 
@@ -33,7 +33,7 @@ Updated 2026-12-07 21:45 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 0 / 9 | 5.1 h so far · expected done Dec 09 00:57–Dec 12 08:03 UTC |
+| 23 | Home Design workspace | building | 0 / 9 | 5.4 h so far · expected done Dec 09 02:32–Dec 12 13:30 UTC |
 
 ## Phase 23 segments
 
