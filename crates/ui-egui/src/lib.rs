@@ -85,6 +85,7 @@ pub mod theme;
 pub mod title_bar;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod updates_ui;
+mod view3d_panel;
 pub mod viewcube;
 pub mod vpscale;
 pub mod wblock;
@@ -1382,45 +1383,7 @@ impl CadApp {
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
             if has_doc {
-                if self.ui.show_three_d {
-                    // Rebuilds only when the arch model's revision (or the document) changed.
-                    if let Ok(st) = self.session.state() {
-                        self.pane3d.sync_doc(st.uid, st.doc.arch_revision, Some(&st.doc.arch));
-                    }
-                    ui.horizontal(|ui| {
-                        electrical_tools::light_set_chooser(ui, &mut self.session, &mut self.electrical);
-                        for info in electrical_tools::TOOLS {
-                            let on = self.electrical.armed == Some(info.tool);
-                            if ui.selectable_label(on, i18n::t(info.label)).clicked() {
-                                self.electrical.armed = if on { None } else { Some(info.tool) };
-                            }
-                        }
-                    });
-                    pane3d::draw(ui, &mut self.pane3d);
-                    // An armed outlet or switch tool takes the click: the face struck gives the side.
-                    if let Some(electrical_tools::Tool::Device(kind)) = self.electrical.armed
-                        && let Some(click) = self.pane3d.click.take()
-                    {
-                        match electrical_tools::pane_place(&mut self.session, kind, &click) {
-                            Ok(_) => self.electrical.note.clear(),
-                            Err(e) => {
-                                self.electrical.note = e.clone();
-                                self.session.echo(e);
-                            }
-                        }
-                        ui.ctx().request_repaint();
-                    }
-                    // A 3D click becomes the 2D selection: take the struck handle and wake the
-                    // canvas so it repaints with the new selection.
-                    if pane3d::apply_pick(&mut self.pane3d, &mut self.session).is_some() {
-                        ui.ctx().request_repaint();
-                    }
-                    if pane3d::apply_look(&mut self.pane3d, &mut self.session) > 0 {
-                        ui.ctx().request_repaint();
-                    }
-                } else {
-                    docking::show(self, ui);
-                }
+                docking::show(self, ui);
             } else {
                 self.canvas.shown = None;
                 chrome::start_page(self, ui);

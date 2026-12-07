@@ -336,6 +336,10 @@ fn run_ui_toggle_command(app: &mut CadApp, id: &str, params: &Value) -> Option<R
         "ui.show3d" => {
             let was = app.ui.show_three_d;
             toggle(&mut app.ui.show_three_d, params);
+            if let Err(error) = crate::docking::sync_now(app) {
+                app.ui.show_three_d = was;
+                return Some(Err(error));
+            }
             if app.ui.show_three_d && !was {
                 let _ = app.run("view3d", json!({}));
             }
