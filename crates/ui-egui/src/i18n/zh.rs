@@ -6,6 +6,8 @@ pub static TRANSLATIONS: &[(&str, &str)] = &[
     ("Electrical and Lighting", "电气与照明"),
     ("Site and Terrain", "场地与地形"),
     ("Electrical", "电气"),
+    ("Electrical and Lighting", "电气与照明"),
+    ("Site and Terrain", "场地与地形"),
     ("Lighting", "照明"),
     ("Electrical and Lighting", "电气与照明"),
     ("Illuminance", "照度"),
