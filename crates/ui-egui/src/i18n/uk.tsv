@@ -1968,3 +1968,15 @@
 	Capture hatch tile	Захопити плитку штрихування
 	Use system title bar	Використовувати системний заголовок вікна
 	Show a basic title bar for the window buttons above CADCraft's own. GNOME doesn't draw title bars for apps, so this one doesn't follow its theme.	Показує простий заголовок вікна з кнопками над заголовком CADCraft. GNOME не малює заголовки для застосунків, тому цей не відповідає його темі.
+	Doors and Windows	Двері та вікна
+	Rooms and Levels	Кімнати та рівні
+	Stairs and Railings	Сходи та огорожі
+	Roof and Ceilings	Дах і стелі
+	Foundation and Deck	Фундамент і тераса
+	Kitchen and Bath	Кухня та ванна
+	Electrical and Lighting	Електрика та освітлення
+	Site and Terrain	Ділянка та рельєф
+	Dimensions and Schedules	Розміри та специфікації
+	Views and Sheets	Види та аркуші
+	Render	Візуалізація
+	Workspace Catalog	Каталог робочого простору

@@ -7,6 +7,9 @@ use egui::{Color32, Painter, Pos2, Rect, Stroke, pos2};
 
 use crate::theme::Tokens;
 
+/// The Architecture tool set's icons.
+mod arch;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
     New,
@@ -157,6 +160,57 @@ pub enum Icon {
     ZoomFit,
     TextStyle,
     DimStyle,
+    ArchWall,
+    ArchSplit,
+    ArchNiche,
+    ArchDetect,
+    ArchDoor,
+    ArchWindow,
+    ArchGarage,
+    ArchOpening,
+    ArchMove,
+    ArchRoom,
+    ArchLabel,
+    ArchLevel,
+    ArchLevels,
+    ArchMolding,
+    ArchStair,
+    ArchRailing,
+    ArchRoof,
+    ArchCeiling,
+    ArchSoffit,
+    ArchFoundation,
+    ArchDeck,
+    ArchCabinet,
+    ArchFill,
+    ArchCountertop,
+    ArchBacksplash,
+    ArchFixture,
+    ArchLight,
+    ArchLightSet,
+    ArchOutlet,
+    ArchSwitch,
+    ArchWire,
+    ArchSite,
+    ArchTerrain,
+    ArchContour,
+    ArchCutFill,
+    ArchPlant,
+    ArchDimension,
+    ArchDrive,
+    ArchSchedule,
+    ArchPlanView,
+    ArchElevation,
+    ArchSection,
+    ArchCamera,
+    ArchView3d,
+    ArchWalk,
+    ArchSheet,
+    ArchRender,
+    ArchLook,
+    ArchSun,
+    ArchSunStudy,
+    ArchLadder,
 }
 
 struct Pen<'a> {
@@ -256,6 +310,9 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
     paint_display_toggles(&pen, icon, b, a, dim);
     paint_navigation_controls(&pen, icon, b, a, dim);
     paint_constraints(&pen, icon, b, a, dim);
+    arch::paint_arch_plan(&pen, icon, b, a);
+    arch::paint_arch_build(&pen, icon, b, a);
+    arch::paint_arch_site_view(&pen, icon, b, a);
 }
 
 fn paint_file_view(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32, dim: bool) {

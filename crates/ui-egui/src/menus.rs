@@ -143,6 +143,7 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.shortcuts", "Keyboard Shortcuts...", &["Tools", "Customize", "Keyboard Shortcuts..."], None),
     ("ui.language", "Language", &[], None),
     ("ui.noop", "", &[], None),
+    ("workspace.catalog", "Workspace Catalog", &[], None),
     ("ui.quit", "Quit CADCraft", &[], Some("Cmd+Q")),
 ];
 
@@ -635,6 +636,7 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             Ok(Value::Null)
         }
         "ui.noop" => Ok(Value::Null),
+        "workspace.catalog" => Ok(crate::palettes::architecture::catalog_json()),
         // From a menu or typed, closing asks about unsaved changes; JSON calls close without asking.
         "layer" | "la" | "layers" if params.is_null() => {
             app.ui.dialog = Some("layers".into());
