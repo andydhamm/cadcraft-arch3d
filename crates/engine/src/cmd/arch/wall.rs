@@ -35,7 +35,7 @@ use super::{MAX_WALLS, MIN_WALL_LENGTH};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("wall", "Wall", run_wall)
-            .menu(&["Architecture", "Wall"])
+            .menu(&["Architecture", "Walls", "Wall"])
             .alias(&["wal"])
             .params("{points: [[x,y],...], thickness?, height?, exterior?, closed?, level?, topLevel?, type?, toCeiling?, divider?, retaining?, freeboard?, footing?}")
             .interactive(|_| Ok(Box::new(WallM::default()))),
@@ -2211,5 +2211,40 @@ mod tests {
         assert!(w.retaining);
         assert_eq!(w.freeboard, Some(0.2));
         assert_eq!(w.footing, Some(0.3));
+    }
+}
+
+#[cfg(test)]
+mod menu_group_tests {
+    #[test]
+    fn wall_opening_room_commands_sit_in_their_menu_groups() {
+        let table: [(&str, &[&str]); 18] = [
+            ("wall", &["Architecture", "Walls", "Wall"]),
+            ("arch.wall.stretch", &["Architecture", "Walls", "Stretch Wall"]),
+            ("wall.split", &["Architecture", "Walls", "Split Wall"]),
+            ("niche", &["Architecture", "Walls", "Niche"]),
+            ("door", &["Architecture", "Doors and Windows", "Door"]),
+            ("window", &["Architecture", "Doors and Windows", "Window"]),
+            ("garagedoor", &["Architecture", "Doors and Windows", "Garage Door"]),
+            ("opening.edit", &["Architecture", "Doors and Windows", "Edit Opening"]),
+            ("room", &["Architecture", "Rooms and Levels", "Room"]),
+            ("roomdetect", &["Architecture", "Rooms and Levels", "Room Detect"]),
+            ("room.label", &["Architecture", "Rooms and Levels", "Room Label"]),
+            ("room.moldings", &["Architecture", "Rooms and Levels", "Room Moldings"]),
+            ("level", &["Architecture", "Rooms and Levels", "Level"]),
+            ("level.edit", &["Architecture", "Rooms and Levels", "Edit Level"]),
+            ("level.show", &["Architecture", "Rooms and Levels", "Show Level"]),
+            ("moldingline", &["Architecture", "Rooms and Levels", "Molding Line"]),
+            ("moldingline.edit", &["Architecture", "Rooms and Levels", "Edit Molding Line"]),
+            ("moldingline.delete", &["Architecture", "Rooms and Levels", "Delete Molding Line"]),
+        ];
+        let specs = crate::cmd::command_specs();
+        for (id, expected) in table {
+            let found = specs.iter().find(|c| c.id == id);
+            assert!(found.is_some(), "command {id} is not registered");
+            if let Some(c) = found {
+                assert_eq!(c.menu, &expected[..], "menu path of {id}");
+            }
+        }
     }
 }

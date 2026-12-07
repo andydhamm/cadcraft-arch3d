@@ -14,7 +14,7 @@ use crate::{Result, Session};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("room.label", "Room Label", run_room_label)
-            .menu(&["Architecture", "Room Label"])
+            .menu(&["Architecture", "Rooms and Levels", "Room Label"])
             .params("{room: \"r1\", area: \"interior\"|\"standard\"}"),
     ]
 }
