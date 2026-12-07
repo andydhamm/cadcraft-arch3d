@@ -221,6 +221,30 @@ mod tests {
     }
 
     #[test]
+    fn a_version_2_workspace_file_keeps_its_layout() {
+        use cadcraft_ui_egui::docking::{Panel, default_workspace, permissions};
+        let directory = temp_dir();
+        let path = directory.join("workspace.json");
+        let mut ui = UiState::default();
+        let mut app = cadcraft_ui_egui::CadApp::new(cadcraft_engine::Session::default(), Default::default());
+        app.run("ui.dock", json!({"operation":"float", "panel":"properties", "rect":[120,90,340,410]})).unwrap();
+        ui.docking = app.ui.docking;
+        ui.docking.set_visible(Panel::ToolSets, false, None, false, permissions).unwrap();
+        ui.show_toolsets = false;
+        let mut file = json!({"version":1,"workspace":serde_json::to_value(&ui).unwrap()});
+        file["workspace"]["dockingVersion"] = json!(2);
+        fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        let (_, restored, error) = Workspace::at(Some(path));
+        assert!(error.is_none(), "{error:?}");
+        let restored = restored.unwrap();
+        assert_eq!(serde_json::to_value(&restored.docking).unwrap(), serde_json::to_value(&ui.docking).unwrap());
+        assert_ne!(restored.docking.layout(), default_workspace().layout());
+        assert!(!restored.docking.layout().contains(&Panel::View3d));
+        assert!(restored.docking.hidden().iter().all(|(panel, _)| *panel != Panel::View3d));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn split_frame_layout_file_loads_as_the_dock_default_with_its_other_settings() {
         use cadcraft_ui_egui::docking::default_workspace;
         // Written as CADCraft 0.7 writes it: craft-ui's v1 layout with no docking version, a
