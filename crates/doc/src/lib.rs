@@ -201,7 +201,28 @@ impl Default for Drawing {
 }
 
 impl Drawing {
-    /// An empty drawing with the standard tables (inch-based, like acad.dwt-style defaults).
+    /// A blank drawing with only the standard user layers (`0` and `Defpoints`): this is the
+    /// default state for a fresh session or a NEW/QNEW without a template.
+    pub fn blank_imperial() -> Self {
+        let mut d = Drawing::blank_bare();
+        d.header = Header::imperial();
+        d
+    }
+    /// A blank metric drawing with only the default system layers, keeping the units and styles
+    /// that a metric default session would otherwise use without the arch template layers.
+    pub fn blank_metric() -> Self {
+        let mut d = Drawing::blank_bare();
+        d.header = Header::metric();
+        d.scales = metric_scales();
+        d.dim_styles.push(DimStyle::iso25());
+        d.mleader_styles = vec![MLeaderStyle::metric()];
+        d.table_styles = vec![TableStyle::metric()].into();
+        d.header.set_str("DIMSTYLE", "ISO-25");
+        d
+    }
+    /// An empty drawing with the standard tables (inch-based, like acad.dwt-style defaults): this
+    /// keeps the arch template layers for users who explicitly ask for a default architectural
+    /// starter drawing.
     pub fn new_imperial() -> Self {
         let mut d = Drawing::bare();
         d.header = Header::imperial();
@@ -217,6 +238,52 @@ impl Drawing {
         d.table_styles = vec![TableStyle::metric()].into();
         d.header.set_str("DIMSTYLE", "ISO-25");
         d
+    }
+    fn blank_bare() -> Self {
+        Drawing {
+            header: Header::default(),
+            foreign: std::sync::Arc::default(),
+            layers: vec![Layer::default(), Layer { name: "Defpoints".into(), plot: false, ..Layer::default() }].into(),
+            linetypes: vec![
+                Linetype { name: "ByBlock".into(), description: String::new(), pattern: Vec::new() },
+                Linetype { name: "ByLayer".into(), description: String::new(), pattern: Vec::new() },
+                Linetype::continuous(),
+            ]
+            .into(),
+            text_styles: vec![TextStyle::default()].into(),
+            dim_styles: vec![DimStyle::default()].into(),
+            mleader_styles: vec![MLeaderStyle::default()],
+            table_styles: vec![TableStyle::default()].into(),
+            mline_styles: vec![MLineStyle::default()],
+            blocks: NamedMap::default(),
+            model: EntityStore::new(),
+            model_page: None,
+            model_layout_flags: None,
+            layouts: vec![Layout::new("Layout1", 1), Layout::new("Layout2", 2)].into(),
+            active_layout: None,
+            views: Vec::new(),
+            vports: Vec::new(),
+            ucss: Vec::new(),
+            layer_states: Vec::new(),
+            groups: Vec::new(),
+            plot_style_tables: Vec::new(),
+            constraints: Vec::new(),
+            parametric: Parametric::default(),
+            arch: ArchModel::default(),
+            arch_revision: 0,
+            scales: Vec::new(),
+            handseed: 0,
+            reserved_handles: BTreeSet::new(),
+            hidden_objects: BTreeSet::new(),
+            ucs_previous: Vec::new(),
+            read_notes: Vec::new(),
+            refedit: None,
+            skipped_records: BTreeMap::new(),
+            portable_fonts: false,
+            rasters: Rasters::default(),
+            proxy_layers: Vec::new(),
+            proxy_linetypes: Vec::new(),
+        }
     }
     fn bare() -> Self {
         Drawing {
