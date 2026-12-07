@@ -44,7 +44,7 @@ const MAX_INSET: f64 = 0.5;
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("railing", "Railing", run_railing)
-            .menu(&["Architecture", "Railing"])
+            .menu(&["Architecture", "Stairs and Railings", "Railing"])
             .alias(&["rl"])
             .params("{path:[[x,y],...], level?, height?, style?: panel|balusters, thickness?, postSpacing?, inset?}")
             .interactive(|_| Ok(Box::new(RailingM::default()))),
