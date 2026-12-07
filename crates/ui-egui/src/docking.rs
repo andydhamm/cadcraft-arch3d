@@ -115,9 +115,18 @@ fn tabs(panel: Panel) -> Node<Panel> {
 /// The saved panel arrangement: craft-ui's workspace over CADCraft's panels.
 pub type Workspace = craft_behavior::dock::Workspace<Panel>;
 
-/// The panel layout's shape version, saved beside it. Layouts saved without it, or with an
-/// older one, are the split frames from before the dock columns and give way to the default.
-pub const LAYOUT_VERSION: u32 = 2;
+/// The panel layout's shape version, saved beside it. Layouts saved without it, or with version
+/// 1, are the split frames from before the dock columns and still give way to the default.
+pub const LAYOUT_VERSION: u32 = 3;
+
+/// The oldest saved layout shape that still loads. Version 2 is version 3 without the 3D View
+/// panel, which a version-2 layout simply lacks: closed, with no recorded place.
+pub const MIN_LAYOUT_VERSION: u32 = 2;
+
+/// Whether a layout saved with this version loads as it is, rather than giving way to the default.
+pub fn layout_version_loads(version: u64) -> bool {
+    version >= u64::from(MIN_LAYOUT_VERSION)
+}
 
 /// Width of the left dock's Tool Sets column.
 pub const TOOL_SETS_WIDTH: f32 = 220.0;
@@ -812,6 +821,30 @@ fn panel_limits(panel: &Panel) -> SizeLimits {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// A docking value as version 2 wrote it (Layers moved left of Properties, Properties floated
+    /// at [120,90,340,410]): it has no 3D View panel anywhere.
+    const VERSION_2_DOCKING: &str = r#"{"version":4,"layout":{"root":{"Split":{"axis":"X","size":{"FixedFirst":220.0},"first":{"Dock":{"side":"Start","columns":[{"groups":[{"panels":["toolSets"],"active":0,"minimized":false,"height":null}],"width":220.0,"iconic":false,"iconic_width":null}]}},"second":{"Split":{"axis":"X","size":{"FixedSecond":300.0},"first":{"Tabs":{"panels":["canvas"],"active":0}},"second":{"Dock":{"side":"End","columns":[{"groups":[{"panels":["layers"],"active":0,"minimized":false,"height":null}],"width":300.0,"iconic":false,"iconic_width":null}]}}}}}},"floating":[{"id":0,"panels":["properties"],"active":0,"rect":[120.0,90.0,340.0,410.0]}]},"hidden":[],"floated":[["properties",{"floating":null,"anchor":"layers","placement":{"Column":{"after":false}},"size":null,"stack":null,"sibling":[],"group":{"minimized":false,"height":null,"column":{"side":"End","width":300.0,"iconic":false,"iconic_width":null}}}]]}"#;
+
+    #[test]
+    fn layout_version_2_file_loads_with_view3d_closed() {
+        assert!(!VERSION_2_DOCKING.to_lowercase().contains("view3d"));
+        let mut ws: Workspace = serde_json::from_str(VERSION_2_DOCKING).unwrap();
+        validate(&ws).unwrap();
+        assert!(!ws.layout().contains(&Panel::View3d));
+        assert!(ws.hidden().iter().all(|(panel, _)| *panel != Panel::View3d));
+        let rect = Rect::from_min_size(egui::pos2(120.0, 90.0), vec2(340.0, 410.0));
+        assert_eq!(ws.layout().floating[0].rect, rect);
+        let place = |ws: &Workspace, panel: Panel| format!("{:?}", ws.layout().location(&panel).unwrap());
+        let layers = place(&ws, Panel::Layers);
+        let properties = place(&ws, Panel::Properties);
+        assert!(layout_version_loads(2) && layout_version_loads(3) && !layout_version_loads(1));
+
+        reveal_panel(&mut ws, Panel::View3d).unwrap();
+        assert!(ws.layout().contains(&Panel::View3d));
+        assert_eq!(place(&ws, Panel::Layers), layers);
+        assert_eq!(place(&ws, Panel::Properties), properties);
+    }
 
     #[test]
     fn an_opened_panel_is_raised_for_one_frame() {
