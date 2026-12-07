@@ -107,12 +107,12 @@ fn qnewtemplate_is_kept_in_the_saved_profile() {
     assert!(b.settings.qnewtemplate.is_empty(), "a fresh session has no template");
     cadcraft_engine::cmd::options::restore(&mut b, &saved);
     b.execute("new", &json!({})).unwrap();
-    assert!(b.doc().unwrap().layers.iter().any(|l| l.name == "A-WALL"));
+    assert!(b.doc().unwrap().layers.iter().any(|l| l.name == "A-OFFICE"), "restored QNEWTEMPLATE starts NEW from the saved template");
 
     // It belongs to the session, so another session is not given it.
     let mut c = Session::new();
     c.execute("new", &json!({})).unwrap();
-    assert!(c.doc().unwrap().layers.iter().all(|l| l.name != "A-WALL"));
+    assert!(c.doc().unwrap().layers.iter().all(|l| l.name != "A-OFFICE"), "a new session remains blank unless it has its own template");
 
     // OPTIONS reset puts the default back, a blank drawing.
     b.execute("options", &json!({ "reset": true })).unwrap();
