@@ -1,8 +1,8 @@
 # arch3d build status
 
-Updated 2026-12-07 16:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-07 17:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Home Design workspace — 57 of 58 segments merged**
+**Phase 23 of 23: Home Design workspace — 57 of 84 segments merged · 0 of 9 acceptance checks**
 
 14,922 workspace tests passing at the last merge · 1550 segments merged in all · 0 of 15 seats working
 
@@ -33,15 +33,19 @@ Updated 2026-12-07 16:45 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | planning | — | 0.1 h so far · expected done Dec 07 17:03–Dec 11 08:06 UTC |
+| 23 | Home Design workspace | building | 0 / 9 | 0.4 h so far · expected done Dec 08 01:23–Dec 16 09:56 UTC |
 
 ## Phase 23 segments
 
-57 merged, 2 abandoned, 1 working
+57 merged, 22 queued, 5 working, 2 abandoned, 2 replaced
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-4d6c74419` | merge upstream upstream/main up to 4d6c74419 (37 commits) | working | claude-sonnet-d |
+| `p23-ui-script` | The UI script driver test and the workspace file's shared read/write | working | claude-sonnet-a |
+| `p23-arch-toolset` | The Architecture tool set tab and workspace.catalog's tool set | working | claude-sonnet-b |
+| `p23-arch-properties` | Properties shows every arch object's own fields | working | claude-sonnet-c |
+| `p23m-uk-group-rows` | Ukrainian rows for the Architecture group names; Detection Review moves under Detect | working | mai-flash |
 
 ## Recent merges
 
@@ -68,13 +72,13 @@ Updated 2026-12-07 16:45 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | idle | 1465 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | idle | 192 |
-| claude-sonnet-b | sonnet | idle | 200 |
-| claude-sonnet-c | sonnet | idle | 129 |
+| claude-sonnet-a | sonnet | agent | 192 |
+| claude-sonnet-b | sonnet | agent | 200 |
+| claude-sonnet-c | sonnet | agent | 129 |
 | claude-sonnet-d | sonnet | agent | 132 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | yielding | 1476 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1476 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | idle | 137 |
+| mai-flash | mai-code-1.1-flash | agent | 137 |
 | mai-flash-b | mai-code-1.1-flash | idle | 87 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 182 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1360 |
