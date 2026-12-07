@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-07 13:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-07 13:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 56 of 57 segments merged**
 
@@ -33,7 +33,7 @@ Updated 2026-12-07 13:30 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | pending | — | 262.4 h so far · expected done Dec 07 13:48–Dec 11 04:51 UTC |
+| 23 | Home Design workspace | pending | — | 262.6 h so far · expected done Dec 07 14:03–Dec 11 05:06 UTC |
 
 ## Phase 23 segments
 
@@ -64,8 +64,8 @@ Updated 2026-12-07 13:30 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | down | 1530 |
-| bonsai-b | bonsai2-27b | down | 1465 |
+| bonsai-a | bonsai2-27b | idle | 1530 |
+| bonsai-b | bonsai2-27b | idle | 1465 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 192 |
