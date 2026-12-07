@@ -15,7 +15,11 @@ use crate::{
 /// Open the Electrical plan view (E-* layers on, every other layer dimmed); the layers from
 /// before are saved as the layer state "Electrical".
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new("view.electrical", "Electrical View", run_view_electrical).menu(&["Architecture", "Electrical View"]).params("{}")]
+    vec![
+        CommandSpec::new("view.electrical", "Electrical View", run_view_electrical)
+            .menu(&["Architecture", "Electrical and Lighting", "Electrical View"])
+            .params("{}"),
+    ]
 }
 
 fn run_view_electrical(s: &mut Session, params: &Value) -> Result<Value, EngineError> {

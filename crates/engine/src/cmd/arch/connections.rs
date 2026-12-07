@@ -129,16 +129,16 @@ fn run_circuit_brightness(session: &mut Session, params: &Value) -> Result<Value
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("connection", "Connection", run_connection)
-            .menu(&["Architecture", "Electrical", "Connection"])
+            .menu(&["Architecture", "Electrical and Lighting", "Electrical", "Connection"])
             .params("{from: \"el0\", to: [\"lf0\", ...], bulge?: -1..1}"),
         CommandSpec::new("connection.edit", "Edit Connection", run_connection_edit)
-            .menu(&["Architecture", "Electrical", "Edit Connection"])
+            .menu(&["Architecture", "Electrical and Lighting", "Electrical", "Edit Connection"])
             .params("{id: \"cn0\", to?: [\"lf0\", ...], bulge?: -1..1}"),
         CommandSpec::new("connection.delete", "Delete Connection", run_connection_delete)
-            .menu(&["Architecture", "Electrical", "Delete Connection"])
+            .menu(&["Architecture", "Electrical and Lighting", "Electrical", "Delete Connection"])
             .params("{id: \"cn0\"}"),
         CommandSpec::new("circuit.brightness", "Circuit Brightness", run_circuit_brightness)
-            .menu(&["Architecture", "Electrical", "Circuit Brightness"])
+            .menu(&["Architecture", "Electrical and Lighting", "Electrical", "Circuit Brightness"])
             .params("{switch: \"el0\", brightness: 0..=1}"),
     ]
 }
