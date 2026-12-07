@@ -227,11 +227,8 @@ pub(crate) mod tests {
         d.layouts.push(cadcraft_doc::Layout::new("Cover", 3));
         d.arch.sheets.push(Sheet { name: "Cover".into(), number: "1".into(), title: "Cover".into(), ..Sheet::default() });
         d.arch.set_camera(Camera3d { name: "front".into(), ..Camera3d::default() }).unwrap();
-        let view = SheetView {
-            number: 1,
-            source: SheetSource::Camera { name: "front".into(), width: 200.0, pixels: [200, 100] },
-            ..Default::default()
-        };
+        let view =
+            SheetView { number: 1, source: SheetSource::Camera { name: "front".into(), width: 200.0, pixels: [200, 100] }, ..Default::default() };
         d.arch.sheet_mut("Cover").unwrap().views.push(view.clone());
         view
     }
