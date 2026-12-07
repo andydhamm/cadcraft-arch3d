@@ -108,6 +108,11 @@ pub fn permissions(panel: &Panel) -> Permissions {
     if *panel == Panel::Canvas { Permissions::PROTECTED.accepts_splits(true) } else { Permissions::default() }
 }
 
+/// [`permissions`] with the drawing also taking the 3D view as a tab of its own group.
+fn plan_tab_permissions(panel: &Panel) -> Permissions {
+    if *panel == Panel::Canvas { Permissions::PROTECTED.accepts_splits(true).accepts_tabs(true) } else { permissions(panel) }
+}
+
 fn tabs(panel: Panel) -> Node<Panel> {
     Node::tabs(vec![panel], 0)
 }
@@ -238,7 +243,9 @@ pub fn validate(workspace: &Workspace) -> Result<(), String> {
                 nodes.push(first);
                 nodes.push(second);
             }
-            Node::Tabs { panels, .. } if panels.contains(&Panel::Canvas) && panels.len() != 1 => {
+            Node::Tabs { panels, .. }
+                if panels.contains(&Panel::Canvas) && panels.iter().any(|panel| *panel != Panel::Canvas && *panel != Panel::View3d) =>
+            {
                 return Err("The document view cannot share a tab group".into());
             }
             Node::Stack { entries, .. } if entries.iter().any(|entry| entry.panel == Panel::Canvas) => {
@@ -253,7 +260,7 @@ pub fn validate(workspace: &Workspace) -> Result<(), String> {
     let over_canvas = |location: &Location<Panel>| {
         location.anchor == Some(Panel::Canvas) && matches!(location.placement, DockPlacement::Tab { .. } | DockPlacement::Split(DockSide::Center))
     };
-    if workspace.hidden().iter().any(|(_, location)| over_canvas(location)) {
+    if workspace.hidden().iter().any(|(panel, location)| *panel != Panel::View3d && over_canvas(location)) {
         return Err("A hidden panel cannot restore over the document view".into());
     }
     Ok(())
@@ -264,20 +271,21 @@ pub fn validate(workspace: &Workspace) -> Result<(), String> {
 /// its docked neighbour's group.
 pub fn reveal_panel(workspace: &mut Workspace, panel: Panel) -> Result<(), String> {
     let mut next = workspace.clone();
+    let perms: fn(&Panel) -> Permissions = if panel == Panel::View3d { plan_tab_permissions } else { permissions };
     if next.layout().contains(&panel) || next.hidden().iter().any(|(id, _)| *id == panel) {
         // The 3D view never falls back into a palette dock column: no anchor, and the home actions when its place is gone.
         let fallback = if panel == Panel::View3d { None } else { home_anchor(next.layout(), panel).map(|(anchor, _)| anchor) };
-        if let Err(error) = next.set_visible(panel, true, fallback, false, permissions) {
+        if let Err(error) = next.set_visible(panel, true, fallback, false, perms) {
             if panel != Panel::View3d {
                 return Err(error.to_string());
             }
             next = workspace.clone();
             let actions: Vec<_> = home(next.layout(), panel).into_iter().chain([Action::activate(panel)]).collect();
-            next.apply_all(actions, false, permissions).map_err(|error| error.to_string())?;
+            next.apply_all(actions, false, perms).map_err(|error| error.to_string())?;
         }
     } else {
         let actions: Vec<_> = home(next.layout(), panel).into_iter().chain([Action::activate(panel)]).collect();
-        next.apply_all(actions, false, permissions).map_err(|error| error.to_string())?;
+        next.apply_all(actions, false, perms).map_err(|error| error.to_string())?;
     }
     validate(&next)?;
     *workspace = next;
@@ -292,8 +300,9 @@ fn set_visible(workspace: &mut Workspace, panel: Panel, visible: bool) -> Result
     if workspace.layout().contains(&panel) == visible {
         return Ok(());
     }
+    let perms: fn(&Panel) -> Permissions = if panel == Panel::View3d { plan_tab_permissions } else { permissions };
     if !visible {
-        return workspace.set_visible(panel, false, None, false, permissions).map_err(|error| error.to_string());
+        return workspace.set_visible(panel, false, None, false, perms).map_err(|error| error.to_string());
     }
     let location = workspace.hidden().iter().find(|(id, _)| *id == panel).map(|(_, location)| location.clone());
     // A direct restore against a hidden anchor would open a window of its own.
@@ -321,6 +330,16 @@ fn apply_command(workspace: &mut Workspace, params: &Value) -> Result<(), String
         {
             let mut next = workspace.clone();
             reveal_panel(&mut next, *panel)?;
+            validate(&next)?;
+            *workspace = next;
+            return Ok(());
+        }
+        if let DockOperation::Move { panel: Panel::View3d, target: Panel::Canvas, zone: None | Some(ZoneName::Center | ZoneName::Tab), .. } =
+            &operation
+        {
+            let action = operation.action(workspace.layout()).map_err(|error| error.to_string())?;
+            let mut next = workspace.clone();
+            next.apply(action, false, plan_tab_permissions).map_err(|error| error.to_string())?;
             validate(&next)?;
             *workspace = next;
             return Ok(());
@@ -726,6 +745,22 @@ struct Panels<'a> {
     focused_windows: Vec<egui::ViewportId>,
 }
 
+/// Height of the tab row over a group that holds the drawing and the 3D view.
+const TAB_ROW_HEIGHT: f32 = 24.0;
+
+impl Panels<'_> {
+    /// The drawing over `body`: it paints its own background, and is the window's document canvas.
+    fn plan(&mut self, ui: &mut egui::Ui, body: Rect) {
+        // Declared before the widgets drawn over it, for its place in Tab order, and again after this pass's input has
+        // changed what Tab has to do.
+        crate::framework::host_canvas(ui.ctx(), crate::cmdline::tab_has_work(self.app));
+        ui.painter().rect_filled(body, 0.0, crate::theme::Tokens::get().canvas);
+        crate::canvas::show(self.app, ui);
+        crate::canvas::focus_opened(self.app, ui.ctx());
+        crate::framework::host_canvas(ui.ctx(), crate::cmdline::tab_has_work(self.app));
+    }
+}
+
 impl DockPanels<Panel> for Panels<'_> {
     /// Render `panel`'s existing view; Layers, Properties and External References scroll independently.
     fn body(&mut self, panel: &Panel, ui: &mut egui::Ui, _: &mut BodyCx<'_>) {
@@ -779,18 +814,71 @@ impl DockPanels<Panel> for Panels<'_> {
     }
 
     /// The drawing: it paints its own background, and is the window's document canvas.
-    fn group_view(&mut self, panels: &[Panel], _: usize, ui: &mut egui::Ui, at: GroupAt, _: &mut BodyCx<'_>) -> Option<f32> {
+    fn group_view(&mut self, panels: &[Panel], active: usize, ui: &mut egui::Ui, at: GroupAt, _: &mut BodyCx<'_>) -> Option<f32> {
         let GroupAt::Show(rect) = at else { return None };
         if !panels.contains(&Panel::Canvas) {
             return None;
         }
-        // Declared before the widgets drawn over it, for its place in Tab order, and again after this pass's input has
-        // changed what Tab has to do.
-        crate::framework::host_canvas(ui.ctx(), crate::cmdline::tab_has_work(self.app));
-        ui.painter().rect_filled(rect, 0.0, crate::theme::Tokens::get().canvas);
-        crate::canvas::show(self.app, ui);
-        crate::canvas::focus_opened(self.app, ui.ctx());
-        crate::framework::host_canvas(ui.ctx(), crate::cmdline::tab_has_work(self.app));
+        let mut body = rect;
+        let mut show_plan = true;
+        let mut activate = None;
+        let mut close = false;
+        if panels.len() > 1 {
+            let tokens = crate::theme::Tokens::get();
+            let row = Rect::from_min_size(rect.min, vec2(rect.width(), TAB_ROW_HEIGHT.min(rect.height())));
+            body = Rect::from_min_max(egui::pos2(rect.min.x, row.max.y), rect.max);
+            show_plan = panels.get(active) == Some(&Panel::Canvas);
+            ui.painter().rect_filled(row, 0.0, tokens.chrome_dark);
+            let mut x = row.min.x + 2.0;
+            for (index, panel) in panels.iter().enumerate() {
+                let label = crate::i18n::t(panel.label());
+                let galley = ui.painter().layout_no_wrap(label.to_string(), crate::theme::body(), tokens.text);
+                let width = galley.size().x + 20.0;
+                let tab = Rect::from_min_size(egui::pos2(x, row.min.y), vec2(width, row.height()));
+                let selected = index == active;
+                let response = ui.interact(tab, ui.scope_id().with(("plan-tab", panel.id())), egui::Sense::click());
+                if selected {
+                    ui.painter().rect_filled(tab, 2.0, tokens.tab_active);
+                } else if response.hovered() {
+                    ui.painter().rect_filled(tab, 2.0, tokens.control_hover.gamma_multiply(0.5));
+                }
+                let color = if selected { tokens.text } else { tokens.text_dim };
+                ui.painter().galley(egui::pos2(tab.min.x + 10.0, tab.center().y - galley.size().y / 2.0), galley, color);
+                crate::icons::describe_control(ui, &response, panel.label(), Some(selected), true);
+                if response.clicked() {
+                    activate = Some(*panel);
+                }
+                x += width + 2.0;
+                if *panel == Panel::View3d {
+                    let button = Rect::from_center_size(egui::pos2(x + 8.0, row.center().y), vec2(16.0, 16.0));
+                    let response = ui.interact(button, ui.scope_id().with(("plan-tab-close", panel.id())), egui::Sense::click());
+                    if response.hovered() {
+                        ui.painter().rect_filled(button, 3.0, tokens.control_hover.gamma_multiply(0.5));
+                    }
+                    crate::icons::paint(ui.painter(), button.shrink(3.0), crate::icons::Icon::Close, false);
+                    let name = format!("{} {}", crate::i18n::t("Close"), label);
+                    crate::icons::describe_control(ui, &response, &name, None, false);
+                    if response.clicked() {
+                        close = true;
+                    }
+                    x += 20.0;
+                }
+            }
+        }
+        if panels.len() == 1 {
+            self.plan(ui, body);
+        } else if show_plan {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| self.plan(ui, body));
+        } else {
+            self.app.canvas.rect = None;
+            ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| crate::view3d_panel::body(self.app, ui));
+        }
+        if let Some(panel) = activate {
+            let _ = self.app.run("ui.dock", json!({"operation": "activate", "panel": panel.id()}));
+        }
+        if close {
+            let _ = self.app.run("ui.dock", json!({"operation": "close", "panel": Panel::View3d.id()}));
+        }
         Some(rect.height())
     }
 }
