@@ -568,3 +568,49 @@ Phase 18 (interior finish, kitchen and bath) was planned against arch3d at febe3
 
 - **Phase 19** (19 packages in five waves, checks at 7de67d3fa; the plan's text is in this file's history): the last wave's UI package had no acceptance check and its own tests were its only judge (decision 67); it was redone as three narrow segments, each naming the pane function its tests call. The demo was planned on a small house against decision 48 and reached the showcase only two segments later (decisions 52, 68).
 - **Phase 22** (33 segments, checks at dd170a3c5; the plan's text is this file at 57ae979e4): the kernel-hooks segment was the critical path (types → hooks → material map → lobes, edges, variation) and held; adaptive, sun disc, clamp, film and the denoiser hung off it in parallel. The checks were written from the code before the commands existed, and their defects showed where the plan said they would: measurement set-ups (the variation window, the calibrate object's segments, the sun-disc comparison, the reference's own noise in check 10), not the product. The one number the plan flagged as not guaranteed (half the filter's error at the software adapter's small frame) was the one that cost three fix rounds; the answer was a reference test, not a fourth tuning round (decisions 81–83). Next time a port of a published network or formula gets its reference test in the first wave.
+
+## Phase 23 plan
+
+## Phase 23 plan: Home Design workspace
+
+Planned by the operator on 2026-12-07 against arch3d at 00da4c77e (upstream-sync-c775949ba merged). The phase adds no building feature; it puts the ones we have on screen. 15 segments, 9 checks.
+
+### What the code is today (surveyed)
+- `UiState.show_three_d` makes the central area draw the 3D pane instead of the canvas (crates/ui-egui/src/lib.rs); the 3D view is not a dock panel. `docking::Panel` has Canvas, ToolSets, QuickCalc, Layers, Properties, ExternalRefs, DetectionReview, Library, Blocks; LAYOUT_VERSION is 2.
+- Tool Sets has two tabs, `DRAFTING` and `MODELING` (palettes.rs); `toolset_tab` is validated as one of those two names.
+- 118+ commands register `.menu(&["Architecture", "<Label>"])` flat, in 61 files under crates/engine/src/cmd/arch/.
+- The native workspace file is read and written in apps/cadcraft/src/workspace.rs ({"version": 1, "workspace": {..}}); the web app keeps its dock layout in apps/cadcraft-web/src/panel_layout.rs.
+- `docking::Workspace` is already the dock tree's type name, so the new concept is `WorkspaceKind`.
+
+### How the checks see the interface (decision)
+No earlier check drives the windowed app; UI checks ran a named ui-egui test and read what it wrote. Phase 23 is all interface, so the checks get one generic driver instead of nine purpose-built tests: `crates/ui-egui/tests/ui_script.rs::script_runs` replays a script the CHECK writes (commands, clicks, key presses, label clicks, screenshots, restart through the workspace file) and records the app's answers; every assertion lives in the locked check. The driver, `workspaceView` in `ui.inspect` and the commands `workspace`, `workspace.catalog`, `home.new`, `home.sample` are specified in the header of tests/acceptance/phase-23/p23lib.inc. `workspaceView`, `workspace`, `workspace.catalog`, `home.*` and the panel id `view3d` were checked unused at 00da4c77e.
+
+### Checks
+01 default (Home Design, panels, 30 % widths, order) · 02 upgrade of a pre-phase workspace file · 03 Drafting unchanged (settings, picture, existing docking/menu tests) · 04 separate layouts and Reset Layout · 05 tool set and menu (12 groups, at most 8 tools, every command within two submenu levels, at most 16 entries) · 06 live 3D and pick in 3D · 07 the 3D view as a panel and `ui.show3d` · 08 start page, Sample House, New Home Plan metric and imperial · 09 web, layers, wasm, translations, user guide.
+
+Three fixtures are the operator's, committed right after this plan from the pre-phase tree (00da4c77e) at 1600 x 900: `fixtures/pre_phase_workspace.json` (Layers docked left of Properties, Properties floated at [120, 90, 340, 410]), `fixtures/drafting_default_ui.json` (the pre-phase `ui.inspect` "ui" object on a first run) and `fixtures/drafting_default.png`. Checks 02, 03 fail with "fixture is missing" until then; no engineer writes them. `fixtures/architecture_commands.txt` (118 ids found by reading the registrations) is in this plan.
+
+Numbers not measured before planning (the job's 45 minutes did not allow a build): check 03's picture limit (3 % of sampled pixels; the switcher, the 3D toggle, the Architecture menu title and the third Tool Sets tab are the expected differences) and check 08's 20 % coverage of the 3D panel by the sample house (from the brief). The operator measures both on the first build that reaches them and corrects the check by an operator commit if the measurement, not the product, is at fault. An upstream sync that changes the drafting interface's look needs the two Drafting fixtures refreshed.
+
+Check time: each check is one or two driver runs (the test binary is shared); 03, 06 and 08 render on the software adapter. They must be timed alone on nb4 once the driver exists (budget 450 s).
+
+### Segments (waves)
+1. No dependencies: `p23-ui-script` (driver + workspace file read/write moved into ui-egui), `p23-view3d-panel` (critical path: the 3D view as `Panel::View3d`, LAYOUT_VERSION 3), `p23-arch-toolset`, `p23-menu-registrations`, `p23-arch-properties`.
+2. `p23-workspaces` (needs the driver and the panel), `p23-library-drop-3d`, `p23-menu-catalog`.
+3. `p23-switcher`, `p23-live-sync`, `p23-start-page`.
+4. `p23-arch-context-menu`, `p23-web`, `p23-docs-user-guide`.
+5. `p23-demo`.
+
+`p23-library-drop-3d`, `p23-arch-properties`, `p23-arch-context-menu` and `p23-switcher` have no acceptance check; their named tests are their judge (the phase-19 lesson: each names the function or behaviour its tests call).
+
+### Decisions
+- A workspace = dock layout + Tool Sets tab + open panels (+ command-line history lines). The active arrangement stays in the existing UiState fields; the inactive one is stored beside it. `UiState::default()` stays the Drafting arrangement so existing tests are untouched; a first run switches to Home Design explicitly.
+- An old workspace file (no `workspace` field) becomes the Drafting arrangement and the app starts in Home Design once.
+- `show_three_d` stays as the mirror of "the 3D panel is open"; `ui.show3d` keeps params and reply.
+- Menu placement still comes from each command's own registration: the path gains a group (and a subgroup where a group would pass 16 entries).
+- Sample House is the committed showcase script's model commands, embedded.
+- The screen recording and the committed screenshots are the operator's (GPU host, real display); the demo segment delivers the script and a test that it runs clean.
+
+### Out of scope (from the brief)
+A ribbon, user-defined workspaces, toolbar customisation, a tutorial or wizard, a new theme or rename, new building features.
+
