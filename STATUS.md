@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-08 11:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 11:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Home Design workspace — 86 of 88 segments merged · 2 of 9 acceptance checks**
+**Phase 23 of 23: Home Design workspace — 87 of 88 segments merged · 2 of 9 acceptance checks**
 
-15,178 workspace tests passing at the last merge · 1588 segments merged in all · 0 of 15 seats working
+15,186 workspace tests passing at the last merge · 1590 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,21 +33,22 @@ Updated 2026-12-08 11:30 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 18.9 h so far · expected done Dec 08 12:20–Dec 09 00:20 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 19.1 h so far · expected done Dec 08 12:09–Dec 08 23:25 UTC |
 
 ## Phase 23 segments
 
-86 merged, 2 abandoned, 2 replaced, 1 merging, 1 working
+87 merged, 2 abandoned, 2 replaced, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p23-demo` | Phase-23 demo: the walkthrough script and its screenshots | merging | claude-sonnet-a |
-| `upstream-sync-86992cd8e` | merge upstream upstream/main up to 86992cd8e (12 commits) | working | claude-sonnet-c |
+| `upstream-sync-86992cd8e` | merge upstream upstream/main up to 86992cd8e (12 commits) | gate | claude-sonnet-c |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 08 11:30 | `harden-p23v-view3d-tab-with-plan` | merged | 15,186 pass | darwin-ws3 |
+| Dec 08 11:30 | `p23-demo` | merged | 15,186 pass | claude-sonnet-a |
 | Dec 08 10:58 | `upstream-sync-5b5b5c9b6` | merged | 15,178 pass | bonsai-a |
 | Dec 08 09:54 | `p23-web` | merged | 15,159 pass | mai-flash-esc |
 | Dec 08 09:36 | `harden-p23v-view3d-menu-status` | merged | 15,156 pass | darwin-ws3 |
@@ -58,25 +59,23 @@ Updated 2026-12-08 11:30 UTC. This page and the card in the README are regenerat
 | Dec 08 07:45 | `harden-p23-menu-catalog` | merged | 15,111 pass | darwin-ws3 |
 | Dec 08 07:16 | `upstream-sync-92123eec3` | merged | 15,097 pass | claude-sonnet-d |
 | Dec 08 06:48 | `p23-menu-catalog` | merged | 15,067 pass | mai-flash-b |
-| Dec 08 06:25 | `harden-p23-library-drop-3d` | merged | 15,064 pass | bonsai-a |
-| Dec 08 05:58 | `p23m-menu-tests` | merged | 15,061 pass | mai-flash |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | idle | 1548 |
+| bonsai-a | bonsai2-27b | agent | 1549 |
 | bonsai-b | bonsai2-27b | gate | 1484 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 203 |
 | claude-sonnet-b | sonnet | idle | 208 |
-| claude-sonnet-c | sonnet | agent | 136 |
+| claude-sonnet-c | sonnet | gate | 136 |
 | claude-sonnet-d | sonnet | idle | 138 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1510 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 142 |
 | mai-flash-b | mai-code-1.1-flash | idle | 91 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 184 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1381 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1381 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 774 |
