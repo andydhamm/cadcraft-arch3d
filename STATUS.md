@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-08 16:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 16:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 91 of 93 segments merged · 4 of 9 acceptance checks**
 
-15,265 workspace tests passing at the last merge · 1599 segments merged in all · 0 of 15 seats working
+15,270 workspace tests passing at the last merge · 1600 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,21 +33,22 @@ Updated 2026-12-08 16:00 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 4 / 9 | 23.4 h so far · expected done Dec 08 17:07–Dec 09 06:17 UTC |
+| 23 | Home Design workspace | building | 4 / 9 | 23.6 h so far · expected done Dec 08 17:31–Dec 09 08:26 UTC |
 
 ## Phase 23 segments
 
-91 merged, 2 abandoned, 2 replaced, 1 working, 1 gate
+91 merged, 2 abandoned, 2 replaced, 2 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p23x-home-plan-live` | New Home Plan opens at house scale; two clicks make a wall the 3D view shows and picks | working | tturbo-mac2 |
+| `p23x-home-plan-live` | New Home Plan opens at house scale; two clicks make a wall the 3D view shows and picks | gate | tturbo-mac2 |
 | `upstream-sync-e6290db68` | merge upstream upstream/main up to e6290db68 (8 commits) | gate | mai-flash-b |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 08 16:00 | `harden-p23x-wall-per-click` | merged | 15,270 pass | tturbo-mac |
 | Dec 08 15:32 | `harden-p23v-layout-version-3` | merged | 15,265 pass | tturbo-mac2 |
 | Dec 08 15:32 | `harden-p23-demo` | merged | 15,265 pass | tturbo-mac |
 | Dec 08 15:32 | `p23x-catalog-toolset` | merged | 15,265 pass | mai-flash-b |
@@ -59,13 +60,12 @@ Updated 2026-12-08 16:00 UTC. This page and the card in the README are regenerat
 | Dec 08 12:23 | `harden-p23m-uk-group-rows` | merged | 15,199 pass | bonsai-a |
 | Dec 08 11:56 | `harden-p23-web` | merged | 15,193 pass | tturbo-mac |
 | Dec 08 11:30 | `harden-p23v-view3d-tab-with-plan` | merged | 15,186 pass | darwin-ws3 |
-| Dec 08 11:30 | `p23-demo` | merged | 15,186 pass | claude-sonnet-a |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1553 |
+| bonsai-a | bonsai2-27b | agent | 1555 |
 | bonsai-b | bonsai2-27b | idle | 1485 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
@@ -73,10 +73,10 @@ Updated 2026-12-08 16:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 209 |
 | claude-sonnet-c | sonnet | idle | 137 |
 | claude-sonnet-d | sonnet | idle | 138 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1531 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1533 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 142 |
 | mai-flash-b | mai-code-1.1-flash | gate | 93 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 184 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1392 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 782 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 783 |
