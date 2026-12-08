@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-08 04:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 05:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Home Design workspace — 76 of 85 segments merged · 2 of 9 acceptance checks**
+**Phase 23 of 23: Home Design workspace — 77 of 85 segments merged · 2 of 9 acceptance checks**
 
-15,027 workspace tests passing at the last merge · 1572 segments merged in all · 0 of 15 seats working
+15,028 workspace tests passing at the last merge · 1573 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,17 +33,16 @@ Updated 2026-12-08 04:45 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 12.1 h so far · expected done Dec 08 09:18–Dec 09 01:49 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 12.4 h so far · expected done Dec 08 08:50–Dec 09 00:16 UTC |
 
 ## Phase 23 segments
 
-76 merged, 4 queued, 2 abandoned, 2 replaced, 2 working, 2 merging, 1 gate
+77 merged, 4 queued, 2 abandoned, 2 replaced, 2 merging, 1 working, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p23-arch-context-menu` | Arch objects get their own context menu entries in the plan and in 3D | working | claude-sonnet-b |
+| `p23-arch-context-menu` | Arch objects get their own context menu entries in the plan and in 3D | merging | claude-sonnet-b |
 | `p23-web` | The web app starts in Home Design and keeps the workspace | working | tturbo-mac |
-| `p23m-menu-services-site` | Menu paths: Electrical and Lighting, Site and Terrain | merging | claude-sonnet-c |
 | `p23m-menu-library` | Menu paths: Library and Detect | merging | mai-flash-esc |
 | `upstream-sync-92123eec3` | merge upstream upstream/main up to 92123eec3 (40 commits) | gate | claude-sonnet-d |
 
@@ -51,6 +50,7 @@ Updated 2026-12-08 04:45 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 08 04:47 | `p23m-menu-services-site` | merged | 15,028 pass | claude-sonnet-c |
 | Dec 08 04:13 | `p23-live-sync` | merged | 15,027 pass | claude-sonnet-b |
 | Dec 08 04:13 | `p23-start-page` | merged | 15,027 pass | claude-sonnet-a |
 | Dec 08 03:51 | `p23-switcher` | merged | 15,016 pass | mai-flash-b |
@@ -62,7 +62,6 @@ Updated 2026-12-08 04:45 UTC. This page and the card in the README are regenerat
 | Dec 08 01:48 | `p23-library-drop-3d` | merged | 14,968 pass | claude-sonnet-b |
 | Dec 08 01:48 | `p23-workspaces` | merged | 14,968 pass | claude-sonnet-a |
 | Dec 08 01:28 | `p23m-menu-kitchen` | merged | 14,949 pass | mai-flash-b |
-| Dec 08 01:00 | `p23m-menu-shell` | merged | 14,948 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
@@ -73,10 +72,10 @@ Updated 2026-12-08 04:45 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 202 |
-| claude-sonnet-b | sonnet | agent | 207 |
+| claude-sonnet-b | sonnet | idle | 208 |
 | claude-sonnet-c | sonnet | idle | 136 |
 | claude-sonnet-d | sonnet | gate | 136 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1492 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1492 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 140 |
 | mai-flash-b | mai-code-1.1-flash | idle | 90 |
