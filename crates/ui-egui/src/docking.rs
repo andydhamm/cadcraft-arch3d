@@ -1220,4 +1220,108 @@ mod tests {
         assert!((view3d_rect.width() - 300.0).abs() < 2.0, "3D view rect width {} should be 300", view3d_rect.width());
         assert!(view3d_rect.width() <= 300.0 + 1.0, "3D view tool row overflowed its 300px panel");
     }
+
+    #[test]
+    fn hidden_panel_has_no_rect() {
+        let mut app = crate::CadApp::new(cadcraft_engine::Session::default(), crate::Services::default());
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+
+        // Open the Library panel
+        command(&mut app, false, &json!({"operation": "open", "panel": Panel::Library.id()})).unwrap();
+
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| app.ui(ui));
+        output.textures_delta.clear();
+
+        // Library should have a rect when open
+        assert!(app.dock.rect_of(Panel::Library).is_some(), "Library should have a rect when open");
+
+        // Close the Library panel
+        command(&mut app, false, &json!({"operation": "close", "panel": Panel::Library.id()})).unwrap();
+
+        let input2 = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0))), ..Default::default() };
+        let mut output2 = ctx.run_ui(input2, |ui| app.ui(ui));
+        output2.textures_delta.clear();
+
+        // Library should no longer have a rect when closed
+        assert!(app.dock.rect_of(Panel::Library).is_none(), "Library should not have a rect when closed");
+    }
+
+    #[test]
+    fn all_shown_panels_have_rects_within_screen() {
+        let mut app = crate::CadApp::new(cadcraft_engine::Session::default(), crate::Services::default());
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+
+        // Open several panels
+        for panel in [Panel::View3d, Panel::Library, Panel::QuickCalc, Panel::Blocks] {
+            command(&mut app, false, &json!({"operation": "open", "panel": panel.id()})).unwrap();
+        }
+
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| app.ui(ui));
+        output.textures_delta.clear();
+
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0));
+
+        // Every shown panel should have a rect within the screen with positive dimensions
+        for panel in Panel::EVERY {
+            if app.ui.docking.layout().contains(&panel) {
+                let rect = app.dock.rect_of(panel);
+                assert!(rect.is_some(), "Panel {:?} is shown but has no rect", panel);
+                let rect = rect.unwrap();
+                assert!(screen.contains_rect(rect), "Panel {:?} rect {:?} is outside screen", panel, rect);
+                assert!(rect.width() > 0.0, "Panel {:?} has zero or negative width", panel);
+                assert!(rect.height() > 0.0, "Panel {:?} has zero or negative height", panel);
+            }
+        }
+    }
+
+    #[test]
+    fn floating_panel_rect_matches_float_position() {
+        let mut app = crate::CadApp::new(cadcraft_engine::Session::default(), crate::Services::default());
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+
+        // Open and float the QuickCalc panel at a specific position
+        command(&mut app, false, &json!({"operation": "open", "panel": Panel::QuickCalc.id()})).unwrap();
+        command(&mut app, false, &json!({"operation": "float", "panel": Panel::QuickCalc.id(), "rect": [100.0, 100.0, 300.0, 200.0]})).unwrap();
+
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| app.ui(ui));
+        output.textures_delta.clear();
+
+        let rect = app.dock.rect_of(Panel::QuickCalc).unwrap();
+        // The recorded rect should match the float position approximately
+        assert!((rect.min.x - 100.0).abs() < 2.0, "QuickCalc float x {} should be ~100", rect.min.x);
+        assert!((rect.min.y - 100.0).abs() < 2.0, "QuickCalc float y {} should be ~100", rect.min.y);
+        assert!((rect.width() - 300.0).abs() < 2.0, "QuickCalc float width {} should be ~300", rect.width());
+        assert!((rect.height() - 200.0).abs() < 2.0, "QuickCalc float height {} should be ~200", rect.height());
+    }
+
+    #[test]
+    fn rects_do_not_accumulate_across_frames() {
+        let mut app = crate::CadApp::new(cadcraft_engine::Session::default(), crate::Services::default());
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+
+        command(&mut app, false, &json!({"operation": "open", "panel": Panel::Library.id()})).unwrap();
+
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0))), ..Default::default() };
+
+        // First frame
+        let mut output = ctx.run_ui(input.clone(), |ui| app.ui(ui));
+        output.textures_delta.clear();
+        let count_after_first = app.dock.rects.len();
+        assert!(count_after_first > 0, "Should have some rects after first frame");
+
+        // Second frame
+        let mut output = ctx.run_ui(input.clone(), |ui| app.ui(ui));
+        output.textures_delta.clear();
+        let count_after_second = app.dock.rects.len();
+
+        // The count should not grow across frames (rects are cleared each frame)
+        assert_eq!(count_after_first, count_after_second, "Rects accumulated across frames: {} then {}", count_after_first, count_after_second);
+    }
 }
