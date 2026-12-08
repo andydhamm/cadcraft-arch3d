@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-08 02:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 02:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Home Design workspace — 71 of 84 segments merged · 2 of 9 acceptance checks**
+**Phase 23 of 23: Home Design workspace — 72 of 84 segments merged · 2 of 9 acceptance checks**
 
-14,968 workspace tests passing at the last merge · 1566 segments merged in all · 0 of 15 seats working
+14,969 workspace tests passing at the last merge · 1567 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,11 +33,11 @@ Updated 2026-12-08 02:15 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 9.6 h so far · expected done Dec 08 09:23–Dec 09 04:34 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 9.8 h so far · expected done Dec 08 08:48–Dec 09 02:51 UTC |
 
 ## Phase 23 segments
 
-71 merged, 6 queued, 3 working, 2 abandoned, 2 merging, 2 replaced, 1 escalate, 1 gate
+72 merged, 6 queued, 3 working, 2 abandoned, 2 replaced, 1 merging, 1 escalate, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -45,7 +45,6 @@ Updated 2026-12-08 02:15 UTC. This page and the card in the README are regenerat
 | `p23-switcher` | The workspace switcher in the status bar | working | mai-flash-b |
 | `p23-live-sync` | Plan and 3D stay in step: automatic rebuild, linked selection, pick in 3D | working | claude-sonnet-b |
 | `p23-start-page` | The Home Design start page, New Home Plan and Sample House | working | claude-sonnet-a |
-| `p23m-menu-structure` | Menu paths: Stairs and Railings, Roof and Ceilings, Foundation and Deck | merging | mai-flash |
 | `p23m-menu-services-site` | Menu paths: Electrical and Lighting, Site and Terrain | escalate |  |
 | `p23m-menu-library` | Menu paths: Library and Detect | gate | bonsai-b |
 
@@ -53,6 +52,7 @@ Updated 2026-12-08 02:15 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 08 02:24 | `p23m-menu-structure` | merged | 14,969 pass | mai-flash |
 | Dec 08 01:48 | `harden-p23m-menu-views` | merged | 14,968 pass | bonsai-a |
 | Dec 08 01:48 | `harden-p23-arch-properties` | merged | 14,968 pass | tturbo-mac |
 | Dec 08 01:48 | `p23-library-drop-3d` | merged | 14,968 pass | claude-sonnet-b |
@@ -64,7 +64,6 @@ Updated 2026-12-08 02:15 UTC. This page and the card in the README are regenerat
 | Dec 08 00:25 | `p23v-view3d-menu-status` | merged | 14,945 pass | claude-sonnet-c |
 | Dec 07 23:53 | `p23-arch-properties` | merged | 14,944 pass | claude-sonnet-a |
 | Dec 07 23:16 | `p23v-view3d-menu-status` | refused | 0 pass | claude-sonnet-c |
-| Dec 07 23:16 | `p23v-view3d-tab-with-plan` | merged | 14,941 pass | claude-sonnet-a |
 
 ## Seats active in the last hour
 
@@ -78,10 +77,10 @@ Updated 2026-12-08 02:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | agent | 205 |
 | claude-sonnet-c | sonnet | idle | 134 |
 | claude-sonnet-d | sonnet | idle | 136 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1490 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1491 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 140 |
 | mai-flash-b | mai-code-1.1-flash | agent | 89 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 182 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1364 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1364 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 773 |
