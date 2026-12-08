@@ -341,3 +341,89 @@ fn web_layout_saved_before_workspaces_becomes_drafting() {
     let workspace = result["steps"][0]["reply"]["workspaceView"]["name"].clone();
     assert_eq!(workspace, "Home Design", "pre-workspace layout starts in Home Design: {}", result["steps"][0]);
 }
+
+#[test]
+fn web_unknown_workspace_name_starts_in_home_design() {
+    let script = json!({
+        "host": "web",
+        "profile": {
+            "version": 3,
+            "workspace": "Unknown Workspace",
+            "docking": null,
+            "showToolsets": true,
+            "showPalettes": true
+        },
+        "steps": [
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let workspace = result["steps"][0]["reply"]["workspaceView"]["name"].clone();
+    assert_eq!(workspace, "Home Design", "unknown workspace name starts in Home Design: {}", result["steps"][0]);
+}
+
+#[test]
+fn web_non_string_workspace_field_starts_in_home_design() {
+    let script = json!({
+        "host": "web",
+        "profile": {
+            "version": 3,
+            "workspace": 42,
+            "docking": null,
+            "showToolsets": true,
+            "showPalettes": true
+        },
+        "steps": [
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let workspace = result["steps"][0]["reply"]["workspaceView"]["name"].clone();
+    assert_eq!(workspace, "Home Design", "non-string workspace field starts in Home Design: {}", result["steps"][0]);
+}
+
+#[test]
+fn web_switching_workspaces_preserves_both_layouts() {
+    let script = json!({
+        "host": "web",
+        "steps": [
+            {"inspect": true},
+            {"run": "workspace", "params": {"name": "Drafting"}},
+            {"inspect": true},
+            {"run": "workspace", "params": {"name": "Home Design"}},
+            {"inspect": true},
+            {"restart": true},
+            {"inspect": true},
+            {"run": "workspace", "params": {"name": "Drafting"}},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps[0]["reply"]["workspaceView"]["name"], "Home Design", "starts in Home Design");
+    assert_eq!(steps[2]["reply"]["workspaceView"]["name"], "Drafting", "switched to Drafting");
+    assert_eq!(steps[4]["reply"]["workspaceView"]["name"], "Home Design", "switched back to Home Design");
+    assert_eq!(steps[6]["reply"]["workspaceView"]["name"], "Home Design", "restart keeps active workspace");
+    assert_eq!(steps[8]["reply"]["workspaceView"]["name"], "Drafting", "switching to Drafting works after restart");
+}
+
+#[test]
+fn web_layout_with_empty_inactive_object_restores() {
+    let script = json!({
+        "host": "web",
+        "profile": {
+            "version": 3,
+            "workspace": "Drafting",
+            "inactive": {},
+            "docking": null,
+            "showToolsets": true,
+            "showPalettes": true
+        },
+        "steps": [
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let workspace = result["steps"][0]["reply"]["workspaceView"]["name"].clone();
+    assert_eq!(workspace, "Drafting", "layout with empty inactive object restores workspace: {}", result["steps"][0]);
+}

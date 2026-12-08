@@ -130,4 +130,36 @@ mod tests {
         assert!(restore(&mut ui, &record.to_string()).is_err());
         assert_eq!(serde_json::to_value(&ui).unwrap(), before);
     }
+
+    #[test]
+    fn workspace_is_saved_and_restored() {
+        let mut source = CadApp::new(Session::default(), Services::default());
+        source.run("workspace", json!({"name": "Drafting"})).unwrap();
+        let saved = save(&source.ui).unwrap();
+        let mut destination = CadApp::new(Session::default(), Services::default());
+        restore(&mut destination.ui, &saved).unwrap();
+        assert_eq!(destination.ui.workspace, source.ui.workspace);
+    }
+
+    #[test]
+    fn float_version_is_rejected() {
+        let mut ui = UiState::default();
+        let before = serde_json::to_value(&ui).unwrap();
+        let saved = save(&ui).unwrap();
+        let mut record: Value = serde_json::from_str(&saved).unwrap();
+        record["version"] = json!(3.0);
+        assert!(restore(&mut ui, &record.to_string()).is_err());
+        assert_eq!(serde_json::to_value(&ui).unwrap(), before);
+    }
+
+    #[test]
+    fn string_version_is_rejected() {
+        let mut ui = UiState::default();
+        let before = serde_json::to_value(&ui).unwrap();
+        let saved = save(&ui).unwrap();
+        let mut record: Value = serde_json::from_str(&saved).unwrap();
+        record["version"] = json!("3");
+        assert!(restore(&mut ui, &record.to_string()).is_err());
+        assert_eq!(serde_json::to_value(&ui).unwrap(), before);
+    }
 }
