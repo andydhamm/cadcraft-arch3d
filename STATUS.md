@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-08 09:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 09:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 84 of 87 segments merged · 2 of 9 acceptance checks**
 
-15,153 workspace tests passing at the last merge · 1585 segments merged in all · 0 of 15 seats working
+15,156 workspace tests passing at the last merge · 1586 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,7 +33,7 @@ Updated 2026-12-08 09:30 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 16.9 h so far · expected done Dec 08 10:42–Dec 08 22:25 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 17.1 h so far · expected done Dec 08 10:57–Dec 08 22:40 UTC |
 
 ## Phase 23 segments
 
@@ -48,6 +48,7 @@ Updated 2026-12-08 09:30 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 08 09:36 | `harden-p23v-view3d-menu-status` | merged | 15,156 pass | darwin-ws3 |
 | Dec 08 09:09 | `upstream-sync-852965dfa` | merged | 15,153 pass | tturbo-mac2 |
 | Dec 08 08:34 | `harden-p23-switcher` | merged | 15,118 pass | bonsai-a |
 | Dec 08 08:11 | `p23-docs-user-guide` | merged | 15,111 pass | mai-flash |
@@ -59,21 +60,20 @@ Updated 2026-12-08 09:30 UTC. This page and the card in the README are regenerat
 | Dec 08 05:58 | `p23m-menu-tests` | merged | 15,061 pass | mai-flash |
 | Dec 08 05:36 | `p23-arch-context-menu` | merged | 15,058 pass | claude-sonnet-b |
 | Dec 08 05:11 | `harden-p23m-menu-kitchen` | merged | 15,054 pass | bonsai-a |
-| Dec 08 05:11 | `p23m-menu-library` | merged | 15,054 pass | mai-flash-esc |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | gate | 1547 |
-| bonsai-b | bonsai2-27b | gate | 1481 |
+| bonsai-b | bonsai2-27b | agent | 1482 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 202 |
 | claude-sonnet-b | sonnet | idle | 208 |
 | claude-sonnet-c | sonnet | idle | 136 |
 | claude-sonnet-d | sonnet | idle | 138 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1501 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1501 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 142 |
 | mai-flash-b | mai-code-1.1-flash | idle | 91 |
