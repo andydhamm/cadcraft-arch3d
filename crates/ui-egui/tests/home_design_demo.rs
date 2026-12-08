@@ -328,7 +328,7 @@ fn demo_script_zoom_command() {
     let zoom = steps.iter().find(|s| s["run"] == "zoom").expect("script has a zoom command");
     let params = &zoom["params"];
     assert_eq!(params["mode"], "center", "zoom mode is center");
-    assert_eq!(params["center"], [6.0, 4.5], "zoom center is [6.0, 4.5]");
+    assert_eq!(params["center"], serde_json::json!([6.0, 4.5]), "zoom center is [6.0, 4.5]");
     assert_eq!(params["height"], 12.0, "zoom height is 12.0");
 }
 
@@ -342,7 +342,7 @@ fn demo_script_library_place_command() {
     let place = steps.iter().find(|s| s["run"] == "library.place").expect("script has a library.place command");
     let params = &place["params"];
     assert_eq!(params["item"], "sofa-futon", "placed item is sofa-futon");
-    assert_eq!(params["at"], [5.8, 4.8], "placed at [5.8, 4.8]");
+    assert_eq!(params["at"], serde_json::json!([5.8, 4.8]), "placed at [5.8, 4.8]");
 }
 
 #[test]
