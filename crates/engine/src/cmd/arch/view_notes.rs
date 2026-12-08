@@ -22,13 +22,13 @@ const MIN_DIM: f64 = 1e-6;
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("view.note", "View Note", run_note)
-            .menu(&["Architecture", "View Note"])
+            .menu(&["Architecture", "Dimensions and Schedules", "View Note"])
             .params("{view, text, at?: [u,v] | attach?: {object, corner}, offset?: [du,dv], height?, kind?: text|marker, layer?}"),
         CommandSpec::new("view.dim", "View Dimension", run_dim)
-            .menu(&["Architecture", "View Dimension"])
+            .menu(&["Architecture", "Dimensions and Schedules", "View Dimension"])
             .params("{view, a: [u,v] | {object, corner}, b: [u,v] | {object, corner}, offset?, text?}"),
         CommandSpec::new("view.note.delete", "Delete View Note", run_delete)
-            .menu(&["Architecture", "Delete View Note"])
+            .menu(&["Architecture", "Dimensions and Schedules", "Delete View Note"])
             .params("{view, note: \"n0\"}"),
     ]
 }

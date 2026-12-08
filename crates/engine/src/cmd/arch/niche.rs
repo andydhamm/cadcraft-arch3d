@@ -159,7 +159,7 @@ pub(crate) fn inspect_niche_rows(model: &ArchModel, out: &mut serde_json::Map<St
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("niche", "Niche", run_niche)
-            .menu(&["Architecture", "Niche"])
+            .menu(&["Architecture", "Walls", "Niche"])
             .params("{wall:\"w2\", offset?|point?, width?: 0.6, height?: 0.9, sill?: 1.0, depth?: 0.1, face?: left|right, material?, level?}"),
     ]
 }

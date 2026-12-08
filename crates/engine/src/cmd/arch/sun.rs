@@ -9,7 +9,7 @@ use crate::{
 
 /// `sun` command spec.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new("sun", "Sun", run_sun).menu(&["Architecture", "Sun"]).params("{lat?, date, time}").noundo()]
+    vec![CommandSpec::new("sun", "Sun", run_sun).menu(&["Architecture", "Render", "Sun"]).params("{lat?, date, time}").noundo()]
 }
 
 /// Report the sun's elevation, azimuth and direction vector.

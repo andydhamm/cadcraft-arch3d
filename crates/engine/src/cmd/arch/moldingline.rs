@@ -19,13 +19,13 @@ const DEFAULT_PROFILE: &str = "molding:chair-rail";
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("moldingline", "Molding Line", run_create)
-            .menu(&["Architecture", "Molding Line"])
+            .menu(&["Architecture", "Rooms and Levels", "Molding Line"])
             .params("{points: [[x,y],...], closed?: false, elevation: m, profile?: \"molding:chair-rail\", size?: [w,h], inset?: 0, flip?: false, level?: name|index}"),
         CommandSpec::new("moldingline.edit", "Edit Molding Line", run_edit)
-            .menu(&["Architecture", "Edit Molding Line"])
+            .menu(&["Architecture", "Rooms and Levels", "Edit Molding Line"])
             .params("{id: \"ml0\", points?, closed?, elevation?, profile?, size?, inset?, flip?, level?}"),
         CommandSpec::new("moldingline.delete", "Delete Molding Line", run_delete)
-            .menu(&["Architecture", "Delete Molding Line"])
+            .menu(&["Architecture", "Rooms and Levels", "Delete Molding Line"])
             .params("{id: \"ml0\"}"),
     ]
 }
