@@ -146,6 +146,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(views::specs());
     v.extend(view_notes::specs());
     v.extend(roofauto::specs());
+    v.extend(roofplane::specs());
     v.extend(deck::specs());
     v.extend(library_user::specs());
     v.extend(railing::specs());

@@ -50,6 +50,7 @@ mod selecttools;
 mod settings;
 mod spline_opts;
 pub mod table;
+mod text_justify;
 mod tolerance;
 mod trimextend;
 pub use trimextend::PREVIEW_MAX_PICKS as TRIM_PREVIEW_MAX_PICKS;
@@ -223,10 +224,9 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(table::specs());
         v.extend(tolerance::specs());
         v.extend(txt2mtxt::specs());
+        v.extend(text_justify::specs());
         v.extend(constraints::specs());
         v.extend(arch::specs());
-        v.extend(arch::roofauto::specs());
-        v.extend(arch::roofplane::specs());
         v.extend(lisp::specs());
         v
     })
