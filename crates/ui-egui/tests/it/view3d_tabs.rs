@@ -326,3 +326,45 @@ fn tabbed_view3d_serde_round_trip_preserves_group() {
     let group_after = plan_group(back.layout());
     assert_eq!(group_before, group_after, "tab group changed after serde round trip");
 }
+
+/// Moving the 3D view to the canvas tab group keeps the plan active, so the canvas rect is set.
+#[test]
+fn moving_view3d_to_canvas_keeps_plan_active() {
+    let mut h = harness();
+    let app = h.state_mut();
+    tab_with_plan(app);
+    h.run_steps(3);
+    assert!(h.state().canvas.rect.is_some(), "canvas rect should be set after tabbing 3D view");
+}
+
+/// Closing the 3D view from the tab group restores the plan as the only tab and keeps the canvas rect.
+#[test]
+fn closing_view3d_from_tab_restores_plan_only() {
+    let mut h = harness();
+    let app = h.state_mut();
+    tab_with_plan(app);
+    h.run_steps(3);
+    assert!(h.state().canvas.rect.is_some());
+
+    app.run("ui.show3d", json!({"on": false})).unwrap();
+    h.run_steps(3);
+    assert_eq!(plan_group(h.state().ui.docking.layout()), vec![Panel::Canvas]);
+    assert!(h.state().canvas.rect.is_some(), "canvas rect should be set after closing 3D view");
+}
+
+/// Reopening the 3D view from the tab group restores it as a tab and keeps the plan active.
+#[test]
+fn reopening_view3d_from_tab_restores_tab_and_plan_active() {
+    let mut h = harness();
+    let app = h.state_mut();
+    tab_with_plan(app);
+    app.run("ui.show3d", json!({"on": false})).unwrap();
+    h.run_steps(3);
+
+    app.run("ui.show3d", json!({"on": true})).unwrap();
+    h.run_steps(3);
+    let group = plan_group(h.state().ui.docking.layout());
+    assert_eq!(group.len(), 2);
+    assert!(group.contains(&Panel::Canvas) && group.contains(&Panel::View3d));
+    assert!(h.state().canvas.rect.is_some(), "canvas rect should be set after reopening 3D view");
+}

@@ -349,6 +349,8 @@ fn apply_command(workspace: &mut Workspace, params: &Value) -> Result<(), String
             let action = operation.action(workspace.layout()).map_err(|error| error.to_string())?;
             let mut next = workspace.clone();
             next.apply(action, false, plan_tab_permissions).map_err(|error| error.to_string())?;
+            // Keep the plan active when tabbing the 3D view with it.
+            next.apply(Action::activate(Panel::Canvas), false, plan_tab_permissions).map_err(|error| error.to_string())?;
             validate(&next)?;
             *workspace = next;
             return Ok(());
