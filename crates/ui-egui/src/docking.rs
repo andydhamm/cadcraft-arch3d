@@ -1098,4 +1098,35 @@ mod tests {
         assert_ne!(app.ui.docking.generation(), start);
         assert_eq!(app.ui.docking, default_workspace());
     }
+
+    #[test]
+    fn layout_version_loads_rejects_versions_before_two() {
+        assert!(!layout_version_loads(0));
+        assert!(!layout_version_loads(1));
+        assert!(layout_version_loads(2));
+        assert!(layout_version_loads(3));
+        assert!(!layout_version_loads(4));
+    }
+
+    #[test]
+    fn a_version_3_layout_with_view3d_open_round_trips() {
+        let mut ws = default_workspace();
+        reveal_panel(&mut ws, Panel::View3d).unwrap();
+        assert!(ws.layout().contains(&Panel::View3d));
+        let saved = serde_json::to_string(&ws).unwrap();
+        let loaded: Workspace = serde_json::from_str(&saved).unwrap();
+        validate(&loaded).unwrap();
+        assert!(loaded.layout().contains(&Panel::View3d));
+    }
+
+    #[test]
+    fn revealing_view3d_in_default_workspace_does_not_move_layers_or_properties() {
+        let mut ws = default_workspace();
+        let layers_before = ws.layout().location(&Panel::Layers).unwrap();
+        let properties_before = ws.layout().location(&Panel::Properties).unwrap();
+        reveal_panel(&mut ws, Panel::View3d).unwrap();
+        assert!(ws.layout().contains(&Panel::View3d));
+        assert_eq!(ws.layout().location(&Panel::Layers).unwrap(), layers_before);
+        assert_eq!(ws.layout().location(&Panel::Properties).unwrap(), properties_before);
+    }
 }
