@@ -151,6 +151,25 @@ const PINNED_ARCH_IDS: &[&str] = &[
     "window",
 ];
 
+/// Validates that an Architecture menu path is structurally sound: every segment is non-blank
+/// and null-free, the path starts at the root, and a *subgroup* (the 3rd segment of a 4-part
+/// path) does not repeat its parent group. A *label* (the 3rd segment of a 3-part path) may
+/// legitimately equal its group name, so only the subgroup position is constrained.
+fn menu_path_ok(menu: &[&str]) -> bool {
+    if menu.is_empty() || menu[0] != "Architecture" {
+        return false;
+    }
+    for seg in menu {
+        if seg.trim().is_empty() || seg.contains('\0') {
+            return false;
+        }
+    }
+    if menu.len() == 4 && menu[2] == menu[1] {
+        return false;
+    }
+    true
+}
+
 #[test]
 fn architecture_commands_register_under_a_group_submenu() {
     let specs = command_specs();
@@ -369,37 +388,61 @@ fn architecture_group_names_are_unique_and_well_formed() {
     }
 }
 
-/// Every Architecture menu path is structurally sound: every segment is non-blank and null-free,
-/// the path starts at the root, and no two consecutive segments share the same name (a
-/// degenerate "Walls > Walls" submenu). Checks the *registered* data, not just the `GROUPS`
-/// constant.
+/// Every Architecture menu path is structurally sound: every segment is non-blank and null-free
+/// and the path starts at the root. A *subgroup* (the 3rd segment of a 4-part path) may not
+/// repeat its parent group (a degenerate "Walls > Walls" submenu), while a *label* (the 3rd
+/// segment of a 3-part path) may legitimately equal its group name. Checks the *registered*
+/// data, not just the `GROUPS` constant.
 #[test]
 fn architecture_menu_paths_have_no_degenerate_segments() {
     for spec in command_specs() {
         if spec.menu.first() != Some(&"Architecture") {
             continue;
         }
-        let menu = spec.menu;
-
-        assert!(!menu.is_empty(), "Architecture command {} has an empty menu path", spec.id);
-        assert_eq!(menu[0], "Architecture", "Architecture command {} path does not start at the root", spec.id);
-
-        for (i, seg) in menu.iter().enumerate() {
-            assert!(!seg.trim().is_empty(), "Architecture command {} has a blank menu segment {} ({:?})", spec.id, i, seg);
-            assert!(!seg.contains('\0'), "Architecture command {} menu segment {} has a null byte ({:?})", spec.id, i, seg);
-        }
-
-        // Consecutive equal segments would make an unreadable submenu (e.g. Walls > Walls).
-        for i in 1..menu.len() {
-            assert!(
-                menu[i] != menu[i - 1],
-                "Architecture command {} has two equal consecutive menu segments {:?} / {:?}",
-                spec.id,
-                menu[i - 1],
-                menu[i]
-            );
-        }
+        assert!(menu_path_ok(spec.menu), "Architecture command {} has a degenerate menu path: {:?}", spec.id, spec.menu);
     }
+}
+
+/// A 3-part path whose label (3rd segment) equals its group name is valid — the degenerate
+/// check must not reject it. This is the exact shape the pinned test in
+/// `crates/engine/src/cmd/arch/defaults.rs` requires for the `library` command.
+#[test]
+fn menu_path_ok_allows_three_part_path_where_label_equals_group() {
+    assert!(menu_path_ok(&["Architecture", "Library", "Library"]));
+    assert!(menu_path_ok(&["Architecture", "Walls", "Walls"]));
+}
+
+/// A 4-part path whose subgroup (3rd segment) repeats its parent group is rejected, even though
+/// the label is otherwise fine.
+#[test]
+fn menu_path_ok_rejects_four_part_path_where_subgroup_repeats_group() {
+    assert!(!menu_path_ok(&["Architecture", "Walls", "Walls", "Wall"]));
+}
+
+/// A 4-part path with a subgroup distinct from its parent group is valid.
+#[test]
+fn menu_path_ok_allows_four_part_path_with_distinct_subgroup() {
+    assert!(menu_path_ok(&["Architecture", "Library", "User Catalog", "Add to User Catalog"]));
+}
+
+/// Hostile or degenerate menu paths are rejected: empty, not rooted at "Architecture", a null
+/// byte in a segment, or a blank/whitespace-only segment.
+#[test]
+fn menu_path_ok_rejects_hostile_and_degenerate_paths() {
+    assert!(!menu_path_ok(&[]));
+    assert!(!menu_path_ok(&["Drafting", "Walls", "Wall"]));
+    assert!(!menu_path_ok(&["Architecture", "Lib\0rary", "Library"]));
+    assert!(!menu_path_ok(&["Architecture", "Library", "   "]));
+}
+
+/// The real `library` command is a 3-part path whose label equals its group name, and the
+/// validator accepts it (regression against the earlier rename to "Library Search").
+#[test]
+fn menu_path_ok_accepts_the_real_library_command() {
+    let spec = command_specs().iter().find(|s| s.id == "library").expect("the `library` command should be registered");
+    assert_eq!(spec.menu.len(), 3, "the `library` command should be a 3-part path (no submenu)");
+    assert_eq!(spec.menu[2], spec.menu[1], "the `library` label may equal its group name");
+    assert!(menu_path_ok(spec.menu));
 }
 
 /// The registry is a stable static: two independent calls to `command_specs()` must return the
