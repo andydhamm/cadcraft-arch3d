@@ -512,7 +512,7 @@ mod menu_group_tests {
     #[test]
     fn kitchen_and_bath_direct_and_delete_partitions_the_group() {
         let paths = kitchen_paths();
-        let all_ids: std::collections::HashSet<&str> = paths.iter().map(|(id, _)| id).collect();
+        let all_ids: std::collections::HashSet<&str> = paths.iter().map(|(id, _)| id.as_str()).collect();
         const expected_all: [&str; 16] = [
             "cabinet",
             "cabinet.edit",
@@ -531,17 +531,17 @@ mod menu_group_tests {
             "backsplash.edit",
             "backsplash.delete",
         ];
-        let expected_set: std::collections::HashSet<&str> = expected_all.iter().collect();
+        let expected_set: std::collections::HashSet<&str> = expected_all.iter().copied().collect();
         assert_eq!(all_ids, expected_set, "group ids drifted: {all_ids:?}");
 
-        let direct: std::collections::HashSet<&str> = paths.iter().filter(|(_, m)| m.len() == 3).map(|(id, _)| id).collect();
-        let deletes: std::collections::HashSet<&str> = paths.iter().filter(|(_, m)| m.len() == 4).map(|(id, _)| id).collect();
+        let direct: std::collections::HashSet<&str> = paths.iter().filter(|(_, m)| m.len() == 3).map(|(id, _)| id.as_str()).collect();
+        let deletes: std::collections::HashSet<&str> = paths.iter().filter(|(_, m)| m.len() == 4).map(|(id, _)| id.as_str()).collect();
 
         assert!(direct.is_disjoint(&deletes), "a command appears in both direct and delete sets");
         let union: std::collections::HashSet<&str> = direct.union(&deletes).copied().collect();
         assert_eq!(union, all_ids, "direct + delete union doesn't cover all 16: {union:?}");
-        assert_eq!(direct.len(), 12, "expected 12 direct commands, got {direct:len}");
-        assert_eq!(deletes.len(), 4, "expected 4 delete commands, got {deletes:len}");
+        assert_eq!(direct.len(), 12, "expected 12 direct commands, got {}", direct.len());
+        assert_eq!(deletes.len(), 4, "expected 4 delete commands, got {}", deletes.len());
     }
 
     #[test]
