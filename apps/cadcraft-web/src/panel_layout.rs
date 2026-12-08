@@ -195,4 +195,16 @@ mod tests {
         assert_eq!(destination.ui.docking, source.ui.docking);
         assert!(destination.ui.docking.layout().contains(&cadcraft_ui_egui::docking::Panel::View3d));
     }
+
+    #[test]
+    fn a_version_2_panel_layout_with_view3d_restores() {
+        let mut source = CadApp::new(Session::default(), Services::default());
+        source.run("ui.dock", json!({"operation":"open","panel":"view3d"})).unwrap();
+        let mut record: Value = serde_json::from_str(&save(&source.ui).unwrap()).unwrap();
+        record["version"] = json!(2);
+        let mut destination = CadApp::new(Session::default(), Services::default());
+        restore(&mut destination.ui, &record.to_string()).unwrap();
+        assert_eq!(destination.ui.docking, source.ui.docking);
+        assert!(destination.ui.docking.layout().contains(&cadcraft_ui_egui::docking::Panel::View3d));
+    }
 }

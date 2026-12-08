@@ -415,7 +415,28 @@ mod tests {
         let mut app = cadcraft_ui_egui::CadApp::new(cadcraft_engine::Session::default(), Default::default());
         app.run("ui.dock", json!({"operation":"open", "panel":"view3d"})).unwrap();
         ui.docking = app.ui.docking;
-        let file = json!({"version":1,"workspace":serde_json::to_value(&ui).unwrap()});
+        let mut file = json!({"version":1,"workspace":serde_json::to_value(&ui).unwrap()});
+        file["workspace"]["dockingVersion"] = json!(3);
+        fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        let (_, restored, error) = Workspace::at(Some(path));
+        assert!(error.is_none(), "{error:?}");
+        let restored = restored.unwrap();
+        let drafting = restored.inactive.as_ref().unwrap();
+        assert!(drafting.docking.layout().contains(&Panel::View3d));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_version_2_workspace_file_with_view3d_open_keeps_it_open() {
+        use cadcraft_ui_egui::docking::Panel;
+        let directory = temp_dir();
+        let path = directory.join("workspace.json");
+        let mut ui = UiState::default();
+        let mut app = cadcraft_ui_egui::CadApp::new(cadcraft_engine::Session::default(), Default::default());
+        app.run("ui.dock", json!({"operation":"open", "panel":"view3d"})).unwrap();
+        ui.docking = app.ui.docking;
+        let mut file = json!({"version":1,"workspace":serde_json::to_value(&ui).unwrap()});
+        file["workspace"]["dockingVersion"] = json!(2);
         fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
         let (_, restored, error) = Workspace::at(Some(path));
         assert!(error.is_none(), "{error:?}");

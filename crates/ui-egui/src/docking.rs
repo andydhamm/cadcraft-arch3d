@@ -1129,4 +1129,16 @@ mod tests {
         assert_eq!(ws.layout().location(&Panel::Layers).unwrap(), layers_before);
         assert_eq!(ws.layout().location(&Panel::Properties).unwrap(), properties_before);
     }
+
+    #[test]
+    fn layout_version_2_file_with_view3d_in_layout_loads() {
+        let mut ws = default_workspace();
+        reveal_panel(&mut ws, Panel::View3d).unwrap();
+        assert!(ws.layout().contains(&Panel::View3d));
+        let saved = serde_json::to_string(&ws).unwrap();
+        let loaded: Workspace = serde_json::from_str(&saved).unwrap();
+        validate(&loaded).unwrap();
+        assert!(loaded.layout().contains(&Panel::View3d));
+        assert!(layout_version_loads(2));
+    }
 }
