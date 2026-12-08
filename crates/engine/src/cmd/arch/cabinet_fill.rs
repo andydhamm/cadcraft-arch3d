@@ -16,7 +16,9 @@ pub fn specs() -> Vec<CommandSpec> {
 
 #[cfg(test)]
 mod menu_group_tests {
-    use crate::command_specs;
+    use crate::cmd::command_specs;
+    use super::tests::room;
+    use super::tests::undo_len;
 
     #[test]
     fn kitchen_and_bath_commands_sit_in_their_menu_group() {
@@ -242,7 +244,7 @@ mod menu_group_tests {
                 panic!("missing command {id}");
             };
             for (i, el) in spec.menu.iter().enumerate() {
-                assert!(!el.is_empty(), "command `{id}` has an empty path element at index {i}: {menu:?}", spec.menu);
+                assert!(!el.is_empty(), "command `{id}` has an empty path element at index {i}: {spec.menu:?}");
             }
         }
     }
@@ -255,13 +257,12 @@ mod menu_group_tests {
             let Some(spec) = command_specs().iter().find(|c| c.id == id) else {
                 panic!("missing command {id}");
             };
-            assert_eq!(spec.menu.len(), 4, "delete command `{id}` should have 4 path elements, got {len}: {menu:?}", spec.menu.len(), spec.menu);
+            assert_eq!(spec.menu.len(), 4, "delete command `{id}` should have 4 path elements");
             assert_eq!(spec.menu[0], "Architecture", "{id}");
             assert_eq!(spec.menu[1], "Kitchen and Bath", "{id}");
             assert_eq!(spec.menu[2], "Delete", "{id}");
         }
     }
-}
 
     #[test]
     fn kitchen_and_bath_menu_paths_are_closed_to_the_16_owning_commands() {
@@ -327,7 +328,7 @@ mod menu_group_tests {
 
     #[test]
     fn fill_undo_refill_is_a_round_trip() {
-        let mut s = session();
+        let mut s = room();
         s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6, 0.6]})).unwrap();
         let r1 = s.execute("cabinet.fill", &json!({"run": "cb1"})).unwrap();
         assert_eq!(r1["fillers"].as_array().unwrap().len(), 1, "{r1}");
@@ -349,7 +350,7 @@ mod menu_group_tests {
 
     #[test]
     fn fill_with_a_hostile_run_id_is_refused_and_changes_nothing() {
-        let mut s = session();
+        let mut s = room();
         s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6]})).unwrap();
         let before = s.doc().unwrap().arch.clone();
         let before_undo = undo_len(&s);
@@ -377,6 +378,7 @@ mod menu_group_tests {
             assert_eq!(undo_len(&s), before_undo, "{p} must not undo");
         }
     }
+}
 
 fn cabinet_id(doc: &Drawing, raw: &str) -> Result<cadcraft_doc::arch::ArchId> {
     let s = raw.trim();
