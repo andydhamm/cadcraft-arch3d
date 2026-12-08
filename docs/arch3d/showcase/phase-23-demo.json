@@ -18,7 +18,7 @@
 {"inspect":true},
 {"shot":"04-door.png"},
 {"click":[84,300]},
-{"click":[84,334]},
+{"click":[660,460]},
 {"click":[660,460]},
 {"inspect":true},
 {"shot":"05-window.png"},

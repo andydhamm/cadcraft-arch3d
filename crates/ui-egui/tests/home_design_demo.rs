@@ -267,3 +267,53 @@ fn demo_shot_steps_filtered_without_rendering() {
     // The shot step is filtered out when not rendering
     assert_eq!(ran.len(), 2, "shot step filtered out");
 }
+
+#[test]
+fn demo_script_with_no_steps() {
+    let script = serde_json::json!({
+        "size": [800, 600],
+        "render": false,
+        "host": "native",
+        "profile": null,
+        "measurement": "metric",
+        "launch": "none",
+        "steps": []
+    });
+    let ran = run(script, None);
+    assert_eq!(ran.len(), 0, "no steps ran");
+}
+
+#[test]
+fn demo_script_with_null_profile_and_launch() {
+    let script = serde_json::json!({
+        "size": [800, 600],
+        "render": false,
+        "host": "native",
+        "profile": null,
+        "measurement": "metric",
+        "launch": null,
+        "steps": [
+            {"inspect": true}
+        ]
+    });
+    let ran = run(script, None);
+    assert_eq!(ran.len(), 1, "one step ran with null launch");
+}
+
+#[test]
+fn demo_script_shot_filenames_unique() {
+    let text = std::fs::read_to_string(SCRIPT).expect("the demo script is readable");
+    let script: Value = serde_json::from_str(&text).expect("the demo script is JSON");
+    let steps = script["steps"].as_array().expect("steps is an array");
+
+    let mut names = Vec::new();
+    for s in steps {
+        if let Some(name) = s.get("shot").and_then(Value::as_str) {
+            names.push(name);
+        }
+    }
+    let total = names.len();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), total, "all shot filenames are unique");
+}
