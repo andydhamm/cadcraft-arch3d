@@ -227,7 +227,12 @@ fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value, St
                     match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
                         Ok(ui) => {
                             drop(h);
-                            h = build(Some(ui), false, metric, size, rs.as_ref());
+                            if host == "web" {
+                                let stored = serde_json::to_string(&ui).unwrap_or_default();
+                                h = build_web(Some(&stored), false, metric, size, rs.as_ref());
+                            } else {
+                                h = build(Some(ui), false, metric, size, rs.as_ref());
+                            }
                             json!({"ok": true, "reply": {}})
                         }
                         Err(e) => failed(format!("the workspace file could not be written: {e}")),
