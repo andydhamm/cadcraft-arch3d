@@ -205,7 +205,8 @@ mod web {
                         // Embedded, the host sends the drawing: start on the Start tab, not Drawing1.
                         let session = if app_bridge.is_some() { Session::empty() } else { Session::new() };
                         let control = crate::api::install(cc.egui_ctx.clone());
-                        let mut app = CadApp::new(session, services()).with_control(control);
+                        let layout = cc.storage.and_then(|s| s.get_string(crate::panel_layout::KEY));
+                        let mut app = CadApp::for_web(session, services(), layout.as_deref()).with_control(control);
                         // The provider capability is independent of the parent and same-document host modes.
                         // Avoid two hosts competing for the same Save command.
                         if app_bridge.is_none() {
@@ -220,11 +221,6 @@ mod web {
                         }
                         if let Some(prefs) = cc.storage.and_then(|s| s.get_string(cadcraft_ui_egui::PREFS_KEY)) {
                             app.load_prefs(&prefs);
-                        }
-                        if let Some(layout) = cc.storage.and_then(|s| s.get_string(crate::panel_layout::KEY))
-                            && let Err(error) = crate::panel_layout::restore(&mut app.ui, &layout)
-                        {
-                            log::warn!("panel layout was not restored: {error}");
                         }
                         // `?cpu`: no render state for the app, so the canvas draws with egui shapes.
                         if !crate::wants_cpu(&query())

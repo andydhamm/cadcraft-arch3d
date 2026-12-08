@@ -10,6 +10,7 @@
 use craft_behavior::dock::{Column, DockEdge, Group, Layout, Node, SplitSize};
 use craft_behavior::flow::Axis;
 use egui::Rect;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::docking::{self, Panel, Workspace};
@@ -25,7 +26,7 @@ pub const HOME_TOOLSET_TAB: &str = "Architecture";
 const HOME_HISTORY_LINES: usize = 1;
 
 /// The built-in workspaces.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WorkspaceKind {
     /// Draw a plan, see the house: Architecture tools, the plan and the 3D view side by side.
     HomeDesign,
@@ -46,10 +47,13 @@ impl WorkspaceKind {
         }
     }
 
-    /// The workspace called `name` (any case, surrounding space ignored).
+    /// The workspace called `name` (any case, surrounding space ignored), or its JSON / command id.
     pub fn from_name(name: &str) -> Option<Self> {
         let name = name.trim();
-        Self::ALL.into_iter().find(|kind| kind.name().eq_ignore_ascii_case(name))
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.name().eq_ignore_ascii_case(name) || kind.as_str().eq_ignore_ascii_case(name))
+            .or_else(|| serde_json::from_str::<Self>(&format!("\"{name}\"")).ok())
     }
 
     /// The other workspace.
@@ -59,10 +63,18 @@ impl WorkspaceKind {
             Self::Drafting => Self::HomeDesign,
         }
     }
+
+    /// The workspace's string identifier, as used in JSON and the control protocol.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HomeDesign => "homeDesign",
+            Self::Drafting => "drafting",
+        }
+    }
 }
 
 /// What a workspace owns besides the app-wide switches: its dock layout, Tool Sets tab and history lines.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Arrangement {
     /// The dock layout.
     pub docking: Workspace,
@@ -239,15 +251,19 @@ pub fn view(app: &CadApp) -> Value {
         ),
         Err(_) => (Vec::new(), Vec::new()),
     };
+    let doc_revision = app.session.state().ok().map(|state| state.doc.arch_revision);
+    let preview_revision = app.pane3d.built_revision();
+    let revision = if app.view3d_open() { preview_revision } else { None };
+    let selection = app.session.selection();
     json!({
         "name": app.ui.workspace.name(),
         "toolsetTab": app.ui.toolset_tab,
         "startPage": crate::start_page::shows(app),
         "panels": panels,
-        "view3d": {"revision": null, "docRevision": null},
+        "view3d": {"revision": revision, "docRevision": doc_revision},
         "levels": levels,
         "planViews": plan_views,
-        "selection": {"plan": [], "view3d": []},
+        "selection": {"plan": app.pane3d.selection_ids(&selection), "view3d": app.pane3d.selection_ids(&selection)},
     })
 }
 
