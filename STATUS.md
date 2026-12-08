@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-08 08:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 08:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Home Design workspace — 82 of 86 segments merged · 2 of 9 acceptance checks**
+**Phase 23 of 23: Home Design workspace — 83 of 86 segments merged · 2 of 9 acceptance checks**
 
-15,111 workspace tests passing at the last merge · 1582 segments merged in all · 0 of 15 seats working
+15,111 workspace tests passing at the last merge · 1583 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,22 +33,22 @@ Updated 2026-12-08 08:00 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 15.3 h so far · expected done Dec 08 09:44–Dec 08 22:47 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 15.6 h so far · expected done Dec 08 09:30–Dec 08 21:44 UTC |
 
 ## Phase 23 segments
 
-82 merged, 2 abandoned, 2 replaced, 1 working, 1 merging, 1 queued, 1 gate
+83 merged, 2 abandoned, 2 replaced, 1 working, 1 queued, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p23-web` | The web app starts in Home Design and keeps the workspace | working | tturbo-mac |
-| `p23-docs-user-guide` | User guide: the Home Design workspace | merging | mai-flash |
 | `upstream-sync-852965dfa` | merge upstream upstream/main up to 852965dfa (34 commits) | gate | tturbo-mac2 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 08 08:11 | `p23-docs-user-guide` | merged | 15,111 pass | mai-flash |
 | Dec 08 07:45 | `harden-p23m-menu-tests` | merged | 15,111 pass | bonsai-b |
 | Dec 08 07:45 | `harden-p23-menu-catalog` | merged | 15,111 pass | darwin-ws3 |
 | Dec 08 07:16 | `upstream-sync-92123eec3` | merged | 15,097 pass | claude-sonnet-d |
@@ -60,14 +60,13 @@ Updated 2026-12-08 08:00 UTC. This page and the card in the README are regenerat
 | Dec 08 05:11 | `p23m-menu-library` | merged | 15,054 pass | mai-flash-esc |
 | Dec 08 04:47 | `p23m-menu-services-site` | merged | 15,028 pass | claude-sonnet-c |
 | Dec 08 04:13 | `p23-live-sync` | merged | 15,027 pass | claude-sonnet-b |
-| Dec 08 04:13 | `p23-start-page` | merged | 15,027 pass | claude-sonnet-a |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1546 |
-| bonsai-b | bonsai2-27b | idle | 1481 |
+| bonsai-a | bonsai2-27b | idle | 1547 |
+| bonsai-b | bonsai2-27b | agent | 1481 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 202 |
@@ -79,5 +78,5 @@ Updated 2026-12-08 08:00 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 142 |
 | mai-flash-b | mai-code-1.1-flash | idle | 91 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 183 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1377 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1378 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 773 |
