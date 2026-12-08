@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-08 18:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 18:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 92 of 93 segments merged · 4 of 9 acceptance checks**
 
@@ -33,7 +33,7 @@ Updated 2026-12-08 18:30 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 4 / 9 | 25.9 h so far · expected done Dec 08 19:18–Dec 09 13:29 UTC |
+| 23 | Home Design workspace | building | 4 / 9 | 26.1 h so far · expected done Dec 08 19:33–Dec 09 13:44 UTC |
 
 ## Phase 23 segments
 
@@ -78,4 +78,4 @@ Updated 2026-12-08 18:30 UTC. This page and the card in the README are regenerat
 | mai-flash-b | mai-code-1.1-flash | idle | 94 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 184 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1392 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 796 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 798 |
