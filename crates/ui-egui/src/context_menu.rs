@@ -91,9 +91,122 @@ fn push(groups: &mut Vec<Vec<Entry>>, group: Vec<Entry>) {
     }
 }
 
-/// The idle menu's groups of entries (separated by lines).
+/// The id prefix of the arch object entries: `arch:<op>:<command prefix>:<arch id>`.
+pub const ARCH: &str = "arch:";
+
+type ArchKind = (fn(cadcraft_doc::Handle) -> bool, u64, &'static str, fn(cadcraft_doc::ArchId) -> String);
+
+/// The arch object kinds by handle range: its test, range offset, command prefix and label.
+fn arch_kinds() -> Vec<ArchKind> {
+    use cadcraft_doc::arch as a;
+    vec![
+        (a::is_opening_handle, a::OPENING_HANDLE_OFFSET, "opening", a::opening_label),
+        (a::is_room_handle, a::ROOM_HANDLE_OFFSET, "room", a::room_label),
+        (a::is_roof_handle, a::ROOF_HANDLE_OFFSET, "roof", a::roof_label),
+        (a::is_stair_handle, a::STAIR_HANDLE_OFFSET, "stair", a::stair_label),
+        (a::is_railing_handle, a::RAILING_HANDLE_OFFSET, "railing", a::railing_label),
+        (a::is_plant_handle, a::PLANT_HANDLE_OFFSET, "plant", a::plant_label),
+        (a::is_light_handle, a::LIGHT_HANDLE_OFFSET, "lightfixture", a::light_label),
+        (a::is_cabinet_handle, a::CABINET_HANDLE_OFFSET, "cabinet", a::cabinet_label),
+        (a::is_fixture_handle, a::FIXTURE_HANDLE_OFFSET, "fixture", a::fixture_label),
+        (a::is_furnishing_handle, a::FURNISHING_HANDLE_OFFSET, "furnishing", a::furnishing_label),
+        (a::is_electrical_handle, a::ELECTRICAL_HANDLE_OFFSET, "electrical", a::electrical_label),
+        (a::is_connection_handle, a::CONNECTION_HANDLE_OFFSET, "connection", a::connection_label),
+        (a::is_tray_handle, a::TRAY_HANDLE_OFFSET, "tray", a::tray_label),
+        (a::is_soffit_handle, a::SOFFIT_HANDLE_OFFSET, "soffit", a::soffit_label),
+        (a::is_foundation_handle, a::FOUNDATION_HANDLE_OFFSET, "foundation", a::foundation_label),
+        (a::is_countertop_handle, a::COUNTERTOP_HANDLE_OFFSET, "countertop", a::countertop_label),
+        (a::is_backsplash_handle, a::BACKSPLASH_HANDLE_OFFSET, "backsplash", a::backsplash_label),
+        (a::is_molding_line_handle, a::MOLDING_LINE_HANDLE_OFFSET, "moldingline", a::molding_line_label),
+    ]
+}
+
+/// The command prefix and arch id (`cb0`, `f1`..) of the arch object behind proxy handle `h`.
+fn arch_object(h: cadcraft_doc::Handle) -> Option<(&'static str, String)> {
+    use cadcraft_doc::arch as a;
+    let id_of = |offset: u64| {
+        let id = h.0.checked_sub(a::ARCH_HANDLE_BASE)?.checked_sub(offset)?;
+        u32::try_from(id).ok().map(cadcraft_doc::ArchId)
+    };
+    for (is, offset, prefix, label) in arch_kinds() {
+        if is(h) {
+            return id_of(offset).map(|id| (prefix, label(id)));
+        }
+    }
+    let wall = h.0.checked_sub(a::ARCH_HANDLE_BASE).filter(|n| *n < a::OPENING_HANDLE_OFFSET)?;
+    Some(("wall", a::wall_label(cadcraft_doc::ArchId(u32::try_from(wall).ok()?))))
+}
+
+/// The one selected arch object as (command prefix, arch id); `None` for no selection, several
+/// objects or a drawing entity.
+fn selected_arch(app: &CadApp) -> Option<(&'static str, String)> {
+    match app.session.selection().as_slice() {
+        [h] => arch_object(*h),
+        _ => None,
+    }
+}
+
+/// The entries leading the menu of a selected arch object: Edit, Set as Default, Replace from
+/// Library and Delete. A kind that does not support one leaves it out.
+pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
+    let Some((prefix, label)) = selected_arch(app) else { return Vec::new() };
+    let item = |text: &str, op: &str| Entry::Item { label: text.into(), id: format!("{ARCH}{op}:{prefix}:{label}"), shortcut: None, enabled: true };
+    let mut out = Vec::new();
+    if find_command(&format!("{prefix}.edit")).is_some() {
+        out.push(item("Edit", "edit"));
+    }
+    let defaults = match prefix {
+        "cabinet" | "furnishing" => true,
+        "opening" => app.session.doc().is_ok_and(|d| {
+            d.arch.openings.iter().any(|o| {
+                cadcraft_doc::arch::opening_label(o.id) == label
+                    && matches!(o.kind, cadcraft_doc::arch::OpeningKind::Door | cadcraft_doc::arch::OpeningKind::Window)
+            })
+        }),
+        _ => false,
+    };
+    if defaults && find_command("arch.default").is_some() {
+        out.push(item("Set as Default", "default"));
+    }
+    if prefix == "furnishing" && find_command("library.place").is_some() {
+        out.push(item("Replace from Library", "replace"));
+    }
+    if find_command(&format!("{prefix}.delete")).is_some() {
+        out.push(item("Delete", "delete"));
+    }
+    out
+}
+
+/// Run a chosen arch object entry (`arch:<op>:<prefix>:<id>`, without the `arch:`).
+fn choose_arch(app: &mut CadApp, rest: &str) {
+    let mut parts = rest.splitn(3, ':');
+    let (Some(op), Some(prefix), Some(label)) = (parts.next(), parts.next(), parts.next()) else { return };
+    let params = json!({ "id": label });
+    match op {
+        "edit" => {
+            // Properties shows the selected object; the kind's command takes the fields it is given.
+            let _ = app.run("ui.dock", json!({"operation": "open", "panel": "properties"}));
+            let _ = app.run(&format!("{prefix}.edit"), params);
+        }
+        "default" => {
+            if let Err(e) = app.run("arch.default", params) {
+                app.session.echo(e);
+            }
+        }
+        "replace" => crate::pane3d::begin_replace(app, label),
+        "delete" => match app.run(&format!("{prefix}.delete"), params) {
+            Ok(_) => app.session.set_selection(Vec::new()),
+            Err(e) => app.session.echo(e),
+        },
+        _ => {}
+    }
+}
+
+/// The idle menu's groups of entries (separated by lines). A selected arch object's own entries
+/// come first.
 pub fn entries(app: &CadApp) -> Vec<Vec<Entry>> {
     let mut groups = Vec::new();
+    push(&mut groups, arch_entries(app));
     let mut first = Vec::new();
     if let Some(last) = app.session.last_command.as_deref().and_then(find_command) {
         let label = crate::tf!("Repeat {command}", command = last.id.to_ascii_uppercase());
@@ -308,6 +421,8 @@ pub fn choose(app: &mut CadApp, id: &str) {
         }
     } else if let Some(s) = id.strip_prefix(SNAP) {
         choose_snap(app, s);
+    } else if let Some(rest) = id.strip_prefix(ARCH) {
+        choose_arch(app, rest);
     } else if id.starts_with("textedit:") {
         // The Edit Text window of the single selected text object; the id carries the handle.
         app.ui.dialog = Some(id.to_string());
@@ -429,6 +544,16 @@ pub fn show(app: &mut CadApp, resp: &egui::Response) {
     }
 }
 
+/// The same menu as the plan's, on the 3D pane: a right-click picks the object under it, and the
+/// menu opens with that object's entries first.
+pub fn show_in_3d(app: &mut CadApp, resp: &egui::Response) {
+    let mut clicked = None;
+    popup(resp).show(|ui| groups_ui(ui, &entries(app), &mut clicked));
+    if let Some(id) = clicked {
+        choose(app, &id);
+    }
+}
+
 /// When the right button went down on the canvas: (time, position).
 #[derive(Clone, Copy, Default)]
 struct Press(f64, egui::Pos2);
@@ -497,4 +622,66 @@ pub fn in_command(app: &mut CadApp, ui: &egui::Ui, inside: bool, right_clicked: 
         choose(app, &id);
     }
     enter
+}
+
+#[cfg(test)]
+mod arch_tests {
+    use super::*;
+    use cadcraft_doc::ArchId;
+    use cadcraft_engine::Session;
+
+    fn labels(app: &CadApp) -> Vec<String> {
+        arch_entries(app).into_iter().filter_map(|e| if let Entry::Item { label, .. } = e { Some(label) } else { None }).collect()
+    }
+
+    fn app_with_cabinet() -> CadApp {
+        let mut s = Session::new();
+        s.execute("cabinet", &json!({"kind": "base", "at": [1.0, 1.0], "width": 0.6})).expect("a cabinet");
+        s.execute("line", &json!({"points": [[0.0, 0.0], [5.0, 5.0]]})).expect("a line");
+        CadApp::new(s, crate::Services::default())
+    }
+
+    fn id_of(app: &CadApp, label: &str) -> Option<String> {
+        entries(app).into_iter().flatten().find_map(|e| match e {
+            Entry::Item { label: l, id, .. } if l == label => Some(id),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn arch_context_menu_leads_with_edit_default_replace_delete() {
+        let mut app = app_with_cabinet();
+        app.session.set_selection(vec![cadcraft_doc::arch::cabinet_handle(ArchId(0))]);
+        // A cabinet is not placed from the library, so there is no Replace; the rest keep their order.
+        assert_eq!(labels(&app), ["Edit", "Set as Default", "Delete"]);
+        let groups = entries(&app);
+        assert!(groups.len() > 1, "the drafting entries follow after a separator");
+        assert_eq!(groups[0].len(), 3, "the arch entries are their own first group");
+        assert!(groups[1..].iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id == "options")), "today's entries are still there");
+    }
+
+    #[test]
+    fn arch_context_menu_entries_run_the_kind_commands() {
+        let mut app = app_with_cabinet();
+        app.session.set_selection(vec![cadcraft_doc::arch::cabinet_handle(ArchId(0))]);
+        let default = id_of(&app, "Set as Default").expect("Set as Default");
+        choose(&mut app, &default);
+        assert!(app.session.doc().is_ok_and(|d| d.arch.defaults.contains_key("cabinet.base")), "Set as Default ran arch.default");
+        let delete = id_of(&app, "Delete").expect("Delete");
+        choose(&mut app, &delete);
+        assert!(app.session.doc().is_ok_and(|d| d.arch.cabinets.is_empty()), "Delete ran cabinet.delete");
+        assert!(app.session.selection().is_empty(), "the deleted object is no longer selected");
+    }
+
+    #[test]
+    fn non_arch_context_menu_is_unchanged() {
+        let mut app = app_with_cabinet();
+        assert!(arch_entries(&app).is_empty(), "nothing selected: no arch entries");
+        let line = app.session.doc().ok().and_then(|d| d.model.handles().first().copied());
+        assert!(line.is_some(), "the line exists");
+        app.session.set_selection(line.into_iter().collect());
+        assert!(arch_entries(&app).is_empty(), "a line is not an arch object");
+        let any_arch = entries(&app).iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id.starts_with(ARCH)));
+        assert!(!any_arch, "no arch entry among the drafting ones");
+    }
 }

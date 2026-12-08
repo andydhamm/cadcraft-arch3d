@@ -151,7 +151,7 @@ fn run(session: &mut Session, params: &Value) -> Result<Value> {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("illuminance", "Illuminance", run)
-            .menu(&["Architecture", "Illuminance"])
+            .menu(&["Architecture", "Electrical and Lighting", "Illuminance"])
             .params("{point: [x,y,z], normal?: [x,y,z], method?: \"direct\" | \"path\", path: spp? 1..=65536, bounces? 0..=32, seed? 0..=4294967295, sun?: false | \"default\" | {on?, intensity?, shadows?, angle? | date, time | azimuth, elevation}, sky?}")
             .noundo(),
     ]

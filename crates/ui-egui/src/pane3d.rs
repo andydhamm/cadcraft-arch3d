@@ -263,6 +263,12 @@ pub struct Pane3d {
     loaded_camera: Option<cadcraft_doc::arch::Camera3d>,
     /// The proxy handle of the last 3D click that hit something, until the app takes it.
     picked: Option<cadcraft_doc::Handle>,
+    /// A primary click in the panel struck nothing (and no tool took it): the selection clears.
+    missed: bool,
+    /// The proxy handles of the plan's selected arch objects, drawn tinted in the scene.
+    highlight: Vec<cadcraft_doc::Handle>,
+    /// The arch ids (`w0`, `o1`, ..) of [`Pane3d::highlight`], as `arch.inspect` names them.
+    highlight_ids: Vec<String>,
     /// The `arch_revision` the scene was last built at (0 = never built).
     pub last_revision: u64,
     /// The revision of the held scene's geometry for `scene_key()`: view-only look changes do not
@@ -341,6 +347,10 @@ pub struct Pane3d {
     pub blend: bool,
     /// The library item (or material) the painters apply: the last one clicked in the Library.
     pub paint_item: Option<String>,
+    /// The furnishing (`f<n>`) the next Library choice replaces (Replace from Library).
+    pub replace: Option<String>,
+    /// The pane's response last frame, for its context menu.
+    pub menu_response: Option<egui::Response>,
     /// The library item armed for `library.place`, until the next click in the pane places it.
     pub armed: Option<String>,
     /// What the last painter or placement command reported.
@@ -453,6 +463,9 @@ impl Pane3d {
             orbit_fov: None,
             loaded_camera: None,
             picked: None,
+            missed: false,
+            highlight: Vec::new(),
+            highlight_ids: Vec::new(),
             last_revision: 0,
             scene_revision: 0,
             mesh_count: 0,
@@ -491,6 +504,8 @@ impl Pane3d {
             scope: 0,
             blend: false,
             paint_item: None,
+            replace: None,
+            menu_response: None,
             armed: None,
             paint_note: String::new(),
             click: None,
@@ -790,6 +805,13 @@ impl Pane3d {
         Some(h)
     }
 
+    /// A primary click at `pixel`: [`Pane3d::pick`], and a miss is remembered so [`apply_pick`] clears the selection.
+    pub fn click_pixel(&mut self, size: (u32, u32), pixel: [f32; 2]) {
+        if self.pick(size, pixel).is_none() {
+            self.missed = true;
+        }
+    }
+
     /// What the ray through `pixel` strikes (see [`Click`]).
     pub fn click_at(&self, size: (u32, u32), pixel: [f32; 2]) -> Option<Click> {
         let scene = self.scene.as_ref()?;
@@ -920,6 +942,9 @@ impl Pane3d {
                     if has_content && !self.framed {
                         self.orbit.distance = cadcraft_render3d::camera::Orbit::fit(&scene.bounds).distance;
                         self.framed = true;
+                    } else if !has_content {
+                        // The next content, from empty, frames the camera again.
+                        self.framed = false;
                     }
                     self.base = Some(Arc::new(scene));
                     self.base_ptr = Some(Arc::as_ptr(self.base.as_ref().unwrap()) as usize);
@@ -976,8 +1001,76 @@ impl Pane3d {
             self.full = None;
             self.orbit_target = None;
             self.orbit_fov = None;
+            self.framed = false;
+            // Nothing of the previous drawing may stay: a new drawing can have the same
+            // revision as the reset one, which alone would not trigger a rebuild.
+            self.base = None;
+            self.base_ptr = None;
+            self.base_state = None;
+            self.scene = None;
+            self.filter = None;
+            self.filter_key = 0;
+            self.mesh_count = 0;
+            self.has_content = false;
         }
         self.sync(revision, model)
+    }
+
+    /// The `arch_revision` of the scene last built (`None` when nothing is built).
+    pub fn built_revision(&self) -> Option<u64> {
+        self.base.is_some().then_some(self.last_revision)
+    }
+
+    /// Forget the document: no drawing is open, so the scene is empty and the next one rebuilds.
+    pub fn clear_doc(&mut self) {
+        self.doc = None;
+        self.framed = false;
+        self.sync(0, None);
+    }
+
+    /// Highlight the arch objects with the proxy handles `handles` (the plan's selection) in the
+    /// scene. Handles that are not arch objects are ignored.
+    pub fn set_highlight(&mut self, handles: &[cadcraft_doc::Handle]) {
+        let mut found: Vec<(cadcraft_doc::Handle, String)> = Vec::new();
+        for &h in handles {
+            if let Some(label) = arch_label(h, self.base.as_deref()) {
+                found.push((h, label));
+            }
+        }
+        self.highlight = found.iter().map(|(h, _)| *h).collect();
+        self.highlight_ids = found.into_iter().map(|(_, l)| l).collect();
+    }
+
+    /// The arch ids of the arch objects among `handles` (the plan's selection), as `arch.inspect` names them.
+    pub fn selection_ids(&self, handles: &[cadcraft_doc::Handle]) -> Vec<String> {
+        handles.iter().filter_map(|&h| arch_label(h, self.base.as_deref())).collect()
+    }
+
+    /// Drop a pending click-on-nothing (another tool took the click).
+    pub fn cancel_miss(&mut self) {
+        self.missed = false;
+    }
+
+    /// The arch ids highlighted in the scene.
+    pub fn highlighted_ids(&self) -> &[String] {
+        &self.highlight_ids
+    }
+
+    /// `scene` with the highlighted objects' meshes in the selection tint.
+    fn tinted(&self, scene: &Arc<cadcraft_render3d::Scene3d>) -> Arc<cadcraft_render3d::Scene3d> {
+        if self.highlight.is_empty() {
+            return scene.clone();
+        }
+        let mut out = (**scene).clone();
+        for mesh in &mut out.meshes {
+            let key = cadcraft_arch3d::incremental::object_key(mesh);
+            if self.highlight.contains(&key.kind.handle(key.id)) {
+                mesh.material = SELECT_MATERIAL.to_owned();
+            }
+        }
+        let def = cadcraft_arch3d::MaterialDef { base_color: SELECT_TINT, roughness: 0.6, ..Default::default() };
+        out.materials.insert(SELECT_MATERIAL.to_owned(), def);
+        Arc::new(out)
     }
 
     /// The scene currently held (`None` when nothing has been built).
@@ -997,7 +1090,15 @@ impl Pane3d {
             lighting_hash ^= 0x0FED_CBA9_8765_4321;
         }
 
-        let base = today ^ lighting_hash;
+        let mut base = today ^ lighting_hash;
+        if !self.highlight.is_empty() {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            for handle in &self.highlight {
+                handle.0.hash(&mut h);
+            }
+            base ^= h.finish() | 1;
+        }
 
         if self.filter_key == 0 && self.light_set_key == 0 {
             base
@@ -1294,7 +1395,7 @@ fn look_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
 /// dragging orbits and the wheel zooms.
 pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
     pane.last_rect = Some(ui.available_rect_before_wrap());
-    let scene = pane.scene.clone().filter(|_| pane.available && pane.has_content);
+    let scene = pane.scene.clone().filter(|_| pane.available && pane.has_content).map(|s| pane.tinted(&s));
     let Some(scene) = scene else {
         egui::Frame::default().show(ui, |ui| {
             ui.add_space(6.0);
@@ -1394,6 +1495,15 @@ pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
         }
     }
     pane.ppp = ppp;
+    // A right-click on an object selects it first (as a primary click does), so the menu is its own.
+    if response.secondary_clicked()
+        && pane.armed.is_none()
+        && let Some(p) = response.interact_pointer_pos()
+    {
+        let px = [(p.x - rect.min.x) * ppp, (p.y - rect.min.y) * ppp];
+        pane.click_pixel(size, px);
+    }
+    pane.menu_response = Some(response.clone());
     if response.clicked()
         && pane.armed.is_some()
         && let Some(p) = response.interact_pointer_pos()
@@ -1403,7 +1513,7 @@ pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
         && let Some(p) = response.interact_pointer_pos()
     {
         let px = [(p.x - rect.min.x) * ppp, (p.y - rect.min.y) * ppp];
-        pane.pick(size, px);
+        pane.click_pixel(size, px);
     }
     if (response.hovered() || response.has_focus()) && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         pane.tool = PaintTool::Off;
@@ -1842,9 +1952,76 @@ pub fn apply_pick(pane: &mut Pane3d, session: &mut cadcraft_engine::Session) -> 
             return Some(handle);
         }
     }
-    let h = pane.take_picked()?;
+    let missed = std::mem::take(&mut pane.missed);
+    let Some(h) = pane.take_picked() else {
+        // A click on nothing, with no tool armed, clears the selection like a click on empty plan.
+        if missed && pane.tool == PaintTool::Off && !placing {
+            session.set_selection(Vec::new());
+        }
+        return None;
+    };
     session.set_selection(vec![h]);
     Some(h)
+}
+
+/// The tint of a selected object in the 3D scene (linear RGBA).
+const SELECT_TINT: [f32; 4] = [1.0, 0.55, 0.1, 1.0];
+/// The scene material the selected objects are drawn with.
+const SELECT_MATERIAL: &str = "selection";
+
+/// The arch id (`w0`, `o1`, ..) of the object with proxy handle `h`: named by the scene's meshes,
+/// else by the handle's range.
+fn arch_label(h: cadcraft_doc::Handle, scene: Option<&cadcraft_render3d::Scene3d>) -> Option<String> {
+    use cadcraft_doc::arch as a;
+    use cadcraft_engine::grips::{ArchTarget, arch_id_from_handle};
+    if let Some(scene) = scene {
+        for mesh in &scene.meshes {
+            let key = cadcraft_arch3d::incremental::object_key(mesh);
+            if key.kind.handle(key.id) == h {
+                return Some(key.kind.label(key.id));
+            }
+        }
+    }
+    match arch_id_from_handle(h)? {
+        ArchTarget::Wall(id) => Some(a::wall_label(id)),
+        ArchTarget::Opening(id) => Some(a::opening_label(id)),
+        ArchTarget::Room(id) => Some(a::room_label(id)),
+        ArchTarget::Countertop(id) => Some(a::countertop_label(id)),
+        _ => None,
+    }
+}
+
+/// Replace from Library: remember furnishing `label`, open the Library filtered to its category;
+/// the next choice there replaces it ([`finish_replace`]).
+pub(crate) fn begin_replace(app: &mut crate::CadApp, label: &str) {
+    let category = app
+        .session
+        .doc()
+        .ok()
+        .and_then(|d| d.arch.furnishings.iter().find(|f| cadcraft_doc::arch::furnishing_label(f.id) == label).map(|f| f.category.clone()));
+    let Some(category) = category else { return };
+    app.pane3d.replace = Some(label.to_owned());
+    let _ = app.run("ui.dock", json!({"operation": "open", "panel": "library"}));
+    crate::library_panel::show_category(app, &category);
+}
+
+/// A Library choice `item` while a replacement waits: place it where the old furnishing stands,
+/// then remove the old one. Returns whether a replacement was pending.
+pub(crate) fn finish_replace(app: &mut crate::CadApp, item: &str) -> bool {
+    let Some(label) = app.pane3d.replace.take() else { return false };
+    let old = app.session.doc().ok().and_then(|d| {
+        d.arch.furnishings.iter().find(|f| cadcraft_doc::arch::furnishing_label(f.id) == label).map(|f| (f.at, f.rotation, f.level, f.elevation))
+    });
+    let Some((at, rotation, level, elevation)) = old else { return true };
+    match app.run(PLACE, json!({"item": item, "at": at, "rotation": rotation, "level": level, "elevation": elevation})) {
+        Ok(_) => {
+            if let Err(e) = app.run("furnishing.delete", json!({"id": label})) {
+                app.session.echo(e);
+            }
+        }
+        Err(e) => app.session.echo(e),
+    }
+    true
 }
 
 /// The command a library item is placed with.
@@ -3337,6 +3514,104 @@ mod tests {
         }
     }
 
+    fn doc_revisions(session: &Session, pane: &Pane3d) -> (Option<u64>, Option<u64>) {
+        (pane.built_revision(), session.state().ok().map(|s| s.doc.arch_revision))
+    }
+
+    fn app_with_3d(session: Session) -> crate::CadApp {
+        let mut app = crate::CadApp::new(session, crate::Services::default());
+        app.ui.show_three_d = true;
+        crate::docking::sync_now(&mut app).expect("the 3D panel opens");
+        app
+    }
+
+    #[test]
+    fn view3d_revision_follows_the_drawing_without_a_command() {
+        let mut app = app_with_3d(Session::default());
+        assert!(app.view3d_open());
+        app.sync_view3d();
+        let (built, doc) = doc_revisions(&app.session, &app.pane3d);
+        assert_eq!(built, doc, "an open panel builds the drawing as it is");
+        let before = doc;
+        app.session.execute("wall", &json!({"points": [[0.0, 0.0], [4.0, 0.0]], "thickness": 0.2, "height": 2.4})).expect("wall");
+        app.sync_view3d();
+        let (built, doc) = doc_revisions(&app.session, &app.pane3d);
+        assert_eq!(built, doc);
+        assert_ne!(doc, before, "the edit advanced the revision");
+        assert!(app.pane3d.mesh_count > 0, "the new wall is in the scene");
+        app.session.execute("undo", &json!({})).expect("undo");
+        app.sync_view3d();
+        let (built, doc) = doc_revisions(&app.session, &app.pane3d);
+        assert_eq!(built, doc, "undo rebuilds too");
+        assert_eq!(app.pane3d.mesh_count, 0, "the undone wall left the scene");
+        app.session.execute("redo", &json!({})).expect("redo");
+        app.sync_view3d();
+        assert!(app.pane3d.mesh_count > 0, "redo brings it back");
+    }
+
+    #[test]
+    fn empty_drawing_shows_an_empty_scene_not_a_stale_one() {
+        let mut app = app_with_3d(house_session());
+        app.sync_view3d();
+        assert!(app.pane3d.mesh_count > 0, "the house is built");
+        app.session.execute("new", &json!({})).expect("a new drawing");
+        app.sync_view3d();
+        let (built, doc) = doc_revisions(&app.session, &app.pane3d);
+        assert_eq!(built, doc, "the empty drawing is what the panel built");
+        assert_eq!(app.pane3d.mesh_count, 0, "no walls of the previous drawing remain");
+        assert!(app.pane3d.scene().is_none_or(|s| s.meshes.is_empty()));
+    }
+
+    #[test]
+    fn click_on_a_wall_in_3d_selects_it_in_the_plan() {
+        let (mut pane, mut session) = house_pane();
+        let (_, size) = front_camera();
+        assert!(session.selection().is_empty());
+        // The door is dead centre; a click on it is a pick like any other arch object's.
+        pane.click_pixel(size, [240.0, 160.0]);
+        assert!(apply_pick(&mut pane, &mut session).is_some(), "the click struck an object");
+        assert_eq!(session.selection().len(), 1, "one object is selected");
+        assert!(arch_label(session.selection()[0], pane.base.as_deref()).is_some(), "an arch object");
+        pane.click_pixel(size, [240.0, 4.0]);
+        apply_pick(&mut pane, &mut session);
+        assert!(session.selection().is_empty(), "a click on nothing clears the selection");
+    }
+
+    #[test]
+    fn plan_selection_highlights_in_3d() {
+        let (mut pane, mut session) = house_pane();
+        let wall = cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(0));
+        session.set_selection(vec![wall]);
+        pane.set_highlight(&session.selection());
+        assert_eq!(pane.highlighted_ids(), ["w0"]);
+        let scene = pane.scene.clone().expect("scene");
+        let with = pane.scene_key();
+        let tinted = pane.tinted(&scene);
+        assert!(tinted.meshes.iter().any(|m| m.material == SELECT_MATERIAL), "the wall is tinted");
+        assert!(tinted.meshes.iter().any(|m| m.material != SELECT_MATERIAL), "the rest is not");
+        pane.set_highlight(&[]);
+        assert!(pane.highlighted_ids().is_empty());
+        assert_ne!(with, pane.scene_key(), "the highlight changes what the renderer uploads");
+    }
+
+    #[test]
+    fn workspace_view_reports_view3d_revisions_and_selection() {
+        let mut app = crate::CadApp::new(house_session(), crate::Services::default());
+        let ctx = egui::Context::default();
+        let closed = crate::control::inspect(&app, &ctx);
+        assert!(closed["workspaceView"]["view3d"]["revision"].is_null(), "closed: nothing built");
+        assert!(closed["workspaceView"]["view3d"]["docRevision"].is_number());
+        let mut app = app_with_3d(std::mem::take(&mut app.session));
+        app.sync_view3d();
+        let wall = cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(0));
+        app.session.set_selection(vec![wall]);
+        app.sync_view3d();
+        let v = crate::control::inspect(&app, &ctx)["workspaceView"].clone();
+        assert_eq!(v["view3d"]["revision"], v["view3d"]["docRevision"]);
+        assert_eq!(v["selection"]["plan"], json!(["w0"]));
+        assert_eq!(v["selection"]["view3d"], v["selection"]["plan"]);
+    }
+
     #[test]
     fn a_3d_pick_becomes_the_2d_selection() {
         let (mut pane, mut session) = house_pane();
@@ -3352,6 +3627,27 @@ mod tests {
             vec![cadcraft_doc::arch::opening_handle(cadcraft_doc::ArchId(0)).hex()],
             "a 3D door pick selects the opening handle"
         );
+    }
+
+    #[test]
+    fn context_menu_in_3d_matches_the_plan() {
+        // The door picked in 3D and the same door selected in the plan give the same menu.
+        let (mut pane, session) = house_pane();
+        let (_, size) = front_camera();
+        let mut app = crate::CadApp::new(session, crate::Services::default());
+        assert!(pane.pick(size, [240.0, 160.0]).is_some(), "the centre pixel strikes the door");
+        assert!(apply_pick(&mut pane, &mut app.session).is_some());
+        let ids = |app: &crate::CadApp| -> Vec<String> {
+            crate::context_menu::entries(app)
+                .iter()
+                .flatten()
+                .filter_map(|e| if let crate::menus::Entry::Item { id, .. } = e { Some(id.clone()) } else { None })
+                .collect()
+        };
+        let from_3d = ids(&app);
+        app.session.set_selection(vec![cadcraft_doc::arch::opening_handle(cadcraft_doc::ArchId(0))]);
+        assert_eq!(from_3d, ids(&app));
+        assert!(from_3d.first().is_some_and(|i| i.starts_with(crate::context_menu::ARCH)), "the door's own entries lead: {from_3d:?}");
     }
 
     #[test]

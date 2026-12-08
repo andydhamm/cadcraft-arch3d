@@ -83,6 +83,7 @@ pub mod quick;
 pub mod save_changed;
 pub mod save_loss;
 pub mod shortcut_menus;
+pub mod start_page;
 pub mod theme;
 pub mod title_bar;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1314,6 +1315,7 @@ impl CadApp {
         // The settled geometry and ppp of this pass, before drawing and after the frame's saved
         // interface zoom was applied (egui applies a new zoom at the start of a pass).
         capture::note_pass_geometry(self, &ctx);
+        self.sync_view3d();
         i18n::with_language(self.language(), || self.draw(ui));
         if first_pass {
             // The batch reached an actual Ui callback; a discarded pass still consumed it.
@@ -1325,6 +1327,28 @@ impl CadApp {
             self.ui_frames = self.ui_frames.saturating_add(1);
             capture::issue(self, &ctx);
         }
+    }
+
+    /// Whether the 3D panel is open (docked or floating, in front or behind another tab).
+    pub(crate) fn view3d_open(&self) -> bool {
+        self.ui.docking.layout().contains(&docking::Panel::View3d)
+    }
+
+    /// Keep the 3D scene in step with the active drawing while the panel is open: rebuild when the
+    /// arch model changed (by any command, undo, redo or another drawing), show an empty scene
+    /// for a drawing with no arch objects or none at all, and highlight the plan's selection.
+    pub(crate) fn sync_view3d(&mut self) {
+        if !self.view3d_open() {
+            return;
+        }
+        let selection = self.session.selection();
+        match self.session.state() {
+            Ok(st) => {
+                self.pane3d.sync_doc(st.uid, st.doc.arch_revision, Some(&st.doc.arch));
+            }
+            Err(_) => self.pane3d.clear_doc(),
+        }
+        self.pane3d.set_highlight(&selection);
     }
 
     /// Frame-only work, run from the first real UI pass (never from a hidden logic tick).

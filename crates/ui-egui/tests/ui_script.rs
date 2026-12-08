@@ -25,8 +25,11 @@ fn render_state() -> egui_wgpu::RenderState {
 
 /// The app for one run of the script: from `ui` (a loaded workspace file) or the defaults,
 /// with the sample open when `sample`.
-fn build(ui: Option<UiState>, sample: bool, size: [f32; 2], rs: Option<&egui_wgpu::RenderState>) -> App {
+fn build(ui: Option<UiState>, sample: bool, metric: bool, size: [f32; 2], rs: Option<&egui_wgpu::RenderState>) -> App {
+    cadcraft_ui_egui::start_page::install_library_readers();
     let mut app = CadApp::new(Session::new(), Services::default());
+    // The setting File > New reads for metric or feet and inches.
+    app.session.settings.measureinit = metric;
     if let Some(ui) = ui {
         app.ui = ui;
     }
@@ -145,9 +148,9 @@ fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value, St
         .filter(|s| s.iter().all(|v| v.is_finite() && *v >= 16.0 && *v <= 8192.0))
         .unwrap_or([1600.0, 900.0]);
     let render = script.get("render").and_then(Value::as_bool).unwrap_or(false);
-    // Wired by p23-web (host "web") and p23-start-page (measurement): accepted, kept for them.
+    // Wired by p23-web (host "web"): accepted, kept for it.
     let _host = script.get("host").and_then(Value::as_str).unwrap_or("native");
-    let _measurement = script.get("measurement").and_then(Value::as_str).unwrap_or("metric");
+    let metric = script.get("measurement").and_then(Value::as_str) != Some("imperial");
     let profile = match script.get("profile") {
         None | Some(Value::Null) => None,
         Some(v) => Some(workspace_file::from_file_value(v).map_err(|e| format!("the profile does not load: {e}"))?),
@@ -155,7 +158,7 @@ fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value, St
     let sample = script.get("launch").and_then(Value::as_str) == Some("sample");
     // Once per run: the render state outlives a restart.
     let rs = render.then(render_state);
-    let mut h = build(profile, sample, size, rs.as_ref());
+    let mut h = build(profile, sample, metric, size, rs.as_ref());
     let empty = Vec::new();
     let steps = script.get("steps").and_then(Value::as_array).unwrap_or(&empty);
     let mut results = Vec::with_capacity(steps.len());
@@ -183,7 +186,7 @@ fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value, St
                     match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
                         Ok(ui) => {
                             drop(h);
-                            h = build(Some(ui), false, size, rs.as_ref());
+                            h = build(Some(ui), false, metric, size, rs.as_ref());
                             json!({"ok": true, "reply": {}})
                         }
                         Err(e) => failed(format!("the workspace file could not be written: {e}")),

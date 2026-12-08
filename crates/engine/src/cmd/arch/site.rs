@@ -11,7 +11,7 @@ use crate::{
 
 /// Command specs.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new("site", "Site Location", run_site).menu(&["Architecture", "Site Location"]).params(
+    vec![CommandSpec::new("site", "Site Location", run_site).menu(&["Architecture", "Site and Terrain", "Site Location"]).params(
         "{latitude?, longitude?, elevation?, trueNorth?, reference?: {point: [x,y], easting, northing, crs}, northArrowAt?: [x,y], clear?: true}",
     )]
 }

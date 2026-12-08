@@ -365,10 +365,27 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
             x += 22.0;
         }
         x += 8.0;
-        // Right side: toggles, right-aligned.
+        // Right side: workspace selector, toggles, right-aligned.
         let s = app.session.settings.clone();
         let anno_all = app.session.doc().is_ok_and(|d| d.anno_all_visible());
         use cadcraft_engine::snap::mode;
+        let mut selected_workspace = app.ui.workspace;
+        let mut workspace_switch = None;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            egui::ComboBox::from_label(crate::i18n::t("Workspace")).selected_text(app.ui.workspace.name()).width(120.0).show_ui(ui, |ui| {
+                for kind in crate::workspaces::WorkspaceKind::ALL {
+                    if ui.selectable_value(&mut selected_workspace, kind, kind.name()).clicked() {
+                        workspace_switch = Some(kind);
+                    }
+                }
+            });
+        });
+        if let Some(kind) = workspace_switch {
+            println!("status_bar switch before: {:?} -> {:?}", app.ui.workspace, kind);
+            let _ = crate::workspaces::switch(app, kind);
+            println!("status_bar switch after: {:?}", app.ui.workspace);
+        }
+        let rx = r.right() - 8.0 - 120.0 - 8.0;
         let toggles: Vec<(Icon, bool, &str, &str)> = vec![
             (Icon::Grid, s.gridmode, "grid", "Grid (F7)"),
             (Icon::Snap, s.snapmode, "snap", "Snap Mode (F9)"),
