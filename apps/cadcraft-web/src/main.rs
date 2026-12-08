@@ -24,7 +24,6 @@ mod panel_layout;
 
 #[cfg(target_arch = "wasm32")]
 mod web {
-    use cadcraft_engine::Session;
     use cadcraft_ui_egui::{CadApp, Services};
     use wasm_bindgen::JsCast as _;
 
@@ -203,9 +202,9 @@ mod web {
                     Box::new(move |cc| {
                         cadcraft_ui_egui::framework::install_headless(&cc.egui_ctx);
                         // Embedded, the host sends the drawing: start on the Start tab, not Drawing1.
-                        let session = if app_bridge.is_some() { Session::empty() } else { Session::new() };
-                        let control = crate::api::install(cc.egui_ctx.clone());
                         let layout = cc.storage.and_then(|s| s.get_string(crate::panel_layout::KEY));
+                        let session = CadApp::web_start_session(layout.as_deref(), app_bridge.is_some());
+                        let control = crate::api::install(cc.egui_ctx.clone());
                         let mut app = CadApp::for_web(session, services(), layout.as_deref()).with_control(control);
                         // The provider capability is independent of the parent and same-document host modes.
                         // Avoid two hosts competing for the same Save command.
