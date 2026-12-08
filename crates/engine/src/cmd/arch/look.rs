@@ -566,7 +566,6 @@ pub(crate) fn inspect_look(model: &ArchModel, p: &Value, out: &mut Map<String, V
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -944,7 +943,7 @@ mod tests {
         // Invalid toneMap
         assert!(s.execute("look", &json!({"toneMap": "invalid"})).is_err());
         assert!(s.execute("look", &json!({"toneMap": null})).is_err());
-        
+
         // Verify state unchanged
         let r = s.execute("look", &json!({})).unwrap();
         assert_eq!(r["look"]["technique"], "standard");
@@ -957,13 +956,13 @@ mod tests {
         // Invalid exposure
         assert!(s.execute("look", &json!({"exposure": "invalid"})).is_err());
         assert!(s.execute("look", &json!({"exposure": {"ev100": "invalid"}})).is_err());
-        assert!(s.execute("look", &json!({"exposure": {"ev100": 1000}})).is_err(); // Out of range
-        
+        assert!(s.execute("look", &json!({"exposure": {"ev100": 1000}})).is_err()); // Out of range
+
         // Invalid sun
         assert!(s.execute("look", &json!({"sun": "invalid"})).is_err());
         assert!(s.execute("look", &json!({"sun": {"intensity": -1}})).is_err());
         assert!(s.execute("look", &json!({"sun": {"shadows": "invalid"}})).is_err());
-        
+
         // Verify state unchanged
         let r = s.execute("look", &json!({})).unwrap();
         assert_eq!(r["look"]["exposure"], "auto");
@@ -1030,15 +1029,46 @@ mod tests {
         assert!(s.execute("look", &json!({"compression": 2.0})).is_err()); // Out of range 0..1
         assert!(s.execute("look", &json!({"shift": 2.0})).is_err()); // Out of range -1..1
         assert!(s.execute("look", &json!({"aperture": 0.1})).is_err()); // Out of range 0.5..64
-        
+
         // Invalid film
         assert!(s.execute("look", &json!({"film": "invalid"})).is_err());
         assert!(s.execute("look", &json!({"film": {"bloom": 2.0}})).is_err()); // Out of range 0..1
-        
+
         // Verify state unchanged
         let r = s.execute("look", &json!({})).unwrap();
         assert_eq!(r["look"]["lens"]["projection"], "rectilinear");
         assert_eq!(r["look"]["film"]["bloom"], 0.0);
+    }
+}
+
+#[cfg(test)]
+mod menu_group_tests {
+    /// Every render-related command sits under Architecture > Render.
+    #[test]
+    fn render_commands_sit_in_the_render_menu_group() {
+        let table = [
+            ("render", "Render 3D"),
+            ("render.ladder", "Realism Ladder"),
+            ("look", "Render Look"),
+            ("sun", "Sun"),
+            ("sunangle", "Sun Angle"),
+            ("sunstudy", "Sun Study"),
+            ("backdrop", "Backdrop"),
+            ("material", "Material"),
+            ("paint.material", "Material Painter"),
+            ("paint.object", "Object Painter"),
+            ("paint.pick", "Material Eyedropper"),
+            ("build3d", "Build 3D"),
+            ("pick3d", "Pick 3D"),
+        ];
+        let specs = crate::cmd::command_specs();
+        for (id, last) in table {
+            let found = specs.iter().find(|c| c.id == id);
+            assert!(found.is_some(), "command {id} is missing");
+            if let Some(c) = found {
+                assert_eq!(c.menu, ["Architecture", "Render", last], "menu path of {id}");
+            }
+        }
     }
 }
 
