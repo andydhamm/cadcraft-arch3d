@@ -1,0 +1,417 @@
+//! Workspaces: Home Design and Drafting, each with its own arrangement of panels.
+//!
+//! A workspace is the dock layout, the Tool Sets tab and the command line's history length. The
+//! active workspace's arrangement lives in the existing [`UiState`] fields (`docking`,
+//! `toolset_tab`, `history_lines`), so everything that reads them keeps working; the other
+//! workspace's saved arrangement waits in [`UiState::inactive`]. [`switch`] swaps the two.
+//! [`UiState::default`] is the Drafting arrangement; a first run, with no workspace file, starts in
+//! Home Design ([`crate::CadApp::start_first_run`]).
+
+use craft_behavior::dock::{Column, DockEdge, Group, Layout, Node, SplitSize};
+use craft_behavior::flow::Axis;
+use egui::Rect;
+use serde_json::{Value, json};
+
+use crate::docking::{self, Panel, Workspace};
+use crate::{CadApp, UiState};
+
+/// Width of Home Design's Tool Sets column: 15 % of a 1600-point window.
+const HOME_TOOL_SETS_WIDTH: f32 = 240.0;
+/// Width of Home Design's right group: 20 % of a 1600-point window.
+const HOME_SIDE_WIDTH: f32 = 320.0;
+/// The Tool Sets tab Home Design opens on.
+pub const HOME_TOOLSET_TAB: &str = "Architecture";
+/// The command line history Home Design shows, in lines.
+const HOME_HISTORY_LINES: usize = 1;
+
+/// The built-in workspaces.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WorkspaceKind {
+    /// Draw a plan, see the house: Architecture tools, the plan and the 3D view side by side.
+    HomeDesign,
+    /// The AutoCAD-style layout every earlier version had.
+    #[default]
+    Drafting,
+}
+
+impl WorkspaceKind {
+    /// Both workspaces, in the order they are listed.
+    pub const ALL: [Self; 2] = [Self::HomeDesign, Self::Drafting];
+
+    /// The name shown to the user and written to the workspace file.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::HomeDesign => "Home Design",
+            Self::Drafting => "Drafting",
+        }
+    }
+
+    /// The workspace called `name` (any case, surrounding space ignored).
+    pub fn from_name(name: &str) -> Option<Self> {
+        let name = name.trim();
+        Self::ALL.into_iter().find(|kind| kind.name().eq_ignore_ascii_case(name))
+    }
+
+    /// The other workspace.
+    pub fn other(self) -> Self {
+        match self {
+            Self::HomeDesign => Self::Drafting,
+            Self::Drafting => Self::HomeDesign,
+        }
+    }
+}
+
+/// What a workspace owns besides the app-wide switches: its dock layout, Tool Sets tab and history lines.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arrangement {
+    /// The dock layout.
+    pub docking: Workspace,
+    /// The Tool Sets tab.
+    pub toolset_tab: String,
+    /// Lines of command history shown.
+    pub history_lines: usize,
+}
+
+impl Arrangement {
+    /// The arrangement `ui` has now.
+    pub fn of(ui: &UiState) -> Self {
+        Self { docking: ui.docking.clone(), toolset_tab: ui.toolset_tab.clone(), history_lines: ui.history_lines }
+    }
+
+    /// The default arrangement of `kind`.
+    pub fn default_for(kind: WorkspaceKind) -> Self {
+        match kind {
+            WorkspaceKind::HomeDesign => {
+                Self { docking: home_design_workspace(), toolset_tab: HOME_TOOLSET_TAB.into(), history_lines: HOME_HISTORY_LINES }
+            }
+            WorkspaceKind::Drafting => Self { docking: docking::default_workspace(), toolset_tab: "Drafting".into(), history_lines: 3 },
+        }
+    }
+
+    /// The saved form: `{docking, dockingVersion, toolsetTab, historyLines}`.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "docking": self.docking,
+            "dockingVersion": docking::LAYOUT_VERSION,
+            "toolsetTab": self.toolset_tab,
+            "historyLines": self.history_lines,
+        })
+    }
+
+    /// An arrangement saved by [`Self::to_json`] for workspace `kind`. A layout that no longer loads gives way to
+    /// `kind`'s default layout, and a tab or length out of range to its default; `None` when `value` is no object.
+    pub fn from_json(value: &Value, kind: WorkspaceKind) -> Option<Self> {
+        let object = value.as_object()?;
+        let default = Self::default_for(kind);
+        let current = object.get("dockingVersion").and_then(Value::as_u64).is_some_and(docking::layout_version_loads);
+        let docking = object
+            .get("docking")
+            .filter(|_| current)
+            .and_then(|docking| serde_json::from_value::<Workspace>(docking.clone()).ok())
+            .filter(|docking| docking::validate(docking).is_ok())
+            .unwrap_or(default.docking);
+        let toolset_tab =
+            object.get("toolsetTab").and_then(Value::as_str).filter(|tab| valid_toolset_tab(tab)).map(str::to_owned).unwrap_or(default.toolset_tab);
+        let history_lines =
+            object.get("historyLines").and_then(Value::as_u64).filter(|lines| *lines <= 12).map_or(default.history_lines, |lines| lines as usize);
+        Some(Self { docking, toolset_tab, history_lines })
+    }
+
+    /// Make this the arrangement `ui` shows.
+    fn apply(self, ui: &mut UiState) {
+        ui.docking = self.docking;
+        ui.toolset_tab = self.toolset_tab;
+        ui.history_lines = self.history_lines;
+    }
+}
+
+/// Whether `tab` names a Tool Sets tab.
+pub fn valid_toolset_tab(tab: &str) -> bool {
+    matches!(tab, "Architecture" | "Drafting" | "Modeling")
+}
+
+/// Home Design's dock layout: Tool Sets on the left, the plan and the 3D view side by side in the centre (equal
+/// widths), and Library tabbed with Properties on the right. The side columns are capped (15 % and 20 % of a
+/// 1600-point window) so the plan and the 3D view keep at least 30 % each.
+pub fn home_design_workspace() -> Workspace {
+    let side = Column::new(vec![Group::new(vec![Panel::Library, Panel::Properties], 0)]).with_width(HOME_SIDE_WIDTH);
+    let tools = Column::new(vec![Group::new(vec![Panel::ToolSets], 0)]).with_width(HOME_TOOL_SETS_WIDTH);
+    let centre = Node::split(Axis::X, SplitSize::Ratio(0.5), Node::tabs(vec![Panel::Canvas], 0), Node::tabs(vec![Panel::View3d], 0));
+    Workspace::new(Layout::new(
+        Some(Node::split(
+            Axis::X,
+            SplitSize::FixedFirst(HOME_TOOL_SETS_WIDTH),
+            Node::dock(DockEdge::Start, vec![tools]),
+            Node::split(Axis::X, SplitSize::FixedSecond(HOME_SIDE_WIDTH), centre, Node::dock(DockEdge::End, vec![side])),
+        )),
+        Vec::new(),
+    ))
+}
+
+/// The default dock layout of `kind`.
+pub fn default_docking(kind: WorkspaceKind) -> Workspace {
+    match kind {
+        WorkspaceKind::HomeDesign => home_design_workspace(),
+        WorkspaceKind::Drafting => docking::default_workspace(),
+    }
+}
+
+/// Make Home Design the active workspace of `ui` with its default arrangement and the panel switches that go with it.
+/// `drafting` becomes the Drafting workspace's saved arrangement.
+pub fn enter_home_design(ui: &mut UiState, drafting: Option<Arrangement>) {
+    ui.workspace = WorkspaceKind::HomeDesign;
+    ui.inactive = drafting;
+    Arrangement::default_for(WorkspaceKind::HomeDesign).apply(ui);
+    ui.show_toolsets = true;
+    ui.show_palettes = true;
+    ui.show_three_d = true;
+    ui.show_command_line = true;
+}
+
+/// Make `kind` the active workspace: the arrangement shown now is stored, and the saved one (the default when the
+/// workspace was never used) is loaded. Replies like the `workspace` command.
+pub fn switch(app: &mut CadApp, kind: WorkspaceKind) -> Result<Value, String> {
+    if app.ui.workspace != kind {
+        // The dock's record follows the app's switches before it is stored.
+        let _ = docking::sync_now(app);
+        let leaving = Arrangement::of(&app.ui);
+        let next = app.ui.inactive.take().filter(|saved| docking::validate(&saved.docking).is_ok()).unwrap_or_else(|| Arrangement::default_for(kind));
+        app.ui.inactive = Some(leaving);
+        app.ui.workspace = kind;
+        next.apply(&mut app.ui);
+        let loaded = app.ui.docking.clone();
+        docking::publish_visibility(app, &loaded);
+        app.dock.rects.clear();
+    }
+    Ok(report(app))
+}
+
+/// Put the active workspace's dock layout back to its own default; the other workspace is not touched.
+pub fn reset_active(app: &mut CadApp) {
+    let mut workspace = app.ui.docking.clone();
+    workspace.replace(default_docking(app.ui.workspace));
+    docking::publish_visibility(app, &workspace);
+    app.ui.docking = workspace;
+}
+
+/// `{"workspace": active name, "workspaces": [every name]}`.
+fn report(app: &CadApp) -> Value {
+    json!({"workspace": app.ui.workspace.name(), "workspaces": WorkspaceKind::ALL.map(WorkspaceKind::name)})
+}
+
+/// The `workspace` command: `{}` reports the active workspace, `{"name": ..}` switches to it.
+pub fn command(app: &mut CadApp, params: &Value) -> Result<Value, String> {
+    match params.get("name") {
+        None | Some(Value::Null) => Ok(report(app)),
+        Some(Value::String(name)) => match WorkspaceKind::from_name(name) {
+            Some(kind) => switch(app, kind),
+            None => {
+                Err(format!("Unknown workspace {name:?}; the workspaces are {} and {}", WorkspaceKind::ALL[0].name(), WorkspaceKind::ALL[1].name()))
+            }
+        },
+        Some(_) => Err("name must be a string".into()),
+    }
+}
+
+/// `[x, y, width, height]`.
+fn rect_json(rect: Rect) -> Value {
+    json!([rect.min.x, rect.min.y, rect.width(), rect.height()])
+}
+
+/// `ui.inspect`'s `workspaceView`: the active workspace, its Tool Sets tab, and every panel with whether it is open,
+/// floating, its group (panels tabbed together share one) and the area the dock gave it this frame.
+pub fn view(app: &CadApp) -> Value {
+    let placed = docking::placements(app.ui.docking.layout());
+    let panels: Vec<Value> = Panel::EVERY
+        .iter()
+        .map(|panel| match placed.iter().find(|place| place.panel == *panel) {
+            Some(place) => {
+                let rect = place.floating.or_else(|| app.dock.rect_of(*panel));
+                json!({"id": panel.id(), "open": true, "floating": place.floating.is_some(), "group": place.group, "rect": rect.map(rect_json)})
+            }
+            None => json!({"id": panel.id(), "open": false, "floating": false, "group": null, "rect": null}),
+        })
+        .collect();
+    let (levels, plan_views): (Vec<String>, Vec<String>) = match app.session.state() {
+        Ok(state) => (
+            state.doc.arch.levels.iter().map(|level| level.name.clone()).collect(),
+            state.doc.arch.plan_views.iter().map(|view| view.name.clone()).collect(),
+        ),
+        Err(_) => (Vec::new(), Vec::new()),
+    };
+    json!({
+        "name": app.ui.workspace.name(),
+        "toolsetTab": app.ui.toolset_tab,
+        "startPage": false,
+        "panels": panels,
+        "view3d": {"revision": null, "docRevision": null},
+        "levels": levels,
+        "planViews": plan_views,
+        "selection": {"plan": [], "view3d": []},
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace_file::{from_file_value, to_file_value};
+    use serde_json::Value;
+
+    fn app() -> CadApp {
+        CadApp::new(cadcraft_engine::Session::default(), crate::Services::default())
+    }
+
+    /// Run `frames` UI passes in a 1600 x 900 window.
+    fn run_frames(app: &mut CadApp, ctx: &egui::Context, frames: usize) {
+        for _ in 0..frames {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0))), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| app.ui(ui));
+            output.textures_delta.clear();
+        }
+    }
+
+    fn open(view: &Value) -> Vec<String> {
+        let panels = view["panels"].as_array().cloned().unwrap_or_default();
+        panels.iter().filter(|panel| panel["open"] == true).filter_map(|panel| panel["id"].as_str().map(str::to_owned)).collect()
+    }
+
+    fn panel<'a>(view: &'a Value, id: &str) -> &'a Value {
+        view["panels"].as_array().and_then(|panels| panels.iter().find(|panel| panel["id"] == id)).unwrap_or(&Value::Null)
+    }
+
+    #[test]
+    fn first_run_starts_in_home_design_with_its_default_layout() {
+        // No drawing is open: the start page is drawn inside the plan panel's area.
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        assert_eq!(app.ui.workspace, WorkspaceKind::Drafting, "the default state is the Drafting arrangement");
+        app.start_first_run();
+        assert_eq!(app.ui.workspace, WorkspaceKind::HomeDesign);
+        assert_eq!(app.ui.toolset_tab, "Architecture");
+        assert_eq!(app.ui.history_lines, 1);
+        assert!(app.ui.show_command_line);
+        assert_eq!(app.ui.docking, home_design_workspace());
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        run_frames(&mut app, &ctx, 4);
+        let view = view(&app);
+        let mut ids = open(&view);
+        ids.sort();
+        assert_eq!(ids, ["canvas", "library", "properties", "toolSets", "view3d"]);
+        assert_eq!(panel(&view, "library")["group"], panel(&view, "properties")["group"]);
+        let rect =
+            |id: &str| -> Vec<f64> { panel(&view, id)["rect"].as_array().map(|r| r.iter().filter_map(Value::as_f64).collect()).unwrap_or_default() };
+        let (tools, plan, view3d) = (rect("toolSets"), rect("canvas"), rect("view3d"));
+        assert!(!tools.is_empty() && !plan.is_empty() && !view3d.is_empty(), "every shown panel has an area: {view}");
+        assert!(plan[2] >= 0.3 * 1600.0 && view3d[2] >= 0.3 * 1600.0, "plan {plan:?}, 3D {view3d:?}");
+        assert!(tools[0] + tools[2] <= plan[0] + 1.0 && plan[0] + plan[2] <= view3d[0] + 1.0);
+    }
+
+    #[test]
+    fn pre_phase_workspace_file_becomes_the_drafting_layout_and_starts_home_design_once() {
+        let mut old = UiState::default();
+        old.toolset_tab = "Modeling".into();
+        old.history_lines = 5;
+        let mut file = to_file_value(&old).expect("a default state saves");
+        // A file from before this phase has no `workspace` field.
+        if let Some(fields) = file.get_mut("workspace").and_then(Value::as_object_mut) {
+            fields.remove("workspace");
+            fields.remove("inactiveWorkspace");
+        }
+        let ui = from_file_value(&file).expect("a pre-phase file loads");
+        assert_eq!(ui.workspace, WorkspaceKind::HomeDesign);
+        assert_eq!(ui.docking, home_design_workspace());
+        assert_eq!(ui.toolset_tab, "Architecture");
+        let drafting = ui.inactive.clone().expect("its arrangement is kept for Drafting");
+        assert_eq!((drafting.toolset_tab.as_str(), drafting.history_lines), ("Modeling", 5));
+        assert_eq!(drafting.docking, old.docking);
+        // Once: the file written now has the field, and loads as it is.
+        let saved = to_file_value(&ui).expect("it saves");
+        assert!(saved["workspace"].get("workspace").is_some());
+        let again = from_file_value(&saved).expect("it loads");
+        assert_eq!(again.workspace, WorkspaceKind::HomeDesign);
+        assert_eq!(again.inactive, ui.inactive);
+        let mut app = app();
+        app.ui = again;
+        switch(&mut app, WorkspaceKind::Drafting).expect("switches");
+        assert_eq!((app.ui.toolset_tab.as_str(), app.ui.history_lines), ("Modeling", 5));
+        let back = from_file_value(&to_file_value(&app.ui).expect("saves")).expect("loads");
+        assert_eq!(back.workspace, WorkspaceKind::Drafting, "a Drafting file stays Drafting");
+    }
+
+    #[test]
+    fn each_workspace_keeps_its_own_layout_across_a_switch() {
+        let mut app = app();
+        app.start_first_run();
+        app.run("ui.dock", json!({"operation": "close", "panel": "library"})).expect("closes the Library");
+        let reply = app.run("workspace", json!({"name": "Drafting"})).expect("switches");
+        assert_eq!(reply["workspace"], "Drafting");
+        assert!(!app.ui.docking.layout().contains(&Panel::View3d) && !app.ui.show_three_d);
+        assert_eq!(app.ui.toolset_tab, "Drafting");
+        app.run("ui.dock", json!({"operation": "close", "panel": "layers"})).expect("closes Layers in Drafting");
+        app.run("workspace", json!({"name": "Home Design"})).expect("switches back");
+        assert!(!app.ui.docking.layout().contains(&Panel::Library), "the Library stays closed in Home Design");
+        assert!(app.ui.docking.layout().contains(&Panel::View3d) && app.ui.show_three_d);
+        assert_eq!(app.ui.toolset_tab, "Architecture");
+        app.run("workspace", json!({"name": "Drafting"})).expect("switches");
+        assert!(!app.ui.docking.layout().contains(&Panel::Layers), "Layers stays closed in Drafting");
+    }
+
+    #[test]
+    fn reset_layout_resets_only_the_active_workspace() {
+        let mut app = app();
+        app.start_first_run();
+        app.run("ui.dock", json!({"operation": "close", "panel": "library"})).expect("closes the Library");
+        app.run("workspace", json!({"name": "Drafting"})).expect("switches");
+        app.run("ui.dock", json!({"operation": "close", "panel": "layers"})).expect("closes Layers");
+        app.run("workspace", json!({"name": "Home Design"})).expect("switches back");
+        app.run("ui.dock.reset", json!({})).expect("resets");
+        assert_eq!(app.ui.docking, home_design_workspace());
+        let drafting = app.ui.inactive.clone().expect("Drafting is stored");
+        assert!(!drafting.docking.layout().contains(&Panel::Layers), "Drafting keeps its own changes");
+        app.run("workspace", json!({"name": "Drafting"})).expect("switches");
+        assert!(!app.ui.docking.layout().contains(&Panel::Layers));
+        let home_before = app.ui.inactive.clone();
+        app.run("ui.dock.reset", json!({})).expect("resets");
+        assert_eq!(app.ui.docking, docking::default_workspace());
+        assert_eq!(app.ui.inactive, home_before, "Home Design is not touched by a reset in Drafting");
+    }
+
+    #[test]
+    fn workspace_command_reports_switches_and_refuses_unknown_names() {
+        let mut app = app();
+        app.start_first_run();
+        let reply = app.run("workspace", json!({})).expect("reports");
+        assert_eq!(reply, json!({"workspace": "Home Design", "workspaces": ["Home Design", "Drafting"]}));
+        let reply = app.run("workspace", json!({"name": "Drafting"})).expect("switches");
+        assert_eq!(reply["workspace"], "Drafting");
+        assert_eq!(app.run("workspace", json!({})).expect("reports")["workspace"], "Drafting");
+        let error = app.run("workspace", json!({"name": "Ribbon"})).expect_err("an unknown name is refused");
+        assert!(error.contains("Home Design") && error.contains("Drafting"), "{error}");
+        assert!(app.run("workspace", json!({"name": 3})).is_err());
+        assert_eq!(app.ui.workspace, WorkspaceKind::Drafting, "a refusal changes nothing");
+    }
+
+    #[test]
+    fn workspace_view_lists_open_panels_with_groups_and_rects() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        app.run("ui.dock", json!({"operation": "float", "panel": "properties", "rect": [120, 90, 340, 410]})).expect("floats");
+        run_frames(&mut app, &ctx, 4);
+        let view = view(&app);
+        assert_eq!(view["name"], "Drafting");
+        assert_eq!(view["toolsetTab"], "Drafting");
+        assert_eq!(view["panels"].as_array().map(Vec::len), Some(Panel::EVERY.len()));
+        assert_eq!(panel(&view, "library")["open"], false);
+        assert!(panel(&view, "library")["rect"].is_null());
+        let properties = panel(&view, "properties");
+        assert_eq!((properties["open"].as_bool(), properties["floating"].as_bool()), (Some(true), Some(true)));
+        assert_eq!(properties["rect"], json!([120.0, 90.0, 340.0, 410.0]));
+        let groups: Vec<_> = ["toolSets", "canvas", "layers", "properties"].iter().map(|id| panel(&view, id)["group"].clone()).collect();
+        assert!(groups.iter().all(Value::is_number), "{groups:?}");
+        assert!(groups.iter().enumerate().all(|(i, group)| groups.iter().skip(i + 1).all(|other| other != group)), "separate groups: {groups:?}");
+        assert!(!panel(&view, "canvas")["rect"].is_null(), "the plan has an area with no drawing open");
+        assert!(view["levels"].is_array() && view["planViews"].is_array());
+        assert_eq!(view["selection"], json!({"plan": [], "view3d": []}));
+    }
+}

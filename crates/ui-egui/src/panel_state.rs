@@ -73,4 +73,20 @@ mod tests {
         });
         output.textures_delta.clear();
     }
+
+    /// `migrate` does nothing when no old-key state exists.
+    #[test]
+    fn migrate_does_nothing_when_there_is_no_old_key() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            migrate(ui);
+            // No panic; no state was created.
+        });
+        output.textures_delta.clear();
+        // Verify no state was created under any panel id.
+        for name in PANEL_IDS {
+            let old = egui::Id::unique(name);
+            assert!(egui::PanelState::load(&ctx, old).is_none(), "no state was created for {name}");
+        }
+    }
 }
