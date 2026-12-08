@@ -596,9 +596,10 @@ impl CadApp {
                         return app;
                     }
                 }
-                let has_workspace = value.get("workspace").and_then(serde_json::Value::as_str).is_some();
+                let workspace_name = value.get("workspace").and_then(serde_json::Value::as_str);
+                let has_valid_workspace = workspace_name.is_some_and(|name| workspaces::WorkspaceKind::from_name(name).is_some());
                 web_panel_layout_restore(&mut app.ui, &value);
-                if !has_workspace {
+                if !has_valid_workspace {
                     app.start_first_run();
                 }
             }
