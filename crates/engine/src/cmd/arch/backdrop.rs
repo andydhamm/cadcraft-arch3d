@@ -18,7 +18,7 @@ const KEYS: &[&str] = &["kind", "colour", "top", "bottom", "item", "file", "proj
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("backdrop", "Backdrop", run_backdrop)
-            .menu(&["Architecture", "Backdrop"])
+            .menu(&["Architecture", "Render", "Backdrop"])
             .params("{kind?: colour|gradient|image|sky|none, colour?, top?, bottom?, item?, projection?: flat|equirect}"),
     ]
 }

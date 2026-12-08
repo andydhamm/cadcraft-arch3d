@@ -704,7 +704,7 @@ fn run_render(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("render", "Render 3D", run_render)
-            .menu(&["Architecture", "Render 3D"])
+            .menu(&["Architecture", "Render", "Render 3D"])
             .params("{out?: path, size?: [w,h], camera?: name|{…}, lightSet?: name|null, final?: bool | \"raster\" | \"path\", sun?: false | \"default\" | {on?, intensity?, shadows?, angle?: name} + one of {date, time} | {azimuth, elevation (compass)}, technique?, exposure?: \"auto\" | {ev100} | number (path tracer), toneMap?, sky?: bool | {on?, turbidity?, stars?, moon?}, cutaway?, clip?, nearClip? (look keys, for this render only; reply gains look and sunDir), style?: shaded | shaded-edges | hidden-line | glass-house | clay | technical, ground?: bool, budget?, samples?: [[x,y,z], ...], spp?: 1..=65536, bounces?: 0..=32, seed?: 0..=4294967295, denoise?: bool, rt?: bool, snapshots?: (≤8, ascending, each 1..=spp), furnace?: {albedo: 0<a<1, emission: 0<e<=1000}, rung?: 0..=7, edges?: bool | {radius: 0..=0.05}, materials?: basic|full, variation?: bool, clamp?: null|(0,1e6], adaptive?: bool, noiseTarget?: 0.001..=1, timeBudget?: 1..=86400 s, denoise?: bool|filter|learned, denoiseModel?: base|small, roughnessGuide?: bool, focus?: {pick: [x,y]}, pfm?: path, pfmStage?: radiance|film, calibrate?: {objects: [{shape: sphere|box, at, size, segments?, material?}] (1..=16), lights?: [{at, candela, kelvin?}] (up to 8)}}")
             .noundo(),
     ]

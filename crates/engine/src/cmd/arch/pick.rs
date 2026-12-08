@@ -28,7 +28,7 @@ const MAX_COORD: f64 = 1e9;
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("pick3d", "Pick 3D", run_pick3d)
-            .menu(&["Architecture", "Pick 3D"])
+            .menu(&["Architecture", "Render", "Pick 3D"])
             .params("{camera, size: [w,h], pixel: [x,y], cutaway?, clip?, nearClip?, projection?, compression?, shift?}")
             .noundo(),
     ]
