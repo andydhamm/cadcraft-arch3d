@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-08 00:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 00:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 64 of 84 segments merged · 0 of 9 acceptance checks**
 
@@ -33,11 +33,11 @@ Updated 2026-12-08 00:00 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 0 / 9 | 7.4 h so far · expected done Dec 08 16:49–Dec 10 01:29 UTC |
+| 23 | Home Design workspace | building | 0 / 9 | 7.6 h so far · expected done Dec 08 17:37–Dec 10 03:24 UTC |
 
 ## Phase 23 segments
 
-64 merged, 11 queued, 4 working, 3 gate, 2 abandoned, 2 merging, 2 replaced
+64 merged, 11 queued, 5 gate, 2 abandoned, 2 merging, 2 replaced, 2 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -47,8 +47,8 @@ Updated 2026-12-08 00:00 UTC. This page and the card in the README are regenerat
 | `p23m-menu-structure` | Menu paths: Stairs and Railings, Roof and Ceilings, Foundation and Deck | gate | mai-flash |
 | `p23m-menu-kitchen` | Menu paths: Kitchen and Bath | working | mai-flash-b |
 | `p23m-menu-services-site` | Menu paths: Electrical and Lighting, Site and Terrain | gate | darwin-ws3 |
-| `p23m-menu-views` | Menu paths: Dimensions and Schedules, Views and Sheets | working | claude-sonnet-d |
-| `p23m-menu-render` | Menu paths: Render | working | claude-sonnet-a |
+| `p23m-menu-views` | Menu paths: Dimensions and Schedules, Views and Sheets | gate | claude-sonnet-d |
+| `p23m-menu-render` | Menu paths: Render | gate | claude-sonnet-a |
 | `p23m-menu-library` | Menu paths: Library and Detect | gate | bonsai-b |
 
 ## Recent merges
@@ -76,11 +76,11 @@ Updated 2026-12-08 00:00 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | gate | 1466 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | agent | 196 |
+| claude-sonnet-a | sonnet | gate | 196 |
 | claude-sonnet-b | sonnet | agent | 203 |
 | claude-sonnet-c | sonnet | idle | 134 |
-| claude-sonnet-d | sonnet | agent | 135 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1479 |
+| claude-sonnet-d | sonnet | gate | 135 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1480 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 138 |
 | mai-flash-b | mai-code-1.1-flash | agent | 88 |
