@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-08 03:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 03:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 72 of 84 segments merged · 2 of 9 acceptance checks**
 
@@ -33,17 +33,17 @@ Updated 2026-12-08 03:00 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 10.3 h so far · expected done Dec 08 09:37–Dec 09 04:36 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 10.6 h so far · expected done Dec 08 10:02–Dec 09 05:29 UTC |
 
 ## Phase 23 segments
 
-72 merged, 6 queued, 3 working, 2 abandoned, 2 replaced, 2 gate, 1 merging
+72 merged, 6 queued, 4 gate, 2 abandoned, 2 replaced, 1 merging, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-4d6c74419` | merge upstream upstream/main up to 4d6c74419 (37 commits) | merging | claude-sonnet-d |
-| `p23-switcher` | The workspace switcher in the status bar | working | mai-flash-b |
-| `p23-live-sync` | Plan and 3D stay in step: automatic rebuild, linked selection, pick in 3D | working | claude-sonnet-b |
+| `p23-switcher` | The workspace switcher in the status bar | gate | mai-flash-b |
+| `p23-live-sync` | Plan and 3D stay in step: automatic rebuild, linked selection, pick in 3D | gate | claude-sonnet-b |
 | `p23-start-page` | The Home Design start page, New Home Plan and Sample House | gate | claude-sonnet-a |
 | `p23m-menu-services-site` | Menu paths: Electrical and Lighting, Site and Terrain | working | claude-sonnet-c |
 | `p23m-menu-library` | Menu paths: Library and Detect | gate | bonsai-b |
@@ -69,18 +69,18 @@ Updated 2026-12-08 03:00 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1535 |
+| bonsai-a | bonsai2-27b | agent | 1537 |
 | bonsai-b | bonsai2-27b | gate | 1472 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | gate | 200 |
-| claude-sonnet-b | sonnet | agent | 206 |
+| claude-sonnet-a | sonnet | gate | 201 |
+| claude-sonnet-b | sonnet | gate | 206 |
 | claude-sonnet-c | sonnet | agent | 134 |
 | claude-sonnet-d | sonnet | idle | 136 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1492 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 140 |
-| mai-flash-b | mai-code-1.1-flash | agent | 89 |
+| mai-flash-b | mai-code-1.1-flash | gate | 89 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 182 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1364 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1365 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 773 |
