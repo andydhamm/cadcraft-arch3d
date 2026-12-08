@@ -443,7 +443,17 @@ mod tests {
     #[test]
     fn quick_properties_handles_a_zero_radius_circle() {
         let mut app = CadApp::new(Session::default(), Services::default());
-        let circle = app.run("circle", json!({ "center": [0, 0], "radius": 0 })).unwrap()["handle"].as_str().unwrap().to_string();
+        let circle = app.run("circle", json!({ "center": [0, 0], "radius": 5 })).unwrap()["handle"].as_str().unwrap().to_string();
+        let h = cadcraft_engine::doc::Handle::parse_hex(&circle).unwrap();
+        app.session
+            .doc_mut()
+            .unwrap()
+            .modify_entity(h, |e| {
+                if let EntityKind::Circle(c) = &mut e.kind {
+                    c.radius = 0.0;
+                }
+            })
+            .unwrap();
         app.run("select", json!({ "handles": [circle] })).unwrap();
         app.session.settings.qpmode = true;
 

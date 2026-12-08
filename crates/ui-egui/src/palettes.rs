@@ -2147,8 +2147,18 @@ mod tests {
     #[test]
     fn a_zero_length_line_shows_zero_length() {
         let mut app = CadApp::new(Session::default(), Services::default());
-        let line = app.run("line", json!({ "points": [[5, 5], [5, 5]] })).unwrap();
+        let line = app.run("line", json!({ "points": [[5, 5], [10, 5]] })).unwrap();
         let handle = line["handles"][0].as_str().unwrap().to_string();
+        let h = cadcraft_engine::doc::Handle::parse_hex(&handle).unwrap();
+        app.session
+            .doc_mut()
+            .unwrap()
+            .modify_entity(h, |e| {
+                if let EntityKind::Line(l) = &mut e.kind {
+                    l.b = l.a;
+                }
+            })
+            .unwrap();
         app.run("select", json!({ "handles": [handle] })).unwrap();
 
         let texts = painted_texts(&mut app, properties_section);
