@@ -47,7 +47,7 @@ pub fn restore(ui: &mut UiState, saved: &str) -> Result<(), String> {
     ui.show_toolsets = tools;
     ui.show_palettes = palettes;
     if let Some(ws) = value.get("workspace").and_then(Value::as_str) {
-        if let Ok(kind) = serde_json::from_str::<cadcraft_ui_egui::workspaces::WorkspaceKind>(&format!("\"{ws}\"")) {
+        if let Some(kind) = cadcraft_ui_egui::workspaces::WorkspaceKind::from_name(ws) {
             ui.workspace = kind;
         }
     }

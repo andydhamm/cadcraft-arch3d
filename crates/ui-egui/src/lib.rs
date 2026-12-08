@@ -589,7 +589,14 @@ impl CadApp {
                         return app;
                     }
                 };
-                let has_workspace = value.get("workspace").is_some();
+                let native_workspace = value.get("workspace").and_then(serde_json::Value::as_object).is_some();
+                if native_workspace {
+                    if let Ok(ui) = workspace_file::from_file_value(&value) {
+                        app.ui = ui;
+                        return app;
+                    }
+                }
+                let has_workspace = value.get("workspace").and_then(serde_json::Value::as_str).is_some();
                 web_panel_layout_restore(&mut app.ui, &value);
                 if !has_workspace {
                     app.start_first_run();
@@ -1565,7 +1572,7 @@ fn web_panel_layout_restore(ui: &mut UiState, value: &serde_json::Value) {
         ui.show_palettes = show_palettes;
     }
     if let Some(workspace) = value.get("workspace").and_then(serde_json::Value::as_str) {
-        if let Ok(kind) = serde_json::from_str::<workspaces::WorkspaceKind>(&format!("\"{workspace}\"")) {
+        if let Some(kind) = workspaces::WorkspaceKind::from_name(workspace) {
             ui.workspace = kind;
         }
     }

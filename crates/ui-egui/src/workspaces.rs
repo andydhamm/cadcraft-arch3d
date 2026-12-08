@@ -47,10 +47,13 @@ impl WorkspaceKind {
         }
     }
 
-    /// The workspace called `name` (any case, surrounding space ignored).
+    /// The workspace called `name` (any case, surrounding space ignored), or its JSON / command id.
     pub fn from_name(name: &str) -> Option<Self> {
         let name = name.trim();
-        Self::ALL.into_iter().find(|kind| kind.name().eq_ignore_ascii_case(name))
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.name().eq_ignore_ascii_case(name) || kind.as_str().eq_ignore_ascii_case(name))
+            .or_else(|| serde_json::from_str::<Self>(&format!("\"{name}\"")).ok())
     }
 
     /// The other workspace.
@@ -248,15 +251,19 @@ pub fn view(app: &CadApp) -> Value {
         ),
         Err(_) => (Vec::new(), Vec::new()),
     };
+    let doc_revision = app.session.state().ok().map(|state| state.doc.arch_revision);
+    let preview_revision = app.pane3d.built_revision();
+    let revision = if app.view3d_open() { preview_revision } else { None };
+    let selection = app.session.selection();
     json!({
         "name": app.ui.workspace.name(),
         "toolsetTab": app.ui.toolset_tab,
         "startPage": crate::start_page::shows(app),
         "panels": panels,
-        "view3d": {"revision": null, "docRevision": null},
+        "view3d": {"revision": revision, "docRevision": doc_revision},
         "levels": levels,
         "planViews": plan_views,
-        "selection": {"plan": [], "view3d": []},
+        "selection": {"plan": app.pane3d.selection_ids(&selection), "view3d": app.pane3d.selection_ids(&selection)},
     })
 }
 

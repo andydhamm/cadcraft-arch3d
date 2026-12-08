@@ -285,9 +285,9 @@ pub fn cmdline_state(app: &CadApp) -> Value {
     })
 }
 
-/// The active workspace's name as a string (`"homeDesign"` or `"drafting"`).
+/// The active workspace and panel layout state in the phase-23 structure.
 fn workspace_view(app: &CadApp) -> Value {
-    json!(app.ui.workspace.as_str())
+    crate::workspaces::view(app)
 }
 
 /// Build the `ui.inspect` snapshot: UI state and theme, animations, focus, canvas/window rects, view, cursor, snap, session summary, close prompt and performance counters.

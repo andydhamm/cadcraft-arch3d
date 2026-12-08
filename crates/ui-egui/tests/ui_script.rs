@@ -224,18 +224,28 @@ fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value, St
                 } else if let Some(name) = text("shot") {
                     answer(shot(&mut h, &name, out, render))
                 } else if map.contains_key("restart") {
-                    match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
-                        Ok(ui) => {
-                            drop(h);
-                            if host == "web" {
-                                let stored = serde_json::to_string(&ui).unwrap_or_default();
-                                h = build_web(Some(&stored), false, metric, size, rs.as_ref());
-                            } else {
+                    if host == "web" {
+                        let stored = json!({
+                            "version": 4,
+                            "docking": h.state().ui.docking,
+                            "showToolsets": h.state().ui.show_toolsets,
+                            "showPalettes": h.state().ui.show_palettes,
+                            "workspace": h.state().ui.workspace,
+                            "inactive": h.state().ui.inactive,
+                        });
+                        drop(h);
+                        let text = stored.to_string();
+                        h = build_web(Some(&text), false, metric, size, rs.as_ref());
+                        json!({"ok": true, "reply": {}})
+                    } else {
+                        match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
+                            Ok(ui) => {
+                                drop(h);
                                 h = build(Some(ui), false, metric, size, rs.as_ref());
+                                json!({"ok": true, "reply": {}})
                             }
-                            json!({"ok": true, "reply": {}})
+                            Err(e) => failed(format!("the workspace file could not be written: {e}")),
                         }
-                        Err(e) => failed(format!("the workspace file could not be written: {e}")),
                     }
                 } else {
                     failed(format!("unknown step {}", step))
@@ -290,8 +300,8 @@ fn web_first_run_starts_in_home_design() {
         ]
     });
     let result = run_script(&script, None).expect("the script runs");
-    let workspace = result["steps"][0]["reply"]["workspaceView"].clone();
-    assert_eq!(workspace, "homeDesign", "first run starts in Home Design: {}", result["steps"][0]);
+    let workspace = result["steps"][0]["reply"]["workspaceView"]["name"].clone();
+    assert_eq!(workspace, "Home Design", "first run starts in Home Design: {}", result["steps"][0]);
 }
 
 #[test]
@@ -300,7 +310,7 @@ fn web_panel_layout_keeps_the_workspace_and_both_layouts() {
         "host": "web",
         "steps": [
             {"inspect": true},
-            {"run": "workspace", "params": {"workspace": "drafting"}},
+            {"run": "workspace", "params": {"name": "Drafting"}},
             {"inspect": true},
             {"restart": true},
             {"inspect": true}
@@ -308,9 +318,9 @@ fn web_panel_layout_keeps_the_workspace_and_both_layouts() {
     });
     let result = run_script(&script, None).expect("the script runs");
     let steps = result["steps"].as_array().expect("steps");
-    assert_eq!(steps[0]["reply"]["workspaceView"], "homeDesign", "starts in Home Design");
-    assert_eq!(steps[2]["reply"]["workspaceView"], "drafting", "switched to Drafting");
-    assert_eq!(steps[4]["reply"]["workspaceView"], "drafting", "restart keeps the active workspace");
+    assert_eq!(steps[0]["reply"]["workspaceView"]["name"], "Home Design", "starts in Home Design");
+    assert_eq!(steps[2]["reply"]["workspaceView"]["name"], "Drafting", "switched to Drafting");
+    assert_eq!(steps[4]["reply"]["workspaceView"]["name"], "Drafting", "restart keeps the active workspace");
 }
 
 #[test]
@@ -328,6 +338,6 @@ fn web_layout_saved_before_workspaces_becomes_drafting() {
         ]
     });
     let result = run_script(&script, None).expect("the script runs");
-    let workspace = result["steps"][0]["reply"]["workspaceView"].clone();
-    assert_eq!(workspace, "homeDesign", "pre-workspace layout starts in Home Design: {}", result["steps"][0]);
+    let workspace = result["steps"][0]["reply"]["workspaceView"]["name"].clone();
+    assert_eq!(workspace, "Home Design", "pre-workspace layout starts in Home Design: {}", result["steps"][0]);
 }
