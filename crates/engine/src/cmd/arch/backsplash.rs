@@ -23,12 +23,14 @@ const HEIGHT_RANGE: std::ops::RangeInclusive<f64> = 0.05..=2.0;
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("backsplash", "Backsplash", run_backsplash)
-            .menu(&["Architecture", "Backsplash"])
+            .menu(&["Architecture", "Kitchen and Bath", "Backsplash"])
             .params("{run: \"cb0\" | \"ct0\"} | {wall: \"w0\", level?: name|index}, plus height?: 0.45 (0.05..2), top?: \"ceiling\", material?: key"),
         CommandSpec::new("backsplash.edit", "Edit Backsplash", run_edit)
-            .menu(&["Architecture", "Edit Backsplash"])
+            .menu(&["Architecture", "Kitchen and Bath", "Edit Backsplash"])
             .params("{id: \"bs0\", height?: m, top?: \"ceiling\" | \"auto\", material?: key | null}"),
-        CommandSpec::new("backsplash.delete", "Delete Backsplash", run_delete).menu(&["Architecture", "Delete Backsplash"]).params("{id: \"bs0\"}"),
+        CommandSpec::new("backsplash.delete", "Delete Backsplash", run_delete)
+            .menu(&["Architecture", "Kitchen and Bath", "Delete", "Delete Backsplash"])
+            .params("{id: \"bs0\"}"),
     ]
 }
 
