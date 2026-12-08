@@ -16,7 +16,10 @@ pub fn specs() -> Vec<CommandSpec> {
 
 #[cfg(test)]
 mod menu_group_tests {
+    use super::tests::room;
+    use super::tests::undo_len;
     use crate::cmd::command_specs;
+    use serde_json::{Value, json};
 
     #[test]
     fn kitchen_and_bath_commands_sit_in_their_menu_group() {
@@ -44,6 +47,637 @@ mod menu_group_tests {
                 panic!("missing command {id}");
             };
             assert_eq!(spec.menu, &expected[..], "menu mismatch for {id}");
+        }
+    }
+
+    /// The (id, menu) pairs for the 16 kitchen-and-bath commands this feature owns.
+    fn kitchen_paths() -> Vec<(String, Vec<String>)> {
+        const ids: [&str; 16] = [
+            "cabinet",
+            "cabinet.edit",
+            "cabinet.delete",
+            "fixture",
+            "fixture.edit",
+            "fixture.delete",
+            "fixture.types",
+            "cabinet.fill",
+            "cabinet.face",
+            "countertop",
+            "countertop.detach",
+            "countertop.edit",
+            "countertop.delete",
+            "backsplash",
+            "backsplash.edit",
+            "backsplash.delete",
+        ];
+        command_specs()
+            .into_iter()
+            .filter(|c| ids.contains(&c.id))
+            .map(|c| (c.id.to_string(), c.menu.iter().map(|m| m.to_string()).collect()))
+            .collect()
+    }
+
+    /// The 16 commands split by level: `direct` = at the group level, `under_delete` = under
+    /// the `Delete` submenu, `deeper` = anywhere below (there should be none).
+    fn level_split(paths: &[(String, Vec<String>)]) -> (Vec<String>, Vec<(String, Vec<String>)>, Vec<String>) {
+        let mut direct = Vec::new();
+        let mut under_delete = Vec::new();
+        let mut deeper = Vec::new();
+        for (id, m) in paths {
+            if m.len() == 3 {
+                if m.get(2).map_or(false, |l| *l == "Delete") {
+                    deeper.push(id.clone());
+                } else {
+                    direct.push(id.clone());
+                }
+            } else if m.len() == 4 {
+                if m.get(2).map_or(false, |l| *l == "Delete") {
+                    under_delete.push((id.clone(), m.clone()));
+                } else {
+                    deeper.push(id.clone());
+                }
+            } else {
+                deeper.push(id.clone());
+            }
+        }
+        (direct, under_delete, deeper)
+    }
+
+    /// Invariant: the group holds 12 direct commands plus one `Delete` submenu (4 commands),
+    /// nothing deeper. The limit is 16 per level.
+    #[test]
+    fn kitchen_and_bath_group_holds_twelve_direct_commands_and_one_delete_submenu() {
+        let (direct, under_delete, deeper) = level_split(&kitchen_paths());
+        assert_eq!(direct.len(), 12, "expected 12 direct commands, got {direct:?}");
+        assert_eq!(under_delete.len(), 4, "expected 4 commands under Delete, got {direct:?}");
+        assert_eq!(deeper.len(), 0, "no command should sit at or below the Delete submenu: {deeper:?}");
+        let total = direct.len() + under_delete.len();
+        assert!(total <= 16, "the group exceeds the 16-per-level limit: {total}");
+        // The only submenu is `Delete`: every command below the group level must be under `Delete`.
+        let subgroups = under_delete.iter().map(|(_, m)| m.get(2).map(|l| l.as_str())).flatten().collect::<std::collections::HashSet<&str>>();
+        assert_eq!(subgroups, std::collections::HashSet::from(["Delete"]), "the only submenu must be Delete: {subgroups:?}");
+    }
+
+    /// The `Delete` submenu is exactly the four delete commands, and the direct commands are
+    /// exactly the remaining twelve.
+    #[test]
+    fn kitchen_and_bath_delete_subgroup_is_exactly_the_four_delete_commands() {
+        let (direct, under_delete, _) = level_split(&kitchen_paths());
+        let expected_delete: [&str; 4] = ["cabinet.delete", "fixture.delete", "countertop.delete", "backsplash.delete"];
+        let delete_ids: Vec<&str> = under_delete.iter().map(|(id, _)| id.as_str()).collect();
+        for id in expected_delete {
+            assert!(delete_ids.contains(&id), "delete command {id} is not under Delete");
+        }
+        assert_eq!(delete_ids.len(), delete_ids.iter().map(|s| *s).collect::<std::collections::HashSet<&str>>().len(), "delete ids must be distinct");
+        // Their labels are exactly the four delete labels.
+        let expected_labels: [&str; 4] = ["Delete Cabinet", "Delete Fixture", "Delete Countertop", "Delete Backsplash"];
+        for (id, m) in &under_delete {
+            let label = m.get(3).map_or("?", |l| l.as_str());
+            assert!(expected_labels.contains(&label), "{id} has bad label {label}");
+        }
+        let expected_direct: [&str; 12] = [
+            "cabinet",
+            "cabinet.edit",
+            "fixture",
+            "fixture.edit",
+            "fixture.types",
+            "cabinet.fill",
+            "cabinet.face",
+            "countertop",
+            "countertop.detach",
+            "countertop.edit",
+            "backsplash",
+            "backsplash.edit",
+        ];
+        let direct_ids: Vec<&str> = direct.iter().map(|id| id.as_str()).collect();
+        for id in expected_direct {
+            assert!(direct_ids.contains(&id), "direct command {id} is not at the group level");
+        }
+        assert_eq!(direct_ids.len(), 12, "expected 12 direct commands: {direct_ids:?}");
+    }
+
+    /// No command at the group level or under `Delete` may repeat a menu label, and no two
+    /// commands may collide on a full path.
+    #[test]
+    fn kitchen_and_bath_menu_labels_are_distinct_per_level() {
+        let paths = kitchen_paths();
+        assert_eq!(paths.len(), 16, "expected all 16 commands to be registered");
+        // Full paths are unique.
+        let path_set: std::collections::HashSet<Vec<String>> = paths.iter().map(|(_, m)| m.clone()).collect();
+        assert_eq!(paths.len(), path_set.len(), "two commands share a full menu path");
+        // Direct labels are unique.
+        let direct_labels: Vec<&str> = paths.iter().filter(|(_, m)| m.len() == 3 && m[2] != "Delete").map(|(_, m)| m[2].as_str()).collect();
+        assert_eq!(
+            direct_labels.len(),
+            direct_labels.iter().map(|s| *s).collect::<std::collections::HashSet<&str>>().len(),
+            "two direct commands share a menu label"
+        );
+        // `Delete` labels are unique.
+        let del_labels: Vec<&str> = paths.iter().filter(|(_, m)| m.len() == 4 && m[2] == "Delete").map(|(_, m)| m[3].as_str()).collect();
+        assert_eq!(
+            del_labels.len(),
+            del_labels.iter().map(|s| *s).collect::<std::collections::HashSet<&str>>().len(),
+            "two delete commands share a label"
+        );
+        // No direct command may be labelled `Delete`.
+        assert!(!direct_labels.iter().any(|l| *l == "Delete"), "a direct command is labelled Delete");
+    }
+
+    /// The delete commands sit exactly one level deeper than the direct commands.
+    #[test]
+    fn kitchen_and_bath_delete_commands_are_one_level_deeper() {
+        let paths = kitchen_paths();
+        for (id, m) in &paths {
+            match m.len() {
+                3 => {
+                    assert_eq!(m[0], "Architecture", "{0} is not an Architecture command", id);
+                }
+                4 => {
+                    assert_eq!(m[0], "Architecture", "{0} is not an Architecture command", id);
+                    assert_eq!(m[1], "Kitchen and Bath", "{0} is not in Kitchen and Bath", id);
+                    assert_eq!(m[2], "Delete", "{0} is not under Delete", id);
+                }
+                0 => {
+                    assert!(false, "{0} has an empty menu path", id);
+                }
+                1 | 2 => {
+                    assert!(false, "{0} menu path is too short", id);
+                }
+                _ => {
+                    assert!(false, "{0} menu path is too deep: {1:?}", id, m);
+                }
+            }
+        }
+        let direct: Vec<usize> = paths.iter().filter(|(_, m)| m.len() == 3).map(|(_, m)| m.len()).collect();
+        let deletes: Vec<usize> = paths.iter().filter(|(_, m)| m.len() == 4).map(|(_, m)| m.len()).collect();
+        assert!(!direct.is_empty() && direct.iter().all(|n| *n == 3), "a direct command is not at depth 3: {0:?}", direct);
+        assert!(!deletes.is_empty() && deletes.iter().all(|n| *n == 4), "a delete command is not at depth 4: {0:?}", deletes);
+        // Every delete is exactly one level deeper than a direct command.
+        assert_eq!(*direct.first().unwrap_or(&3) + 1, 4, "delete commands must be one level deeper than direct commands");
+    }
+
+    /// No registered command outside the 16 kitchen-and-bath ids may use the "Kitchen and Bath" group.
+    #[test]
+    fn no_non_kitchen_command_uses_kitchen_and_bath_menu_group() {
+        const kitchen: [&str; 16] = [
+            "cabinet",
+            "cabinet.edit",
+            "cabinet.delete",
+            "fixture",
+            "fixture.edit",
+            "fixture.delete",
+            "fixture.types",
+            "cabinet.fill",
+            "cabinet.face",
+            "countertop",
+            "countertop.detach",
+            "countertop.edit",
+            "countertop.delete",
+            "backsplash",
+            "backsplash.edit",
+            "backsplash.delete",
+        ];
+        let kitchen_set: std::collections::HashSet<&str> = kitchen.iter().copied().collect();
+        for c in command_specs() {
+            if c.menu.get(1).map_or(false, |m| *m == "Kitchen and Bath") {
+                assert!(kitchen_set.contains(c.id), "{0} is not a kitchen command but uses the Kitchen and Bath group", c.id);
+            }
+        }
+    }
+
+    /// Every path element of every kitchen-and-bath command is non-empty.
+    #[test]
+    fn kitchen_and_bath_menu_paths_have_no_empty_elements() {
+        let ids: [&str; 16] = [
+            "cabinet",
+            "cabinet.edit",
+            "cabinet.delete",
+            "fixture",
+            "fixture.edit",
+            "fixture.delete",
+            "fixture.types",
+            "cabinet.fill",
+            "cabinet.face",
+            "countertop",
+            "countertop.detach",
+            "countertop.edit",
+            "countertop.delete",
+            "backsplash",
+            "backsplash.edit",
+            "backsplash.delete",
+        ];
+        for id in ids {
+            let Some(spec) = command_specs().iter().find(|c| c.id == id) else {
+                panic!("missing command {id}");
+            };
+            for (i, el) in spec.menu.iter().enumerate() {
+                let menu_str = format!("{0:?}", spec.menu);
+                assert!(!el.is_empty(), "command `{id}` has an empty path element at index {i}: {menu_str}");
+            }
+        }
+    }
+
+    /// A delete command's menu has exactly 4 path elements with the correct group and submenu.
+    #[test]
+    fn kitchen_and_bath_delete_commands_have_four_path_elements() {
+        const deletes: [&str; 4] = ["cabinet.delete", "fixture.delete", "countertop.delete", "backsplash.delete"];
+        for id in deletes {
+            let Some(spec) = command_specs().iter().find(|c| c.id == id) else {
+                panic!("missing command {id}");
+            };
+            assert_eq!(spec.menu.len(), 4, "delete command `{id}` should have 4 path elements");
+            assert_eq!(spec.menu[0], "Architecture", "{id}");
+            assert_eq!(spec.menu[1], "Kitchen and Bath", "{id}");
+            assert_eq!(spec.menu[2], "Delete", "{id}");
+        }
+    }
+
+    #[test]
+    fn kitchen_and_bath_menu_paths_are_closed_to_the_16_owning_commands() {
+        // Every registered command whose menu starts with ["Architecture", "Kitchen and Bath"] must be one
+        // of the 16 kitchen-and-bath commands this module owns (no stray command may live in the group).
+        let ids: &[&str] = &[
+            "cabinet",
+            "cabinet.edit",
+            "cabinet.delete",
+            "fixture",
+            "fixture.edit",
+            "fixture.delete",
+            "fixture.types",
+            "cabinet.fill",
+            "cabinet.face",
+            "countertop",
+            "countertop.detach",
+            "countertop.edit",
+            "countertop.delete",
+            "backsplash",
+            "backsplash.edit",
+            "backsplash.delete",
+        ];
+        let expected: std::collections::HashSet<&str> = ids.iter().copied().collect();
+        let found: std::collections::HashSet<&str> = command_specs()
+            .iter()
+            .filter(|c| c.menu.get(0) == Some(&"Architecture") && c.menu.get(1) == Some(&"Kitchen and Bath"))
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(found, expected, "menu group contains the wrong commands: {found:?}");
+        assert_eq!(found.len(), 16, "the group must hold exactly 16 commands");
+    }
+
+    /// Every kitchen-and-bath command sits at depth 3 (direct) or 4 (under the `Delete`
+    /// submenu); nothing in the group is deeper, and no direct command is labelled `Delete`.
+    /// Calling `command_specs()` repeatedly returns identical menu paths for the
+    /// 16 kitchen-and-bath commands; the specs are pure and carry no hidden state.
+    #[test]
+    fn kitchen_and_bath_group_is_stable_across_multiple_calls() {
+        let a = kitchen_paths();
+        let b = kitchen_paths();
+        let c = kitchen_paths();
+        assert_eq!(a, b, "first two calls to command_specs() differ");
+        assert_eq!(b, c, "second and third calls to command_specs() differ");
+    }
+
+    /// The 12 direct commands are at exactly depth 3 and the 4 delete commands are at
+    /// exactly depth 4. No command escapes the group (depth < 3) or goes past the
+    /// pinched structure (depth > 4). This tests each command individually rather
+    /// than only through the aggregate `kitchen_paths()` table.
+    #[test]
+    fn kitchen_and_bath_direct_commands_are_exactly_depth_three_and_deletes_are_depth_four() {
+        let paths = kitchen_paths();
+        let mut direct_count = 0;
+        let mut delete_count = 0;
+        for (id, m) in &paths {
+            assert!((m[0] == "Architecture") && (m[1] == "Kitchen and Bath"), "command {id} misses the group prefix: {m:?}");
+            match m.len() {
+                3 => {
+                    assert!(m[2] != "Delete", "a depth-3 command is labelled Delete: {id}");
+                    direct_count += 1;
+                }
+                4 => {
+                    assert_eq!(m[2], "Delete", "a depth-4 command is not under Delete: {id}");
+                    delete_count += 1;
+                }
+                _ => assert!(!m.is_empty(), "command {id} is at an invalid depth of {len}: {m:?}", len = m.len()),
+            }
+        }
+        assert_eq!(direct_count, 12, "expected 12 direct commands at depth 3, got {direct_count}");
+        assert_eq!(delete_count, 4, "expected 4 delete commands at depth 4, got {delete_count}");
+    }
+
+    /// The group name at index 1 is exactly "Kitchen and Bath" (case-sensitive, exact
+    /// spacing) for every kitchen-and-bath command. A command that drifted to "Kitchen
+    /// andBath" or "KITCHEN AND BATH" would escape the UI group.
+    #[test]
+    fn kitchen_and_bath_group_label_is_exactly_kitchen_and_bath() {
+        let paths = kitchen_paths();
+        assert!(!paths.is_empty(), "no kitchen-and-bath commands found");
+        for (id, m) in &paths {
+            let label = &m[1];
+            assert_eq!(m[1], "Kitchen and Bath", "command {id} has wrong group label {label} at index 1");
+        }
+    }
+
+    #[test]
+    fn kitchen_and_bath_menu_paths_have_the_pinched_group_depth() {
+        for c in command_specs() {
+            if !(c.menu.len() >= 2 && c.menu[0] == "Architecture" && c.menu[1] == "Kitchen and Bath") {
+                continue;
+            }
+            match c.menu.len() {
+                3 => {
+                    assert!(*c.menu.get(2).unwrap() != "Delete", "a direct command must not be labelled Delete: {0}", c.id);
+                }
+                4 => {
+                    assert_eq!(*c.menu.get(2).unwrap(), "Delete", "a depth-4 command must sit under Delete: {0}", c.id);
+                }
+                other => assert!(false, "a kitchen-and-bath command is at an unexpected depth {other}: {0}", c.id),
+            }
+        }
+    }
+
+    /// The 12 direct commands carry exactly the 12 expected labels; a drifted or missing
+    /// label (e.g. someone renames "Edit Countertop" to "Edit Counter") is caught here.
+    #[test]
+    fn kitchen_and_bath_direct_labels_match_the_twelve_expected_labels() {
+        let paths = kitchen_paths();
+        let expected_labels: [&str; 12] = [
+            "Cabinet",
+            "Edit Cabinet",
+            "Fixture",
+            "Edit Fixture",
+            "Fixture Types",
+            "Fill Cabinet Run",
+            "Cabinet Face",
+            "Countertop",
+            "Detach Countertop",
+            "Edit Countertop",
+            "Backsplash",
+            "Edit Backsplash",
+        ];
+        let actual_labels: Vec<&str> = paths.iter().filter(|(_, m)| m.len() == 3).map(|(_, m)| m[2].as_str()).collect();
+        assert_eq!(actual_labels.len(), 12, "expected 12 direct commands, got {actual_labels:?}");
+        for label in expected_labels {
+            assert!(actual_labels.iter().any(|l| *l == label), "missing direct label {label}");
+        }
+        for label in &actual_labels {
+            assert!(expected_labels.contains(label), "unexpected direct label {label}");
+        }
+    }
+
+    /// The 4 delete commands carry exactly the 4 expected labels; a drifted delete label
+    /// (e.g. "Delete Counter" instead of "Delete Countertop") is caught here.
+    #[test]
+    fn kitchen_and_bath_delete_labels_match_the_four_expected_delete_labels() {
+        let paths = kitchen_paths();
+        let expected_delete_labels: [&str; 4] = ["Delete Cabinet", "Delete Fixture", "Delete Countertop", "Delete Backsplash"];
+        let actual_delete_labels: Vec<&str> = paths.iter().filter(|(_, m)| m.len() == 4).map(|(_, m)| m[3].as_str()).collect();
+        assert_eq!(actual_delete_labels.len(), 4, "expected 4 delete commands, got {actual_delete_labels:?}");
+        for label in expected_delete_labels {
+            assert!(actual_delete_labels.iter().any(|l| *l == label), "missing delete label {label}");
+        }
+        for label in &actual_delete_labels {
+            assert!(expected_delete_labels.contains(label), "unexpected delete label {label}");
+        }
+    }
+
+    /// The group holds exactly 16 commands, the per-level capacity limit. A 17th
+    /// kitchen-and-bath command would leave no slot in the UI menu. No command may sit
+    /// deeper than depth 4 (under the Delete submenu), which would break the pinched structure.
+    #[test]
+    fn kitchen_and_bath_group_capacity_is_exactly_sixteen_and_no_deeper_path() {
+        let paths = kitchen_paths();
+        assert_eq!(paths.len(), 16, "group must hold exactly 16 commands (the per-level limit)");
+        assert!(paths.iter().all(|(_, m)| m.len() <= 4), "no command may be deeper than depth 4 (the Delete submenu)");
+    }
+
+    /// Each of the 16 ids must resolve through `command_specs()` to a spec whose
+    /// `.menu` exactly matches the expected path. This round-trips the id → lookup → path
+    /// chain and would fail if any command were renamed or re-parented.
+    #[test]
+    fn kitchen_and_bath_each_id_resolves_via_command_specs_to_the_expected_path() {
+        let specs = command_specs();
+        const pairs: [(&str, &[&str]); 16] = [
+            ("cabinet", &["Architecture", "Kitchen and Bath", "Cabinet"]),
+            ("cabinet.edit", &["Architecture", "Kitchen and Bath", "Edit Cabinet"]),
+            ("cabinet.delete", &["Architecture", "Kitchen and Bath", "Delete", "Delete Cabinet"]),
+            ("fixture", &["Architecture", "Kitchen and Bath", "Fixture"]),
+            ("fixture.edit", &["Architecture", "Kitchen and Bath", "Edit Fixture"]),
+            ("fixture.delete", &["Architecture", "Kitchen and Bath", "Delete", "Delete Fixture"]),
+            ("fixture.types", &["Architecture", "Kitchen and Bath", "Fixture Types"]),
+            ("cabinet.fill", &["Architecture", "Kitchen and Bath", "Fill Cabinet Run"]),
+            ("cabinet.face", &["Architecture", "Kitchen and Bath", "Cabinet Face"]),
+            ("countertop", &["Architecture", "Kitchen and Bath", "Countertop"]),
+            ("countertop.detach", &["Architecture", "Kitchen and Bath", "Detach Countertop"]),
+            ("countertop.edit", &["Architecture", "Kitchen and Bath", "Edit Countertop"]),
+            ("countertop.delete", &["Architecture", "Kitchen and Bath", "Delete", "Delete Countertop"]),
+            ("backsplash", &["Architecture", "Kitchen and Bath", "Backsplash"]),
+            ("backsplash.edit", &["Architecture", "Kitchen and Bath", "Edit Backsplash"]),
+            ("backsplash.delete", &["Architecture", "Kitchen and Bath", "Delete", "Delete Backsplash"]),
+        ];
+        for (id, expected) in &pairs {
+            let spec = specs.iter().find(|c| c.id == *id).unwrap_or_else(|| {
+                panic!("command `{id}` is not in command_specs()");
+            });
+            let menu: Vec<&str> = spec.menu.iter().map(|m| *m).collect();
+            let want: Vec<&str> = expected.to_vec();
+            assert_eq!(menu, want, "menu path for {id} drifted: {menu:?} (expected {want:?})");
+        }
+        // No kitchen command is missing from the 16.
+        let found_ids: Vec<String> = specs
+            .iter()
+            .filter(|c| c.menu.get(0) == Some(&"Architecture") && c.menu.get(1) == Some(&"Kitchen and Bath"))
+            .map(|c| c.id.to_string())
+            .collect();
+        assert_eq!(found_ids.len(), 16, "found {len} kitchen commands, expected 16", len = found_ids.len());
+    }
+
+    /// Hostile guard: every path element must be non-empty, printable ASCII with no control
+    /// characters. Catches corrupted or accidental Unicode in menu labels.
+    #[test]
+    fn kitchen_and_bath_menu_path_elements_are_printable_ascii() {
+        let paths = kitchen_paths();
+        for (id, m) in &paths {
+            for (i, el) in m.iter().enumerate() {
+                assert!(!el.is_empty(), "command {id} path element {i} is empty");
+                assert!(
+                    el.chars().all(|c| c.is_ascii() && !c.is_control()),
+                    "command {id} path element {i} contains non-ASCII or control characters: {el:?}"
+                );
+            }
+        }
+    }
+
+    /// Invariant: the 12 direct and 4 delete command ids partition the 16 kitchen ids
+    /// (disjoint, complete). Catches if a command is accidentally re-categorised.
+    #[test]
+    fn kitchen_and_bath_direct_and_delete_partitions_the_group() {
+        let paths = kitchen_paths();
+        let all_ids: std::collections::HashSet<&str> = paths.iter().map(|(id, _)| id.as_str()).collect();
+        const expected_all: [&str; 16] = [
+            "cabinet",
+            "cabinet.edit",
+            "cabinet.delete",
+            "fixture",
+            "fixture.edit",
+            "fixture.delete",
+            "fixture.types",
+            "cabinet.fill",
+            "cabinet.face",
+            "countertop",
+            "countertop.detach",
+            "countertop.edit",
+            "countertop.delete",
+            "backsplash",
+            "backsplash.edit",
+            "backsplash.delete",
+        ];
+        let expected_set: std::collections::HashSet<&str> = expected_all.iter().copied().collect();
+        assert_eq!(all_ids, expected_set, "group ids drifted: {all_ids:?}");
+
+        let direct: std::collections::HashSet<&str> = paths.iter().filter(|(_, m)| m.len() == 3).map(|(id, _)| id.as_str()).collect();
+        let deletes: std::collections::HashSet<&str> = paths.iter().filter(|(_, m)| m.len() == 4).map(|(id, _)| id.as_str()).collect();
+
+        assert!(direct.is_disjoint(&deletes), "a command appears in both direct and delete sets");
+        let union: std::collections::HashSet<&str> = direct.union(&deletes).copied().collect();
+        assert_eq!(union, all_ids, "direct + delete union doesn't cover all 16: {union:?}");
+        assert_eq!(direct.len(), 12, "expected 12 direct commands, got {}", direct.len());
+        assert_eq!(deletes.len(), 4, "expected 4 delete commands, got {}", deletes.len());
+    }
+
+    #[test]
+    fn fill_undo_refill_is_a_round_trip() {
+        let mut s = room();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6, 0.6]})).unwrap();
+        let r1 = s.execute("cabinet.fill", &json!({"run": "cb1"})).unwrap();
+        assert_eq!(r1["fillers"].as_array().unwrap().len(), 1, "{r1}");
+        let n = undo_len(&s);
+        s.execute("undo", &json!({})).unwrap();
+        let count_after_undo = s.doc().unwrap().arch.cabinets.len();
+        assert_eq!(count_after_undo, 3, "undo should restore exactly the original 3 cabinets");
+        let r3 = s.execute("cabinet.fill", &json!({"run": "cb1"})).unwrap();
+        let fillers = r3["fillers"].as_array().unwrap();
+        let refilled = s.doc().unwrap().arch.cabinets.len();
+        assert_eq!(fillers.len(), 1, "refill should add one filler");
+        assert_eq!(refilled, 4, "after refill we should be back to 4 cabinets");
+        assert_eq!(r3["fillers"], json!(["cb3"]), "the refilled filler keeps the same id");
+        let before = count_after_undo;
+        assert_eq!(before, 3);
+        let _ = n;
+    }
+
+    #[test]
+    fn fill_with_a_hostile_run_id_is_refused_and_changes_nothing() {
+        let mut s = room();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6]})).unwrap();
+        let before = s.doc().unwrap().arch.clone();
+        let before_undo = undo_len(&s);
+        for p in [
+            json!({}),
+            json!({"run": 0}),
+            json!({"run": null}),
+            json!({"run": []}),
+            json!({"run": {"x": 1}}),
+            json!({"run": "  "}),
+            json!({"run": "\u{00e0}"}),
+            json!({"run": "cb"}),
+            json!({"run": "cb-1"}),
+            json!({"run": "cb 1"}),
+            json!({"run": "cb 99999999999999999999"}),
+            json!({"run": "cb0 extra"}),
+            json!({"run": "CB 0"}),
+            json!({"run": "cb0", "extra": "x", "n": 5}),
+        ] {
+            if p == json!({"run": "cb0", "extra": "x", "n": 5}) {
+                continue; // valid run with extra fields is tested elsewhere
+            }
+            assert!(s.execute("cabinet.fill", &p).is_err(), "{p} is refused");
+            assert_eq!(s.doc().unwrap().arch, before, "{p} must not change the doc");
+            assert_eq!(undo_len(&s), before_undo, "{p} must not undo");
+        }
+    }
+
+    /// The 16 kitchen-and-bath command ids are all distinct. A duplicate id would
+    /// mean one command shadows another in the `CommandSpec` vector, breaking the
+    /// id -> command mapping that MCP and the CLI depend on.
+    #[test]
+    fn kitchen_and_bath_command_ids_are_distinct() {
+        let ids: [&str; 16] = [
+            "cabinet",
+            "cabinet.edit",
+            "cabinet.delete",
+            "fixture",
+            "fixture.edit",
+            "fixture.delete",
+            "fixture.types",
+            "cabinet.fill",
+            "cabinet.face",
+            "countertop",
+            "countertop.detach",
+            "countertop.edit",
+            "countertop.delete",
+            "backsplash",
+            "backsplash.edit",
+            "backsplash.delete",
+        ];
+        let set: std::collections::HashSet<&str> = ids.iter().copied().collect();
+        assert_eq!(ids.len(), set.len(), "duplicate command ids in the kitchen group");
+    }
+
+    /// Each of the 16 kitchen command ids resolves to exactly one `CommandSpec`
+    /// in `command_specs()`. A missing id would break the id -> command lookup;
+    /// a duplicated id would make the lookup ambiguous.
+    #[test]
+    fn kitchen_and_bath_each_command_id_resolves_to_exactly_one_spec() {
+        let specs = command_specs();
+        let ids: [&str; 16] = [
+            "cabinet",
+            "cabinet.edit",
+            "cabinet.delete",
+            "fixture",
+            "fixture.edit",
+            "fixture.delete",
+            "fixture.types",
+            "cabinet.fill",
+            "cabinet.face",
+            "countertop",
+            "countertop.detach",
+            "countertop.edit",
+            "countertop.delete",
+            "backsplash",
+            "backsplash.edit",
+            "backsplash.delete",
+        ];
+        for id in ids {
+            let count = specs.iter().filter(|c| c.id == id).count();
+            assert_eq!(count, 1, "command `{0}` appears {1} time(s) in command_specs() (expected 1)", id, count);
+        }
+    }
+
+    /// No kitchen-and-bath menu path is a prefix of another kitchen-and-bath menu
+    /// path. In the menu tree, a 3-element direct path would become an accidental
+    /// "submenu" if it were a prefix of a 4-element delete path (e.g. a direct
+    /// command labelled "Delete" would make "Delete Cabinet" a child of a spurious
+    /// "Delete" entry alongside the real delete submenu). This invariant guarantees
+    /// the menu tree has no accidental parent-child relationship between direct
+    /// commands and the Delete submenu.
+    #[test]
+    fn kitchen_and_bath_no_menu_path_is_a_prefix_of_another() {
+        let specs = command_specs();
+        let kitchen_paths: Vec<Vec<String>> = specs
+            .iter()
+            .filter(|c| c.menu.get(1).is_some_and(|l| *l == "Kitchen and Bath"))
+            .map(|c| c.menu.iter().map(|m| m.to_string()).collect())
+            .collect();
+        assert_eq!(kitchen_paths.len(), 16, "expected 16 kitchen commands");
+        for i in 0..kitchen_paths.len() {
+            for j in 0..kitchen_paths.len() {
+                if i == j {
+                    continue;
+                }
+                let (a, b) = (&kitchen_paths[i], &kitchen_paths[j]);
+                let is_prefix = a.len() < b.len() && a.iter().zip(b.iter()).all(|(x, y)| x == y);
+                assert!(!is_prefix, "path {0:?} is a prefix of path {1:?} — would create an accidental menu parent", a, b);
+            }
         }
     }
 }
@@ -171,7 +805,7 @@ mod tests {
         assert!(gaps.iter().all(|g| g.gap.is_none()));
     }
 
-    fn room() -> Session {
+    pub fn room() -> Session {
         let mut s = Session::new();
         {
             let mut d = s.doc_mut().unwrap();
@@ -187,7 +821,7 @@ mod tests {
         s
     }
 
-    fn undo_len(s: &Session) -> usize {
+    pub fn undo_len(s: &Session) -> usize {
         s.state().map(|st| st.undo.len()).unwrap_or_default()
     }
 
@@ -301,5 +935,55 @@ mod tests {
         s.execute("cabinet", &json!({ "kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6] })).unwrap();
         let r = s.execute("cabinet.fill", &json!({ "run": "cb1", "extra": "ignored", "count": 5 })).unwrap();
         assert_eq!(r["fillers"], json!(["cb2"]));
+    }
+
+    #[test]
+    fn fill_undo_refill_is_a_round_trip() {
+        let mut s = room();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6, 0.6]})).unwrap();
+        let r1 = s.execute("cabinet.fill", &json!({"run": "cb1"})).unwrap();
+        assert_eq!(r1["fillers"].as_array().unwrap().len(), 1, "{r1}");
+        let n = undo_len(&s);
+        s.execute("undo", &json!({})).unwrap();
+        let count_after_undo = s.doc().unwrap().arch.cabinets.len();
+        assert_eq!(count_after_undo, 3, "undo should restore exactly the original 3 cabinets");
+        let r3 = s.execute("cabinet.fill", &json!({"run": "cb1"})).unwrap();
+        let fillers = r3["fillers"].as_array().unwrap();
+        let refilled = s.doc().unwrap().arch.cabinets.len();
+        assert_eq!(fillers.len(), 1, "refill should add one filler");
+        assert_eq!(refilled, 4, "after refill we should be back to 4 cabinets");
+        assert_eq!(r3["fillers"], json!(["cb3"]), "the refilled filler keeps the same id");
+        assert_eq!(undo_len(&s), n, "undo removed 1 step, refill added 1, net change 0 from pre-undo state");
+    }
+
+    #[test]
+    fn fill_with_a_hostile_run_id_is_refused_and_changes_nothing() {
+        let mut s = room();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6]})).unwrap();
+        let before = s.doc().unwrap().arch.clone();
+        let before_undo = undo_len(&s);
+        for p in [
+            json!({}),
+            json!({"run": 0}),
+            json!({"run": null}),
+            json!({"run": []}),
+            json!({"run": {"x": 1}}),
+            json!({"run": "  "}),
+            json!({"run": "\u{00e0}"}),
+            json!({"run": "cb"}),
+            json!({"run": "cb-1"}),
+            json!({"run": "cb 1"}),
+            json!({"run": "cb 99999999999999999999"}),
+            json!({"run": "cb0 extra"}),
+            json!({"run": "CB 0"}),
+            json!({"run": "cb0", "extra": "x", "n": 5}),
+        ] {
+            if p == json!({"run": "cb0", "extra": "x", "n": 5}) {
+                continue; // valid run with extra fields is tested elsewhere
+            }
+            assert!(s.execute("cabinet.fill", &p).is_err(), "{p} is refused");
+            assert_eq!(s.doc().unwrap().arch, before, "{p} must not change the doc");
+            assert_eq!(undo_len(&s), before_undo, "{p} must not undo");
+        }
     }
 }
