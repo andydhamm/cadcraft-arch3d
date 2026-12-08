@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-08 16:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 16:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 91 of 93 segments merged · 4 of 9 acceptance checks**
 
@@ -33,16 +33,16 @@ Updated 2026-12-08 16:15 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 4 / 9 | 23.6 h so far · expected done Dec 08 17:31–Dec 09 08:26 UTC |
+| 23 | Home Design workspace | building | 4 / 9 | 23.9 h so far · expected done Dec 08 17:46–Dec 09 08:41 UTC |
 
 ## Phase 23 segments
 
-91 merged, 2 abandoned, 2 replaced, 2 gate
+91 merged, 2 abandoned, 2 replaced, 1 working, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p23x-home-plan-live` | New Home Plan opens at house scale; two clicks make a wall the 3D view shows and picks | gate | tturbo-mac2 |
-| `upstream-sync-e6290db68` | merge upstream upstream/main up to e6290db68 (8 commits) | gate | mai-flash-b |
+| `p23x-home-plan-live` | New Home Plan opens at house scale; two clicks make a wall the 3D view shows and picks | working | tturbo-mac2 |
+| `upstream-sync-e6290db68` | merge upstream upstream/main up to e6290db68 (8 commits) | merging | mai-flash-b |
 
 ## Recent merges
 
@@ -65,7 +65,7 @@ Updated 2026-12-08 16:15 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1555 |
+| bonsai-a | bonsai2-27b | agent | 1557 |
 | bonsai-b | bonsai2-27b | idle | 1485 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
@@ -73,10 +73,10 @@ Updated 2026-12-08 16:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 209 |
 | claude-sonnet-c | sonnet | idle | 137 |
 | claude-sonnet-d | sonnet | idle | 138 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1533 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1536 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 142 |
-| mai-flash-b | mai-code-1.1-flash | gate | 93 |
+| mai-flash-b | mai-code-1.1-flash | idle | 94 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 184 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1392 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 783 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 785 |
