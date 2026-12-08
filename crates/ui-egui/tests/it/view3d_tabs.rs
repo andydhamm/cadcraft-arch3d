@@ -442,8 +442,8 @@ fn view3d_tab_close_button_click() {
     // We look for the widget that is a button and has the close icon/label associated with the 3D view.
     // In the implementation, the close button is drawn next to the tab.
     // We can find it by looking for the widget with the accessible name "Close 3D View".
-    let mut nodes = h.get_all_by_label("Close 3D View");
-    if let Some(button) = nodes.next() {
+    let nodes: Vec<_> = h.get_all_by_label("Close 3D View").collect();
+    if let Some(button) = nodes.first() {
         button.click();
         h.run_steps(3);
 
