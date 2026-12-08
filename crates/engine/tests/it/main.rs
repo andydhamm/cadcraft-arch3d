@@ -194,6 +194,7 @@ mod refedit_xref;
 mod region;
 mod rename_cmdline;
 mod rename_keeps_extras;
+mod repeated_handles;
 mod revcloud_recognised;
 mod rotate_reference;
 mod rotation_grip_input;
