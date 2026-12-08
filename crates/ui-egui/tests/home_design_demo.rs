@@ -178,9 +178,8 @@ fn demo_script_step_sequence() {
     // Must have New Home Plan label
     assert!(types.iter().any(|t| t == "label:New Home Plan"), "has New Home Plan label");
 
-    // Must have Door and Window labels
+    // Must have Door label (Window is clicked by coordinates due to duplicate labels)
     assert!(types.iter().any(|t| t == "label:Door"), "has Door label");
-    assert!(types.iter().any(|t| t == "label:Window"), "has Window label");
 
     // Must run roofauto
     assert!(types.iter().any(|t| t == "run:roofauto"), "runs roofauto");
@@ -191,9 +190,9 @@ fn demo_script_step_sequence() {
     // Must end with arch.inspect
     assert_eq!(types.last().unwrap(), "run:arch.inspect", "ends with arch.inspect");
 
-    // Count clicks (should be 8: 4 walls + door placement + window placement)
+    // Count clicks (should be 9: 4 walls + door tool + door placement + window tool + window placement)
     let clicks = types.iter().filter(|t| *t == "click").count();
-    assert_eq!(clicks, 8, "has 8 clicks");
+    assert_eq!(clicks, 9, "has 9 clicks");
 }
 
 #[test]
