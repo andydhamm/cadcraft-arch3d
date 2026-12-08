@@ -971,6 +971,58 @@ mod tests {
     }
 
     #[test]
+    fn look_rejects_invalid_clip_and_nearclip() {
+        let mut s = Session::new();
+        // Invalid clip: min > max
+        assert!(s.execute("look", &json!({"clip": {"min": [1.0, 1.0, 1.0], "max": [0.0, 0.0, 0.0]}})).is_err());
+        // Invalid clip: non-finite
+        assert!(s.execute("look", &json!({"clip": {"min": [f64::NAN, 0.0, 0.0], "max": [1.0, 1.0, 1.0]}})).is_err());
+        // Invalid clip: wrong array length
+        assert!(s.execute("look", &json!({"clip": {"min": [0.0, 0.0], "max": [1.0, 1.0, 1.0]}})).is_err());
+        // Invalid nearClip: negative
+        assert!(s.execute("look", &json!({"nearClip": -0.1})).is_err());
+        // Invalid nearClip: non-finite
+        assert!(s.execute("look", &json!({"nearClip": f64::NAN})).is_err());
+        // Valid clip and nearClip
+        let r = s.execute("look", &json!({"clip": {"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]}, "nearClip": 0.1})).unwrap();
+        assert_eq!(r["look"]["clip"], json!({"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]}));
+        assert_eq!(r["look"]["nearClip"], json!(0.1));
+    }
+
+    #[test]
+    fn look_rejects_invalid_sky_moon() {
+        let mut s = Session::new();
+        // Invalid sky moon lux
+        assert!(s.execute("look", &json!({"sky": {"moon": {"lux": -1.0}}})).is_err());
+        // Invalid sky moon elevation
+        assert!(s.execute("look", &json!({"sky": {"moon": {"elevation": 91.0}}})).is_err());
+        // Invalid sky moon azimuth (non-finite)
+        assert!(s.execute("look", &json!({"sky": {"moon": {"azimuth": f64::NAN}}})).is_err());
+        // Valid sky moon
+        let r = s.execute("look", &json!({"sky": {"moon": {"lux": 5.0, "elevation": 30.0, "azimuth": 90.0}}})).unwrap();
+        assert_eq!(r["look"]["sky"]["moon"]["lux"], json!(5.0));
+        assert_eq!(r["look"]["sky"]["moon"]["elevation"], json!(30.0));
+        assert_eq!(r["look"]["sky"]["moon"]["azimuth"], json!(90.0));
+    }
+
+    #[test]
+    fn look_rejects_invalid_film_white_balance() {
+        let mut s = Session::new();
+        // Invalid film white balance: too low
+        assert!(s.execute("look", &json!({"film": {"whiteBalance": 1000}})).is_err());
+        // Invalid film white balance: too high
+        assert!(s.execute("look", &json!({"film": {"whiteBalance": 20000}})).is_err());
+        // Invalid film white balance: non-finite
+        assert!(s.execute("look", &json!({"film": {"whiteBalance": f64::NAN}})).is_err());
+        // Valid film white balance
+        let r = s.execute("look", &json!({"film": {"whiteBalance": 5500}})).unwrap();
+        assert_eq!(r["look"]["film"]["whiteBalance"], json!(5500.0));
+        // Null clears it
+        let r = s.execute("look", &json!({"film": {"whiteBalance": null}})).unwrap();
+        assert!(r["look"]["film"]["whiteBalance"].is_null());
+    }
+
+    #[test]
     fn look_rejects_invalid_lens_and_film() {
         let mut s = Session::new();
         // Invalid lens
