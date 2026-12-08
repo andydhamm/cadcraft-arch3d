@@ -691,17 +691,17 @@ mod tests {
     /// and nothing else.
     #[test]
     fn workspace_presets_list_home_design_and_drafting() {
-        let kinds: Vec<_> = crate::workspaces::WorkspaceKind::ALL.collect();
+        let kinds: Vec<_> = crate::workspaces::WorkspaceKind::ALL.iter().copied().collect();
         let mut names: Vec<String> = kinds.iter().map(|k| k.name().to_string()).collect();
         names.sort();
-        assert_eq!(names, vec!["Drafting", "Home Design".to_string()]);
+        assert_eq!(names, vec!["Drafting".to_string(), "Home Design".to_string()]);
     }
 
     /// Dropdown entries are keyed by name, so names must be distinct and non-empty; an empty
     /// or colliding name would leave the active workspace unreadable.
     #[test]
     fn workspace_names_are_distinct_and_nonempty() {
-        let names: Vec<String> = crate::workspaces::WorkspaceKind::ALL.map(|k| k.name().to_string()).collect();
+        let names: Vec<String> = crate::workspaces::WorkspaceKind::ALL.iter().map(|k| k.name().to_string()).collect();
         for name in &names {
             assert!(!name.is_empty());
         }
@@ -723,7 +723,7 @@ mod tests {
     /// (or none) may reach `workspaces::switch`.
     #[test]
     fn switch_target_changes_only_for_a_different_pick() {
-        let kinds: Vec<_> = crate::workspaces::WorkspaceKind::ALL.collect();
+        let kinds: Vec<_> = crate::workspaces::WorkspaceKind::ALL.iter().copied().collect();
         if kinds.len() < 2 {
             return;
         }
@@ -732,5 +732,51 @@ mod tests {
         assert_eq!(switch_target(a, Some(b)), Some(b));
         assert!(switch_target(a, Some(a)).is_none());
         assert!(switch_target(a, None).is_none());
+    }
+
+    /// Exhaustive invariant: for every ordered pair of presets, `switch_target` returns the
+    /// picked workspace iff it differs from the current one. It never returns the current
+    /// workspace and never switches without a pick. Pinning all four (current, picked)
+    /// combinations so no preset is missed as `WorkspaceKind::ALL` grows.
+    #[test]
+    fn switch_target_is_exact_for_all_pairs() {
+        for a in crate::workspaces::WorkspaceKind::ALL {
+            for b in crate::workspaces::WorkspaceKind::ALL {
+                assert_eq!(switch_target(a, Some(b)) == Some(b), a != b, "switch_target must return Some(b) exactly when a != b",);
+                // Never returns the workspace already current.
+                assert!(switch_target(a, Some(b)).filter(|r| *r == a).is_none());
+                // A missing pick is always a no-op.
+                assert!(switch_target(a, None).is_none());
+            }
+        }
+    }
+
+    /// The two pinned presets form a swap: switching to the other and back lands on the
+    /// start, and a same-pick or empty pick is a no-op. Pins the "choosing the other
+    /// switches to that one" round trip and the preset count the spec fixes at two.
+    #[test]
+    fn workspace_switch_round_trip_bijection() {
+        let all = crate::workspaces::WorkspaceKind::ALL;
+        assert_eq!(all.len(), 2, "the spec pins exactly two workspace presets");
+        let a = all[0];
+        let b = all[1];
+        assert_ne!(a, b, "the two presets must be distinct");
+        assert_eq!(switch_target(a, Some(b)), Some(b));
+        assert_eq!(switch_target(b, Some(a)), Some(a));
+        assert!(switch_target(a, Some(a)).is_none());
+        assert!(switch_target(b, Some(b)).is_none());
+        assert!(switch_target(a, None).is_none());
+        assert!(switch_target(b, None).is_none());
+    }
+
+    /// The control's accessible label ("Workspace") must not collide with a selected preset;
+    /// it must be non-empty and differ from every preset name.
+    #[test]
+    fn workspace_label_differs_from_preset_names() {
+        let label = crate::i18n::t("Workspace");
+        assert!(!label.is_empty(), "the workspace switcher label must be non-empty");
+        for kind in crate::workspaces::WorkspaceKind::ALL {
+            assert_ne!(label, kind.name(), "the label must not collide with a preset name");
+        }
     }
 }
