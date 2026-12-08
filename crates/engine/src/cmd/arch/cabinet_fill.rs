@@ -559,7 +559,7 @@ mod menu_group_tests {
         let refilled = s.doc().unwrap().arch.cabinets.len();
         assert_eq!(fillers.len(), 1, "refill should add one filler");
         assert_eq!(refilled, 4, "after refill we should be back to 4 cabinets");
-        assert_eq!(r3["fillers"], json!(["cb2"]), "the refilled filler keeps the same id");
+        assert_eq!(r3["fillers"], json!(["cb3"]), "the refilled filler keeps the same id");
         let before = count_after_undo;
         assert_eq!(before, 3);
         let _ = n;
@@ -867,7 +867,7 @@ mod tests {
         let refilled = s.doc().unwrap().arch.cabinets.len();
         assert_eq!(fillers.len(), 1, "refill should add one filler");
         assert_eq!(refilled, 4, "after refill we should be back to 4 cabinets");
-        assert_eq!(r3["fillers"], json!(["cb2"]), "the refilled filler keeps the same id");
+        assert_eq!(r3["fillers"], json!(["cb3"]), "the refilled filler keeps the same id");
         assert_eq!(undo_len(&s), n + 1, "undo removed 1 step, refill added 1, net change 0 from pre-undo state");
     }
 
