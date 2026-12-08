@@ -1,8 +1,8 @@
 # arch3d build status
 
-Updated 2026-12-08 12:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 12:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Home Design workspace — 87 of 88 segments merged · 2 of 9 acceptance checks**
+**Phase 23 of 23: Home Design workspace — 87 of 92 segments merged · 2 of 9 acceptance checks**
 
 15,193 workspace tests passing at the last merge · 1591 segments merged in all · 0 of 15 seats working
 
@@ -33,15 +33,18 @@ Updated 2026-12-08 12:00 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 19.4 h so far · expected done Dec 08 12:25–Dec 09 00:11 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 19.6 h so far · expected done Dec 08 14:20–Dec 09 00:46 UTC |
 
 ## Phase 23 segments
 
-87 merged, 2 abandoned, 2 replaced, 1 gate
+87 merged, 3 working, 2 abandoned, 2 replaced, 1 gate, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-86992cd8e` | merge upstream upstream/main up to 86992cd8e (12 commits) | gate | claude-sonnet-c |
+| `p23x-wall-per-click` | The wall tool makes each wall as its second point is clicked | working | darwin-ws3 |
+| `p23x-catalog-toolset` | workspace.catalog reports the tool set with the real menu tree | working | mai-flash-b |
+| `p23x-driver-first-run` | One UI script runner that starts as the apps do; the web app opens on the start page | working | claude-sonnet-b |
 
 ## Recent merges
 
@@ -69,13 +72,13 @@ Updated 2026-12-08 12:00 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 203 |
-| claude-sonnet-b | sonnet | idle | 208 |
+| claude-sonnet-b | sonnet | agent | 208 |
 | claude-sonnet-c | sonnet | gate | 136 |
 | claude-sonnet-d | sonnet | idle | 138 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | yielding | 1510 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1510 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 142 |
-| mai-flash-b | mai-code-1.1-flash | idle | 91 |
+| mai-flash-b | mai-code-1.1-flash | agent | 91 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 184 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1383 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1384 |
 | tturbo-mac2 | tturbo-ultraheretic | agent | 774 |
