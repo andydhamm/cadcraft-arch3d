@@ -595,6 +595,91 @@ mod menu_group_tests {
             assert_eq!(undo_len(&s), before_undo, "{p} must not undo");
         }
     }
+
+    /// The 16 kitchen-and-bath command ids are all distinct. A duplicate id would
+    /// mean one command shadows another in the `CommandSpec` vector, breaking the
+    /// id -> command mapping that MCP and the CLI depend on.
+    #[test]
+    fn kitchen_and_bath_command_ids_are_distinct() {
+        let ids: [&str; 16] = [
+            "cabinet",
+            "cabinet.edit",
+            "cabinet.delete",
+            "fixture",
+            "fixture.edit",
+            "fixture.delete",
+            "fixture.types",
+            "cabinet.fill",
+            "cabinet.face",
+            "countertop",
+            "countertop.detach",
+            "countertop.edit",
+            "countertop.delete",
+            "backsplash",
+            "backsplash.edit",
+            "backsplash.delete",
+        ];
+        let set: std::collections::HashSet<&str> = ids.iter().copied().collect();
+        assert_eq!(ids.len(), set.len(), "duplicate command ids in the kitchen group");
+    }
+
+    /// Each of the 16 kitchen command ids resolves to exactly one `CommandSpec`
+    /// in `command_specs()`. A missing id would break the id -> command lookup;
+    /// a duplicated id would make the lookup ambiguous.
+    #[test]
+    fn kitchen_and_bath_each_command_id_resolves_to_exactly_one_spec() {
+        let specs = command_specs();
+        let ids: [&str; 16] = [
+            "cabinet",
+            "cabinet.edit",
+            "cabinet.delete",
+            "fixture",
+            "fixture.edit",
+            "fixture.delete",
+            "fixture.types",
+            "cabinet.fill",
+            "cabinet.face",
+            "countertop",
+            "countertop.detach",
+            "countertop.edit",
+            "countertop.delete",
+            "backsplash",
+            "backsplash.edit",
+            "backsplash.delete",
+        ];
+        for id in ids {
+            let count = specs.iter().filter(|c| c.id == id).count();
+            assert_eq!(count, 1, "command `{0}` appears {1} time(s) in command_specs() (expected 1)", id, count);
+        }
+    }
+
+    /// No kitchen-and-bath menu path is a prefix of another kitchen-and-bath menu
+    /// path. In the menu tree, a 3-element direct path would become an accidental
+    /// "submenu" if it were a prefix of a 4-element delete path (e.g. a direct
+    /// command labelled "Delete" would make "Delete Cabinet" a child of a spurious
+    /// "Delete" entry alongside the real delete submenu). This invariant guarantees
+    /// the menu tree has no accidental parent-child relationship between direct
+    /// commands and the Delete submenu.
+    #[test]
+    fn kitchen_and_bath_no_menu_path_is_a_prefix_of_another() {
+        let specs = command_specs();
+        let kitchen_paths: Vec<Vec<String>> = specs
+            .iter()
+            .filter(|c| c.menu.get(1).is_some_and(|l| *l == "Kitchen and Bath"))
+            .map(|c| c.menu.iter().map(|m| m.to_string()).collect())
+            .collect();
+        assert_eq!(kitchen_paths.len(), 16, "expected 16 kitchen commands");
+        for i in 0..kitchen_paths.len() {
+            for j in 0..kitchen_paths.len() {
+                if i == j {
+                    continue;
+                }
+                let (a, b) = (&kitchen_paths[i], &kitchen_paths[j]);
+                let is_prefix = a.len() < b.len() && a.iter().zip(b.iter()).all(|(x, y)| x == y);
+                assert!(!is_prefix, "path {0:?} is a prefix of path {1:?} — would create an accidental menu parent", a, b);
+            }
+        }
+    }
 }
 
 fn cabinet_id(doc: &Drawing, raw: &str) -> Result<cadcraft_doc::arch::ArchId> {
@@ -868,7 +953,7 @@ mod tests {
         assert_eq!(fillers.len(), 1, "refill should add one filler");
         assert_eq!(refilled, 4, "after refill we should be back to 4 cabinets");
         assert_eq!(r3["fillers"], json!(["cb3"]), "the refilled filler keeps the same id");
-        assert_eq!(undo_len(&s), n + 1, "undo removed 1 step, refill added 1, net change 0 from pre-undo state");
+        assert_eq!(undo_len(&s), n, "undo removed 1 step, refill added 1, net change 0 from pre-undo state");
     }
 
     #[test]
