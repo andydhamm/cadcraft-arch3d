@@ -9,12 +9,12 @@ use crate::CadApp;
 use crate::icons::{self, Icon};
 use crate::theme::Tokens;
 
-/// The Architecture tab.
-pub mod architecture;
 /// Rows the engine describes (text, mtext, dimensions).
 mod arch_fields;
 #[cfg(test)]
 mod arch_fields_tests;
+/// The Architecture tab.
+pub mod architecture;
 mod described;
 #[cfg(test)]
 mod layer_menu_tests;

@@ -567,6 +567,37 @@ pub(crate) fn inspect_look(model: &ArchModel, p: &Value, out: &mut Map<String, V
 }
 
 #[cfg(test)]
+mod menu_group_tests {
+    /// Every render-related command sits under Architecture > Render.
+    #[test]
+    fn render_commands_sit_in_the_render_menu_group() {
+        let table = [
+            ("render", "Render 3D"),
+            ("render.ladder", "Realism Ladder"),
+            ("look", "Render Look"),
+            ("sun", "Sun"),
+            ("sunangle", "Sun Angle"),
+            ("sunstudy", "Sun Study"),
+            ("backdrop", "Backdrop"),
+            ("material", "Material"),
+            ("paint.material", "Material Painter"),
+            ("paint.object", "Object Painter"),
+            ("paint.pick", "Material Eyedropper"),
+            ("build3d", "Build 3D"),
+            ("pick3d", "Pick 3D"),
+        ];
+        let specs = crate::cmd::command_specs();
+        for (id, last) in table {
+            let found = specs.iter().find(|c| c.id == id);
+            assert!(found.is_some(), "command {id} is missing");
+            if let Some(c) = found {
+                assert_eq!(c.menu, ["Architecture", "Render", last], "menu path of {id}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cadcraft_doc::arch::site::SiteLocation;
