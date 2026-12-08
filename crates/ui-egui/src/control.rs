@@ -285,20 +285,9 @@ pub fn cmdline_state(app: &CadApp) -> Value {
     })
 }
 
-/// `workspaceView` with the live 3D scene state: the revision the panel built against the drawing's, and the
-/// arch ids the plan selects and the 3D panel highlights.
+/// The active workspace and panel layout state in the phase-23 structure.
 fn workspace_view(app: &CadApp) -> Value {
-    let mut view = crate::workspaces::view(app);
-    let open = app.view3d_open();
-    let doc_revision = app.session.state().ok().map(|st| st.doc.arch_revision);
-    let revision = if open { app.pane3d.built_revision() } else { None };
-    let plan = app.pane3d.selection_ids(&app.session.selection());
-    let highlighted: Vec<String> = if open { app.pane3d.highlighted_ids().to_vec() } else { Vec::new() };
-    if let Some(obj) = view.as_object_mut() {
-        obj.insert("view3d".into(), json!({"revision": revision, "docRevision": doc_revision}));
-        obj.insert("selection".into(), json!({"plan": plan, "view3d": highlighted}));
-    }
-    view
+    crate::workspaces::view(app)
 }
 
 /// Build the `ui.inspect` snapshot: UI state and theme, animations, focus, canvas/window rects, view, cursor, snap, session summary, close prompt and performance counters.
