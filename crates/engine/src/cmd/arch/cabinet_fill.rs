@@ -16,7 +16,7 @@ pub fn specs() -> Vec<CommandSpec> {
 
 #[cfg(test)]
 mod menu_group_tests {
-    use crate::cmd::command_specs;
+    use crate::command_specs;
 
     #[test]
     fn kitchen_and_bath_commands_sit_in_their_menu_group() {
@@ -207,6 +207,59 @@ mod menu_group_tests {
         assert!(!deletes.is_empty() && deletes.iter().all(|n| *n == 4), "a delete command is not at depth 4: {deletes:?}");
         // Every delete is exactly one level deeper than a direct command.
         assert_eq!(*direct.first().unwrap_or(&3) + 1, 4, "delete commands must be one level deeper than direct commands");
+    }
+
+    /// No registered command outside the 16 kitchen-and-bath ids may use the "Kitchen and Bath" group.
+    #[test]
+    fn no_non_kitchen_command_uses_kitchen_and_bath_menu_group() {
+        const kitchen: [&str; 16] = [
+            "cabinet", "cabinet.edit", "cabinet.delete",
+            "fixture", "fixture.edit", "fixture.delete", "fixture.types",
+            "cabinet.fill", "cabinet.face",
+            "countertop", "countertop.detach", "countertop.edit", "countertop.delete",
+            "backsplash", "backsplash.edit", "backsplash.delete",
+        ];
+        let kitchen_set: std::collections::HashSet<&str> = kitchen.iter().copied().collect();
+        for c in command_specs() {
+            if c.menu.get(1).map_or(false, |m| *m == "Kitchen and Bath") {
+                assert!(kitchen_set.contains(c.id), "{c:?} is not a kitchen command but uses the Kitchen and Bath group");
+            }
+        }
+    }
+
+    /// Every path element of every kitchen-and-bath command is non-empty.
+    #[test]
+    fn kitchen_and_bath_menu_paths_have_no_empty_elements() {
+        let ids: [&str; 16] = [
+            "cabinet", "cabinet.edit", "cabinet.delete",
+            "fixture", "fixture.edit", "fixture.delete", "fixture.types",
+            "cabinet.fill", "cabinet.face",
+            "countertop", "countertop.detach", "countertop.edit", "countertop.delete",
+            "backsplash", "backsplash.edit", "backsplash.delete",
+        ];
+        for id in ids {
+            let Some(spec) = command_specs().iter().find(|c| c.id == id) else {
+                panic!("missing command {id}");
+            };
+            for (i, el) in spec.menu.iter().enumerate() {
+                assert!(!el.is_empty(), "command `{id}` has an empty path element at index {i}: {menu:?}", spec.menu);
+            }
+        }
+    }
+
+    /// A delete command's menu has exactly 4 path elements with the correct group and submenu.
+    #[test]
+    fn kitchen_and_bath_delete_commands_have_four_path_elements() {
+        const deletes: [&str; 4] = ["cabinet.delete", "fixture.delete", "countertop.delete", "backsplash.delete"];
+        for id in deletes {
+            let Some(spec) = command_specs().iter().find(|c| c.id == id) else {
+                panic!("missing command {id}");
+            };
+            assert_eq!(spec.menu.len(), 4, "delete command `{id}` should have 4 path elements, got {len}: {menu:?}", spec.menu.len(), spec.menu);
+            assert_eq!(spec.menu[0], "Architecture", "{id}");
+            assert_eq!(spec.menu[1], "Kitchen and Bath", "{id}");
+            assert_eq!(spec.menu[2], "Delete", "{id}");
+        }
     }
 }
 
@@ -578,5 +631,56 @@ mod tests {
         s.execute("cabinet", &json!({ "kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6] })).unwrap();
         let r = s.execute("cabinet.fill", &json!({ "run": "cb1", "extra": "ignored", "count": 5 })).unwrap();
         assert_eq!(r["fillers"], json!(["cb2"]));
+    }
+
+    #[test]
+    fn fill_undo_refill_is_a_round_trip() {
+        let mut s = room();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6, 0.6]})).unwrap();
+        let r1 = s.execute("cabinet.fill", &json!({"run": "cb1"})).unwrap();
+        assert_eq!(r1["fillers"].as_array().unwrap().len(), 1, "{r1}");
+        let n = undo_len(&s);
+        let r2 = s.execute("undo", &json!({})).unwrap();
+        assert!(r2.is_ok(), "{r2}");
+        let count_after_undo = s.doc().unwrap().arch.cabinets.len();
+        assert_eq!(count_after_undo, 3, "undo should restore exactly the original 3 cabinets");
+        let r3 = s.execute("cabinet.fill", &json!({"run": "cb1"})).unwrap();
+        let fillers = r3["fillers"].as_array().unwrap();
+        let refilled = s.doc().unwrap().arch.cabinets.len();
+        assert_eq!(fillers.len(), 1, "refill should add one filler");
+        assert_eq!(refilled, 4, "after refill we should be back to 4 cabinets");
+        assert_eq!(fillers, json!(["cb2"]), "the refilled filler keeps the same id");
+        assert_eq!(undo_len(&s), n + 1, "undo removed 1 step, refill added 1, net change 0 from pre-undo state");
+    }
+
+    #[test]
+    fn fill_with_a_hostile_run_id_is_refused_and_changes_nothing() {
+        let mut s = room();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6]})).unwrap();
+        let before = s.doc().unwrap().arch.clone();
+        let before_undo = undo_len(&s);
+        for p in [
+            json!({}),
+            json!({"run": 0}),
+            json!({"run": null}),
+            json!({"run": []}),
+            json!({"run": {"x": 1}}),
+            json!({"run": "  "}),
+            json!({"run": "\u{00e0}"}),
+            json!({"run": "cb"}),
+            json!({"run": "cb-1"}),
+            json!({"run": "cb 1"}),
+            json!({"run": "cb 99999999999999999999"}),
+            json!({"run": "cb0 extra"}),
+            json!({"run": "CB 0"}),
+            json!({"run": "cb0", "extra": "x", "n": 5}),
+        ] {
+            if p == json!({"run": "cb0", "extra": "x", "n": 5}) {
+                continue; // valid run with extra fields is tested elsewhere
+            }
+            assert!(s.execute("cabinet.fill", &p).is_err(), "{p} is refused");
+            assert_eq!(s.doc().unwrap().arch, before, "{p} must not change the doc");
+            assert_eq!(undo_len(&s), before_undo, "{p} must not undo");
+        }
     }
 }
