@@ -429,6 +429,7 @@ pub fn quick_properties(app: &mut CadApp, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use crate::{CadApp, Services};
+    use cadcraft_doc::EntityKind;
     use cadcraft_engine::Session;
     use egui::vec2;
     use serde_json::json;
