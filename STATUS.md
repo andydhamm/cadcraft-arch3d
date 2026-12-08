@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-08 05:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 05:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Home Design workspace — 78 of 85 segments merged · 2 of 9 acceptance checks**
+**Phase 23 of 23: Home Design workspace — 79 of 85 segments merged · 2 of 9 acceptance checks**
 
-15,054 workspace tests passing at the last merge · 1575 segments merged in all · 0 of 15 seats working
+15,058 workspace tests passing at the last merge · 1576 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,23 +33,23 @@ Updated 2026-12-08 05:30 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 12.8 h so far · expected done Dec 08 08:42–Dec 08 23:07 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 13.1 h so far · expected done Dec 08 08:22–Dec 08 21:54 UTC |
 
 ## Phase 23 segments
 
-78 merged, 3 queued, 2 abandoned, 2 replaced, 2 working, 1 merging, 1 gate
+79 merged, 3 queued, 2 abandoned, 2 replaced, 2 working, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p23-arch-context-menu` | Arch objects get their own context menu entries in the plan and in 3D | merging | claude-sonnet-b |
 | `p23-web` | The web app starts in Home Design and keeps the workspace | working | tturbo-mac |
-| `p23m-menu-tests` | Registry-wide tests: every Architecture command is in a group, no level over 16, ids pinned | working | mai-flash |
-| `upstream-sync-92123eec3` | merge upstream upstream/main up to 92123eec3 (40 commits) | gate | claude-sonnet-d |
+| `p23m-menu-tests` | Registry-wide tests: every Architecture command is in a group, no level over 16, ids pinned | merging | mai-flash |
+| `upstream-sync-92123eec3` | merge upstream upstream/main up to 92123eec3 (40 commits) | working | claude-sonnet-d |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 08 05:36 | `p23-arch-context-menu` | merged | 15,058 pass | claude-sonnet-b |
 | Dec 08 05:11 | `harden-p23m-menu-kitchen` | merged | 15,054 pass | bonsai-a |
 | Dec 08 05:11 | `p23m-menu-library` | merged | 15,054 pass | mai-flash-esc |
 | Dec 08 04:47 | `p23m-menu-services-site` | merged | 15,028 pass | claude-sonnet-c |
@@ -61,24 +61,23 @@ Updated 2026-12-08 05:30 UTC. This page and the card in the README are regenerat
 | Dec 08 02:24 | `p23m-menu-structure` | merged | 14,969 pass | mai-flash |
 | Dec 08 01:48 | `harden-p23m-menu-views` | merged | 14,968 pass | bonsai-a |
 | Dec 08 01:48 | `harden-p23-arch-properties` | merged | 14,968 pass | tturbo-mac |
-| Dec 08 01:48 | `p23-library-drop-3d` | merged | 14,968 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | idle | 1544 |
-| bonsai-b | bonsai2-27b | agent | 1474 |
+| bonsai-a | bonsai2-27b | agent | 1544 |
+| bonsai-b | bonsai2-27b | agent | 1475 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 202 |
 | claude-sonnet-b | sonnet | idle | 208 |
 | claude-sonnet-c | sonnet | idle | 136 |
-| claude-sonnet-d | sonnet | gate | 136 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1497 |
+| claude-sonnet-d | sonnet | agent | 137 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1499 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | agent | 140 |
+| mai-flash | mai-code-1.1-flash | idle | 141 |
 | mai-flash-b | mai-code-1.1-flash | idle | 90 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 183 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1370 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1371 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 773 |
