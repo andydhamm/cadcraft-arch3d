@@ -11,7 +11,7 @@ use crate::{Result, Session};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("arch.default", "Set as Default", run_default)
-            .menu(&["Architecture", "Set as Default"])
+            .menu(&["Architecture", "Library", "Set as Default"])
             .params("{id: \"cb0\"|\"o0\"|\"f0\"}"),
     ]
 }
