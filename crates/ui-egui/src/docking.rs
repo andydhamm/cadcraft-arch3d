@@ -130,7 +130,7 @@ pub const MIN_LAYOUT_VERSION: u32 = 2;
 
 /// Whether a layout saved with this version loads as it is, rather than giving way to the default.
 pub fn layout_version_loads(version: u64) -> bool {
-    version >= u64::from(MIN_LAYOUT_VERSION)
+    version >= u64::from(MIN_LAYOUT_VERSION) && version <= u64::from(LAYOUT_VERSION)
 }
 
 /// Width of the left dock's Tool Sets column.
