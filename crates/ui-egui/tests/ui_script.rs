@@ -182,25 +182,20 @@ fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value, St
     let render = script.get("render").and_then(Value::as_bool).unwrap_or(false);
     let host = script.get("host").and_then(Value::as_str).unwrap_or("native");
     let metric = script.get("measurement").and_then(Value::as_str) != Some("imperial");
-    let profile = match script.get("profile") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(workspace_file::from_file_value(v).map_err(|e| format!("the profile does not load: {e}"))?),
+    let profile_value = script.get("profile");
+    let profile = if host == "web" {
+        None
+    } else {
+        match profile_value {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(workspace_file::from_file_value(v).map_err(|e| format!("the profile does not load: {e}"))?),
+        }
     };
     let sample = script.get("launch").and_then(Value::as_str) == Some("sample");
     // Once per run: the render state outlives a restart.
     let rs = render.then(render_state);
     let mut h = if host == "web" {
-        let stored = profile.as_ref().map(|ui| {
-            serde_json::to_string(&json!({
-                "version": cadcraft_ui_egui::docking::LAYOUT_VERSION,
-                "docking": &ui.docking,
-                "showToolsets": ui.show_toolsets,
-                "showPalettes": ui.show_palettes,
-                "workspace": &ui.workspace,
-                "inactive": &ui.inactive,
-            }))
-            .unwrap_or_default()
-        });
+        let stored = profile_value.and_then(|v| if v.is_null() { None } else { Some(serde_json::to_string(v).unwrap_or_default()) });
         build_web(stored.as_deref(), sample, metric, size, rs.as_ref())
     } else {
         build(profile, sample, metric, size, rs.as_ref())
