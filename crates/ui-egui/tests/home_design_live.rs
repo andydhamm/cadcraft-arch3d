@@ -202,3 +202,104 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     assert_eq!(plan_sel, wall_id, "plan selection is not the wall ({wall_id})");
     assert_eq!(view_sel, wall_id, "3d selection is not the wall ({wall_id})");
 }
+
+#[test]
+fn home_new_centers_view_on_house_area() {
+    let mut h = app();
+    h.state_mut().run("home.new", json!({})).expect("home.new");
+    for _ in 0..3 {
+        h.run_steps(1);
+    }
+    let view = h.state().session.state().unwrap().view();
+    assert!((view.center.x - 12.0).abs() < 0.01, "view center x {} not 12", view.center.x);
+    assert!((view.center.y - 9.0).abs() < 0.01, "view center y {} not 9", view.center.y);
+    assert!((view.height - 20.0).abs() < 0.1, "view height {} not 20", view.height);
+}
+
+#[test]
+fn drawing_a_wall_does_not_change_view_framing() {
+    let mut h = app();
+    h.state_mut().run("home.new", json!({})).expect("home.new");
+    for _ in 0..3 {
+        h.run_steps(1);
+    }
+    let before = h.state().session.state().unwrap().view();
+
+    let inspect = workspaces::view(h.state());
+    let panels = inspect["panels"].as_array().expect("panels");
+    let canvas = panels.iter().find(|p| p["id"] == "canvas").expect("canvas panel");
+    let (x, y, w, hgt) = panel_rect(canvas).expect("canvas rect");
+    let mid_y = y + hgt / 2.0;
+    ui_runner::click(&mut h, &json!({"click": [x + w * 0.3, mid_y]})).expect("click 1");
+    ui_runner::click(&mut h, &json!({"click": [x + w * 0.7, mid_y]})).expect("click 2");
+    let _ = ui_runner::key(&mut h, "Escape");
+    let _ = ui_runner::key(&mut h, "Escape");
+    for _ in 0..3 {
+        h.run_steps(1);
+    }
+
+    let after = h.state().session.state().unwrap().view();
+    assert!((before.center.x - after.center.x).abs() < 0.01, "view center x changed from {} to {}", before.center.x, after.center.x);
+    assert!((before.center.y - after.center.y).abs() < 0.01, "view center y changed from {} to {}", before.center.y, after.center.y);
+    assert!((before.height - after.height).abs() < 0.01, "view height changed from {} to {}", before.height, after.height);
+}
+
+#[test]
+fn two_walls_both_exist_and_3d_advances() {
+    let mut h = app();
+    h.state_mut().run("home.new", json!({})).expect("home.new");
+    for _ in 0..3 {
+        h.run_steps(1);
+    }
+
+    let inspect = workspaces::view(h.state());
+    let panels = inspect["panels"].as_array().expect("panels");
+    let canvas = panels.iter().find(|p| p["id"] == "canvas").expect("canvas panel");
+    let (x, y, w, hgt) = panel_rect(canvas).expect("canvas rect");
+    let before_rev = workspaces::view(h.state())["view3d"]["revision"].as_i64().unwrap_or(0);
+
+    // First wall
+    let mid_y1 = y + hgt * 0.4;
+    ui_runner::click(&mut h, &json!({"click": [x + w * 0.2, mid_y1]})).expect("click 1");
+    ui_runner::click(&mut h, &json!({"click": [x + w * 0.8, mid_y1]})).expect("click 2");
+    let _ = ui_runner::key(&mut h, "Escape");
+    let _ = ui_runner::key(&mut h, "Escape");
+    for _ in 0..3 {
+        h.run_steps(1);
+    }
+
+    // Second wall (restart wall tool)
+    h.state_mut().start("wall");
+    let mid_y2 = y + hgt * 0.6;
+    ui_runner::click(&mut h, &json!({"click": [x + w * 0.3, mid_y2]})).expect("click 3");
+    ui_runner::click(&mut h, &json!({"click": [x + w * 0.7, mid_y2]})).expect("click 4");
+    let _ = ui_runner::key(&mut h, "Escape");
+    let _ = ui_runner::key(&mut h, "Escape");
+    for _ in 0..3 {
+        h.run_steps(1);
+    }
+
+    let arch = h.state_mut().run("arch.inspect", json!({ "walls": true })).expect("arch.inspect");
+    let walls = arch["walls"].as_array().expect("walls");
+    assert_eq!(walls.len(), 2, "expected two walls, got {}", walls.len());
+
+    let after_rev = workspaces::view(h.state())["view3d"]["revision"].as_i64().unwrap_or(0);
+    assert!(after_rev > before_rev, "3D revision did not advance: before={before_rev} after={after_rev}");
+}
+
+#[test]
+fn home_new_opens_the_3d_panel_with_a_rect() {
+    let mut h = app();
+    h.state_mut().run("home.new", json!({})).expect("home.new");
+    for _ in 0..3 {
+        h.run_steps(1);
+    }
+    let inspect = workspaces::view(h.state());
+    let panels = inspect["panels"].as_array().expect("panels");
+    let view3d = panels.iter().find(|p| p["id"] == "view3d");
+    assert!(view3d.is_some(), "view3d panel not found in workspace view");
+    let rect = panel_rect(view3d.unwrap());
+    assert!(rect.is_some(), "view3d panel has no rect");
+    let (_, _, w, hgt) = rect.unwrap();
+    assert!(w > 0.0 && hgt > 0.0, "view3d panel rect has zero size");
+}
