@@ -232,6 +232,7 @@ fn rect_json(rect: Rect) -> Value {
 
 /// `ui.inspect`'s `workspaceView`: the active workspace, its Tool Sets tab, and every panel with whether it is open,
 /// floating, its group (panels tabbed together share one) and the area the dock gave it this frame.
+/// `planViews` lists the open plan views in tab order.
 pub fn view(app: &CadApp) -> Value {
     let placed = docking::placements(app.ui.docking.layout());
     let panels: Vec<Value> = Panel::EVERY
@@ -245,10 +246,7 @@ pub fn view(app: &CadApp) -> Value {
         })
         .collect();
     let (levels, plan_views): (Vec<String>, Vec<String>) = match app.session.state() {
-        Ok(state) => (
-            state.doc.arch.levels.iter().map(|level| level.name.clone()).collect(),
-            state.doc.arch.plan_views.iter().map(|view| view.name.clone()).collect(),
-        ),
+        Ok(state) => (state.doc.arch.levels.iter().map(|level| level.name.clone()).collect(), state.doc.arch.open_plan_views.clone()),
         Err(_) => (Vec::new(), Vec::new()),
     };
     let doc_revision = app.session.state().ok().map(|state| state.doc.arch_revision);
@@ -429,5 +427,29 @@ mod tests {
         assert!(!panel(&view, "canvas")["rect"].is_null(), "the plan has an area with no drawing open");
         assert!(view["levels"].is_array() && view["planViews"].is_array());
         assert_eq!(view["selection"], json!({"plan": [], "view3d": []}));
+    }
+
+    #[test]
+    fn workspace_view_lists_only_open_plan_views() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        let reply = app.run("home.new", json!({})).expect("home.new");
+        let view = view(&app);
+        assert_eq!(view["levels"].as_array().map(Vec::len), Some(1));
+        assert_eq!(view["planViews"], json!([reply["planView"]]));
+        let state = app.session.state().expect("state");
+        assert!(state.doc.arch.plan_views.len() > 1, "template views exist but are not listed");
+    }
+
+    #[test]
+    fn workspace_view_plan_views_follow_the_open_tabs() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        app.run("home.new", json!({})).expect("home.new");
+        app.run("planview", json!({"name": "Floor Plan", "open": true})).expect("opens Floor Plan");
+        let view = view(&app);
+        let state = app.session.state().expect("state");
+        assert_eq!(view["planViews"].as_array().map(Vec::len), Some(2));
+        assert_eq!(view["planViews"], json!(state.doc.arch.open_plan_views));
     }
 }
