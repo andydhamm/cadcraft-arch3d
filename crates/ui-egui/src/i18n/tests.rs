@@ -183,13 +183,13 @@ fn archdetect_review_situated_under_detect_submenu() {
         panic!("Architecture top-level menu not found in tree");
     };
     assert_eq!(menu_name, "Architecture");
-    let Some(det) = entries.iter().find(|e| matches!(e, crate::menus::Entry::Sub { label, .. }) && label == "Detect") else {
+    let Some(det) = entries.iter().find(|e| if let crate::menus::Entry::Sub { label, .. } = e { label == "Detect" } else { false }) else {
         panic!("Detect submenu not found under Architecture");
     };
     match det {
         crate::menus::Entry::Sub { children, .. } => {
             assert!(
-                children.iter().any(|e| { matches!(e, crate::menus::Entry::Item { id, .. }) && *id == "archdetect.review" }),
+                children.iter().any(|e| { if let crate::menus::Entry::Item { id, .. } = e { *id == "archdetect.review" } else { false } }),
                 "archdetect.review item not found under Detect"
             );
         }
@@ -239,7 +239,7 @@ fn archdetect_review_path_round_trip() {
     let tree = crate::menus::tree(&app);
     let catalog = catalog("uk").unwrap();
 
-    let Some(entry) = crate::menus::UI_COMMANDS.iter().find(|c| *c.0 == "archdetect.review") else {
+    let Some(entry) = crate::menus::UI_COMMANDS.iter().find(|c| c.0 == "archdetect.review") else {
         panic!("archdetect.review missing from UI_COMMANDS");
     };
     assert_eq!(entry.1, "Detection Review");
@@ -255,12 +255,12 @@ fn archdetect_review_path_round_trip() {
         panic!("top-level menu {0} not found in tree", entry.2[0]);
     };
     assert_eq!(top, entry.2[0]);
-    let Some(sub) = top_entries.iter().find(|e| matches!(e, crate::menus::Entry::Sub { label, .. }) && *label == entry.2[1]) else {
+    let Some(sub) = top_entries.iter().find(|e| if let crate::menus::Entry::Sub { label, .. } = e { label == entry.2[1] } else { false }) else {
         panic!("second-segment submenu {0} not found under {1}", entry.2[1], entry.2[0]);
     };
     if let crate::menus::Entry::Sub { children, .. } = sub {
         assert!(
-            children.iter().any(|e| { matches!(e, crate::menus::Entry::Item { id, .. }) && *id == entry.0 }),
+            children.iter().any(|e| { if let crate::menus::Entry::Item { id, .. } = e { *id == entry.0 } else { false } }),
             "entry {0} not found at full path {1}",
             entry.0,
             entry.2.join(" > ")
@@ -268,6 +268,68 @@ fn archdetect_review_path_round_trip() {
     } else {
         panic!("entry at second path segment is not a Sub-menu");
     }
+}
+
+/// Each path segment of the archdetect.review menu path needs its own empty-context row in
+/// the uk catalog with a Cyrillic translation (spec: "later segments move engine commands under
+/// new submenu names, so those names need rows first").
+#[test]
+fn archdetect_review_path_segments_have_uk_catalog_rows() {
+    let catalog = catalog("uk").unwrap();
+    for seg in ["Architecture", "Detect", "Detection Review"] {
+        let Some(translated) = catalog.get(&("", seg)) else {
+            panic!("missing empty-context uk catalog row for menu path segment: {seg}");
+        };
+        assert_ne!(translated, seg, "uk translation for {seg} should differ from English");
+        assert!(
+            translated.chars().any(|c| (c as u32) >= 0x0400 && (c as u32) < 0x0500),
+            "translation for {seg} has no Cyrillic characters: {translated}"
+        );
+    }
+}
+
+/// Spec requires "No trailing whitespace" on the added rows. This pins that invariant for
+/// every architecture group row: the translation must not end with a space or tab.
+#[test]
+fn uk_architecture_group_rows_have_no_trailing_whitespace() {
+    let catalog = catalog("uk").unwrap();
+    let names = [
+        "Walls",
+        "Doors and Windows",
+        "Rooms and Levels",
+        "Stairs and Railings",
+        "Roof and Ceilings",
+        "Foundation and Deck",
+        "Kitchen and Bath",
+        "Electrical and Lighting",
+        "Site and Terrain",
+        "Dimensions and Schedules",
+        "Views and Sheets",
+        "Render",
+        "Library",
+        "Detect",
+        "User Catalog",
+    ];
+    for name in names {
+        let Some(entry) = catalog.get(&("", name)) else {
+            panic!("missing uk catalog entry for architecture group: {name}");
+        };
+        assert!(!entry.ends_with(' '), "{name}: trailing space in translation");
+        assert!(!entry.ends_with('\t'), "{name}: trailing tab in translation");
+    }
+}
+
+/// "Change nothing else (id, label, shortcut stay)" — after moving the path to three segments,
+/// the id, label and shortcut of archdetect.review are unchanged.
+#[test]
+fn archdetect_review_id_label_and_shortcut_unchanged_by_path_move() {
+    let Some(entry) = crate::menus::UI_COMMANDS.iter().find(|c| c.0 == "archdetect.review") else {
+        panic!("archdetect.review missing from UI_COMMANDS");
+    };
+    assert_eq!(entry.0, "archdetect.review", "id must remain unchanged");
+    assert_eq!(entry.1, "Detection Review", "label must remain unchanged");
+    assert_eq!(entry.2, &["Architecture", "Detect", "Detection Review"], "path must be the new three-segment path");
+    assert!(entry.3.is_none(), "shortcut must remain None");
 }
 
 fn missing_commands_menus_tools_and_snap_labels(language: &str) -> Vec<String> {
