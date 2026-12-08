@@ -333,6 +333,16 @@ fn draw_status_toggles(
     }
 }
 
+/// The workspace to switch to when the status bar's dropdown reports `picked`, or `None` when
+/// the pick is a no-op (nothing was picked, or it is the workspace already active). Comparing
+/// by name keeps the decision independent of any `WorkspaceKind` ordering.
+fn switch_target(
+    current: crate::workspaces::WorkspaceKind,
+    picked: Option<crate::workspaces::WorkspaceKind>,
+) -> Option<crate::workspaces::WorkspaceKind> {
+    picked.filter(|p| *p != current)
+}
+
 /// Status bar: layout tabs follow the left-hand layout actions, independent of palette docking.
 /// Coordinates and drafting toggles remain on the right.
 pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
@@ -380,10 +390,8 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
                 }
             });
         });
-        if let Some(kind) = workspace_switch {
-            println!("status_bar switch before: {:?} -> {:?}", app.ui.workspace, kind);
+        if let Some(kind) = switch_target(app.ui.workspace, workspace_switch) {
             let _ = crate::workspaces::switch(app, kind);
-            println!("status_bar switch after: {:?}", app.ui.workspace);
         }
         let rx = r.right() - 8.0 - 120.0 - 8.0;
         let toggles: Vec<(Icon, bool, &str, &str)> = vec![
@@ -677,5 +685,52 @@ mod tests {
         assert_eq!(visible_tabs(&w, Some(3), 0.0), 3..4);
         assert_eq!(visible_tabs(&w, Some(9), f32::NAN), 0..0);
         assert_eq!(visible_tabs(&[], Some(0), 100.0), 0..0);
+    }
+
+    /// The switcher lists exactly the two presets the spec pins; its dropdown must show both
+    /// and nothing else.
+    #[test]
+    fn workspace_presets_list_home_design_and_drafting() {
+        let kinds: Vec<_> = crate::workspaces::WorkspaceKind::ALL.collect();
+        let mut names: Vec<String> = kinds.iter().map(|k| k.name().to_string()).collect();
+        names.sort();
+        assert_eq!(names, vec!["Drafting", "Home Design".to_string()]);
+    }
+
+    /// Dropdown entries are keyed by name, so names must be distinct and non-empty; an empty
+    /// or colliding name would leave the active workspace unreadable.
+    #[test]
+    fn workspace_names_are_distinct_and_nonempty() {
+        let names: Vec<String> = crate::workspaces::WorkspaceKind::ALL.map(|k| k.name().to_string()).collect();
+        for name in &names {
+            assert!(!name.is_empty());
+        }
+        for i in 0..names.len() {
+            for j in i + 1..names.len() {
+                assert_ne!(names[i], names[j]);
+            }
+        }
+    }
+
+    /// The accessible label of the dropdown is the translation of "Workspace"; it must be
+    /// present (non-empty) so the control is reachable and labelled.
+    #[test]
+    fn workspace_switcher_label_is_nonempty() {
+        assert!(!crate::i18n::t("Workspace").is_empty());
+    }
+
+    /// Selecting the same workspace the user already has is a no-op; only a different pick
+    /// (or none) may reach `workspaces::switch`.
+    #[test]
+    fn switch_target_changes_only_for_a_different_pick() {
+        let kinds: Vec<_> = crate::workspaces::WorkspaceKind::ALL.collect();
+        if kinds.len() < 2 {
+            return;
+        }
+        let a = kinds[0];
+        let b = kinds[1];
+        assert_eq!(switch_target(a, Some(b)), Some(b));
+        assert!(switch_target(a, Some(a)).is_none());
+        assert!(switch_target(a, None).is_none());
     }
 }
