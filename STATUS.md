@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-08 08:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 09:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 83 of 86 segments merged · 2 of 9 acceptance checks**
 
@@ -33,7 +33,7 @@ Updated 2026-12-08 08:45 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 16.1 h so far · expected done Dec 08 10:00–Dec 08 22:14 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 16.3 h so far · expected done Dec 08 10:15–Dec 08 22:29 UTC |
 
 ## Phase 23 segments
 
@@ -41,7 +41,7 @@ Updated 2026-12-08 08:45 UTC. This page and the card in the README are regenerat
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p23-web` | The web app starts in Home Design and keeps the workspace | working | tturbo-mac |
+| `p23-web` | The web app starts in Home Design and keeps the workspace | working | mai-flash-esc |
 | `upstream-sync-852965dfa` | merge upstream upstream/main up to 852965dfa (34 commits) | merging | tturbo-mac2 |
 
 ## Recent merges
@@ -73,10 +73,10 @@ Updated 2026-12-08 08:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 208 |
 | claude-sonnet-c | sonnet | idle | 136 |
 | claude-sonnet-d | sonnet | idle | 138 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1500 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1501 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 142 |
 | mai-flash-b | mai-code-1.1-flash | idle | 91 |
-| mai-flash-esc | mai-code-1.1-flash | idle | 183 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1378 |
+| mai-flash-esc | mai-code-1.1-flash | agent | 183 |
+| tturbo-mac | tturbo-ultraheretic | idle | 1379 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 774 |
