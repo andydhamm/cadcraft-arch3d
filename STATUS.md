@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-08 08:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 08:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 83 of 86 segments merged · 2 of 9 acceptance checks**
 
@@ -33,16 +33,16 @@ Updated 2026-12-08 08:15 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 15.6 h so far · expected done Dec 08 09:30–Dec 08 21:44 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 15.9 h so far · expected done Dec 08 09:45–Dec 08 21:59 UTC |
 
 ## Phase 23 segments
 
-83 merged, 2 abandoned, 2 replaced, 1 working, 1 queued, 1 gate
+83 merged, 2 abandoned, 2 replaced, 1 working, 1 queued, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p23-web` | The web app starts in Home Design and keeps the workspace | working | tturbo-mac |
-| `upstream-sync-852965dfa` | merge upstream upstream/main up to 852965dfa (34 commits) | gate | tturbo-mac2 |
+| `upstream-sync-852965dfa` | merge upstream upstream/main up to 852965dfa (34 commits) | merging | tturbo-mac2 |
 
 ## Recent merges
 
@@ -66,7 +66,7 @@ Updated 2026-12-08 08:15 UTC. This page and the card in the README are regenerat
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | idle | 1547 |
-| bonsai-b | bonsai2-27b | agent | 1481 |
+| bonsai-b | bonsai2-27b | gate | 1481 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 202 |
@@ -79,4 +79,4 @@ Updated 2026-12-08 08:15 UTC. This page and the card in the README are regenerat
 | mai-flash-b | mai-code-1.1-flash | idle | 91 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 183 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1378 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 773 |
+| tturbo-mac2 | tturbo-ultraheretic | idle | 774 |
