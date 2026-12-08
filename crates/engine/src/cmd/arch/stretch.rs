@@ -15,7 +15,7 @@ use crate::{EngineError, Result, Session};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("arch.wall.stretch", "Stretch Wall", run_stretch)
-            .menu(&["Architecture", "Stretch Wall"])
+            .menu(&["Architecture", "Walls", "Stretch Wall"])
             .params("{wall: \"w1\", end: \"start\"|\"end\", to: [x,y]}"),
     ]
 }

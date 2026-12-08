@@ -7,14 +7,21 @@
 use serde_json::{Value, json};
 
 use crate::UiState;
+use crate::workspaces::{Arrangement, WorkspaceKind};
 
 /// The workspace file's JSON, `{"version": 1, "workspace": {..}}`, for `ui`; an error when
 /// the state is outside the saved limits (a dock layout that does not validate, an unknown
 /// tool set tab, too many collapsed groups, more than 12 history lines).
 pub fn to_file_value(ui: &UiState) -> Result<Value, String> {
     crate::docking::validate(&ui.docking)?;
-    if !matches!(ui.toolset_tab.as_str(), "Drafting" | "Modeling") {
-        return Err("toolsetTab must be Drafting or Modeling".into());
+    if !crate::workspaces::valid_toolset_tab(&ui.toolset_tab) {
+        return Err("toolsetTab must be Architecture, Drafting or Modeling".into());
+    }
+    if let Some(saved) = &ui.inactive {
+        crate::docking::validate(&saved.docking)?;
+        if !crate::workspaces::valid_toolset_tab(&saved.toolset_tab) || saved.history_lines > 12 {
+            return Err("the other workspace's arrangement is outside the saved limits".into());
+        }
     }
     if ui.collapsed_groups.len() > 64 || ui.collapsed_groups.iter().any(|name| name.len() > 256) {
         return Err("collapsedGroups exceeds the workspace size limit".into());
@@ -22,7 +29,8 @@ pub fn to_file_value(ui: &UiState) -> Result<Value, String> {
     if ui.history_lines > 12 {
         return Err("historyLines must be between 0 and 12".into());
     }
-    Ok(json!({"version": 1, "workspace": {
+    let mut file = json!({"version": 1, "workspace": {
+        "workspace": ui.workspace.name(),
         "docking": ui.docking,
         "dockingVersion": crate::docking::LAYOUT_VERSION,
         "showToolsets": ui.show_toolsets,
@@ -39,7 +47,11 @@ pub fn to_file_value(ui: &UiState) -> Result<Value, String> {
         "inWindowMenu": ui.in_window_menu,
         "historyLines": ui.history_lines,
         "systemTitleBar": ui.system_title_bar,
-    }}))
+    }});
+    if let (Some(saved), Some(fields)) = (&ui.inactive, file.get_mut("workspace").and_then(Value::as_object_mut)) {
+        fields.insert("inactiveWorkspace".into(), saved.to_json());
+    }
+    Ok(file)
 }
 
 /// The [`UiState`] a parsed workspace file describes. A layout from before the current dock
@@ -53,9 +65,9 @@ pub fn from_file_value(value: &Value) -> Result<UiState, String> {
     // Dock schemas can evolve independently of the other saved workspace preferences.
     // Recover only this optional field; runtime UiState deserialization remains strict.
     let mut fields = workspace.clone();
-    let (docking, version) = match fields.as_object_mut() {
-        Some(fields) => (fields.remove("docking"), fields.remove("dockingVersion")),
-        None => (None, None),
+    let (docking, version, active, inactive) = match fields.as_object_mut() {
+        Some(fields) => (fields.remove("docking"), fields.remove("dockingVersion"), fields.remove("workspace"), fields.remove("inactiveWorkspace")),
+        None => (None, None, None, None),
     };
     let current = version.and_then(|version| version.as_u64()).is_some_and(crate::docking::layout_version_loads);
     let mut ui: UiState = serde_json::from_value(fields).map_err(|error| format!("invalid workspace: {error}"))?;
@@ -67,6 +79,19 @@ pub fn from_file_value(value: &Value) -> Result<UiState, String> {
     }
     ui.dialog = None;
     ui.start_tab = false;
+    to_file_value(&ui)?;
+    match active {
+        Some(name) => {
+            ui.workspace = name.as_str().and_then(WorkspaceKind::from_name).ok_or("unknown workspace")?;
+            ui.inactive = inactive.and_then(|saved| Arrangement::from_json(&saved, ui.workspace.other()));
+        }
+        // Saved before workspaces: the arrangement is Drafting's, and the app starts in Home Design this once (the file
+        // written next has the field).
+        None => {
+            let drafting = Arrangement::of(&ui);
+            crate::workspaces::enter_home_design(&mut ui, Some(drafting));
+        }
+    }
     to_file_value(&ui)?;
     Ok(ui)
 }

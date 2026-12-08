@@ -402,7 +402,7 @@ pub fn run_roofplane(s: &mut Session, p: &Value) -> Result<Value> {
 pub fn specs() -> Vec<crate::cmd::CommandSpec> {
     vec![
         crate::cmd::CommandSpec::new("roofplane", "Roof Plane", run_roofplane)
-            .menu(&["Architecture", "Roof", "Plane"])
+            .menu(&["Architecture", "Roof and Ceilings", "Roof", "Plane"])
             .alias(&["rp"])
             .params("{points: [[x,y],...], base: [x0,y0,x1,y1], pitchRise?, pitchRun?, thickness?, fascia?, soffit?, level?} | {edit: \"r0p1\", pitchRise?, pitchRun?, thickness?, fascia?, soffit?}"),
     ]

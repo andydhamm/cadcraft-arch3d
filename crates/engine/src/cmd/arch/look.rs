@@ -35,7 +35,7 @@ pub(crate) const LOOK_KEYS: &[&str] = &[
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("look", "Render Look", run_look)
-            .menu(&["Architecture", "Render Look"])
+            .menu(&["Architecture", "Render", "Render Look"])
             .params("{technique?: standard|path|clay|technical|photoreal, exposure?: \"auto\"|{ev100: -10..24}, toneMap?: aces|hable|none, sun?: false|\"default\"|{on?, intensity?: 0..200000, shadows?, angle?: name|null}, sky?: bool|{on?, turbidity?: 1.7..10, stars?, moon?: {lux?: 0..10, azimuth?, elevation?: -90..90}}, lightSet?: name|null, cutaway?: bool, clip?: null|{min: [x,y,z], max: [x,y,z]}, nearClip?: null|metres, projection?: rectilinear|panini, compression?: 0..1, shift?: -1..1, aperture?: null|0.5..64, focus?: null|metres in (0, 10000], film?: null|photoreal|{bloom?: 0..1, bloomThreshold?: >0, vignette?: 0..1, whiteBalance?: null|1500..15000, contrast?: 0.5..2, saturation?: 0..2, lift?: -0.5..0.5}} (sun also takes disc?: 0..10 degrees)"),
     ]
 }
@@ -932,5 +932,36 @@ mod tests {
         assert!(s.execute("look", &json!({"focus": {"pick": [100, 100]}})).is_err());
         let r = s.execute("look", &json!({"focus": 5.0})).unwrap();
         assert_eq!(r["look"]["lens"]["focus"], json!(5.0));
+    }
+}
+
+#[cfg(test)]
+mod menu_group_tests {
+    /// Every render-related command sits under Architecture > Render.
+    #[test]
+    fn render_commands_sit_in_the_render_menu_group() {
+        let table = [
+            ("render", "Render 3D"),
+            ("render.ladder", "Realism Ladder"),
+            ("look", "Render Look"),
+            ("sun", "Sun"),
+            ("sunangle", "Sun Angle"),
+            ("sunstudy", "Sun Study"),
+            ("backdrop", "Backdrop"),
+            ("material", "Material"),
+            ("paint.material", "Material Painter"),
+            ("paint.object", "Object Painter"),
+            ("paint.pick", "Material Eyedropper"),
+            ("build3d", "Build 3D"),
+            ("pick3d", "Pick 3D"),
+        ];
+        let specs = crate::cmd::command_specs();
+        for (id, last) in table {
+            let found = specs.iter().find(|c| c.id == id);
+            assert!(found.is_some(), "command {id} is missing");
+            if let Some(c) = found {
+                assert_eq!(c.menu, ["Architecture", "Render", last], "menu path of {id}");
+            }
+        }
     }
 }

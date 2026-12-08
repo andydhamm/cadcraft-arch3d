@@ -7,7 +7,45 @@ use cadcraft_doc::Drawing;
 use serde_json::{Value, json};
 
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new("cabinet.fill", "Fill Cabinet Run", run_fill).menu(&["Architecture", "Fill Cabinet Run"]).params("{run: \"cb0\"}")]
+    vec![
+        CommandSpec::new("cabinet.fill", "Fill Cabinet Run", run_fill)
+            .menu(&["Architecture", "Kitchen and Bath", "Fill Cabinet Run"])
+            .params("{run: \"cb0\"}"),
+    ]
+}
+
+#[cfg(test)]
+mod menu_group_tests {
+    use crate::cmd::command_specs;
+
+    #[test]
+    fn kitchen_and_bath_commands_sit_in_their_menu_group() {
+        let pairs: [(&str, &[&str]); 16] = [
+            ("cabinet", &["Architecture", "Kitchen and Bath", "Cabinet"]),
+            ("cabinet.edit", &["Architecture", "Kitchen and Bath", "Edit Cabinet"]),
+            ("cabinet.delete", &["Architecture", "Kitchen and Bath", "Delete", "Delete Cabinet"]),
+            ("fixture", &["Architecture", "Kitchen and Bath", "Fixture"]),
+            ("fixture.edit", &["Architecture", "Kitchen and Bath", "Edit Fixture"]),
+            ("fixture.delete", &["Architecture", "Kitchen and Bath", "Delete", "Delete Fixture"]),
+            ("fixture.types", &["Architecture", "Kitchen and Bath", "Fixture Types"]),
+            ("cabinet.fill", &["Architecture", "Kitchen and Bath", "Fill Cabinet Run"]),
+            ("cabinet.face", &["Architecture", "Kitchen and Bath", "Cabinet Face"]),
+            ("countertop", &["Architecture", "Kitchen and Bath", "Countertop"]),
+            ("countertop.detach", &["Architecture", "Kitchen and Bath", "Detach Countertop"]),
+            ("countertop.edit", &["Architecture", "Kitchen and Bath", "Edit Countertop"]),
+            ("countertop.delete", &["Architecture", "Kitchen and Bath", "Delete", "Delete Countertop"]),
+            ("backsplash", &["Architecture", "Kitchen and Bath", "Backsplash"]),
+            ("backsplash.edit", &["Architecture", "Kitchen and Bath", "Edit Backsplash"]),
+            ("backsplash.delete", &["Architecture", "Kitchen and Bath", "Delete", "Delete Backsplash"]),
+        ];
+
+        for (id, expected) in pairs {
+            let Some(spec) = command_specs().iter().find(|c| c.id == id) else {
+                panic!("missing command {id}");
+            };
+            assert_eq!(spec.menu, &expected[..], "menu mismatch for {id}");
+        }
+    }
 }
 
 fn cabinet_id(doc: &Drawing, raw: &str) -> Result<cadcraft_doc::arch::ArchId> {

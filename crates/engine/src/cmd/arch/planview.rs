@@ -26,22 +26,27 @@ macro_rules! view_fields {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("planview", "New Plan View", run_new).menu(&["Architecture", MENU, "New Plan View"]).params(concat!(
+        CommandSpec::new("planview", "New Plan View", run_new).menu(&["Architecture", "Views and Sheets", MENU, "New Plan View"]).params(concat!(
             "{name, from?: view name (default \"Working\"), ",
             view_fields!(),
             ", open?: bool (default true)}"
         )),
-        CommandSpec::new("planview.edit", "Edit Plan View", run_edit).menu(&["Architecture", MENU, "Edit Plan View"]).params(concat!(
-            "{name, rename?, ",
-            view_fields!(),
-            "}"
-        )),
-        CommandSpec::new("planview.delete", "Delete Plan View", run_delete).menu(&["Architecture", MENU, "Delete Plan View"]).params("{name}"),
-        CommandSpec::new("planview.open", "Open Plan View", run_open).menu(&["Architecture", MENU, "Open Plan View"]).params("{name}"),
+        CommandSpec::new("planview.edit", "Edit Plan View", run_edit)
+            .menu(&["Architecture", "Views and Sheets", MENU, "Edit Plan View"])
+            .params(concat!("{name, rename?, ", view_fields!(), "}")),
+        CommandSpec::new("planview.delete", "Delete Plan View", run_delete)
+            .menu(&["Architecture", "Views and Sheets", MENU, "Delete Plan View"])
+            .params("{name}"),
+        CommandSpec::new("planview.open", "Open Plan View", run_open)
+            .menu(&["Architecture", "Views and Sheets", MENU, "Open Plan View"])
+            .params("{name}"),
         CommandSpec::new("planview.close", "Close Plan View", run_close)
-            .menu(&["Architecture", MENU, "Close Plan View"])
+            .menu(&["Architecture", "Views and Sheets", MENU, "Close Plan View"])
             .params("{name?: default the active view}"),
-        CommandSpec::new("planview.list", "List Plan Views", run_list).menu(&["Architecture", MENU, "List Plan Views"]).params("{}").noundo(),
+        CommandSpec::new("planview.list", "List Plan Views", run_list)
+            .menu(&["Architecture", "Views and Sheets", MENU, "List Plan Views"])
+            .params("{}")
+            .noundo(),
     ]
 }
 
@@ -875,5 +880,127 @@ mod tests {
         // Transparency out of range refused.
         let err = s.execute("planview", &json!({ "name": "V3", "layers": { "rules": [{ "pattern": "*", "transparency": 100 }] } })).unwrap_err();
         assert!(err.to_string().contains("transparency"));
+    }
+}
+
+#[cfg(test)]
+mod menu_group_tests {
+    #[test]
+    fn schedule_view_and_sheet_commands_sit_in_their_menu_groups() {
+        const DS: &str = "Dimensions and Schedules";
+        const VS: &str = "Views and Sheets";
+        let three = |g: &'static str, l: &'static str| vec!["Architecture", g, l];
+        let table: Vec<(&str, Vec<&str>)> = vec![
+            ("schedule", three(DS, "Schedule")),
+            ("schedule.edit", three(DS, "Edit Schedule")),
+            ("schedule.delete", three(DS, "Delete Schedule")),
+            ("view.note", three(DS, "View Note")),
+            ("view.dim", three(DS, "View Dimension")),
+            ("view.note.delete", three(DS, "Delete View Note")),
+            ("elevation", three(VS, "Elevation")),
+            ("section", three(VS, "Section")),
+            ("view.delete", three(VS, "Delete View")),
+            ("viewsheet", three(VS, "View Sheet")),
+            ("view3d", three(VS, "3D View")),
+            ("walkthrough", three(VS, "Walkthrough")),
+            ("sheet", three(VS, "Sheet")),
+            ("sheet.edit", three(VS, "Edit Sheet")),
+            ("sheet.delete", three(VS, "Delete Sheet")),
+            ("sheet.list", three(VS, "List Sheets")),
+            ("sheet.open", three(VS, "Open Sheet")),
+            ("sheetset", three(VS, "Sheet Set")),
+            ("planview", vec!["Architecture", VS, "Plan Views", "New Plan View"]),
+            ("planview.edit", vec!["Architecture", VS, "Plan Views", "Edit Plan View"]),
+            ("planview.delete", vec!["Architecture", VS, "Plan Views", "Delete Plan View"]),
+            ("planview.open", vec!["Architecture", VS, "Plan Views", "Open Plan View"]),
+            ("planview.close", vec!["Architecture", VS, "Plan Views", "Close Plan View"]),
+            ("planview.list", vec!["Architecture", VS, "Plan Views", "List Plan Views"]),
+        ];
+        let specs = crate::cmd::command_specs();
+        for (id, expected) in &table {
+            let c = specs.iter().find(|c| c.id == *id);
+            assert!(c.is_some(), "command {id} missing");
+            if let Some(c) = c {
+                assert_eq!(&c.menu[..], &expected[..], "menu path of {id}");
+            }
+        }
+    }
+
+    /// The spec pins the `Views and Sheets` level at 12 commands plus the single
+    /// "Plan Views" submenu (13 immediate children), under the 16-child limit.
+    #[test]
+    fn views_and_sheets_level_holds_twelve_commands_and_the_plan_views_submenu() {
+        let specs = crate::cmd::command_specs();
+        let direct: Vec<_> = specs.iter().filter(|c| c.menu.len() == 3 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").collect();
+        let submenus: std::collections::HashSet<&'static str> =
+            specs.iter().filter(|c| c.menu.len() == 4 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").map(|c| c.menu[2]).collect();
+        assert_eq!(direct.len(), 12, "the Views and Sheets level should hold 12 commands");
+        assert_eq!(submenus.len(), 1, "the Views and Sheets level should hold one submenu");
+        assert!(submenus.contains("Plan Views"), "that one submenu should be Plan Views");
+        assert_eq!(
+            specs
+                .iter()
+                .filter(|c| { c.menu.len() == 4 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets" && c.menu[2] == "Plan Views" })
+                .count(),
+            6,
+            "the Plan Views submenu should hold 6 commands"
+        );
+        let immediate_children = direct.len() + submenus.len(); // commands + submenus
+        assert!(immediate_children <= 16, "Views and Sheets must stay within its 16-child limit");
+    }
+
+    /// The twelve direct (3-part) children of `Views and Sheets` are exactly the
+    /// commands the spec names for that group.
+    #[test]
+    fn views_and_sheets_direct_children_are_the_twelve_named_commands() {
+        let specs = crate::cmd::command_specs();
+        let actual: std::collections::HashSet<&'static str> =
+            specs.iter().filter(|c| c.menu.len() == 3 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").map(|c| c.menu[2]).collect();
+        let expected: std::collections::HashSet<&'static str> = [
+            "Elevation",
+            "Section",
+            "Delete View",
+            "View Sheet",
+            "3D View",
+            "Walkthrough",
+            "Sheet",
+            "Edit Sheet",
+            "Delete Sheet",
+            "List Sheets",
+            "Open Sheet",
+            "Sheet Set",
+        ]
+        .iter()
+        .copied()
+        .collect();
+        assert_eq!(actual, expected, "the twelve Views and Sheets commands must be exactly these");
+    }
+
+    /// The camera commands in view.rs take no `.menu` call and must stay out of the
+    /// menu tree (empty `menu`).
+    #[test]
+    fn camera_commands_carry_no_menu() {
+        let specs = crate::cmd::command_specs();
+        for id in ["camera", "camera.reset", "camera.orbit", "camera.update"] {
+            match specs.iter().find(|c| c.id == id) {
+                Some(c) => assert!(c.menu.is_empty(), "camera command {id} should carry no menu"),
+                None => assert!(false, "command {id} is missing from command specs"),
+            }
+        }
+    }
+
+    /// The `Dimensions and Schedules` level is exactly the six commands the spec groups
+    /// there (three from schedule.rs, three from view_notes.rs).
+    #[test]
+    fn dimensions_and_schedules_level_holds_the_named_group() {
+        let specs = crate::cmd::command_specs();
+        let actual: std::collections::HashSet<&'static str> = specs
+            .iter()
+            .filter(|c| c.menu.len() == 3 && c.menu[0] == "Architecture" && c.menu[1] == "Dimensions and Schedules")
+            .map(|c| c.menu[2])
+            .collect();
+        let expected: std::collections::HashSet<&'static str> =
+            ["Schedule", "Edit Schedule", "Delete Schedule", "View Note", "View Dimension", "Delete View Note"].iter().copied().collect();
+        assert_eq!(actual, expected, "the Dimensions and Schedules level must hold exactly these six commands");
     }
 }

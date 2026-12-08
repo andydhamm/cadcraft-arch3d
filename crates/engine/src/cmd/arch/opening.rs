@@ -712,7 +712,7 @@ pub(crate) fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, Engi
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("door", "Door", run_door)
-            .menu(&["Architecture", "Door"])
+            .menu(&["Architecture", "Doors and Windows", "Door"])
             .alias(&["dr"])
             .params(
                 "{wall:\"w0\", offset?|point?, width?, height?, style? (hinged|sliding|pocket|bifold|fixed|shower), hinge?, swing?, recess?, casing?, fit?, level?, \
@@ -720,7 +720,7 @@ pub fn specs() -> Vec<CommandSpec> {
             )
             .interactive(|_| Ok(Box::new(OpeningM::new(OpeningKind::Door)))),
         CommandSpec::new("window", "Window", run_window)
-            .menu(&["Architecture", "Window"])
+            .menu(&["Architecture", "Doors and Windows", "Window"])
             .alias(&["wn"])
             .params(
                 "{wall:\"w0\", offset?|point?, width?, height?, style?, recess?, casing?, fit?, level?, \
@@ -729,7 +729,7 @@ pub fn specs() -> Vec<CommandSpec> {
             )
             .interactive(|_| Ok(Box::new(OpeningM::new(OpeningKind::Window)))),
         CommandSpec::new("garagedoor", "Garage Door", run_garagedoor)
-            .menu(&["Architecture", "Garage Door"])
+            .menu(&["Architecture", "Doors and Windows", "Garage Door"])
             .alias(&["gd"])
             .params(
                 "{wall:\"w0\", offset?|point?, width?, height?, style?, recess?, casing?, fit?, level?, \

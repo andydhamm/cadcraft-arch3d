@@ -88,14 +88,14 @@ pub(crate) fn defer_safe(id: &str) -> bool {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("elevation", "Elevation", run_elevation)
-            .menu(&["Architecture", "Elevation"])
+            .menu(&["Architecture", "Views and Sheets", "Elevation"])
             .alias(&["elev"])
             .params("{side?: south|north|east|west, look?: [dx,dy], name?, insert?: [x,y], scale?, scope?: [[x0,y0],[x1,y1]], dimensions?: bool, room?: \"r0\"|name, level?: name|index, wall?: \"w5\"}"),
         CommandSpec::new("section", "Section", run_section)
-            .menu(&["Architecture", "Section"])
+            .menu(&["Architecture", "Views and Sheets", "Section"])
             .alias(&["sect"])
             .params("{from: [x,y], to: [x,y], look?, depth?, name?, insert?, scale?, scope?, dimensions?}"),
-        CommandSpec::new("view.delete", "Delete View", run_view_delete).menu(&["Architecture", "Delete View"]).params("{view: \"v0\"}"),
+        CommandSpec::new("view.delete", "Delete View", run_view_delete).menu(&["Architecture", "Views and Sheets", "Delete View"]).params("{view: \"v0\"}"),
     ]
 }
 
