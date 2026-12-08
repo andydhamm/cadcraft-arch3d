@@ -115,12 +115,19 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
         h.run_steps(1);
     }
 
+    // Record 3D revision before finishing the wall
+    let before_rev = workspaces::view(h.state())["view3d"]["revision"].as_i64().unwrap_or(0);
+
     // Escape twice to finish wall command (wall stays)
     ui_runner::key(&mut h, "Escape");
     ui_runner::key(&mut h, "Escape");
-    for _ in 0..3 {
+    for _ in 0..5 {
         h.run_steps(1);
     }
+
+    // Check 3D revision advanced
+    let after_rev = workspaces::view(h.state())["view3d"]["revision"].as_i64().unwrap_or(0);
+    assert!(after_rev > before_rev, "3D revision did not advance: before={before_rev} after={after_rev}");
 
     // Get wall id (may be a number or a string like "w0")
     let arch = h.state_mut().run("arch.inspect", json!({ "walls": true })).expect("arch.inspect");
@@ -146,9 +153,9 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     let view3d = panels.iter().find(|p| p["id"] == "view3d").expect("view3d panel");
     let (vx, vy, vw, vh) = panel_rect(view3d).expect("view3d rect");
 
-    // Scan grid to find a pixel that hits the wall
+    // Scan a denser grid to find a pixel that hits the wall
     let mut hit = None;
-    let steps = 20;
+    let steps = 50;
     for i in 0..=steps {
         for j in 0..=steps {
             let px = vx + vw * i as f64 / steps as f64;
