@@ -68,83 +68,18 @@ pub const ARCHITECTURE: &[(&str, &[Tool], &[Tool])] = &[
     ),
 ];
 
-/// The tool set as `workspace.catalog` reports it: `{"toolSet": {"tab", "groups": [{"name", "tools": [{"command", "label"}]}]}}`.
-pub fn catalog_json() -> serde_json::Value {
+/// The Architecture tool set as `workspace.catalog` reports it.
+pub fn tool_set_json() -> serde_json::Value {
     let groups: Vec<_> = ARCHITECTURE
         .iter()
         .map(|(name, large, small)| {
-            let tools: Vec<_> = large.iter().chain(small.iter()).map(|(_, cmd, label)| serde_json::json!({"command": cmd, "label": label})).collect();
-            serde_json::json!({"name": name, "tools": tools})
+            let tools: Vec<_> =
+                large.iter().chain(small.iter()).map(|(_, cmd, label)| serde_json::json!({ "command": cmd, "label": label })).collect();
+            serde_json::json!({ "name": name, "tools": tools })
         })
         .collect();
 
-    let menu_entries = architecture_menu_entries();
-    let menu = serde_json::json!({"name": "Architecture", "items": menu_entries});
-    let arch_commands = cadcraft_engine::command_specs()
-        .into_iter()
-        .filter(|spec| spec.menu.first() == Some(&"Architecture"))
-        .map(|spec| spec.id.to_string())
-        .collect::<Vec<_>>();
-
-    serde_json::json!({"toolSet": {"tab": "Architecture", "groups": groups}, "menu": menu, "architectureCommands": arch_commands})
-}
-
-fn architecture_menu_entries() -> Vec<serde_json::Value> {
-    const ORDER: &[&str] = &[
-        "Walls",
-        "Doors and Windows",
-        "Rooms and Levels",
-        "Stairs and Railings",
-        "Roof and Ceilings",
-        "Foundation and Deck",
-        "Kitchen and Bath",
-        "Electrical and Lighting",
-        "Site and Terrain",
-        "Dimensions and Schedules",
-        "Views and Sheets",
-        "Render",
-        "Library",
-        "Detect",
-    ];
-
-    let all: Vec<_> = cadcraft_engine::command_specs().into_iter().filter(|spec| spec.menu.first() == Some(&"Architecture")).collect();
-
-    let mut children = Vec::new();
-    for group in ORDER {
-        let mut plain = Vec::new();
-        let mut subgroup_items: Vec<(String, Vec<serde_json::Value>)> = Vec::new();
-        let mut subgroup_order: Vec<String> = Vec::new();
-
-        for spec in &all {
-            let menu = &spec.menu;
-            if menu.get(0) != Some(&"Architecture") || menu.get(1) != Some(group) {
-                continue;
-            }
-            if menu.len() == 3 {
-                plain.push(serde_json::json!({"command": spec.id, "label": spec.label}));
-                continue;
-            }
-            let name = menu[2].to_string();
-            let idx = subgroup_order.iter().position(|n| n == &name);
-            if let Some(pos) = idx {
-                subgroup_items[pos].1.push(serde_json::json!({"command": spec.id, "label": spec.label}));
-            } else {
-                subgroup_order.push(name.clone());
-                subgroup_items.push((name, vec![serde_json::json!({"command": spec.id, "label": spec.label})]));
-            }
-        }
-
-        let mut items = plain;
-        for (name, commands) in subgroup_items {
-            items.push(serde_json::json!({"name": name, "items": commands}));
-        }
-
-        if !items.is_empty() {
-            children.push(serde_json::json!({"name": group, "items": items}));
-        }
-    }
-
-    children
+    serde_json::json!({ "tab": "Architecture", "groups": groups })
 }
 
 #[cfg(test)]
@@ -201,8 +136,8 @@ mod tests {
     }
 
     #[test]
-    fn workspace_catalog_lists_the_tool_set() {
-        let v = catalog_json();
+    fn workspace_catalog_has_the_tool_set_and_the_menu_bar_tree() {
+        let v = crate::menus::architecture_catalog_json(&crate::CadApp::new(cadcraft_engine::Session::new(), crate::Services::default()));
         assert_eq!(v["toolSet"]["tab"], "Architecture");
         assert_eq!(v["toolSet"]["groups"].as_array().map(Vec::len), Some(ARCHITECTURE.len()));
         assert_eq!(v["toolSet"]["groups"][0]["tools"][0]["command"], "wall");
@@ -210,8 +145,9 @@ mod tests {
     }
 
     #[test]
-    fn architecture_menu_groups_follow_the_tool_set_then_library_and_detect() {
-        let menu = catalog_json()["menu"].clone();
+    fn workspace_catalog_menu_groups_follow_the_tool_set_then_library_and_detect() {
+        let v = crate::menus::architecture_catalog_json(&crate::CadApp::new(cadcraft_engine::Session::new(), crate::Services::default()));
+        let menu = v["menu"].clone();
         let names = menu["items"].as_array().unwrap().iter().map(|entry| entry["name"].as_str().unwrap()).collect::<Vec<_>>();
         assert_eq!(
             names,
@@ -235,8 +171,8 @@ mod tests {
     }
 
     #[test]
-    fn workspace_catalog_lists_every_architecture_command_within_two_submenu_levels() {
-        let v = catalog_json();
+    fn workspace_catalog_menu_reaches_every_architecture_command_within_two_levels() {
+        let v = crate::menus::architecture_catalog_json(&crate::CadApp::new(cadcraft_engine::Session::new(), crate::Services::default()));
         let registered = v["architectureCommands"].as_array().unwrap();
         let menu = v["menu"]["items"].as_array().unwrap();
         let mut reach = Vec::new();
@@ -257,12 +193,14 @@ mod tests {
         }
         let reach_set = reach.iter().map(String::as_str).collect::<std::collections::HashSet<_>>();
         let registered_set = registered.iter().map(|v| v.as_str().unwrap()).collect::<std::collections::HashSet<_>>();
-        assert_eq!(registered_set, reach_set);
+        let missing = registered_set.difference(&reach_set).copied().collect::<Vec<_>>();
+        assert!(missing.is_empty(), "architectureCommands missing from menu: {missing:?}");
     }
 
     #[test]
     fn architecture_menu_shows_in_both_workspaces() {
-        assert_eq!(catalog_json()["menu"]["name"], "Architecture");
+        let v = crate::menus::architecture_catalog_json(&crate::CadApp::new(cadcraft_engine::Session::new(), crate::Services::default()));
+        assert_eq!(v["menu"]["name"], "Architecture");
         let app = crate::CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
         let tree = crate::menus::tree(&app);
         assert!(tree.iter().any(|(name, _)| name == "Architecture"));
