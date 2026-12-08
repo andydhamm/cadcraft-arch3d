@@ -1188,9 +1188,9 @@ mod tests {
         let library = app.dock.rect_of(Panel::Library).unwrap();
 
         // Left to right without overlap: right edge of one <= left edge of the next + 1.
-        assert!(toolsets.max_x() <= plan.min_x() + 1.0, "Tool Sets overlaps plan");
-        assert!(plan.max_x() <= view3d.min_x() + 1.0, "Plan overlaps 3D view");
-        assert!(view3d.max_x() <= library.min_x() + 1.0, "3D view overlaps Library");
+        assert!(toolsets.max.x <= plan.min.x + 1.0, "Tool Sets overlaps plan");
+        assert!(plan.max.x <= view3d.min.x + 1.0, "Plan overlaps 3D view");
+        assert!(view3d.max.x <= library.min.x + 1.0, "3D view overlaps Library");
 
         // The plan and the 3D view are each at least 480 wide.
         assert!(plan.width() >= 480.0, "Plan width {} is less than 480", plan.width());
