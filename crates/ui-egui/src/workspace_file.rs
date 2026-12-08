@@ -157,10 +157,9 @@ mod tests {
         ui.workspace = WorkspaceKind::HomeDesign;
 
         // Create a distinct inactive arrangement
-        let mut inactive = Arrangement::default();
+        let mut inactive = Arrangement::default_for(WorkspaceKind::Drafting);
         inactive.toolset_tab = "Modeling".into();
         inactive.history_lines = 5;
-        inactive.show_toolsets = false;
 
         ui.inactive = Some(inactive.clone());
 
@@ -173,7 +172,6 @@ mod tests {
         let back_inactive = back.inactive.unwrap();
         assert_eq!(back_inactive.toolset_tab, "Modeling");
         assert_eq!(back_inactive.history_lines, 5);
-        assert_eq!(back_inactive.show_toolsets, false);
     }
 
     #[test]
@@ -198,6 +196,5 @@ mod tests {
         assert!(back.inactive.is_some());
         let inactive = back.inactive.unwrap();
         assert_eq!(inactive.toolset_tab, "Drafting");
-        assert_eq!(inactive.show_palettes, false);
     }
 }

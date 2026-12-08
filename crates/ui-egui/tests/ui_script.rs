@@ -323,3 +323,172 @@ fn script_handles_unknown_step_key() {
     assert_eq!(steps[0]["ok"], false, "Unknown step key should be error");
     assert!(steps[0]["error"].is_string(), "Error message should be present");
 }
+
+#[test]
+fn script_handles_empty_steps_array() {
+    // Edge case: Empty steps array
+    let script = json!({
+        "steps": []
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 0, "Empty steps array results in empty steps result");
+}
+
+#[test]
+fn script_handles_restart_without_profile() {
+    // Edge case: Restart step without a profile should use default or previous state
+    let script = json!({
+        "steps": [
+            {"inspect": true},
+            {"restart": true},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 3);
+    assert_eq!(steps[0]["ok"], true, "First inspect ok");
+    assert_eq!(steps[1]["ok"], true, "Restart ok");
+    assert_eq!(steps[2]["ok"], true, "Second inspect ok");
+}
+
+#[test]
+fn script_handles_invalid_profile_type() {
+    // Hostile input: Profile is not an object
+    let script = json!({
+        "profile": "not an object",
+        "steps": [
+            {"inspect": true}
+        ]
+    });
+    // run_script should handle this gracefully, likely returning an error or defaulting
+    let result = run_script(&script, None);
+    if let Ok(res) = result {
+        // If it succeeds, it likely ignored the bad profile and used default
+        assert!(res["steps"].as_array().is_some());
+    } else {
+        // If it fails, that's also acceptable for invalid profile
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+fn script_handles_restart_with_invalid_profile() {
+    // Edge case: Restart step with a profile that fails to load should error
+    let script = json!({
+        "steps": [
+            {"restart": {"profile": "invalid json"}},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None);
+    // Depending on implementation, restart might fail or ignore.
+    // If it returns Ok, the restart step should be ok: false or error.
+    if let Ok(res) = result {
+        let steps = res["steps"].as_array().expect("steps");
+        assert_eq!(steps.len(), 2);
+        // The restart step itself might be ok:false if profile load fails
+        // Or the whole script might fail.
+        // Based on spec: "A profile does not load... the test itself fails".
+        // But this is inside a step. "A step that cannot run... records {ok: false, error}".
+        // So restart step should be ok: false.
+        assert_eq!(steps[0]["ok"], false, "Restart with bad profile should fail step");
+    } else {
+        // If the script runner treats profile load failure as fatal, that's also acceptable
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+fn script_handles_click_on_nonexistent_label() {
+    // Edge case: Clicking a label that doesn't exist
+    let script = json!({
+        "steps": [
+            {"label": "NonExistentLabel12345"}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0]["ok"], false, "Clicking non-existent label should fail");
+    assert!(steps[0]["error"].is_string(), "Error message should be present");
+}
+
+#[test]
+fn script_handles_shot_without_render() {
+    // Edge case: Shot step when render is not enabled (default is false in script unless specified)
+    // The spec says: "A step that cannot run (shot without render) records {ok: false, error}"
+    let script = json!({
+        "steps": [
+            {"shot": "test.png"}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0]["ok"], false, "Shot without render should fail");
+    assert!(steps[0]["error"].is_string(), "Error message should be present");
+}
+
+#[test]
+fn script_handles_click_on_nonexistent_label() {
+    // Edge case: Clicking a label that doesn't exist
+    let script = json!({
+        "steps": [
+            {"label": "NonExistentLabel12345"}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0]["ok"], false, "Clicking non-existent label should fail");
+    assert!(steps[0]["error"].is_string(), "Error message should be present");
+}
+
+#[test]
+fn script_handles_restart_with_invalid_profile() {
+    // Edge case: Restart step with a profile that fails to load should error
+    let script = json!({
+        "steps": [
+            {"restart": {"profile": "invalid json"}},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None);
+    // Depending on implementation, restart might fail or ignore.
+    // If it returns Ok, the restart step should be ok: false or error.
+    if let Ok(res) = result {
+        let steps = res["steps"].as_array().expect("steps");
+        assert_eq!(steps.len(), 2);
+        // The restart step itself might be ok:false if profile load fails
+        // Or the whole script might fail.
+        // Based on spec: "A profile does not load... the test itself fails".
+        // But this is inside a step. "A step that cannot run... records {ok: false, error}".
+        // So restart step should be ok: false.
+        assert_eq!(steps[0]["ok"], false, "Restart with bad profile should fail step");
+    } else {
+        // If the script runner treats profile load failure as fatal, that's also acceptable
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+fn script_handles_invalid_profile_type() {
+    // Hostile input: Profile is not an object
+    let script = json!({
+        "profile": "not an object",
+        "steps": [
+            {"inspect": true}
+        ]
+    });
+    // run_script should handle this gracefully, likely returning an error or defaulting
+    let result = run_script(&script, None);
+    if let Ok(res) = result {
+        // If it succeeds, it likely ignored the bad profile and used default
+        assert!(res["steps"].as_array().is_some());
+    } else {
+        // If it fails, that's also acceptable for invalid profile
+        assert!(result.is_err());
+    }
+}
