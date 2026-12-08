@@ -818,6 +818,18 @@ pub fn show(app: &mut crate::CadApp, ui: &mut egui::Ui) {
         (output, panels.focused_windows)
     };
     app.dock.specs = specs;
+    // Replace the content area rects for floating panels with their window rects, so ui.inspect
+    // reports the area the dock gave the panel (the window), not just its content area.
+    for window in &workspace.layout().floating {
+        let rect = window.rect;
+        for group in &window.column.groups {
+            for panel in &group.panels {
+                if let Some(entry) = app.dock.rects.iter_mut().find(|(shown, _)| *shown == *panel) {
+                    entry.1 = rect;
+                }
+            }
+        }
+    }
     // Keys typed in a floating panel's own OS window run the main window's shortcuts and command line; while one of that
     // window's widgets has the keyboard, only the keyboard zoom reads them. Files dropped on one open like files dropped
     // on the main window.
@@ -1260,6 +1272,8 @@ mod tests {
         }
 
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input.clone(), |ui| app.ui(ui));
+        output.textures_delta.clear();
         let mut output = ctx.run_ui(input, |ui| app.ui(ui));
         output.textures_delta.clear();
 
