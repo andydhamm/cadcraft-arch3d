@@ -4,7 +4,7 @@ mod ui_runner;
 use cadcraft_ui_egui::CadApp;
 use cadcraft_ui_egui::workspaces;
 use egui_kittest::Harness;
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn app() -> Harness<'static, CadApp> {
     ui_runner::build(None, ui_runner::Launch::None, true, [1600.0, 900.0], None)
