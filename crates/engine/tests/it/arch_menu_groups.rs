@@ -239,12 +239,11 @@ fn architecture_command_ids_aliases_and_params_are_unchanged() {
 
         let arch_count = arch_id_count.get(id).copied().unwrap_or_default();
         let full_registry_count = specs.iter().filter(|spec| spec.id == id).count();
-        if arch_count != 1 || full_registry_count != 1 {
-            eprintln!(
-                "REPORT: pinned Architecture id `{}` appears {} times in ARCH and {} times in the full registry; this needs review because command registration is not unique.",
-                id, arch_count, full_registry_count
-            );
-        }
+        assert!(
+            arch_count == 1 && full_registry_count == 1,
+            "pinned Architecture id `{}` appears {arch_count} times in ARCH and {full_registry_count} times in the full registry; command registration must be unique.",
+            id
+        );
     }
 
     let mut pinned_ids_sorted = PINNED_ARCH_IDS.to_vec();
@@ -346,5 +345,80 @@ fn pinned_list_is_sorted_unique_and_conventional() {
         for c in id.chars() {
             assert!(c.is_ascii_alphanumeric() || c == '.' || c == '_', "Pinned id `{}` contains invalid character `{:?}`.", id, c);
         }
+    }
+}
+
+/// The 14 group names themselves are a closed, well-formed constant: exactly fourteen,
+/// mutually distinct, non-empty, null-free, and each beginning with an uppercase letter.
+/// Pins the constant so a later edit that renames or merges two groups is caught.
+#[test]
+fn architecture_group_names_are_unique_and_well_formed() {
+    assert_eq!(GROUPS.len(), 14, "expected exactly 14 Architecture groups");
+
+    let unique: BTreeSet<&str> = GROUPS.iter().copied().collect();
+    assert_eq!(unique.len(), GROUPS.len(), "Architecture group names must be distinct");
+
+    for g in GROUPS {
+        assert!(!g.is_empty(), "an Architecture group name is empty");
+        assert!(!g.contains('\0'), "Architecture group name {:?} contains a null byte", g);
+        assert!(
+            g.chars().next().map_or(false, |c| c.is_ascii_uppercase()),
+            "Architecture group name {:?} does not begin with an uppercase letter",
+            g
+        );
+    }
+}
+
+/// Every Architecture menu path is structurally sound: every segment is non-blank and null-free,
+/// the path starts at the root, and no two consecutive segments share the same name (a
+/// degenerate "Walls > Walls" submenu). Checks the *registered* data, not just the `GROUPS`
+/// constant.
+#[test]
+fn architecture_menu_paths_have_no_degenerate_segments() {
+    for spec in command_specs() {
+        if spec.menu.first() != Some(&"Architecture") {
+            continue;
+        }
+        let menu = spec.menu;
+
+        assert!(!menu.is_empty(), "Architecture command {} has an empty menu path", spec.id);
+        assert_eq!(menu[0], "Architecture", "Architecture command {} path does not start at the root", spec.id);
+
+        for (i, seg) in menu.iter().enumerate() {
+            assert!(!seg.trim().is_empty(), "Architecture command {} has a blank menu segment {} ({:?})", spec.id, i, seg);
+            assert!(!seg.contains('\0'), "Architecture command {} menu segment {} has a null byte ({:?})", spec.id, i, seg);
+        }
+
+        // Consecutive equal segments would make an unreadable submenu (e.g. Walls > Walls).
+        for i in 1..menu.len() {
+            assert!(
+                menu[i] != menu[i - 1],
+                "Architecture command {} has two equal consecutive menu segments {:?} / {:?}",
+                spec.id,
+                menu[i - 1],
+                menu[i]
+            );
+        }
+    }
+}
+
+/// The registry is a stable static: two independent calls to `command_specs()` must return the
+/// same Architecture command set ("round-trip" / idempotence), and every Architecture id must
+/// be in the canonical lower-case AutoCAD form (cmd.rs: "Ids are AutoCAD command names in
+/// lower case") — a non-lowercase id would break case-insensitive `find_command` lookups.
+#[test]
+fn command_specs_is_stable_and_arch_ids_are_canonical() {
+    let mut a: Vec<String> = command_specs().iter().filter(|s| s.menu.first() == Some(&"Architecture")).map(|s| s.id.to_string()).collect();
+    let mut b: Vec<String> = command_specs().iter().filter(|s| s.menu.first() == Some(&"Architecture")).map(|s| s.id.to_string()).collect();
+    a.sort();
+    b.sort();
+    assert_eq!(a, b, "the Architecture command registry must be stable across calls to `command_specs()`");
+
+    for spec in command_specs() {
+        if spec.menu.first() != Some(&"Architecture") {
+            continue;
+        }
+        assert!(!spec.id.is_empty(), "Architecture command has an empty id");
+        assert!(spec.id == spec.id.to_ascii_lowercase(), "Architecture id {} is not in lower-case AutoCAD form", spec.id);
     }
 }
