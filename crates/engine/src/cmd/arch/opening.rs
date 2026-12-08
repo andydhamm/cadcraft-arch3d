@@ -173,7 +173,9 @@ impl Interactive for OpeningM {
     fn prompt(&self, _s: &Session) -> Prompt {
         // Stage 1: select a wall.
         if self.host.is_none() {
-            return Prompt::new("Select wall:", Accept::SELECT);
+            // A point, not a selection: walls are not entities to pick, so the session would turn
+            // a click into a selection window; the machine finds the wall under the point itself.
+            return Prompt::new("Select wall:", Accept::POINT);
         }
         // Stage 2: specify offset or params.
         if let Some(target) = self.num_target {

@@ -182,6 +182,9 @@ impl Interactive for WallM {
                     _ => Ok(Step::Continue),
                 }
             }
+            // The prompt takes Enter and its keywords: the command line sends them as these inputs.
+            Input::Enter => self.input(s, Input::Text(String::new())),
+            Input::Keyword(k) => self.input(s, Input::Text(k)),
             Input::Cancel => Ok(Step::Cancel),
             _ => Ok(Step::Continue),
         }
