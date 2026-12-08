@@ -372,7 +372,8 @@ mod menu_group_tests {
         let paths = kitchen_paths();
         assert!(!paths.is_empty(), "no kitchen-and-bath commands found");
         for (id, m) in &paths {
-            assert_eq!(m[1], "Kitchen and Bath", "command {id} has wrong group label {m[1]:?} at index 1");
+            let label = m[1];
+            assert_eq!(m[1], "Kitchen and Bath", "command {id} has wrong group label {label} at index 1");
         }
     }
 
@@ -419,7 +420,7 @@ mod menu_group_tests {
             assert!(actual_labels.iter().any(|l| *l == label), "missing direct label {label}");
         }
         for label in &actual_labels {
-            assert!(expected_labels.contains(*label), "unexpected direct label {label}");
+            assert!(expected_labels.contains(label), "unexpected direct label {label}");
         }
     }
 
@@ -435,7 +436,7 @@ mod menu_group_tests {
             assert!(actual_delete_labels.iter().any(|l| *l == label), "missing delete label {label}");
         }
         for label in &actual_delete_labels {
-            assert!(expected_delete_labels.contains(*label), "unexpected delete label {label}");
+            assert!(expected_delete_labels.contains(label), "unexpected delete label {label}");
         }
     }
 
@@ -449,6 +450,100 @@ mod menu_group_tests {
         assert!(paths.iter().all(|(_, m)| m.len() <= 4), "no command may be deeper than depth 4 (the Delete submenu)");
     }
 
+    /// Each of the 16 ids must resolve through `command_specs()` to a spec whose
+    /// `.menu` exactly matches the expected path. This round-trips the id → lookup → path
+    /// chain and would fail if any command were renamed or re-parented.
+    #[test]
+    fn kitchen_and_bath_each_id_resolves_via_command_specs_to_the_expected_path() {
+        let specs = command_specs();
+        const pairs: [(&str, &[&str]); 16] = [
+            ("cabinet", &["Architecture", "Kitchen and Bath", "Cabinet"]),
+            ("cabinet.edit", &["Architecture", "Kitchen and Bath", "Edit Cabinet"]),
+            ("cabinet.delete", &["Architecture", "Kitchen and Bath", "Delete", "Delete Cabinet"]),
+            ("fixture", &["Architecture", "Kitchen and Bath", "Fixture"]),
+            ("fixture.edit", &["Architecture", "Kitchen and Bath", "Edit Fixture"]),
+            ("fixture.delete", &["Architecture", "Kitchen and Bath", "Delete", "Delete Fixture"]),
+            ("fixture.types", &["Architecture", "Kitchen and Bath", "Fixture Types"]),
+            ("cabinet.fill", &["Architecture", "Kitchen and Bath", "Fill Cabinet Run"]),
+            ("cabinet.face", &["Architecture", "Kitchen and Bath", "Cabinet Face"]),
+            ("countertop", &["Architecture", "Kitchen and Bath", "Countertop"]),
+            ("countertop.detach", &["Architecture", "Kitchen and Bath", "Detach Countertop"]),
+            ("countertop.edit", &["Architecture", "Kitchen and Bath", "Edit Countertop"]),
+            ("countertop.delete", &["Architecture", "Kitchen and Bath", "Delete", "Delete Countertop"]),
+            ("backsplash", &["Architecture", "Kitchen and Bath", "Backsplash"]),
+            ("backsplash.edit", &["Architecture", "Kitchen and Bath", "Edit Backsplash"]),
+            ("backsplash.delete", &["Architecture", "Kitchen and Bath", "Delete", "Delete Backsplash"]),
+        ];
+        for (id, expected) in &pairs {
+            let spec = specs.iter().find(|c| c.id == *id).unwrap_or_else(|| {
+                panic!("command `{id}` is not in command_specs()");
+            });
+            let menu: Vec<&str> = spec.menu.iter().map(|m| *m).collect();
+            let want: Vec<&str> = expected.to_vec();
+            assert_eq!(menu, want, "menu path for {id} drifted: {menu:?} (expected {want:?})");
+        }
+        // No kitchen command is missing from the 16.
+        let found_ids: Vec<String> = specs
+            .iter()
+            .filter(|c| c.menu.get(0) == Some(&"Architecture") && c.menu.get(1) == Some(&"Kitchen and Bath"))
+            .map(|c| c.id.to_string())
+            .collect();
+        assert_eq!(found_ids.len(), 16, "found {len} kitchen commands, expected 16", len = found_ids.len());
+    }
+
+    /// Hostile guard: every path element must be non-empty, printable ASCII with no control
+    /// characters. Catches corrupted or accidental Unicode in menu labels.
+    #[test]
+    fn kitchen_and_bath_menu_path_elements_are_printable_ascii() {
+        let paths = kitchen_paths();
+        for (id, m) in &paths {
+            for (i, el) in m.iter().enumerate() {
+                assert!(!el.is_empty(), "command {id} path element {i} is empty");
+                assert!(
+                    el.chars().all(|c| c.is_ascii() && !c.is_control()),
+                    "command {id} path element {i} contains non-ASCII or control characters: {el:?}"
+                );
+            }
+        }
+    }
+
+    /// Invariant: the 12 direct and 4 delete command ids partition the 16 kitchen ids
+    /// (disjoint, complete). Catches if a command is accidentally re-categorised.
+    #[test]
+    fn kitchen_and_bath_direct_and_delete_partitions_the_group() {
+        let paths = kitchen_paths();
+        let all_ids: std::collections::HashSet<&str> = paths.iter().map(|(id, _)| id).collect();
+        const expected_all: [&str; 16] = [
+            "cabinet",
+            "cabinet.edit",
+            "cabinet.delete",
+            "fixture",
+            "fixture.edit",
+            "fixture.delete",
+            "fixture.types",
+            "cabinet.fill",
+            "cabinet.face",
+            "countertop",
+            "countertop.detach",
+            "countertop.edit",
+            "countertop.delete",
+            "backsplash",
+            "backsplash.edit",
+            "backsplash.delete",
+        ];
+        let expected_set: std::collections::HashSet<&str> = expected_all.iter().collect();
+        assert_eq!(all_ids, expected_set, "group ids drifted: {all_ids:?}");
+
+        let direct: std::collections::HashSet<&str> = paths.iter().filter(|(_, m)| m.len() == 3).map(|(id, _)| id).collect();
+        let deletes: std::collections::HashSet<&str> = paths.iter().filter(|(_, m)| m.len() == 4).map(|(id, _)| id).collect();
+
+        assert!(direct.is_disjoint(&deletes), "a command appears in both direct and delete sets");
+        let union: std::collections::HashSet<&str> = direct.union(&deletes).copied().collect();
+        assert_eq!(union, all_ids, "direct + delete union doesn't cover all 16: {union:?}");
+        assert_eq!(direct.len(), 12, "expected 12 direct commands, got {direct:len}");
+        assert_eq!(deletes.len(), 4, "expected 4 delete commands, got {deletes:len}");
+    }
+
     #[test]
     fn fill_undo_refill_is_a_round_trip() {
         let mut s = room();
@@ -456,8 +551,7 @@ mod menu_group_tests {
         let r1 = s.execute("cabinet.fill", &json!({"run": "cb1"})).unwrap();
         assert_eq!(r1["fillers"].as_array().unwrap().len(), 1, "{r1}");
         let n = undo_len(&s);
-        let r2 = s.execute("undo", &json!({})).unwrap();
-        assert!(r2.is_ok(), "{r2}");
+        s.execute("undo", &json!({})).unwrap();
         let count_after_undo = s.doc().unwrap().arch.cabinets.len();
         assert_eq!(count_after_undo, 3, "undo should restore exactly the original 3 cabinets");
         let r3 = s.execute("cabinet.fill", &json!({"run": "cb1"})).unwrap();
@@ -465,7 +559,7 @@ mod menu_group_tests {
         let refilled = s.doc().unwrap().arch.cabinets.len();
         assert_eq!(fillers.len(), 1, "refill should add one filler");
         assert_eq!(refilled, 4, "after refill we should be back to 4 cabinets");
-        assert_eq!(fillers, json!(["cb2"]), "the refilled filler keeps the same id");
+        assert_eq!(r3["fillers"], json!(["cb2"]), "the refilled filler keeps the same id");
         let before = count_after_undo;
         assert_eq!(before, 3);
         let _ = n;
@@ -765,8 +859,7 @@ mod tests {
         let r1 = s.execute("cabinet.fill", &json!({"run": "cb1"})).unwrap();
         assert_eq!(r1["fillers"].as_array().unwrap().len(), 1, "{r1}");
         let n = undo_len(&s);
-        let r2 = s.execute("undo", &json!({})).unwrap();
-        assert!(r2.is_ok(), "{r2}");
+        s.execute("undo", &json!({})).unwrap();
         let count_after_undo = s.doc().unwrap().arch.cabinets.len();
         assert_eq!(count_after_undo, 3, "undo should restore exactly the original 3 cabinets");
         let r3 = s.execute("cabinet.fill", &json!({"run": "cb1"})).unwrap();
@@ -774,7 +867,7 @@ mod tests {
         let refilled = s.doc().unwrap().arch.cabinets.len();
         assert_eq!(fillers.len(), 1, "refill should add one filler");
         assert_eq!(refilled, 4, "after refill we should be back to 4 cabinets");
-        assert_eq!(fillers, json!(["cb2"]), "the refilled filler keeps the same id");
+        assert_eq!(r3["fillers"], json!(["cb2"]), "the refilled filler keeps the same id");
         assert_eq!(undo_len(&s), n + 1, "undo removed 1 step, refill added 1, net change 0 from pre-undo state");
     }
 
