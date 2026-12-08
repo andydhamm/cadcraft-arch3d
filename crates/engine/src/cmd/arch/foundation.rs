@@ -25,13 +25,13 @@ const MAX_FOOTING_DEPTH: f64 = 5.0;
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("foundation", "Foundation", run_foundation)
-            .menu(&["Architecture", "Foundation"])
+            .menu(&["Architecture", "Foundation and Deck", "Foundation"])
             .params("{type: \"stem\" | \"slab\", footingDepth?: m (default 1.2), level?: name | index}"),
         CommandSpec::new("foundation.edit", "Edit Foundation", run_foundation_edit)
-            .menu(&["Architecture", "Edit Foundation"])
+            .menu(&["Architecture", "Foundation and Deck", "Edit Foundation"])
             .params("{id: \"fd0\", type?: \"stem\" | \"slab\", footingDepth?: m}"),
         CommandSpec::new("foundation.delete", "Delete Foundation", run_foundation_delete)
-            .menu(&["Architecture", "Delete Foundation"])
+            .menu(&["Architecture", "Foundation and Deck", "Delete Foundation"])
             .params("{id: \"fd0\"}"),
     ]
 }

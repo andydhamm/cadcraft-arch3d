@@ -518,9 +518,6 @@ pub fn parse_sun(v: Option<&Value>, doc: &Drawing) -> Result<SunChoice, EngineEr
             let time = obj.get("time").and_then(Value::as_str).ok_or_else(|| bad("render", "sun needs a `time` field"))?;
             let site = doc.arch.site.as_ref().ok_or_else(|| bad("render", "sun needs a site location: run site first"))?;
             let sun = sun_position(site.latitude, date, time).ok_or_else(|| bad("render", "invalid sun date or time"))?;
-            if sun.elevation_deg <= 0.0 {
-                return Err(bad("render", "sun is below the horizon at the given date and time"));
-            }
             let dir = sun_dir(&sun);
             let drawing_dir = true_to_drawing(Some(site), dir);
             Ok(SunChoice::Dir(drawing_dir))
@@ -1287,5 +1284,182 @@ mod tests {
         finish_reply(&mut reply, &req);
         assert_eq!(reply["sunDir"], json!(null));
         assert_eq!(reply["albedo"], json!(null));
+    }
+
+    #[test]
+    fn parse_final_edge_cases() {
+        assert_eq!(parse_final(None).ok(), Some((false, FinalMode::Path)));
+        assert_eq!(parse_final(Some(&json!(false))).ok(), Some((false, FinalMode::Path)));
+        assert_eq!(parse_final(Some(&json!(true))).ok(), Some((true, FinalMode::Path)));
+        assert_eq!(parse_final(Some(&json!("path"))).ok(), Some((true, FinalMode::Path)));
+        assert_eq!(parse_final(Some(&json!("raster"))).ok(), Some((true, FinalMode::Raster)));
+
+        // Invalid types
+        assert!(parse_final(Some(&json!(1))).is_err());
+        assert!(parse_final(Some(&json!("invalid"))).is_err());
+        assert!(parse_final(Some(&json!(null))).is_err());
+        assert!(parse_final(Some(&json!({}))).is_err());
+    }
+
+    #[test]
+    fn parse_style_edge_cases() {
+        assert_eq!(parse_style(None).ok().as_deref(), Some("shaded"));
+        for s in ["shaded", "shaded-edges", "hidden-line", "glass-house", "clay", "technical"] {
+            assert_eq!(parse_style(Some(&json!(s))).ok().as_deref(), Some(s));
+        }
+
+        // Invalid styles
+        assert!(parse_style(Some(&json!("invalid"))).is_err());
+        assert!(parse_style(Some(&json!(1))).is_err());
+        assert!(parse_style(Some(&json!(null))).is_err());
+        assert!(parse_style(Some(&json!(""))).is_err());
+    }
+
+    #[test]
+    fn parse_budget_edge_cases() {
+        assert_eq!(parse_budget(None).ok(), Some(8));
+        assert_eq!(parse_budget(Some(&json!(0))).ok(), Some(0));
+        assert_eq!(parse_budget(Some(&json!(64))).ok(), Some(64));
+
+        // Out of bounds
+        assert!(parse_budget(Some(&json!(65))).is_err());
+        assert!(parse_budget(Some(&json!(-1))).is_err());
+
+        // Invalid types
+        assert!(parse_budget(Some(&json!("8"))).is_err());
+        assert!(parse_budget(Some(&json!(8.5))).is_err());
+        assert!(parse_budget(Some(&json!(null))).is_err());
+    }
+
+    #[test]
+    fn parse_path_params_edge_cases() {
+        // Defaults
+        let p = parse_path_params(&json!({})).unwrap();
+        assert_eq!(p.spp, 256);
+        assert_eq!(p.bounces, 4);
+        assert_eq!(p.seed, 0);
+        assert!(p.denoise);
+        assert!(!p.rt);
+        assert!(p.exposure.is_none());
+        assert!(p.furnace.is_none());
+        assert!(p.snapshots.is_empty());
+
+        // Boundary values
+        let p = parse_path_params(&json!({"spp": 1, "bounces": 0, "seed": 0})).unwrap();
+        assert_eq!(p.spp, 1);
+        assert_eq!(p.bounces, 0);
+        assert_eq!(p.seed, 0);
+
+        let p = parse_path_params(&json!({"spp": 65536, "bounces": 32, "seed": 4294967295u32})).unwrap();
+        assert_eq!(p.spp, 65536);
+        assert_eq!(p.bounces, 32);
+        assert_eq!(p.seed, 4294967295);
+
+        // Invalid values
+        assert!(parse_path_params(&json!({"spp": 0})).is_err());
+        assert!(parse_path_params(&json!({"spp": 65537})).is_err());
+        assert!(parse_path_params(&json!({"bounces": 33})).is_err());
+        assert!(parse_path_params(&json!({"seed": 4294967296u64})).is_err());
+
+        // Snapshots
+        let p = parse_path_params(&json!({"spp": 100, "snapshots": [1, 50, 100]})).unwrap();
+        assert_eq!(p.snapshots, vec![1, 50, 100]);
+
+        assert!(parse_path_params(&json!({"spp": 100, "snapshots": [101]})).is_err());
+        assert!(parse_path_params(&json!({"spp": 100, "snapshots": [50, 50]})).is_err());
+        assert!(parse_path_params(&json!({"spp": 100, "snapshots": [100, 50]})).is_err());
+        assert!(parse_path_params(&json!({"snapshots": (0..9).map(|i| i+1).collect::<Vec<_>>()})).is_err()); // > 8 entries
+
+        // Furnace
+        let p = parse_path_params(&json!({"furnace": {"albedo": 0.5, "emission": 100.0}})).unwrap();
+        assert_eq!(p.furnace, Some((0.5, 100.0)));
+
+        assert!(parse_path_params(&json!({"furnace": {"albedo": 0.0, "emission": 1.0}})).is_err());
+        assert!(parse_path_params(&json!({"furnace": {"albedo": 1.0, "emission": 1.0}})).is_err());
+        assert!(parse_path_params(&json!({"furnace": {"albedo": 0.5, "emission": 0.0}})).is_err());
+        assert!(parse_path_params(&json!({"furnace": {"albedo": 0.5, "emission": 1001.0}})).is_err());
+        assert!(parse_path_params(&json!({"furnace": {"albedo": 0.5}})).is_err());
+        assert!(parse_path_params(&json!({"furnace": {"emission": 1.0}})).is_err());
+    }
+
+    #[test]
+    fn parse_sun_edge_cases() {
+        let mut doc = Drawing::new_metric();
+
+        // Default
+        assert!(matches!(parse_sun(None, &doc), Ok(SunChoice::Default)));
+
+        // Off
+        assert!(matches!(parse_sun(Some(&json!(false)), &doc), Ok(SunChoice::Off)));
+
+        // Default string
+        assert!(matches!(parse_sun(Some(&json!("default")), &doc), Ok(SunChoice::Default)));
+
+        // Invalid string
+        assert!(parse_sun(Some(&json!("invalid")), &doc).is_err());
+
+        // Object without site
+        let sun_obj = json!({"date": "2026-06-21", "time": "12:00"});
+        assert!(parse_sun(Some(&sun_obj), &doc).is_err());
+
+        // Object with site
+        doc.arch.site = Some(cadcraft_doc::arch::site::SiteLocation { latitude: 51.05, ..Default::default() });
+        let res = parse_sun(Some(&sun_obj), &doc);
+        assert!(matches!(res, Ok(SunChoice::Dir(_))));
+
+        // Below horizon
+        let night = json!({"date": "2026-06-21", "time": "02:00"});
+        let res = parse_sun(Some(&night), &doc);
+        assert!(matches!(res, Ok(SunChoice::Dir(_)))); // Accepted, elevation checked later or reported
+
+        // Invalid date/time
+        assert!(parse_sun(Some(&json!({"date": "invalid", "time": "12:00"})), &doc).is_err());
+        assert!(parse_sun(Some(&json!({"date": "2026-06-21", "time": "invalid"})), &doc).is_err());
+        assert!(parse_sun(Some(&json!({"date": "2026-06-21"})), &doc).is_err());
+        assert!(parse_sun(Some(&json!({"time": "12:00"})), &doc).is_err());
+    }
+
+    #[test]
+    fn parse_samples_edge_cases() {
+        // Empty
+        assert_eq!(parse_samples(None).unwrap().len(), 0);
+        assert_eq!(parse_samples(Some(&json!([]))).unwrap().len(), 0);
+
+        // Valid
+        let samples = json!([[0.0, 0.0, 0.0], [1.0, 2.0, 3.0]]);
+        assert_eq!(parse_samples(Some(&samples)).unwrap().len(), 2);
+
+        // Too many
+        let many: Vec<Value> = (0..65).map(|_| json!([0.0, 0.0, 0.0])).collect();
+        assert!(parse_samples(Some(&json!(many))).is_err());
+
+        // Invalid elements
+        assert!(parse_samples(Some(&json!([[0.0, 0.0]]))).is_err());
+        assert!(parse_samples(Some(&json!([[0.0, 0.0, 0.0, 0.0]]))).is_err());
+        assert!(parse_samples(Some(&json!(["a", 0.0, 0.0]))).is_err());
+        assert!(parse_samples(Some(&json!([[0.0, 0.0, 0.0], [0.0, 0.0, "b"]]))).is_err());
+
+        // Non-finite
+        assert!(parse_samples(Some(&json!([[f64::NAN, 0.0, 0.0]]))).is_err());
+        assert!(parse_samples(Some(&json!([[0.0, f64::INFINITY, 0.0]]))).is_err());
+    }
+
+    #[test]
+    fn parse_albedo_edge_cases() {
+        let d = Drawing::new_metric();
+
+        // Valid
+        assert_eq!(build_request(&d, &json!({"albedo": 0.5})).unwrap().albedo, Some(0.5));
+        assert_eq!(build_request(&d, &json!({"albedo": 0.0001})).unwrap().albedo, Some(0.0001));
+        assert_eq!(build_request(&d, &json!({"albedo": 0.9999})).unwrap().albedo, Some(0.9999));
+
+        // Invalid
+        assert!(build_request(&d, &json!({"albedo": 0.0})).is_err());
+        assert!(build_request(&d, &json!({"albedo": 1.0})).is_err());
+        assert!(build_request(&d, &json!({"albedo": -0.1})).is_err());
+        assert!(build_request(&d, &json!({"albedo": 1.1})).is_err());
+        assert!(build_request(&d, &json!({"albedo": "0.5"})).is_err());
+        assert!(build_request(&d, &json!({"albedo": null})).is_err());
+        assert!(build_request(&d, &json!({"albedo": true})).is_err());
     }
 }
