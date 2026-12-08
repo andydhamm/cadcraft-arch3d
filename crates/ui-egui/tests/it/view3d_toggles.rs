@@ -57,3 +57,69 @@ fn view_menu_and_status_bar_toggle_the_3d_view() {
     assert!(h.state().ui.show_three_d);
     assert!(h.state().ui.docking.layout().contains(&Panel::View3d));
 }
+
+#[test]
+fn show3d_command_is_registered_in_view_menu() {
+    let app = CadApp::new(Session::default(), Services::default());
+    let tree = menus::tree(&app);
+    let view_menu = tree.iter().find(|(m, _)| m == "View").map(|(_, e)| e).unwrap();
+
+    // Check that ui.show3d is present and enabled
+    let item = view_menu.iter().find(|e| matches!(e, menus::Entry::Item { id, .. } if id == "ui.show3d"));
+    assert!(item.is_some(), "ui.show3d should be in the View menu");
+
+    if let Some(menus::Entry::Item { label, enabled, .. }) = item {
+        assert_eq!(label, "3D View");
+        assert!(enabled, "ui.show3d should be enabled");
+    } else {
+        panic!("ui.show3d should be an Item");
+    }
+}
+
+#[test]
+fn show3d_toggle_syncs_state_and_docking() {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.run("rectang", json!({"p1":[30,30],"p2":[170,110]})).unwrap();
+
+    // Initially off
+    assert!(!app.ui.show_three_d);
+    assert!(!app.ui.docking.layout().contains(&Panel::View3d));
+
+    // Turn on via command
+    let r = app.run("ui.show3d", json!({})).unwrap();
+    assert_eq!(r.get("showThreeD").and_then(serde_json::Value::as_bool), Some(true));
+    assert!(app.ui.show_three_d);
+    assert!(app.ui.docking.layout().contains(&Panel::View3d));
+
+    // Turn off via command
+    let r = app.run("ui.show3d", json!({})).unwrap();
+    assert_eq!(r.get("showThreeD").and_then(serde_json::Value::as_bool), Some(false));
+    assert!(!app.ui.show_three_d);
+    assert!(!app.ui.docking.layout().contains(&Panel::View3d));
+}
+
+#[test]
+fn show3d_explicit_on_off_params() {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.run("rectang", json!({"p1":[30,30],"p2":[170,110]})).unwrap();
+
+    // Explicitly turn on
+    let r = app.run("ui.show3d", json!({"on": true})).unwrap();
+    assert_eq!(r.get("showThreeD").and_then(serde_json::Value::as_bool), Some(true));
+    assert!(app.ui.show_three_d);
+
+    // Explicitly turn on again (idempotent)
+    let r = app.run("ui.show3d", json!({"on": true})).unwrap();
+    assert_eq!(r.get("showThreeD").and_then(serde_json::Value::as_bool), Some(true));
+    assert!(app.ui.show_three_d);
+
+    // Explicitly turn off
+    let r = app.run("ui.show3d", json!({"on": false})).unwrap();
+    assert_eq!(r.get("showThreeD").and_then(serde_json::Value::as_bool), Some(false));
+    assert!(!app.ui.show_three_d);
+
+    // Explicitly turn off again (idempotent)
+    let r = app.run("ui.show3d", json!({"on": false})).unwrap();
+    assert_eq!(r.get("showThreeD").and_then(serde_json::Value::as_bool), Some(false));
+    assert!(!app.ui.show_three_d);
+}
