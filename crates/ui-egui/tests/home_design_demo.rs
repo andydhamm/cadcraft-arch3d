@@ -157,13 +157,13 @@ fn demo_script_step_sequence() {
             if s.get("shot").is_some() {
                 "shot".to_string()
             } else if s.get("label").is_some() {
-                format!("label:{}", s["label"])
+                format!("label:{}", s["label"].as_str().unwrap_or(""))
             } else if s.get("run").is_some() {
-                format!("run:{}", s["run"])
+                format!("run:{}", s["run"].as_str().unwrap_or(""))
             } else if s.get("click").is_some() {
                 "click".to_string()
             } else if s.get("control").is_some() {
-                format!("control:{}", s["control"])
+                format!("control:{}", s["control"].as_str().unwrap_or(""))
             } else if s.get("inspect").is_some() {
                 "inspect".to_string()
             } else {
@@ -316,4 +316,79 @@ fn demo_script_shot_filenames_unique() {
     names.sort();
     names.dedup();
     assert_eq!(names.len(), total, "all shot filenames are unique");
+}
+
+#[test]
+fn demo_script_zoom_command() {
+    let text = std::fs::read_to_string(SCRIPT).expect("the demo script is readable");
+    let script: Value = serde_json::from_str(&text).expect("the demo script is JSON");
+    let steps = script["steps"].as_array().expect("steps is an array");
+
+    // Find the zoom command
+    let zoom = steps.iter().find(|s| s["run"] == "zoom").expect("script has a zoom command");
+    let params = &zoom["params"];
+    assert_eq!(params["mode"], "center", "zoom mode is center");
+    assert_eq!(params["center"], [6.0, 4.5], "zoom center is [6.0, 4.5]");
+    assert_eq!(params["height"], 12.0, "zoom height is 12.0");
+}
+
+#[test]
+fn demo_script_library_place_command() {
+    let text = std::fs::read_to_string(SCRIPT).expect("the demo script is readable");
+    let script: Value = serde_json::from_str(&text).expect("the demo script is JSON");
+    let steps = script["steps"].as_array().expect("steps is an array");
+
+    // Find the library.place command
+    let place = steps.iter().find(|s| s["run"] == "library.place").expect("script has a library.place command");
+    let params = &place["params"];
+    assert_eq!(params["item"], "sofa-futon", "placed item is sofa-futon");
+    assert_eq!(params["at"], [5.8, 4.8], "placed at [5.8, 4.8]");
+}
+
+#[test]
+fn demo_script_workspace_commands() {
+    let text = std::fs::read_to_string(SCRIPT).expect("the demo script is readable");
+    let script: Value = serde_json::from_str(&text).expect("the demo script is JSON");
+    let steps = script["steps"].as_array().expect("steps is an array");
+
+    // Find all workspace commands
+    let workspace_cmds: Vec<&Value> = steps.iter().filter(|s| s["run"] == "workspace").collect();
+    assert_eq!(workspace_cmds.len(), 2, "script has 2 workspace commands");
+
+    // First switches to Drafting
+    assert_eq!(workspace_cmds[0]["params"]["name"], "Drafting", "first workspace is Drafting");
+    // Second switches back to Home Design
+    assert_eq!(workspace_cmds[1]["params"]["name"], "Home Design", "second workspace is Home Design");
+}
+
+#[test]
+fn demo_script_click_coordinates_valid() {
+    let text = std::fs::read_to_string(SCRIPT).expect("the demo script is readable");
+    let script: Value = serde_json::from_str(&text).expect("the demo script is JSON");
+    let steps = script["steps"].as_array().expect("steps is an array");
+    let size = script["size"].as_array().expect("size is an array");
+    let width = size[0].as_u64().expect("width is a number");
+    let height = size[1].as_u64().expect("height is a number");
+
+    // All click coordinates must be within the window bounds
+    for s in steps {
+        if let Some(coords) = s.get("click").and_then(Value::as_array) {
+            assert_eq!(coords.len(), 2, "click has two coordinates");
+            let x = coords[0].as_f64().expect("x is a number");
+            let y = coords[1].as_f64().expect("y is a number");
+            assert!(x >= 0.0 && x <= width as f64, "click x {x} is within width {width}");
+            assert!(y >= 0.0 && y <= height as f64, "click y {y} is within height {height}");
+        }
+    }
+}
+
+#[test]
+fn demo_script_shot_count() {
+    let text = std::fs::read_to_string(SCRIPT).expect("the demo script is readable");
+    let script: Value = serde_json::from_str(&text).expect("the demo script is JSON");
+    let steps = script["steps"].as_array().expect("steps is an array");
+
+    let shot_count = steps.iter().filter(|s| s.get("shot").is_some()).count();
+    // The script takes 9 shots in the main sequence
+    assert_eq!(shot_count, 9, "script has 9 shots in main sequence");
 }
