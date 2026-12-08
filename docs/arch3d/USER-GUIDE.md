@@ -4,6 +4,41 @@ arch3d turns a plan into a building: walls, doors, windows, rooms and roofs live
 model, the elevations, the sections and the sheets are built from them. This guide walks through the 3D views
 (phase 6) and the drawings made from the model (phase 7).
 
+## Home Design workspace
+
+On a first run, Home Design opens with the tool sets on the left, the plan and the 3D view side by side in the
+middle, and the Library and Properties panes on the right. The plan area is the working canvas; the 3D panel
+shows the live 3D scene for the same model. The start page offers New Home Plan, Open and Sample House.
+
+The Architecture tool set is organized into twelve groups, in house-drawing order:
+
+| Group | What it holds |
+| --- | --- |
+| Walls | wall placement, wall splits, wall detection and related wall adjustments. |
+| Doors and Windows | doors, windows, garage doors and opening edits. |
+| Rooms and Levels | rooms, room detection, room labels, levels and level display. |
+| Stairs and Railings | stairs, railings and their related details. |
+| Roof and Ceilings | roof tools, ceiling tools and roof-related edits. |
+| Foundation and Deck | foundations, decks and their framing. |
+| Kitchen and Bath | cabinets, countertops, fixtures and cabinet fills. |
+| Electrical and Lighting | light fixtures, outlets, switches, light sets and electrical connections. |
+| Site and Terrain | site location, terrain, plants and terrain operations. |
+| Dimensions and Schedules | automatic dimensions, driven dimensions, plan views and schedules. |
+| Views and Sheets | elevations, sections, cameras, 3D view, walkthrough and sheet tools. |
+| Render | render commands, look controls and sun studies. |
+
+The Architecture menu follows the same groups, then adds Library and Detect. The 3D view is also a panel that can
+be shown or hidden through View > 3D View, and the command is `ui.show3d`.
+
+To switch between workspaces, use the status bar switcher or run the workspace command directly:
+
+`workspace {"name": "Drafting"}`
+
+`workspace {"name": "Home Design"}`
+
+Each workspace keeps its own layout. Reset Layout resets the active workspace only; it does not reset the other
+workspace. Drafting is the same interface as before Home Design was added.
+
 Every example below is a shell block you can paste into a terminal at the repository root. Each block is
 self-contained: it builds the house it needs and writes its outputs (DXF, PNG, PDF) to the current directory.
 The command-line form is always the same:
