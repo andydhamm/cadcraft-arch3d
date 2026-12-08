@@ -54,23 +54,25 @@ pub fn specs() -> Vec<CommandSpec> {
         };
     }
     vec![
-        CommandSpec::new("sheet", "Sheet", run_sheet).menu(&["Architecture", "Sheet"]).params(concat!(
+        CommandSpec::new("sheet", "Sheet", run_sheet).menu(&["Architecture", "Views and Sheets", "Sheet"]).params(concat!(
             "{name, number?, title?, size?: paper (default \"ARCH D\"), landscape?: bool, views: [",
             view!(),
             "]}"
         )),
-        CommandSpec::new("sheet.edit", "Edit Sheet", run_edit).menu(&["Architecture", "Edit Sheet"]).params(concat!(
+        CommandSpec::new("sheet.edit", "Edit Sheet", run_edit).menu(&["Architecture", "Views and Sheets", "Edit Sheet"]).params(concat!(
             "{name, rename?, number?, title?, add?: [",
             view!(),
             "], remove?: [view number], order?: index}"
         )),
-        CommandSpec::new("sheet.delete", "Delete Sheet", run_delete).menu(&["Architecture", "Delete Sheet"]).params("{name}"),
-        CommandSpec::new("sheet.list", "List Sheets", run_list).menu(&["Architecture", "List Sheets"]).noundo().params("{}"),
+        CommandSpec::new("sheet.delete", "Delete Sheet", run_delete).menu(&["Architecture", "Views and Sheets", "Delete Sheet"]).params("{name}"),
+        CommandSpec::new("sheet.list", "List Sheets", run_list).menu(&["Architecture", "Views and Sheets", "List Sheets"]).noundo().params("{}"),
         CommandSpec::new("sheet.open", "Open Sheet", run_open)
-            .menu(&["Architecture", "Open Sheet"])
+            .menu(&["Architecture", "Views and Sheets", "Open Sheet"])
             .noundo()
             .params("{name} | {view: \"v<n>\" | view name}"),
-        CommandSpec::new("sheetset", "Sheet Set", run_sheetset).menu(&["Architecture", "Sheet Set"]).params("{project?: string, date?: string}"),
+        CommandSpec::new("sheetset", "Sheet Set", run_sheetset)
+            .menu(&["Architecture", "Views and Sheets", "Sheet Set"])
+            .params("{project?: string, date?: string}"),
     ]
 }
 
