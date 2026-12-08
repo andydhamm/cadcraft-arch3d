@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-08 09:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 09:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 84 of 87 segments merged · 2 of 9 acceptance checks**
 
@@ -33,16 +33,16 @@ Updated 2026-12-08 09:15 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 16.6 h so far · expected done Dec 08 10:27–Dec 08 22:10 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 16.9 h so far · expected done Dec 08 10:42–Dec 08 22:25 UTC |
 
 ## Phase 23 segments
 
-84 merged, 2 abandoned, 2 replaced, 2 working, 1 queued
+84 merged, 2 abandoned, 2 replaced, 1 merging, 1 queued, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p23-web` | The web app starts in Home Design and keeps the workspace | working | mai-flash-esc |
-| `upstream-sync-5b5b5c9b6` | merge upstream upstream/main up to 5b5b5c9b6 (38 commits) | working | bonsai-a |
+| `p23-web` | The web app starts in Home Design and keeps the workspace | merging | mai-flash-esc |
+| `upstream-sync-5b5b5c9b6` | merge upstream upstream/main up to 5b5b5c9b6 (38 commits) | gate | bonsai-a |
 
 ## Recent merges
 
@@ -65,7 +65,7 @@ Updated 2026-12-08 09:15 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1547 |
+| bonsai-a | bonsai2-27b | gate | 1547 |
 | bonsai-b | bonsai2-27b | gate | 1481 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
@@ -77,6 +77,6 @@ Updated 2026-12-08 09:15 UTC. This page and the card in the README are regenerat
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 142 |
 | mai-flash-b | mai-code-1.1-flash | idle | 91 |
-| mai-flash-esc | mai-code-1.1-flash | agent | 183 |
+| mai-flash-esc | mai-code-1.1-flash | idle | 184 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1379 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 774 |
