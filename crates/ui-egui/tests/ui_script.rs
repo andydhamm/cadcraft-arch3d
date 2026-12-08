@@ -290,7 +290,7 @@ fn web_first_run_starts_in_home_design() {
         ]
     });
     let result = run_script(&script, None).expect("the script runs");
-    let workspace = result["steps"][0]["reply"]["workspaceView"];
+    let workspace = result["steps"][0]["reply"]["workspaceView"].clone();
     assert_eq!(workspace, "homeDesign", "first run starts in Home Design: {}", result["steps"][0]);
 }
 
@@ -328,6 +328,6 @@ fn web_layout_saved_before_workspaces_becomes_drafting() {
         ]
     });
     let result = run_script(&script, None).expect("the script runs");
-    let workspace = result["steps"][0]["reply"]["workspaceView"];
+    let workspace = result["steps"][0]["reply"]["workspaceView"].clone();
     assert_eq!(workspace, "homeDesign", "pre-workspace layout starts in Home Design: {}", result["steps"][0]);
 }
