@@ -49,24 +49,23 @@ enum NumTarget {
     Height,
 }
 
-/// Interactive `WALL` machine: collects points for wall segments with
-/// `Type`/`Thickness`/`Height`/`Close` keyword support.
+/// Interactive `WALL` machine: creates a wall segment as soon as the second point is clicked.
 ///
-/// The machine delegates to the JSON `wall` command on finish so there is
-/// exactly one implementation path and one undo step.
+/// The machine delegates to the JSON `wall` command for each segment so there is
+/// exactly one implementation path. Each segment is its own undo step.
 pub struct WallM {
     pts: Vec<Vec2>,
     base: Option<Vec2>,
     thickness: Option<f64>,
     height: Option<f64>,
     exterior: bool,
-    closed: bool,
     num_target: Option<NumTarget>,
+    committed: usize,
 }
 
 impl Default for WallM {
     fn default() -> Self {
-        Self { pts: Vec::new(), base: None, thickness: None, height: None, exterior: true, closed: false, num_target: None }
+        Self { pts: Vec::new(), base: None, thickness: None, height: None, exterior: true, num_target: None, committed: 0 }
     }
 }
 
@@ -138,20 +137,24 @@ impl Interactive for WallM {
                 if !pt.is_finite() {
                     return Ok(Step::Continue);
                 }
-                if self.pts.len() < super::MAX_WALLS {
+
+                if let Some(last) = self.base {
+                    // We have a previous point, try to create a segment immediately.
+                    self.commit_segment(s, last, pt)
+                } else {
+                    // First point.
                     self.pts.push(pt);
+                    self.base = Some(pt);
+                    Ok(Step::Continue)
                 }
-                self.base = Some(pt);
-                Ok(Step::Continue)
             }
             Input::Text(txt) => {
                 if self.num_target.is_some() {
                     return self.parse_number(&txt);
                 }
                 if txt.trim().is_empty() {
-                    if self.pts.len() >= 2 {
-                        let params = self.build_params();
-                        return s.execute("wall", &params).map(|_| Step::Done);
+                    if self.committed > 0 {
+                        return Ok(Step::Done);
                     }
                     return Ok(Step::Continue);
                 }
@@ -171,10 +174,19 @@ impl Interactive for WallM {
                         Ok(Step::Continue)
                     }
                     "close" => {
-                        self.closed = true;
-                        if self.pts.len() >= 2 {
-                            let params = self.build_params();
-                            s.execute("wall", &params).map(|_| Step::Done)
+                        if self.committed >= 2 && self.pts.len() >= 2 {
+                            let first = self.pts[0];
+                            let last = self.base.unwrap_or(first);
+                            let dist = last.dist(first);
+                            if dist >= MIN_WALL_LENGTH {
+                                let step = self.commit_segment(s, last, first)?;
+                                if matches!(step, Step::Continue) {
+                                    return Ok(Step::Done);
+                                }
+                                return Ok(step);
+                            } else {
+                                return Ok(Step::Done);
+                            }
                         } else {
                             Ok(Step::Continue)
                         }
@@ -192,14 +204,12 @@ impl Interactive for WallM {
 }
 
 impl WallM {
-    /// Build the JSON parameter object that the JSON `wall` command accepts.
-    /// `thickness` and `height` are included only when the user set them.
-    fn build_params(&self) -> Value {
-        let points: Vec<Value> = self.pts.iter().map(|p| json!([p.x, p.y])).collect();
+    /// Build the JSON parameter object for a single wall segment.
+    fn segment_params(&self, start: Vec2, end: Vec2) -> Value {
         let mut map = serde_json::Map::new();
-        map.insert("points".to_string(), json!(points));
+        map.insert("points".to_string(), json!([[start.x, start.y], [end.x, end.y]]));
         map.insert("exterior".to_string(), json!(self.exterior));
-        map.insert("closed".to_string(), json!(self.closed));
+        map.insert("closed".to_string(), json!(false));
         if let Some(t) = self.thickness {
             map.insert("thickness".to_string(), json!(t));
         }
@@ -207,6 +217,27 @@ impl WallM {
             map.insert("height".to_string(), json!(h));
         }
         Value::Object(map)
+    }
+
+    /// Attempt to commit a wall segment from `last` to `pt`.
+    /// Returns `Ok(Step::Continue)` if successful or if the segment was refused
+    /// (the machine stays alive at `last`).
+    fn commit_segment(&mut self, s: &mut Session, last: Vec2, pt: Vec2) -> Result<Step> {
+        if self.committed >= super::MAX_WALLS {
+            return Ok(Step::Continue);
+        }
+        let dist = last.dist(pt);
+        if dist < MIN_WALL_LENGTH {
+            return Ok(Step::Continue);
+        }
+        let params = self.segment_params(last, pt);
+        if s.execute("wall", &params).is_err() {
+            return Ok(Step::Continue);
+        }
+        self.committed += 1;
+        self.base = Some(pt);
+        self.pts.push(pt);
+        Ok(Step::Continue)
     }
 
     /// Parse `txt` as the number requested by `num_target`.
@@ -751,6 +782,89 @@ mod tests {
     }
 
     #[test]
+    fn wall_tool_makes_a_wall_at_the_second_point() {
+        let mut s = new_session_with_level();
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 0);
+        s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+        assert_eq!(s.doc().unwrap().arch.walls[0].start, Vec2::new(0.0, 0.0));
+        assert_eq!(s.doc().unwrap().arch.walls[0].end, Vec2::new(1.0, 0.0));
+    }
+
+    #[test]
+    fn wall_tool_close_adds_the_closing_wall_and_matches_the_json_form() {
+        let mut s = new_session_with_level();
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(4.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+        s.input(Input::Point(Vec2::new(4.0, 3.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
+        s.input(Input::Text("close".to_string()).into()).unwrap();
+
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.walls.len(), 3);
+
+        // Compare with JSON form
+        let mut s2 = new_session_with_level();
+        let p = json!({
+            "points": [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 0.0]],
+        });
+        s2.execute("wall", &p).unwrap();
+        let d2 = s2.doc().unwrap();
+        assert_eq!(d2.arch.walls.len(), 3);
+
+        for i in 0..3 {
+            assert_eq!(d.arch.walls[i].start, d2.arch.walls[i].start);
+            assert_eq!(d.arch.walls[i].end, d2.arch.walls[i].end);
+        }
+    }
+
+    #[test]
+    fn wall_tool_cancel_keeps_committed_walls() {
+        let mut s = new_session_with_level();
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(2.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+
+        s.input(Input::Cancel).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+    }
+
+    #[test]
+    fn wall_tool_ignores_a_zero_length_segment() {
+        let mut s = new_session_with_level();
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 0);
+
+        s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+    }
+
+    #[test]
+    fn wall_tool_each_segment_is_one_undo_step() {
+        let mut s = new_session_with_level();
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+        s.input(Input::Point(Vec2::new(2.0, 0.0))).unwrap();
+
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
+
+        s.undo().unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+
+        s.undo().unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 0);
+    }
+
+    #[test]
     fn hostile_wall_params_never_panic() {
         let mut s = new_session_with_level();
 
@@ -1031,8 +1145,13 @@ mod tests {
         let mut s = new_session_with_level();
         s.start("wall").unwrap();
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        // Second point creates the first wall immediately
         s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+        // Third point creates the second wall immediately
         s.input(Input::Point(Vec2::new(3.0, 3.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
+        // Enter finishes
         s.input(Input::Text("".to_string()).into()).unwrap();
         let d = s.doc().unwrap();
         assert_eq!(d.arch.walls.len(), 2);
@@ -1043,15 +1162,20 @@ mod tests {
         let mut s = new_session_with_level();
         s.start("wall").unwrap();
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        // Second point creates wall immediately
         s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+
         // Trigger the thickness prompt
         s.input(Input::Text("Thickness".to_string()).into()).unwrap();
         // Submit zero, which must be rejected (re-prompt, not finish)
         s.input(Input::Text("0".to_string()).into()).unwrap();
-        // The wall has not been created yet because we never finished.
-        assert_eq!(s.doc().unwrap().arch.walls.len(), 0);
-        // Now submit a valid value and finish
+        // Wall count unchanged
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+
+        // Now submit a valid value
         s.input(Input::Text("4.0".to_string()).into()).unwrap();
+        // Finish
         s.input(Input::Text("".to_string()).into()).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
     }
@@ -1061,14 +1185,26 @@ mod tests {
         let mut s = new_session_with_level();
         s.start("wall").unwrap();
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        // Create first wall (exterior)
         s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
-        // Default exterior = true; toggle to interior
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+        assert!(s.doc().unwrap().arch.walls[0].exterior);
+
+        // Toggle to interior
         s.input(Input::Text("type".to_string()).into()).unwrap();
+
+        // Create second wall (interior)
+        s.input(Input::Point(Vec2::new(6.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
+
+        // Finish
         s.input(Input::Text("".to_string()).into()).unwrap();
+
         let d = s.doc().unwrap();
-        assert_eq!(d.arch.walls.len(), 1);
-        assert!(!d.arch.walls[0].exterior);
-        assert_eq!(d.arch.walls[0].wall_type, "interior".to_string());
+        assert_eq!(d.arch.walls.len(), 2);
+        assert!(d.arch.walls[0].exterior);
+        assert!(!d.arch.walls[1].exterior);
+        assert_eq!(d.arch.walls[1].wall_type, "interior".to_string());
     }
 
     #[test]
@@ -1078,7 +1214,7 @@ mod tests {
         let before_rev = s.doc().unwrap().arch_revision;
         s.start("wall").unwrap();
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
-        s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+        // No wall created yet
         s.input(Input::Cancel).unwrap();
         let d = s.doc().unwrap();
         assert_eq!(d.arch.walls.len(), before);
@@ -1093,8 +1229,12 @@ mod tests {
         // Enter with only one point: must not finish.
         s.input(Input::Text("".to_string()).into()).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 0);
-        // Add a second point and now finish.
+
+        // Add a second point: creates wall immediately.
         s.input(Input::Point(Vec2::new(4.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+
+        // Enter finishes.
         s.input(Input::Text("".to_string()).into()).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
     }
@@ -1104,9 +1244,11 @@ mod tests {
         let mut s = new_session_with_level();
         s.start("wall").unwrap();
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
-        s.input(Input::Point(Vec2::new(4.0, 0.0))).unwrap();
-        s.input(Input::Point(Vec2::new(4.0, 3.0))).unwrap();
-        s.input(Input::Text("close".to_string()).into()).unwrap();
+        s.input(Input::Point(Vec2::new(4.0, 0.0))).unwrap(); // Wall 1
+        s.input(Input::Point(Vec2::new(4.0, 3.0))).unwrap(); // Wall 2
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
+
+        s.input(Input::Text("close".to_string()).into()).unwrap(); // Wall 3 (closing)
         let d = s.doc().unwrap();
         assert_eq!(d.arch.walls.len(), 3);
         assert_eq!(d.arch.walls[2].start, Vec2::new(4.0, 3.0));
@@ -1118,13 +1260,28 @@ mod tests {
         let mut s = new_session_with_level();
         s.start("wall").unwrap();
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
-        // Close with only one point: the command needs at least 2 points to finish.
+        // Close with only one point: the command needs at least 2 segments (3 points) to close properly?
+        // Spec: "with at least two committed segments and the first point at least MIN_WALL_LENGTH from the last".
+        // Here committed=0.
         s.input(Input::Text("close".to_string()).into()).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 0, "close with one point must not finish");
-        // Add a second point and close again.
+
+        // Add a second point (1 segment committed).
         s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+
+        // Close with 1 segment: needs >= 2 segments. So it should not close/finish?
+        // Spec: "otherwise Step::Continue".
         s.input(Input::Text("close".to_string()).into()).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+
+        // Add third point (2 segments committed).
+        s.input(Input::Point(Vec2::new(3.0, 3.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
+
+        // Close now.
+        s.input(Input::Text("close".to_string()).into()).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 3);
     }
 
     #[test]
@@ -1132,13 +1289,20 @@ mod tests {
         let mut s = new_session_with_level();
         s.start("wall").unwrap();
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
-        s.input(Input::Point(Vec2::new(4.0, 0.0))).unwrap();
-        s.input(Input::Point(Vec2::new(4.0, 3.0))).unwrap();
-        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
-        // The last point equals the first; the wall is already closed.
+        s.input(Input::Point(Vec2::new(4.0, 0.0))).unwrap(); // W1
+        s.input(Input::Point(Vec2::new(4.0, 3.0))).unwrap(); // W2
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap(); // W3 (closing manually by clicking start)
+
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 3);
+
+        // Now Close keyword.
+        // committed is 3. First point (0,0). Last point (0,0).
+        // dist < MIN_WALL_LENGTH.
+        // Spec: "otherwise Step::Continue".
         s.input(Input::Text("close".to_string()).into()).unwrap();
+
         let d = s.doc().unwrap();
-        // Should create 3 walls (the closing segment is not added when already closed).
+        // Should still be 3 walls.
         assert_eq!(d.arch.walls.len(), 3);
         assert_eq!(d.arch.walls[2].start, Vec2::new(4.0, 3.0));
         assert_eq!(d.arch.walls[2].end, Vec2::new(0.0, 0.0));
@@ -1151,10 +1315,13 @@ mod tests {
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
         // A NaN point is rejected by the machine (re-prompt).
         s.input(Input::Point(Vec2::new(f64::NAN, 0.0))).unwrap();
+        // Valid point creates wall.
         s.input(Input::Point(Vec2::new(4.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+
         s.input(Input::Text("close".to_string()).into()).unwrap();
         let d = s.doc().unwrap();
-        // Only 2 valid points were collected, so close creates 1 wall.
+        // Close requires >= 2 segments. We have 1. So it continues.
         assert_eq!(d.arch.walls.len(), 1);
         assert_eq!(d.arch.walls[0].start, Vec2::new(0.0, 0.0));
         assert_eq!(d.arch.walls[0].end, Vec2::new(4.0, 0.0));
@@ -1165,9 +1332,11 @@ mod tests {
         let mut s = new_session_with_level();
         s.start("wall").unwrap();
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
-        s.input(Input::Point(Vec2::new(1e15, 0.0))).unwrap();
-        s.input(Input::Point(Vec2::new(1e15, 1e15))).unwrap();
-        s.input(Input::Text("close".to_string()).into()).unwrap();
+        s.input(Input::Point(Vec2::new(1e15, 0.0))).unwrap(); // W1
+        s.input(Input::Point(Vec2::new(1e15, 1e15))).unwrap(); // W2
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
+
+        s.input(Input::Text("close".to_string()).into()).unwrap(); // W3
         let d = s.doc().unwrap();
         assert_eq!(d.arch.walls.len(), 3);
         assert_eq!(d.arch.walls[2].start, Vec2::new(1e15, 1e15));
@@ -1611,17 +1780,25 @@ mod tests {
         let mut s = new_session_with_level();
         s.start("wall").unwrap();
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        // Create first wall with default height
         s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+        assert!((s.doc().unwrap().arch.walls[0].height - 2.7).abs() < 1e-9);
+
         // Trigger the height prompt
         s.input(Input::Text("Height".to_string()).into()).unwrap();
         // Submit a height value
         s.input(Input::Text("3.5".to_string()).into()).unwrap();
+
+        // Create second wall with new height
+        s.input(Input::Point(Vec2::new(6.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
+        assert!((s.doc().unwrap().arch.walls[1].height - 3.5).abs() < 1e-9);
+
         // Finish
         s.input(Input::Text("".to_string()).into()).unwrap();
         let d = s.doc().unwrap();
-        assert_eq!(d.arch.walls.len(), 1);
-        // Height should be 3.5, not the default 2.7
-        assert!((d.arch.walls[0].height - 3.5).abs() < 1e-9);
+        assert_eq!(d.arch.walls.len(), 2);
     }
 
     #[test]
@@ -1629,19 +1806,31 @@ mod tests {
         let mut s = new_session_with_level();
         s.start("wall").unwrap();
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        // Create first wall (exterior, default thickness)
         s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+
         // Set thickness
         s.input(Input::Text("Thickness".to_string()).into()).unwrap();
         s.input(Input::Text("0.3".to_string()).into()).unwrap();
+
         // Toggle type to interior (should reset thickness)
         s.input(Input::Text("Type".to_string()).into()).unwrap();
+
+        // Create second wall (interior, default thickness)
+        s.input(Input::Point(Vec2::new(6.0, 0.0))).unwrap();
+
         // Finish
         s.input(Input::Text("".to_string()).into()).unwrap();
         let d = s.doc().unwrap();
-        assert_eq!(d.arch.walls.len(), 1);
-        assert!(!d.arch.walls[0].exterior);
-        // Thickness should be the interior default, not 0.3
-        assert_eq!(d.arch.walls[0].thickness, super::super::DEFAULT_INT_THICKNESS);
+        assert_eq!(d.arch.walls.len(), 2);
+
+        // First wall: exterior, default thickness
+        assert!(d.arch.walls[0].exterior);
+        assert_eq!(d.arch.walls[0].thickness, super::super::DEFAULT_EXT_THICKNESS);
+
+        // Second wall: interior, default thickness (reset from 0.3)
+        assert!(!d.arch.walls[1].exterior);
+        assert_eq!(d.arch.walls[1].thickness, super::super::DEFAULT_INT_THICKNESS);
     }
 
     #[test]
@@ -1649,17 +1838,28 @@ mod tests {
         let mut s = new_session_with_level();
         s.start("wall").unwrap();
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        // Create first wall
         s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+
         // Trigger the thickness prompt
         s.input(Input::Text("Thickness".to_string()).into()).unwrap();
         // Submit non-numeric text, which must be rejected (re-prompt)
         s.input(Input::Text("abc".to_string()).into()).unwrap();
-        // Wall not created yet
-        assert_eq!(s.doc().unwrap().arch.walls.len(), 0);
-        // Submit a valid value and finish
-        s.input(Input::Text("0.3".to_string()).into()).unwrap();
-        s.input(Input::Text("".to_string()).into()).unwrap();
+        // Wall count unchanged
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+
+        // Submit a valid value
+        s.input(Input::Text("0.3".to_string()).into()).unwrap();
+
+        // Create second wall with new thickness
+        s.input(Input::Point(Vec2::new(6.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
+        assert!((s.doc().unwrap().arch.walls[1].thickness - 0.3).abs() < 1e-9);
+
+        // Finish
+        s.input(Input::Text("".to_string()).into()).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
     }
 
     #[test]
@@ -1667,10 +1867,14 @@ mod tests {
         let mut s = new_session_with_level();
         s.start("wall").unwrap();
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        // Create first wall
         s.input(Input::Point(Vec2::new(4.0, 0.0))).unwrap();
-        // Close with exactly 2 points: the JSON command does not add a closing segment
-        // for 2 points (it requires > 2), so this creates a single wall.
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+
+        // Close with 1 segment (committed=1). Spec: needs >= 2 segments.
+        // So Close should continue, not finish.
         s.input(Input::Text("close".to_string()).into()).unwrap();
+
         let d = s.doc().unwrap();
         assert_eq!(d.arch.walls.len(), 1);
         assert_eq!(d.arch.walls[0].start, Vec2::new(0.0, 0.0));
@@ -1943,7 +2147,10 @@ mod tests {
         let before_rev = s.doc().unwrap().arch_revision;
         s.start("wall").unwrap();
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        // Create first wall
         s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), before + 1);
+
         // Set thickness and height
         s.input(Input::Text("Thickness".to_string()).into()).unwrap();
         s.input(Input::Text("0.3".to_string()).into()).unwrap();
@@ -1951,11 +2158,15 @@ mod tests {
         s.input(Input::Text("3.0".to_string()).into()).unwrap();
         // Toggle type
         s.input(Input::Text("Type".to_string()).into()).unwrap();
+
         // Cancel
         s.input(Input::Cancel).unwrap();
+
         let d = s.doc().unwrap();
-        assert_eq!(d.arch.walls.len(), before);
-        assert_eq!(d.arch_revision, before_rev);
+        // Cancel does not roll back committed walls.
+        assert_eq!(d.arch.walls.len(), before + 1);
+        // Revision bumped by the committed wall.
+        assert!(d.arch_revision > before_rev);
     }
 
     #[test]
