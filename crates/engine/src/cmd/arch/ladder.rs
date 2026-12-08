@@ -195,7 +195,7 @@ fn run_ladder(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("render.ladder", "Realism Ladder", run_ladder)
-            .menu(&["Architecture", "Realism Ladder"])
+            .menu(&["Architecture", "Render", "Realism Ladder"])
             .params("{camera: name, out: folder, size?: [w,h], spp?, seed?, noiseTarget?, timeBudget?}")
             .noundo(),
     ]

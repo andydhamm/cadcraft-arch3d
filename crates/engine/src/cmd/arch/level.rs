@@ -341,12 +341,14 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("level", "Level", run_level)
-            .menu(&["Architecture", "Level"])
+            .menu(&["Architecture", "Rooms and Levels", "Level"])
             .params("{above?: name|index, below?: name|index, index?: n, name?: s, elevation?: m, ceiling?: f, structure?: f, kind?: floor|landing}"),
         CommandSpec::new("level.edit", "Edit Level", run_level_edit)
-            .menu(&["Architecture", "Edit Level"])
+            .menu(&["Architecture", "Rooms and Levels", "Edit Level"])
             .params("{level: name|index, elevation?, ceiling?, structure?, name?, kind?}"),
-        CommandSpec::new("level.show", "Show Level", run_level_show).menu(&["Architecture", "Show Level"]).params("{level: name|index|\"all\"}"),
+        CommandSpec::new("level.show", "Show Level", run_level_show)
+            .menu(&["Architecture", "Rooms and Levels", "Show Level"])
+            .params("{level: name|index|\"all\"}"),
     ]
 }
 

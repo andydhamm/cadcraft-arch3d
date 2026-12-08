@@ -9,7 +9,7 @@ use crate::{EngineError, Result};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("roomdetect", "Room Detect", run_roomdetect)
-            .menu(&["Architecture", "Room Detect"])
+            .menu(&["Architecture", "Rooms and Levels", "Room Detect"])
             .alias(&["rd"])
             .params("{level?: name|index, dryRun?: bool}"),
     ]

@@ -9,7 +9,7 @@ use serde_json::{Map as JsonMap, Value, json};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("room.moldings", "Room Moldings", run_room_moldings)
-            .menu(&["Architecture", "Room Moldings"])
+            .menu(&["Architecture", "Rooms and Levels", "Room Moldings"])
             .params("{room: id|ids|all, moldings: [{kind, profile?, size?, offset?}, ...]}"),
     ]
 }

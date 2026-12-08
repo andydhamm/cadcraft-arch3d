@@ -107,7 +107,7 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("opening.edit", "Edit Opening", run_opening_edit)
-            .menu(&["Architecture", "Edit Opening"])
+            .menu(&["Architecture", "Doors and Windows", "Edit Opening"])
             .params("{id: \"o0\", width?, height?, sill?, style?}"),
     ]
 }

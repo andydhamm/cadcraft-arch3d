@@ -57,7 +57,7 @@ use crate::{EngineError, Result, Session};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("room", "Room", run_room)
-            .menu(&["Architecture", "Room"])
+            .menu(&["Architecture", "Rooms and Levels", "Room"])
             .alias(&["rm"])
             .params(
                 "{points: closed-ring [[x,y],...], name?, type?, level?, ceiling?, floor?, flatCeiling?: bool, \

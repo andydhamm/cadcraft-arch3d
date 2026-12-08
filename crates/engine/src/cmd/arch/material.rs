@@ -21,7 +21,7 @@ use crate::{Result, Session};
 /// Command specs for the material module.
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec::new("material", "Material", run_material)
-        .menu(&["Architecture", "Material"])
+        .menu(&["Architecture", "Render", "Material"])
         .params("{walls: [\"w0\",...] | \"exterior\" | \"all\", roofs: [\"r0\",...] | \"all\", rooms: [\"r1\",...] | \"all\"} + finish: \"siding\"|\"shingles\"|\"brick\"|\"wood\"|\"none\"")]
 }
 

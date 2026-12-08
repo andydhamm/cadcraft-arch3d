@@ -21,7 +21,7 @@ const MAX_WALK: f64 = 1e6;
 /// `view3d`, `camera` and `walkthrough` command specs.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("view3d", "3D View", run_view3d).menu(&["Architecture", "3D View"]).params("{}").noundo(),
+        CommandSpec::new("view3d", "3D View", run_view3d).menu(&["Architecture", "Views and Sheets", "3D View"]).params("{}").noundo(),
         CommandSpec::new("camera", "Camera", run_camera).params(
             "{save:name, kind?:orbit|full|overview, target?, azimuth?, elevation?, distance?, eye?, eyeHeight?, fov?, level?: name|index, lowerLevels?: bool, technique?, exposure?, toneMap?, sun?: {angle?…}, sky?, lightSet?, cutaway?, clip?, nearClip?, projection?: rectilinear|panini, compression?, shift?, aperture?: null|f-number, focus?: null|metres|{pick: [x,y]}, film?: null|photoreal|{bloom?, bloomThreshold?, vignette?, whiteBalance?, contrast?, saturation?, lift?}} | {list:true} | {use:name} | {delete:name} | {azimuth?, elevation?, distance?, target?}",
         ),
@@ -31,7 +31,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("camera.update", "Update Camera", run_camera_update)
             .params("{name?, target?, azimuth?, elevation?, distance?, eye?, eyeHeight?, fov?, level?, lowerLevels?, + the look keys of camera save (technique, exposure, toneMap, sun {disc}, sky, lightSet, cutaway, clip, nearClip, projection, compression, shift, aperture, focus, film)}"),
         CommandSpec::new("walkthrough", "Walkthrough", run_walkthrough)
-            .menu(&["Architecture", "Walkthrough"])
+            .menu(&["Architecture", "Views and Sheets", "Walkthrough"])
             .params("{eye,yaw,forward?,strafe?,turn?,step?}")
             .noundo(),
     ]
