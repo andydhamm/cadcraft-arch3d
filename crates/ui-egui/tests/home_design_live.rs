@@ -4,7 +4,7 @@ mod ui_runner;
 use egui_kittest::Harness;
 use serde_json::json;
 
-fn app() -> Harness {
+fn app() -> Harness<'static> {
     ui_runner::build(None, ui_runner::Launch::None, true, [1600.0, 900.0], None)
 }
 
