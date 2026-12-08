@@ -135,7 +135,7 @@ fn write_disk_cache(_dir: &PathBuf, _hash: &str, _png: &[u8]) -> bool {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("library.icon", "Library Icon", run_library_icon)
-            .menu(&["Architecture", "Library Icon"])
+            .menu(&["Architecture", "Library", "Library Icon"])
             .enabled(always)
             .noundo()
             .params("{item?: id | category?: \"Furniture\", cache?: true, size?: 128, yaw?: -30, pitch?: 25, zoom?: 1}"),
