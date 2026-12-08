@@ -29,7 +29,7 @@ const MIN_STEP_MIN: i64 = 5;
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("sunstudy", "Sun Study", run)
-            .menu(&["Architecture", "Sun Study"])
+            .menu(&["Architecture", "Render", "Sun Study"])
             .params("{date, from: \"08:00\", to: \"18:00\", step: \"1h\", out: \"dir/prefix\", size?, camera?, final?: bool, ground?: bool}")
             .noundo(),
     ]

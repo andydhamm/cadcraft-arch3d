@@ -261,7 +261,7 @@ pub fn specs() -> Vec<crate::cmd::CommandSpec> {
     let mut v = Vec::new();
     v.push(
         crate::cmd::CommandSpec::new("build3d", "Build 3D", run_build3d)
-            .menu(&["Architecture", "Build 3D"])
+            .menu(&["Architecture", "Render", "Build 3D"])
             .noundo()
             .params("{probe?: [[x, y, z], ...], ceiling?: [[x, y], ...], level?: index|name, incremental?: bool, digest?: bool}"),
     );

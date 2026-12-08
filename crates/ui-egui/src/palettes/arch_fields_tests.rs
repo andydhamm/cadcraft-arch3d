@@ -1,0 +1,154 @@
+use super::arch_fields::{describe, display, edit_call};
+use crate::{CadApp, Services};
+use cadcraft_doc::arch::{
+    ArchModel, arch_handle, backsplash_handle, cabinet_handle, countertop_handle, electrical_handle, fixture_handle, foundation_handle,
+    furnishing_handle, light_handle, molding_line_handle, opening_handle, plant_handle, railing_handle, roof_handle, room_handle, soffit_handle,
+    stair_handle, tray_handle,
+};
+use cadcraft_doc::{ArchId, Handle};
+use cadcraft_engine::Session;
+use serde_json::{Value, json};
+
+/// Every handle of an object the palette describes.
+fn handles(m: &ArchModel) -> Vec<Handle> {
+    let mut v: Vec<Handle> = Vec::new();
+    v.extend(m.walls.iter().map(|x| arch_handle(x.id)));
+    v.extend(m.openings.iter().map(|x| opening_handle(x.id)));
+    v.extend(m.rooms.iter().map(|x| room_handle(x.id)));
+    v.extend(m.roofs.iter().map(|x| roof_handle(x.id)));
+    v.extend(m.stairs.iter().map(|x| stair_handle(x.id)));
+    v.extend(m.railings.iter().map(|x| railing_handle(x.id)));
+    v.extend(m.foundations.iter().map(|x| foundation_handle(x.id)));
+    v.extend(m.cabinets.iter().map(|x| cabinet_handle(x.id)));
+    v.extend(m.fixtures.iter().map(|x| fixture_handle(x.id)));
+    v.extend(m.countertops.iter().map(|x| countertop_handle(x.id)));
+    v.extend(m.backsplashes.iter().map(|x| backsplash_handle(x.id)));
+    v.extend(m.electrical.iter().map(|x| electrical_handle(x.id)));
+    v.extend(m.lights.iter().map(|x| light_handle(x.id)));
+    v.extend(m.trays.iter().map(|x| tray_handle(x.id)));
+    v.extend(m.soffits.iter().map(|x| soffit_handle(x.id)));
+    v.extend(m.molding_lines.iter().map(|x| molding_line_handle(x.id)));
+    v.extend(m.furnishings.iter().map(|x| furnishing_handle(x.id)));
+    v.extend(m.plants.iter().map(|x| plant_handle(x.id)));
+    v
+}
+
+/// A house with one object of each kind a command creates; returns the commands that failed.
+fn house() -> (Session, Vec<String>) {
+    let mut s = Session::default();
+    let ring = json!([[0, 0], [10, 0], [10, 8], [0, 8]]);
+    let steps: Vec<(&str, Value)> = vec![
+        ("wall", json!({ "points": ring, "closed": true })),
+        ("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1 })),
+        ("window", json!({ "wall": "w1", "offset": 3.0, "width": 1.2, "height": 1.2, "style": "single-hung" })),
+        ("garagedoor", json!({ "wall": "w2", "offset": 3.0, "width": 2.4, "height": 2.1 })),
+        ("room", json!({ "points": [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]], "name": "Den" })),
+        ("deck", json!({ "points": [[12, 0], [16, 0], [16, 4], [12, 4], [12, 0]], "height": 0.5 })),
+        ("roofauto", json!({})),
+        ("stair", json!({ "start": [2, 2], "direction": 0, "width": 1.0, "rise": 2.7 })),
+        ("railing", json!({ "path": [[1, 1], [4, 1]] })),
+        ("foundation", json!({ "type": "stem" })),
+        ("cabinet", json!({ "kind": "base", "wall": "w0", "offset": 5.0 })),
+        ("fixture", json!({ "kind": "sink", "wall": "w0", "offset": 7.0 })),
+        ("countertop", json!({ "polygon": [[0, 0], [2, 0], [2, 1], [0, 1]], "elevation": 0.9, "thickness": 0.04 })),
+        ("backsplash", json!({ "run": "cb0" })),
+        ("outlet", json!({ "kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left" })),
+        ("lightfixture", json!({ "at": [5, 4] })),
+        ("tray", json!({ "room": "r0", "inset": 0.3, "depth": 0.2 })),
+        ("soffit", json!({ "rect": [[1, 1], [3, 2]], "bottom": 2.2 })),
+        ("moldingline", json!({ "points": [[0, 0], [4, 0]], "elevation": 0.9 })),
+        ("plant", json!({ "species": "Colorado Blue Spruce", "at": [14, 6] })),
+    ];
+    let mut failed = Vec::new();
+    for (cmd, params) in steps {
+        if let Err(e) = s.execute(cmd, &params) {
+            failed.push(format!("{cmd}: {e}"));
+        }
+    }
+    (s, failed)
+}
+
+/// Kinds the engine cannot create through one plain command, with the reason.
+const NOT_CREATABLE: &[(&str, &str)] = &[
+    ("Furnishing", "placed from a Library item by library.place, which needs a library record"),
+    ("Cased Opening", "only the door's field list differs by kind; created with the cased command, not built here"),
+    ("Niche", "needs a recess in a host wall; not built here"),
+];
+
+#[test]
+fn properties_lists_own_fields_for_each_arch_kind() {
+    let (s, failed) = house();
+    let d = s.doc().unwrap();
+    let mut seen = std::collections::BTreeMap::new();
+    for h in handles(&d.arch) {
+        let o = describe(&d.arch, h).expect("every arch handle is described");
+        seen.entry(o.title).or_insert(o);
+    }
+    let want = [
+        "Wall",
+        "Door",
+        "Window",
+        "Garage Door",
+        "Room",
+        "Deck",
+        "Roof",
+        "Stair",
+        "Railing",
+        "Foundation",
+        "Cabinet",
+        "Fixture",
+        "Countertop",
+        "Backsplash",
+        "Electrical",
+        "Light Fixture",
+        "Tray Ceiling",
+        "Soffit",
+        "Molding Line",
+        "Plant",
+    ];
+    let missing: Vec<_> = want.iter().filter(|k| !seen.contains_key(*k)).collect();
+    assert!(missing.is_empty(), "no object built for {missing:?}; commands that failed: {failed:?}; not creatable: {NOT_CREATABLE:?}");
+    for k in want {
+        let o = &seen[k];
+        assert!(!o.fields.is_empty(), "{k} has no own fields");
+        assert!(o.fields.iter().any(|f| f.value != Value::Null), "{k} fields carry no values: {:?}", o.fields);
+    }
+}
+
+#[test]
+fn editing_an_arch_field_in_properties_runs_the_kind_edit_command() {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.run("wall", json!({ "points": [[0, 0], [10, 0]] })).unwrap();
+    app.run("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1 })).unwrap();
+    let obj = describe(&app.session.doc().unwrap().arch, opening_handle(ArchId(0))).unwrap();
+    let (cmd, params) = edit_call(&obj, "width", json!(1.1)).expect("width is editable");
+    assert_eq!(cmd, "opening.edit");
+    let before = app.session.doc().unwrap().arch.openings[0].width;
+    app.run(cmd, params).unwrap();
+    assert!(app.session.doc().unwrap().arch.openings[0].width > before);
+    // One undo step restores it.
+    app.run("undo", json!({})).unwrap();
+    assert!((app.session.doc().unwrap().arch.openings[0].width - before).abs() < 1e-9);
+    // A wall has no edit command: its rows are read-only and make no call.
+    let wall = describe(&app.session.doc().unwrap().arch, arch_handle(ArchId(0))).unwrap();
+    assert!(edit_call(&wall, "thickness", json!(0.3)).is_none());
+}
+
+#[test]
+fn arch_properties_use_the_drawing_units() {
+    let mut s = Session::default();
+    s.execute("wall", &json!({ "points": [[0, 0], [10, 0]] })).unwrap();
+    let d = s.doc().unwrap();
+    let wall = describe(&d.arch, arch_handle(ArchId(0))).unwrap();
+    let height = wall.fields.iter().find(|f| f.key == "height").unwrap();
+    let v = height.value.as_f64().unwrap();
+    // Decimal and architectural units show the same length differently, as UNITS says.
+    let decimal = display(height, 2, 3);
+    let architectural = display(height, 4, 0);
+    assert_eq!(decimal, cadcraft_engine::units::format_distance(v, 2, 3));
+    assert_eq!(architectural, cadcraft_engine::units::format_distance(v, 4, 0));
+    assert_ne!(decimal, architectural);
+    // What is shown reads back as the same length.
+    let back = cadcraft_engine::units::parse_distance(&decimal).unwrap();
+    assert!((back - v).abs() < 1e-3);
+}
