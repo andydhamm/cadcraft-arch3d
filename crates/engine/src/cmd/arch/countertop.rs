@@ -22,15 +22,15 @@ use crate::{Result, Session};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("countertop", "Countertop", run_countertop)
-            .menu(&["Architecture", "Countertop"])
+            .menu(&["Architecture", "Kitchen and Bath", "Countertop"])
             .params("{polygon: [[x,y],...], elevation: m (the top above the level floor), thickness: m, level?: name | index}"),
         CommandSpec::new("countertop.detach", "Detach Countertop", run_detach)
-            .menu(&["Architecture", "Detach Countertop"])
+            .menu(&["Architecture", "Kitchen and Bath", "Detach Countertop"])
             .params("{run: \"cb3\" (any cabinet of the automatic counter)}"),
         CommandSpec::new("countertop.edit", "Edit Countertop", run_edit)
-            .menu(&["Architecture", "Edit Countertop"])
+            .menu(&["Architecture", "Kitchen and Bath", "Edit Countertop"])
             .params("{id: \"ct0\", edge?: i, move?: m | sagitta?: s | radius?: R | profile?: \"square\"|\"eased\"|\"bevel\"|\"bullnose\" | waterfall?: bool | vertex?: i, to?: [x,y], top?: m, thickness?: m}"),
-        CommandSpec::new("countertop.delete", "Delete Countertop", run_delete).menu(&["Architecture", "Delete Countertop"]).params("{id: \"ct0\"}"),
+        CommandSpec::new("countertop.delete", "Delete Countertop", run_delete).menu(&["Architecture", "Kitchen and Bath", "Delete", "Delete Countertop"]).params("{id: \"ct0\"}"),
     ]
 }
 

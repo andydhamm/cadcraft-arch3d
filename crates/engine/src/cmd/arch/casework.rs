@@ -37,26 +37,26 @@ const FIXTURE_KINDS: [(&str, FixtureKind); 8] = [
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("cabinet", "Cabinet", run_cabinet)
-            .menu(&["Architecture", "Cabinet"])
+            .menu(&["Architecture", "Kitchen and Bath", "Cabinet"])
             .params(
                 "{kind: \"base\"|\"wall\"|\"tall\", wall?: \"w0\", offset?, at?: [x,y], rotation?, level?, width?, depth?, height?, elevation?, fronts?: \"doors\"|\"drawers\"|\"drawerOverDoor\"|\"open\", doors?, drawers?, counter?, widths?: [m, ...], doorStyle?: \"slab\"|\"shaker\"|\"raised-panel\", drawerStyle?: \"slab\"|\"shaker\"|\"raised-panel\", pull?: \"<item-id>\", construction?: \"frameless\"|\"framed\", mount?: \"overlay\"|\"inset\", corner?: \"auto\"|\"none\"|\"blind\"|\"diagonal\"|\"lazySusan\", shelves?: n|\"auto\", crown?: item|null, crownSize?: [w,h]|null, lightRail?: item|null, lightRailSize?: [w,h]|null, backsplash?: bool}",
             )
             .interactive(|_| Ok(Box::new(CaseworkM::new(false)))),
         CommandSpec::new("cabinet.edit", "Edit Cabinet", run_cabinet_edit)
-            .menu(&["Architecture", "Edit Cabinet"])
+            .menu(&["Architecture", "Kitchen and Bath", "Edit Cabinet"])
             .params("{id: \"cb0\", kind?, wall?, offset?, at?, rotation?, level?, width?, depth?, height?, elevation?, fronts?: \"doors\"|\"drawers\"|\"drawerOverDoor\"|\"open\", doors?, drawers?, counter?, doorStyle?, drawerStyle?, pull?, construction?: \"frameless\"|\"framed\", mount?: \"overlay\"|\"inset\", corner?: \"auto\"|\"none\"|\"blind\"|\"diagonal\"|\"lazySusan\", shelves?: n|\"auto\", crown?: item|null, crownSize?: [w,h]|null, lightRail?: item|null, lightRailSize?: [w,h]|null, backsplash?: bool}"),
-        CommandSpec::new("cabinet.delete", "Delete Cabinet", run_cabinet_delete).menu(&["Architecture", "Delete Cabinet"]).params("{id}"),
+        CommandSpec::new("cabinet.delete", "Delete Cabinet", run_cabinet_delete).menu(&["Architecture", "Kitchen and Bath", "Delete", "Delete Cabinet"]).params("{id}"),
         CommandSpec::new("fixture", "Fixture", run_fixture)
-            .menu(&["Architecture", "Fixture"])
+            .menu(&["Architecture", "Kitchen and Bath", "Fixture"])
             .params(
                 "{kind: \"sink\"|\"lavatory\"|\"toilet\"|\"bathtub\"|\"shower\"|\"range\"|\"refrigerator\"|\"dishwasher\", wall?, offset?, at?, rotation?, level?, width?, depth?, height?, elevation?}",
             )
             .interactive(|_| Ok(Box::new(CaseworkM::new(true)))),
         CommandSpec::new("fixture.edit", "Edit Fixture", run_fixture_edit)
-            .menu(&["Architecture", "Edit Fixture"])
+            .menu(&["Architecture", "Kitchen and Bath", "Edit Fixture"])
             .params("{id: \"fx0\", kind?, wall?, offset?, at?, rotation?, level?, width?, depth?, height?, elevation?}"),
-        CommandSpec::new("fixture.delete", "Delete Fixture", run_fixture_delete).menu(&["Architecture", "Delete Fixture"]).params("{id}"),
-        CommandSpec::new("fixture.types", "Fixture Types", run_fixture_types).menu(&["Architecture", "Fixture Types"]).noundo().params("{}"),
+        CommandSpec::new("fixture.delete", "Delete Fixture", run_fixture_delete).menu(&["Architecture", "Kitchen and Bath", "Delete", "Delete Fixture"]).params("{id}"),
+        CommandSpec::new("fixture.types", "Fixture Types", run_fixture_types).menu(&["Architecture", "Kitchen and Bath", "Fixture Types"]).noundo().params("{}"),
     ]
 }
 
