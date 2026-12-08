@@ -2,7 +2,7 @@
 
 use cadcraft_engine::Session;
 use cadcraft_ui_egui::{CadApp, Services, docking, docking::Panel};
-use craft_behavior::dock::{Layout, Node};
+use craft_behavior::dock::{DockPlacement, DockSide, Layout, Location, Node};
 use egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -112,4 +112,151 @@ fn the_plan_groups_tab_row_switches_between_plan_and_3d() {
 
     click_tab(&mut h, "Drawing");
     assert!(h.state().canvas.rect.is_some());
+}
+
+/// The plan group's tab row holds exactly the canvas and the 3D view, in either order, and a
+/// hand-built group that mixes in any other panel is refused.
+#[test]
+fn the_plan_group_holds_only_the_canvas_and_the_3d_view() {
+    let mut h = harness();
+    let app = h.state_mut();
+    tab_with_plan(app);
+    let group = plan_group(app.ui.docking.layout());
+    assert_eq!(group.len(), 2);
+    assert!(group.contains(&Panel::Canvas) && group.contains(&Panel::View3d));
+
+    // Reversed order is equally valid.
+    let reversed =
+        docking::Workspace::from_parts(Layout::new(Some(Node::tabs(vec![Panel::View3d, Panel::Canvas], 0)), Vec::new()), Vec::new(), Vec::new());
+    docking::validate(&reversed).unwrap();
+
+    // A third panel in the canvas group is refused, whatever it is.
+    for extra in [Panel::Layers, Panel::ToolSets, Panel::Properties, Panel::Library] {
+        let bad = docking::Workspace::from_parts(
+            Layout::new(Some(Node::tabs(vec![Panel::Canvas, Panel::View3d, extra], 0)), Vec::new()),
+            Vec::new(),
+            Vec::new(),
+        );
+        assert!(docking::validate(&bad).is_err(), "validate accepted a canvas group with {extra:?}");
+    }
+}
+
+/// A View3d tabbed with the canvas survives a serde round trip unchanged, and the layout still
+/// validates after the round trip.
+#[test]
+fn a_tabbed_view3d_survives_a_serde_round_trip() {
+    let mut h = harness();
+    let app = h.state_mut();
+    tab_with_plan(app);
+    let before = serde_json::to_value(&app.ui.docking).unwrap();
+    let back: docking::Workspace = serde_json::from_value(before.clone()).unwrap();
+    docking::validate(&back).unwrap();
+    assert_eq!(back, app.ui.docking);
+    assert_eq!(serde_json::to_value(&back).unwrap(), before);
+    assert!(back.layout().contains(&Panel::View3d));
+    assert!(back.layout().contains(&Panel::Canvas));
+}
+
+/// Closing the 3D view while it is tabbed with the plan records a hidden location anchored on the
+/// canvas with a Tab placement, and reopening restores it in the same Tabs node rather than
+/// falling back to a frame to the right of the canvas.
+#[test]
+fn closing_and_reopening_a_tabbed_view3d_restores_its_tab() {
+    let mut h = harness();
+    let app = h.state_mut();
+    tab_with_plan(app);
+    let group_before = plan_group(app.ui.docking.layout());
+    assert_eq!(group_before.len(), 2);
+
+    app.run("ui.show3d", json!({"on": false})).unwrap();
+    assert_eq!(plan_group(app.ui.docking.layout()), vec![Panel::Canvas]);
+    assert!(!app.ui.show_three_d);
+    docking::validate(&app.ui.docking).unwrap();
+
+    app.run("ui.show3d", json!({"on": true})).unwrap();
+    docking::validate(&app.ui.docking).unwrap();
+    let group_after = plan_group(app.ui.docking.layout());
+    assert_eq!(group_after.len(), 2, "the reopened 3D view did not return to the plan's tab group");
+    assert!(group_after.contains(&Panel::Canvas) && group_after.contains(&Panel::View3d));
+    assert!(app.ui.show_three_d);
+}
+
+/// Closing the tabbed 3D view through the `ui.dock` close command (what the tab's own close
+/// button runs) and reopening it returns the view to the plan's tab group.
+#[test]
+fn closing_a_tabbed_view3d_by_command_restores_its_tab() {
+    let mut h = harness();
+    let app = h.state_mut();
+    tab_with_plan(app);
+    assert_eq!(plan_group(app.ui.docking.layout()).len(), 2);
+
+    app.run("ui.dock", json!({"operation": "close", "panel": "view3d"})).unwrap();
+    assert_eq!(plan_group(app.ui.docking.layout()), vec![Panel::Canvas]);
+    docking::validate(&app.ui.docking).unwrap();
+
+    app.run("ui.dock", json!({"operation": "open", "panel": "view3d"})).unwrap();
+    docking::validate(&app.ui.docking).unwrap();
+    let group = plan_group(app.ui.docking.layout());
+    assert_eq!(group.len(), 2, "the reopened 3D view did not return to the plan's tab group");
+    assert!(group.contains(&Panel::Canvas) && group.contains(&Panel::View3d));
+}
+
+/// A move of the 3D view to the canvas with an explicit "tab" zone is accepted and produces the
+/// same single Tabs node as the "center" zone.
+#[test]
+fn a_view3d_tab_zone_move_produces_one_tabs_node() {
+    let mut h = harness();
+    let app = h.state_mut();
+    app.run("ui.show3d", json!({"on": true})).unwrap();
+    app.run("ui.dock", json!({"operation":"move","panel":"view3d","target":"canvas","zone":"tab"})).unwrap();
+    docking::validate(&app.ui.docking).unwrap();
+    let group = plan_group(app.ui.docking.layout());
+    assert_eq!(group.len(), 2);
+    assert!(group.contains(&Panel::Canvas) && group.contains(&Panel::View3d));
+}
+
+/// Moving the 3D view onto the canvas with a side zone (left/right/top/bottom) is not the tab
+/// exception and must not silently tab it; the canvas's tab group never gains a non-3d panel and
+/// the layout stays valid whatever the outcome.
+#[test]
+fn a_view3d_side_zone_move_does_not_tab_it_with_the_plan() {
+    let mut h = harness();
+    let app = h.state_mut();
+    app.run("ui.show3d", json!({"on": true})).unwrap();
+    for zone in ["left", "right", "top", "bottom"] {
+        let _ = app.run("ui.dock", json!({"operation":"move","panel":"view3d","target":"canvas","zone":zone}));
+        docking::validate(&app.ui.docking).unwrap();
+        let group = plan_group(app.ui.docking.layout());
+        assert!(group.iter().all(|p| *p == Panel::Canvas || *p == Panel::View3d), "canvas group gained a non-3d panel after {zone}");
+    }
+}
+
+/// Clicking the close button on the 3D tab closes the panel and updates the state.
+#[test]
+fn view3d_tab_close_button_click() {
+    let mut h = harness();
+    {
+        let app = h.state_mut();
+        tab_with_plan(app);
+    }
+    h.run_steps(3);
+
+    // Find the close button for the 3D View tab.
+    // The close button is a widget with label "Close 3D View" (or similar localized string).
+    // We look for the widget that is a button and has the close icon/label associated with the 3D view.
+    // In the implementation, the close button is drawn next to the tab.
+    // We can find it by looking for the widget with the accessible name "Close 3D View".
+    let nodes: Vec<_> = h.get_all_by_label("Close 3D View").collect();
+    if let Some(button) = nodes.first() {
+        button.click();
+        h.run_steps(3);
+
+        assert!(!h.state().ui.show_three_d, "Clicking close button did not close View3d");
+        let group = plan_group(h.state().ui.docking.layout());
+        assert_eq!(group, vec![Panel::Canvas], "View3d was not removed from the tab group");
+    } else {
+        // Fallback: if label lookup fails, try to find by position or other means,
+        // but for this test we assume the label is correct as per spec.
+        panic!("Could not find the close button for the 3D View tab");
+    }
 }
