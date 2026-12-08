@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-08 19:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 19:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 92 of 93 segments merged · 4 of 9 acceptance checks**
 
@@ -33,7 +33,7 @@ Updated 2026-12-08 19:30 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 4 / 9 | 26.9 h so far · expected done Dec 08 20:28–Dec 09 18:17 UTC |
+| 23 | Home Design workspace | building | 4 / 9 | 27.1 h so far · expected done Dec 08 20:42–Dec 09 18:32 UTC |
 
 ## Phase 23 segments
 
@@ -41,7 +41,7 @@ Updated 2026-12-08 19:30 UTC. This page and the card in the README are regenerat
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p23x-home-plan-live` | New Home Plan opens at house scale; two clicks make a wall the 3D view shows and picks | working | tturbo-mac2 |
+| `p23x-home-plan-live` | New Home Plan opens at house scale; two clicks make a wall the 3D view shows and picks | working | mai-flash-esc |
 
 ## Recent merges
 
@@ -76,6 +76,6 @@ Updated 2026-12-08 19:30 UTC. This page and the card in the README are regenerat
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 142 |
 | mai-flash-b | mai-code-1.1-flash | idle | 94 |
-| mai-flash-esc | mai-code-1.1-flash | idle | 184 |
+| mai-flash-esc | mai-code-1.1-flash | agent | 184 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1392 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 802 |
+| tturbo-mac2 | tturbo-ultraheretic | idle | 804 |
