@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-08 03:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 03:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Home Design workspace — 72 of 84 segments merged · 2 of 9 acceptance checks**
+**Phase 23 of 23: Home Design workspace — 73 of 85 segments merged · 2 of 9 acceptance checks**
 
-14,969 workspace tests passing at the last merge · 1567 segments merged in all · 0 of 15 seats working
+15,001 workspace tests passing at the last merge · 1568 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,25 +33,26 @@ Updated 2026-12-08 03:15 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 10.6 h so far · expected done Dec 08 10:02–Dec 09 05:29 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 10.9 h so far · expected done Dec 08 10:01–Dec 09 04:41 UTC |
 
 ## Phase 23 segments
 
-72 merged, 6 queued, 4 gate, 2 abandoned, 2 replaced, 1 merging, 1 working
+73 merged, 6 queued, 3 merging, 2 abandoned, 2 replaced, 2 working, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-4d6c74419` | merge upstream upstream/main up to 4d6c74419 (37 commits) | merging | claude-sonnet-d |
-| `p23-switcher` | The workspace switcher in the status bar | gate | mai-flash-b |
-| `p23-live-sync` | Plan and 3D stay in step: automatic rebuild, linked selection, pick in 3D | gate | claude-sonnet-b |
-| `p23-start-page` | The Home Design start page, New Home Plan and Sample House | gate | claude-sonnet-a |
+| `p23-switcher` | The workspace switcher in the status bar | merging | mai-flash-b |
+| `p23-live-sync` | Plan and 3D stay in step: automatic rebuild, linked selection, pick in 3D | merging | claude-sonnet-b |
+| `p23-start-page` | The Home Design start page, New Home Plan and Sample House | merging | claude-sonnet-a |
 | `p23m-menu-services-site` | Menu paths: Electrical and Lighting, Site and Terrain | working | claude-sonnet-c |
 | `p23m-menu-library` | Menu paths: Library and Detect | gate | bonsai-b |
+| `upstream-sync-92123eec3` | merge upstream upstream/main up to 92123eec3 (40 commits) | working | claude-sonnet-d |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 08 03:16 | `upstream-sync-4d6c74419` | merged | 15,001 pass | claude-sonnet-d |
 | Dec 08 02:24 | `p23m-menu-structure` | merged | 14,969 pass | mai-flash |
 | Dec 08 01:48 | `harden-p23m-menu-views` | merged | 14,968 pass | bonsai-a |
 | Dec 08 01:48 | `harden-p23-arch-properties` | merged | 14,968 pass | tturbo-mac |
@@ -63,24 +64,23 @@ Updated 2026-12-08 03:15 UTC. This page and the card in the README are regenerat
 | Dec 08 01:00 | `p23m-menu-render` | merged | 14,948 pass | claude-sonnet-a |
 | Dec 08 00:25 | `p23v-view3d-menu-status` | merged | 14,945 pass | claude-sonnet-c |
 | Dec 07 23:53 | `p23-arch-properties` | merged | 14,944 pass | claude-sonnet-a |
-| Dec 07 23:16 | `p23v-view3d-menu-status` | refused | 0 pass | claude-sonnet-c |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1537 |
+| bonsai-a | bonsai2-27b | agent | 1538 |
 | bonsai-b | bonsai2-27b | gate | 1472 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | gate | 201 |
-| claude-sonnet-b | sonnet | gate | 206 |
-| claude-sonnet-c | sonnet | agent | 134 |
-| claude-sonnet-d | sonnet | idle | 136 |
+| claude-sonnet-a | sonnet | idle | 202 |
+| claude-sonnet-b | sonnet | idle | 207 |
+| claude-sonnet-c | sonnet | agent | 135 |
+| claude-sonnet-d | sonnet | agent | 136 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1492 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 140 |
-| mai-flash-b | mai-code-1.1-flash | gate | 89 |
+| mai-flash-b | mai-code-1.1-flash | idle | 90 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 182 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1365 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1366 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 773 |
