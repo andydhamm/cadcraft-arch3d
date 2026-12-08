@@ -274,4 +274,46 @@ mod tests {
         assert!(tree.iter().any(|(name, _)| name == "Architecture"));
         assert!(tree.iter().any(|(name, _)| name == "File"));
     }
+
+    #[test]
+    fn tool_set_json_has_correct_structure() {
+        let json = tool_set_json();
+        assert_eq!(json["tab"], "Architecture");
+        let groups = json["groups"].as_array().expect("groups should be an array");
+        assert_eq!(groups.len(), ARCHITECTURE.len());
+
+        for (i, group) in ARCHITECTURE.iter().enumerate() {
+            let (name, large, small) = group;
+            let json_group = &groups[i];
+            assert_eq!(json_group["name"], *name);
+
+            let tools = json_group["tools"].as_array().expect("tools should be an array");
+            let expected_count = large.len() + small.len();
+            assert_eq!(tools.len(), expected_count, "Group {name} tool count mismatch");
+
+            for (j, (_, cmd, label)) in large.iter().chain(small.iter()).enumerate() {
+                assert_eq!(tools[j]["command"], *cmd);
+                assert_eq!(tools[j]["label"], *label);
+            }
+        }
+    }
+
+    #[test]
+    fn tool_set_commands_are_unique_within_group() {
+        for (name, large, small) in ARCHITECTURE {
+            let mut seen = std::collections::HashSet::new();
+            for (_, cmd, _) in large.iter().chain(small.iter()) {
+                assert!(seen.insert(cmd), "Duplicate command {cmd} in group {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn tool_set_labels_are_non_empty() {
+        for (name, large, small) in ARCHITECTURE {
+            for (_, cmd, label) in large.iter().chain(small.iter()) {
+                assert!(!label.is_empty(), "Empty label for command {cmd} in group {name}");
+            }
+        }
+    }
 }
