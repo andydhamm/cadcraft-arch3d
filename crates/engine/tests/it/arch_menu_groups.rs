@@ -269,3 +269,82 @@ fn architecture_command_ids_aliases_and_params_are_unchanged() {
         assert!(!spec.label.trim().is_empty(), "Architecture command {} has an empty label.", spec.id);
     }
 }
+
+#[test]
+fn architecture_ids_are_unique_and_count_is_pinned() {
+    let specs = command_specs();
+    let arch: Vec<_> = specs.iter().filter(|s| s.menu.first() == Some(&"Architecture")).collect();
+
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for spec in &arch {
+        assert!(seen.insert(spec.id), "Architecture command id `{}` is registered more than once; the registry must be unique.", spec.id);
+    }
+
+    assert!(
+        seen.len() >= PINNED_ARCH_IDS.len(),
+        "Architecture registry has {} ids, but the pinned list requires at least {}.",
+        seen.len(),
+        PINNED_ARCH_IDS.len()
+    );
+}
+
+#[test]
+fn architecture_menu_labels_are_well_formed() {
+    let specs = command_specs();
+    let arch: Vec<_> = specs.iter().filter(|s| s.menu.first() == Some(&"Architecture")).collect();
+
+    for spec in &arch {
+        let menu = spec.menu;
+        let group = menu[1];
+        let label = menu[menu.len() - 1];
+
+        assert!(!group.is_empty(), "Architecture command `{}` has an empty group name in path {:?}.", spec.id, menu);
+        assert!(
+            group.chars().next().map_or(false, |c| c.is_ascii_uppercase()),
+            "Architecture command `{}` has group name {:?} that does not start with an uppercase letter.",
+            spec.id,
+            group
+        );
+        assert!(!group.contains('\0'), "Architecture command `{}` has a null byte in group name {:?}.", spec.id, group);
+
+        assert!(!label.is_empty(), "Architecture command `{}` has an empty label {:?}.", spec.id, label);
+        assert!(!label.contains('\0'), "Architecture command `{}` has a null byte in label {:?}.", spec.id, label);
+
+        if menu.len() == 4 {
+            let subgroup = menu[2];
+            assert!(!subgroup.is_empty(), "Architecture command `{}` has an empty subgroup name in path {:?}.", spec.id, menu);
+            assert!(!subgroup.contains('\0'), "Architecture command `{}` has a null byte in subgroup name {:?}.", spec.id, subgroup);
+            assert!(
+                subgroup != group,
+                "Architecture command `{}` has subgroup {:?} that duplicates its parent group {:?}.",
+                spec.id,
+                subgroup,
+                group
+            );
+        }
+    }
+}
+
+#[test]
+fn pinned_list_is_sorted_unique_and_conventional() {
+    // No duplicates.
+    let mut unique: BTreeSet<&str> = BTreeSet::new();
+    for &id in PINNED_ARCH_IDS {
+        assert!(unique.insert(id), "Pinned list contains duplicate id `{}`.", id);
+    }
+
+    // Byte-order sorted (matching Rust's default `str` sort).
+    let expected: Vec<&str> = PINNED_ARCH_IDS.iter().cloned().collect();
+    let mut sorted = expected.clone();
+    sorted.sort();
+    assert_eq!(sorted, expected, "Pinned list is not in byte-sort order.");
+
+    // Every id is non-empty, all-lowercase, and uses only valid command-id characters.
+    for &id in PINNED_ARCH_IDS {
+        assert!(!id.is_empty(), "Pinned list contains an empty id.");
+        assert!(id == id.to_lowercase(), "Pinned id `{}` is not all lowercase.", id);
+        for c in id.chars() {
+            assert!(c.is_ascii_alphanumeric() || c == '.' || c == '_', "Pinned id `{}` contains invalid character `{:?}`.", id, c);
+        }
+    }
+}
