@@ -1,12 +1,11 @@
 #[path = "support/ui_runner.rs"]
 mod ui_runner;
 
-use cadcraft_engine::Session;
+use egui_kittest::Harness;
 use serde_json::json;
-use ui_runner::Harness;
 
 fn app() -> Harness {
-    ui_runner::build(None, false, true, [1600.0, 900.0], None)
+    ui_runner::build(None, ui_runner::Launch::None, true, [1600.0, 900.0], None)
 }
 
 #[test]
@@ -43,8 +42,8 @@ fn two_clicks_make_one_wall_and_the_3d_view_follows() {
 
     // Click at 30% and 70% of canvas width, mid height
     let mid_y = y + hgt / 2.0;
-    ui_runner::click(&mut h, x + w * 0.3, mid_y);
-    ui_runner::click(&mut h, x + w * 0.7, mid_y);
+    ui_runner::click(&mut h, &json!({"click": [x + w * 0.3, mid_y]})).expect("click 1");
+    ui_runner::click(&mut h, &json!({"click": [x + w * 0.7, mid_y]})).expect("click 2");
 
     for _ in 0..3 {
         h.frame();
@@ -83,8 +82,8 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     let hgt = rect["h"].as_f64().unwrap_or(1.0);
 
     let mid_y = y + hgt / 2.0;
-    ui_runner::click(&mut h, x + w * 0.3, mid_y);
-    ui_runner::click(&mut h, x + w * 0.7, mid_y);
+    ui_runner::click(&mut h, &json!({"click": [x + w * 0.3, mid_y]})).expect("click 1");
+    ui_runner::click(&mut h, &json!({"click": [x + w * 0.7, mid_y]})).expect("click 2");
     for _ in 0..3 {
         h.frame();
     }
@@ -134,7 +133,7 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     let (px, py) = hit.expect("no pixel hit the wall");
 
     // Click on the wall in 3D
-    ui_runner::click(&mut h, px, py);
+    ui_runner::click(&mut h, &json!({"click": [px, py]})).expect("click wall in 3d");
     for _ in 0..3 {
         h.frame();
     }
