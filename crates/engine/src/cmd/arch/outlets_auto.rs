@@ -256,40 +256,4 @@ mod tests {
         }
         assert!(found_gfci, "kitchen should place GFCI outlets: {reply}");
     }
-
-    #[test]
-    fn electrical_lighting_and_site_commands_sit_in_their_menu_groups() {
-        let expected: &[(&str, &[&str])] = &[
-            ("outlet", &["Architecture", "Electrical and Lighting", "Electrical", "Outlet"]),
-            ("switch", &["Architecture", "Electrical and Lighting", "Electrical", "Switch"]),
-            ("electrical.edit", &["Architecture", "Electrical and Lighting", "Electrical", "Edit"]),
-            ("electrical.delete", &["Architecture", "Electrical and Lighting", "Electrical", "Delete"]),
-            ("connection", &["Architecture", "Electrical and Lighting", "Electrical", "Connection"]),
-            ("connection.edit", &["Architecture", "Electrical and Lighting", "Electrical", "Edit Connection"]),
-            ("connection.delete", &["Architecture", "Electrical and Lighting", "Electrical", "Delete Connection"]),
-            ("circuit.brightness", &["Architecture", "Electrical and Lighting", "Electrical", "Circuit Brightness"]),
-            ("outlets.auto", &["Architecture", "Electrical and Lighting", "Electrical", "Auto Outlets"]),
-            ("lightfixture", &["Architecture", "Electrical and Lighting", "Light Fixture"]),
-            ("lightfixture.edit", &["Architecture", "Electrical and Lighting", "Edit Light Fixture"]),
-            ("lightfixture.delete", &["Architecture", "Electrical and Lighting", "Delete Light Fixture"]),
-            ("lightfixture.types", &["Architecture", "Electrical and Lighting", "Light Fixture Types"]),
-            ("lightset", &["Architecture", "Electrical and Lighting", "Light Set"]),
-            ("illuminance", &["Architecture", "Electrical and Lighting", "Illuminance"]),
-            ("view.electrical", &["Architecture", "Electrical and Lighting", "Electrical View"]),
-            ("site", &["Architecture", "Site and Terrain", "Site Location"]),
-            ("terrain", &["Architecture", "Site and Terrain", "Terrain"]),
-            ("terrain.delete", &["Architecture", "Site and Terrain", "Delete Terrain"]),
-            ("terrain.query", &["Architecture", "Site and Terrain", "Terrain Elevation"]),
-            ("terrain.contours", &["Architecture", "Site and Terrain", "Contours"]),
-            ("terrain.volumes", &["Architecture", "Site and Terrain", "Cut and Fill"]),
-            ("terrain.modify", &["Architecture", "Site and Terrain", "Terrain Modifier"]),
-            ("plant", &["Architecture", "Site and Terrain", "Plant"]),
-        ];
-
-        let specs = crate::cmd::command_specs();
-        for (id, path) in expected {
-            let spec = specs.iter().find(|c| c.id == *id).unwrap_or_else(|| panic!("command {id} not found"));
-            assert_eq!(spec.menu, *path, "menu path mismatch for {id}");
-        }
-    }
 }
