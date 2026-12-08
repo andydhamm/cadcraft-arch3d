@@ -452,4 +452,79 @@ mod tests {
         assert_eq!(view["planViews"].as_array().map(Vec::len), Some(2));
         assert_eq!(view["planViews"], json!(state.doc.arch.open_plan_views));
     }
+
+    /// With no document open, `planViews` and `levels` are empty arrays, so a closed set of
+    /// template views is never reported. The degenerate no-model path.
+    #[test]
+    fn workspace_view_is_empty_without_a_document() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        let view = view(&app);
+        assert_eq!(view["levels"], json!([]));
+        assert_eq!(view["planViews"], json!([]));
+    }
+
+    /// When a document is open, `planViews` and `levels` are arrays: `planViews` is a non-empty
+    /// array of non-empty strings, and `levels` is an array.
+    #[test]
+    fn plan_views_and_levels_are_arrays_of_strings() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        app.run("home.new", json!({})).expect("home.new");
+        let view = view(&app);
+        assert!(view["levels"].is_array(), "levels must be an array: {view}");
+        assert!(view["planViews"].is_array(), "planViews must be an array: {view}");
+        for name in view["planViews"].as_array().expect("planViews is an array") {
+            assert!(name.is_string() && !name.as_str().unwrap().is_empty(), "each open tab is a non-empty string: {view}");
+        }
+        assert!(!view["planViews"].as_array().expect("non-empty after home.new").is_empty(), "home.new opens one tab: {view}");
+    }
+
+    /// `view` is a pure read: two consecutive reads report the same `planViews`, and reading
+    /// does not mutate the model's `open_plan_views`.
+    #[test]
+    fn workspace_view_is_a_pure_read() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        app.run("home.new", json!({})).expect("home.new");
+        let state0 = app.session.state().expect("state");
+        let first = view(&app)["planViews"].clone();
+        let second = view(&app)["planViews"].clone();
+        let state1 = app.session.state().expect("state");
+        assert_eq!(first, second, "two reads agree: {first} vs {second}");
+        assert_eq!(first, json!(state0.doc.arch.open_plan_views), "read matches the model's tabs: {first}");
+        assert_eq!(state0.doc.arch.open_plan_views, state1.doc.arch.open_plan_views, "reads must not mutate open_plan_views");
+    }
+
+    /// Opening a saved plan view must never touch the level list: `levels` is unchanged and keeps
+    /// its one home level.
+    #[test]
+    fn opening_a_saved_view_does_not_change_levels() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        app.run("home.new", json!({})).expect("home.new");
+        let levels_before = view(&app)["levels"].clone();
+        app.run("planview.open", json!({"name": "Floor Plan"})).expect("opens Floor Plan");
+        let view = view(&app);
+        assert_eq!(levels_before, view["levels"], "opening a view must not change levels: {levels_before} -> {view}");
+        assert_eq!(levels_before.as_array().map(Vec::len).unwrap_or_default(), 1, "one home level: {view}");
+    }
+
+    /// `planViews` reports only the open tabs: the saved (including the template) views are a
+    /// strict superset, before and after an open.
+    #[test]
+    fn plan_views_exclude_the_saved_views() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        app.run("home.new", json!({})).expect("home.new");
+        let before_open = view(&app)["planViews"].as_array().map(Vec::len).unwrap_or_default();
+        let saved = app.session.state().expect("state").doc.arch.plan_views.len();
+        assert_eq!(before_open, 1, "home.new opens one tab: {before_open}");
+        assert!(before_open < saved, "open tabs are a strict subset of saved views after home.new: {before_open} < {saved}");
+        app.run("planview.open", json!({"name": "Floor Plan"})).expect("opens Floor Plan");
+        let after_open = view(&app)["planViews"].as_array().map(Vec::len).unwrap_or_default();
+        let saved2 = app.session.state().expect("state").doc.arch.plan_views.len();
+        assert_eq!(after_open, 2, "a second open adds one tab: {after_open}");
+        assert!(after_open < saved2, "open tabs remain a strict subset of saved views after a second open: {after_open} < {saved2}");
+    }
 }
