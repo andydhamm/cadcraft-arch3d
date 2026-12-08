@@ -1589,6 +1589,7 @@ fn web_panel_layout_restore(ui: &mut UiState, value: &serde_json::Value) {
             ui.inactive = Some(arrangement);
         }
     }
+    docking::three_d_from_layout(ui);
 }
 
 /// Ask for a painted frame while no frame is being painted. Native eframe honours the viewport
@@ -1640,6 +1641,16 @@ mod tests {
 
     fn app() -> CadApp {
         CadApp::new(Session::empty(), Services::default())
+    }
+
+    #[test]
+    fn the_web_layout_restore_keeps_the_3d_view() {
+        let mut ui = UiState::default();
+        assert!(!ui.show_three_d);
+        let value = serde_json::json!({"docking": workspaces::home_design_workspace()});
+        web_panel_layout_restore(&mut ui, &value);
+        assert!(ui.show_three_d);
+        assert!(ui.docking.layout().contains(&docking::Panel::View3d));
     }
 
     /// One real UI frame, with the OS reporting `system` as its appearance.

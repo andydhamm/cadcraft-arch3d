@@ -103,6 +103,7 @@ pub fn from_file_value(value: &Value) -> Result<UiState, String> {
             crate::workspaces::enter_home_design(&mut ui, Some(drafting));
         }
     }
+    crate::docking::three_d_from_layout(&mut ui);
     to_file_value(&ui)?;
     Ok(ui)
 }
@@ -123,6 +124,40 @@ mod tests {
         let back = from_file_value(&value).expect("the saved file loads");
         assert_eq!(to_file_value(&back).ok(), Some(value));
         assert!(back.dialog.is_none() && !back.show_palettes);
+    }
+
+    fn app_from(ui: UiState) -> crate::CadApp {
+        let mut app = crate::CadApp::new(cadcraft_engine::Session::default(), crate::Services::default());
+        app.ui = ui;
+        app
+    }
+
+    #[test]
+    fn a_saved_layout_with_the_3d_view_reopens_with_it() {
+        let mut ui = UiState::default();
+        crate::workspaces::enter_home_design(&mut ui, Some(Arrangement::default_for(WorkspaceKind::Drafting)));
+        let value = to_file_value(&ui).expect("Home Design saves");
+        let back = from_file_value(&value).expect("the saved file loads");
+        assert!(back.show_three_d);
+        assert!(back.docking.layout().contains(&crate::docking::Panel::View3d));
+        let mut app = app_from(back);
+        crate::docking::sync_now(&mut app).expect("the loaded layout syncs");
+        assert!(app.ui.docking.layout().contains(&crate::docking::Panel::View3d));
+    }
+
+    #[test]
+    fn a_saved_layout_without_the_3d_view_reopens_without_it() {
+        let mut ui = UiState::default();
+        ui.workspace = WorkspaceKind::Drafting;
+        ui.docking = crate::workspaces::default_docking(WorkspaceKind::Drafting);
+        ui.show_three_d = true; // a stale switch must not outvote the layout
+        let value = to_file_value(&ui).expect("Drafting saves");
+        let back = from_file_value(&value).expect("the saved file loads");
+        assert!(!back.show_three_d);
+        assert!(!back.docking.layout().contains(&crate::docking::Panel::View3d));
+        let mut app = app_from(back);
+        crate::docking::sync_now(&mut app).expect("the loaded layout syncs");
+        assert!(!app.ui.docking.layout().contains(&crate::docking::Panel::View3d));
     }
 
     #[test]
