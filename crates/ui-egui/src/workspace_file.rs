@@ -197,4 +197,33 @@ mod tests {
         let inactive = back.inactive.unwrap();
         assert_eq!(inactive.toolset_tab, "Drafting");
     }
+
+    #[test]
+    fn workspace_file_rejects_too_many_history_lines() {
+        let mut ui = UiState::default();
+        ui.history_lines = 13;
+        let err = to_file_value(&ui).unwrap_err();
+        assert!(err.contains("historyLines"), "Expected error about historyLines, got: {err}");
+    }
+
+    #[test]
+    fn workspace_file_rejects_invalid_inactive_workspace_tab() {
+        let mut ui = UiState::default();
+        ui.workspace = WorkspaceKind::HomeDesign;
+        let mut inactive = Arrangement::default_for(WorkspaceKind::Drafting);
+        inactive.toolset_tab = "InvalidTab".into();
+        ui.inactive = Some(inactive);
+
+        let err = to_file_value(&ui).unwrap_err();
+        assert!(err.contains("toolsetTab"), "Expected error about toolsetTab in inactive workspace, got: {err}");
+    }
+
+    #[test]
+    fn workspace_file_handles_empty_collapsed_groups() {
+        let mut ui = UiState::default();
+        ui.collapsed_groups = Vec::new();
+        let value = to_file_value(&ui).expect("empty collapsed groups saves");
+        let back = from_file_value(&value).expect("empty collapsed groups loads");
+        assert!(back.collapsed_groups.is_empty());
+    }
 }
