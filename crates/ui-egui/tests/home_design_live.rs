@@ -118,7 +118,7 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     // Escape twice to finish wall command (wall stays)
     ui_runner::key(&mut h, "Escape");
     ui_runner::key(&mut h, "Escape");
-    for _ in 0..2 {
+    for _ in 0..3 {
         h.run_steps(1);
     }
 
@@ -148,7 +148,7 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
 
     // Scan grid to find a pixel that hits the wall
     let mut hit = None;
-    let steps = 10;
+    let steps = 20;
     for i in 0..=steps {
         for j in 0..=steps {
             let px = vx + vw * i as f64 / steps as f64;
