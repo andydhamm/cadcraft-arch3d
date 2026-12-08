@@ -349,6 +349,34 @@ pub struct Pane3d {
     pub click: Option<Click>,
     /// Esc was pressed over the pane; [`apply_pick`] disarms.
     escaped: bool,
+    /// Height of the active level's floor plane, in drawing units.
+    floor_z: f64,
+    /// Pixels per point of the last frame the pane drew.
+    ppp: f32,
+    /// Where a click landed while a library item was armed (panel point), until [`apply_pick`] takes it.
+    drop: Option<egui::Pos2>,
+}
+
+/// The state of the 3D view the drop helpers read.
+pub type State = Pane3d;
+
+/// The plan point under the panel point `pos`: where the pointer's ray meets the active level's
+/// floor plane. `None` when the pane has not been drawn, `pos` is outside it, or the ray points
+/// at the sky (parallel to the plane or away from it).
+pub fn floor_point(st: &State, pos: egui::Pos2) -> Option<[f64; 2]> {
+    let rect = st.last_rect.filter(|r| r.contains(pos))?;
+    let ppp = if st.ppp.is_finite() && st.ppp > 0.0 { st.ppp } else { 1.0 };
+    let size = ((rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32);
+    let (o, d) = st.pick_ray([(pos.x - rect.min.x) * ppp, (pos.y - rect.min.y) * ppp], size)?;
+    if !(d.z.abs() > 1e-9) {
+        return None;
+    }
+    let t = (st.floor_z - o.z) / d.z;
+    if !t.is_finite() || t <= 0.0 {
+        return None;
+    }
+    let (x, y) = (o.x + t * d.x, o.y + t * d.y);
+    (x.is_finite() && y.is_finite()).then_some([x, y])
 }
 
 /// The painter tools of the pane.
@@ -467,6 +495,9 @@ impl Pane3d {
             paint_note: String::new(),
             click: None,
             escaped: false,
+            floor_z: 0.0,
+            ppp: 1.0,
+            drop: None,
         }
     }
 
@@ -530,6 +561,7 @@ impl Pane3d {
         self.view = view_of(m);
         self.sun_angles = m.sun_angles.iter().map(|a| a.name.clone()).collect();
         self.plan_level = m.plan_level;
+        self.floor_z = m.level(m.plan_level.unwrap_or(0)).map_or(0.0, |l| l.elevation);
         let backdrop = self.view.look.backdrop.as_ref().or(m.backdrop.as_ref());
         self.moon_dir = if matches!(backdrop, Some(cadcraft_doc::arch::Backdrop::Hdri { .. })) {
             None
@@ -1361,7 +1393,13 @@ pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
             orbit_by_drag(pane, -f64::from(d.x), f64::from(d.y), 0.01);
         }
     }
+    pane.ppp = ppp;
     if response.clicked()
+        && pane.armed.is_some()
+        && let Some(p) = response.interact_pointer_pos()
+    {
+        pane.drop = Some(p);
+    } else if response.clicked()
         && let Some(p) = response.interact_pointer_pos()
     {
         let px = [(p.x - rect.min.x) * ppp, (p.y - rect.min.y) * ppp];
@@ -1783,6 +1821,14 @@ pub fn apply_pick(pane: &mut Pane3d, session: &mut cadcraft_engine::Session) -> 
     if !placing {
         pane.armed = None;
     }
+    if let Some(at) = pane.drop.take() {
+        pane.click = None;
+        pane.picked = None;
+        if placing && let Some(item) = pane.armed.clone() {
+            drop_item(pane, session, at, &item);
+            return None;
+        }
+    }
     if let Some(click) = pane.click.take() {
         let handle = click.owner.handle(click.object);
         if pane.tool != PaintTool::Off {
@@ -1870,6 +1916,29 @@ fn paint_click(pane: &mut Pane3d, session: &mut cadcraft_engine::Session, click:
             pane.paint_note = e.clone();
             session.echo(e);
         }
+    }
+}
+
+/// Place `item` where the ray through panel point `at` meets the floor, as a click in the plan
+/// at that point would; a ray that misses the floor places nothing and says so.
+fn drop_item(pane: &mut Pane3d, session: &mut cadcraft_engine::Session, at: egui::Pos2, item: &str) {
+    let Some(p) = floor_point(pane, at) else {
+        let msg = crate::tl!("Point at the floor to place the item").to_owned();
+        pane.paint_note = msg.clone();
+        session.echo(msg);
+        return;
+    };
+    let _ = session.input(cadcraft_engine::Input::Cancel);
+    pane.armed = None;
+    let mut params = json!({ "item": item, "at": p });
+    if let Some(level) = pane.plan_level {
+        params["level"] = json!(level);
+    }
+    if let Err(e) = session.execute(PLACE, &params) {
+        pane.paint_note = e.to_string();
+        session.echo(e.to_string());
+    } else {
+        pane.paint_note.clear();
     }
 }
 
@@ -4664,5 +4733,49 @@ mod tests {
         let l = pane.lighting();
         assert!(l.sun.is_none(), "NaN lat/lon results in no sun");
         assert!(l.sun_dir.is_none(), "NaN lat/lon results in no sun direction");
+    }
+
+    /// A pane drawn at 800x600 points above the floor, and a session with `library.place` armed.
+    fn drop_setup() -> (Pane3d, cadcraft_engine::Session) {
+        let mut pane = Pane3d::new();
+        pane.last_rect = Some(egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(800.0, 600.0)));
+        pane.orbit.elevation = 0.2;
+        let mut s = cadcraft_engine::Session::new();
+        s.start("library.place").expect("the place prompt");
+        s.input(cadcraft_engine::Input::Text("chair-dining-wood".into())).expect("the item");
+        pane.armed = Some("chair-dining-wood".into());
+        (pane, s)
+    }
+
+    #[test]
+    fn library_item_dropped_on_the_3d_view_places_it_on_the_floor_under_the_pointer() {
+        let (mut pane, mut s) = drop_setup();
+        let at = egui::pos2(500.0, 600.0);
+        let p = floor_point(&pane, at).expect("the lower part of the view shows the floor");
+        pane.drop = Some(at);
+        apply_pick(&mut pane, &mut s);
+        let f = s.doc().expect("doc").arch.furnishings.last().expect("placed").at;
+        assert!((f[0] - p[0]).abs() < 1e-3 && (f[1] - p[1]).abs() < 1e-3, "placed at {f:?}, floor point {p:?}");
+        assert!(pane.armed.is_none() && !s.prompting());
+    }
+
+    #[test]
+    fn library_drop_on_empty_space_in_3d_is_refused_with_a_message() {
+        let (mut pane, mut s) = drop_setup();
+        let at = egui::pos2(500.0, 51.0);
+        assert!(floor_point(&pane, at).is_none(), "the top of the view is sky");
+        pane.drop = Some(at);
+        apply_pick(&mut pane, &mut s);
+        assert!(s.doc().expect("doc").arch.furnishings.is_empty(), "nothing placed");
+        assert_eq!(pane.paint_note, crate::i18n::t("Point at the floor to place the item"));
+        assert!(s.prompting() && pane.armed.is_some(), "still armed for another try");
+    }
+
+    #[test]
+    fn library_drop_on_the_plan_still_works() {
+        let (_pane, mut s) = drop_setup();
+        s.input(cadcraft_engine::Input::Point(cadcraft_geom::Vec2::new(2.0, 3.0))).expect("the point places the item");
+        let f = s.doc().expect("doc").arch.furnishings.last().expect("placed").at;
+        assert!((f[0] - 2.0).abs() < 1e-9 && (f[1] - 3.0).abs() < 1e-9, "{f:?}");
     }
 }

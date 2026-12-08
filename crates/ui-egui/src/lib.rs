@@ -54,6 +54,7 @@ pub mod textdlg;
 pub mod archdetect_review;
 pub mod library_panel;
 pub mod workspace_file;
+pub mod workspaces;
 pub mod xrefs;
 
 pub mod blocks_palette;
@@ -116,6 +117,13 @@ pub const RECENT_FILES: usize = 9;
 #[serde(default, rename_all = "camelCase")]
 pub struct UiState {
     pub docking: docking::Workspace,
+    /// The active workspace; its arrangement is in `docking`, `toolset_tab` and `history_lines`. Saved in the
+    /// workspace file by [`workspace_file`], not set through `ui.set`.
+    #[serde(skip)]
+    pub workspace: workspaces::WorkspaceKind,
+    /// The other workspace's saved arrangement; `None` until it is first left, when its default applies.
+    #[serde(skip)]
+    pub inactive: Option<workspaces::Arrangement>,
     /// The last ARCHDETECT dry-run reply the Detection Review panel lists.
     #[serde(skip)]
     pub archdetect: Option<Value>,
@@ -238,6 +246,8 @@ impl Default for UiState {
     fn default() -> Self {
         UiState {
             docking: docking::default_workspace(),
+            workspace: workspaces::WorkspaceKind::default(),
+            inactive: None,
             archdetect: None,
             plan_rename: None,
             archdetect_checked: Default::default(),
@@ -552,6 +562,12 @@ impl CadApp {
             updates_rt: updates_ui::Runtime::default(),
             pending_pick: None,
         }
+    }
+
+    /// Start the first run (no saved workspace file) in the Home Design workspace; the Drafting workspace keeps its
+    /// default arrangement for when it is chosen.
+    pub fn start_first_run(&mut self) {
+        workspaces::enter_home_design(&mut self.ui, None);
     }
 
     /// Ask for a file with the host's dialog (`pick`) and run `then` with the chosen path, on the
@@ -1379,13 +1395,16 @@ impl CadApp {
         }
         plan_tabs::plan_tabs(self, ui);
         let has_doc = !self.session.docs.is_empty() && !self.ui.start_tab;
+        // Home Design keeps its panels without a drawing: the start page is drawn inside the plan's area.
+        let docked = has_doc || self.ui.workspace == workspaces::WorkspaceKind::HomeDesign;
         if has_doc && !self.ui.show_toolsets {
             palettes::toolsets_strip(self, ui);
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
-            if has_doc {
+            if docked {
                 docking::show(self, ui);
             } else {
+                self.dock.rects.clear();
                 self.canvas.shown = None;
                 chrome::start_page(self, ui);
             }

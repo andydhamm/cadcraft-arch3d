@@ -740,8 +740,10 @@ fn main() -> eframe::Result {
             {
                 app.services.start_pick = Some(start_pick(cc.egui_ctx.clone()));
             }
-            if let Some(ui) = restored {
-                app.ui = ui;
+            // No workspace file: a first run, which starts in Home Design.
+            match restored {
+                Some(ui) => app.ui = ui,
+                None => app.start_first_run(),
             }
             app.set_system_cursor_default(vars.system_cursor == Switch::On);
             // Native Wayland answers a clipboard request asynchronously; every other backend in the

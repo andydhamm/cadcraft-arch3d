@@ -84,6 +84,9 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.spacemouse.navigate", "3D Mouse Navigation", &[], None),
     ("ui.dock", "Arrange Panel", &[], None),
     ("ui.dock.reset", "Reset Panel Layout", &["Window", "Reset Panel Layout"], None),
+    ("workspace", "Workspace", &[], None),
+    ("ui.workspace.home", "Home Design", &["Window", "Home Design"], None),
+    ("ui.workspace.drafting", "Drafting", &["Window", "Drafting"], None),
     ("ui.open", "Open...", &[], Some("Cmd+O")),
     (PROVIDER_RECENT_OPEN, "Open Provider File", &[], None),
     ("ui.newtemplate", "New from Template...", &["File", "New from Template..."], None),
@@ -183,6 +186,12 @@ fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Res
     }
     if matches!(id, "ui.dock" | "ui.dock.reset") {
         return Some(crate::docking::command(app, id == "ui.dock.reset", params));
+    }
+    match id {
+        "workspace" => return Some(crate::workspaces::command(app, params)),
+        "ui.workspace.home" => return Some(crate::workspaces::switch(app, crate::workspaces::WorkspaceKind::HomeDesign)),
+        "ui.workspace.drafting" => return Some(crate::workspaces::switch(app, crate::workspaces::WorkspaceKind::Drafting)),
+        _ => {}
     }
     if matches!(id, "ui.panel.properties" | "ui.panel.layers") {
         let panel = if id == "ui.panel.properties" { "properties" } else { "layers" };
@@ -839,10 +848,30 @@ pub(crate) fn shortcut_label(s: &str, mac: bool) -> String {
     format!("{shift}{cmd}{}", s.replace("Cmd+", "").replace("Shift+", ""))
 }
 
+/// Where the menu bar leaves the active workspace for the Window menu's two workspace rows.
+fn active_workspace_id() -> egui::Id {
+    egui::Id::new("cadcraft-active-workspace")
+}
+
+/// Whether a Window ▸ workspace row is the active workspace; `None` for every other item.
+fn workspace_row_checked(ctx: &egui::Context, id: &str) -> Option<bool> {
+    use crate::workspaces::WorkspaceKind;
+    let row = match id {
+        "ui.workspace.home" => WorkspaceKind::HomeDesign,
+        "ui.workspace.drafting" => WorkspaceKind::Drafting,
+        _ => return None,
+    };
+    let active = ctx.data(|data| data.get_temp::<WorkspaceKind>(active_workspace_id()))?;
+    Some(active == row)
+}
+
 pub(crate) fn entry_ui(ui: &mut egui::Ui, e: &Entry, clicked: &mut Option<String>) {
     match e {
         Entry::Item { label, id, shortcut, enabled } => {
             let mut b = egui::Button::new(crate::i18n::t(label));
+            if let Some(on) = workspace_row_checked(ui.ctx(), id) {
+                b = b.selected(on);
+            }
             if let Some(s) = shortcut {
                 b = b.shortcut_text(shortcut_label(s, ui.ctx().os().is_mac()));
             }
@@ -865,6 +894,8 @@ pub fn menu_bar(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = crate::theme::Tokens::get();
     let tree = tree(app);
     let mut clicked = None;
+    let active = app.ui.workspace;
+    ui.ctx().data_mut(|data| data.insert_temp(active_workspace_id(), active));
     egui::Panel::top("cc_menubar").exact_size(22.0).frame(egui::Frame::NONE.fill(t.chrome_dark).inner_margin(egui::Margin::symmetric(6, 0))).show(
         ui,
         |ui| {
