@@ -2426,7 +2426,10 @@ mod tests {
         assert_eq!(w.freeboard, Some(0.2));
         assert_eq!(w.footing, Some(0.3));
     }
+}
 
+#[cfg(test)]
+mod menu_group_tests {
     #[test]
     fn wall_opening_room_commands_sit_in_their_menu_groups() {
         let table: [(&str, &[&str]); 18] = [
