@@ -55,12 +55,11 @@ pub fn home_new(app: &mut CadApp) -> Result<Value, String> {
     };
     // Frame a house-sized area so the first wall drawn is at a sensible scale.
     {
-        let doc = app.session.doc_mut().map_err(|e| e.to_string())?;
-        doc.header.limmin = cadcraft_geom::Vec2::new(0.0, 0.0);
-        doc.header.limmax = cadcraft_geom::Vec2::new(24.0, 18.0);
+        let state = app.session.state_mut().map_err(|e| e.to_string())?;
+        state.view.center = cadcraft_geom::Vec2::new(12.0, 9.0);
+        state.view.height = 20.0;
     }
     app.ui.start_tab = false;
-    app.canvas.zoom_pending = true;
     open_3d(app);
     app.start("wall");
     Ok(json!({"units": if metric { "metric" } else { "imperial" }, "level": level, "planView": level, "tool": "wall"}))
