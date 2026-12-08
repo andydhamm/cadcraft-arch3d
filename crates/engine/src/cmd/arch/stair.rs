@@ -65,7 +65,7 @@ const TEXT_OR_NUMBER: Accept = Accept { point: false, number: true, text: true, 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("stair", "Stair", run_stair)
-            .menu(&["Architecture", "Stair"])
+            .menu(&["Architecture", "Stairs and Railings", "Stair"])
             .alias(&["st"])
             .params(
                 "{start:[x,y], direction:deg, width?, fromLevel?|toLevel?|rise?, shape?, tread?, maxRiser?, minTread?, openRisers?, \
@@ -73,7 +73,7 @@ pub fn specs() -> Vec<CommandSpec> {
             )
             .interactive(|_| Ok(Box::new(StairM::default()))),
         CommandSpec::new("stair.edit", "Edit Stair", run_stair_edit)
-            .menu(&["Architecture", "Edit Stair"])
+            .menu(&["Architecture", "Stairs and Railings", "Edit Stair"])
             .params("{id: \"s0\", openRisers?, stringers?, underside?, railLeft?, railRight?, planCut?}"),
     ]
 }
@@ -1144,5 +1144,35 @@ mod tests {
         assert_eq!(r["stair"], json!("s0"));
         assert_eq!(r["stringers"], json!("none"));
         assert_eq!(s.doc().unwrap().arch.stairs[0].stringers, Stringers::None);
+    }
+
+    #[test]
+    fn stair_roof_foundation_commands_sit_in_their_menu_groups() {
+        let cases: &[(&str, &[&str])] = &[
+            ("stair", &["Architecture", "Stairs and Railings", "Stair"]),
+            ("stair.edit", &["Architecture", "Stairs and Railings", "Edit Stair"]),
+            ("railing", &["Architecture", "Stairs and Railings", "Railing"]),
+            ("roofauto", &["Architecture", "Roof and Ceilings", "Roof", "Automatic"]),
+            ("roofplane", &["Architecture", "Roof and Ceilings", "Roof", "Plane"]),
+            ("tray", &["Architecture", "Roof and Ceilings", "Tray Ceiling"]),
+            ("tray.edit", &["Architecture", "Roof and Ceilings", "Edit Tray"]),
+            ("tray.delete", &["Architecture", "Roof and Ceilings", "Delete Tray"]),
+            ("soffit", &["Architecture", "Roof and Ceilings", "Soffit"]),
+            ("soffit.edit", &["Architecture", "Roof and Ceilings", "Edit Soffit"]),
+            ("soffit.delete", &["Architecture", "Roof and Ceilings", "Delete Soffit"]),
+            ("foundation", &["Architecture", "Foundation and Deck", "Foundation"]),
+            ("foundation.edit", &["Architecture", "Foundation and Deck", "Edit Foundation"]),
+            ("foundation.delete", &["Architecture", "Foundation and Deck", "Delete Foundation"]),
+            ("deck", &["Architecture", "Foundation and Deck", "Deck"]),
+            ("deck.edit", &["Architecture", "Foundation and Deck", "Edit Deck"]),
+        ];
+
+        for (id, expected) in cases {
+            if let Some(cmd) = crate::cmd::command_specs().iter().find(|c| c.id == *id) {
+                assert_eq!(cmd.menu, *expected);
+            } else {
+                assert!(false, "missing command {id}");
+            }
+        }
     }
 }

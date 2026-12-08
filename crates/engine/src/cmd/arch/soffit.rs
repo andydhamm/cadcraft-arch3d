@@ -20,13 +20,15 @@ const MAX_LIST: usize = 256;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("soffit", "Soffit", run_soffit).menu(&["Architecture", "Soffit"]).params(
+        CommandSpec::new("soffit", "Soffit", run_soffit).menu(&["Architecture", "Roof and Ceilings", "Soffit"]).params(
             "{rect: [[x0,y0],[x1,y1]] | polygon: [[x,y],...] | over: [\"cb3\",...], bottom?: m | depth?: m, material?: key, level?: name | index}",
         ),
         CommandSpec::new("soffit.edit", "Edit Soffit", run_soffit_edit)
-            .menu(&["Architecture", "Edit Soffit"])
+            .menu(&["Architecture", "Roof and Ceilings", "Edit Soffit"])
             .params("{id: \"sf0\", rect?: [[x0,y0],[x1,y1]] | polygon?: [[x,y],...], bottom?: m | depth?: m, material?: key | null}"),
-        CommandSpec::new("soffit.delete", "Delete Soffit", run_soffit_delete).menu(&["Architecture", "Delete Soffit"]).params("{id: \"sf0\"}"),
+        CommandSpec::new("soffit.delete", "Delete Soffit", run_soffit_delete)
+            .menu(&["Architecture", "Roof and Ceilings", "Delete Soffit"])
+            .params("{id: \"sf0\"}"),
     ]
 }
 
