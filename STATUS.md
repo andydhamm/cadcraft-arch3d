@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-08 11:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 12:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 87 of 88 segments merged · 2 of 9 acceptance checks**
 
-15,186 workspace tests passing at the last merge · 1590 segments merged in all · 0 of 15 seats working
+15,193 workspace tests passing at the last merge · 1591 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,7 +33,7 @@ Updated 2026-12-08 11:45 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 19.1 h so far · expected done Dec 08 12:09–Dec 08 23:25 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 19.4 h so far · expected done Dec 08 12:25–Dec 09 00:11 UTC |
 
 ## Phase 23 segments
 
@@ -47,6 +47,7 @@ Updated 2026-12-08 11:45 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 08 11:56 | `harden-p23-web` | merged | 15,193 pass | tturbo-mac |
 | Dec 08 11:30 | `harden-p23v-view3d-tab-with-plan` | merged | 15,186 pass | darwin-ws3 |
 | Dec 08 11:30 | `p23-demo` | merged | 15,186 pass | claude-sonnet-a |
 | Dec 08 10:58 | `upstream-sync-5b5b5c9b6` | merged | 15,178 pass | bonsai-a |
@@ -58,13 +59,12 @@ Updated 2026-12-08 11:45 UTC. This page and the card in the README are regenerat
 | Dec 08 07:45 | `harden-p23m-menu-tests` | merged | 15,111 pass | bonsai-b |
 | Dec 08 07:45 | `harden-p23-menu-catalog` | merged | 15,111 pass | darwin-ws3 |
 | Dec 08 07:16 | `upstream-sync-92123eec3` | merged | 15,097 pass | claude-sonnet-d |
-| Dec 08 06:48 | `p23-menu-catalog` | merged | 15,067 pass | mai-flash-b |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1549 |
+| bonsai-a | bonsai2-27b | idle | 1551 |
 | bonsai-b | bonsai2-27b | gate | 1484 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
@@ -72,10 +72,10 @@ Updated 2026-12-08 11:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 208 |
 | claude-sonnet-c | sonnet | gate | 136 |
 | claude-sonnet-d | sonnet | idle | 138 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1510 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | yielding | 1510 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 142 |
 | mai-flash-b | mai-code-1.1-flash | idle | 91 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 184 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1381 |
-| tturbo-mac2 | tturbo-ultraheretic | idle | 774 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1383 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 774 |
