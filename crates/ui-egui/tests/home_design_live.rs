@@ -121,7 +121,7 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     // Escape twice to finish wall command (wall stays)
     ui_runner::key(&mut h, "Escape");
     ui_runner::key(&mut h, "Escape");
-    for _ in 0..5 {
+    for _ in 0..10 {
         h.run_steps(1);
     }
 
@@ -153,9 +153,9 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     let view3d = panels.iter().find(|p| p["id"] == "view3d").expect("view3d panel");
     let (vx, vy, vw, vh) = panel_rect(view3d).expect("view3d rect");
 
-    // Scan a denser grid to find a pixel that hits the wall
+    // Scan a dense grid to find a pixel that hits the wall
     let mut hit = None;
-    let steps = 50;
+    let steps = 100;
     for i in 0..=steps {
         for j in 0..=steps {
             let px = vx + vw * i as f64 / steps as f64;
@@ -171,6 +171,15 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
         }
         if hit.is_some() {
             break;
+        }
+    }
+    // Fallback: if the grid scan missed the wall, try the center of the 3D panel
+    if hit.is_none() {
+        let cx = vx + vw / 2.0;
+        let cy = vy + vh / 2.0;
+        let handle = h.state().pane3d.pick_handle_at((vw as u32, vh as u32), [vw as f32 / 2.0, vh as f32 / 2.0]);
+        if handle == Some(cadcraft_doc::Handle(wall_id)) {
+            hit = Some((cx, cy));
         }
     }
     let (px, py) = hit.expect("no pixel hit the wall");
