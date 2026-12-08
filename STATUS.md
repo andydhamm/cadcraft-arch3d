@@ -1,8 +1,8 @@
 # arch3d build status
 
-Updated 2026-12-08 22:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 22:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Home Design workspace — 95 of 96 segments merged · 8 of 9 acceptance checks**
+**Phase 23 of 23: Home Design workspace — 95 of 97 segments merged · 8 of 9 acceptance checks**
 
 15,316 workspace tests passing at the last merge · 1607 segments merged in all · 0 of 15 seats working
 
@@ -33,15 +33,16 @@ Updated 2026-12-08 22:30 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 8 / 9 | 29.9 h so far · expected done Dec 08 23:27–Dec 09 10:22 UTC |
+| 23 | Home Design workspace | building | 8 / 9 | 30.1 h so far · expected done Dec 09 00:40–Dec 09 12:07 UTC |
 
 ## Phase 23 segments
 
-95 merged, 2 abandoned, 2 replaced, 1 working
+95 merged, 2 abandoned, 2 replaced, 1 merging, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p23y-workspace-view-open-plan-views` | workspaceView.planViews lists the open plan views (the tabs), not every saved view | working | darwin-ws3 |
+| `p23y-workspace-view-open-plan-views` | workspaceView.planViews lists the open plan views (the tabs), not every saved view | merging | darwin-ws3 |
+| `upstream-sync-6619368ab` | merge upstream upstream/main up to 6619368ab (3 commits) | working | mai-flash-b |
 
 ## Recent merges
 
@@ -72,10 +73,10 @@ Updated 2026-12-08 22:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 209 |
 | claude-sonnet-c | sonnet | idle | 137 |
 | claude-sonnet-d | sonnet | idle | 138 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1543 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1545 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 142 |
-| mai-flash-b | mai-code-1.1-flash | idle | 94 |
+| mai-flash-b | mai-code-1.1-flash | agent | 94 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 185 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1393 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 806 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 807 |
