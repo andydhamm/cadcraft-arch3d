@@ -56,8 +56,10 @@ pub fn home_new(app: &mut CadApp) -> Result<Value, String> {
     // Frame a house-sized area so the first wall drawn is at a sensible scale.
     {
         let state = app.session.state_mut().map_err(|e| e.to_string())?;
-        state.view.center = cadcraft_geom::Vec2::new(12.0, 9.0);
-        state.view.height = 20.0;
+        let mut view = state.view();
+        view.center = cadcraft_geom::Vec2::new(12.0, 9.0);
+        view.height = 20.0;
+        state.set_view(view);
     }
     app.ui.start_tab = false;
     open_3d(app);
