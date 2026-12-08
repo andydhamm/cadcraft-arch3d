@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-08 08:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 08:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 83 of 86 segments merged · 2 of 9 acceptance checks**
 
-15,111 workspace tests passing at the last merge · 1583 segments merged in all · 0 of 15 seats working
+15,118 workspace tests passing at the last merge · 1584 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,7 +33,7 @@ Updated 2026-12-08 08:30 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 15.9 h so far · expected done Dec 08 09:45–Dec 08 21:59 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 16.1 h so far · expected done Dec 08 10:00–Dec 08 22:14 UTC |
 
 ## Phase 23 segments
 
@@ -48,6 +48,7 @@ Updated 2026-12-08 08:30 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 08 08:34 | `harden-p23-switcher` | merged | 15,118 pass | bonsai-a |
 | Dec 08 08:11 | `p23-docs-user-guide` | merged | 15,111 pass | mai-flash |
 | Dec 08 07:45 | `harden-p23m-menu-tests` | merged | 15,111 pass | bonsai-b |
 | Dec 08 07:45 | `harden-p23-menu-catalog` | merged | 15,111 pass | darwin-ws3 |
@@ -59,7 +60,6 @@ Updated 2026-12-08 08:30 UTC. This page and the card in the README are regenerat
 | Dec 08 05:11 | `harden-p23m-menu-kitchen` | merged | 15,054 pass | bonsai-a |
 | Dec 08 05:11 | `p23m-menu-library` | merged | 15,054 pass | mai-flash-esc |
 | Dec 08 04:47 | `p23m-menu-services-site` | merged | 15,028 pass | claude-sonnet-c |
-| Dec 08 04:13 | `p23-live-sync` | merged | 15,027 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
@@ -73,7 +73,7 @@ Updated 2026-12-08 08:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 208 |
 | claude-sonnet-c | sonnet | idle | 136 |
 | claude-sonnet-d | sonnet | idle | 138 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1500 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1500 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 142 |
 | mai-flash-b | mai-code-1.1-flash | idle | 91 |
