@@ -368,6 +368,21 @@ Draw
     Table...
     Center Line
     Center Mark
+Architecture
+    Walls
+    Doors and Windows
+    Rooms and Levels
+    Stairs and Railings
+    Roof and Ceilings
+    Foundation and Deck
+    Kitchen and Bath
+    Electrical and Lighting
+    Site and Terrain
+    Dimensions and Schedules
+    Views and Sheets
+    Render
+    Library
+    Detect
 Dimension
     Dimension
     Quick Dimension
