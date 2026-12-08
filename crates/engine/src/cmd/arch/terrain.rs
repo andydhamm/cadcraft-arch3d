@@ -12,9 +12,9 @@ use crate::{Result, Session};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("terrain", "Terrain", run_terrain)
-            .menu(&["Architecture", "Terrain"])
+            .menu(&["Architecture", "Site and Terrain", "Terrain"])
             .params("{boundary: [[x,y],...], elevation?, points?: [[x,y,z],...], lines?: [{points: [[x,y],...], elevation, closed?}], csv?: path, csvText?: text, subtractReference?: bool, contours?: [minor, major], pad?: bool, padMargin?}"),
-        CommandSpec::new("terrain.delete", "Delete Terrain", run_delete).menu(&["Architecture", "Delete Terrain"]),
+        CommandSpec::new("terrain.delete", "Delete Terrain", run_delete).menu(&["Architecture", "Site and Terrain", "Delete Terrain"]),
     ]
 }
 

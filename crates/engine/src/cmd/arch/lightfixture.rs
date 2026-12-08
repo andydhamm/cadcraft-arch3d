@@ -38,17 +38,17 @@ struct StripPlan {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("lightfixture", "Light Fixture", run_lightfixture).menu(&["Architecture", "Light Fixture"]).params(
+        CommandSpec::new("lightfixture", "Light Fixture", run_lightfixture).menu(&["Architecture", "Electrical and Lighting", "Light Fixture"]).params(
             "{type?, at?: [x,y], room?: \"r0\", rows?, cols?, LED strip (exactly one form): path?: [[x,y],...] + closed? + facing?: \"down\"|\"out\", under?: [\"cb0\",...] (joined wall cabinets), room? + inset? (a closed ring facing out); lumensPerMetre?, level?, height?, rotation?, tilt?, lumens?, kelvin?, cone?, falloff?, kind?: \"point\"|\"spot\"|\"area\", width?, length?, ies?: \"file.ies\"|null, on?}",
         ),
         CommandSpec::new("lightfixture.edit", "Edit Light Fixture", run_lightfixture_edit)
-            .menu(&["Architecture", "Edit Light Fixture"])
+            .menu(&["Architecture", "Electrical and Lighting", "Edit Light Fixture"])
             .params("{id: \"lf0\", at?, path?, closed?, lumensPerMetre?, facing?: \"down\"|\"out\", height?, rotation?, tilt?, lumens?, kelvin?, cone?, falloff?, kind?, width?, length?, ies?: \"file.ies\"|null, on?}"),
         CommandSpec::new("lightfixture.delete", "Delete Light Fixture", run_lightfixture_delete)
-            .menu(&["Architecture", "Delete Light Fixture"])
+            .menu(&["Architecture", "Electrical and Lighting", "Delete Light Fixture"])
             .params("{id}"),
         CommandSpec::new("lightfixture.types", "Light Fixture Types", run_lightfixture_types)
-            .menu(&["Architecture", "Light Fixture Types"])
+            .menu(&["Architecture", "Electrical and Lighting", "Light Fixture Types"])
             .noundo()
             .params("{}"),
     ]

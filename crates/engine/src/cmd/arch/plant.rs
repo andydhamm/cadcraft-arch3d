@@ -13,7 +13,7 @@ use crate::{Result, Session};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("plant", "Plant", run_plant)
-            .menu(&["Architecture", "Plant"])
+            .menu(&["Architecture", "Site and Terrain", "Plant"])
             .params("{species, at: [x,y], age?: years, plantedHeight?: m, delete?: \"pl0\"}"),
         CommandSpec::new("plant.species", "Plant Species", run_species).params("{add?: [species...], file?: path}").noundo(),
     ]

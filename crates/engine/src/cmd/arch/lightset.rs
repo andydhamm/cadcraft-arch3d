@@ -15,7 +15,7 @@ const MAX_NAME_LEN: usize = 64;
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("lightset", "Light Set", run_lightset)
-            .menu(&["Architecture", "Light Set"])
+            .menu(&["Architecture", "Electrical and Lighting", "Light Set"])
             .params("{name, lights: {\"lf0\": {on: bool, brightness?: 0..=1}, ...}} | {delete: name} | {list: true}"),
     ]
 }

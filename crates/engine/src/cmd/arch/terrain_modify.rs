@@ -15,7 +15,7 @@ const CMD: &str = "terrain.modify";
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(CMD, "Terrain Modifier", run_modify)
-            .menu(&["Architecture", "Terrain Modifier"])
+            .menu(&["Architecture", "Site and Terrain", "Terrain Modifier"])
             .params("{flat?: {polygon, elevation, margin?}, hill?: {center, height, radius}, valley?: {center, depth, radius}, path?: {kind: road|driveway|sidewalk, polygon? | polyline+width, thickness?, material?}, delete?: \"tm0\"}"),
     ]
 }

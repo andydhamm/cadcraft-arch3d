@@ -212,17 +212,17 @@ fn run_device(s: &mut Session, cmd: &str, kind_allowed: &[ElectricalKind], allow
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("outlet", "Outlet", run_outlet).menu(&["Architecture", "Electrical", "Outlet"]).params(
+        CommandSpec::new("outlet", "Outlet", run_outlet).menu(&["Architecture", "Electrical and Lighting", "Electrical", "Outlet"]).params(
             "{kind: duplex|gfci|240v, wall: \"w0\", offset?: m | point?: [x,y], side: left|right, height?: m, counter?: bool, level?: name|index}",
         ),
-        CommandSpec::new("switch", "Switch", run_switch).menu(&["Architecture", "Electrical", "Switch"]).params(
+        CommandSpec::new("switch", "Switch", run_switch).menu(&["Architecture", "Electrical and Lighting", "Electrical", "Switch"]).params(
             "{kind: single-pole|three-way|dimmer, wall: \"w0\", offset?: m | point?: [x,y], side: left|right, height?: m, level?: name|index}",
         ),
         CommandSpec::new("electrical.edit", "Edit Electrical", run_electrical_edit)
-            .menu(&["Architecture", "Electrical", "Edit"])
+            .menu(&["Architecture", "Electrical and Lighting", "Electrical", "Edit"])
             .params("{id: \"el0\", offset?: m, height?: m, side?: left|right, kind?: duplex|gfci|240v|single-pole|three-way|dimmer}"),
         CommandSpec::new("electrical.delete", "Delete Electrical", run_electrical_delete)
-            .menu(&["Architecture", "Electrical", "Delete"])
+            .menu(&["Architecture", "Electrical and Lighting", "Electrical", "Delete"])
             .params("{id: \"el0\"}"),
     ]
 }

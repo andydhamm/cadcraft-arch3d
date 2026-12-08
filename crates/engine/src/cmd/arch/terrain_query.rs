@@ -19,11 +19,14 @@ const MAX_QUERY_POINTS: usize = 1024;
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("terrain.query", "Terrain Elevation", run_query)
-            .menu(&["Architecture", "Terrain Elevation"])
+            .menu(&["Architecture", "Site and Terrain", "Terrain Elevation"])
             .params("{points: [[x,y],...] (1..=1024), surface?: \"modified\"|\"original\"}")
             .noundo(),
-        CommandSpec::new("terrain.contours", "Contours", run_contours).menu(&["Architecture", "Contours"]).params("{}").noundo(),
-        CommandSpec::new("terrain.volumes", "Cut and Fill", run_volumes).menu(&["Architecture", "Cut and Fill"]).params("{}").noundo(),
+        CommandSpec::new("terrain.contours", "Contours", run_contours).menu(&["Architecture", "Site and Terrain", "Contours"]).params("{}").noundo(),
+        CommandSpec::new("terrain.volumes", "Cut and Fill", run_volumes)
+            .menu(&["Architecture", "Site and Terrain", "Cut and Fill"])
+            .params("{}")
+            .noundo(),
     ]
 }
 
