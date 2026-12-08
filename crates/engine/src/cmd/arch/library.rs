@@ -16,28 +16,28 @@ use crate::{Result, Session};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("library", "Library", run_library)
-            .menu(&["Architecture", "Library"])
+            .menu(&["Architecture", "Library", "Library"])
             .enabled(always)
             .noundo()
             .params("{text?, chips?: [{kind: \"category\"|\"folder\"|\"symbolType\"|\"placement\"|\"source\"|\"style\"|\"tag\", value}], for?: \"cabinet/cb0/pull\", back?: true, forward?: true}"),
-        CommandSpec::new("library.item", "Library Item", run_item).menu(&["Architecture", "Library Item"]).enabled(always).noundo().params("{id}"),
+        CommandSpec::new("library.item", "Library Item", run_item).menu(&["Architecture", "Library", "Library Item"]).enabled(always).noundo().params("{id}"),
         CommandSpec::new("library.tag", "Tag Library Item", run_tag)
-            .menu(&["Architecture", "Tag Library Item"])
+            .menu(&["Architecture", "Library", "Tag Library Item"])
             .enabled(always)
             .noundo()
             .params("{item?, tag?, on?: true}"),
         CommandSpec::new("library.filter", "Library Filters", run_filter)
-            .menu(&["Architecture", "Library Filters"])
+            .menu(&["Architecture", "Library", "Library Filters"])
             .enabled(always)
             .noundo()
             .params("{save?: name | apply?: name | delete?: name}"),
         CommandSpec::new("library.install", "Install Catalog", run_install)
-            .menu(&["Architecture", "Install Catalog"])
+            .menu(&["Architecture", "Library", "Install Catalog"])
             .enabled(always)
             .noundo()
             .params("{from: folder}"),
         CommandSpec::new("library.local", "Local Catalog", run_local)
-            .menu(&["Architecture", "Local Catalog"])
+            .menu(&["Architecture", "Library", "Local Catalog"])
             .enabled(always)
             .noundo()
             .params("{path: folder, licence: \"CC0-1.0\", category?: \"Furniture\"}"),
