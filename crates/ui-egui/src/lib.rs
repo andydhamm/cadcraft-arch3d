@@ -571,6 +571,31 @@ impl CadApp {
         workspaces::enter_home_design(&mut self.ui, None);
     }
 
+    /// Construct a `CadApp` for the web app from a stored panel layout string (or `None` for a first run).
+    /// A stored layout from before workspaces (no `workspace` field) becomes the Drafting layout and
+    /// the app starts in Home Design once.
+    pub fn for_web(session: Session, services: Services, stored_layout: Option<&str>) -> Self {
+        let mut app = CadApp::new(session, services);
+        match stored_layout {
+            Some(layout) => {
+                let value: serde_json::Value = match serde_json::from_str(layout) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        app.start_first_run();
+                        return app;
+                    }
+                };
+                let has_workspace = value.get("workspace").is_some();
+                web_panel_layout_restore(&mut app.ui, &value);
+                if !has_workspace {
+                    app.start_first_run();
+                }
+            }
+            None => app.start_first_run(),
+        }
+        app
+    }
+
     /// Ask for a file with the host's dialog (`pick`) and run `then` with the chosen path, on the
     /// drawing that is active now. `None` when the host has no dialog of that kind. Cancelling
     /// gives `Ok(Null)`. With a synchronous picker the result is `then`'s; with
@@ -1504,6 +1529,33 @@ impl CadApp {
         // see that transition even if a later command returns to the same drawing.
         capture::note_identity(self, ctx);
         ctx.request_repaint();
+    }
+}
+
+/// Restore a web panel layout JSON value into `ui`. Errors are ignored (the layout is optional).
+fn web_panel_layout_restore(ui: &mut UiState, value: &serde_json::Value) {
+    if let Some(docking_value) = value.get("docking") {
+        if let Ok(workspace) = serde_json::from_value::<docking::Workspace>(docking_value.clone()) {
+            ui.docking = workspace;
+        }
+    }
+    if let Some(show_toolsets) = value.get("showToolsets").and_then(serde_json::Value::as_bool) {
+        ui.show_toolsets = show_toolsets;
+    }
+    if let Some(show_palettes) = value.get("showPalettes").and_then(serde_json::Value::as_bool) {
+        ui.show_palettes = show_palettes;
+    }
+    if let Some(workspace) = value.get("workspace").and_then(serde_json::Value::as_str) {
+        if let Ok(kind) = serde_json::from_str::<workspaces::WorkspaceKind>(&format!("\"{workspace}\"")) {
+            ui.workspace = kind;
+        }
+    }
+    if let Some(inactive) = value.get("inactive") {
+        if inactive.is_null() {
+            ui.inactive = None;
+        } else if let Ok(arrangement) = serde_json::from_value::<workspaces::Arrangement>(inactive.clone()) {
+            ui.inactive = Some(arrangement);
+        }
     }
 }
 

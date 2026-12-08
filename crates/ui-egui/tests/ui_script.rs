@@ -58,6 +58,38 @@ fn build(ui: Option<UiState>, sample: bool, metric: bool, size: [f32; 2], rs: Op
     h
 }
 
+/// The app for a web-host script: from a stored layout string (or `None` for a first run),
+/// with the sample open when `sample`.
+fn build_web(stored_layout: Option<&str>, sample: bool, metric: bool, size: [f32; 2], rs: Option<&egui_wgpu::RenderState>) -> App {
+    cadcraft_ui_egui::start_page::install_library_readers();
+    let mut app = CadApp::for_web(Session::new(), Services::default(), stored_layout);
+    // The setting File > New reads for metric or feet and inches.
+    app.session.settings.measureinit = metric;
+    if let Some(rs) = rs {
+        app.set_wgpu(rs, None);
+    }
+    if sample {
+        // A failed sample shows in the first inspect; the script's own steps report it.
+        let _ = app.run("ui.sample", json!({}));
+    }
+    let mut builder = Harness::builder()
+        .with_context_setup(cadcraft_ui_egui::framework::install_headless)
+        .with_pixels_per_point(1.0)
+        .with_size(vec2(size[0], size[1]));
+    if let Some(rs) = rs {
+        builder = builder.renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(rs.clone()));
+    }
+    let mut h = builder.build_ui_state(
+        |ui, app: &mut CadApp| {
+            app.logic(ui.ctx());
+            app.ui(ui);
+        },
+        app,
+    );
+    h.run_steps(3);
+    h
+}
+
 fn answer(reply: Result<Value, String>) -> Value {
     match reply {
         Ok(reply) => json!({"ok": true, "reply": reply}),
@@ -148,8 +180,7 @@ fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value, St
         .filter(|s| s.iter().all(|v| v.is_finite() && *v >= 16.0 && *v <= 8192.0))
         .unwrap_or([1600.0, 900.0]);
     let render = script.get("render").and_then(Value::as_bool).unwrap_or(false);
-    // Wired by p23-web (host "web"): accepted, kept for it.
-    let _host = script.get("host").and_then(Value::as_str).unwrap_or("native");
+    let host = script.get("host").and_then(Value::as_str).unwrap_or("native");
     let metric = script.get("measurement").and_then(Value::as_str) != Some("imperial");
     let profile = match script.get("profile") {
         None | Some(Value::Null) => None,
@@ -158,7 +189,22 @@ fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value, St
     let sample = script.get("launch").and_then(Value::as_str) == Some("sample");
     // Once per run: the render state outlives a restart.
     let rs = render.then(render_state);
-    let mut h = build(profile, sample, metric, size, rs.as_ref());
+    let mut h = if host == "web" {
+        let stored = profile.as_ref().map(|ui| {
+            serde_json::to_string(&json!({
+                "version": cadcraft_ui_egui::docking::LAYOUT_VERSION,
+                "docking": &ui.docking,
+                "showToolsets": ui.show_toolsets,
+                "showPalettes": ui.show_palettes,
+                "workspace": &ui.workspace,
+                "inactive": &ui.inactive,
+            }))
+            .unwrap_or_default()
+        });
+        build_web(stored.as_deref(), sample, metric, size, rs.as_ref())
+    } else {
+        build(profile, sample, metric, size, rs.as_ref())
+    };
     let empty = Vec::new();
     let steps = script.get("steps").and_then(Value::as_array).unwrap_or(&empty);
     let mut results = Vec::with_capacity(steps.len());
@@ -233,4 +279,55 @@ fn script_runs() {
 #[test]
 fn script_reports_an_unknown_command_as_an_error() {
     assert_builtin(&run_script(&builtin(), None).expect("the built-in script runs"));
+}
+
+#[test]
+fn web_first_run_starts_in_home_design() {
+    let script = json!({
+        "host": "web",
+        "steps": [
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let workspace = result["steps"][0]["reply"]["workspaceView"];
+    assert_eq!(workspace, "homeDesign", "first run starts in Home Design: {}", result["steps"][0]);
+}
+
+#[test]
+fn web_panel_layout_keeps_the_workspace_and_both_layouts() {
+    let script = json!({
+        "host": "web",
+        "steps": [
+            {"inspect": true},
+            {"run": "workspace", "params": {"workspace": "drafting"}},
+            {"inspect": true},
+            {"restart": true},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps[0]["reply"]["workspaceView"], "homeDesign", "starts in Home Design");
+    assert_eq!(steps[2]["reply"]["workspaceView"], "drafting", "switched to Drafting");
+    assert_eq!(steps[4]["reply"]["workspaceView"], "drafting", "restart keeps the active workspace");
+}
+
+#[test]
+fn web_layout_saved_before_workspaces_becomes_drafting() {
+    let script = json!({
+        "host": "web",
+        "profile": {
+            "version": 2,
+            "docking": null,
+            "showToolsets": true,
+            "showPalettes": true
+        },
+        "steps": [
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let workspace = result["steps"][0]["reply"]["workspaceView"];
+    assert_eq!(workspace, "homeDesign", "pre-workspace layout starts in Home Design: {}", result["steps"][0]);
 }

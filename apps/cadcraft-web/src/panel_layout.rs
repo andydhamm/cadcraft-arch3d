@@ -15,6 +15,8 @@ pub fn save(ui: &UiState) -> Result<String, String> {
         "docking": ui.docking,
         "showToolsets": ui.show_toolsets,
         "showPalettes": ui.show_palettes,
+        "workspace": ui.workspace,
+        "inactive": ui.inactive,
     })
     .to_string();
     if saved.len() > MAX_BYTES {
@@ -44,6 +46,18 @@ pub fn restore(ui: &mut UiState, saved: &str) -> Result<(), String> {
     ui.docking = workspace;
     ui.show_toolsets = tools;
     ui.show_palettes = palettes;
+    if let Some(ws) = value.get("workspace").and_then(Value::as_str) {
+        if let Ok(kind) = serde_json::from_str::<cadcraft_ui_egui::workspaces::WorkspaceKind>(&format!("\"{ws}\"")) {
+            ui.workspace = kind;
+        }
+    }
+    if let Some(inactive) = value.get("inactive") {
+        if inactive.is_null() {
+            ui.inactive = None;
+        } else if let Ok(arrangement) = serde_json::from_value::<cadcraft_ui_egui::workspaces::Arrangement>(inactive.clone()) {
+            ui.inactive = Some(arrangement);
+        }
+    }
     Ok(())
 }
 
