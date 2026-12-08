@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-08 17:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 17:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 92 of 93 segments merged · 4 of 9 acceptance checks**
 
-15,273 workspace tests passing at the last merge · 1601 segments merged in all · 0 of 15 seats working
+15,300 workspace tests passing at the last merge · 1602 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,7 +33,7 @@ Updated 2026-12-08 17:15 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 4 / 9 | 24.6 h so far · expected done Dec 08 17:56–Dec 09 09:31 UTC |
+| 23 | Home Design workspace | building | 4 / 9 | 24.9 h so far · expected done Dec 08 18:11–Dec 09 09:46 UTC |
 
 ## Phase 23 segments
 
@@ -47,6 +47,7 @@ Updated 2026-12-08 17:15 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 08 17:20 | `harden-p23-ui-script` | merged | 15,300 pass | darwin-ws3 |
 | Dec 08 16:44 | `upstream-sync-e6290db68` | merged | 15,273 pass | mai-flash-b |
 | Dec 08 16:00 | `harden-p23x-wall-per-click` | merged | 15,270 pass | tturbo-mac |
 | Dec 08 15:32 | `harden-p23v-layout-version-3` | merged | 15,265 pass | tturbo-mac2 |
@@ -58,7 +59,6 @@ Updated 2026-12-08 17:15 UTC. This page and the card in the README are regenerat
 | Dec 08 13:43 | `p23x-driver-first-run` | merged | 15,215 pass | claude-sonnet-b |
 | Dec 08 13:02 | `harden-p23-docs-user-guide` | merged | 15,209 pass | bonsai-b |
 | Dec 08 12:23 | `harden-p23m-uk-group-rows` | merged | 15,199 pass | bonsai-a |
-| Dec 08 11:56 | `harden-p23-web` | merged | 15,193 pass | tturbo-mac |
 
 ## Seats active in the last hour
 
@@ -78,4 +78,4 @@ Updated 2026-12-08 17:15 UTC. This page and the card in the README are regenerat
 | mai-flash-b | mai-code-1.1-flash | idle | 94 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 184 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1392 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 789 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 791 |
