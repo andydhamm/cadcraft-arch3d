@@ -260,13 +260,35 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                         h = build_web(Some(&text), Launch::None, metric, size, rs.as_ref());
                         json!({"ok": true, "reply": {}})
                     } else {
-                        match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
-                            Ok(ui) => {
-                                drop(h);
-                                h = build(Some(ui), Launch::None, metric, size, rs.as_ref());
-                                json!({"ok": true, "reply": {}})
+                        if let Some(profile) = map.get("profile") {
+                            if !profile.is_null() {
+                                match workspace_file::from_file_value(profile) {
+                                    Ok(ui) => {
+                                        drop(h);
+                                        h = build(Some(ui), Launch::None, metric, size, rs.as_ref());
+                                        json!({"ok": true, "reply": {}})
+                                    }
+                                    Err(e) => failed(format!("the profile does not load: {e}")),
+                                }
+                            } else {
+                                match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
+                                    Ok(ui) => {
+                                        drop(h);
+                                        h = build(Some(ui), Launch::None, metric, size, rs.as_ref());
+                                        json!({"ok": true, "reply": {}})
+                                    }
+                                    Err(e) => failed(format!("the workspace file could not be written: {e}")),
+                                }
                             }
-                            Err(e) => failed(format!("the workspace file could not be written: {e}")),
+                        } else {
+                            match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
+                                Ok(ui) => {
+                                    drop(h);
+                                    h = build(Some(ui), Launch::None, metric, size, rs.as_ref());
+                                    json!({"ok": true, "reply": {}})
+                                }
+                                Err(e) => failed(format!("the workspace file could not be written: {e}")),
+                            }
                         }
                     }
                 } else {

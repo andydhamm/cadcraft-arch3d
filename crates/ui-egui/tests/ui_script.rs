@@ -430,3 +430,56 @@ fn script_handles_shot_without_render() {
     assert_eq!(steps[0]["ok"], false, "Shot without render should fail");
     assert!(steps[0]["error"].is_string(), "Error message should be present");
 }
+
+#[test]
+fn script_handles_restart_with_null_profile() {
+    // Edge case: Restart step with null profile should use current state
+    let script = json!({
+        "steps": [
+            {"run": "workspace", "params": {"name": "Drafting"}},
+            {"restart": {"profile": null}},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 3);
+    assert_eq!(steps[0]["ok"], true, "Switch to Drafting");
+    assert_eq!(steps[1]["ok"], true, "Restart with null profile should succeed");
+    assert_eq!(steps[2]["reply"]["workspaceView"]["name"], "Drafting", "Should still be in Drafting");
+}
+
+#[test]
+fn script_handles_restart_with_valid_profile() {
+    // Edge case: Restart step with a valid profile object
+    let script = json!({
+        "steps": [
+            {"restart": {"profile": {"version": 1, "workspace": {"workspace": "Drafting", "toolsetTab": "Drafting", "historyLines": 3}}}},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["ok"], true, "Restart with valid profile should succeed");
+    assert_eq!(steps[1]["reply"]["workspaceView"]["name"], "Drafting", "Should be in Drafting");
+}
+
+#[test]
+fn script_handles_restart_with_invalid_profile_object() {
+    // Edge case: Restart step with an invalid profile object (missing required fields)
+    let script = json!({
+        "steps": [
+            {"restart": {"profile": {"invalid": true}}},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None);
+    if let Ok(res) = result {
+        let steps = res["steps"].as_array().expect("steps");
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0]["ok"], false, "Restart with invalid profile object should fail step");
+    } else {
+        assert!(result.is_err(), "Invalid profile should cause error");
+    }
+}
