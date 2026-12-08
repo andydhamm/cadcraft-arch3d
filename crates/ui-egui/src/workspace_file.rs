@@ -69,7 +69,15 @@ pub fn from_file_value(value: &Value) -> Result<UiState, String> {
         Some(fields) => (fields.remove("docking"), fields.remove("dockingVersion"), fields.remove("workspace"), fields.remove("inactiveWorkspace")),
         None => (None, None, None, None),
     };
-    let current = version.and_then(|version| version.as_u64()).is_some_and(crate::docking::layout_version_loads);
+    if let Some(version) = &version {
+        if version.as_u64().is_none() {
+            return Err("dockingVersion must be an integer".into());
+        }
+    }
+    let current = match version {
+        Some(version) => version.as_u64().is_some_and(crate::docking::layout_version_loads),
+        None => false, // No version means old layout, give way to default
+    };
     let mut ui: UiState = serde_json::from_value(fields).map_err(|error| format!("invalid workspace: {error}"))?;
     if let Some(docking) = docking.filter(|_| current)
         && let Ok(docking) = serde_json::from_value::<crate::docking::Workspace>(docking)

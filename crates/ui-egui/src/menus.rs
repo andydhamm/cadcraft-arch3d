@@ -980,9 +980,10 @@ fn switch_on_hover(ctx: &egui::Context, titles: &[egui::Response]) {
     }
 }
 
-/// The Architecture menu's catalog: the menu tree and the list of architecture command ids.
+/// The Architecture menu's catalog: the menu tree, the tool set, and the list of architecture command ids.
 ///
 /// The `menu` field contains the Architecture submenu tree as it appears in the menu bar.
+/// The `toolSet` field is the tool palette tab built from the static Architecture grouping.
 /// The `architectureCommands` field lists the ids of all commands registered under Architecture.
 pub fn architecture_catalog_json(app: &CadApp) -> Value {
     let tree = self::tree(app);
@@ -999,6 +1000,7 @@ pub fn architecture_catalog_json(app: &CadApp) -> Value {
             "name": "Architecture",
             "items": items
         },
+        "toolSet": crate::palettes::architecture::tool_set_json(),
         "architectureCommands": commands
     })
 }
