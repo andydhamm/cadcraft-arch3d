@@ -127,4 +127,77 @@ mod tests {
         assert!(from_file_value(&json!({"version": 2, "workspace": {}})).is_err());
         assert!(from_file_value(&json!({"version": 1})).is_err());
     }
+
+    #[test]
+    fn workspace_file_rejects_non_object_workspace() {
+        // Hostile input: workspace is not an object
+        let err = from_file_value(&json!({"version": 1, "workspace": "not an object"})).unwrap_err();
+        assert!(err.contains("missing workspace object"), "Expected error about missing workspace object, got: {err}");
+
+        let err = from_file_value(&json!({"version": 1, "workspace": []})).unwrap_err();
+        assert!(err.contains("missing workspace object"), "Expected error about missing workspace object, got: {err}");
+    }
+
+    #[test]
+    fn workspace_file_handles_invalid_docking_version_gracefully() {
+        // Hostile input: dockingVersion is a string instead of integer
+        let mut ui = UiState::default();
+        ui.show_palettes = false;
+        let mut file = to_file_value(&ui).unwrap();
+        file["workspace"]["dockingVersion"] = json!("not an integer");
+
+        let err = from_file_value(&file).unwrap_err();
+        assert!(err.contains("dockingVersion must be an integer"), "Expected error about dockingVersion type, got: {err}");
+    }
+
+    #[test]
+    fn workspace_file_round_trips_inactive_workspace() {
+        // Round trip: Ensure inactive workspace data survives serialization
+        let mut ui = UiState::default();
+        ui.workspace = WorkspaceKind::HomeDesign;
+
+        // Create a distinct inactive arrangement
+        let mut inactive = Arrangement::default();
+        inactive.toolset_tab = "Modeling".into();
+        inactive.history_lines = 5;
+        inactive.show_toolsets = false;
+
+        ui.inactive = Some(inactive.clone());
+
+        let value = to_file_value(&ui).expect("a state with inactive workspace saves");
+        let back = from_file_value(&value).expect("the saved file loads");
+
+        assert_eq!(back.workspace, WorkspaceKind::HomeDesign);
+        assert!(back.inactive.is_some(), "Inactive workspace should be present");
+
+        let back_inactive = back.inactive.unwrap();
+        assert_eq!(back_inactive.toolset_tab, "Modeling");
+        assert_eq!(back_inactive.history_lines, 5);
+        assert_eq!(back_inactive.show_toolsets, false);
+    }
+
+    #[test]
+    fn workspace_file_falls_back_on_old_version_without_workspace_field() {
+        // Migration: A v1 file without a "workspace" field (pre-workspace) should default to Drafting
+        // and start in Home Design.
+        let mut ui = UiState::default();
+        ui.show_palettes = false;
+
+        // Manually construct a JSON that looks like an old file (no "workspace" key in the object)
+        let mut file = json!({"version": 1, "workspace": {
+            "showToolsets": true,
+            "showPalettes": false,
+            "toolsetTab": "Drafting"
+        }});
+
+        let back = from_file_value(&file).expect("old format loads");
+
+        // The app should start in Home Design (active workspace)
+        assert_eq!(back.workspace, WorkspaceKind::HomeDesign);
+        // The old arrangement should be stored as inactive (Drafting)
+        assert!(back.inactive.is_some());
+        let inactive = back.inactive.unwrap();
+        assert_eq!(inactive.toolset_tab, "Drafting");
+        assert_eq!(inactive.show_palettes, false);
+    }
 }

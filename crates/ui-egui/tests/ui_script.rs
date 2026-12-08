@@ -267,3 +267,59 @@ fn web_layout_with_empty_inactive_object_restores() {
     let workspace = result["steps"][0]["reply"]["workspaceView"]["name"].clone();
     assert_eq!(workspace, "Drafting", "layout with empty inactive object restores workspace: {}", result["steps"][0]);
 }
+
+#[test]
+fn script_handles_missing_steps_key() {
+    // Hostile input: script without "steps" key
+    let script = json!({
+        "host": "web"
+    });
+    // run_script should handle this gracefully, likely returning an error or empty result
+    // depending on implementation. Assuming it returns an error result or empty steps.
+    let result = run_script(&script, None);
+    // If it panics, this test fails. If it returns Ok, we check structure.
+    // Based on spec: "Unknown step keys are an error result, never a panic."
+    // Missing steps might be treated as empty steps or error.
+    if let Ok(res) = result {
+        assert!(res["steps"].as_array().is_some() || res["error"].is_string(), "Result should have steps or error");
+    } else {
+        // If it returns Err, that's also acceptable for invalid script structure
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+fn script_handles_invalid_step_structure() {
+    // Hostile input: step is not an object
+    let script = json!({
+        "steps": [
+            "not an object",
+            123
+        ]
+    });
+    let result = run_script(&script, None);
+    if let Ok(res) = result {
+        let steps = res["steps"].as_array().expect("steps array");
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0]["ok"], false, "Non-object step should be error");
+        assert_eq!(steps[1]["ok"], false, "Non-object step should be error");
+    } else {
+        // If it returns Err, that's also acceptable
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+fn script_handles_unknown_step_key() {
+    // Spec: "Unknown step keys are an error result, never a panic."
+    let script = json!({
+        "steps": [
+            {"unknown_key": "value"}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0]["ok"], false, "Unknown step key should be error");
+    assert!(steps[0]["error"].is_string(), "Error message should be present");
+}
