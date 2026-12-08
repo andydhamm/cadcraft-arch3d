@@ -99,7 +99,7 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     // Get wall id
     let arch = h.state_mut().run("arch.inspect", json!({ "walls": true })).expect("arch.inspect");
     let walls = arch["walls"].as_array().expect("walls");
-    let wall_id = walls[0]["id"].as_i64().expect("wall id");
+    let wall_id = walls[0]["id"].as_u64().expect("wall id");
 
     // Find view3d panel rect
     let inspect = h.state_mut().run("ui.inspect", json!({})).expect("inspect");
@@ -144,7 +144,7 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     let sel_plan = inspect["workspaceView"]["selection"]["plan"].as_array().expect("plan selection");
     let sel_3d = inspect["workspaceView"]["selection"]["view3d"].as_array().expect("3d selection");
     assert_eq!(sel_plan.len(), 1, "expected one selected in plan");
-    assert_eq!(sel_plan[0].as_i64(), Some(wall_id), "plan selection is not the wall");
+    assert_eq!(sel_plan[0].as_u64(), Some(wall_id), "plan selection is not the wall");
     assert_eq!(sel_3d.len(), 1, "expected one selected in 3d");
-    assert_eq!(sel_3d[0].as_i64(), Some(wall_id), "3d selection is not the wall");
+    assert_eq!(sel_3d[0].as_u64(), Some(wall_id), "3d selection is not the wall");
 }
