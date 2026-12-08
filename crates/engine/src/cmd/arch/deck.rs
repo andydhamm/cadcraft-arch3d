@@ -43,12 +43,12 @@ const MAX_DECK_HEIGHT: f64 = 10.0;
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("deck", "Deck", run_deck)
-            .menu(&["Architecture", "Deck"])
+            .menu(&["Architecture", "Foundation and Deck", "Deck"])
             .alias(&["dk"])
             .params("{points: closed ring [[x,y],...], height?, name?, level?, boards?: deg|null, rails?: auto|on|off|[one per edge]}")
             .interactive(|_| Ok(Box::new(DeckM::default()))),
         CommandSpec::new("deck.edit", "Edit Deck", run_deck_edit)
-            .menu(&["Architecture", "Edit Deck"])
+            .menu(&["Architecture", "Foundation and Deck", "Edit Deck"])
             .params("{id: \"r3\", boards?: deg|null, rails?, height?}"),
     ]
 }

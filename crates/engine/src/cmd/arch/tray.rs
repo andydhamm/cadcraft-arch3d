@@ -16,13 +16,13 @@ use crate::{Result, Session};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("tray", "Tray Ceiling", run_tray)
-            .menu(&["Architecture", "Tray Ceiling"])
+            .menu(&["Architecture", "Roof and Ceilings", "Tray Ceiling"])
             .params("{room: \"r1\", inset: m, depth: m, sides?: \"vertical\" | number} | {tray: \"tr0\", inset, depth, sides?} | {polygon: [[x,y],...], depth, inset?: 0, sides?, level?: name|index}"),
         CommandSpec::new("tray.edit", "Edit Tray", run_tray_edit)
-            .menu(&["Architecture", "Edit Tray"])
+            .menu(&["Architecture", "Roof and Ceilings", "Edit Tray"])
             .params("{id: \"tr0\", inset?: m, depth?: m, sides?: \"vertical\" | number, polygon?: [[x,y],...]}"),
         CommandSpec::new("tray.delete", "Delete Tray", run_tray_delete)
-            .menu(&["Architecture", "Delete Tray"])
+            .menu(&["Architecture", "Roof and Ceilings", "Delete Tray"])
             .params("{id: \"tr0\"}"),
     ]
 }

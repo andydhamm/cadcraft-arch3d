@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 /// Command specs for the roofauto module.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new("roofauto", "Roof Automatic", run_roofauto).menu(&["Architecture", "Roof", "Automatic"]).alias(&["ra"]).params(
+    vec![CommandSpec::new("roofauto", "Roof Automatic", run_roofauto).menu(&["Architecture", "Roof and Ceilings", "Roof", "Automatic"]).alias(&["ra"]).params(
         "{pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, level?, walls?: [{wall, directive, pitch?, overhang?, eaveHeight?}]}",
     )]
 }
