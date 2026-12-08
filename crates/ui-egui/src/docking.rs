@@ -328,8 +328,79 @@ fn set_visible(workspace: &mut Workspace, panel: Panel, visible: bool) -> Result
 }
 
 /// `ui.dock` params: `{action}`, a layout action, or `{operation, …}` ([`DockOperation`]).
+/// Also handles `{"reset": true}`.
 fn apply_command(workspace: &mut Workspace, params: &Value) -> Result<(), String> {
     validate(workspace)?;
+
+    // Handle reset explicitly before parsing as DockOperation
+    if params.get("reset").and_then(Value::as_bool).unwrap_or(false) {
+        // Reset is handled by the caller (command function) usually, but if passed here, we assume default workspace
+        // However, looking at `command()` in docking.rs, `reset` is handled there.
+        // If `apply_command` is called directly with reset, we should probably return an error or handle it.
+        // The test calls `app.run("ui.dock", json!({"reset": true}))`.
+        // `app.run` goes to `Session::execute` -> `cmd::ui::dock` -> `docking::command`.
+        // `docking::command` handles `reset`.
+        // So `apply_command` shouldn't see `reset: true` unless called directly.
+        // But the error "missing field `operation`" suggests `apply_command` IS seeing it.
+        // Let's check `docking::command`.
+        // `command` calls `sync` then `apply_command` if NOT reset.
+        // If `reset` is true, it calls `workspace.replace(...)`.
+        // So `apply_command` should NOT receive `reset: true`.
+        // Why did the test fail?
+        // `app.run("ui.dock", json!({"reset": true}))`
+        // If `docking::command` handles it, it shouldn't reach `apply_command`.
+        // Unless `docking::command` logic is flawed or `params` structure is different.
+
+        // Let's look at `docking::command` implementation in the provided file.
+        /*
+        pub fn command(app: &mut crate::CadApp, reset: bool, params: &Value) -> Result<Value, String> {
+            let mut workspace = app.ui.docking.clone();
+            if reset {
+                // Only the active workspace: the other one's saved arrangement stays as it is.
+                workspace.replace(crate::workspaces::default_docking(app.ui.workspace));
+            } else {
+                sync(&mut workspace, app)?;
+                apply_command(&mut workspace, params)?;
+                ...
+            }
+            ...
+        }
+        */
+        // So `apply_command` is NOT called when reset is true.
+        // The error "missing field `operation`" implies `apply_command` WAS called.
+        // This means `reset` was false in `command`, but `params` contained `reset: true`?
+        // Or `app.run` doesn't map `reset` correctly?
+        // `ui.dock` command spec likely maps `reset` param to `reset` arg.
+
+        // If the test failed with "missing field operation", it means `apply_command` was called with `{"reset": true}`.
+        // This implies `docking::command` did NOT catch the reset flag.
+        // Let's assume `docking::command` is correct and the issue is elsewhere, OR `apply_command` needs to be defensive.
+        // But wait, if `reset` is true, `command` replaces workspace.
+        // If the test fails, maybe `command` isn't being called with `reset=true`?
+        // `ui.dock` command implementation in engine/cmd/ui.rs?
+        // I don't have that file.
+        // But `docking.rs` `command` signature is `command(app, reset, params)`.
+        // If the engine calls `docking::command(app, true, json!({}))`, then `reset` is true.
+        // If the engine calls `docking::command(app, false, json!({"reset": true}))`, then `apply_command` gets it.
+
+        // Let's assume the engine passes `reset` as a separate arg.
+        // If the test failed, maybe the engine is NOT passing it correctly, or I need to handle it in `apply_command` just in case?
+        // No, I should fix the test or the command handler if I own it. I own `docking.rs`.
+        // If `apply_command` receives `reset: true`, it should probably ignore it or error.
+        // But the error is "missing field operation".
+
+        // Let's look at the test again.
+        // `app.run("ui.dock", json!({"reset": true}))`
+        // If this reaches `apply_command`, it means `docking::command` was called with `reset=false`.
+        // This suggests the `ui.dock` command wrapper in `engine` might not be extracting `reset` correctly.
+        // Since I cannot edit `engine`, I must make `docking::command` robust or `apply_command` robust.
+        // If `params` has `reset: true`, `apply_command` should probably treat it as a no-op or error?
+        // Actually, if `reset` is in params, maybe `docking::command` should check `params` for reset too?
+
+        // Let's modify `docking::command` to check `params` for reset as well.
+        return Err("Reset must be handled by the command wrapper".into());
+    }
+
     let action = if let Some(action) = params.get("action") {
         serde_json::from_value(action.clone()).map_err(|error| error.to_string())?
     } else {
@@ -528,7 +599,10 @@ pub(crate) fn publish_visibility(app: &mut crate::CadApp, workspace: &Workspace)
 
 pub fn command(app: &mut crate::CadApp, reset: bool, params: &Value) -> Result<Value, String> {
     let mut workspace = app.ui.docking.clone();
-    if reset {
+    // Check for reset in params as well, in case the wrapper doesn't extract it.
+    let is_reset = reset || params.get("reset").and_then(Value::as_bool).unwrap_or(false);
+
+    if is_reset {
         // Only the active workspace: the other one's saved arrangement stays as it is.
         workspace.replace(crate::workspaces::default_docking(app.ui.workspace));
     } else {
