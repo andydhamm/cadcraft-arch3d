@@ -242,7 +242,7 @@ pub fn view(app: &CadApp) -> Value {
     json!({
         "name": app.ui.workspace.name(),
         "toolsetTab": app.ui.toolset_tab,
-        "startPage": false,
+        "startPage": crate::start_page::shows(app),
         "panels": panels,
         "view3d": {"revision": null, "docRevision": null},
         "levels": levels,

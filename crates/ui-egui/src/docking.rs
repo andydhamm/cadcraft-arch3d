@@ -808,6 +808,10 @@ const TAB_ROW_HEIGHT: f32 = 24.0;
 impl Panels<'_> {
     /// The drawing over `body`: it paints its own background, and is the window's document canvas.
     fn plan(&mut self, ui: &mut egui::Ui, body: Rect) {
+        if crate::start_page::shows(self.app) {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| crate::start_page::show(self.app, ui));
+            return;
+        }
         if self.app.session.docs.is_empty() || self.app.ui.start_tab {
             // Home Design keeps its panels with no drawing open: the start page fills the plan's area.
             self.app.canvas.shown = None;
