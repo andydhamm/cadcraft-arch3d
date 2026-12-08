@@ -59,14 +59,13 @@ pub struct WallM {
     thickness: Option<f64>,
     height: Option<f64>,
     exterior: bool,
-    closed: bool,
     num_target: Option<NumTarget>,
     committed: usize,
 }
 
 impl Default for WallM {
     fn default() -> Self {
-        Self { pts: Vec::new(), base: None, thickness: None, height: None, exterior: true, closed: false, num_target: None, committed: 0 }
+        Self { pts: Vec::new(), base: None, thickness: None, height: None, exterior: true, num_target: None, committed: 0 }
     }
 }
 
@@ -175,14 +174,13 @@ impl Interactive for WallM {
                         Ok(Step::Continue)
                     }
                     "close" => {
-                        self.closed = true;
                         if self.committed >= 2 && self.pts.len() >= 2 {
                             let first = self.pts[0];
                             let last = self.base.unwrap_or(first);
                             let dist = last.dist(first);
                             if dist >= MIN_WALL_LENGTH {
                                 let step = self.commit_segment(s, last, first)?;
-                                if matches!(step, Step::Continue) && self.base == Some(first) {
+                                if matches!(step, Step::Continue) {
                                     return Ok(Step::Done);
                                 }
                                 return Ok(step);
