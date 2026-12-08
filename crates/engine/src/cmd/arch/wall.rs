@@ -141,12 +141,7 @@ impl Interactive for WallM {
 
                 if let Some(last) = self.base {
                     // We have a previous point, try to create a segment immediately.
-                    if self.commit_segment(s, last, pt).is_err() {
-                        // If commit fails (e.g. too short, limit reached), stay at last point.
-                        // The error is surfaced by Session::execute or ignored here to keep machine alive.
-                        return Ok(Step::Continue);
-                    }
-                    Ok(Step::Continue)
+                    self.commit_segment(s, last, pt)
                 } else {
                     // First point.
                     self.pts.push(pt);
@@ -186,11 +181,11 @@ impl Interactive for WallM {
                             let last = self.base.unwrap_or(first);
                             let dist = last.dist(first);
                             if dist >= MIN_WALL_LENGTH {
-                                if self.commit_segment(s, last, first).is_ok() {
+                                let step = self.commit_segment(s, last, first)?;
+                                if matches!(step, Step::Continue) && self.base == Some(first) {
                                     return Ok(Step::Done);
                                 }
-                                // If commit fails, stay alive
-                                return Ok(Step::Continue);
+                                return Ok(step);
                             } else {
                                 return Ok(Step::Done);
                             }
@@ -227,27 +222,24 @@ impl WallM {
     }
 
     /// Attempt to commit a wall segment from `last` to `pt`.
-    /// Returns `Ok(())` if successful, `Err` if the command failed.
-    fn commit_segment(&mut self, s: &mut Session, last: Vec2, pt: Vec2) -> Result<()> {
+    /// Returns `Ok(Step::Continue)` if successful or if the segment was refused
+    /// (the machine stays alive at `last`).
+    fn commit_segment(&mut self, s: &mut Session, last: Vec2, pt: Vec2) -> Result<Step> {
         if self.committed >= super::MAX_WALLS {
-            return Err(crate::EngineError::BadParams {
-                cmd: "wall".to_string(),
-                msg: "wall limit reached".to_string(),
-            });
+            return Ok(Step::Continue);
         }
         let dist = last.dist(pt);
         if dist < MIN_WALL_LENGTH {
-            return Err(crate::EngineError::BadParams {
-                cmd: "wall".to_string(),
-                msg: format!("segment too short ({dist} < {MIN_WALL_LENGTH})"),
-            });
+            return Ok(Step::Continue);
         }
         let params = self.segment_params(last, pt);
-        s.execute("wall", &params)?;
+        if s.execute("wall", &params).is_err() {
+            return Ok(Step::Continue);
+        }
         self.committed += 1;
         self.base = Some(pt);
         self.pts.push(pt);
-        Ok(())
+        Ok(Step::Continue)
     }
 
     /// Parse `txt` as the number requested by `num_target`.
@@ -2437,7 +2429,7 @@ mod tests {
         assert_eq!(w.freeboard, Some(0.2));
         assert_eq!(w.footing, Some(0.3));
     }
-}
+
     #[test]
     fn wall_opening_room_commands_sit_in_their_menu_groups() {
         let table: [(&str, &[&str]); 18] = [
