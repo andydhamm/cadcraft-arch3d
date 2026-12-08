@@ -198,6 +198,74 @@ mod tests {
     }
 
     #[test]
+    fn workspace_catalog_lists_the_tool_set() {
+        let v = crate::menus::architecture_catalog_json(&crate::CadApp::new(cadcraft_engine::Session::new(), crate::Services::default()));
+        assert_eq!(v["toolSet"]["tab"], "Architecture");
+        let groups = v["toolSet"]["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), ARCHITECTURE.len());
+        assert_eq!(groups[0]["name"], "Walls");
+        assert_eq!(groups[0]["tools"][0]["command"], "wall");
+        assert!(groups[0]["tools"][0]["label"].is_string());
+    }
+
+    #[test]
+    fn workspace_catalog_lists_every_architecture_command_within_two_submenu_levels() {
+        let v = crate::menus::architecture_catalog_json(&crate::CadApp::new(cadcraft_engine::Session::new(), crate::Services::default()));
+        let registered = v["architectureCommands"].as_array().unwrap();
+        let menu = v["menu"]["items"].as_array().unwrap();
+        let mut reach = Vec::new();
+        fn walk(node: &serde_json::Value, depth: usize, reach: &mut Vec<String>) {
+            let items = node["items"].as_array().unwrap();
+            assert!(items.len() <= 16, "menu level has too many items: {node:?}");
+            for item in items {
+                if item.get("items").is_some() {
+                    assert!(depth < 2, "submenu deeper than two levels: {item:?}");
+                    walk(item, depth + 1, reach);
+                } else {
+                    reach.push(item["command"].as_str().unwrap().to_string());
+                }
+            }
+        }
+        for entry in menu {
+            walk(entry, 0, &mut reach);
+        }
+        let reach_set = reach.iter().map(String::as_str).collect::<std::collections::HashSet<_>>();
+        let registered_set = registered.iter().map(|v| v.as_str().unwrap()).collect::<std::collections::HashSet<_>>();
+        let missing = registered_set.difference(&reach_set).copied().collect::<Vec<_>>();
+        assert!(missing.is_empty(), "architectureCommands missing from menu: {missing:?}");
+    }
+
+    #[test]
+    fn architecture_menu_groups_follow_the_tool_set_then_library_and_detect() {
+        let v = crate::menus::architecture_catalog_json(&crate::CadApp::new(cadcraft_engine::Session::new(), crate::Services::default()));
+        let names = v["menu"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry.get("items").map(|_| entry["name"].as_str().unwrap()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            [
+                "Walls",
+                "Doors and Windows",
+                "Rooms and Levels",
+                "Stairs and Railings",
+                "Roof and Ceilings",
+                "Foundation and Deck",
+                "Kitchen and Bath",
+                "Electrical and Lighting",
+                "Site and Terrain",
+                "Dimensions and Schedules",
+                "Views and Sheets",
+                "Render",
+                "Library",
+                "Detect",
+            ]
+        );
+    }
+
+    #[test]
     fn architecture_menu_shows_in_both_workspaces() {
         let v = crate::menus::architecture_catalog_json(&crate::CadApp::new(cadcraft_engine::Session::new(), crate::Services::default()));
         assert_eq!(v["menu"]["name"], "Architecture");
