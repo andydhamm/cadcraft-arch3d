@@ -277,14 +277,9 @@ fn archdetect_review_path_round_trip() {
 fn archdetect_review_path_segments_have_uk_catalog_rows() {
     let catalog = catalog("uk").unwrap();
     for seg in ["Architecture", "Detect", "Detection Review"] {
-        let Some(translated) = catalog.get(&("", seg)) else {
-            panic!("missing empty-context uk catalog row for menu path segment: {seg}");
-        };
-        assert_ne!(translated, seg, "uk translation for {seg} should differ from English");
-        assert!(
-            translated.chars().any(|c| (c as u32) >= 0x0400 && (c as u32) < 0x0500),
-            "translation for {seg} has no Cyrillic characters: {translated}"
-        );
+        let entry = catalog.get(&("", seg)).unwrap_or_else(|| panic!("missing empty-context uk catalog row for menu path segment: {seg}"));
+        assert_ne!(*entry, seg, "uk translation for {seg} should differ from English");
+        assert!(entry.chars().any(|c| (c as u32) >= 0x0400 && (c as u32) < 0x0500), "translation for {seg} has no Cyrillic characters: {entry}");
     }
 }
 
