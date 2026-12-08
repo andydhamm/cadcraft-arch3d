@@ -10,6 +10,7 @@
 use craft_behavior::dock::{Column, DockEdge, Group, Layout, Node, SplitSize};
 use craft_behavior::flow::Axis;
 use egui::Rect;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::docking::{self, Panel, Workspace};
