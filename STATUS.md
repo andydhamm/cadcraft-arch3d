@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-08 22:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 22:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 94 of 95 segments merged · 6 of 9 acceptance checks**
 
-15,309 workspace tests passing at the last merge · 1605 segments merged in all · 0 of 15 seats working
+15,313 workspace tests passing at the last merge · 1606 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,7 +33,7 @@ Updated 2026-12-08 22:00 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 6 / 9 | 29.4 h so far · expected done Dec 08 23:04–Dec 09 17:13 UTC |
+| 23 | Home Design workspace | building | 6 / 9 | 29.6 h so far · expected done Dec 08 23:19–Dec 09 17:28 UTC |
 
 ## Phase 23 segments
 
@@ -47,6 +47,7 @@ Updated 2026-12-08 22:00 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 08 22:05 | `harden-p23x-home-plan-live` | merged | 15,313 pass | tturbo-mac |
 | Dec 08 21:49 | `p23x-view3d-survives-restart` | merged | 15,309 pass | claude-sonnet-a |
 | Dec 08 21:21 | `p23x-home-plan-live` | merged | 15,306 pass | mai-flash-esc |
 | Dec 08 17:35 | `harden-p23-arch-toolset` | merged | 15,303 pass | darwin-ws3 |
@@ -58,7 +59,6 @@ Updated 2026-12-08 22:00 UTC. This page and the card in the README are regenerat
 | Dec 08 15:32 | `p23x-catalog-toolset` | merged | 15,265 pass | mai-flash-b |
 | Dec 08 15:06 | `p23x-wall-per-click` | merged | 15,235 pass | claude-sonnet-a |
 | Dec 08 14:39 | `upstream-sync-86992cd8e` | merged | 15,230 pass | claude-sonnet-c |
-| Dec 08 14:04 | `p23x-wall-per-click` | refused | 15,220 pass | darwin-ws3 |
 
 ## Seats active in the last hour
 
