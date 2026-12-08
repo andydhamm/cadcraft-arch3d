@@ -10,6 +10,39 @@ fn app() -> Harness<'static, CadApp> {
     ui_runner::build(None, ui_runner::Launch::None, true, [1600.0, 900.0], None)
 }
 
+/// Extract a panel's rect as (x, y, w, h) from the various encodings `workspaces::view` may use.
+fn panel_rect(panel: &Value) -> Option<(f64, f64, f64, f64)> {
+    let rect = panel.get("rect")?;
+    if let Some(obj) = rect.as_object() {
+        if let (Some(x), Some(y), Some(w), Some(h)) = (
+            obj.get("x").and_then(Value::as_f64),
+            obj.get("y").and_then(Value::as_f64),
+            obj.get("w").and_then(Value::as_f64),
+            obj.get("h").and_then(Value::as_f64),
+        ) {
+            return Some((x, y, w, h));
+        }
+        if let (Some(min), Some(max)) = (obj.get("min"), obj.get("max")) {
+            if let (Some(min_x), Some(min_y), Some(max_x), Some(max_y)) = (
+                min.get("x").and_then(Value::as_f64),
+                min.get("y").and_then(Value::as_f64),
+                max.get("x").and_then(Value::as_f64),
+                max.get("y").and_then(Value::as_f64),
+            ) {
+                return Some((min_x, min_y, max_x - min_x, max_y - min_y));
+            }
+        }
+    }
+    if let Some(arr) = rect.as_array() {
+        if arr.len() == 4 {
+            if let (Some(x), Some(y), Some(w), Some(h)) = (arr[0].as_f64(), arr[1].as_f64(), arr[2].as_f64(), arr[3].as_f64()) {
+                return Some((x, y, w, h));
+            }
+        }
+    }
+    None
+}
+
 #[test]
 fn new_home_plan_frames_a_house_sized_area() {
     let mut h = app();
@@ -33,11 +66,7 @@ fn two_clicks_make_one_wall_and_the_3d_view_follows() {
     let inspect = workspaces::view(h.state());
     let panels = inspect["panels"].as_array().expect("panels");
     let canvas = panels.iter().find(|p| p["id"] == "canvas").expect("canvas panel");
-    let rect = canvas["rect"].as_object().expect("rect");
-    let x = rect["x"].as_f64().unwrap_or(0.0);
-    let y = rect["y"].as_f64().unwrap_or(0.0);
-    let w = rect["w"].as_f64().unwrap_or(1.0);
-    let hgt = rect["h"].as_f64().unwrap_or(1.0);
+    let (x, y, w, hgt) = panel_rect(canvas).expect("canvas rect");
 
     // Record 3D revision before clicks
     let before_rev = workspaces::view(h.state())["view3d"]["revision"].as_i64().unwrap_or(0);
@@ -77,11 +106,7 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     let inspect = workspaces::view(h.state());
     let panels = inspect["panels"].as_array().expect("panels");
     let canvas = panels.iter().find(|p| p["id"] == "canvas").expect("canvas panel");
-    let rect = canvas["rect"].as_object().expect("rect");
-    let x = rect["x"].as_f64().unwrap_or(0.0);
-    let y = rect["y"].as_f64().unwrap_or(0.0);
-    let w = rect["w"].as_f64().unwrap_or(1.0);
-    let hgt = rect["h"].as_f64().unwrap_or(1.0);
+    let (x, y, w, hgt) = panel_rect(canvas).expect("canvas rect");
 
     let mid_y = y + hgt / 2.0;
     ui_runner::click(&mut h, &json!({"click": [x + w * 0.3, mid_y]})).expect("click 1");
@@ -106,11 +131,7 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     let inspect = workspaces::view(h.state());
     let panels = inspect["panels"].as_array().expect("panels");
     let view3d = panels.iter().find(|p| p["id"] == "view3d").expect("view3d panel");
-    let vrect = view3d["rect"].as_object().expect("rect");
-    let vx = vrect["x"].as_f64().unwrap_or(0.0);
-    let vy = vrect["y"].as_f64().unwrap_or(0.0);
-    let vw = vrect["w"].as_f64().unwrap_or(1.0);
-    let vh = vrect["h"].as_f64().unwrap_or(1.0);
+    let (vx, vy, vw, vh) = panel_rect(view3d).expect("view3d rect");
 
     // Scan grid to find a pixel that hits the wall
     let mut hit = None;
