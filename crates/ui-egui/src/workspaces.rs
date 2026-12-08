@@ -60,6 +60,14 @@ impl WorkspaceKind {
             Self::Drafting => Self::HomeDesign,
         }
     }
+
+    /// The workspace's string identifier, as used in JSON and the control protocol.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HomeDesign => "homeDesign",
+            Self::Drafting => "drafting",
+        }
+    }
 }
 
 /// What a workspace owns besides the app-wide switches: its dock layout, Tool Sets tab and history lines.
