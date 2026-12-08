@@ -384,21 +384,16 @@ fn reopening_view3d_from_tab_restores_tab_and_plan_active() {
 /// layout stays valid whatever the outcome.
 #[test]
 fn view3d_tab_move_with_invalid_zone_is_rejected() {
-    let mut h = harness();
-    {
-        let app = h.state_mut();
-        app.run("ui.show3d", json!({"on": true})).unwrap();
-    }
-
     for zone in ["left", "right", "top", "bottom"] {
-        let mut h_clone = h.clone(); // Clone harness to test independent moves
+        let mut h = harness();
         {
-            let app = h_clone.state_mut();
+            let app = h.state_mut();
+            app.run("ui.show3d", json!({"on": true})).unwrap();
             let _ = app.run("ui.dock", json!({"operation":"move","panel":"view3d","target":"canvas","zone":zone}));
         }
-        h_clone.run_steps(3);
-        docking::validate(&h_clone.state().ui.docking).unwrap();
-        let group = plan_group(h_clone.state().ui.docking.layout());
+        h.run_steps(3);
+        docking::validate(&h.state().ui.docking).unwrap();
+        let group = plan_group(h.state().ui.docking.layout());
         // The canvas group should only contain Canvas and potentially View3d if it succeeded (which it shouldn't for side zones)
         // But even if it failed, the layout must be valid.
         assert!(group.iter().all(|p| *p == Panel::Canvas || *p == Panel::View3d), "canvas group gained a non-3d panel after {zone}");
@@ -447,9 +442,8 @@ fn view3d_tab_close_button_click() {
     // We look for the widget that is a button and has the close icon/label associated with the 3D view.
     // In the implementation, the close button is drawn next to the tab.
     // We can find it by looking for the widget with the accessible name "Close 3D View".
-    let close_button = h.get_all_by_label("Close 3D View").first().cloned();
-
-    if let Some(button) = close_button {
+    let mut nodes = h.get_all_by_label("Close 3D View");
+    if let Some(button) = nodes.next() {
         button.click();
         h.run_steps(3);
 
