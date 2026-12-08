@@ -28,7 +28,7 @@ fn parse_room_id(doc: &Drawing, raw: &Value, cmd: &str) -> Result<ArchId> {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("outlets.auto", "Auto Outlets", run_outlets_auto)
-            .menu(&["Architecture", "Electrical", "Auto Outlets"])
+            .menu(&["Architecture", "Electrical and Lighting", "Electrical", "Auto Outlets"])
             .params("{room: \"r<n>\", dryRun?: bool}"),
     ]
 }
@@ -178,6 +178,42 @@ mod tests {
         let placed = reply["placed"].as_array().unwrap();
         // A 1x1 room should need very few outlets (0, 1, or 2)
         assert!(placed.len() <= 2, "tiny room should not need many outlets: {}", placed.len());
+    }
+
+    #[test]
+    fn electrical_lighting_and_site_commands_sit_in_their_menu_groups() {
+        let expected: &[(&str, &[&str])] = &[
+            ("outlet", &["Architecture", "Electrical and Lighting", "Electrical", "Outlet"]),
+            ("switch", &["Architecture", "Electrical and Lighting", "Electrical", "Switch"]),
+            ("electrical.edit", &["Architecture", "Electrical and Lighting", "Electrical", "Edit"]),
+            ("electrical.delete", &["Architecture", "Electrical and Lighting", "Electrical", "Delete"]),
+            ("connection", &["Architecture", "Electrical and Lighting", "Electrical", "Connection"]),
+            ("connection.edit", &["Architecture", "Electrical and Lighting", "Electrical", "Edit Connection"]),
+            ("connection.delete", &["Architecture", "Electrical and Lighting", "Electrical", "Delete Connection"]),
+            ("circuit.brightness", &["Architecture", "Electrical and Lighting", "Electrical", "Circuit Brightness"]),
+            ("outlets.auto", &["Architecture", "Electrical and Lighting", "Electrical", "Auto Outlets"]),
+            ("lightfixture", &["Architecture", "Electrical and Lighting", "Light Fixture"]),
+            ("lightfixture.edit", &["Architecture", "Electrical and Lighting", "Edit Light Fixture"]),
+            ("lightfixture.delete", &["Architecture", "Electrical and Lighting", "Delete Light Fixture"]),
+            ("lightfixture.types", &["Architecture", "Electrical and Lighting", "Light Fixture Types"]),
+            ("lightset", &["Architecture", "Electrical and Lighting", "Light Set"]),
+            ("illuminance", &["Architecture", "Electrical and Lighting", "Illuminance"]),
+            ("view.electrical", &["Architecture", "Electrical and Lighting", "Electrical View"]),
+            ("site", &["Architecture", "Site and Terrain", "Site Location"]),
+            ("terrain", &["Architecture", "Site and Terrain", "Terrain"]),
+            ("terrain.delete", &["Architecture", "Site and Terrain", "Delete Terrain"]),
+            ("terrain.query", &["Architecture", "Site and Terrain", "Terrain Elevation"]),
+            ("terrain.contours", &["Architecture", "Site and Terrain", "Contours"]),
+            ("terrain.volumes", &["Architecture", "Site and Terrain", "Cut and Fill"]),
+            ("terrain.modify", &["Architecture", "Site and Terrain", "Terrain Modifier"]),
+            ("plant", &["Architecture", "Site and Terrain", "Plant"]),
+        ];
+
+        let specs = crate::cmd::command_specs();
+        for (id, path) in expected {
+            let spec = specs.iter().find(|c| c.id == *id).unwrap_or_else(|| panic!("command {id} not found"));
+            assert_eq!(spec.menu, *path, "menu path mismatch for {id}");
+        }
     }
 
     #[test]
