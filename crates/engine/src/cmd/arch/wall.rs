@@ -1776,6 +1776,112 @@ mod tests {
     }
 
     #[test]
+    fn wall_tool_collinear_points_make_separate_walls() {
+        let mut s = new_session_with_level();
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(2.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+        s.input(Input::Point(Vec2::new(4.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
+        s.input(Input::Point(Vec2::new(6.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 3);
+        s.input(Input::Text("".to_string()).into()).unwrap();
+
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.walls.len(), 3);
+        assert_eq!(d.arch.walls[0].start, Vec2::new(0.0, 0.0));
+        assert_eq!(d.arch.walls[0].end, Vec2::new(2.0, 0.0));
+        assert_eq!(d.arch.walls[1].start, Vec2::new(2.0, 0.0));
+        assert_eq!(d.arch.walls[1].end, Vec2::new(4.0, 0.0));
+        assert_eq!(d.arch.walls[2].start, Vec2::new(4.0, 0.0));
+        assert_eq!(d.arch.walls[2].end, Vec2::new(6.0, 0.0));
+    }
+
+    #[test]
+    fn wall_tool_coincident_points_are_skipped() {
+        let mut s = new_session_with_level();
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        // Duplicate point: should be skipped
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 0);
+        // Another duplicate
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 0);
+        // Valid point creates a wall from the first point
+        s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+        assert_eq!(s.doc().unwrap().arch.walls[0].start, Vec2::new(0.0, 0.0));
+        assert_eq!(s.doc().unwrap().arch.walls[0].end, Vec2::new(3.0, 0.0));
+        // Duplicate again
+        s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+        s.input(Input::Text("".to_string()).into()).unwrap();
+    }
+
+    #[test]
+    fn wall_tool_refused_wall_leaves_machine_at_last_point() {
+        let mut s = new_session_with_level();
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+        // A too-short wall from (3,0) should be refused, leaving the machine at (3,0)
+        s.input(Input::Point(Vec2::new(3.0000001, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+        // The next valid point creates a wall from (3,0), not from the skipped point
+        s.input(Input::Point(Vec2::new(6.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
+        assert_eq!(s.doc().unwrap().arch.walls[1].start, Vec2::new(3.0, 0.0));
+        assert_eq!(s.doc().unwrap().arch.walls[1].end, Vec2::new(6.0, 0.0));
+        s.input(Input::Text("".to_string()).into()).unwrap();
+    }
+
+    #[test]
+    fn wall_tool_respects_max_walls_cap() {
+        let mut s = new_session_with_level();
+        s.start("wall").unwrap();
+        // Create walls up to the cap
+        let mut x = 0.0;
+        let mut count = 0;
+        while count < super::super::MAX_WALLS {
+            s.input(Input::Point(Vec2::new(x, 0.0))).unwrap();
+            x += 1.0;
+            s.input(Input::Point(Vec2::new(x, 0.0))).unwrap();
+            count += 1;
+            if s.doc().unwrap().arch.walls.len() < count {
+                break;
+            }
+        }
+        let walls_before = s.doc().unwrap().arch.walls.len();
+        assert!(walls_before > 0);
+        assert!(walls_before <= super::super::MAX_WALLS);
+        // Try to create one more wall — it should be refused at the cap
+        if walls_before == super::super::MAX_WALLS {
+            s.input(Input::Point(Vec2::new(x + 2.0, 0.0))).unwrap();
+            assert_eq!(s.doc().unwrap().arch.walls.len(), super::super::MAX_WALLS);
+        }
+        s.input(Input::Text("".to_string()).into()).unwrap();
+    }
+
+    #[test]
+    fn wall_tool_huge_coordinates_per_click() {
+        let mut s = new_session_with_level();
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(1e15, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+        assert_eq!(s.doc().unwrap().arch.walls[0].start, Vec2::new(0.0, 0.0));
+        assert_eq!(s.doc().unwrap().arch.walls[0].end, Vec2::new(1e15, 0.0));
+        s.input(Input::Point(Vec2::new(1e15, 1e15))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
+        assert_eq!(s.doc().unwrap().arch.walls[1].start, Vec2::new(1e15, 0.0));
+        assert_eq!(s.doc().unwrap().arch.walls[1].end, Vec2::new(1e15, 1e15));
+        s.input(Input::Text("".to_string()).into()).unwrap();
+    }
+
+    #[test]
     fn wall_machine_height_keyword_sets_height() {
         let mut s = new_session_with_level();
         s.start("wall").unwrap();
