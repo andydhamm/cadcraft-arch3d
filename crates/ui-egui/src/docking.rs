@@ -43,7 +43,7 @@ pub enum Panel {
 impl Panel {
     pub const ALL: &[Self] = &[Self::Canvas, Self::ToolSets, Self::Layers, Self::Properties, Self::ExternalRefs];
     /// Every panel, the ones opened on request included.
-    const EVERY: [Self; 10] = [
+    pub const EVERY: [Self; 10] = [
         Self::Canvas,
         Self::ToolSets,
         Self::QuickCalc,
@@ -518,7 +518,7 @@ pub fn sync_now(app: &mut crate::CadApp) -> Result<(), String> {
     Ok(())
 }
 
-fn publish_visibility(app: &mut crate::CadApp, workspace: &Workspace) {
+pub(crate) fn publish_visibility(app: &mut crate::CadApp, workspace: &Workspace) {
     app.ui.show_toolsets = workspace.layout().contains(&Panel::ToolSets);
     app.ui.show_palettes = workspace.layout().contains(&Panel::Layers) || workspace.layout().contains(&Panel::Properties);
     app.ui.show_three_d = workspace.layout().contains(&Panel::View3d);
@@ -527,7 +527,8 @@ fn publish_visibility(app: &mut crate::CadApp, workspace: &Workspace) {
 pub fn command(app: &mut crate::CadApp, reset: bool, params: &Value) -> Result<Value, String> {
     let mut workspace = app.ui.docking.clone();
     if reset {
-        workspace.replace(default_workspace());
+        // Only the active workspace: the other one's saved arrangement stays as it is.
+        workspace.replace(crate::workspaces::default_docking(app.ui.workspace));
     } else {
         sync(&mut workspace, app)?;
         apply_command(&mut workspace, params)?;
@@ -559,9 +560,55 @@ pub struct LiveDock {
     specs: Tracked<DockSpecs>,
     /// A panel opened from a menu or command, whose floating window comes to the front on the next frame.
     raise: Option<Panel>,
+    /// The area the dock gave each shown panel in the last pass (`ui.inspect`'s `workspaceView`).
+    pub(crate) rects: Vec<(Panel, Rect)>,
+}
+
+/// Where the dock put a panel: its group's number (panels tabbed together share one), and the window's rect when it floats.
+pub(crate) struct Placement {
+    pub panel: Panel,
+    pub group: usize,
+    pub floating: Option<Rect>,
+}
+
+/// Every panel of `layout` with its group. Groups are numbered in layout order: the docked tree first, then the
+/// floating windows.
+pub(crate) fn placements(layout: &Layout<Panel>) -> Vec<Placement> {
+    let mut out = Vec::new();
+    let mut group = 0usize;
+    let mut add = |panels: &[Panel], floating: Option<Rect>| {
+        out.extend(panels.iter().map(|panel| Placement { panel: *panel, group, floating }));
+        group += 1;
+    };
+    let mut nodes: Vec<&Node<Panel>> = layout.root.iter().collect();
+    let mut seen = 0usize;
+    while let Some(node) = nodes.pop() {
+        seen = seen.saturating_add(1);
+        if seen > 4 * craft_behavior::dock::MAX_PANELS {
+            break;
+        }
+        match node {
+            Node::Split { first, second, .. } => nodes.extend([&**second, &**first]),
+            Node::Tabs { panels, .. } => add(panels, None),
+            Node::Stack { entries, .. } => entries.iter().for_each(|entry| add(&[entry.panel], None)),
+            Node::Dock { columns, .. } => {
+                columns.iter().flat_map(|column| &column.groups).for_each(|g| add(&g.panels, None));
+            }
+            _ => {}
+        }
+    }
+    for window in &layout.floating {
+        window.column.groups.iter().for_each(|g| add(&g.panels, Some(window.rect)));
+    }
+    out
 }
 
 impl LiveDock {
+    /// The area the dock gave `panel` in the last pass; `None` when it was not drawn.
+    pub(crate) fn rect_of(&self, panel: Panel) -> Option<Rect> {
+        self.rects.iter().find(|(shown, _)| *shown == panel).map(|(_, rect)| *rect)
+    }
+
     /// The `Arc` the dock shows for `workspace`: the last one while its arrangement is the same, so an idle pass keeps
     /// the workspace's revision and the dock reads no spec.
     fn shown(&mut self, workspace: &Workspace) -> Arc<Workspace> {
@@ -664,9 +711,10 @@ pub fn show(app: &mut crate::CadApp, ui: &mut egui::Ui) {
     let mut workspace = app.ui.docking.clone();
     if let Err(error) = validate(&workspace).and_then(|()| sync(&mut workspace, app)) {
         app.set_status(format!("Panel layout could not be restored: {error}"));
-        workspace = default_workspace();
+        workspace = crate::workspaces::default_docking(app.ui.workspace);
         let _ = sync(&mut workspace, app);
     }
+    app.dock.rects.clear();
     app.ui.docking = workspace.clone();
     refresh_specs(app);
     let shown = app.dock.shown(&workspace);
@@ -760,6 +808,13 @@ const TAB_ROW_HEIGHT: f32 = 24.0;
 impl Panels<'_> {
     /// The drawing over `body`: it paints its own background, and is the window's document canvas.
     fn plan(&mut self, ui: &mut egui::Ui, body: Rect) {
+        if self.app.session.docs.is_empty() || self.app.ui.start_tab {
+            // Home Design keeps its panels with no drawing open: the start page fills the plan's area.
+            self.app.canvas.shown = None;
+            self.app.canvas.rect = None;
+            ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| crate::chrome::start_page(self.app, ui));
+            return;
+        }
         // Declared before the widgets drawn over it, for its place in Tab order, and again after this pass's input has
         // changed what Tab has to do.
         crate::framework::host_canvas(ui.ctx(), crate::cmdline::tab_has_work(self.app));
@@ -813,6 +868,7 @@ impl DockPanels<Panel> for Panels<'_> {
             }
             Panel::View3d => crate::view3d_panel::body(app, ui),
         }
+        self.app.dock.rects.push((*panel, ui.max_rect()));
         let viewport = ui.ctx().viewport_id();
         if viewport != egui::ViewportId::ROOT {
             self.focused_windows.retain(|window| *window != viewport);
@@ -873,6 +929,9 @@ impl DockPanels<Panel> for Panels<'_> {
                     x += 20.0;
                 }
             }
+        }
+        if let Some(shown) = panels.get(active) {
+            self.app.dock.rects.push((*shown, body));
         }
         if panels.len() == 1 {
             self.plan(ui, body);
