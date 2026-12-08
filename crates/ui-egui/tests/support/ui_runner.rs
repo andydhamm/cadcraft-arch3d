@@ -19,12 +19,35 @@ fn render_state() -> egui_wgpu::RenderState {
     egui_kittest::wgpu::create_render_state(setup, Default::default())
 }
 
-/// The app for one run of the script: from `ui` (a loaded workspace file) or the defaults,
-/// with the sample open when `sample`.
-fn build(ui: Option<UiState>, sample: bool, metric: bool, size: [f32; 2], rs: Option<&egui_wgpu::RenderState>) -> App {
+/// How the app starts, the script's `launch` key.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Launch {
+    /// No file on the command line: no drawing open, the start page.
+    None,
+    /// An empty Drawing1 open, as the interface before phase 23 started.
+    Drawing,
+    /// As `--sample`.
+    Sample,
+}
+
+impl Launch {
+    fn from_script(script: &Value) -> Result<Self, String> {
+        match script.get("launch").and_then(Value::as_str) {
+            None | Some("none") => Ok(Self::None),
+            Some("drawing") => Ok(Self::Drawing),
+            Some("sample") => Ok(Self::Sample),
+            Some(other) => Err(format!("unknown launch {other:?}")),
+        }
+    }
+}
+
+/// The native app for one run of the script, as apps/cadcraft starts: from `ui` (a loaded
+/// workspace file) or, with none, a first run. `Launch::Drawing` opens Drawing1 first and
+/// `Launch::Sample` the sample.
+pub fn build(ui: Option<UiState>, launch: Launch, metric: bool, size: [f32; 2], rs: Option<&egui_wgpu::RenderState>) -> App {
     cadcraft_ui_egui::start_page::install_library_readers();
-    // As apps/cadcraft starts: no drawing open, and no workspace file is a first run.
-    let mut app = CadApp::new(Session::empty(), Services::default());
+    let session = if launch == Launch::Drawing { Session::new() } else { Session::empty() };
+    let mut app = CadApp::new(session, Services::default());
     // The setting File > New reads for metric or feet and inches.
     app.session.settings.measureinit = metric;
     match ui {
@@ -34,7 +57,7 @@ fn build(ui: Option<UiState>, sample: bool, metric: bool, size: [f32; 2], rs: Op
     if let Some(rs) = rs {
         app.set_wgpu(rs, None);
     }
-    if sample {
+    if launch == Launch::Sample {
         // A failed sample shows in the first inspect; the script's own steps report it.
         let _ = app.run("ui.sample", json!({}));
     }
@@ -56,17 +79,18 @@ fn build(ui: Option<UiState>, sample: bool, metric: bool, size: [f32; 2], rs: Op
     h
 }
 
-/// The app for a web-host script: from a stored layout string (or `None` for a first run),
-/// with the sample open when `sample`.
-fn build_web(stored_layout: Option<&str>, sample: bool, metric: bool, size: [f32; 2], rs: Option<&egui_wgpu::RenderState>) -> App {
+/// The app for a web-host script: from a stored layout string (or `None` for a first run), as
+/// apps/cadcraft-web starts it. `Launch::Drawing` always opens Drawing1.
+pub fn build_web(stored_layout: Option<&str>, launch: Launch, metric: bool, size: [f32; 2], rs: Option<&egui_wgpu::RenderState>) -> App {
     cadcraft_ui_egui::start_page::install_library_readers();
-    let mut app = CadApp::for_web(Session::new(), Services::default(), stored_layout);
+    let session = if launch == Launch::Drawing { Session::new() } else { CadApp::web_start_session(stored_layout, false) };
+    let mut app = CadApp::for_web(session, Services::default(), stored_layout);
     // The setting File > New reads for metric or feet and inches.
     app.session.settings.measureinit = metric;
     if let Some(rs) = rs {
         app.set_wgpu(rs, None);
     }
-    if sample {
+    if launch == Launch::Sample {
         // A failed sample shows in the first inspect; the script's own steps report it.
         let _ = app.run("ui.sample", json!({}));
     }
@@ -118,7 +142,7 @@ fn point(v: Option<&Value>) -> Result<egui::Pos2, String> {
     Ok(pos2(n(0)? as f32, n(1)? as f32))
 }
 
-fn click(h: &mut App, step: &Value) -> Result<Value, String> {
+pub fn click(h: &mut App, step: &Value) -> Result<Value, String> {
     let pos = point(step.get("click"))?;
     let button = match step.get("button").and_then(Value::as_str) {
         None | Some("primary") => PointerButton::Primary,
@@ -132,7 +156,7 @@ fn click(h: &mut App, step: &Value) -> Result<Value, String> {
     Ok(json!({}))
 }
 
-fn key(h: &mut App, name: &str) -> Result<Value, String> {
+pub fn key(h: &mut App, name: &str) -> Result<Value, String> {
     let key = egui::Key::from_name(name).ok_or_else(|| format!("unknown key {name:?}"))?;
     for pressed in [true, false] {
         h.event(Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: Modifiers::NONE });
@@ -189,14 +213,14 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
             Some(v) => Some(workspace_file::from_file_value(v).map_err(|e| format!("the profile does not load: {e}"))?),
         }
     };
-    let sample = script.get("launch").and_then(Value::as_str) == Some("sample");
+    let launch = Launch::from_script(script)?;
     // Once per run: the render state outlives a restart.
     let rs = render.then(render_state);
     let mut h = if host == "web" {
         let stored = profile_value.and_then(|v| if v.is_null() { None } else { Some(serde_json::to_string(v).unwrap_or_default()) });
-        build_web(stored.as_deref(), sample, metric, size, rs.as_ref())
+        build_web(stored.as_deref(), launch, metric, size, rs.as_ref())
     } else {
-        build(profile, sample, metric, size, rs.as_ref())
+        build(profile, launch, metric, size, rs.as_ref())
     };
     let empty = Vec::new();
     let steps = script.get("steps").and_then(Value::as_array).unwrap_or(&empty);
@@ -233,13 +257,13 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                         });
                         drop(h);
                         let text = stored.to_string();
-                        h = build_web(Some(&text), false, metric, size, rs.as_ref());
+                        h = build_web(Some(&text), Launch::None, metric, size, rs.as_ref());
                         json!({"ok": true, "reply": {}})
                     } else {
                         match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
                             Ok(ui) => {
                                 drop(h);
-                                h = build(Some(ui), false, metric, size, rs.as_ref());
+                                h = build(Some(ui), Launch::None, metric, size, rs.as_ref());
                                 json!({"ok": true, "reply": {}})
                             }
                             Err(e) => failed(format!("the workspace file could not be written: {e}")),
