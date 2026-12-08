@@ -1353,7 +1353,7 @@ mod tests {
         assert_eq!(p.bounces, 0);
         assert_eq!(p.seed, 0);
 
-        let p = parse_path_params(&json!({"spp": 65536, "bounces": 32, "seed": 4294967295})).unwrap();
+        let p = parse_path_params(&json!({"spp": 65536, "bounces": 32, "seed": 4294967295u32})).unwrap();
         assert_eq!(p.spp, 65536);
         assert_eq!(p.bounces, 32);
         assert_eq!(p.seed, 4294967295);
