@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::{CadApp, Pick};
 
 /// The top-level menus, in order.
-pub const MENUS: &[&str] = &["File", "Edit", "View", "Insert", "Format", "Tools", "Draw", "Dimension", "Modify", "Window", "Help"];
+pub const MENUS: &[&str] = &["File", "Edit", "View", "Insert", "Format", "Tools", "Draw", "Architecture", "Dimension", "Modify", "Window", "Help"];
 
 /// The reference menu tree (feature names, four spaces per level): the order every menu lists
 /// its items in. The same file is `cargo xtask parity`'s oracle.
@@ -64,6 +64,41 @@ fn order(entries: &mut [Entry], reference: &[Reference]) {
             && let Some(r) = reference.iter().find(|r| r.label == *label)
         {
             order(children, &r.children);
+        }
+    }
+}
+
+fn order_architecture_group_children(entries: &mut Vec<Entry>) {
+    let (items, submenus): (Vec<_>, Vec<_>) = entries.drain(..).partition(|entry| matches!(entry, Entry::Item { .. }));
+    entries.extend(items);
+    entries.extend(submenus);
+}
+
+fn order_architecture(entries: &mut Vec<Entry>) {
+    const ORDER: &[&str] = &[
+        "Walls",
+        "Doors and Windows",
+        "Rooms and Levels",
+        "Stairs and Railings",
+        "Roof and Ceilings",
+        "Foundation and Deck",
+        "Kitchen and Bath",
+        "Electrical and Lighting",
+        "Site and Terrain",
+        "Dimensions and Schedules",
+        "Views and Sheets",
+        "Render",
+        "Library",
+        "Detect",
+    ];
+    let pos = |label: &str| ORDER.iter().position(|name| *name == label).unwrap_or(usize::MAX);
+    entries.sort_by_key(|entry| match entry {
+        Entry::Sub { label, .. } => pos(label),
+        Entry::Item { .. } => usize::MAX,
+    });
+    for entry in entries {
+        if let Entry::Sub { children, .. } = entry {
+            order_architecture_group_children(children);
         }
     }
 }
@@ -817,6 +852,9 @@ pub fn tree(app: &CadApp) -> Vec<(String, Vec<Entry>)> {
     for (menu, entries) in &mut out {
         if let Some(r) = reference().iter().find(|r| r.label == menu) {
             order(entries, &r.children);
+        }
+        if menu == "Architecture" {
+            order_architecture(entries);
         }
     }
     out
