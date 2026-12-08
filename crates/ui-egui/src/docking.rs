@@ -915,6 +915,7 @@ impl DockPanels<Panel> for Panels<'_> {
     /// Render `panel`'s existing view; Layers, Properties and External References scroll independently.
     fn body(&mut self, panel: &Panel, ui: &mut egui::Ui, _: &mut BodyCx<'_>) {
         let app = &mut *self.app;
+        let area = ui.max_rect();
         match panel {
             // The drawing is its group's `group_view`.
             Panel::Canvas => {}
@@ -954,7 +955,7 @@ impl DockPanels<Panel> for Panels<'_> {
             }
             Panel::View3d => crate::view3d_panel::body(app, ui),
         }
-        self.app.dock.rects.push((*panel, ui.max_rect()));
+        self.app.dock.rects.push((*panel, area));
         let viewport = ui.ctx().viewport_id();
         if viewport != egui::ViewportId::ROOT {
             self.focused_windows.retain(|window| *window != viewport);
@@ -1146,5 +1147,77 @@ mod tests {
         validate(&loaded).unwrap();
         assert!(loaded.layout().contains(&Panel::View3d));
         assert!(layout_version_loads(2));
+    }
+
+    #[test]
+    fn a_panel_rect_is_the_area_the_dock_gave_it_not_its_content() {
+        let mut app = crate::CadApp::new(cadcraft_engine::Session::default(), crate::Services::default());
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        command(&mut app, false, &json!({"operation": "open", "panel": Panel::Library.id()})).unwrap();
+
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| app.ui(ui));
+        output.textures_delta.clear();
+
+        let lib_rect = app.dock.rect_of(Panel::Library).unwrap();
+        // The Library's content is wider than its area; the recorded rect must be the area width.
+        assert!(lib_rect.width() < 1000.0, "Library rect width {} should be the area width, not content extent", lib_rect.width());
+    }
+
+    #[test]
+    fn home_design_panels_do_not_overlap_at_1600_by_900() {
+        let mut app = crate::CadApp::new(cadcraft_engine::Session::default(), crate::Services::default());
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        command(&mut app, false, &json!({"operation": "open", "panel": Panel::View3d.id()})).unwrap();
+        command(&mut app, false, &json!({"operation": "open", "panel": Panel::Library.id()})).unwrap();
+
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input.clone(), |ui| app.ui(ui));
+        output.textures_delta.clear();
+        let mut output = ctx.run_ui(input, |ui| app.ui(ui));
+        output.textures_delta.clear();
+
+        let window = Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0));
+
+        // Every docked open panel's rect lies inside the window.
+        for panel in [Panel::ToolSets, Panel::Canvas, Panel::View3d, Panel::Library, Panel::Layers, Panel::Properties] {
+            if let Some(rect) = app.dock.rect_of(panel) {
+                assert!(window.contains_rect(rect), "Panel {:?} rect {:?} is not inside the window", panel, rect);
+            }
+        }
+
+        let toolsets = app.dock.rect_of(Panel::ToolSets).unwrap();
+        let plan = app.dock.rect_of(Panel::Canvas).unwrap();
+        let view3d = app.dock.rect_of(Panel::View3d).unwrap();
+        let library = app.dock.rect_of(Panel::Library).unwrap();
+
+        // Left to right without overlap: right edge of one <= left edge of the next + 1.
+        assert!(toolsets.max.x <= plan.min.x + 1.0, "Tool Sets overlaps plan");
+        assert!(plan.max.x <= view3d.min.x + 1.0, "Plan overlaps 3D view");
+        assert!(view3d.max.x <= library.min.x + 1.0, "3D view overlaps Library");
+
+        // The plan and the 3D view are each at least 480 wide.
+        assert!(plan.width() >= 480.0, "Plan width {} is less than 480", plan.width());
+        assert!(view3d.width() >= 480.0, "3D view width {} is less than 480", view3d.width());
+    }
+
+    #[test]
+    fn the_3d_tool_row_wraps_inside_a_narrow_panel() {
+        let mut app = crate::CadApp::new(cadcraft_engine::Session::default(), crate::Services::default());
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        command(&mut app, false, &json!({"operation": "open", "panel": Panel::View3d.id()})).unwrap();
+        command(&mut app, false, &json!({"operation": "float", "panel": Panel::View3d.id(), "rect": [100.0, 100.0, 300.0, 400.0]})).unwrap();
+
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| app.ui(ui));
+        output.textures_delta.clear();
+
+        let view3d_rect = app.dock.rect_of(Panel::View3d).unwrap();
+        // The tool row wraps, so the panel's rect stays at its allotted width.
+        assert!((view3d_rect.width() - 300.0).abs() < 2.0, "3D view rect width {} should be 300", view3d_rect.width());
+        assert!(view3d_rect.width() <= 300.0 + 1.0, "3D view tool row overflowed its 300px panel");
     }
 }
