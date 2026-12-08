@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-08 05:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 05:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 78 of 85 segments merged · 2 of 9 acceptance checks**
 
@@ -33,7 +33,7 @@ Updated 2026-12-08 05:15 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 12.6 h so far · expected done Dec 08 08:27–Dec 08 22:52 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 12.8 h so far · expected done Dec 08 08:42–Dec 08 23:07 UTC |
 
 ## Phase 23 segments
 
@@ -68,17 +68,17 @@ Updated 2026-12-08 05:15 UTC. This page and the card in the README are regenerat
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | idle | 1544 |
-| bonsai-b | bonsai2-27b | agent | 1473 |
+| bonsai-b | bonsai2-27b | agent | 1474 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 202 |
 | claude-sonnet-b | sonnet | idle | 208 |
 | claude-sonnet-c | sonnet | idle | 136 |
 | claude-sonnet-d | sonnet | gate | 136 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1494 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1497 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 140 |
 | mai-flash-b | mai-code-1.1-flash | idle | 90 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 183 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1369 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1370 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 773 |
