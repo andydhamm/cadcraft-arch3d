@@ -492,8 +492,8 @@ mod tests {
         let second = view(&app)["planViews"].clone();
         let state1 = app.session.state().expect("state");
         assert_eq!(first, second, "two reads agree: {first} vs {second}");
-        assert_eq!(first, json!(state0.open_plan_views), "read matches the model's tabs: {first}");
-        assert_eq!(state0.open_plan_views, state1.open_plan_views, "reads must not mutate open_plan_views");
+        assert_eq!(first, json!(state0.doc.arch.open_plan_views), "read matches the model's tabs: {first}");
+        assert_eq!(state0.doc.arch.open_plan_views, state1.doc.arch.open_plan_views, "reads must not mutate open_plan_views");
     }
 
     /// Opening a saved plan view must never touch the level list: `levels` is unchanged and keeps
