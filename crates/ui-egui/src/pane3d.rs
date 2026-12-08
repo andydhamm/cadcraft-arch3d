@@ -996,6 +996,16 @@ impl Pane3d {
             self.orbit_target = None;
             self.orbit_fov = None;
             self.framed = false;
+            // Nothing of the previous drawing may stay: a new drawing can have the same
+            // revision as the reset one, which alone would not trigger a rebuild.
+            self.base = None;
+            self.base_ptr = None;
+            self.base_state = None;
+            self.scene = None;
+            self.filter = None;
+            self.filter_key = 0;
+            self.mesh_count = 0;
+            self.has_content = false;
         }
         self.sync(revision, model)
     }
