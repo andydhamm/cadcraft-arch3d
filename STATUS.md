@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-08 00:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 00:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Home Design workspace — 64 of 84 segments merged · 0 of 9 acceptance checks**
+**Phase 23 of 23: Home Design workspace — 65 of 84 segments merged · 0 of 9 acceptance checks**
 
-14,944 workspace tests passing at the last merge · 1557 segments merged in all · 0 of 15 seats working
+14,945 workspace tests passing at the last merge · 1558 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,28 +33,30 @@ Updated 2026-12-08 00:15 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 0 / 9 | 7.6 h so far · expected done Dec 08 17:37–Dec 10 03:24 UTC |
+| 23 | Home Design workspace | building | 0 / 9 | 7.9 h so far · expected done Dec 08 15:25–Dec 09 21:31 UTC |
 
 ## Phase 23 segments
 
-64 merged, 11 queued, 5 gate, 2 abandoned, 2 merging, 2 replaced, 2 working
+65 merged, 9 queued, 4 merging, 4 working, 2 abandoned, 2 replaced, 2 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-4d6c74419` | merge upstream upstream/main up to 4d6c74419 (37 commits) | merging | claude-sonnet-d |
-| `p23v-view3d-menu-status` | View menu entry and status bar toggle for the 3D view | merging | claude-sonnet-c |
-| `p23m-menu-shell` | Menu paths: Walls, Doors and Windows, Rooms and Levels | working | claude-sonnet-b |
+| `p23-workspaces` | Workspaces: Home Design and Drafting, each with its own layout; the workspace command; workspaceView in ui.inspect | working | claude-sonnet-a |
+| `p23-library-drop-3d` | A library item can be dropped on the 3D view | working | claude-sonnet-b |
+| `p23m-menu-shell` | Menu paths: Walls, Doors and Windows, Rooms and Levels | merging | claude-sonnet-b |
 | `p23m-menu-structure` | Menu paths: Stairs and Railings, Roof and Ceilings, Foundation and Deck | gate | mai-flash |
 | `p23m-menu-kitchen` | Menu paths: Kitchen and Bath | working | mai-flash-b |
-| `p23m-menu-services-site` | Menu paths: Electrical and Lighting, Site and Terrain | gate | darwin-ws3 |
-| `p23m-menu-views` | Menu paths: Dimensions and Schedules, Views and Sheets | gate | claude-sonnet-d |
-| `p23m-menu-render` | Menu paths: Render | gate | claude-sonnet-a |
+| `p23m-menu-services-site` | Menu paths: Electrical and Lighting, Site and Terrain | working | darwin-ws3 |
+| `p23m-menu-views` | Menu paths: Dimensions and Schedules, Views and Sheets | merging | claude-sonnet-d |
+| `p23m-menu-render` | Menu paths: Render | merging | claude-sonnet-a |
 | `p23m-menu-library` | Menu paths: Library and Detect | gate | bonsai-b |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 08 00:25 | `p23v-view3d-menu-status` | merged | 14,945 pass | claude-sonnet-c |
 | Dec 07 23:53 | `p23-arch-properties` | merged | 14,944 pass | claude-sonnet-a |
 | Dec 07 23:16 | `p23v-view3d-menu-status` | refused | 0 pass | claude-sonnet-c |
 | Dec 07 23:16 | `p23v-view3d-tab-with-plan` | merged | 14,941 pass | claude-sonnet-a |
@@ -66,7 +68,6 @@ Updated 2026-12-08 00:15 UTC. This page and the card in the README are regenerat
 | Dec 07 18:44 | `p23m-uk-group-rows` | refused | 14,923 pass | mai-flash |
 | Dec 07 18:12 | `p23-arch-properties` | refused | 14,925 pass | claude-sonnet-c |
 | Dec 07 16:38 | `upstream-sync-c775949ba` | merged | 14,922 pass | mai-flash |
-| Dec 06 12:00 | `upstream-sync-787864e05` | merged | 14,890 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
@@ -76,11 +77,11 @@ Updated 2026-12-08 00:15 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | gate | 1466 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | gate | 196 |
-| claude-sonnet-b | sonnet | agent | 203 |
+| claude-sonnet-a | sonnet | agent | 197 |
+| claude-sonnet-b | sonnet | agent | 204 |
 | claude-sonnet-c | sonnet | idle | 134 |
-| claude-sonnet-d | sonnet | gate | 135 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1480 |
+| claude-sonnet-d | sonnet | idle | 136 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1481 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 138 |
 | mai-flash-b | mai-code-1.1-flash | agent | 88 |
