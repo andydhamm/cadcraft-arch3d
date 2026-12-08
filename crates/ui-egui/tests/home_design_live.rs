@@ -76,6 +76,9 @@ fn two_clicks_make_one_wall_and_the_3d_view_follows() {
     ui_runner::click(&mut h, &json!({"click": [x + w * 0.3, mid_y]})).expect("click 1");
     ui_runner::click(&mut h, &json!({"click": [x + w * 0.7, mid_y]})).expect("click 2");
 
+    // Finish the wall command so the session commits.
+    ui_runner::key(&mut h, "Escape");
+    ui_runner::key(&mut h, "Escape");
     for _ in 0..3 {
         h.run_steps(1);
     }
@@ -126,7 +129,12 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     let arch = h.state_mut().run("arch.inspect", json!({ "walls": true })).expect("arch.inspect");
     let walls = arch["walls"].as_array().expect("walls");
     let wall_id_val = &walls[0]["id"];
-    let wall_id = wall_id_val.as_u64().unwrap_or_else(|| wall_id_val.as_str().and_then(|s| s.parse::<u64>().ok()).expect("wall id is not a number"));
+    let wall_id = wall_id_val
+        .as_u64()
+        .or_else(|| wall_id_val.as_i64().map(|v| v as u64))
+        .or_else(|| wall_id_val.as_f64().map(|v| v as u64))
+        .or_else(|| wall_id_val.as_str().and_then(|s| s.parse::<u64>().ok()))
+        .expect("wall id is not a number");
 
     // Find view3d panel rect
     let inspect = workspaces::view(h.state());
