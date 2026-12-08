@@ -428,9 +428,49 @@ pub fn quick_properties(app: &mut CadApp, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
+    use crate::Services;
+    use cadcraft_engine::Session;
+    use egui::vec2;
+
     #[test]
     fn pretty_names() {
         assert_eq!(super::pretty("centerX"), "Center X");
         assert_eq!(super::pretty("layer"), "Layer");
+    }
+
+    /// Quick Properties shows a zero-radius circle without error.
+    #[test]
+    fn quick_properties_handles_a_zero_radius_circle() {
+        let mut app = CadApp::new(Session::default(), Services::default());
+        let circle = app.run("circle", json!({ "center": [0, 0], "radius": 0 })).unwrap()["handle"].as_str().unwrap().to_string();
+        app.run("select", json!({ "handles": [circle] })).unwrap();
+        app.session.settings.qpmode = true;
+
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+        for _ in 0..2 {
+            app.logic(&ctx);
+            let mut output = ctx.run_ui(input.clone(), |ui| super::quick_properties(&mut app, ui));
+            output.textures_delta.clear();
+        }
+        // No panic, no crash; the palette rendered.
+    }
+
+    /// Quick Properties handles a circle at a very large coordinate.
+    #[test]
+    fn quick_properties_handles_a_huge_coordinate() {
+        let mut app = CadApp::new(Session::default(), Services::default());
+        let circle = app.run("circle", json!({ "center": [1e9, 1e9], "radius": 5 })).unwrap()["handle"].as_str().unwrap().to_string();
+        app.run("select", json!({ "handles": [circle] })).unwrap();
+        app.session.settings.qpmode = true;
+
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+        for _ in 0..2 {
+            app.logic(&ctx);
+            let mut output = ctx.run_ui(input.clone(), |ui| super::quick_properties(&mut app, ui));
+            output.textures_delta.clear();
+        }
+        // No panic, no crash; the palette rendered.
     }
 }

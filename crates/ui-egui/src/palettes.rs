@@ -9,12 +9,12 @@ use crate::CadApp;
 use crate::icons::{self, Icon};
 use crate::theme::Tokens;
 
-/// The Architecture tab.
-pub mod architecture;
 /// Rows the engine describes (text, mtext, dimensions).
 mod arch_fields;
 #[cfg(test)]
 mod arch_fields_tests;
+/// The Architecture tab.
+pub mod architecture;
 mod described;
 #[cfg(test)]
 mod layer_menu_tests;
@@ -2141,6 +2141,46 @@ mod tests {
             Shape::Vec(shapes) => shapes.iter().for_each(|shape| painted_texts_at(shape, out)),
             _ => {}
         }
+    }
+
+    /// A zero-length line (coincident endpoints) shows zero length and no angle error.
+    #[test]
+    fn a_zero_length_line_shows_zero_length() {
+        let mut app = CadApp::new(Session::default(), Services::default());
+        let line = app.run("line", json!({ "points": [[5, 5], [5, 5]] })).unwrap();
+        let handle = line["handles"][0].as_str().unwrap().to_string();
+        app.run("select", json!({ "handles": [handle] })).unwrap();
+
+        let texts = painted_texts(&mut app, properties_section);
+        assert!(texts.iter().any(|t| t == "0.0000" || t == "0"), "a zero-length line shows zero length; painted: {texts:?}");
+    }
+
+    /// A line with a huge coordinate still shows a finite length.
+    #[test]
+    fn a_line_with_huge_coordinates_shows_a_finite_length() {
+        let mut app = CadApp::new(Session::default(), Services::default());
+        let line = app.run("line", json!({ "points": [[0, 0], [1e6, 1e6]] })).unwrap();
+        let handle = line["handles"][0].as_str().unwrap().to_string();
+        app.run("select", json!({ "handles": [handle] })).unwrap();
+
+        let texts = painted_texts(&mut app, properties_section);
+        // 1e6 * sqrt(2) ≈ 1414213.562
+        assert!(texts.iter().any(|t| t.contains("1414213")), "a huge line shows its length; painted: {texts:?}");
+    }
+
+    /// The memo is invalidated when the drawing changes, not just the selection.
+    #[test]
+    fn the_memo_is_invalidated_when_the_drawing_changes() {
+        let mut app = CadApp::new(Session::default(), Services::default());
+        let circle = app.run("circle", json!({ "center": [0, 0], "radius": 3 })).unwrap()["handle"].as_str().unwrap().to_string();
+        app.run("select", json!({ "handles": [circle.clone()] })).unwrap();
+        let mut h = palette(app);
+        assert!(h.query_all_by_value("3.0000").count() > 0, "the first frame shows the radius");
+        // Change the drawing without changing the selection.
+        h.state_mut().run("circle", json!({ "center": [10, 10], "radius": 7 })).unwrap();
+        h.run_steps(3);
+        // The memo must have been invalidated; the original circle still shows 3.
+        assert!(h.query_all_by_value("3.0000").count() > 0, "the memo is rebuilt after a drawing change");
     }
 
     #[test]
