@@ -446,7 +446,7 @@ mod tests {
         let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
         app.start_first_run();
         app.run("home.new", json!({})).expect("home.new");
-        app.run("planview", json!({"name": "Floor Plan", "open": true})).expect("opens Floor Plan");
+        app.run("planview.open", json!({"name": "Floor Plan"})).expect("opens Floor Plan");
         let view = view(&app);
         let state = app.session.state().expect("state");
         assert_eq!(view["planViews"].as_array().map(Vec::len), Some(2));
