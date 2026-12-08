@@ -173,6 +173,103 @@ fn uk_catalog_has_every_architecture_group_name() {
     assert_eq!(archdetect.2, &["Architecture", "Detect", "Detection Review"]);
 }
 
+/// Detection Review must sit inside the Detect submenu (not directly under Architecture),
+/// so that a command whose path includes "Detect" finds a real submenu there.
+#[test]
+fn archdetect_review_situated_under_detect_submenu() {
+    let app = CadApp::new(Session::new(), Services::default());
+    let tree = crate::menus::tree(&app);
+    let Some((menu_name, entries)) = tree.iter().find(|(m, _)| *m == "Architecture") else {
+        panic!("Architecture top-level menu not found in tree");
+    };
+    assert_eq!(menu_name, "Architecture");
+    let Some(det) = entries.iter().find(|e| matches!(e, crate::menus::Entry::Sub { label, .. }) && label == "Detect") else {
+        panic!("Detect submenu not found under Architecture");
+    };
+    match det {
+        crate::menus::Entry::Sub { children, .. } => {
+            assert!(
+                children.iter().any(|e| { matches!(e, crate::menus::Entry::Item { id, .. }) && *id == "archdetect.review" }),
+                "archdetect.review item not found under Detect"
+            );
+        }
+        _ => panic!("Detect entry is not a Sub-menu"),
+    }
+}
+
+/// Every Architecture group row in the uk catalog must contain at least one Cyrillic
+/// character — "differs from English" alone would also pass for a Latin transliteration
+/// or a placeholder, which would defeat the purpose of the i18n catalog.
+#[test]
+fn uk_architecture_group_rows_have_cyrillic_content() {
+    let catalog = catalog("uk").unwrap();
+    let names = [
+        "Walls",
+        "Doors and Windows",
+        "Rooms and Levels",
+        "Stairs and Railings",
+        "Roof and Ceilings",
+        "Foundation and Deck",
+        "Kitchen and Bath",
+        "Electrical and Lighting",
+        "Site and Terrain",
+        "Dimensions and Schedules",
+        "Views and Sheets",
+        "Render",
+        "Library",
+        "Detect",
+        "User Catalog",
+    ];
+    for name in names {
+        let Some(entry) = catalog.get(&("", name)) else {
+            panic!("missing empty-context row for {name}");
+        };
+        let tr = entry.to_string();
+        assert!(tr.chars().any(|c| (c as u32) >= 0x0400 && (c as u32) < 0x0500), "translation for {name} has no Cyrillic characters: {tr}");
+    }
+}
+
+/// Each path segment of the archdetect.review UI_COMMANDS entry must (a) be present in the
+/// menu tree at the right level and (b) have an empty-context row in the uk catalog.
+/// This catches a regression where someone renames a submenu in UI_COMMANDS without
+/// updating the reference tree or the catalog.
+#[test]
+fn archdetect_review_path_round_trip() {
+    let app = CadApp::new(Session::new(), Services::default());
+    let tree = crate::menus::tree(&app);
+    let catalog = catalog("uk").unwrap();
+
+    let Some(entry) = crate::menus::UI_COMMANDS.iter().find(|c| *c.0 == "archdetect.review") else {
+        panic!("archdetect.review missing from UI_COMMANDS");
+    };
+    assert_eq!(entry.1, "Detection Review");
+    assert_eq!(entry.2, &["Architecture", "Detect", "Detection Review"]);
+    assert!(entry.3.is_none());
+
+    for seg in entry.2 {
+        assert!(catalog.contains_key(&("", seg)), "missing empty-context catalog row for menu path segment: {seg}");
+    }
+
+    // Walk the tree along the path.
+    let Some((top, top_entries)) = tree.iter().find(|(m, _)| *m == entry.2[0]) else {
+        panic!("top-level menu {0} not found in tree", entry.2[0]);
+    };
+    assert_eq!(top, entry.2[0]);
+    let Some(sub) = top_entries.iter().find(|e| matches!(e, crate::menus::Entry::Sub { label, .. }) && *label == entry.2[1]) else {
+        panic!("second-segment submenu {0} not found under {1}", entry.2[1], entry.2[0]);
+    };
+    if let crate::menus::Entry::Sub { children, .. } = sub {
+        assert!(
+            children.iter().any(|e| { matches!(e, crate::menus::Entry::Item { id, .. }) && *id == entry.0 }),
+            "entry {0} not found at full path {1}",
+            entry.0,
+            entry.2.join(" > ")
+        );
+    } else {
+        panic!("entry at second path segment is not a Sub-menu");
+    }
+}
+
 fn missing_commands_menus_tools_and_snap_labels(language: &str) -> Vec<String> {
     let catalog = catalog(language).unwrap();
     let mut sources = BTreeSet::new();
