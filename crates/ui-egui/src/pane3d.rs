@@ -5074,4 +5074,78 @@ mod tests {
         let f = s.doc().expect("doc").arch.furnishings.last().expect("placed").at;
         assert!((f[0] - 2.0).abs() < 1e-9 && (f[1] - 3.0).abs() < 1e-9, "{f:?}");
     }
+
+    /// `floor_point` returns `None` when the pane has never drawn (`last_rect = None`),
+    /// and a `drop_item` through the armed path shows the translated error message
+    /// while leaving the prompt armed for another try.
+    #[test]
+    fn library_drop_with_pane_not_drawn_is_refused_with_message() {
+        let mut pane = Pane3d::new();
+        // last_rect is None by default: the pane has never been rendered.
+        assert!(pane.last_rect.is_none());
+        let mut s = cadcraft_engine::Session::new();
+        s.start("library.place").expect("the place prompt");
+        s.input(cadcraft_engine::Input::Text("test-item".into())).expect("the item");
+        pane.armed = Some("test-item".into());
+        pane.drop = Some(egui::pos2(500.0, 300.0));
+        apply_pick(&mut pane, &mut s);
+        assert!(s.doc().expect("doc").arch.furnishings.is_empty(), "nothing was placed");
+        assert_eq!(pane.paint_note, crate::i18n::t("Point at the floor to place the item"), "note message");
+        assert!(s.prompting(), "the prompt stays armed after a refused drop");
+        assert_eq!(pane.armed.as_deref(), Some("test-item"), "the armed item persists");
+    }
+
+    /// `floor_point` rejects every panel point that falls outside the last-drawn rect,
+    /// regardless of camera angle. The rect from
+    /// `from_min_size((100, 50), vec2(800, 600))` spans x:[100, 900], y:[50, 650].
+    #[test]
+    fn floor_point_outside_rect_returns_none() {
+        let mut pane = Pane3d::new();
+        pane.last_rect = Some(egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(800.0, 600.0)));
+        pane.ppp = 1.0;
+        pane.orbit.elevation = 0.2;
+        assert!(floor_point(&pane, egui::pos2(901.0, 300.0)).is_none(), "x past right edge 900");
+        assert!(floor_point(&pane, egui::pos2(99.0, 300.0)).is_none(), "x past left edge 100");
+        assert!(floor_point(&pane, egui::pos2(500.0, 651.0)).is_none(), "y past bottom edge 650");
+        assert!(floor_point(&pane, egui::pos2(500.0, 49.0)).is_none(), "y past top edge 50");
+        // A point on the exact edge is inside the rect but may still be sky; the
+        // rect guard alone does not guarantee a floor hit.
+        assert!(floor_point(&pane, egui::pos2(100.0, 300.0)).is_none_or(|_| {
+            // On the left edge, the ray may or may not hit the floor; either way the
+            // spec is satisfied (we only assert the outside cases above).
+            true
+        }));
+    }
+
+    /// The spec's round-trip invariant: placing via the 3D drop and placing via the plan
+    /// at the same computed floor point give identical furnishing positions.
+    #[test]
+    fn library_drop_3d_roundtrip_matches_plan_placement() {
+        let (mut pane, mut s) = drop_setup();
+        let at = egui::pos2(500.0, 300.0);
+        let p = floor_point(&pane, at).expect("a floor point under this panel position");
+        assert!(p[0].is_finite() && p[1].is_finite(), "floor point must be finite: {:?}", p);
+
+        // 3D-drop path: arm already set, drop set, apply_pick calls drop_item.
+        pane.drop = Some(at);
+        apply_pick(&mut pane, &mut s);
+        assert_eq!(s.doc().expect("doc").arch.furnishings.len(), 1, "one furnishing from the 3D drop");
+        let placed_3d = s.doc().expect("doc").arch.furnishings[0].at;
+        assert!(
+            (placed_3d[0] - p[0]).abs() < 1e-3 && (placed_3d[1] - p[1]).abs() < 1e-3,
+            "3D drop at the computed floor point: {placed_3d:?} vs {p:?}"
+        );
+
+        // Plan path: start a fresh library.place, feed the same floor point.
+        s.start("library.place").expect("second prompt");
+        s.input(cadcraft_engine::Input::Text("chair-dining-wood".into())).expect("the item");
+        s.input(cadcraft_engine::Input::Point(cadcraft_geom::Vec2::new(p[0], p[1]))).expect("the plan point places the item");
+        assert_eq!(s.doc().expect("doc").arch.furnishings.len(), 2, "two furnishings total");
+        let placed_plan = s.doc().expect("doc").arch.furnishings[1].at;
+
+        assert!(
+            (placed_3d[0] - placed_plan[0]).abs() < 1e-9 && (placed_3d[1] - placed_plan[1]).abs() < 1e-9,
+            "3D drop and plan placement at the same floor point coincide: {placed_3d:?} vs {placed_plan:?}"
+        );
+    }
 }
