@@ -1,0 +1,266 @@
+//! The Home Design start page: what the plan panel shows while no drawing is open, and the
+//! `home.new` and `home.sample` commands its buttons run.
+//!
+//! The dock layout does not change with no drawing open: the plan panel's area holds this page and
+//! the 3D panel shows an empty scene. Drafting keeps its own start page (`chrome::start_page`).
+
+use egui::{Align, Button, Layout, RichText, ScrollArea};
+use serde_json::{Value, json};
+
+use crate::CadApp;
+use crate::theme::Tokens;
+use crate::workspaces::WorkspaceKind;
+
+/// The house the Sample House button builds: the bi-level script, then the saved photo cameras.
+const SHOWCASE: [&str; 2] =
+    [include_str!("../../../docs/arch3d/showcase/bilevel.json"), include_str!("../../../docs/arch3d/showcase/phase-22-showcase.json")];
+/// Commands of the showcase scripts that render or export instead of building the model.
+const NOT_MODEL: [&str; 3] = ["render", "render3d", "export"];
+/// The name of the sample drawing.
+const SAMPLE_NAME: &str = "Sample House";
+
+/// Install the library's file readers (the first install wins; the apps do this at start-up). A host without them
+/// cannot build the sample house, which places library items.
+pub fn install_library_readers() {
+    cadcraft_engine::library::set_library_io(cadcraft_engine::library::LibraryIo {
+        read_glb: cadcraft_io::gltf_read::read_glb,
+        read_image: cadcraft_io::image_read::read_image,
+        encode_png: |img| cadcraft_io::png::encode_rgba8(img.width, img.height, &img.rgba).unwrap_or_default(),
+        sample: cadcraft_io::library::sample_files,
+    });
+}
+
+/// Whether the start page shows: Home Design with no drawing open.
+pub fn shows(app: &CadApp) -> bool {
+    app.ui.workspace == WorkspaceKind::HomeDesign && app.session.docs.is_empty()
+}
+
+/// The measurement setting new drawings follow, the one File > New reads.
+fn metric(app: &CadApp) -> bool {
+    app.session.settings.measureinit
+}
+
+/// `home.new {}`: a new drawing with one level and one open plan view of it, the 3D view open and the wall tool
+/// armed, so the next click on the plan is the wall's first point.
+pub fn home_new(app: &mut CadApp) -> Result<Value, String> {
+    let metric = metric(app);
+    app.run("new", json!({ "metric": metric }))?;
+    let level = match new_plan(app) {
+        Ok(level) => level,
+        Err(error) => {
+            // Leave no half-made drawing behind a refusal.
+            let _ = app.run("close", json!({ "discard": true }));
+            return Err(error);
+        }
+    };
+    app.ui.start_tab = false;
+    app.canvas.zoom_pending = true;
+    open_3d(app);
+    app.start("wall");
+    Ok(json!({"units": if metric { "metric" } else { "imperial" }, "level": level, "planView": level, "tool": "wall"}))
+}
+
+/// The first level and an open plan view of it, named alike; the level's name.
+fn new_plan(app: &mut CadApp) -> Result<String, String> {
+    let level = {
+        let doc = app.session.doc_mut().map_err(|e| e.to_string())?;
+        doc.arch.ensure_ground_level();
+        doc.touch_arch();
+        doc.arch.levels.first().map(|level| level.name.clone()).ok_or("the new drawing has no level")?
+    };
+    app.run("planview", json!({"name": level, "level": level, "open": true}))?;
+    Ok(level)
+}
+
+/// Show the 3D panel (the dock keeps its place; this only turns the switch on).
+fn open_3d(app: &mut CadApp) {
+    if !app.ui.show_three_d {
+        let _ = app.run("ui.show3d", json!({"on": true}));
+    }
+}
+
+/// `home.sample {}`: the showcase house in a new drawing, the plan zoomed to extents and the 3D view open.
+pub fn home_sample(app: &mut CadApp) -> Result<Value, String> {
+    app.run("new", json!({ "metric": true }))?;
+    if let Err(error) = build_showcase(app) {
+        let _ = app.run("close", json!({ "discard": true }));
+        return Err(error);
+    }
+    if let Ok(state) = app.session.state_mut() {
+        state.title = SAMPLE_NAME.into();
+    }
+    app.ui.start_tab = false;
+    app.canvas.zoom_pending = true;
+    open_3d(app);
+    let walls = app.session.doc().map_or(0, |d| d.arch.walls.len());
+    Ok(json!({ "walls": walls }))
+}
+
+/// Run the model commands of the showcase scripts in the active drawing.
+fn build_showcase(app: &mut CadApp) -> Result<(), String> {
+    for text in SHOWCASE {
+        let steps: Vec<Value> = serde_json::from_str(text).map_err(|e| format!("the sample house script does not parse: {e}"))?;
+        for step in &steps {
+            let Some(cmd) = step.get("cmd").and_then(Value::as_str) else { continue };
+            if NOT_MODEL.contains(&cmd) {
+                continue;
+            }
+            let params = step.get("params").cloned().unwrap_or_else(|| json!({}));
+            app.session.execute(cmd, &params).map_err(|e| format!("the sample house failed at {cmd}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Draw the start page into the plan panel's area, and empty the 3D scene.
+pub fn show(app: &mut CadApp, ui: &mut egui::Ui) {
+    app.canvas.shown = None;
+    app.canvas.rect = None;
+    app.pane3d.sync(0, None);
+    let t = Tokens::get();
+    ui.painter().rect_filled(ui.max_rect(), 0.0, t.chrome);
+    let mut action = None;
+    ScrollArea::vertical().id_salt("home-start").auto_shrink([false, false]).show(ui, |ui| {
+        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+            ui.add_space(32.0);
+            ui.heading(crate::os_window::drawn_name());
+            ui.label(RichText::new(crate::tl!("Draw a plan and see the house in 3D.")).color(t.text_dim));
+            ui.add_space(16.0);
+            for (label, cmd) in
+                [(crate::tl!("New Home Plan"), "home.new"), (crate::tl!("Open"), "ui.open"), (crate::tl!("Sample House"), "home.sample")]
+            {
+                if ui.add_sized([220.0, 34.0], Button::new(label)).clicked() {
+                    action = Some(cmd);
+                }
+            }
+            ui.add_space(24.0);
+            ui.label(RichText::new(crate::tl!("Recent")).size(20.0).color(t.text));
+            if app.ui.recent_files.is_empty() {
+                ui.label(RichText::new(crate::tl!("There is nothing here yet.")).color(t.text_dim));
+            }
+            for path in app.ui.recent_files.clone() {
+                let name = crate::menus::file_name(&path);
+                if ui.add(Button::new(name).frame(false)).on_hover_text(&path).clicked() {
+                    app.open_path(std::path::Path::new(&path));
+                }
+            }
+        });
+    });
+    match action {
+        Some("ui.open") => app.start("ui.open"),
+        Some(cmd) => {
+            if let Err(error) = app.run(cmd, json!({})) {
+                app.set_status(error);
+            }
+        }
+        None => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> CadApp {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        app
+    }
+
+    fn input() -> egui::RawInput {
+        egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0))), ..Default::default() }
+    }
+
+    fn frames(app: &mut CadApp, ctx: &egui::Context, n: usize) {
+        for _ in 0..n {
+            let mut out = ctx.run_ui(input(), |ui| app.ui(ui));
+            out.textures_delta.clear();
+        }
+    }
+
+    fn view(app: &CadApp) -> Value {
+        crate::workspaces::view(app)
+    }
+
+    #[test]
+    fn home_design_shows_the_start_page_without_a_file() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        frames(&mut app, &ctx, 4);
+        let v = view(&app);
+        assert_eq!(v["startPage"], true);
+        // The panels keep their places.
+        let rect_of = |id: &str| v["panels"].as_array().and_then(|p| p.iter().find(|p| p["id"] == id)).map(|p| p["rect"].clone());
+        assert!(rect_of("canvas").is_some_and(|r| !r.is_null()) && rect_of("view3d").is_some_and(|r| !r.is_null()), "{v}");
+        app.run("home.new", json!({})).expect("home.new");
+        frames(&mut app, &ctx, 3);
+        assert_eq!(view(&app)["startPage"], false);
+    }
+
+    #[test]
+    fn new_home_plan_makes_one_level_one_plan_view_and_arms_the_wall_tool() {
+        let mut app = app();
+        let reply = app.run("home.new", json!({})).expect("home.new");
+        assert_eq!(reply["tool"], "wall");
+        let doc = app.session.doc().expect("a drawing is open");
+        assert_eq!(doc.arch.levels.len(), 1);
+        assert_eq!(doc.arch.open_plan_views.len(), 1);
+        assert_eq!(reply["level"], doc.arch.levels[0].name.as_str());
+        assert!(doc.arch.open_plan_views.iter().any(|v| *v == reply["planView"].as_str().unwrap_or_default()));
+        assert!(app.ui.show_three_d);
+        assert!(app.session.running.is_some(), "the wall command is waiting for its first point");
+    }
+
+    #[test]
+    fn new_home_plan_follows_the_measurement_setting() {
+        for metric in [true, false] {
+            let mut app = app();
+            app.session.settings.measureinit = metric;
+            let reply = app.run("home.new", json!({})).expect("home.new");
+            assert_eq!(reply["units"], if metric { "metric" } else { "imperial" });
+        }
+    }
+
+    #[test]
+    fn sample_house_opens_the_showcase_with_plan_and_3d() {
+        install_library_readers();
+        let mut app = app();
+        let reply = app.run("home.sample", json!({})).expect("home.sample");
+        assert!(reply["walls"].as_u64().is_some_and(|n| n > 0), "{reply}");
+        assert_eq!(app.session.state().map(|s| s.title.clone()).ok().as_deref(), Some("Sample House"));
+        assert!(app.ui.show_three_d);
+        assert!(app.canvas.zoom_pending);
+    }
+
+    #[test]
+    fn drafting_start_is_unchanged() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        assert_eq!(app.ui.workspace, WorkspaceKind::Drafting);
+        assert!(!shows(&app), "Drafting has no Home Design start page");
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        frames(&mut app, &ctx, 3);
+        assert_eq!(view(&app)["startPage"], false);
+        // Home Design's page is only for no drawing: with one open the drawing shows.
+        app.run("workspace", json!({"name": "Home Design"})).expect("switch");
+        app.run("new", json!({})).expect("new");
+        assert!(!shows(&app));
+    }
+
+    #[test]
+    fn start_page_lists_recent_drawings() {
+        let mut app = app();
+        app.ui.recent_files = vec!["/tmp/house-one.dxf".into(), "/tmp/house-two.dxf".into()];
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        let mut seen = String::new();
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(input(), |ui| app.ui(ui));
+            out.textures_delta.clear();
+            seen = format!("{:?}", out.shapes.iter().map(|s| &s.shape).collect::<Vec<_>>());
+        }
+        assert!(seen.contains("house-one.dxf") && seen.contains("house-two.dxf"), "both recent drawings are on the page");
+        assert!(seen.contains("New Home Plan") && seen.contains("Sample House"));
+    }
+}

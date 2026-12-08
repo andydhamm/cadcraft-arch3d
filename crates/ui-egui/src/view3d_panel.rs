@@ -5,9 +5,7 @@ use crate::{electrical_tools, i18n, pane3d};
 /// Draw the panel body: sync the scene with the drawing, the tool row, the viewport and the clicks it reports.
 pub(crate) fn body(app: &mut crate::CadApp, ui: &mut egui::Ui) {
     // Rebuilds only when the arch model's revision (or the document) changed.
-    if let Ok(st) = app.session.state() {
-        app.pane3d.sync_doc(st.uid, st.doc.arch_revision, Some(&st.doc.arch));
-    }
+    app.sync_view3d();
     ui.horizontal(|ui| {
         electrical_tools::light_set_chooser(ui, &mut app.session, &mut app.electrical);
         for info in electrical_tools::TOOLS {
@@ -18,6 +16,10 @@ pub(crate) fn body(app: &mut crate::CadApp, ui: &mut egui::Ui) {
         }
     });
     pane3d::draw(ui, &mut app.pane3d);
+    // An armed electrical tool owns the click, a miss included: it must not clear the selection.
+    if app.electrical.armed.is_some() {
+        app.pane3d.cancel_miss();
+    }
     // An armed outlet or switch tool takes the click: the face struck gives the side.
     if let Some(electrical_tools::Tool::Device(kind)) = app.electrical.armed
         && let Some(click) = app.pane3d.click.take()
