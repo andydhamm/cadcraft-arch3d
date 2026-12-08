@@ -242,22 +242,32 @@ mod menu_group_tests {
         assert_eq!(found.len(), 16, "the group must hold exactly 16 commands");
     }
 
+    /// Every kitchen-and-bath command sits at depth 3 (direct) or 4 (under the `Delete`
+    /// submenu); nothing in the group is deeper, and no direct command is labelled `Delete`.
     #[test]
     fn kitchen_and_bath_menu_paths_have_the_pinched_group_depth() {
-        let direct = 0usize;
-        let under_delete = 0usize;
-        let deeper = 0usize;
         for c in command_specs() {
-            match c.menu {
-                &["Architecture", "Kitchen and Bath", x, _..]
-                | &["Architecture", "Kitchen and Bath", "Delete", _..]
-                => unreachable!("deeper"),
-                &["Architecture", "Kitchen and Bath", _]
-                    if c.menu.len() == 3
-                        && *c.menu.get(2).unwrap() != "Delete"
-                        => unreachable!("direct"),
-                &["Architecture", "Kitchen and Bath", "Delete", _] => unreachable!("delete"),
-                _ => unreachable!("not kitchen and bath"),
+            if !(c.menu.len() >= 2 && c.menu[0] == "Architecture" && c.menu[1] == "Kitchen and Bath") {
+                continue;
+            }
+            match c.menu.len() {
+                3 => {
+                    assert!(
+                        *c.menu.get(2).unwrap() != "Delete",
+                        "a direct command must not be labelled Delete: {c:?}"
+                    );
+                }
+                4 => {
+                    assert_eq!(
+                        *c.menu.get(2).unwrap(),
+                        "Delete",
+                        "a depth-4 command must sit under Delete: {c:?}"
+                    );
+                }
+                other => assert!(
+                    false,
+                    "a kitchen-and-bath command is at an unexpected depth {other}: {c:?}"
+                ),
             }
         }
     }
