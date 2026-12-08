@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-08 23:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 23:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 24 of 24: Phase 24**
 
-15,318 workspace tests passing at the last merge · 1608 segments merged in all · 0 of 15 seats working
+15,323 workspace tests passing at the last merge · 1609 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -34,7 +34,7 @@ Updated 2026-12-08 23:15 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | Phase 24 | done | — | — |
+| 24 | Phase 24 | pending | — |  · expected done Dec 09 04:59–Dec 23 15:40 UTC |
 
 ## Phase 24 segments
 
@@ -45,6 +45,7 @@ none yet
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 08 23:28 | `harden-p23y-workspace-view-open-plan-views` | merged | 15,323 pass | bonsai-b |
 | Dec 08 22:53 | `p23y-workspace-view-open-plan-views` | merged | 15,318 pass | darwin-ws3 |
 | Dec 08 22:19 | `p23x-panel-rect-is-the-allotted-area` | merged | 15,316 pass | tturbo-mac2 |
 | Dec 08 22:05 | `harden-p23x-home-plan-live` | merged | 15,313 pass | tturbo-mac |
@@ -56,7 +57,6 @@ none yet
 | Dec 08 16:00 | `harden-p23x-wall-per-click` | merged | 15,270 pass | tturbo-mac |
 | Dec 08 15:32 | `harden-p23v-layout-version-3` | merged | 15,265 pass | tturbo-mac2 |
 | Dec 08 15:32 | `harden-p23-demo` | merged | 15,265 pass | tturbo-mac |
-| Dec 08 15:32 | `p23x-catalog-toolset` | merged | 15,265 pass | mai-flash-b |
 
 ## Seats active in the last hour
 
