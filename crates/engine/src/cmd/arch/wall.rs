@@ -803,10 +803,10 @@ mod tests {
         s.input(Input::Point(Vec2::new(4.0, 3.0))).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
         s.input(Input::Text("close".to_string()).into()).unwrap();
-        
+
         let d = s.doc().unwrap();
         assert_eq!(d.arch.walls.len(), 3);
-        
+
         // Compare with JSON form
         let mut s2 = new_session_with_level();
         let p = json!({
@@ -815,7 +815,7 @@ mod tests {
         s2.execute("wall", &p).unwrap();
         let d2 = s2.doc().unwrap();
         assert_eq!(d2.arch.walls.len(), 3);
-        
+
         for i in 0..3 {
             assert_eq!(d.arch.walls[i].start, d2.arch.walls[i].start);
             assert_eq!(d.arch.walls[i].end, d2.arch.walls[i].end);
@@ -829,7 +829,7 @@ mod tests {
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
         s.input(Input::Point(Vec2::new(2.0, 0.0))).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
-        
+
         s.input(Input::Cancel).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
     }
@@ -841,7 +841,7 @@ mod tests {
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 0);
-        
+
         s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
     }
@@ -854,16 +854,15 @@ mod tests {
         s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
         s.input(Input::Point(Vec2::new(2.0, 0.0))).unwrap();
-        
+
         assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
-        
+
         s.undo().unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
-        
+
         s.undo().unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 0);
     }
-}
 
     #[test]
     fn hostile_wall_params_never_panic() {
@@ -1166,14 +1165,14 @@ mod tests {
         // Second point creates wall immediately
         s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
-        
+
         // Trigger the thickness prompt
         s.input(Input::Text("Thickness".to_string()).into()).unwrap();
         // Submit zero, which must be rejected (re-prompt, not finish)
         s.input(Input::Text("0".to_string()).into()).unwrap();
         // Wall count unchanged
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
-        
+
         // Now submit a valid value
         s.input(Input::Text("4.0".to_string()).into()).unwrap();
         // Finish
@@ -1193,14 +1192,14 @@ mod tests {
 
         // Toggle to interior
         s.input(Input::Text("type".to_string()).into()).unwrap();
-        
+
         // Create second wall (interior)
         s.input(Input::Point(Vec2::new(6.0, 0.0))).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
-        
+
         // Finish
         s.input(Input::Text("".to_string()).into()).unwrap();
-        
+
         let d = s.doc().unwrap();
         assert_eq!(d.arch.walls.len(), 2);
         assert!(d.arch.walls[0].exterior);
@@ -1230,11 +1229,11 @@ mod tests {
         // Enter with only one point: must not finish.
         s.input(Input::Text("".to_string()).into()).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 0);
-        
+
         // Add a second point: creates wall immediately.
         s.input(Input::Point(Vec2::new(4.0, 0.0))).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
-        
+
         // Enter finishes.
         s.input(Input::Text("".to_string()).into()).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
@@ -1248,7 +1247,7 @@ mod tests {
         s.input(Input::Point(Vec2::new(4.0, 0.0))).unwrap(); // Wall 1
         s.input(Input::Point(Vec2::new(4.0, 3.0))).unwrap(); // Wall 2
         assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
-        
+
         s.input(Input::Text("close".to_string()).into()).unwrap(); // Wall 3 (closing)
         let d = s.doc().unwrap();
         assert_eq!(d.arch.walls.len(), 3);
@@ -1266,20 +1265,20 @@ mod tests {
         // Here committed=0.
         s.input(Input::Text("close".to_string()).into()).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 0, "close with one point must not finish");
-        
+
         // Add a second point (1 segment committed).
         s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
-        
+
         // Close with 1 segment: needs >= 2 segments. So it should not close/finish?
         // Spec: "otherwise Step::Continue".
         s.input(Input::Text("close".to_string()).into()).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
-        
+
         // Add third point (2 segments committed).
         s.input(Input::Point(Vec2::new(3.0, 3.0))).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
-        
+
         // Close now.
         s.input(Input::Text("close".to_string()).into()).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 3);
@@ -1293,15 +1292,15 @@ mod tests {
         s.input(Input::Point(Vec2::new(4.0, 0.0))).unwrap(); // W1
         s.input(Input::Point(Vec2::new(4.0, 3.0))).unwrap(); // W2
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap(); // W3 (closing manually by clicking start)
-        
+
         assert_eq!(s.doc().unwrap().arch.walls.len(), 3);
-        
+
         // Now Close keyword.
         // committed is 3. First point (0,0). Last point (0,0).
         // dist < MIN_WALL_LENGTH.
         // Spec: "otherwise Step::Continue".
         s.input(Input::Text("close".to_string()).into()).unwrap();
-        
+
         let d = s.doc().unwrap();
         // Should still be 3 walls.
         assert_eq!(d.arch.walls.len(), 3);
@@ -1319,7 +1318,7 @@ mod tests {
         // Valid point creates wall.
         s.input(Input::Point(Vec2::new(4.0, 0.0))).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
-        
+
         s.input(Input::Text("close".to_string()).into()).unwrap();
         let d = s.doc().unwrap();
         // Close requires >= 2 segments. We have 1. So it continues.
@@ -1336,7 +1335,7 @@ mod tests {
         s.input(Input::Point(Vec2::new(1e15, 0.0))).unwrap(); // W1
         s.input(Input::Point(Vec2::new(1e15, 1e15))).unwrap(); // W2
         assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
-        
+
         s.input(Input::Text("close".to_string()).into()).unwrap(); // W3
         let d = s.doc().unwrap();
         assert_eq!(d.arch.walls.len(), 3);
@@ -1790,7 +1789,7 @@ mod tests {
         s.input(Input::Text("Height".to_string()).into()).unwrap();
         // Submit a height value
         s.input(Input::Text("3.5".to_string()).into()).unwrap();
-        
+
         // Create second wall with new height
         s.input(Input::Point(Vec2::new(6.0, 0.0))).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
@@ -1809,26 +1808,26 @@ mod tests {
         s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
         // Create first wall (exterior, default thickness)
         s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
-        
+
         // Set thickness
         s.input(Input::Text("Thickness".to_string()).into()).unwrap();
         s.input(Input::Text("0.3".to_string()).into()).unwrap();
-        
+
         // Toggle type to interior (should reset thickness)
         s.input(Input::Text("Type".to_string()).into()).unwrap();
-        
+
         // Create second wall (interior, default thickness)
         s.input(Input::Point(Vec2::new(6.0, 0.0))).unwrap();
-        
+
         // Finish
         s.input(Input::Text("".to_string()).into()).unwrap();
         let d = s.doc().unwrap();
         assert_eq!(d.arch.walls.len(), 2);
-        
+
         // First wall: exterior, default thickness
         assert!(d.arch.walls[0].exterior);
         assert_eq!(d.arch.walls[0].thickness, super::super::DEFAULT_EXT_THICKNESS);
-        
+
         // Second wall: interior, default thickness (reset from 0.3)
         assert!(!d.arch.walls[1].exterior);
         assert_eq!(d.arch.walls[1].thickness, super::super::DEFAULT_INT_THICKNESS);
@@ -1849,10 +1848,10 @@ mod tests {
         s.input(Input::Text("abc".to_string()).into()).unwrap();
         // Wall count unchanged
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
-        
+
         // Submit a valid value
         s.input(Input::Text("0.3".to_string()).into()).unwrap();
-        
+
         // Create second wall with new thickness
         s.input(Input::Point(Vec2::new(6.0, 0.0))).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
@@ -1871,11 +1870,11 @@ mod tests {
         // Create first wall
         s.input(Input::Point(Vec2::new(4.0, 0.0))).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
-        
+
         // Close with 1 segment (committed=1). Spec: needs >= 2 segments.
         // So Close should continue, not finish.
         s.input(Input::Text("close".to_string()).into()).unwrap();
-        
+
         let d = s.doc().unwrap();
         assert_eq!(d.arch.walls.len(), 1);
         assert_eq!(d.arch.walls[0].start, Vec2::new(0.0, 0.0));
@@ -2151,7 +2150,7 @@ mod tests {
         // Create first wall
         s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls.len(), before + 1);
-        
+
         // Set thickness and height
         s.input(Input::Text("Thickness".to_string()).into()).unwrap();
         s.input(Input::Text("0.3".to_string()).into()).unwrap();
@@ -2159,10 +2158,10 @@ mod tests {
         s.input(Input::Text("3.0".to_string()).into()).unwrap();
         // Toggle type
         s.input(Input::Text("Type".to_string()).into()).unwrap();
-        
+
         // Cancel
         s.input(Input::Cancel).unwrap();
-        
+
         let d = s.doc().unwrap();
         // Cancel does not roll back committed walls.
         assert_eq!(d.arch.walls.len(), before + 1);
