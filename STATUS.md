@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-08 04:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 04:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 76 of 85 segments merged · 2 of 9 acceptance checks**
 
@@ -33,19 +33,19 @@ Updated 2026-12-08 04:15 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 11.6 h so far · expected done Dec 08 08:39–Dec 09 00:37 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 11.9 h so far · expected done Dec 08 08:59–Dec 09 01:18 UTC |
 
 ## Phase 23 segments
 
-76 merged, 4 queued, 3 working, 2 abandoned, 2 replaced, 1 merging, 1 gate
+76 merged, 4 queued, 2 abandoned, 2 replaced, 2 working, 2 merging, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p23-arch-context-menu` | Arch objects get their own context menu entries in the plan and in 3D | working | claude-sonnet-b |
 | `p23-web` | The web app starts in Home Design and keeps the workspace | working | tturbo-mac |
 | `p23m-menu-services-site` | Menu paths: Electrical and Lighting, Site and Terrain | merging | claude-sonnet-c |
-| `p23m-menu-library` | Menu paths: Library and Detect | gate | mai-flash-esc |
-| `upstream-sync-92123eec3` | merge upstream upstream/main up to 92123eec3 (40 commits) | working | claude-sonnet-d |
+| `p23m-menu-library` | Menu paths: Library and Detect | merging | mai-flash-esc |
+| `upstream-sync-92123eec3` | merge upstream upstream/main up to 92123eec3 (40 commits) | gate | claude-sonnet-d |
 
 ## Recent merges
 
@@ -68,18 +68,18 @@ Updated 2026-12-08 04:15 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1542 |
+| bonsai-a | bonsai2-27b | agent | 1543 |
 | bonsai-b | bonsai2-27b | idle | 1473 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 202 |
 | claude-sonnet-b | sonnet | agent | 207 |
 | claude-sonnet-c | sonnet | idle | 136 |
-| claude-sonnet-d | sonnet | agent | 136 |
+| claude-sonnet-d | sonnet | gate | 136 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1492 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 140 |
 | mai-flash-b | mai-code-1.1-flash | idle | 90 |
-| mai-flash-esc | mai-code-1.1-flash | gate | 182 |
+| mai-flash-esc | mai-code-1.1-flash | idle | 183 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1367 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 773 |
