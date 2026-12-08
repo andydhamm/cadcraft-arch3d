@@ -2,6 +2,7 @@
 mod ui_runner;
 
 use cadcraft_ui_egui::CadApp;
+use cadcraft_ui_egui::workspaces;
 use egui_kittest::Harness;
 use serde_json::json;
 
@@ -29,8 +30,8 @@ fn two_clicks_make_one_wall_and_the_3d_view_follows() {
     }
 
     // Get canvas rect from workspace view
-    let inspect = h.state_mut().run("ui.inspect", json!({})).expect("inspect");
-    let panels = inspect["workspaceView"]["panels"].as_array().expect("panels");
+    let inspect = workspaces::view(h.state());
+    let panels = inspect["panels"].as_array().expect("panels");
     let canvas = panels.iter().find(|p| p["id"] == "canvas").expect("canvas panel");
     let rect = canvas["rect"].as_object().expect("rect");
     let x = rect["x"].as_f64().unwrap_or(0.0);
@@ -39,7 +40,7 @@ fn two_clicks_make_one_wall_and_the_3d_view_follows() {
     let hgt = rect["h"].as_f64().unwrap_or(1.0);
 
     // Record 3D revision before clicks
-    let before_rev = h.state_mut().run("ui.inspect", json!({})).expect("inspect")["workspaceView"]["view3d"]["revision"].as_i64().unwrap_or(0);
+    let before_rev = workspaces::view(h.state())["view3d"]["revision"].as_i64().unwrap_or(0);
 
     // Click at 30% and 70% of canvas width, mid height
     let mid_y = y + hgt / 2.0;
@@ -56,8 +57,8 @@ fn two_clicks_make_one_wall_and_the_3d_view_follows() {
     assert_eq!(walls.len(), 1, "expected exactly one wall, got {}", walls.len());
 
     // Check 3D revision advanced and matches doc revision
-    let inspect_after = h.state_mut().run("ui.inspect", json!({})).expect("inspect");
-    let after_rev = inspect_after["workspaceView"]["view3d"]["revision"].as_i64().unwrap_or(0);
+    let inspect_after = workspaces::view(h.state());
+    let after_rev = inspect_after["view3d"]["revision"].as_i64().unwrap_or(0);
     assert_ne!(before_rev, after_rev, "3D revision did not advance");
 
     let doc_rev = inspect_after["docRevision"].as_i64().unwrap_or(0);
@@ -73,8 +74,8 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     }
 
     // Get canvas rect and draw a wall (same as previous test)
-    let inspect = h.state_mut().run("ui.inspect", json!({})).expect("inspect");
-    let panels = inspect["workspaceView"]["panels"].as_array().expect("panels");
+    let inspect = workspaces::view(h.state());
+    let panels = inspect["panels"].as_array().expect("panels");
     let canvas = panels.iter().find(|p| p["id"] == "canvas").expect("canvas panel");
     let rect = canvas["rect"].as_object().expect("rect");
     let x = rect["x"].as_f64().unwrap_or(0.0);
@@ -102,8 +103,8 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     let wall_id = walls[0]["id"].as_u64().expect("wall id");
 
     // Find view3d panel rect
-    let inspect = h.state_mut().run("ui.inspect", json!({})).expect("inspect");
-    let panels = inspect["workspaceView"]["panels"].as_array().expect("panels");
+    let inspect = workspaces::view(h.state());
+    let panels = inspect["panels"].as_array().expect("panels");
     let view3d = panels.iter().find(|p| p["id"] == "view3d").expect("view3d panel");
     let vrect = view3d["rect"].as_object().expect("rect");
     let vx = vrect["x"].as_f64().unwrap_or(0.0);
@@ -140,9 +141,9 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     }
 
     // Check selection
-    let inspect = h.state_mut().run("ui.inspect", json!({})).expect("inspect");
-    let sel_plan = inspect["workspaceView"]["selection"]["plan"].as_array().expect("plan selection");
-    let sel_3d = inspect["workspaceView"]["selection"]["view3d"].as_array().expect("3d selection");
+    let inspect = workspaces::view(h.state());
+    let sel_plan = inspect["selection"]["plan"].as_array().expect("plan selection");
+    let sel_3d = inspect["selection"]["view3d"].as_array().expect("3d selection");
     assert_eq!(sel_plan.len(), 1, "expected one selected in plan");
     assert_eq!(sel_plan[0].as_u64(), Some(wall_id), "plan selection is not the wall");
     assert_eq!(sel_3d.len(), 1, "expected one selected in 3d");
