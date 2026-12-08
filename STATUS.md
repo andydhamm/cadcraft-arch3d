@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-08 10:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 10:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 85 of 87 segments merged · 2 of 9 acceptance checks**
 
@@ -33,16 +33,16 @@ Updated 2026-12-08 10:15 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 17.6 h so far · expected done Dec 08 11:03–Dec 08 22:33 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 17.9 h so far · expected done Dec 08 11:18–Dec 08 22:48 UTC |
 
 ## Phase 23 segments
 
-85 merged, 2 abandoned, 2 replaced, 1 working, 1 gate
+85 merged, 2 abandoned, 2 replaced, 1 working, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p23-demo` | Phase-23 demo: the walkthrough script and its screenshots | working | claude-sonnet-a |
-| `upstream-sync-5b5b5c9b6` | merge upstream upstream/main up to 5b5b5c9b6 (38 commits) | gate | bonsai-a |
+| `upstream-sync-5b5b5c9b6` | merge upstream upstream/main up to 5b5b5c9b6 (38 commits) | merging | bonsai-a |
 
 ## Recent merges
 
@@ -65,18 +65,18 @@ Updated 2026-12-08 10:15 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | gate | 1547 |
-| bonsai-b | bonsai2-27b | gate | 1482 |
+| bonsai-a | bonsai2-27b | idle | 1548 |
+| bonsai-b | bonsai2-27b | gate | 1483 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | agent | 202 |
 | claude-sonnet-b | sonnet | idle | 208 |
 | claude-sonnet-c | sonnet | idle | 136 |
 | claude-sonnet-d | sonnet | idle | 138 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1506 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1509 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 142 |
 | mai-flash-b | mai-code-1.1-flash | idle | 91 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 184 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1379 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1380 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 774 |
