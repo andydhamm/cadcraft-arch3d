@@ -98,7 +98,7 @@ fn workspace_section_opens_the_guide() {
     let names = h2_names(&text);
     assert!(!names.is_empty(), "the user guide has no level-2 sections");
     assert_eq!(
-        names.first().as_deref(),
+        names.first().map(|s| s.as_str()),
         Some("Home Design workspace"),
         "the Home Design workspace section must open the guide, after the intro and before any other section"
     );
@@ -165,6 +165,35 @@ fn workspace_layouts_reset_and_drafting_invariant() {
     assert!(section.contains("keeps its own"), "each workspace keeps its own dock layout");
     assert!(section.contains("Reset Layout resets only the active workspace"), "Reset Layout resets only the active workspace and not the other");
     assert!(section.contains("Drafting is unchanged"), "Drafting is unchanged from the interface as it was before Home Design");
+}
+
+#[test]
+fn workspace_groups_table_has_unique_group_names() {
+    let text = guide_text_str();
+    let section = section_body(&text, "Home Design workspace");
+    let mut seen: Vec<String> = Vec::new();
+    for (group, _) in table_rows(&section) {
+        assert!(!seen.contains(&group), "group name {group:?} appears more than once in the tool set table");
+        seen.push(group);
+    }
+}
+
+#[test]
+fn workspace_workspace_names_are_distinct() {
+    let text = guide_text_str();
+    let section = section_body(&text, "Home Design workspace");
+    assert!(section.contains(r#"`workspace {"name": "Drafting"}`"#), "the Drafting command form must appear literally in the guide");
+    assert!(section.contains(r#"`workspace {"name": "Home Design"}`"#), "the Home Design command form must appear literally in the guide");
+    assert_ne!("Drafting", "Home Design", "the two workspace command names must be distinct");
+}
+
+#[test]
+fn workspace_start_page_actions_are_individually_named() {
+    let text = guide_text_str();
+    let section = section_body(&text, "Home Design workspace");
+    assert!(section.contains("New Home Plan"), "'New Home Plan' must appear as a named start-page action");
+    assert!(section.contains("Sample House"), "'Sample House' must appear as a named start-page action");
+    assert!(section.contains("New Home Plan, Open and Sample House"), "the three start-page actions must be listed together");
 }
 
 #[test]
