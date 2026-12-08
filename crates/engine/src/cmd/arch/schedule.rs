@@ -467,12 +467,14 @@ fn parse_schedule_id(s: &str) -> Result<ArchId> {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("schedule", "Schedule", run_schedule)
-            .menu(&["Architecture", "Schedule"])
+            .menu(&["Architecture", "Dimensions and Schedules", "Schedule"])
             .params("{kind: door|window|cabinet|room, columns?: [...], name?: string, at?: [x,y], level?: name|index|all}"),
         CommandSpec::new("schedule.edit", "Edit Schedule", run_schedule_edit)
-            .menu(&["Architecture", "Edit Schedule"])
+            .menu(&["Architecture", "Dimensions and Schedules", "Edit Schedule"])
             .params("{id: sc<n>, columns?: [...], name?: string, level?: name|index|all, at?: [x,y]}"),
-        CommandSpec::new("schedule.delete", "Delete Schedule", run_schedule_delete).menu(&["Architecture", "Delete Schedule"]).params("{id: sc<n>}"),
+        CommandSpec::new("schedule.delete", "Delete Schedule", run_schedule_delete)
+            .menu(&["Architecture", "Dimensions and Schedules", "Delete Schedule"])
+            .params("{id: sc<n>}"),
     ]
 }
 

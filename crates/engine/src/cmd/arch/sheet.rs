@@ -247,7 +247,7 @@ pub fn run_viewsheet(s: &mut Session, params: &Value) -> Result<Value> {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("viewsheet", "View Sheet", run_viewsheet)
-            .menu(&["Architecture", "View Sheet"])
+            .menu(&["Architecture", "Views and Sheets", "View Sheet"])
             .params("{name?, views: [...], paper?, landscape?}"),
     ]
 }

@@ -8,7 +8,7 @@ use crate::{Result, Session};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("wall.split", "Split Wall", run_wall_split)
-            .menu(&["Architecture", "Split Wall"])
+            .menu(&["Architecture", "Walls", "Split Wall"])
             .params("{id: \"w0\", height?: number | null, lower?: type, upper?: type, lowerThickness?: metres, upperThickness?: metres}"),
     ]
 }
