@@ -16,9 +16,10 @@ pub fn specs() -> Vec<CommandSpec> {
 
 #[cfg(test)]
 mod menu_group_tests {
-    use crate::cmd::command_specs;
     use super::tests::room;
     use super::tests::undo_len;
+    use crate::cmd::command_specs;
+    use serde_json::{Value, json};
 
     #[test]
     fn kitchen_and_bath_commands_sit_in_their_menu_group() {
@@ -69,11 +70,7 @@ mod menu_group_tests {
             "backsplash.edit",
             "backsplash.delete",
         ];
-        command_specs()
-            .into_iter()
-            .filter(|c| ids.contains(&c.id))
-            .map(|c| (c.id.to_string(), c.menu.iter().map(String::from).collect()))
-            .collect()
+        command_specs().into_iter().filter(|c| ids.contains(&c.id)).map(|c| (c.id.to_string(), c.menu.iter().map(String::from).collect())).collect()
     }
 
     /// The 16 commands split by level: `direct` = at the group level, `under_delete` = under
@@ -127,11 +124,7 @@ mod menu_group_tests {
         for id in expected_delete {
             assert!(delete_ids.contains(&id), "delete command {id} is not under Delete");
         }
-        assert_eq!(
-            delete_ids.len(),
-            delete_ids.iter().map(|s| *s).collect::<std::collections::HashSet<&str>>().len(),
-            "delete ids must be distinct"
-        );
+        assert_eq!(delete_ids.len(), delete_ids.iter().map(|s| *s).collect::<std::collections::HashSet<&str>>().len(), "delete ids must be distinct");
         // Their labels are exactly the four delete labels.
         let expected_labels: [&str; 4] = ["Delete Cabinet", "Delete Fixture", "Delete Countertop", "Delete Backsplash"];
         for (id, m) in &under_delete {
@@ -215,11 +208,22 @@ mod menu_group_tests {
     #[test]
     fn no_non_kitchen_command_uses_kitchen_and_bath_menu_group() {
         const kitchen: [&str; 16] = [
-            "cabinet", "cabinet.edit", "cabinet.delete",
-            "fixture", "fixture.edit", "fixture.delete", "fixture.types",
-            "cabinet.fill", "cabinet.face",
-            "countertop", "countertop.detach", "countertop.edit", "countertop.delete",
-            "backsplash", "backsplash.edit", "backsplash.delete",
+            "cabinet",
+            "cabinet.edit",
+            "cabinet.delete",
+            "fixture",
+            "fixture.edit",
+            "fixture.delete",
+            "fixture.types",
+            "cabinet.fill",
+            "cabinet.face",
+            "countertop",
+            "countertop.detach",
+            "countertop.edit",
+            "countertop.delete",
+            "backsplash",
+            "backsplash.edit",
+            "backsplash.delete",
         ];
         let kitchen_set: std::collections::HashSet<&str> = kitchen.iter().copied().collect();
         for c in command_specs() {
@@ -233,18 +237,30 @@ mod menu_group_tests {
     #[test]
     fn kitchen_and_bath_menu_paths_have_no_empty_elements() {
         let ids: [&str; 16] = [
-            "cabinet", "cabinet.edit", "cabinet.delete",
-            "fixture", "fixture.edit", "fixture.delete", "fixture.types",
-            "cabinet.fill", "cabinet.face",
-            "countertop", "countertop.detach", "countertop.edit", "countertop.delete",
-            "backsplash", "backsplash.edit", "backsplash.delete",
+            "cabinet",
+            "cabinet.edit",
+            "cabinet.delete",
+            "fixture",
+            "fixture.edit",
+            "fixture.delete",
+            "fixture.types",
+            "cabinet.fill",
+            "cabinet.face",
+            "countertop",
+            "countertop.detach",
+            "countertop.edit",
+            "countertop.delete",
+            "backsplash",
+            "backsplash.edit",
+            "backsplash.delete",
         ];
         for id in ids {
             let Some(spec) = command_specs().iter().find(|c| c.id == id) else {
                 panic!("missing command {id}");
             };
             for (i, el) in spec.menu.iter().enumerate() {
-                assert!(!el.is_empty(), "command `{id}` has an empty path element at index {i}: {spec.menu:?}");
+                let menu_str = format!("{spec.menu:?}");
+                assert!(!el.is_empty(), "command `{id}` has an empty path element at index {i}: {menu_str}");
             }
         }
     }
@@ -306,22 +322,12 @@ mod menu_group_tests {
             }
             match c.menu.len() {
                 3 => {
-                    assert!(
-                        *c.menu.get(2).unwrap() != "Delete",
-                        "a direct command must not be labelled Delete: {c:?}"
-                    );
+                    assert!(*c.menu.get(2).unwrap() != "Delete", "a direct command must not be labelled Delete: {c:?}");
                 }
                 4 => {
-                    assert_eq!(
-                        *c.menu.get(2).unwrap(),
-                        "Delete",
-                        "a depth-4 command must sit under Delete: {c:?}"
-                    );
+                    assert_eq!(*c.menu.get(2).unwrap(), "Delete", "a depth-4 command must sit under Delete: {c:?}");
                 }
-                other => assert!(
-                    false,
-                    "a kitchen-and-bath command is at an unexpected depth {other}: {c:?}"
-                ),
+                other => assert!(false, "a kitchen-and-bath command is at an unexpected depth {other}: {c:?}"),
             }
         }
     }
@@ -342,7 +348,7 @@ mod menu_group_tests {
         let refilled = s.doc().unwrap().arch.cabinets.len();
         assert_eq!(fillers.len(), 1, "refill should add one filler");
         assert_eq!(refilled, 4, "after refill we should be back to 4 cabinets");
-        assert_eq!(fillers, json!(["cb2"])), "the refilled filler keeps the same id";
+        assert_eq!(fillers, json!(["cb2"]), "the refilled filler keeps the same id");
         let before = count_after_undo;
         assert_eq!(before, 3);
         let _ = n;
@@ -503,7 +509,7 @@ mod tests {
         assert!(gaps.iter().all(|g| g.gap.is_none()));
     }
 
-    fn room() -> Session {
+    pub fn room() -> Session {
         let mut s = Session::new();
         {
             let mut d = s.doc_mut().unwrap();
@@ -519,7 +525,7 @@ mod tests {
         s
     }
 
-    fn undo_len(s: &Session) -> usize {
+    pub fn undo_len(s: &Session) -> usize {
         s.state().map(|st| st.undo.len()).unwrap_or_default()
     }
 
