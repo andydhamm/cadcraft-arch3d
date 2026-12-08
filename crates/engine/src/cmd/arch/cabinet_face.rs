@@ -16,7 +16,7 @@ const CMD: &str = "cabinet.face";
 /// The commands of this module.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new(CMD, "Cabinet Face", run_face).menu(&["Architecture", "Cabinet Face"]).params(
+        CommandSpec::new(CMD, "Cabinet Face", run_face).menu(&["Architecture", "Kitchen and Bath", "Cabinet Face"]).params(
             "{id: \"cb0\", rows?: [{kind: \"door\"|\"drawer\"|\"false\"|\"opening\", height?: m|null, across?: n}] | row?: i, split?: \"down\"|\"across\", count?: 2..6 | row: i, kind?, height?: m|null, across?: n | equalize?: true | doors?: \"auto\"|\"single\"|\"double\" | reset?: true}",
         ),
     ]
