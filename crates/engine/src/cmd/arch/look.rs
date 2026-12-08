@@ -980,8 +980,8 @@ mod tests {
         assert!(s.execute("look", &json!({"clip": {"min": [0.0, 0.0], "max": [1.0, 1.0, 1.0]}})).is_err());
         // Invalid nearClip: negative
         assert!(s.execute("look", &json!({"nearClip": -0.1})).is_err());
-        // Invalid nearClip: non-finite (json! turns NaN into null)
-        assert!(s.execute("look", &json!({"nearClip": Value::Null})).is_err());
+        // Null nearClip clears it (valid)
+        assert!(s.execute("look", &json!({"nearClip": Value::Null})).is_ok());
         // Valid clip and nearClip
         let r = s.execute("look", &json!({"clip": {"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]}, "nearClip": 0.1})).unwrap();
         assert_eq!(r["look"]["clip"], json!({"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]}));
@@ -1011,8 +1011,8 @@ mod tests {
         assert!(s.execute("look", &json!({"film": {"whiteBalance": 1000}})).is_err());
         // Invalid film white balance: too high
         assert!(s.execute("look", &json!({"film": {"whiteBalance": 20000}})).is_err());
-        // Invalid film white balance: non-finite (json! turns NaN into null)
-        assert!(s.execute("look", &json!({"film": {"whiteBalance": Value::Null}})).is_err());
+        // Null film white balance clears it (valid)
+        assert!(s.execute("look", &json!({"film": {"whiteBalance": Value::Null}})).is_ok());
         // Valid film white balance
         let r = s.execute("look", &json!({"film": {"whiteBalance": 5500}})).unwrap();
         assert_eq!(r["look"]["film"]["whiteBalance"], json!(5500.0));
