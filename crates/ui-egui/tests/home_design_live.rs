@@ -55,12 +55,12 @@ fn two_clicks_make_one_wall_and_the_3d_view_follows() {
     let walls = arch["walls"].as_array().expect("walls");
     assert_eq!(walls.len(), 1, "expected exactly one wall, got {}", walls.len());
 
-    // Check 3D revision advanced
-    let after_rev = h.state_mut().run("ui.inspect", json!({})).expect("inspect")["workspaceView"]["view3d"]["revision"].as_i64().unwrap_or(0);
+    // Check 3D revision advanced and matches doc revision
+    let inspect_after = h.state_mut().run("ui.inspect", json!({})).expect("inspect");
+    let after_rev = inspect_after["workspaceView"]["view3d"]["revision"].as_i64().unwrap_or(0);
     assert_ne!(before_rev, after_rev, "3D revision did not advance");
 
-    // Check doc revision matches 3D revision
-    let doc_rev = h.state().session.doc().unwrap().revision;
+    let doc_rev = inspect_after["docRevision"].as_i64().unwrap_or(0);
     assert_eq!(doc_rev, after_rev, "doc revision {doc_rev} != 3D revision {after_rev}");
 }
 
@@ -119,10 +119,10 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
             let px = vx + vw * i as f64 / steps as f64;
             let py = vy + vh * j as f64 / steps as f64;
             // Convert window point to pane-local pixel
-            let local_x = (px - vx) as u32;
-            let local_y = (py - vy) as u32;
-            let handle = h.state().pane3d.pick_handle_at([vw as u32, vh as u32], [local_x, local_y]);
-            if handle == Some(wall_id) {
+            let local_x = (px - vx) as f32;
+            let local_y = (py - vy) as f32;
+            let handle = h.state().pane3d.pick_handle_at((vw as u32, vh as u32), [local_x, local_y]);
+            if handle == Some(cadcraft_doc::Handle(wall_id)) {
                 hit = Some((px, py));
                 break;
             }
