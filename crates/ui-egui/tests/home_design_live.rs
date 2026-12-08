@@ -25,7 +25,7 @@ fn new_home_plan_frames_a_house_sized_area() {
 fn two_clicks_make_one_wall_and_the_3d_view_follows() {
     let mut h = app();
     h.state_mut().run("home.new", json!({})).expect("home.new");
-    for _ in 0..2 {
+    for _ in 0..3 {
         h.run_steps(1);
     }
 
@@ -69,7 +69,7 @@ fn two_clicks_make_one_wall_and_the_3d_view_follows() {
 fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     let mut h = app();
     h.state_mut().run("home.new", json!({})).expect("home.new");
-    for _ in 0..2 {
+    for _ in 0..3 {
         h.run_steps(1);
     }
 
