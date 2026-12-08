@@ -189,21 +189,29 @@ mod menu_group_tests {
         let paths = kitchen_paths();
         for (id, m) in &paths {
             match m.len() {
-                3 => assert_eq!(m[0], "Architecture", "{id} is not an Architecture command"),
-                4 => {
-                    assert_eq!(m[0], "Architecture", "{id} is not an Architecture command");
-                    assert_eq!(m[1], "Kitchen and Bath", "{id} is not in Kitchen and Bath");
-                    assert_eq!(m[2], "Delete", "{id} is not under Delete");
+                3 => {
+                    assert_eq!(m[0], "Architecture", "{0} is not an Architecture command", id);
                 }
-                0 => assert!(false, "{id} has an empty menu path"),
-                1 | 2 => assert!(false, "{id} menu path is too short"),
-                _ => assert!(false, "{id} menu path is too deep: {m:?}"),
+                4 => {
+                    assert_eq!(m[0], "Architecture", "{0} is not an Architecture command", id);
+                    assert_eq!(m[1], "Kitchen and Bath", "{0} is not in Kitchen and Bath", id);
+                    assert_eq!(m[2], "Delete", "{0} is not under Delete", id);
+                }
+                0 => {
+                    assert!(false, "{0} has an empty menu path", id);
+                }
+                1 | 2 => {
+                    assert!(false, "{0} menu path is too short", id);
+                }
+                _ => {
+                    assert!(false, "{0} menu path is too deep: {1:?}", id, m);
+                }
             }
         }
         let direct: Vec<usize> = paths.iter().filter(|(_, m)| m.len() == 3).map(|(_, m)| m.len()).collect();
         let deletes: Vec<usize> = paths.iter().filter(|(_, m)| m.len() == 4).map(|(_, m)| m.len()).collect();
-        assert!(!direct.is_empty() && direct.iter().all(|n| *n == 3), "a direct command is not at depth 3: {direct:?}");
-        assert!(!deletes.is_empty() && deletes.iter().all(|n| *n == 4), "a delete command is not at depth 4: {deletes:?}");
+        assert!(!direct.is_empty() && direct.iter().all(|n| *n == 3), "a direct command is not at depth 3: {0:?}", direct);
+        assert!(!deletes.is_empty() && deletes.iter().all(|n| *n == 4), "a delete command is not at depth 4: {0:?}", deletes);
         // Every delete is exactly one level deeper than a direct command.
         assert_eq!(*direct.first().unwrap_or(&3) + 1, 4, "delete commands must be one level deeper than direct commands");
     }
@@ -232,7 +240,7 @@ mod menu_group_tests {
         let kitchen_set: std::collections::HashSet<&str> = kitchen.iter().copied().collect();
         for c in command_specs() {
             if c.menu.get(1).map_or(false, |m| *m == "Kitchen and Bath") {
-                assert!(kitchen_set.contains(c.id), "{c.id} is not a kitchen command but uses the Kitchen and Bath group");
+                assert!(kitchen_set.contains(c.id), "{0} is not a kitchen command but uses the Kitchen and Bath group", c.id);
             }
         }
     }
@@ -312,7 +320,7 @@ mod menu_group_tests {
             .filter(|c| c.menu.get(0) == Some(&"Architecture") && c.menu.get(1) == Some(&"Kitchen and Bath"))
             .map(|c| c.id)
             .collect();
-        assert_eq!(found, expected, "menu group contains the wrong commands: {found}");
+        assert_eq!(found, expected, "menu group contains the wrong commands: {found:?}");
         assert_eq!(found.len(), 16, "the group must hold exactly 16 commands");
     }
 
@@ -342,11 +350,11 @@ mod menu_group_tests {
             assert!((m[0] == "Architecture") && (m[1] == "Kitchen and Bath"), "command {id} misses the group prefix: {m:?}");
             match m.len() {
                 3 => {
-                    assert!(*m[2] != "Delete", "a depth-3 command is labelled Delete: {id}");
+                    assert!(m[2] != "Delete", "a depth-3 command is labelled Delete: {id}");
                     direct_count += 1;
                 }
                 4 => {
-                    assert_eq!(*m[2], "Delete", "a depth-4 command is not under Delete: {id}");
+                    assert_eq!(m[2], "Delete", "a depth-4 command is not under Delete: {id}");
                     delete_count += 1;
                 }
                 _ => assert!(!m.is_empty(), "command {id} is at an invalid depth of {len}: {m:?}", len = m.len()),
@@ -364,7 +372,7 @@ mod menu_group_tests {
         let paths = kitchen_paths();
         assert!(!paths.is_empty(), "no kitchen-and-bath commands found");
         for (id, m) in &paths {
-            assert_eq!(m[1], "Kitchen and Bath", "command {id} has group label {1:?} at index 1", 1 = m[1]);
+            assert_eq!(m[1], "Kitchen and Bath", "command {id} has wrong group label {m[1]:?} at index 1");
         }
     }
 
@@ -376,14 +384,69 @@ mod menu_group_tests {
             }
             match c.menu.len() {
                 3 => {
-                    assert!(*c.menu.get(2).unwrap() != "Delete", "a direct command must not be labelled Delete: {c.id}");
+                    assert!(*c.menu.get(2).unwrap() != "Delete", "a direct command must not be labelled Delete: {0}", c.id);
                 }
                 4 => {
-                    assert_eq!(*c.menu.get(2).unwrap(), "Delete", "a depth-4 command must sit under Delete: {c.id}");
+                    assert_eq!(*c.menu.get(2).unwrap(), "Delete", "a depth-4 command must sit under Delete: {0}", c.id);
                 }
-                other => assert!(false, "a kitchen-and-bath command is at an unexpected depth {other}: {c.id}"),
+                other => assert!(false, "a kitchen-and-bath command is at an unexpected depth {other}: {0}", c.id),
             }
         }
+    }
+
+    /// The 12 direct commands carry exactly the 12 expected labels; a drifted or missing
+    /// label (e.g. someone renames "Edit Countertop" to "Edit Counter") is caught here.
+    #[test]
+    fn kitchen_and_bath_direct_labels_match_the_twelve_expected_labels() {
+        let paths = kitchen_paths();
+        let expected_labels: [&str; 12] = [
+            "Cabinet",
+            "Edit Cabinet",
+            "Fixture",
+            "Edit Fixture",
+            "Fixture Types",
+            "Fill Cabinet Run",
+            "Cabinet Face",
+            "Countertop",
+            "Detach Countertop",
+            "Edit Countertop",
+            "Backsplash",
+            "Edit Backsplash",
+        ];
+        let actual_labels: Vec<&str> = paths.iter().filter(|(_, m)| m.len() == 3).map(|(_, m)| m[2].as_str()).collect();
+        assert_eq!(actual_labels.len(), 12, "expected 12 direct commands, got {actual_labels:?}");
+        for label in expected_labels {
+            assert!(actual_labels.iter().any(|l| *l == label), "missing direct label {label}");
+        }
+        for label in &actual_labels {
+            assert!(expected_labels.contains(*label), "unexpected direct label {label}");
+        }
+    }
+
+    /// The 4 delete commands carry exactly the 4 expected labels; a drifted delete label
+    /// (e.g. "Delete Counter" instead of "Delete Countertop") is caught here.
+    #[test]
+    fn kitchen_and_bath_delete_labels_match_the_four_expected_delete_labels() {
+        let paths = kitchen_paths();
+        let expected_delete_labels: [&str; 4] = ["Delete Cabinet", "Delete Fixture", "Delete Countertop", "Delete Backsplash"];
+        let actual_delete_labels: Vec<&str> = paths.iter().filter(|(_, m)| m.len() == 4).map(|(_, m)| m[3].as_str()).collect();
+        assert_eq!(actual_delete_labels.len(), 4, "expected 4 delete commands, got {actual_delete_labels:?}");
+        for label in expected_delete_labels {
+            assert!(actual_delete_labels.iter().any(|l| *l == label), "missing delete label {label}");
+        }
+        for label in &actual_delete_labels {
+            assert!(expected_delete_labels.contains(*label), "unexpected delete label {label}");
+        }
+    }
+
+    /// The group holds exactly 16 commands, the per-level capacity limit. A 17th
+    /// kitchen-and-bath command would leave no slot in the UI menu. No command may sit
+    /// deeper than depth 4 (under the Delete submenu), which would break the pinched structure.
+    #[test]
+    fn kitchen_and_bath_group_capacity_is_exactly_sixteen_and_no_deeper_path() {
+        let paths = kitchen_paths();
+        assert_eq!(paths.len(), 16, "group must hold exactly 16 commands (the per-level limit)");
+        assert!(paths.iter().all(|(_, m)| m.len() <= 4), "no command may be deeper than depth 4 (the Delete submenu)");
     }
 
     #[test]
