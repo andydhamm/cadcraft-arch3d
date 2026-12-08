@@ -53,13 +53,19 @@ pub fn home_new(app: &mut CadApp) -> Result<Value, String> {
             return Err(error);
         }
     };
-    // Frame a house-sized area so the first wall drawn is at a sensible scale.
+    // Frame a house-sized area so the first wall drawn is at a sensible scale. The pending
+    // zoom on an empty drawing falls back to the header limits when there is no model geometry,
+    // so the new house drawing must define a 24x18 m framing before the wall tool becomes active.
     {
         let state = app.session.state_mut().map_err(|e| e.to_string())?;
         let mut view = state.view();
         view.center = cadcraft_geom::Vec2::new(12.0, 9.0);
         view.height = 20.0;
         state.set_view(view);
+
+        let mut doc = app.session.doc_mut().map_err(|e| e.to_string())?;
+        doc.header.set("LIMMIN", cadcraft_doc::HVal::Point(cadcraft_geom::Vec3::new(0.0, 0.0, 0.0)));
+        doc.header.set("LIMMAX", cadcraft_doc::HVal::Point(cadcraft_geom::Vec3::new(24.0, 18.0, 0.0)));
     }
     app.ui.start_tab = false;
     open_3d(app);

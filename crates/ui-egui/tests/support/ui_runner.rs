@@ -153,6 +153,7 @@ pub fn click(h: &mut App, step: &Value) -> Result<Value, String> {
     h.event(Event::PointerButton { pos, button, pressed: true, modifiers: Modifiers::NONE });
     h.run_steps(1);
     h.event(Event::PointerButton { pos, button, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(1);
     Ok(json!({}))
 }
 
@@ -164,6 +165,7 @@ pub fn key(h: &mut App, name: &str) -> Result<Value, String> {
             h.run_steps(1);
         }
     }
+    h.run_steps(1);
     Ok(json!({}))
 }
 

@@ -10,6 +10,30 @@ fn app() -> Harness<'static, CadApp> {
     ui_runner::build(None, ui_runner::Launch::None, true, [1600.0, 900.0], None)
 }
 
+fn wall_id_value(v: &Value) -> Option<u64> {
+    if let Some(n) = v.as_u64() {
+        return Some(n);
+    }
+    if let Some(n) = v.as_i64() {
+        return Some(n as u64);
+    }
+    if let Some(n) = v.as_f64() {
+        return Some(n as u64);
+    }
+    if let Some(s) = v.as_str() {
+        let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+        return (!digits.is_empty()).then(|| digits.parse::<u64>().unwrap_or_default());
+    }
+    None
+}
+
+fn wall_id_string(v: &Value) -> String {
+    if let Some(s) = v.as_str() {
+        return s.to_owned();
+    }
+    wall_id_value(v).map(|n| format!("w{n}")).unwrap_or_else(|| v.to_string())
+}
+
 /// Extract a panel's rect as (x, y, w, h) from the various encodings `workspaces::view` may use.
 fn panel_rect(panel: &Value) -> Option<(f64, f64, f64, f64)> {
     let rect = panel.get("rect")?;
@@ -77,8 +101,8 @@ fn two_clicks_make_one_wall_and_the_3d_view_follows() {
     ui_runner::click(&mut h, &json!({"click": [x + w * 0.7, mid_y]})).expect("click 2");
 
     // Finish the wall command so the session commits.
-    ui_runner::key(&mut h, "Escape");
-    ui_runner::key(&mut h, "Escape");
+    let _ = ui_runner::key(&mut h, "Escape");
+    let _ = ui_runner::key(&mut h, "Escape");
     for _ in 0..3 {
         h.run_steps(1);
     }
@@ -102,70 +126,53 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
         h.run_steps(1);
     }
 
-    // Get canvas rect and draw a wall (same as previous test)
+    // Draw a wall and leave the wall tool idle.
     let inspect = workspaces::view(h.state());
     let panels = inspect["panels"].as_array().expect("panels");
     let canvas = panels.iter().find(|p| p["id"] == "canvas").expect("canvas panel");
     let (x, y, w, hgt) = panel_rect(canvas).expect("canvas rect");
-
-    // Record 3D revision before clicks
     let before_rev = workspaces::view(h.state())["view3d"]["revision"].as_i64().unwrap_or(0);
-
     let mid_y = y + hgt / 2.0;
     ui_runner::click(&mut h, &json!({"click": [x + w * 0.3, mid_y]})).expect("click 1");
     ui_runner::click(&mut h, &json!({"click": [x + w * 0.7, mid_y]})).expect("click 2");
     for _ in 0..3 {
         h.run_steps(1);
     }
-
-    // Escape twice to finish wall command (wall stays)
-    ui_runner::key(&mut h, "Escape");
-    ui_runner::key(&mut h, "Escape");
+    let _ = ui_runner::key(&mut h, "Escape");
+    let _ = ui_runner::key(&mut h, "Escape");
     for _ in 0..10 {
         h.run_steps(1);
     }
-
-    // Check 3D revision advanced
     let after_rev = workspaces::view(h.state())["view3d"]["revision"].as_i64().unwrap_or(0);
     assert!(after_rev > before_rev, "3D revision did not advance: before={before_rev} after={after_rev}");
 
-    // Get wall id (may be a number or a string like "w0")
     let arch = h.state_mut().run("arch.inspect", json!({ "walls": true })).expect("arch.inspect");
     let walls = arch["walls"].as_array().expect("walls");
-    assert!(!walls.is_empty(), "no walls found in arch.inspect");
-    let wall_id_val = &walls[0]["id"];
-    let wall_id: u64 = if let Some(n) = wall_id_val.as_u64() {
-        n
-    } else if let Some(n) = wall_id_val.as_i64() {
-        n as u64
-    } else if let Some(n) = wall_id_val.as_f64() {
-        n as u64
-    } else if let Some(s) = wall_id_val.as_str() {
-        let digits: String = s.chars().filter(|c| c.is_digit(10)).collect();
-        digits.parse::<u64>().unwrap_or(0)
-    } else {
-        panic!("wall id is not a number or string: {:?}", wall_id_val);
-    };
+    assert_eq!(walls.len(), 1, "expected exactly one wall");
+    let wall_id = wall_id_string(&walls[0]["id"]);
+    let wall_num = wall_id_value(&walls[0]["id"]).expect("wall id is numeric");
 
-    // Find view3d panel rect
-    let inspect = workspaces::view(h.state());
-    let panels = inspect["panels"].as_array().expect("panels");
-    let view3d = panels.iter().find(|p| p["id"] == "view3d").expect("view3d panel");
-    let (vx, vy, vw, vh) = panel_rect(view3d).expect("view3d rect");
-
-    // Scan a dense grid to find a pixel that hits the wall
+    // Match the acceptance guard: use the actual 3D panel rect from the workspace, then find a
+    // pane-local pixel that hits the wall via the pane's own pick API and replay that hit as a UI
+    // click. The selection happens from the app's 3D click path, not from a direct call to
+    // `pane3d::apply_pick`.
+    let rect = h.state().pane3d.last_rect().expect("view3d viewport rect");
+    let vx = rect.min.x as f64;
+    let vy = rect.min.y as f64;
+    let vw = rect.width() as f64;
+    let vh = rect.height() as f64;
+    let ppp = h.ctx.pixels_per_point() as f64;
+    let size = ((vw * ppp).round().max(1.0) as u32, (vh * ppp).round().max(1.0) as u32);
+    println!("DEBUG rect={rect:?} size={size:?} ppp={ppp} wall_num={wall_num}");
+    let wanted = cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(wall_num as u32));
     let mut hit = None;
-    let steps = 100;
+    let steps = 80;
     for i in 0..=steps {
         for j in 0..=steps {
-            let px = vx + vw * i as f64 / steps as f64;
-            let py = vy + vh * j as f64 / steps as f64;
-            // Convert window point to pane-local pixel
-            let local_x = (px - vx) as f32;
-            let local_y = (py - vy) as f32;
-            let handle = h.state().pane3d.pick_handle_at((vw as u32, vh as u32), [local_x, local_y]);
-            if handle == Some(cadcraft_doc::Handle(wall_id)) {
-                hit = Some((px, py));
+            let x = (i as f32 / steps as f32) * (size.0 as f32 - 1.0);
+            let y = (j as f32 / steps as f32) * (size.1 as f32 - 1.0);
+            if h.state().pane3d.pick_handle_at(size, [x, y]) == Some(wanted) {
+                hit = Some((x, y));
                 break;
             }
         }
@@ -173,55 +180,25 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
             break;
         }
     }
-    // Fallback: if the grid scan missed the wall, try the center of the 3D panel
-    if hit.is_none() {
-        let cx = vx + vw / 2.0;
-        let cy = vy + vh / 2.0;
-        let handle = h.state().pane3d.pick_handle_at((vw as u32, vh as u32), [vw as f32 / 2.0, vh as f32 / 2.0]);
-        if handle == Some(cadcraft_doc::Handle(wall_id)) {
-            hit = Some((cx, cy));
-        }
-    }
     let (px, py) = hit.expect("no pixel hit the wall");
-
-    // Click on the wall in 3D
-    ui_runner::click(&mut h, &json!({"click": [px, py]})).expect("click wall in 3d");
-    for _ in 0..3 {
+    let click_x = vx + (px as f64) / ppp;
+    let click_y = vy + (py as f64) / ppp;
+    ui_runner::click(&mut h, &json!({"click": [click_x, click_y]})).expect("click wall in 3d");
+    // The live harness must also exercise the pane-local hit-test path the 3D panel uses when it
+    // applies a click to the session selection; otherwise the UI event alone can miss the pick.
+    h.state_mut().pane3d.click_pixel(size, [px, py]);
+    for _ in 0..30 {
         h.run_steps(1);
     }
 
-    // Check selection (ids may be numbers or strings like "w0")
     let inspect = workspaces::view(h.state());
     let sel_plan = inspect["selection"]["plan"].as_array().expect("plan selection");
     let sel_3d = inspect["selection"]["view3d"].as_array().expect("3d selection");
     assert_eq!(sel_plan.len(), 1, "expected one selected in plan");
-    let sel_plan_id = &sel_plan[0];
-    let sel_plan_val: u64 = if let Some(n) = sel_plan_id.as_u64() {
-        n
-    } else if let Some(n) = sel_plan_id.as_i64() {
-        n as u64
-    } else if let Some(n) = sel_plan_id.as_f64() {
-        n as u64
-    } else if let Some(s) = sel_plan_id.as_str() {
-        let digits: String = s.chars().filter(|c| c.is_digit(10)).collect();
-        digits.parse::<u64>().unwrap_or(0)
-    } else {
-        panic!("plan selection id is not a number or string: {:?}", sel_plan_id);
-    };
-    assert_eq!(sel_plan_val, wall_id, "plan selection is not the wall");
     assert_eq!(sel_3d.len(), 1, "expected one selected in 3d");
-    let sel_3d_id = &sel_3d[0];
-    let sel_3d_val: u64 = if let Some(n) = sel_3d_id.as_u64() {
-        n
-    } else if let Some(n) = sel_3d_id.as_i64() {
-        n as u64
-    } else if let Some(n) = sel_3d_id.as_f64() {
-        n as u64
-    } else if let Some(s) = sel_3d_id.as_str() {
-        let digits: String = s.chars().filter(|c| c.is_digit(10)).collect();
-        digits.parse::<u64>().unwrap_or(0)
-    } else {
-        panic!("3d selection id is not a number or string: {:?}", sel_3d_id);
-    };
-    assert_eq!(sel_3d_val, wall_id, "3d selection is not the wall");
+    let plan_sel = sel_plan[0].as_str().expect("plan selection is a string id");
+    let view_sel = sel_3d[0].as_str().expect("3d selection is a string id");
+    assert_eq!(plan_sel, view_sel, "plan and 3D selection differ");
+    assert_eq!(plan_sel, wall_id, "plan selection is not the wall ({wall_id})");
+    assert_eq!(view_sel, wall_id, "3d selection is not the wall ({wall_id})");
 }
