@@ -27,17 +27,18 @@ The Architecture tool set is organized into twelve groups, in house-drawing orde
 | Views and Sheets | elevations, sections, cameras, 3D view, walkthrough and sheet tools. |
 | Render | render commands, look controls and sun studies. |
 
-The Architecture menu follows the same groups, then adds Library and Detect. The 3D view is also a panel that can
-be shown or hidden through View > 3D View, and the command is `ui.show3d`.
+The Architecture menu follows the same groups, then adds Library and Detect. The 3D view is also a panel: it
+can be shown or hidden through View > 3D View, and the command `ui.show3d` does the same.
 
-To switch between workspaces, use the status bar switcher or run the workspace command directly:
+To switch between workspaces, use the status bar switcher or run the workspace command directly. The command
+takes the name of the workspace to switch to; the two literal command forms are:
 
 `workspace {"name": "Drafting"}`
 
 `workspace {"name": "Home Design"}`
 
-Each workspace keeps its own layout. Reset Layout resets the active workspace only; it does not reset the other
-workspace. Drafting is the same interface as before Home Design was added.
+Each workspace keeps its own dock layout. Reset Layout resets only the active workspace; it does not reset the
+other. Drafting is unchanged from the interface as it was before Home Design was added.
 
 Every example below is a shell block you can paste into a terminal at the repository root. Each block is
 self-contained: it builds the house it needs and writes its outputs (DXF, PNG, PDF) to the current directory.

@@ -580,32 +580,19 @@ impl CadApp {
     /// the app starts in Home Design once.
     pub fn for_web(session: Session, services: Services, stored_layout: Option<&str>) -> Self {
         let mut app = CadApp::new(session, services);
-        match stored_layout {
-            Some(layout) => {
-                let value: serde_json::Value = match serde_json::from_str(layout) {
-                    Ok(v) => v,
-                    Err(_) => {
-                        app.start_first_run();
-                        return app;
-                    }
-                };
-                let native_workspace = value.get("workspace").and_then(serde_json::Value::as_object).is_some();
-                if native_workspace {
-                    if let Ok(ui) = workspace_file::from_file_value(&value) {
-                        app.ui = ui;
-                        return app;
-                    }
-                }
-                let workspace_name = value.get("workspace").and_then(serde_json::Value::as_str);
-                let has_valid_workspace = workspace_name.is_some_and(|name| workspaces::WorkspaceKind::from_name(name).is_some());
-                web_panel_layout_restore(&mut app.ui, &value);
-                if !has_valid_workspace {
-                    app.start_first_run();
-                }
-            }
-            None => app.start_first_run(),
+        if web_layout_start(&mut app.ui, stored_layout) {
+            app.start_first_run();
         }
         app
+    }
+
+    /// The session the web app starts with for `stored_layout` (as [`Self::for_web`] reads it): no
+    /// drawing open when the host is `embedded` and sends one, or when the app starts in Home
+    /// Design (its start page shows); otherwise the usual empty Drawing1.
+    pub fn web_start_session(stored_layout: Option<&str>, embedded: bool) -> Session {
+        let mut probe = UiState::default();
+        let first_run = web_layout_start(&mut probe, stored_layout);
+        if embedded || first_run || probe.workspace == workspaces::WorkspaceKind::HomeDesign { Session::empty() } else { Session::new() }
     }
 
     /// Ask for a file with the host's dialog (`pick`) and run `then` with the chosen path, on the
@@ -1557,6 +1544,24 @@ impl CadApp {
         capture::note_identity(self, ctx);
         ctx.request_repaint();
     }
+}
+
+/// Applies a stored web layout to `ui`; true when the first run must then start in Home Design
+/// (no layout, an unreadable one, or one without a valid workspace name). The one decision behind
+/// [`CadApp::for_web`] and [`CadApp::web_start_session`].
+fn web_layout_start(ui: &mut UiState, stored_layout: Option<&str>) -> bool {
+    let Some(layout) = stored_layout else { return true };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(layout) else { return true };
+    if value.get("workspace").and_then(serde_json::Value::as_object).is_some() {
+        if let Ok(loaded) = workspace_file::from_file_value(&value) {
+            *ui = loaded;
+            return false;
+        }
+    }
+    let has_valid_workspace =
+        value.get("workspace").and_then(serde_json::Value::as_str).is_some_and(|name| workspaces::WorkspaceKind::from_name(name).is_some());
+    web_panel_layout_restore(ui, &value);
+    !has_valid_workspace
 }
 
 /// Restore a web panel layout JSON value into `ui`. Errors are ignored (the layout is optional).
