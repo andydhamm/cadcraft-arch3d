@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-08 04:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 04:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 76 of 85 segments merged · 2 of 9 acceptance checks**
 
@@ -33,7 +33,7 @@ Updated 2026-12-08 04:30 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 2 / 9 | 11.9 h so far · expected done Dec 08 08:59–Dec 09 01:18 UTC |
+| 23 | Home Design workspace | building | 2 / 9 | 12.1 h so far · expected done Dec 08 09:18–Dec 09 01:49 UTC |
 
 ## Phase 23 segments
 
@@ -68,7 +68,7 @@ Updated 2026-12-08 04:30 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1543 |
+| bonsai-a | bonsai2-27b | idle | 1544 |
 | bonsai-b | bonsai2-27b | idle | 1473 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
@@ -81,5 +81,5 @@ Updated 2026-12-08 04:30 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 140 |
 | mai-flash-b | mai-code-1.1-flash | idle | 90 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 183 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1367 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1368 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 773 |
