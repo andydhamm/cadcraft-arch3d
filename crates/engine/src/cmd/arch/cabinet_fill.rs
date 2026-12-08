@@ -70,7 +70,11 @@ mod menu_group_tests {
             "backsplash.edit",
             "backsplash.delete",
         ];
-        command_specs().into_iter().filter(|c| ids.contains(&c.id)).map(|c| (c.id.to_string(), c.menu.iter().map(String::from).collect())).collect()
+        command_specs()
+            .into_iter()
+            .filter(|c| ids.contains(&c.id))
+            .map(|c| (c.id.to_string(), c.menu.iter().map(|m| m.to_string()).collect()))
+            .collect()
     }
 
     /// The 16 commands split by level: `direct` = at the group level, `under_delete` = under
@@ -228,7 +232,7 @@ mod menu_group_tests {
         let kitchen_set: std::collections::HashSet<&str> = kitchen.iter().copied().collect();
         for c in command_specs() {
             if c.menu.get(1).map_or(false, |m| *m == "Kitchen and Bath") {
-                assert!(kitchen_set.contains(c.id), "{c:?} is not a kitchen command but uses the Kitchen and Bath group");
+                assert!(kitchen_set.contains(c.id), "{c.id} is not a kitchen command but uses the Kitchen and Bath group");
             }
         }
     }
@@ -259,7 +263,7 @@ mod menu_group_tests {
                 panic!("missing command {id}");
             };
             for (i, el) in spec.menu.iter().enumerate() {
-                let menu_str = format!("{spec.menu:?}");
+                let menu_str = format!("{0:?}", spec.menu);
                 assert!(!el.is_empty(), "command `{id}` has an empty path element at index {i}: {menu_str}");
             }
         }
@@ -305,7 +309,7 @@ mod menu_group_tests {
         let expected: std::collections::HashSet<&str> = ids.iter().copied().collect();
         let found: std::collections::HashSet<&str> = command_specs()
             .iter()
-            .filter(|c| c.menu.get(0) == Some("Architecture") && c.menu.get(1) == Some("Kitchen and Bath"))
+            .filter(|c| c.menu.get(0) == Some(&"Architecture") && c.menu.get(1) == Some(&"Kitchen and Bath"))
             .map(|c| c.id)
             .collect();
         assert_eq!(found, expected, "menu group contains the wrong commands: {found}");
@@ -314,6 +318,56 @@ mod menu_group_tests {
 
     /// Every kitchen-and-bath command sits at depth 3 (direct) or 4 (under the `Delete`
     /// submenu); nothing in the group is deeper, and no direct command is labelled `Delete`.
+    /// Calling `command_specs()` repeatedly returns identical menu paths for the
+    /// 16 kitchen-and-bath commands; the specs are pure and carry no hidden state.
+    #[test]
+    fn kitchen_and_bath_group_is_stable_across_multiple_calls() {
+        let a = kitchen_paths();
+        let b = kitchen_paths();
+        let c = kitchen_paths();
+        assert_eq!(a, b, "first two calls to command_specs() differ");
+        assert_eq!(b, c, "second and third calls to command_specs() differ");
+    }
+
+    /// The 12 direct commands are at exactly depth 3 and the 4 delete commands are at
+    /// exactly depth 4. No command escapes the group (depth < 3) or goes past the
+    /// pinched structure (depth > 4). This tests each command individually rather
+    /// than only through the aggregate `kitchen_paths()` table.
+    #[test]
+    fn kitchen_and_bath_direct_commands_are_exactly_depth_three_and_deletes_are_depth_four() {
+        let paths = kitchen_paths();
+        let mut direct_count = 0;
+        let mut delete_count = 0;
+        for (id, m) in &paths {
+            assert!((m[0] == "Architecture") && (m[1] == "Kitchen and Bath"), "command {id} misses the group prefix: {m:?}");
+            match m.len() {
+                3 => {
+                    assert!(*m[2] != "Delete", "a depth-3 command is labelled Delete: {id}");
+                    direct_count += 1;
+                }
+                4 => {
+                    assert_eq!(*m[2], "Delete", "a depth-4 command is not under Delete: {id}");
+                    delete_count += 1;
+                }
+                _ => assert!(!m.is_empty(), "command {id} is at an invalid depth of {len}: {m:?}", len = m.len()),
+            }
+        }
+        assert_eq!(direct_count, 12, "expected 12 direct commands at depth 3, got {direct_count}");
+        assert_eq!(delete_count, 4, "expected 4 delete commands at depth 4, got {delete_count}");
+    }
+
+    /// The group name at index 1 is exactly "Kitchen and Bath" (case-sensitive, exact
+    /// spacing) for every kitchen-and-bath command. A command that drifted to "Kitchen
+    /// andBath" or "KITCHEN AND BATH" would escape the UI group.
+    #[test]
+    fn kitchen_and_bath_group_label_is_exactly_kitchen_and_bath() {
+        let paths = kitchen_paths();
+        assert!(!paths.is_empty(), "no kitchen-and-bath commands found");
+        for (id, m) in &paths {
+            assert_eq!(m[1], "Kitchen and Bath", "command {id} has group label {1:?} at index 1", 1 = m[1]);
+        }
+    }
+
     #[test]
     fn kitchen_and_bath_menu_paths_have_the_pinched_group_depth() {
         for c in command_specs() {
@@ -322,12 +376,12 @@ mod menu_group_tests {
             }
             match c.menu.len() {
                 3 => {
-                    assert!(*c.menu.get(2).unwrap() != "Delete", "a direct command must not be labelled Delete: {c:?}");
+                    assert!(*c.menu.get(2).unwrap() != "Delete", "a direct command must not be labelled Delete: {c.id}");
                 }
                 4 => {
-                    assert_eq!(*c.menu.get(2).unwrap(), "Delete", "a depth-4 command must sit under Delete: {c:?}");
+                    assert_eq!(*c.menu.get(2).unwrap(), "Delete", "a depth-4 command must sit under Delete: {c.id}");
                 }
-                other => assert!(false, "a kitchen-and-bath command is at an unexpected depth {other}: {c:?}"),
+                other => assert!(false, "a kitchen-and-bath command is at an unexpected depth {other}: {c.id}"),
             }
         }
     }
