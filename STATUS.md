@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-08 21:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 22:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 23 of 23: Home Design workspace — 93 of 95 segments merged · 5 of 9 acceptance checks**
+**Phase 23 of 23: Home Design workspace — 94 of 95 segments merged · 6 of 9 acceptance checks**
 
-15,306 workspace tests passing at the last merge · 1604 segments merged in all · 0 of 15 seats working
+15,309 workspace tests passing at the last merge · 1605 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -33,21 +33,21 @@ Updated 2026-12-08 21:45 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 5 / 9 | 29.1 h so far · expected done Dec 08 23:53–Dec 09 18:38 UTC |
+| 23 | Home Design workspace | building | 6 / 9 | 29.4 h so far · expected done Dec 08 23:04–Dec 09 17:13 UTC |
 
 ## Phase 23 segments
 
-93 merged, 2 abandoned, 2 replaced, 1 merging, 1 working
+94 merged, 2 abandoned, 2 replaced, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p23x-view3d-survives-restart` | The 3D view stays open across a restart: its switch follows the loaded layout | merging | claude-sonnet-a |
-| `p23x-panel-rect-is-the-allotted-area` | ui.inspect reports the area the dock gave a panel, and the 3D tool row stays inside it | working | tturbo-mac2 |
+| `p23x-panel-rect-is-the-allotted-area` | ui.inspect reports the area the dock gave a panel, and the 3D tool row stays inside it | merging | tturbo-mac2 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 08 21:49 | `p23x-view3d-survives-restart` | merged | 15,309 pass | claude-sonnet-a |
 | Dec 08 21:21 | `p23x-home-plan-live` | merged | 15,306 pass | mai-flash-esc |
 | Dec 08 17:35 | `harden-p23-arch-toolset` | merged | 15,303 pass | darwin-ws3 |
 | Dec 08 17:20 | `harden-p23-ui-script` | merged | 15,300 pass | darwin-ws3 |
@@ -59,7 +59,6 @@ Updated 2026-12-08 21:45 UTC. This page and the card in the README are regenerat
 | Dec 08 15:06 | `p23x-wall-per-click` | merged | 15,235 pass | claude-sonnet-a |
 | Dec 08 14:39 | `upstream-sync-86992cd8e` | merged | 15,230 pass | claude-sonnet-c |
 | Dec 08 14:04 | `p23x-wall-per-click` | refused | 15,220 pass | darwin-ws3 |
-| Dec 08 13:43 | `p23x-driver-first-run` | merged | 15,215 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
@@ -79,4 +78,4 @@ Updated 2026-12-08 21:45 UTC. This page and the card in the README are regenerat
 | mai-flash-b | mai-code-1.1-flash | idle | 94 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 185 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1393 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 805 |
+| tturbo-mac2 | tturbo-ultraheretic | idle | 806 |
