@@ -192,7 +192,7 @@ fn demo_script_step_sequence() {
     assert_eq!(types.last().unwrap(), "run:arch.inspect", "ends with arch.inspect");
 
     // Count clicks (should be 8: 4 walls + door placement + window placement)
-    let clicks = types.iter().filter(|t| t == "click").count();
+    let clicks = types.iter().filter(|t| *t == "click").count();
     assert_eq!(clicks, 8, "has 8 clicks");
 }
 
