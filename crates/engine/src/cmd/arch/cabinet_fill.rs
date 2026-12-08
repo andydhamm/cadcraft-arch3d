@@ -372,7 +372,7 @@ mod menu_group_tests {
         let paths = kitchen_paths();
         assert!(!paths.is_empty(), "no kitchen-and-bath commands found");
         for (id, m) in &paths {
-            let label = m[1];
+            let label = &m[1];
             assert_eq!(m[1], "Kitchen and Bath", "command {id} has wrong group label {label} at index 1");
         }
     }
