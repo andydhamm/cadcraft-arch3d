@@ -25,7 +25,7 @@ pub const HOME_TOOLSET_TAB: &str = "Architecture";
 const HOME_HISTORY_LINES: usize = 1;
 
 /// The built-in workspaces.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WorkspaceKind {
     /// Draw a plan, see the house: Architecture tools, the plan and the 3D view side by side.
     HomeDesign,
@@ -62,7 +62,7 @@ impl WorkspaceKind {
 }
 
 /// What a workspace owns besides the app-wide switches: its dock layout, Tool Sets tab and history lines.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Arrangement {
     /// The dock layout.
     pub docking: Workspace,
