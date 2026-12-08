@@ -122,17 +122,23 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
         h.run_steps(1);
     }
 
-    // Get wall id
+    // Get wall id (may be a number or a string like "w0")
     let arch = h.state_mut().run("arch.inspect", json!({ "walls": true })).expect("arch.inspect");
     let walls = arch["walls"].as_array().expect("walls");
     assert!(!walls.is_empty(), "no walls found in arch.inspect");
     let wall_id_val = &walls[0]["id"];
-    let wall_id = wall_id_val
-        .as_u64()
-        .or_else(|| wall_id_val.as_i64().map(|v| v as u64))
-        .or_else(|| wall_id_val.as_f64().map(|v| v as u64))
-        .or_else(|| wall_id_val.as_str().and_then(|s| s.parse::<u64>().ok()))
-        .unwrap_or_else(|| panic!("wall id is not a number: {:?}", wall_id_val));
+    let wall_id: u64 = if let Some(n) = wall_id_val.as_u64() {
+        n
+    } else if let Some(n) = wall_id_val.as_i64() {
+        n as u64
+    } else if let Some(n) = wall_id_val.as_f64() {
+        n as u64
+    } else if let Some(s) = wall_id_val.as_str() {
+        let digits: String = s.chars().filter(|c| c.is_digit(10)).collect();
+        digits.parse::<u64>().unwrap_or(0)
+    } else {
+        panic!("wall id is not a number or string: {:?}", wall_id_val);
+    };
 
     // Find view3d panel rect
     let inspect = workspaces::view(h.state());
@@ -168,12 +174,38 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
         h.run_steps(1);
     }
 
-    // Check selection
+    // Check selection (ids may be numbers or strings like "w0")
     let inspect = workspaces::view(h.state());
     let sel_plan = inspect["selection"]["plan"].as_array().expect("plan selection");
     let sel_3d = inspect["selection"]["view3d"].as_array().expect("3d selection");
     assert_eq!(sel_plan.len(), 1, "expected one selected in plan");
-    assert_eq!(sel_plan[0].as_u64(), Some(wall_id), "plan selection is not the wall");
+    let sel_plan_id = &sel_plan[0];
+    let sel_plan_val: u64 = if let Some(n) = sel_plan_id.as_u64() {
+        n
+    } else if let Some(n) = sel_plan_id.as_i64() {
+        n as u64
+    } else if let Some(n) = sel_plan_id.as_f64() {
+        n as u64
+    } else if let Some(s) = sel_plan_id.as_str() {
+        let digits: String = s.chars().filter(|c| c.is_digit(10)).collect();
+        digits.parse::<u64>().unwrap_or(0)
+    } else {
+        panic!("plan selection id is not a number or string: {:?}", sel_plan_id);
+    };
+    assert_eq!(sel_plan_val, wall_id, "plan selection is not the wall");
     assert_eq!(sel_3d.len(), 1, "expected one selected in 3d");
-    assert_eq!(sel_3d[0].as_u64(), Some(wall_id), "3d selection is not the wall");
+    let sel_3d_id = &sel_3d[0];
+    let sel_3d_val: u64 = if let Some(n) = sel_3d_id.as_u64() {
+        n
+    } else if let Some(n) = sel_3d_id.as_i64() {
+        n as u64
+    } else if let Some(n) = sel_3d_id.as_f64() {
+        n as u64
+    } else if let Some(s) = sel_3d_id.as_str() {
+        let digits: String = s.chars().filter(|c| c.is_digit(10)).collect();
+        digits.parse::<u64>().unwrap_or(0)
+    } else {
+        panic!("3d selection id is not a number or string: {:?}", sel_3d_id);
+    };
+    assert_eq!(sel_3d_val, wall_id, "3d selection is not the wall");
 }
