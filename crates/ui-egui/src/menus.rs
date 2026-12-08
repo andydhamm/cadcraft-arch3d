@@ -684,7 +684,7 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             Ok(Value::Null)
         }
         "ui.noop" => Ok(Value::Null),
-        "workspace.catalog" => Ok(crate::palettes::architecture::catalog_json()),
+        "workspace.catalog" => Ok(architecture_catalog_json(app)),
         // From a menu or typed, closing asks about unsaved changes; JSON calls close without asking.
         "layer" | "la" | "layers" if params.is_null() => {
             app.ui.dialog = Some("layers".into());
@@ -978,6 +978,46 @@ fn switch_on_hover(ctx: &egui::Context, titles: &[egui::Response]) {
     if let Some(title) = titles.iter().find(|t| t.hovered() && !t.clicked() && !is_open(t)) {
         egui::Popup::open_id(ctx, egui::Popup::default_response_id(title));
     }
+}
+
+/// The Architecture menu's catalog: the menu tree and the list of architecture command ids.
+///
+/// The `menu` field contains the Architecture submenu tree as it appears in the menu bar.
+/// The `architectureCommands` field lists the ids of all commands registered under Architecture.
+pub fn architecture_catalog_json(app: &CadApp) -> Value {
+    let tree = self::tree(app);
+    let arch_menu = tree.iter().find(|(name, _)| name == "Architecture").map(|(_, entries)| entries).cloned().unwrap_or_default();
+
+    let items = entries_to_json(&arch_menu);
+
+    let mut commands: Vec<String> =
+        cadcraft_engine::command_specs().iter().filter(|c| c.menu.first().is_some_and(|m| *m == "Architecture")).map(|c| c.id.to_string()).collect();
+    commands.sort();
+
+    json!({
+        "menu": {
+            "name": "Architecture",
+            "items": items
+        },
+        "architectureCommands": commands
+    })
+}
+
+/// Convert menu entries to JSON for the catalog.
+fn entries_to_json(entries: &[Entry]) -> Vec<Value> {
+    entries
+        .iter()
+        .map(|e| match e {
+            Entry::Item { label, id, .. } => json!({
+                "command": id,
+                "label": label
+            }),
+            Entry::Sub { label, children } => json!({
+                "name": label,
+                "items": entries_to_json(children)
+            }),
+        })
+        .collect()
 }
 
 /// Activate a menu command. QuickCalc toggles transparently, and Reference Manager closes its
@@ -1572,6 +1612,100 @@ mod units_dialog_tests {
         assert!(app.ui.dialog.is_none(), "JSON calls never open dialogs");
         let h = &app.session.doc().unwrap().header;
         assert_eq!((h.i64("LUNITS", 0), h.i64("LUPREC", 0), h.i64("INSUNITS", 0)), (4, 3, 4));
+    }
+}
+
+#[cfg(test)]
+mod architecture_catalog_tests {
+    use cadcraft_engine::Session;
+    use serde_json::json;
+
+    use crate::{CadApp, Services, menus};
+
+    #[test]
+    fn architecture_catalog_structure() {
+        let app = CadApp::new(Session::new(), Services::default());
+        let catalog = menus::architecture_catalog_json(&app);
+
+        // Check top-level keys
+        assert!(catalog["menu"].is_object(), "menu should be an object");
+        assert!(catalog["architectureCommands"].is_array(), "architectureCommands should be an array");
+
+        // Check menu name
+        assert_eq!(catalog["menu"]["name"], "Architecture");
+
+        // Check items structure
+        let items = catalog["menu"]["items"].as_array().unwrap();
+        assert!(!items.is_empty(), "Architecture menu should have items");
+
+        // Check that items are either commands or submenus
+        for item in items {
+            if item["command"].is_string() {
+                assert!(item["label"].is_string(), "command item must have a label");
+            } else if item["name"].is_string() {
+                assert!(item["items"].is_array(), "submenu item must have an items array");
+            } else {
+                panic!("Invalid menu item structure: {item}");
+            }
+        }
+    }
+
+    #[test]
+    fn architecture_commands_listed() {
+        let app = CadApp::new(Session::new(), Services::default());
+        let catalog = menus::architecture_catalog_json(&app);
+        let commands = catalog["architectureCommands"].as_array().unwrap();
+
+        // Should contain at least some known architecture commands
+        // "wall" is a basic architecture command
+        assert!(commands.iter().any(|c| c.as_str() == Some("wall")), "wall command should be listed");
+
+        // Check that all listed commands are actually registered under Architecture
+        let specs = cadcraft_engine::command_specs();
+        for cmd in commands {
+            let id = cmd.as_str().unwrap();
+            let spec = specs.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("Command {id} not found in specs"));
+            assert!(spec.menu.first().is_some_and(|m| *m == "Architecture"), "Command {id} is not registered under Architecture");
+        }
+    }
+
+    #[test]
+    fn architecture_menu_order() {
+        let app = CadApp::new(Session::new(), Services::default());
+        let tree = menus::tree(&app);
+        let arch_menu = tree.iter().find(|(name, _)| name == "Architecture").map(|(_, entries)| entries).unwrap();
+
+        // Extract submenu names in order
+        let submenus: Vec<String> =
+            arch_menu.iter().filter_map(|e| if let menus::Entry::Sub { label, .. } = e { Some(label.clone()) } else { None }).collect();
+
+        // Check that Library and Detect are at the end
+        let lib_idx = submenus.iter().position(|s| s == "Library");
+        let detect_idx = submenus.iter().position(|s| s == "Detect");
+
+        assert!(lib_idx.is_some(), "Library submenu should exist");
+        assert!(detect_idx.is_some(), "Detect submenu should exist");
+
+        // Library and Detect should be the last two (order between them might vary by registration, but they should be after toolsets)
+        // The spec says "then Library, then Detect".
+        let lib_pos = lib_idx.unwrap();
+        let detect_pos = detect_idx.unwrap();
+
+        // All other submenus (toolsets) should come before Library and Detect
+        for (i, name) in submenus.iter().enumerate() {
+            if name != "Library" && name != "Detect" {
+                assert!(i < lib_pos, "Toolset {name} should be before Library");
+                assert!(i < detect_pos, "Toolset {name} should be before Detect");
+            }
+        }
+
+        // Library should be before Detect if both exist
+        if lib_pos < detect_pos {
+            // Correct order
+        } else {
+            // Check if they are adjacent at the end
+            assert_eq!(lib_pos + 1, detect_pos, "Library should be immediately before Detect");
+        }
     }
 }
 
