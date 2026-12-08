@@ -347,6 +347,10 @@ pub struct Pane3d {
     pub blend: bool,
     /// The library item (or material) the painters apply: the last one clicked in the Library.
     pub paint_item: Option<String>,
+    /// The furnishing (`f<n>`) the next Library choice replaces (Replace from Library).
+    pub replace: Option<String>,
+    /// The pane's response last frame, for its context menu.
+    pub menu_response: Option<egui::Response>,
     /// The library item armed for `library.place`, until the next click in the pane places it.
     pub armed: Option<String>,
     /// What the last painter or placement command reported.
@@ -500,6 +504,8 @@ impl Pane3d {
             scope: 0,
             blend: false,
             paint_item: None,
+            replace: None,
+            menu_response: None,
             armed: None,
             paint_note: String::new(),
             click: None,
@@ -1489,6 +1495,15 @@ pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
         }
     }
     pane.ppp = ppp;
+    // A right-click on an object selects it first (as a primary click does), so the menu is its own.
+    if response.secondary_clicked()
+        && pane.armed.is_none()
+        && let Some(p) = response.interact_pointer_pos()
+    {
+        let px = [(p.x - rect.min.x) * ppp, (p.y - rect.min.y) * ppp];
+        pane.click_pixel(size, px);
+    }
+    pane.menu_response = Some(response.clone());
     if response.clicked()
         && pane.armed.is_some()
         && let Some(p) = response.interact_pointer_pos()
@@ -1974,6 +1989,39 @@ fn arch_label(h: cadcraft_doc::Handle, scene: Option<&cadcraft_render3d::Scene3d
         ArchTarget::Countertop(id) => Some(a::countertop_label(id)),
         _ => None,
     }
+}
+
+/// Replace from Library: remember furnishing `label`, open the Library filtered to its category;
+/// the next choice there replaces it ([`finish_replace`]).
+pub(crate) fn begin_replace(app: &mut crate::CadApp, label: &str) {
+    let category = app
+        .session
+        .doc()
+        .ok()
+        .and_then(|d| d.arch.furnishings.iter().find(|f| cadcraft_doc::arch::furnishing_label(f.id) == label).map(|f| f.category.clone()));
+    let Some(category) = category else { return };
+    app.pane3d.replace = Some(label.to_owned());
+    let _ = app.run("ui.dock", json!({"operation": "open", "panel": "library"}));
+    crate::library_panel::show_category(app, &category);
+}
+
+/// A Library choice `item` while a replacement waits: place it where the old furnishing stands,
+/// then remove the old one. Returns whether a replacement was pending.
+pub(crate) fn finish_replace(app: &mut crate::CadApp, item: &str) -> bool {
+    let Some(label) = app.pane3d.replace.take() else { return false };
+    let old = app.session.doc().ok().and_then(|d| {
+        d.arch.furnishings.iter().find(|f| cadcraft_doc::arch::furnishing_label(f.id) == label).map(|f| (f.at, f.rotation, f.level, f.elevation))
+    });
+    let Some((at, rotation, level, elevation)) = old else { return true };
+    match app.run(PLACE, json!({"item": item, "at": at, "rotation": rotation, "level": level, "elevation": elevation})) {
+        Ok(_) => {
+            if let Err(e) = app.run("furnishing.delete", json!({"id": label})) {
+                app.session.echo(e);
+            }
+        }
+        Err(e) => app.session.echo(e),
+    }
+    true
 }
 
 /// The command a library item is placed with.
@@ -3579,6 +3627,27 @@ mod tests {
             vec![cadcraft_doc::arch::opening_handle(cadcraft_doc::ArchId(0)).hex()],
             "a 3D door pick selects the opening handle"
         );
+    }
+
+    #[test]
+    fn context_menu_in_3d_matches_the_plan() {
+        // The door picked in 3D and the same door selected in the plan give the same menu.
+        let (mut pane, session) = house_pane();
+        let (_, size) = front_camera();
+        let mut app = crate::CadApp::new(session, crate::Services::default());
+        assert!(pane.pick(size, [240.0, 160.0]).is_some(), "the centre pixel strikes the door");
+        assert!(apply_pick(&mut pane, &mut app.session).is_some());
+        let ids = |app: &crate::CadApp| -> Vec<String> {
+            crate::context_menu::entries(app)
+                .iter()
+                .flatten()
+                .filter_map(|e| if let crate::menus::Entry::Item { id, .. } = e { Some(id.clone()) } else { None })
+                .collect()
+        };
+        let from_3d = ids(&app);
+        app.session.set_selection(vec![cadcraft_doc::arch::opening_handle(cadcraft_doc::ArchId(0))]);
+        assert_eq!(from_3d, ids(&app));
+        assert!(from_3d.first().is_some_and(|i| i.starts_with(crate::context_menu::ARCH)), "the door's own entries lead: {from_3d:?}");
     }
 
     #[test]
