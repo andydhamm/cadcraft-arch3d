@@ -230,3 +230,99 @@ fn a_view3d_side_zone_move_does_not_tab_it_with_the_plan() {
         assert!(group.iter().all(|p| *p == Panel::Canvas || *p == Panel::View3d), "canvas group gained a non-3d panel after {zone}");
     }
 }
+
+/// A View3d tabbed with the canvas, then closed and reopened through ui.show3d, returns to the
+/// same tab position (index) in the plan group rather than appending to the end.
+#[test]
+fn a_reopened_view3d_returns_to_its_tab_position() {
+    let mut h = harness();
+    let app = h.state_mut();
+    tab_with_plan(app);
+    let group_before = plan_group(app.ui.docking.layout());
+    assert_eq!(group_before.len(), 2);
+    let view3d_index = group_before.iter().position(|p| *p == Panel::View3d).unwrap();
+
+    app.run("ui.show3d", json!({"on": false})).unwrap();
+    assert_eq!(plan_group(app.ui.docking.layout()), vec![Panel::Canvas]);
+
+    app.run("ui.show3d", json!({"on": true})).unwrap();
+    docking::validate(&app.ui.docking).unwrap();
+    let group_after = plan_group(app.ui.docking.layout());
+    assert_eq!(group_after.len(), 2);
+    let view3d_index_after = group_after.iter().position(|p| *p == Panel::View3d).unwrap();
+    assert_eq!(view3d_index, view3d_index_after, "the reopened 3D view did not return to its tab position");
+}
+
+/// Switching between the plan and 3D tabs preserves the canvas rect when returning to the plan,
+/// so mesh centering and highlight alignment remain stable across tab switches.
+#[test]
+fn switching_tabs_preserves_canvas_rect_stability() {
+    let mut h = harness();
+    tab_with_plan(h.state_mut());
+    h.run_steps(3);
+
+    // Record the canvas rect while the plan is active.
+    let rect_before = h.state().canvas.rect;
+    assert!(rect_before.is_some(), "canvas rect should be set while the plan is active");
+
+    // Switch to the 3D tab.
+    click_tab(&mut h, "3D View");
+    assert!(h.state().pane3d.last_rect().is_some());
+    assert!(h.state().canvas.rect.is_none(), "canvas rect should be None while 3D is active");
+
+    // Switch back to the Drawing tab.
+    click_tab(&mut h, "Drawing");
+    let rect_after = h.state().canvas.rect;
+    assert!(rect_after.is_some(), "canvas rect should be restored when returning to the plan");
+    assert_eq!(rect_before, rect_after, "canvas rect changed across a tab switch");
+}
+
+/// A hand-built workspace with the canvas tabbed with View3d in either order validates; one with
+/// any other panel in the canvas tab group is refused.
+#[test]
+fn canvas_tab_group_validation_accepts_only_view3d() {
+    // [Canvas, View3d] is valid.
+    let ok1 =
+        docking::Workspace::from_parts(Layout::new(Some(Node::tabs(vec![Panel::Canvas, Panel::View3d], 0)), Vec::new()), Vec::new(), Vec::new());
+    docking::validate(&ok1).unwrap();
+
+    // [View3d, Canvas] is valid.
+    let ok2 =
+        docking::Workspace::from_parts(Layout::new(Some(Node::tabs(vec![Panel::View3d, Panel::Canvas], 0)), Vec::new()), Vec::new(), Vec::new());
+    docking::validate(&ok2).unwrap();
+
+    // [Canvas] alone is valid.
+    let ok3 = docking::Workspace::from_parts(Layout::new(Some(Node::tabs(vec![Panel::Canvas], 0)), Vec::new()), Vec::new(), Vec::new());
+    docking::validate(&ok3).unwrap();
+
+    // Any other panel in the canvas tab group is refused.
+    for extra in [
+        Panel::Layers,
+        Panel::ToolSets,
+        Panel::Properties,
+        Panel::Library,
+        Panel::Blocks,
+        Panel::QuickCalc,
+        Panel::ExternalRefs,
+        Panel::DetectionReview,
+    ] {
+        let bad = docking::Workspace::from_parts(Layout::new(Some(Node::tabs(vec![Panel::Canvas, extra], 0)), Vec::new()), Vec::new(), Vec::new());
+        assert!(docking::validate(&bad).is_err(), "validate accepted canvas tabbed with {extra:?}");
+    }
+}
+
+/// A View3d tabbed with the canvas survives a serde round trip with the same tab order and group
+/// membership.
+#[test]
+fn tabbed_view3d_serde_round_trip_preserves_group() {
+    let mut h = harness();
+    let app = h.state_mut();
+    tab_with_plan(app);
+    let group_before = plan_group(app.ui.docking.layout());
+    let before = serde_json::to_value(&app.ui.docking).unwrap();
+    let back: docking::Workspace = serde_json::from_value(before.clone()).unwrap();
+    docking::validate(&back).unwrap();
+    assert_eq!(back, app.ui.docking);
+    let group_after = plan_group(back.layout());
+    assert_eq!(group_before, group_after, "tab group changed after serde round trip");
+}
