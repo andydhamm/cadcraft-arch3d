@@ -518,9 +518,6 @@ pub fn parse_sun(v: Option<&Value>, doc: &Drawing) -> Result<SunChoice, EngineEr
             let time = obj.get("time").and_then(Value::as_str).ok_or_else(|| bad("render", "sun needs a `time` field"))?;
             let site = doc.arch.site.as_ref().ok_or_else(|| bad("render", "sun needs a site location: run site first"))?;
             let sun = sun_position(site.latitude, date, time).ok_or_else(|| bad("render", "invalid sun date or time"))?;
-            if sun.elevation_deg <= 0.0 {
-                return Err(bad("render", "sun is below the horizon at the given date and time"));
-            }
             let dir = sun_dir(&sun);
             let drawing_dir = true_to_drawing(Some(site), dir);
             Ok(SunChoice::Dir(drawing_dir))
