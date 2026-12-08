@@ -591,6 +591,12 @@ pub fn sync_now(app: &mut crate::CadApp) -> Result<(), String> {
     Ok(())
 }
 
+/// Set the 3D view's switch from the loaded layout: the layout is the record of what is open, so a
+/// restored layout that holds [`Panel::View3d`] keeps the view open through the first [`sync`].
+pub(crate) fn three_d_from_layout(ui: &mut crate::UiState) {
+    ui.show_three_d = ui.docking.layout().contains(&Panel::View3d);
+}
+
 pub(crate) fn publish_visibility(app: &mut crate::CadApp, workspace: &Workspace) {
     app.ui.show_toolsets = workspace.layout().contains(&Panel::ToolSets);
     app.ui.show_palettes = workspace.layout().contains(&Panel::Layers) || workspace.layout().contains(&Panel::Properties);
