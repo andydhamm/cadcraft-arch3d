@@ -247,26 +247,75 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                     answer(shot(&mut h, &name, out, render))
                 } else if map.contains_key("restart") {
                     if host == "web" {
-                        let stored = json!({
-                            "version": 4,
-                            "docking": h.state().ui.docking,
-                            "showToolsets": h.state().ui.show_toolsets,
-                            "showPalettes": h.state().ui.show_palettes,
-                            "workspace": h.state().ui.workspace,
-                            "inactive": h.state().ui.inactive,
-                        });
+                        let stored = if let Some(profile) = map.get("profile") {
+                            if profile.is_null() {
+                                json!({
+                                    "version": 4,
+                                    "docking": h.state().ui.docking,
+                                    "showToolsets": h.state().ui.show_toolsets,
+                                    "showPalettes": h.state().ui.show_palettes,
+                                    "workspace": h.state().ui.workspace,
+                                    "inactive": h.state().ui.inactive,
+                                })
+                            } else {
+                                match workspace_file::to_file_value(&h.state().ui) {
+                                    Ok(mut file) => {
+                                        if let Some(obj) = file.get_mut("workspace").and_then(Value::as_object_mut) {
+                                            if let Some(p) = profile.as_object() {
+                                                for (k, v) in p {
+                                                    obj.insert(k.clone(), v.clone());
+                                                }
+                                            }
+                                        }
+                                        file
+                                    }
+                                    Err(e) => return Ok(failed(format!("the profile does not load: {e}"))),
+                                }
+                            }
+                        } else {
+                            json!({
+                                "version": 4,
+                                "docking": h.state().ui.docking,
+                                "showToolsets": h.state().ui.show_toolsets,
+                                "showPalettes": h.state().ui.show_palettes,
+                                "workspace": h.state().ui.workspace,
+                                "inactive": h.state().ui.inactive,
+                            })
+                        };
                         drop(h);
                         let text = stored.to_string();
                         h = build_web(Some(&text), Launch::None, metric, size, rs.as_ref());
                         json!({"ok": true, "reply": {}})
                     } else {
-                        match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
-                            Ok(ui) => {
-                                drop(h);
-                                h = build(Some(ui), Launch::None, metric, size, rs.as_ref());
-                                json!({"ok": true, "reply": {}})
+                        if let Some(profile) = map.get("profile") {
+                            if !profile.is_null() {
+                                match workspace_file::from_file_value(profile) {
+                                    Ok(ui) => {
+                                        drop(h);
+                                        h = build(Some(ui), Launch::None, metric, size, rs.as_ref());
+                                        json!({"ok": true, "reply": {}})
+                                    }
+                                    Err(e) => failed(format!("the profile does not load: {e}")),
+                                }
+                            } else {
+                                match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
+                                    Ok(ui) => {
+                                        drop(h);
+                                        h = build(Some(ui), Launch::None, metric, size, rs.as_ref());
+                                        json!({"ok": true, "reply": {}})
+                                    }
+                                    Err(e) => failed(format!("the workspace file could not be written: {e}")),
+                                }
                             }
-                            Err(e) => failed(format!("the workspace file could not be written: {e}")),
+                        } else {
+                            match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
+                                Ok(ui) => {
+                                    drop(h);
+                                    h = build(Some(ui), Launch::None, metric, size, rs.as_ref());
+                                    json!({"ok": true, "reply": {}})
+                                }
+                                Err(e) => failed(format!("the workspace file could not be written: {e}")),
+                            }
                         }
                     }
                 } else {

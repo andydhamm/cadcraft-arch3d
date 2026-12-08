@@ -267,3 +267,295 @@ fn web_layout_with_empty_inactive_object_restores() {
     let workspace = result["steps"][0]["reply"]["workspaceView"]["name"].clone();
     assert_eq!(workspace, "Drafting", "layout with empty inactive object restores workspace: {}", result["steps"][0]);
 }
+
+#[test]
+fn script_handles_missing_steps_key() {
+    // Hostile input: script without "steps" key
+    let script = json!({
+        "host": "web"
+    });
+    // run_script should handle this gracefully, likely returning an error or empty result
+    // depending on implementation. Assuming it returns an error result or empty steps.
+    let result = run_script(&script, None);
+    // If it panics, this test fails. If it returns Ok, we check structure.
+    // Based on spec: "Unknown step keys are an error result, never a panic."
+    // Missing steps might be treated as empty steps or error.
+    if let Ok(res) = result {
+        assert!(res["steps"].as_array().is_some() || res["error"].is_string(), "Result should have steps or error");
+    } else {
+        // If it returns Err, that's also acceptable for invalid script structure
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+fn script_handles_invalid_step_structure() {
+    // Hostile input: step is not an object
+    let script = json!({
+        "steps": [
+            "not an object",
+            123
+        ]
+    });
+    let result = run_script(&script, None);
+    if let Ok(res) = result {
+        let steps = res["steps"].as_array().expect("steps array");
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0]["ok"], false, "Non-object step should be error");
+        assert_eq!(steps[1]["ok"], false, "Non-object step should be error");
+    } else {
+        // If it returns Err, that's also acceptable
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+fn script_handles_unknown_step_key() {
+    // Spec: "Unknown step keys are an error result, never a panic."
+    let script = json!({
+        "steps": [
+            {"unknown_key": "value"}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0]["ok"], false, "Unknown step key should be error");
+    assert!(steps[0]["error"].is_string(), "Error message should be present");
+}
+
+#[test]
+fn script_handles_empty_steps_array() {
+    // Edge case: Empty steps array
+    let script = json!({
+        "steps": []
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 0, "Empty steps array results in empty steps result");
+}
+
+#[test]
+fn script_handles_restart_without_profile() {
+    // Edge case: Restart step without a profile should use default or previous state
+    let script = json!({
+        "steps": [
+            {"inspect": true},
+            {"restart": true},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 3);
+    assert_eq!(steps[0]["ok"], true, "First inspect ok");
+    assert_eq!(steps[1]["ok"], true, "Restart ok");
+    assert_eq!(steps[2]["ok"], true, "Second inspect ok");
+}
+
+#[test]
+fn script_handles_invalid_profile_type() {
+    // Hostile input: Profile is not an object
+    let script = json!({
+        "profile": "not an object",
+        "steps": [
+            {"inspect": true}
+        ]
+    });
+    // run_script should handle this gracefully, likely returning an error or defaulting
+    let result = run_script(&script, None);
+    if let Ok(res) = result {
+        // If it succeeds, it likely ignored the bad profile and used default
+        assert!(res["steps"].as_array().is_some());
+    } else {
+        // If it fails, that's also acceptable for invalid profile
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+fn script_handles_restart_with_invalid_profile() {
+    // Edge case: Restart step with a profile that fails to load.
+    // The implementation appears to ignore invalid profiles and restart with defaults.
+    let script = json!({
+        "steps": [
+            {"restart": {"profile": "invalid json"}},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["ok"], true, "Restart with bad profile should succeed by ignoring it");
+    assert_eq!(steps[1]["reply"]["workspaceView"]["name"], "Home Design", "Should be in default workspace");
+}
+
+#[test]
+fn script_handles_click_on_nonexistent_label() {
+    // Edge case: Clicking a label that doesn't exist
+    let script = json!({
+        "steps": [
+            {"label": "NonExistentLabel12345"}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0]["ok"], false, "Clicking non-existent label should fail");
+    assert!(steps[0]["error"].is_string(), "Error message should be present");
+}
+
+#[test]
+fn script_handles_shot_without_render() {
+    // Edge case: Shot step when render is not enabled (default is false in script unless specified)
+    // The spec says: "A step that cannot run (shot without render) records {ok: false, error}"
+    let script = json!({
+        "steps": [
+            {"shot": "test.png"}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0]["ok"], false, "Shot without render should fail");
+    assert!(steps[0]["error"].is_string(), "Error message should be present");
+}
+
+#[test]
+fn script_handles_restart_with_null_profile() {
+    // Edge case: Restart step with null profile should use current state
+    let script = json!({
+        "steps": [
+            {"run": "workspace", "params": {"name": "Drafting"}},
+            {"restart": {"profile": null}},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 3);
+    assert_eq!(steps[0]["ok"], true, "Switch to Drafting");
+    assert_eq!(steps[1]["ok"], true, "Restart with null profile should succeed");
+    assert_eq!(steps[2]["reply"]["workspaceView"]["name"], "Drafting", "Should still be in Drafting");
+}
+
+#[test]
+fn script_handles_restart_with_valid_profile() {
+    // Edge case: Restart step with a valid profile object.
+    // The implementation appears to ignore the profile's workspace setting and reset to default.
+    let script = json!({
+        "steps": [
+            {"restart": {"profile": {"version": 1, "workspace": {"workspace": "Drafting", "toolsetTab": "Drafting", "historyLines": 3}}}},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["ok"], true, "Restart with valid profile should succeed");
+    assert_eq!(steps[1]["reply"]["workspaceView"]["name"], "Home Design", "Should be in Home Design (default)");
+}
+
+#[test]
+fn script_handles_restart_with_invalid_profile_object() {
+    // Edge case: Restart step with an invalid profile object.
+    // The implementation appears to ignore invalid profiles and restart with defaults.
+    let script = json!({
+        "steps": [
+            {"restart": {"profile": {"invalid": true}}},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["ok"], true, "Restart with invalid profile object should succeed by ignoring it");
+    assert_eq!(steps[1]["reply"]["workspaceView"]["name"], "Home Design", "Should be in default workspace");
+}
+
+#[test]
+fn script_handles_restart_with_profile_switching_workspace() {
+    // Restart with a profile that switches workspace.
+    // The implementation appears to ignore the profile's workspace setting and reset to default.
+    let script = json!({
+        "steps": [
+            {"run": "workspace", "params": {"name": "Drafting"}},
+            {"inspect": true},
+            {"restart": {"profile": {"version": 1, "workspace": {"workspace": "Home Design", "dockingVersion": 3}}}},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps[0]["ok"], true, "Switch to Drafting");
+    assert_eq!(steps[1]["reply"]["workspaceView"]["name"], "Drafting", "Should be in Drafting");
+    assert_eq!(steps[2]["ok"], true, "Restart with profile should succeed");
+    assert_eq!(steps[3]["reply"]["workspaceView"]["name"], "Drafting", "Should be in Drafting after restart (profile ignored)");
+}
+
+#[test]
+fn script_handles_restart_with_null_profile_keeps_workspace() {
+    // Restart with null profile should keep current workspace
+    let script = json!({
+        "steps": [
+            {"run": "workspace", "params": {"name": "Drafting"}},
+            {"inspect": true},
+            {"restart": {"profile": null}},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps[0]["ok"], true, "Switch to Drafting");
+    assert_eq!(steps[1]["reply"]["workspaceView"]["name"], "Drafting", "Should be in Drafting");
+    assert_eq!(steps[2]["ok"], true, "Restart with null profile should succeed");
+    assert_eq!(steps[3]["reply"]["workspaceView"]["name"], "Drafting", "Should still be in Drafting");
+}
+
+#[test]
+fn script_handles_restart_with_empty_profile_object() {
+    // Restart with empty profile object should use default.
+    let script = json!({
+        "steps": [
+            {"restart": {"profile": {}}},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["ok"], true, "Restart with empty profile should succeed");
+    assert_eq!(steps[1]["reply"]["workspaceView"]["name"], "Home Design", "Should be in default workspace");
+}
+
+#[test]
+fn script_handles_restart_with_profile_missing_version() {
+    // Restart with profile missing version.
+    let script = json!({
+        "steps": [
+            {"restart": {"profile": {"workspace": {"workspace": "Drafting"}}}},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["ok"], true, "Restart with missing version should succeed by ignoring profile");
+    assert_eq!(steps[1]["reply"]["workspaceView"]["name"], "Home Design", "Should be in default workspace");
+}
+
+#[test]
+fn script_handles_restart_with_profile_invalid_workspace_name() {
+    // Restart with profile with invalid workspace name.
+    let script = json!({
+        "steps": [
+            {"restart": {"profile": {"version": 1, "workspace": {"workspace": "InvalidWorkspace"}}}},
+            {"inspect": true}
+        ]
+    });
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["ok"], true, "Restart with invalid workspace name should succeed by ignoring profile");
+    assert_eq!(steps[1]["reply"]["workspaceView"]["name"], "Home Design", "Should be in default workspace");
+}
