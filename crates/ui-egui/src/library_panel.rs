@@ -123,6 +123,15 @@ fn search(app: &mut CadApp, st: &mut State) {
     }
 }
 
+/// Show the Library filtered to `category` (Replace from Library).
+pub(crate) fn show_category(app: &mut CadApp, category: &str) {
+    let mut st = std::mem::take(&mut app.ui.library);
+    st.chips.retain(|(k, _)| k != "category" && k != "folder");
+    st.chips.push(("category".into(), category.to_owned()));
+    search(app, &mut st);
+    app.ui.library = st;
+}
+
 fn step(app: &mut CadApp, st: &mut State, key: &str) {
     match app.run("library", json!({ key: true })) {
         Ok(r) => adopt(st, r),
@@ -142,6 +151,10 @@ fn refresh_filters(app: &mut CadApp, st: &mut State) {
 /// pane gives. Esc disarms.
 fn select(app: &mut CadApp, st: &mut State, id: &str) {
     if refresh_detail(app, st, id) {
+        // Replace from Library: the choice replaces the object instead of arming a placement.
+        if crate::pane3d::finish_replace(app, id) {
+            return;
+        }
         st.yaw = -30.0;
         st.pitch = 25.0;
         st.zoom = 1.0;

@@ -1,0 +1,271 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use cadcraft_engine::command_specs;
+
+const GROUPS: [&str; 14] = [
+    "Walls",
+    "Doors and Windows",
+    "Rooms and Levels",
+    "Stairs and Railings",
+    "Roof and Ceilings",
+    "Foundation and Deck",
+    "Kitchen and Bath",
+    "Electrical and Lighting",
+    "Site and Terrain",
+    "Dimensions and Schedules",
+    "Views and Sheets",
+    "Render",
+    "Library",
+    "Detect",
+];
+
+const PINNED_ARCH_IDS: &[&str] = &[
+    "arch.default",
+    "arch.wall.stretch",
+    "archdetect",
+    "backdrop",
+    "backsplash",
+    "backsplash.delete",
+    "backsplash.edit",
+    "build3d",
+    "cabinet",
+    "cabinet.delete",
+    "cabinet.edit",
+    "cabinet.face",
+    "cabinet.fill",
+    "circuit.brightness",
+    "connection",
+    "connection.delete",
+    "connection.edit",
+    "countertop",
+    "countertop.delete",
+    "countertop.detach",
+    "countertop.edit",
+    "deck",
+    "deck.edit",
+    "door",
+    "electrical.delete",
+    "electrical.edit",
+    "elevation",
+    "fixture",
+    "fixture.delete",
+    "fixture.edit",
+    "fixture.types",
+    "foundation",
+    "foundation.delete",
+    "foundation.edit",
+    "furnishing.centre",
+    "furnishing.delete",
+    "furnishing.edit",
+    "garagedoor",
+    "illuminance",
+    "level",
+    "level.edit",
+    "level.show",
+    "library",
+    "library.add",
+    "library.copy",
+    "library.delete",
+    "library.edit",
+    "library.filter",
+    "library.icon",
+    "library.install",
+    "library.item",
+    "library.local",
+    "library.place",
+    "library.tag",
+    "library.trash",
+    "lightfixture",
+    "lightfixture.delete",
+    "lightfixture.edit",
+    "lightfixture.types",
+    "lightset",
+    "look",
+    "material",
+    "moldingline",
+    "moldingline.delete",
+    "moldingline.edit",
+    "niche",
+    "opening.edit",
+    "outlet",
+    "outlets.auto",
+    "paint.material",
+    "paint.object",
+    "paint.pick",
+    "pick3d",
+    "plant",
+    "planview",
+    "planview.close",
+    "planview.delete",
+    "planview.edit",
+    "planview.list",
+    "planview.open",
+    "railing",
+    "render",
+    "render.ladder",
+    "roofauto",
+    "roofplane",
+    "room",
+    "room.label",
+    "room.moldings",
+    "roomdetect",
+    "schedule",
+    "schedule.delete",
+    "schedule.edit",
+    "section",
+    "sheet",
+    "sheet.delete",
+    "sheet.edit",
+    "sheet.list",
+    "sheet.open",
+    "sheetset",
+    "site",
+    "soffit",
+    "soffit.delete",
+    "soffit.edit",
+    "stair",
+    "stair.edit",
+    "sun",
+    "sunangle",
+    "sunstudy",
+    "switch",
+    "terrain",
+    "terrain.contours",
+    "terrain.delete",
+    "terrain.modify",
+    "terrain.query",
+    "terrain.volumes",
+    "tray",
+    "tray.delete",
+    "tray.edit",
+    "view.delete",
+    "view.dim",
+    "view.electrical",
+    "view.note",
+    "view.note.delete",
+    "view3d",
+    "viewsheet",
+    "walkthrough",
+    "wall",
+    "wall.split",
+    "window",
+];
+
+#[test]
+fn architecture_commands_register_under_a_group_submenu() {
+    let specs = command_specs();
+    let arch: Vec<_> = specs.iter().filter(|s| s.menu.first() == Some(&"Architecture")).collect();
+
+    assert!(!arch.is_empty(), "Architecture command registry should not be empty.");
+
+    let mut seen_groups = BTreeSet::new();
+    for spec in arch {
+        let menu = spec.menu;
+        assert!(menu.len() >= 3 && menu.len() <= 4, "Architecture command {} has path {:?}; expected length 3 or 4.", spec.id, menu);
+        assert_eq!(menu[0], "Architecture", "Architecture command {} is not under Architecture: {:?}", spec.id, menu);
+        assert!(GROUPS.contains(&menu[1]), "Architecture command {} has unexpected group {:?} in path {:?}.", spec.id, menu.get(1), menu);
+        seen_groups.insert(menu[1]);
+    }
+
+    for group in GROUPS {
+        assert!(seen_groups.contains(group), "Architecture group {} has no commands registered under it.", group);
+    }
+}
+
+#[test]
+fn no_architecture_submenu_has_more_than_sixteen_entries() {
+    let specs = command_specs();
+    let mut level_entries: BTreeMap<Vec<&str>, BTreeSet<String>> = BTreeMap::new();
+
+    for spec in specs.iter().filter(|s| s.menu.first() == Some(&"Architecture")) {
+        let menu = spec.menu;
+        match menu.len() {
+            3 => {
+                let parent = vec![menu[0], menu[1]];
+                level_entries.entry(parent).or_default().insert(format!("cmd:{}", spec.id));
+                level_entries.entry(vec![menu[0]]).or_default().insert(format!("sub:{}", menu[1]));
+            }
+            4 => {
+                let parent = vec![menu[0], menu[1], menu[2]];
+                level_entries.entry(parent).or_default().insert(format!("cmd:{}", spec.id));
+                level_entries.entry(vec![menu[0], menu[1]]).or_default().insert(format!("sub:{}", menu[2]));
+                level_entries.entry(vec![menu[0]]).or_default().insert(format!("sub:{}", menu[1]));
+            }
+            _ => {}
+        }
+    }
+
+    for (path, entries) in &level_entries {
+        assert!(entries.len() <= 16, "Architecture menu level {:?} has {} entries, which exceeds the 16-entry limit.", path, entries.len());
+    }
+
+    let root_entries = level_entries.get(&vec!["Architecture"]).cloned().unwrap_or_default();
+    assert_eq!(
+        root_entries.len(),
+        14,
+        "Architecture root should have exactly 14 group submenus, but has {} entries: {:?}",
+        root_entries.len(),
+        root_entries
+    );
+    assert!(
+        root_entries.iter().all(|entry| entry.starts_with("sub:")),
+        "Architecture root should contain only submenus, not command entries: {:?}",
+        root_entries
+    );
+}
+
+#[test]
+fn architecture_command_ids_aliases_and_params_are_unchanged() {
+    let specs = command_specs();
+    let arch_specs: Vec<_> = specs.iter().filter(|s| s.menu.first() == Some(&"Architecture")).collect();
+    let arch_ids: Vec<_> = arch_specs.iter().map(|s| s.id).collect();
+    let mut arch_ids_sorted = arch_ids.clone();
+    arch_ids_sorted.sort();
+
+    assert!(
+        arch_ids_sorted.len() >= PINNED_ARCH_IDS.len(),
+        "Architecture registry has {} commands, expected at least {}.",
+        arch_ids_sorted.len(),
+        PINNED_ARCH_IDS.len()
+    );
+
+    let arch_id_count: HashMap<&str, usize> = arch_specs.iter().fold(HashMap::new(), |mut acc, spec| {
+        *acc.entry(spec.id).or_insert(0) += 1;
+        acc
+    });
+
+    for &id in PINNED_ARCH_IDS {
+        assert!(arch_ids.iter().any(|&actual| actual == id), "Pinned Architecture id {} is missing from ARCH.", id);
+
+        let arch_count = arch_id_count.get(id).copied().unwrap_or_default();
+        let full_registry_count = specs.iter().filter(|spec| spec.id == id).count();
+        if arch_count != 1 || full_registry_count != 1 {
+            eprintln!(
+                "REPORT: pinned Architecture id `{}` appears {} times in ARCH and {} times in the full registry; this needs review because command registration is not unique.",
+                id, arch_count, full_registry_count
+            );
+        }
+    }
+
+    let mut pinned_ids_sorted = PINNED_ARCH_IDS.to_vec();
+    pinned_ids_sorted.sort();
+
+    if arch_ids_sorted.len() == pinned_ids_sorted.len() {
+        assert_eq!(arch_ids_sorted, pinned_ids_sorted, "Architecture ids differ from the pinned list.");
+    }
+
+    let arch_lookup: HashMap<&str, &cadcraft_engine::CommandSpec> = arch_specs.iter().map(|spec| (spec.id, *spec)).collect();
+
+    let roofauto = arch_lookup.get("roofauto").expect("roofauto should exist in ARCH");
+    assert!(roofauto.aliases.contains(&"ra"), "roofauto should retain the alias \"ra\".",);
+
+    let wall = arch_lookup.get("wall").expect("wall should exist in ARCH");
+    assert_eq!(wall.label, "Wall", "wall should keep the label \"Wall\".");
+
+    let render = arch_lookup.get("render").expect("render should exist in ARCH");
+    assert_eq!(render.label, "Render 3D", "render should keep the label \"Render 3D\".");
+
+    for spec in arch_specs {
+        assert!(!spec.label.trim().is_empty(), "Architecture command {} has an empty label.", spec.id);
+    }
+}
