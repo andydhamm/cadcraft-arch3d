@@ -108,15 +108,15 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     let canvas = panels.iter().find(|p| p["id"] == "canvas").expect("canvas panel");
     let (x, y, w, hgt) = panel_rect(canvas).expect("canvas rect");
 
+    // Record 3D revision before clicks
+    let before_rev = workspaces::view(h.state())["view3d"]["revision"].as_i64().unwrap_or(0);
+
     let mid_y = y + hgt / 2.0;
     ui_runner::click(&mut h, &json!({"click": [x + w * 0.3, mid_y]})).expect("click 1");
     ui_runner::click(&mut h, &json!({"click": [x + w * 0.7, mid_y]})).expect("click 2");
     for _ in 0..3 {
         h.run_steps(1);
     }
-
-    // Record 3D revision before finishing the wall
-    let before_rev = workspaces::view(h.state())["view3d"]["revision"].as_i64().unwrap_or(0);
 
     // Escape twice to finish wall command (wall stays)
     ui_runner::key(&mut h, "Escape");
