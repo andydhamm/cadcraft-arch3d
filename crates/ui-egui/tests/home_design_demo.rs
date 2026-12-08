@@ -81,3 +81,190 @@ fn home_design_demo_script_runs_clean() {
     let first = &ran.first().expect("the web script has steps").1;
     assert_eq!(first["reply"]["workspaceView"]["name"], "Home Design", "the web host starts in Home Design: {first}");
 }
+
+#[test]
+fn demo_script_structure() {
+    let text = std::fs::read_to_string(SCRIPT).expect("the demo script is readable");
+    let script: Value = serde_json::from_str(&text).expect("the demo script is JSON");
+
+    // Top-level keys
+    assert!(script.get("size").is_some(), "script has size");
+    assert!(script.get("steps").is_some(), "script has steps");
+    assert!(script.get("web").is_some(), "script has web");
+
+    // Size is a 2-element array
+    let size = script["size"].as_array().expect("size is an array");
+    assert_eq!(size.len(), 2, "size has two elements");
+
+    // Steps is a non-empty array
+    let steps = script["steps"].as_array().expect("steps is an array");
+    assert!(!steps.is_empty(), "steps is not empty");
+
+    // Web script structure
+    let web = script["web"].as_object().expect("web is an object");
+    assert!(web.contains_key("steps"), "web has steps");
+    assert_eq!(web["host"], "web", "web host is web");
+}
+
+#[test]
+fn demo_helpers_on_hostile_input() {
+    // count_kind with null
+    assert_eq!(count_kind(None, "door"), 0);
+
+    // count_kind with non-array
+    let obj = serde_json::json!({"openings": "not an array"});
+    assert_eq!(count_kind(obj.get("openings"), "door"), 0);
+
+    // count_kind with empty array
+    let empty = serde_json::json!([]);
+    assert_eq!(count_kind(Some(&empty), "door"), 0);
+
+    // count_kind with objects missing kind
+    let no_kind = serde_json::json!([{"id": 1}, {"id": 2}]);
+    assert_eq!(count_kind(Some(&no_kind), "door"), 0);
+
+    // count_kind with non-string kind
+    let num_kind = serde_json::json!([{"kind": 42}]);
+    assert_eq!(count_kind(Some(&num_kind), "door"), 0);
+
+    // len_of with missing key
+    let obj = serde_json::json!({});
+    assert_eq!(len_of(&obj, "walls"), 0);
+
+    // len_of with non-array value
+    let obj = serde_json::json!({"walls": 4});
+    assert_eq!(len_of(&obj, "walls"), 0);
+
+    // len_of with null value
+    let obj = serde_json::json!({"walls": null});
+    assert_eq!(len_of(&obj, "walls"), 0);
+
+    // len_of with correct value
+    let obj = serde_json::json!({"walls": [1, 2, 3]});
+    assert_eq!(len_of(&obj, "walls"), 3);
+}
+
+#[test]
+fn demo_script_step_sequence() {
+    let text = std::fs::read_to_string(SCRIPT).expect("the demo script is readable");
+    let script: Value = serde_json::from_str(&text).expect("the demo script is JSON");
+    let steps = script["steps"].as_array().expect("steps is an array");
+
+    // Collect the step types in order
+    let types: Vec<String> = steps
+        .iter()
+        .map(|s| {
+            if s.get("shot").is_some() {
+                "shot".to_string()
+            } else if s.get("label").is_some() {
+                format!("label:{}", s["label"])
+            } else if s.get("run").is_some() {
+                format!("run:{}", s["run"])
+            } else if s.get("click").is_some() {
+                "click".to_string()
+            } else if s.get("control").is_some() {
+                format!("control:{}", s["control"])
+            } else if s.get("inspect").is_some() {
+                "inspect".to_string()
+            } else {
+                "unknown".to_string()
+            }
+        })
+        .collect();
+
+    // The script must start with inspect
+    assert_eq!(types[0], "inspect", "script starts with inspect");
+
+    // Must have New Home Plan label
+    assert!(types.iter().any(|t| t == "label:New Home Plan"), "has New Home Plan label");
+
+    // Must have Door and Window labels
+    assert!(types.iter().any(|t| t == "label:Door"), "has Door label");
+    assert!(types.iter().any(|t| t == "label:Window"), "has Window label");
+
+    // Must run roofauto
+    assert!(types.iter().any(|t| t == "run:roofauto"), "runs roofauto");
+
+    // Must switch workspaces
+    assert!(types.iter().any(|t| t == "run:workspace"), "switches workspace");
+
+    // Must end with arch.inspect
+    assert_eq!(types.last().unwrap(), "run:arch.inspect", "ends with arch.inspect");
+
+    // Count clicks (should be 8: 4 walls + door placement + window placement)
+    let clicks = types.iter().filter(|t| t == "click").count();
+    assert_eq!(clicks, 8, "has 8 clicks");
+}
+
+#[test]
+fn demo_script_round_trip() {
+    let text = std::fs::read_to_string(SCRIPT).expect("the demo script is readable");
+    let script: Value = serde_json::from_str(&text).expect("the demo script is JSON");
+
+    // Re-serialize and re-parse
+    let serialized = serde_json::to_string(&script).expect("script serializes");
+    let reparsed: Value = serde_json::from_str(&serialized).expect("re-serialized script parses");
+
+    // They should be equivalent
+    assert_eq!(script, reparsed, "round trip is equivalent");
+}
+
+#[test]
+fn demo_web_script_structure() {
+    let text = std::fs::read_to_string(SCRIPT).expect("the demo script is readable");
+    let script: Value = serde_json::from_str(&text).expect("the demo script is JSON");
+    let web = script["web"].as_object().expect("web is an object");
+
+    // Web script has the same top-level keys as the main script (except web itself)
+    assert!(web.contains_key("size"), "web has size");
+    assert!(web.contains_key("render"), "web has render");
+    assert!(web.contains_key("host"), "web has host");
+    assert!(web.contains_key("profile"), "web has profile");
+    assert!(web.contains_key("measurement"), "web has measurement");
+    assert!(web.contains_key("launch"), "web has launch");
+    assert!(web.contains_key("steps"), "web has steps");
+
+    // Web script host is "web"
+    assert_eq!(web["host"], "web", "web host is web");
+
+    // Web script steps is a non-empty array
+    let steps = web["steps"].as_array().expect("web steps is an array");
+    assert!(!steps.is_empty(), "web steps is not empty");
+}
+
+#[test]
+fn demo_minimal_script_runs() {
+    let script = serde_json::json!({
+        "size": [800, 600],
+        "render": false,
+        "host": "native",
+        "profile": null,
+        "measurement": "metric",
+        "launch": "none",
+        "steps": [
+            {"inspect": true}
+        ]
+    });
+    let ran = run(script, None);
+    assert_eq!(ran.len(), 1, "one step ran");
+}
+
+#[test]
+fn demo_shot_steps_filtered_without_rendering() {
+    let script = serde_json::json!({
+        "size": [800, 600],
+        "render": false,
+        "host": "native",
+        "profile": null,
+        "measurement": "metric",
+        "launch": "none",
+        "steps": [
+            {"inspect": true},
+            {"shot": "test.png"},
+            {"inspect": true}
+        ]
+    });
+    let ran = run(script, None);
+    // The shot step is filtered out when not rendering
+    assert_eq!(ran.len(), 2, "shot step filtered out");
+}
