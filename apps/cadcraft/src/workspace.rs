@@ -237,10 +237,12 @@ mod tests {
         let (_, restored, error) = Workspace::at(Some(path));
         assert!(error.is_none(), "{error:?}");
         let restored = restored.unwrap();
-        assert_eq!(serde_json::to_value(&restored.docking).unwrap(), serde_json::to_value(&ui.docking).unwrap());
-        assert_ne!(restored.docking.layout(), default_workspace().layout());
-        assert!(!restored.docking.layout().contains(&Panel::View3d));
-        assert!(restored.docking.hidden().iter().all(|(panel, _)| *panel != Panel::View3d));
+        // A file from before workspaces: its layout is the Drafting workspace's.
+        let drafting = restored.inactive.as_ref().unwrap();
+        assert_eq!(serde_json::to_value(&drafting.docking).unwrap(), serde_json::to_value(&ui.docking).unwrap());
+        assert_ne!(drafting.docking.layout(), default_workspace().layout());
+        assert!(!drafting.docking.layout().contains(&Panel::View3d));
+        assert!(drafting.docking.hidden().iter().all(|(panel, _)| *panel != Panel::View3d));
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -265,11 +267,13 @@ mod tests {
         let (_, restored, error) = Workspace::at(Some(path));
         assert!(error.is_none(), "{error:?}");
         let ui = restored.unwrap();
-        assert_eq!(ui.toolset_tab, "Modeling");
-        assert_eq!(ui.history_lines, 4);
-        assert!(!ui.show_toolsets && ui.show_palettes && !ui.show_toolbar);
-        assert_eq!(ui.docking.layout(), default_workspace().layout());
-        assert!(ui.docking.hidden().is_empty(), "{:?}", ui.docking.hidden());
+        // Saved before workspaces: the file's arrangement is Drafting's, and the app starts in Home Design.
+        let drafting = ui.inactive.as_ref().unwrap();
+        assert_eq!(drafting.toolset_tab, "Modeling");
+        assert_eq!(drafting.history_lines, 4);
+        assert!(ui.show_toolsets && ui.show_palettes && !ui.show_toolbar);
+        assert_eq!(drafting.docking.layout(), default_workspace().layout());
+        assert!(drafting.docking.hidden().is_empty(), "{:?}", drafting.docking.hidden());
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -305,7 +309,7 @@ mod tests {
             json!({"layout":false,"hidden":[]}),
             json!({"layout":{"root":null,"floating":[]},"hidden":[["futurePanel",{}]]}),
         ] {
-            let workspace = json!({"showToolbar":false,"showPalettes":false,"toolsetTab":"Modeling", "collapsedGroups":["Draw"], "historyLines":7,"docking":docking,
+            let workspace = json!({"workspace":"Drafting","showToolbar":false,"showPalettes":false,"toolsetTab":"Modeling", "collapsedGroups":["Draw"], "historyLines":7,"docking":docking,
                 "dockingVersion":cadcraft_ui_egui::docking::LAYOUT_VERSION});
             assert!(serde_json::from_value::<UiState>(workspace.clone()).is_err(), "runtime state must stay strict");
             fs::write(&path, serde_json::to_vec(&json!({"version":1,"workspace":workspace})).unwrap()).unwrap();

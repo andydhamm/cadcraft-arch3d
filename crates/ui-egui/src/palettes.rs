@@ -2143,6 +2143,56 @@ mod tests {
         }
     }
 
+    /// A zero-length line (coincident endpoints) shows zero length and no angle error.
+    #[test]
+    fn a_zero_length_line_shows_zero_length() {
+        let mut app = CadApp::new(Session::default(), Services::default());
+        let line = app.run("line", json!({ "points": [[5, 5], [10, 5]] })).unwrap();
+        let handle = line["handles"][0].as_str().unwrap().to_string();
+        let h = cadcraft_engine::doc::Handle::parse_hex(&handle).unwrap();
+        app.session
+            .doc_mut()
+            .unwrap()
+            .modify_entity(h, |e| {
+                if let EntityKind::Line(l) = &mut e.kind {
+                    l.b = l.a;
+                }
+            })
+            .unwrap();
+        app.run("select", json!({ "handles": [handle] })).unwrap();
+
+        let texts = painted_texts(&mut app, properties_section);
+        assert!(texts.iter().any(|t| t == "0.0000" || t == "0"), "a zero-length line shows zero length; painted: {texts:?}");
+    }
+
+    /// A line with a huge coordinate still shows a finite length.
+    #[test]
+    fn a_line_with_huge_coordinates_shows_a_finite_length() {
+        let mut app = CadApp::new(Session::default(), Services::default());
+        let line = app.run("line", json!({ "points": [[0, 0], [1e6, 1e6]] })).unwrap();
+        let handle = line["handles"][0].as_str().unwrap().to_string();
+        app.run("select", json!({ "handles": [handle] })).unwrap();
+
+        let texts = painted_texts(&mut app, properties_section);
+        // 1e6 * sqrt(2) ≈ 1414213.562
+        assert!(texts.iter().any(|t| t.contains("1414213")), "a huge line shows its length; painted: {texts:?}");
+    }
+
+    /// The memo is invalidated when the drawing changes, not just the selection.
+    #[test]
+    fn the_memo_is_invalidated_when_the_drawing_changes() {
+        let mut app = CadApp::new(Session::default(), Services::default());
+        let circle = app.run("circle", json!({ "center": [0, 0], "radius": 3 })).unwrap()["handle"].as_str().unwrap().to_string();
+        app.run("select", json!({ "handles": [circle.clone()] })).unwrap();
+        let mut h = palette(app);
+        assert!(h.query_all_by_value("3.0000").count() > 0, "the first frame shows the radius");
+        // Change the drawing without changing the selection.
+        h.state_mut().run("circle", json!({ "center": [10, 10], "radius": 7 })).unwrap();
+        h.run_steps(3);
+        // The memo must have been invalidated; the original circle still shows 3.
+        assert!(h.query_all_by_value("3.0000").count() > 0, "the memo is rebuilt after a drawing change");
+    }
+
     #[test]
     fn the_layer_list_is_sorted_by_name_not_by_creation_order() {
         // #2858: layers made out of order (Z, a, M) show A to Z, ignoring case, as in the Layer

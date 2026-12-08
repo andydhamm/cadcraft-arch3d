@@ -225,7 +225,11 @@ const METHODS: &[(&str, &str, &str)] = &[
     ("engine.execute", "{command, params}", "Run any command with JSON parameters. Never opens a dialog."),
     ("engine.commands", "", "Every command: id, label, menu path, shortcut, aliases, params doc, enabled."),
     ("drawing.inspect", "{entities?, limit?}", "Drawing summary and entities with handles and geometry."),
-    ("ui.inspect", "", "UI state, canvas rect, view, cursor and snap, performance, keyboard focus."),
+    (
+        "ui.inspect",
+        "",
+        "UI state, canvas rect, view, cursor and snap, performance, keyboard focus, workspaceView (workspace, panels with groups and rects).",
+    ),
     ("ui.elements", "{label?, role?, focused?}", "Observed visible controls with their egui id, rectangle, state and focus."),
     ("ui.menu.list", "", "The menu tree."),
     ("ui.menu.invoke", "{command}", "Invoke a menu item like a click (interactive)."),
@@ -287,6 +291,7 @@ pub fn inspect(app: &CadApp, ctx: &egui::Context) -> Value {
     let view = app.session.state().map(|s| s.view()).ok();
     json!({
         "ui": serde_json::to_value(&app.ui).unwrap_or_default(),
+        "workspaceView": crate::workspaces::view(app),
         "theme": if app.shown_theme() == egui::Theme::Light { "light" } else { "dark" },
         "animations": app.shows_animations(),
         "focus": focus_json(ctx),
@@ -511,6 +516,9 @@ fn handle_request(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -
                     if let Err(error) = crate::docking::validate(&u.docking) {
                         return err(error);
                     }
+                    // The workspace is not a UiState field to set: `workspace` switches it.
+                    u.workspace = app.ui.workspace;
+                    u.inactive = app.ui.inactive.take();
                     app.ui = u;
                     ok(serde_json::to_value(&app.ui).unwrap_or_default())
                 }
