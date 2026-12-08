@@ -16,6 +16,9 @@ pub(crate) fn body(app: &mut crate::CadApp, ui: &mut egui::Ui) {
         }
     });
     pane3d::draw(ui, &mut app.pane3d);
+    if let Some(resp) = app.pane3d.menu_response.take() {
+        crate::context_menu::show_in_3d(app, &resp);
+    }
     // An armed electrical tool owns the click, a miss included: it must not clear the selection.
     if app.electrical.armed.is_some() {
         app.pane3d.cancel_miss();
