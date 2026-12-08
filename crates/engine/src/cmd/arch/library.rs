@@ -16,7 +16,7 @@ use crate::{Result, Session};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("library", "Library", run_library)
-            .menu(&["Architecture", "Library", "Library"])
+            .menu(&["Architecture", "Library", "Library Search"])
             .enabled(always)
             .noundo()
             .params("{text?, chips?: [{kind: \"category\"|\"folder\"|\"symbolType\"|\"placement\"|\"source\"|\"style\"|\"tag\", value}], for?: \"cabinet/cb0/pull\", back?: true, forward?: true}"),
