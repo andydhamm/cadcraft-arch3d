@@ -6,7 +6,7 @@ use crate::{electrical_tools, i18n, pane3d};
 pub(crate) fn body(app: &mut crate::CadApp, ui: &mut egui::Ui) {
     // Rebuilds only when the arch model's revision (or the document) changed.
     app.sync_view3d();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         electrical_tools::light_set_chooser(ui, &mut app.session, &mut app.electrical);
         for info in electrical_tools::TOOLS {
             let on = app.electrical.armed == Some(info.tool);
