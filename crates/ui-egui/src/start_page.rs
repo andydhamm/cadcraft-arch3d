@@ -53,6 +53,12 @@ pub fn home_new(app: &mut CadApp) -> Result<Value, String> {
             return Err(error);
         }
     };
+    // Frame a house-sized area so the first wall drawn is at a sensible scale.
+    {
+        let doc = app.session.doc_mut().map_err(|e| e.to_string())?;
+        doc.header.limmin = cadcraft_geom::Vec2::new(0.0, 0.0);
+        doc.header.limmax = cadcraft_geom::Vec2::new(24.0, 18.0);
+    }
     app.ui.start_tab = false;
     app.canvas.zoom_pending = true;
     open_3d(app);
