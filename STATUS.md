@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-08 01:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 01:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 69 of 84 segments merged · 0 of 9 acceptance checks**
 
@@ -33,20 +33,20 @@ Updated 2026-12-08 01:30 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 0 / 9 | 8.8 h so far · expected done Dec 08 10:21–Dec 09 07:37 UTC |
+| 23 | Home Design workspace | building | 0 / 9 | 9.1 h so far · expected done Dec 08 10:51–Dec 09 08:43 UTC |
 
 ## Phase 23 segments
 
-69 merged, 9 queued, 3 merging, 2 abandoned, 2 replaced, 1 working, 1 escalate, 1 gate
+69 merged, 9 queued, 3 merging, 2 abandoned, 2 replaced, 1 gate, 1 escalate, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-4d6c74419` | merge upstream upstream/main up to 4d6c74419 (37 commits) | merging | claude-sonnet-d |
 | `p23-workspaces` | Workspaces: Home Design and Drafting, each with its own layout; the workspace command; workspaceView in ui.inspect | merging | claude-sonnet-a |
 | `p23-library-drop-3d` | A library item can be dropped on the 3D view | merging | claude-sonnet-b |
-| `p23m-menu-structure` | Menu paths: Stairs and Railings, Roof and Ceilings, Foundation and Deck | working | mai-flash |
+| `p23m-menu-structure` | Menu paths: Stairs and Railings, Roof and Ceilings, Foundation and Deck | gate | mai-flash |
 | `p23m-menu-services-site` | Menu paths: Electrical and Lighting, Site and Terrain | escalate |  |
-| `p23m-menu-library` | Menu paths: Library and Detect | gate | bonsai-b |
+| `p23m-menu-library` | Menu paths: Library and Detect | working | bonsai-b |
 
 ## Recent merges
 
@@ -69,17 +69,17 @@ Updated 2026-12-08 01:30 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1531 |
-| bonsai-b | bonsai2-27b | gate | 1469 |
+| bonsai-a | bonsai2-27b | agent | 1532 |
+| bonsai-b | bonsai2-27b | agent | 1471 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 200 |
 | claude-sonnet-b | sonnet | idle | 205 |
 | claude-sonnet-c | sonnet | idle | 134 |
 | claude-sonnet-d | sonnet | idle | 136 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1484 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1487 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | agent | 139 |
+| mai-flash | mai-code-1.1-flash | gate | 139 |
 | mai-flash-b | mai-code-1.1-flash | idle | 89 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 182 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1364 |
