@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-08 00:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-08 00:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 23 of 23: Home Design workspace — 65 of 84 segments merged · 0 of 9 acceptance checks**
 
@@ -33,11 +33,11 @@ Updated 2026-12-08 00:30 UTC. This page and the card in the README are regenerat
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
-| 23 | Home Design workspace | building | 0 / 9 | 7.9 h so far · expected done Dec 08 15:25–Dec 09 21:31 UTC |
+| 23 | Home Design workspace | building | 0 / 9 | 8.1 h so far · expected done Dec 08 16:08–Dec 09 23:11 UTC |
 
 ## Phase 23 segments
 
-65 merged, 9 queued, 4 merging, 4 working, 2 abandoned, 2 replaced, 2 gate
+65 merged, 9 queued, 4 merging, 3 working, 3 gate, 2 abandoned, 2 replaced
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -46,7 +46,7 @@ Updated 2026-12-08 00:30 UTC. This page and the card in the README are regenerat
 | `p23-library-drop-3d` | A library item can be dropped on the 3D view | working | claude-sonnet-b |
 | `p23m-menu-shell` | Menu paths: Walls, Doors and Windows, Rooms and Levels | merging | claude-sonnet-b |
 | `p23m-menu-structure` | Menu paths: Stairs and Railings, Roof and Ceilings, Foundation and Deck | gate | mai-flash |
-| `p23m-menu-kitchen` | Menu paths: Kitchen and Bath | working | mai-flash-b |
+| `p23m-menu-kitchen` | Menu paths: Kitchen and Bath | gate | mai-flash-b |
 | `p23m-menu-services-site` | Menu paths: Electrical and Lighting, Site and Terrain | working | darwin-ws3 |
 | `p23m-menu-views` | Menu paths: Dimensions and Schedules, Views and Sheets | merging | claude-sonnet-d |
 | `p23m-menu-render` | Menu paths: Render | merging | claude-sonnet-a |
@@ -81,10 +81,10 @@ Updated 2026-12-08 00:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | agent | 204 |
 | claude-sonnet-c | sonnet | idle | 134 |
 | claude-sonnet-d | sonnet | idle | 136 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1481 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1482 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 138 |
-| mai-flash-b | mai-code-1.1-flash | agent | 88 |
+| mai-flash-b | mai-code-1.1-flash | gate | 88 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 182 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1360 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1361 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 773 |
