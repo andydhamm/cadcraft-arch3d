@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-09 13:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 13:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 24 of 24: The first plan, fixed, and a scripted user guide — 38 of 45 segments merged · 3 of 5 acceptance checks**
 
@@ -34,20 +34,20 @@ Updated 2026-12-09 13:00 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 3 / 5 | 7.6 h so far · expected done Dec 09 14:09–Dec 09 18:24 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | building | 3 / 5 | 7.8 h so far · expected done Dec 09 14:26–Dec 09 18:49 UTC |
 
 ## Phase 24 segments
 
-38 merged, 5 working, 2 gate
+38 merged, 3 working, 2 merging, 1 gate, 1 escalate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-0b6038459` | merge upstream upstream/main up to 0b6038459 (1 commits) | gate | tturbo-mac |
-| `p24x-guide-11-decks-and-railings` | Guide section 11: Decks and railings (redo: the section was never written) | gate | darwin-ws3 |
+| `p24x-guide-11-decks-and-railings` | Guide section 11: Decks and railings (redo: the section was never written) | escalate |  |
 | `p24x-guide-14-furniture` | Guide section 14: Furniture from the Library (redo: the section was never written) | working | claude-sonnet-d |
 | `p24x-guide-15-materials-and-finishes` | Guide section 15: Materials and finishes (redo: the section was never written) | working | mai-flash |
-| `p24x-guide-22-cameras-and-3d-views` | Guide section 22: Cameras and the 3D view (redo: the section was never written) | working | claude-sonnet-c |
-| `p24x-guide-27-detect-walls-from-linework` | Guide section 27: Turning plain linework into walls (redo: the section was never written) | working | claude-sonnet-a |
+| `p24x-guide-22-cameras-and-3d-views` | Guide section 22: Cameras and the 3D view (redo: the section was never written) | merging | claude-sonnet-c |
+| `p24x-guide-27-detect-walls-from-linework` | Guide section 27: Turning plain linework into walls (redo: the section was never written) | merging | claude-sonnet-a |
 | `p24x-view3d-fit-frames-the-new-scene` | The 3D view's automatic fit frames the scene that was just built | working | mai-flash-b |
 
 ## Recent merges
@@ -71,15 +71,15 @@ Updated 2026-12-09 13:00 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1571 |
-| bonsai-b | bonsai2-27b | agent | 1504 |
+| bonsai-a | bonsai2-27b | agent | 1572 |
+| bonsai-b | bonsai2-27b | agent | 1505 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | agent | 215 |
+| claude-sonnet-a | sonnet | idle | 216 |
 | claude-sonnet-b | sonnet | idle | 216 |
-| claude-sonnet-c | sonnet | agent | 142 |
+| claude-sonnet-c | sonnet | idle | 143 |
 | claude-sonnet-d | sonnet | agent | 150 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1567 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1570 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 146 |
 | mai-flash-b | mai-code-1.1-flash | agent | 103 |
