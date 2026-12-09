@@ -414,3 +414,24 @@ fn section_names_are_two_digits_and_a_stem() {
         assert!(!is_section_name(bad), "{bad}");
     }
 }
+
+/// The sections folder holds one folder per section and each folder holds exactly its `section.json`: a stray
+/// file there (a probe, a scratch copy, a file named like a section) is a section that was never written.
+#[test]
+fn the_sections_folder_holds_only_section_folders() {
+    let mut wrong = Vec::new();
+    for entry in std::fs::read_dir(SECTIONS).expect("the sections folder").filter_map(|e| e.ok()) {
+        let path = entry.path();
+        let name = dir_name(&path);
+        if !path.is_dir() {
+            wrong.push(format!("{name}: not a folder"));
+            continue;
+        }
+        let inside: Vec<String> =
+            std::fs::read_dir(&path).map(|d| d.filter_map(|e| e.ok()).map(|e| dir_name(&e.path())).collect()).unwrap_or_default();
+        if inside != ["section.json"] {
+            wrong.push(format!("{name}: holds {inside:?}, expected only section.json"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

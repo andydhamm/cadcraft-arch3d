@@ -740,6 +740,70 @@ mod arch_tests {
     }
 
     #[test]
+    fn multiple_walls_selected_no_gable_entry() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
+        app.run("wall", json!({ "points": [[0.0, 10.0], [10.0, 10.0]] })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::arch_handle(ArchId(0)), cadcraft_doc::arch::arch_handle(ArchId(1))]);
+        let labels: Vec<_> = arch_entries(&app)
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Item { label, .. } => Some(label),
+                _ => None,
+            })
+            .collect();
+        assert!(!labels.iter().any(|label| label == "Gable End"), "multiple walls: no Gable End entry: {labels:?}");
+    }
+
+    #[test]
+    fn gable_entry_checked_when_wall_is_gable() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
+        app.run("wall.gable", json!({ "wall": "w0", "gable": true })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::arch_handle(ArchId(0))]);
+        let checked = arch_entries(&app)
+            .into_iter()
+            .find_map(|e| match e {
+                Entry::Item { label, checked, .. } if label == "Gable End" => Some(checked),
+                _ => None,
+            })
+            .expect("Gable End entry exists");
+        assert_eq!(checked, Some(true), "gable wall: Gable End entry is checked");
+    }
+
+    #[test]
+    fn gable_entry_unchecked_when_wall_is_hip() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
+        app.run("wall.gable", json!({ "wall": "w0", "gable": false })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::arch_handle(ArchId(0))]);
+        let checked = arch_entries(&app)
+            .into_iter()
+            .find_map(|e| match e {
+                Entry::Item { label, checked, .. } if label == "Gable End" => Some(checked),
+                _ => None,
+            })
+            .expect("Gable End entry exists");
+        assert_eq!(checked, Some(false), "hip wall: Gable End entry is unchecked");
+    }
+
+    #[test]
+    fn door_has_no_gable_entry() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
+        app.run("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1 })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        let labels: Vec<_> = arch_entries(&app)
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Item { label, .. } => Some(label),
+                _ => None,
+            })
+            .collect();
+        assert!(!labels.iter().any(|label| label == "Gable End"), "door: no Gable End entry: {labels:?}");
+    }
+
+    #[test]
     fn non_arch_context_menu_is_unchanged() {
         let mut app = app_with_cabinet();
         assert!(arch_entries(&app).is_empty(), "nothing selected: no arch entries");
