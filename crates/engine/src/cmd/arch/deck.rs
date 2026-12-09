@@ -327,6 +327,9 @@ impl Interactive for DeckM {
             picks_one: false,
             takes_block: false,
             angle: false,
+            factor: true,
+            factor_size: None,
+            factor_unit: None,
         }
     }
 
