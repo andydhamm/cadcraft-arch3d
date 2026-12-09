@@ -491,7 +491,7 @@ fn expect_step(steps: &[Value], at: &str, op: &str, want: &Value) -> Option<usiz
         step_kind(&steps[i]) == Some("expect".to_owned())
             && steps[i]
                 .get("expect")
-                .as_object()
+                .and_then(Value::as_object)
                 .map_or(false, |o| o.get("at").is_some_and(|a| a.as_str().unwrap_or_default() == at) && o.get(op).is_some_and(|v| *v == want))
     })
 }
@@ -529,7 +529,7 @@ fn section_01_makes_gable_roof_from_the_interface() {
     // a select `plan`, then the same point with `button: secondary`, then the label.
     let gable = label_step_indices(&steps, "Gable End");
     assert_eq!(gable.len(), 2, "need exactly two Gable End labels (east and west walls)");
-    for g in &gable {
+    for g in gable {
         assert!(g >= 2, "a Gable End label needs the select and right-click steps before it");
         let right_click = &steps[g - 1];
         let select = &steps[g - 2];
