@@ -17,7 +17,7 @@
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "exists": false}},
     {"scroll": [128, 600], "lines": -30},
-    {"label": "Plant", "say": "Scroll the tool set to **Site and Terrain** and click **Plant**."},
+    {"label": "Plant", "index": 1, "say": "Scroll the tool set to **Site and Terrain** and click **Plant**."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "exists": false}},
     {"run": "plant", "params": {"species": "Red Oak", "at": [12, 2.5]}, "say": "Type the command to plant an oak south of the house.", "gap": "The Plant tool has no interactive mode and the Library tile starts no placement, so the plant command has to be typed."},
