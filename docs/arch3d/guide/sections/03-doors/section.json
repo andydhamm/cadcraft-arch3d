@@ -31,7 +31,7 @@
     {"run": "opening.edit", "params": {"id": "o0", "width": 1.0}, "say": "Change the front door's width to 1.0 m.", "gap": "Edit Opening has no interactive mode: clicking it only reports invalid parameters."},
     {"run": "arch.inspect", "params": {"openings": true}},
     {"expect": {"at": "/reply/openings/0/width", "equals": 1.0}},
-    {"run": "arch.opening.move", "params": {"id": "o1", "offset": 14.0}, "say": "Move the interior door to offset 14 m along its wall.", "gap": "Move Opening has no interactive mode: clicking it only reports invalid parameters."},
+    {"run": "arch.opening.move", "params": {"opening": "o1", "offset": 14.0}, "say": "Move the interior door to offset 14 m along its wall.", "gap": "Move Opening has no interactive mode: clicking it only reports invalid parameters."},
     {"run": "arch.inspect", "params": {"openings": true}},
     {"expect": {"at": "/reply/openings/1/offset", "equals": 14.0}},
     {"shot": "door-edited", "caption": "The front door is now 1.0 m wide and the interior door has moved along its wall."}
