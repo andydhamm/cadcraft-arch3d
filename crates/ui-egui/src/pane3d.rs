@@ -1316,12 +1316,14 @@ fn quick_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
     }
 
     let mut cutaway = pane.view.look.cutaway;
-    if ui.checkbox(&mut cutaway, crate::i18n::t("Cutaway")).changed() && cutaway != pane.view.look.cutaway {
+    if ui.checkbox(&mut cutaway, crate::i18n::t("Cutaway")).changed() {
+        pane.view.look.cutaway = cutaway;
         pane.look_cmds.push(look_edit(pane, "cutaway", serde_json::json!(cutaway)));
     }
 
     let mut sky = pane.view.look.sky.on;
-    if ui.checkbox(&mut sky, crate::i18n::t("Sky")).changed() && sky != pane.view.look.sky.on {
+    if ui.checkbox(&mut sky, crate::i18n::t("Sky")).changed() {
+        pane.view.look.sky.on = sky;
         pane.look_cmds.push(look_edit(pane, "sky", serde_json::json!({ "on": sky })));
     }
 }
@@ -1533,20 +1535,6 @@ pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
     pane.last_rect = Some(ui.available_rect_before_wrap());
     pane.control_rows = 0;
     let scene = pane.scene.clone().filter(|_| pane.available && pane.has_content).map(|s| pane.tinted(&s));
-    let Some(scene) = scene else {
-        egui::Frame::default().show(ui, |ui| {
-            ui.add_space(6.0);
-            if !pane.available {
-                ui.label("3D not available");
-                ui.label("No GPU adapter detected.");
-            } else if pane.has_content || pane.scene.is_some() {
-                // Scene is empty by the current model; keep the pane blank without the archival empty-state text.
-            } else {
-                ui.label("No walls yet.");
-            }
-        });
-        return;
-    };
     ui.horizontal(|ui| {
         for style in Style3d::ALL {
             ui.selectable_value(&mut pane.style, style, crate::i18n::t(style.label()));
@@ -1563,7 +1551,21 @@ pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
             .show(|ui| more_menu(ui, pane, &finalize));
     });
     pane.control_rows = 2;
-    draw_picture(ui, pane, scene, lighting, finalize);
+    if let Some(scene) = scene {
+        draw_picture(ui, pane, scene, lighting, finalize);
+    } else {
+        egui::Frame::default().show(ui, |ui| {
+            ui.add_space(6.0);
+            if !pane.available {
+                ui.label("3D not available");
+                ui.label("No GPU adapter detected.");
+            } else if pane.has_content || pane.scene.is_some() {
+                // Scene is empty by the current model; keep the pane blank without the archival empty-state text.
+            } else {
+                ui.label("No walls yet.");
+            }
+        });
+    }
 }
 
 /// A plain sub-heading of the More menu.
@@ -5638,11 +5640,10 @@ mod tests {
         assert_eq!(h.state().look_cmds.len(), before, "Reset camera with no saved camera queues no command");
     }
 
-    /// After a scene has been built and the controls drawn, losing the scene (e.g. a
-    /// new drawing) drops `control_rows` back to zero: the placeholder replaces the
-    /// controls.
+    /// After a scene is lost (e.g. a new drawing) the controls remain in place; only the
+    /// picture area is replaced by the placeholder.
     #[test]
-    fn control_rows_zero_when_scene_lost() {
+    fn control_rows_remain_when_scene_lost() {
         let mut h = narrow_harness(510.0);
         h.run();
         assert_eq!(h.state().control_rows(), 2, "two control rows with a scene");
@@ -5652,7 +5653,7 @@ mod tests {
             pane.has_content = false;
         }
         h.run();
-        assert_eq!(h.state().control_rows(), 0, "controls gone when the scene is lost");
+        assert_eq!(h.state().control_rows(), 2, "controls persist when the scene is lost");
     }
 
     /// The "Orbit" entry in the More menu appears only while a walk-through (full)
