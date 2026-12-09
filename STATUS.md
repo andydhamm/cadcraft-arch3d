@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-09 12:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 13:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 24 of 24: The first plan, fixed, and a scripted user guide — 38 of 45 segments merged · 3 of 5 acceptance checks**
 
@@ -34,16 +34,16 @@ Updated 2026-12-09 12:45 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 3 / 5 | 7.3 h so far · expected done Dec 09 13:51–Dec 09 17:58 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | building | 3 / 5 | 7.6 h so far · expected done Dec 09 14:09–Dec 09 18:24 UTC |
 
 ## Phase 24 segments
 
-38 merged, 6 working, 1 gate
+38 merged, 5 working, 2 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-0b6038459` | merge upstream upstream/main up to 0b6038459 (1 commits) | gate | tturbo-mac |
-| `p24x-guide-11-decks-and-railings` | Guide section 11: Decks and railings (redo: the section was never written) | working | darwin-ws3 |
+| `p24x-guide-11-decks-and-railings` | Guide section 11: Decks and railings (redo: the section was never written) | gate | darwin-ws3 |
 | `p24x-guide-14-furniture` | Guide section 14: Furniture from the Library (redo: the section was never written) | working | claude-sonnet-d |
 | `p24x-guide-15-materials-and-finishes` | Guide section 15: Materials and finishes (redo: the section was never written) | working | mai-flash |
 | `p24x-guide-22-cameras-and-3d-views` | Guide section 22: Cameras and the 3D view (redo: the section was never written) | working | claude-sonnet-c |
@@ -71,18 +71,18 @@ Updated 2026-12-09 12:45 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | gate | 1570 |
-| bonsai-b | bonsai2-27b | agent | 1503 |
+| bonsai-a | bonsai2-27b | agent | 1571 |
+| bonsai-b | bonsai2-27b | agent | 1504 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | agent | 215 |
 | claude-sonnet-b | sonnet | idle | 216 |
 | claude-sonnet-c | sonnet | agent | 142 |
 | claude-sonnet-d | sonnet | agent | 150 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1566 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1567 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 146 |
 | mai-flash-b | mai-code-1.1-flash | agent | 103 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 185 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1402 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 822 |
+| tturbo-mac2 | tturbo-ultraheretic | idle | 823 |
