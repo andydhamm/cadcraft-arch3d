@@ -1,9 +1,9 @@
 use super::arch_fields::{describe, display, edit_call};
 use crate::{CadApp, Services};
 use cadcraft_doc::arch::{
-    ArchModel, arch_handle, backsplash_handle, cabinet_handle, countertop_handle, electrical_handle, fixture_handle, foundation_handle,
-    furnishing_handle, light_handle, molding_line_handle, opening_handle, plant_handle, railing_handle, roof_handle, room_handle, soffit_handle,
-    stair_handle, tray_handle,
+    ArchModel, RoofDirective, arch_handle, backsplash_handle, cabinet_handle, countertop_handle, electrical_handle, fixture_handle,
+    foundation_handle, furnishing_handle, light_handle, molding_line_handle, opening_handle, plant_handle, railing_handle, roof_handle, room_handle,
+    soffit_handle, stair_handle, tray_handle,
 };
 use cadcraft_doc::{ArchId, Handle};
 use cadcraft_engine::Session;
@@ -166,4 +166,38 @@ fn arch_properties_use_the_drawing_units() {
     // What is shown reads back as the same length.
     let back = cadcraft_engine::units::parse_distance(&decimal).unwrap();
     assert!((back - v).abs() < 1e-3);
+}
+
+#[test]
+fn wall_properties_gable_reflects_gable_directive() {
+    let mut s = Session::default();
+    s.execute("wall", &json!({ "points": [[0, 0], [10, 0]] })).unwrap();
+    s.execute("wall.gable", &json!({ "wall": "w0", "gable": true })).unwrap();
+    let d = s.doc().unwrap();
+    let wall = describe(&d.arch, arch_handle(ArchId(0))).unwrap();
+    let gable = wall.fields.iter().find(|f| f.key == "gable").expect("wall has Gable End property");
+    assert_eq!(gable.value, Value::String("gable".to_string()));
+}
+
+#[test]
+fn wall_properties_gable_reflects_hip_directive() {
+    let mut s = Session::default();
+    s.execute("wall", &json!({ "points": [[0, 0], [10, 0]] })).unwrap();
+    s.execute("wall.gable", &json!({ "wall": "w0", "gable": false })).unwrap();
+    let d = s.doc().unwrap();
+    let wall = describe(&d.arch, arch_handle(ArchId(0))).unwrap();
+    let gable = wall.fields.iter().find(|f| f.key == "gable").expect("wall has Gable End property");
+    assert_eq!(gable.value, Value::String("hip".to_string()));
+}
+
+#[test]
+fn editing_gable_in_properties_runs_wall_gable() {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.run("wall", json!({ "points": [[0, 0], [10, 0]] })).unwrap();
+    let obj = describe(&app.session.doc().unwrap().arch, arch_handle(ArchId(0))).unwrap();
+    let (cmd, params) = edit_call(&obj, "gable", json!(true)).expect("gable is editable");
+    assert_eq!(cmd, "wall.gable");
+    assert_eq!(params, json!({ "wall": obj.id, "gable": true }));
+    app.run(cmd, params).unwrap();
+    assert!(app.session.doc().unwrap().arch.walls[0].roof_directive == RoofDirective::Gable);
 }
