@@ -50,19 +50,33 @@ impl Interactive for SoffitM {
 
     fn prompt(&self, _s: &Session) -> Prompt {
         match self.waiting {
-            SoffitWait::First => Prompt { message: "First corner of soffit:", keywords: &[], accept: Accept::POINT, base: None, preview: None },
-            SoffitWait::Second => {
-                Prompt { message: "Second corner of soffit:", keywords: &[], accept: Accept::POINT, base: self.first, preview: None }
+            SoffitWait::First => {
+                Prompt { message: "First corner of soffit:".to_string(), keywords: vec![], accept: Accept::POINT, base: None, ..Default::default() }
             }
-            SoffitWait::Options => Prompt {
-                message: "Press Enter to create, or specify Depth or Drop:",
-                keywords: &["Depth", "Drop"],
-                accept: Accept::ENTER,
-                base: None,
-                preview: None,
+            SoffitWait::Second => Prompt {
+                message: "Second corner of soffit:".to_string(),
+                keywords: vec![],
+                accept: Accept::POINT,
+                base: self.first,
+                ..Default::default()
             },
-            SoffitWait::Depth => Prompt { message: "Soffit depth (m):", keywords: &[], accept: Accept::TEXT, base: None, preview: None },
-            SoffitWait::Bottom => Prompt { message: "Soffit bottom elevation (m):", keywords: &[], accept: Accept::TEXT, base: None, preview: None },
+            SoffitWait::Options => Prompt {
+                message: "Press Enter to create, or specify Depth or Drop:".to_string(),
+                keywords: vec!["Depth".to_string(), "Drop".to_string()],
+                accept: Accept::TEXT,
+                base: None,
+                ..Default::default()
+            },
+            SoffitWait::Depth => {
+                Prompt { message: "Soffit depth (m):".to_string(), keywords: vec![], accept: Accept::TEXT, base: None, ..Default::default() }
+            }
+            SoffitWait::Bottom => Prompt {
+                message: "Soffit bottom elevation (m):".to_string(),
+                keywords: vec![],
+                accept: Accept::TEXT,
+                base: None,
+                ..Default::default()
+            },
         }
     }
 
