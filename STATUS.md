@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-09 06:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 06:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 1 of 38 segments merged · 0 of 5 acceptance checks**
+**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 2 of 38 segments merged · 0 of 5 acceptance checks**
 
-15,373 workspace tests passing at the last merge · 1613 segments merged in all · 0 of 15 seats working
+15,373 workspace tests passing at the last merge · 1614 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -34,20 +34,19 @@ Updated 2026-12-09 06:00 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 0 / 5 | 0.6 h so far · expected done Dec 09 13:44–Dec 22 13:16 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | building | 0 / 5 | 0.8 h so far · expected done Dec 09 18:19–Dec 13 21:56 UTC |
 
 ## Phase 24 segments
 
-24 queued, 11 working, 2 merging, 1 merged
+24 queued, 10 working, 2 merged, 1 gate, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p24-walls-close-by-click` | Clicking the first corner closes a wall run | working | mai-flash-b |
-| `p24-wall-gable-command` | wall.gable: a wall's roof directive as a command, reported by arch.inspect | working | claude-sonnet-c |
+| `p24-wall-gable-command` | wall.gable: a wall's roof directive as a command, reported by arch.inspect | gate | claude-sonnet-c |
 | `p24-view3d-first-fit` | The 3D panel frames the whole model until the camera is moved | working | mai-flash |
 | `p24-plan-click-selects-arch` | A click on a wall or any arch object in the plan selects it | working | claude-sonnet-b |
 | `p24-statusbar-fit` | Status bar items never overlap; Tool Sets tabs fit their strip | working | claude-sonnet-d |
-| `p24-guide-build` | tools/guide/build_guide.py: the scripted guide as pages, and the gap list | merging | claude-sonnet-a |
 | `p24-guide-02-walls` | Guide section 02: Walls | merging | darwin-ws3 |
 | `p24-guide-03-doors` | Guide section 03: Doors | working | tturbo-mac |
 | `p24-guide-04-windows` | Guide section 04: Windows | working | bonsai-a |
@@ -60,6 +59,7 @@ Updated 2026-12-09 06:00 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 09 06:01 | `p24-guide-build` | merged | 15,373 pass | claude-sonnet-a |
 | Dec 09 05:24 | `upstream-sync-4eade05f6` | merged | 15,373 pass | tturbo-mac |
 | Dec 09 01:38 | `harden-p23x-view3d-survives-restart` | merged | 15,336 pass | bonsai-b |
 | Dec 09 01:13 | `harden-p23x-panel-rect-is-the-allotted-area` | merged | 15,331 pass | tturbo-mac2 |
@@ -71,24 +71,23 @@ Updated 2026-12-09 06:00 UTC. This page and the card in the README are regenerat
 | Dec 08 21:49 | `p23x-view3d-survives-restart` | merged | 15,309 pass | claude-sonnet-a |
 | Dec 08 21:21 | `p23x-home-plan-live` | merged | 15,306 pass | mai-flash-esc |
 | Dec 08 17:35 | `harden-p23-arch-toolset` | merged | 15,303 pass | darwin-ws3 |
-| Dec 08 17:20 | `harden-p23-ui-script` | merged | 15,300 pass | darwin-ws3 |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1560 |
-| bonsai-b | bonsai2-27b | agent | 1489 |
+| bonsai-a | bonsai2-27b | agent | 1561 |
+| bonsai-b | bonsai2-27b | agent | 1490 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | agent | 207 |
 | claude-sonnet-b | sonnet | agent | 209 |
-| claude-sonnet-c | sonnet | agent | 137 |
+| claude-sonnet-c | sonnet | gate | 137 |
 | claude-sonnet-d | sonnet | agent | 138 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1548 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 142 |
 | mai-flash-b | mai-code-1.1-flash | agent | 95 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 185 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1397 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 815 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1398 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 816 |
