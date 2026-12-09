@@ -631,7 +631,7 @@ fn section_01_gable_ends_mark_the_east_and_west_walls() {
     assert_eq!(gable.len(), 2, "need exactly two Gable End labels (east and west walls)");
     let mut right_clicks: Vec<(f64, f64)> = gable.iter().filter_map(|&g| step_point(&steps[g - 1])).collect();
     assert_eq!(right_clicks.len(), 2, "each Gable End needs a right-click plan step at its wall point");
-    right_clicks.sort();
+    right_clicks.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     assert_eq!(right_clicks, vec![(8.0, 9.0), (16.0, 9.0)], "gable ends must be on the x = 8 and x = 16 walls, not {right_clicks:?}");
     for &g in &gable {
         assert_eq!(step_point(&steps[g - 2]), step_point(&steps[g - 1]), "select and right-click must be at the same wall point");
@@ -702,7 +702,7 @@ fn an_expect_with_no_step_before_it_is_a_break() {
     let mut s = sound();
     let steps = s["steps"].as_array_mut().unwrap();
     let mut moved = vec![steps.remove(7)];
-    moved.extend(steps);
+    moved.extend(steps.iter().cloned());
     s["steps"] = json!(moved);
     let breaks = rule_breaks(&s).join("\n");
     assert!(
