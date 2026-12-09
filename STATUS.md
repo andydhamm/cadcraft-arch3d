@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-09 09:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 09:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 32 of 38 segments merged · 1 of 5 acceptance checks**
+**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 33 of 38 segments merged · 1 of 5 acceptance checks**
 
-15,396 workspace tests passing at the last merge · 1645 segments merged in all · 0 of 15 seats working
+15,407 workspace tests passing at the last merge · 1647 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -34,22 +34,23 @@ Updated 2026-12-09 09:30 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 1 / 5 | 4.1 h so far · expected done Dec 09 10:08–Dec 09 13:21 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | building | 1 / 5 | 4.3 h so far · expected done Dec 09 10:17–Dec 09 13:32 UTC |
 
 ## Phase 24 segments
 
-32 merged, 3 queued, 2 gate, 1 merging
+33 merged, 3 queued, 2 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p24-wall-gable-command` | wall.gable: a wall's roof directive as a command, reported by arch.inspect | gate | claude-sonnet-c |
-| `p24-view3d-default-look` | The default 3D look shows sky and ground and no black faces | gate | claude-sonnet-a |
-| `p24-guide-16-electrical` | Guide section 16: Electrical: outlets, switches and lights | merging | bonsai-a |
+| `p24-wall-gable-command` | wall.gable: a wall's roof directive as a command, reported by arch.inspect | merging | claude-sonnet-c |
+| `p24-view3d-default-look` | The default 3D look shows sky and ground and no black faces | merging | claude-sonnet-a |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 09 09:42 | `harden-p24-plan-click-selects-arch` | merged | 15,407 pass | tturbo-mac |
+| Dec 09 09:42 | `p24-guide-16-electrical` | merged | 15,407 pass | bonsai-a |
 | Dec 09 09:23 | `harden-p24-walls-close-by-click` | merged | 15,396 pass | darwin-ws3 |
 | Dec 09 09:23 | `p24-guide-05-rooms-and-labels` | merged | 15,396 pass | bonsai-b |
 | Dec 09 09:23 | `p24-guide-27-detect-walls-from-linework` | merged | 15,396 pass | mai-flash-b |
@@ -60,8 +61,6 @@ Updated 2026-12-09 09:30 UTC. This page and the card in the README are regenerat
 | Dec 09 08:52 | `p24-guide-24-schedules` | merged | 15,392 pass | claude-sonnet-b |
 | Dec 09 08:52 | `p24-guide-18-terrain-and-site` | merged | 15,392 pass | tturbo-mac |
 | Dec 09 08:52 | `p24-guide-21-elevations-and-sections` | merged | 15,392 pass | tturbo-mac2 |
-| Dec 09 08:52 | `p24-guide-26-layout-sheets` | merged | 15,392 pass | claude-sonnet-d |
-| Dec 09 08:52 | `p24-view3d-first-fit` | merged | 15,392 pass | mai-flash |
 
 ## Seats active in the last hour
 
@@ -71,9 +70,9 @@ Updated 2026-12-09 09:30 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | idle | 1493 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | gate | 213 |
+| claude-sonnet-a | sonnet | idle | 214 |
 | claude-sonnet-b | sonnet | idle | 216 |
-| claude-sonnet-c | sonnet | gate | 140 |
+| claude-sonnet-c | sonnet | idle | 141 |
 | claude-sonnet-d | sonnet | idle | 150 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1562 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
