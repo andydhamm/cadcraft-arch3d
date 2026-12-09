@@ -1,8 +1,8 @@
 # arch3d build status
 
-Updated 2026-12-09 16:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 16:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 25 of 25: Every tool works with the mouse**
+**Phase 25 of 25: Every tool works with the mouse — 0 of 53 segments merged · 0 of 7 acceptance checks**
 
 15,479 workspace tests passing at the last merge · 1665 segments merged in all · 0 of 15 seats working
 
@@ -35,12 +35,25 @@ Updated 2026-12-09 16:15 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | planning | — | 0.0 h so far · expected done Dec 09 21:29–Dec 30 00:50 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 0.2 h so far · expected done Dec 10 00:50–Dec 30 22:31 UTC |
 
 ## Phase 25 segments
 
-none yet
+42 queued, 11 working
 
+| Segment | What | State | Seat |
+|---|---|---|---|
+| `p25-tool-level` | Level and Show Level work from a click | working | claude-sonnet-c |
+| `p25-tool-foundation` | Foundation works from a click | working | claude-sonnet-d |
+| `p25-tool-roofauto` | Roof Automatic runs from a click | working | claude-sonnet-b |
+| `p25-tool-roofplane` | Roof Plane works from clicks | working | claude-sonnet-a |
+| `p25-tool-tray` | Tray Ceiling works from a click in a room | working | tturbo-mac |
+| `p25-edit-opening-on-selection` | Edit Opening works on the selected door or window | working | mai-flash |
+| `p25-move-opening-by-click` | Move Opening moves a door or window to a clicked point | working | bonsai-ws5 |
+| `p25-furnishing-moves-in-plan` | A furnishing is selected by a click and moved with the Move tool | working | mai-flash-b |
+| `p25-room-fields-in-properties` | A room's name and floor finish are edited in Properties | working | bonsai-b |
+| `p25-material-painter-tool` | The Material Painter is a tool in the tool set | working | darwin-ws3 |
+| `p25-project-information` | Project Information sets the name and date the title block shows | working | tturbo-mac2 |
 
 ## Recent merges
 
@@ -63,18 +76,18 @@ none yet
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1580 |
-| bonsai-b | bonsai2-27b | idle | 1510 |
+| bonsai-a | bonsai2-27b | agent | 1581 |
+| bonsai-b | bonsai2-27b | agent | 1510 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | idle | 216 |
-| claude-sonnet-b | sonnet | idle | 216 |
-| claude-sonnet-c | sonnet | idle | 145 |
-| claude-sonnet-d | sonnet | idle | 151 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1570 |
+| claude-sonnet-a | sonnet | agent | 216 |
+| claude-sonnet-b | sonnet | agent | 216 |
+| claude-sonnet-c | sonnet | agent | 145 |
+| claude-sonnet-d | sonnet | agent | 151 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1570 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | idle | 150 |
-| mai-flash-b | mai-code-1.1-flash | idle | 109 |
+| mai-flash | mai-code-1.1-flash | agent | 150 |
+| mai-flash-b | mai-code-1.1-flash | agent | 109 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 187 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1403 |
-| tturbo-mac2 | tturbo-ultraheretic | idle | 823 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1404 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 823 |
