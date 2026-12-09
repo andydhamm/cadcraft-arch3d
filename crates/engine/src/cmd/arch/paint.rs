@@ -501,11 +501,16 @@ impl Interactive for PaintM {
 }
 
 /// The interactive Material Painter: picks a material (keyword or text) then clicks walls to paint.
-#[derive(Default)]
 struct PaintMaterialTool {
     material: Option<String>,
     scope: &'static str,
     last_error: Option<String>,
+}
+
+impl Default for PaintMaterialTool {
+    fn default() -> Self {
+        Self { material: None, scope: "component", last_error: None }
+    }
 }
 
 impl PaintMaterialTool {
