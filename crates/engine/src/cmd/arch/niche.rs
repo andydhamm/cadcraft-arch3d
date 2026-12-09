@@ -604,4 +604,61 @@ mod tests {
         let r = s.execute("niche", &json!({"wall": "w0", "offset": 9.4, "width": 0.6}));
         assert!(r.is_ok(), "niche near wall end should succeed: {:?}", r.err());
     }
+
+    #[test]
+    fn niche_rejects_non_number_offset() {
+        let mut s = walled();
+        let r = s.execute("niche", &json!({"wall": "w0", "offset": true}));
+        assert!(r.is_err(), "non-number offset should be rejected");
+        let r = s.execute("niche", &json!({"wall": "w0", "offset": null}));
+        assert!(r.is_err(), "null offset without point should be rejected");
+    }
+
+    #[test]
+    fn niche_tool_escape_cancels_cleanly() {
+        let mut s = walled();
+        s.start("niche").expect("start");
+        click(&mut s, 5.0, 0.0);
+        s.input(Input::Cancel).expect("escape");
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "escape leaves nothing");
+        assert!(s.current_prompt().is_none(), "tool is gone after escape");
+    }
+
+    #[test]
+    fn niche_tool_invalid_number_reprompts() {
+        let mut s = walled();
+        s.start("niche").expect("start");
+        click(&mut s, 5.0, 0.0);
+        s.input(Input::Keyword("Width".into())).expect("keyword");
+        s.input(Input::Text("abc".into())).expect("text");
+        assert!(s.current_prompt().is_some(), "still asking for width after bad input");
+        s.input(Input::Text("0.5".into())).expect("text");
+        s.input(Input::Enter).expect("enter");
+        let o = opening(&s, 0);
+        assert_eq!(o.width, 0.5);
+    }
+
+    #[test]
+    fn niche_above_wall_top_refused() {
+        let mut s = walled();
+        // Default wall height is 3.0 m; sill 2.5 + height 0.9 = 3.4 > 3.0.
+        let r = s.execute("niche", &json!({"wall": "w0", "offset": 5.0, "sill": 2.5, "height": 0.9}));
+        assert!(r.is_err(), "niche above wall top should be refused");
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "refusal leaves nothing");
+    }
+
+    #[test]
+    fn niche_tool_rejects_zero_and_negative_numbers() {
+        let mut s = walled();
+        s.start("niche").expect("start");
+        click(&mut s, 5.0, 0.0);
+        s.input(Input::Keyword("Width".into())).expect("keyword");
+        s.input(Input::Text("0".into())).expect("zero");
+        assert!(s.current_prompt().is_some(), "zero width reprompts");
+        s.input(Input::Text("-1".into())).expect("negative");
+        assert!(s.current_prompt().is_some(), "negative width reprompts");
+        s.input(Input::Text("0.5".into())).expect("valid");
+        s.input(Input::Enter).expect("enter");
+        assert_eq!(opening(&s, 0).width, 0.5);
+    }
 }
