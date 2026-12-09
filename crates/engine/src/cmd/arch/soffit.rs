@@ -112,7 +112,8 @@ impl Interactive for SoffitM {
                     if let Some(b) = self.bottom {
                         params.insert("bottom".to_string(), json!(b));
                     }
-                    s.execute("soffit", &Value::Object(params))?;
+                    let params = Value::Object(params);
+                    run_soffit(s, &params)?;
                     Ok(Step::Done)
                 }
                 Input::Keyword(k) => {
