@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-09 01:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 01:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 24 of 24: Phase 24**
 
@@ -34,7 +34,7 @@ Updated 2026-12-09 01:15 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | Phase 24 | pending | — |  · expected done Dec 09 06:44–Dec 23 17:25 UTC |
+| 24 | Phase 24 | pending | — |  · expected done Dec 09 06:59–Dec 23 17:40 UTC |
 
 ## Phase 24 segments
 
@@ -63,7 +63,7 @@ none yet
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | idle | 1559 |
-| bonsai-b | bonsai2-27b | agent | 1487 |
+| bonsai-b | bonsai2-27b | idle | 1488 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 205 |
