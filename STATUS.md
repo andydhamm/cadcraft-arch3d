@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-09 15:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 15:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 43 of 44 segments merged · 3 of 5 acceptance checks**
+**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 44 of 45 segments merged · 4 of 5 acceptance checks**
 
-15,470 workspace tests passing at the last merge · 1662 segments merged in all · 0 of 15 seats working · PAUSED
+15,473 workspace tests passing at the last merge · 1663 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -34,20 +34,21 @@ Updated 2026-12-09 15:00 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 3 / 5 | 9.6 h so far · expected done Dec 09 15:11–Dec 09 19:18 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | building | 4 / 5 | 9.8 h so far · expected done Dec 09 15:26–Dec 09 18:30 UTC |
 
 ## Phase 24 segments
 
-43 merged, 1 working, 1 abandoned
+44 merged, 1 abandoned, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p24x-guide-15-materials-and-finishes` | Guide section 15: Materials and finishes (redo: the section was never written) | working | mai-flash |
+| `p24y-guide-15-materials-and-finishes` | Guide section 15: Materials and finishes (redo: the section was never written) | working | claude-sonnet-c |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 09 15:03 | `p24x-view3d-fit-frames-the-new-scene` | merged | 15,473 pass | mai-flash-b |
 | Dec 09 14:25 | `harden-p24-guide-01-by-clicking` | merged | 15,470 pass | bonsai-b |
 | Dec 09 14:25 | `p24x-guide-11-decks-and-railings` | merged | 15,470 pass | mai-flash-esc |
 | Dec 09 14:09 | `upstream-sync-0b6038459` | merged | 15,458 pass | tturbo-mac |
@@ -59,19 +60,18 @@ Updated 2026-12-09 15:00 UTC. This page and the card in the README are regenerat
 | Dec 09 11:55 | `p24-guide-01-by-clicking` | merged | 15,439 pass | mai-flash-b |
 | Dec 09 11:34 | `harden-p24-wall-gable-ui` | merged | 15,438 pass | tturbo-mac2 |
 | Dec 09 11:03 | `harden-p24-wall-gable-command` | merged | 15,431 pass | darwin-ws3 |
-| Dec 09 11:03 | `p24-wall-gable-ui` | merged | 15,431 pass | mai-flash-b |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | idle | 1574 |
-| bonsai-b | bonsai2-27b | agent | 1506 |
+| bonsai-a | bonsai2-27b | agent | 1574 |
+| bonsai-b | bonsai2-27b | agent | 1509 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 216 |
 | claude-sonnet-b | sonnet | idle | 216 |
-| claude-sonnet-c | sonnet | idle | 143 |
+| claude-sonnet-c | sonnet | agent | 144 |
 | claude-sonnet-d | sonnet | idle | 151 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1570 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
