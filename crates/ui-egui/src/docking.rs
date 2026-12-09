@@ -1054,11 +1054,11 @@ impl DockPanels<Panel> for Panels<'_> {
 fn panel_limits(panel: &Panel) -> SizeLimits {
     let (min, max_width) = match panel {
         Panel::Canvas | Panel::View3d => (vec2(300.0, 180.0), SizeLimits::BOUND),
-        Panel::QuickCalc => (vec2(240.0, 160.0), 600.0),
+        Panel::QuickCalc => (vec2(240.0, 120.0), 600.0),
         Panel::ToolSets => (vec2(220.0, 150.0), 480.0),
-        Panel::Layers | Panel::Properties | Panel::ExternalRefs => (vec2(220.0, 100.0), 720.0),
-        Panel::DetectionReview | Panel::Library => (vec2(240.0, 160.0), 720.0),
-        Panel::Blocks => (vec2(240.0, 260.0), 720.0),
+        Panel::Layers | Panel::Properties | Panel::ExternalRefs => (vec2(220.0, 80.0), 720.0),
+        Panel::DetectionReview | Panel::Library => (vec2(240.0, 120.0), 720.0),
+        Panel::Blocks => (vec2(240.0, 160.0), 720.0),
     };
     SizeLimits::new(min, vec2(max_width, SizeLimits::BOUND))
 }
