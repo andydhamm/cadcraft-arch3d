@@ -34,7 +34,7 @@
      "say": "Use Split Wall to make the first partition a half-height pony wall.",
      "gap": "The Split Wall tool requires selecting the wall first, which is not yet fully interactive via clicks in the plan view; the command is run directly."},
     {"run": "arch.inspect", "params": {"walls": true}},
-    {"expect": {"at": "/reply/walls", "len": 7}},
+    {"expect": {"at": "/reply/walls", "len": 6}},
     {"shot": "split-wall", "caption": "The partition is now a half-height pony wall."}
   ],
   "notes": "Split Wall is marked as a gap because interactive selection of walls in the plan view for modification commands is limited."
