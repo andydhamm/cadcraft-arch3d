@@ -456,13 +456,15 @@ fn step_kind(step: &Value) -> Option<String> {
 
 /// A `plan` step's target point as (x, y), or none if it is not a plan click
 /// with a two-element numeric point. `as_f64` accepts integers and floats; null,
-/// text or the wrong length is `None`, never a panic.
+/// text, the wrong length, or a non-finite component is `None`, never a panic.
 fn step_point(step: &Value) -> Option<(f64, f64)> {
     let p = step.get("plan").and_then(Value::as_array)?;
     if p.len() != 2 {
         return None;
     }
-    Some((p[0].as_f64()?, p[1].as_f64()?))
+    let x = p[0].as_f64()?;
+    let y = p[1].as_f64()?;
+    (x.is_finite() && y.is_finite()).then(|| (x, y))
 }
 
 /// Indices of the `plan` steps clicking exactly (x, y).
@@ -621,6 +623,37 @@ fn point_helpers_survive_hostile_points() {
 // never carries.
 // ---------------------------------------------------------------------------
 
+/// A point with a non-finite component is rejected: `step_point` never returns
+/// NaN or inf, while a huge finite point still reads back.
+#[test]
+fn non_finite_points_are_rejected() {
+    assert_eq!(step_point(&json!({"plan": [f64::NAN, 5.0]})), None);
+    assert_eq!(step_point(&json!({"plan": [5.0, f64::NAN]})), None);
+    assert_eq!(step_point(&json!({"plan": [f64::INFINITY, 5.0]})), None);
+    assert_eq!(step_point(&json!({"plan": [5.0, f64::INFINITY]})), None);
+    assert_eq!(step_point(&json!({"plan": [1e24, -1e24]})), Some((1e24, -1e24)));
+}
+
+/// A non-finite point never matches a finite click, and a finite click is not
+/// swallowed by a step carrying a non-finite point.
+#[test]
+fn non_finite_point_never_matches_a_click() {
+    let steps = vec![json!({"plan": [f64::NAN, 5.0]}), json!({"plan": [f64::INFINITY, 5.0]}), json!({"plan": [8.0, 5.0]})];
+    assert_eq!(step_indices_at(&steps, 8.0, 5.0), vec![2]);
+    assert_eq!(step_indices_at(&steps, f64::NAN, 5.0), Vec::<usize>::new());
+    assert_eq!(step_indices_at(&steps, f64::INFINITY, 5.0), Vec::<usize>::new());
+}
+
+/// Two steps at the same finite point both match: rejecting non-finite points
+/// did not weaken matching of ordinary clicks.
+#[test]
+fn coincident_finite_points_still_match() {
+    let steps = vec![json!({"plan": [8.0, 5.0]}), json!({"plan": [8, 5]}), json!({"plan": [16.0, 9.0]})];
+    assert_eq!(step_indices_at(&steps, 8.0, 5.0), vec![0, 1]);
+    assert_eq!(step_indices_at(&steps, 16.0, 9.0), vec![2]);
+    assert_eq!(step_indices_at(&steps, 0.0, 0.0), Vec::<usize>::new());
+}
+
 /// Section 01 marks gable ends on the east and west walls: exactly two `Gable End`
 /// labels, each entered with a right-click at [16, 9] and [8, 9] (east first in the
 /// file), each preceded by a plain `plan` click at the same point.
@@ -679,10 +712,9 @@ fn hostile_step_helpers_never_panic() {
         let _ = expect_step(&[clone.clone()], "/reply/n", "len", &json!(1));
         assert!(step_indices_at(&[clone.clone()], 8.0, 5.0).is_empty(), "{st} must not match [8,5]");
     }
-    // A NaN point reads back as NaN and a huge finite point reads back too: no panic,
-    // and each matches only its own index.
-    let nan = step_point(&json!({"plan": [f64::NAN, 5.0]}));
-    assert!(nan.map_or(false, |(x, y)| x.is_nan() && y == 5.0), "a NaN x must read back as NaN");
+    // A NaN point is rejected (non-finite points are unusable) and a huge
+    // finite point reads back: no panic, and each matches only its own index.
+    assert_eq!(step_point(&json!({"plan": [f64::NAN, 5.0]})), None, "a NaN x must be rejected, since non-finite points are not usable",);
     assert_eq!(step_point(&json!({"plan": [1e24, -1e24]})), Some((1e24, -1e24)));
     let huge: Vec<Value> = vec![json!({"plan": [1e24, -1e24]}), json!({"plan": [8.0, 5.0]})];
     assert_eq!(step_indices_at(&huge, 1e24, -1e24), vec![0], "a huge finite point must match its own index");
