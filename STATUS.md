@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-09 01:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 01:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 24 of 24: Phase 24**
 
-15,327 workspace tests passing at the last merge · 1610 segments merged in all · 0 of 15 seats working
+15,331 workspace tests passing at the last merge · 1611 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -34,7 +34,7 @@ Updated 2026-12-09 01:00 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | Phase 24 | pending | — |  · expected done Dec 09 06:29–Dec 23 17:10 UTC |
+| 24 | Phase 24 | pending | — |  · expected done Dec 09 06:44–Dec 23 17:25 UTC |
 
 ## Phase 24 segments
 
@@ -45,6 +45,7 @@ none yet
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 09 01:13 | `harden-p23x-panel-rect-is-the-allotted-area` | merged | 15,331 pass | tturbo-mac2 |
 | Dec 09 00:00 | `upstream-sync-6619368ab` | merged | 15,327 pass | mai-flash-b |
 | Dec 08 23:28 | `harden-p23y-workspace-view-open-plan-views` | merged | 15,323 pass | bonsai-b |
 | Dec 08 22:53 | `p23y-workspace-view-open-plan-views` | merged | 15,318 pass | darwin-ws3 |
@@ -56,14 +57,13 @@ none yet
 | Dec 08 17:20 | `harden-p23-ui-script` | merged | 15,300 pass | darwin-ws3 |
 | Dec 08 16:44 | `upstream-sync-e6290db68` | merged | 15,273 pass | mai-flash-b |
 | Dec 08 16:00 | `harden-p23x-wall-per-click` | merged | 15,270 pass | tturbo-mac |
-| Dec 08 15:32 | `harden-p23v-layout-version-3` | merged | 15,265 pass | tturbo-mac2 |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | idle | 1559 |
-| bonsai-b | bonsai2-27b | idle | 1487 |
+| bonsai-b | bonsai2-27b | agent | 1487 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 205 |
@@ -76,4 +76,4 @@ none yet
 | mai-flash-b | mai-code-1.1-flash | idle | 95 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 185 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1393 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 813 |
+| tturbo-mac2 | tturbo-ultraheretic | idle | 814 |
