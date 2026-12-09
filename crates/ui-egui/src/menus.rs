@@ -798,7 +798,7 @@ fn animations_json(app: &CadApp) -> Value {
 /// A menu entry.
 #[derive(Clone, Debug)]
 pub enum Entry {
-    Item { label: String, id: String, shortcut: Option<String>, enabled: bool },
+    Item { label: String, id: String, shortcut: Option<String>, enabled: bool, checked: Option<bool> },
     Sub { label: String, children: Vec<Entry> },
 }
 
@@ -818,6 +818,7 @@ pub fn tree(app: &CadApp) -> Vec<(String, Vec<Entry>)> {
                     id: id.to_string(),
                     shortcut: crate::keys::shown(user, id, shortcut),
                     enabled,
+                    checked: None,
                 });
             } else {
                 let pos = cur.iter().position(|e| matches!(e, Entry::Sub { label, .. } if label == seg));
@@ -867,10 +868,10 @@ pub fn recent_entries(app: &CadApp) -> Vec<Entry> {
         .recent_files
         .iter()
         .enumerate()
-        .map(|(i, path)| Entry::Item { label: file_name(path), id: format!("{RECENT_ITEM}{i}"), shortcut: None, enabled: true })
+        .map(|(i, path)| Entry::Item { label: file_name(path), id: format!("{RECENT_ITEM}{i}"), shortcut: None, enabled: true, checked: None })
         .collect();
     let enabled = !app.ui.recent_files.is_empty();
-    entries.push(Entry::Item { label: CLEAR_RECENT.into(), id: RECENT_CLEAR.into(), shortcut: None, enabled });
+    entries.push(Entry::Item { label: CLEAR_RECENT.into(), id: RECENT_CLEAR.into(), shortcut: None, enabled, checked: None });
     entries
 }
 
@@ -909,10 +910,13 @@ fn workspace_row_checked(ctx: &egui::Context, id: &str) -> Option<bool> {
 
 pub(crate) fn entry_ui(ui: &mut egui::Ui, e: &Entry, clicked: &mut Option<String>) {
     match e {
-        Entry::Item { label, id, shortcut, enabled } => {
+        Entry::Item { label, id, shortcut, enabled, checked } => {
             let mut b = egui::Button::new(crate::i18n::t(label));
             if let Some(on) = workspace_row_checked(ui.ctx(), id) {
                 b = b.selected(on);
+            }
+            if let Some(on) = checked {
+                b = b.selected(*on);
             }
             if let Some(s) = shortcut {
                 b = b.shortcut_text(shortcut_label(s, ui.ctx().os().is_mac()));

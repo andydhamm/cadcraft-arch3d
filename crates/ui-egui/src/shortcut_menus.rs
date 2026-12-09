@@ -22,12 +22,18 @@ fn item(app: &CadApp, id: &str, label: Option<&str>) -> Option<Entry> {
     let spec = find_command(id).map(|s| (s.label, s.shortcut, (s.enabled)(&app.session).is_ok()));
     let ui = crate::menus::UI_COMMANDS.iter().find(|c| c.0 == id).map(|c| (c.1, c.3, true));
     let (default, shortcut, enabled) = spec.or(ui)?;
-    Some(Entry::Item { label: label.unwrap_or(default).to_string(), id: id.to_string(), shortcut: shortcut.map(str::to_string), enabled })
+    Some(Entry::Item {
+        label: label.unwrap_or(default).to_string(),
+        id: id.to_string(),
+        shortcut: shortcut.map(str::to_string),
+        enabled,
+        checked: None,
+    })
 }
 
 /// An item that is not a command of its own (it runs one with parameters, or acts on a tab).
 fn action(label: &str, id: String, enabled: bool) -> Entry {
-    Entry::Item { label: label.into(), id, shortcut: None, enabled }
+    Entry::Item { label: label.into(), id, shortcut: None, enabled, checked: None }
 }
 
 /// An item running `command` with `params`, when the command exists.
@@ -56,6 +62,7 @@ pub fn command_line_entries(app: &CadApp) -> Vec<Vec<Entry>> {
             id: c.id.to_string(),
             shortcut: None,
             enabled: crate::clipboard::offered(&app.session, c),
+            checked: None,
         })
         .collect();
     if !recent.is_empty() {

@@ -135,6 +135,21 @@ fn editing_an_arch_field_in_properties_runs_the_kind_edit_command() {
 }
 
 #[test]
+fn wall_properties_show_gable_end() {
+    let mut s = Session::default();
+    s.execute("wall", &json!({ "points": [[0, 0], [10, 0]] })).unwrap();
+    let d = s.doc().unwrap();
+    let wall = describe(&d.arch, arch_handle(ArchId(0))).unwrap();
+    let gable = wall.fields.iter().find(|f| f.key == "gable").expect("wall has Gable End property");
+    assert_eq!(gable.label, "Gable End");
+    assert_eq!(gable.command, Some("wall.gable"));
+    assert_eq!(gable.value, Value::String("auto".to_string()));
+    let (cmd, params) = edit_call(&wall, "gable", json!(true)).expect("gable field is editable");
+    assert_eq!(cmd, "wall.gable");
+    assert_eq!(params, json!({ "wall": wall.id, "gable": true }));
+}
+
+#[test]
 fn arch_properties_use_the_drawing_units() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0]] })).unwrap();
