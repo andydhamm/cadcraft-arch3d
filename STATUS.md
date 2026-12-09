@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-09 08:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 09:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 21 of 38 segments merged · 1 of 5 acceptance checks**
+**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 27 of 38 segments merged · 1 of 5 acceptance checks**
 
-15,386 workspace tests passing at the last merge · 1633 segments merged in all · 0 of 15 seats working
+15,392 workspace tests passing at the last merge · 1639 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -34,25 +34,20 @@ Updated 2026-12-09 08:45 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 1 / 5 | 3.3 h so far · expected done Dec 09 11:01–Dec 09 15:55 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | building | 1 / 5 | 3.6 h so far · expected done Dec 09 10:13–Dec 09 13:53 UTC |
 
 ## Phase 24 segments
 
-21 merged, 11 merging, 4 queued, 1 gate, 1 working
+27 merged, 6 merging, 3 queued, 2 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p24-wall-gable-command` | wall.gable: a wall's roof directive as a command, reported by arch.inspect | gate | claude-sonnet-c |
-| `p24-view3d-first-fit` | The 3D panel frames the whole model until the camera is moved | merging | mai-flash |
+| `p24-wall-gable-command` | wall.gable: a wall's roof directive as a command, reported by arch.inspect | working | claude-sonnet-c |
+| `p24-view3d-default-look` | The default 3D look shows sky and ground and no black faces | working | claude-sonnet-a |
 | `p24-guide-05-rooms-and-labels` | Guide section 05: Rooms and room labels | merging | bonsai-b |
-| `p24-guide-16-electrical` | Guide section 16: Electrical: outlets, switches and lights | working | bonsai-a |
-| `p24-guide-18-terrain-and-site` | Guide section 18: Terrain and the building site | merging | tturbo-mac |
-| `p24-guide-20-dimensions` | Guide section 20: Dimensions | merging | darwin-ws3 |
-| `p24-guide-21-elevations-and-sections` | Guide section 21: Elevations and sections | merging | tturbo-mac2 |
+| `p24-guide-16-electrical` | Guide section 16: Electrical: outlets, switches and lights | merging | bonsai-a |
 | `p24-guide-23-sun-and-lighting` | Guide section 23: Sun, lights and the look of a view | merging | bonsai-ws5 |
-| `p24-guide-24-schedules` | Guide section 24: Schedules | merging | claude-sonnet-b |
 | `p24-guide-25-plan-views` | Guide section 25: Plan views | merging | claude-sonnet-a |
-| `p24-guide-26-layout-sheets` | Guide section 26: Layout sheets | merging | claude-sonnet-d |
 | `p24-guide-27-detect-walls-from-linework` | Guide section 27: Turning plain linework into walls | merging | mai-flash-b |
 | `p24-guide-28-workspaces-and-panels` | Guide section 28: Workspaces and panels | merging | claude-sonnet-d |
 
@@ -60,35 +55,35 @@ Updated 2026-12-09 08:45 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 09 08:52 | `p24-guide-20-dimensions` | merged | 15,392 pass | darwin-ws3 |
+| Dec 09 08:52 | `p24-guide-24-schedules` | merged | 15,392 pass | claude-sonnet-b |
+| Dec 09 08:52 | `p24-guide-18-terrain-and-site` | merged | 15,392 pass | tturbo-mac |
+| Dec 09 08:52 | `p24-guide-21-elevations-and-sections` | merged | 15,392 pass | tturbo-mac2 |
+| Dec 09 08:52 | `p24-guide-26-layout-sheets` | merged | 15,392 pass | claude-sonnet-d |
+| Dec 09 08:52 | `p24-view3d-first-fit` | merged | 15,392 pass | mai-flash |
 | Dec 09 08:34 | `p24-guide-22-cameras-and-3d-views` | merged | 15,386 pass | mai-flash-b |
 | Dec 09 08:34 | `p24-guide-12-cabinets-and-countertops` | merged | 15,386 pass | claude-sonnet-d |
 | Dec 09 08:34 | `p24-guide-17-framing` | merged | 15,386 pass | claude-sonnet-a |
 | Dec 09 08:34 | `p24-guide-19-plants-and-site-objects` | merged | 15,386 pass | claude-sonnet-b |
 | Dec 09 08:34 | `p24-guide-15-materials-and-finishes` | merged | 15,386 pass | mai-flash-b |
 | Dec 09 08:34 | `p24-guide-13-fixtures-and-appliances` | merged | 15,386 pass | tturbo-mac2 |
-| Dec 09 08:08 | `p24-guide-08-roofs` | merged | 15,386 pass | darwin-ws3 |
-| Dec 09 08:08 | `p24-plan-click-selects-arch` | merged | 15,386 pass | claude-sonnet-b |
-| Dec 09 08:08 | `p24-guide-03-doors` | merged | 15,386 pass | tturbo-mac |
-| Dec 09 08:08 | `p24-guide-07-foundations` | merged | 15,386 pass | claude-sonnet-a |
-| Dec 09 08:08 | `p24-guide-09-ceilings` | merged | 15,386 pass | bonsai-a |
-| Dec 09 08:08 | `p24-guide-14-furniture` | merged | 15,386 pass | mai-flash-b |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1569 |
+| bonsai-a | bonsai2-27b | idle | 1570 |
 | bonsai-b | bonsai2-27b | idle | 1493 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | idle | 213 |
+| claude-sonnet-a | sonnet | agent | 213 |
 | claude-sonnet-b | sonnet | idle | 216 |
-| claude-sonnet-c | sonnet | gate | 139 |
+| claude-sonnet-c | sonnet | agent | 140 |
 | claude-sonnet-d | sonnet | idle | 150 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1561 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1562 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 144 |
 | mai-flash-b | mai-code-1.1-flash | idle | 101 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 185 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1401 |
+| tturbo-mac | tturbo-ultraheretic | idle | 1402 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 820 |
