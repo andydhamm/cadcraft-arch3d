@@ -13,6 +13,8 @@
     {"label": "Deck", "say": "In the Foundation and Deck group of the tool set, click **Deck**. The command line asks for the corners of the deck outline."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "equals": "deck"}},
+    {"plan": [10, 13.1], "say": "Click the first corner of the deck outline against the back wall."},
+    {"plan": [14, 13.1], "say": "Click the second corner, 4 m along the wall."},
     {"key": "Escape", "say": "Clicking the corners does not build the deck yet, so cancel the tool."},
     {"run": "deck", "params": {"points": [[10,13.1],[14,13.1],[14,16.1],[10,16.1],[10,13.1]], "height": 0.9, "name": "Rear deck"}, "say": "Build a 4 m by 3 m deck against the back wall, 0.9 m high.", "gap": "The Deck tool collects the corner clicks but then fails: its outline is not closed, which the deck command refuses. The deck has to be run as a command with the first point repeated."},
     {"run": "arch.inspect", "params": {"decks": true}},
