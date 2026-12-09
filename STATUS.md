@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-09 20:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 20:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 25 of 25: Every tool works with the mouse — 4 of 53 segments merged · 0 of 7 acceptance checks**
 
@@ -35,20 +35,20 @@ Updated 2026-12-09 20:00 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 3.8 h so far · expected done Dec 11 05:27–Dec 13 09:34 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 4.0 h so far · expected done Dec 11 07:56–Dec 13 15:30 UTC |
 
 ## Phase 25 segments
 
-38 queued, 5 working, 4 merged, 4 gate, 2 merging
+38 queued, 7 working, 4 merged, 2 merging, 2 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p25-tool-foundation` | Foundation works from a click | merging | claude-sonnet-d |
 | `p25-tool-roofplane` | Roof Plane works from clicks | gate | claude-sonnet-a |
-| `p25-tool-soffit` | Soffit works from two clicks along a wall | gate | tturbo-mac |
+| `p25-tool-soffit` | Soffit works from two clicks along a wall | working | tturbo-mac |
 | `p25-tool-split-wall` | Split Wall works from a click on a wall | working | claude-sonnet-c |
 | `p25-tool-room-label` | Room Label works from a click in a room | working | claude-sonnet-b |
-| `p25-tool-room-moldings` | Room Moldings works from a click in a room | gate | bonsai-ws5 |
+| `p25-tool-room-moldings` | Room Moldings works from a click in a room | working | bonsai-ws5 |
 | `p25-tool-countertop` | Countertop works from a click on a cabinet run | working | claude-sonnet-d |
 | `p25-edit-opening-on-selection` | Edit Opening works on the selected door or window | working | mai-flash |
 | `p25-furnishing-moves-in-plan` | A furnishing is selected by a click and moved with the Move tool | gate | mai-flash-b |
@@ -76,18 +76,18 @@ Updated 2026-12-09 20:00 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | gate | 1584 |
-| bonsai-b | bonsai2-27b | agent | 1514 |
+| bonsai-a | bonsai2-27b | agent | 1585 |
+| bonsai-b | bonsai2-27b | agent | 1515 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | gate | 219 |
-| claude-sonnet-b | sonnet | agent | 220 |
+| claude-sonnet-b | sonnet | agent | 221 |
 | claude-sonnet-c | sonnet | agent | 148 |
 | claude-sonnet-d | sonnet | agent | 154 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1579 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1580 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 151 |
 | mai-flash-b | mai-code-1.1-flash | gate | 109 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 187 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1411 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1412 |
 | tturbo-mac2 | tturbo-ultraheretic | agent | 828 |
