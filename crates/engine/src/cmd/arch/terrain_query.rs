@@ -1,4 +1,6 @@
 //! `terrain.query`, `terrain.contours` and `terrain.volumes`: read-only answers about the terrain (phase 9).
+//! The Contours and Cut and Fill tools run from a click (phase 25): Contours asks for the interval,
+//! Cut and Fill runs at once.
 
 use serde_json::{Value, json};
 
@@ -10,10 +12,14 @@ use cadcraft_geom::Vec2;
 use cadcraft_geom::tin_ops::ContourLine;
 
 use crate::cmd::{CommandSpec, bad, point_value};
-use crate::{Result, Session};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
+use crate::{EngineError, Result, Session};
 
 /// The most points one `terrain.query` may ask about.
 const MAX_QUERY_POINTS: usize = 1024;
+
+/// What the terrain tools say in a drawing that has no terrain.
+const NO_TERRAIN: &str = "Make a terrain first (Terrain tool)";
 
 /// Command specs.
 pub fn specs() -> Vec<CommandSpec> {
@@ -22,11 +28,16 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Site and Terrain", "Terrain Elevation"])
             .params("{points: [[x,y],...] (1..=1024), surface?: \"modified\"|\"original\"}")
             .noundo(),
-        CommandSpec::new("terrain.contours", "Contours", run_contours).menu(&["Architecture", "Site and Terrain", "Contours"]).params("{}").noundo(),
+        CommandSpec::new("terrain.contours", "Contours", run_contours)
+            .menu(&["Architecture", "Site and Terrain", "Contours"])
+            .params("{}")
+            .noundo()
+            .interactive(|_| Ok(Box::new(ContoursM))),
         CommandSpec::new("terrain.volumes", "Cut and Fill", run_volumes)
             .menu(&["Architecture", "Site and Terrain", "Cut and Fill"])
             .params("{}")
-            .noundo(),
+            .noundo()
+            .interactive(|_| Ok(Box::new(VolumesM))),
     ]
 }
 
@@ -114,6 +125,127 @@ fn run_volumes(s: &mut Session, _params: &Value) -> Result<Value> {
     Ok(json!({ "cut": cut, "fill": fill }))
 }
 
+/// An engine refusal as a re-prompt message (no `invalid parameters for …` prefix).
+fn retry(e: EngineError) -> EngineError {
+    match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    }
+}
+
+/// The terrain's labelled (major) contour interval, if the drawing has a terrain.
+fn labelled_interval(s: &Session) -> Option<f64> {
+    s.try_doc()?.arch.terrain.as_ref().map(|t| t.contour_major)
+}
+
+/// A length in metres to the millimetre, without trailing zeros.
+fn metres(v: f64) -> String {
+    format!("{} m", (v * 1000.0).round() / 1000.0)
+}
+
+/// Store a new labelled interval through the `terrain` command (one undo step), keeping the
+/// terrain's data and its ratio of minor to major lines.
+fn set_interval(s: &mut Session, interval: f64) -> Result<()> {
+    let Some(t) = s.doc()?.arch.terrain.as_ref() else {
+        return Err(EngineError::Other(NO_TERRAIN.into()));
+    };
+    let xy = |p: &Vec2| json!([p.x, p.y]);
+    let lines: Vec<Value> = t
+        .lines
+        .iter()
+        .map(|l| json!({ "points": l.points.iter().map(xy).collect::<Vec<_>>(), "elevation": l.elevation, "closed": l.closed }))
+        .collect();
+    let params = json!({
+        "boundary": t.boundary.iter().map(xy).collect::<Vec<_>>(),
+        "elevation": t.default_elevation,
+        "points": t.points.iter().map(|p| json!([p.x, p.y, p.z])).collect::<Vec<_>>(),
+        "lines": lines,
+        "contours": [interval * (t.contour_minor / t.contour_major), interval],
+        "pad": t.pad,
+        "padMargin": t.pad_margin,
+    });
+    s.execute("terrain", &params).map(|_| ()).map_err(retry)
+}
+
+/// Interactive `terrain.contours`: ask for the labelled contour interval (Enter keeps the
+/// terrain's, 1 m unless changed), then draw the contours.
+struct ContoursM;
+
+impl Interactive for ContoursM {
+    fn name(&self) -> &'static str {
+        "terrain.contours"
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        match labelled_interval(s) {
+            Some(i) => Prompt::new("Specify contour interval", Accept::NUMBER).default(metres(i)),
+            None => Prompt::new(NO_TERRAIN, Accept::NUMBER),
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        let typed = match i {
+            Input::Cancel => return Ok(Step::Cancel),
+            Input::Enter => String::new(),
+            Input::Text(t) => t,
+            _ => return Ok(Step::Continue),
+        };
+        let Some(current) = labelled_interval(s) else {
+            s.echo(NO_TERRAIN);
+            return Ok(Step::Done);
+        };
+        let typed = typed.trim().to_ascii_lowercase();
+        let number = typed.strip_suffix('m').unwrap_or(&typed).trim();
+        if !number.is_empty() {
+            let interval = crate::units::parse_distance(number)
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .ok_or_else(|| EngineError::Other("The contour interval must be a number of metres above zero.".into()))?;
+            if interval != current {
+                set_interval(s, interval)?;
+            }
+        }
+        let reply = s.execute("terrain.contours", &json!({})).map_err(retry)?;
+        let every = metres(reply["major"]["interval"].as_f64().unwrap_or(current));
+        let any = ["minor", "major"].iter().any(|k| reply[*k]["lines"].as_array().is_some_and(|l| !l.is_empty()));
+        s.echo(if any { format!("Contours drawn every {every}.") } else { format!("No contours: the terrain crosses no level at every {every}.") });
+        Ok(Step::Done)
+    }
+}
+
+/// Interactive `terrain.volumes`: nothing to ask, so it logs the cut and fill volumes at once.
+struct VolumesM;
+
+impl Interactive for VolumesM {
+    fn name(&self) -> &'static str {
+        "terrain.volumes"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        Prompt::new("Cut and Fill", Accept::NUMBER)
+    }
+
+    fn begin(&mut self, s: &mut Session) -> Result<Step> {
+        let line = if labelled_interval(s).is_none() {
+            NO_TERRAIN.to_string()
+        } else {
+            match s.execute("terrain.volumes", &json!({})).map_err(retry) {
+                Ok(r) => format!(
+                    "Cut and Fill: cut {:.2} m³, fill {:.2} m³.",
+                    r["cut"].as_f64().unwrap_or_default(),
+                    r["fill"].as_f64().unwrap_or_default()
+                ),
+                Err(e) => e.to_string(),
+            }
+        };
+        s.echo(line);
+        Ok(Step::Done)
+    }
+
+    fn input(&mut self, _s: &mut Session, _i: Input) -> Result<Step> {
+        Ok(Step::Done)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,6 +261,58 @@ mod tests {
         )
         .unwrap();
         s
+    }
+
+    #[test]
+    fn contours_tool_enter_uses_the_default_interval() {
+        let mut s = session([0.0, 2.0, 2.0, 0.0]);
+        let before = s.doc().unwrap().arch.clone();
+        s.start("terrain.contours").unwrap();
+        assert_eq!(s.current_prompt().unwrap().default.as_deref(), Some("1 m"));
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert_eq!(s.doc().unwrap().arch, before);
+        assert!(s.log_since(0).iter().any(|l| l.starts_with("Contours drawn every 1 m")));
+    }
+
+    #[test]
+    fn contours_tool_typed_interval_is_one_undo_step() {
+        let mut s = session([0.0, 2.0, 2.0, 0.0]);
+        let before = s.doc().unwrap().arch.terrain.clone().unwrap();
+        s.start("terrain.contours").unwrap();
+        assert!(s.input(Input::Text("-1".into())).is_err());
+        assert!(s.input(Input::Text("0.001".into())).is_err());
+        assert!(s.current_prompt().is_some());
+        s.input(Input::Text("0.5 m".into())).unwrap();
+        assert!(s.current_prompt().is_none());
+        let mut expected = before.clone();
+        (expected.contour_minor, expected.contour_major) = (0.125, 0.5);
+        assert_eq!(s.doc().unwrap().arch.terrain.as_ref(), Some(&expected));
+        s.execute("u", &json!({})).unwrap();
+        assert_eq!(s.doc().unwrap().arch.terrain.as_ref(), Some(&before));
+    }
+
+    #[test]
+    fn cut_and_fill_tool_runs_at_once_and_logs_volumes() {
+        let mut s = session([1.0; 4]);
+        let mark = s.log_mark();
+        s.start("terrain.volumes").unwrap();
+        assert!(s.current_prompt().is_none());
+        assert_eq!(s.log_since(mark).iter().filter(|l| l.contains("cut ") && l.contains("fill ")).count(), 1);
+    }
+
+    #[test]
+    fn terrain_query_tools_say_when_there_is_no_terrain() {
+        let mut s = Session::new();
+        s.start("terrain.contours").unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, NO_TERRAIN);
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        let mark = s.log_mark();
+        s.start("terrain.volumes").unwrap();
+        assert!(s.current_prompt().is_none());
+        assert!(s.log_since(mark).iter().any(|l| l == NO_TERRAIN));
+        assert!(!s.log_since(0).iter().any(|l| l.contains("invalid parameters")));
     }
 
     #[test]
