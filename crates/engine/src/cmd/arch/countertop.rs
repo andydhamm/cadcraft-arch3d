@@ -6,24 +6,30 @@
 //! cabinets back to the automatic counter. Cabinets a countertop claims lose their automatic
 //! counter.
 
+use std::sync::Arc;
+
+use cadcraft_arch::casework_layout::{CounterRun, counter_runs};
 use cadcraft_arch::countertop::{self, CounterKey};
 use cadcraft_arch::countertop_edit::{detach, move_edge, sagitta_for_radius, set_profile, set_sagitta, set_waterfall, validate};
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, COUNTER_LAYER, CabinetKind, Countertop, EdgeProfile, MAX_COUNTER_VERTICES, MAX_COUNTERTOPS, cabinet_label, countertop_handle,
-    countertop_label, handle_json,
+    ArchId, ArchModel, COUNTER_LAYER, Cabinet, CabinetKind, Countertop, EdgeProfile, MAX_COUNTER_VERTICES, MAX_COUNTERTOPS, MaterialRef,
+    cabinet_label, countertop_handle, countertop_label, handle_json,
 };
-use cadcraft_geom::Vec2;
+use cadcraft_geom::{PolyVertex, Vec2};
 use serde_json::{Value, json};
 
+use crate::cmd::helpers::lwpoly;
 use crate::cmd::{CommandSpec, bad};
-use crate::{Result, Session};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
+use crate::{EngineError, Result, Session};
 
 /// The command specs of this module.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("countertop", "Countertop", run_countertop)
             .menu(&["Architecture", "Kitchen and Bath", "Countertop"])
-            .params("{polygon: [[x,y],...], elevation: m (the top above the level floor), thickness: m, level?: name | index}"),
+            .params("{polygon: [[x,y],...], elevation: m (the top above the level floor), thickness: m, level?: name | index}")
+            .interactive(|_| Ok(Box::new(CounterM::default()))),
         CommandSpec::new("countertop.detach", "Detach Countertop", run_detach)
             .menu(&["Architecture", "Kitchen and Bath", "Detach Countertop"])
             .params("{run: \"cb3\" (any cabinet of the automatic counter)}"),
@@ -298,6 +304,237 @@ fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "deleted": [countertop_label(id)] }))
 }
 
+/// How far from a base cabinet's footprint a click still takes it, in metres.
+const REACH: f64 = 0.4;
+
+/// The widest front overhang the tool accepts, in metres.
+const MAX_OVERHANG: f64 = 1.0;
+
+/// The slab thickness used when the cabinet carries none, in metres.
+const DEFAULT_THICKNESS: f64 = 0.038;
+
+/// The options of the interactive tool.
+const KEYWORDS: [&str; 3] = ["Thickness", "Overhang", "Material"];
+
+/// The distance from `p` to the footprint of cabinet `c`; zero inside it.
+fn footprint_distance(c: &Cabinet, p: Vec2) -> f64 {
+    let (sin, cos) = c.rotation.to_radians().sin_cos();
+    let d = p - c.position;
+    let (u, y) = (d.x * cos + d.y * sin, d.y * cos - d.x * sin);
+    let du = (u.abs() - c.width / 2.0).max(0.0);
+    let dy = (-y).max(y - c.depth).max(0.0);
+    du.hypot(dy)
+}
+
+/// The base cabinet on the plan's level under (or within [`REACH`] of) `p`.
+fn cabinet_near(model: &ArchModel, p: Vec2) -> Option<&Cabinet> {
+    let level = model.plan_level.unwrap_or(0);
+    model
+        .cabinets
+        .iter()
+        .filter(|c| c.kind == CabinetKind::Base && c.level == level)
+        .map(|c| (footprint_distance(c, p), c))
+        .filter(|(d, _)| *d <= REACH)
+        .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)))
+        .map(|(_, c)| c)
+}
+
+/// The counter run holding cabinet `id`: the run the automatic counter would cover, whether or
+/// not its cabinets have their automatic counter switched on. `None` when a custom countertop
+/// already holds the cabinet.
+fn run_holding(model: &ArchModel, id: ArchId) -> Option<CounterRun> {
+    let mut all = ArchModel {
+        cabinets: model.cabinets.clone(),
+        furnishings: model.furnishings.clone(),
+        countertops: model.countertops.clone(),
+        ..Default::default()
+    };
+    for c in &mut all.cabinets {
+        c.counter = true;
+    }
+    counter_runs(&all).into_iter().find(|r| r.cabinets.contains(&id))
+}
+
+/// Run `cmd` inside the running tool without an undo step of its own: the one step the tool
+/// records when it ends covers it.
+fn execute_in_run(s: &mut Session, cmd: &str, params: &Value) -> Result<Value> {
+    let before = s.state()?.doc.clone();
+    let reply = s.execute(cmd, params)?;
+    let st = s.state_mut()?;
+    if st.undo.last().is_some_and(|u| Arc::ptr_eq(&u.doc, &before)) {
+        st.undo.pop();
+    }
+    Ok(reply)
+}
+
+/// An engine refusal as a re-prompt message (no `invalid parameters for …` lead).
+fn retry(e: EngineError) -> EngineError {
+    match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    }
+}
+
+fn refuse(msg: &str) -> EngineError {
+    EngineError::Other(msg.into())
+}
+
+/// Which option the next typed value sets.
+#[derive(Clone, Copy)]
+enum Setting {
+    Thickness,
+    Overhang,
+    Material,
+}
+
+/// The interactive `countertop` tool: a click on a cabinet run, optional keywords, Enter.
+#[derive(Default)]
+struct CounterM {
+    cabinet: Option<ArchId>,
+    thickness: Option<f64>,
+    overhang: Option<f64>,
+    material: Option<String>,
+    asking: Option<Setting>,
+}
+
+impl CounterM {
+    /// The run holding `id`, with the chosen overhang.
+    fn run(&self, model: &ArchModel, id: ArchId) -> Option<CounterRun> {
+        let mut run = run_holding(model, id)?;
+        run.overhang = self.overhang.unwrap_or(run.overhang);
+        Some(run)
+    }
+
+    /// The `countertop` params over `run`.
+    fn params(&self, run: &CounterRun) -> Value {
+        let own = if run.thickness > 0.0 { run.thickness } else { DEFAULT_THICKNESS };
+        let thickness = self.thickness.unwrap_or(own);
+        let polygon: Vec<Value> = countertop::run_ring(run).iter().map(|p| json!([p.x, p.y])).collect();
+        json!({ "polygon": polygon, "elevation": run.top + thickness, "thickness": thickness, "level": run.level })
+    }
+
+    /// Make the countertop and paint it: with the chosen material, else with the run's own counter
+    /// paint. A refusal leaves the drawing as it was.
+    fn make(&self, s: &mut Session) -> Result<Step> {
+        let id = self.cabinet.ok_or_else(|| refuse("Click a base cabinet first."))?;
+        let model = &s.doc()?.arch;
+        let run = self.run(model, id).ok_or_else(|| refuse("That cabinet already has a custom countertop."))?;
+        let own = model.paints.get(&format!("cabinet/{}/counter", cabinet_label(run.owner))).cloned();
+        let params = self.params(&run);
+        let before = s.state()?.doc.clone();
+        let reply = execute_in_run(s, "countertop", &params).map_err(retry)?;
+        let Some(label) = reply.get("countertop").and_then(Value::as_str) else { return Ok(Step::Done) };
+        let surface = format!("countertop/{label}");
+        if let Some(material) = &self.material {
+            let paint = json!({ "material": material, "target": surface, "scope": "component" });
+            if let Err(e) = execute_in_run(s, "paint.material", &paint) {
+                s.state_mut()?.restore_drawing(before);
+                return Err(retry(e));
+            }
+        } else if let Some(paint) = own {
+            let doc = s.doc_mut()?;
+            doc.arch.paints.insert(surface, paint);
+            doc.touch_arch();
+        }
+        Ok(Step::Done)
+    }
+
+    /// Take the value typed for `which`; Enter keeps what was there.
+    fn set(&mut self, which: Setting, text: &str) -> Result<Step> {
+        let text = text.trim();
+        if !text.is_empty() {
+            let number = text.parse::<f64>().ok().filter(|v| v.is_finite());
+            match which {
+                Setting::Thickness => {
+                    self.thickness = Some(number.filter(|v| *v > 0.0).ok_or_else(|| refuse("Enter a number greater than zero."))?);
+                }
+                Setting::Overhang => {
+                    let v = number.filter(|v| (0.0..=MAX_OVERHANG).contains(v));
+                    self.overhang = Some(v.ok_or_else(|| refuse("Enter an overhang from 0 to 1 metre."))?);
+                }
+                Setting::Material => {
+                    MaterialRef::parse(text).ok_or_else(|| refuse("Enter a finish name, #rrggbb or a library material."))?;
+                    self.material = Some(text.to_string());
+                }
+            }
+        }
+        self.asking = None;
+        Ok(Step::Continue)
+    }
+}
+
+impl Interactive for CounterM {
+    fn name(&self) -> &'static str {
+        "countertop"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        let number = |message: &str, value: Option<f64>| {
+            let p = Prompt::new(message, Accept::NUMBER);
+            match value {
+                Some(v) => p.default(format!("{v}")),
+                None => p,
+            }
+        };
+        match self.asking {
+            Some(Setting::Thickness) => return number("Specify countertop thickness", self.thickness),
+            Some(Setting::Overhang) => return number("Specify countertop overhang", self.overhang),
+            Some(Setting::Material) => return Prompt::new("Enter a material (finish name, #rrggbb or library item)", Accept::TEXT),
+            None => {}
+        }
+        let message = match self.cabinet {
+            None => "Click a base cabinet",
+            Some(_) => "Press Enter to make the countertop, or click another cabinet",
+        };
+        Prompt::new(message, Accept::POINT).kw(&KEYWORDS)
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        if matches!(i, Input::Cancel) {
+            return Ok(Step::Cancel);
+        }
+        if let Some(which) = self.asking {
+            return match i {
+                Input::Enter => self.set(which, ""),
+                Input::Text(t) | Input::Keyword(t) => self.set(which, &t),
+                _ => Ok(Step::Continue),
+            };
+        }
+        match i {
+            Input::Point(pt) => {
+                let model = &s.doc()?.arch;
+                let id = cabinet_near(model, pt).map(|c| c.id).ok_or_else(|| refuse("No base cabinet there: click on a base cabinet."))?;
+                if run_holding(model, id).is_none() {
+                    return Err(refuse("That cabinet already has a custom countertop."));
+                }
+                self.cabinet = Some(id);
+                Ok(Step::Continue)
+            }
+            Input::Enter => self.make(s),
+            Input::Keyword(t) | Input::Text(t) => {
+                if t.trim().is_empty() {
+                    return self.make(s);
+                }
+                match Prompt::new("", Accept::TEXT).kw(&KEYWORDS).match_keyword(&t).as_deref() {
+                    Some("Thickness") => self.asking = Some(Setting::Thickness),
+                    Some("Overhang") => self.asking = Some(Setting::Overhang),
+                    Some("Material") => self.asking = Some(Setting::Material),
+                    _ => return Err(refuse("Click a base cabinet or choose Thickness, Overhang or Material.")),
+                }
+                Ok(Step::Continue)
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
+
+    fn preview(&self, s: &Session, cursor: Vec2) -> Vec<cadcraft_doc::EntityKind> {
+        let Ok(d) = s.doc() else { return Vec::new() };
+        let Some(id) = self.cabinet.or_else(|| cabinet_near(&d.arch, cursor).map(|c| c.id)) else { return Vec::new() };
+        let Some(run) = self.run(&d.arch, id) else { return Vec::new() };
+        vec![lwpoly(countertop::run_ring(&run).into_iter().map(PolyVertex::new).collect(), true)]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -495,6 +732,95 @@ mod tests {
         s.execute("countertop.edit", &json!({"id": "ct0", "edge": e, "move": 0.3})).unwrap();
         let r = rows(&mut s);
         assert!((r[0]["area"].as_f64().unwrap() - 1.665).abs() < 1e-9, "{}", r[0]["area"]);
+    }
+
+    /// Two touching base cabinets at y = 12.8 (their fronts toward +y), and one apart from them.
+    fn kitchen() -> Session {
+        let mut s = Session::new();
+        for x in [12.0, 12.9, 16.0] {
+            s.execute("cabinet", &json!({"kind": "base", "at": [x, 12.8], "width": 0.9})).unwrap();
+        }
+        s
+    }
+
+    fn click(s: &mut Session, x: f64, y: f64) {
+        s.input(Input::Point(Vec2::new(x, y))).unwrap();
+    }
+
+    fn word(s: &mut Session, t: &str) {
+        s.input(Input::Keyword(t.into())).unwrap();
+    }
+
+    fn typed(s: &mut Session, t: &str) {
+        s.input(Input::Text(t.into())).unwrap();
+    }
+
+    fn running(s: &Session) -> bool {
+        s.running.is_some()
+    }
+
+    #[test]
+    fn countertop_tool_covers_the_clicked_cabinet_run() {
+        let mut s = kitchen();
+        assert!(s.execute("countertop", &json!({})).is_err(), "no params is still refused");
+        let n = undo_len(&s);
+        s.start("countertop").unwrap();
+        click(&mut s, 12.0, 12.6);
+        s.input(Input::Enter).unwrap();
+        assert!(!running(&s));
+        let ct = s.doc().unwrap().arch.countertops.clone();
+        assert_eq!(ct.len(), 1);
+        assert_eq!(ct[0].cabinets, vec![ArchId(0), ArchId(1)], "the run, not the cabinet apart");
+        assert_eq!(rows(&mut s).len(), 2, "the run's countertop and the lone cabinet's counter");
+        assert_eq!(undo_len(&s), n + 1, "one undo step");
+        s.undo().unwrap();
+        assert!(s.doc().unwrap().arch.countertops.is_empty());
+    }
+
+    #[test]
+    fn countertop_tool_keywords_set_thickness_and_overhang() {
+        let mut s = kitchen();
+        let n = undo_len(&s);
+        s.start("countertop").unwrap();
+        click(&mut s, 12.0, 12.6);
+        word(&mut s, "Thickness");
+        typed(&mut s, "0.06");
+        word(&mut s, "Overhang");
+        typed(&mut s, "0.2");
+        word(&mut s, "Material");
+        typed(&mut s, "#102030");
+        s.input(Input::Enter).unwrap();
+        let arch = &s.doc().unwrap().arch;
+        let ct = arch.countertops.first().unwrap();
+        let front = ct.polygon.iter().map(|p| p.y).fold(f64::MIN, f64::max);
+        assert!((ct.thickness - 0.06).abs() < 1e-9);
+        assert!((front - (12.8 + arch.cabinets[0].depth + 0.2)).abs() < 1e-9, "{front}");
+        assert!(arch.paints.contains_key("countertop/ct0"));
+        assert_eq!(undo_len(&s), n + 1, "counter and paint are one undo step");
+        s.undo().unwrap();
+        let arch = &s.doc().unwrap().arch;
+        assert!(arch.countertops.is_empty() && arch.paints.is_empty());
+    }
+
+    #[test]
+    fn countertop_tool_reprompts_away_from_cabinets() {
+        let mut s = kitchen();
+        let before = s.doc().unwrap().clone();
+        s.start("countertop").unwrap();
+        click(&mut s, 2.0, 2.0);
+        s.input(Input::Enter).unwrap();
+        assert!(running(&s), "the tool stays at its prompt");
+        assert_eq!(*s.doc().unwrap(), before);
+        // A refusal from the command keeps the tool running too, and leaves nothing behind.
+        click(&mut s, 12.0, 12.6);
+        word(&mut s, "Thickness");
+        typed(&mut s, "5");
+        s.input(Input::Enter).unwrap();
+        assert!(running(&s));
+        assert_eq!(*s.doc().unwrap(), before);
+        s.input(Input::Cancel).unwrap();
+        assert!(!running(&s));
+        assert_eq!(*s.doc().unwrap(), before);
     }
 
     #[test]
