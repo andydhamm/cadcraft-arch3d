@@ -18,7 +18,6 @@ use serde_json::{Map, Value, json};
 use crate::cmd::{CommandSpec, bad};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{Result, Session};
-use cadcraft_arch::wall::nearest_wall_face;
 use cadcraft_geom::Vec2;
 
 /// The scopes, as the parameters spell them.
@@ -527,22 +526,20 @@ impl Interactive for PaintMaterialTool {
     }
 
     fn prompt(&self, _s: &Session) -> Prompt {
-        let mut p = if self.material.is_none() {
+        if self.material.is_none() {
             Prompt::new("Enter a material (finish name, #rrggbb or library item):", Accept::TEXT)
                 .kw(&["brick", "siding", "wood", "stone", "glass", "metal", "plaster", "drywall", "tile", "carpet", "concrete"])
         } else {
-            let msg = format!(
+            let mut msg = format!(
                 "Click a wall to paint with {} or [Component/Object/Room/Floor/Plan] <{}>:",
                 self.material.as_deref().unwrap_or(""),
                 self.scope
             );
-            let mut p = Prompt::new(msg, Accept::POINT).kw(&["Component", "Object", "Room", "Floor", "Plan"]);
             if let Some(err) = &self.last_error {
-                p = p.error(err.clone());
+                msg.push_str(&format!(" ({})", err));
             }
-            p
-        };
-        p
+            Prompt::new(msg, Accept::POINT).kw(&["Component", "Object", "Room", "Floor", "Plan"])
+        }
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
@@ -631,6 +628,40 @@ fn strip_invalid_params(msg: &str) -> String {
     } else {
         msg.to_string()
     }
+}
+
+/// Find the nearest wall face to `pt` within `reach` metres.
+/// Returns `(wall_id, side)` where side is "left" or "right".
+fn nearest_wall_face(model: &ArchModel, pt: Vec2, reach: f64) -> Option<(cadcraft_doc::ArchId, &'static str)> {
+    let mut best: Option<(f64, cadcraft_doc::ArchId, &'static str)> = None;
+    for w in &model.walls {
+        let p0 = w.p0;
+        let p1 = w.p1;
+        let d = p1 - p0;
+        let len_sq = d.length_sq();
+        if len_sq < 1e-12 {
+            continue;
+        }
+        // Project pt onto segment
+        let t = ((pt - p0).dot(d) / len_sq).clamp(0.0, 1.0);
+        let proj = p0 + d * t;
+        let dist_sq = (pt - proj).length_sq();
+        if dist_sq > reach * reach {
+            continue;
+        }
+        // Determine side. Left is +normal, Right is -normal relative to direction p0->p1.
+        // Normal is (-dy, dx).
+        let normal = Vec2::new(-d.y, d.x).normalize();
+        let vec_to_pt = pt - proj;
+        let dot = vec_to_pt.dot(normal);
+        let side = if dot >= 0.0 { "left" } else { "right" };
+
+        let dist = dist_sq.sqrt();
+        if best.is_none() || dist < best.unwrap().0 {
+            best = Some((dist, w.id, side));
+        }
+    }
+    best.map(|(_, id, side)| (id, side))
 }
 
 #[cfg(test)]
@@ -1159,7 +1190,7 @@ mod tests {
     #[test]
     fn the_architecture_tool_set_has_a_material_painter() {
         // This test is primarily for the UI crate, but we can check the command exists here.
-        assert!(cadcraft_engine::find_command("paint.material").is_some());
+        assert!(crate::cmd::find_command("paint.material").is_some());
     }
 
     #[test]
