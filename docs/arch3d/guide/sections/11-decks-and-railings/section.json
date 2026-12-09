@@ -1,6 +1,6 @@
 {
   "title": "Decks and railings",
-  "summary": "Add a deck to the back of the house and a railing along its edge, using the Deck and Railing tools in the Home Design workspace.",
+  "summary": "Add a deck outside the south wall and a railing along its outer edge using the Deck and Railing tools.",
   "reference": "Chief Architect X18 Reference Manual: Decks; Walls, Railings and Fencing (CHIEF-REFERENCE.md sections 3 phase 5 and 7.1)",
   "start": "A new home plan with an 8 m square house.",
   "steps": [
@@ -9,13 +9,28 @@
     {"key": "Escape", "setup": true},
     {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
     {"shot": "start", "caption": "The start page of the Home Design workspace."},
-    {"run": "deck", "params": {"points": [[8,1],[16,1],[16,5],[8,5],[8,1]], "height": 0.1}, "say": "Add a deck outside the south wall.", "gap": "The Deck tool's interactive mode does not reliably create the deck from clicks; use the command instead."},
-    {"shot": "deck-created", "caption": "The deck is created outside the south wall."},
+    {"label": "Deck", "say": "In the Foundation and Deck group, click **Deck** to start the deck tool."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/session/running", "equals": "deck"}},
+    {"plan": [8, 1], "say": "Click the first corner of the deck outside the south wall."},
+    {"plan": [16, 1], "say": "Click the second corner."},
+    {"plan": [16, 5], "say": "Click the third corner at the house wall."},
+    {"plan": [8, 5], "say": "Click the fourth corner at the house wall."},
+    {"text": "Close", "say": "Type **Close** to finish the deck outline."},
+    {"key": "Enter", "say": "Press Enter to confirm."},
+    {"key": "Escape"},
     {"run": "arch.inspect", "params": {"decks": true}},
     {"expect": {"at": "/reply/decks", "len": 1}},
-    {"run": "railing", "params": {"path": [[8,1],[16,1]], "height": 0.9}, "say": "Add a railing along the outer edge of the deck.", "gap": "The Railing tool's interactive mode does not reliably create the railing from clicks; use the command instead."},
-    {"shot": "railing-added", "caption": "A railing is added along the outer edge of the deck."},
+    {"shot": "deck-created", "caption": "The deck is created outside the south wall."},
+    {"label": "Railing", "say": "In the Stairs and Railings group, click **Railing** to start the railing tool."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/session/running", "equals": "railing"}},
+    {"plan": [8, 1], "say": "Click the start of the railing path along the outer edge."},
+    {"plan": [16, 1], "say": "Click the end of the railing path."},
+    {"key": "Enter", "say": "Press Enter to finish the railing."},
+    {"key": "Escape"},
     {"run": "arch.inspect", "params": {"railings": true}},
-    {"expect": {"at": "/reply/railings", "len": 1}}
+    {"expect": {"at": "/reply/railings", "len": 1}},
+    {"shot": "railing-added", "caption": "A railing is added along the outer edge of the deck."}
   ]
 }
