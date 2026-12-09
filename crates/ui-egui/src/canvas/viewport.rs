@@ -146,6 +146,7 @@ pub(super) fn ensure_vp_content(app: &mut CadApp, xf_paper: &Xf, ctx: &egui::Con
         c.view = view;
         c.twist = vp.view_twist();
         c.area = area;
+        c.moved_at = crate::now_ms();
         c.builds = c.builds.wrapping_add(1);
         app.canvas.build_ms = crate::now_ms() - t0;
     }
