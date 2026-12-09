@@ -1,6 +1,6 @@
 {
   "title": "Stairs",
-  "summary": "With a second level in setup, draw a straight stair up from the ground floor by clicking its start and end with the Stair tool, then read the riser and tread the program worked out.",
+  "summary": "With a second level in setup, draw a straight stair up from the ground floor with the Stair tool: click its start, answer the command line for direction and levels, then read the riser and tread the program worked out.",
   "reference": "Chief Architect X18 Reference Manual: Stairs, Ramps and Landings (CHIEF-REFERENCE.md sections 3 phase 5 and 7.1)",
   "start": "An 8 m square house with four exterior walls, and a second level stacked above the ground floor.",
   "launch": "none",
@@ -17,14 +17,20 @@
     {"label": "Stair", "say": "In the Stairs and Railings group of the tool set, click **Stair**. The command line now asks for the start of the stair."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "equals": "stair"}},
-    {"plan": [9, 8], "say": "Click inside the house, near the west wall, where the bottom step goes."},
-    {"plan": [13, 8], "say": "Click 4 m to the right, where the stair ends at the upper floor."},
+    {"plan": [9, 8], "say": "Click inside the house, near the west wall, where the bottom step goes. A second click in the plan is not taken as the end: the rest is asked at the command line."},
+    {"click": [500, 845], "say": "Click the command line to type into it."},
+    {"text": "0", "say": "Type 0 for the direction: the stair climbs toward the east."},
+    {"key": "Enter"},
+    {"key": "Enter", "say": "Press Enter again to keep the default width."},
+    {"text": "0", "say": "Type 0 for the level the stair starts on, the ground floor."},
+    {"key": "Enter"},
+    {"text": "1", "say": "Type 1 for the level it reaches, the second floor."},
+    {"key": "Enter"},
     {"shot": "stair-drawn", "caption": "The stair drawn in the plan with its treads and the UP arrow."},
-    {"key": "Escape"},
     {"run": "arch.inspect", "params": {"stairs": true}},
     {"expect": {"at": "/reply/stairs", "len": 1}},
     {"expect": {"at": "/reply/stairs/0/risers", "min": 10}},
     {"shot": "stair-numbers", "caption": "The stair is in place; its riser and tread are read from the list."}
   ],
-  "notes": "Level is added in setup because the Level tool has no interactive mode."
+  "notes": "Level is added in setup because the Level tool has no interactive mode. The Stair tool takes only its start as a click; direction, width and the two levels are typed at the command line."
 }
