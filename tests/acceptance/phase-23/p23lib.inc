@@ -20,6 +20,9 @@
 #     {"click": [x, y]}                         primary click at a window point ("button": "secondary" for the other)
 #     {"key": "Escape"}                         press and release a key (egui key name)
 #     {"label": "New Home Plan"}                click the one widget with this accessible label (error when none or several)
+#       "index": n                              (phase 24) with several widgets of that label, click the n-th (0 first)
+#     {"plan": [x, y]}                          (phase 24) click the plan at a drawing point, placed with ui.inspect's canvasRect and view
+#     {"text": "2.4"}                           (phase 24) type text into whatever has the keyboard
 #     {"shot": "name.png"}                      the window as an 8-bit RGBA PNG in CADCRAFT_UI_OUT (needs render)
 #     {"restart": true}                         write the workspace file as the native app does on exit, drop the app,
 #                                               start again from that file (same host, launch "none")

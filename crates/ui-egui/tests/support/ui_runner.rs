@@ -169,16 +169,58 @@ pub fn key(h: &mut App, name: &str) -> Result<Value, String> {
     Ok(json!({}))
 }
 
-fn label(h: &mut App, text: &str) -> Result<Value, String> {
+fn label(h: &mut App, text: &str, index: Option<usize>) -> Result<Value, String> {
     let nodes: Vec<_> = h.query_all_by_label(text).collect();
-    match nodes.len() {
-        1 => {
+    match (nodes.len(), index) {
+        (0, _) => Err(format!("no widget is labelled {text:?}")),
+        (n, Some(i)) if i >= n => Err(format!("{n} widgets are labelled {text:?}, so \"index\" must be under {n}")),
+        (_, Some(i)) => {
+            nodes[i].click();
+            Ok(json!({}))
+        }
+        (1, None) => {
             nodes[0].click();
             Ok(json!({}))
         }
-        0 => Err(format!("no widget is labelled {text:?}")),
-        n => Err(format!("{n} widgets are labelled {text:?}")),
+        (n, None) => Err(format!("{n} widgets are labelled {text:?}")),
     }
+}
+
+/// Types `text` into whatever has the keyboard, as one text event.
+fn type_text(h: &mut App, text: &str) -> Result<Value, String> {
+    h.event(Event::Text(text.to_owned()));
+    h.run_steps(1);
+    Ok(json!({}))
+}
+
+/// The window point of the drawing point `[x, y]`, from the plan's rect and view in `ui.inspect`.
+fn plan_point(h: &mut App, v: Option<&Value>) -> Result<egui::Pos2, String> {
+    let world = point(v).map_err(|e| e.replace("click", "plan"))?;
+    let seen = control_call(h, "ui.inspect", json!({}));
+    let reply = &seen["reply"];
+    let num = |v: &Value| v.as_f64().filter(|x| x.is_finite());
+    let rect: Vec<f64> = reply["canvasRect"].as_array().map(|a| a.iter().filter_map(num).collect()).unwrap_or_default();
+    let centre: Vec<f64> = reply["view"]["center"].as_array().map(|a| a.iter().filter_map(num).collect()).unwrap_or_default();
+    let height = num(&reply["view"]["height"]).filter(|h| *h > 0.0);
+    let (Some(height), 4, 2) = (height, rect.len(), centre.len()) else {
+        return Err("plan needs an open drawing and a drawn plan panel".into());
+    };
+    let scale = rect[3] / height;
+    let x = rect[0] + rect[2] / 2.0 + (f64::from(world.x) - centre[0]) * scale;
+    let y = rect[1] + rect[3] / 2.0 - (f64::from(world.y) - centre[1]) * scale;
+    if x < rect[0] || x > rect[0] + rect[2] || y < rect[1] || y > rect[1] + rect[3] {
+        return Err(format!("the drawing point [{}, {}] is outside the plan panel at this zoom", world.x, world.y));
+    }
+    Ok(pos2(x as f32, y as f32))
+}
+
+/// Clicks the plan at a drawing point.
+fn plan_click(h: &mut App, step: &Value) -> Result<Value, String> {
+    let at = plan_point(h, step.get("plan"))?;
+    let mut as_click = step.clone();
+    as_click["click"] = json!([at.x, at.y]);
+    click(h, &as_click)?;
+    Ok(json!({"at": [at.x, at.y]}))
 }
 
 fn shot(h: &mut App, name: &str, out: Option<&std::path::Path>, render: bool) -> Result<Value, String> {
@@ -244,7 +286,12 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                 } else if let Some(name) = text("key") {
                     answer(key(&mut h, &name))
                 } else if let Some(name) = text("label") {
-                    answer(label(&mut h, &name))
+                    let index = map.get("index").and_then(Value::as_u64).map(|i| i as usize);
+                    answer(label(&mut h, &name, index))
+                } else if map.contains_key("plan") {
+                    answer(plan_click(&mut h, step))
+                } else if let Some(typed) = text("text") {
+                    answer(type_text(&mut h, &typed))
                 } else if let Some(name) = text("shot") {
                     answer(shot(&mut h, &name, out, render))
                 } else if map.contains_key("restart") {
