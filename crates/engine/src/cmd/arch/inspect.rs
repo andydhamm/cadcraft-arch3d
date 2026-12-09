@@ -124,6 +124,8 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         obj.insert("kind".to_string(), json!(w.wall_type.to_string()));
         obj.insert("level".to_string(), json!(w.base_level));
         if walls_flag {
+            let roof = if w.roof_directive == cadcraft_doc::arch::RoofDirective::Gable { "gable" } else { "hip" };
+            obj.insert("roof".to_string(), json!(roof));
             obj.insert("topLevel".to_string(), w.top_level.map(|idx| json!(idx)).unwrap_or(Value::Null));
             let span_valid = w.top_level.map_or(true, |idx| (idx as usize) < d.arch.levels.len());
             if span_valid {
@@ -5981,5 +5983,22 @@ mod tests {
                 assert!(px.is_finite() && py.is_finite(), "layer vertex must be finite: ({px}, {py})");
             }
         }
+    }
+
+    #[test]
+    fn arch_inspect_walls_report_their_roof_directive() {
+        let mut s = Session::new();
+        exec(
+            &mut s,
+            "wall",
+            &json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true }),
+        );
+        let v = exec(&mut s, "arch.inspect", &json!({ "walls": true }));
+        let id = v["walls"][0]["id"].as_str().unwrap_or_default().to_string();
+        assert!(v["walls"].as_array().unwrap().iter().all(|w| w["roof"] == "hip"));
+        exec(&mut s, "wall.gable", &json!({ "wall": id, "gable": true }));
+        let v = exec(&mut s, "arch.inspect", &json!({ "walls": true }));
+        assert_eq!(v["walls"][0]["roof"], "gable");
+        assert_eq!(v["walls"][1]["roof"], "hip");
     }
 }

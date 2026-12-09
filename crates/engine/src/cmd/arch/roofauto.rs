@@ -13,7 +13,28 @@ use serde_json::{Value, json};
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec::new("roofauto", "Roof Automatic", run_roofauto).menu(&["Architecture", "Roof and Ceilings", "Roof", "Automatic"]).alias(&["ra"]).params(
         "{pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, level?, walls?: [{wall, directive, pitch?, overhang?, eaveHeight?}]}",
-    )]
+    ),
+    CommandSpec::new("wall.gable", "Gable End", run_wall_gable)
+        .menu(&["Architecture", "Roof and Ceilings", "Gable End"])
+        .params("{wall: \"w1\", gable: bool}")]
+}
+
+/// Run `wall.gable`: set one wall's roof directive and rebuild the automatic roofs with it.
+fn run_wall_gable(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "wall.gable";
+    let obj = p.as_object().ok_or_else(|| bad(cmd, "parameters must be an object"))?;
+    if let Some(k) = obj.keys().find(|k| !matches!(k.as_str(), "wall" | "gable")) {
+        return Err(bad(cmd, format!("unknown parameter `{k}`")));
+    }
+    let id_str = obj.get("wall").and_then(Value::as_str).ok_or_else(|| bad(cmd, "`wall` must be a wall id such as `w1`"))?;
+    let id = id_str.parse::<ArchId>().map_err(|_| bad(cmd, format!("invalid wall id `{id_str}`")))?;
+    let gable = obj.get("gable").and_then(Value::as_bool).ok_or_else(|| bad(cmd, "`gable` must be true or false"))?;
+    let mut doc = s.doc_mut()?;
+    let wall = doc.arch.walls.iter_mut().find(|w| w.id == id).ok_or_else(|| bad(cmd, format!("wall `{id_str}` not found")))?;
+    wall.roof_directive = if gable { RoofDirective::Gable } else { RoofDirective::Hip };
+    let rebuilt = refresh_auto_roofs(&mut doc);
+    doc.touch_arch();
+    Ok(json!({"wall": cadcraft_doc::arch::wall_label(id), "roof": if gable { "gable" } else { "hip" }, "roofsRebuilt": rebuilt}))
 }
 
 /// Run the `roofauto` command from JSON parameters.
@@ -218,6 +239,79 @@ mod tests {
         d.arch.levels.push(Level { name: "ground".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
         d.touch_arch();
         s
+    }
+
+    fn rect_session() -> Session {
+        let mut s = new_session_with_level();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true}))
+            .unwrap();
+        s
+    }
+
+    fn wall_ids(s: &Session) -> Vec<String> {
+        s.doc().unwrap().arch.walls.iter().map(|w| cadcraft_doc::arch::wall_label(w.id)).collect()
+    }
+
+    #[test]
+    fn wall_gable_sets_and_clears_the_directive() {
+        let mut s = rect_session();
+        let id = wall_ids(&s)[0].clone();
+        let r = s.execute("wall.gable", &json!({"wall": id, "gable": true})).unwrap();
+        assert_eq!(r["roof"], "gable");
+        assert_eq!(r["wall"], id.as_str());
+        assert_eq!(s.doc().unwrap().arch.walls[0].roof_directive, RoofDirective::Gable);
+        let r = s.execute("wall.gable", &json!({"wall": id, "gable": false})).unwrap();
+        assert_eq!(r["roof"], "hip");
+        assert_eq!(s.doc().unwrap().arch.walls[0].roof_directive, RoofDirective::Hip);
+    }
+
+    #[test]
+    fn wall_gable_rebuilds_an_automatic_roof() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+        let before = s.doc().unwrap().arch.roofs[0].planes.len();
+        let ids = wall_ids(&s);
+        let mut n = 0;
+        for i in [0usize, 2] {
+            let r = s.execute("wall.gable", &json!({"wall": ids[i], "gable": true})).unwrap();
+            n = r["roofsRebuilt"].as_u64().unwrap();
+        }
+        assert_eq!(n, 1);
+        assert!(s.doc().unwrap().arch.roofs[0].planes.len() < before);
+    }
+
+    #[test]
+    fn wall_gable_rejects_hostile_input() {
+        let mut s = rect_session();
+        for p in [
+            json!({}),
+            json!({"wall": "w1"}),
+            json!({"gable": true}),
+            json!({"wall": "w1", "gable": "yes"}),
+            json!({"wall": "w1", "gable": 1}),
+            json!({"wall": "w999", "gable": true}),
+            json!({"wall": "zzz", "gable": true}),
+            json!({"wall": 5, "gable": true}),
+            json!({"wall": "w1", "gable": true, "junk": 1}),
+            json!([1, 2]),
+            json!(null),
+        ] {
+            assert!(s.execute("wall.gable", &p).is_err(), "{p}");
+        }
+    }
+
+    #[test]
+    fn roofauto_without_walls_uses_stored_directives() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+        assert_eq!(s.doc().unwrap().arch.roofs[0].planes.len(), 4);
+        let ids = wall_ids(&s);
+        for i in [0usize, 2] {
+            s.execute("wall.gable", &json!({"wall": ids[i], "gable": true})).unwrap();
+        }
+        s.doc_mut().unwrap().arch.roofs.clear();
+        let r = s.execute("roofauto", &json!({})).unwrap();
+        assert_eq!(r["planes"], 2);
     }
 
     #[test]

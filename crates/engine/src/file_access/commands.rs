@@ -214,6 +214,7 @@ pub const NO_FILES: &[&str] = &[
     "viewsheet",
     "walkthrough",
     "wall",
+    "wall.gable",
     "wall.split",
     "window",
     "railing",
