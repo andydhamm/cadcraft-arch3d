@@ -1,18 +1,23 @@
 //! Backsplash commands (phase 18): `backsplash`, `backsplash.edit`, `backsplash.delete`, and the
 //! `{"backsplashes": true}` inspect rows. A backsplash is data (a counter or wall to follow, a
 //! height, a thickness); its segments are recomputed from the model by `cadcraft_arch::backsplash`.
+//! Interactively `backsplash` is one click on a counter and one Enter, finished through the JSON form.
 
 use cadcraft_arch::backsplash::segments;
-use cadcraft_arch::countertop;
+use cadcraft_arch::countertop::{self, CounterKey};
 use cadcraft_arch::paint::effective_material;
+use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::{
     ArchId, ArchModel, Backsplash, CabinetKind, CounterRef, MAX_BACKSPLASHES, MaterialRef, Paint, Surface, backsplash_handle, backsplash_label,
     cabinet_label, countertop_label, handle_json, wall_label,
 };
+use cadcraft_geom::{PolyVertex, Vec2};
 use serde_json::{Map, Value, json};
 
+use crate::cmd::helpers::lwpoly;
 use crate::cmd::{CommandSpec, bad, str_param};
-use crate::{Result, Session};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
+use crate::{EngineError, Result, Session};
 
 /// Longest material key accepted.
 const MAX_MATERIAL_KEY: usize = 128;
@@ -24,7 +29,8 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("backsplash", "Backsplash", run_backsplash)
             .menu(&["Architecture", "Kitchen and Bath", "Backsplash"])
-            .params("{run: \"cb0\" | \"ct0\"} | {wall: \"w0\", level?: name|index}, plus height?: 0.45 (0.05..2), top?: \"ceiling\", material?: key"),
+            .params("{run: \"cb0\" | \"ct0\"} | {wall: \"w0\", level?: name|index}, plus height?: 0.45 (0.05..2), top?: \"ceiling\", material?: key")
+            .interactive(|_| Ok(Box::new(BacksplashM::default()))),
         CommandSpec::new("backsplash.edit", "Edit Backsplash", run_edit)
             .menu(&["Architecture", "Kitchen and Bath", "Edit Backsplash"])
             .params("{id: \"bs0\", height?: m, top?: \"ceiling\" | \"auto\", material?: key | null}"),
@@ -141,6 +147,192 @@ fn run_backsplash(s: &mut Session, p: &Value) -> Result<Value> {
     doc.ensure_layer(&layer);
     doc.touch_arch();
     Ok(json!({ "backsplash": backsplash_label(id), "handle": handle_json(backsplash_handle(id)), "segments": n }))
+}
+
+/// The keywords of the interactive tool.
+const KEYWORDS: [&str; 2] = ["Height", "Material"];
+/// The keyword of the height prompt that runs the backsplash up to the ceiling.
+const CEILING: &str = "Ceiling";
+const NO_COUNTER: &str = "No counter there: click on a countertop or a cabinet with one.";
+
+/// An engine refusal as a re-prompt message (no `invalid parameters for` lead).
+fn retry(e: EngineError) -> EngineError {
+    match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    }
+}
+
+/// Even-odd point in polygon.
+fn inside(p: Vec2, ring: &[Vec2]) -> bool {
+    let mut hit = false;
+    for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            hit = !hit;
+        }
+    }
+    hit
+}
+
+/// The counter under the plan point `p` on the shown level (the lowest level when none is chosen).
+fn counter_at(model: &ArchModel, p: Vec2) -> Option<CounterRef> {
+    countertop::outlines(model)
+        .into_iter()
+        .filter(|o| model.plan_level.is_none_or(|l| o.level == l) && inside(p, &o.ring))
+        .min_by_key(|o| o.level)
+        .and_then(|o| match o.key? {
+            CounterKey::Auto(id) => Some(CounterRef::Cabinet(id)),
+            CounterKey::Custom(id) => Some(CounterRef::Countertop(id)),
+        })
+}
+
+/// What the tool is asking for besides the counter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asking {
+    Height,
+    Material,
+}
+
+/// The interactive `backsplash` tool: a click on a counter, optional keywords, Enter.
+#[derive(Default)]
+struct BacksplashM {
+    click: Option<Vec2>,
+    height: Option<f64>,
+    to_ceiling: bool,
+    material: Option<String>,
+    asking: Option<Asking>,
+}
+
+impl BacksplashM {
+    fn make(&self, s: &mut Session) -> Result<Step> {
+        let Some(pt) = self.click else {
+            return Err(EngineError::Other("Click a countertop first.".into()));
+        };
+        let counter = counter_at(&s.doc()?.arch, pt).ok_or_else(|| EngineError::Other(NO_COUNTER.into()))?;
+        let run = match counter {
+            CounterRef::Cabinet(id) => cabinet_label(id),
+            CounterRef::Countertop(id) => countertop_label(id),
+        };
+        let mut params = Map::new();
+        params.insert("run".into(), json!(run));
+        if let Some(h) = self.height {
+            params.insert("height".into(), json!(h));
+        }
+        if self.to_ceiling {
+            params.insert("top".into(), json!("ceiling"));
+        }
+        if let Some(m) = &self.material {
+            params.insert("material".into(), json!(m));
+        }
+        s.execute("backsplash", &Value::Object(params)).map(|_| Step::Done).map_err(retry)
+    }
+
+    /// Take the answer to the height or material prompt.
+    fn answer(&mut self, which: Asking, text: &str) -> Result<Step> {
+        const CMD: &str = "backsplash";
+        let text = text.trim();
+        match which {
+            Asking::Height => {
+                if Prompt::new("", Accept::TEXT).kw(&[CEILING]).match_keyword(text).is_some() {
+                    self.to_ceiling = true;
+                    self.height = None;
+                } else {
+                    let h = text.parse::<f64>().ok().map_or(Value::Null, |h| json!(h));
+                    self.height = Some(parse_height(CMD, &h).map_err(retry)?);
+                    self.to_ceiling = false;
+                }
+            }
+            Asking::Material => {
+                parse_material(CMD, &json!(text)).map_err(retry)?;
+                self.material = Some(text.to_string());
+            }
+        }
+        self.asking = None;
+        Ok(Step::Continue)
+    }
+}
+
+impl Interactive for BacksplashM {
+    fn name(&self) -> &'static str {
+        "backsplash"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        match self.asking {
+            Some(Asking::Height) => {
+                let current = match (self.to_ceiling, self.height) {
+                    (true, _) => CEILING.to_string(),
+                    (false, h) => h.unwrap_or(Backsplash::default().height).to_string(),
+                };
+                Prompt::new("Specify backsplash height", Accept::NUMBER).kw(&[CEILING]).default(current)
+            }
+            Some(Asking::Material) => {
+                let p = Prompt::new("Enter backsplash material", Accept::TEXT);
+                match &self.material {
+                    Some(m) => p.default(m.clone()),
+                    None => p,
+                }
+            }
+            None if self.click.is_none() => Prompt::new("Select a countertop", Accept::POINT).kw(&KEYWORDS),
+            None => Prompt::new("Press Enter to make the backsplash, or click another countertop", Accept::POINT).kw(&KEYWORDS),
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        if let Some(which) = self.asking {
+            return match i {
+                Input::Cancel => Ok(Step::Cancel),
+                Input::Enter => {
+                    self.asking = None;
+                    Ok(Step::Continue)
+                }
+                Input::Text(t) | Input::Keyword(t) => self.answer(which, &t),
+                _ => Ok(Step::Continue),
+            };
+        }
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Point(pt) => {
+                if counter_at(&s.doc()?.arch, pt).is_none() {
+                    return Err(EngineError::Other(NO_COUNTER.into()));
+                }
+                self.click = Some(pt);
+                Ok(Step::Continue)
+            }
+            Input::Enter => self.make(s),
+            Input::Keyword(t) | Input::Text(t) => {
+                match Prompt::new("", Accept::TEXT).kw(&KEYWORDS).match_keyword(&t).as_deref() {
+                    Some("Height") => self.asking = Some(Asking::Height),
+                    Some("Material") => self.asking = Some(Asking::Material),
+                    _ if t.trim().is_empty() => return self.make(s),
+                    _ => return Err(EngineError::Other("Click a countertop or choose Height or Material.".into())),
+                }
+                Ok(Step::Continue)
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
+
+    fn preview(&self, s: &Session, cursor: Vec2) -> Vec<EntityKind> {
+        let Ok(d) = s.doc() else { return Vec::new() };
+        let Some(counter) = counter_at(&d.arch, cursor).or_else(|| self.click.and_then(|p| counter_at(&d.arch, p))) else {
+            return Vec::new();
+        };
+        let level = match counter {
+            CounterRef::Cabinet(id) => d.arch.cabinets.iter().find(|c| c.id == id).map(|c| c.level),
+            CounterRef::Countertop(id) => d.arch.countertop(id).map(|c| c.level),
+        };
+        let b = Backsplash { counter: Some(counter), level: level.unwrap_or(0), ..Default::default() };
+        segments(&d.arch, &b)
+            .iter()
+            .map(|g| {
+                // The room lies to the left of `a -> b`.
+                let along = g.b - g.a;
+                let out = along.perp() * (b.thickness / along.len().max(f64::EPSILON));
+                lwpoly([g.a, g.b, g.b + out, g.a + out].into_iter().map(PolyVertex::new).collect(), true)
+            })
+            .collect()
+    }
 }
 
 fn parse_bs_id(cmd: &str, model: &ArchModel, p: &Value) -> Result<ArchId> {
@@ -284,6 +476,84 @@ mod tests {
 
     fn inspect(s: &mut Session) -> Value {
         s.execute("arch.inspect", &json!({ "backsplashes": true, "cabinets": true })).unwrap()
+    }
+
+    fn click(s: &mut Session, x: f64, y: f64) {
+        s.input(Input::Point(Vec2::new(x, y))).unwrap();
+    }
+
+    fn message(s: &Session) -> String {
+        s.current_prompt().map(|p| p.message).unwrap_or_default()
+    }
+
+    #[test]
+    fn backsplash_tool_follows_the_clicked_counter() {
+        let mut s = kitchen();
+        s.start("backsplash").unwrap();
+        click(&mut s, 1.5, 0.3);
+        assert!(s.doc().unwrap().arch.backsplashes.is_empty(), "the click alone makes nothing");
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none(), "done");
+        s.undo().unwrap();
+        assert!(s.doc().unwrap().arch.backsplashes.is_empty(), "one undo takes it back");
+        s.start("backsplash").unwrap();
+        click(&mut s, 1.5, 0.3);
+        s.input(Input::Enter).unwrap();
+        let b = s.doc().unwrap().arch.backsplashes[0].clone();
+        assert!(matches!(b.counter, Some(CounterRef::Cabinet(_))));
+        assert_eq!((b.height, b.to_ceiling), (Backsplash::default().height, false));
+        // A detached (custom) countertop is followed by its own id.
+        let mut s = kitchen();
+        s.execute("countertop.detach", &json!({ "run": "cb0" })).unwrap();
+        s.start("backsplash").unwrap();
+        click(&mut s, 1.5, 0.3);
+        s.input(Input::Enter).unwrap();
+        assert_eq!(inspect(&mut s)["backsplashes"][0]["counter"], "ct0");
+        assert!(s.execute("backsplash", &json!({})).is_err(), "no params is still refused");
+    }
+
+    #[test]
+    fn backsplash_tool_keywords_set_height_and_material() {
+        let mut s = kitchen();
+        s.start("backsplash").unwrap();
+        click(&mut s, 1.5, 0.3);
+        s.input(Input::Keyword("Height".into())).unwrap();
+        let _ = s.input(Input::Text("9".into()));
+        assert!(message(&s).contains("height"), "a height out of range asks again");
+        s.input(Input::Text("0.3".into())).unwrap();
+        s.input(Input::Keyword("Material".into())).unwrap();
+        s.input(Input::Text("material-marble".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let v = inspect(&mut s);
+        assert!(near(&v["backsplashes"][0]["height"], 0.3));
+        assert_eq!(v["backsplashes"][0]["material"], "item:material-marble");
+        s.start("backsplash").unwrap();
+        s.input(Input::Keyword("Height".into())).unwrap();
+        s.input(Input::Keyword("Ceiling".into())).unwrap();
+        click(&mut s, 1.5, 0.3);
+        s.input(Input::Enter).unwrap();
+        assert_eq!(inspect(&mut s)["backsplashes"][1]["toCeiling"], true);
+    }
+
+    #[test]
+    fn backsplash_tool_reprompts_away_from_counters() {
+        let mut s = kitchen();
+        let n = undo_len(&s);
+        s.start("backsplash").unwrap();
+        let _ = s.input(Input::Point(Vec2::new(4.0, 3.0)));
+        let _ = s.input(Input::Enter);
+        assert!(message(&s).contains("countertop"), "still asking for a counter");
+        assert!(s.doc().unwrap().arch.backsplashes.is_empty());
+        let _ = s.input(Input::Cancel);
+        assert!(s.current_prompt().is_none());
+        assert_eq!(undo_len(&s), n, "Escape leaves nothing");
+        // A refusal (no wall behind the counter) keeps the tool at its prompt.
+        s.doc_mut().unwrap().arch.walls.clear();
+        s.start("backsplash").unwrap();
+        click(&mut s, 1.5, 0.3);
+        let _ = s.input(Input::Enter);
+        assert!(s.current_prompt().is_some(), "refusal is a re-prompt");
+        assert!(s.doc().unwrap().arch.backsplashes.is_empty());
     }
 
     #[test]
