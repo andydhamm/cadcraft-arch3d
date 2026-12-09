@@ -571,22 +571,22 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
         // Ellipsis and a tooltip keep either value readable without covering layout tabs.
         let message = app.status.as_ref().filter(|(_, at)| crate::now_ms() - at < 5000.0).map(|(message, _)| message);
         let readout = message.cloned().or(coord);
-        if let Some(text) = readout {
-            let left = x + 8.0;
-            let width = (coord_right - left).max(0.0);
-            if width > 4.0 {
+        let left = x + 8.0;
+        let width = (coord_right - left).max(0.0);
+        if width > 4.0 {
+            let rect = Rect::from_min_max(pos2(left, r.top()), pos2(coord_right, r.bottom()));
+            if let Some(text) = readout {
                 let color = if message.is_some() { t.warn } else { t.text };
                 let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), crate::theme::body(), color);
                 job.wrap.max_width = width;
                 job.wrap.max_rows = 1;
                 job.wrap.break_anywhere = true;
                 let galley = p.layout_job(job);
-                let rect = Rect::from_min_max(pos2(left, r.top()), pos2(coord_right, r.bottom()));
                 let text_x = if message.is_some() { left } else { coord_right - galley.size().x };
                 p.with_clip_rect(rect).galley(pos2(text_x, r.center().y - galley.size().y / 2.0), galley, color);
                 ui.interact(rect, ui.scope_id().with("status_readout"), Sense::hover()).on_hover_text(text);
-                items.push(("coordinates".into(), rect));
             }
+            items.push(("coordinates".into(), rect));
         }
         draw_status_toggles(app, ui, &p, t, toggles, (r, rx, size));
         STATUS_ITEMS.with(|cell| *cell.borrow_mut() = items);
