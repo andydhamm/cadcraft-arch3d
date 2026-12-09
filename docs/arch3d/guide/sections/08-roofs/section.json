@@ -31,7 +31,7 @@
     {"label": "Roof Plane", "say": "In the Roof and Ceilings group, click **Roof Plane**."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "exists": false}},
-    {"run": "roofplane", "params": {"points": [[10, 10], [14, 10], [14, 12], [10, 12]], "pitchRise": 6, "pitchRun": 12, "base": 0},
+    {"run": "roofplane", "params": {"points": [[10, 10], [14, 10], [14, 12], [10, 12]], "pitchRise": 6, "pitchRun": 12, "base": [[10, 10], [14, 10]]},
      "say": "Add a hand-placed roof plane with the roof plane command.",
      "gap": "The Roof Plane tool has no interactive mode: clicking it only reports invalid parameters."},
     {"run": "arch.inspect", "params": {"roofs": true}},
