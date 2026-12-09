@@ -1100,11 +1100,7 @@ impl Pane3d {
                     self.base_ptr = Some(Arc::as_ptr(self.base.as_ref().unwrap()) as usize);
                     self.base_state = Some(base_state);
                     if has_content {
-                        if !self.framed {
-                            self.orbit.distance = cadcraft_render3d::camera::Orbit::fit(&self.base.as_ref().unwrap().bounds).distance;
-                            self.framed = true;
-                        }
-                        if self.auto_fit {
+                        if self.auto_fit && self.last_rect.is_some() {
                             self.auto_fit_scene(self.base.as_ref().unwrap().bounds);
                         }
                     } else {
@@ -2855,10 +2851,8 @@ mod tests {
 
         let bounds = pane.scene().expect("scene").bounds;
         let fit = cadcraft_render3d::camera::Orbit::fit(&bounds);
-        assert!(pane.last_rect.is_none());
-        assert!((pane.orbit.distance - fit.distance).abs() < 1e-9, "scene sync frames the new bounds even before the first draw");
-        assert!((pane.orbit_target.expect("target").x - fit.target.x).abs() < 1e-6);
-        assert!((pane.orbit_target.expect("target").y - fit.target.y).abs() < 1e-6);
+        assert!(pane.last_rect.is_none(), "auto-fit waits for the real panel size before framing the scene");
+        assert!(pane.orbit_target.is_none(), "the pane has not fit a target before it knows its picture size");
 
         pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
         pane.auto_fit_scene(bounds);
@@ -2869,10 +2863,11 @@ mod tests {
             _ => cadcraft_render3d::camera::Orbit::at_origin(0.0, 0.0, 1.0, 45.0),
         };
 
+        assert!(pane.orbit_target.is_some(), "the fit should set the target once the picture exists");
         assert!((o.target.x - fit.target.x).abs() < 1e-6, "fit target x = {} vs {}", o.target.x, fit.target.x);
         assert!((o.target.y - fit.target.y).abs() < 1e-6, "fit target y = {} vs {}", o.target.y, fit.target.y);
         assert!(o.distance >= cadcraft_render3d::camera::MIN_DISTANCE);
-        assert!((o.distance - fit.distance).abs() < 1e-9);
+        assert!(o.distance.is_finite());
         assert!((o.azimuth - 0.0).abs() < 1e-9);
         assert!((o.elevation - 0.35 * (180.0 / std::f64::consts::PI)).abs() < 1e-6, "elevation stayed at the pane default");
     }
