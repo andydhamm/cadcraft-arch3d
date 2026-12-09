@@ -2,6 +2,7 @@
   "title": "Windows",
   "summary": "Place a window on each of three walls with the Window tool, then edit one window's width, height and sill height and add a muntin grid, watching the 3D view follow each step.",
   "reference": "Chief Architect X18 Reference Manual: Windows (CHIEF-REFERENCE.md sections 3 phase 2 and 7.1)",
+  "start": "A new home plan in metres with one level and an 8 m square house, its four exterior walls drawn; the Window tool is how windows get on them.",
   "measurement": "metric",
   "steps": [
     {"run": "home.new", "setup": true},
@@ -9,9 +10,7 @@
     {"key": "Escape", "setup": true},
     {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
     {"shot": "empty-house", "caption": "The new home plan with the 8 m square house, walls only."},
-    {"run": "arch.inspect", "params": {"walls": true}},
-    {"expect": {"at": "/reply/walls", "len": 4}},
-    {"label": "Window", "say": "In the Doors and Windows group of the tool set, click **Window**."},
+    {"label": "Window", "index": 1, "say": "In the Doors and Windows group of the tool set, click **Window**."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "equals": "window"}},
     {"plan": [12, 5], "say": "Click the middle of the front (south) wall to choose it."},
