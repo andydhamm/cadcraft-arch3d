@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::Session;
 use crate::cmd::{Result, bad, f64_or, points_param};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 
 /// Height of the wall sitting under the eave `base` segment.
 ///
@@ -399,12 +400,209 @@ pub fn run_roofplane(s: &mut Session, p: &Value) -> Result<Value> {
     create_roof_plane(s, points, (base_0, base_1), pitch_rise, pitch_run, thickness, fascia, soffit, level)
 }
 
+/// Where the Roof Plane tool is in its prompts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// First eave point.
+    First,
+    /// Second eave point.
+    Second,
+    /// The side the plane rises to (clicked), with the options.
+    Side,
+    /// A typed pitch (rise per 12 of run).
+    Pitch,
+    /// A typed overhang (metres).
+    Overhang,
+}
+
+/// Interactive `roofplane` machine: two clicks give the eave, a third says which side the
+/// plane rises to (its distance from the eave is the run); pitch and overhang default and are
+/// keywords; Enter makes the plane through the JSON `roofplane` command.
+pub struct RoofPlaneM {
+    stage: Stage,
+    a: Option<Vec2>,
+    b: Option<Vec2>,
+    side: Option<Vec2>,
+    rise: f64,
+    overhang: f64,
+}
+
+impl Default for RoofPlaneM {
+    fn default() -> Self {
+        Self { stage: Stage::First, a: None, b: None, side: None, rise: 6.0, overhang: 0.0 }
+    }
+}
+
+/// An engine refusal as a re-prompt message (no `invalid parameters for …` lead).
+fn retry(e: crate::EngineError) -> crate::EngineError {
+    match e {
+        crate::EngineError::BadParams { msg, .. } => crate::EngineError::Other(msg),
+        other => other,
+    }
+}
+
+impl RoofPlaneM {
+    /// The plane's ring and eave for a third point `c`: `Some((ring, base))` when `c` lies off
+    /// the eave line. The ring is the eave pushed `overhang` outward, then `run` toward `c`.
+    fn outline(&self, c: Vec2) -> Option<(Vec<Vec2>, (Vec2, Vec2))> {
+        let (a, b) = (self.a?, self.b?);
+        let ab = b - a;
+        let len = ab.len();
+        if !(len > 1e-9) || !c.is_finite() {
+            return None;
+        }
+        let dir = ab * (1.0 / len);
+        let n = Vec2::new(-dir.y, dir.x);
+        let d = (c - a).dot(n);
+        if !(d.abs() > 1e-6) {
+            return None;
+        }
+        let n = if d < 0.0 { n * -1.0 } else { n };
+        let run = d.abs();
+        let (ea, eb) = (a - n * self.overhang, b - n * self.overhang);
+        Some((vec![ea, eb, b + n * run, a + n * run], (ea, eb)))
+    }
+
+    /// The JSON parameters of the plane for the third point `c`.
+    fn build_params(&self, c: Vec2) -> Option<Value> {
+        let (ring, (ea, eb)) = self.outline(c)?;
+        let points: Vec<Value> = ring.iter().map(|p| serde_json::json!([p.x, p.y])).collect();
+        Some(serde_json::json!({
+            "points": points,
+            "base": [ea.x, ea.y, eb.x, eb.y],
+            "pitchRise": self.rise,
+            "pitchRun": 12.0,
+        }))
+    }
+
+    fn keyword(&mut self, k: &str) {
+        self.stage = if k == "Overhang" { Stage::Overhang } else { Stage::Pitch };
+    }
+}
+
+impl Interactive for RoofPlaneM {
+    fn name(&self) -> &'static str {
+        "roofplane"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        match self.stage {
+            Stage::First => Prompt::new("Specify first eave point", Accept::POINT),
+            Stage::Second => {
+                let mut p = Prompt::new("Specify second eave point", Accept::POINT);
+                p.base = self.a;
+                p
+            }
+            Stage::Side => {
+                let msg = if self.side.is_some() {
+                    "Press Enter to make the plane, or click the side again"
+                } else {
+                    "Specify the side the plane rises to"
+                };
+                let mut p = Prompt::new(msg, Accept::POINT).kw(&["Pitch", "Overhang"]);
+                p.base = self.a;
+                p
+            }
+            Stage::Pitch => Prompt::new("Enter pitch (rise per 12 of run)", Accept::NUMBER).default(format!("{}", self.rise)),
+            Stage::Overhang => Prompt::new("Enter overhang", Accept::NUMBER).default(format!("{}", self.overhang)),
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        if matches!(i, Input::Cancel) {
+            return Ok(Step::Cancel);
+        }
+        // Keywords may be typed as text at the side prompt.
+        let i = match i {
+            Input::Text(t) if self.stage == Stage::Side => match self.prompt(s).match_keyword(&t) {
+                Some(k) => Input::Keyword(k),
+                None => Input::Text(t),
+            },
+            other => other,
+        };
+        match self.stage {
+            Stage::First | Stage::Second => match i {
+                Input::Point(p) if p.is_finite() => {
+                    if self.stage == Stage::First {
+                        self.a = Some(p);
+                        self.stage = Stage::Second;
+                    } else if self.a.is_some_and(|a| a.near(p, 1e-6)) {
+                        return Err(crate::EngineError::Other("The eave needs two different points.".into()));
+                    } else {
+                        self.b = Some(p);
+                        self.stage = Stage::Side;
+                    }
+                    Ok(Step::Continue)
+                }
+                _ => Ok(Step::Continue),
+            },
+            Stage::Pitch | Stage::Overhang => {
+                let v = match &i {
+                    Input::Text(t) => t.trim().parse::<f64>().ok().filter(|v| v.is_finite()),
+                    Input::Enter => Some(if self.stage == Stage::Pitch { self.rise } else { self.overhang }),
+                    _ => None,
+                };
+                match v {
+                    Some(v) if self.stage == Stage::Pitch => self.rise = v,
+                    Some(v) if v >= 0.0 => self.overhang = v,
+                    _ => return Err(crate::EngineError::Other("Enter a number.".into())),
+                }
+                self.stage = Stage::Side;
+                Ok(Step::Continue)
+            }
+            Stage::Side => match i {
+                Input::Point(p) if p.is_finite() => {
+                    if self.outline(p).is_none() {
+                        return Err(crate::EngineError::Other("Click away from the eave line, on the side the plane rises to.".into()));
+                    }
+                    self.side = Some(p);
+                    Ok(Step::Continue)
+                }
+                Input::Keyword(k) => {
+                    self.keyword(&k);
+                    Ok(Step::Continue)
+                }
+                Input::Enter => {
+                    let Some(params) = self.side.and_then(|c| self.build_params(c)) else {
+                        return Err(crate::EngineError::Other("Click the side the plane rises to first.".into()));
+                    };
+                    s.execute("roofplane", &params).map(|_| Step::Done).map_err(retry)
+                }
+                Input::Text(t) => match t.trim().parse::<f64>() {
+                    Ok(v) if v.is_finite() => {
+                        self.rise = v;
+                        Ok(Step::Continue)
+                    }
+                    _ => Err(crate::EngineError::Other("Click a point, press Enter, or choose Pitch or Overhang.".into())),
+                },
+                _ => Ok(Step::Continue),
+            },
+        }
+    }
+
+    fn preview(&self, _s: &Session, cursor: Vec2) -> Vec<cadcraft_doc::EntityKind> {
+        let line = |p: Vec2, q: Vec2| cadcraft_doc::EntityKind::Line(cadcraft_doc::Line { a: p.to3(0.0), b: q.to3(0.0) });
+        match (self.a, self.b) {
+            (Some(a), None) => vec![line(a, cursor)],
+            (Some(a), Some(b)) => {
+                let c = if self.stage == Stage::Side { cursor } else { self.side.unwrap_or(cursor) };
+                match self.outline(c) {
+                    Some((ring, _)) => (0..ring.len()).map(|k| line(ring[k], ring[(k + 1) % ring.len()])).collect(),
+                    None => vec![line(a, b)],
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
 pub fn specs() -> Vec<crate::cmd::CommandSpec> {
     vec![
         crate::cmd::CommandSpec::new("roofplane", "Roof Plane", run_roofplane)
             .menu(&["Architecture", "Roof and Ceilings", "Roof", "Plane"])
             .alias(&["rp"])
-            .params("{points: [[x,y],...], base: [x0,y0,x1,y1], pitchRise?, pitchRun?, thickness?, fascia?, soffit?, level?} | {edit: \"r0p1\", pitchRise?, pitchRun?, thickness?, fascia?, soffit?}"),
+            .params("{points: [[x,y],...], base: [x0,y0,x1,y1], pitchRise?, pitchRun?, thickness?, fascia?, soffit?, level?} | {edit: \"r0p1\", pitchRise?, pitchRun?, thickness?, fascia?, soffit?}")
+            .interactive(|_| Ok(Box::new(RoofPlaneM::default()))),
     ]
 }
 
@@ -413,6 +611,56 @@ mod tests {
     use super::*;
     use crate::Session;
     use serde_json::json;
+
+    fn click(s: &mut Session, x: f64, y: f64) {
+        s.input(Input::Point(Vec2::new(x, y))).unwrap();
+    }
+
+    #[test]
+    fn roofplane_tool_makes_a_plane_from_three_clicks() {
+        let mut s = Session::new();
+        s.start("roofplane").unwrap();
+        click(&mut s, 8.0, 5.0);
+        click(&mut s, 16.0, 5.0);
+        click(&mut s, 12.0, 9.0);
+        assert!(s.doc().unwrap().arch.roofs.is_empty(), "nothing is made before Enter");
+        s.input(Input::Enter).unwrap();
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.arch.roofs.len(), 1);
+        let p = &doc.arch.roofs[0].planes[0];
+        assert!((p.projected_area - 32.0).abs() < 1e-6, "8 wide x 4 run");
+        assert!(s.current_prompt().is_none(), "the tool is finished");
+    }
+
+    #[test]
+    fn roofplane_tool_keyword_sets_the_pitch() {
+        let mut s = Session::new();
+        s.start("roofplane").unwrap();
+        click(&mut s, 0.0, 0.0);
+        click(&mut s, 6.0, 0.0);
+        click(&mut s, 3.0, -4.0);
+        s.input(Input::Keyword("Pitch".into())).unwrap();
+        s.input(Input::Text("12".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let doc = s.doc().unwrap();
+        assert!((doc.arch.roofs[0].pitch_rise - 12.0).abs() < 1e-9);
+        assert!((doc.arch.roofs[0].planes[0].slope - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn roofplane_tool_previews_the_outline() {
+        let mut s = Session::new();
+        s.start("roofplane").unwrap();
+        click(&mut s, 0.0, 0.0);
+        click(&mut s, 6.0, 0.0);
+        let near_eave = s.preview(Vec2::new(3.0, 0.0)).len();
+        let outline = s.preview(Vec2::new(3.0, 4.0)).len();
+        assert!(outline > near_eave, "the outline is wider than the bare eave");
+        // Enter before the third click is a re-prompt, not a dead end.
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_some(), "the tool stays at its prompt");
+        assert!(s.doc().unwrap().arch.roofs.is_empty());
+    }
 
     #[test]
     fn roofplane_makes_one_plane() {

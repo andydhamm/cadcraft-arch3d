@@ -2,14 +2,18 @@ use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::{ArchModel, WallSplit, is_glass_type};
 use serde_json::{Value, json};
 
+use cadcraft_geom::Vec2;
+
 use crate::cmd::{CommandSpec, bad, str_param};
-use crate::{Result, Session};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
+use crate::{EngineError, Result, Session};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("wall.split", "Split Wall", run_wall_split)
             .menu(&["Architecture", "Walls", "Split Wall"])
-            .params("{id: \"w0\", height?: number | null, lower?: type, upper?: type, lowerThickness?: metres, upperThickness?: metres}"),
+            .params("{id: \"w0\", height?: number | null, lower?: type, upper?: type, lowerThickness?: metres, upperThickness?: metres, at?: [x, y]}")
+            .interactive(|_| Ok(Box::new(SplitWallM::default()))),
     ]
 }
 
@@ -60,6 +64,11 @@ fn run_wall_split(s: &mut Session, p: &Value) -> Result<Value> {
     let id = read_id(p.get("id").ok_or_else(|| bad("wall.split", "`id` (\"w0\") is required"))?)?;
     let doc = s.doc_mut()?;
     let wall_index = doc.arch.walls.iter().position(|w| w.id == id).ok_or_else(|| bad("wall.split", format!("unknown wall id `{id}`")))?;
+    if let Some(at) = p.get("at") {
+        let reply = split_at(&mut doc.arch, id, wall_index, at, p.get("height"))?;
+        doc.touch_arch();
+        return Ok(reply);
+    }
     let mut wall = doc.arch.walls[wall_index].clone();
 
     if wall.divider || wall.retaining {
@@ -125,6 +134,183 @@ fn run_wall_split(s: &mut Session, p: &Value) -> Result<Value> {
         }
         Some(_) => return Err(bad("wall.split", "`height` must be a finite number or null")),
         None => return Err(bad("wall.split", "`height` is required unless null")),
+    }
+}
+
+/// Smallest length, in metres, either part of a wall may have after a split.
+const MIN_PART: f64 = 0.1;
+
+/// Cut wall `id` in two at the point `at` (projected onto its centre line): the wall keeps the
+/// part before the point and a new wall, with the same properties, takes the part after it.
+/// Openings move to the part that holds their centre; one the point would cut through is refused.
+/// With `height` the new part becomes a pony wall of that height. Nothing changes on a refusal.
+fn split_at(model: &mut ArchModel, id: ArchId, index: usize, at: &Value, height: Option<&Value>) -> Result<Value> {
+    let pt = match at.as_array().map(Vec::as_slice) {
+        Some([x, y]) => match (x.as_f64(), y.as_f64()) {
+            (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Vec2::new(x, y),
+            _ => return Err(bad("wall.split", "`at` must be two finite numbers")),
+        },
+        _ => return Err(bad("wall.split", "`at` must be [x, y]")),
+    };
+    let wall = model.walls.get(index).cloned().ok_or_else(|| bad("wall.split", format!("unknown wall id `{id}`")))?;
+    let d = wall.end - wall.start;
+    let len = d.len();
+    if !(len.is_finite() && len > 2.0 * MIN_PART) {
+        return Err(bad("wall.split", "the wall is too short to split"));
+    }
+    let along = ((pt - wall.start).dot(d) / len).clamp(0.0, len);
+    if along < MIN_PART || len - along < MIN_PART {
+        return Err(bad("wall.split", format!("the split point must be at least {MIN_PART} m from both ends of the wall")));
+    }
+    let pony = match height {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_f64() {
+            Some(h) if h.is_finite() && h >= 0.1 && h <= wall.height - 0.1 => Some(h),
+            Some(h) if h.is_finite() => {
+                return Err(bad("wall.split", format!("`height` must be in [0.1, {}] metres", (wall.height - 0.1).max(0.0))));
+            }
+            _ => return Err(bad("wall.split", "`height` must be a finite number")),
+        },
+    };
+    for o in model.openings.iter().filter(|o| o.host == id) {
+        let half = o.rough_width.max(o.width) / 2.0;
+        if o.offset - half < along && o.offset + half > along {
+            return Err(bad("wall.split", "the split point would cut through an opening; click clear of it"));
+        }
+    }
+    let moved: Vec<usize> = model.openings.iter().enumerate().filter(|(_, o)| o.host == id && o.offset > along).map(|(i, _)| i).collect();
+    let split_pt = wall.start.lerp(wall.end, along / len);
+    let mut second = wall.clone();
+    second.start = split_pt;
+    second.join_start = cadcraft_doc::arch::JoinKind::Butt;
+    if let Some(h) = pony {
+        let upper_thickness = cadcraft_doc::arch::GLASS_THICKNESS.min(wall.thickness);
+        second.split = Some(WallSplit { height: h, upper: "Glass".to_string(), upper_thickness, ..Default::default() });
+    }
+    let second_id = model.push_wall(second);
+    if let Some(first) = model.walls.get_mut(index) {
+        first.end = split_pt;
+        first.join_end = cadcraft_doc::arch::JoinKind::Butt;
+    }
+    for i in moved {
+        if let Some(o) = model.openings.get_mut(i) {
+            o.host = second_id;
+            o.offset -= along;
+        }
+    }
+    Ok(json!({
+        "wall": id.to_string(),
+        "newWall": second_id.to_string(),
+        "split": pony.map(|h| json!({ "height": h, "upper": "Glass" })),
+        "at": [split_pt.x, split_pt.y],
+    }))
+}
+
+/// How far from a wall's centre line, beyond half its thickness, a click still counts as on it.
+const REACH: f64 = 0.3;
+
+/// Interactive Split Wall: a click on a wall (or anywhere, with one wall selected) picks the
+/// split point; the `Height` keyword makes the part after it a pony wall; Enter splits.
+#[derive(Default)]
+pub struct SplitWallM {
+    /// The wall and split point of the last click.
+    target: Option<(ArchId, Vec2)>,
+    /// Pony-wall height of the part after the split.
+    height: Option<f64>,
+    /// Waiting for the typed height.
+    asking_height: bool,
+}
+
+impl SplitWallM {
+    /// The wall a click at `pt` is on: the one selected wall, else the nearest within reach.
+    fn wall_at(s: &Session, pt: Vec2) -> Option<ArchId> {
+        let model = &s.doc().ok()?.arch;
+        let sel = s.selection();
+        let selected: Vec<ArchId> = model.walls.iter().filter(|w| sel.contains(&cadcraft_doc::arch::arch_handle(w.id))).map(|w| w.id).collect();
+        if let [one] = selected.as_slice() {
+            return Some(*one);
+        }
+        model
+            .walls
+            .iter()
+            .filter_map(|w| {
+                let d = w.end - w.start;
+                let l2 = d.dot(d);
+                let t = if l2 > 0.0 { ((pt - w.start).dot(d) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                let dist = pt.dist(w.start.lerp(w.end, t));
+                (dist <= w.thickness / 2.0 + REACH).then_some((w.id, dist))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id)
+    }
+}
+
+impl Interactive for SplitWallM {
+    fn name(&self) -> &'static str {
+        "wall.split"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        if self.asking_height {
+            return Prompt::new("Specify the height of the pony wall after the split (metres):", Accept::NUMBER);
+        }
+        if self.target.is_some() {
+            Prompt::new("Press Enter to split the wall here, or click another point [Height]:", Accept::POINT).kw(&["Height"])
+        } else {
+            Prompt::new("Specify the split point on a wall [Height]:", Accept::POINT).kw(&["Height"])
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        if self.asking_height {
+            let text = match i {
+                Input::Cancel => return Ok(Step::Cancel),
+                Input::Text(t) => t,
+                Input::Enter => {
+                    self.asking_height = false;
+                    return Ok(Step::Continue);
+                }
+                _ => return Ok(Step::Continue),
+            };
+            return match crate::cmd::machines::number(&text).filter(|h| h.is_finite() && *h > 0.0) {
+                Some(h) => {
+                    self.height = Some(h);
+                    self.asking_height = false;
+                    Ok(Step::Continue)
+                }
+                None => Err(EngineError::Other("The height must be a positive number of metres.".into())),
+            };
+        }
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Keyword(k) | Input::Text(k) if matches!(k.trim().to_ascii_lowercase().as_str(), "h" | "height") => {
+                self.asking_height = true;
+                Ok(Step::Continue)
+            }
+            Input::Point(pt) => {
+                if !pt.is_finite() {
+                    return Ok(Step::Continue);
+                }
+                let id = Self::wall_at(s, pt).ok_or_else(|| EngineError::Other("There is no wall at that point; click on a wall.".into()))?;
+                self.target = Some((id, pt));
+                Ok(Step::Continue)
+            }
+            Input::Enter => {
+                let Some((id, pt)) = self.target else {
+                    return Err(EngineError::Other("Click the point on a wall where it is to be split.".into()));
+                };
+                let mut params = json!({ "id": id.to_string(), "at": [pt.x, pt.y] });
+                if let (Some(h), Some(o)) = (self.height, params.as_object_mut()) {
+                    o.insert("height".into(), json!(h));
+                }
+                match s.execute("wall.split", &params) {
+                    Ok(_) => Ok(Step::Done),
+                    Err(EngineError::BadParams { msg, .. }) => Err(EngineError::Other(msg)),
+                    Err(e) => Err(e),
+                }
+            }
+            _ => Ok(Step::Continue),
+        }
     }
 }
 
@@ -571,5 +757,56 @@ mod tests {
         assert!(wall.exterior);
         // Exterior has 4 layers (siding, sheathing, stud, drywall)
         assert_eq!(wall.layers.len(), 4);
+    }
+
+    fn interior(s: &mut Session, pts: [[f64; 2]; 2]) {
+        s.execute("wall", &json!({"points": pts, "type": "Interior"})).unwrap();
+    }
+
+    #[test]
+    fn split_wall_tool_splits_at_the_clicked_point() {
+        use crate::prompt::Input;
+        let mut s = new_session_with_level();
+        interior(&mut s, [[0.0, 0.0], [10.0, 0.0]]);
+        s.start("wall.split").unwrap();
+        s.input(Input::Point(Vec2::new(4.0, 0.05))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let walls = &s.doc().unwrap().arch.walls;
+        assert_eq!(walls.len(), 2);
+        assert!((walls[0].end.x - 4.0).abs() < 1e-9 && (walls[1].start.x - 4.0).abs() < 1e-9);
+        assert!(walls[1].split.is_none());
+    }
+
+    #[test]
+    fn split_wall_tool_height_makes_a_pony_wall() {
+        use crate::prompt::Input;
+        let mut s = new_session_with_level();
+        interior(&mut s, [[0.0, 0.0], [10.0, 0.0]]);
+        s.start("wall.split").unwrap();
+        s.input(Input::Point(Vec2::new(6.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Height".into())).unwrap();
+        s.input(Input::Text("1.0".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let walls = &s.doc().unwrap().arch.walls;
+        assert_eq!(walls.len(), 2);
+        assert!(walls[0].split.is_none());
+        assert_eq!(walls[1].split.as_ref().map(|p| p.height), Some(1.0));
+    }
+
+    #[test]
+    fn split_wall_tool_uses_the_selected_wall() {
+        use crate::prompt::Input;
+        let mut s = new_session_with_level();
+        interior(&mut s, [[0.0, 0.0], [10.0, 0.0]]);
+        interior(&mut s, [[0.0, 5.0], [10.0, 5.0]]);
+        s.set_selection(vec![cadcraft_doc::arch::arch_handle(ArchId(1))]);
+        s.start("wall.split").unwrap();
+        // far from any wall: the selected wall is taken anyway
+        s.input(Input::Point(Vec2::new(3.0, 2.5))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let walls = &s.doc().unwrap().arch.walls;
+        assert_eq!(walls.len(), 3);
+        assert!((walls[0].end.x - 10.0).abs() < 1e-9);
+        assert!((walls[1].end.x - 3.0).abs() < 1e-9);
     }
 }

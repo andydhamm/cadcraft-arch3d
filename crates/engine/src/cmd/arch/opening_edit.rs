@@ -1,10 +1,13 @@
-use cadcraft_arch::opening::validate_placement;
+use cadcraft_arch::opening::{project_to_wall, validate_placement};
 use cadcraft_doc::ArchId;
-use cadcraft_doc::arch::{OpeningKind, opening_label};
+use cadcraft_doc::arch::{Grille, Opening, OpeningKind, OpeningTop, Swing, opening_label};
+use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
-use crate::Session;
 use crate::cmd::{CommandSpec, bad, size_param, str_param};
+use crate::grips::{ArchTarget, arch_id_from_handle};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
+use crate::{EngineError, Session};
 
 fn parse_opening_id(s: &str) -> Result<ArchId, String> {
     let s = s.trim();
@@ -30,9 +33,9 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
     let id_value = p.get("id").and_then(Value::as_str).ok_or_else(|| bad(CMD, "`id` (string opening label) is required"))?;
     let id = parse_opening_id(id_value).map_err(|e| bad(CMD, e))?;
 
-    let any_change = ["width", "height", "sill", "style"].iter().any(|k| p.get(k).is_some_and(|v| !v.is_null()));
+    let any_change = ["width", "height", "sill", "swing", "style", "grille"].iter().any(|k| p.get(k).is_some_and(|v| !v.is_null()));
     if !any_change {
-        return Err(bad(CMD, "`width`, `height`, `sill` or `style` is required"));
+        return Err(bad(CMD, "`width`, `height`, `sill`, `swing`, `style` or `grille` is required"));
     }
 
     let mut edited = {
@@ -69,6 +72,49 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
             edited.style = lower;
         }
 
+        if let Some(raw) = str_param(p, "swing") {
+            let lower = raw.trim().to_ascii_lowercase();
+            edited.swing = match lower.as_str() {
+                "in" => Swing::In,
+                "out" => Swing::Out,
+                _ => return Err(bad(CMD, format!("`swing` must be `in` or `out`; got `{raw}`"))),
+            };
+        }
+
+        if let Some(v) = p.get("grille").filter(|v| !v.is_null()) {
+            let grille = match v {
+                Value::Object(obj) => {
+                    let across = obj
+                        .get("across")
+                        .and_then(Value::as_u64)
+                        .filter(|n| *n > 0 && *n <= u64::from(cadcraft_doc::arch::MAX_GRILLE_LITES))
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or_else(|| bad(CMD, "`grille.across` must be an integer in 1..=64"))?;
+                    let down = obj
+                        .get("down")
+                        .and_then(Value::as_u64)
+                        .filter(|n| *n > 0 && *n <= u64::from(cadcraft_doc::arch::MAX_GRILLE_LITES))
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or_else(|| bad(CMD, "`grille.down` must be an integer in 1..=64"))?;
+                    let top_only = match obj.get("part").unwrap_or(&Value::String("whole".into())).as_str() {
+                        Some("whole") | None => false,
+                        Some("top") => true,
+                        Some(_) => return Err(bad(CMD, "`grille.part` must be `whole` or `top`")),
+                    };
+                    Some(Grille { across, down, top_only, ..Default::default() })
+                }
+                Value::String(raw) => {
+                    let lower = raw.trim().to_ascii_lowercase();
+                    match lower.as_str() {
+                        "plain" | "none" => None,
+                        _ => return Err(bad(CMD, "`grille` must be null, an object like {\"across\":3,\"down\":3,\"part\":\"whole\"} or plain")),
+                    }
+                }
+                _ => return Err(bad(CMD, "`grille` must be an object with across/down/part or null")),
+            };
+            edited.grille = grille;
+        }
+
         let width_changed = (edited.width - width_before).abs() > 1e-9;
         let height_changed = (edited.height - height_before).abs() > 1e-9;
         if width_changed || height_changed {
@@ -90,6 +136,10 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
         "height": edited.height,
         "sill": edited.sill,
         "style": edited.style,
+        "swing": match edited.swing {
+            Swing::In => "in",
+            Swing::Out => "out",
+        },
     });
 
     let mut d = s.doc_mut()?;
@@ -104,11 +154,229 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
     Ok(Value::Object(out))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Field {
+    Width,
+    Height,
+    Sill,
+    Swing,
+    Style,
+    Grille,
+}
+
+#[derive(Default)]
+struct OpeningEditM {
+    target: Option<ArchId>,
+    field: Option<Field>,
+}
+
+impl OpeningEditM {
+    fn resolve_selection(s: &Session) -> Option<ArchId> {
+        let mut ids = s.selection().into_iter().filter_map(|h| match arch_id_from_handle(h) {
+            Some(ArchTarget::Opening(id)) => Some(id),
+            _ => None,
+        });
+        let first = ids.next()?;
+        if ids.next().is_none() { Some(first) } else { None }
+    }
+
+    fn pick_opening(s: &Session, pt: Vec2) -> Option<ArchId> {
+        let d = s.doc().ok()?;
+        let mut best: Option<(f64, ArchId)> = None;
+        for opening in &d.arch.openings {
+            let wall = d.arch.wall(opening.host)?;
+            let dir = wall.end - wall.start;
+            let dir_len = dir.len();
+            if dir_len < 1e-9 {
+                continue;
+            }
+            let proj = pt - wall.start;
+            let along = proj.x * dir.x + proj.y * dir.y;
+            let denom = dir_len * dir_len;
+            let center = wall.start + dir * (along / denom);
+            let offset = (center - pt).len();
+            let along_delta = ((opening.offset + opening.width / 2.0) - (along / dir_len)).abs();
+            if offset <= (wall.thickness * 0.65 + 0.25) && along_delta <= opening.width.max(0.6) * 0.75 + 0.25 {
+                let score = offset + along_delta;
+                if best.map_or(true, |(best_score, _)| score < best_score) {
+                    best = Some((score, opening.id));
+                }
+            }
+        }
+        best.map(|(_, id)| id)
+    }
+
+    fn value_for(&self, s: &Session, field: Field) -> Option<String> {
+        let id = self.target?;
+        let d = s.doc().ok()?;
+        let opening = d.arch.opening(id)?;
+        match field {
+            Field::Width => Some(format!("{}", opening.width)),
+            Field::Height => Some(format!("{}", opening.height)),
+            Field::Sill => Some(format!("{}", opening.sill)),
+            Field::Swing => Some(match opening.swing {
+                Swing::In => "in".to_string(),
+                Swing::Out => "out".to_string(),
+            }),
+            Field::Style => Some(opening.style.clone()),
+            Field::Grille => Some(
+                opening
+                    .grille
+                    .as_ref()
+                    .map(|g| format!("{{\"across\":{},\"down\":{},\"part\":\"{}\"}}", g.across, g.down, if g.top_only { "top" } else { "whole" }))
+                    .unwrap_or_else(|| "plain".to_string()),
+            ),
+        }
+    }
+
+    fn apply_value(&mut self, s: &mut Session, field: Field, value: &str) -> Result<Step, crate::EngineError> {
+        let Some(id) = self.target else {
+            return Ok(Step::Continue);
+        };
+        let mut params = serde_json::Map::new();
+        params.insert("id".to_string(), json!(opening_label(id)));
+        match field {
+            Field::Width => {
+                let width = value.trim().parse::<f64>().map_err(|_| bad("opening.edit", "`width` must be a number"))?;
+                params.insert("width".to_string(), json!(width));
+            }
+            Field::Height => {
+                let height = value.trim().parse::<f64>().map_err(|_| bad("opening.edit", "`height` must be a number"))?;
+                params.insert("height".to_string(), json!(height));
+            }
+            Field::Sill => {
+                let sill = value.trim().parse::<f64>().map_err(|_| bad("opening.edit", "`sill` must be a number"))?;
+                params.insert("sill".to_string(), json!(sill));
+            }
+            Field::Swing => {
+                let lower = value.trim().to_ascii_lowercase();
+                if !matches!(lower.as_str(), "in" | "out") {
+                    return Err(bad("opening.edit", "`swing` must be `in` or `out`"));
+                }
+                params.insert("swing".to_string(), json!(lower));
+            }
+            Field::Style => {
+                let style = value.trim();
+                params.insert("style".to_string(), json!(style.to_string()));
+            }
+            Field::Grille => {
+                let raw = value.trim();
+                if raw.is_empty() || raw.eq_ignore_ascii_case("plain") || raw.eq_ignore_ascii_case("none") {
+                    params.insert("grille".to_string(), json!(null));
+                } else if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) {
+                    params.insert("grille".to_string(), v);
+                } else {
+                    return Err(bad("opening.edit", "`grille` must be a JSON object or `plain`"));
+                }
+            }
+        }
+        s.execute("opening.edit", &Value::Object(params)).map(|_| Step::Continue)
+    }
+}
+
+impl Interactive for OpeningEditM {
+    fn name(&self) -> &'static str {
+        "opening.edit"
+    }
+
+    fn begin(&mut self, s: &mut Session) -> Result<Step, crate::EngineError> {
+        self.target = Self::resolve_selection(s);
+        Ok(Step::Continue)
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        if let Some(field) = self.field {
+            let default = self.value_for(s, field).unwrap_or_default();
+            let message = match field {
+                Field::Width => "Specify width:".to_string(),
+                Field::Height => "Specify height:".to_string(),
+                Field::Sill => "Specify sill:".to_string(),
+                Field::Swing => "Specify swing:".to_string(),
+                Field::Style => "Specify style:".to_string(),
+                Field::Grille => "Specify grille:".to_string(),
+            };
+            return Prompt::new(message, Accept::TEXT).default(default);
+        }
+        if let Some(id) = self.target {
+            let labels = ["Width", "Height", "Sill", "Swing", "Style", "Grille"];
+            let mut prompt = Prompt::new(format!("Edit opening {}:", opening_label(id)), Accept::POINT).kw(&labels);
+            if let Ok(d) = s.doc() {
+                let opening = d.arch.opening(id).cloned().unwrap_or_else(Opening::default);
+                if opening.kind == cadcraft_doc::arch::OpeningKind::Window {
+                    prompt = prompt.kw(&["Width", "Height", "Sill", "Swing", "Style", "Grille"]);
+                } else {
+                    prompt = prompt.kw(&["Width", "Height", "Sill", "Swing", "Style"]);
+                }
+            }
+            return prompt;
+        }
+        Prompt::new("Select an opening:", Accept::POINT)
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step, crate::EngineError> {
+        match i {
+            Input::Pick(handles) => {
+                for h in &handles {
+                    if let Some(ArchTarget::Opening(id)) = arch_id_from_handle(*h) {
+                        self.target = Some(id);
+                        return Ok(Step::Continue);
+                    }
+                }
+                Ok(Step::Continue)
+            }
+            Input::Point(pt) if self.target.is_none() => {
+                self.target = Self::pick_opening(s, pt);
+                Ok(Step::Continue)
+            }
+            Input::Keyword(k) if self.field.is_none() => {
+                let lower = k.trim().to_ascii_lowercase();
+                let field = match lower.as_str() {
+                    "width" => Some(Field::Width),
+                    "height" => Some(Field::Height),
+                    "sill" => Some(Field::Sill),
+                    "swing" => Some(Field::Swing),
+                    "style" => Some(Field::Style),
+                    "grille" => Some(Field::Grille),
+                    _ => None,
+                };
+                if let Some(f) = field {
+                    self.field = Some(f);
+                }
+                Ok(Step::Continue)
+            }
+            Input::Text(txt) if self.field.is_some() => {
+                let field = self.field.take().unwrap();
+                let value = txt.trim();
+                if value.is_empty() {
+                    let v = match self.value_for(s, field) {
+                        Some(v) => v,
+                        None => return Ok(Step::Continue),
+                    };
+                    return self.apply_value(s, field, &v);
+                }
+                self.apply_value(s, field, value)
+            }
+            Input::Enter if self.field.is_some() => {
+                let field = self.field.take().unwrap();
+                let value = match self.value_for(s, field) {
+                    Some(v) => v,
+                    None => return Ok(Step::Continue),
+                };
+                self.apply_value(s, field, &value)
+            }
+            Input::Enter => Ok(Step::Done),
+            Input::Cancel => Ok(Step::Cancel),
+            _ => Ok(Step::Continue),
+        }
+    }
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("opening.edit", "Edit Opening", run_opening_edit)
             .menu(&["Architecture", "Doors and Windows", "Edit Opening"])
-            .params("{id: \"o0\", width?, height?, sill?, style?}"),
+            .params("{id: \"o0\", width?, height?, sill?, swing?, style?, grille?}")
+            .interactive(|_| Ok(Box::new(OpeningEditM::default()))),
     ]
 }
 
@@ -134,6 +402,46 @@ mod tests {
         let mut s = with_wall();
         let _ = s.execute("window", &json!({"wall": "w0", "offset": 3.0, "width": 1.2, "height": 1.2, "style": "single-hung"})).unwrap();
         s
+    }
+
+    #[test]
+    fn edit_opening_tool_uses_the_selected_opening() {
+        let mut s = with_window();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        let result = s.start("opening.edit");
+        assert!(result.is_ok());
+        assert!(s.current_prompt().is_some());
+        let width_prompt = s.current_prompt().unwrap();
+        assert!(width_prompt.keywords.iter().any(|k| k == "Width"));
+    }
+
+    #[test]
+    fn edit_opening_tool_asks_for_a_pick_when_nothing_is_selected() {
+        let mut s = with_window();
+        assert!(s.start("opening.edit").is_ok());
+        let prompt = s.current_prompt().unwrap();
+        assert_eq!(prompt.message, "Select an opening:");
+    }
+
+    #[test]
+    fn edit_opening_tool_keywords_change_one_field_each() {
+        let mut s = with_window();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        let prompt = s.current_prompt().unwrap();
+        assert!(prompt.keywords.contains(&"Width".to_string()));
+        assert!(prompt.keywords.contains(&"Height".to_string()));
+        assert!(prompt.keywords.contains(&"Sill".to_string()));
+        assert!(prompt.keywords.contains(&"Swing".to_string()));
+        assert!(prompt.keywords.contains(&"Style".to_string()));
+        assert!(prompt.keywords.contains(&"Grille".to_string()));
+    }
+
+    #[test]
+    fn edit_opening_without_params_is_still_refused_from_json() {
+        let mut s = with_window();
+        let err = s.execute("opening.edit", &json!({"id": "o0"})).unwrap_err();
+        assert!(matches!(err, EngineError::BadParams { .. }));
     }
 
     #[test]
