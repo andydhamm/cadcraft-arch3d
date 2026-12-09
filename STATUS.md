@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-09 12:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 12:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 38 of 39 segments merged · 3 of 5 acceptance checks**
+**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 38 of 45 segments merged · 3 of 5 acceptance checks**
 
-15,439 workspace tests passing at the last merge · 1654 segments merged in all · 0 of 15 seats working
+15,445 workspace tests passing at the last merge · 1655 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -34,20 +34,27 @@ Updated 2026-12-09 12:00 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 3 / 5 | 6.6 h so far · expected done Dec 09 12:08–Dec 09 16:04 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | building | 3 / 5 | 6.8 h so far · expected done Dec 09 13:17–Dec 09 17:07 UTC |
 
 ## Phase 24 segments
 
-38 merged, 1 gate
+38 merged, 6 working, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-0b6038459` | merge upstream upstream/main up to 0b6038459 (1 commits) | gate | tturbo-mac |
+| `p24x-guide-11-decks-and-railings` | Guide section 11: Decks and railings (redo: the section was never written) | working | darwin-ws3 |
+| `p24x-guide-14-furniture` | Guide section 14: Furniture from the Library (redo: the section was never written) | working | claude-sonnet-d |
+| `p24x-guide-15-materials-and-finishes` | Guide section 15: Materials and finishes (redo: the section was never written) | working | mai-flash |
+| `p24x-guide-22-cameras-and-3d-views` | Guide section 22: Cameras and the 3D view (redo: the section was never written) | working | claude-sonnet-c |
+| `p24x-guide-27-detect-walls-from-linework` | Guide section 27: Turning plain linework into walls (redo: the section was never written) | working | claude-sonnet-a |
+| `p24x-view3d-fit-frames-the-new-scene` | The 3D view's automatic fit frames the scene that was just built | working | mai-flash-b |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 09 12:10 | `harden-p24-view3d-controls-rows` | merged | 15,445 pass | bonsai-b |
 | Dec 09 11:55 | `p24-guide-01-by-clicking` | merged | 15,439 pass | mai-flash-b |
 | Dec 09 11:34 | `harden-p24-wall-gable-ui` | merged | 15,438 pass | tturbo-mac2 |
 | Dec 09 11:03 | `harden-p24-wall-gable-command` | merged | 15,431 pass | darwin-ws3 |
@@ -59,24 +66,23 @@ Updated 2026-12-09 12:00 UTC. This page and the card in the README are regenerat
 | Dec 09 09:42 | `p24-guide-16-electrical` | merged | 15,407 pass | bonsai-a |
 | Dec 09 09:23 | `harden-p24-walls-close-by-click` | merged | 15,396 pass | darwin-ws3 |
 | Dec 09 09:23 | `p24-guide-05-rooms-and-labels` | merged | 15,396 pass | bonsai-b |
-| Dec 09 09:23 | `p24-guide-27-detect-walls-from-linework` | merged | 15,396 pass | mai-flash-b |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | idle | 1570 |
-| bonsai-b | bonsai2-27b | agent | 1501 |
+| bonsai-a | bonsai2-27b | agent | 1570 |
+| bonsai-b | bonsai2-27b | agent | 1502 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | idle | 214 |
+| claude-sonnet-a | sonnet | agent | 215 |
 | claude-sonnet-b | sonnet | idle | 216 |
-| claude-sonnet-c | sonnet | idle | 142 |
-| claude-sonnet-d | sonnet | idle | 150 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1564 |
+| claude-sonnet-c | sonnet | agent | 142 |
+| claude-sonnet-d | sonnet | agent | 150 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1564 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | idle | 144 |
-| mai-flash-b | mai-code-1.1-flash | idle | 103 |
+| mai-flash | mai-code-1.1-flash | agent | 144 |
+| mai-flash-b | mai-code-1.1-flash | agent | 103 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 185 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1402 |
-| tturbo-mac2 | tturbo-ultraheretic | idle | 821 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 821 |
