@@ -752,3 +752,63 @@ fn plan_shift_click_adds_a_second_wall() {
     assert!(sel.contains(&cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(1))));
     assert!(sel.contains(&cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(3))));
 }
+
+/// A click on a wall corner selects a wall (the corner belongs to the wall's footprint).
+#[test]
+fn plan_click_on_a_wall_corner_selects_it() {
+    let (mut app, xf, ctx) = square_house();
+    plan_click(&mut app, &xf, &ctx, (16.0, 5.0), false);
+    assert!(!app.session.selection().is_empty(), "a wall corner must select a wall");
+}
+
+/// A click far from any wall selects nothing.
+#[test]
+fn plan_click_far_from_any_wall_selects_nothing() {
+    let (mut app, xf, ctx) = square_house();
+    plan_click(&mut app, &xf, &ctx, (100.0, 100.0), false);
+    assert!(app.session.selection().is_empty());
+}
+
+/// Where two walls overlap, a click selects the smaller one.
+#[test]
+fn plan_click_on_overlapping_walls_selects_the_smaller() {
+    let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+    app.session.execute("wall", &serde_json::json!({"points": [[0, 0], [20, 0]], "thickness": 0.2})).unwrap();
+    app.session.execute("wall", &serde_json::json!({"points": [[8, 0], [12, 0]], "thickness": 0.2})).unwrap();
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+    let xf = Xf { rect, center: cadcraft_geom::Vec2::new(10.0, 0.0), scale: 40.0, twist: 0.0 };
+    let ctx = egui::Context::default();
+    press_at(&mut app, &xf, &ctx, xf.to_screen(cadcraft_geom::Vec2::new(10.0, 0.0)), egui::Modifiers::NONE);
+    let sel = app.session.selection();
+    assert_eq!(sel.len(), 1, "exactly one wall must be selected");
+    assert_eq!(sel[0], cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(1)), "the smaller wall must win");
+}
+
+/// A wall with NaN in its coordinates is not selected and does not crash the pick.
+#[test]
+fn plan_click_skips_a_wall_with_nan_coordinates() {
+    let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+    let wall = cadcraft_doc::arch::Wall {
+        start: cadcraft_geom::Vec2::new(0.0, 0.0),
+        end: cadcraft_geom::Vec2::new(f64::NAN, 10.0),
+        thickness: 0.2,
+        ..Default::default()
+    };
+    app.session.doc_mut().unwrap().arch.push_wall(wall);
+    app.session.doc_mut().unwrap().touch_arch();
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+    let xf = Xf { rect, center: cadcraft_geom::Vec2::new(5.0, 5.0), scale: 40.0, twist: 0.0 };
+    let ctx = egui::Context::default();
+    press_at(&mut app, &xf, &ctx, xf.to_screen(cadcraft_geom::Vec2::new(5.0, 5.0)), egui::Modifiers::NONE);
+    assert!(app.session.selection().is_empty(), "a wall with NaN coordinates must not be selected");
+}
+
+/// A click just outside a wall but within the pickbox aperture selects the wall.
+#[test]
+fn plan_click_just_outside_a_wall_within_aperture_selects_it() {
+    let (mut app, xf, ctx) = square_house();
+    plan_click(&mut app, &xf, &ctx, (16.15, 9.0), false);
+    let sel = app.session.selection();
+    assert_eq!(sel.len(), 1, "the wall must be selected within the aperture");
+    assert_eq!(sel[0], cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(1)));
+}

@@ -243,4 +243,90 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn arch_pick_finds_a_wall_by_footprint() {
+        let mut model = cadcraft_doc::arch::ArchModel::default();
+        let wall = cadcraft_doc::arch::Wall {
+            start: cadcraft_geom::Vec2::new(0.0, 0.0),
+            end: cadcraft_geom::Vec2::new(10.0, 0.0),
+            thickness: 0.2,
+            ..Default::default()
+        };
+        model.push_wall(wall);
+        let hit = arch_pick(&model, cadcraft_geom::Vec2::new(5.0, 0.0), 1.0);
+        assert_eq!(hit, Some(cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(0))));
+    }
+
+    #[test]
+    fn arch_pick_skips_a_wall_with_nan_coordinates() {
+        let mut model = cadcraft_doc::arch::ArchModel::default();
+        let wall = cadcraft_doc::arch::Wall {
+            start: cadcraft_geom::Vec2::new(f64::NAN, 0.0),
+            end: cadcraft_geom::Vec2::new(10.0, 0.0),
+            thickness: 0.2,
+            ..Default::default()
+        };
+        model.push_wall(wall);
+        let hit = arch_pick(&model, cadcraft_geom::Vec2::new(5.0, 0.0), 1.0);
+        assert_eq!(hit, None, "a wall with NaN coordinates must not be picked");
+    }
+
+    #[test]
+    fn arch_pick_smaller_outline_wins_on_overlap() {
+        let mut model = cadcraft_doc::arch::ArchModel::default();
+        let w1 = cadcraft_doc::arch::Wall {
+            start: cadcraft_geom::Vec2::new(0.0, 0.0),
+            end: cadcraft_geom::Vec2::new(20.0, 0.0),
+            thickness: 0.2,
+            ..Default::default()
+        };
+        model.push_wall(w1);
+        let w2 = cadcraft_doc::arch::Wall {
+            start: cadcraft_geom::Vec2::new(8.0, 0.0),
+            end: cadcraft_geom::Vec2::new(12.0, 0.0),
+            thickness: 0.2,
+            ..Default::default()
+        };
+        model.push_wall(w2);
+        let hit = arch_pick(&model, cadcraft_geom::Vec2::new(10.0, 0.0), 1.0);
+        assert_eq!(hit, Some(cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(1))), "the smaller wall must win");
+    }
+
+    #[test]
+    fn arch_pick_with_zero_aperture_only_selects_inside() {
+        let mut model = cadcraft_doc::arch::ArchModel::default();
+        let wall = cadcraft_doc::arch::Wall {
+            start: cadcraft_geom::Vec2::new(0.0, 0.0),
+            end: cadcraft_geom::Vec2::new(10.0, 0.0),
+            thickness: 0.2,
+            ..Default::default()
+        };
+        model.push_wall(wall);
+        let inside = arch_pick(&model, cadcraft_geom::Vec2::new(5.0, 0.0), 0.0);
+        assert_eq!(inside, Some(cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(0))));
+        let outside = arch_pick(&model, cadcraft_geom::Vec2::new(5.0, 0.3), 0.0);
+        assert_eq!(outside, None, "zero aperture must not reach outside the footprint");
+    }
+
+    #[test]
+    fn arch_pick_empty_model_returns_none() {
+        let model = cadcraft_doc::arch::ArchModel::default();
+        let hit = arch_pick(&model, cadcraft_geom::Vec2::new(5.0, 5.0), 10.0);
+        assert_eq!(hit, None);
+    }
+
+    #[test]
+    fn arch_pick_survives_huge_coordinates() {
+        let mut model = cadcraft_doc::arch::ArchModel::default();
+        let wall = cadcraft_doc::arch::Wall {
+            start: cadcraft_geom::Vec2::new(1e12, 1e12),
+            end: cadcraft_geom::Vec2::new(1e12 + 10.0, 1e12),
+            thickness: 0.2,
+            ..Default::default()
+        };
+        model.push_wall(wall);
+        let hit = arch_pick(&model, cadcraft_geom::Vec2::new(1e12 + 5.0, 1e12), 1.0);
+        assert_eq!(hit, Some(cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(0))));
+    }
 }
