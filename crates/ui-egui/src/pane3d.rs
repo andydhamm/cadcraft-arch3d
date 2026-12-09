@@ -2853,21 +2853,28 @@ mod tests {
         assert!(pane.sync(1, Some(&arch)));
         assert!(pane.scene().is_some());
 
+        let bounds = pane.scene().expect("scene").bounds;
+        let fit = cadcraft_render3d::camera::Orbit::fit(&bounds);
+        assert!(pane.last_rect.is_none());
+        assert!((pane.orbit.distance - fit.distance).abs() < 1e-9, "scene sync frames the new bounds even before the first draw");
+        assert!((pane.orbit_target.expect("target").x - fit.target.x).abs() < 1e-6);
+        assert!((pane.orbit_target.expect("target").y - fit.target.y).abs() < 1e-6);
+
+        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        pane.auto_fit_scene(bounds);
+
         let cam = pane.camera();
         let o = match cam {
             cadcraft_render3d::Camera::Orbit(o) => o,
             _ => cadcraft_render3d::camera::Orbit::at_origin(0.0, 0.0, 1.0, 45.0),
         };
 
-        // `fit` centres the camera on the scene; for a 0..10 m wall that is x = 5.
-        assert!((o.target.x - 5.0).abs() < 0.25);
+        assert!((o.target.x - fit.target.x).abs() < 1e-6, "fit target x = {} vs {}", o.target.x, fit.target.x);
+        assert!((o.target.y - fit.target.y).abs() < 1e-6, "fit target y = {} vs {}", o.target.y, fit.target.y);
         assert!(o.distance >= cadcraft_render3d::camera::MIN_DISTANCE);
-        // The first scene with content sets the distance that frames it.
-        let fit = cadcraft_render3d::camera::Orbit::fit(&pane.scene().expect("scene").bounds).distance;
-        assert!((o.distance - fit).abs() < 1e-9);
-        // The render3d Orbit stores angles in degrees; the pane default is 0.0 / 0.35 rad.
+        assert!((o.distance - fit.distance).abs() < 1e-9);
         assert!((o.azimuth - 0.0).abs() < 1e-9);
-        assert!((o.elevation - 0.35 * (180.0 / std::f64::consts::PI)).abs() < 1e-6);
+        assert!((o.elevation - 0.35 * (180.0 / std::f64::consts::PI)).abs() < 1e-6, "elevation stayed at the pane default");
     }
 
     fn single_wall() -> cadcraft_doc::ArchModel {
