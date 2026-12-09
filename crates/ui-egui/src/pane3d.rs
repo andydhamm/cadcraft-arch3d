@@ -329,6 +329,8 @@ pub struct Pane3d {
     sun_valid: bool,
     /// The active view look of the model (the camera's own look, else the global one).
     view: cadcraft_engine::ViewLook,
+    /// The drawing names no backdrop and the view has no look of its own: the default sky shows.
+    default_sky: bool,
     /// The moon's direction for the view look (`None` under an HDRI backdrop or with no moon).
     moon_dir: Option<[f64; 3]>,
     /// The sky or HDRI environment built for `environment_for`.
@@ -503,6 +505,7 @@ impl Pane3d {
             env_built: None,
             env_gen: 0,
             finalize: Arc::default(),
+            default_sky: false,
             tool: PaintTool::Off,
             scope: 0,
             blend: false,
@@ -533,6 +536,11 @@ impl Pane3d {
         // does not override an invalid site.
         let site_valid = self.site.as_ref().is_some_and(|s| s.latitude.is_finite() && s.longitude.is_finite());
         if !site_valid {
+            // The default look of a drawing with no site is daylight under the default sun, the
+            // one its sky is baked for; an invalid site or Night has none.
+            if self.default_sky && !self.night && self.site.is_none() {
+                return (look, Ok(None));
+            }
             look.sun.on = false;
             return (look, Ok(None));
         }
@@ -574,9 +582,22 @@ impl Pane3d {
         }
     }
 
+    /// The look the environment is built for. The default look reads as daylight: a drawing that
+    /// names no backdrop and has no look of its own shows the sky (ground below the horizon) and
+    /// is lit by it. Night, Sky off and any named backdrop are left as they are.
+    fn env_look(&self, look: &cadcraft_doc::arch::Look) -> cadcraft_doc::arch::Look {
+        let mut look = look.clone();
+        if self.default_sky && !self.night && look.sky.on && look.backdrop.is_none() {
+            look.backdrop = Some(cadcraft_doc::arch::Backdrop::Sky);
+        }
+        look
+    }
+
     /// Take the view look, moon and environment from `m`.
     fn refresh_look(&mut self, m: &cadcraft_doc::ArchModel) {
         self.view = view_of(m);
+        let camera = m.active_camera.as_deref().and_then(|n| m.camera_by_name(n));
+        self.default_sky = m.backdrop.is_none() && camera.is_none_or(|c| c.look.is_none());
         self.sun_angles = m.sun_angles.iter().map(|a| a.name.clone()).collect();
         self.plan_level = m.plan_level;
         self.floor_z = m.level(m.plan_level.unwrap_or(0)).map_or(0.0, |l| l.elevation);
@@ -587,6 +608,7 @@ impl Pane3d {
             cadcraft_arch3d::sky::moon_dir(m, &self.view.look.sky.moon)
         };
         if let (look, Ok(sun_dir)) = self.look_and_sun() {
+            let look = self.env_look(&look);
             self.environment = cadcraft_render3d::environment_for(m, &look, sun_dir);
             self.environment_for = Some((look, sun_dir));
         }
@@ -609,7 +631,8 @@ impl Pane3d {
                     // At night the sun light is off, but a named sun angle still has a direction.
                     let dir = if self.night { self.view.sun_dir } else { sun_dir };
                     let mut l = cadcraft_render3d::look::lighting_for(&look, dir, budget).with_moon(if self.night { None } else { self.moon_dir });
-                    if !look.sun.on || dir.is_none() {
+                    let default_sun = self.default_sky && !self.night && self.site.is_none() && dir.is_none();
+                    if !look.sun.on || (dir.is_none() && !default_sun) {
                         l.sun = None;
                         // Keep sun_dir if it exists (e.g. from a named angle) even if the sun is off.
                         if dir.is_none() {
@@ -618,7 +641,7 @@ impl Pane3d {
                         l.sun_shadow = false;
                     }
                     l.meter_night = true;
-                    if self.environment_for.as_ref() == Some(&(look, sun_dir)) {
+                    if self.environment_for.as_ref() == Some(&(self.env_look(&look), sun_dir)) {
                         l.environment = self.environment.clone();
                     }
                     self.lighting = l;
@@ -3391,6 +3414,76 @@ mod tests {
         orbit_by_drag(&mut pane, 30.0, 0.0, 0.01);
         rig.frame(&callback_for(&pane, size));
         assert_eq!(rig.res().draws, 2);
+    }
+
+    /// The pixels of the pane's own lighting seen from the east, where the walls face away from the
+    /// default sun; `lighting` replaces the pane's when given.
+    fn default_look_frame(pane: &mut Pane3d, lighting: Option<cadcraft_render3d::Lighting>) -> (Vec<u8>, (u32, u32)) {
+        let size = (96u32, 64u32);
+        let (device, queue) = test_device().expect("device");
+        let mut rig = Rig::new(device, queue, size);
+        pane.full = Some(cadcraft_render3d::camera::FullCamera::new(
+            cadcraft_geom::Vec3::new(24.0, 4.0, 2.0),
+            cadcraft_geom::Vec3::new(10.0, 4.0, 1.4),
+            60.0,
+        ));
+        let mut cb = callback_for(pane, size);
+        cb.lighting = lighting.unwrap_or_else(|| pane.lighting());
+        rig.frame(&cb);
+        (rig.pixels(), size)
+    }
+
+    #[test]
+    fn default_look_has_no_black_wall_faces() {
+        if test_device().is_none() {
+            return;
+        }
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&house())));
+        let (px, (w, h)) = default_look_frame(&mut pane, None);
+        // The east face is square to the camera and away from the sun: the sky must light it.
+        for y in h / 2 - 4..h / 2 + 4 {
+            for x in w / 2 - 4..w / 2 + 4 {
+                let i = ((y * w + x) * 4) as usize;
+                assert!(px[i..i + 3].iter().any(|c| *c >= 40), "black wall pixel at {x},{y}: {:?}", &px[i..i + 4]);
+                assert!(px[i..i + 3].iter().any(|c| *c < 255), "blown-out wall pixel at {x},{y}");
+            }
+        }
+    }
+
+    #[test]
+    fn default_look_draws_sky_above_and_ground_below() {
+        if test_device().is_none() {
+            return;
+        }
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&house())));
+        assert!(pane.lighting().environment.is_some(), "the default look builds its sky");
+        let (px, (w, h)) = default_look_frame(&mut pane, None);
+        let row = |y: u32| px[(y * w * 4) as usize..((y + 1) * w * 4) as usize].to_vec();
+        assert_ne!(row(0), row(h - 1), "the top row is sky and the bottom row is ground");
+    }
+
+    #[test]
+    fn night_look_is_unchanged_by_the_default_floor() {
+        if test_device().is_none() {
+            return;
+        }
+        let mut pane = Pane3d::new();
+        pane.night = true;
+        assert!(pane.sync(1, Some(&house())));
+        let night = pane.lighting();
+        assert!(night.environment.is_none(), "night adds no sky");
+        // What night was lit with before the default sky existed: the look with the sun off.
+        let mut look = pane.view.look.clone();
+        look.sun.on = false;
+        let mut before = cadcraft_render3d::look::lighting_for(&look, None, night.budget).with_moon(None);
+        before.meter_night = true;
+        assert_eq!(night, before, "night lighting is the look's own");
+        let (a, _) = default_look_frame(&mut pane, Some(night));
+        let (b, _) = default_look_frame(&mut pane, Some(before));
+        assert_eq!(a, b);
+        assert!(a.chunks_exact(4).any(|p| p != &a[..4]), "night draws the scene");
     }
 
     #[test]
