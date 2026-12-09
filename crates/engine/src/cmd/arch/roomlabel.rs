@@ -3,19 +3,27 @@
 //! JSON parameters: `room` (`"r3"`, a leading `r` optional) and `area` (`"interior"` or
 //! `"standard"`), both required. Returns `{"room", "area"}`. A refused request changes nothing
 //! and pushes no undo step. The 2D plan is rebuilt on every build, so no arch revision is needed.
+//!
+//! Started from a tool, [`RoomLabelTool`] asks for a point inside a room on the shown level, then
+//! for the label's text (default the room's name). The `Interior` and `Standard` keywords choose
+//! the area. Enter finishes through `room.label`; a changed text first renames the room through
+//! `room`, since the label prints the room's name.
 
-use cadcraft_doc::arch::{ArchId, LabelArea};
+use cadcraft_arch::room::room_at;
+use cadcraft_doc::arch::{ArchId, LabelArea, Room};
+use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, bad};
-use crate::{Result, Session};
+use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Command specs for the room label module.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("room.label", "Room Label", run_room_label)
             .menu(&["Architecture", "Rooms and Levels", "Room Label"])
-            .params("{room: \"r1\", area: \"interior\"|\"standard\"}"),
+            .params("{room: \"r1\", area: \"interior\"|\"standard\"}")
+            .interactive(|_| Ok(Box::new(RoomLabelTool::default()))),
     ]
 }
 
@@ -40,13 +48,148 @@ fn run_room_label(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"room": format!("r{}", id.0), "area": area.key()}))
 }
 
+/// The prompt machine behind the Room Label tool.
+#[derive(Default)]
+pub struct RoomLabelTool {
+    /// The clicked room and the area its label will show; `None` until a room is clicked.
+    picked: Option<(ArchId, LabelArea)>,
+}
+
+/// The room with `id` in the current drawing.
+fn find_room(s: &Session, id: ArchId) -> Option<&Room> {
+    s.try_doc()?.arch.rooms.iter().find(|r| r.id == id)
+}
+
+/// A command refusal as a re-prompt message (no `invalid parameters for …` lead).
+fn retry(e: EngineError) -> EngineError {
+    match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    }
+}
+
+impl RoomLabelTool {
+    /// Take the room on the shown level that contains `p`.
+    fn pick(&mut self, s: &Session, p: Vec2) -> Result<Step> {
+        let arch = &s.doc()?.arch;
+        let room = room_at(arch, arch.plan_level.unwrap_or(0), p).and_then(|id| arch.rooms.iter().find(|r| r.id == id));
+        let Some(room) = room else {
+            return Err(EngineError::Other("There is no room there. Click inside a room.".into()));
+        };
+        self.picked = Some((room.id, room.label_area));
+        Ok(Step::Continue)
+    }
+
+    /// Label the picked room, renaming it first when `text` is a new name.
+    fn finish(&mut self, s: &mut Session, text: &str) -> Result<Step> {
+        let Some((id, area)) = self.picked else { return Ok(Step::Cancel) };
+        let Some((name, old_area)) = find_room(s, id).map(|r| (r.name.clone(), r.label_area)) else {
+            self.picked = None;
+            return Err(EngineError::Other("That room is gone. Click inside a room.".into()));
+        };
+        let room = format!("r{}", id.0);
+        let text = text.trim();
+        // The id is what an unnamed room's label shows, so accepting it is not a rename.
+        let rename = !text.is_empty() && text != name && !(name.is_empty() && text == room);
+        if rename {
+            s.execute("room", &json!({"id": room, "name": text})).map_err(retry)?;
+        }
+        // A rename alone is one undo step: `room.label` would only repeat the stored area.
+        if !rename || area != old_area {
+            s.execute("room.label", &json!({"room": room, "area": area.key()})).map_err(retry)?;
+        }
+        Ok(Step::Done)
+    }
+}
+
+impl Interactive for RoomLabelTool {
+    fn name(&self) -> &'static str {
+        "room.label"
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        let Some((id, area)) = self.picked else {
+            return Prompt::new("Specify a point inside a room", Accept::POINT);
+        };
+        let name = find_room(s, id).map(|r| r.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("r{}", id.0));
+        let message = match area {
+            LabelArea::Interior => "Enter label text (interior area)",
+            LabelArea::Standard => "Enter label text (standard area)",
+        };
+        Prompt::new(message, Accept::TEXT).kw(&["Interior", "Standard"]).default(name)
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Point(p) => self.pick(s, p),
+            Input::Enter if self.picked.is_none() => Ok(Step::Cancel),
+            Input::Enter => self.finish(s, ""),
+            Input::Keyword(k) => {
+                if let (Some((_, area)), Some(chosen)) = (self.picked.as_mut(), LabelArea::from_key(&k.to_ascii_lowercase())) {
+                    *area = chosen;
+                }
+                Ok(Step::Continue)
+            }
+            Input::Text(t) if self.picked.is_some() => self.finish(s, &t),
+            _ => Ok(Step::Continue),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use cadcraft_doc::arch::Room;
-    use cadcraft_geom::Vec2;
+
+    /// Start the tool and click at `p`.
+    fn click(s: &mut Session, p: Vec2) -> Result<()> {
+        s.start("room.label").unwrap();
+        s.input(Input::Point(p))
+    }
+
+    fn running(s: &Session) -> Option<&str> {
+        s.running.as_ref().map(|r| r.id.as_str())
+    }
+
+    #[test]
+    fn room_label_tool_labels_the_clicked_room() {
+        let mut s = session();
+        click(&mut s, Vec2::new(2.0, 1.5)).unwrap();
+        s.cmdline("Standard").unwrap();
+        s.cmdline("Living Room").unwrap();
+        assert_eq!(running(&s), None);
+        let room = &s.doc().unwrap().arch.rooms[0];
+        assert_eq!(room.name, "Living Room");
+        assert_eq!(room.label_area, LabelArea::Standard);
+    }
+
+    #[test]
+    fn room_label_tool_defaults_to_the_room_name() {
+        let mut s = session();
+        s.doc_mut().unwrap().arch.rooms[0].name = "Den".into();
+        let depth = undo_len(&s);
+        click(&mut s, Vec2::new(2.0, 1.5)).unwrap();
+        assert_eq!(s.current_prompt().unwrap().default.as_deref(), Some("Den"));
+        s.input(Input::Enter).unwrap();
+        assert_eq!(running(&s), None);
+        assert_eq!(s.doc().unwrap().arch.rooms[0].name, "Den");
+        assert_eq!(undo_len(&s), depth + 1);
+    }
+
+    #[test]
+    fn room_label_tool_reprompts_outside_every_room() {
+        let mut s = session();
+        let depth = undo_len(&s);
+        assert!(click(&mut s, Vec2::new(20.0, 20.0)).is_err());
+        assert_eq!(running(&s), Some("room.label"));
+        assert_eq!(undo_len(&s), depth);
+        s.input(Input::Point(Vec2::new(2.0, 1.5))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert_eq!(running(&s), None);
+        assert_eq!(undo_len(&s), depth + 1);
+    }
 
     fn session() -> Session {
         let mut s = Session::new();
