@@ -6001,4 +6001,27 @@ mod tests {
         assert_eq!(v["walls"][0]["roof"], "gable");
         assert_eq!(v["walls"][1]["roof"], "hip");
     }
+
+    #[test]
+    fn arch_inspect_walls_report_roof_directive_for_all_walls() {
+        let mut s = Session::new();
+        exec(
+            &mut s,
+            "wall",
+            &json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true }),
+        );
+
+        // Set gable on wall 0 and wall 2
+        let ids: Vec<String> = s.doc().unwrap().arch.walls.iter().map(|w| cadcraft_doc::arch::wall_label(w.id)).collect();
+        exec(&mut s, "wall.gable", &json!({ "wall": ids[0], "gable": true }));
+        exec(&mut s, "wall.gable", &json!({ "wall": ids[2], "gable": true }));
+
+        let v = exec(&mut s, "arch.inspect", &json!({ "walls": true }));
+        let walls = v["walls"].as_array().expect("walls array");
+
+        assert_eq!(walls[0]["roof"], "gable");
+        assert_eq!(walls[1]["roof"], "hip");
+        assert_eq!(walls[2]["roof"], "gable");
+        assert_eq!(walls[3]["roof"], "hip");
+    }
 }

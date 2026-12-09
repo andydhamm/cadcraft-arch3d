@@ -28,7 +28,11 @@ fn run_wall_gable(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let id_str = obj.get("wall").and_then(Value::as_str).ok_or_else(|| bad(cmd, "`wall` must be a wall id such as `w1`"))?;
     let id = id_str.parse::<ArchId>().map_err(|_| bad(cmd, format!("invalid wall id `{id_str}`")))?;
-    let gable = obj.get("gable").and_then(Value::as_bool).ok_or_else(|| bad(cmd, "`gable` must be true or false"))?;
+
+    // Strictly require a boolean for `gable`.
+    let gable_val = obj.get("gable").ok_or_else(|| bad(cmd, "`gable` is required"))?;
+    let gable = gable_val.as_bool().ok_or_else(|| bad(cmd, "`gable` must be true or false"))?;
+
     let mut doc = s.doc_mut()?;
     let wall = doc.arch.walls.iter_mut().find(|w| w.id == id).ok_or_else(|| bad(cmd, format!("wall `{id_str}` not found")))?;
     wall.roof_directive = if gable { RoofDirective::Gable } else { RoofDirective::Hip };
@@ -298,6 +302,77 @@ mod tests {
         ] {
             assert!(s.execute("wall.gable", &p).is_err(), "{p}");
         }
+    }
+
+    #[test]
+    fn wall_gable_rejects_non_bool_gable() {
+        let mut s = rect_session();
+        let id = wall_ids(&s)[0].clone();
+        // Strict boolean check
+        for gable_val in [json!(1), json!(0), json!("true"), json!("false"), json!(null), json!({})] {
+            let p = json!({"wall": id, "gable": gable_val});
+            assert!(s.execute("wall.gable", &p).is_err(), "should reject non-bool gable: {gable_val}");
+        }
+    }
+
+    #[test]
+    fn wall_gable_rejects_unknown_params() {
+        let mut s = rect_session();
+        let id = wall_ids(&s)[0].clone();
+        let p = json!({"wall": id, "gable": true, "extra": 1});
+        assert!(s.execute("wall.gable", &p).is_err(), "should reject unknown params");
+    }
+
+    #[test]
+    fn wall_gable_handles_wall_not_found() {
+        let mut s = rect_session();
+        let p = json!({"wall": "w999", "gable": true});
+        let r = s.execute("wall.gable", &p);
+        assert!(r.is_err());
+        if let Err(e) = r {
+            assert!(e.to_string().contains("not found"), "error should mention not found: {e}");
+        }
+    }
+
+    #[test]
+    fn wall_gable_is_undoable() {
+        let mut s = rect_session();
+        let id = wall_ids(&s)[0].clone();
+
+        // Set gable
+        s.execute("wall.gable", &json!({"wall": id, "gable": true})).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls[0].roof_directive, RoofDirective::Gable);
+
+        // Undo
+        s.undo().unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls[0].roof_directive, RoofDirective::Hip);
+
+        // Redo
+        s.redo().unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls[0].roof_directive, RoofDirective::Gable);
+    }
+
+    #[test]
+    fn wall_gable_rebuilds_only_auto_roofs() {
+        let mut s = rect_session();
+        // Create an auto roof
+        s.execute("roofauto", &json!({})).unwrap();
+
+        // Mark it hand-edited
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.roofs[0].hand_edited = true;
+            d.touch_arch();
+        }
+
+        let id = wall_ids(&s)[0].clone();
+        let r = s.execute("wall.gable", &json!({"wall": id, "gable": true})).unwrap();
+
+        // Should report 0 rebuilt because the roof is hand-edited
+        assert_eq!(r["roofsRebuilt"].as_u64().unwrap(), 0);
+
+        // The directive should still be set on the wall
+        assert_eq!(s.doc().unwrap().arch.walls[0].roof_directive, RoofDirective::Gable);
     }
 
     #[test]
