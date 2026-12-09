@@ -1,0 +1,28 @@
+{
+  "title": "Turning plain linework into walls",
+  "summary": "Start from plain double lines drawn as a 6 m by 4 m room and let Detect from Linework propose the walls, then accept them in the review panel.",
+  "reference": "Chief Architect X18 Reference Manual: Importing and Exporting (CHIEF-REFERENCE.md section 3, phase 8)",
+  "start": "An 8 m square house, and south of it the outline of a 6 m by 4 m room drawn as plain lines, with a 0.9 m gap for a door.",
+  "measurement": "metric",
+  "steps": [
+    {"run": "home.new", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"run": "line", "params": {"points": [[9,0.6],[11.55,0.6]]}, "setup": true},
+    {"run": "line", "params": {"points": [[12.45,0.6],[15,0.6]]}, "setup": true},
+    {"run": "line", "params": {"points": [[15,0.6],[15,4.6]]}, "setup": true},
+    {"run": "line", "params": {"points": [[15,4.6],[9,4.6]]}, "setup": true},
+    {"run": "line", "params": {"points": [[9,4.6],[9,0.6]]}, "setup": true},
+    {"run": "line", "params": {"points": [[9.2,0.8],[11.55,0.8]]}, "setup": true},
+    {"run": "line", "params": {"points": [[12.45,0.8],[14.8,0.8]]}, "setup": true},
+    {"run": "line", "params": {"points": [[14.8,0.8],[14.8,4.4]]}, "setup": true},
+    {"run": "line", "params": {"points": [[14.8,4.4],[9.2,4.4]]}, "setup": true},
+    {"run": "line", "params": {"points": [[9.2,4.4],[9.2,0.8]]}, "setup": true},
+    {"shot": "linework", "caption": "The room outline is only lines: two faces 0.2 apart, with a gap for the door."},
+    {"label": "Detect from Linework", "say": "In the Walls group of the tool set, click **Detect from Linework** to search the plain lines for walls."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/session/running", "exists": true}},
+    {"shot": "detect-started", "caption": "The tool has started and the screen shows what it found."}
+  ]
+}
