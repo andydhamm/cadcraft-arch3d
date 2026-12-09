@@ -91,10 +91,19 @@ impl Interactive for RoofAutoM {
         if existing_auto(s).is_some() {
             return Ok(Step::Continue);
         }
-        let r = s.execute("roofauto", &json!({})).map_err(retry)?;
-        let line = made_line(&r, "6:12");
-        s.echo(line);
-        Ok(Step::Done)
+        match s.execute("roofauto", &json!({})) {
+            Ok(r) => {
+                let line = made_line(&r, "6:12");
+                s.echo(line);
+                Ok(Step::Done)
+            }
+            // A refusal on the first build (no buildable walls) is echoed and the
+            // tool finishes rather than being left running with nothing to do.
+            Err(e) => {
+                s.echo(refusal_message(&e));
+                Ok(Step::Done)
+            }
+        }
     }
 
     fn prompt(&self, s: &Session) -> Prompt {
