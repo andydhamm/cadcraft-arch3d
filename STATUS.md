@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-09 22:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 22:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 25 of 25: Every tool works with the mouse — 7 of 53 segments merged · 0 of 7 acceptance checks**
+**Phase 25 of 25: Every tool works with the mouse — 10 of 53 segments merged · 0 of 7 acceptance checks**
 
-15,507 workspace tests passing at the last merge · 1673 segments merged in all · 0 of 15 seats working
+15,516 workspace tests passing at the last merge · 1676 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -35,32 +35,33 @@ Updated 2026-12-09 22:15 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 6.0 h so far · expected done Dec 11 05:47–Dec 12 18:02 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 6.2 h so far · expected done Dec 10 20:00–Dec 11 21:35 UTC |
 
 ## Phase 25 segments
 
-33 queued, 7 merged, 6 working, 4 merging, 3 gate
+32 queued, 10 merged, 5 working, 3 gate, 2 merging, 1 escalate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p25-tool-soffit` | Soffit works from two clicks along a wall | working | tturbo-mac |
-| `p25-tool-split-wall` | Split Wall works from a click on a wall | merging | claude-sonnet-c |
-| `p25-tool-room-label` | Room Label works from a click in a room | merging | claude-sonnet-b |
+| `p25-tool-soffit` | Soffit works from two clicks along a wall | escalate |  |
 | `p25-tool-room-moldings` | Room Moldings works from a click in a room | working | claude-sonnet-a |
-| `p25-tool-countertop` | Countertop works from a click on a cabinet run | merging | claude-sonnet-d |
 | `p25-tool-backsplash` | Backsplash works from a click on a counter | merging | claude-sonnet-a |
-| `p25-tool-cabinet-fill` | Fill Cabinet Run works from a click on a wall | gate | mai-flash |
+| `p25-tool-cabinet-fill` | Fill Cabinet Run works from a click on a wall | merging | mai-flash |
 | `p25-tool-outlet-switch` | Outlet and Switch place a device at each click on a wall | working | claude-sonnet-c |
 | `p25-tool-lightfixture` | Light Fixture places a light at each click | gate | claude-sonnet-d |
 | `p25-tool-connection` | Connection wires a clicked switch to clicked lights | working | mai-flash-b |
-| `p25-tool-outlets-auto` | Auto Outlets works from a click in a room | working | claude-sonnet-b |
+| `p25-tool-outlets-auto` | Auto Outlets works from a click in a room | gate | claude-sonnet-b |
 | `p25-tool-lightset` | Light Set works from a name and clicks on lights | gate | bonsai-ws5 |
+| `p25-tool-site` | Site Location works from a click | working | mai-flash |
 | `p25-project-information` | Project Information sets the name and date the title block shows | working | mai-flash-esc |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 09 22:29 | `p25-tool-room-label` | merged | 15,516 pass | claude-sonnet-b |
+| Dec 09 22:29 | `p25-tool-countertop` | merged | 15,516 pass | claude-sonnet-d |
+| Dec 09 22:29 | `p25-tool-split-wall` | merged | 15,516 pass | claude-sonnet-c |
 | Dec 09 21:25 | `p25-edit-opening-on-selection` | merged | 15,507 pass | mai-flash |
 | Dec 09 21:25 | `p25-tool-roofplane` | merged | 15,507 pass | claude-sonnet-a |
 | Dec 09 21:25 | `p25-tool-foundation` | merged | 15,507 pass | claude-sonnet-d |
@@ -70,9 +71,6 @@ Updated 2026-12-09 22:15 UTC. This page and the card in the README are regenerat
 | Dec 09 18:38 | `p25-tool-level` | merged | 15,493 pass | claude-sonnet-c |
 | Dec 09 18:38 | `p25-tool-roofauto` | merged | 15,493 pass | claude-sonnet-b |
 | Dec 09 18:00 | `p25-tool-tray` | merged | 15,486 pass | tturbo-mac |
-| Dec 09 16:51 | `harden-p24x-view3d-fit-frames-the-new-scene` | merged | 15,483 pass | tturbo-mac |
-| Dec 09 15:49 | `p24y-guide-15-materials-and-finishes` | merged | 15,479 pass | claude-sonnet-c |
-| Dec 09 15:37 | `harden-p24-view3d-first-fit` | merged | 15,479 pass | bonsai-b |
 
 ## Seats active in the last hour
 
@@ -83,13 +81,13 @@ Updated 2026-12-09 22:15 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | agent | 221 |
-| claude-sonnet-b | sonnet | agent | 222 |
+| claude-sonnet-b | sonnet | gate | 222 |
 | claude-sonnet-c | sonnet | agent | 150 |
 | claude-sonnet-d | sonnet | gate | 155 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1588 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | gate | 152 |
+| mai-flash | mai-code-1.1-flash | agent | 153 |
 | mai-flash-b | mai-code-1.1-flash | agent | 110 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 187 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1414 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 830 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1415 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 831 |
