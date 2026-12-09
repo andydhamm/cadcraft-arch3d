@@ -14,7 +14,7 @@ use cadcraft_doc::arch::{ArchId, LabelArea, Room};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
-use crate::cmd::{CommandSpec, bad};
+use crate::cmd::{CommandSpec, bad, find_command};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Command specs for the room label module.
@@ -83,7 +83,7 @@ impl RoomLabelTool {
     /// Label the picked room, renaming it first when `text` is a new name.
     fn finish(&mut self, s: &mut Session, text: &str) -> Result<Step> {
         let Some((id, area)) = self.picked else { return Ok(Step::Cancel) };
-        let Some((name, old_area)) = find_room(s, id).map(|r| (r.name.clone(), r.label_area)) else {
+        let Some(name) = find_room(s, id).map(|r| r.name.clone()) else {
             self.picked = None;
             return Err(EngineError::Other("That room is gone. Click inside a room.".into()));
         };
@@ -91,13 +91,13 @@ impl RoomLabelTool {
         let text = text.trim();
         // The id is what an unnamed room's label shows, so accepting it is not a rename.
         let rename = !text.is_empty() && text != name && !(name.is_empty() && text == room);
+        // The commands' own run functions, not `execute`: finishing the tool records the one undo
+        // step, and `execute` would record another for each call.
         if rename {
-            s.execute("room", &json!({"id": room, "name": text})).map_err(retry)?;
+            let command = find_command("room").ok_or_else(|| EngineError::UnknownCommand("room".into()))?;
+            (command.run)(s, &json!({"id": room, "name": text})).map_err(retry)?;
         }
-        // A rename alone is one undo step: `room.label` would only repeat the stored area.
-        if !rename || area != old_area {
-            s.execute("room.label", &json!({"room": room, "area": area.key()})).map_err(retry)?;
-        }
+        run_room_label(s, &json!({"room": room, "area": area.key()})).map_err(retry)?;
         Ok(Step::Done)
     }
 }
@@ -160,6 +160,7 @@ mod tests {
         s.cmdline("Standard").unwrap();
         s.cmdline("Living Room").unwrap();
         assert_eq!(running(&s), None);
+        assert_eq!(undo_len(&s), 1);
         let room = &s.doc().unwrap().arch.rooms[0];
         assert_eq!(room.name, "Living Room");
         assert_eq!(room.label_area, LabelArea::Standard);
@@ -182,8 +183,10 @@ mod tests {
     fn room_label_tool_reprompts_outside_every_room() {
         let mut s = session();
         let depth = undo_len(&s);
-        assert!(click(&mut s, Vec2::new(20.0, 20.0)).is_err());
+        // A refusal is a re-prompt, not an error: the tool stays where it was.
+        click(&mut s, Vec2::new(20.0, 20.0)).unwrap();
         assert_eq!(running(&s), Some("room.label"));
+        assert_eq!(s.current_prompt().unwrap().message, "Specify a point inside a room");
         assert_eq!(undo_len(&s), depth);
         s.input(Input::Point(Vec2::new(2.0, 1.5))).unwrap();
         s.input(Input::Enter).unwrap();
