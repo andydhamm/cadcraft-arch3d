@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-09 11:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 11:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 36 of 38 segments merged · 2 of 5 acceptance checks**
+**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 37 of 38 segments merged · 3 of 5 acceptance checks**
 
-15,419 workspace tests passing at the last merge · 1650 segments merged in all · 0 of 15 seats working
+15,431 workspace tests passing at the last merge · 1652 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -34,20 +34,22 @@ Updated 2026-12-09 11:00 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 2 / 5 | 5.6 h so far · expected done Dec 09 11:15–Dec 09 14:51 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | building | 3 / 5 | 5.8 h so far · expected done Dec 09 11:23–Dec 09 14:57 UTC |
 
 ## Phase 24 segments
 
-36 merged, 1 merging, 1 queued
+37 merged, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p24-wall-gable-ui` | Gable End in a wall's context menu and Properties | merging | mai-flash-b |
+| `p24-guide-01-by-clicking` | Guide section 01 closes its walls by clicking and makes its gable roof from the interface | working | mai-flash-b |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 09 11:03 | `harden-p24-wall-gable-command` | merged | 15,431 pass | darwin-ws3 |
+| Dec 09 11:03 | `p24-wall-gable-ui` | merged | 15,431 pass | mai-flash-b |
 | Dec 09 10:46 | `p24-view3d-controls-rows` | merged | 15,419 pass | claude-sonnet-c |
 | Dec 09 10:02 | `p24-view3d-default-look` | merged | 15,415 pass | claude-sonnet-a |
 | Dec 09 10:02 | `p24-wall-gable-command` | merged | 15,415 pass | claude-sonnet-c |
@@ -58,15 +60,13 @@ Updated 2026-12-09 11:00 UTC. This page and the card in the README are regenerat
 | Dec 09 09:23 | `p24-guide-27-detect-walls-from-linework` | merged | 15,396 pass | mai-flash-b |
 | Dec 09 09:23 | `p24-guide-28-workspaces-and-panels` | merged | 15,396 pass | claude-sonnet-d |
 | Dec 09 09:23 | `p24-guide-25-plan-views` | merged | 15,396 pass | claude-sonnet-a |
-| Dec 09 09:23 | `p24-guide-23-sun-and-lighting` | merged | 15,396 pass | bonsai-ws5 |
-| Dec 09 08:52 | `p24-guide-20-dimensions` | merged | 15,392 pass | darwin-ws3 |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | idle | 1570 |
-| bonsai-b | bonsai2-27b | agent | 1494 |
+| bonsai-b | bonsai2-27b | agent | 1496 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 214 |
@@ -76,7 +76,7 @@ Updated 2026-12-09 11:00 UTC. This page and the card in the README are regenerat
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1564 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 144 |
-| mai-flash-b | mai-code-1.1-flash | idle | 102 |
+| mai-flash-b | mai-code-1.1-flash | agent | 102 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 185 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1402 |
-| tturbo-mac2 | tturbo-ultraheretic | idle | 820 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 820 |
