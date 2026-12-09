@@ -688,3 +688,67 @@ fn shift_modifier_at_rest_flips_the_rollover_preview_through_the_canvas() {
     let part = app.canvas.hover_part.list.as_ref().expect("the original part is highlighted");
     assert!((part.bounds.min.x - 4.0).abs() < 1e-6 && (part.bounds.max.x - 8.0).abs() < 1e-6, "back to the trim piece: {:?}", part.bounds);
 }
+
+/// An app holding the 8 m square house (walls w0..w3, the south wall first) and a plan view of it.
+fn square_house() -> (CadApp, Xf, egui::Context) {
+    let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+    let pts = serde_json::json!([[8, 5], [16, 5], [16, 13], [8, 13]]);
+    app.session.execute("wall", &serde_json::json!({"points": pts, "closed": true, "thickness": 0.2})).unwrap();
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+    let xf = Xf { rect, center: Vec2::new(12.0, 9.0), scale: 40.0, twist: 0.0 };
+    (app, xf, egui::Context::default())
+}
+
+fn plan_click(app: &mut CadApp, xf: &Xf, ctx: &egui::Context, at: (f64, f64), shift: bool) {
+    let mods = egui::Modifiers { shift, ..Default::default() };
+    press_at(app, xf, ctx, xf.to_screen(Vec2::new(at.0, at.1)), mods);
+}
+
+/// A click on the centreline of a wall selects that wall and nothing else.
+#[test]
+fn plan_click_inside_a_wall_selects_it() {
+    let (mut app, xf, ctx) = square_house();
+    plan_click(&mut app, &xf, &ctx, (16.0, 9.0), false);
+    assert_eq!(app.session.selection(), vec![cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(1))]);
+}
+
+/// A click on either face of a wall selects it too.
+#[test]
+fn plan_click_on_a_wall_face_selects_it() {
+    for x in [16.1, 15.9] {
+        let (mut app, xf, ctx) = square_house();
+        plan_click(&mut app, &xf, &ctx, (x, 9.0), false);
+        assert_eq!(app.session.selection(), vec![cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(1))], "x {x}");
+    }
+}
+
+/// A click on a door selects the door, not the wall it stands in.
+#[test]
+fn plan_click_on_a_door_selects_the_door() {
+    let (mut app, xf, ctx) = square_house();
+    app.session.execute("door", &serde_json::json!({"wall": "w0", "offset": 4.0, "width": 0.9, "height": 2.1})).unwrap();
+    plan_click(&mut app, &xf, &ctx, (12.0, 5.0), false);
+    assert_eq!(app.session.selection(), vec![cadcraft_doc::arch::opening_handle(cadcraft_doc::ArchId(0))]);
+}
+
+/// A click on empty space clears an arch selection.
+#[test]
+fn plan_click_on_empty_space_clears_an_arch_selection() {
+    let (mut app, xf, ctx) = square_house();
+    plan_click(&mut app, &xf, &ctx, (16.0, 9.0), false);
+    assert_eq!(app.session.selection().len(), 1);
+    plan_click(&mut app, &xf, &ctx, (12.0, 9.0), false);
+    assert!(app.session.selection().is_empty());
+}
+
+/// Shift-click adds a second wall to the selection.
+#[test]
+fn plan_shift_click_adds_a_second_wall() {
+    let (mut app, xf, ctx) = square_house();
+    plan_click(&mut app, &xf, &ctx, (16.0, 9.0), false);
+    plan_click(&mut app, &xf, &ctx, (8.0, 9.0), true);
+    let sel = app.session.selection();
+    assert_eq!(sel.len(), 2, "{sel:?}");
+    assert!(sel.contains(&cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(1))));
+    assert!(sel.contains(&cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(3))));
+}
