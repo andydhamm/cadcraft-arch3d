@@ -47,19 +47,19 @@ impl Interactive for TrayM {
     fn prompt(&self, _s: &Session) -> Prompt {
         match self.ask {
             TrayAsk::Point => Prompt {
-                text: "Pick a point inside a room".to_string(),
+                message: "Pick a point inside a room".to_string(),
                 keywords: vec!["Inset".to_string(), "Drop".to_string(), "Sides".to_string()],
                 accept: Accept::POINT,
                 ..Default::default()
             },
             TrayAsk::Inset => {
-                Prompt { text: format!("Inset (default {}):", self.inset), keywords: vec![], accept: Accept::NUMBER, ..Default::default() }
+                Prompt { message: format!("Inset (default {}):", self.inset), keywords: vec![], accept: Accept::NUMBER, ..Default::default() }
             }
             TrayAsk::Drop => {
-                Prompt { text: format!("Drop (default {}):", self.depth), keywords: vec![], accept: Accept::NUMBER, ..Default::default() }
+                Prompt { message: format!("Drop (default {}):", self.depth), keywords: vec![], accept: Accept::NUMBER, ..Default::default() }
             }
             TrayAsk::Sides => Prompt {
-                text: "Sides: vertical or angle in degrees".to_string(),
+                message: "Sides: vertical or angle in degrees".to_string(),
                 keywords: vec!["vertical".to_string()],
                 accept: Accept::TEXT,
                 ..Default::default()
@@ -89,7 +89,7 @@ impl Interactive for TrayM {
                                 "sides": sides_val,
                             });
                             s.execute("tray", &params)?;
-                            Ok(Step::Finish)
+                            Ok(Step::Done)
                         }
                         None => Ok(Step::Continue),
                     }
@@ -108,8 +108,10 @@ impl Interactive for TrayM {
             },
             TrayAsk::Inset => {
                 match i {
-                    Input::Number(n) => {
-                        self.inset = n;
+                    Input::Text(t) => {
+                        if let Ok(n) = t.trim().parse::<f64>() {
+                            self.inset = n;
+                        }
                         self.ask = TrayAsk::Point;
                     }
                     Input::Enter => {
@@ -121,8 +123,10 @@ impl Interactive for TrayM {
             }
             TrayAsk::Drop => {
                 match i {
-                    Input::Number(n) => {
-                        self.depth = n;
+                    Input::Text(t) => {
+                        if let Ok(n) = t.trim().parse::<f64>() {
+                            self.depth = n;
+                        }
                         self.ask = TrayAsk::Point;
                     }
                     Input::Enter => {
@@ -921,9 +925,9 @@ mod tests {
 
         s.start("tray").unwrap();
         s.input(Input::Keyword("Inset".to_string())).unwrap();
-        s.input(Input::Number(0.8)).unwrap();
+        s.input(Input::Text("0.8".to_string())).unwrap();
         s.input(Input::Keyword("Drop".to_string())).unwrap();
-        s.input(Input::Number(0.4)).unwrap();
+        s.input(Input::Text("0.4".to_string())).unwrap();
         s.input(Input::Point(Vec2::new(3.0, 5.0))).unwrap();
         s.input(Input::Enter).unwrap();
 
