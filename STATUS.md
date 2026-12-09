@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-09 14:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 15:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 43 of 45 segments merged · 3 of 5 acceptance checks**
+**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 43 of 44 segments merged · 3 of 5 acceptance checks**
 
-15,470 workspace tests passing at the last merge · 1662 segments merged in all · 0 of 15 seats working
+15,470 workspace tests passing at the last merge · 1662 segments merged in all · 0 of 15 seats working · PAUSED
 
 ## Phases
 
@@ -34,16 +34,15 @@ Updated 2026-12-09 14:45 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 3 / 5 | 9.3 h so far · expected done Dec 09 15:06–Dec 09 19:13 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | building | 3 / 5 | 9.6 h so far · expected done Dec 09 15:11–Dec 09 19:18 UTC |
 
 ## Phase 24 segments
 
-43 merged, 2 working
+43 merged, 1 working, 1 abandoned
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p24x-guide-15-materials-and-finishes` | Guide section 15: Materials and finishes (redo: the section was never written) | working | mai-flash |
-| `p24x-view3d-fit-frames-the-new-scene` | The 3D view's automatic fit frames the scene that was just built | working | mai-flash-b |
 
 ## Recent merges
 
@@ -67,7 +66,7 @@ Updated 2026-12-09 14:45 UTC. This page and the card in the README are regenerat
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | idle | 1574 |
-| bonsai-b | bonsai2-27b | idle | 1506 |
+| bonsai-b | bonsai2-27b | agent | 1506 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 216 |
@@ -76,8 +75,8 @@ Updated 2026-12-09 14:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-d | sonnet | idle | 151 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1570 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | agent | 147 |
-| mai-flash-b | mai-code-1.1-flash | agent | 108 |
+| mai-flash | mai-code-1.1-flash | agent | 149 |
+| mai-flash-b | mai-code-1.1-flash | idle | 109 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 187 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1403 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 823 |
