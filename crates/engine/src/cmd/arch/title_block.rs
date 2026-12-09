@@ -11,7 +11,7 @@ use crate::Session;
 use crate::cmd::CommandSpec;
 use crate::cmd::blocks;
 use crate::error::Result;
-use crate::prompt::{Input, Interactive, Prompt, Step};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use serde_json::json;
 
 fn scale_macro(sheet: &cadcraft_doc::arch::sheet::Sheet) -> String {
@@ -207,19 +207,11 @@ fn apply_title_values(s: &mut Session, sheet: &cadcraft_doc::arch::sheet::Sheet)
 /// Set the project information (name, number, client, date) shown in title blocks.
 pub(crate) fn run_project_info(s: &mut Session, p: &Value) -> Result<Value> {
     let name = p.get("name").and_then(|v| v.as_str());
-    let number = p.get("number").and_then(|v| v.as_str());
-    let client = p.get("client").and_then(|v| v.as_str());
     let date = p.get("date").and_then(|v| v.as_str());
 
     let d = s.doc_mut()?;
     if let Some(n) = name {
         d.arch.sheet_set.project = n.to_string();
-    }
-    if let Some(n) = number {
-        d.arch.sheet_set.number = n.to_string();
-    }
-    if let Some(c) = client {
-        d.arch.sheet_set.client = c.to_string();
     }
     if let Some(d) = date {
         d.arch.sheet_set.date = d.to_string();
@@ -240,14 +232,14 @@ struct ProjectInfoM {
 
 impl ProjectInfoM {
     fn new(s: &Session) -> Self {
-        let (name, number, client, date) = s
+        let (name, date) = s
             .doc()
             .map(|d| {
                 let ss = &d.arch.sheet_set;
-                (ss.project.clone(), ss.number.clone(), ss.client.clone(), ss.date.clone())
+                (ss.project.clone(), ss.date.clone())
             })
-            .unwrap_or((String::new(), String::new(), String::new(), String::new()));
-        Self { step: 0, name, number, client, date }
+            .unwrap_or((String::new(), String::new()));
+        Self { step: 0, name, number: String::new(), client: String::new(), date }
     }
 }
 
@@ -258,10 +250,10 @@ impl Interactive for ProjectInfoM {
 
     fn prompt(&self, _s: &Session) -> Prompt {
         match self.step {
-            0 => Prompt::text("Name", self.name.clone()),
-            1 => Prompt::text("Number", self.number.clone()),
-            2 => Prompt::text("Client", self.client.clone()),
-            _ => Prompt::text("Date", self.date.clone()),
+            0 => Prompt::new("Name", Accept::Enter),
+            1 => Prompt::new("Number", Accept::Enter),
+            2 => Prompt::new("Client", Accept::Enter),
+            _ => Prompt::new("Date", Accept::Enter),
         }
     }
 
