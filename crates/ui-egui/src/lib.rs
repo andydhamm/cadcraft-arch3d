@@ -2111,4 +2111,34 @@ mod tests {
         assert_eq!(a.ui.last_lisp_dir.as_deref(), Some("lisp-folder"));
         assert_eq!(a.ui.last_pgp_dir.as_deref(), Some("pgp-folder"));
     }
+
+    // The 3D switch is re-derived from the restored layout (`web_panel_layout_restore`), so a
+    // stale `show_three_d` never outvotes the layout — the same invariant as the file round trips,
+    // now exercised through the web path.
+
+    #[test]
+    fn the_web_restore_clears_a_stale_3d_switch_when_the_layout_lacks_it() {
+        // A stale ON switch: the restored (Drafting) layout has no 3D view, so the switch must
+        // come back off.
+        let mut ui = UiState::default();
+        ui.workspace = workspaces::WorkspaceKind::Drafting;
+        ui.show_three_d = true;
+        let value = json!({"docking": workspaces::default_docking(workspaces::WorkspaceKind::Drafting)});
+        web_panel_layout_restore(&mut ui, &value);
+        assert!(!ui.docking.layout().contains(&docking::Panel::View3d), "the restored Drafting layout has no 3D view");
+        assert!(!ui.show_three_d, "the stale 3D switch follows the restored layout");
+    }
+
+    #[test]
+    fn the_web_restore_survives_empty_and_null_layout_input() {
+        // Hostile/degenerate input: a missing, null or non-object `docking` is ignored and falls
+        // back to the default (3D-view-less) layout; no panic, and the switch follows that layout.
+        for value in [json!({}), json!({"docking": null}), json!({"docking": "not an object"})] {
+            let mut ui = UiState::default();
+            ui.show_three_d = true; // a stale on must not survive
+            web_panel_layout_restore(&mut ui, &value);
+            assert!(!ui.docking.layout().contains(&docking::Panel::View3d), "the fallback layout has no 3D view");
+            assert!(!ui.show_three_d, "the 3D switch follows the (View3d-less) fallback layout");
+        }
+    }
 }
