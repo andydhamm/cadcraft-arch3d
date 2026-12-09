@@ -1,5 +1,6 @@
 //! LEVEL command: add a level above/below another, or edit a level's heights.
-use crate::cmd::{CommandSpec, Session, bad, f64_or};
+use crate::cmd::{CommandSpec, Session, bad};
+use crate::{Accept, EngineError, Input, Interactive, Prompt, Step};
 use cadcraft_doc::arch::{Level, LevelKind};
 use serde_json::{Value, json};
 
@@ -337,18 +338,194 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
     Ok(reply)
 }
 
+/// An engine refusal as a re-prompt message (no `invalid parameters for …` lead).
+fn retry(e: EngineError) -> EngineError {
+    match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    }
+}
+
+/// The text a prompt input carries (keyword or typed text); `None` for Enter and clicks.
+fn input_text(i: &Input) -> Option<String> {
+    match i {
+        Input::Text(t) | Input::Keyword(t) => Some(t.trim().to_string()),
+        _ => None,
+    }
+}
+
+/// Which prompt the Level tool is at.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LevelStage {
+    Main,
+    Name,
+    Elevation,
+}
+
+/// Interactive `level` machine: the name prompt, with `Name` and `Elevation` keywords. Enter makes
+/// the level with the defaults (the next `Level <n>` name, the top of the highest level) through the
+/// JSON `level` command, so validation, undo and the reply are the command's own.
+pub struct LevelM {
+    stage: LevelStage,
+    name: Option<String>,
+    elevation: Option<f64>,
+}
+
+impl Default for LevelM {
+    fn default() -> Self {
+        Self { stage: LevelStage::Main, name: None, elevation: None }
+    }
+}
+
+impl LevelM {
+    /// The default name and elevation for the next level.
+    fn defaults(s: &Session) -> (String, f64) {
+        let Some(doc) = s.try_doc() else { return ("Level 2".to_string(), Level::default().floor_to_floor()) };
+        let levels = &doc.arch.levels;
+        if levels.is_empty() {
+            return ("Level 2".to_string(), Level::default().floor_to_floor());
+        }
+        let top = levels.iter().filter(|l| l.elevation.is_finite()).max_by(|a, b| a.elevation.total_cmp(&b.elevation));
+        let elevation = top.map(|l| l.elevation + l.floor_to_floor()).unwrap_or(0.0);
+        (auto_level_name(levels, "", levels.len() + 1), elevation)
+    }
+
+    fn finish(&mut self, s: &mut Session) -> crate::Result<Step> {
+        let (dn, de) = Self::defaults(s);
+        let params = json!({
+            "name": self.name.clone().unwrap_or(dn),
+            "elevation": self.elevation.unwrap_or(de),
+        });
+        s.execute("level", &params).map(|_| Step::Done).map_err(retry)
+    }
+}
+
+impl Interactive for LevelM {
+    fn name(&self) -> &'static str {
+        "level"
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        let (dn, de) = Self::defaults(s);
+        match self.stage {
+            LevelStage::Main => {
+                Prompt::new("Specify new level name or", Accept { point: false, number: false, text: true, select: false, enter: true })
+                    .kw(&["Name", "Elevation"])
+                    .default(self.name.clone().unwrap_or(dn))
+            }
+            LevelStage::Name => Prompt::new("Enter level name", Accept { point: false, number: false, text: true, select: false, enter: true })
+                .default(self.name.clone().unwrap_or(dn)),
+            LevelStage::Elevation => {
+                Prompt::new("Specify level elevation in metres", Accept { point: false, number: true, text: true, select: false, enter: true })
+                    .default(format!("{}", self.elevation.unwrap_or(de)))
+            }
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> crate::Result<Step> {
+        if matches!(i, Input::Cancel) {
+            return Ok(Step::Cancel);
+        }
+        match self.stage {
+            LevelStage::Main => match input_text(&i) {
+                None if matches!(i, Input::Enter) => self.finish(s),
+                None => Ok(Step::Continue),
+                Some(t) if t.is_empty() => self.finish(s),
+                Some(t) if t.eq_ignore_ascii_case("name") || t.eq_ignore_ascii_case("n") => {
+                    self.stage = LevelStage::Name;
+                    Ok(Step::Continue)
+                }
+                Some(t) if t.eq_ignore_ascii_case("elevation") || t.eq_ignore_ascii_case("e") => {
+                    self.stage = LevelStage::Elevation;
+                    Ok(Step::Continue)
+                }
+                Some(t) => {
+                    self.name = Some(t);
+                    self.finish(s)
+                }
+            },
+            LevelStage::Name => {
+                if let Some(t) = input_text(&i).filter(|t| !t.is_empty()) {
+                    self.name = Some(t);
+                }
+                self.stage = LevelStage::Main;
+                Ok(Step::Continue)
+            }
+            LevelStage::Elevation => {
+                if let Some(t) = input_text(&i).filter(|t| !t.is_empty()) {
+                    match t.parse::<f64>().ok().filter(|v| v.is_finite()) {
+                        Some(v) => self.elevation = Some(v),
+                        None => return Err(EngineError::Other("Elevation must be a number in metres.".into())),
+                    }
+                }
+                self.stage = LevelStage::Main;
+                Ok(Step::Continue)
+            }
+        }
+    }
+}
+
+/// Interactive `level.show` machine: one keyword per level; a click on one, its name, or its number
+/// (counting from 1) shows that level. With a single level it says so and ends.
+#[derive(Default)]
+pub struct ShowLevelM;
+
+impl ShowLevelM {
+    fn names(s: &Session) -> Vec<String> {
+        s.try_doc().map(|d| d.arch.levels.iter().map(|l| l.name.clone()).collect()).unwrap_or_default()
+    }
+}
+
+impl Interactive for ShowLevelM {
+    fn name(&self) -> &'static str {
+        "level.show"
+    }
+
+    fn begin(&mut self, s: &mut Session) -> crate::Result<Step> {
+        if Self::names(s).len() <= 1 {
+            s.echo("There is only one level.".to_string());
+            return Ok(Step::Done);
+        }
+        Ok(Step::Continue)
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        let names = Self::names(s);
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        Prompt::new("Show which level", Accept { point: false, number: true, text: true, select: false, enter: false }).kw(&refs)
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> crate::Result<Step> {
+        if matches!(i, Input::Cancel) {
+            return Ok(Step::Cancel);
+        }
+        let Some(t) = input_text(&i).filter(|t| !t.is_empty()) else { return Ok(Step::Continue) };
+        let names = Self::names(s);
+        let index = names
+            .iter()
+            .position(|n| n.eq_ignore_ascii_case(&t))
+            .or_else(|| t.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|n| *n < names.len()));
+        let Some(index) = index else {
+            return Err(EngineError::Other(format!("No level '{t}'. Pick one of the listed levels.")));
+        };
+        s.execute("level.show", &json!({ "level": index })).map(|_| Step::Done).map_err(retry)
+    }
+}
+
 /// Command specs for the level module.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("level", "Level", run_level)
             .menu(&["Architecture", "Rooms and Levels", "Level"])
-            .params("{above?: name|index, below?: name|index, index?: n, name?: s, elevation?: m, ceiling?: f, structure?: f, kind?: floor|landing}"),
+            .params("{above?: name|index, below?: name|index, index?: n, name?: s, elevation?: m, ceiling?: f, structure?: f, kind?: floor|landing}")
+            .interactive(|_| Ok(Box::new(LevelM::default()))),
         CommandSpec::new("level.edit", "Edit Level", run_level_edit)
             .menu(&["Architecture", "Rooms and Levels", "Edit Level"])
             .params("{level: name|index, elevation?, ceiling?, structure?, name?, kind?}"),
         CommandSpec::new("level.show", "Show Level", run_level_show)
             .menu(&["Architecture", "Rooms and Levels", "Show Level"])
-            .params("{level: name|index|\"all\"}"),
+            .params("{level: name|index|\"all\"}")
+            .interactive(|_| Ok(Box::new(ShowLevelM))),
     ]
 }
 
@@ -464,6 +641,52 @@ mod tests {
 
     fn setup_session() -> Session {
         Session::new()
+    }
+
+    #[test]
+    fn level_tool_enter_adds_a_level_above_with_defaults() {
+        let mut s = setup_session();
+        s.start("level").unwrap();
+        s.input(Input::Enter).unwrap();
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.arch.levels.len(), 2);
+        assert_eq!(doc.arch.levels[1].name, "Level 2");
+        let g = &doc.arch.levels[0];
+        assert!((doc.arch.levels[1].elevation - (g.elevation + g.floor_to_floor())).abs() < 1e-9);
+    }
+
+    #[test]
+    fn level_tool_takes_a_name_and_an_elevation() {
+        let mut s = setup_session();
+        s.start("level").unwrap();
+        s.input(Input::Keyword("Name".into())).unwrap();
+        s.input(Input::Text("Attic".into())).unwrap();
+        s.input(Input::Keyword("Elevation".into())).unwrap();
+        s.input(Input::Text("3.1".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let doc = s.doc().unwrap();
+        let last = doc.arch.levels.last().unwrap();
+        assert_eq!(last.name, "Attic");
+        assert!((last.elevation - 3.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn show_level_tool_offers_each_level_as_a_keyword() {
+        let mut s = setup_session();
+        s.execute("level", &json!({"name": "Upper", "elevation": 2.9})).unwrap();
+        s.start("level.show").unwrap();
+        let p = s.current_prompt().unwrap();
+        assert_eq!(p.keywords.len(), s.doc().unwrap().arch.levels.len());
+        assert!(p.keywords.iter().any(|k| k == "Upper"));
+        s.input(Input::Keyword("Upper".into())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.plan_level, Some(1));
+    }
+
+    #[test]
+    fn level_without_params_is_still_refused_from_json() {
+        let mut s = setup_session();
+        assert!(s.execute("level", &json!({})).is_err());
+        assert!(s.execute("level.show", &json!({})).is_err());
     }
 
     #[test]
