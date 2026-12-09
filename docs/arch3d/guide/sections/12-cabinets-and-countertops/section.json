@@ -1,0 +1,24 @@
+{
+  "title": "Kitchen cabinets and countertops",
+  "summary": "Place a run of base cabinets along the inside of the north wall of a square house, then add a countertop over them and a backsplash behind them.",
+  "reference": "Chief Architect X18 Reference Manual: Cabinets (CHIEF-REFERENCE.md section 7.2)",
+  "start": "An 8 m square house with four exterior walls (inside from 8.1 to 15.9 across and 5.1 to 12.9 deep); the north wall is the top one in the plan.",
+  "measurement": "metric",
+  "steps": [
+    {"run": "home.new", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"shot": "house", "caption": "The square house; the kitchen goes along its north wall."},
+    {"label": "Cabinet", "say": "In the Kitchen and Bath group of the tool set, click **Cabinet**."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/session/running", "equals": "cabinet"}},
+    {"click": [500, 845], "say": "Click the command line at the bottom of the window so the keyboard goes there."},
+    {"text": "Base", "say": "Type **Base** to ask for a base cabinet."},
+    {"key": "Enter"},
+    {"plan": [9, 12.6], "say": "Click in the plan just inside the north wall, near the left corner, to place the first base cabinet."},
+    {"run": "arch.inspect", "params": {"cabinets": true}},
+    {"expect": {"at": "/reply/cabinets", "len": 1}},
+    {"shot": "first-cabinet", "caption": "The first base cabinet against the north wall."}
+  ]
+}
