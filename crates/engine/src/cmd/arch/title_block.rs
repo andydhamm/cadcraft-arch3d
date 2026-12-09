@@ -209,12 +209,12 @@ pub(crate) fn run_project_info(s: &mut Session, p: &Value) -> Result<Value> {
     let name = p.get("name").and_then(|v| v.as_str());
     let date = p.get("date").and_then(|v| v.as_str());
 
-    let d = s.doc_mut()?;
+    let doc = s.doc_mut()?;
     if let Some(n) = name {
-        d.arch.sheet_set.project = n.to_string();
+        doc.arch.sheet_set.project = n.to_string();
     }
-    if let Some(d) = date {
-        d.arch.sheet_set.date = d.to_string();
+    if let Some(dt) = date {
+        doc.arch.sheet_set.date = dt.to_string();
     }
 
     refresh_title_blocks(s)?;
@@ -250,10 +250,10 @@ impl Interactive for ProjectInfoM {
 
     fn prompt(&self, _s: &Session) -> Prompt {
         match self.step {
-            0 => Prompt::new("Name", Accept::Enter),
-            1 => Prompt::new("Number", Accept::Enter),
-            2 => Prompt::new("Client", Accept::Enter),
-            _ => Prompt::new("Date", Accept::Enter),
+            0 => Prompt::new("Name", Accept::default()),
+            1 => Prompt::new("Number", Accept::default()),
+            2 => Prompt::new("Client", Accept::default()),
+            _ => Prompt::new("Date", Accept::default()),
         }
     }
 
