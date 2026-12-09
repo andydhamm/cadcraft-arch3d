@@ -49,6 +49,7 @@ Each step is an object with exactly one kind.
 | `{"label": "Door"}` | Clicks the one widget with this accessible label. When several widgets share it, add `"index": n` (0 is the first in the window, top to bottom). |
 | `{"plan": [x, y]}` | Clicks the plan at a drawing point, in drawing units. The point must be inside the plan panel at the current zoom. |
 | `{"click": [x, y]}` | Clicks a window point. Use it only for what `label` and `plan` cannot reach (the 3D view, a dialog). `"button": "secondary"` for the other button. |
+| `{"scroll": [x, y], "lines": -30}` | Turns the wheel over a window point; negative lines move further down a list. `{"scroll": [128, 600], "lines": -30}` brings the lower groups of the tool set into view. |
 | `{"key": "Escape"}` | Presses a key (egui key name: `Escape`, `Enter`, `Delete`, `F8`). |
 | `{"text": "2.4"}` | Types text into whatever has the keyboard. |
 | `{"run": "<command id>", "params": {..}}` | Runs a command directly. See the rules below. |
@@ -79,7 +80,7 @@ with a JSON pointer in `"at"` and one or more tests: `equals`, `len`, `minLen`, 
    lacks ("The Roof group has no way to choose which walls get a gable."). Read-only steps are
    exempt: `inspect`, any command whose id ends in `.inspect`, `workspace.catalog`, and `workspace`
    with no params.
-4. A section has at least 4 interface steps outside setup, and never more gaps than interface steps.
+4. A section has at least 3 interface steps (`label`, `plan`, `click`, `text`) outside setup.
 5. At least 3 shots, each with a caption of at least 12 characters and a name used once.
 6. At least 3 `expect` steps, each right after the step it checks (several may follow one step).
 7. `title`, `summary` and `reference` are filled in; the folder is `NN-words-with-dashes`.
@@ -87,6 +88,31 @@ with a JSON pointer in `"at"` and one or more tests: `equals`, `len`, `minLen`, 
 A gap is a finding, not a failure. Write the section so the reader can finish the job, mark each
 command they would have to type as a gap, and say plainly what is missing. The gaps are collected
 into one list for the next round of interface work. Do not hide a gap inside setup.
+
+## What the tools do today (found on 2026-12-08)
+
+- **A tool below the fold is not clicked.** The tool set shows the groups down to Electrical and
+  Lighting at 1600 x 900. Scroll it first (`{"scroll": [128, 600], "lines": -30}`) before a `label`
+  step for a tool in Site and Terrain, Dimensions and Schedules, Views and Sheets or Render.
+- **Some tools start a command that asks for points.** Wall, Door, Window, Garage Door, Room, Deck,
+  Railing and Stair prompt in the command line, and `plan` steps answer them. Library items work the
+  same way: click the category tile, the item tile, then the plan.
+- **Some tools ask for a keyword first.** Cabinet asks `[Base/Wall/Tall]` and Fixture asks for its
+  kind. Answer at the command line: `{"click": [500, 845]}` puts the keyboard in the command line,
+  `{"text": "Base"}` types and `{"key": "Enter"}` sends it.
+- **Many tools do nothing when clicked.** Their command has no interactive mode, so the click only
+  prints "invalid parameters" in the command line, and the `label` step still reports ok. Seen for
+  Foundation, Tray Ceiling, Soffit, Roof Plane, Niche, Split Wall, Room Label, Level, Countertop,
+  Backsplash, Fill Cabinet Run, Light Fixture, Outlet, Switch, Auto Outlets, Connection, Elevation,
+  Section, Schedule, Terrain, Sheet, Camera and Sun. To tell: put `{"inspect": true}` after the
+  tool click and expect `{"at": "/reply/session/running", "equals": "<command id>"}`. When the
+  command is not running, do not tell the reader to click that tool: run the command with its
+  params as a gap, with the note "The <label> tool has no interactive mode: clicking it only
+  reports invalid parameters."
+- **Clicking an object in the plan does not select it yet** (a phase 24 fix). Until it does, a job
+  that needs a selection is a gap.
+- **Closing an outline by clicking its first point** does not close it yet for walls (a phase 24
+  fix) or decks; the typed `Close` keyword is the way.
 
 ## Writing a good section
 

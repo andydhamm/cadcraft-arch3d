@@ -186,6 +186,24 @@ fn label(h: &mut App, text: &str, index: Option<usize>) -> Result<Value, String>
     }
 }
 
+/// Turns the wheel `lines` lines over a window point: `{"scroll": [x, y], "lines": -8}`. Negative
+/// lines scroll the content up (further down a list).
+fn scroll(h: &mut App, step: &Value) -> Result<Value, String> {
+    let pos = point(step.get("scroll")).map_err(|e| e.replace("click", "scroll"))?;
+    let lines = step.get("lines").and_then(Value::as_f64).filter(|l| l.is_finite() && l.abs() <= 1000.0).ok_or("scroll needs \"lines\", a number")?;
+    h.event(Event::PointerMoved(pos));
+    h.run_steps(1);
+    h.event(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        source: egui::MouseWheelSource::Unknown,
+        delta: vec2(0.0, lines as f32),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(2);
+    Ok(json!({}))
+}
+
 /// Types `text` into whatever has the keyboard, as one text event.
 fn type_text(h: &mut App, text: &str) -> Result<Value, String> {
     h.event(Event::Text(text.to_owned()));
@@ -290,6 +308,8 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                     answer(label(&mut h, &name, index))
                 } else if map.contains_key("plan") {
                     answer(plan_click(&mut h, step))
+                } else if map.contains_key("scroll") {
+                    answer(scroll(&mut h, step))
                 } else if let Some(typed) = text("text") {
                     answer(type_text(&mut h, &typed))
                 } else if let Some(name) = text("shot") {

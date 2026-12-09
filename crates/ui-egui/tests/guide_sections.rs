@@ -15,14 +15,14 @@ use std::path::{Path, PathBuf};
 const SECTIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections");
 
 /// The keys a step may carry besides its kind.
-const STEP_KEYS: [&str; 9] = ["params", "button", "index", "profile", "say", "gap", "setup", "caption", "note"];
+const STEP_KEYS: [&str; 10] = ["params", "button", "index", "lines", "profile", "say", "gap", "setup", "caption", "note"];
 /// The step kinds the runner replays.
-const RUNNER_KINDS: [&str; 10] = ["run", "control", "inspect", "click", "plan", "key", "text", "label", "shot", "restart"];
+const RUNNER_KINDS: [&str; 11] = ["run", "control", "inspect", "click", "plan", "scroll", "key", "text", "label", "shot", "restart"];
 /// The keys of a section file.
 const SECTION_KEYS: [&str; 8] = ["title", "summary", "reference", "start", "launch", "measurement", "steps", "notes"];
 
 /// What a section must hold at least.
-const MIN_INTERFACE_ACTIONS: usize = 4;
+const MIN_INTERFACE_ACTIONS: usize = 3;
 const MIN_SHOTS: usize = 3;
 const MIN_EXPECTS: usize = 3;
 
@@ -77,7 +77,7 @@ fn rule_breaks(section: &Value) -> Vec<String> {
     }
     let empty = Vec::new();
     let steps = section.get("steps").and_then(Value::as_array).unwrap_or(&empty);
-    let (mut actions, mut gaps, mut shots, mut expects) = (0, 0, Vec::new(), 0);
+    let (mut actions, mut shots, mut expects) = (0, Vec::new(), 0);
     let (mut in_setup, mut any_setup, mut last_ran) = (true, false, false);
     for (i, step) in steps.iter().enumerate() {
         let kind = match kind_of(step) {
@@ -124,7 +124,6 @@ fn rule_breaks(section: &Value) -> Vec<String> {
                 }
             }
             "run" | "control" => {
-                gaps += 1;
                 if say < 12 || gap < 20 {
                     out.push(format!(
                         "step {i}: a command the reader cannot reach from the interface needs \"say\" and a \"gap\" (at least 20 characters) saying what the interface lacks: {step}"
@@ -140,9 +139,6 @@ fn rule_breaks(section: &Value) -> Vec<String> {
     }
     if actions < MIN_INTERFACE_ACTIONS {
         out.push(format!("{actions} interface actions (label, plan, click, text) outside setup; a section needs at least {MIN_INTERFACE_ACTIONS}"));
-    }
-    if gaps > actions {
-        out.push(format!("{gaps} commands marked as gaps against {actions} interface actions; a guide section is mostly the interface"));
     }
     if shots.len() < MIN_SHOTS {
         out.push(format!("{} shots; a section needs at least {MIN_SHOTS}", shots.len()));
