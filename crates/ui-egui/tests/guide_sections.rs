@@ -435,3 +435,335 @@ fn the_sections_folder_holds_only_section_folders() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+// ---------------------------------------------------------------------------
+// Phase 24, `p24-guide-01-by-clicking`: section 01 closes its walls by clicking
+// and makes its gable roof from the interface. `rule_breaks` and the replay only
+// check generic format rules; these pin the phase-24 invariants the spec states,
+// so a silent regression (a `run wall`/`run roofauto` gap, or the gable/room
+// expectations) cannot pass every existing test.
+// ---------------------------------------------------------------------------
+
+/// The section's steps, cloned; a missing or non-array `steps` is `[]`.
+fn section_steps(section: &Value) -> Vec<Value> {
+    section.get("steps").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+/// A step's kind as an owned lower-case string, or none for a malformed step.
+fn step_kind(step: &Value) -> Option<String> {
+    kind_of(step).ok().map(String::from)
+}
+
+/// A `plan` step's target point as (x, y), or none if it is not a plan click
+/// with a two-element numeric point. `as_f64` accepts integers and floats; null,
+/// text, the wrong length, or a non-finite component is `None`, never a panic.
+fn step_point(step: &Value) -> Option<(f64, f64)> {
+    let p = step.get("plan").and_then(Value::as_array)?;
+    if p.len() != 2 {
+        return None;
+    }
+    let x = p[0].as_f64()?;
+    let y = p[1].as_f64()?;
+    (x.is_finite() && y.is_finite()).then(|| (x, y))
+}
+
+/// Indices of the `plan` steps clicking exactly (x, y).
+fn step_indices_at(steps: &[Value], x: f64, y: f64) -> Vec<usize> {
+    (0..steps.len()).filter(|&i| step_point(&steps[i]) == Some((x, y))).collect()
+}
+
+/// Indices of `key` steps whose key is `key`.
+fn key_step_indices(steps: &[Value], key: &str) -> Vec<usize> {
+    (0..steps.len()).filter(|&i| step_kind(&steps[i]) == Some("key".to_owned()) && text_of(&steps[i], "key") == key).collect()
+}
+
+/// Indices of `run` steps whose command id is `run_id`.
+fn run_step_indices(steps: &[Value], run_id: &str) -> Vec<usize> {
+    (0..steps.len()).filter(|&i| step_kind(&steps[i]) == Some("run".to_owned()) && text_of(&steps[i], "run") == run_id).collect()
+}
+
+/// Indices of `label` steps whose label is `label`.
+fn label_step_indices(steps: &[Value], label: &str) -> Vec<usize> {
+    (0..steps.len()).filter(|&i| step_kind(&steps[i]) == Some("label".to_owned()) && text_of(&steps[i], "label") == label).collect()
+}
+
+/// The index of the first `expect` step checking `op` on pointer `at` for `want`.
+fn expect_step(steps: &[Value], at: &str, op: &str, want: &Value) -> Option<usize> {
+    (0..steps.len()).find(|&i| {
+        step_kind(&steps[i]) == Some("expect".to_owned())
+            && steps[i]
+                .get("expect")
+                .and_then(Value::as_object)
+                .map_or(false, |o| o.get("at").is_some_and(|a| a.as_str().unwrap_or_default() == at) && o.get(op).is_some_and(|v| *v == *want))
+    })
+}
+
+/// The pattern section of the guide, read from disk.
+fn read_section_01() -> Result<Value, String> {
+    read_section(Path::new(SECTIONS).join("01-first-floor-plan").as_path())
+}
+
+#[test]
+fn section_01_closes_walls_by_clicking_not_running() {
+    let steps = section_steps(&read_section_01().expect("read 01-first-floor-plan/section.json"));
+    // The square closes by clicking the (coincident) first corner again: a second
+    // `plan` click on [8,5], after the [8,13] corner and before the two Escapes.
+    let first_corner = step_indices_at(&steps, 8.0, 5.0);
+    assert!(first_corner.len() >= 2, "the closing click on [8,5] is missing; found {first_corner:?}");
+    let closing = *first_corner.last().unwrap();
+    let fourth = step_indices_at(&steps, 8.0, 13.0);
+    assert!(!fourth.is_empty(), "no plan click at [8,13] (the fourth corner)");
+    assert!(closing > fourth[0], "the closing click must come after the [8,13] click");
+    let esc = key_step_indices(&steps, "Escape");
+    assert!(esc.len() >= 2, "the wall run must end with two Escape keys");
+    assert!(closing < esc[0], "the closing click must come before the Escape keys");
+    // The square is made by clicks, not a `run wall` gap, and nothing carries a gap.
+    assert!(run_step_indices(&steps, "wall").is_empty(), "a `run wall` gap must not exist");
+    assert!(!steps.iter().any(|st| st.get("gap").is_some()), "no gap step anywhere");
+    // Once closed, the section expects four walls.
+    assert!(expect_step(&steps, "/reply/walls", "len", &json!(4)).is_some(), "no expect of four walls");
+}
+
+#[test]
+fn section_01_makes_gable_roof_from_the_interface() {
+    let steps = section_steps(&read_section_01().expect("read 01-first-floor-plan/section.json"));
+    // Two `Gable End` labels (east + west), each entered from a context menu:
+    // a select `plan`, then the same point with `button: secondary`, then the label.
+    let gable = label_step_indices(&steps, "Gable End");
+    assert_eq!(gable.len(), 2, "need exactly two Gable End labels (east and west walls)");
+    for &g in &gable {
+        assert!(g >= 2, "a Gable End label needs the select and right-click steps before it");
+        let right_click = &steps[g - 1];
+        let select = &steps[g - 2];
+        assert_eq!(step_kind(right_click), Some("plan".to_owned()), "the step before Gable End must be the right-click plan click");
+        assert_eq!(text_of(right_click, "button"), "secondary", "the context-menu click must be the 'secondary' button");
+        assert_eq!(step_point(right_click), step_point(select), "select and right-click must be at the same wall point");
+        assert_eq!(step_kind(select), Some("plan".to_owned()), "the step before the right-click must be the select click");
+        assert!(select.get("button").is_none(), "the select click must have no button");
+    }
+    // The roof is built by the `Roof Automatic` label, after both Gable Ends,
+    // never by running `roofauto` (which would be a gap).
+    let roof = label_step_indices(&steps, "Roof Automatic");
+    assert!(roof.len() == 1, "need exactly one Roof Automatic label");
+    assert!(roof[0] > gable[0] && roof[0] > gable[1], "Roof Automatic must come after both Gable End labels");
+    assert!(run_step_indices(&steps, "roofauto").is_empty(), "no `run roofauto`: the roof must be made from the interface");
+    assert!(expect_step(&steps, "/reply/walls/1/roof", "equals", &json!("gable")).is_some(), "no expect that walls[1].roof is gable");
+    assert!(expect_step(&steps, "/reply/walls/3/roof", "equals", &json!("gable")).is_some(), "no expect that walls[3].roof is gable");
+    // After the roof the command is finished, the room was detected, and the
+    // exterior dimensions are reachable as a label.
+    assert!(
+        expect_step(&steps, "/reply/session/running", "exists", &json!(false)).is_some(),
+        "no expect that the command is not running after the roof"
+    );
+    assert!(expect_step(&steps, "/reply/rooms", "len", &json!(1)).is_some(), "no expect of one detected room");
+    assert!(!label_step_indices(&steps, "Auto Exterior Dimensions").is_empty(), "no Auto Exterior Dimensions label");
+}
+
+#[test]
+fn section_01_has_no_gap_and_updated_summary_with_shots() {
+    let section = read_section_01().expect("read 01-first-floor-plan/section.json");
+    let steps = section_steps(&section);
+    assert!(!steps.iter().any(|st| st.get("gap").is_some()), "no step carries a gap note");
+    if let Some(notes) = section.get("notes") {
+        assert!(!notes.as_str().unwrap_or_default().contains("gap"), "the notes line about gaps must be removed");
+    }
+    let summary = text_of(&section, "summary");
+    assert!(summary.len() >= 40, "the summary must be at least 40 characters");
+    // The summary reflects the two phase-24 fixes: clicking closes the square, gable roof.
+    assert!(summary.contains("click"), "the summary must mention closing the walls by clicking");
+    assert!(summary.contains("gable"), "the summary must mention the gable roof");
+    // Shots where the reader should recognise each change.
+    for name in ["room-detected", "gable-roof", "finished-house"] {
+        assert!(steps.iter().any(|st| step_kind(st) == Some("shot".to_owned()) && text_of(st, "shot") == name), "no shot {name}");
+    }
+}
+
+#[test]
+fn section_01_plan_points_stay_in_the_panel_bounds() {
+    let steps = section_steps(&read_section_01().expect("read 01-first-floor-plan/section.json"));
+    // New Home Plan frames x 6..=18, y 1..=17 (README); every plan click must land there.
+    for (i, st) in steps.iter().enumerate() {
+        if let Some((x, y)) = step_point(st) {
+            assert!(x.is_finite() && y.is_finite(), "plan point at step {i} is not finite");
+            assert!(x >= 6.0 && x <= 18.0 && y >= 1.0 && y <= 17.0, "plan point at step {i} is outside the panel bounds: {x}, {y}");
+        }
+    }
+}
+
+#[test]
+fn point_helpers_survive_hostile_points() {
+    // Bad, empty, wrong-length or non-numeric points must yield `None`, never panic.
+    for v in [
+        json!(null),
+        json!(7),
+        json!([8]),
+        json!([8, "five"]),
+        json!([8.0, 5.0, 9.9]),
+        json!(["x", "y"]),
+        json!([json!(null), 5.0]),
+        json!(["[8, 5]"]),
+    ] {
+        let step = json!({"plan": v});
+        assert_eq!(step_point(&step), None, "{v} is not a two-element numeric point and must read as none");
+        assert_eq!(step_indices_at(&[step], 8.0, 5.0), Vec::<usize>::new(), "{v} must not be matched as [8,5]");
+    }
+    // A huge but finite point still reads back (no overflow, no panic).
+    assert_eq!(step_point(&json!({"plan": [1e24, -1.0e15]})), Some((1e24, -1.0e15)), "a huge finite point must read back");
+    // Empty and shape-mismatched calls are safe.
+    assert_eq!(step_indices_at(&[], 8.0, 5.0), Vec::<usize>::new());
+    let no_plan = vec![json!({"key": "Escape"}), json!({"label": "Door", "say": "click it"}), json!({"plan": null})];
+    assert_eq!(step_indices_at(&no_plan, 8.0, 5.0), Vec::<usize>::new());
+}
+
+// ---------------------------------------------------------------------------
+// Hardening for p24-guide-01-by-clicking: hostile or degenerate sections, the
+// "expect checks the step before it" invariant, and the section format's
+// round-trip stability. The phase-24 tests above pin the section on disk;
+// these pin the helpers and rules around it against inputs the file itself
+// never carries.
+// ---------------------------------------------------------------------------
+
+/// A point with a non-finite component is rejected: `step_point` never returns
+/// NaN or inf, while a huge finite point still reads back.
+#[test]
+fn non_finite_points_are_rejected() {
+    assert_eq!(step_point(&json!({"plan": [f64::NAN, 5.0]})), None);
+    assert_eq!(step_point(&json!({"plan": [5.0, f64::NAN]})), None);
+    assert_eq!(step_point(&json!({"plan": [f64::INFINITY, 5.0]})), None);
+    assert_eq!(step_point(&json!({"plan": [5.0, f64::INFINITY]})), None);
+    assert_eq!(step_point(&json!({"plan": [1e24, -1e24]})), Some((1e24, -1e24)));
+}
+
+/// A non-finite point never matches a finite click, and a finite click is not
+/// swallowed by a step carrying a non-finite point.
+#[test]
+fn non_finite_point_never_matches_a_click() {
+    let steps = vec![json!({"plan": [f64::NAN, 5.0]}), json!({"plan": [f64::INFINITY, 5.0]}), json!({"plan": [8.0, 5.0]})];
+    assert_eq!(step_indices_at(&steps, 8.0, 5.0), vec![2]);
+    assert_eq!(step_indices_at(&steps, f64::NAN, 5.0), Vec::<usize>::new());
+    assert_eq!(step_indices_at(&steps, f64::INFINITY, 5.0), Vec::<usize>::new());
+}
+
+/// Two steps at the same finite point both match: rejecting non-finite points
+/// did not weaken matching of ordinary clicks.
+#[test]
+fn coincident_finite_points_still_match() {
+    let steps = vec![json!({"plan": [8.0, 5.0]}), json!({"plan": [8, 5]}), json!({"plan": [16.0, 9.0]})];
+    assert_eq!(step_indices_at(&steps, 8.0, 5.0), vec![0, 1]);
+    assert_eq!(step_indices_at(&steps, 16.0, 9.0), vec![2]);
+    assert_eq!(step_indices_at(&steps, 0.0, 0.0), Vec::<usize>::new());
+}
+
+/// Section 01 marks gable ends on the east and west walls: exactly two `Gable End`
+/// labels, each entered with a right-click at [16, 9] and [8, 9] (east first in the
+/// file), each preceded by a plain `plan` click at the same point.
+#[test]
+fn section_01_gable_ends_mark_the_east_and_west_walls() {
+    let steps = section_steps(&read_section_01().expect("read 01-first-floor-plan/section.json"));
+    let gable = label_step_indices(&steps, "Gable End");
+    assert_eq!(gable.len(), 2, "need exactly two Gable End labels (east and west walls)");
+    let mut right_clicks: Vec<(f64, f64)> = gable.iter().filter_map(|&g| step_point(&steps[g - 1])).collect();
+    assert_eq!(right_clicks.len(), 2, "each Gable End needs a right-click plan step at its wall point");
+    right_clicks.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    assert_eq!(right_clicks, vec![(8.0, 9.0), (16.0, 9.0)], "gable ends must be on the x = 8 and x = 16 walls, not {right_clicks:?}");
+    for &g in &gable {
+        assert_eq!(step_point(&steps[g - 2]), step_point(&steps[g - 1]), "select and right-click must be at the same wall point");
+        assert_eq!(step_kind(&steps[g - 2]), Some("plan".to_owned()), "the step before a right-click must be a select plan click");
+        assert!(steps[g - 2].get("button").is_none(), "the select click must have no button");
+    }
+}
+
+/// Every step shape the guide can hold must be readable without a panic: null or scalar
+/// steps, `plan` points that are null, too short, too long or carry NaN, keys and
+/// labels that are numbers, and `expect` values that are not objects.
+#[test]
+fn hostile_step_helpers_never_panic() {
+    let hostile: Vec<Value> = vec![
+        json!(null),
+        json!(-7),
+        json!("no kind"),
+        json!({}),
+        json!({"plan": null}),
+        json!({"plan": []}),
+        json!({"plan": [1]}),
+        json!({"plan": [1, "m"]}),
+        json!({"plan": [1.0, 2.0, 3.0]}),
+        json!({"plan": [f64::NAN, 5.0]}),
+        json!({"plan": [1e24, -1e24]}),
+        json!({"key": 7}),
+        json!({"key": null}),
+        json!({"label": 7}),
+        json!({"run": 7}),
+        json!({"control": 7}),
+        json!({"shot": 7}),
+        json!({"expect": null}),
+        json!({"expect": 3}),
+        json!({"expect": []}),
+        json!({"expect": {"at": null, "len": 1}}),
+        json!({"expect": {"len": 1}}),
+    ];
+    for st in &hostile {
+        let clone = st.clone();
+        let _ = step_kind(st);
+        let _ = step_point(st);
+        let _ = key_step_indices(&[clone.clone()], "Escape");
+        let _ = label_step_indices(&[clone.clone()], "Door");
+        let _ = run_step_indices(&[clone.clone()], "arch.inspect");
+        let _ = expect_step(&[clone.clone()], "/reply/n", "len", &json!(1));
+        assert!(step_indices_at(&[clone.clone()], 8.0, 5.0).is_empty(), "{st} must not match [8,5]");
+    }
+    // A NaN point is rejected (non-finite points are unusable) and a huge
+    // finite point reads back: no panic, and each matches only its own index.
+    assert_eq!(step_point(&json!({"plan": [f64::NAN, 5.0]})), None, "a NaN x must be rejected, since non-finite points are not usable",);
+    assert_eq!(step_point(&json!({"plan": [1e24, -1e24]})), Some((1e24, -1e24)));
+    let huge: Vec<Value> = vec![json!({"plan": [1e24, -1e24]}), json!({"plan": [8.0, 5.0]})];
+    assert_eq!(step_indices_at(&huge, 1e24, -1e24), vec![0], "a huge finite point must match its own index");
+    assert_eq!(step_indices_at(&huge, 8.0, 5.0), vec![1], "a normal point must not be swallowed by the huge one");
+    // A well-formed expect is still found by `expect_step`.
+    let good = json!({"expect": {"at": "/reply/n", "len": 4}});
+    assert_eq!(expect_step(&[good.clone()], "/reply/n", "len", &json!(4)), Some(0));
+    assert_eq!(expect_step(&[good.clone()], "/reply/n", "equals", &json!(4)), None);
+    assert_eq!(expect_step(&[good.clone()], "/reply/m", "len", &json!(4)), None);
+}
+
+/// An `expect` checks the step before it: as the first step of a section it is a rule
+/// break, and the break names the step. (Two consecutive expects after one ran step
+/// are fine, as `a_sound_section_breaks_no_rule` already pins.)
+#[test]
+fn an_expect_with_no_step_before_it_is_a_break() {
+    let mut s = sound();
+    let steps = s["steps"].as_array_mut().unwrap();
+    let mut moved = vec![steps.remove(7)];
+    moved.extend(steps.iter().cloned());
+    s["steps"] = json!(moved);
+    let breaks = rule_breaks(&s).join("\n");
+    assert!(
+        breaks.contains("step 0: \"expect\" checks the step before it, and there is none"),
+        "expect as the first step must be a rule break: {breaks}"
+    );
+}
+
+/// Section 01 survives a JSON text round trip with the phase-24 invariants intact:
+/// no gap steps, the four-wall expect, the one-room expect, the two gable expects and
+/// the updated summary.
+#[test]
+fn section_01_json_round_trip_preserves_the_phase_24_invariants() {
+    let path = Path::new(SECTIONS).join("01-first-floor-plan").join("section.json");
+    let raw = std::fs::read_to_string(&path).expect("read section 01 text");
+    let again = serde_json::from_str::<Value>(&raw).expect("section 01 text reparses");
+    assert_eq!(again, read_section_01().expect("read section 01 parsed"), "a round trip changed the section");
+    let steps = section_steps(&again);
+    assert!(!steps.iter().any(|st| st.get("gap").is_some()), "a gap step must not survive the round trip");
+    assert!(expect_step(&steps, "/reply/walls", "len", &json!(4)).is_some(), "no expect of four walls");
+    assert!(expect_step(&steps, "/reply/rooms", "len", &json!(1)).is_some(), "no expect of one room");
+    assert!(expect_step(&steps, "/reply/walls/1/roof", "equals", &json!("gable")).is_some(), "no gable expect for wall 1");
+    assert!(expect_step(&steps, "/reply/walls/3/roof", "equals", &json!("gable")).is_some(), "no gable expect for wall 3");
+    let summary = text_of(&again, "summary");
+    assert!(
+        summary.len() >= 40 && summary.contains("click") && summary.contains("gable"),
+        "summary must name clicking and the gable roof: {summary}"
+    );
+    for name in ["room-detected", "gable-roof", "finished-house"] {
+        assert!(steps.iter().any(|st| step_kind(st) == Some("shot".to_owned()) && text_of(st, "shot") == name), "no shot {name}");
+    }
+}
