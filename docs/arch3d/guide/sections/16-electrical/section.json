@@ -11,6 +11,8 @@
     {"key": "Escape", "setup": true},
     {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
     {"run": "roomdetect", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"key": "Escape", "setup": true},
     {"shot": "electrical-start", "caption": "The 8 m square house and its detected room, ready for the electrical tools."},
     {"run": "arch.inspect", "params": {"walls": true, "rooms": true}},
     {"expect": {"at": "/reply/walls", "len": 4}},
@@ -39,4 +41,3 @@
   ],
   "notes": "The Electrical and Lighting tools (Outlet, Switch, Light Fixture, Connection, Auto Outlets) have no interactive mode in this build, so each is run headlessly as a gap note. The plan clicks show where each device lands but change nothing in the model. The switch is el2 (outlets are el0, el1) and the ceiling light is lf0; Auto Outlets adds at least two more outlets along the empty north and west runs."
 }
-````
