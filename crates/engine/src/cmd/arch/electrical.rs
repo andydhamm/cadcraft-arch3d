@@ -262,7 +262,8 @@ fn face_hit(model: &ArchModel, p: Vec2) -> Option<FaceHit> {
     best.map(|(_, h)| h)
 }
 
-/// The interactive form of `outlet` and `switch`: one device at each wall click until Enter.
+/// The interactive form of `outlet` and `switch`: one device at each wall click until Enter. Each
+/// click runs the JSON command's own code, and the whole run is one undo step.
 struct DeviceM {
     switch: bool,
     kind: ElectricalKind,
@@ -310,7 +311,9 @@ impl DeviceM {
         let arch = &s.doc()?.arch;
         let hit = face_hit(arch, point).ok_or_else(|| EngineError::Other("No wall there: click on a wall.".into()))?;
         let params = self.params(arch, &hit);
-        s.execute(self.command(), &params).map_err(|e| match e {
+        // Not `execute`: it would record an undo step per click on top of the run's own.
+        let run = if self.switch { run_switch } else { run_outlet };
+        run(s, &params).map_err(|e| match e {
             EngineError::BadParams { msg, .. } => EngineError::Other(msg),
             other => other,
         })?;
@@ -518,7 +521,9 @@ mod tests {
         assert!((found[0].height - 0.3).abs() < 1e-9);
         assert_eq!(found[1].wall, ArchId(1));
         s.undo().unwrap();
-        assert_eq!(s.doc().unwrap().arch.electrical.len(), 1, "each click is one undo step");
+        assert!(s.doc().unwrap().arch.electrical.is_empty(), "the run is one undo step");
+        s.undo().unwrap();
+        assert!(s.doc().unwrap().arch.electrical.is_empty(), "undo never brings a device back");
     }
 
     #[test]
@@ -541,7 +546,8 @@ mod tests {
         s.input(Input::Keyword("GFCI".into())).unwrap();
         click(&mut s, 10.5, 5.15);
         s.input(Input::Keyword("Height".into())).unwrap();
-        assert!(s.input(Input::Text("9".into())).is_err());
+        s.input(Input::Text("9".into())).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Specify device height", "a bad height re-prompts");
         s.input(Input::Text("1.1".into())).unwrap();
         s.input(Input::Keyword("240V".into())).unwrap();
         click(&mut s, 12.0, 5.15);
@@ -555,11 +561,13 @@ mod tests {
     fn outlet_tool_reprompts_away_from_walls() {
         let mut s = walled();
         s.start("outlet").unwrap();
-        let err = s.input(Input::Point(Vec2::new(12.0, 9.0))).unwrap_err();
-        assert!(err.to_string().contains("No wall"), "{err}");
+        click(&mut s, 12.0, 9.0);
+        assert!(s.log.last().unwrap().contains("No wall"), "{:?}", s.log.last());
         // Too close to the end of a wall: the command's refusal, without its lead.
-        let err = s.input(Input::Point(Vec2::new(8.02, 4.9))).unwrap_err();
-        assert!(!err.to_string().contains("invalid parameters"), "{err}");
+        let logged = s.log.len();
+        click(&mut s, 8.02, 4.9);
+        assert!(s.log.len() > logged, "the refusal is shown");
+        assert!(!s.log.last().unwrap().contains("invalid parameters"), "{:?}", s.log.last());
         assert!(s.current_prompt().is_some(), "the tool stays at the prompt");
         s.input(Input::Cancel).unwrap();
         assert!(s.doc().unwrap().arch.electrical.is_empty());
