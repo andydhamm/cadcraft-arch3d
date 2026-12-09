@@ -19,6 +19,14 @@
     {"plan": [9, 12.6], "say": "Click in the plan just inside the north wall, near the left corner, to place the first base cabinet."},
     {"run": "arch.inspect", "params": {"cabinets": true}},
     {"expect": {"at": "/reply/cabinets", "len": 1}},
-    {"shot": "first-cabinet", "caption": "The first base cabinet against the north wall."}
+    {"shot": "first-cabinet", "caption": "The first base cabinet against the north wall."},
+    {"run": "countertop", "params": {"run": "cb0"}, "say": "Add the countertop over the cabinet run.", "gap": "The Countertop tool has no interactive mode: clicking it only reports invalid parameters."},
+    {"run": "arch.inspect", "params": {"countertops": true}},
+    {"expect": {"at": "/reply/countertops", "len": 1}},
+    {"shot": "countertop", "caption": "The countertop lies on top of the base cabinet."},
+    {"run": "backsplash", "params": {"run": "cb0"}, "say": "Add the backsplash behind the counter.", "gap": "The Backsplash tool has no interactive mode: clicking it only reports invalid parameters."},
+    {"run": "arch.inspect", "params": {"backsplashes": true}},
+    {"expect": {"at": "/reply/backsplashes", "len": 1}},
+    {"shot": "backsplash", "caption": "The backsplash rises behind the countertop on the north wall."}
   ]
 }
