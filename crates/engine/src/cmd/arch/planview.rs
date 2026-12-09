@@ -926,15 +926,15 @@ mod menu_group_tests {
         }
     }
 
-    /// The spec pins the `Views and Sheets` level at 12 commands plus the single
-    /// "Plan Views" submenu (13 immediate children), under the 16-child limit.
+    /// The spec pins the `Views and Sheets` level at 13 commands plus the single
+    /// "Plan Views" submenu (14 immediate children), under the 16-child limit.
     #[test]
-    fn views_and_sheets_level_holds_twelve_commands_and_the_plan_views_submenu() {
+    fn views_and_sheets_level_holds_thirteen_commands_and_the_plan_views_submenu() {
         let specs = crate::cmd::command_specs();
         let direct: Vec<_> = specs.iter().filter(|c| c.menu.len() == 3 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").collect();
         let submenus: std::collections::HashSet<&'static str> =
             specs.iter().filter(|c| c.menu.len() == 4 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").map(|c| c.menu[2]).collect();
-        assert_eq!(direct.len(), 12, "the Views and Sheets level should hold 12 commands");
+        assert_eq!(direct.len(), 13, "the Views and Sheets level should hold 13 commands");
         assert_eq!(submenus.len(), 1, "the Views and Sheets level should hold one submenu");
         assert!(submenus.contains("Plan Views"), "that one submenu should be Plan Views");
         assert_eq!(
@@ -949,10 +949,10 @@ mod menu_group_tests {
         assert!(immediate_children <= 16, "Views and Sheets must stay within its 16-child limit");
     }
 
-    /// The twelve direct (3-part) children of `Views and Sheets` are exactly the
+    /// The thirteen direct (3-part) children of `Views and Sheets` are exactly the
     /// commands the spec names for that group.
     #[test]
-    fn views_and_sheets_direct_children_are_the_twelve_named_commands() {
+    fn views_and_sheets_direct_children_are_the_thirteen_named_commands() {
         let specs = crate::cmd::command_specs();
         let actual: std::collections::HashSet<&'static str> =
             specs.iter().filter(|c| c.menu.len() == 3 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").map(|c| c.menu[2]).collect();
@@ -969,11 +969,12 @@ mod menu_group_tests {
             "List Sheets",
             "Open Sheet",
             "Sheet Set",
+            "Project Information",
         ]
         .iter()
         .copied()
         .collect();
-        assert_eq!(actual, expected, "the twelve Views and Sheets commands must be exactly these");
+        assert_eq!(actual, expected, "the thirteen Views and Sheets commands must be exactly these");
     }
 
     /// The camera commands in view.rs take no `.menu` call and must stay out of the

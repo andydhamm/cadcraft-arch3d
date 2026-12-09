@@ -8,8 +8,7 @@ use cadcraft_geom::{Vec2, Vec3};
 use serde_json::{Map as JsonMap, Value};
 
 use crate::Session;
-use crate::cmd::CommandSpec;
-use crate::cmd::blocks;
+use crate::cmd::{CommandSpec, bad, blocks};
 use crate::error::Result;
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use serde_json::json;
@@ -250,10 +249,10 @@ impl Interactive for ProjectInfoM {
 
     fn prompt(&self, _s: &Session) -> Prompt {
         match self.step {
-            0 => Prompt::new("Name", Accept::default()),
-            1 => Prompt::new("Number", Accept::default()),
-            2 => Prompt::new("Client", Accept::default()),
-            _ => Prompt::new("Date", Accept::default()),
+            0 => Prompt::new("Name", Accept::TEXT).default(self.name.clone()),
+            1 => Prompt::new("Number", Accept::TEXT).default(self.number.clone()),
+            2 => Prompt::new("Client", Accept::TEXT).default(self.client.clone()),
+            _ => Prompt::new("Date", Accept::TEXT).default(self.date.clone()),
         }
     }
 
@@ -299,7 +298,7 @@ pub(crate) fn refresh_title_blocks(s: &mut Session) -> Result<()> {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("project.info", "Project Information", run_project_info)
-            .menu(&["Architecture", "Views and Sheets"])
+            .menu(&["Architecture", "Views and Sheets", "Project Information"])
             .params("{name?, number?, client?, date?}")
             .interactive(|s| Ok(Box::new(ProjectInfoM::new(s)))),
     ]
