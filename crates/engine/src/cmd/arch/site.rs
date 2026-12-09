@@ -5,21 +5,25 @@ use serde_json::{Map, Value, json};
 use cadcraft_doc::arch::{SiteLocation, SiteReference};
 
 use crate::{
-    EngineError, Session,
+    EngineError, Input, Prompt, Result, Session, Step,
     cmd::{CommandSpec, bad, point_value},
+    prompt::{Accept, Interactive},
 };
 
 /// Command specs.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new("site", "Site Location", run_site).menu(&["Architecture", "Site and Terrain", "Site Location"]).params(
-        "{latitude?, longitude?, elevation?, trueNorth?, reference?: {point: [x,y], easting, northing, crs}, northArrowAt?: [x,y], clear?: true}",
-    )]
+    vec![CommandSpec::new("site", "Site Location", run_site)
+        .menu(&["Architecture", "Site and Terrain", "Site Location"])
+        .params(
+            "{latitude?, longitude?, elevation?, trueNorth?, reference?: {point: [x,y], easting, northing, crs}, northArrowAt?: [x,y], clear?: true}",
+        )
+        .interactive(|_| Ok(Box::new(SiteM::default())))]
 }
 
 const KEYS: [&str; 7] = ["latitude", "longitude", "elevation", "trueNorth", "reference", "northArrowAt", "clear"];
 
 /// A finite number under `key`, or a refusal.
-fn number(obj: &Map<String, Value>, key: &str) -> Result<Option<f64>, EngineError> {
+fn number(obj: &Map<String, Value>, key: &str) -> Result<Option<f64>> {
     match obj.get(key) {
         None => Ok(None),
         Some(v) => match v.as_f64().filter(|x| x.is_finite()) {
@@ -29,7 +33,7 @@ fn number(obj: &Map<String, Value>, key: &str) -> Result<Option<f64>, EngineErro
     }
 }
 
-fn parse_reference(v: &Value) -> Result<SiteReference, EngineError> {
+fn parse_reference(v: &Value) -> Result<SiteReference> {
     let obj = v.as_object().ok_or_else(|| bad("site", "`reference` must be an object or null"))?;
     if let Some(k) = obj.keys().find(|k| !["point", "easting", "northing", "crs"].contains(&k.as_str())) {
         return Err(bad("site", format!("unknown `reference` key `{k}`")));
@@ -45,8 +49,211 @@ fn parse_reference(v: &Value) -> Result<SiteReference, EngineError> {
     Ok(SiteReference { point, easting, northing, crs })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SiteAsk {
+    Latitude,
+    Longitude,
+    North,
+    TimeZone,
+}
+
+#[derive(Default)]
+pub struct SiteM {
+    ask: Option<SiteAsk>,
+    latitude: Option<f64>,
+    longitude: Option<f64>,
+    true_north: Option<f64>,
+    time_zone: Option<f64>,
+}
+
+impl SiteM {
+    fn current(&self, s: &Session) -> SiteLocation {
+        let mut current = s.doc().ok().and_then(|d| d.arch.site.clone()).unwrap_or_default();
+        if let Some(v) = self.latitude {
+            current.latitude = v;
+        }
+        if let Some(v) = self.longitude {
+            current.longitude = v;
+        }
+        if let Some(v) = self.true_north {
+            current.true_north = v;
+        }
+        current
+    }
+
+    fn params(&self, s: &Session) -> Value {
+        let current = self.current(s);
+        let mut obj = serde_json::Map::new();
+        if self.latitude.is_some() || current.latitude.is_finite() {
+            obj.insert("latitude".to_string(), json!(self.latitude.unwrap_or(current.latitude)));
+        }
+        if self.longitude.is_some() || current.longitude.is_finite() {
+            obj.insert("longitude".to_string(), json!(self.longitude.unwrap_or(current.longitude)));
+        }
+        if self.true_north.is_some() || current.true_north.is_finite() {
+            obj.insert("trueNorth".to_string(), json!(self.true_north.unwrap_or(current.true_north)));
+        }
+        Value::Object(obj)
+    }
+
+    fn finish(&self, s: &mut Session) -> Result<Step> {
+        let params = self.params(s);
+        s.execute("site", &params).map_err(|e| match e {
+            EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+            other => other,
+        })?;
+        Ok(Step::Done)
+    }
+
+    fn parse_number(value: &str, label: &str) -> Result<f64> {
+        let n = value.trim().parse::<f64>().map_err(|_| EngineError::Other(format!("{label} must be a finite number.")))?;
+        if !n.is_finite() {
+            return Err(EngineError::Other(format!("{label} must be a finite number.")));
+        }
+        Ok(n)
+    }
+
+    fn parse_pair(&self, text: &str) -> Result<(f64, f64)> {
+        let mut parts = text.split(',');
+        let lat = parts.next().ok_or_else(|| EngineError::Other("Use latitude,longitude or a keyword.".into()))?;
+        let lon = parts.next().ok_or_else(|| EngineError::Other("Use latitude,longitude or a keyword.".into()))?;
+        if parts.next().is_some() {
+            return Err(EngineError::Other("Use latitude,longitude or a keyword.".into()));
+        }
+        Ok((Self::parse_number(lat, "Latitude")?, Self::parse_number(lon, "Longitude")?))
+    }
+}
+
+impl Interactive for SiteM {
+    fn name(&self) -> &'static str {
+        "site"
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        let current = self.current(s);
+        let keywords = ["Latitude", "Longitude", "North", "TimeZone"];
+        match self.ask {
+            Some(SiteAsk::Latitude) => Prompt::new("Site latitude:", Accept::TEXT).default(current.latitude.to_string()).kw(&keywords),
+            Some(SiteAsk::Longitude) => Prompt::new("Site longitude:", Accept::TEXT).default(current.longitude.to_string()).kw(&keywords),
+            Some(SiteAsk::North) => Prompt::new("True north:", Accept::TEXT).default(current.true_north.to_string()).kw(&keywords),
+            Some(SiteAsk::TimeZone) => Prompt::new("Time zone:", Accept::TEXT).default(self.time_zone.unwrap_or(0.0).to_string()).kw(&keywords),
+            None => Prompt::new("Site location:", Accept::TEXT).default(format!("{},{}", current.latitude, current.longitude)).kw(&keywords),
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Enter => {
+                if let Some(field) = self.ask {
+                    match field {
+                        SiteAsk::Latitude => self.latitude = Some(self.current(s).latitude),
+                        SiteAsk::Longitude => self.longitude = Some(self.current(s).longitude),
+                        SiteAsk::North => self.true_north = Some(self.current(s).true_north),
+                        SiteAsk::TimeZone => self.time_zone = Some(self.time_zone.unwrap_or(0.0)),
+                    }
+                    self.ask = None;
+                    return Ok(Step::Continue);
+                }
+                self.finish(s)
+            }
+            Input::Keyword(k) => {
+                let word = k.trim();
+                if word.is_empty() {
+                    if self.ask.is_some() {
+                        return Ok(Step::Continue);
+                    }
+                    return self.finish(s);
+                }
+                let lower = word.to_ascii_lowercase();
+                match lower.as_str() {
+                    "latitude" => {
+                        self.ask = Some(SiteAsk::Latitude);
+                        Ok(Step::Continue)
+                    }
+                    "longitude" => {
+                        self.ask = Some(SiteAsk::Longitude);
+                        Ok(Step::Continue)
+                    }
+                    "north" => {
+                        self.ask = Some(SiteAsk::North);
+                        Ok(Step::Continue)
+                    }
+                    "timezone" => {
+                        self.ask = Some(SiteAsk::TimeZone);
+                        Ok(Step::Continue)
+                    }
+                    _ => Err(EngineError::Other(format!("Unknown option `{word}`: choose Latitude, Longitude, North or TimeZone, or press Enter."))),
+                }
+            }
+            Input::Text(t) => {
+                let text = t.trim();
+                if text.is_empty() {
+                    if let Some(field) = self.ask {
+                        match field {
+                            SiteAsk::Latitude => self.latitude = Some(self.current(s).latitude),
+                            SiteAsk::Longitude => self.longitude = Some(self.current(s).longitude),
+                            SiteAsk::North => self.true_north = Some(self.current(s).true_north),
+                            SiteAsk::TimeZone => self.time_zone = Some(self.time_zone.unwrap_or(0.0)),
+                        }
+                        self.ask = None;
+                        return Ok(Step::Continue);
+                    }
+                    return self.finish(s);
+                }
+                if let Some(field) = self.ask {
+                    let value = match field {
+                        SiteAsk::Latitude => Self::parse_number(text, "Latitude")?,
+                        SiteAsk::Longitude => Self::parse_number(text, "Longitude")?,
+                        SiteAsk::North => Self::parse_number(text, "North")?,
+                        SiteAsk::TimeZone => {
+                            let v = Self::parse_number(text, "TimeZone")?;
+                            self.time_zone = Some(v);
+                            self.ask = None;
+                            return Ok(Step::Continue);
+                        }
+                    };
+                    match field {
+                        SiteAsk::Latitude => self.latitude = Some(value),
+                        SiteAsk::Longitude => self.longitude = Some(value),
+                        SiteAsk::North => self.true_north = Some(value),
+                        SiteAsk::TimeZone => {}
+                    }
+                    self.ask = None;
+                    return Ok(Step::Continue);
+                }
+                if let Ok((lat, lon)) = self.parse_pair(text) {
+                    self.latitude = Some(lat);
+                    self.longitude = Some(lon);
+                    return Ok(Step::Continue);
+                }
+                match text.to_ascii_lowercase().as_str() {
+                    "latitude" => {
+                        self.ask = Some(SiteAsk::Latitude);
+                        Ok(Step::Continue)
+                    }
+                    "longitude" => {
+                        self.ask = Some(SiteAsk::Longitude);
+                        Ok(Step::Continue)
+                    }
+                    "north" => {
+                        self.ask = Some(SiteAsk::North);
+                        Ok(Step::Continue)
+                    }
+                    "timezone" => {
+                        self.ask = Some(SiteAsk::TimeZone);
+                        Ok(Step::Continue)
+                    }
+                    _ => Err(EngineError::Other("Use latitude,longitude or a keyword.".into())),
+                }
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
+}
+
 /// The reply describing the drawing's site.
-fn describe(s: &Session) -> Result<Value, EngineError> {
+fn describe(s: &Session) -> Result<Value> {
     let model = &s.doc()?.arch;
     let Some(site) = &model.site else { return Ok(json!({ "site": null })) };
     let reference =
@@ -63,7 +270,7 @@ fn describe(s: &Session) -> Result<Value, EngineError> {
 }
 
 /// Set, merge into, report or clear the site location. With no keys nothing is written.
-fn run_site(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
+fn run_site(s: &mut Session, params: &Value) -> Result<Value> {
     let empty = Map::new();
     let obj = match params {
         Value::Null => &empty,
@@ -198,6 +405,51 @@ mod tests {
         let (x, y) = arrow_dir(&r);
         assert!((x + 0.5).abs() < 1e-6 && (y - 0.866_025).abs() < 1e-3, "{x},{y}");
         assert!(r["site"]["northArrow"]["at"].is_array());
+    }
+
+    #[test]
+    fn site_tool_takes_latitude_and_longitude_in_one_answer() {
+        let mut s = Session::new();
+        s.start("site").unwrap();
+        assert_eq!(
+            s.current_prompt().unwrap().keywords,
+            vec!["Latitude".to_string(), "Longitude".to_string(), "North".to_string(), "TimeZone".to_string()]
+        );
+        s.input(Input::Text("51.05,-114.07".into())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.site, None);
+        s.input(Input::Enter).unwrap();
+        let site = s.doc().unwrap().arch.site.as_ref().unwrap();
+        assert!((site.latitude - 51.05).abs() < 1e-9);
+        assert!((site.longitude + 114.07).abs() < 1e-9);
+    }
+
+    #[test]
+    fn site_tool_keywords_set_one_value_each() {
+        let mut s = Session::new();
+        s.start("site").unwrap();
+        s.input(Input::Keyword("Latitude".into())).unwrap();
+        s.input(Input::Text("12.5".into())).unwrap();
+        s.input(Input::Keyword("Longitude".into())).unwrap();
+        s.input(Input::Text("-45.6".into())).unwrap();
+        s.input(Input::Keyword("North".into())).unwrap();
+        s.input(Input::Text("30.0".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let site = s.doc().unwrap().arch.site.as_ref().unwrap();
+        assert!((site.latitude - 12.5).abs() < 1e-9);
+        assert!((site.longitude + 45.6).abs() < 1e-9);
+        assert!((site.true_north - 30.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn site_tool_enter_keeps_the_current_values() {
+        let mut s = Session::new();
+        s.execute("site", &json!({"latitude": 10.0, "longitude": -20.0, "trueNorth": 45.0})).unwrap();
+        s.start("site").unwrap();
+        s.input(Input::Enter).unwrap();
+        let site = s.doc().unwrap().arch.site.as_ref().unwrap();
+        assert!((site.latitude - 10.0).abs() < 1e-9);
+        assert!((site.longitude + 20.0).abs() < 1e-9);
+        assert!((site.true_north - 45.0).abs() < 1e-9);
     }
 
     #[test]
