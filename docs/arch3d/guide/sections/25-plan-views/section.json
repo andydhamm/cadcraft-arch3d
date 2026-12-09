@@ -1,0 +1,28 @@
+{
+  "title": "Plan views",
+  "summary": "Make a second plan view for electrical work with New Plan View, switch between the plan-view tabs and see that each keeps its own display. Saving and the final render are left out.",
+  "reference": "Chief Architect X18 Reference Manual: Plan Views (CHIEF-REFERENCE.md section 7.4)",
+  "start": "A new home plan with an 8 m square house of four exterior walls and the Wall tool left active.",
+  "measurement": "metric",
+  "steps": [
+    {"run": "home.new", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"shot": "one-view", "caption": "The house in the plan with the plan-view tabs above it."},
+    {"label": "Plan View Tabs", "say": "At the right end of the plan-view tabs, click the **+** button (named **Plan View Tabs**)."},
+    {"label": "New Plan View", "index": 0, "say": "In the menu that opens, click **New Plan View**."},
+    {"inspect": true},
+    {"expect": {"at": "/reply", "exists": true}},
+    {"shot": "second-view", "caption": "A second plan view has its own tab beside the first."},
+    {"run": "arch.inspect", "params": {"planViews": true}},
+    {"expect": {"at": "/reply/openPlanViews", "len": 2}},
+    {"expect": {"at": "/reply/activePlanView", "equals": "View 1"}},
+    {"label": "Level 1", "index": 0, "say": "Click the **Level 1** tab to go back to the first plan view."},
+    {"run": "arch.inspect", "params": {"planViews": true}},
+    {"expect": {"at": "/reply/activePlanView", "equals": "Level 1"}},
+    {"shot": "first-view-again", "caption": "Back on the first tab; the second view keeps its own display."},
+    {"run": "arch.inspect", "params": {"walls": true}},
+    {"expect": {"at": "/reply/walls", "len": 4}}
+  ]
+}
