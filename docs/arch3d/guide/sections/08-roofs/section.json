@@ -11,6 +11,9 @@
     {"run": "roomdetect", "setup": true},
     {"shot": "house", "caption": "The 8m square house with walls and rooms detected."},
     {"scroll": [128, 600], "lines": -30, "say": "Scroll the tool set down to see the Roof and Ceilings group."},
+    {"label": "Roof Automatic", "say": "Click **Roof Automatic** in the Roof and Ceilings group."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/session/running", "equals": "roofauto"}},
     {"run": "roofauto", "params": {"pitchRise": 6, "pitchRun": 12, "overhang": 0.5},
      "say": "Build a hip roof with the automatic roof command.",
      "gap": "The Roof Automatic tool has no interactive mode: clicking it only reports invalid parameters."},
@@ -24,13 +27,16 @@
     {"run": "arch.inspect", "params": {"roofs": true}},
     {"expect": {"at": "/reply/roofs", "len": 1}},
     {"shot": "roof-changed", "caption": "The roof with the new pitch and overhang."},
-    {"plan": [12, 12], "say": "Click in the plan to ensure no tool is active."},
-    {"run": "roofplane", "params": {"points": [[10, 10], [14, 10], [14, 12], [10, 12]], "pitchRise": 6, "pitchRun": 12},
+    {"scroll": [128, 600], "lines": -30, "say": "Scroll the tool set to find the Roof Plane tool."},
+    {"label": "Roof Plane", "say": "Click **Roof Plane** in the tool set."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/session/running", "equals": "roofplane"}},
+    {"run": "roofplane", "params": {"base": [12, 11], "pitchRise": 6, "pitchRun": 12},
      "say": "Add a hand-placed roof plane with the roof plane command.",
      "gap": "The Roof Plane tool has no interactive mode: clicking it only reports invalid parameters."},
     {"run": "arch.inspect", "params": {"roofs": true}},
     {"expect": {"at": "/reply/roofs", "len": 2}},
     {"shot": "roof-plane", "caption": "The house with the automatic roof and one hand-placed roof plane."}
   ],
-  "notes": "Roof Plane requires at least two points to define a plane. The automatic roof defaults to a hip roof when no wall directives are provided."
+  "notes": "Roof Plane requires a base point and pitch. The automatic roof defaults to a hip roof when no wall directives are provided."
 }
