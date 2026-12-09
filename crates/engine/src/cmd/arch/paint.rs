@@ -508,6 +508,18 @@ struct PaintMaterialTool {
     last_error: Option<String>,
 }
 
+impl PaintMaterialTool {
+    /// The pick's material when this painter can use it.
+    fn usable_pick(&self, s: &mut Session, p: Picked) -> Option<String> {
+        s.library.sync_io();
+        let kind_of = |id: &str| s.library.item(id).map(|r| r.kind);
+        match MaterialRef::parse(&p.material)? {
+            MaterialRef::Item(id) => matches!(kind_of(&id), Some(ItemKind::Material | ItemKind::Finish)).then_some(p.material),
+            _ => Some(p.material),
+        }
+    }
+}
+
 impl Interactive for PaintMaterialTool {
     fn name(&self) -> &'static str {
         "paint.material"
@@ -604,18 +616,6 @@ impl Interactive for PaintMaterialTool {
                 return Ok(Step::Continue);
             }
             _ => return Ok(Step::Continue),
-        }
-    }
-}
-
-impl PaintMaterialTool {
-    /// The pick's material when this painter can use it.
-    fn usable_pick(&self, s: &mut Session, p: Picked) -> Option<String> {
-        s.library.sync_io();
-        let kind_of = |id: &str| s.library.item(id).map(|r| r.kind);
-        match MaterialRef::parse(&p.material)? {
-            MaterialRef::Item(id) => matches!(kind_of(&id), Some(ItemKind::Material | ItemKind::Finish)).then_some(p.material),
-            _ => Some(p.material),
         }
     }
 }
