@@ -1316,12 +1316,14 @@ fn quick_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
     }
 
     let mut cutaway = pane.view.look.cutaway;
-    if ui.checkbox(&mut cutaway, crate::i18n::t("Cutaway")).changed() && cutaway != pane.view.look.cutaway {
+    if ui.checkbox(&mut cutaway, crate::i18n::t("Cutaway")).changed() {
+        pane.view.look.cutaway = cutaway;
         pane.look_cmds.push(look_edit(pane, "cutaway", serde_json::json!(cutaway)));
     }
 
     let mut sky = pane.view.look.sky.on;
-    if ui.checkbox(&mut sky, crate::i18n::t("Sky")).changed() && sky != pane.view.look.sky.on {
+    if ui.checkbox(&mut sky, crate::i18n::t("Sky")).changed() {
+        pane.view.look.sky.on = sky;
         pane.look_cmds.push(look_edit(pane, "sky", serde_json::json!({ "on": sky })));
     }
 }
@@ -1533,20 +1535,6 @@ pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
     pane.last_rect = Some(ui.available_rect_before_wrap());
     pane.control_rows = 0;
     let scene = pane.scene.clone().filter(|_| pane.available && pane.has_content).map(|s| pane.tinted(&s));
-    let Some(scene) = scene else {
-        egui::Frame::default().show(ui, |ui| {
-            ui.add_space(6.0);
-            if !pane.available {
-                ui.label("3D not available");
-                ui.label("No GPU adapter detected.");
-            } else if pane.has_content || pane.scene.is_some() {
-                // Scene is empty by the current model; keep the pane blank without the archival empty-state text.
-            } else {
-                ui.label("No walls yet.");
-            }
-        });
-        return;
-    };
     ui.horizontal(|ui| {
         for style in Style3d::ALL {
             ui.selectable_value(&mut pane.style, style, crate::i18n::t(style.label()));
@@ -1563,7 +1551,21 @@ pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
             .show(|ui| more_menu(ui, pane, &finalize));
     });
     pane.control_rows = 2;
-    draw_picture(ui, pane, scene, lighting, finalize);
+    if let Some(scene) = scene {
+        draw_picture(ui, pane, scene, lighting, finalize);
+    } else {
+        egui::Frame::default().show(ui, |ui| {
+            ui.add_space(6.0);
+            if !pane.available {
+                ui.label("3D not available");
+                ui.label("No GPU adapter detected.");
+            } else if pane.has_content || pane.scene.is_some() {
+                // Scene is empty by the current model; keep the pane blank without the archival empty-state text.
+            } else {
+                ui.label("No walls yet.");
+            }
+        });
+    }
 }
 
 /// A plain sub-heading of the More menu.
@@ -5602,5 +5604,80 @@ mod tests {
             (placed_3d[0] - placed_plan[0]).abs() < 1e-9 && (placed_3d[1] - placed_plan[1]).abs() < 1e-9,
             "3D drop and plan placement at the same floor point coincide: {placed_3d:?} vs {placed_plan:?}"
         );
+    }
+
+    /// Clicking the Cutaway checkbox in the top row queues a single `look` command;
+    /// toggling it back off queues a second. This pins the behaviour of a control
+    /// that the p24 phase moved out of the More menu.
+    #[test]
+    fn top_row_cutaway_checkbox_queues_a_look_command() {
+        let mut h = narrow_harness(510.0);
+        h.run();
+        let before = h.state().look_cmds.len();
+        h.get_by_label("Cutaway").click();
+        h.run();
+        assert_eq!(h.state().look_cmds.len(), before + 1, "cutaway click in the top row queues one command");
+        let (id, params) = &h.state().look_cmds[before];
+        assert_eq!(*id, "look");
+        assert_eq!(params["cutaway"].as_bool(), Some(true));
+        h.get_by_label("Cutaway").click();
+        h.run();
+        assert_eq!(h.state().look_cmds.len(), before + 2);
+        let (id2, params2) = &h.state().look_cmds[before + 1];
+        assert_eq!(*id2, "look");
+        assert_eq!(params2["cutaway"].as_bool(), Some(false));
+    }
+
+    /// Clicking the Reset-camera button with no saved camera queues nothing, so a
+    /// scripted click on it is a safe no-op even before a camera exists.
+    #[test]
+    fn reset_camera_click_without_saved_camera_queues_nothing() {
+        let mut h = narrow_harness(510.0);
+        h.run();
+        let before = h.state().look_cmds.len();
+        h.get_by_label("Reset camera").click();
+        h.run();
+        assert_eq!(h.state().look_cmds.len(), before, "Reset camera with no saved camera queues no command");
+    }
+
+    /// After a scene is lost (e.g. a new drawing) the controls remain in place; only the
+    /// picture area is replaced by the placeholder.
+    #[test]
+    fn control_rows_remain_when_scene_lost() {
+        let mut h = narrow_harness(510.0);
+        h.run();
+        assert_eq!(h.state().control_rows(), 2, "two control rows with a scene");
+        {
+            let pane = h.state_mut();
+            pane.scene = None;
+            pane.has_content = false;
+        }
+        h.run();
+        assert_eq!(h.state().control_rows(), 2, "controls persist when the scene is lost");
+    }
+
+    /// The "Orbit" entry in the More menu appears only while a walk-through (full)
+    /// camera is active; it is hidden on a plain orbit.
+    #[test]
+    fn orbit_button_in_more_only_when_walkthrough_active() {
+        let mut h = narrow_harness(510.0);
+        h.run();
+        h.get_by_label("More").click();
+        h.run();
+        assert!(h.query_by_label("Orbit").is_none(), "Orbit hidden on an orbit camera");
+        {
+            let pane = h.state_mut();
+            pane.full = Some(cadcraft_render3d::camera::FullCamera::new(
+                cadcraft_geom::Vec3::new(1.0, 2.0, 1.6),
+                cadcraft_geom::Vec3::new(1.0, 3.0, 1.6),
+                60.0,
+            ));
+        }
+        // Close and reopen the menu so the new condition is picked up.
+        h.get_by_label("More").click();
+        h.run();
+        h.get_by_label("More").click();
+        h.run();
+        assert!(h.query_by_label("Orbit").is_some(), "Orbit visible during walk-through");
     }
 }

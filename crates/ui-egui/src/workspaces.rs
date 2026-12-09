@@ -537,4 +537,38 @@ mod tests {
         assert_eq!(after_open, 2, "a second open adds one tab: {after_open}");
         assert!(after_open < saved2, "open tabs remain a strict subset of saved views after a second open: {after_open} < {saved2}");
     }
+
+    /// `workspaceView.view3d.controlRows` reports the number of control rows drawn
+    /// this frame, pinning the p24 invariant that the 3D panel's controls occupy
+    /// two rows at normal window sizes.
+    /// `view()` is the `workspaceView` object itself (its callers wrap it), so the rows
+    /// live under `view3d.controlRows`. When the 3D panel is closed the pane draws nothing
+    /// and `view3d.controlRows` is `0`.
+    #[test]
+    fn view3d_view_reports_control_rows() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        run_frames(&mut app, &ctx, 4);
+        let v = view(&app);
+        let rows = v["view3d"]["controlRows"].clone();
+        assert!(rows.as_u64().is_some(), "controlRows must be a number in view3d: {:?}", rows);
+    }
+
+    /// `view3d.controlRows` is 0 when the 3D panel is closed: the rows are only what
+    /// this frame drew, and a closed panel draws none.
+    #[test]
+    fn view3d_control_rows_zero_when_panel_closed() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        run_frames(&mut app, &ctx, 4);
+        assert_eq!(view(&app)["view3d"]["controlRows"], json!(2), "open panel reports 2 rows");
+        app.run("ui.dock", json!({"operation": "close", "panel": "view3d"})).expect("close 3D panel");
+        run_frames(&mut app, &ctx, 4);
+        let rows = view(&app)["view3d"]["controlRows"].clone();
+        assert_eq!(rows, json!(0), "closed panel reports 0 rows");
+    }
 }
