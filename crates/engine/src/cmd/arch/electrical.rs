@@ -2,7 +2,7 @@
 
 use std::str::FromStr;
 
-use cadcraft_arch::electrical::{device_room, place_device};
+use cadcraft_arch::electrical::{device_room, device_symbol, place_device};
 use cadcraft_color::Color;
 use cadcraft_doc::arch::{
     ArchId, ElectricalDevice, ElectricalKind, WallSide, electrical_handle, electrical_label, parse_electrical_label, room_label, wall_label,
@@ -11,8 +11,10 @@ use cadcraft_doc::{ArchModel, Handle};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
+use crate::cmd::helpers::lwpoly;
 use crate::cmd::{CommandSpec, bad};
-use crate::{Result, Session};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
+use crate::{EngineError, Result, Session};
 
 const OUTLET_KINDS: &[ElectricalKind] = &[ElectricalKind::Duplex, ElectricalKind::Gfci, ElectricalKind::Outlet240];
 const SWITCH_KINDS: &[ElectricalKind] = &[ElectricalKind::SinglePole, ElectricalKind::ThreeWay, ElectricalKind::Dimmer];
@@ -210,14 +212,200 @@ fn run_device(s: &mut Session, cmd: &str, kind_allowed: &[ElectricalKind], allow
     }))
 }
 
+/// How far from a wall face (metres) a click still picks that wall.
+const REACH: f64 = 0.6;
+
+/// The type keywords of a device tool, each with the type it picks.
+fn kind_keywords(switch: bool) -> [(&'static str, ElectricalKind); 3] {
+    if switch {
+        [("Single-pole", ElectricalKind::SinglePole), ("Three-way", ElectricalKind::ThreeWay), ("Dimmer", ElectricalKind::Dimmer)]
+    } else {
+        [("Duplex", ElectricalKind::Duplex), ("GFCI", ElectricalKind::Gfci), ("240V", ElectricalKind::Outlet240)]
+    }
+}
+
+/// The wall face a plan click picks.
+struct FaceHit {
+    wall: ArchId,
+    side: WallSide,
+    offset: f64,
+}
+
+/// The wall nearest `p` within [`REACH`] of a face, among the walls on the plan's level.
+fn face_hit(model: &ArchModel, p: Vec2) -> Option<FaceHit> {
+    if !p.is_finite() {
+        return None;
+    }
+    let level = model.plan_level.and_then(|i| model.levels.iter().find(|l| l.index == i));
+    let mut best: Option<(f64, FaceHit)> = None;
+    for w in &model.walls {
+        if level.is_some_and(|l| !w.spans_level(l, &model.levels)) {
+            continue;
+        }
+        let d = w.end - w.start;
+        let len = d.len();
+        if !(len.is_finite() && len > 1e-9) {
+            continue;
+        }
+        let dir = d * (1.0 / len);
+        let offset = (p - w.start).dot(dir);
+        let across = (p - w.start).dot(dir.perp());
+        let dist = across.abs();
+        if !(0.0..=len).contains(&offset) || !dist.is_finite() || dist > w.thickness / 2.0 + REACH {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(b, _)| dist < *b) {
+            let side = if across >= 0.0 { WallSide::Left } else { WallSide::Right };
+            best = Some((dist, FaceHit { wall: w.id, side, offset }));
+        }
+    }
+    best.map(|(_, h)| h)
+}
+
+/// The interactive form of `outlet` and `switch`: one device at each wall click until Enter.
+struct DeviceM {
+    switch: bool,
+    kind: ElectricalKind,
+    height: Option<f64>,
+    asking_height: bool,
+}
+
+impl DeviceM {
+    fn new(switch: bool) -> Self {
+        let kind = if switch { ElectricalKind::SinglePole } else { ElectricalKind::Duplex };
+        Self { switch, kind, height: None, asking_height: false }
+    }
+
+    fn command(&self) -> &'static str {
+        if self.switch { "switch" } else { "outlet" }
+    }
+
+    fn keywords(&self) -> Vec<&'static str> {
+        kind_keywords(self.switch).iter().map(|(k, _)| *k).chain(["Height"]).collect()
+    }
+
+    fn height(&self) -> f64 {
+        self.height.unwrap_or_else(|| self.kind.default_height())
+    }
+
+    /// The command's JSON params for a click on `hit`.
+    fn params(&self, model: &ArchModel, hit: &FaceHit) -> Value {
+        let side = match hit.side {
+            WallSide::Left => "left",
+            WallSide::Right => "right",
+        };
+        let mut p = json!({ "kind": self.kind.key(), "wall": wall_label(hit.wall), "offset": hit.offset, "side": side });
+        if let Some(m) = p.as_object_mut() {
+            if let Some(h) = self.height {
+                m.insert("height".into(), json!(h));
+            }
+            if let Some(l) = model.plan_level {
+                m.insert("level".into(), json!(l));
+            }
+        }
+        p
+    }
+
+    fn place(&self, s: &mut Session, point: Vec2) -> Result<Step> {
+        let arch = &s.doc()?.arch;
+        let hit = face_hit(arch, point).ok_or_else(|| EngineError::Other("No wall there: click on a wall.".into()))?;
+        let params = self.params(arch, &hit);
+        s.execute(self.command(), &params).map_err(|e| match e {
+            EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+            other => other,
+        })?;
+        Ok(Step::Continue)
+    }
+
+    fn word(&mut self, text: &str) -> Result<Step> {
+        let keywords = self.keywords();
+        match Prompt::new("", Accept::TEXT).kw(&keywords).match_keyword(text).as_deref() {
+            Some("Height") => self.asking_height = true,
+            Some(w) => {
+                if let Some((_, kind)) = kind_keywords(self.switch).iter().find(|(k, _)| *k == w) {
+                    self.kind = *kind;
+                }
+            }
+            None if text.trim().is_empty() => return Ok(Step::Done),
+            None => return Err(EngineError::Other(format!("Click a wall or choose {}.", keywords.join(", ")))),
+        }
+        Ok(Step::Continue)
+    }
+
+    fn set_height(&mut self, text: &str) -> Result<Step> {
+        let h = text.trim().parse::<f64>().ok().filter(|h| (0.0..=3.0).contains(h));
+        self.height = Some(h.ok_or_else(|| EngineError::Other("Enter a height between 0 and 3 metres.".into()))?);
+        self.asking_height = false;
+        Ok(Step::Continue)
+    }
+}
+
+impl Interactive for DeviceM {
+    fn name(&self) -> &'static str {
+        self.command()
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        if self.asking_height {
+            return Prompt::new("Specify device height", Accept::NUMBER).default(format!("{}", self.height()));
+        }
+        let message = if self.switch { "Specify a point on a wall for the switch" } else { "Specify a point on a wall for the outlet" };
+        let current = kind_keywords(self.switch).iter().find(|(_, k)| *k == self.kind).map(|(w, _)| *w).unwrap_or_default();
+        Prompt::new(message, Accept::POINT).kw(&self.keywords()).default(current)
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        if self.asking_height {
+            return match i {
+                Input::Cancel => Ok(Step::Cancel),
+                Input::Enter => {
+                    self.asking_height = false;
+                    Ok(Step::Continue)
+                }
+                Input::Text(t) | Input::Keyword(t) => self.set_height(&t),
+                _ => Ok(Step::Continue),
+            };
+        }
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Enter => Ok(Step::Done),
+            Input::Point(p) => self.place(s, p),
+            Input::Keyword(t) | Input::Text(t) => self.word(&t),
+            _ => Ok(Step::Continue),
+        }
+    }
+
+    fn preview(&self, s: &Session, cursor: Vec2) -> Vec<cadcraft_doc::EntityKind> {
+        let Ok(d) = s.doc() else { return Vec::new() };
+        let Some(hit) = face_hit(&d.arch, cursor) else { return Vec::new() };
+        let level = d.arch.plan_level.or_else(|| d.arch.wall(hit.wall).map(|w| w.base_level)).unwrap_or(0);
+        let device = ElectricalDevice {
+            kind: self.kind,
+            wall: hit.wall,
+            side: hit.side,
+            offset: hit.offset,
+            height: self.height(),
+            level,
+            ..Default::default()
+        };
+        device_symbol(&d.arch, &device)
+            .into_iter()
+            .map(|line| lwpoly(line.into_iter().map(cadcraft_geom::PolyVertex::new).collect(), false))
+            .collect()
+    }
+}
+
+/// The `outlet`, `switch` and electrical editing command specs.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("outlet", "Outlet", run_outlet).menu(&["Architecture", "Electrical and Lighting", "Electrical", "Outlet"]).params(
             "{kind: duplex|gfci|240v, wall: \"w0\", offset?: m | point?: [x,y], side: left|right, height?: m, counter?: bool, level?: name|index}",
-        ),
+        )
+        .interactive(|_| Ok(Box::new(DeviceM::new(false)))),
         CommandSpec::new("switch", "Switch", run_switch).menu(&["Architecture", "Electrical and Lighting", "Electrical", "Switch"]).params(
             "{kind: single-pole|three-way|dimmer, wall: \"w0\", offset?: m | point?: [x,y], side: left|right, height?: m, level?: name|index}",
-        ),
+        )
+        .interactive(|_| Ok(Box::new(DeviceM::new(true)))),
         CommandSpec::new("electrical.edit", "Edit Electrical", run_electrical_edit)
             .menu(&["Architecture", "Electrical and Lighting", "Electrical", "Edit"])
             .params("{id: \"el0\", offset?: m, height?: m, side?: left|right, kind?: duplex|gfci|240v|single-pole|three-way|dimmer}"),
@@ -300,6 +488,81 @@ mod tests {
 
     fn wall(model: &mut ArchModel, id: u32, start: Vec2, end: Vec2) -> ArchId {
         model.push_wall(Wall { id: ArchId(id), start, end, thickness: 0.2, height: 2.4, ..Wall::default() })
+    }
+
+    fn walled() -> Session {
+        let mut s = Session::new();
+        let points = json!([[8, 5], [16, 5], [16, 13], [8, 13]]);
+        s.execute("wall", &json!({ "points": points, "closed": true, "thickness": 0.2 })).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s
+    }
+
+    fn click(s: &mut Session, x: f64, y: f64) {
+        s.input(Input::Point(Vec2::new(x, y))).unwrap();
+    }
+
+    #[test]
+    fn outlet_tool_places_a_device_at_each_wall_click() {
+        let mut s = walled();
+        assert!(s.execute("outlet", &json!({})).is_err(), "the JSON form still needs its params");
+        s.start("outlet").unwrap();
+        click(&mut s, 10.5, 5.15);
+        click(&mut s, 15.8, 9.0);
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none(), "Enter ends the run");
+        let found = s.doc().unwrap().arch.electrical.clone();
+        assert_eq!(found.len(), 2);
+        assert_eq!((found[0].kind, found[0].wall, found[0].side), (ElectricalKind::Duplex, ArchId(0), WallSide::Left));
+        assert!((found[0].offset - 2.5).abs() < 1e-9);
+        assert!((found[0].height - 0.3).abs() < 1e-9);
+        assert_eq!(found[1].wall, ArchId(1));
+        s.undo().unwrap();
+        assert_eq!(s.doc().unwrap().arch.electrical.len(), 1, "each click is one undo step");
+    }
+
+    #[test]
+    fn switch_tool_places_a_switch_at_its_default_height() {
+        let mut s = walled();
+        s.start("switch").unwrap();
+        click(&mut s, 8.15, 7.5);
+        s.input(Input::Enter).unwrap();
+        let found = s.doc().unwrap().arch.electrical.clone();
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].kind, found[0].wall), (ElectricalKind::SinglePole, ArchId(3)));
+        assert!((found[0].height - 1.2).abs() < 1e-9);
+        assert!(device_room(&s.doc().unwrap().arch, &found[0]).is_some(), "the switch faces into the room");
+    }
+
+    #[test]
+    fn outlet_tool_keyword_picks_the_type() {
+        let mut s = walled();
+        s.start("outlet").unwrap();
+        s.input(Input::Keyword("GFCI".into())).unwrap();
+        click(&mut s, 10.5, 5.15);
+        s.input(Input::Keyword("Height".into())).unwrap();
+        assert!(s.input(Input::Text("9".into())).is_err());
+        s.input(Input::Text("1.1".into())).unwrap();
+        s.input(Input::Keyword("240V".into())).unwrap();
+        click(&mut s, 12.0, 5.15);
+        s.input(Input::Enter).unwrap();
+        let found = s.doc().unwrap().arch.electrical.clone();
+        assert_eq!((found[0].kind, found[1].kind), (ElectricalKind::Gfci, ElectricalKind::Outlet240));
+        assert!((found[1].height - 1.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn outlet_tool_reprompts_away_from_walls() {
+        let mut s = walled();
+        s.start("outlet").unwrap();
+        let err = s.input(Input::Point(Vec2::new(12.0, 9.0))).unwrap_err();
+        assert!(err.to_string().contains("No wall"), "{err}");
+        // Too close to the end of a wall: the command's refusal, without its lead.
+        let err = s.input(Input::Point(Vec2::new(8.02, 4.9))).unwrap_err();
+        assert!(!err.to_string().contains("invalid parameters"), "{err}");
+        assert!(s.current_prompt().is_some(), "the tool stays at the prompt");
+        s.input(Input::Cancel).unwrap();
+        assert!(s.doc().unwrap().arch.electrical.is_empty());
     }
 
     #[test]
