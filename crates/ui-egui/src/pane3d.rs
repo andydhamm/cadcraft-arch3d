@@ -5770,9 +5770,7 @@ mod tests {
         assert!(pane.scene().is_some(), "the second doc has a scene");
         assert!(pane.has_content, "the second doc has content");
         assert!(
-            pane.scene().map_or(false, |s| {
-                s.bounds.min.iter().all(|v| v.is_finite()) && s.bounds.max.iter().all(|v| v.is_finite())
-            }),
+            pane.scene().map_or(false, |s| { s.bounds.min.iter().all(|v| v.is_finite()) && s.bounds.max.iter().all(|v| v.is_finite()) }),
             "scene bounds finite"
         );
     }
@@ -5788,10 +5786,18 @@ mod tests {
         assert!(pane.auto_fit(), "a fresh build is auto-fit");
         let expected_azimuth = 215.0_f64.to_radians();
         let expected_elevation = 25.0_f64.to_radians();
-        assert!((pane.orbit.azimuth - expected_azimuth).abs() < 1e-9,
-            "auto-fit azimuth must be 215\u00b0: {} vs {}", pane.orbit.azimuth, expected_azimuth);
-        assert!((pane.orbit.elevation - expected_elevation).abs() < 1e-9,
-            "auto-fit elevation must be 25\u00b0: {} vs {}", pane.orbit.elevation, expected_elevation);
+        assert!(
+            (pane.orbit.azimuth - expected_azimuth).abs() < 1e-9,
+            "auto-fit azimuth must be 215\u{00b0}: {} vs {}",
+            pane.orbit.azimuth,
+            expected_azimuth
+        );
+        assert!(
+            (pane.orbit.elevation - expected_elevation).abs() < 1e-9,
+            "auto-fit elevation must be 25\u{00b0}: {} vs {}",
+            pane.orbit.elevation,
+            expected_elevation
+        );
     }
 
     /// Hostile input: a wall placed at 10\u00d710\u00b2 metres out must still produce a finite
@@ -5811,10 +5817,8 @@ mod tests {
         assert!(pane.sync(1, Some(&arch)), "huge-coordinate scene builds");
         assert!(pane.auto_fit(), "auto-fit ran for the huge scene");
         assert!(pane.orbit.distance.is_finite(), "distance must be finite: {:?}", pane.orbit.distance);
-        assert!(pane.orbit.azimuth.is_finite() && pane.orbit.elevation.is_finite(),
-            "azimuth/elevation must be finite");
-        assert!(pane.orbit.distance >= cadcraft_render3d::camera::MIN_DISTANCE,
-            "distance must be at least MIN_DISTANCE");
+        assert!(pane.orbit.azimuth.is_finite() && pane.orbit.elevation.is_finite(), "azimuth/elevation must be finite");
+        assert!(pane.orbit.distance >= cadcraft_render3d::camera::MIN_DISTANCE, "distance must be at least MIN_DISTANCE");
     }
 
     /// Spec: "the flag turns true again only when the scene becomes empty."
