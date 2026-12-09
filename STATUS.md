@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-09 13:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 13:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 24 of 24: The first plan, fixed, and a scripted user guide — 38 of 45 segments merged · 3 of 5 acceptance checks**
 
@@ -34,7 +34,7 @@ Updated 2026-12-09 13:30 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 3 / 5 | 8.1 h so far · expected done Dec 09 14:43–Dec 09 19:15 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | building | 3 / 5 | 8.3 h so far · expected done Dec 09 15:00–Dec 09 19:40 UTC |
 
 ## Phase 24 segments
 
@@ -71,8 +71,8 @@ Updated 2026-12-09 13:30 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1572 |
-| bonsai-b | bonsai2-27b | agent | 1505 |
+| bonsai-a | bonsai2-27b | agent | 1573 |
+| bonsai-b | bonsai2-27b | idle | 1506 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 216 |
@@ -82,7 +82,7 @@ Updated 2026-12-09 13:30 UTC. This page and the card in the README are regenerat
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1570 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 146 |
-| mai-flash-b | mai-code-1.1-flash | agent | 103 |
-| mai-flash-esc | mai-code-1.1-flash | agent | 185 |
+| mai-flash-b | mai-code-1.1-flash | agent | 104 |
+| mai-flash-esc | mai-code-1.1-flash | agent | 186 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1403 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 823 |
