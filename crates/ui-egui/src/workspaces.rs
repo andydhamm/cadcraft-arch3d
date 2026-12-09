@@ -264,6 +264,7 @@ pub fn view(app: &CadApp) -> Value {
             "revision": revision,
             "docRevision": doc_revision,
             "autoFit": app.pane3d.auto_fit(),
+            "controlRows": if app.view3d_open() { app.pane3d.control_rows() } else { 0 },
             "pictureRect": picture.map(rect_json),
             "modelRect": model.map(rect_json),
         },
