@@ -2927,6 +2927,12 @@ mod tests {
         assert_model_inside_picture(&pane);
     }
 
+    /// Backward-compatible regression name kept for the original acceptance test.
+    #[test]
+    fn new_plan_view_fits_the_first_wall() {
+        auto_fit_frames_the_first_wall_inside_the_picture();
+    }
+
     #[test]
     fn auto_fit_recentres_when_the_model_grows() {
         let mut arch = single_wall();
@@ -3028,6 +3034,12 @@ mod tests {
         assert!(pane.auto_fit(), "auto-fit persists across scene edits");
         pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
         assert_model_inside_picture(&pane);
+    }
+
+    /// Backward-compatible regression name kept for the original acceptance test.
+    #[test]
+    fn view3d_reports_auto_fit_and_model_rect() {
+        model_rect_has_area_after_every_edit_under_auto_fit();
     }
 
     fn house() -> cadcraft_doc::ArchModel {
