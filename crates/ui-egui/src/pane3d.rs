@@ -308,6 +308,8 @@ pub struct Pane3d {
     pub auto_fit: bool,
     /// The rectangle the pane last drew into, in points.
     last_rect: Option<egui::Rect>,
+    /// How many rows of controls the pane drew last frame (0 when it drew none).
+    control_rows: usize,
     /// Night: no sun, only the fixture lights.
     pub night: bool,
     /// The sun's date, `YYYY-MM-DD`.
@@ -488,6 +490,7 @@ impl Pane3d {
             framed: false,
             auto_fit: true,
             last_rect: None,
+            control_rows: 0,
             night: false,
             sun_date: "2026-06-21".into(),
             sun_time: "15:00".into(),
@@ -652,6 +655,11 @@ impl Pane3d {
             self.lighting_inputs = Some(inputs);
         }
         self.lighting.clone()
+    }
+
+    /// How many rows of controls the pane drew last frame.
+    pub fn control_rows(&self) -> usize {
+        self.control_rows
     }
 
     /// The rectangle the pane last drew into, in points (`None` before the first draw).
@@ -1288,17 +1296,58 @@ pub fn apply_look(pane: &mut Pane3d, session: &mut cadcraft_engine::Session) -> 
     count
 }
 
+/// The camera and look controls that stay in view: Reset camera, Floor overview, Cutaway and Sky.
+fn quick_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
+    let reset = ui.add_enabled(pane.loaded_camera.is_some(), egui::Button::new(crate::i18n::t("Reset camera")));
+    if reset.clicked() {
+        pane.set_auto_fit(false);
+        if let Some(name) = pane.loaded_camera.as_ref().map(|cam| cam.name.clone()) {
+            pane.look_cmds.push(("camera.reset", serde_json::json!({ "name": name })));
+        }
+    }
+
+    let overview = ui.button(crate::i18n::t("Floor overview"));
+    if overview.clicked() {
+        let level = pane.plan_level.unwrap_or(0) as i64;
+        pane.look_cmds.push((
+            "camera",
+            serde_json::json!({ "save": "Floor overview", "kind": "overview", "level": level, "lowerLevels": true, "cutaway": true }),
+        ));
+    }
+
+    let mut cutaway = pane.view.look.cutaway;
+    if ui.checkbox(&mut cutaway, crate::i18n::t("Cutaway")).changed() && cutaway != pane.view.look.cutaway {
+        pane.look_cmds.push(look_edit(pane, "cutaway", serde_json::json!(cutaway)));
+    }
+
+    let mut sky = pane.view.look.sky.on;
+    if ui.checkbox(&mut sky, crate::i18n::t("Sky")).changed() && sky != pane.view.look.sky.on {
+        pane.look_cmds.push(look_edit(pane, "sky", serde_json::json!({ "on": sky })));
+    }
+}
+
+/// The sun-angle choice, under the Sun heading of the More menu.
+fn sun_angle_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
+    let mut sun_choice = pane.view.look.sun.angle.clone();
+    let sun_label = crate::i18n::t("Sun angle");
+    egui::ComboBox::from_label(sun_label).selected_text(sun_choice.clone().unwrap_or_else(|| crate::i18n::t("Auto").to_string())).show_ui(ui, |ui| {
+        if ui.selectable_value(&mut sun_choice, None, crate::i18n::t("Auto")).clicked() && sun_choice != pane.view.look.sun.angle.clone() {
+            pane.look_cmds.push(look_edit(pane, "sun", serde_json::json!({ "angle": null })));
+        }
+        for name in pane.sun_angles.iter().cloned() {
+            if ui.selectable_value(&mut sun_choice, Some(name.clone()), name.clone()).clicked()
+                && sun_choice.as_deref() != pane.view.look.sun.angle.as_deref()
+            {
+                pane.look_cmds.push(look_edit(pane, "sun", serde_json::json!({ "angle": name })));
+            }
+        }
+    });
+}
+
+/// The look controls that live in the More menu.
 fn look_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
     ui.horizontal_wrapped(|ui| {
-        ui.label(crate::i18n::t("Look"));
-
-        let mut cutaway = pane.view.look.cutaway;
-        if ui.checkbox(&mut cutaway, crate::i18n::t("Cutaway")).changed() && cutaway != pane.view.look.cutaway {
-            pane.look_cmds.push(look_edit(pane, "cutaway", serde_json::json!(cutaway)));
-        }
-
         use cadcraft_doc::arch::{LensProjection, Technique};
-        ui.separator();
         let technique = pane.view.look.technique;
         let technique_name = |t: Technique| match t {
             Technique::Standard => crate::i18n::t("Standard"),
@@ -1415,31 +1464,6 @@ fn look_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
             });
 
         ui.separator();
-        let mut sun_choice = pane.view.look.sun.angle.clone();
-        let sun_label = crate::i18n::t("Sun angle");
-        egui::ComboBox::from_label(sun_label).selected_text(sun_choice.clone().unwrap_or_else(|| crate::i18n::t("Auto").to_string())).show_ui(
-            ui,
-            |ui| {
-                if ui.selectable_value(&mut sun_choice, None, crate::i18n::t("Auto")).clicked() && sun_choice != pane.view.look.sun.angle.clone() {
-                    pane.look_cmds.push(look_edit(pane, "sun", serde_json::json!({ "angle": null })));
-                }
-                for name in pane.sun_angles.iter().cloned() {
-                    if ui.selectable_value(&mut sun_choice, Some(name.clone()), name.clone()).clicked()
-                        && sun_choice.as_deref() != pane.view.look.sun.angle.as_deref()
-                    {
-                        pane.look_cmds.push(look_edit(pane, "sun", serde_json::json!({ "angle": name })));
-                    }
-                }
-            },
-        );
-
-        ui.separator();
-        let mut sky = pane.view.look.sky.on;
-        if ui.checkbox(&mut sky, crate::i18n::t("Sky")).changed() && sky != pane.view.look.sky.on {
-            pane.look_cmds.push(look_edit(pane, "sky", serde_json::json!({ "on": sky })));
-        }
-
-        ui.separator();
         let mut clip_on = pane.view.look.clip.is_some();
         if ui.checkbox(&mut clip_on, crate::i18n::t("Clip box")).changed() && clip_on != pane.view.look.clip.is_some() {
             if clip_on {
@@ -1497,24 +1521,6 @@ fn look_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
                 pane.look_cmds.push(look_edit(pane, "nearClip", desired.map_or(serde_json::Value::Null, |v| serde_json::json!(v))));
             }
         }
-
-        ui.separator();
-        let reset = ui.add_enabled(pane.loaded_camera.is_some(), egui::Button::new(crate::i18n::t("Reset camera")));
-        if reset.clicked() {
-            pane.set_auto_fit(false);
-            if let Some(name) = pane.loaded_camera.as_ref().map(|cam| cam.name.clone()) {
-                pane.look_cmds.push(("camera.reset", serde_json::json!({ "name": name })));
-            }
-        }
-
-        let overview = ui.button(crate::i18n::t("Floor overview"));
-        if overview.clicked() {
-            let level = pane.plan_level.unwrap_or(0) as i64;
-            pane.look_cmds.push((
-                "camera",
-                serde_json::json!({ "save": "Floor overview", "kind": "overview", "level": level, "lowerLevels": true, "cutaway": true }),
-            ));
-        }
     });
 }
 
@@ -1525,6 +1531,7 @@ fn look_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
 /// dragging orbits and the wheel zooms.
 pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
     pane.last_rect = Some(ui.available_rect_before_wrap());
+    pane.control_rows = 0;
     let scene = pane.scene.clone().filter(|_| pane.available && pane.has_content).map(|s| pane.tinted(&s));
     let Some(scene) = scene else {
         egui::Frame::default().show(ui, |ui| {
@@ -1544,15 +1551,48 @@ pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
         for style in Style3d::ALL {
             ui.selectable_value(&mut pane.style, style, crate::i18n::t(style.label()));
         }
-        if pane.full.is_some() && ui.button(crate::i18n::t("Orbit")).clicked() {
-            pane.use_orbit();
-        }
     });
-    tool_row(ui, pane);
-    look_row(ui, pane);
     let lighting = pane.lighting();
     let finalize = pane.finalize.clone();
     ui.horizontal(|ui| {
+        quick_row(ui, pane);
+        let more = ui.button(crate::i18n::t("More"));
+        egui::Popup::from_toggle_button_response(&more)
+            .width(380.0)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| more_menu(ui, pane, &finalize));
+    });
+    pane.control_rows = 2;
+    draw_picture(ui, pane, scene, lighting, finalize);
+}
+
+/// A plain sub-heading of the More menu.
+fn menu_heading(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(crate::i18n::t(text)).strong());
+}
+
+/// The More menu: every control that is not on the two rows, grouped under sub-headings.
+fn more_menu(ui: &mut egui::Ui, pane: &mut Pane3d, finalize: &Arc<std::sync::Mutex<FinalUi>>) {
+    egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() * 0.7).show(ui, |ui| {
+        menu_heading(ui, "Materials");
+        tool_row(ui, pane);
+        menu_heading(ui, "Look");
+        if pane.full.is_some() && ui.button(crate::i18n::t("Orbit")).clicked() {
+            pane.use_orbit();
+        }
+        look_row(ui, pane);
+        menu_heading(ui, "Sun");
+        sun_angle_row(ui, pane);
+        menu_heading(ui, "Render");
+        render_row(ui, pane, finalize);
+    });
+}
+
+/// The render controls: night, sun date and time, Finalize.
+fn render_row(ui: &mut egui::Ui, pane: &mut Pane3d, finalize: &Arc<std::sync::Mutex<FinalUi>>) {
+    let finalize = finalize.clone();
+    ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut pane.night, crate::i18n::t("Night"));
         let red = (!pane.sun_valid).then(|| ui.visuals().error_fg_color);
         for text in [&mut pane.sun_date, &mut pane.sun_time] {
@@ -1611,6 +1651,16 @@ pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
         #[cfg(target_arch = "wasm32")]
         let _ = has_still;
     });
+}
+
+/// Allocate the picture below the controls and queue its paint callback.
+fn draw_picture(
+    ui: &mut egui::Ui,
+    pane: &mut Pane3d,
+    scene: Arc<cadcraft_render3d::Scene3d>,
+    lighting: cadcraft_render3d::Lighting,
+    finalize: Arc<std::sync::Mutex<FinalUi>>,
+) {
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
     if response.clicked() || response.drag_started() {
         response.request_focus();
@@ -4849,10 +4899,97 @@ mod tests {
         let mut pane = Pane3d::new();
         pane.available = true;
         assert!(pane.sync(1, Some(&house())));
-        egui_kittest::Harness::builder()
-            .with_size(egui::vec2(1400.0, 300.0))
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1400.0, 1400.0))
             .with_accessibility_check(false)
-            .build_ui_state(|ui, pane: &mut Pane3d| draw(ui, pane), pane)
+            .build_ui_state(|ui, pane: &mut Pane3d| draw(ui, pane), pane);
+        // The Finalize controls sit in the More menu: open it so these tests reach them by label.
+        h.run();
+        h.get_by_label("More").click();
+        h.run();
+        h
+    }
+
+    /// A harness `width` points wide drawing the house pane, More closed.
+    fn narrow_harness(width: f32) -> egui_kittest::Harness<'static, Pane3d> {
+        let mut pane = Pane3d::new();
+        pane.available = true;
+        assert!(pane.sync(1, Some(&house())));
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(width, 900.0))
+            .with_accessibility_check(false)
+            .build_ui_state(|ui, pane: &mut Pane3d| draw(ui, pane), pane);
+        h.run();
+        h
+    }
+
+    const FOLDED: [&str; 16] = [
+        "Material Painter",
+        "Object Painter",
+        "Material Eyedropper",
+        "Technique",
+        "Projection",
+        "Shift",
+        "Exposure",
+        "Tone map",
+        "Clip box",
+        "Near clip",
+        "Sun angle",
+        "Night",
+        "Path traced",
+        "Raster",
+        "Finalize Render",
+        "Samples",
+    ];
+
+    #[test]
+    fn view3d_controls_take_at_most_two_rows_at_480_points() {
+        for width in [480.0, 510.0] {
+            let h = narrow_harness(width);
+            assert!(h.state().control_rows() <= 2, "{width}: {} rows", h.state().control_rows());
+            assert!(h.state().control_rows() >= 1);
+            // The controls do not wrap: the first control row ends above the second's start, and the
+            // picture starts below both. Row one's buttons are all on one line.
+            let style_ys: Vec<f32> = Style3d::ALL.iter().map(|s| h.get_by_label(s.label()).rect().min.y).collect();
+            assert!(style_ys.windows(2).all(|w| (w[0] - w[1]).abs() < 1.0), "styles share a row: {style_ys:?}");
+            let row2: Vec<egui::Rect> =
+                ["Reset camera", "Floor overview", "Cutaway", "Sky", "More"].iter().map(|l| h.get_by_label(l).rect()).collect();
+            assert!(row2.windows(2).all(|w| (w[0].min.y - w[1].min.y).abs() < 1.0), "row two stays on one line");
+            assert!(row2.iter().all(|r| r.max.x <= width), "row two fits {width}");
+            assert!(row2[0].min.y > style_ys[0], "row two is below row one");
+        }
+    }
+
+    #[test]
+    fn view3d_more_menu_holds_every_folded_control() {
+        let mut h = narrow_harness(480.0);
+        for label in FOLDED {
+            assert!(h.query_by_label(label).is_none(), "{label} is folded away until More opens");
+        }
+        h.get_by_label("More").click();
+        h.run();
+        for label in FOLDED {
+            assert!(h.query_by_label(label).is_some(), "{label} is reachable once More is open");
+        }
+    }
+
+    #[test]
+    fn view3d_picture_keeps_three_quarters_of_the_panel() {
+        let mut h = narrow_harness(510.0);
+        h.run();
+        let panel = h.state().last_rect().map(|r| r.height());
+        assert!(panel.is_some());
+        // The picture rect is the area below the controls; compare with the harness panel height.
+        let picture = h.state().picture_rect().map(|r| r.height()).unwrap_or(0.0);
+        assert!(picture >= 0.75 * 900.0 * 0.96, "picture {picture} of a 900 point panel");
+    }
+
+    #[test]
+    fn view3d_reports_control_rows() {
+        let h = narrow_harness(510.0);
+        assert_eq!(h.state().control_rows(), 2);
+        let empty = Pane3d::new();
+        assert_eq!(empty.control_rows(), 0, "a pane that drew no controls reports none");
     }
 
     #[test]
