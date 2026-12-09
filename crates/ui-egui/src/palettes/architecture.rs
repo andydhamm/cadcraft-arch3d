@@ -64,7 +64,11 @@ pub const ARCHITECTURE: &[(&str, &[Tool], &[Tool])] = &[
     (
         "Render",
         &[(Icon::ArchRender, "render", "Render 3D"), (Icon::ArchLook, "look", "Render Look"), (Icon::ArchSun, "sun", "Sun")],
-        &[(Icon::ArchSunStudy, "sunstudy", "Sun Study"), (Icon::ArchLadder, "render.ladder", "Realism Ladder")],
+        &[
+            (Icon::ArchSunStudy, "sunstudy", "Sun Study"),
+            (Icon::ArchLadder, "render.ladder", "Realism Ladder"),
+            (Icon::ArchPaint, "paint.material", "Material Painter"),
+        ],
     ),
 ];
 

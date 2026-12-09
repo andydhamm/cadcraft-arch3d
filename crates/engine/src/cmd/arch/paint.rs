@@ -18,6 +18,8 @@ use serde_json::{Map, Value, json};
 use crate::cmd::{CommandSpec, bad};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{Result, Session};
+use cadcraft_arch::wall::nearest_wall_face;
+use cadcraft_geom::Vec2;
 
 /// The scopes, as the parameters spell them.
 const SCOPES: [&str; 5] = ["component", "object", "room", "floor", "plan"];
@@ -28,7 +30,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("paint.material", "Material Painter", run_material)
             .menu(&["Architecture", "Render", "Material Painter"])
             .params("{material: \"siding\" | \"#c04020\" | \"material-oak\", target: \"wall/w3/left\", scope: \"component\"|\"object\"|\"room\"|\"floor\"|\"plan\", mode?: \"paint\"|\"blend\"}")
-            .interactive(|_| Ok(Box::new(PaintM::new(Kind::Material)))),
+            .interactive(|_| Ok(Box::new(PaintMaterialTool::default()))),
         CommandSpec::new("paint.object", "Object Painter", run_object)
             .menu(&["Architecture", "Render", "Object Painter"])
             .params("{item: \"own:pull-knob-32\", target: \"cabinet/cb0/pull\", scope: \"component\"|\"object\"|\"room\"|\"floor\"|\"plan\"}")
@@ -496,6 +498,138 @@ impl Interactive for PaintM {
             _ => run_object(s, &json!({ "item": value, "target": t, "scope": self.scope }))?,
         };
         Ok(Step::Continue)
+    }
+}
+
+/// The interactive Material Painter: picks a material (keyword or text) then clicks walls to paint.
+#[derive(Default)]
+struct PaintMaterialTool {
+    material: Option<String>,
+    scope: &'static str,
+    last_error: Option<String>,
+}
+
+impl Interactive for PaintMaterialTool {
+    fn name(&self) -> &'static str {
+        "paint.material"
+    }
+
+    fn begin(&mut self, s: &mut Session) -> Result<Step> {
+        // Try to use the last eyedropper pick if it's a material
+        if let Ok(uid) = s.state().map(|st| st.uid)
+            && let Some(p) = take_pick(uid)
+        {
+            if let Some(m) = self.usable_pick(s, p) {
+                self.material = Some(m);
+            }
+        }
+        Ok(Step::Continue)
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        let mut p = if self.material.is_none() {
+            Prompt::new("Enter a material (finish name, #rrggbb or library item):", Accept::TEXT)
+                .kw(&["brick", "siding", "wood", "stone", "glass", "metal", "plaster", "drywall", "tile", "carpet", "concrete"])
+        } else {
+            let msg = format!(
+                "Click a wall to paint with {} or [Component/Object/Room/Floor/Plan] <{}>:",
+                self.material.as_deref().unwrap_or(""),
+                self.scope
+            );
+            let mut p = Prompt::new(msg, Accept::POINT).kw(&["Component", "Object", "Room", "Floor", "Plan"]);
+            if let Some(err) = &self.last_error {
+                p = p.error(err.clone());
+            }
+            p
+        };
+        p
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        self.last_error = None;
+        match i {
+            Input::Cancel => return Ok(Step::Cancel),
+            Input::Enter => return Ok(Step::Done),
+            Input::Point(pt) => {
+                if let Some(material) = &self.material {
+                    // Resolve the clicked point to a wall surface
+                    let doc = s.doc()?;
+                    let model = &doc.arch;
+                    // Find nearest wall face within a reasonable reach (e.g. 1.0m)
+                    if let Some((wall_id, side)) = nearest_wall_face(model, pt, 1.0) {
+                        let target = format!("wall/w{}/{}", wall_id.0, side);
+                        // Run the command
+                        let params = json!({
+                            "material": material,
+                            "target": target,
+                            "scope": self.scope
+                        });
+                        if let Err(e) = s.execute("paint.material", &params) {
+                            self.last_error = Some(strip_invalid_params(&e.to_string()));
+                        }
+                        return Ok(Step::Continue);
+                    } else {
+                        self.last_error = Some("No wall found near click".to_string());
+                        return Ok(Step::Continue);
+                    }
+                } else {
+                    // If no material yet, treat point as text? No, prompt says TEXT for material.
+                    // But if we are in POINT mode, we shouldn't get here without material.
+                    return Ok(Step::Continue);
+                }
+            }
+            Input::Text(t) | Input::Keyword(t) => {
+                let t = t.trim().to_string();
+                if t.is_empty() {
+                    return Ok(Step::Done);
+                }
+                if self.material.is_none() {
+                    self.material = Some(t);
+                    return Ok(Step::Continue);
+                }
+                let lower = t.to_ascii_lowercase();
+                if let Some(sc) = SCOPES.iter().find(|sc| **sc == lower) {
+                    self.scope = sc;
+                    return Ok(Step::Continue);
+                }
+                // If we have a material and get text, maybe they are typing a surface key manually?
+                // The prompt says "Click a wall... or [Scope]".
+                // If it's not a scope keyword, treat it as a surface key target.
+                let material = self.material.clone().unwrap();
+                let params = json!({
+                    "material": material,
+                    "target": t,
+                    "scope": self.scope
+                });
+                if let Err(e) = s.execute("paint.material", &params) {
+                    self.last_error = Some(strip_invalid_params(&e.to_string()));
+                }
+                return Ok(Step::Continue);
+            }
+            _ => return Ok(Step::Continue),
+        }
+    }
+}
+
+impl PaintMaterialTool {
+    /// The pick's material when this painter can use it.
+    fn usable_pick(&self, s: &mut Session, p: Picked) -> Option<String> {
+        s.library.sync_io();
+        let kind_of = |id: &str| s.library.item(id).map(|r| r.kind);
+        match MaterialRef::parse(&p.material)? {
+            MaterialRef::Item(id) => matches!(kind_of(&id), Some(ItemKind::Material | ItemKind::Finish)).then_some(p.material),
+            _ => Some(p.material),
+        }
+    }
+}
+
+/// Strip the "invalid parameters for ..." lead from an error message for display.
+fn strip_invalid_params(msg: &str) -> String {
+    if let Some(rest) = msg.strip_prefix("invalid parameters for ") {
+        // Remove the command name and the colon if present
+        if let Some(colon_pos) = rest.find(": ") { rest[colon_pos + 2..].to_string() } else { rest.to_string() }
+    } else {
+        msg.to_string()
     }
 }
 
@@ -1020,5 +1154,79 @@ mod tests {
         // The material should still be brick, and the tint should be wood's mean color.
         assert_eq!(p.material, Some(MaterialRef::Finish(Finish::Brick)));
         assert_eq!(p.tint, Some(finish_mean(Finish::Wood)));
+    }
+
+    #[test]
+    fn the_architecture_tool_set_has_a_material_painter() {
+        // This test is primarily for the UI crate, but we can check the command exists here.
+        assert!(cadcraft_engine::find_command("paint.material").is_some());
+    }
+
+    #[test]
+    fn material_painter_tool_paints_the_clicked_wall_face() {
+        let dir = TempDir::new("paint-tool-click");
+        let mut s = setup(&dir);
+
+        // Start the tool
+        s.start("paint.material").unwrap();
+
+        // Provide material
+        s.input(Input::Text("brick".into())).unwrap();
+
+        // Click near wall w0 (which is at y=0, x=0..4). Click at (2.0, 0.1) which is near the left face (inside room) or right face?
+        // The wall is from (0,0) to (4,0). Thickness 0.2.
+        // Left face is y=0.1 (inside room 0 which is y 0..4). Right face is y=-0.1.
+        // Point (2.0, 0.1) is on the left face.
+        s.input(Input::Point(Vec2::new(2.0, 0.1))).unwrap();
+
+        // Finish
+        s.input(Input::Enter).unwrap();
+
+        // Check result
+        let m = &s.doc().unwrap().arch;
+        assert_eq!(m.paints.get("wall/w0/left").and_then(|p| p.material.clone()), Some(MaterialRef::Finish(Finish::Brick)));
+    }
+
+    #[test]
+    fn material_painter_tool_keyword_picks_the_material() {
+        let dir = TempDir::new("paint-tool-keyword");
+        let mut s = setup(&dir);
+
+        s.start("paint.material").unwrap();
+
+        // Use keyword "brick"
+        s.input(Input::Keyword("brick".into())).unwrap();
+
+        // Click wall
+        s.input(Input::Point(Vec2::new(2.0, 0.1))).unwrap();
+
+        s.input(Input::Enter).unwrap();
+
+        let m = &s.doc().unwrap().arch;
+        assert_eq!(m.paints.get("wall/w0/left").and_then(|p| p.material.clone()), Some(MaterialRef::Finish(Finish::Brick)));
+    }
+
+    #[test]
+    fn material_painter_tool_keeps_painting_until_enter() {
+        let dir = TempDir::new("paint-tool-multi");
+        let mut s = setup(&dir);
+
+        s.start("paint.material").unwrap();
+
+        // Material
+        s.input(Input::Text("brick".into())).unwrap();
+
+        // Click wall w0 left face
+        s.input(Input::Point(Vec2::new(2.0, 0.1))).unwrap();
+
+        // Click wall w1 left face (w1 is at x=10..14, y=0). Point (12.0, 0.1)
+        s.input(Input::Point(Vec2::new(12.0, 0.1))).unwrap();
+
+        // Finish
+        s.input(Input::Enter).unwrap();
+
+        let m = &s.doc().unwrap().arch;
+        assert_eq!(m.paints.get("wall/w0/left").and_then(|p| p.material.clone()), Some(MaterialRef::Finish(Finish::Brick)));
+        assert_eq!(m.paints.get("wall/w1/left").and_then(|p| p.material.clone()), Some(MaterialRef::Finish(Finish::Brick)));
     }
 }
