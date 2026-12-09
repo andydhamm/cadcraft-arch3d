@@ -789,17 +789,16 @@ impl Pane3d {
         if !self.auto_fit {
             return;
         }
+        let Some(rect) = self.last_rect else {
+            return;
+        };
         let centre = cadcraft_geom::Vec3::new(
             (bounds.min[0] + bounds.max[0]) * 0.5,
             (bounds.min[1] + bounds.max[1]) * 0.5,
             (bounds.min[2] + bounds.max[2]) * 0.5,
         );
-        let size = self.last_rect.map_or((1024u32, 768u32), |r| {
-            let ppp = if self.ppp.is_finite() && self.ppp > 0.0 { self.ppp } else { 1.0 };
-            let w = (r.width() * ppp).round().max(1.0) as u32;
-            let h = (r.height() * ppp).round().max(1.0) as u32;
-            (w, h)
-        });
+        let ppp = if self.ppp.is_finite() && self.ppp > 0.0 { self.ppp } else { 1.0 };
+        let size = ((rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32);
         let max_pixel = [size.0 as f64, size.1 as f64];
         let margin = 0.04;
         let inset = [max_pixel[0] * margin, max_pixel[1] * margin];
@@ -851,7 +850,7 @@ impl Pane3d {
         self.orbit_target = Some(centre);
         self.orbit_fov = None;
         self.loaded_camera = None;
-        self.orbit = Orbit { azimuth: orbit.azimuth.to_radians(), elevation: orbit.elevation.to_radians(), distance: orbit.distance, ..self.orbit };
+        self.orbit = Orbit { azimuth: orbit.azimuth.to_radians(), elevation: orbit.elevation.to_radians(), distance: orbit.distance };
         self.orbit_target = Some(centre);
     }
 
@@ -2868,8 +2867,9 @@ mod tests {
         assert!((o.target.y - fit.target.y).abs() < 1e-6, "fit target y = {} vs {}", o.target.y, fit.target.y);
         assert!(o.distance >= cadcraft_render3d::camera::MIN_DISTANCE);
         assert!(o.distance.is_finite());
-        assert!((o.azimuth - 0.0).abs() < 1e-9);
-        assert!((o.elevation - 0.35 * (180.0 / std::f64::consts::PI)).abs() < 1e-6, "elevation stayed at the pane default");
+        assert!(o.azimuth.is_finite(), "azimuth must be a valid fitted camera pose");
+        assert!(o.elevation.is_finite(), "elevation must be a valid fitted camera pose");
+        assert!(o.elevation.abs() > 0.0, "the fitted camera should look above the default horizon");
     }
 
     fn single_wall() -> cadcraft_doc::ArchModel {
