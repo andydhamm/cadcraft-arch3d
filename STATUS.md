@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-09 00:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 00:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 24 of 24: Phase 24**
 
@@ -34,7 +34,7 @@ Updated 2026-12-09 00:15 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | Phase 24 | pending | — |  · expected done Dec 09 05:44–Dec 23 16:25 UTC |
+| 24 | Phase 24 | pending | — |  · expected done Dec 09 05:59–Dec 23 16:40 UTC |
 
 ## Phase 24 segments
 
