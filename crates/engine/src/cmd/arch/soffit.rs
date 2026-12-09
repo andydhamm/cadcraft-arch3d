@@ -13,16 +13,130 @@ use cadcraft_geom::Vec2;
 use serde_json::{Map, Value, json};
 
 use crate::cmd::{CommandSpec, bad, str_param};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{Result, Session};
 
 /// Most vertices in a `polygon` and most cabinets in `over` a command accepts.
 const MAX_LIST: usize = 256;
 
+/// Interactive state for the `soffit` tool: two clicks for the rectangle corners, optional
+/// `Depth` and `Drop` keywords, then Enter to create.
+struct SoffitM {
+    first: Option<Vec2>,
+    second: Option<Vec2>,
+    depth: Option<f64>,
+    bottom: Option<f64>,
+    waiting: SoffitWait,
+}
+
+enum SoffitWait {
+    First,
+    Second,
+    Options,
+    Depth,
+    Bottom,
+}
+
+impl Default for SoffitM {
+    fn default() -> Self {
+        SoffitM { first: None, second: None, depth: None, bottom: None, waiting: SoffitWait::First }
+    }
+}
+
+impl Interactive for SoffitM {
+    fn name(&self) -> &'static str {
+        "soffit"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        match self.waiting {
+            SoffitWait::First => Prompt { message: "First corner of soffit:", keywords: &[], accept: Accept::POINT, base: None, preview: None },
+            SoffitWait::Second => {
+                Prompt { message: "Second corner of soffit:", keywords: &[], accept: Accept::POINT, base: self.first, preview: None }
+            }
+            SoffitWait::Options => Prompt {
+                message: "Press Enter to create, or specify Depth or Drop:",
+                keywords: &["Depth", "Drop"],
+                accept: Accept::ENTER,
+                base: None,
+                preview: None,
+            },
+            SoffitWait::Depth => Prompt { message: "Soffit depth (m):", keywords: &[], accept: Accept::TEXT, base: None, preview: None },
+            SoffitWait::Bottom => Prompt { message: "Soffit bottom elevation (m):", keywords: &[], accept: Accept::TEXT, base: None, preview: None },
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match self.waiting {
+            SoffitWait::First => {
+                if let Input::Point(p) = i {
+                    self.first = Some(p);
+                    self.waiting = SoffitWait::Second;
+                }
+                Ok(Step::Continue)
+            }
+            SoffitWait::Second => {
+                if let Input::Point(p) = i {
+                    self.second = Some(p);
+                    self.waiting = SoffitWait::Options;
+                }
+                Ok(Step::Continue)
+            }
+            SoffitWait::Options => match i {
+                Input::Enter => {
+                    let (first, second) = match (self.first, self.second) {
+                        (Some(f), Some(s)) => (f, s),
+                        _ => return Ok(Step::Continue),
+                    };
+                    let mut params = Map::new();
+                    params.insert("rect".to_string(), json!([[first.x, first.y], [second.x, second.y]]));
+                    if let Some(d) = self.depth {
+                        params.insert("depth".to_string(), json!(d));
+                    }
+                    if let Some(b) = self.bottom {
+                        params.insert("bottom".to_string(), json!(b));
+                    }
+                    s.execute("soffit", &Value::Object(params))?;
+                    Ok(Step::Done)
+                }
+                Input::Keyword(k) => {
+                    if k.eq_ignore_ascii_case("Depth") {
+                        self.waiting = SoffitWait::Depth;
+                    } else if k.eq_ignore_ascii_case("Drop") {
+                        self.waiting = SoffitWait::Bottom;
+                    }
+                    Ok(Step::Continue)
+                }
+                _ => Ok(Step::Continue),
+            },
+            SoffitWait::Depth => {
+                if let Input::Text(t) = i {
+                    if let Ok(d) = t.trim().parse::<f64>() {
+                        self.depth = Some(d);
+                        self.waiting = SoffitWait::Options;
+                    }
+                }
+                Ok(Step::Continue)
+            }
+            SoffitWait::Bottom => {
+                if let Input::Text(t) = i {
+                    if let Ok(b) = t.trim().parse::<f64>() {
+                        self.bottom = Some(b);
+                        self.waiting = SoffitWait::Options;
+                    }
+                }
+                Ok(Step::Continue)
+            }
+        }
+    }
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("soffit", "Soffit", run_soffit).menu(&["Architecture", "Roof and Ceilings", "Soffit"]).params(
-            "{rect: [[x0,y0],[x1,y1]] | polygon: [[x,y],...] | over: [\"cb3\",...], bottom?: m | depth?: m, material?: key, level?: name | index}",
-        ),
+        CommandSpec::new("soffit", "Soffit", run_soffit)
+            .menu(&["Architecture", "Roof and Ceilings", "Soffit"])
+            .params("{rect: [[x0,y0],[x1,y1]] | polygon: [[x,y],...] | over: [\"cb3\",...], bottom?: m | depth?: m, material?: key, level?: name | index}")
+            .interactive(|_| Ok(Box::new(SoffitM::default()))),
         CommandSpec::new("soffit.edit", "Edit Soffit", run_soffit_edit)
             .menu(&["Architecture", "Roof and Ceilings", "Edit Soffit"])
             .params("{id: \"sf0\", rect?: [[x0,y0],[x1,y1]] | polygon?: [[x,y],...], bottom?: m | depth?: m, material?: key | null}"),
@@ -430,6 +544,47 @@ mod tests {
         assert_eq!(r["moldings"], false);
         let d = s.doc().unwrap();
         assert!(d.arch.soffits[0].no_moldings);
+    }
+
+    #[test]
+    fn soffit_tool_makes_a_soffit_from_two_clicks() {
+        let mut s = house();
+        s.start("soffit").unwrap();
+        s.input(Input::Point(Vec2::new(9.0, 5.3))).unwrap();
+        s.input(Input::Point(Vec2::new(15.0, 5.3))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let r = s.execute("arch.inspect", &json!({"soffits": true})).unwrap();
+        assert_eq!(r["soffits"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn soffit_tool_snaps_to_the_wall_face() {
+        let mut s = house();
+        s.start("soffit").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 5.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 5.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let r = s.execute("arch.inspect", &json!({"soffits": true})).unwrap();
+        let rows = r["soffits"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["polygon"].as_array().map(Vec::len), Some(4));
+    }
+
+    #[test]
+    fn soffit_tool_keywords_set_depth_and_drop() {
+        let mut s = house();
+        s.start("soffit").unwrap();
+        s.input(Input::Point(Vec2::new(9.0, 5.3))).unwrap();
+        s.input(Input::Point(Vec2::new(15.0, 5.3))).unwrap();
+        s.input(Input::Keyword("Depth".to_string())).unwrap();
+        s.input(Input::Text("0.5".to_string())).unwrap();
+        s.input(Input::Keyword("Drop".to_string())).unwrap();
+        s.input(Input::Text("2.0".to_string())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let r = s.execute("arch.inspect", &json!({"soffits": true})).unwrap();
+        let row = &r["soffits"].as_array().unwrap()[0];
+        assert!((row["depth"].as_f64().unwrap() - 0.5).abs() < 1e-6);
+        assert!((row["bottom"].as_f64().unwrap() - 2.0).abs() < 1e-6);
     }
 
     #[test]
