@@ -1,8 +1,8 @@
 # arch3d build status
 
-Updated 2026-12-09 16:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 16:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 45 of 45 segments merged · 5 of 5 acceptance checks**
+**Phase 25 of 25: Every tool works with the mouse**
 
 15,479 workspace tests passing at the last merge · 1665 segments merged in all · 0 of 15 seats working
 
@@ -34,11 +34,12 @@ Updated 2026-12-09 16:00 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 5 / 5 | 10.6 h so far · expected done Dec 09 16:00–Dec 09 19:07 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
+| 25 | Every tool works with the mouse | planning | — | 0.0 h so far · expected done Dec 09 21:29–Dec 30 00:50 UTC |
 
-## Phase 24 segments
+## Phase 25 segments
 
-45 merged, 1 abandoned
+none yet
 
 
 ## Recent merges
@@ -62,7 +63,7 @@ Updated 2026-12-09 16:00 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1578 |
+| bonsai-a | bonsai2-27b | agent | 1580 |
 | bonsai-b | bonsai2-27b | idle | 1510 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
@@ -70,7 +71,7 @@ Updated 2026-12-09 16:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 216 |
 | claude-sonnet-c | sonnet | idle | 145 |
 | claude-sonnet-d | sonnet | idle | 151 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | yielding | 1570 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1570 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 150 |
 | mai-flash-b | mai-code-1.1-flash | idle | 109 |
