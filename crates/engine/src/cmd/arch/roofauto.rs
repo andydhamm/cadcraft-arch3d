@@ -220,7 +220,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "`pitchRun` must be finite and positive"));
     }
     if !overhang.is_finite() || overhang < 0.0 || overhang > 5.0 {
-        return Err(bad(cmd, "`overhang` must be between 0 and 5"));
+        return Err(bad(cmd, "overhang must be between 0 and 5"));
     }
     if !thickness.is_finite() || thickness <= 0.0 || thickness > 2.0 {
         return Err(bad(cmd, "`thickness` must be between 0 and 2"));
