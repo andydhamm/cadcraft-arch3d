@@ -1,0 +1,36 @@
+{
+  "title": "Dimensions",
+  "summary": "Add automatic exterior dimensions to a house plan, then drive a dimension to change the house's width.",
+  "reference": "Chief Architect X18 Reference Manual: Dimensions (CHIEF-REFERENCE.md section 7.4)",
+  "start": "A new home plan with an 8 m square house, a front door and two windows.",
+  "measurement": "metric",
+  "steps": [
+    {"run": "home.new", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"run": "door", "params": {"wall": "w0", "offset": 4.0, "width": 0.9, "height": 2.1, "style": "hinged"}, "setup": true},
+    {"run": "window", "params": {"wall": "w2", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9, "style": "slider"}, "setup": true},
+    {"run": "window", "params": {"wall": "w2", "offset": 6.0, "width": 1.2, "height": 1.2, "sill": 0.9, "style": "slider"}, "setup": true},
+
+    {"shot": "house-setup", "caption": "The house plan with a door and two windows."},
+    {"run": "arch.inspect", "params": {"walls": true, "openings": true}, "setup": true},
+    {"expect": {"at": "/reply/walls", "len": 4}},
+    {"expect": {"at": "/reply/openings", "len": 3}},
+
+    {"scroll": [128, 600], "lines": -30, "say": "Scroll down in the tool set to find the Dimensions and Schedules group."},
+    {"label": "Auto Exterior Dimensions", "say": "Click **Auto Exterior Dimensions** to add dimension strings around the house."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/session/running", "equals": "dimauto"}},
+    {"run": "dimauto", "params": {}, "gap": "The Auto Exterior Dimensions tool has no interactive mode: clicking it only reports invalid parameters. The command must be run directly."},
+    {"run": "arch.inspect", "params": {"autoDims": true}},
+    {"expect": {"at": "/reply/autoDims", "minLen": 1}},
+    {"shot": "auto-dims", "caption": "Automatic exterior dimensions added to the plan."},
+
+    {"run": "dimdrive", "params": {"dimension": "d0", "value": 6.0, "object": "w1"}, "gap": "Clicking a dimension to select it is not yet supported. The Drive Dimension command must be run directly with the dimension handle and new value.", "say": "Drive the first dimension to 6.0 m to narrow the house."},
+    {"run": "arch.inspect", "params": {"walls": true}},
+    {"expect": {"at": "/reply/walls/1/length", "equals": 6.0}},
+    {"shot": "driven-dims", "caption": "The house width changed by driving a dimension."}
+  ],
+  "notes": "Driving a dimension requires selecting it, which is not yet implemented in the UI. The gap step uses the command directly."
+}
