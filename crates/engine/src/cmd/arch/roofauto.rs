@@ -338,6 +338,7 @@ mod tests {
     fn wall_gable_is_undoable() {
         let mut s = rect_session();
         let id = wall_ids(&s)[0].clone();
+        let initial_directive = s.doc().unwrap().arch.walls[0].roof_directive;
 
         // Set gable
         s.execute("wall.gable", &json!({"wall": id, "gable": true})).unwrap();
@@ -345,11 +346,45 @@ mod tests {
 
         // Undo
         s.undo().unwrap();
-        assert_eq!(s.doc().unwrap().arch.walls[0].roof_directive, RoofDirective::Hip);
+        assert_eq!(s.doc().unwrap().arch.walls[0].roof_directive, initial_directive);
 
         // Redo
         s.redo().unwrap();
         assert_eq!(s.doc().unwrap().arch.walls[0].roof_directive, RoofDirective::Gable);
+    }
+
+    #[test]
+    fn wall_gable_rejects_empty_wall_id() {
+        let mut s = rect_session();
+        let p = json!({"wall": "", "gable": true});
+        assert!(s.execute("wall.gable", &p).is_err(), "should reject empty wall id");
+    }
+
+    #[test]
+    fn wall_gable_rejects_whitespace_wall_id() {
+        let mut s = rect_session();
+        let p = json!({"wall": "   ", "gable": true});
+        assert!(s.execute("wall.gable", &p).is_err(), "should reject whitespace wall id");
+    }
+
+    #[test]
+    fn wall_gable_preserves_other_wall_properties() {
+        let mut s = rect_session();
+        let ids = wall_ids(&s);
+        let id0 = ids[0].clone();
+        let id1 = ids[1].clone();
+
+        // Get initial properties of wall 1
+        let initial_thickness = s.doc().unwrap().arch.walls[1].thickness;
+        let initial_height = s.doc().unwrap().arch.walls[1].height;
+
+        // Set gable on wall 0
+        s.execute("wall.gable", &json!({"wall": id0, "gable": true})).unwrap();
+
+        // Check wall 1 properties are unchanged
+        let wall1 = s.doc().unwrap().arch.walls.iter().find(|w| cadcraft_doc::arch::wall_label(w.id) == id1).unwrap();
+        assert_eq!(wall1.thickness, initial_thickness);
+        assert_eq!(wall1.height, initial_height);
     }
 
     #[test]
