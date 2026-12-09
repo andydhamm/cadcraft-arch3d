@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-09 10:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 11:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 35 of 38 segments merged · 1 of 5 acceptance checks**
+**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 36 of 38 segments merged · 2 of 5 acceptance checks**
 
-15,415 workspace tests passing at the last merge · 1649 segments merged in all · 0 of 15 seats working
+15,419 workspace tests passing at the last merge · 1650 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -34,21 +34,21 @@ Updated 2026-12-09 10:45 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 1 / 5 | 5.3 h so far · expected done Dec 09 11:08–Dec 09 14:44 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | building | 2 / 5 | 5.6 h so far · expected done Dec 09 11:15–Dec 09 14:51 UTC |
 
 ## Phase 24 segments
 
-35 merged, 2 merging, 1 queued
+36 merged, 1 merging, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p24-wall-gable-ui` | Gable End in a wall's context menu and Properties | merging | mai-flash-b |
-| `p24-view3d-controls-rows` | The 3D panel's controls fit two rows, the rest behind More | merging | claude-sonnet-c |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 09 10:46 | `p24-view3d-controls-rows` | merged | 15,419 pass | claude-sonnet-c |
 | Dec 09 10:02 | `p24-view3d-default-look` | merged | 15,415 pass | claude-sonnet-a |
 | Dec 09 10:02 | `p24-wall-gable-command` | merged | 15,415 pass | claude-sonnet-c |
 | Dec 09 09:42 | `harden-p24-plan-click-selects-arch` | merged | 15,407 pass | tturbo-mac |
@@ -60,14 +60,13 @@ Updated 2026-12-09 10:45 UTC. This page and the card in the README are regenerat
 | Dec 09 09:23 | `p24-guide-25-plan-views` | merged | 15,396 pass | claude-sonnet-a |
 | Dec 09 09:23 | `p24-guide-23-sun-and-lighting` | merged | 15,396 pass | bonsai-ws5 |
 | Dec 09 08:52 | `p24-guide-20-dimensions` | merged | 15,392 pass | darwin-ws3 |
-| Dec 09 08:52 | `p24-guide-24-schedules` | merged | 15,392 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | idle | 1570 |
-| bonsai-b | bonsai2-27b | idle | 1493 |
+| bonsai-b | bonsai2-27b | agent | 1494 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 214 |
