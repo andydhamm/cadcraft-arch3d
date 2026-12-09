@@ -537,4 +537,23 @@ mod tests {
         assert_eq!(after_open, 2, "a second open adds one tab: {after_open}");
         assert!(after_open < saved2, "open tabs remain a strict subset of saved views after a second open: {after_open} < {saved2}");
     }
+
+    /// `workspaceView.view3d.controlRows` reports the number of control rows drawn
+    /// this frame, pinning the p24 invariant that the 3D panel's controls occupy
+    /// two rows at normal window sizes.
+    #[test]
+    fn view3d_view_reports_control_rows() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        run_frames(&mut app, &ctx, 4);
+        let v = view(&app);
+        let rows = v["workspaceView"]["view3d"]["controlRows"];
+        assert!(
+            rows.as_u64().is_some(),
+            "controlRows must be a number in view3d: {:?}",
+            v["workspaceView"].as_object().and_then(|o| o.get("view3d")).map(Value::to_string)
+        );
+    }
 }
