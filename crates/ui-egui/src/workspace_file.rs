@@ -212,6 +212,60 @@ mod tests {
         assert_eq!(back_inactive.history_lines, 5);
     }
 
+    // The layout is the record of the 3D view (spec): the switch is never stored, so after a
+    // restart `show_three_d` must be re-derived from the saved layout, regardless of what a
+    // stale switch was. Home Design's saved layout carries the 3D view, so the switch comes back.
+
+    #[test]
+    fn a_home_design_round_trip_forces_the_3d_switch_on_from_the_layout() {
+        let mut ui = UiState::default();
+        crate::workspaces::enter_home_design(&mut ui, Some(Arrangement::default_for(WorkspaceKind::Drafting)));
+        // A stale switch: the saved layout keeps the 3D view but its switch is off.
+        ui.show_three_d = false;
+        let value = to_file_value(&ui).expect("an inconsistent Home Design state saves");
+        let back = from_file_value(&value).expect("the saved file loads");
+        assert!(back.docking.layout().contains(&crate::docking::Panel::View3d), "the saved layout keeps the 3D view");
+        assert!(back.show_three_d, "the switch must be derived from the saved layout");
+        let mut app = app_from(back);
+        crate::docking::sync_now(&mut app).expect("the loaded layout syncs");
+        assert!(app.ui.docking.layout().contains(&crate::docking::Panel::View3d), "the 3D view survives the restart");
+        assert!(app.ui.show_three_d, "the 3D switch survives the restart");
+    }
+
+    #[test]
+    fn an_inactive_workspace_layout_does_not_set_the_active_3d_switch() {
+        // Active is Drafting (no 3D view); the other workspace, parked in `inactive`, is Home
+        // Design (which carries the 3D view). The switch must follow the ACTIVE layout only.
+        let mut ui = UiState::default();
+        ui.workspace = WorkspaceKind::Drafting;
+        ui.docking = crate::workspaces::default_docking(WorkspaceKind::Drafting);
+        ui.inactive = Some(Arrangement::default_for(WorkspaceKind::HomeDesign));
+        ui.show_three_d = true; // stale; must not be lifted by the other workspace's layout
+        assert!(!ui.docking.layout().contains(&crate::docking::Panel::View3d), "Drafting's active layout has no 3D view");
+        let value = to_file_value(&ui).expect("a two-workspace state saves");
+        let back = from_file_value(&value).expect("the two-workspace file loads");
+        assert!(
+            back.inactive.as_ref().is_some_and(|a| a.docking.layout().contains(&crate::docking::Panel::View3d)),
+            "the inactive (Home Design) layout keeps the 3D view"
+        );
+        assert!(!back.docking.layout().contains(&crate::docking::Panel::View3d), "the active layout has no 3D view");
+        assert!(!back.show_three_d, "the 3D switch follows the active layout, not the inactive one");
+    }
+
+    #[test]
+    fn a_file_with_a_broken_docking_leaves_the_3d_switch_off() {
+        // Hostile input: a `docking` value that does not describe a layout is discarded, so the
+        // loaded state falls back to the default layout, which has no 3D view. The switch must
+        // follow that (off) and no panic may occur.
+        let value = json!({"version": 1, "workspace": {
+            "docking": 42,
+            "workspace": "Drafting"
+        }});
+        let back = from_file_value(&value).expect("a file with a broken docking loads");
+        assert!(!back.docking.layout().contains(&crate::docking::Panel::View3d), "the fallback layout has no 3D view");
+        assert!(!back.show_three_d, "the 3D switch follows the (View3d-less) fallback layout");
+    }
+
     #[test]
     fn workspace_file_falls_back_on_old_version_without_workspace_field() {
         // Migration: A v1 file without a "workspace" field (pre-workspace) should default to Drafting
