@@ -183,5 +183,6 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(planview::specs());
     v.extend(cabinet_face::specs());
     v.extend(schedule::specs());
+    v.extend(title_block::specs());
     v
 }
