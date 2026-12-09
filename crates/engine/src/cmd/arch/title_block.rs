@@ -8,8 +8,11 @@ use cadcraft_geom::{Vec2, Vec3};
 use serde_json::{Map as JsonMap, Value};
 
 use crate::Session;
+use crate::cmd::CommandSpec;
 use crate::cmd::blocks;
 use crate::error::Result;
+use crate::prompt::{Input, Interactive, Prompt, Step};
+use serde_json::json;
 
 fn scale_macro(sheet: &cadcraft_doc::arch::sheet::Sheet) -> String {
     let mut values: Vec<f64> = sheet.views.iter().map(|v| v.scale).collect();
@@ -201,6 +204,93 @@ fn apply_title_values(s: &mut Session, sheet: &cadcraft_doc::arch::sheet::Sheet)
     Ok(())
 }
 
+/// Set the project information (name, number, client, date) shown in title blocks.
+pub(crate) fn run_project_info(s: &mut Session, p: &Value) -> Result<Value> {
+    let name = p.get("name").and_then(|v| v.as_str());
+    let number = p.get("number").and_then(|v| v.as_str());
+    let client = p.get("client").and_then(|v| v.as_str());
+    let date = p.get("date").and_then(|v| v.as_str());
+
+    let d = s.doc_mut()?;
+    if let Some(n) = name {
+        d.arch.sheet_set.project = n.to_string();
+    }
+    if let Some(n) = number {
+        d.arch.sheet_set.number = n.to_string();
+    }
+    if let Some(c) = client {
+        d.arch.sheet_set.client = c.to_string();
+    }
+    if let Some(d) = date {
+        d.arch.sheet_set.date = d.to_string();
+    }
+
+    refresh_title_blocks(s)?;
+    Ok(json!({}))
+}
+
+/// Interactive state machine for the `project.info` command.
+struct ProjectInfoM {
+    step: u8,
+    name: String,
+    number: String,
+    client: String,
+    date: String,
+}
+
+impl ProjectInfoM {
+    fn new(s: &Session) -> Self {
+        let (name, number, client, date) = s
+            .doc()
+            .map(|d| {
+                let ss = &d.arch.sheet_set;
+                (ss.project.clone(), ss.number.clone(), ss.client.clone(), ss.date.clone())
+            })
+            .unwrap_or((String::new(), String::new(), String::new(), String::new()));
+        Self { step: 0, name, number, client, date }
+    }
+}
+
+impl Interactive for ProjectInfoM {
+    fn name(&self) -> &'static str {
+        "project.info"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        match self.step {
+            0 => Prompt::text("Name", self.name.clone()),
+            1 => Prompt::text("Number", self.number.clone()),
+            2 => Prompt::text("Client", self.client.clone()),
+            _ => Prompt::text("Date", self.date.clone()),
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Text(t) => match self.step {
+                0 => self.name = t,
+                1 => self.number = t,
+                2 => self.client = t,
+                _ => self.date = t,
+            },
+            Input::Enter => {}
+            _ => return Ok(Step::Continue),
+        }
+        self.step += 1;
+        if self.step > 3 {
+            let params = json!({
+                "name": self.name,
+                "number": self.number,
+                "client": self.client,
+                "date": self.date,
+            });
+            s.execute("project.info", &params)?;
+            return Ok(Step::Done);
+        }
+        Ok(Step::Continue)
+    }
+}
+
 /// Bring every sheet's title block up to date with the sheets and the sheet set.
 pub(crate) fn refresh_title_blocks(s: &mut Session) -> Result<()> {
     ensure_master_title_block(s)?;
@@ -212,6 +302,15 @@ pub(crate) fn refresh_title_blocks(s: &mut Session) -> Result<()> {
         apply_title_values(s, &sheet)?;
     }
     Ok(())
+}
+
+pub fn specs() -> Vec<CommandSpec> {
+    vec![
+        CommandSpec::new("project.info", "Project Information", run_project_info)
+            .menu(&["Architecture", "Views and Sheets"])
+            .params("{name?, number?, client?, date?}")
+            .interactive(|s| Ok(Box::new(ProjectInfoM::new(s)))),
+    ]
 }
 
 #[cfg(test)]
@@ -583,5 +682,56 @@ mod tests {
         drop(d);
         // Should not error even though layout "Plans" doesn't exist
         refresh_title_blocks(&mut s).unwrap();
+    }
+
+    #[test]
+    fn project_information_command_sets_name_and_date() {
+        let mut s = Session::new();
+        let p = json!({ "name": "Test Project", "date": "2026-12-09" });
+        let r = s.execute("project.info", &p);
+        assert!(r.is_ok());
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.sheet_set.project, "Test Project");
+        assert_eq!(d.arch.sheet_set.date, "2026-12-09");
+    }
+
+    #[test]
+    fn the_title_block_shows_the_project_information() {
+        let mut s = Session::new();
+        let p = json!({ "name": "My House", "date": "2026-12-09" });
+        s.execute("project.info", &p).unwrap();
+        let mut d = s.doc_mut().unwrap();
+        d.arch.sheets.push(make_sheet("Plans", "A-101", "Floor Plan"));
+        d.layouts.iter_mut().find(|l| l.name == "Layout1").unwrap().name = "Plans".to_string();
+        drop(d);
+        refresh_title_blocks(&mut s).unwrap();
+        let layout = s.doc().unwrap().layout("Plans").unwrap();
+        let ins =
+            layout.entities.iter().find(|e| read_link(&e.common.xdata).is_some_and(|(role, key, _)| role == LINK_TITLE && key == "Plans")).unwrap();
+        let EntityKind::Insert(i) = &ins.kind else { panic!("not insert") };
+        let project = i.attribs.iter().find(|a| a.tag.eq_ignore_ascii_case("PROJECT")).unwrap();
+        assert_eq!(project.text.value, "My House");
+    }
+
+    #[test]
+    fn project_information_tool_asks_for_each_field_with_its_default() {
+        let mut s = Session::new();
+        s.doc_mut().unwrap().arch.sheet_set.project = "Default Name".to_string();
+        s.doc_mut().unwrap().arch.sheet_set.date = "2026-01-01".to_string();
+        s.start("project.info");
+        s.input(Input::Enter).unwrap();
+        s.input(Input::Enter).unwrap();
+        s.input(Input::Enter).unwrap();
+        s.input(Input::Enter).unwrap();
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.sheet_set.project, "Default Name");
+        assert_eq!(d.arch.sheet_set.date, "2026-01-01");
+    }
+
+    #[test]
+    fn project_information_is_in_the_architecture_menu() {
+        let specs = crate::cmd::command_specs();
+        let found = specs.iter().any(|c| c.id == "project.info");
+        assert!(found, "project.info command not found in command specs");
     }
 }
