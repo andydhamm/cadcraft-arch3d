@@ -14,7 +14,8 @@ use cadcraft_doc::arch::{
 use serde_json::{Map, Value, json};
 
 use crate::cmd::{CommandSpec, bad, str_param};
-use crate::{Result, Session};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
+use crate::{EngineError, Result, Session};
 
 /// The shallowest footing below the floor structure's underside (m): the footing's thickness and a
 /// stem at least this tall.
@@ -26,7 +27,8 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("foundation", "Foundation", run_foundation)
             .menu(&["Architecture", "Foundation and Deck", "Foundation"])
-            .params("{type: \"stem\" | \"slab\", footingDepth?: m (default 1.2), level?: name | index}"),
+            .params("{type: \"stem\" | \"slab\", footingDepth?: m (default 1.2), level?: name | index}")
+            .interactive(|_| Ok(Box::new(FoundationM::default()))),
         CommandSpec::new("foundation.edit", "Edit Foundation", run_foundation_edit)
             .menu(&["Architecture", "Foundation and Deck", "Edit Foundation"])
             .params("{id: \"fd0\", type?: \"stem\" | \"slab\", footingDepth?: m}"),
@@ -34,6 +36,134 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Foundation and Deck", "Delete Foundation"])
             .params("{id: \"fd0\"}"),
     ]
+}
+
+/// The interactive FOUNDATION tool: `Stem` / `Slab` pick the kind, `Depth` asks for the footing
+/// depth, and Enter builds under the exterior walls of every level that needs one (or edits the
+/// foundation a level already has), through the same commands the JSON forms use.
+#[derive(Default)]
+pub struct FoundationM {
+    kind: Option<FoundationKind>,
+    depth: Option<f64>,
+    asking_depth: bool,
+}
+
+/// An engine refusal as a re-prompt message (no `invalid parameters for …` lead).
+fn retry(e: EngineError) -> EngineError {
+    match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    }
+}
+
+impl FoundationM {
+    fn build(&self, s: &mut Session) -> Result<()> {
+        let kind = kind_key(self.kind.unwrap_or(FoundationKind::Stem));
+        let model = s.doc()?.arch.clone();
+        let levels = foundation_levels(&model);
+        let mut jobs: Vec<(&str, Value)> = Vec::new();
+        for level in &levels {
+            match model.foundations.iter().find(|f| f.level == *level) {
+                Some(f) => {
+                    let mut p = json!({"id": foundation_label(f.id), "type": kind});
+                    if let Some(d) = self.depth {
+                        p["footingDepth"] = json!(d);
+                    }
+                    jobs.push(("foundation.edit", p));
+                }
+                None => {
+                    let mut p = json!({"type": kind, "level": level});
+                    if let Some(d) = self.depth {
+                        p["footingDepth"] = json!(d);
+                    }
+                    jobs.push(("foundation", p));
+                }
+            }
+        }
+        if jobs.is_empty() {
+            // Nothing to build under: the command's own refusal says why.
+            let mut p = json!({"type": kind});
+            if let Some(d) = self.depth {
+                p["footingDepth"] = json!(d);
+            }
+            jobs.push(("foundation", p));
+        }
+        for (id, p) in &jobs {
+            s.execute(id, p).map_err(retry)?;
+        }
+        Ok(())
+    }
+}
+
+impl Interactive for FoundationM {
+    fn name(&self) -> &'static str {
+        "foundation"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        if self.asking_depth {
+            return Prompt {
+                message: "Specify footing depth in metres:".to_string(),
+                default: Some(format!("{DEFAULT_FOOTING_DEPTH}")),
+                ..Prompt::new("", Accept::NUMBER)
+            };
+        }
+        let kind = match self.kind {
+            Some(FoundationKind::Slab) => "Slab",
+            _ => "Stem",
+        };
+        Prompt {
+            keywords: vec!["Stem".to_string(), "Slab".to_string(), "Depth".to_string()],
+            default: Some(kind.to_string()),
+            ..Prompt::new(
+                "Foundation type [Stem/Slab/Depth], Enter to build:",
+                Accept { point: false, number: false, text: true, select: false, enter: true },
+            )
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        if self.asking_depth {
+            return match i {
+                Input::Cancel => Ok(Step::Cancel),
+                Input::Enter => {
+                    self.asking_depth = false;
+                    Ok(Step::Continue)
+                }
+                Input::Text(t) | Input::Keyword(t) => match t.trim().parse::<f64>() {
+                    Ok(d) if d.is_finite() => {
+                        self.depth = Some(d);
+                        self.asking_depth = false;
+                        Ok(Step::Continue)
+                    }
+                    _ => Err(EngineError::Other("Enter a footing depth in metres.".into())),
+                },
+                _ => Ok(Step::Continue),
+            };
+        }
+        let word = match i {
+            Input::Cancel => return Ok(Step::Cancel),
+            Input::Enter => String::new(),
+            Input::Text(t) | Input::Keyword(t) => t.trim().to_ascii_lowercase(),
+            _ => return Ok(Step::Continue),
+        };
+        match word.as_str() {
+            "" => self.build(s).map(|()| Step::Done),
+            "stem" | "s" => {
+                self.kind = Some(FoundationKind::Stem);
+                Ok(Step::Continue)
+            }
+            "slab" | "sl" => {
+                self.kind = Some(FoundationKind::Slab);
+                Ok(Step::Continue)
+            }
+            "depth" | "d" => {
+                self.asking_depth = true;
+                Ok(Step::Continue)
+            }
+            other => Err(EngineError::Other(format!("Unknown option `{other}`: choose Stem, Slab or Depth, or press Enter."))),
+        }
+    }
 }
 
 fn kind_key(kind: FoundationKind) -> &'static str {
@@ -327,6 +457,59 @@ mod tests {
             d.arch.foundations.iter().map(|f| (f.level, f.kind, f.footing_depth)).collect::<Vec<_>>(),
             vec![(0, FoundationKind::Stem, 2.0), (1, FoundationKind::Stem, 1.2)]
         );
+    }
+
+    #[test]
+    fn foundation_tool_enter_builds_the_default_foundation() {
+        let mut s = house();
+        s.start("foundation").unwrap();
+        s.input(Input::Enter).unwrap();
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.foundations.len(), 1);
+        assert_eq!((d.arch.foundations[0].kind, d.arch.foundations[0].footing_depth), (FoundationKind::Stem, DEFAULT_FOOTING_DEPTH));
+    }
+
+    #[test]
+    fn foundation_tool_keyword_picks_the_kind() {
+        let mut s = house();
+        s.start("foundation").unwrap();
+        s.input(Input::Keyword("Slab".into())).unwrap();
+        s.input(Input::Keyword("Depth".into())).unwrap();
+        s.input(Input::Text("1.5".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let f = s.doc().unwrap().arch.foundations[0].clone();
+        assert_eq!((f.kind, f.footing_depth), (FoundationKind::Slab, 1.5));
+        // A refusal re-prompts and leaves the tool running.
+        let mut s = house();
+        s.start("foundation").unwrap();
+        s.input(Input::Keyword("Depth".into())).unwrap();
+        s.input(Input::Text("0.1".into())).unwrap();
+        let _ = s.input(Input::Enter);
+        assert!(s.doc().unwrap().arch.foundations.is_empty());
+        // The tool is still at its prompt: a valid depth then builds.
+        s.input(Input::Keyword("Depth".into())).unwrap();
+        s.input(Input::Text("1.5".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert_eq!(s.doc().unwrap().arch.foundations.len(), 1);
+    }
+
+    #[test]
+    fn foundation_tool_edits_an_existing_foundation() {
+        let mut s = house();
+        s.execute("foundation", &json!({"type": "stem"})).unwrap();
+        s.start("foundation").unwrap();
+        s.input(Input::Keyword("Slab".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.foundations.len(), 1);
+        assert_eq!(d.arch.foundations[0].kind, FoundationKind::Slab);
+    }
+
+    #[test]
+    fn foundation_without_params_is_still_refused_from_json() {
+        let mut s = house();
+        assert!(s.execute("foundation", &json!({})).is_err());
+        assert!(s.doc().unwrap().arch.foundations.is_empty());
     }
 
     #[test]
