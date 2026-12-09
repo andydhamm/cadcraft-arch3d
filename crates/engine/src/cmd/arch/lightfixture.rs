@@ -5,15 +5,18 @@
 
 use cadcraft_arch::ies;
 use cadcraft_arch::light::{catalogue, find_type, fixture_from_type, grid_positions, strip_length, validate_fixture};
+use cadcraft_arch::room::room_at;
 use cadcraft_doc::arch::{
     ArchId, CabinetKind, FixtureShape, IesProfile, LightFixture, LightKind, LightMount, MAX_AREA_SIDE, MAX_FIXTURE_GRID, MAX_IES_BYTES,
     MAX_LIGHT_FIXTURES, MAX_LUMENS_PER_METRE, MAX_STRIP_LENGTH, MAX_STRIP_POINTS, MIN_AREA_SIDE, StripFacing, handle_json, light_handle, light_label,
 };
-use cadcraft_geom::Vec2;
+use cadcraft_geom::{PolyVertex, Vec2};
 use serde_json::{Value, json};
 
+use crate::cmd::helpers::lwpoly;
 use crate::cmd::{CommandSpec, bad, point_req, str_param};
-use crate::{Result, Session};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
+use crate::{EngineError, Result, Session};
 
 /// How far behind a wall cabinet's front face an under-cabinet strip runs (m).
 const STRIP_UNDER_BEHIND_FACE: f64 = 0.05;
@@ -40,7 +43,8 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("lightfixture", "Light Fixture", run_lightfixture).menu(&["Architecture", "Electrical and Lighting", "Light Fixture"]).params(
             "{type?, at?: [x,y], room?: \"r0\", rows?, cols?, LED strip (exactly one form): path?: [[x,y],...] + closed? + facing?: \"down\"|\"out\", under?: [\"cb0\",...] (joined wall cabinets), room? + inset? (a closed ring facing out); lumensPerMetre?, level?, height?, rotation?, tilt?, lumens?, kelvin?, cone?, falloff?, kind?: \"point\"|\"spot\"|\"area\", width?, length?, ies?: \"file.ies\"|null, on?}",
-        ),
+        )
+        .interactive(|_| Ok(Box::new(LightFixtureM::default()))),
         CommandSpec::new("lightfixture.edit", "Edit Light Fixture", run_lightfixture_edit)
             .menu(&["Architecture", "Electrical and Lighting", "Edit Light Fixture"])
             .params("{id: \"lf0\", at?, path?, closed?, lumensPerMetre?, facing?: \"down\"|\"out\", height?, rotation?, tilt?, lumens?, kelvin?, cone?, falloff?, kind?, width?, length?, ies?: \"file.ies\"|null, on?}"),
@@ -793,6 +797,89 @@ fn run_lightfixture_types(_: &mut Session, _: &Value) -> Result<Value> {
     Ok(json!({ "types": list }))
 }
 
+/// The prompt keywords of the interactive tool and the catalogue type each one picks. The strip is
+/// not here: it needs a path, not a click.
+const TYPE_KEYWORDS: [(&str, &str); 6] = [
+    ("Recessed", "Recessed pot light"),
+    ("Pendant", "Pendant"),
+    ("Sconce", "Wall sconce"),
+    ("Dome", "Surface ceiling fixture"),
+    ("Floor", "Floor lamp"),
+    ("LEd", "LED panel 600"),
+];
+
+/// The interactive `lightfixture` tool: every click inside a room places one fixture of the picked
+/// type there (through the JSON command), until Enter or Escape.
+#[derive(Default)]
+struct LightFixtureM {
+    /// The index into [`TYPE_KEYWORDS`] of the picked type.
+    picked: usize,
+}
+
+impl LightFixtureM {
+    fn picked(&self) -> (&'static str, &'static str) {
+        TYPE_KEYWORDS.get(self.picked).copied().unwrap_or(("Recessed", "Recessed pot light"))
+    }
+
+    fn keywords() -> Vec<&'static str> {
+        TYPE_KEYWORDS.iter().map(|(k, _)| *k).collect()
+    }
+
+    /// Place one fixture at `at`, on the level the plan shows, when a room is there.
+    fn place(&self, s: &mut Session, at: Vec2) -> Result<Step> {
+        let doc = s.doc()?;
+        let model = &doc.arch;
+        let level = model.plan_level.or_else(|| model.levels.first().map(|l| l.index)).unwrap_or(0);
+        if room_at(model, level, at).is_none() {
+            return Err(EngineError::Other("No room there: click inside a room.".into()));
+        }
+        let params = json!({ "type": self.picked().1, "at": [at.x, at.y], "level": level });
+        match s.execute("lightfixture", &params) {
+            Ok(_) => Ok(Step::Continue),
+            Err(EngineError::BadParams { msg, .. }) => Err(EngineError::Other(msg)),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl Interactive for LightFixtureM {
+    fn name(&self) -> &'static str {
+        "lightfixture"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        Prompt::new("Click in a room to place a light, or press Enter to finish", Accept::POINT).kw(&Self::keywords()).default(self.picked().0)
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Enter => Ok(Step::Done),
+            Input::Point(at) => self.place(s, at),
+            Input::Keyword(t) | Input::Text(t) => {
+                if t.trim().is_empty() {
+                    return Ok(Step::Done);
+                }
+                let word = Prompt::new("", Accept::TEXT).kw(&Self::keywords()).match_keyword(&t);
+                let found = word.and_then(|w| TYPE_KEYWORDS.iter().position(|(k, _)| *k == w));
+                self.picked = found.ok_or_else(|| EngineError::Other("Click inside a room or choose a light type.".into()))?;
+                Ok(Step::Continue)
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
+
+    fn preview(&self, _s: &Session, cursor: Vec2) -> Vec<cadcraft_doc::EntityKind> {
+        let Some(t) = find_type(self.picked().1) else { return Vec::new() };
+        if !cursor.is_finite() {
+            return Vec::new();
+        }
+        let (hw, hl) = if t.kind == LightKind::Area { (t.width / 2.0, t.length / 2.0) } else { (t.diameter / 2.0, t.diameter / 2.0) };
+        let corners = [Vec2::new(-hw, -hl), Vec2::new(hw, -hl), Vec2::new(hw, hl), Vec2::new(-hw, hl)];
+        vec![lwpoly(corners.into_iter().map(|c| PolyVertex::new(cursor + c)).collect(), true)]
+    }
+}
+
 /// The IES file the phase-11 acceptance checks write: a 1000 lm downlight, 1000 cd straight down
 /// and 900 cd at 22.5 degrees. Shared with the `arch.inspect` tests.
 #[cfg(test)]
@@ -805,6 +892,54 @@ mod tests {
     use cadcraft_doc::arch::{ArchId, Room, RoomType};
     use cadcraft_geom::Vec2;
     use serde_json::json;
+
+    fn roomed() -> Session {
+        let mut session = Session::new();
+        let polygon = vec![Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(4.0, 4.0), Vec2::new(0.0, 4.0)];
+        session.doc_mut().unwrap().arch.push_room(Room { room_type: RoomType::Living, polygon, ..Room::default() });
+        session
+    }
+
+    #[test]
+    fn lightfixture_tool_places_a_light_at_each_click() {
+        let mut session = roomed();
+        assert!(session.execute("lightfixture", &json!({})).is_err());
+        session.start("lightfixture").unwrap();
+        session.input(Input::Point(Vec2::new(1.0, 1.0))).unwrap();
+        session.input(Input::Point(Vec2::new(3.0, 2.0))).unwrap();
+        assert!(session.current_prompt().is_some());
+        session.input(Input::Enter).unwrap();
+        assert!(session.current_prompt().is_none());
+        let doc = session.doc().unwrap();
+        let placed: Vec<Vec2> = doc.arch.lights.iter().map(|l| l.position).collect();
+        assert_eq!(placed, vec![Vec2::new(1.0, 1.0), Vec2::new(3.0, 2.0)]);
+        assert!(doc.arch.lights.iter().all(|l| l.shape == FixtureShape::RecessedCan && l.height.is_none()));
+    }
+
+    #[test]
+    fn lightfixture_tool_keyword_picks_the_type() {
+        let mut session = roomed();
+        session.start("lightfixture").unwrap();
+        session.input(Input::Keyword("Pendant".into())).unwrap();
+        session.input(Input::Point(Vec2::new(1.0, 1.0))).unwrap();
+        session.input(Input::Text("led".into())).unwrap();
+        session.input(Input::Point(Vec2::new(2.0, 2.0))).unwrap();
+        session.input(Input::Cancel).unwrap();
+        let doc = session.doc().unwrap();
+        let shapes: Vec<FixtureShape> = doc.arch.lights.iter().map(|l| l.shape).collect();
+        assert_eq!(shapes, vec![FixtureShape::Pendant, FixtureShape::Panel]);
+    }
+
+    #[test]
+    fn lightfixture_tool_reprompts_outside_every_room() {
+        let mut session = roomed();
+        session.start("lightfixture").unwrap();
+        let refused = session.input(Input::Point(Vec2::new(9.0, 9.0)));
+        assert!(session.current_prompt().is_some(), "{refused:?}");
+        assert!(session.doc().unwrap().arch.lights.is_empty());
+        session.input(Input::Point(Vec2::new(1.0, 1.0))).unwrap();
+        assert_eq!(session.doc().unwrap().arch.lights.len(), 1);
+    }
 
     #[test]
     fn lightfixture_places_one_at_a_point() {
