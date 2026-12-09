@@ -44,8 +44,7 @@
     {"shot": "look", "caption": "The 3D view after the look change, lit by the dusk sun and the Evening light set."},
     {"run": "arch.inspect", "params": {"walls": true, "openings": true, "rooms": true}},
     {"expect": {"at": "/reply/walls", "len": 4}},
-    {"shot": "done", "caption": "The finished house with the sun, light set and look set for the view."},
-    {"say": "To see it as a still, use the Render 3D tool in the Render group: it draws the 3D model to a PNG using the same look, sun and light set you set here, so the picture matches what the 3D view is showing."}
+    {"shot": "done", "caption": "The finished house with the sun, light set and look set for the view."}
   ],
-  "notes": "The Sun, Light Set and Render Look tools have no interactive mode, so the sun, light set and look are set with their commands and marked as gaps. 'Night' in the 3D panel is not a standalone control: the night look comes from the dusk sun angle and sky backdrop set with the look command. Render 3D is described but not run, since the guide test cannot start a final render."
+  "notes": "The Sun, Light Set and Render Look tools have no interactive mode, so the sun, light set and look are set with their commands and marked as gaps. 'Night' in the 3D panel is not a standalone control: the night look comes from the dusk sun angle and sky backdrop set with the look command. Render 3D is described but not run, since the guide test cannot start a final render; use the Render 3D tool in the Render group to draw the 3D model to a PNG using the same look, sun and light set you set here, so the picture matches what the 3D view is showing."
 }
