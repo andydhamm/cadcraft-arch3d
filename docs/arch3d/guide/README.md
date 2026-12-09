@@ -15,6 +15,18 @@ CADCRAFT_GUIDE_OUT=/tmp/guide cargo test -p cadcraft-ui-egui --test guide_sectio
 
 `sections/01-first-floor-plan/section.json` is the pattern. Read it before writing a section.
 
+## Building the pages
+
+```text
+python3 tools/guide/build_guide.py --out /tmp/guide --only 01-first-floor-plan,02-walls
+python3 tools/guide/build_guide.py --out /tmp/guide --no-render
+```
+
+The first renders the named sections (pictures under `DIR/img/`) and writes `DIR/<section>.md`,
+`DIR/index.html` and `DIR/GAPS.md`. The second skips the rendering and writes the pages without
+pictures. `GAPS.md` always lists the gaps of every section. Its tests:
+`python3 -m unittest discover tools/guide`.
+
 ## What a section is for
 
 A section teaches one job the way a person does it: with the mouse, in the Home Design workspace,
