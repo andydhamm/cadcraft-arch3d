@@ -650,3 +650,21 @@ Phase 18 (interior finish, kitchen and bath) was planned against arch3d at febe3
 - **Phase 22** (33 segments, checks at dd170a3c5; the plan's text is this file at 57ae979e4): the kernel-hooks segment was the critical path (types → hooks → material map → lobes, edges, variation) and held; adaptive, sun disc, clamp, film and the denoiser hung off it in parallel. The checks were written from the code before the commands existed, and their defects showed where the plan said they would: measurement set-ups, not the product. The one number the plan flagged as not guaranteed (half the filter's error at the software adapter's small frame) was the one that cost three fix rounds; the answer was a reference test, not a fourth tuning round (decisions 81–83). Next time a port of a published network or formula gets its reference test in the first wave.
 - **Phase 23** (15 segments in five waves, checks at 2143759c6; the plan's text is this file at 7d04629e9): the two segments the plan marked large (the 3D panel, the menu registrations) were the two that had to be split, into four and nine. The one generic driver in place of nine purpose-built tests held, and every check assertion stayed in the locked checks; its cost was that the driver's own start path was a product surface nobody had specified (decision 89). The fix round was all integration (decisions 89, 90, 92), so an interface phase needs one end-to-end check passing before its feature wave starts.
 - **Phase 24** (37 segments, checks at 9e8f63ef0; the plan's text is this file at 61ac15a71): the order held (the gable interface after the gable command; the three 3D panel segments one after another in the same file; section 01 after the two fixes it shows; 27 sections independent of everything). What the plan did not foresee was a seat unable to create a new folder, and a gate that could not see a missing file (decision 100). The plan's note that the driver cannot drag stands: *an orbit ends the fit* is judged only by its segment's test.
+
+## Phase 25 plan
+
+## Phase 25 plan: every tool works with the mouse
+
+- **Source:** the phase 24 guide's `GAPS.md` (59 typed steps) and two faults the phase 24 pictures show.
+- **The contract** (in `tests/acceptance/phase-25/p25lib.inc`): a tool click never ends in "invalid parameters"; points
+  are plan clicks; every option has a default and one Enter after the required clicks finishes; a prompt keyword is a
+  clickable widget labelled with the keyword; Escape leaves nothing behind.
+- **One implementation:** each tool's prompt machine builds the JSON params its command already takes and finishes
+  through `Session::execute`; no command id, param or reply changes, and `execute` with no params is refused as before.
+- **Segments:** 30 tool modes (one per command module), Deck/Railing and Stair finishing, keyword widgets, selection
+  editing (Edit Opening, Move Opening, furnishings), Properties fields, the Material Painter tool, Project
+  Information, the 3D panel's camera picker, sky and control rows, the README, 8 section batches, the gap rule.
+- **Gate hole closed:** the gap-rule segment adds a test that every planned section exists.
+- **Not measured before planning:** the click points in the checks were chosen from the 8 m square house and were
+  not probed against tools that do not exist yet; a fix cycle may need to move a point.
+
