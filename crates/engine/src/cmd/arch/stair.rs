@@ -541,6 +541,9 @@ impl Interactive for StairM {
             picks_one: false,
             takes_block: false,
             angle: false,
+            factor: 1.0,
+            factor_size: 1.0,
+            factor_unit: String::new(),
         }
     }
 
