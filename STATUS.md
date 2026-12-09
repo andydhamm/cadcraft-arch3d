@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-09 06:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 07:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 3 of 38 segments merged · 0 of 5 acceptance checks**
+**Phase 24 of 24: The first plan, fixed, and a scripted user guide — 4 of 38 segments merged · 0 of 5 acceptance checks**
 
-15,373 workspace tests passing at the last merge · 1615 segments merged in all · 0 of 15 seats working
+15,373 workspace tests passing at the last merge · 1616 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -34,11 +34,11 @@ Updated 2026-12-09 06:45 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 0 / 5 | 1.3 h so far · expected done Dec 09 20:12–Dec 11 20:16 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | building | 0 / 5 | 1.6 h so far · expected done Dec 09 19:01–Dec 10 23:48 UTC |
 
 ## Phase 24 segments
 
-21 queued, 6 working, 5 gate, 3 merged, 3 merging
+18 queued, 6 working, 5 merging, 5 gate, 4 merged
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -48,19 +48,22 @@ Updated 2026-12-09 06:45 UTC. This page and the card in the README are regenerat
 | `p24-plan-click-selects-arch` | A click on a wall or any arch object in the plan selects it | gate | claude-sonnet-b |
 | `p24-statusbar-fit` | Status bar items never overlap; Tool Sets tabs fit their strip | merging | claude-sonnet-d |
 | `p24-guide-03-doors` | Guide section 03: Doors | gate | tturbo-mac |
-| `p24-guide-04-windows` | Guide section 04: Windows | merging | bonsai-a |
 | `p24-guide-05-rooms-and-labels` | Guide section 05: Rooms and room labels | gate | bonsai-b |
-| `p24-guide-06-levels` | Guide section 06: Levels: adding a second floor | working | tturbo-mac2 |
+| `p24-guide-06-levels` | Guide section 06: Levels: adding a second floor | merging | tturbo-mac2 |
 | `p24-guide-07-foundations` | Guide section 07: Foundations | gate | claude-sonnet-a |
 | `p24-guide-08-roofs` | Guide section 08: Roofs | working | darwin-ws3 |
 | `p24-guide-09-ceilings` | Guide section 09: Ceilings: trays and soffits | working | bonsai-a |
-| `p24-guide-10-stairs` | Guide section 10: Stairs | working | claude-sonnet-d |
-| `p24-guide-11-decks-and-railings` | Guide section 11: Decks and railings | working | mai-flash-b |
+| `p24-guide-10-stairs` | Guide section 10: Stairs | merging | claude-sonnet-d |
+| `p24-guide-11-decks-and-railings` | Guide section 11: Decks and railings | merging | mai-flash-b |
+| `p24-guide-12-cabinets-and-countertops` | Guide section 12: Kitchen cabinets and countertops | working | claude-sonnet-d |
+| `p24-guide-13-fixtures-and-appliances` | Guide section 13: Fixtures and appliances | working | tturbo-mac2 |
+| `p24-guide-14-furniture` | Guide section 14: Furniture from the Library | working | mai-flash-b |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 09 06:57 | `p24-guide-04-windows` | merged | 15,373 pass | bonsai-a |
 | Dec 09 06:30 | `p24-guide-02-walls` | merged | 15,373 pass | darwin-ws3 |
 | Dec 09 06:01 | `p24-guide-build` | merged | 15,373 pass | claude-sonnet-a |
 | Dec 09 05:24 | `upstream-sync-4eade05f6` | merged | 15,373 pass | tturbo-mac |
@@ -72,24 +75,23 @@ Updated 2026-12-09 06:45 UTC. This page and the card in the README are regenerat
 | Dec 08 22:19 | `p23x-panel-rect-is-the-allotted-area` | merged | 15,316 pass | tturbo-mac2 |
 | Dec 08 22:05 | `harden-p23x-home-plan-live` | merged | 15,313 pass | tturbo-mac |
 | Dec 08 21:49 | `p23x-view3d-survives-restart` | merged | 15,309 pass | claude-sonnet-a |
-| Dec 08 21:21 | `p23x-home-plan-live` | merged | 15,306 pass | mai-flash-esc |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1562 |
+| bonsai-a | bonsai2-27b | agent | 1564 |
 | bonsai-b | bonsai2-27b | gate | 1491 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | gate | 207 |
 | claude-sonnet-b | sonnet | gate | 209 |
 | claude-sonnet-c | sonnet | gate | 138 |
-| claude-sonnet-d | sonnet | agent | 142 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1551 |
+| claude-sonnet-d | sonnet | agent | 145 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1553 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 142 |
-| mai-flash-b | mai-code-1.1-flash | agent | 96 |
+| mai-flash-b | mai-code-1.1-flash | agent | 97 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 185 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1398 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 817 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 818 |
