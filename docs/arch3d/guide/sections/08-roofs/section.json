@@ -20,6 +20,7 @@
     {"expect": {"at": "/reply/roofs", "len": 1}},
     {"shot": "roof-auto", "caption": "The automatic hip roof appears in the 3D view."},
     {"label": "Roof Automatic", "say": "Click **Roof Automatic** again to change the pitch."},
+    {"key": "Enter", "say": "Press **Enter** to keep the current pitch for now."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "exists": false}},
     {"run": "roofauto", "params": {"pitchRise": 4, "pitchRun": 12, "overhang": 0.6},
