@@ -702,6 +702,18 @@ impl Pane3d {
         Some(egui::Rect::from_min_max(egui::pos2(min_x, min_y), egui::pos2(max_x, max_y)))
     }
 
+    /// Set the rectangle the pane last drew into, in points. If this is the first rect and
+    /// auto-fit is active, fit the camera to the current scene.
+    pub fn set_last_rect(&mut self, rect: egui::Rect) {
+        let had_no_rect = self.last_rect.is_none();
+        self.last_rect = Some(rect);
+        if had_no_rect && self.auto_fit {
+            if let Some(base) = self.base.as_ref() {
+                self.auto_fit_scene(base.bounds);
+            }
+        }
+    }
+
     fn reset_auto_fit_after_manual_camera_change(&mut self) {
         self.set_auto_fit(false);
     }
@@ -2903,7 +2915,7 @@ mod tests {
         let mut pane = Pane3d::new();
         let arch = single_wall();
         assert!(pane.sync(1, Some(&arch)));
-        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
         assert!(pane.auto_fit());
         assert_model_inside_picture(&pane);
     }
@@ -2919,14 +2931,14 @@ mod tests {
         let mut arch = single_wall();
         let mut pane = Pane3d::new();
         assert!(pane.sync(1, Some(&arch)));
-        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
         assert!(pane.auto_fit());
         assert_model_inside_picture(&pane);
 
         arch = three_wall_plan();
         assert!(pane.sync(2, Some(&arch)));
         assert!(pane.auto_fit(), "auto-fit keeps following the scene until the camera moves");
-        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
         assert_model_inside_picture(&pane);
     }
 
@@ -3006,14 +3018,14 @@ mod tests {
         let mut arch = single_wall();
         let mut pane = Pane3d::new();
         assert!(pane.sync(1, Some(&arch)));
-        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
         assert!(pane.auto_fit());
         assert_model_inside_picture(&pane);
 
         arch = three_wall_plan();
         assert!(pane.sync(2, Some(&arch)));
         assert!(pane.auto_fit(), "auto-fit persists across scene edits");
-        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
         assert_model_inside_picture(&pane);
     }
 
@@ -5757,7 +5769,7 @@ mod tests {
     fn sync_doc_restores_auto_fit_for_new_document() {
         let arch = house();
         let mut pane = Pane3d::new();
-        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
         assert!(pane.sync_doc(1, 1, Some(&arch)), "first doc builds");
         assert!(pane.auto_fit(), "a fresh pane starts auto-fit");
         // Simulate the user moving the camera, which disables auto-fit.
@@ -5780,7 +5792,7 @@ mod tests {
     #[test]
     fn auto_fit_uses_specified_azimuth_elevation() {
         let mut pane = Pane3d::new();
-        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
         let arch = single_wall();
         assert!(pane.sync(1, Some(&arch)), "scene builds");
         assert!(pane.auto_fit(), "a fresh build is auto-fit");
@@ -5813,7 +5825,7 @@ mod tests {
             ..Default::default()
         });
         let mut pane = Pane3d::new();
-        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
         assert!(pane.sync(1, Some(&arch)), "huge-coordinate scene builds");
         assert!(pane.auto_fit(), "auto-fit ran for the huge scene");
         assert!(pane.orbit.distance.is_finite(), "distance must be finite: {:?}", pane.orbit.distance);
@@ -5828,7 +5840,7 @@ mod tests {
     fn empty_model_restores_auto_fit() {
         let arch = house();
         let mut pane = Pane3d::new();
-        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
         assert!(pane.sync_doc(1, 1, Some(&arch)), "initial build");
         orbit_by_drag(&mut pane, 100.0, 50.0, 0.01);
         assert!(!pane.auto_fit(), "manual move ends auto-fit");
@@ -5877,5 +5889,77 @@ mod tests {
         assert!(o.distance >= cadcraft_render3d::camera::MIN_DISTANCE, "distance must be at least MIN_DISTANCE: {:?}", o.distance);
         assert!(o.azimuth.is_finite() && o.elevation.is_finite(), "azimuth and elevation finite for empty bounds");
         assert!(o.target.is_finite(), "target must be finite for empty bounds: {:?}", o.target);
+    }
+
+    /// The bug from p24x: when `last_rect` is set after `sync`, the camera must still fit.
+    /// A large wall (100 units) does not fit at the default distance (10), so the fit is
+    /// necessary for the model to be inside the picture.
+    #[test]
+    fn auto_fit_fits_when_last_rect_set_after_sync() {
+        let mut pane = Pane3d::new();
+        let mut arch = cadcraft_doc::ArchModel::default();
+        arch.push_wall(cadcraft_doc::Wall {
+            start: cadcraft_geom::Vec2::new(0.0, 0.0),
+            end: cadcraft_geom::Vec2::new(100.0, 0.0),
+            thickness: 0.2,
+            height: 2.7,
+            ..Default::default()
+        });
+        assert!(pane.sync(1, Some(&arch)));
+        // last_rect is not set yet, so auto_fit_scene returns early in sync.
+        assert!(pane.last_rect.is_none());
+        // Now set last_rect; the camera should fit to the scene.
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        assert!(pane.auto_fit());
+        assert_model_inside_picture(&pane);
+    }
+
+    /// A very thin wall (0.01 units) must still be framed correctly.
+    #[test]
+    fn auto_fit_works_for_thin_wall() {
+        let mut pane = Pane3d::new();
+        let mut arch = cadcraft_doc::ArchModel::default();
+        arch.push_wall(cadcraft_doc::Wall {
+            start: cadcraft_geom::Vec2::new(0.0, 0.0),
+            end: cadcraft_geom::Vec2::new(10.0, 0.0),
+            thickness: 0.01,
+            height: 2.7,
+            ..Default::default()
+        });
+        assert!(pane.sync(1, Some(&arch)));
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        assert!(pane.auto_fit());
+        assert_model_inside_picture(&pane);
+    }
+
+    /// When walls are removed, auto-fit must re-center on the remaining model.
+    #[test]
+    fn auto_fit_recenters_when_model_shrinks() {
+        let mut pane = Pane3d::new();
+        let mut arch = three_wall_plan();
+        assert!(pane.sync(1, Some(&arch)));
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        assert!(pane.auto_fit());
+        assert_model_inside_picture(&pane);
+
+        // Remove two walls, leaving only the first.
+        arch.walls.pop();
+        arch.walls.pop();
+        assert!(pane.sync(2, Some(&arch)));
+        assert!(pane.auto_fit(), "auto-fit keeps following the scene");
+        assert_model_inside_picture(&pane);
+    }
+
+    /// Auto-fit must work correctly at different picture sizes.
+    #[test]
+    fn auto_fit_works_with_different_rect_sizes() {
+        let arch = single_wall();
+        for (w, h) in [(400.0, 300.0), (800.0, 600.0), (1600.0, 1200.0)] {
+            let mut pane = Pane3d::new();
+            assert!(pane.sync(1, Some(&arch)));
+            pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h)));
+            assert!(pane.auto_fit());
+            assert_model_inside_picture(&pane);
+        }
     }
 }
