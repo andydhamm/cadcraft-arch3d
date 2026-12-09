@@ -24,6 +24,8 @@
     {"run": "sheetset", "params": {"project": "Square House", "date": "2026-12-09"},
      "say": "Set the project name and the date that the title block shows.",
      "gap": "No tool or dialog sets the project name and date used by the title block."},
+    {"scroll": [128, 600], "lines": -30},
+    {"label": "Sheet", "say": "In the Views and Sheets group, click **Sheet**."},
     {"run": "sheet", "params": {"name": "Plan and front", "number": "A-101", "title": "Plan and front elevation", "views": [{"view": "v0", "scale": 100}]},
      "say": "Make the sheet A-101 with the front elevation on it at 1:100.",
      "gap": "The Sheet tool has no interactive mode: clicking it only reports invalid parameters, so the sheet's name, number, title, views and scale cannot be chosen from the interface."},
