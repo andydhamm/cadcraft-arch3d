@@ -1452,7 +1452,8 @@ fn arch_click(app: &mut CadApp, raw: Vec2, shift: bool) -> bool {
         sel.clear();
     }
     let had = sel.contains(&h);
-    if shift && (pickadd || had) {
+    // Shift adds the object, or drops it when it is already held.
+    if shift && had {
         sel.retain(|&x| x != h);
     } else if !had {
         sel.push(h);
