@@ -17,20 +17,14 @@
     {"label": "Stair", "say": "In the Stairs and Railings group of the tool set, click **Stair**. The command line now asks for the start of the stair."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "equals": "stair"}},
-    {"plan": [9, 8], "say": "Click inside the house, near the west wall, where the bottom step goes. A second click in the plan is not taken as the end: the rest is asked at the command line."},
-    {"click": [500, 845], "say": "Click the command line to type into it."},
-    {"text": "0", "say": "Type 0 for the direction: the stair climbs toward the east."},
-    {"key": "Enter"},
-    {"key": "Enter", "say": "Press Enter again to keep the default width."},
-    {"text": "0", "say": "Type 0 for the level the stair starts on, the ground floor."},
-    {"key": "Enter"},
-    {"text": "1", "say": "Type 1 for the level it reaches, the second floor."},
-    {"key": "Enter"},
+    {"plan": [9, 8], "say": "Click inside the house, near the west wall, where the bottom step goes. This is the start of the stair."},
+    {"key": "Escape", "say": "Press Escape to leave the prompt: the typed answers for direction and levels are refused today, so the stair is made with the stair command below."},
+    {"run": "stair", "params": {"start": [9, 8], "direction": 0, "fromLevel": 0, "toLevel": 1}, "gap": "The Stair tool takes only its start point as a click; its command-line answers for direction and levels are sent as text and the command refuses them, so no stair can be finished from the interface."},
     {"shot": "stair-drawn", "caption": "The stair drawn in the plan with its treads and the UP arrow."},
     {"run": "arch.inspect", "params": {"stairs": true}},
     {"expect": {"at": "/reply/stairs", "len": 1}},
     {"expect": {"at": "/reply/stairs/0/risers", "min": 10}},
     {"shot": "stair-numbers", "caption": "The stair is in place; its riser and tread are read from the list."}
   ],
-  "notes": "Level is added in setup because the Level tool has no interactive mode. The Stair tool takes only its start as a click; direction, width and the two levels are typed at the command line."
+  "notes": "Level is added in setup because the Level tool has no interactive mode. The Stair tool takes its start as a click, but the typed answers for direction and levels are refused (the direction reaches the command as text), so the stair itself is made with the stair command, marked as a gap."
 }
