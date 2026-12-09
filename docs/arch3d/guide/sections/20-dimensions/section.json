@@ -12,22 +12,27 @@
     {"run": "door", "params": {"wall": "w0", "offset": 4.0, "width": 0.9, "height": 2.1, "style": "hinged"}, "setup": true},
     {"run": "window", "params": {"wall": "w2", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9, "style": "slider"}, "setup": true},
     {"run": "window", "params": {"wall": "w2", "offset": 6.0, "width": 1.2, "height": 1.2, "sill": 0.9, "style": "slider"}, "setup": true},
+    {"run": "arch.inspect", "params": {"walls": true, "openings": true}, "setup": true},
+    {"expect": {"at": "/reply/walls", "len": 4}, "setup": true},
+    {"expect": {"at": "/reply/openings", "len": 3}, "setup": true},
 
     {"shot": "house-setup", "caption": "The house plan with a door and two windows."},
-    {"run": "arch.inspect", "params": {"walls": true, "openings": true}, "setup": true},
-    {"expect": {"at": "/reply/walls", "len": 4}},
-    {"expect": {"at": "/reply/openings", "len": 3}},
 
     {"scroll": [128, 600], "lines": -30, "say": "Scroll down in the tool set to find the Dimensions and Schedules group."},
     {"label": "Auto Exterior Dimensions", "say": "Click **Auto Exterior Dimensions** to add dimension strings around the house."},
     {"inspect": true},
-    {"expect": {"at": "/reply/session/running", "equals": "dimauto"}},
-    {"run": "dimauto", "params": {}, "gap": "The Auto Exterior Dimensions tool has no interactive mode: clicking it only reports invalid parameters. The command must be run directly."},
+    {"expect": {"at": "/reply/session/running", "exists": false}},
+
+    {"run": "dimauto", "params": {}, "gap": "The Auto Exterior Dimensions tool has no interactive mode: clicking it only reports invalid parameters. The command must be run directly.", "say": "Run the Auto Exterior Dimensions command to add the dimension strings."},
     {"run": "arch.inspect", "params": {"autoDims": true}},
     {"expect": {"at": "/reply/autoDims", "minLen": 1}},
     {"shot": "auto-dims", "caption": "Automatic exterior dimensions added to the plan."},
 
-    {"run": "dimdrive", "params": {"dimension": "d0", "value": 6.0, "object": "w1"}, "gap": "Clicking a dimension to select it is not yet supported. The Drive Dimension command must be run directly with the dimension handle and new value.", "say": "Drive the first dimension to 6.0 m to narrow the house."},
+    {"label": "Drive Dimension", "say": "Click **Drive Dimension** to select a dimension to change."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/session/running", "exists": false}},
+
+    {"run": "dimdrive", "params": {"dimension": "d0", "value": 6.0, "object": "w1"}, "gap": "Clicking a dimension to select it is not yet supported. The Drive Dimension command must be run directly with the dimension handle and new value.", "say": "Run the Drive Dimension command to change the house width to 6.0 m."},
     {"run": "arch.inspect", "params": {"walls": true}},
     {"expect": {"at": "/reply/walls/1/length", "equals": 6.0}},
     {"shot": "driven-dims", "caption": "The house width changed by driving a dimension."}
