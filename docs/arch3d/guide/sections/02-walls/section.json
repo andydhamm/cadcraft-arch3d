@@ -30,7 +30,7 @@
     {"run": "arch.inspect", "params": {"walls": true}},
     {"expect": {"at": "/reply/walls", "len": 6}},
     {"shot": "t-junction", "caption": "A second partition meets the first in a T-junction."},
-    {"run": "wall.split", "params": {"wall": "w4", "height": 1.2, "lower": true, "upper": false},
+    {"run": "wall.split", "params": {"id": "w4", "height": 1.2, "lower": true, "upper": false},
      "say": "Use Split Wall to make the first partition a half-height pony wall.",
      "gap": "The Split Wall tool requires selecting the wall first, which is not yet fully interactive via clicks in the plan view; the command is run directly."},
     {"run": "arch.inspect", "params": {"walls": true}},
