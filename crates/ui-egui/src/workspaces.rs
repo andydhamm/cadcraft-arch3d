@@ -253,12 +253,20 @@ pub fn view(app: &CadApp) -> Value {
     let preview_revision = app.pane3d.built_revision();
     let revision = if app.view3d_open() { preview_revision } else { None };
     let selection = app.session.selection();
+    let picture = app.view3d_open().then_some(app.pane3d.picture_rect()).flatten();
+    let model = app.view3d_open().then_some(app.pane3d.model_rect()).flatten();
     json!({
         "name": app.ui.workspace.name(),
         "toolsetTab": app.ui.toolset_tab,
         "startPage": crate::start_page::shows(app),
         "panels": panels,
-        "view3d": {"revision": revision, "docRevision": doc_revision},
+        "view3d": {
+            "revision": revision,
+            "docRevision": doc_revision,
+            "autoFit": app.pane3d.auto_fit(),
+            "pictureRect": picture.map(rect_json),
+            "modelRect": model.map(rect_json),
+        },
         "levels": levels,
         "statusBar": crate::chrome::status_items().into_iter().map(|(id, r)| json!({"id": id, "rect": r})).collect::<Vec<_>>(),
         "planViews": plan_views,

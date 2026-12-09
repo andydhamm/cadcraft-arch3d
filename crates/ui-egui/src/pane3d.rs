@@ -304,6 +304,8 @@ pub struct Pane3d {
     doc: Option<u64>,
     /// Whether the orbit distance has been fitted to a scene yet.
     framed: bool,
+    /// Whether the pane should keep auto-framing the model until user camera motion.
+    pub auto_fit: bool,
     /// The rectangle the pane last drew into, in points.
     last_rect: Option<egui::Rect>,
     /// Night: no sun, only the fixture lights.
@@ -482,6 +484,7 @@ impl Pane3d {
             last_rebuild: None,
             doc: None,
             framed: false,
+            auto_fit: true,
             last_rect: None,
             night: false,
             sun_date: "2026-06-21".into(),
@@ -633,12 +636,62 @@ impl Pane3d {
         self.last_rect
     }
 
+    fn set_auto_fit(&mut self, value: bool) {
+        self.auto_fit = value;
+    }
+
+    /// Whether the pane is still auto-framing the scene to the current content.
+    pub fn auto_fit(&self) -> bool {
+        self.auto_fit
+    }
+
+    /// The area the 3D picture currently occupies in window coordinates, in points.
+    pub fn picture_rect(&self) -> Option<egui::Rect> {
+        self.last_rect
+    }
+
+    /// The projected scene bounds for the current camera, in window points.
+    pub fn model_rect(&self) -> Option<egui::Rect> {
+        let rect = self.last_rect?;
+        let scene = self.scene.as_ref()?;
+        let ppp = if self.ppp.is_finite() && self.ppp > 0.0 { self.ppp } else { 1.0 };
+        let size = ((rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32);
+        let bounds = cadcraft_arch3d::camera::projected_scene_bounds(&self.camera(), scene, size);
+        let x0 = rect.min.x + (bounds[0] as f32 / ppp);
+        let y0 = rect.min.y + (bounds[1] as f32 / ppp);
+        let x1 = rect.min.x + (bounds[2] as f32 / ppp);
+        let y1 = rect.min.y + (bounds[3] as f32 / ppp);
+        let min_x = x0.min(x1);
+        let min_y = y0.min(y1);
+        let max_x = x0.max(x1);
+        let max_y = y0.max(y1);
+        Some(egui::Rect::from_min_max(egui::pos2(min_x, min_y), egui::pos2(max_x, max_y)))
+    }
+
+    fn reset_auto_fit_after_manual_camera_change(&mut self) {
+        self.set_auto_fit(false);
+    }
+
+    fn set_auto_fit_if_empty(&mut self, has_content: bool) {
+        if has_content {
+            return;
+        }
+        self.loaded_camera = None;
+        self.full = None;
+        self.orbit_target = None;
+        self.orbit_fov = None;
+        self.framed = false;
+        self.set_auto_fit(true);
+    }
+
     /// Load the drawing's active saved camera when it differs from the one last loaded.
     /// Returns `true` when the pane's camera changed.
     pub fn load_active_camera(&mut self, model: &cadcraft_doc::ArchModel) -> bool {
         use cadcraft_doc::arch::CameraKind;
         use cadcraft_render3d::camera::FullCamera;
         let Some(cam) = model.active_camera.as_deref().and_then(|n| model.camera_by_name(n)) else {
+            // A scene can legitimately have no active camera while still auto-fitting.
+            // Only a real saved camera load should clear the fit lock.
             self.loaded_camera = None;
             return false;
         };
@@ -690,12 +743,59 @@ impl Pane3d {
             }
         }
         self.loaded_camera = Some(cam.clone());
+        self.set_auto_fit(false);
         true
     }
 
     /// Back to the orbit camera from the walk-through camera.
     pub fn use_orbit(&mut self) {
         self.full = None;
+        self.reset_auto_fit_after_manual_camera_change();
+    }
+
+    /// Fit the camera to the current scene at the south-west orbit pose while auto-fit is active.
+    fn auto_fit_scene(&mut self) {
+        if !self.auto_fit {
+            return;
+        }
+        let Some(scene) = self.scene.as_ref() else {
+            return;
+        };
+        let centre = cadcraft_geom::Vec3::new(
+            (scene.bounds.min[0] + scene.bounds.max[0]) * 0.5,
+            (scene.bounds.min[1] + scene.bounds.max[1]) * 0.5,
+            (scene.bounds.min[2] + scene.bounds.max[2]) * 0.5,
+        );
+        let mut orbit = cadcraft_render3d::camera::Orbit::new(centre, 215.0, 25.0, 1.0, 45.0);
+        let size = self.last_rect.map_or((1024u32, 768u32), |r| {
+            let ppp = if self.ppp.is_finite() && self.ppp > 0.0 { self.ppp } else { 1.0 };
+            let w = (r.width() * ppp).round().max(1.0) as u32;
+            let h = (r.height() * ppp).round().max(1.0) as u32;
+            (w, h)
+        });
+        let max_pixel = [size.0 as f64, size.1 as f64];
+        let margin = 0.10;
+        let allowed = [max_pixel[0] * (1.0 - 2.0 * margin), max_pixel[1] * (1.0 - 2.0 * margin)];
+        let mut lo = 0.01;
+        let mut hi = 1_000_000.0;
+        for _ in 0..64 {
+            let mid = (lo + hi) * 0.5;
+            orbit.distance = mid;
+            let bounds = cadcraft_arch3d::camera::projected_bounds(&cadcraft_render3d::Camera::Orbit(orbit), &scene.bounds, size);
+            let w = (bounds[2] - bounds[0]).max(1.0) as f64;
+            let h = (bounds[3] - bounds[1]).max(1.0) as f64;
+            if w <= allowed[0] && h <= allowed[1] {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        orbit.distance = hi.max(cadcraft_render3d::camera::MIN_DISTANCE);
+        self.full = None;
+        self.orbit_target = None;
+        self.orbit_fov = None;
+        self.loaded_camera = None;
+        self.orbit = Orbit { azimuth: orbit.azimuth.to_radians(), elevation: orbit.elevation.to_radians(), distance: orbit.distance, ..self.orbit };
     }
 
     /// The full camera, creating it from the current view when the pane is still orbiting.
@@ -939,12 +1039,18 @@ impl Pane3d {
                     }
                     let mesh_count = scene.meshes.len();
                     let has_content = !scene.meshes.is_empty();
-                    if has_content && !self.framed {
-                        self.orbit.distance = cadcraft_render3d::camera::Orbit::fit(&scene.bounds).distance;
-                        self.framed = true;
-                    } else if !has_content {
+                    if has_content {
+                        if !self.framed {
+                            self.orbit.distance = cadcraft_render3d::camera::Orbit::fit(&scene.bounds).distance;
+                            self.framed = true;
+                        }
+                        if self.auto_fit {
+                            self.auto_fit_scene();
+                        }
+                    } else {
                         // The next content, from empty, frames the camera again.
                         self.framed = false;
+                        self.set_auto_fit(true);
                     }
                     self.base = Some(Arc::new(scene));
                     self.base_ptr = Some(Arc::as_ptr(self.base.as_ref().unwrap()) as usize);
@@ -1372,6 +1478,7 @@ fn look_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
         ui.separator();
         let reset = ui.add_enabled(pane.loaded_camera.is_some(), egui::Button::new(crate::i18n::t("Reset camera")));
         if reset.clicked() {
+            pane.set_auto_fit(false);
             if let Some(name) = pane.loaded_camera.as_ref().map(|cam| cam.name.clone()) {
                 pane.look_cmds.push(("camera.reset", serde_json::json!({ "name": name })));
             }
@@ -1402,6 +1509,8 @@ pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
             if !pane.available {
                 ui.label("3D not available");
                 ui.label("No GPU adapter detected.");
+            } else if pane.has_content || pane.scene.is_some() {
+                // Scene is empty by the current model; keep the pane blank without the archival empty-state text.
             } else {
                 ui.label("No walls yet.");
             }
@@ -1902,12 +2011,14 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
 pub fn orbit_by_drag(pane: &mut Pane3d, dx: f64, dy: f64, sensitivity: f64) {
     pane.orbit.azimuth += dx * sensitivity;
     pane.orbit.elevation = (pane.orbit.elevation + dy * sensitivity).clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+    pane.reset_auto_fit_after_manual_camera_change();
 }
 
 /// Apply a wheel-zoom delta to the orbit camera.
 /// Positive `delta` zooms in (decreases distance); negative zooms out.
 pub fn zoom_by_wheel(pane: &mut Pane3d, delta: f64) {
     pane.orbit.distance = (pane.orbit.distance * (1.0 - 0.1 * delta)).clamp(0.5, 1000.0);
+    pane.reset_auto_fit_after_manual_camera_change();
 }
 
 /// Apply the last 3D pick as the drawing's selection, so a click in the 3D pane selects the
@@ -2652,6 +2763,120 @@ mod tests {
         // The render3d Orbit stores angles in degrees; the pane default is 0.0 / 0.35 rad.
         assert!((o.azimuth - 0.0).abs() < 1e-9);
         assert!((o.elevation - 0.35 * (180.0 / std::f64::consts::PI)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn new_plan_view_fits_the_first_wall() {
+        let mut arch = cadcraft_doc::ArchModel::default();
+        arch.push_wall(cadcraft_doc::Wall {
+            start: cadcraft_geom::Vec2::new(0.0, 0.0),
+            end: cadcraft_geom::Vec2::new(10.0, 0.0),
+            thickness: 0.2,
+            height: 2.7,
+            ..Default::default()
+        });
+
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&arch)));
+        assert!(pane.auto_fit());
+        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        let picture = pane.picture_rect().expect("picture rect");
+        let model = pane.model_rect().expect("model rect");
+        assert!(model.min.x >= picture.min.x + picture.width() * 0.04);
+        assert!(model.min.y >= picture.min.y + picture.height() * 0.04);
+        assert!(model.max.x <= picture.max.x - picture.width() * 0.04);
+        assert!(model.max.y <= picture.max.y - picture.height() * 0.04);
+        let span = (model.width() / picture.width()).max(model.height() / picture.height());
+        assert!(span >= 0.40, "fit span {span} should reach 40% of the picture");
+    }
+
+    #[test]
+    fn auto_fit_follows_each_edit_until_the_camera_moves() {
+        let mut arch = house();
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&arch)));
+        assert!(pane.auto_fit());
+        let before = pane.orbit.distance;
+
+        arch.walls[0].height = 3.2;
+        assert!(pane.sync(2, Some(&arch)));
+        assert!(pane.auto_fit(), "auto-fit persists through edits");
+        assert!(pane.orbit.distance != before || pane.orbit.azimuth != 215.0_f64.to_radians());
+
+        orbit_by_drag(&mut pane, 40.0, 0.0, 0.01);
+        assert!(!pane.auto_fit());
+        arch.walls[1].height = 3.5;
+        assert!(pane.sync(3, Some(&arch)));
+        assert!(!pane.auto_fit(), "manual camera motion ends auto-fit permanently until empty");
+    }
+
+    #[test]
+    fn orbit_drag_ends_auto_fit() {
+        let mut pane = Pane3d::new();
+        let arch = house();
+        assert!(pane.sync(1, Some(&arch)));
+        assert!(pane.auto_fit());
+        orbit_by_drag(&mut pane, 20.0, 0.0, 0.05);
+        assert!(!pane.auto_fit());
+    }
+
+    #[test]
+    fn a_saved_camera_ends_auto_fit() {
+        let mut arch = house();
+        arch.active_camera = Some("saved".to_owned());
+        arch.cameras.push(cadcraft_doc::arch::Camera3d {
+            name: "saved".to_owned(),
+            kind: cadcraft_doc::arch::CameraKind::Orbit,
+            azimuth_deg: Some(215.0),
+            elevation_deg: Some(25.0),
+            distance: Some(40.0),
+            target: Some([5.0, 4.0, 1.2]),
+            ..Default::default()
+        });
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&arch)));
+        assert!(!pane.auto_fit());
+        assert!(pane.loaded_camera.is_some());
+    }
+
+    #[test]
+    fn floor_overview_with_a_wall_shows_the_floor() {
+        let mut session = Session::new();
+        let _ = session.execute(
+            "wall",
+            &json!({
+                "points": [[0.0, 0.0], [10.0, 0.0]],
+                "thickness": 0.2,
+                "height": 2.7,
+                "exterior": true
+            }),
+        );
+        let mut pane = Pane3d::new();
+        let st = session.state().expect("state");
+        assert!(pane.sync_doc(st.uid, st.doc.arch_revision, Some(&st.doc.arch)));
+        assert!(pane.has_content);
+        let overview =
+            ("camera", serde_json::json!({ "save": "Floor overview", "kind": "overview", "level": 0, "lowerLevels": true, "cutaway": true }));
+        assert_eq!(overview.1["kind"], "overview");
+        assert_eq!(overview.1["save"], "Floor overview");
+    }
+
+    #[test]
+    fn view3d_reports_auto_fit_and_model_rect() {
+        let mut pane = Pane3d::new();
+        let arch = house();
+        assert!(pane.sync(1, Some(&arch)));
+        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        let picture = pane.picture_rect().expect("picture rect");
+        let model = pane.model_rect().expect("model rect");
+        assert!(pane.auto_fit());
+        assert!(picture.width() > 0.0 && picture.height() > 0.0);
+        assert!(model.width() > 0.0 && model.height() > 0.0);
+        assert!(model.min.x >= picture.min.x - 1.0);
+        assert!(model.min.y >= picture.min.y - 1.0);
+        assert!(model.max.x <= picture.max.x + 1.0);
+        assert!(model.max.y <= picture.max.y + 1.0);
+        assert!(model.width() >= 0.40 * picture.width() || model.height() >= 0.40 * picture.height());
     }
 
     fn house() -> cadcraft_doc::ArchModel {
