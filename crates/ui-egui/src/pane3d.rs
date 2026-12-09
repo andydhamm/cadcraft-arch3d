@@ -5616,13 +5616,13 @@ mod tests {
         h.run();
         assert_eq!(h.state().look_cmds.len(), before + 1, "cutaway click in the top row queues one command");
         let (id, params) = &h.state().look_cmds[before];
-        assert_eq!(**id, "look");
+        assert_eq!(*id, "look");
         assert_eq!(params["cutaway"].as_bool(), Some(true));
         h.get_by_label("Cutaway").click();
         h.run();
         assert_eq!(h.state().look_cmds.len(), before + 2);
         let (id2, params2) = &h.state().look_cmds[before + 1];
-        assert_eq!(**id2, "look");
+        assert_eq!(*id2, "look");
         assert_eq!(params2["cutaway"].as_bool(), Some(false));
     }
 
