@@ -6,13 +6,16 @@
 //! labels when `dryRun` is set.
 
 use cadcraft_arch::outlets::{auto_outlets, outlet_gaps};
-use cadcraft_arch::room::wall_on_level;
+use cadcraft_arch::room::{room_at, wall_on_level};
 use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{ArchId, Room, RoomType, electrical_label, room_label};
+use cadcraft_geom::{PolyVertex, Vec2};
 use serde_json::{Value, json};
 
+use crate::cmd::helpers::lwpoly;
 use crate::cmd::{CommandSpec, bad};
-use crate::{Result, Session};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
+use crate::{EngineError, Result, Session};
 
 fn parse_room_id(doc: &Drawing, raw: &Value, cmd: &str) -> Result<ArchId> {
     let text = raw.as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| bad(cmd, "`room` must be a room label such as `r0`"))?;
@@ -29,8 +32,139 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("outlets.auto", "Auto Outlets", run_outlets_auto)
             .menu(&["Architecture", "Electrical and Lighting", "Electrical", "Auto Outlets"])
-            .params("{room: \"r<n>\", dryRun?: bool}"),
+            .params("{room: \"r<n>\", dryRun?: bool}")
+            .interactive(|_| Ok(Box::new(OutletsAutoM::default()))),
     ]
+}
+
+/// The keywords the tool offers: every room at once, or what the spacing rule is.
+const KEYWORDS: [&str; 2] = ["All", "Spacing"];
+
+/// The spacing rule `auto_outlets` follows. It is fixed: the command takes no spacing.
+const SPACING_RULE: &str = "Outlet spacing: no point along a wall run is more than 1.8 m from an outlet; kitchen counters also get their own.";
+
+const NO_ROOM: &str = "No room there: click inside a room, or choose All.";
+const NO_ROOMS: &str = "There are no rooms to fill.";
+
+/// The room containing `pt` on the level the plan shows; with all levels shown, the lowest
+/// level that has a room there.
+fn clicked_room(doc: &Drawing, pt: Vec2) -> Option<ArchId> {
+    let model = &doc.arch;
+    if let Some(level) = model.plan_level {
+        return room_at(model, level, pt);
+    }
+    let mut levels: Vec<u32> = model.rooms.iter().map(|r| r.level).collect();
+    levels.sort_unstable();
+    levels.dedup();
+    levels.into_iter().find_map(|level| room_at(model, level, pt))
+}
+
+/// The rooms `All` fills: those on the level the plan shows (every level when it shows all)
+/// that have walls to put outlets on.
+fn all_rooms(doc: &Drawing) -> Vec<ArchId> {
+    let model = &doc.arch;
+    model
+        .rooms
+        .iter()
+        .filter(|r| model.plan_level.is_none_or(|level| level == r.level))
+        .filter(|r| model.walls.iter().any(|w| wall_on_level(model, w, r.level)))
+        .map(|r| r.id)
+        .collect()
+}
+
+/// An engine refusal as a re-prompt message (no `invalid parameters for …` lead).
+fn retry(e: EngineError) -> EngineError {
+    match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    }
+}
+
+/// What the tool will fill on Enter.
+#[derive(Clone, Copy)]
+enum Target {
+    Room(ArchId),
+    All,
+}
+
+/// The interactive `outlets.auto` tool: a click in a room (or `All`), then Enter.
+#[derive(Default)]
+struct OutletsAutoM {
+    target: Option<Target>,
+}
+
+impl OutletsAutoM {
+    fn finish(&self, s: &mut Session) -> Result<Step> {
+        let rooms = match self.target {
+            None => return Err(EngineError::Other("Click inside a room first, or choose All.".into())),
+            Some(Target::Room(id)) => vec![id],
+            Some(Target::All) => all_rooms(s.doc()?),
+        };
+        if rooms.is_empty() {
+            return Err(EngineError::Other(NO_ROOMS.into()));
+        }
+        for room in rooms {
+            s.execute("outlets.auto", &json!({ "room": room_label(room) })).map_err(retry)?;
+        }
+        Ok(Step::Done)
+    }
+
+    fn word(&mut self, s: &mut Session, text: &str) -> Result<Step> {
+        if text.trim().is_empty() {
+            return self.finish(s);
+        }
+        match Prompt::new("", Accept::TEXT).kw(&KEYWORDS).match_keyword(text).as_deref() {
+            Some("All") => {
+                if all_rooms(s.doc()?).is_empty() {
+                    return Err(EngineError::Other(NO_ROOMS.into()));
+                }
+                self.target = Some(Target::All);
+            }
+            Some("Spacing") => s.echo(SPACING_RULE),
+            _ => return Err(EngineError::Other(NO_ROOM.into())),
+        }
+        Ok(Step::Continue)
+    }
+}
+
+impl Interactive for OutletsAutoM {
+    fn name(&self) -> &'static str {
+        "outlets.auto"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        let message = match self.target {
+            None => "Specify a point inside a room",
+            Some(Target::Room(_)) => "Press Enter to place the outlets, or click another room",
+            Some(Target::All) => "Press Enter to place outlets in every room",
+        };
+        Prompt::new(message, Accept::POINT).kw(&KEYWORDS)
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Point(pt) => {
+                let room = clicked_room(s.doc()?, pt).ok_or_else(|| EngineError::Other(NO_ROOM.into()))?;
+                self.target = Some(Target::Room(room));
+                Ok(Step::Continue)
+            }
+            Input::Enter => self.finish(s),
+            Input::Keyword(t) | Input::Text(t) => self.word(s, &t),
+            _ => Ok(Step::Continue),
+        }
+    }
+
+    /// The outline of the room (or rooms) that would be filled.
+    fn preview(&self, s: &Session, cursor: Vec2) -> Vec<cadcraft_doc::EntityKind> {
+        let Ok(doc) = s.doc() else { return Vec::new() };
+        let rooms = match self.target {
+            Some(Target::Room(id)) => vec![id],
+            Some(Target::All) => all_rooms(doc),
+            None => clicked_room(doc, cursor).into_iter().collect(),
+        };
+        rooms.into_iter().filter_map(|id| doc.arch.room(id)).map(|r| lwpoly(r.polygon.iter().copied().map(PolyVertex::new).collect(), true)).collect()
+    }
 }
 
 fn run_outlets_auto(s: &mut Session, params: &Value) -> Result<Value> {
@@ -90,6 +224,70 @@ mod tests {
             r.name = "Room".into();
         }
         m
+    }
+
+    /// Two 4 x 4 m rooms side by side.
+    fn two_rooms() -> Session {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0, 0], [8, 0], [8, 4], [0, 4]], "closed": true})).unwrap();
+        s.execute("wall", &json!({"points": [[4, 0], [4, 4]]})).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        assert_eq!(s.doc().unwrap().arch.rooms.len(), 2);
+        s
+    }
+
+    /// Outlets whose x lies between `x0` and `x1`.
+    fn devices_in(s: &Session, x0: f64, x1: f64) -> usize {
+        let m = &s.doc().unwrap().arch;
+        m.electrical
+            .iter()
+            .filter(|d| {
+                let w = m.wall(d.wall).unwrap();
+                let x = w.start.x + (w.end.x - w.start.x) * d.offset / (w.end - w.start).len();
+                x > x0 && x < x1
+            })
+            .count()
+    }
+
+    #[test]
+    fn auto_outlets_tool_fills_the_clicked_room() {
+        let mut s = two_rooms();
+        s.start("outlets.auto").unwrap();
+        assert!(s.current_prompt().unwrap().keywords.iter().any(|k| k == "Spacing"));
+        s.input(Input::Keyword("Spacing".into())).unwrap();
+        s.input(Input::Point(Vec2::new(2.0, 2.0))).unwrap();
+        assert!(s.doc().unwrap().arch.electrical.is_empty(), "nothing before Enter");
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert!(s.doc().unwrap().arch.electrical.len() >= 4);
+        assert_eq!(devices_in(&s, 4.2, 9.0), 0, "the other room is untouched");
+        s.undo().unwrap();
+        assert!(s.doc().unwrap().arch.electrical.is_empty());
+    }
+
+    #[test]
+    fn auto_outlets_tool_all_fills_every_room() {
+        let mut s = two_rooms();
+        s.start("outlets.auto").unwrap();
+        s.input(Input::Keyword("All".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert!(devices_in(&s, -1.0, 3.8) > 0 && devices_in(&s, 4.2, 9.0) > 0);
+        s.undo().unwrap();
+        assert!(s.doc().unwrap().arch.electrical.is_empty(), "one undo takes back every room");
+    }
+
+    #[test]
+    fn auto_outlets_tool_reprompts_outside_every_room() {
+        let mut s = two_rooms();
+        s.start("outlets.auto").unwrap();
+        s.input(Input::Point(Vec2::new(20.0, 20.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_some(), "the tool stays at its prompt");
+        assert!(!s.log.iter().any(|l| l.contains("invalid parameters")));
+        s.input(Input::Cancel).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert!(s.doc().unwrap().arch.electrical.is_empty());
     }
 
     #[test]
