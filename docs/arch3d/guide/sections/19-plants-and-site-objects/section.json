@@ -1,6 +1,6 @@
 {
   "title": "Plants and site objects",
-  "summary": "With a lot of terrain under the house, place plants around it from the Library's Plants category and see them in the plan and in the 3D view.",
+  "summary": "With a lot of terrain under the house, place three plants around it and see them in the plan and in the 3D view.",
   "reference": "Chief Architect X18 Reference Manual: Plants and Sprinklers; Roads, Driveways and Sidewalks (CHIEF-REFERENCE.md brief phase 9)",
   "start": "A new plan with an 8 m square house of four exterior walls (inside 8.1 to 15.9 m east-west and 5.1 to 12.9 m north-south) on a flat lot of terrain 20 m by 16 m.",
   "measurement": "metric",
@@ -15,11 +15,17 @@
     {"shot": "library-plants", "caption": "The Library filtered to the Plants category."},
     {"label": "Red Oak", "say": "Click the **Red Oak** tile to pick the species."},
     {"inspect": true},
-    {"expect": {"at": "/reply/session/running", "equals": "library.place"}},
-    {"plan": [12, 2.5], "say": "Click the plan south of the house to plant the oak there."},
+    {"expect": {"at": "/reply/session/running", "exists": false}},
+    {"scroll": [128, 600], "lines": -30},
+    {"label": "Plant", "say": "Scroll the tool set to **Site and Terrain** and click **Plant**."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/session/running", "exists": false}},
+    {"run": "plant", "params": {"species": "Red Oak", "at": [12, 2.5]}, "say": "Type the command to plant an oak south of the house.", "gap": "The Plant tool has no interactive mode and the Library tile starts no placement, so the plant command has to be typed."},
+    {"run": "plant", "params": {"species": "Red Oak", "at": [6.5, 9]}, "say": "Type it again for a second plant west of the house.", "gap": "The Plant tool has no interactive mode, so each plant needs its own typed command."},
+    {"run": "plant", "params": {"species": "Red Oak", "at": [17.5, 9]}, "say": "Type it a third time for a plant east of the house.", "gap": "The Plant tool has no interactive mode, so each plant needs its own typed command."},
     {"run": "arch.inspect", "params": {"plants": true}},
-    {"expect": {"at": "/reply/plants", "len": 1}},
-    {"shot": "first-plant", "caption": "The first plant stands south of the house."}
+    {"expect": {"at": "/reply/plants", "len": 3}},
+    {"shot": "three-plants", "caption": "Three plants stand around the house on the terrain."}
   ],
-  "notes": "Draft."
+  "notes": "The Plant tool and the Library plant tiles start no placement (session running is null), so plants are placed with typed commands, reported as gaps."
 }
