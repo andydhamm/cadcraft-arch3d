@@ -800,51 +800,28 @@ impl Pane3d {
         let ppp = if self.ppp.is_finite() && self.ppp > 0.0 { self.ppp } else { 1.0 };
         let size = ((rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32);
         let max_pixel = [size.0 as f64, size.1 as f64];
-        let margin = 0.04;
+        // One fixed pose (from the south-west, looking down a little) so the view never jumps between edits;
+        // only the distance is searched. The margin is twice what the acceptance check asks for.
+        let (azimuth, elevation) = (215.0, 25.0);
+        let margin = 0.08;
         let inset = [max_pixel[0] * margin, max_pixel[1] * margin];
-        let upper = [max_pixel[0] * (1.0 - 2.0 * margin), max_pixel[1] * (1.0 - 2.0 * margin)];
-
-        let mut best = None;
-        for az in (0..360).step_by(15) {
-            for el in (-75..=75).step_by(5) {
-                let mut lo = cadcraft_render3d::camera::MIN_DISTANCE;
-                let mut hi = 1_000_000.0;
-                let mut chosen = None;
-                for _ in 0..64 {
-                    let mid = (lo + hi) * 0.5;
-                    let orbit = cadcraft_render3d::camera::Orbit::new(centre, az as f64, el as f64, mid, 45.0);
-                    let projected = cadcraft_arch3d::camera::projected_bounds(&cadcraft_render3d::Camera::Orbit(orbit), &bounds, size);
-                    let x0 = projected[0] as f64;
-                    let y0 = projected[1] as f64;
-                    let x1 = projected[2] as f64;
-                    let y1 = projected[3] as f64;
-                    let width = (x1 - x0).max(1.0);
-                    let height = (y1 - y0).max(1.0);
-                    let fits = x0 >= inset[0]
-                        && y0 >= inset[1]
-                        && x1 <= max_pixel[0] - inset[0]
-                        && y1 <= max_pixel[1] - inset[1]
-                        && width <= upper[0]
-                        && height <= upper[1];
-                    if fits {
-                        hi = mid;
-                        chosen = Some((mid, width, height));
-                    } else {
-                        lo = mid;
-                    }
-                }
-                let Some((distance, width, height)) = chosen else { continue };
-                let area = width * height;
-                let candidate = (az as f64, el as f64, distance, area);
-                match best {
-                    None => best = Some(candidate),
-                    Some((_, _, _, prev_area)) if area > prev_area => best = Some(candidate),
-                    _ => {}
-                }
+        let mut lo = cadcraft_render3d::camera::MIN_DISTANCE;
+        let mut hi = 1_000_000.0;
+        for _ in 0..64 {
+            let mid = (lo + hi) * 0.5;
+            let orbit = cadcraft_render3d::camera::Orbit::new(centre, azimuth, elevation, mid, 45.0);
+            let projected = cadcraft_arch3d::camera::projected_bounds(&cadcraft_render3d::Camera::Orbit(orbit), &bounds, size);
+            let fits = projected[0] as f64 >= inset[0]
+                && projected[1] as f64 >= inset[1]
+                && projected[2] as f64 <= max_pixel[0] - inset[0]
+                && projected[3] as f64 <= max_pixel[1] - inset[1];
+            if fits {
+                hi = mid;
+            } else {
+                lo = mid;
             }
         }
-
-        let (azimuth, elevation, distance, _) = best.unwrap_or((215.0, 25.0, 1.0, 0.0));
+        let distance = hi;
         let orbit = cadcraft_render3d::camera::Orbit::new(centre, azimuth, elevation, distance.max(cadcraft_render3d::camera::MIN_DISTANCE), 45.0);
         self.full = None;
         self.orbit_target = Some(centre);
