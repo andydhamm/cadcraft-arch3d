@@ -97,7 +97,7 @@ impl Interactive for SoffitM {
                 Ok(Step::Continue)
             }
             SoffitWait::Options => match i {
-                Input::Enter => {
+                Input::Enter | Input::Text(ref t) if t.trim().is_empty() => {
                     let (first, second) = match (self.first, self.second) {
                         (Some(f), Some(s)) => (f, s),
                         _ => return Ok(Step::Continue),
