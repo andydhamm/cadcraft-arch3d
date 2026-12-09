@@ -1,6 +1,6 @@
 {
   "title": "Roofs",
-  "summary": "Build a hip roof with the automatic tool, adjust its pitch and overhang, and add a hand-placed roof plane.",
+  "summary": "Build a hip roof with the automatic tool, adjust its pitch and overhang, and add one hand-placed roof plane.",
   "reference": "Chief Architect X18 Reference Manual: Roofs (CHIEF-REFERENCE.md section 3, phase 4)",
   "start": "A new home plan with an 8m square house.",
   "steps": [
@@ -10,6 +10,9 @@
     {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
     {"run": "roomdetect", "setup": true},
     {"shot": "house", "caption": "The 8m square house with walls and rooms detected."},
+    {"label": "Roof Automatic", "say": "In the Roof and Ceilings group of the tool set, click **Roof Automatic**."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/session/running", "equals": "roofauto"}},
     {"run": "roofauto", "params": {"pitchRise": 6, "pitchRun": 12, "overhang": 0.5},
      "say": "Build a hip roof with the automatic roof command.",
      "gap": "The Roof Automatic tool has no interactive mode: clicking it only reports invalid parameters."},
@@ -22,9 +25,12 @@
     {"run": "arch.inspect", "params": {"roofs": true}},
     {"expect": {"at": "/reply/roofs", "len": 1}},
     {"shot": "roof-changed", "caption": "The roof with the new pitch and overhang."},
-    {"run": "roofplane", "params": {"points": [[10, 10], [14, 10]]},
-     "say": "Add a hand-placed roof plane.",
-     "gap": "The Roof Plane tool has no interactive mode: clicking it only reports invalid parameters."},
+    {"label": "Roof Plane", "say": "In the Roof and Ceilings group, click **Roof Plane**."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/session/running", "equals": "roofplane"}},
+    {"plan": [10, 10], "say": "Click in the plan to start the roof plane."},
+    {"plan": [14, 10], "say": "Click again to finish the roof plane."},
+    {"key": "Escape"},
     {"run": "arch.inspect", "params": {"roofs": true}},
     {"expect": {"at": "/reply/roofs", "len": 2}},
     {"shot": "roof-plane", "caption": "The house with the automatic roof and one hand-placed roof plane."}
