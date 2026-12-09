@@ -492,7 +492,7 @@ fn expect_step(steps: &[Value], at: &str, op: &str, want: &Value) -> Option<usiz
             && steps[i]
                 .get("expect")
                 .and_then(Value::as_object)
-                .map_or(false, |o| o.get("at").is_some_and(|a| a.as_str().unwrap_or_default() == at) && o.get(op).is_some_and(|v| *v == want))
+                .map_or(false, |o| o.get("at").is_some_and(|a| a.as_str().unwrap_or_default() == at) && o.get(op).is_some_and(|v| *v == *want))
     })
 }
 
@@ -529,7 +529,7 @@ fn section_01_makes_gable_roof_from_the_interface() {
     // a select `plan`, then the same point with `button: secondary`, then the label.
     let gable = label_step_indices(&steps, "Gable End");
     assert_eq!(gable.len(), 2, "need exactly two Gable End labels (east and west walls)");
-    for g in gable {
+    for &g in &gable {
         assert!(g >= 2, "a Gable End label needs the select and right-click steps before it");
         let right_click = &steps[g - 1];
         let select = &steps[g - 2];
@@ -611,4 +611,127 @@ fn point_helpers_survive_hostile_points() {
     assert_eq!(step_indices_at(&[], 8.0, 5.0), Vec::<usize>::new());
     let no_plan = vec![json!({"key": "Escape"}), json!({"label": "Door", "say": "click it"}), json!({"plan": null})];
     assert_eq!(step_indices_at(&no_plan, 8.0, 5.0), Vec::<usize>::new());
+}
+
+// ---------------------------------------------------------------------------
+// Hardening for p24-guide-01-by-clicking: hostile or degenerate sections, the
+// "expect checks the step before it" invariant, and the section format's
+// round-trip stability. The phase-24 tests above pin the section on disk;
+// these pin the helpers and rules around it against inputs the file itself
+// never carries.
+// ---------------------------------------------------------------------------
+
+/// Section 01 marks gable ends on the east and west walls: exactly two `Gable End`
+/// labels, each entered with a right-click at [16, 9] and [8, 9] (east first in the
+/// file), each preceded by a plain `plan` click at the same point.
+#[test]
+fn section_01_gable_ends_mark_the_east_and_west_walls() {
+    let steps = section_steps(&read_section_01().expect("read 01-first-floor-plan/section.json"));
+    let gable = label_step_indices(&steps, "Gable End");
+    assert_eq!(gable.len(), 2, "need exactly two Gable End labels (east and west walls)");
+    let mut right_clicks: Vec<(f64, f64)> = gable.iter().filter_map(|&g| step_point(&steps[g - 1])).collect();
+    assert_eq!(right_clicks.len(), 2, "each Gable End needs a right-click plan step at its wall point");
+    right_clicks.sort();
+    assert_eq!(right_clicks, vec![(8.0, 9.0), (16.0, 9.0)], "gable ends must be on the x = 8 and x = 16 walls, not {right_clicks:?}");
+    for &g in &gable {
+        assert_eq!(step_point(&steps[g - 2]), step_point(&steps[g - 1]), "select and right-click must be at the same wall point");
+        assert_eq!(step_kind(&steps[g - 2]), Some("plan".to_owned()), "the step before a right-click must be a select plan click");
+        assert!(steps[g - 2].get("button").is_none(), "the select click must have no button");
+    }
+}
+
+/// Every step shape the guide can hold must be readable without a panic: null or scalar
+/// steps, `plan` points that are null, too short, too long or carry NaN, keys and
+/// labels that are numbers, and `expect` values that are not objects.
+#[test]
+fn hostile_step_helpers_never_panic() {
+    let hostile: Vec<Value> = vec![
+        json!(null),
+        json!(-7),
+        json!("no kind"),
+        json!({}),
+        json!({"plan": null}),
+        json!({"plan": []}),
+        json!({"plan": [1]}),
+        json!({"plan": [1, "m"]}),
+        json!({"plan": [1.0, 2.0, 3.0]}),
+        json!({"plan": [f64::NAN, 5.0]}),
+        json!({"plan": [1e24, -1e24]}),
+        json!({"key": 7}),
+        json!({"key": null}),
+        json!({"label": 7}),
+        json!({"run": 7}),
+        json!({"control": 7}),
+        json!({"shot": 7}),
+        json!({"expect": null}),
+        json!({"expect": 3}),
+        json!({"expect": []}),
+        json!({"expect": {"at": null, "len": 1}}),
+        json!({"expect": {"len": 1}}),
+    ];
+    for st in &hostile {
+        let clone = st.clone();
+        let _ = step_kind(st);
+        let _ = step_point(st);
+        let _ = key_step_indices(&[clone.clone()], "Escape");
+        let _ = label_step_indices(&[clone.clone()], "Door");
+        let _ = run_step_indices(&[clone.clone()], "arch.inspect");
+        let _ = expect_step(&[clone.clone()], "/reply/n", "len", &json!(1));
+        assert!(step_indices_at(&[clone.clone()], 8.0, 5.0).is_empty(), "{st} must not match [8,5]");
+    }
+    // A NaN point reads back as NaN and a huge finite point reads back too: no panic,
+    // and each matches only its own index.
+    let nan = step_point(&json!({"plan": [f64::NAN, 5.0]}));
+    assert!(nan.map_or(false, |(x, y)| x.is_nan() && y == 5.0), "a NaN x must read back as NaN");
+    assert_eq!(step_point(&json!({"plan": [1e24, -1e24]})), Some((1e24, -1e24)));
+    let huge: Vec<Value> = vec![json!({"plan": [1e24, -1e24]}), json!({"plan": [8.0, 5.0]})];
+    assert_eq!(step_indices_at(&huge, 1e24, -1e24), vec![0], "a huge finite point must match its own index");
+    assert_eq!(step_indices_at(&huge, 8.0, 5.0), vec![1], "a normal point must not be swallowed by the huge one");
+    // A well-formed expect is still found by `expect_step`.
+    let good = json!({"expect": {"at": "/reply/n", "len": 4}});
+    assert_eq!(expect_step(&[good.clone()], "/reply/n", "len", &json!(4)), Some(0));
+    assert_eq!(expect_step(&[good.clone()], "/reply/n", "equals", &json!(4)), None);
+    assert_eq!(expect_step(&[good.clone()], "/reply/m", "len", &json!(4)), None);
+}
+
+/// An `expect` checks the step before it: as the first step of a section it is a rule
+/// break, and the break names the step. (Two consecutive expects after one ran step
+/// are fine, as `a_sound_section_breaks_no_rule` already pins.)
+#[test]
+fn an_expect_with_no_step_before_it_is_a_break() {
+    let mut s = sound();
+    let steps = s["steps"].as_array_mut().unwrap();
+    let mut moved = vec![steps.remove(7)];
+    moved.extend(steps);
+    s["steps"] = json!(moved);
+    let breaks = rule_breaks(&s).join("\n");
+    assert!(
+        breaks.contains("step 0: \"expect\" checks the step before it, and there is none"),
+        "expect as the first step must be a rule break: {breaks}"
+    );
+}
+
+/// Section 01 survives a JSON text round trip with the phase-24 invariants intact:
+/// no gap steps, the four-wall expect, the one-room expect, the two gable expects and
+/// the updated summary.
+#[test]
+fn section_01_json_round_trip_preserves_the_phase_24_invariants() {
+    let path = Path::new(SECTIONS).join("01-first-floor-plan").join("section.json");
+    let raw = std::fs::read_to_string(&path).expect("read section 01 text");
+    let again = serde_json::from_str::<Value>(&raw).expect("section 01 text reparses");
+    assert_eq!(again, read_section_01().expect("read section 01 parsed"), "a round trip changed the section");
+    let steps = section_steps(&again);
+    assert!(!steps.iter().any(|st| st.get("gap").is_some()), "a gap step must not survive the round trip");
+    assert!(expect_step(&steps, "/reply/walls", "len", &json!(4)).is_some(), "no expect of four walls");
+    assert!(expect_step(&steps, "/reply/rooms", "len", &json!(1)).is_some(), "no expect of one room");
+    assert!(expect_step(&steps, "/reply/walls/1/roof", "equals", &json!("gable")).is_some(), "no gable expect for wall 1");
+    assert!(expect_step(&steps, "/reply/walls/3/roof", "equals", &json!("gable")).is_some(), "no gable expect for wall 3");
+    let summary = text_of(&again, "summary");
+    assert!(
+        summary.len() >= 40 && summary.contains("click") && summary.contains("gable"),
+        "summary must name clicking and the gable roof: {summary}"
+    );
+    for name in ["room-detected", "gable-roof", "finished-house"] {
+        assert!(steps.iter().any(|st| step_kind(st) == Some("shot".to_owned()) && text_of(st, "shot") == name), "no shot {name}");
+    }
 }
