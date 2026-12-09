@@ -106,6 +106,8 @@ impl Interactive for SoffitM {
                     params.insert("rect".to_string(), json!([[first.x, first.y], [second.x, second.y]]));
                     if let Some(d) = self.depth {
                         params.insert("depth".to_string(), json!(d));
+                    } else if self.bottom.is_none() {
+                        params.insert("depth".to_string(), json!(0.3));
                     }
                     if let Some(b) = self.bottom {
                         params.insert("bottom".to_string(), json!(b));
