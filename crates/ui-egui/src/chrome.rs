@@ -379,21 +379,6 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
         let s = app.session.settings.clone();
         let anno_all = app.session.doc().is_ok_and(|d| d.anno_all_visible());
         use cadcraft_engine::snap::mode;
-        let mut selected_workspace = app.ui.workspace;
-        let mut workspace_switch = None;
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            egui::ComboBox::from_label(crate::i18n::t("Workspace")).selected_text(app.ui.workspace.name()).width(120.0).show_ui(ui, |ui| {
-                for kind in crate::workspaces::WorkspaceKind::ALL {
-                    if ui.selectable_value(&mut selected_workspace, kind, kind.name()).clicked() {
-                        workspace_switch = Some(kind);
-                    }
-                }
-            });
-        });
-        if let Some(kind) = switch_target(app.ui.workspace, workspace_switch) {
-            let _ = crate::workspaces::switch(app, kind);
-        }
-        let rx = r.right() - 8.0 - 120.0 - 8.0;
         let toggles: Vec<(Icon, bool, &str, &str)> = vec![
             (Icon::Grid, s.gridmode, "grid", "Grid (F7)"),
             (Icon::Snap, s.snapmode, "snap", "Snap Mode (F9)"),
@@ -408,11 +393,53 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
             (Icon::QuickProps, s.qpmode, "qpmode", "Quick Properties"),
             (Icon::Annotation, anno_all, "annovisible.toggle", "Annotation Visibility"),
             (Icon::Orbit, app.ui.show_three_d, "ui.show3d", "3D View"),
-            (Icon::Workspace, false, "ui.noop", "Workspace Switching"),
             (Icon::Gear, false, "ui.dialog.dsettings", "Drafting Settings"),
+            (Icon::Workspace, false, "ui.noop", "Workspace Switching"),
         ];
         let size = 20.0;
-        let rx = r.right() - 8.0 - toggles.len() as f32 * (size + 4.0);
+        // The switcher is reserved first at the right edge; the toggles fit to its left and the
+        // last ones in the list (lowest priority) are dropped when they do not fit. When even
+        // all of them would not fit beside the switcher's label, the label is hidden.
+        let mut items: Vec<(String, Rect)> = Vec::new();
+        let workspace_name = app.ui.workspace.name();
+        let workspace_label = crate::i18n::t("Workspace");
+        let text_w = p.layout_no_wrap(workspace_name.to_string(), crate::theme::body(), t.text).size().x;
+        let label_w = p.layout_no_wrap(workspace_label.to_string(), crate::theme::body(), t.text).size().x;
+        let combo_w = text_w + 34.0;
+        let full_w = combo_w + 8.0 + label_w + 8.0;
+        // The layout buttons, a minimal read-out and the scale list keep their room.
+        let toggles_left = r.left() + 8.0 + 44.0 + STATUS_READOUT_MIN + 90.0;
+        let right_edge = r.right() - 8.0;
+        let per = size + 4.0;
+        let room = |switcher_w: f32| (right_edge - switcher_w - 8.0 - toggles_left).max(0.0);
+        let (show_label, switcher_w) = if (room(full_w) / per) as usize >= toggles.len() { (true, full_w) } else { (false, combo_w + 8.0) };
+        let count = ((room(switcher_w) / per) as usize).min(toggles.len());
+        let toggles = &toggles[..count];
+        let switcher_rect = Rect::from_min_max(pos2((right_edge - switcher_w).max(r.left()), r.top()), pos2(right_edge, r.bottom()));
+        let mut selected_workspace = app.ui.workspace;
+        let mut workspace_switch = None;
+        let scope = ui.scope_builder(egui::UiBuilder::new().max_rect(switcher_rect).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+            let combo = if show_label { egui::ComboBox::from_label(workspace_label) } else { egui::ComboBox::from_id_salt("workspace_switcher") };
+            let out = combo.selected_text(workspace_name).width(combo_w).show_ui(ui, |ui| {
+                for kind in crate::workspaces::WorkspaceKind::ALL {
+                    if ui.selectable_value(&mut selected_workspace, kind, kind.name()).clicked() {
+                        workspace_switch = Some(kind);
+                    }
+                }
+            });
+            if !show_label {
+                out.response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, workspace_label));
+            }
+        });
+        items.push(("workspace".into(), scope.response.rect));
+        if let Some(kind) = switch_target(app.ui.workspace, workspace_switch) {
+            let _ = crate::workspaces::switch(app, kind);
+        }
+        let rx = right_edge - switcher_w - 8.0 - count as f32 * per;
+        for (i, &(_, _, cmd, _)) in toggles.iter().enumerate() {
+            let tx = rx + i as f32 * per;
+            items.push((cmd.to_string(), Rect::from_min_size(pos2(tx, r.center().y - size / 2.0), vec2(size, size))));
+        }
         // Coordinates, in the current UCS.
         let coord = app.canvas.cursor.map(|c| {
             let c = app.session.ucs_point(c);
@@ -427,7 +454,11 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
         // MODEL / PAPER (layouts only): toggles MSPACE and PSPACE like AutoCAD's status button.
         let mut coord_right = rx - 8.0;
         // The annotation scale list (model space).
+        let before_scale = coord_right;
         coord_right = annoscale::status(app, ui, coord_right, r.center().y);
+        if coord_right < before_scale {
+            items.push(("scale".into(), Rect::from_min_max(pos2(coord_right + 6.0, r.center().y - 9.0), pos2(before_scale, r.center().y + 9.0))));
+        }
         if matches!(app.session.layout_space(), cadcraft_doc::Space::Paper(_)) {
             let model = app.session.state().is_ok_and(|st| st.mspace.is_some());
             let label = if model { "MODEL" } else { "PAPER" };
@@ -554,10 +585,22 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
                 let text_x = if message.is_some() { left } else { coord_right - galley.size().x };
                 p.with_clip_rect(rect).galley(pos2(text_x, r.center().y - galley.size().y / 2.0), galley, color);
                 ui.interact(rect, ui.scope_id().with("status_readout"), Sense::hover()).on_hover_text(text);
+                items.push(("coordinates".into(), rect));
             }
         }
-        draw_status_toggles(app, ui, &p, t, &toggles, (r, rx, size));
+        draw_status_toggles(app, ui, &p, t, toggles, (r, rx, size));
+        STATUS_ITEMS.with(|cell| *cell.borrow_mut() = items);
     });
+}
+
+thread_local! {
+    /// The status bar's items as drawn in the last frame (id and window rect).
+    static STATUS_ITEMS: std::cell::RefCell<Vec<(String, Rect)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The status bar's items as drawn in the last frame, as `[x, y, w, h]` window rects.
+pub fn status_items() -> Vec<(String, [f32; 4])> {
+    STATUS_ITEMS.with(|cell| cell.borrow().iter().map(|(id, r)| (id.clone(), [r.min.x, r.min.y, r.width(), r.height()])).collect())
 }
 
 /// The Start page (no drawing open, or the Start tab).
@@ -777,6 +820,66 @@ mod tests {
         assert!(!label.is_empty(), "the workspace switcher label must be non-empty");
         for kind in crate::workspaces::WorkspaceKind::ALL {
             assert_ne!(label, kind.name(), "the label must not collide with a preset name");
+        }
+    }
+
+    fn status_harness(width: f32) -> egui_kittest::Harness<'static, CadApp> {
+        let mut app = CadApp::new(cadcraft_engine::Session::default(), crate::Services::default());
+        let _ = crate::workspaces::switch(&mut app, crate::workspaces::WorkspaceKind::HomeDesign);
+        let mut h =
+            egui_kittest::Harness::builder().with_size(egui::vec2(width, 900.0)).build_ui_state(|ui, app: &mut CadApp| status_bar(app, ui), app);
+        h.run_steps(4);
+        h
+    }
+
+    fn assert_status_fits(width: f32) {
+        let _h = status_harness(width);
+        let items = status_items();
+        assert!(items.iter().any(|(id, _)| id == "workspace"), "no switcher in {items:?}");
+        let rects: Vec<(String, Rect)> = items.iter().map(|(id, r)| (id.clone(), Rect::from_min_size(pos2(r[0], r[1]), vec2(r[2], r[3])))).collect();
+        let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 900.0));
+        for (id, r) in &rects {
+            assert!(window.contains_rect(*r), "{id} {r:?} leaves the window");
+        }
+        for (i, (a, ra)) in rects.iter().enumerate() {
+            for (b, rb) in &rects[i + 1..] {
+                assert!(!ra.intersects(*rb), "{a} {ra:?} overlaps {b} {rb:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn status_bar_items_do_not_overlap_at_1600() {
+        assert_status_fits(1600.0);
+    }
+
+    #[test]
+    fn status_bar_items_do_not_overlap_at_1280() {
+        assert_status_fits(1280.0);
+    }
+
+    #[test]
+    fn status_bar_reports_its_items() {
+        let h = status_harness(1600.0);
+        let view = crate::workspaces::view(h.state());
+        let bar = view.get("statusBar").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let ids: Vec<&str> = bar.iter().filter_map(|i| i.get("id").and_then(|v| v.as_str())).collect();
+        assert!(ids.contains(&"workspace") && ids.contains(&"grid"), "{ids:?}");
+        let mut unique = ids.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), ids.len(), "ids repeat: {ids:?}");
+    }
+
+    #[test]
+    fn workspace_switcher_stays_inside_the_window() {
+        use egui_kittest::kittest::Queryable;
+        for width in [1280.0, 1600.0] {
+            let h = status_harness(width);
+            let items = status_items();
+            let r = items.iter().find(|(id, _)| id == "workspace").map(|(_, r)| *r).unwrap_or([f32::NAN; 4]);
+            assert!(r[0] >= 0.0 && r[0] + r[2] <= width, "switcher {r:?} leaves a {width} window");
+            assert!(h.query_by_label("Workspace").is_some(), "the switcher is not reachable by its label");
         }
     }
 }

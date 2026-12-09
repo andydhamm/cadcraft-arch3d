@@ -1,0 +1,31 @@
+{
+  "title": "Stairs",
+  "summary": "With a second level in setup, draw a straight stair up from the ground floor with the Stair tool: click its start, answer the command line for direction and levels, then read the riser and tread the program worked out.",
+  "reference": "Chief Architect X18 Reference Manual: Stairs, Ramps and Landings (CHIEF-REFERENCE.md sections 3 phase 5 and 7.1)",
+  "start": "An 8 m square house with four exterior walls, and a second level stacked above the ground floor.",
+  "launch": "none",
+  "measurement": "metric",
+  "steps": [
+    {"run": "home.new", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"run": "level", "params": {"above": 0}, "setup": true},
+    {"run": "arch.inspect", "params": {"levels": true}},
+    {"expect": {"at": "/reply/levels", "minLen": 2}},
+    {"shot": "house-two-levels", "caption": "The square house on the ground floor, with a second level above it."},
+    {"label": "Stair", "say": "In the Stairs and Railings group of the tool set, click **Stair**. The command line now asks for the start of the stair."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/session/running", "equals": "stair"}},
+    {"plan": [9, 8], "say": "Click inside the house, near the west wall, where the bottom step goes. This is the start of the stair."},
+    {"plan": [14, 8], "say": "Click again toward the east wall to show where the stair should run."},
+    {"key": "Escape", "say": "Press Escape to leave the prompt: the typed answers for direction and levels are refused today, so the stair is made with the stair command below."},
+    {"run": "stair", "params": {"start": [9, 8], "direction": 0, "fromLevel": 0, "toLevel": 1}, "say": "The interface cannot finish the stair, so this step runs the stair command with the start, direction and the two levels.", "gap": "The Stair tool takes only its start point as a click; its command-line answers for direction and levels are sent as text and the command refuses them, so no stair can be finished from the interface."},
+    {"shot": "stair-drawn", "caption": "The stair drawn in the plan with its treads and the UP arrow."},
+    {"run": "arch.inspect", "params": {"stairs": true}},
+    {"expect": {"at": "/reply/stairs", "len": 1}},
+    {"expect": {"at": "/reply/stairs/0/risers", "min": 10}},
+    {"shot": "stair-numbers", "caption": "The stair is in place; its riser and tread are read from the list."}
+  ],
+  "notes": "Level is added in setup because the Level tool has no interactive mode. The Stair tool takes its start as a click, but the typed answers for direction and levels are refused (the direction reaches the command as text), so the stair itself is made with the stair command, marked as a gap."
+}

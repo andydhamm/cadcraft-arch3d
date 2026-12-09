@@ -144,6 +144,10 @@ impl Interactive for WallM {
                     return Ok(Step::Continue);
                 }
 
+                if self.is_near_first_point(pt) {
+                    return self.close_run(s);
+                }
+
                 if let Some(last) = self.base {
                     // We have a previous point, try to create a segment immediately.
                     self.commit_segment(s, last, pt)
@@ -179,24 +183,7 @@ impl Interactive for WallM {
                         self.num_target = Some(NumTarget::Height);
                         Ok(Step::Continue)
                     }
-                    "close" => {
-                        if self.committed >= 2 && self.pts.len() >= 2 {
-                            let first = self.pts[0];
-                            let last = self.base.unwrap_or(first);
-                            let dist = last.dist(first);
-                            if dist >= MIN_WALL_LENGTH {
-                                let step = self.commit_segment(s, last, first)?;
-                                if matches!(step, Step::Continue) {
-                                    return Ok(Step::Done);
-                                }
-                                return Ok(step);
-                            } else {
-                                return Ok(Step::Done);
-                            }
-                        } else {
-                            Ok(Step::Continue)
-                        }
-                    }
+                    "close" => self.close_run(s),
                     _ => Ok(Step::Continue),
                 }
             }
@@ -210,6 +197,43 @@ impl Interactive for WallM {
 }
 
 impl WallM {
+    fn closing_distance(&self) -> f64 {
+        let thickness = self.thickness.unwrap_or_else(|| if self.exterior { super::DEFAULT_EXT_THICKNESS } else { super::DEFAULT_INT_THICKNESS });
+        let run_thickness = if thickness.is_finite() && thickness > 0.0 {
+            thickness
+        } else if self.exterior {
+            super::DEFAULT_EXT_THICKNESS
+        } else {
+            super::DEFAULT_INT_THICKNESS
+        };
+        run_thickness.max(0.05)
+    }
+
+    fn is_near_first_point(&self, pt: Vec2) -> bool {
+        if self.committed < 2 || self.pts.is_empty() {
+            return false;
+        }
+        let first = self.pts[0];
+        pt.dist(first) <= self.closing_distance()
+    }
+
+    fn close_run(&mut self, s: &mut Session) -> Result<Step> {
+        if self.committed < 2 || self.pts.is_empty() {
+            return Ok(Step::Continue);
+        }
+        let first = self.pts[0];
+        let last = self.base.unwrap_or(first);
+        let dist = last.dist(first);
+        if dist >= MIN_WALL_LENGTH {
+            let step = self.commit_segment(s, last, first)?;
+            if matches!(step, Step::Continue) {
+                return Ok(Step::Done);
+            }
+            return Ok(step);
+        }
+        Ok(Step::Done)
+    }
+
     /// Build the JSON parameter object for a single wall segment.
     fn segment_params(&self, start: Vec2, end: Vec2) -> Value {
         let mut map = serde_json::Map::new();
@@ -1259,6 +1283,84 @@ mod tests {
         assert_eq!(d.arch.walls.len(), 3);
         assert_eq!(d.arch.walls[2].start, Vec2::new(4.0, 3.0));
         assert_eq!(d.arch.walls[2].end, Vec2::new(0.0, 0.0));
+    }
+
+    #[test]
+    fn wall_machine_pick_on_the_first_point_closes_the_run() {
+        for pt in [Vec2::new(8.0, 5.0), Vec2::new(8.0, 5.1)] {
+            let mut s = new_session_with_level();
+            s.start("wall").unwrap();
+            for p in [Vec2::new(8.0, 5.0), Vec2::new(16.0, 5.0), Vec2::new(16.0, 13.0), Vec2::new(8.0, 13.0)] {
+                s.input(Input::Point(p)).unwrap();
+            }
+            s.input(Input::Point(pt)).unwrap();
+            assert!(s.running.is_none(), "pick should finish the wall run");
+            let d = s.doc().unwrap();
+            assert_eq!(d.arch.walls.len(), 4);
+            assert_eq!(d.arch.walls[3].start, Vec2::new(8.0, 13.0));
+            assert_eq!(d.arch.walls[3].end, Vec2::new(8.0, 5.0));
+        }
+    }
+
+    #[test]
+    fn wall_machine_pick_near_the_first_point_closes_the_run() {
+        for pt in [Vec2::new(8.07, 5.06), Vec2::new(8.0, 5.1)] {
+            let mut s = new_session_with_level();
+            s.start("wall").unwrap();
+            for p in [Vec2::new(8.0, 5.0), Vec2::new(16.0, 5.0), Vec2::new(16.0, 13.0), Vec2::new(8.0, 13.0)] {
+                s.input(Input::Point(p)).unwrap();
+            }
+            s.input(Input::Point(pt)).unwrap();
+            assert!(s.running.is_none(), "near pick should finish the wall run");
+            let d = s.doc().unwrap();
+            assert_eq!(d.arch.walls.len(), 4);
+            assert_eq!(d.arch.walls[3].start, Vec2::new(8.0, 13.0));
+            assert_eq!(d.arch.walls[3].end, Vec2::new(8.0, 5.0));
+        }
+    }
+
+    #[test]
+    fn wall_machine_pick_on_the_first_point_with_one_segment_does_not_close() {
+        let mut s = new_session_with_level();
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(8.0, 5.0))).unwrap();
+        s.input(Input::Point(Vec2::new(8.1, 5.0))).unwrap();
+        s.input(Input::Point(Vec2::new(8.0, 5.1))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
+        assert!(s.running.is_some());
+    }
+
+    #[test]
+    fn wall_machine_closed_by_pick_equals_closed_param() {
+        let mut s = new_session_with_level();
+        s.start("wall").unwrap();
+        for p in [Vec2::new(8.0, 5.0), Vec2::new(16.0, 5.0), Vec2::new(16.0, 13.0), Vec2::new(8.0, 13.0)] {
+            s.input(Input::Point(p)).unwrap();
+        }
+        s.input(Input::Point(Vec2::new(8.0, 5.1))).unwrap();
+        let d = s.doc().unwrap();
+
+        let mut s2 = new_session_with_level();
+        s2.execute(
+            "wall",
+            &json!({
+                "points": [[8.0, 5.0], [16.0, 5.0], [16.0, 13.0], [8.0, 13.0]],
+                "thickness": 0.2,
+                "closed": true
+            }),
+        )
+        .unwrap();
+        let d2 = s2.doc().unwrap();
+
+        assert_eq!(d.arch.walls.len(), d2.arch.walls.len());
+        assert_eq!(d.arch.walls.len(), 4);
+        for i in 0..d.arch.walls.len() {
+            assert_eq!(d.arch.walls[i].start, d2.arch.walls[i].start);
+            assert_eq!(d.arch.walls[i].end, d2.arch.walls[i].end);
+        }
+        assert_eq!(d.arch.walls[3].start, Vec2::new(8.0, 13.0));
+        assert_eq!(d.arch.walls[3].end, Vec2::new(8.0, 5.0));
+        assert!(s.running.is_none());
     }
 
     #[test]
