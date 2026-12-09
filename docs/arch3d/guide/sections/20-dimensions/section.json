@@ -28,6 +28,9 @@
     {"expect": {"at": "/reply/autoDims", "minLen": 1}},
     {"shot": "auto-dims", "caption": "Automatic exterior dimensions added to the plan."},
 
+    {"label": "New Plan View", "say": "Click **New Plan View** to see the plan view options."},
+    {"key": "Escape"},
+
     {"label": "Drive Dimension", "say": "Click **Drive Dimension** to select a dimension to change."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "exists": false}},
