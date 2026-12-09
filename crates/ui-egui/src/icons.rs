@@ -211,6 +211,7 @@ pub enum Icon {
     ArchSun,
     ArchSunStudy,
     ArchLadder,
+    ArchPaint,
 }
 
 struct Pen<'a> {

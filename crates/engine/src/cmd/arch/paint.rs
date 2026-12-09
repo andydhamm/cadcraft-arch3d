@@ -638,15 +638,16 @@ fn nearest_wall_face(model: &ArchModel, pt: Vec2, reach: f64) -> Option<(cadcraf
         let p0 = w.start;
         let p1 = w.end;
         let d = p1 - p0;
-        let len_sq = d.len_sq();
+        let len = d.len();
+        let len_sq = len * len;
         if len_sq < 1e-12 {
             continue;
         }
         // Project pt onto segment
         let t = ((pt - p0).dot(d) / len_sq).clamp(0.0, 1.0);
         let proj = p0 + d * t;
-        let dist_sq = (pt - proj).len_sq();
-        if dist_sq > reach * reach {
+        let dist = (pt - proj).len();
+        if dist > reach {
             continue;
         }
         // Determine side. Left is +normal, Right is -normal relative to direction p0->p1.
@@ -656,7 +657,6 @@ fn nearest_wall_face(model: &ArchModel, pt: Vec2, reach: f64) -> Option<(cadcraf
         let dot = vec_to_pt.dot(normal);
         let side = if dot >= 0.0 { "left" } else { "right" };
 
-        let dist = dist_sq.sqrt();
         if best.is_none() || dist < best.unwrap().0 {
             best = Some((dist, w.id, side));
         }
