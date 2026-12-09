@@ -1,0 +1,21 @@
+{
+  "title": "Plants and site objects",
+  "summary": "With a lot of terrain under the house, place three plants around it with the Plant tool and see them in the plan and in the 3D view.",
+  "reference": "Chief Architect X18 Reference Manual: Plants and Sprinklers; Roads, Driveways and Sidewalks (CHIEF-REFERENCE.md brief phase 9)",
+  "start": "A new plan with an 8 m square house of four exterior walls (inside 8.1 to 15.9 m east-west and 5.1 to 12.9 m north-south) on a flat lot of terrain 20 m by 16 m.",
+  "measurement": "metric",
+  "steps": [
+    {"run": "home.new", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"run": "terrain", "params": {"boundary": [[2,0],[22,0],[22,16],[2,16]], "elevation": 0}, "setup": true},
+    {"shot": "house-on-terrain", "caption": "The house on its lot, before any plants."},
+    {"scroll": [128, 600], "lines": -30, "say": "Scroll the tool set down to the **Site and Terrain** group."},
+    {"label": "Plant", "say": "In the Site and Terrain group, click **Plant**."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/session/running", "equals": "plant"}},
+    {"shot": "plant-tool", "caption": "The Plant tool after the click."}
+  ],
+  "notes": "Draft."
+}
