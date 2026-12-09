@@ -1,7 +1,7 @@
 //! The `roofauto` command: generate automatic roofs from walls.
 
 use crate::cmd::{CommandSpec, bad, f64_or, str_param};
-use crate::{EngineError, Result, Session};
+use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 use cadcraft_arch::roof::{build_roof, top_level};
 use cadcraft_doc::{
     Drawing,
@@ -11,12 +11,138 @@ use serde_json::{Value, json};
 
 /// Command specs for the roofauto module.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new("roofauto", "Roof Automatic", run_roofauto).menu(&["Architecture", "Roof and Ceilings", "Roof", "Automatic"]).alias(&["ra"]).params(
-        "{pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, level?, walls?: [{wall, directive, pitch?, overhang?, eaveHeight?}]}",
-    ),
+    vec![CommandSpec::new("roofauto", "Roof Automatic", run_roofauto)
+        .menu(&["Architecture", "Roof and Ceilings", "Roof", "Automatic"])
+        .alias(&["ra"])
+        .params("{pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, level?, walls?: [{wall, directive, pitch?, overhang?, eaveHeight?}]}")
+        .interactive(|_| Ok(Box::new(RoofAutoM::default()))),
     CommandSpec::new("wall.gable", "Gable End", run_wall_gable)
         .menu(&["Architecture", "Roof and Ceilings", "Gable End"])
         .params("{wall: \"w1\", gable: bool}")]
+}
+
+/// Interactive `roofauto` machine. With no automatic roof on the top level the click builds one at
+/// once with the stored defaults and finishes in `begin`; with one, it offers `Pitch` and
+/// `Overhang` (each a typed value, default the current one) and Enter rebuilds.
+#[derive(Default)]
+pub struct RoofAutoM {
+    /// Pitch rise per 12 of run, once typed.
+    rise: Option<f64>,
+    overhang: Option<f64>,
+    /// The option waiting for its typed value.
+    asking: Option<Ask>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ask {
+    Pitch,
+    Overhang,
+}
+
+/// The automatic roof on the level a click builds on, if any.
+fn existing_auto(s: &Session) -> Option<Roof> {
+    let d = s.doc().ok()?;
+    let level = top_level(&d.arch);
+    d.arch.roofs.iter().find(|r| r.level == level && !r.manual).cloned()
+}
+
+/// An engine refusal as a re-prompt message (no `invalid parameters for` lead).
+fn retry(e: EngineError) -> EngineError {
+    match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    }
+}
+
+/// The one line logged for a finished build.
+fn made_line(r: &Value, pitch: &str) -> String {
+    if r.get("handEdited").and_then(Value::as_bool) == Some(true) {
+        return "Roof left as it is: it was edited by hand.".to_string();
+    }
+    let planes = r.get("planes").and_then(Value::as_u64).unwrap_or(0);
+    format!("Roof Automatic made {planes} roof planes at pitch {pitch}.")
+}
+
+/// Rise per 12 of run for a roof.
+fn rise_per_12(r: &Roof) -> f64 {
+    if r.pitch_run.is_finite() && r.pitch_run > 0.0 { r.pitch_rise * 12.0 / r.pitch_run } else { 6.0 }
+}
+
+impl Interactive for RoofAutoM {
+    fn name(&self) -> &'static str {
+        "roofauto"
+    }
+
+    fn begin(&mut self, s: &mut Session) -> Result<Step> {
+        if existing_auto(s).is_some() {
+            return Ok(Step::Continue);
+        }
+        let r = s.execute("roofauto", &json!({})).map_err(retry)?;
+        let line = made_line(&r, "6:12");
+        s.echo(line);
+        Ok(Step::Done)
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        let cur = existing_auto(s).unwrap_or_default();
+        match self.asking {
+            Some(Ask::Pitch) => Prompt::new(format!("Enter pitch rise per 12 of run <{}>:", self.rise.unwrap_or(rise_per_12(&cur))), Accept::TEXT),
+            Some(Ask::Overhang) => Prompt::new(format!("Enter overhang <{}>:", self.overhang.unwrap_or(cur.overhang)), Accept::TEXT),
+            None => Prompt::new("Press Enter to rebuild the roof or [Pitch/Overhang]:", Accept::TEXT).kw(&["Pitch", "Overhang"]),
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Keyword(k) | Input::Text(k) if self.asking.is_none() && !k.trim().is_empty() => {
+                match k.trim().to_ascii_lowercase().as_str() {
+                    "pitch" | "p" => self.asking = Some(Ask::Pitch),
+                    "overhang" | "o" => self.asking = Some(Ask::Overhang),
+                    _ => return Err(EngineError::Other("Choose Pitch or Overhang, or press Enter.".into())),
+                }
+                Ok(Step::Continue)
+            }
+            Input::Text(t) if self.asking.is_some() => {
+                let ask = self.asking;
+                let v = t.trim();
+                if v.is_empty() {
+                    self.asking = None;
+                    return Ok(Step::Continue);
+                }
+                let Some(n) = v.parse::<f64>().ok().filter(|n| n.is_finite()) else {
+                    return Err(EngineError::Other("Enter a number.".into()));
+                };
+                self.asking = None;
+                match ask {
+                    Some(Ask::Pitch) => self.rise = Some(n),
+                    _ => self.overhang = Some(n),
+                }
+                Ok(Step::Continue)
+            }
+            Input::Enter | Input::Text(_) | Input::Keyword(_) => {
+                if self.asking.take().is_some() {
+                    return Ok(Step::Continue);
+                }
+                let cur = existing_auto(s).unwrap_or_default();
+                let run = if cur.pitch_run.is_finite() && cur.pitch_run > 0.0 { cur.pitch_run } else { 12.0 };
+                let rise12 = self.rise.unwrap_or(rise_per_12(&cur));
+                let params = json!({
+                    "pitchRise": rise12 * run / 12.0,
+                    "pitchRun": run,
+                    "overhang": self.overhang.unwrap_or(cur.overhang),
+                    "thickness": cur.thickness,
+                    "fascia": cur.fascia,
+                    "soffit": cur.soffit,
+                });
+                let r = s.execute("roofauto", &params).map_err(retry)?;
+                let line = made_line(&r, &format!("{rise12}:12"));
+                s.echo(line);
+                Ok(Step::Done)
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
 }
 
 /// Run `wall.gable`: set one wall's roof directive and rebuild the automatic roofs with it.
@@ -254,6 +380,39 @@ mod tests {
 
     fn wall_ids(s: &Session) -> Vec<String> {
         s.doc().unwrap().arch.walls.iter().map(|w| cadcraft_doc::arch::wall_label(w.id)).collect()
+    }
+
+    #[test]
+    fn roofauto_tool_builds_at_once_with_defaults() {
+        let mut s = rect_session();
+        s.start("roofauto").unwrap();
+        assert!(s.current_prompt().is_none(), "tool must not be left running");
+        assert_eq!(s.doc().unwrap().arch.roofs.len(), 1);
+        assert!(!s.doc().unwrap().arch.roofs[0].planes.is_empty());
+        // The JSON form is still refused for bad parameters.
+        assert!(s.execute("roofauto", &json!({"pitchRun": 0.0})).is_err());
+    }
+
+    #[test]
+    fn roofauto_tool_on_an_existing_roof_offers_pitch_and_overhang() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+        s.start("roofauto").unwrap();
+        let p = s.current_prompt().expect("running");
+        assert!(p.keywords.iter().any(|k| k == "Pitch") && p.keywords.iter().any(|k| k == "Overhang"));
+        s.input(Input::Keyword("Overhang".into())).unwrap();
+        s.input(Input::Text("0.5".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert!((s.doc().unwrap().arch.roofs[0].overhang - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn roofauto_tool_logs_what_it_made() {
+        let mut s = rect_session();
+        let mark = s.log_mark();
+        s.start("roofauto").unwrap();
+        assert!(s.log_since(mark).iter().any(|l| l.contains("roof planes") && l.contains("pitch")), "{:?}", s.log_since(mark));
     }
 
     #[test]
