@@ -260,6 +260,7 @@ pub fn view(app: &CadApp) -> Value {
         "panels": panels,
         "view3d": {"revision": revision, "docRevision": doc_revision},
         "levels": levels,
+        "statusBar": crate::chrome::status_items().into_iter().map(|(id, r)| json!({"id": id, "rect": r})).collect::<Vec<_>>(),
         "planViews": plan_views,
         "selection": {"plan": app.pane3d.selection_ids(&selection), "view3d": app.pane3d.selection_ids(&selection)},
     })
