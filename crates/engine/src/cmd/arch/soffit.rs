@@ -97,7 +97,26 @@ impl Interactive for SoffitM {
                 Ok(Step::Continue)
             }
             SoffitWait::Options => match i {
-                Input::Enter | Input::Text(ref t) if t.trim().is_empty() => {
+                Input::Enter => {
+                    let (first, second) = match (self.first, self.second) {
+                        (Some(f), Some(s)) => (f, s),
+                        _ => return Ok(Step::Continue),
+                    };
+                    let mut params = Map::new();
+                    params.insert("rect".to_string(), json!([[first.x, first.y], [second.x, second.y]]));
+                    if let Some(d) = self.depth {
+                        params.insert("depth".to_string(), json!(d));
+                    } else if self.bottom.is_none() {
+                        params.insert("depth".to_string(), json!(0.3));
+                    }
+                    if let Some(b) = self.bottom {
+                        params.insert("bottom".to_string(), json!(b));
+                    }
+                    let params = Value::Object(params);
+                    run_soffit(s, &params)?;
+                    Ok(Step::Done)
+                }
+                Input::Text(ref t) if t.trim().is_empty() => {
                     let (first, second) = match (self.first, self.second) {
                         (Some(f), Some(s)) => (f, s),
                         _ => return Ok(Step::Continue),
