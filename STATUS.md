@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-09 15:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 15:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 24 of 24: The first plan, fixed, and a scripted user guide — 44 of 45 segments merged · 4 of 5 acceptance checks**
 
@@ -34,15 +34,15 @@ Updated 2026-12-09 15:15 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 4 / 5 | 9.8 h so far · expected done Dec 09 15:26–Dec 09 18:30 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | building | 4 / 5 | 10.1 h so far · expected done Dec 09 15:41–Dec 09 18:50 UTC |
 
 ## Phase 24 segments
 
-44 merged, 1 abandoned, 1 working
+44 merged, 1 abandoned, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p24y-guide-15-materials-and-finishes` | Guide section 15: Materials and finishes (redo: the section was never written) | working | claude-sonnet-c |
+| `p24y-guide-15-materials-and-finishes` | Guide section 15: Materials and finishes (redo: the section was never written) | merging | claude-sonnet-c |
 
 ## Recent merges
 
@@ -65,17 +65,17 @@ Updated 2026-12-09 15:15 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1574 |
-| bonsai-b | bonsai2-27b | agent | 1509 |
+| bonsai-a | bonsai2-27b | agent | 1575 |
+| bonsai-b | bonsai2-27b | idle | 1510 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 216 |
 | claude-sonnet-b | sonnet | idle | 216 |
-| claude-sonnet-c | sonnet | agent | 144 |
+| claude-sonnet-c | sonnet | idle | 145 |
 | claude-sonnet-d | sonnet | idle | 151 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1570 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | agent | 149 |
+| mai-flash | mai-code-1.1-flash | gate | 149 |
 | mai-flash-b | mai-code-1.1-flash | idle | 109 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 187 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1403 |
