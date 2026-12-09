@@ -567,13 +567,15 @@ impl Interactive for PaintMaterialTool {
                     // Find nearest wall face within a reasonable reach (e.g. 1.0m)
                     if let Some((wall_id, side)) = nearest_wall_face(model, pt, 1.0) {
                         let target = format!("wall/w{}/{}", wall_id.0, side);
-                        // Run the command
-                        let params = json!({
-                            "material": material,
-                            "target": target,
-                            "scope": self.scope
-                        });
-                        if let Err(e) = s.execute("paint.material", &params) {
+                        // Run the command directly to avoid session state issues
+                        if let Err(e) = run_material(
+                            s,
+                            &json!({
+                                "material": material,
+                                "target": target,
+                                "scope": self.scope
+                            }),
+                        ) {
                             self.last_error = Some(strip_invalid_params(&e.to_string()));
                         }
                         return Ok(Step::Continue);
@@ -605,12 +607,14 @@ impl Interactive for PaintMaterialTool {
                 // The prompt says "Click a wall... or [Scope]".
                 // If it's not a scope keyword, treat it as a surface key target.
                 let material = self.material.clone().unwrap();
-                let params = json!({
-                    "material": material,
-                    "target": t,
-                    "scope": self.scope
-                });
-                if let Err(e) = s.execute("paint.material", &params) {
+                if let Err(e) = run_material(
+                    s,
+                    &json!({
+                        "material": material,
+                        "target": t,
+                        "scope": self.scope
+                    }),
+                ) {
                     self.last_error = Some(strip_invalid_params(&e.to_string()));
                 }
                 return Ok(Step::Continue);
