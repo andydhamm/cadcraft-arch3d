@@ -502,6 +502,82 @@ mod tests {
         assert!((d.arch.roofs[0].pitch_rise - 6.0).abs() < 1e-9);
     }
 
+    /// The tool builds at once and logs what it made: the plane count and the pitch
+    /// of the 6:12 default roof. The command is not left running.
+    #[test]
+    fn roofauto_tool_logs_what_it_made() {
+        let mut s = rect_session();
+        s.start("roofauto").unwrap();
+        assert!(s.current_prompt().is_none(), "tool must not be left running");
+        assert!(s.doc().unwrap().arch.roofs.len() >= 1, "no roof was built");
+        let output = s.output().join("\n");
+        assert!(output.contains("Roof Automatic made"), "no log line produced: {output}");
+        assert!(output.contains("4 roof planes"), "wrong plane count in log: {output}");
+        assert!(output.contains("6:12"), "wrong pitch in log: {output}");
+    }
+
+    /// When an existing automatic roof has been marked hand-edited, pressing Enter at
+    /// the prompt reports that it was left alone, and the roof is unchanged.
+    #[test]
+    fn roofauto_tool_on_hand_edited_roof_reports_hand_edited() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+
+        // Mark the roof hand-edited
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.roofs[0].hand_edited = true;
+            d.touch_arch();
+        }
+
+        s.start("roofauto").unwrap();
+        assert!(s.current_prompt().is_some(), "tool should be at the prompt");
+
+        // Enter attempts a rebuild; the hand-edited roof is left alone
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none(), "Enter must finish the tool");
+
+        let output = s.output().join("\n");
+        assert!(output.contains("edited by hand"), "hand-edited message not in log: {output}");
+
+        // The roof is unchanged
+        assert!((s.doc().unwrap().arch.roofs[0].pitch_rise - 6.0).abs() < 1e-9);
+        assert_eq!(s.doc().unwrap().arch.roofs[0].planes.len(), 4);
+    }
+
+    /// With no exterior walls the roof cannot be built; the tool fails gracefully
+    /// without leaving a partial roof or staying running.
+    #[test]
+    fn roofauto_tool_on_empty_model_fails_gracefully() {
+        let mut s = new_session_with_level();
+
+        let _ = s.start("roofauto");
+        assert!(s.current_prompt().is_none(), "tool should not be left running after a failed build");
+        assert_eq!(s.doc().unwrap().arch.roofs.len(), 0, "no roof should be built from an empty model");
+    }
+
+    /// Typing "nan" as a pitch value is rejected (NaN is not finite) and the tool
+    /// re-prompts; a subsequent valid value still rebuilds correctly.
+    #[test]
+    fn roofauto_tool_nan_pitch_input_reprompts() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+
+        s.start("roofauto").unwrap();
+        assert!(s.current_prompt().is_some(), "tool should be at the prompt");
+
+        s.input(Input::Keyword("Pitch".into())).unwrap();
+        s.input(Input::Text("nan".into())).unwrap();
+        assert!(s.current_prompt().is_some(), "NaN input must re-prompt, not end the tool");
+
+        // Retry with a valid value
+        s.input(Input::Text("4".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none(), "Enter must finish the tool");
+        let rise = s.doc().unwrap().arch.roofs[0].pitch_rise;
+        assert!((rise - 4.0).abs() < 1e-9, "pitch after nan retry: {rise}");
+    }
+
     #[test]
     fn wall_gable_sets_and_clears_the_directive() {
         let mut s = rect_session();
