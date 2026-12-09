@@ -685,6 +685,9 @@ impl Pane3d {
     pub fn model_rect(&self) -> Option<egui::Rect> {
         let rect = self.last_rect?;
         let scene = self.scene.as_ref()?;
+        if !self.has_content {
+            return None;
+        }
         let ppp = if self.ppp.is_finite() && self.ppp > 0.0 { self.ppp } else { 1.0 };
         let size = ((rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32);
         let bounds = cadcraft_arch3d::camera::projected_scene_bounds(&self.camera(), scene, size);
@@ -1147,6 +1150,7 @@ impl Pane3d {
             self.filter_key = 0;
             self.mesh_count = 0;
             self.has_content = false;
+            self.auto_fit = true;
         }
         self.sync(revision, model)
     }
@@ -5744,5 +5748,134 @@ mod tests {
         h.get_by_label("More").click();
         h.run();
         assert!(h.query_by_label("Orbit").is_some(), "Orbit visible during walk-through");
+    }
+
+    /// Switching to a new document restores `auto_fit` even when the user had moved
+    /// the camera in the previous document. Without the fix, a user-moved camera in
+    /// doc A would prevent doc B's scene from being framed.
+    #[test]
+    fn sync_doc_restores_auto_fit_for_new_document() {
+        let arch = house();
+        let mut pane = Pane3d::new();
+        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        assert!(pane.sync_doc(1, 1, Some(&arch)), "first doc builds");
+        assert!(pane.auto_fit(), "a fresh pane starts auto-fit");
+        // Simulate the user moving the camera, which disables auto-fit.
+        orbit_by_drag(&mut pane, 100.0, 50.0, 0.01);
+        assert!(!pane.auto_fit(), "user motion ends auto-fit");
+        // Switch to a different document with a scene: the scene becomes empty,
+        // so auto_fit must be re-enabled and the new scene framed.
+        assert!(pane.sync_doc(2, 1, Some(&arch)), "second doc builds");
+        assert!(pane.auto_fit(), "a new document re-enables auto-fit");
+        assert!(pane.scene().is_some(), "the second doc has a scene");
+        assert!(pane.has_content, "the second doc has content");
+        assert!(
+            pane.scene().map_or(false, |s| { s.bounds.min.iter().all(|v| v.is_finite()) && s.bounds.max.iter().all(|v| v.is_finite()) }),
+            "scene bounds finite"
+        );
+    }
+
+    /// Auto-fit frames from the south-west: the spec pins azimuth 215\u00b0 and
+    /// elevation 25\u00b0; nothing else in the suite asserts those exact values.
+    #[test]
+    fn auto_fit_uses_specified_azimuth_elevation() {
+        let mut pane = Pane3d::new();
+        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        let arch = single_wall();
+        assert!(pane.sync(1, Some(&arch)), "scene builds");
+        assert!(pane.auto_fit(), "a fresh build is auto-fit");
+        let expected_azimuth = 215.0_f64.to_radians();
+        let expected_elevation = 25.0_f64.to_radians();
+        assert!(
+            (pane.orbit.azimuth - expected_azimuth).abs() < 1e-9,
+            "auto-fit azimuth must be 215\u{00b0}: {} vs {}",
+            pane.orbit.azimuth,
+            expected_azimuth
+        );
+        assert!(
+            (pane.orbit.elevation - expected_elevation).abs() < 1e-9,
+            "auto-fit elevation must be 25\u{00b0}: {} vs {}",
+            pane.orbit.elevation,
+            expected_elevation
+        );
+    }
+
+    /// Hostile input: a wall placed at 10\u00d710\u00b2 metres out must still produce a finite
+    /// auto-fit distance (the binary search clamps at 1 000 000, never overflows).
+    #[test]
+    fn huge_coords_auto_fit_stays_finite() {
+        let mut arch = cadcraft_doc::ArchModel::default();
+        arch.push_wall(cadcraft_doc::Wall {
+            start: cadcraft_geom::Vec2::new(1e15, 0.0),
+            end: cadcraft_geom::Vec2::new(1e15 + 10.0, 0.0),
+            thickness: 0.2,
+            height: 2.7,
+            ..Default::default()
+        });
+        let mut pane = Pane3d::new();
+        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        assert!(pane.sync(1, Some(&arch)), "huge-coordinate scene builds");
+        assert!(pane.auto_fit(), "auto-fit ran for the huge scene");
+        assert!(pane.orbit.distance.is_finite(), "distance must be finite: {:?}", pane.orbit.distance);
+        assert!(pane.orbit.azimuth.is_finite() && pane.orbit.elevation.is_finite(), "azimuth/elevation must be finite");
+        assert!(pane.orbit.distance >= cadcraft_render3d::camera::MIN_DISTANCE, "distance must be at least MIN_DISTANCE");
+    }
+
+    /// Spec: "the flag turns true again only when the scene becomes empty."
+    /// After a manual camera move disables auto-fit, clearing all content
+    /// must re-enable it before the next build.
+    #[test]
+    fn empty_model_restores_auto_fit() {
+        let arch = house();
+        let mut pane = Pane3d::new();
+        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        assert!(pane.sync_doc(1, 1, Some(&arch)), "initial build");
+        orbit_by_drag(&mut pane, 100.0, 50.0, 0.01);
+        assert!(!pane.auto_fit(), "manual move ends auto-fit");
+        let empty = cadcraft_doc::ArchModel::default();
+        assert!(pane.sync_doc(1, 2, Some(&empty)), "empty model sync");
+        assert!(pane.auto_fit(), "auto-fit restored when the scene becomes empty");
+        assert!(!pane.has_content, "empty model has no content");
+        // The next build must auto-fit from scratch (not resume the user's old view).
+        assert!(pane.sync_doc(1, 3, Some(&arch)), "restore house");
+        assert!(pane.auto_fit(), "auto-fit still holds for the next scene");
+        assert!(pane.scene().is_some() && pane.has_content, "house rebuilt");
+    }
+
+    /// `model_rect` is `None` when there is no scene at all, or when the scene
+    /// exists but has no content (e.g. cutaway hides every wall). The spec pins
+    /// `modelRect` to `null` for an empty scene.
+    #[test]
+    fn model_rect_none_for_empty_scene() {
+        // No scene, no rect set: definitely `None`.
+        let mut pane = Pane3d::new();
+        assert!(pane.model_rect().is_none(), "model_rect None with no scene");
+
+        // Scene exists but `has_content` is false (e.g. cutaway hid everything).
+        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        pane.scene = Some(Arc::new(cadcraft_render3d::Scene3d::default()));
+        pane.has_content = false;
+        assert!(pane.model_rect().is_none(), "model_rect None when has_content=false");
+    }
+
+    /// `auto_fit_scene` must survive a zero-size (degenerate) bounds without panicking
+    /// or producing a NaN distance. A scene with no geometry has empty bounds; the
+    /// binary search should still converge to a finite, clamped distance.
+    #[test]
+    fn auto_fit_scene_zero_size_bounds_does_not_panic() {
+        let mut pane = Pane3d::new();
+        pane.last_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        let empty_bounds = cadcraft_arch3d::Bounds3::empty();
+        pane.auto_fit = true;
+        pane.auto_fit_scene(empty_bounds);
+        let cam = pane.camera();
+        let o = match cam {
+            cadcraft_render3d::Camera::Orbit(o) => o,
+            _ => panic!("expected orbit from a zero-size bounds, got {:?}", cam),
+        };
+        assert!(o.distance.is_finite(), "distance must be finite for empty bounds");
+        assert!(o.distance >= cadcraft_render3d::camera::MIN_DISTANCE, "distance must be at least MIN_DISTANCE: {:?}", o.distance);
+        assert!(o.azimuth.is_finite() && o.elevation.is_finite(), "azimuth and elevation finite for empty bounds");
+        assert!(o.target.is_finite(), "target must be finite for empty bounds: {:?}", o.target);
     }
 }
