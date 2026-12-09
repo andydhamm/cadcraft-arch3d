@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-09 15:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 15:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 24 of 24: The first plan, fixed, and a scripted user guide — 44 of 45 segments merged · 4 of 5 acceptance checks**
 
-15,473 workspace tests passing at the last merge · 1663 segments merged in all · 0 of 15 seats working
+15,479 workspace tests passing at the last merge · 1664 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -34,7 +34,7 @@ Updated 2026-12-09 15:30 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 4 / 5 | 10.1 h so far · expected done Dec 09 15:41–Dec 09 18:50 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | building | 4 / 5 | 10.3 h so far · expected done Dec 09 15:56–Dec 09 19:10 UTC |
 
 ## Phase 24 segments
 
@@ -48,6 +48,7 @@ Updated 2026-12-09 15:30 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 09 15:37 | `harden-p24-view3d-first-fit` | merged | 15,479 pass | bonsai-b |
 | Dec 09 15:03 | `p24x-view3d-fit-frames-the-new-scene` | merged | 15,473 pass | mai-flash-b |
 | Dec 09 14:25 | `harden-p24-guide-01-by-clicking` | merged | 15,470 pass | bonsai-b |
 | Dec 09 14:25 | `p24x-guide-11-decks-and-railings` | merged | 15,470 pass | mai-flash-esc |
@@ -59,13 +60,12 @@ Updated 2026-12-09 15:30 UTC. This page and the card in the README are regenerat
 | Dec 09 12:10 | `harden-p24-view3d-controls-rows` | merged | 15,445 pass | bonsai-b |
 | Dec 09 11:55 | `p24-guide-01-by-clicking` | merged | 15,439 pass | mai-flash-b |
 | Dec 09 11:34 | `harden-p24-wall-gable-ui` | merged | 15,438 pass | tturbo-mac2 |
-| Dec 09 11:03 | `harden-p24-wall-gable-command` | merged | 15,431 pass | darwin-ws3 |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1575 |
+| bonsai-a | bonsai2-27b | agent | 1576 |
 | bonsai-b | bonsai2-27b | idle | 1510 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
@@ -75,8 +75,8 @@ Updated 2026-12-09 15:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-d | sonnet | idle | 151 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1570 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | gate | 149 |
+| mai-flash | mai-code-1.1-flash | held | 150 |
 | mai-flash-b | mai-code-1.1-flash | idle | 109 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 187 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1403 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1403 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 823 |
