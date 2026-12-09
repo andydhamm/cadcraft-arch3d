@@ -1420,10 +1420,45 @@ fn press_at(app: &mut CadApp, xf: &Xf, ctx: &egui::Context, pos: Pos2, mods: egu
         if let Err(e) = result {
             app.session.echo(e.to_string());
         }
+    } else if !had_window && arch_click(app, raw, mods.shift) {
+        // An arch object took the click.
     } else if let Err(e) = app.session.idle_click(raw, mods.shift) {
         app.session.echo(e.to_string());
     }
     !had_window && app.session.pending_window.is_some()
+}
+
+/// An idle click at `raw` on an arch object (a proxy, never found by the entity pick): selects it
+/// as a 3D pick does, with an entity's Shift and PICKADD rules. An entity under the click wins.
+/// A click on nothing drops the arch objects from the selection (the window it opens does the
+/// rest). Returns whether the click was used up.
+fn arch_click(app: &mut CadApp, raw: Vec2, shift: bool) -> bool {
+    let ap = app.session.pixel_size() * app.session.settings.pickbox.max(1.0) * 1.5;
+    let Ok(doc) = app.session.doc() else { return false };
+    if cadcraft_engine::select::pick_in(doc, &app.session.space(), app.session.viewport_frozen(), raw, ap).is_some() {
+        return false;
+    }
+    let hit = press::arch_pick(&doc.arch, raw, ap);
+    let mut sel = app.session.selection();
+    let Some(h) = hit else {
+        if !shift && sel.iter().any(|&h| cadcraft_doc::arch::is_arch_handle(h)) {
+            sel.retain(|&h| !cadcraft_doc::arch::is_arch_handle(h));
+            app.session.set_selection(sel);
+        }
+        return false;
+    };
+    let pickadd = app.session.settings.pickadd;
+    if !(pickadd || shift) {
+        sel.clear();
+    }
+    let had = sel.contains(&h);
+    if shift && (pickadd || had) {
+        sel.retain(|&x| x != h);
+    } else if !had {
+        sel.push(h);
+    }
+    app.session.set_selection(sel);
+    true
 }
 
 /// The selection rectangle to draw from its first corner to the cursor at `c`: that corner, and
