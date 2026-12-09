@@ -652,3 +652,29 @@ Phase 18 (interior finish, kitchen and bath) was planned against arch3d at febe3
 - **Phase 19** (19 packages in five waves, checks at 7de67d3fa; the plan's text is in this file's history): the last wave's UI package had no acceptance check and its own tests were its only judge (decision 67); it was redone as three narrow segments, each naming the pane function its tests call. The demo was planned on a small house against decision 48 and reached the showcase only two segments later (decisions 52, 68).
 - **Phase 22** (33 segments, checks at dd170a3c5; the plan's text is this file at 57ae979e4): the kernel-hooks segment was the critical path (types → hooks → material map → lobes, edges, variation) and held; adaptive, sun disc, clamp, film and the denoiser hung off it in parallel. The checks were written from the code before the commands existed, and their defects showed where the plan said they would: measurement set-ups, not the product. The one number the plan flagged as not guaranteed (half the filter's error at the software adapter's small frame) was the one that cost three fix rounds; the answer was a reference test, not a fourth tuning round (decisions 81–83). Next time a port of a published network or formula gets its reference test in the first wave.
 - **Phase 23** (15 segments in five waves, checks at 2143759c6; the plan's text is this file at 7d04629e9): the two segments the plan marked large (the 3D panel, the menu registrations) were the two that had to be split, into four and nine. The one generic driver in place of nine purpose-built tests held, and every check assertion stayed in the locked checks; its cost was that the driver's own start path was a product surface nobody had specified (decision 89). The fix round was all integration (decisions 89, 90, 92), so an interface phase needs one end-to-end check passing before its feature wave starts.
+
+## Phase 24 plan
+
+## Phase 24 plan: the first plan, fixed, and a scripted user guide
+
+Planned by the operator on 2026-12-08 against arch3d at cece00182 (the guide harness is operator groundwork: 4baff35e4, 4ac4b6ce3, cece00182). 37 segments, 5 checks.
+
+### Where it came from
+The operator drew a square house with a gable roof by hand in the Home Design workspace and wrote it up as a guide. Six things got in the way, and each is a fix segment: a click on a wall in the plan selects nothing (only a pick in the 3D panel does); the default 3D look draws unlit faces black with no sky or ground; a wall run closed by clicking its first corner left that corner open (the pick snaps to the first wall's face corner, the last wall ends 0.1 short, `roofauto` answers `BadFootprint`); nothing in the interface chooses gable ends; the first 3D view of a new plan looks past the model; and at 1600 x 900 the 3D panel's controls take nine rows and the status bar's workspace switcher sits on top of its neighbours.
+
+### Decisions
+84. **A guide section is data that the test replays.** `docs/arch3d/guide/sections/<nn-slug>/section.json` holds the reader's words (`say`, captions) and the steps that prove them; `crates/ui-egui/tests/guide_sections.rs` replays every section against the real interface in every test run. Pictures and built pages are never committed: `tools/guide/build_guide.py` makes them.
+85. **A gap is a finding.** A command the reader would have to type is a `run` step with a `gap` note. Gaps are counted, listed in `GAPS.md` by the builder and become the next phase's work; a section never hides one in setup.
+86. **A wall owns its roof directive, and one command writes it.** `wall.gable` sets `Wall.roof_directive` and rebuilds an automatic roof; the context menu, Properties and the guide all go through it. `roofauto {}` reads the stored directives.
+87. **The 3D panel fits until touched.** A new pane frames the whole model after every edit; the first orbit, pan, zoom or saved camera ends that until the scene is empty again.
+88. **Picking the first point closes a wall run**, within the wall's thickness, exactly as the `Close` keyword does.
+
+### Order
+The eight fix segments and the builder are independent except: the gable interface needs the gable command, and the three 3D panel segments run one after another (fit, default look, controls; same file). The 27 section segments are independent of everything (each creates one new file) and of each other; a section written before a fix lands marks the missing step as a gap, which is the point. Section 01's update waits for the two fixes it shows.
+
+### What the click-through already found (2026-12-08)
+About half of the Architecture tools have no interactive mode: clicking Foundation, Tray Ceiling, Soffit, Roof Plane, Niche, Split Wall, Room Label, Level, Countertop, Backsplash, Fill Cabinet Run, Light Fixture, Outlet, Switch, Auto Outlets, Connection, Elevation, Section, Schedule, Terrain, Sheet, Camera or Sun runs the command with no params and prints "invalid parameters". Cabinet and Fixture ask for a typed keyword; Stair asks for a typed angle; a deck outline does not close on its first point. This phase does not fix those: the sections record each as a gap, and `GAPS.md` is the plan for the phase after.
+
+### What the checks cannot see
+The driver cannot drag, so "an orbit ends the fit" is pinned by the segment's own test, not by check 03. Check 05 renders three sections only (software rendering inside the 900 s limit); the operator builds the whole guide on a GPU host at phase close and publishes it.
+
