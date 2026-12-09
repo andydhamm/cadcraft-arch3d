@@ -2,7 +2,7 @@
   "title": "Ceilings: trays and soffits",
   "summary": "Recess part of a room's ceiling with a tray ceiling and lower a boxed soffit along a wall, watching the 3D view follow, then prove both objects exist with arch.inspect.",
   "reference": "Chief Architect X18 Reference Manual: Ceilings (CHIEF-REFERENCE.md section 7.1)",
-  "start": "An 8 m by 8 m house with four exterior walls and its single detected room; the Wall tool is still active from New Home Plan.",
+  "start": "An 8 m by 8 m house with four exterior walls, its single detected room and a 6/12 gable roof; the Wall tool is still active from New Home Plan.",
   "measurement": "metric",
   "steps": [
     {"run": "home.new", "setup": true},
@@ -10,7 +10,8 @@
     {"key": "Escape", "setup": true},
     {"run": "wall", "params": {"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
     {"run": "roomdetect", "setup": true},
-    {"shot": "square-house", "caption": "The 8 m square house: the plan on the left and the live 3D view on the right."},
+    {"run": "roofauto", "params": {"pitchRise": 6, "pitchRun": 12, "overhang": 0.5, "walls": [{"wall": "w0", "directive": "gable"}, {"wall": "w2", "directive": "gable"}]}, "setup": true},
+    {"shot": "square-house", "caption": "The 8 m square house with a gable roof: the plan on the left and the live 3D view on the right."},
     {"plan": [12, 8], "say": "One click in the plan marks a first wall corner; press Escape to cancel it without drawing anything."},
     {"key": "Escape"},
     {"run": "arch.inspect", "params": {"walls": true}},
