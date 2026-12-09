@@ -555,9 +555,9 @@ impl Interactive for RoomM {
             picks_one: false,
             takes_block: false,
             angle: false,
-            factor: 1.0,
-            factor_size: 1.0,
-            factor_unit: String::new(),
+            factor: true,
+            factor_size: None,
+            factor_unit: None,
         }
     }
 
