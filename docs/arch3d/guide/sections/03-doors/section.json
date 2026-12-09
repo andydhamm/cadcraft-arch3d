@@ -31,9 +31,9 @@
     {"run": "opening.edit", "params": {"id": "o0", "width": 1.0}, "say": "Change the front door's width to 1.0 m.", "gap": "Edit Opening has no interactive mode: clicking it only reports invalid parameters."},
     {"run": "arch.inspect", "params": {"openings": true}},
     {"expect": {"at": "/reply/openings/0/width", "equals": 1.0}},
-    {"run": "arch.opening.move", "params": {"opening": "o1", "offset": 14.0}, "say": "Move the interior door to offset 14 m along its wall.", "gap": "Move Opening has no interactive mode: clicking it only reports invalid parameters."},
+    {"run": "arch.opening.move", "params": {"opening": "o1", "offset": 6.0}, "say": "Move the interior door to offset 6 m along its wall.", "gap": "Move Opening has no interactive mode: clicking it only reports invalid parameters."},
     {"run": "arch.inspect", "params": {"openings": true}},
-    {"expect": {"at": "/reply/openings/1/offset", "equals": 14.0}},
+    {"expect": {"at": "/reply/openings/1/offset", "equals": 6.0}},
     {"shot": "door-edited", "caption": "The front door is now 1.0 m wide and the interior door has moved along its wall."}
   ],
   "notes": "Edit Opening and Move Opening have no interactive mode in this build, so they are run as commands with gap notes. A garage door was not added: the 8 m south wall already has a door and the job focuses on the four door commands."
