@@ -1,0 +1,21 @@
+{
+  "title": "Plan views",
+  "summary": "Make a second plan view for electrical work with New Plan View, switch between the plan-view tabs and see that each keeps its own display.",
+  "reference": "Chief Architect X18 Reference Manual: Plan Views (CHIEF-REFERENCE.md section 7.4)",
+  "start": "A new home plan with an 8 m square house of four exterior walls and the Wall tool left active.",
+  "measurement": "metric",
+  "steps": [
+    {"run": "home.new", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"shot": "one-view", "caption": "The house in the plan with the one plan view the drawing starts with."},
+    {"run": "planview.list", "params": {}},
+    {"expect": {"at": "/reply", "exists": true}},
+    {"scroll": [128, 600], "lines": -30, "say": "Turn the mouse wheel over the tool set to bring the lower groups into view."},
+    {"label": "New Plan View", "say": "In the Dimensions and Schedules group, click **New Plan View**."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/session/running", "equals": "planview"}},
+    {"shot": "tool-clicked", "caption": "After clicking New Plan View."}
+  ]
+}
