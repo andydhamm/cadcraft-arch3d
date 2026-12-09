@@ -1,0 +1,37 @@
+{
+  "title": "Terrain and the building site",
+  "summary": "Set the site location, create a terrain surface around the house, draw contour lines, and read the cut and fill volumes for your building site.",
+  "reference": "Chief Architect X18 Reference Manual: Terrain (CHIEF-REFERENCE.md brief phase 9)",
+  "start": "An 8 m square house with four exterior walls, from 8 to 16 in x and 5 to 13 in y.",
+  "steps": [
+    {"run": "home.new", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"shot": "house", "caption": "The 8 m square house before adding site and terrain."},
+
+    {"scroll": [128, 600], "lines": -30, "say": "Scroll down the tool set to reach the Site and Terrain group."},
+    {"label": "Site Location", "say": "In the Site and Terrain group, click **Site Location**."},
+    {"run": "site", "params": {"latitude": 51.05, "longitude": -114.07, "trueNorth": 0}, "say": "Set the site location to Calgary, Alberta.", "gap": "The Site Location tool has no interactive mode: clicking it only reports invalid parameters."},
+    {"expect": {"at": "/reply", "exists": true}},
+    {"shot": "site-set", "caption": "The site location set, with the house ready for terrain."},
+
+    {"label": "Terrain", "say": "In the Site and Terrain group, click **Terrain**."},
+    {"run": "terrain", "params": {"boundary": [[4,1],[20,1],[20,17],[4,17]], "elevation": 0.0}, "say": "Create a flat terrain surface around the house.", "gap": "The Terrain tool has no interactive mode: clicking it only reports invalid parameters."},
+    {"expect": {"at": "/reply", "exists": true}},
+    {"shot": "terrain", "caption": "The terrain surface drawn around the house."},
+
+    {"label": "Contours", "say": "In the Site and Terrain group, click **Contours**."},
+    {"run": "terrain.contours", "params": {"interval": 0.5}, "say": "Draw contour lines on the terrain surface.", "gap": "The Contours tool has no interactive mode: clicking it only reports invalid parameters."},
+    {"expect": {"at": "/reply", "exists": true}},
+    {"shot": "contours", "caption": "Contour lines drawn across the terrain surface."},
+
+    {"label": "Cut and Fill", "say": "In the Site and Terrain group, click **Cut and Fill**."},
+    {"run": "terrain.volumes", "params": {}, "say": "Read the cut and fill volumes for the building site.", "gap": "The Cut and Fill tool has no interactive mode: clicking it only reports invalid parameters."},
+    {"shot": "volumes", "caption": "The plan showing the house, terrain and contour lines."},
+
+    {"run": "arch.inspect", "params": {"walls": true}},
+    {"expect": {"at": "/reply/walls", "len": 4}}
+  ],
+  "notes": "All four Site and Terrain tools have no interactive mode: clicking them only reports invalid parameters, so the commands are run directly with their parameters."
+}
