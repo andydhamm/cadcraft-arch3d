@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-09 05:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 05:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 24 of 24: The first plan, fixed, and a scripted user guide — 1 of 38 segments merged · 0 of 5 acceptance checks**
 
@@ -34,11 +34,11 @@ Updated 2026-12-09 05:30 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 0 / 5 | 0.1 h so far · expected done Dec 09 13:15–Dec 22 12:46 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | building | 0 / 5 | 0.3 h so far · expected done Dec 09 13:30–Dec 22 13:01 UTC |
 
 ## Phase 24 segments
 
-26 queued, 10 working, 1 merged, 1 gate
+25 queued, 11 working, 1 merged, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -47,12 +47,13 @@ Updated 2026-12-09 05:30 UTC. This page and the card in the README are regenerat
 | `p24-view3d-first-fit` | The 3D panel frames the whole model until the camera is moved | working | mai-flash |
 | `p24-plan-click-selects-arch` | A click on a wall or any arch object in the plan selects it | working | claude-sonnet-b |
 | `p24-statusbar-fit` | Status bar items never overlap; Tool Sets tabs fit their strip | working | claude-sonnet-d |
-| `p24-guide-build` | tools/guide/build_guide.py: the scripted guide as pages, and the gap list | gate | claude-sonnet-a |
+| `p24-guide-build` | tools/guide/build_guide.py: the scripted guide as pages, and the gap list | merging | claude-sonnet-a |
 | `p24-guide-02-walls` | Guide section 02: Walls | working | darwin-ws3 |
 | `p24-guide-03-doors` | Guide section 03: Doors | working | tturbo-mac |
 | `p24-guide-04-windows` | Guide section 04: Windows | working | bonsai-a |
 | `p24-guide-05-rooms-and-labels` | Guide section 05: Rooms and room labels | working | bonsai-b |
 | `p24-guide-06-levels` | Guide section 06: Levels: adding a second floor | working | tturbo-mac2 |
+| `p24-guide-07-foundations` | Guide section 07: Foundations | working | claude-sonnet-a |
 
 ## Recent merges
 
@@ -79,11 +80,11 @@ Updated 2026-12-09 05:30 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | agent | 1488 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | gate | 205 |
+| claude-sonnet-a | sonnet | agent | 207 |
 | claude-sonnet-b | sonnet | agent | 209 |
 | claude-sonnet-c | sonnet | agent | 137 |
 | claude-sonnet-d | sonnet | agent | 138 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1545 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1546 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 142 |
 | mai-flash-b | mai-code-1.1-flash | agent | 95 |
