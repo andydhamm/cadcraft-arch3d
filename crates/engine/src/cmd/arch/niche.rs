@@ -1,13 +1,17 @@
 //! The `niche` command: a rectangular recess in a wall (a shower shelf, a display niche).
 //!
 //! A niche is an [`Opening`] of kind [`OpeningKind::Niche`] that is cut `depth` into the wall from
-//! one face and backed by the rest of the wall. It is JSON-only, like `door` and `window`.
+//! one face and backed by the rest of the wall. Interactively it is one click on a wall (the niche
+//! is centred there, on the side of the wall the click is nearer to) and one Enter; the click
+//! finishes through the JSON form.
 
 use serde_json::{Value, json};
 
 use crate::EngineError;
 use crate::Session;
+use crate::cmd::helpers::lwpoly;
 use crate::cmd::{CommandSpec, bad, point_param, size_param, str_param};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use cadcraft_arch::opening::{place_opening, project_to_wall};
 use cadcraft_arch::room::room_at;
 use cadcraft_doc::arch::paint::{MaterialRef, Side};
@@ -155,12 +159,211 @@ pub(crate) fn inspect_niche_rows(model: &ArchModel, out: &mut serde_json::Map<St
     }
 }
 
+/// How far past a wall face a click still counts as on the wall, in metres.
+const REACH: f64 = 0.15;
+
+/// The size keywords the tool offers.
+const KEYWORDS: [&str; 4] = ["Width", "Height", "Sill", "Depth"];
+
+/// A wall under a click: the wall, the offset of the click along it and the side it is on.
+struct Hit {
+    wall: ArchId,
+    offset: f64,
+    side: Option<Side>,
+    dir: Vec2,
+    thickness: f64,
+}
+
+/// The wall nearest to `pt` within reach of its faces, with where along it the click projects.
+fn wall_hit(model: &ArchModel, pt: Vec2) -> Option<Hit> {
+    if !pt.is_finite() {
+        return None;
+    }
+    let mut best: Option<(f64, Hit)> = None;
+    for w in &model.walls {
+        let d = w.end - w.start;
+        let len = d.len();
+        if !(len.is_finite() && len > 1e-9) {
+            continue;
+        }
+        let dir = d * (1.0 / len);
+        let left = Vec2::new(-dir.y, dir.x);
+        let across = (pt - w.start).dot(left);
+        let dist = across.abs();
+        if !dist.is_finite() || dist > w.thickness / 2.0 + REACH {
+            continue;
+        }
+        let Some(offset) = project_to_wall(model, w.id, pt) else { continue };
+        if best.as_ref().is_none_or(|(b, _)| dist < *b) {
+            let side = if across > 1e-6 {
+                Some(Side::Left)
+            } else if across < -1e-6 {
+                Some(Side::Right)
+            } else {
+                None
+            };
+            best = Some((dist, Hit { wall: w.id, offset, side, dir, thickness: w.thickness }));
+        }
+    }
+    best.map(|(_, h)| h)
+}
+
+/// An engine refusal as a re-prompt message (no `invalid parameters for …` lead).
+fn retry(e: EngineError) -> EngineError {
+    match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    }
+}
+
+/// Which size a typed number sets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Size {
+    Width,
+    Height,
+    Sill,
+    Depth,
+}
+
+/// The interactive `niche` tool: a click on a wall, optional size keywords, Enter.
+#[derive(Default)]
+struct NicheM {
+    click: Option<Vec2>,
+    width: Option<f64>,
+    height: Option<f64>,
+    sill: Option<f64>,
+    depth: Option<f64>,
+    asking: Option<Size>,
+}
+
+impl NicheM {
+    fn params(&self, wall: ArchId, offset: f64, side: Option<Side>) -> Value {
+        let mut m = serde_json::Map::new();
+        m.insert("wall".into(), json!(wall.to_string()));
+        m.insert("offset".into(), json!(offset));
+        for (k, v) in [("width", self.width), ("height", self.height), ("sill", self.sill), ("depth", self.depth)] {
+            if let Some(v) = v {
+                m.insert(k.into(), json!(v));
+            }
+        }
+        if let Some(side) = side {
+            m.insert("face".into(), json!(if side == Side::Left { "left" } else { "right" }));
+        }
+        Value::Object(m)
+    }
+
+    fn make(&self, s: &mut Session) -> Result<Step, EngineError> {
+        let Some(pt) = self.click else { return Ok(Step::Continue) };
+        let hit = wall_hit(&s.doc()?.arch, pt).ok_or_else(|| EngineError::Other("No wall there: click on a wall.".into()))?;
+        let params = self.params(hit.wall, hit.offset, hit.side);
+        s.execute("niche", &params).map(|_| Step::Done).map_err(retry)
+    }
+
+    fn set_size(&mut self, which: Size, text: &str) -> Result<Step, EngineError> {
+        let v = text.trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0);
+        let Some(v) = v else {
+            return Err(EngineError::Other("Enter a number greater than zero.".into()));
+        };
+        match which {
+            Size::Width => self.width = Some(v),
+            Size::Height => self.height = Some(v),
+            Size::Sill => self.sill = Some(v),
+            Size::Depth => self.depth = Some(v),
+        }
+        self.asking = None;
+        Ok(Step::Continue)
+    }
+}
+
+impl Interactive for NicheM {
+    fn name(&self) -> &'static str {
+        "niche"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        if let Some(which) = self.asking {
+            let (msg, def) = match which {
+                Size::Width => ("Specify niche width", self.width.unwrap_or(0.6)),
+                Size::Height => ("Specify niche height", self.height.unwrap_or(0.9)),
+                Size::Sill => ("Specify niche sill height", self.sill.unwrap_or(1.0)),
+                Size::Depth => ("Specify niche depth", self.depth.unwrap_or(0.1)),
+            };
+            return Prompt::new(msg, Accept::NUMBER).default(format!("{def}"));
+        }
+        if self.click.is_none() {
+            return Prompt::new("Specify a point on a wall", Accept::POINT).kw(&KEYWORDS);
+        }
+        let mut p = Prompt::new("Press Enter to make the niche, or click another wall point", Accept::POINT).kw(&KEYWORDS);
+        p.base = self.click;
+        p
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step, EngineError> {
+        if let Some(which) = self.asking {
+            return match i {
+                Input::Cancel => Ok(Step::Cancel),
+                Input::Enter => {
+                    self.asking = None;
+                    Ok(Step::Continue)
+                }
+                Input::Text(t) | Input::Keyword(t) => self.set_size(which, &t),
+                _ => Ok(Step::Continue),
+            };
+        }
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Point(pt) => {
+                if wall_hit(&s.doc()?.arch, pt).is_none() {
+                    return Err(EngineError::Other("No wall there: click on a wall.".into()));
+                }
+                self.click = Some(pt);
+                Ok(Step::Continue)
+            }
+            Input::Enter => {
+                if self.click.is_none() {
+                    return Err(EngineError::Other("Click a point on a wall first.".into()));
+                }
+                self.make(s)
+            }
+            Input::Keyword(t) | Input::Text(t) => {
+                let word = Prompt::new("", Accept::TEXT).kw(&KEYWORDS).match_keyword(&t);
+                match word.as_deref() {
+                    Some("Width") => self.asking = Some(Size::Width),
+                    Some("Height") => self.asking = Some(Size::Height),
+                    Some("Sill") => self.asking = Some(Size::Sill),
+                    Some("Depth") => self.asking = Some(Size::Depth),
+                    _ if t.trim().is_empty() && self.click.is_some() => return self.make(s),
+                    _ => return Err(EngineError::Other("Click a wall point or choose Width, Height, Sill or Depth.".into())),
+                }
+                Ok(Step::Continue)
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
+
+    fn preview(&self, s: &Session, cursor: Vec2) -> Vec<cadcraft_doc::EntityKind> {
+        let Ok(d) = s.doc() else { return Vec::new() };
+        let Some(hit) = wall_hit(&d.arch, self.click.unwrap_or(cursor)) else { return Vec::new() };
+        let Some(w) = d.arch.wall(hit.wall) else { return Vec::new() };
+        let (width, depth) = (self.width.unwrap_or(0.6), self.depth.unwrap_or(0.1));
+        let left = Vec2::new(-hit.dir.y, hit.dir.x);
+        let sign = if hit.side == Some(Side::Right) { -1.0 } else { 1.0 };
+        let centre = w.start + hit.dir * hit.offset;
+        let face = centre + left * (sign * hit.thickness / 2.0);
+        let inner = face - left * (sign * depth);
+        let half = hit.dir * (width / 2.0);
+        let vs: Vec<_> = [face - half, face + half, inner + half, inner - half].into_iter().map(cadcraft_geom::PolyVertex::new).collect();
+        vec![lwpoly(vs, true)]
+    }
+}
+
 /// Command specs for the niche module.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("niche", "Niche", run_niche)
             .menu(&["Architecture", "Walls", "Niche"])
-            .params("{wall:\"w2\", offset?|point?, width?: 0.6, height?: 0.9, sill?: 1.0, depth?: 0.1, face?: left|right, material?, level?}"),
+            .params("{wall:\"w2\", offset?|point?, width?: 0.6, height?: 0.9, sill?: 1.0, depth?: 0.1, face?: left|right, material?, level?}")
+            .interactive(|_| Ok(Box::new(NicheM::default()))),
     ]
 }
 
@@ -332,6 +535,65 @@ mod tests {
         let mut s = walled();
         let r = s.execute("niche", &json!({"wall": "w0", "offset": 5.0, "depth": 0.3}));
         assert!(r.is_err(), "depth 0.3 > wall thickness 0.2 should be refused");
+    }
+
+    fn click(s: &mut Session, x: f64, y: f64) {
+        s.input(Input::Point(Vec2::new(x, y))).expect("click");
+    }
+
+    #[test]
+    fn niche_tool_makes_a_niche_at_the_clicked_wall_point() {
+        let mut s = walled();
+        s.start("niche").expect("start");
+        click(&mut s, 4.0, 0.05);
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "the click alone makes nothing");
+        s.input(Input::Enter).expect("enter");
+        assert_eq!(s.doc().expect("doc").arch.openings.len(), 1);
+        let o = opening(&s, 0);
+        assert_eq!((o.kind, o.face), (OpeningKind::Niche, Some(Side::Left)), "the click is on the left of w0");
+        assert!((o.offset - 4.0).abs() < 1e-9);
+        assert_eq!((o.width, o.height, o.sill, o.depth), (0.6, 0.9, 1.0, 0.1));
+        s.undo().expect("undo");
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "one undo step");
+        s.start("niche").expect("start");
+        click(&mut s, 6.0, -0.05);
+        s.input(Input::Enter).expect("enter");
+        assert_eq!(opening(&s, 0).face, Some(Side::Right));
+    }
+
+    #[test]
+    fn niche_tool_keywords_set_its_size() {
+        let mut s = walled();
+        s.start("niche").expect("start");
+        click(&mut s, 5.0, 0.0);
+        for (k, v) in [("Width", "0.4"), ("Height", "0.5"), ("Sill", "1.2"), ("Depth", "0.08")] {
+            s.input(Input::Keyword(k.into())).expect("keyword");
+            s.input(Input::Text(v.into())).expect("value");
+        }
+        s.input(Input::Enter).expect("enter");
+        let o = opening(&s, 0);
+        assert_eq!((o.width, o.height, o.sill, o.depth), (0.4, 0.5, 1.2, 0.08));
+    }
+
+    #[test]
+    fn niche_tool_reprompts_away_from_walls() {
+        let mut s = walled();
+        s.start("niche").expect("start");
+        click(&mut s, 5.0, 3.0);
+        assert!(s.current_prompt().is_some_and(|p| p.message.contains("wall")), "still asking for a wall point");
+        s.input(Input::Enter).expect("enter");
+        assert!(s.doc().expect("doc").arch.openings.is_empty());
+        assert!(s.current_prompt().is_some(), "the tool is still running");
+        click(&mut s, 5.0, 0.0);
+        s.input(Input::Enter).expect("enter");
+        assert_eq!(s.doc().expect("doc").arch.openings.len(), 1);
+        // A refusal (a niche past the wall's end) keeps the tool at its prompt.
+        s.start("niche").expect("start");
+        click(&mut s, 0.05, 0.0);
+        s.input(Input::Enter).expect("enter");
+        assert!(s.current_prompt().is_some(), "refusal is a re-prompt");
+        assert_eq!(s.doc().expect("doc").arch.openings.len(), 1);
+        assert!(s.execute("niche", &json!({})).is_err(), "no params is still refused");
     }
 
     #[test]
