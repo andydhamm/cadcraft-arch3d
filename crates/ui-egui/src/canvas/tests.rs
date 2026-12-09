@@ -47,6 +47,16 @@ fn hs(v: &[u64]) -> Vec<Handle> {
     v.iter().map(|&h| Handle(h)).collect()
 }
 
+#[test]
+fn a_plan_click_on_a_furnishing_selects_it() {
+    crate::start_page::install_library_readers();
+    let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+    app.run("library.place", serde_json::json!({ "item": "chair-dining-wood", "at": [12.0, 9.0], "rotation": 0.0 })).unwrap();
+    let furnished = app.session.doc().unwrap().arch.furnishings.last().map(|f| cadcraft_doc::arch::furnishing_handle(f.id)).unwrap();
+    assert!(arch_click(&mut app, Vec2::new(12.0, 9.0), false));
+    assert_eq!(app.session.selection(), vec![furnished]);
+}
+
 /// Zooming an unlocked viewport (no new revision) changes its scale: the faded other scales
 /// of the selection are built again.
 #[test]

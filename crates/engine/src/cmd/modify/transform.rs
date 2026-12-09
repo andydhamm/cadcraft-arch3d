@@ -314,12 +314,34 @@ mod tests {
     }
 
     #[test]
+    fn the_move_tool_moves_a_selected_furnishing() {
+        let mut s = Session::new();
+        let id = add_furnishing(&mut s, [1.0, 2.0], 15.0);
+        s.set_selection(vec![furnishing_handle(id)]);
+        let moved = s.execute("move", &json!({ "handles": [furnishing_handle(id).hex()], "delta": [3.0, 4.0] })).unwrap();
+        assert_eq!(moved["moved"], 1);
+        assert_eq!(s.doc().unwrap().arch.furnishing(id).unwrap().at, [4.0, 6.0]);
+    }
+
+    #[test]
     fn move_moves_a_furnishing() {
         let mut s = Session::new();
         let id = add_furnishing(&mut s, [1.0, 2.0], 15.0);
         let moved = transform_entities(&mut s, &[furnishing_handle(id)], &Mat3::translate(Vec2::new(3.0, 4.0)), false).unwrap();
         assert_eq!(moved, vec![furnishing_handle(id)]);
         assert_eq!(s.doc().unwrap().arch.furnishing(id).unwrap().at, [4.0, 6.0]);
+    }
+
+    #[test]
+    fn the_rotate_tool_turns_a_selected_furnishing() {
+        let mut s = Session::new();
+        let id = add_furnishing(&mut s, [2.0, 3.0], 15.0);
+        s.set_selection(vec![furnishing_handle(id)]);
+        let h = furnishing_handle(id);
+        let rotated = s.execute("rotate", &json!({ "handles": [h.hex()], "base": [0.0, 0.0], "angle": 90.0 })).unwrap();
+        assert_eq!(rotated["handles"].as_array().unwrap().len(), 1);
+        let f = s.doc().unwrap().arch.furnishing(id).unwrap();
+        assert!((f.rotation - 105.0).abs() < 1e-9, "rotation={}", f.rotation);
     }
 
     #[test]
@@ -344,6 +366,30 @@ mod tests {
         let copy = transform_entities(&mut s, &[h], &Mat3::translate(Vec2::new(4.0, 0.0)), true).unwrap();
         let copied = furnishing_id_of_handle(copy[0]).unwrap();
         assert_eq!(s.doc().unwrap().arch.furnishing(copied).unwrap().host, FurnishingHost::None);
+    }
+
+    #[test]
+    fn moving_a_furnishing_is_one_undo_step() {
+        let mut s = Session::new();
+        let line_handle = s
+            .doc_mut()
+            .unwrap()
+            .add(
+                &cadcraft_doc::Space::Model,
+                cadcraft_doc::Common::default(),
+                cadcraft_doc::EntityKind::Line(cadcraft_doc::Line { a: Vec3::new(0.0, 0.0, 0.0), b: Vec3::new(1.0, 0.0, 0.0) }),
+            )
+            .unwrap();
+        let id = add_furnishing(&mut s, [2.0, 3.0], 15.0);
+        let original_at = s.doc().unwrap().arch.furnishing(id).unwrap().at;
+        s.set_selection(vec![line_handle, furnishing_handle(id)]);
+        let moved = s.execute("move", &json!({ "handles": [line_handle.hex(), furnishing_handle(id).hex()], "delta": [2.0, 3.0] })).unwrap();
+        assert_eq!(moved["moved"], 2);
+        let before = s.doc().unwrap().arch.furnishing(id).unwrap().at;
+        assert_eq!(before, [4.0, 6.0]);
+        assert!(s.undo().unwrap().is_some());
+        assert_eq!(s.doc().unwrap().arch.furnishing(id).unwrap().at, original_at);
+        assert!(s.undo().unwrap().is_none());
     }
 
     #[test]

@@ -151,7 +151,7 @@ fn selected_arch(app: &CadApp) -> Option<(&'static str, String)> {
 /// Library and Delete. A kind that does not support one leaves it out.
 pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
     let Some((prefix, label)) = selected_arch(app) else { return Vec::new() };
-    let item = |text: &str, op: &str| Entry::Item {
+    let arch_item = |text: &str, op: &str| Entry::Item {
         label: text.into(),
         id: format!("{ARCH}{op}:{prefix}:{label}"),
         shortcut: None,
@@ -159,8 +159,14 @@ pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
         checked: None,
     };
     let mut out = Vec::new();
+    if prefix == "furnishing" {
+        out.push(arch_item("Move", "move"));
+        out.push(arch_item("Rotate", "rotate"));
+    }
     if find_command(&format!("{prefix}.edit")).is_some() {
-        out.push(item("Edit", "edit"));
+        if let Some(entry) = item(app, "edit", Some("Edit")) {
+            out.push(entry);
+        }
     }
     if prefix == "wall" && find_command("wall.gable").is_some() {
         let gable = app
@@ -188,13 +194,19 @@ pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
         _ => false,
     };
     if defaults && find_command("arch.default").is_some() {
-        out.push(item("Set as Default", "default"));
+        if let Some(entry) = item(app, "default", Some("Set as Default")) {
+            out.push(entry);
+        }
     }
     if prefix == "furnishing" && find_command("library.place").is_some() {
-        out.push(item("Replace from Library", "replace"));
+        if let Some(entry) = item(app, "replace", Some("Replace from Library")) {
+            out.push(entry);
+        }
     }
     if find_command(&format!("{prefix}.delete")).is_some() {
-        out.push(item("Delete", "delete"));
+        if let Some(entry) = item(app, "delete", Some("Delete")) {
+            out.push(entry);
+        }
     }
     out
 }
@@ -205,6 +217,9 @@ fn choose_arch(app: &mut CadApp, rest: &str) {
     let (Some(op), Some(prefix), Some(label)) = (parts.next(), parts.next(), parts.next()) else { return };
     let params = json!({ "id": label });
     match op {
+        "move" | "rotate" => {
+            let _ = app.run(op, params);
+        }
         "edit" => {
             // Properties shows the selected object; the kind's command takes the fields it is given.
             let _ = app.run("ui.dock", json!({"operation": "open", "panel": "properties"}));
@@ -679,6 +694,13 @@ mod arch_tests {
         CadApp::new(s, crate::Services::default())
     }
 
+    fn app_with_furnishing() -> CadApp {
+        crate::start_page::install_library_readers();
+        let mut s = Session::new();
+        s.execute("library.place", &json!({"item": "armchair", "at": [12.0, 9.0], "rotation": 0.0})).expect("a furnishing");
+        CadApp::new(s, crate::Services::default())
+    }
+
     fn id_of(app: &CadApp, label: &str) -> Option<String> {
         entries(app).into_iter().flatten().find_map(|e| match e {
             Entry::Item { label: l, id, .. } if l == label => Some(id),
@@ -709,6 +731,25 @@ mod arch_tests {
         choose(&mut app, &delete);
         assert!(app.session.doc().is_ok_and(|d| d.arch.cabinets.is_empty()), "Delete ran cabinet.delete");
         assert!(app.session.selection().is_empty(), "the deleted object is no longer selected");
+    }
+
+    #[test]
+    fn furnishing_context_menu_has_move_and_rotate_entries() {
+        let mut app = app_with_furnishing();
+        app.session.set_selection(vec![cadcraft_doc::arch::furnishing_handle(ArchId(0))]);
+        let labels: Vec<_> =
+            arch_entries(&app).into_iter().filter_map(|e| if let Entry::Item { label, .. } = e { Some(label) } else { None }).collect();
+        assert!(labels.iter().any(|label| label == "Move"), "Move entry should exist for selected furnishing: {labels:?}");
+        assert!(labels.iter().any(|label| label == "Rotate"), "Rotate entry should exist for selected furnishing: {labels:?}");
+    }
+
+    #[test]
+    fn furnishing_context_menu_move_runs_the_move_command() {
+        let mut app = app_with_furnishing();
+        app.session.set_selection(vec![cadcraft_doc::arch::furnishing_handle(ArchId(0))]);
+        let item = id_of(&app, "Move").expect("Move exists");
+        choose(&mut app, &item);
+        assert!(app.session.last_command.as_deref() == Some("move"), "Move command was started");
     }
 
     #[test]
