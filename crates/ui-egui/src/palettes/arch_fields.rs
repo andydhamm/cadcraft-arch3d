@@ -67,6 +67,7 @@ const WALL: &[Spec] = &[
     ("exterior", "Exterior", "exterior", Bool),
     ("type", "Wall type", "wall_type", Text),
     ("toCeiling", "To ceiling", "to_ceiling", Bool),
+    ("gable", "Gable End", "roof_directive", Bool),
 ];
 const OPENING: &[Spec] = &[
     ("width", "Width", "width", Length),
@@ -162,7 +163,11 @@ fn fields<T: Serialize>(obj: &T, specs: &[Spec], command: Option<&'static str>) 
 pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
     let make = |title, id: String, f: Vec<ArchField>| Some(ArchObject { title, id, fields: f });
     if let Some(w) = model.walls.iter().find(|w| arch_handle(w.id) == h) {
-        return make("Wall", wall_label(w.id), fields(w, WALL, None));
+        let mut f = fields(w, WALL, None);
+        if let Some(field) = f.iter_mut().find(|field| field.key == "gable") {
+            field.command = Some("wall.gable");
+        }
+        return make("Wall", wall_label(w.id), f);
     }
     if let Some(o) = model.openings.iter().find(|o| opening_handle(o.id) == h) {
         let title = match o.kind {
@@ -254,7 +259,11 @@ pub(super) fn display(f: &ArchField, lunits: i64, luprec: i64) -> String {
 /// edits that field.
 pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'static str, Value)> {
     let f = obj.fields.iter().find(|f| f.key == key)?;
-    Some((f.command?, json!({ "id": obj.id, key: value })))
+    let cmd = f.command?;
+    if cmd == "wall.gable" {
+        return Some((cmd, json!({ "wall": obj.id, "gable": value })));
+    }
+    Some((cmd, json!({ "id": obj.id, key: value })))
 }
 
 /// Draws `obj`'s rows; returns the command call an edit made.
@@ -275,7 +284,10 @@ pub(super) fn rows(ui: &mut egui::Ui, obj: &ArchObject, lunits: i64, luprec: i64
                     Length | Number => number(edit_field(ui, id, shown.clone()), bad).map(|v| json!(v)),
                     Text => edit_field(ui, id, shown.clone()).map(Value::String),
                     Bool => {
-                        let mut on = f.value.as_bool().unwrap_or(false);
+                        let mut on = match f.key {
+                            "roof_directive" => matches!(f.value, Value::String(ref s) if s == "gable") || f.value.as_bool().unwrap_or(false),
+                            _ => f.value.as_bool().unwrap_or(false),
+                        };
                         let text = crate::i18n::t(if on { "Yes" } else { "No" });
                         ui.checkbox(&mut on, text).changed().then(|| json!(on))
                     }

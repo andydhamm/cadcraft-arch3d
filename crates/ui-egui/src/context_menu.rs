@@ -72,6 +72,7 @@ fn item(app: &CadApp, id: &str, label: Option<&str>) -> Option<Entry> {
         id: id.to_string(),
         shortcut: spec.shortcut.map(str::to_string),
         enabled: crate::clipboard::offered(&app.session, spec),
+        checked: None,
     })
 }
 
@@ -150,10 +151,31 @@ fn selected_arch(app: &CadApp) -> Option<(&'static str, String)> {
 /// Library and Delete. A kind that does not support one leaves it out.
 pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
     let Some((prefix, label)) = selected_arch(app) else { return Vec::new() };
-    let item = |text: &str, op: &str| Entry::Item { label: text.into(), id: format!("{ARCH}{op}:{prefix}:{label}"), shortcut: None, enabled: true };
+    let item = |text: &str, op: &str| Entry::Item {
+        label: text.into(),
+        id: format!("{ARCH}{op}:{prefix}:{label}"),
+        shortcut: None,
+        enabled: true,
+        checked: None,
+    };
     let mut out = Vec::new();
     if find_command(&format!("{prefix}.edit")).is_some() {
         out.push(item("Edit", "edit"));
+    }
+    if prefix == "wall" && find_command("wall.gable").is_some() {
+        let gable = app
+            .session
+            .doc()
+            .ok()
+            .and_then(|d| d.arch.walls.iter().find(|w| cadcraft_doc::arch::wall_label(w.id) == label))
+            .is_some_and(|w| matches!(w.roof_directive, cadcraft_doc::arch::RoofDirective::Gable));
+        out.push(Entry::Item {
+            label: crate::i18n::t("Gable End").to_string(),
+            id: format!("{ARCH}gable:{prefix}:{label}"),
+            shortcut: None,
+            enabled: true,
+            checked: Some(gable),
+        });
     }
     let defaults = match prefix {
         "cabinet" | "furnishing" => true,
@@ -188,6 +210,14 @@ fn choose_arch(app: &mut CadApp, rest: &str) {
             let _ = app.run("ui.dock", json!({"operation": "open", "panel": "properties"}));
             let _ = app.run(&format!("{prefix}.edit"), params);
         }
+        "gable" => {
+            if let Some(wall) = app.session.doc().ok().and_then(|d| d.arch.walls.iter().find(|w| cadcraft_doc::arch::wall_label(w.id) == label)) {
+                let gable = !matches!(wall.roof_directive, cadcraft_doc::arch::RoofDirective::Gable);
+                if let Err(e) = app.run("wall.gable", json!({ "wall": label, "gable": gable })) {
+                    app.session.echo(e);
+                }
+            }
+        }
         "default" => {
             if let Err(e) = app.run("arch.default", params) {
                 app.session.echo(e);
@@ -210,7 +240,13 @@ pub fn entries(app: &CadApp) -> Vec<Vec<Entry>> {
     let mut first = Vec::new();
     if let Some(last) = app.session.last_command.as_deref().and_then(find_command) {
         let label = crate::tf!("Repeat {command}", command = last.id.to_ascii_uppercase());
-        first.push(Entry::Item { label, id: last.id.to_string(), shortcut: None, enabled: crate::clipboard::offered(&app.session, last) });
+        first.push(Entry::Item {
+            label,
+            id: last.id.to_string(),
+            shortcut: None,
+            enabled: crate::clipboard::offered(&app.session, last),
+            checked: None,
+        });
     }
     let recent: Vec<Entry> = app
         .session
@@ -222,6 +258,7 @@ pub fn entries(app: &CadApp) -> Vec<Vec<Entry>> {
             id: c.id.to_string(),
             shortcut: None,
             enabled: crate::clipboard::offered(&app.session, c),
+            checked: None,
         })
         .collect();
     first.extend(sub("Recent Commands", recent));
@@ -307,7 +344,7 @@ fn edit_text_window_entry(app: &CadApp) -> Option<Entry> {
     let h = *sel.first()?;
     let d = app.session.doc().ok()?;
     d.entity(h).filter(|e| matches!(e.kind, EntityKind::Text(_) | EntityKind::MText(_) | EntityKind::AttDef(_)))?;
-    Some(Entry::Item { label: "Edit Text".into(), id: format!("textedit:{}", h.hex()), shortcut: None, enabled: true })
+    Some(Entry::Item { label: "Edit Text".into(), id: format!("textedit:{}", h.hex()), shortcut: None, enabled: true, checked: None })
 }
 
 /// For selected dimensions (and only dimensions): Align Text ▸, Dimension Style ▸ (the
@@ -328,7 +365,7 @@ fn dimension_entries(app: &CadApp) -> Vec<Entry> {
     let mut styles: Vec<Entry> = d
         .dim_styles
         .iter()
-        .map(|st| Entry::Item { label: st.name.clone(), id: format!("{DIM_STYLE}{}", st.name), shortcut: None, enabled: true })
+        .map(|st| Entry::Item { label: st.name.clone(), id: format!("{DIM_STYLE}{}", st.name), shortcut: None, enabled: true, checked: None })
         .collect();
     styles.extend(item(app, "dimstyle.saveas", None));
     out.extend(sub("Dimension Style", styles));
@@ -338,12 +375,13 @@ fn dimension_entries(app: &CadApp) -> Vec<Entry> {
             id: format!("{DIM_PRECISION}{n}"),
             shortcut: None,
             enabled: true,
+            checked: None,
         })
         .collect();
     out.extend(sub("Precision", precision));
     // Available while some selected dimension overrides its style.
     if let Some(Entry::Item { label, id, shortcut, .. }) = item(app, "dimoverride.clear", None) {
-        out.push(Entry::Item { label, id, shortcut, enabled: dims.iter().any(|dm| !dm.overrides.is_empty()) });
+        out.push(Entry::Item { label, id, shortcut, enabled: dims.iter().any(|dm| !dm.overrides.is_empty()), checked: None });
     }
     out
 }
@@ -372,7 +410,7 @@ fn set_precision(app: &mut CadApp, places: u8) {
 /// the prompt's options, Snap Overrides at point prompts, Pan and Zoom.
 pub fn command_entries(app: &CadApp) -> Option<Vec<Vec<Entry>>> {
     let prompt = app.session.current_prompt()?;
-    let typed = |label: &str, id: String| Entry::Item { label: label.into(), id, shortcut: None, enabled: true };
+    let typed = |label: &str, id: String| Entry::Item { label: label.into(), id, shortcut: None, enabled: true, checked: None };
     let mut groups = vec![vec![typed("Enter", ENTER.into()), typed("Cancel", CANCEL.into())]];
     let recent: Vec<Entry> = app.cmd.recent_input.iter().rev().take(RECENT).map(|t| typed(t, format!("{TYPE}{t}"))).collect();
     push(&mut groups, sub("Recent Input", recent).into_iter().collect());
@@ -399,7 +437,7 @@ pub fn command_entries(app: &CadApp) -> Option<Vec<Vec<Entry>>> {
 
 fn prefix_ids(e: Entry, prefix: &str) -> Entry {
     match e {
-        Entry::Item { label, id, shortcut, enabled } => Entry::Item { label, id: format!("{prefix}{id}"), shortcut, enabled },
+        Entry::Item { label, id, shortcut, enabled, checked } => Entry::Item { label, id: format!("{prefix}{id}"), shortcut, enabled, checked },
         Entry::Sub { label, children } => Entry::Sub { label, children: children.into_iter().map(|c| prefix_ids(c, prefix)).collect() },
     }
 }
@@ -468,7 +506,7 @@ const OSNAP_SETTINGS: &str = "dsettings";
 /// types; the modifiers are only available at a point prompt.
 pub fn snap_entries(app: &CadApp) -> Vec<Vec<Entry>> {
     let on = app.session.current_prompt().is_some_and(|p| cadcraft_engine::pointmod::accepts(&p));
-    let typed = |label: &str, id: &str| Entry::Item { label: label.into(), id: id.into(), shortcut: None, enabled: on };
+    let typed = |label: &str, id: &str| Entry::Item { label: label.into(), id: id.into(), shortcut: None, enabled: on, checked: None };
     let name = |m: u32| mode::ALL.iter().find(|(b, _)| *b == m).map_or("", |(_, n)| *n);
     let mut groups = vec![vec![
         typed("Temporary track point", "_tt"),
@@ -478,7 +516,7 @@ pub fn snap_entries(app: &CadApp) -> Vec<Vec<Entry>> {
     ]];
     groups.extend(SNAP_GROUPS.iter().map(|g| g.iter().map(|(m, id)| typed(name(*m), id)).collect()));
     groups.push(vec![typed("None", "_non")]);
-    groups.push(vec![Entry::Item { label: "Osnap Settings...".into(), id: OSNAP_SETTINGS.into(), shortcut: None, enabled: true }]);
+    groups.push(vec![Entry::Item { label: "Osnap Settings...".into(), id: OSNAP_SETTINGS.into(), shortcut: None, enabled: true, checked: None }]);
     groups
 }
 
@@ -671,6 +709,34 @@ mod arch_tests {
         choose(&mut app, &delete);
         assert!(app.session.doc().is_ok_and(|d| d.arch.cabinets.is_empty()), "Delete ran cabinet.delete");
         assert!(app.session.selection().is_empty(), "the deleted object is no longer selected");
+    }
+
+    #[test]
+    fn wall_context_menu_has_a_gable_end_entry() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::arch_handle(ArchId(0))]);
+        let labels: Vec<_> = arch_entries(&app)
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Item { label, .. } => Some(label),
+                _ => None,
+            })
+            .collect();
+        assert!(labels.iter().any(|label| label == "Gable End"), "wall entries include the Gable End toggle: {labels:?}");
+        assert!(labels.iter().position(|label| label == "Gable End").is_some());
+    }
+
+    #[test]
+    fn gable_end_entry_runs_wall_gable_and_toggles() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::arch_handle(ArchId(0))]);
+        let item = id_of(&app, "Gable End").expect("Gable End exists");
+        choose(&mut app, &item);
+        assert!(app.session.doc().is_ok_and(|d| d.arch.walls[0].roof_directive == cadcraft_doc::arch::RoofDirective::Gable));
+        choose(&mut app, &item);
+        assert!(app.session.doc().is_ok_and(|d| d.arch.walls[0].roof_directive == cadcraft_doc::arch::RoofDirective::Hip));
     }
 
     #[test]
