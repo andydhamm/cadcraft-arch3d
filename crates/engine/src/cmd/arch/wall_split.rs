@@ -184,8 +184,8 @@ fn split_at(model: &mut ArchModel, id: ArchId, index: usize, at: &Value, height:
     second.start = split_pt;
     second.join_start = cadcraft_doc::arch::JoinKind::Butt;
     if let Some(h) = pony {
-        second.split =
-            Some(WallSplit { height: h, upper: "Glass".to_string(), upper_thickness: cadcraft_doc::arch::GLASS_THICKNESS.min(wall.thickness) });
+        let upper_thickness = cadcraft_doc::arch::GLASS_THICKNESS.min(wall.thickness);
+        second.split = Some(WallSplit { height: h, upper: "Glass".to_string(), upper_thickness, ..Default::default() });
     }
     let second_id = model.push_wall(second);
     if let Some(first) = model.walls.get_mut(index) {
