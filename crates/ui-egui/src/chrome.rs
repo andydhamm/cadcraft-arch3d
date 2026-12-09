@@ -882,4 +882,54 @@ mod tests {
             assert!(h.query_by_label("Workspace").is_some(), "the switcher is not reachable by its label");
         }
     }
+
+    /// The spec requires no overlap at widths from 1280 up; 1440 is a common laptop width
+    /// between the two already tested.
+    #[test]
+    fn status_bar_items_do_not_overlap_at_1440() {
+        assert_status_fits(1440.0);
+    }
+
+    /// Every reported item must have a finite, non-degenerate rect: positive width and height,
+    /// no NaN or infinity from a layout division or subtraction.
+    #[test]
+    fn status_bar_items_have_valid_rects() {
+        let _h = status_harness(1600.0);
+        let items = status_items();
+        assert!(!items.is_empty(), "no items reported");
+        for (id, r) in &items {
+            assert!(r.iter().all(|v| v.is_finite()), "{id} has non-finite rect {r:?}");
+            assert!(r[2] > 0.0 && r[3] > 0.0, "{id} has degenerate rect {r:?}");
+        }
+    }
+
+    /// The high-priority toggles must be reported at 1600 width where all 15 fit; the spec
+    /// pins their ids to the setting names.
+    #[test]
+    fn status_bar_reports_expected_toggle_ids() {
+        let _h = status_harness(1600.0);
+        let items = status_items();
+        let ids: Vec<&str> = items.iter().map(|(id, _)| id.as_str()).collect();
+        assert!(ids.contains(&"workspace"), "missing workspace: {ids:?}");
+        assert!(ids.contains(&"grid"), "missing grid: {ids:?}");
+        assert!(ids.contains(&"snap"), "missing snap: {ids:?}");
+        assert!(ids.contains(&"ortho"), "missing ortho: {ids:?}");
+        assert!(ids.contains(&"polar"), "missing polar: {ids:?}");
+        assert!(ids.contains(&"coordinates"), "missing coordinates: {ids:?}");
+    }
+
+    /// The layout must be deterministic: the same window width and app state produce the same
+    /// item positions, so tests and the inspect protocol are stable.
+    #[test]
+    fn status_bar_layout_is_deterministic() {
+        let _h1 = status_harness(1600.0);
+        let items1 = status_items();
+        let _h2 = status_harness(1600.0);
+        let items2 = status_items();
+        assert_eq!(items1.len(), items2.len(), "item count differs");
+        for ((id1, r1), (id2, r2)) in items1.iter().zip(items2.iter()) {
+            assert_eq!(id1, id2, "id differs");
+            assert_eq!(r1, r2, "rect differs for {id1}");
+        }
+    }
 }
