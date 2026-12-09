@@ -1,8 +1,14 @@
 //! Room moldings command and helpers.
 
-use crate::Result;
+use crate::cmd::helpers::lwpoly;
 use crate::cmd::{CommandSpec, Session, bad};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
+use crate::{EngineError, Result};
+use cadcraft_arch::molding_profile::BUILTIN;
+use cadcraft_arch::room::room_at;
+use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::{ArchId, ArchModel, MAX_ROOM_MOLDINGS, MoldingKind, MoldingProfile, Room, RoomMolding};
+use cadcraft_geom::{PolyVertex, Vec2};
 use serde_json::{Map as JsonMap, Value, json};
 
 /// Command specs for room moldings.
@@ -10,8 +16,185 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("room.moldings", "Room Moldings", run_room_moldings)
             .menu(&["Architecture", "Rooms and Levels", "Room Moldings"])
-            .params("{room: id|ids|all, moldings: [{kind, profile?, size?, offset?}, ...]}"),
+            .params("{room: id|ids|all, moldings: [{kind, profile?, size?, offset?}, ...]}")
+            .interactive(|_| Ok(Box::new(RoomMoldingsM::default()))),
     ]
+}
+
+/// The kinds the tool offers, with their keywords.
+const KINDS: [(MoldingKind, &str); 3] = [(MoldingKind::Base, "Base"), (MoldingKind::Crown, "Crown"), (MoldingKind::Chair, "Chair")];
+
+/// What the running tool is asking for.
+#[derive(Clone, Copy, Default)]
+enum Ask {
+    /// The room, then Enter; keywords change the moldings.
+    #[default]
+    Room,
+    /// Which molding gets another profile.
+    ProfileKind,
+    /// The profile of the molding at this index of [`KINDS`].
+    Profile(usize),
+}
+
+/// The interactive Room Moldings tool: click inside a room, then Enter.
+struct RoomMoldingsM {
+    /// Which of [`KINDS`] are added.
+    chosen: [bool; 3],
+    /// The profile item of each of [`KINDS`]; `None` is the kind's default.
+    profiles: [Option<String>; 3],
+    room: Option<ArchId>,
+    ask: Ask,
+}
+
+impl Default for RoomMoldingsM {
+    fn default() -> Self {
+        RoomMoldingsM { chosen: [true, true, false], profiles: Default::default(), room: None, ask: Ask::Room }
+    }
+}
+
+/// The keyword of a built-in molding item id (`molding:chair-rail` is "Chair-rail").
+fn profile_keyword(id: &str) -> String {
+    let mut chars = id.strip_prefix("molding:").unwrap_or(id).chars();
+    chars.next().map(|c| c.to_ascii_uppercase()).into_iter().chain(chars).collect()
+}
+
+/// The room of the shown level that contains `p`.
+fn room_under(s: &Session, p: Vec2) -> Option<ArchId> {
+    let d = s.doc().ok()?;
+    room_at(&d.arch, d.arch.plan_level.unwrap_or(0), p)
+}
+
+impl RoomMoldingsM {
+    fn is_chosen(&self, i: usize) -> bool {
+        self.chosen.get(i) == Some(&true)
+    }
+
+    fn chosen_names(&self) -> String {
+        let names: Vec<&str> = KINDS.iter().zip(self.chosen).filter(|(_, on)| *on).map(|((k, _), _)| k.key()).collect();
+        if names.is_empty() { "none".to_string() } else { names.join(", ") }
+    }
+
+    fn keyword(&mut self, s: &Session, k: &str) -> Result<()> {
+        let k = k.trim();
+        let kind = KINDS.iter().position(|(_, word)| word.eq_ignore_ascii_case(k));
+        match self.ask {
+            Ask::Room => {
+                if let Some(on) = kind.and_then(|i| self.chosen.get_mut(i)) {
+                    *on = !*on;
+                } else if k.eq_ignore_ascii_case("profile") {
+                    let mut on = (0..KINDS.len()).filter(|i| self.is_chosen(*i));
+                    self.ask = match (on.next(), on.next()) {
+                        (None, _) => return Err(EngineError::Other("Choose a molding first.".into())),
+                        (Some(i), None) => Ask::Profile(i),
+                        _ => Ask::ProfileKind,
+                    };
+                } else {
+                    return Err(EngineError::Other("Pick a point inside a room, or an option.".into()));
+                }
+            }
+            Ask::ProfileKind => match kind {
+                Some(i) if self.is_chosen(i) => self.ask = Ask::Profile(i),
+                _ => return Err(EngineError::Other("Choose one of the listed moldings.".into())),
+            },
+            Ask::Profile(i) => {
+                let profile = if k.eq_ignore_ascii_case("default") {
+                    None
+                } else {
+                    let id = BUILTIN.iter().map(|(id, _)| *id).find(|id| profile_keyword(id).eq_ignore_ascii_case(k)).unwrap_or(k);
+                    crate::library::molding::profile_of(&s.library, id).map_err(EngineError::Other)?;
+                    Some(id.to_string())
+                };
+                if let Some(slot) = self.profiles.get_mut(i) {
+                    *slot = profile;
+                }
+                self.ask = Ask::Room;
+            }
+        }
+        Ok(())
+    }
+
+    /// Add the chosen moldings to the picked room through the command itself.
+    fn finish(&self, s: &mut Session) -> Result<Step> {
+        let Some(room) = self.room else {
+            return Err(EngineError::Other("Pick a point inside a room first.".into()));
+        };
+        let moldings: Vec<Value> = KINDS
+            .iter()
+            .zip(self.chosen)
+            .zip(&self.profiles)
+            .filter(|((_, on), _)| *on)
+            .map(|(((kind, _), _), profile)| match profile {
+                Some(id) => json!({"kind": kind.key(), "profile": id}),
+                None => json!({"kind": kind.key()}),
+            })
+            .collect();
+        // An empty list would clear the room, which is not what this tool is for.
+        if moldings.is_empty() {
+            return Err(EngineError::Other("Choose at least one molding.".into()));
+        }
+        let params = json!({"room": cadcraft_doc::arch::room_label(room), "moldings": moldings});
+        s.execute("room.moldings", &params).map_err(|e| match e {
+            EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+            other => other,
+        })?;
+        Ok(Step::Done)
+    }
+}
+
+impl Interactive for RoomMoldingsM {
+    fn name(&self) -> &'static str {
+        "room.moldings"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        match self.ask {
+            Ask::Room => {
+                let names = self.chosen_names();
+                let message = if self.room.is_some() {
+                    format!("Press Enter to add moldings: {names}")
+                } else {
+                    format!("Pick a point inside a room (moldings: {names})")
+                };
+                Prompt::new(message, Accept::POINT).kw(&["Base", "Crown", "Chair", "Profile"])
+            }
+            Ask::ProfileKind => {
+                let words: Vec<&str> = KINDS.iter().zip(self.chosen).filter(|(_, on)| *on).map(|((_, word), _)| *word).collect();
+                Prompt::new("Profile of which molding", Accept::TEXT).kw(&words)
+            }
+            Ask::Profile(i) => {
+                let name = KINDS.get(i).map_or("", |(k, _)| k.key());
+                let mut prompt = Prompt::new(format!("Profile of the {name} molding"), Accept::TEXT);
+                prompt.keywords = std::iter::once("Default".to_string()).chain(BUILTIN.iter().map(|(id, _)| profile_keyword(id))).collect();
+                prompt
+            }
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Point(p) => {
+                if matches!(self.ask, Ask::Room) {
+                    let room = room_under(s, p).ok_or_else(|| EngineError::Other("No room there. Pick a point inside a room.".into()))?;
+                    self.room = Some(room);
+                }
+            }
+            Input::Keyword(k) | Input::Text(k) => self.keyword(s, &k)?,
+            Input::Enter => match self.ask {
+                Ask::Room => return self.finish(s),
+                _ => self.ask = Ask::Room,
+            },
+            Input::Cancel => return Ok(Step::Cancel),
+            _ => {}
+        }
+        Ok(Step::Continue)
+    }
+
+    /// The outline of the picked room, or of the room under the cursor.
+    fn preview(&self, s: &Session, cursor: Vec2) -> Vec<EntityKind> {
+        let Some(id) = self.room.or_else(|| room_under(s, cursor)) else { return Vec::new() };
+        let Ok(d) = s.doc() else { return Vec::new() };
+        d.arch.rooms.iter().find(|r| r.id == id).map(|r| lwpoly(r.polygon.iter().copied().map(PolyVertex::new).collect(), true)).into_iter().collect()
+    }
 }
 
 /// Resolve a molding kind from a string.
@@ -232,6 +415,55 @@ mod tests {
     use super::*;
     use crate::Session;
     use serde_json::json;
+
+    fn tool_session() -> Session {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[8.0, 5.0], [16.0, 5.0], [16.0, 13.0], [8.0, 13.0], [8.0, 5.0]], "thickness": 0.2})).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s
+    }
+
+    fn kinds(s: &mut Session) -> Vec<String> {
+        let v = s.execute("arch.inspect", &json!({"moldings": true})).unwrap();
+        v["moldings"].as_array().unwrap().iter().map(|r| r["kind"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn room_moldings_tool_adds_base_and_crown_to_the_clicked_room() {
+        let mut s = tool_session();
+        assert!(s.execute("room.moldings", &json!({})).is_err());
+        s.start("room.moldings").unwrap();
+        s.input(Input::Point(Vec2::new(12.0, 9.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert_eq!(kinds(&mut s), ["base", "crown"]);
+        assert!(s.current_prompt().is_none());
+    }
+
+    #[test]
+    fn room_moldings_tool_keyword_picks_the_kinds() {
+        let mut s = tool_session();
+        s.start("room.moldings").unwrap();
+        for k in ["Crown", "Chair", "Profile", "Base", "Shoe"] {
+            s.input(Input::Keyword(k.to_string())).unwrap();
+        }
+        s.input(Input::Point(Vec2::new(12.0, 9.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert_eq!(kinds(&mut s), ["base", "chair"]);
+        assert_eq!(s.doc().unwrap().arch.rooms[0].moldings[0].profile.item, "molding:shoe");
+    }
+
+    #[test]
+    fn room_moldings_tool_reprompts_outside_every_room() {
+        let mut s = tool_session();
+        s.start("room.moldings").unwrap();
+        assert!(s.input(Input::Point(Vec2::new(30.0, 30.0))).is_err());
+        assert!(s.input(Input::Enter).is_err());
+        assert!(s.current_prompt().is_some());
+        assert!(kinds(&mut s).is_empty());
+        s.input(Input::Point(Vec2::new(12.0, 9.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert_eq!(kinds(&mut s).len(), 2);
+    }
 
     #[test]
     fn create_replace_clear_are_single_undo_steps() {
