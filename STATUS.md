@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-09 18:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 18:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 25 of 25: Every tool works with the mouse — 1 of 53 segments merged · 0 of 7 acceptance checks**
 
-15,486 workspace tests passing at the last merge · 1667 segments merged in all · 0 of 15 seats working
+15,486 workspace tests passing at the last merge · 1667 segments merged in all · 0 of 15 seats working · PAUSED
 
 ## Phases
 
@@ -35,26 +35,26 @@ Updated 2026-12-09 18:15 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 2.0 h so far · expected done Dec 11 11:55–Dec 24 05:15 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 2.3 h so far · expected done Dec 11 17:20–Dec 26 00:32 UTC |
 
 ## Phase 25 segments
 
-40 queued, 5 gate, 5 working, 2 merging, 1 merged
+40 queued, 7 gate, 3 merging, 2 working, 1 merged
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p25-tool-level` | Level and Show Level work from a click | merging | claude-sonnet-c |
-| `p25-tool-foundation` | Foundation works from a click | gate | claude-sonnet-d |
+| `p25-tool-foundation` | Foundation works from a click | merging | claude-sonnet-d |
 | `p25-tool-roofauto` | Roof Automatic runs from a click | merging | claude-sonnet-b |
 | `p25-tool-roofplane` | Roof Plane works from clicks | gate | claude-sonnet-a |
 | `p25-tool-soffit` | Soffit works from two clicks along a wall | gate | tturbo-mac |
 | `p25-tool-niche` | Niche works from a click on a wall | working | claude-sonnet-b |
 | `p25-tool-split-wall` | Split Wall works from a click on a wall | working | claude-sonnet-c |
-| `p25-edit-opening-on-selection` | Edit Opening works on the selected door or window | working | mai-flash |
+| `p25-edit-opening-on-selection` | Edit Opening works on the selected door or window | gate | mai-flash |
 | `p25-move-opening-by-click` | Move Opening moves a door or window to a clicked point | gate | bonsai-ws5 |
-| `p25-furnishing-moves-in-plan` | A furnishing is selected by a click and moved with the Move tool | working | mai-flash-b |
+| `p25-furnishing-moves-in-plan` | A furnishing is selected by a click and moved with the Move tool | gate | mai-flash-b |
 | `p25-material-painter-tool` | The Material Painter is a tool in the tool set | gate | darwin-ws3 |
-| `p25-project-information` | Project Information sets the name and date the title block shows | working | tturbo-mac2 |
+| `p25-project-information` | Project Information sets the name and date the title block shows | gate | tturbo-mac2 |
 
 ## Recent merges
 
@@ -84,11 +84,11 @@ Updated 2026-12-09 18:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-a | sonnet | gate | 217 |
 | claude-sonnet-b | sonnet | agent | 219 |
 | claude-sonnet-c | sonnet | agent | 147 |
-| claude-sonnet-d | sonnet | gate | 152 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1574 |
+| claude-sonnet-d | sonnet | idle | 153 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1575 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | agent | 150 |
-| mai-flash-b | mai-code-1.1-flash | agent | 109 |
+| mai-flash | mai-code-1.1-flash | gate | 150 |
+| mai-flash-b | mai-code-1.1-flash | gate | 109 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 187 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1407 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 827 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1408 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 827 |
