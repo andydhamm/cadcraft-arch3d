@@ -59,6 +59,9 @@ fn made_line(r: &Value, pitch: &str) -> String {
     if r.get("handEdited").and_then(Value::as_bool) == Some(true) {
         return "Roof left as it is: it was edited by hand.".to_string();
     }
+    if r.get("manual").and_then(Value::as_bool) == Some(true) {
+        return "Roof left as it is: it is manual.".to_string();
+    }
     let planes = r.get("planes").and_then(Value::as_u64).unwrap_or(0);
     format!("Roof Automatic made {planes} roof planes at pitch {pitch}.")
 }
@@ -286,6 +289,9 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(idx) = existing_idx {
         if doc.arch.roofs[idx].hand_edited {
             return Ok(json!({"handEdited": true, "rebuilt": false}));
+        }
+        if doc.arch.roofs[idx].manual {
+            return Ok(json!({"manual": true, "rebuilt": false}));
         }
         // Replace
         let mut new_roof = built_roof;
