@@ -116,7 +116,7 @@ impl Interactive for RoofAutoM {
                 let Some(n) = v.parse::<f64>().ok().filter(|n| n.is_finite()) else {
                     // A typed value that is not a number is not a dead end: echo the
                     // problem and keep the tool at the prompt so the user can retry.
-                    s.echo("Enter a number.".into());
+                    s.echo("Enter a number.");
                     return Ok(Step::Continue);
                 };
                 self.asking = None;
@@ -491,7 +491,7 @@ mod tests {
 
         s.start("roofauto").unwrap();
         s.input(Input::Keyword("Pitch".into())).unwrap();
-        s.input(Input::Text("").into()).unwrap();
+        s.input(Input::Text("".to_string())).unwrap();
         assert!(s.current_prompt().is_some(), "empty input must re-prompt");
 
         s.input(Input::Enter).unwrap();
