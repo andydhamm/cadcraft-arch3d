@@ -11,12 +11,153 @@ use cadcraft_geom::{Vec2, point_in_polygon};
 use serde_json::{Map, Value, json};
 
 use crate::cmd::{CommandSpec, bad, str_param};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{Result, Session};
+
+/// Interactive tray ceiling tool: click a point inside a room, with optional
+/// `Inset`, `Drop`, and `Sides` keywords to adjust before placing.
+#[derive(Default)]
+struct TrayM {
+    inset: f64,
+    depth: f64,
+    sides: TraySides,
+    ask: TrayAsk,
+}
+
+#[derive(Default, PartialEq)]
+enum TrayAsk {
+    #[default]
+    Point,
+    Inset,
+    Drop,
+    Sides,
+}
+
+impl TrayM {
+    fn new() -> Self {
+        TrayM { inset: 0.6, depth: 0.3, sides: TraySides::Vertical, ask: TrayAsk::Point }
+    }
+}
+
+impl Interactive for TrayM {
+    fn name(&self) -> &'static str {
+        "tray"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        match self.ask {
+            TrayAsk::Point => Prompt {
+                text: "Pick a point inside a room".to_string(),
+                keywords: vec!["Inset".to_string(), "Drop".to_string(), "Sides".to_string()],
+                accept: Accept::POINT,
+                ..Default::default()
+            },
+            TrayAsk::Inset => {
+                Prompt { text: format!("Inset (default {}):", self.inset), keywords: vec![], accept: Accept::NUMBER, ..Default::default() }
+            }
+            TrayAsk::Drop => {
+                Prompt { text: format!("Drop (default {}):", self.depth), keywords: vec![], accept: Accept::NUMBER, ..Default::default() }
+            }
+            TrayAsk::Sides => Prompt {
+                text: "Sides: vertical or angle in degrees".to_string(),
+                keywords: vec!["vertical".to_string()],
+                accept: Accept::TEXT,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match self.ask {
+            TrayAsk::Point => match i {
+                Input::Point(p) => {
+                    let model = s.doc()?.arch.clone();
+                    let room = model
+                        .rooms
+                        .iter()
+                        .find(|r| cadcraft_geom::point_in_polygon(&r.polygon, p) && !r.holes.iter().any(|h| cadcraft_geom::point_in_polygon(h, p)));
+                    match room {
+                        Some(r) => {
+                            let sides_val = match self.sides {
+                                TraySides::Vertical => json!("vertical"),
+                                TraySides::Pitched(deg) => json!(deg),
+                            };
+                            let params = json!({
+                                "room": room_label(r.id),
+                                "inset": self.inset,
+                                "depth": self.depth,
+                                "sides": sides_val,
+                            });
+                            s.execute("tray", &params)?;
+                            Ok(Step::Finish)
+                        }
+                        None => Ok(Step::Continue),
+                    }
+                }
+                Input::Keyword(k) => {
+                    if k.eq_ignore_ascii_case("inset") {
+                        self.ask = TrayAsk::Inset;
+                    } else if k.eq_ignore_ascii_case("drop") {
+                        self.ask = TrayAsk::Drop;
+                    } else if k.eq_ignore_ascii_case("sides") {
+                        self.ask = TrayAsk::Sides;
+                    }
+                    Ok(Step::Continue)
+                }
+                _ => Ok(Step::Continue),
+            },
+            TrayAsk::Inset => {
+                match i {
+                    Input::Number(n) => {
+                        self.inset = n;
+                        self.ask = TrayAsk::Point;
+                    }
+                    Input::Enter => {
+                        self.ask = TrayAsk::Point;
+                    }
+                    _ => {}
+                }
+                Ok(Step::Continue)
+            }
+            TrayAsk::Drop => {
+                match i {
+                    Input::Number(n) => {
+                        self.depth = n;
+                        self.ask = TrayAsk::Point;
+                    }
+                    Input::Enter => {
+                        self.ask = TrayAsk::Point;
+                    }
+                    _ => {}
+                }
+                Ok(Step::Continue)
+            }
+            TrayAsk::Sides => {
+                match i {
+                    Input::Text(t) => {
+                        if t.trim().eq_ignore_ascii_case("vertical") {
+                            self.sides = TraySides::Vertical;
+                        } else if let Ok(deg) = t.trim().parse::<f64>() {
+                            self.sides = TraySides::Pitched(deg);
+                        }
+                        self.ask = TrayAsk::Point;
+                    }
+                    Input::Enter => {
+                        self.ask = TrayAsk::Point;
+                    }
+                    _ => {}
+                }
+                Ok(Step::Continue)
+            }
+        }
+    }
+}
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("tray", "Tray Ceiling", run_tray)
             .menu(&["Architecture", "Roof and Ceilings", "Tray Ceiling"])
+            .interactive(|_| Ok(Box::new(TrayM::new())))
             .params("{room: \"r1\", inset: m, depth: m, sides?: \"vertical\" | number} | {tray: \"tr0\", inset, depth, sides?} | {polygon: [[x,y],...], depth, inset?: 0, sides?, level?: name|index}"),
         CommandSpec::new("tray.edit", "Edit Tray", run_tray_edit)
             .menu(&["Architecture", "Roof and Ceilings", "Edit Tray"])
@@ -757,5 +898,60 @@ mod tests {
         assert_eq!(parse_level("tray", &model, &json!("Upper")).unwrap(), 1);
         assert!(parse_level("tray", &model, &json!(99)).is_err());
         assert!(parse_level("tray", &model, &json!("Missing")).is_err());
+    }
+
+    #[test]
+    fn tray_tool_makes_a_tray_in_the_clicked_room() {
+        let mut s = Session::new();
+        build_phase1_house(&mut s);
+
+        s.start("tray").unwrap();
+        s.input(Input::Point(Vec2::new(3.0, 5.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let inspect = s.execute("arch.inspect", &json!({"trays": true})).unwrap();
+        let trays = inspect["trays"].as_array().unwrap();
+        assert_eq!(trays.len(), 1);
+    }
+
+    #[test]
+    fn tray_tool_keywords_set_inset_and_drop() {
+        let mut s = Session::new();
+        build_phase1_house(&mut s);
+
+        s.start("tray").unwrap();
+        s.input(Input::Keyword("Inset".to_string())).unwrap();
+        s.input(Input::Number(0.8)).unwrap();
+        s.input(Input::Keyword("Drop".to_string())).unwrap();
+        s.input(Input::Number(0.4)).unwrap();
+        s.input(Input::Point(Vec2::new(3.0, 5.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let inspect = s.execute("arch.inspect", &json!({"trays": true})).unwrap();
+        let trays = inspect["trays"].as_array().unwrap();
+        assert_eq!(trays.len(), 1);
+        let tray = &trays[0];
+        assert_eq!(tray["inset"], 0.8);
+        assert_eq!(tray["depth"], 0.4);
+    }
+
+    #[test]
+    fn tray_tool_reprompts_outside_every_room() {
+        let mut s = Session::new();
+        build_phase1_house(&mut s);
+
+        s.start("tray").unwrap();
+        s.input(Input::Point(Vec2::new(20.0, 20.0))).unwrap();
+
+        let inspect = s.execute("arch.inspect", &json!({"trays": true})).unwrap();
+        let trays = inspect["trays"].as_array().unwrap();
+        assert_eq!(trays.len(), 0);
+
+        s.input(Input::Point(Vec2::new(3.0, 5.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let inspect = s.execute("arch.inspect", &json!({"trays": true})).unwrap();
+        let trays = inspect["trays"].as_array().unwrap();
+        assert_eq!(trays.len(), 1);
     }
 }
