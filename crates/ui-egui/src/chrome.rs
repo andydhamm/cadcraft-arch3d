@@ -571,22 +571,22 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
         // Ellipsis and a tooltip keep either value readable without covering layout tabs.
         let message = app.status.as_ref().filter(|(_, at)| crate::now_ms() - at < 5000.0).map(|(message, _)| message);
         let readout = message.cloned().or(coord);
-        if let Some(text) = readout {
-            let left = x + 8.0;
-            let width = (coord_right - left).max(0.0);
-            if width > 4.0 {
+        let left = x + 8.0;
+        let width = (coord_right - left).max(0.0);
+        if width > 4.0 {
+            let rect = Rect::from_min_max(pos2(left, r.top()), pos2(coord_right, r.bottom()));
+            if let Some(text) = readout {
                 let color = if message.is_some() { t.warn } else { t.text };
                 let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), crate::theme::body(), color);
                 job.wrap.max_width = width;
                 job.wrap.max_rows = 1;
                 job.wrap.break_anywhere = true;
                 let galley = p.layout_job(job);
-                let rect = Rect::from_min_max(pos2(left, r.top()), pos2(coord_right, r.bottom()));
                 let text_x = if message.is_some() { left } else { coord_right - galley.size().x };
                 p.with_clip_rect(rect).galley(pos2(text_x, r.center().y - galley.size().y / 2.0), galley, color);
                 ui.interact(rect, ui.scope_id().with("status_readout"), Sense::hover()).on_hover_text(text);
-                items.push(("coordinates".into(), rect));
             }
+            items.push(("coordinates".into(), rect));
         }
         draw_status_toggles(app, ui, &p, t, toggles, (r, rx, size));
         STATUS_ITEMS.with(|cell| *cell.borrow_mut() = items);
@@ -880,6 +880,56 @@ mod tests {
             let r = items.iter().find(|(id, _)| id == "workspace").map(|(_, r)| *r).unwrap_or([f32::NAN; 4]);
             assert!(r[0] >= 0.0 && r[0] + r[2] <= width, "switcher {r:?} leaves a {width} window");
             assert!(h.query_by_label("Workspace").is_some(), "the switcher is not reachable by its label");
+        }
+    }
+
+    /// The spec requires no overlap at widths from 1280 up; 1440 is a common laptop width
+    /// between the two already tested.
+    #[test]
+    fn status_bar_items_do_not_overlap_at_1440() {
+        assert_status_fits(1440.0);
+    }
+
+    /// Every reported item must have a finite, non-degenerate rect: positive width and height,
+    /// no NaN or infinity from a layout division or subtraction.
+    #[test]
+    fn status_bar_items_have_valid_rects() {
+        let _h = status_harness(1600.0);
+        let items = status_items();
+        assert!(!items.is_empty(), "no items reported");
+        for (id, r) in &items {
+            assert!(r.iter().all(|v| v.is_finite()), "{id} has non-finite rect {r:?}");
+            assert!(r[2] > 0.0 && r[3] > 0.0, "{id} has degenerate rect {r:?}");
+        }
+    }
+
+    /// The high-priority toggles must be reported at 1600 width where all 15 fit; the spec
+    /// pins their ids to the setting names.
+    #[test]
+    fn status_bar_reports_expected_toggle_ids() {
+        let _h = status_harness(1600.0);
+        let items = status_items();
+        let ids: Vec<&str> = items.iter().map(|(id, _)| id.as_str()).collect();
+        assert!(ids.contains(&"workspace"), "missing workspace: {ids:?}");
+        assert!(ids.contains(&"grid"), "missing grid: {ids:?}");
+        assert!(ids.contains(&"snap"), "missing snap: {ids:?}");
+        assert!(ids.contains(&"ortho"), "missing ortho: {ids:?}");
+        assert!(ids.contains(&"polar"), "missing polar: {ids:?}");
+        assert!(ids.contains(&"coordinates"), "missing coordinates: {ids:?}");
+    }
+
+    /// The layout must be deterministic: the same window width and app state produce the same
+    /// item positions, so tests and the inspect protocol are stable.
+    #[test]
+    fn status_bar_layout_is_deterministic() {
+        let _h1 = status_harness(1600.0);
+        let items1 = status_items();
+        let _h2 = status_harness(1600.0);
+        let items2 = status_items();
+        assert_eq!(items1.len(), items2.len(), "item count differs");
+        for ((id1, r1), (id2, r2)) in items1.iter().zip(items2.iter()) {
+            assert_eq!(id1, id2, "id differs");
+            assert_eq!(r1, r2, "rect differs for {id1}");
         }
     }
 }
