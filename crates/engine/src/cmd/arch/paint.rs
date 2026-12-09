@@ -635,23 +635,23 @@ fn strip_invalid_params(msg: &str) -> String {
 fn nearest_wall_face(model: &ArchModel, pt: Vec2, reach: f64) -> Option<(cadcraft_doc::ArchId, &'static str)> {
     let mut best: Option<(f64, cadcraft_doc::ArchId, &'static str)> = None;
     for w in &model.walls {
-        let p0 = w.p0;
-        let p1 = w.p1;
+        let p0 = w.start;
+        let p1 = w.end;
         let d = p1 - p0;
-        let len_sq = d.length_sq();
+        let len_sq = d.len_sq();
         if len_sq < 1e-12 {
             continue;
         }
         // Project pt onto segment
         let t = ((pt - p0).dot(d) / len_sq).clamp(0.0, 1.0);
         let proj = p0 + d * t;
-        let dist_sq = (pt - proj).length_sq();
+        let dist_sq = (pt - proj).len_sq();
         if dist_sq > reach * reach {
             continue;
         }
         // Determine side. Left is +normal, Right is -normal relative to direction p0->p1.
         // Normal is (-dy, dx).
-        let normal = Vec2::new(-d.y, d.x).normalize();
+        let normal = Vec2::new(-d.y, d.x).normalized();
         let vec_to_pt = pt - proj;
         let dot = vec_to_pt.dot(normal);
         let side = if dot >= 0.0 { "left" } else { "right" };
