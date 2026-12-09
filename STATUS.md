@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-09 12:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-09 12:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 24 of 24: The first plan, fixed, and a scripted user guide — 38 of 45 segments merged · 3 of 5 acceptance checks**
 
@@ -34,7 +34,7 @@ Updated 2026-12-09 12:30 UTC. This page and the card in the README are regenerat
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
-| 24 | The first plan, fixed, and a scripted user guide | building | 3 / 5 | 7.1 h so far · expected done Dec 09 13:34–Dec 09 17:32 UTC |
+| 24 | The first plan, fixed, and a scripted user guide | building | 3 / 5 | 7.3 h so far · expected done Dec 09 13:51–Dec 09 17:58 UTC |
 
 ## Phase 24 segments
 
@@ -71,7 +71,7 @@ Updated 2026-12-09 12:30 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1570 |
+| bonsai-a | bonsai2-27b | gate | 1570 |
 | bonsai-b | bonsai2-27b | agent | 1503 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
@@ -79,10 +79,10 @@ Updated 2026-12-09 12:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 216 |
 | claude-sonnet-c | sonnet | agent | 142 |
 | claude-sonnet-d | sonnet | agent | 150 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1564 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1566 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | agent | 145 |
+| mai-flash | mai-code-1.1-flash | agent | 146 |
 | mai-flash-b | mai-code-1.1-flash | agent | 103 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 185 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1402 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 821 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 822 |
