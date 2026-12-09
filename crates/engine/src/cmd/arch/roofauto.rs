@@ -66,6 +66,17 @@ fn made_line(r: &Value, pitch: &str) -> String {
     format!("Roof Automatic made {planes} roof planes at pitch {pitch}.")
 }
 
+/// The message of an engine refusal, ready to be echoed at the prompt: the
+/// `invalid parameters for` lead stripped for `BadParams`, the `Other` message
+/// as is.
+fn refusal_message(e: &EngineError) -> String {
+    match e {
+        EngineError::Other(m) => m.clone(),
+        EngineError::BadParams { msg, .. } => msg.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
 /// Rise per 12 of run for a roof.
 fn rise_per_12(r: &Roof) -> f64 {
     if r.pitch_run.is_finite() && r.pitch_run > 0.0 { r.pitch_rise * 12.0 / r.pitch_run } else { 6.0 }
@@ -141,7 +152,15 @@ impl Interactive for RoofAutoM {
                     "fascia": cur.fascia,
                     "soffit": cur.soffit,
                 });
-                let r = s.execute("roofauto", &params).map_err(retry)?;
+                let r = match s.execute("roofauto", &params) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        // A refusal from the command while the tool runs is a re-prompt,
+                        // not a dead end: echo the stripped message and stay at the prompt.
+                        s.echo(refusal_message(&e));
+                        return Ok(Step::Continue);
+                    }
+                };
                 let line = made_line(&r, &format!("{rise12}:12"));
                 s.echo(line);
                 Ok(Step::Done)
@@ -507,10 +526,11 @@ mod tests {
     #[test]
     fn roofauto_tool_logs_what_it_made() {
         let mut s = rect_session();
+        let mark = s.log_mark();
         s.start("roofauto").unwrap();
         assert!(s.current_prompt().is_none(), "tool must not be left running");
         assert!(s.doc().unwrap().arch.roofs.len() >= 1, "no roof was built");
-        let output = s.output().join("\n");
+        let output = s.log_since(mark).join("\n");
         assert!(output.contains("Roof Automatic made"), "no log line produced: {output}");
         assert!(output.contains("4 roof planes"), "wrong plane count in log: {output}");
         assert!(output.contains("6:12"), "wrong pitch in log: {output}");
@@ -534,14 +554,78 @@ mod tests {
         assert!(s.current_prompt().is_some(), "tool should be at the prompt");
 
         // Enter attempts a rebuild; the hand-edited roof is left alone
+        let mark = s.log_mark();
         s.input(Input::Enter).unwrap();
         assert!(s.current_prompt().is_none(), "Enter must finish the tool");
 
-        let output = s.output().join("\n");
+        let output = s.log_since(mark).join("\n");
         assert!(output.contains("edited by hand"), "hand-edited message not in log: {output}");
 
         // The roof is unchanged
         assert!((s.doc().unwrap().arch.roofs[0].pitch_rise - 6.0).abs() < 1e-9);
+        assert_eq!(s.doc().unwrap().arch.roofs[0].planes.len(), 4);
+    }
+
+    /// A refused rebuild (an automatic roof whose stored overhang violates the limit)
+    /// echoes the command's message and leaves the tool at the prompt instead of ending it.
+    #[test]
+    fn roofauto_tool_rebuild_failure_is_echoed_not_fatal() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+
+        // Break the stored overhang so the next rebuild must be refused.
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.roofs[0].overhang = 9.0;
+            d.touch_arch();
+        }
+
+        s.start("roofauto").unwrap();
+        assert!(s.current_prompt().is_some(), "tool should be at the prompt");
+
+        let mark = s.log_mark();
+        let r = s.input(Input::Enter);
+        assert!(r.is_ok(), "a refused rebuild must not end the tool");
+        assert!(s.current_prompt().is_some(), "the tool must stay at the prompt");
+        let output = s.log_since(mark).join("\n");
+        assert!(output.contains("overhang must be between 0 and 5"), "refusal not echoed: {output}");
+    }
+
+    /// A refused rebuild changes nothing: the broken roof (and its planes) stays exactly
+    /// as it was and no second roof appears.
+    #[test]
+    fn roofauto_tool_rebuild_failure_changes_nothing() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.roofs[0].overhang = 9.0;
+            d.touch_arch();
+        }
+        s.start("roofauto").unwrap();
+        let _ = s.input(Input::Enter);
+        assert_eq!(s.doc().unwrap().arch.roofs.len(), 1, "no second roof from a failed rebuild");
+        assert_eq!(s.doc().unwrap().arch.roofs[0].overhang, 9.0);
+        assert_eq!(s.doc().unwrap().arch.roofs[0].planes.len(), 4);
+    }
+
+    /// After a refused rebuild, Escape still leaves nothing behind: the tool ends and
+    /// the broken roof is untouched.
+    #[test]
+    fn roofauto_tool_escape_after_failure_leaves_nothing_behind() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.roofs[0].overhang = 9.0;
+            d.touch_arch();
+        }
+        s.start("roofauto").unwrap();
+        assert!(s.input(Input::Enter).is_ok(), "refused rebuild must not end the tool");
+        assert!(s.input(Input::Cancel).is_ok(), "Escape must not error");
+        assert!(s.current_prompt().is_none(), "Escape must stop the tool");
+        assert_eq!(s.doc().unwrap().arch.roofs.len(), 1);
+        assert_eq!(s.doc().unwrap().arch.roofs[0].overhang, 9.0);
         assert_eq!(s.doc().unwrap().arch.roofs[0].planes.len(), 4);
     }
 
