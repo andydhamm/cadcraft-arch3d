@@ -1020,7 +1020,7 @@ mod tests {
         assert_eq!(v["planView"], "V1");
         // The tab should appear only once.
         let open = v["open"].as_array().unwrap();
-        let count = open.iter().filter(|n| n == "V1").count();
+        let count = open.iter().filter(|n| *n == "V1").count();
         assert_eq!(count, 1, "opening an already open view must not duplicate the tab");
     }
 
