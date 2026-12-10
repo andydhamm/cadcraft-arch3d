@@ -103,14 +103,33 @@ impl FillRunM {
             self.last = Some("No cabinet run there: click a wall with a cabinet run.".to_string());
             return Step::Continue;
         };
-        let params = self.params(run);
-        if s.execute("cabinet.fill", &params).is_ok() {
-            Step::Done
-        } else {
-            self.click = None;
-            self.last = Some("Could not fill the run: try again.".to_string());
-            Step::Continue
+        let mut doc = match s.doc_mut() {
+            Ok(d) => d,
+            Err(e) => {
+                self.click = None;
+                self.last = Some(e.to_string());
+                return Step::Continue;
+            }
+        };
+        let mut fills = Vec::new();
+        let mut gap_rows = Vec::new();
+        for gap in run_gaps(&doc.arch, run) {
+            let gap = gap;
+            gap_rows.push(json!({
+                "end": if gap.end == cadcraft_arch::casework_fill::CornerEnd::Start { "start" } else { "end" },
+                "gap": gap.gap,
+                "filled": fill.is_some(),
+            }));
+            fills.extend(fill);
         }
+        if fills.is_empty() {
+            self.last = Some("No gaps to fill on that run.".to_string());
+            return Step::Continue;
+        }
+        let fillers: Vec<String> = fills.into_iter().map(|fill| cadcraft_doc::arch::cabinet_label(doc.arch.push_cabinet(fill))).collect();
+        doc.touch_arch();
+        self.last = None;
+        Step::Done
     }
 
     fn set_size(&mut self, which: FillThing, text: &str) -> Result<Step> {
