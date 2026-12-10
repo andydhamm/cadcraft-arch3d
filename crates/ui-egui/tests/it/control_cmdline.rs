@@ -6,7 +6,7 @@ use cadcraft_ui_egui::control::{ControlRequest, Outcome, handle};
 use cadcraft_ui_egui::{CadApp, Services};
 use serde_json::{Value, json};
 
-const STATE_KEYS: [&str; 7] = ["prompt", "running", "keywords", "accept", "buffer", "history", "historyExpanded"];
+const STATE_KEYS: [&str; 9] = ["prompt", "running", "keywords", "accept", "buffer", "history", "historyExpanded", "rect", "keywordWidgets"];
 
 fn call(app: &mut CadApp, method: &str, params: Value) -> Value {
     let (req, _reply) = ControlRequest::new(method, params);

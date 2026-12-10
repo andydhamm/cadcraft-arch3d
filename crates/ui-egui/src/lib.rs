@@ -1333,6 +1333,9 @@ impl CadApp {
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let first_pass = ctx.current_pass_index() == 0;
+        // The command line records these again only if this pass draws it.
+        self.cmd.shown = None;
+        self.cmd.keyword_rects.clear();
         if first_pass {
             self.ui_frame_begin(ui);
         } else {

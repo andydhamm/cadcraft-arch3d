@@ -34,6 +34,11 @@ pub struct CmdLine {
     /// The text at which Tab wrapped around to the first Dynamic Input box of a split entry
     /// (`40<90`); the first box stays active while the command line holds that text.
     first_active: Option<String>,
+    /// Everything the command line covered in the last frame (screen): the bar with the history
+    /// lines or the expanded history window; `None` while it isn't drawn.
+    pub shown: Option<Rect>,
+    /// The prompt's keyword widgets as drawn in the last frame (screen), in prompt order.
+    pub keyword_rects: Vec<(String, Rect)>,
     /// Where the options menu's rows were drawn last frame (screen), for clicks on them.
     pub option_rows: Vec<(Rect, String)>,
     /// Where the Dynamic Input tooltip stays while the options menu is open.
@@ -599,12 +604,17 @@ fn visible_lines(app: &CadApp, canvas: Rect, bar: Rect) -> usize {
 
 /// Draw the floating command bar and its history over the bottom-centre of `canvas`; the bar is 48 % of the canvas width, clamped to 360–760 points and never wider than the canvas minus 8 points.
 pub fn show(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect) {
+    app.cmd.shown = None;
+    app.cmd.keyword_rects.clear();
     let t = Tokens::get();
     let w = (canvas.width() * 0.48).clamp(360.0, 760.0).min((canvas.width() - 8.0).max(0.0));
     let h = 24.0;
     let bar = Rect::from_min_size(pos2(canvas.center().x - w / 2.0, canvas.bottom() - h - 10.0), vec2(w, h));
     let p = ui.painter_at(canvas);
     history(app, ui, canvas, bar);
+    // After `history`, which can open or close the window.
+    let z = zones(app, canvas, bar);
+    app.cmd.shown = Some([z.lines, z.window].into_iter().flatten().fold(z.all, Rect::union));
     // History lines above the bar (the expanded window replaces them).
     let n = if app.cmd.expanded { 0 } else { visible_lines(app, canvas, bar) };
     let lines: Vec<String> = app.session.log.iter().rev().take(n).rev().cloned().collect();
@@ -653,6 +663,7 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect) {
                     let r = Rect::from_min_size(pos2(x, bar.top() + 3.0), vec2(g.size().x, h - 6.0));
                     let resp = ui.interact(r, ui.scope_id().with(("kw", i)), Sense::click());
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, resp.enabled(), k));
+                    app.cmd.keyword_rects.push((k.clone(), r));
                     if resp.hovered() {
                         p.rect_filled(r, 2.0, t.cmd_keyword_hover);
                     }
@@ -1730,5 +1741,66 @@ mod keyword_widget_tests {
         let _ = app.session.input(Input::Enter);
         app.session.cancel();
         assert!(app.session.current_prompt().is_none());
+    }
+
+    fn drawn(app: &mut CadApp, ctx: &egui::Context) -> serde_json::Value {
+        super::tests::frame(app, ctx, Vec::new());
+        super::tests::frame(app, ctx, Vec::new());
+        crate::control::cmdline_state(app)
+    }
+
+    fn rect_of(v: &serde_json::Value) -> Rect {
+        let n: Vec<f32> = v.as_array().into_iter().flatten().filter_map(serde_json::Value::as_f64).map(|n| n as f32).collect();
+        match n.as_slice() {
+            [x, y, w, h] => Rect::from_min_size(pos2(*x, *y), vec2(*w, *h)),
+            _ => Rect::NOTHING,
+        }
+    }
+
+    #[test]
+    fn cmdline_state_lists_a_rect_for_each_keyword_widget() {
+        let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        app.start("cabinet");
+        let state = drawn(&mut app, &ctx);
+        let keywords = app.session.current_prompt().map(|p| p.keywords).unwrap_or_default();
+        assert!(!keywords.is_empty());
+        let widgets = state["keywordWidgets"].as_array().cloned().unwrap_or_default();
+        let names: Vec<&str> = widgets.iter().filter_map(|w| w["keyword"].as_str()).collect();
+        assert_eq!(names, keywords, "one widget per keyword, in prompt order");
+        let all = rect_of(&state["rect"]).expand(0.5);
+        let rects: Vec<Rect> = widgets.iter().map(|w| rect_of(&w["rect"])).collect();
+        assert!(rects.iter().all(|r| r.width() > 0.0 && all.contains_rect(*r)), "{rects:?} in {all:?}");
+        assert!(rects.windows(2).all(|w| matches!(w, [a, b] if a.right() <= b.left())), "{rects:?}");
+        // A cancelled prompt has no widgets, before and after the next frame.
+        app.session.cancel();
+        assert_eq!(crate::control::cmdline_state(&app)["keywordWidgets"], serde_json::json!([]));
+        assert_eq!(drawn(&mut app, &ctx)["keywordWidgets"], serde_json::json!([]));
+        assert!(app.cmd.keyword_rects.is_empty());
+    }
+
+    #[test]
+    fn cmdline_state_rect_covers_the_bar_and_history() {
+        let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+        for i in 0..20 {
+            app.session.echo(format!("line {i}"));
+        }
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        let inline = rect_of(&drawn(&mut app, &ctx)["rect"]).expand(0.5);
+        let bar = app.cmd.ime_rect.map_or(Rect::NOTHING, |(bar, _)| bar);
+        assert!(bar.is_positive() && inline.contains_rect(bar), "{bar:?} in {inline:?}");
+        let lines = LINE_H * app.ui.history_lines as f32;
+        assert!(inline.top() <= bar.top() - lines, "the history lines are covered: {inline:?}");
+        app.cmd.expanded = true;
+        let expanded = rect_of(&drawn(&mut app, &ctx)["rect"]).expand(0.5);
+        assert!(expanded.contains_rect(bar) && expanded.top() < inline.top(), "{expanded:?} over {inline:?}");
+        // A hidden command line covers nothing and has no widgets.
+        app.start("cabinet");
+        app.ui.show_command_line = false;
+        let hidden = drawn(&mut app, &ctx);
+        assert!(hidden["rect"].is_null(), "{hidden}");
+        assert_eq!(hidden["keywordWidgets"], serde_json::json!([]));
     }
 }
