@@ -827,6 +827,9 @@ impl LightFixtureM {
 
     /// Place one fixture at `at`, on the level the plan shows, when a room is there.
     fn place(&self, s: &mut Session, at: Vec2) -> Result<Step> {
+        if !at.is_finite() {
+            return Err(EngineError::Other("Invalid click position.".into()));
+        }
         let doc = s.doc()?;
         let model = &doc.arch;
         let level = model.plan_level.or_else(|| model.levels.first().map(|l| l.index)).unwrap_or(0);
@@ -939,6 +942,59 @@ mod tests {
         assert!(session.doc().unwrap().arch.lights.is_empty());
         session.input(Input::Point(Vec2::new(1.0, 1.0))).unwrap();
         assert_eq!(session.doc().unwrap().arch.lights.len(), 1);
+    }
+
+    #[test]
+    fn lightfixture_tool_places_light_in_room_on_second_level() {
+        let mut session = Session::new();
+        {
+            let doc = session.doc_mut().unwrap();
+            doc.arch.levels.push(cadcraft_doc::arch::Level { index: 0, elevation: 0.0, ..Default::default() });
+            doc.arch.levels.push(cadcraft_doc::arch::Level { index: 1, elevation: 2.7, ..Default::default() });
+            doc.arch.plan_level = Some(1);
+            doc.arch.push_room(Room {
+                id: ArchId(0),
+                name: "Upstairs".into(),
+                room_type: RoomType::Living,
+                level: 1,
+                polygon: vec![Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(4.0, 4.0), Vec2::new(0.0, 4.0)],
+                ..Room::default()
+            });
+        }
+        session.start("lightfixture").unwrap();
+        session.input(Input::Point(Vec2::new(1.0, 1.0))).unwrap();
+        session.input(Input::Enter).unwrap();
+        let doc = session.doc().unwrap();
+        assert_eq!(doc.arch.lights.len(), 1);
+        assert_eq!(doc.arch.lights[0].level, 1);
+    }
+
+    #[test]
+    fn lightfixture_tool_reprompts_when_no_rooms_exist() {
+        let mut session = Session::new();
+        session.start("lightfixture").unwrap();
+        let refused = session.input(Input::Point(Vec2::new(1.0, 1.0)));
+        assert!(refused.is_err(), "should refuse when no rooms exist");
+        assert!(session.current_prompt().is_some(), "should stay at prompt");
+        assert!(session.doc().unwrap().arch.lights.is_empty());
+    }
+
+    #[test]
+    fn lightfixture_tool_ignores_invalid_keyword() {
+        let mut session = roomed();
+        session.start("lightfixture").unwrap();
+        let refused = session.input(Input::Keyword("NotALight".into()));
+        assert!(refused.is_err(), "invalid keyword should error");
+        assert!(session.current_prompt().is_some(), "should stay at prompt");
+        assert!(session.doc().unwrap().arch.lights.is_empty());
+    }
+
+    #[test]
+    fn lightfixture_tool_finishes_on_empty_text() {
+        let mut session = roomed();
+        session.start("lightfixture").unwrap();
+        session.input(Input::Text("".into())).unwrap();
+        assert!(session.current_prompt().is_none(), "empty text should finish tool");
     }
 
     #[test]
