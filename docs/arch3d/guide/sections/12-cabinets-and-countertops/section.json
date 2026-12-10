@@ -23,7 +23,10 @@
     {"run": "arch.inspect", "params": {"countertops": true}, "say": "List the countertops: the cabinet came with one already lying on it."},
     {"expect": {"at": "/reply/countertops", "len": 1}},
     {"shot": "countertop", "caption": "The countertop lies on top of the base cabinet."},
-    {"run": "backsplash", "params": {"wall": "w2", "height": 0.45}, "say": "Add the backsplash behind the counter.", "gap": "The Backsplash tool has no interactive mode: clicking it only reports invalid parameters."},
+    {"key": "Escape"},
+    {"label": "Backsplash", "say": "In the Kitchen and Bath group, click **Backsplash**."},
+    {"plan": [9, 12.5], "say": "Click the countertop in the plan."},
+    {"key": "Enter", "say": "Press **Enter** to make the backsplash behind the counter."},
     {"run": "arch.inspect", "params": {"backsplashes": true}},
     {"expect": {"at": "/reply/backsplashes", "len": 1}},
     {"shot": "backsplash", "caption": "The backsplash rises behind the countertop on the north wall."}

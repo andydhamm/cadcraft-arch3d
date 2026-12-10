@@ -26,6 +26,42 @@ const MIN_INTERFACE_ACTIONS: usize = 3;
 const MIN_SHOTS: usize = 3;
 const MIN_EXPECTS: usize = 3;
 
+/// The only reasons a step may carry a `gap` note; the note names one of them, in any case.
+const LEFT_OUT: [&str; 3] = ["file dialog", "final render", "below ground"];
+/// The most `gap` notes the whole guide may hold.
+const MAX_GAPS: usize = 6;
+/// Every section of the guide, so that one which was never written fails a test.
+const PLANNED_SECTIONS: [&str; 28] = [
+    "01-first-floor-plan",
+    "02-walls",
+    "03-doors",
+    "04-windows",
+    "05-rooms-and-labels",
+    "06-levels",
+    "07-foundations",
+    "08-roofs",
+    "09-ceilings",
+    "10-stairs",
+    "11-decks-and-railings",
+    "12-cabinets-and-countertops",
+    "13-fixtures-and-appliances",
+    "14-furniture",
+    "15-materials-and-finishes",
+    "16-electrical",
+    "17-framing",
+    "18-terrain-and-site",
+    "19-plants-and-site-objects",
+    "20-dimensions",
+    "21-elevations-and-sections",
+    "22-cameras-and-3d-views",
+    "23-sun-and-lighting",
+    "24-schedules",
+    "25-plan-views",
+    "26-layout-sheets",
+    "27-detect-walls-from-linework",
+    "28-workspaces-and-panels",
+];
+
 /// A step's kind: the one runner kind or `expect` among its keys.
 fn kind_of(step: &Value) -> Result<&'static str, String> {
     let map = step.as_object().ok_or("a step must be an object")?;
@@ -59,6 +95,12 @@ fn is_probe(step: &Value, kind: &str) -> bool {
 /// A lower-case file-name stem: letters, digits and dashes.
 fn is_stem(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Whether a `gap` note names one of the left-out reasons.
+fn names_left_out(gap: &str) -> bool {
+    let gap = gap.to_lowercase();
+    LEFT_OUT.iter().any(|reason| gap.contains(reason))
 }
 
 /// The rule breaks of a section file, each one a sentence. Empty when it follows the rules.
@@ -95,6 +137,11 @@ fn rule_breaks(section: &Value) -> Vec<String> {
         any_setup |= setup;
         let say = text_of(step, "say").chars().count();
         let gap = text_of(step, "gap").chars().count();
+        if step.get("gap").is_some() && !names_left_out(text_of(step, "gap")) {
+            out.push(format!(
+                "step {i}: this step can be done in the interface now; a gap is allowed only for a file dialog, a final render or a camera below ground"
+            ));
+        }
         match kind {
             "expect" => {
                 expects += 1;
@@ -349,8 +396,61 @@ fn a_command_outside_setup_needs_a_gap_note() {
     assert_eq!(breaks.len(), 1, "{breaks:?}");
     assert!(breaks[0].contains("\"gap\""), "{breaks:?}");
     let last = s["steps"].as_array().unwrap().len() - 1;
-    s["steps"][last]["gap"] = json!("The Roof group has no gable choice.");
+    s["steps"][last]["gap"] = json!("Left out: this command opens a file dialog.");
     assert_eq!(rule_breaks(&s), Vec::<String>::new());
+}
+
+/// `sound()` with one typed command carrying `gap`.
+fn with_gap(gap: Value) -> Value {
+    let mut s = sound();
+    if let Some(steps) = s["steps"].as_array_mut() {
+        steps.push(json!({"run": "roofauto", "params": {}, "say": "Run the roof command.", "gap": gap}));
+    }
+    s
+}
+
+#[test]
+fn a_gap_outside_the_left_out_list_is_refused() {
+    let s = with_gap(json!("The Roof group has no gable choice."));
+    let step = section_steps(&s).len() - 1;
+    let refusal = format!(
+        "step {step}: this step can be done in the interface now; a gap is allowed only for a file dialog, a final render or a camera below ground"
+    );
+    assert_eq!(rule_breaks(&s), vec![refusal.clone()]);
+    // A note that is not text names no reason.
+    assert!(rule_breaks(&with_gap(json!(7))).contains(&refusal));
+    // Interface steps are held to the same list.
+    let mut s = sound();
+    s["steps"][0]["gap"] = json!("The tool has no interactive mode at all.");
+    assert!(rule_breaks(&s).iter().any(|b| b.starts_with("step 0: this step can be done")), "{:?}", rule_breaks(&s));
+}
+
+#[test]
+fn a_left_out_gap_is_allowed() {
+    for gap in
+        ["Left out: this command opens a File Dialog.", "Left out: this command starts a FINAL RENDER.", "Left out: setting a camera below ground."]
+    {
+        assert_eq!(rule_breaks(&with_gap(json!(gap))), Vec::<String>::new(), "{gap}");
+    }
+}
+
+#[test]
+fn every_planned_section_exists() {
+    let missing: Vec<&str> = PLANNED_SECTIONS.into_iter().filter(|name| !Path::new(SECTIONS).join(name).join("section.json").is_file()).collect();
+    assert!(missing.is_empty(), "planned sections with no section.json: {missing:?}");
+}
+
+#[test]
+fn the_guide_holds_at_most_six_gaps() {
+    let mut gaps = Vec::new();
+    for dir in section_dirs() {
+        let name = dir_name(&dir);
+        let section = read_section(&dir);
+        assert!(section.is_ok(), "{name}: {section:?}");
+        let steps = section_steps(&section.unwrap_or_default());
+        gaps.extend(steps.iter().enumerate().filter(|(_, s)| s.get("gap").is_some()).map(|(i, _)| format!("{name}: step {i}")));
+    }
+    assert!(gaps.len() <= MAX_GAPS, "{} gaps, the guide holds at most {MAX_GAPS}:\n{}", gaps.len(), gaps.join("\n"));
 }
 
 #[test]

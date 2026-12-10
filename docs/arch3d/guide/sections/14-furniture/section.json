@@ -26,11 +26,16 @@
     {"run": "arch.inspect", "params": {"furnishings": true}},
     {"expect": {"at": "/reply/furnishings", "len": 2}},
     {"shot": "bed-and-chair", "caption": "The bed and the chair stand in the room, in the plan and in the 3D view."},
-    {"run": "move", "params": {"handles": ["a0060001"], "delta": [1.5, 1]}, "say": "Type the move command to slide the chair 1.5 m east and 1 m north.", "gap": "Clicking a furnishing in the plan does not select it, so it cannot be dragged or moved from the interface; the move command has to be typed."},
+    {"key": "Escape"},
+    {"plan": [13, 10], "say": "Click the chair in the plan to select it."},
+    {"label": "Modify", "say": "Open the **Modify** menu."},
+    {"label": "Move", "say": "Click **Move**."},
+    {"plan": [13, 10], "say": "Click the chair again as the point to move it from."},
+    {"plan": [14.5, 11], "say": "Click 1.5 m east and 1 m north of it to put the chair down."},
     {"run": "arch.inspect", "params": {"furnishings": true}},
     {"expect": {"at": "/reply/furnishings", "len": 2}},
     {"expect": {"at": "/reply/furnishings/1/at/0", "min": 14}},
     {"shot": "chair-moved", "caption": "The chair after the move."}
   ],
-  "notes": "Library tiles start library.place (session running equals library.place) and plan clicks place the item. Selecting a furnishing by clicking is not available, so moving is a typed command. Rotation was not tried separately. After the bed is placed, the Chair and Dining chair tiles did not arm placement (session running stayed null) while Arm chair did, so the section uses Arm chair; the first pick after a placement needs an Escape."
+  "notes": "Library tiles start library.place (session running equals library.place) and plan clicks place the item. A click selects a furnishing and the Move tool moves it. Rotation was not tried separately. After the bed is placed, the Chair and Dining chair tiles did not arm placement (session running stayed null) while Arm chair did, so the section uses Arm chair; the first pick after a placement needs an Escape."
 }

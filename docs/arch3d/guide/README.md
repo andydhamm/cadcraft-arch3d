@@ -87,19 +87,21 @@ with a JSON pointer in `"at"` and one or more tests: `equals`, `len`, `minLen`, 
 
 1. Every step the app is asked to do succeeds.
 2. Every interface step (`label`, `plan`, `click`, `text`) outside setup has a `say` of at least 12 characters.
-3. A `run` or `control` step outside setup is a **gap**: something the reader cannot do from the
-   interface. It needs a `say` and a `gap` of at least 20 characters that says what the interface
-   lacks ("The Roof group has no way to choose which walls get a gable."). Read-only steps are
-   exempt: `inspect`, any command whose id ends in `.inspect`, `workspace.catalog`, and `workspace`
-   with no params.
+3. A `run` or `control` step outside setup is a **gap**: a step the reader would have to type as a
+   command. It needs a `say` and a `gap` of at least 20 characters. Read-only steps are exempt:
+   `inspect`, any command whose id ends in `.inspect`, `workspace.catalog`, and `workspace` with no
+   params. A `gap` note on any step is accepted only when it names a left-out reason (see
+   [Left out](#left-out)): it contains `file dialog`, `final render` or `below ground`, in any case.
 4. A section has at least 3 interface steps (`label`, `plan`, `click`, `text`) outside setup.
 5. At least 3 shots, each with a caption of at least 12 characters and a name used once.
 6. At least 3 `expect` steps, each right after the step it checks (several may follow one step).
 7. `title`, `summary` and `reference` are filled in; the folder is `NN-words-with-dashes`.
+8. The whole guide holds at most 6 gaps.
+9. Each of the 28 planned sections has its `section.json`. The list of names is in the test file.
 
-A gap is a finding, not a failure. Write the section so the reader can finish the job, mark each
-command they would have to type as a gap, and say plainly what is missing. The gaps are collected
-into one list for the next round of interface work. Do not hide a gap inside setup.
+A gap is allowed only for what the list under [Left out](#left-out) names. Every other job is done
+with the interface; if you find one that cannot be, report it as a fault to fix, not as a gap. Do
+not hide a typed command inside setup.
 
 ## What the tools do today
 
@@ -230,7 +232,7 @@ are keywords.
 
 ## Left out
 
-A section may still mark only these three as a gap. Use the words in bold in the `gap` text.
+A section may mark only these three as a gap. Use the words in bold in the `gap` text.
 
 - A step that opens a **file dialog**.
 - A step that starts a **final render**.
@@ -269,5 +271,4 @@ step and read the reply in the failure message):
 | Render | Render 3D (`render`), Render Look (`look`), Sun (`sun`), Sun Study (`sunstudy`), Realism Ladder (`render.ladder`), Material Painter (`paint.material`) |
 
 Some labels appear twice (a tool and a menu entry, for example **Window**): give `"index"`. A group
-below the fold of the tool set may not be reachable by its label; if a `label` step is refused,
-that is a gap to report, and the command can be run with a `gap` note.
+below the fold of the tool set needs a scroll before its label can be reached.
