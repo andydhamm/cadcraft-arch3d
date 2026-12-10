@@ -89,6 +89,7 @@ pub mod title_bar;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod updates_ui;
 mod view3d_panel;
+mod view3d_see;
 pub mod viewcube;
 pub mod vpscale;
 pub mod wblock;
