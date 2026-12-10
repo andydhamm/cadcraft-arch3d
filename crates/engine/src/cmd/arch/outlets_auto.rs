@@ -47,8 +47,12 @@ const NO_ROOM: &str = "No room there: click inside a room, or choose All.";
 const NO_ROOMS: &str = "There are no rooms to fill.";
 
 /// The room containing `pt` on the level the plan shows; with all levels shown, the lowest
-/// level that has a room there.
+/// level that has a room there. A non-finite point (NaN, ±∞) is never inside a room, so
+/// it is rejected before it reaches the point-in-polygon check.
 fn clicked_room(doc: &Drawing, pt: Vec2) -> Option<ArchId> {
+    if !pt.is_finite() {
+        return None;
+    }
     let model = &doc.arch;
     if let Some(level) = model.plan_level {
         return room_at(model, level, pt);
@@ -453,5 +457,68 @@ mod tests {
             }
         }
         assert!(found_gfci, "kitchen should place GFCI outlets: {reply}");
+    }
+
+    // --- Hardening tests: contract edge cases and hostile points. ---
+
+    /// Escape leaves nothing behind: no outlets, no prompt, no error.
+    #[test]
+    fn auto_outlets_escape_leaves_nothing_behind() {
+        let mut s = two_rooms();
+        s.start("outlets.auto").unwrap();
+        s.input(Input::Cancel).unwrap();
+        assert!(s.current_prompt().is_none(), "escape ends the tool");
+        assert!(s.doc().unwrap().arch.electrical.is_empty(), "escape leaves no outlets");
+        assert!(!s.log.iter().any(|l| l.contains("invalid parameters")), "cancel logs nothing",);
+    }
+
+    /// A NaN point is rejected: the tool re-prompts instead of placing anything.
+    #[test]
+    fn auto_outlets_nan_point_reprompts() {
+        let mut s = two_rooms();
+        s.start("outlets.auto").unwrap();
+        s.input(Input::Point(Vec2::new(f64::NAN, 0.0))).unwrap();
+        assert!(s.current_prompt().is_some(), "a non-finite point re-prompts instead of placing outlets",);
+        assert!(s.doc().unwrap().arch.electrical.is_empty(), "a non-finite point should not place outlets",);
+        s.input(Input::Cancel).unwrap();
+        assert!(s.current_prompt().is_none());
+    }
+
+    /// A finite but far-off point (huge value) is rejected the same way.
+    #[test]
+    fn auto_outlets_huge_point_reprompts() {
+        let mut s = two_rooms();
+        s.start("outlets.auto").unwrap();
+        s.input(Input::Point(Vec2::new(1e30, 1e30))).unwrap();
+        assert!(s.current_prompt().is_some(), "a far point re-prompts");
+        assert!(s.doc().unwrap().arch.electrical.is_empty(), "a far point should not place outlets",);
+        s.input(Input::Cancel).unwrap();
+        assert!(s.current_prompt().is_none());
+    }
+
+    /// Enter with no room selected re-prompts with a clear message (no dead end).
+    #[test]
+    fn auto_outlets_enter_before_click_reprompts() {
+        let mut s = two_rooms();
+        s.start("outlets.auto").unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_some(), "Enter with no room re-prompts");
+        assert!(s.doc().unwrap().arch.electrical.is_empty(), "no outlets before a room click",);
+        assert!(!s.log.iter().any(|l| l.contains("invalid parameters")), "no dead end",);
+        s.input(Input::Cancel).unwrap();
+        assert!(s.current_prompt().is_none());
+    }
+
+    /// `All` on a drawing with no rooms re-prompts rather than finishing.
+    #[test]
+    fn auto_outlets_all_with_no_rooms_reprompts() {
+        let mut s = Session::new();
+        s.start("outlets.auto").unwrap();
+        s.input(Input::Keyword("All".into())).unwrap();
+        assert!(s.current_prompt().is_some(), "All with no rooms re-prompts");
+        assert!(s.doc().unwrap().arch.electrical.is_empty(), "no outlets",);
+        assert!(!s.log.iter().any(|l| l.contains("invalid parameters")), "no dead end",);
+        s.input(Input::Cancel).unwrap();
+        assert!(s.current_prompt().is_none());
     }
 }
