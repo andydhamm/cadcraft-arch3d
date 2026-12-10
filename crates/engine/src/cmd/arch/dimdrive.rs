@@ -1,16 +1,21 @@
 use cadcraft_arch::dimension::{handle_of_label, object_label};
-use cadcraft_doc::{DimKind, EntityKind, Handle};
+use cadcraft_arch::poly::point_segment_dist;
+use cadcraft_doc::{DimKind, Dimension, Drawing, EntityKind, Handle};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
-use crate::cmd::{CommandSpec, bad, targets};
-use crate::{Result, Session};
+use crate::cmd::{CommandSpec, bad};
+use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
+
+/// How far from a dimension's line or text a click still picks it, in drawing units (metres).
+const REACH: f64 = 0.3;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("dimdrive", "Drive Dimension", run_dimdrive)
             .menu(&["Dimension", "Drive Dimension"])
-            .params("{dimension: hex, value: m, object?: \"w5\"|\"o0\"|\"cb0\"|\"fx0\"|\"f0\"}"),
+            .params("{dimension: hex, value: m, object?: \"w5\"|\"o0\"|\"cb0\"|\"fx0\"|\"f0\"}")
+            .interactive(|_| Ok(Box::new(DriveDim::default()))),
     ]
 }
 
@@ -114,10 +119,134 @@ pub fn run_dimdrive(s: &mut Session, p: &Value) -> Result<Value> {
     }))
 }
 
+/// A dimension's current value and drawn geometry, measured from its definition points.
+fn measure(d: &Drawing, dim: &Dimension) -> (f64, cadcraft_render::DimGeometry) {
+    let style = d.dim_style(&dim.style).cloned().unwrap_or_default();
+    let g = cadcraft_render::dimension_geometry(dim, &style, d.header.f64("DIMSCALE", 1.0));
+    (g.measurement, g)
+}
+
+/// How far `p` is from the dimension line or the text of a drawn dimension.
+fn distance_to(g: &cadcraft_render::DimGeometry, p: Vec2) -> f64 {
+    let lines = g.lines.iter().zip(&g.line_roles).filter(|(_, r)| **r == cadcraft_render::LineRole::Dim).map(|(l, _)| l);
+    lines
+        .chain(&g.text)
+        .chain(g.text_glyphs.iter().flatten())
+        .flat_map(|l| l.windows(2))
+        .filter_map(|w| Some(point_segment_dist(p, *w.first()?, *w.get(1)?)))
+        .fold(p.dist(g.text_pos), f64::min)
+}
+
+/// The object a dimension drives: the selected one when exactly one attached object is selected
+/// (as the command reads it), else what the dimension locates (anything but a wall), else the
+/// wall at its second point, else the one at its first.
+fn driven(s: &Session, d: &Drawing, dim: &Dimension) -> Option<Handle> {
+    let usable: Vec<(&str, Handle, String)> =
+        dim.assoc.iter().filter_map(|a| Some((a.point.as_str(), a.handle, object_label(&d.arch, a.handle)?))).collect();
+    let selection = s.selection();
+    let mut selected: Vec<Handle> = usable.iter().map(|u| u.1).filter(|h| selection.contains(h)).collect();
+    selected.dedup();
+    if let [h] = selected.as_slice() {
+        return Some(*h);
+    }
+    let ends = || ["p14", "p13"].into_iter().filter_map(|name| usable.iter().find(|u| u.0 == name));
+    ends().find(|u| !u.2.starts_with('w')).or_else(|| ends().next()).map(|u| u.1)
+}
+
+/// A dimension the tool is about to drive.
+#[derive(Clone, Copy)]
+struct Target {
+    dimension: Handle,
+    object: Handle,
+    value: f64,
+}
+
+/// The shown dimension nearest to `p`, within [`REACH`] of its line or text.
+fn dimension_at(s: &Session, p: Vec2) -> Result<Target> {
+    let none = || EngineError::Other("No dimension there. Click a dimension's line or text.".into());
+    if !p.is_finite() {
+        return Err(none());
+    }
+    let d = s.doc()?;
+    let frozen = s.viewport_frozen();
+    // Automatic dimensions of levels other than the shown one are not drawn.
+    let hidden: Vec<Handle> = match d.arch.plan_level {
+        Some(level) => {
+            d.arch.auto_dims.iter().filter(|r| r.level != level).flat_map(|r| &r.generated).flat_map(|row| row.handles.iter().copied()).collect()
+        }
+        None => Vec::new(),
+    };
+    let mut best: Option<((f64, f64), Handle, &Dimension, f64)> = None;
+    for e in d.model.iter() {
+        let EntityKind::Dimension(dim) = &e.kind else { continue };
+        if !matches!(dim.kind, DimKind::Linear { .. } | DimKind::Aligned) || !crate::select::selectable(d, e, frozen) || hidden.contains(&e.handle) {
+            continue;
+        }
+        let (value, g) = measure(d, dim);
+        let key = (distance_to(&g, p), p.dist(g.text_pos));
+        if key.0 <= REACH && best.as_ref().is_none_or(|b| key < b.0) {
+            best = Some((key, e.handle, dim, value));
+        }
+    }
+    let (_, dimension, dim, value) = best.ok_or_else(none)?;
+    let object =
+        driven(s, d, dim).ok_or_else(|| EngineError::Other("That dimension drives nothing: it is not attached to a wall or object.".into()))?;
+    Ok(Target { dimension, object, value })
+}
+
+/// Run `dimdrive` on the clicked dimension; a refusal is returned as a re-prompt message.
+fn drive(s: &mut Session, t: Target, value: f64) -> Result<Step> {
+    let params = json!({ "dimension": t.dimension.hex(), "value": value, "object": t.object.0 });
+    let reply = s.execute("dimdrive", &params).map_err(|e| match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    })?;
+    if let Some(moved) = reply.get("moved").and_then(Value::as_str) {
+        s.echo(format!("{moved} drives the dimension to {value:.3}."));
+    }
+    Ok(Step::Done)
+}
+
+/// The interactive Drive Dimension tool: click a dimension, then type its new value.
+#[derive(Default)]
+struct DriveDim {
+    target: Option<Target>,
+}
+
+impl Interactive for DriveDim {
+    fn name(&self) -> &'static str {
+        "dimdrive"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        match self.target {
+            None => Prompt::new("Select a dimension", Accept::POINT),
+            Some(t) => Prompt::new("Enter new value", Accept::NUMBER).default(format!("{:.3}", t.value)),
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match (i, self.target) {
+            (Input::Cancel, _) => Ok(Step::Cancel),
+            (Input::Point(p), _) => {
+                self.target = Some(dimension_at(s, p)?);
+                Ok(Step::Continue)
+            }
+            (Input::Enter, None) => Ok(Step::Done),
+            (Input::Enter, Some(t)) => drive(s, t, t.value),
+            (Input::Text(text), Some(t)) => {
+                let value = crate::units::parse_distance(text.trim()).ok_or_else(|| EngineError::Other("Enter a number.".into()))?;
+                drive(s, t, value)
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadcraft_doc::{ArchId, Dimension, EntityKind};
+    use cadcraft_doc::{ArchId, EntityKind};
     use serde_json::json;
 
     fn make_session() -> Session {
@@ -165,6 +294,68 @@ mod tests {
         let before = s.state().unwrap().undo.len();
         let _ = s.execute("dimdrive", &json!({ "dimension": "1", "value": 2.0, "object": "w0" }));
         assert_eq!(s.state().unwrap().undo.len(), before);
+    }
+
+    /// A house with automatic dimensions; the north walls row reads 6.1 + 4.1.
+    fn dimensioned_house() -> Session {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true})).unwrap();
+        s.execute("wall", &json!({"points":[[0,3],[10,3]],"thickness":0.1,"height":2.4,"type":"interior"})).unwrap();
+        s.execute("wall", &json!({"points":[[6,3],[6,8]],"thickness":0.1,"height":2.4,"type":"interior"})).unwrap();
+        s.execute("dimauto", &json!({})).unwrap();
+        s
+    }
+
+    /// Where the text of the first north walls dimension is drawn.
+    fn north_walls_text(s: &Session) -> Vec2 {
+        let d = s.doc().unwrap();
+        let rows = &d.arch.auto_dims[0].generated;
+        let row = rows.iter().find(|r| r.side == "north" && r.kind == cadcraft_doc::arch::AutoRowKind::Walls).unwrap();
+        let EntityKind::Dimension(dim) = &d.entity(row.handles[0]).unwrap().kind else { panic!("not a dimension") };
+        measure(d, dim).1.text_pos
+    }
+
+    fn w5_x(s: &Session) -> f64 {
+        s.doc().unwrap().arch.wall(ArchId(5)).unwrap().start.x
+    }
+
+    #[test]
+    fn drive_dimension_tool_takes_a_clicked_dimension_and_a_value() {
+        let mut s = dimensioned_house();
+        let at = north_walls_text(&s);
+        s.start("dimdrive").unwrap();
+        s.input(Input::Point(at)).unwrap();
+        assert_eq!(s.current_prompt().unwrap().default.as_deref(), Some("6.100"));
+        s.input(Input::Text("5.6".into())).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert!((w5_x(&s) - 5.5).abs() < 1e-9);
+
+        // Enter keeps the current value and ends the tool.
+        let at = north_walls_text(&s);
+        s.start("dimdrive").unwrap();
+        s.input(Input::Point(at)).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert!((w5_x(&s) - 5.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn drive_dimension_tool_reprompts_when_no_dimension_is_hit() {
+        let mut s = dimensioned_house();
+        let before = s.doc().unwrap().arch.clone();
+        s.start("dimdrive").unwrap();
+        let first = s.current_prompt().unwrap().message;
+        s.input(Input::Point(Vec2::new(3.0, 5.0))).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, first);
+        assert!(s.log.last().is_some_and(|l| l.contains("No dimension")));
+        // A refused value keeps the tool at the value prompt.
+        let at = north_walls_text(&s);
+        s.input(Input::Point(at)).unwrap();
+        s.input(Input::Text("-1".into())).unwrap();
+        assert!(s.current_prompt().is_some_and(|p| p.accept.number));
+        assert!(s.log.last().is_some_and(|l| !l.contains("invalid parameters")));
+        s.cancel();
+        assert_eq!(s.doc().unwrap().arch, before);
     }
 
     #[test]
