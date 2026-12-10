@@ -723,6 +723,65 @@ mod tests {
         assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
     }
 
+    /// A door's prompt never offers Grille, and so a raw `Grille` keyword is refused on a door:
+    /// the tool stays at its main prompt and no grille is set. This pins the window-only invariant
+    /// at the *input* side, not just at the prompt.
+    #[test]
+    fn door_refuses_the_grille_keyword() {
+        let mut s = with_door();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.input(Input::Keyword("Grille".to_string())).unwrap();
+        let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert!(opening.grille.is_none(), "a door must never carry a grille");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:", "the tool must stay on the main prompt");
+        assert!(!s.current_prompt().unwrap().message.contains("Grille bars across"), "must not enter the grille stages");
+        assert!(!s.current_prompt().unwrap().message.contains("Specify swing"), "still at the main prompt");
+    }
+
+    /// A refused count leaves an *existing* grille — including its `top` part — untouched.
+    /// (The existing `a_grille_count…` test only exercises refusals while no grille is set.)
+    #[test]
+    fn a_refused_count_preserves_an_existing_grille() {
+        let mut s = with_window();
+        let before_grille = Some(Grille { across: 4, down: 3, top_only: true, ..Default::default() });
+        s.execute("opening.edit", &json!({"id": "o0", "grille": {"across": 4, "down": 3, "part": "top"}})).unwrap();
+        let before = s.doc().unwrap().arch.opening(ArchId(0)).unwrap().clone();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.input(Input::Keyword("Grille".to_string())).unwrap();
+        for refused in ["two", "2.5", "0", "-1", "NaN", "{\"across\":2}", "99999999999999999999", ""] {
+            let before = s.doc().unwrap().arch.opening(ArchId(0)).unwrap().clone();
+            s.input(Input::Text(refused.to_string())).unwrap();
+            let after = s.doc().unwrap().arch.opening(ArchId(0)).unwrap().clone();
+            assert_eq!(after.grille, before_grille, "`{refused}` must change nothing");
+            assert_eq!(after, before, "`{refused}` must change nothing");
+            assert_eq!(s.current_prompt().unwrap().message, "Grille bars across", "`{refused}` must re-prompt the same stage");
+        }
+        assert_eq!(grille(&s).as_ref().map(|g| (g.across, g.down, g.top_only)), Some((4, 3, true)), "the top grille must survive all refusals");
+    }
+
+    /// The `None` keyword clears a pre-existing `top` grille and undo restores exactly that
+    /// grille (across, down *and* top_only), proving the tool path runs the same params the JSON
+    /// command takes for "no grille".
+    #[test]
+    fn the_none_keyword_clears_and_undoes_a_top_grille() {
+        let mut s = with_window();
+        s.execute("opening.edit", &json!({"id": "o0", "grille": {"across": 5, "down": 4, "part": "top"}})).unwrap();
+        let mut w = editing(with_window(), "Grille");
+        w.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        let mut w = with_window();
+        w.execute("opening.edit", &json!({"id": "o0", "grille": {"across": 5, "down": 4, "part": "top"}})).unwrap();
+        w.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.input(Input::Keyword("Grille".to_string())).unwrap();
+        s.cmdline("None").unwrap();
+        assert_eq!(grille(&s), None, "None must clear the top grille");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:", "must return to the main prompt");
+        assert_eq!(s.undo().unwrap(), Some("Edit Opening".to_string()));
+        assert_eq!(grille(&s), Some(Grille { across: 5, down: 4, top_only: true, ..Default::default() }), "undo must restore the top grille");
+    }
+
     /// Typing a value applies it at once and Enter ends the tool.
     #[test]
     fn edit_opening_text_applies_and_enter_ends() {
