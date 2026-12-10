@@ -230,6 +230,25 @@ fn rect_json(rect: Rect) -> Value {
     json!([rect.min.x, rect.min.y, rect.width(), rect.height()])
 }
 
+/// Count the distinct rows of controls from their rects: rects whose y-centres are within 6 points
+/// are on the same row.
+fn control_rows_from_rects(rects: &[egui::Rect]) -> u64 {
+    if rects.is_empty() {
+        return 0;
+    }
+    let mut centres: Vec<f32> = rects.iter().map(|r| r.center().y).collect();
+    centres.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let mut rows = 1;
+    let mut last = centres[0];
+    for &y in &centres[1..] {
+        if y - last > 6.0 {
+            rows += 1;
+            last = y;
+        }
+    }
+    rows as u64
+}
+
 /// `ui.inspect`'s `workspaceView`: the active workspace, its Tool Sets tab, and every panel with whether it is open,
 /// floating, its group (panels tabbed together share one) and the area the dock gave it this frame.
 /// `planViews` lists the open plan views in tab order.
@@ -255,6 +274,8 @@ pub fn view(app: &CadApp) -> Value {
     let selection = app.session.selection();
     let picture = app.view3d_open().then_some(app.pane3d.picture_rect()).flatten();
     let model = app.view3d_open().then_some(app.pane3d.model_rect()).flatten();
+    let controls = app.view3d_open().then_some(app.pane3d.controls()).flatten().unwrap_or_default();
+    let control_rows = control_rows_from_rects(&controls.iter().map(|(_, rect)| *rect).collect());
     json!({
         "name": app.ui.workspace.name(),
         "toolsetTab": app.ui.toolset_tab,
@@ -264,7 +285,8 @@ pub fn view(app: &CadApp) -> Value {
             "revision": revision,
             "docRevision": doc_revision,
             "autoFit": app.pane3d.auto_fit(),
-            "controlRows": if app.view3d_open() { app.pane3d.control_rows() } else { 0 },
+            "controlRows": control_rows,
+            "controls": controls.into_iter().map(|(label, rect)| json!({"label": label, "rect": rect_json(rect)})).collect::<Vec<_>>(),
             "pictureRect": picture.map(rect_json),
             "modelRect": model.map(rect_json),
         },
@@ -558,6 +580,76 @@ mod tests {
 
     /// `view3d.controlRows` is 0 when the 3D panel is closed: the rows are only what
     /// this frame drew, and a closed panel draws none.
+    #[test]
+    fn view3d_controls_are_reported_with_label_and_rect() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        run_frames(&mut app, &ctx, 4);
+        let v = view(&app);
+        let controls = v["view3d"]["controls"].as_array().expect("controls must be an array");
+        assert!(!controls.is_empty(), "at least one control must be drawn");
+        for c in controls {
+            assert!(c["label"].is_string(), "each control has a label: {c}");
+            let rect = c["rect"].as_array().expect("each control has a rect");
+            assert_eq!(rect.len(), 4, "rect has 4 numbers: {rect}");
+        }
+    }
+
+    #[test]
+    fn the_3d_panel_controls_sit_on_at_most_two_rows() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        run_frames(&mut app, &ctx, 4);
+        let v = view(&app);
+        let rows = v["view3d"]["controlRows"].as_u64().expect("controlRows must be a number");
+        assert!(rows <= 2, "at most two rows of controls, got {rows}");
+    }
+
+    #[test]
+    fn the_3d_panel_has_no_electrical_device_buttons() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        run_frames(&mut app, &ctx, 4);
+        let v = view(&app);
+        let controls = v["view3d"]["controls"].as_array().expect("controls must be an array");
+        let labels: Vec<&str> = controls.iter().filter_map(|c| c["label"].as_str()).collect();
+        for label in ["Duplex Outlet", "GFCI Outlet", "240 V Outlet", "Single-Pole Switch", "Three-Way Switch", "Dimmer Switch", "Connection"] {
+            assert!(!labels.contains(&label), "electrical device button {label} should not be in the 3D panel");
+        }
+    }
+
+    #[test]
+    fn control_rows_is_counted_from_the_drawn_widgets() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        run_frames(&mut app, &ctx, 4);
+        let v = view(&app);
+        let controls = v["view3d"]["controls"].as_array().expect("controls must be an array");
+        let rects: Vec<egui::Rect> = controls
+            .iter()
+            .filter_map(|c| {
+                c["rect"].as_array().and_then(|r| {
+                    let x = r[0].as_f64()? as f32;
+                    let y = r[1].as_f64()? as f32;
+                    let w = r[2].as_f64()? as f32;
+                    let h = r[3].as_f64()? as f32;
+                    Some(egui::Rect::from_min_size(egui::Pos2::new(x, y), egui::vec2(w, h)))
+                })
+            })
+            .collect();
+        let expected_rows = control_rows_from_rects(&rects);
+        let reported_rows = v["view3d"]["controlRows"].as_u64().expect("controlRows must be a number");
+        assert_eq!(reported_rows, expected_rows, "controlRows must match the distinct rows of drawn widgets");
+    }
+
     #[test]
     fn view3d_control_rows_zero_when_panel_closed() {
         let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());

@@ -8,12 +8,6 @@ pub(crate) fn body(app: &mut crate::CadApp, ui: &mut egui::Ui) {
     app.sync_view3d();
     ui.horizontal_wrapped(|ui| {
         electrical_tools::light_set_chooser(ui, &mut app.session, &mut app.electrical);
-        for info in electrical_tools::TOOLS {
-            let on = app.electrical.armed == Some(info.tool);
-            if ui.selectable_label(on, i18n::t(info.label)).clicked() {
-                app.electrical.armed = if on { None } else { Some(info.tool) };
-            }
-        }
     });
     pane3d::draw(ui, &mut app.pane3d);
     if let Some(resp) = app.pane3d.menu_response.take() {
