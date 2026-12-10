@@ -4,10 +4,12 @@ use cadcraft_arch::connections::{check_connection, circuit_of};
 use cadcraft_doc::arch::{
     ArchId, Connection, connection_handle, connection_label, electrical_label, light_label, parse_connection_label, parse_electrical_label,
 };
+use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, bad, str_param};
-use crate::{Result, Session};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
+use crate::{EngineError, Result, Session};
 
 fn parse_connection_id(raw: &str, cmd: &str) -> Result<ArchId> {
     parse_connection_label(raw).ok_or_else(|| bad(cmd, format!("unknown connection `{raw}`")))
@@ -126,11 +128,147 @@ fn run_circuit_brightness(session: &mut Session, params: &Value) -> Result<Value
     Ok(json!({ "lights": circuit.lights.iter().map(|id| light_label(*id)).collect::<Vec<_>>(), "brightness": brightness }))
 }
 
+const REACH: f64 = 0.5;
+
+fn retry(e: EngineError) -> EngineError {
+    match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    }
+}
+
+fn nearest_switch(doc: &cadcraft_doc::Drawing, pt: Vec2) -> Option<ArchId> {
+    doc.arch
+        .electrical
+        .iter()
+        .filter(|d| d.kind.is_switch())
+        .filter_map(|d| {
+            let wall = doc.arch.wall(d.wall)?;
+            let dir = wall.end - wall.start;
+            let len = dir.len();
+            if !(len.is_finite() && len > 1e-9) {
+                return None;
+            }
+            let dir = dir / len;
+            let normal = Vec2::new(-dir.y, dir.x);
+            let point = wall.start + dir * d.offset + normal * (if d.side == cadcraft_doc::arch::WallSide::Left { 0.1 } else { -0.1 });
+            let dist = (pt - point).len();
+            if dist <= REACH { Some((dist, d.id)) } else { None }
+        })
+        .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(_, id)| id)
+}
+
+fn nearest_light(doc: &cadcraft_doc::Drawing, pt: cadcraft_geom::Vec2) -> Option<ArchId> {
+    doc.arch
+        .lights
+        .iter()
+        .filter_map(|fixture| {
+            let dist = (pt - fixture.position).len();
+            if dist <= REACH { Some((dist, fixture.id)) } else { None }
+        })
+        .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(_, id)| id)
+}
+
+#[derive(Default)]
+pub struct ConnectionM {
+    from: Option<ArchId>,
+    to: Vec<ArchId>,
+    step: Stage,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Stage {
+    #[default]
+    Switch,
+    Light,
+}
+
+impl Interactive for ConnectionM {
+    fn name(&self) -> &'static str {
+        "connection"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        match self.step {
+            Stage::Switch => Prompt::new("Select switch:", Accept::POINT).kw(&["Cancel"]),
+            Stage::Light => Prompt::new("Select light or outlet:", Accept::POINT).kw(&["Done", "Cancel"]).default("Done"),
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Point(pt) if !pt.is_finite() => Ok(Step::Continue),
+            Input::Point(pt) => {
+                let doc = s.doc()?;
+                match self.step {
+                    Stage::Switch => {
+                        let Some(id) = nearest_switch(&doc, pt) else {
+                            return Err(EngineError::Other("No switch found within 0.5 m.".into()));
+                        };
+                        self.from = Some(id);
+                        self.step = Stage::Light;
+                        Ok(Step::Continue)
+                    }
+                    Stage::Light => {
+                        let Some(id) = nearest_light(&doc, pt) else {
+                            return Err(EngineError::Other("No light found within 0.5 m.".into()));
+                        };
+                        if !self.to.contains(&id) {
+                            self.to.push(id);
+                        }
+                        Ok(Step::Continue)
+                    }
+                }
+            }
+            Input::Keyword(k) if self.step == Stage::Switch && k.trim().eq_ignore_ascii_case("cancel") => Ok(Step::Cancel),
+            Input::Keyword(k) if self.step == Stage::Light => {
+                let key = k.trim();
+                if key.eq_ignore_ascii_case("cancel") {
+                    return Ok(Step::Cancel);
+                }
+                if key.eq_ignore_ascii_case("done") || key.is_empty() {
+                    let Some(from) = self.from else {
+                        return Ok(Step::Continue);
+                    };
+                    if self.to.is_empty() {
+                        return Err(EngineError::Other("No light selected. Pick one or more lights, then press Enter.".into()));
+                    }
+                    let params = json!({ "from": electrical_label(from), "to": self.to.iter().map(|id| light_label(*id)).collect::<Vec<_>>() });
+                    let r = s.execute("connection", &params).map_err(retry)?;
+                    if let Some(msg) = r.get("message").and_then(Value::as_str) {
+                        s.echo(msg.to_string());
+                    }
+                    return Ok(Step::Done);
+                }
+                Ok(Step::Continue)
+            }
+            Input::Enter if self.step == Stage::Light => {
+                let Some(from) = self.from else {
+                    return Ok(Step::Continue);
+                };
+                if self.to.is_empty() {
+                    return Err(EngineError::Other("No light selected. Pick one or more lights, then press Enter.".into()));
+                }
+                let params = json!({ "from": electrical_label(from), "to": self.to.iter().map(|id| light_label(*id)).collect::<Vec<_>>() });
+                s.execute("connection", &params).map_err(retry)?;
+                Ok(Step::Done)
+            }
+            Input::Enter => Ok(Step::Continue),
+            Input::Text(t) if self.step == Stage::Light && !t.trim().is_empty() => self.input(s, Input::Keyword(t)),
+            _ => Ok(Step::Continue),
+        }
+    }
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("connection", "Connection", run_connection)
             .menu(&["Architecture", "Electrical and Lighting", "Electrical", "Connection"])
-            .params("{from: \"el0\", to: [\"lf0\", ...], bulge?: -1..1}"),
+            .params("{from: \"el0\", to: [\"lf0\", ...], bulge?: -1..1}")
+            .interactive(|_| Ok(Box::new(ConnectionM::default()))),
         CommandSpec::new("connection.edit", "Edit Connection", run_connection_edit)
             .menu(&["Architecture", "Electrical and Lighting", "Electrical", "Edit Connection"])
             .params("{id: \"cn0\", to?: [\"lf0\", ...], bulge?: -1..1}"),
@@ -313,5 +451,95 @@ mod tests {
         let (mut s, switch_id, light_ids) = make_switch_and_lights();
         s.execute("connection", &json!({ "from": electrical_label(switch_id), "to": [light_label(light_ids[0])] })).unwrap();
         assert!(s.execute("circuit.brightness", &json!({ "switch": electrical_label(switch_id), "brightness": "not a number" })).is_err());
+    }
+
+    #[test]
+    fn connection_tool_wires_the_clicked_switch_to_the_clicked_light() {
+        let mut s = crate::Session::empty();
+        s.new_drawing(false);
+        let mut doc = s.doc_mut().unwrap();
+        let wall = doc.arch.push_wall(Wall::new(Vec2::new(8.0, 0.0), Vec2::new(8.0, 10.0), 0.2));
+        let switch_id = doc.arch.push_electrical(ElectricalDevice {
+            wall,
+            kind: ElectricalKind::SinglePole,
+            side: WallSide::Left,
+            offset: 7.5,
+            height: 1.2,
+            ..Default::default()
+        });
+        let light_id = ArchId(1);
+        doc.arch.lights.push(LightFixture::new(light_id, "Recessed pot light", Vec2::new(12.0, 9.0)));
+        drop(doc);
+
+        s.start("connection").unwrap();
+        s.input(Input::Point(Vec2::new(8.15, 7.5))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.connections.len(), 0);
+        s.input(Input::Point(Vec2::new(12.0, 9.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let conn = s.doc().unwrap().arch.connections.iter().find(|c| c.from == switch_id).unwrap();
+        assert_eq!(conn.to, vec![light_id]);
+        assert_eq!(conn.from, switch_id);
+    }
+
+    #[test]
+    fn connection_tool_takes_several_lights() {
+        let mut s = crate::Session::empty();
+        s.new_drawing(false);
+        let mut doc = s.doc_mut().unwrap();
+        let wall = doc.arch.push_wall(Wall::new(Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2));
+        let switch_id = doc.arch.push_electrical(ElectricalDevice {
+            wall,
+            kind: ElectricalKind::SinglePole,
+            side: WallSide::Left,
+            offset: 1.0,
+            height: 1.2,
+            ..Default::default()
+        });
+        let light_a = ArchId(1);
+        let light_b = ArchId(2);
+        doc.arch.lights.push(LightFixture::new(light_a, "Light A", Vec2::new(2.0, 0.1)));
+        doc.arch.lights.push(LightFixture::new(light_b, "Light B", Vec2::new(3.0, 0.1)));
+        drop(doc);
+
+        s.start("connection").unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 0.1))).unwrap();
+        s.input(Input::Point(Vec2::new(2.0, 0.1))).unwrap();
+        s.input(Input::Point(Vec2::new(3.0, 0.1))).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let conn = s.doc().unwrap().arch.connections.last().unwrap();
+        assert_eq!(conn.to.len(), 2);
+        assert!(conn.to.contains(&light_a));
+        assert!(conn.to.contains(&light_b));
+        assert!(s.current_prompt().is_none());
+    }
+
+    #[test]
+    fn connection_tool_reprompts_when_nothing_is_under_the_click() {
+        let mut s = crate::Session::empty();
+        s.new_drawing(false);
+        let mut doc = s.doc_mut().unwrap();
+        let wall = doc.arch.push_wall(Wall::new(Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2));
+        let switch_id = doc.arch.push_electrical(ElectricalDevice {
+            wall,
+            kind: ElectricalKind::SinglePole,
+            side: WallSide::Left,
+            offset: 1.0,
+            height: 1.2,
+            ..Default::default()
+        });
+        let light_id = ArchId(1);
+        doc.arch.lights.push(LightFixture::new(light_id, "Recessed pot light", Vec2::new(2.0, 0.1)));
+        drop(doc);
+
+        s.start("connection").unwrap();
+        s.input(Input::Point(Vec2::new(100.0, 100.0))).unwrap();
+        assert!(s.current_prompt().is_some());
+        s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(100.0, 100.0))).unwrap();
+        assert!(s.current_prompt().is_some());
+        assert_eq!(s.doc().unwrap().arch.connections.len(), 0);
+        assert!(s.execute("connection", &json!({})).is_err());
     }
 }

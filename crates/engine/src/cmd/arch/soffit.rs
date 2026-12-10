@@ -8,21 +8,199 @@
 
 use cadcraft_arch::ceiling::soffit::{interior_point, snap_rect, soffit_bottom, soffit_ring, validate};
 use cadcraft_arch::ceiling::{finished_ceiling_at, reseat, room_at_point, seated_ceiling_items};
+use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::{ArchId, ArchModel, CEILING_LAYER, Soffit, cabinet_label, handle_json, room_label, soffit_handle, soffit_label};
 use cadcraft_geom::Vec2;
 use serde_json::{Map, Value, json};
 
 use crate::cmd::{CommandSpec, bad, str_param};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{Result, Session};
 
 /// Most vertices in a `polygon` and most cabinets in `over` a command accepts.
 const MAX_LIST: usize = 256;
 
+/// How far from a wall face a click may be for the run to snap onto that face, in metres.
+const REACH: f64 = 0.5;
+/// How far the tool's soffit comes out from the wall unless `Depth` says otherwise, in metres.
+const DEPTH: f64 = 0.4;
+/// How far the tool's soffit hangs below the ceiling unless `Drop` says otherwise, in metres.
+const DROP: f64 = 0.3;
+
+/// What the `soffit` tool asks for next.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Ask {
+    /// The next point of the run, or Enter once there are two.
+    #[default]
+    Run,
+    Depth,
+    Drop,
+}
+
+/// The `soffit` tool: two clicks give the run, Enter makes the box.
+struct SoffitM {
+    first: Option<Vec2>,
+    second: Option<Vec2>,
+    depth: f64,
+    drop: f64,
+    ask: Ask,
+}
+
+impl Default for SoffitM {
+    fn default() -> Self {
+        SoffitM { first: None, second: None, depth: DEPTH, drop: DROP, ask: Ask::Run }
+    }
+}
+
+/// The face to run along for the clicks `a` and `b`: a point on it, its direction and the
+/// normal pointing into the room. It belongs to the nearest wall parallel to the run that has
+/// a room on that face within `REACH`.
+fn wall_face(model: &ArchModel, level: u32, a: Vec2, b: Vec2) -> Option<(Vec2, Vec2, Vec2)> {
+    let run = (b - a).normalized();
+    let mid = (a + b) * 0.5;
+    let mut best: Option<(f64, (Vec2, Vec2, Vec2))> = None;
+    for w in model.walls.iter().filter(|w| w.base_level == level && !w.divider) {
+        let Some(dir) = cadcraft_arch::wall::wall_dir(w) else { continue };
+        let along = (mid - w.start).dot(dir);
+        if run.dot(dir).abs() < 0.9 || along < 0.0 || along > w.start.dist(w.end) {
+            continue;
+        }
+        let off = (mid - w.start).dot(dir.perp());
+        for side in [1.0, -1.0] {
+            let normal = dir.perp() * side;
+            let origin = w.start + normal * (w.thickness / 2.0);
+            let dist = (off * side - w.thickness / 2.0).abs();
+            if dist <= REACH && best.is_none_or(|(d, _)| dist < d) && room_at_point(model, level, origin + dir * along + normal * 0.05).is_some() {
+                best = Some((dist, (origin, dir, normal)));
+            }
+        }
+    }
+    best.map(|(_, face)| face)
+}
+
+/// The box outline for the run `a`-`b`, `depth` out from the wall face it snaps to. Away from
+/// every wall the run itself is the back edge, and the box lies on whichever side has a room.
+fn outline(model: &ArchModel, level: u32, a: Vec2, b: Vec2, depth: f64) -> Vec<Vec2> {
+    let (origin, dir, normal) = wall_face(model, level, a, b).unwrap_or_else(|| {
+        let dir = (b - a).normalized();
+        let left = dir.perp();
+        let probe = (a + b) * 0.5 + left * (depth / 2.0);
+        let normal = if room_at_point(model, level, probe).is_some() { left } else { left * -1.0 };
+        (a, dir, normal)
+    });
+    let p = origin + dir * (a - origin).dot(dir);
+    let q = origin + dir * (b - origin).dot(dir);
+    vec![p, q, q + normal * depth, p + normal * depth]
+}
+
+/// A refusal as a re-prompt message (no `invalid parameters for` lead).
+fn retry(e: crate::EngineError) -> crate::EngineError {
+    match e {
+        crate::EngineError::BadParams { msg, .. } => crate::EngineError::Other(msg),
+        other => other,
+    }
+}
+
+impl SoffitM {
+    /// The `soffit` params for the clicked run.
+    fn params(&self, model: &ArchModel) -> Option<Value> {
+        let ring = outline(model, model.plan_level.unwrap_or(0), self.first?, self.second?, self.depth);
+        let mut params = Map::new();
+        // An axis-parallel box goes in as a `rect`, so its ends also snap to nearby wall faces.
+        let (p, q, r) = (*ring.first()?, *ring.get(1)?, *ring.get(2)?);
+        if (p.x - q.x).abs() < 1e-9 || (p.y - q.y).abs() < 1e-9 {
+            params.insert("rect".to_string(), json!([point_json(p), point_json(r)]));
+        } else {
+            params.insert("polygon".to_string(), ring.into_iter().map(point_json).collect());
+        }
+        params.insert("depth".to_string(), json!(self.drop));
+        if let Some(level) = model.plan_level {
+            params.insert("level".to_string(), json!(level));
+        }
+        Some(Value::Object(params))
+    }
+}
+
+impl Interactive for SoffitM {
+    fn name(&self) -> &'static str {
+        "soffit"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        let message = match (self.ask, self.first, self.second) {
+            (Ask::Depth, ..) => return Prompt::new("Enter soffit depth from the wall", Accept::NUMBER).default(self.depth.to_string()),
+            (Ask::Drop, ..) => return Prompt::new("Enter soffit drop below the ceiling", Accept::NUMBER).default(self.drop.to_string()),
+            (Ask::Run, None, _) => "Specify the start of the soffit",
+            (Ask::Run, Some(_), None) => "Specify the end of the soffit",
+            (Ask::Run, Some(_), Some(_)) => "Press Enter to make the soffit",
+        };
+        Prompt::new(message, Accept::POINT).kw(&["Depth", "Drop"]).base_opt(self.first.filter(|_| self.second.is_none()))
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        let i = match i {
+            Input::Cancel => return Ok(Step::Cancel),
+            // Keywords may be typed as text, and a blank line is Enter.
+            Input::Text(t) if t.trim().is_empty() => Input::Enter,
+            Input::Text(t) if self.ask == Ask::Run => match self.prompt(s).match_keyword(&t) {
+                Some(k) => Input::Keyword(k),
+                None => Input::Text(t),
+            },
+            other => other,
+        };
+        if self.ask != Ask::Run {
+            let value = match i {
+                Input::Text(t) => t.trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0),
+                Input::Enter => Some(if self.ask == Ask::Depth { self.depth } else { self.drop }),
+                _ => return Ok(Step::Continue),
+            };
+            let Some(value) = value else {
+                return Err(crate::EngineError::Other("Enter a number above zero.".into()));
+            };
+            if self.ask == Ask::Depth {
+                self.depth = value;
+            } else {
+                self.drop = value;
+            }
+            self.ask = Ask::Run;
+            return Ok(Step::Continue);
+        }
+        match i {
+            Input::Point(p) if p.is_finite() => match self.first {
+                None => self.first = Some(p),
+                Some(a) if a.near(p, 1e-6) => return Err(crate::EngineError::Other("The soffit needs two different points.".into())),
+                Some(_) => self.second = Some(p),
+            },
+            Input::Keyword(k) if k.eq_ignore_ascii_case("Depth") => self.ask = Ask::Depth,
+            Input::Keyword(k) if k.eq_ignore_ascii_case("Drop") => self.ask = Ask::Drop,
+            Input::Enter => {
+                let Some(params) = self.params(&s.doc()?.arch) else {
+                    return Err(crate::EngineError::Other("Click both ends of the soffit first.".into()));
+                };
+                return s.execute("soffit", &params).map(|_| Step::Done).map_err(retry);
+            }
+            _ => {}
+        }
+        Ok(Step::Continue)
+    }
+
+    fn preview(&self, s: &Session, cursor: Vec2) -> Vec<EntityKind> {
+        let (Some(a), Ok(doc)) = (self.first, s.doc()) else { return Vec::new() };
+        let b = self.second.unwrap_or(cursor);
+        if !b.is_finite() || a.near(b, 1e-6) {
+            return Vec::new();
+        }
+        let ring = outline(&doc.arch, doc.arch.plan_level.unwrap_or(0), a, b, self.depth);
+        ring.iter().zip(ring.iter().cycle().skip(1)).map(|(p, q)| EntityKind::Line(cadcraft_doc::Line { a: p.to3(0.0), b: q.to3(0.0) })).collect()
+    }
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("soffit", "Soffit", run_soffit).menu(&["Architecture", "Roof and Ceilings", "Soffit"]).params(
-            "{rect: [[x0,y0],[x1,y1]] | polygon: [[x,y],...] | over: [\"cb3\",...], bottom?: m | depth?: m, material?: key, level?: name | index}",
-        ),
+        CommandSpec::new("soffit", "Soffit", run_soffit)
+            .menu(&["Architecture", "Roof and Ceilings", "Soffit"])
+            .params("{rect: [[x0,y0],[x1,y1]] | polygon: [[x,y],...] | over: [\"cb3\",...], bottom?: m | depth?: m, material?: key, level?: name | index}")
+            .interactive(|_| Ok(Box::new(SoffitM::default()))),
         CommandSpec::new("soffit.edit", "Edit Soffit", run_soffit_edit)
             .menu(&["Architecture", "Roof and Ceilings", "Edit Soffit"])
             .params("{id: \"sf0\", rect?: [[x0,y0],[x1,y1]] | polygon?: [[x,y],...], bottom?: m | depth?: m, material?: key | null}"),
@@ -430,6 +608,75 @@ mod tests {
         assert_eq!(r["moldings"], false);
         let d = s.doc().unwrap();
         assert!(d.arch.soffits[0].no_moldings);
+    }
+
+    /// The phase-25 check house (8 m square from (8, 5), 0.2 walls), the tool started and the
+    /// run clicked from `a` to `b`.
+    fn run_clicked(a: [f64; 2], b: [f64; 2]) -> Session {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true})).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s.start("soffit").unwrap();
+        s.input(Input::Point(Vec2::new(a[0], a[1]))).unwrap();
+        s.input(Input::Point(Vec2::new(b[0], b[1]))).unwrap();
+        s
+    }
+
+    fn rows(s: &mut Session) -> Vec<Value> {
+        s.execute("arch.inspect", &json!({"soffits": true})).unwrap()["soffits"].as_array().unwrap().clone()
+    }
+
+    /// `[min x, min y, max x, max y]` of a row's outline.
+    fn extent(row: &Value) -> [f64; 4] {
+        let mut e = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for p in row["polygon"].as_array().unwrap() {
+            let (x, y) = (p[0].as_f64().unwrap(), p[1].as_f64().unwrap());
+            e = [e[0].min(x), e[1].min(y), e[2].max(x), e[3].max(y)];
+        }
+        e
+    }
+
+    #[test]
+    fn soffit_tool_makes_a_soffit_from_two_clicks() {
+        let mut s = run_clicked([9.0, 5.3], [15.0, 5.3]);
+        assert!(!s.preview(Vec2::new(12.0, 9.0)).is_empty());
+        assert!(rows(&mut s).is_empty(), "nothing is made before Enter");
+        s.input(Input::Enter).unwrap();
+        assert_eq!(rows(&mut s).len(), 1);
+        assert!(s.current_prompt().is_none(), "the tool is finished");
+        assert!(s.execute("soffit", &json!({})).is_err(), "JSON with no params is still refused");
+    }
+
+    #[test]
+    fn soffit_tool_snaps_to_the_wall_face() {
+        // The south face (y = 5.1), and the north face (y = 12.9) with the run clicked backwards.
+        for (a, b, face, side) in [([9.0, 5.3], [15.0, 5.3], 5.1, 1), ([15.0, 12.7], [9.0, 12.6], 12.9, 3)] {
+            let mut s = run_clicked(a, b);
+            s.input(Input::Enter).unwrap();
+            let e = extent(&rows(&mut s)[0]);
+            assert!((e[side] - face).abs() < 1e-6, "{e:?}");
+            assert!(e[1] >= 5.1 - 1e-6 && e[3] <= 12.9 + 1e-6, "inside the room: {e:?}");
+        }
+    }
+
+    #[test]
+    fn soffit_tool_keywords_set_depth_and_drop() {
+        let mut s = run_clicked([9.0, 5.3], [15.0, 5.3]);
+        s.input(Input::Keyword("Depth".to_string())).unwrap();
+        s.input(Input::Text("0.6".to_string())).unwrap();
+        s.input(Input::Keyword("Drop".to_string())).unwrap();
+        // A drop the command refuses keeps the tool at its prompt.
+        s.input(Input::Text("9".to_string())).unwrap();
+        let _ = s.input(Input::Enter);
+        assert!(s.current_prompt().is_some(), "the tool stays at its prompt");
+        assert!(rows(&mut s).is_empty());
+        s.input(Input::Keyword("Drop".to_string())).unwrap();
+        s.input(Input::Text("0.45".to_string())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let row = rows(&mut s)[0].clone();
+        let e = extent(&row);
+        assert!((e[3] - e[1] - 0.6).abs() < 1e-6, "{e:?}");
+        assert!(near(&row["depth"], 0.45), "{row}");
     }
 
     #[test]
