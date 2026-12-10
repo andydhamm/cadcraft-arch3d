@@ -172,7 +172,7 @@ fn floor_materials() -> Vec<String> {
         text: String::new(),
         chips: vec![cadcraft_arch::library::Chip { kind: cadcraft_arch::library::ChipKind::Category, value: "floor".into() }],
     };
-    let items = cadcraft_arch::library::items();
+    let items = cadcraft_arch::library::catalog::items();
     search(&items, &query).into_iter().map(|r| r.name.clone()).collect()
 }
 
@@ -205,7 +205,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         }
 
         // Add Floor finish field for rooms
-        let finish_value = r.floor_finish.as_ref().map(|f| Value::String(f.name())).unwrap_or(Value::Null);
+        let finish_value = r.floor_finish.as_ref().map(|f| Value::String(f.name().to_string())).unwrap_or(Value::Null);
         f.push(ArchField {
             key: "floorFinish",
             label: "Floor finish",
