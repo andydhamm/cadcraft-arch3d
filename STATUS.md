@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-10 06:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 06:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 25 of 25: Every tool works with the mouse — 25 of 53 segments merged · 0 of 7 acceptance checks**
+**Phase 25 of 25: Every tool works with the mouse — 26 of 53 segments merged · 0 of 7 acceptance checks**
 
-15,657 workspace tests passing at the last merge · 1702 segments merged in all · 0 of 15 seats working
+15,660 workspace tests passing at the last merge · 1703 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -35,26 +35,25 @@ Updated 2026-12-10 06:30 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 14.3 h so far · expected done Dec 10 17:42–Dec 11 10:48 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 14.5 h so far · expected done Dec 10 18:01–Dec 11 11:37 UTC |
 
 ## Phase 25 segments
 
-25 merged, 12 merging, 12 queued, 2 gate, 2 working
+26 merged, 12 queued, 11 merging, 2 gate, 1 escalate, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p25-tool-site` | Site Location works from a click | merging | bonsai-ws5 |
 | `p25-tool-dimauto` | Auto Exterior Dimensions runs from a click | merging | claude-sonnet-c |
 | `p25-tool-camera` | Camera saves a camera from two clicks | merging | claude-sonnet-a |
 | `p25-tool-sheet` | Sheet works from a click | merging | claude-sonnet-d |
 | `p25-tool-sun` | Sun works from a click | merging | mai-flash-b |
 | `p25-tool-look` | Render Look and Backdrop work from a click | merging | tturbo-mac |
-| `p25-tool-archdetect` | Detect from Linework runs from a click and opens its review | gate | bonsai-a |
+| `p25-tool-archdetect` | Detect from Linework runs from a click and opens its review | escalate |  |
 | `p25-tool-drive-dimension-planview` | Drive Dimension and New Plan View work from a click | merging | claude-sonnet-b |
 | `p25-stair-by-clicks` | Stair is finished by clicks | merging | mai-flash |
 | `p25-prompt-keywords-are-widgets` | Every prompt keyword is a clickable widget with its own label | working | claude-sonnet-d |
 | `p25-move-opening-by-click` | Move Opening moves a door or window to a clicked point | gate | mai-flash-esc |
-| `p25-furnishing-moves-in-plan` | A furnishing is selected by a click and moved with the Move tool | working | bonsai-ws5 |
+| `p25-furnishing-moves-in-plan` | A furnishing is selected by a click and moved with the Move tool | gate | bonsai-ws5 |
 | `p25-room-fields-in-properties` | A room's name and floor finish are edited in Properties | merging | darwin-ws3 |
 | `p25-material-painter-tool` | The Material Painter is a tool in the tool set | merging | claude-sonnet-c |
 | `p25-project-information` | Project Information sets the name and date the title block shows | merging | claude-sonnet-d |
@@ -64,6 +63,7 @@ Updated 2026-12-10 06:30 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 10 06:36 | `p25-tool-site` | merged | 15,660 pass | bonsai-ws5 |
 | Dec 10 04:29 | `harden-p25-tool-cabinet-fill` | merged | 15,657 pass | bonsai-b |
 | Dec 10 04:29 | `harden-p25-tool-outlets-auto` | merged | 15,657 pass | bonsai-a |
 | Dec 10 04:29 | `p25-deck-and-railing-finish` | merged | 15,657 pass | bonsai-ws5 |
@@ -75,13 +75,12 @@ Updated 2026-12-10 06:30 UTC. This page and the card in the README are regenerat
 | Dec 10 03:34 | `p25-tool-schedule` | merged | 15,626 pass | claude-sonnet-a |
 | Dec 10 02:50 | `harden-p25-tool-lightfixture` | merged | 15,603 pass | darwin-ws3 |
 | Dec 10 02:50 | `harden-p25-tool-backsplash` | merged | 15,603 pass | tturbo-mac |
-| Dec 10 02:50 | `harden-p25-edit-opening-on-selection` | merged | 15,603 pass | bonsai-a |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | gate | 1599 |
+| bonsai-a | bonsai2-27b | down | 1600 |
 | bonsai-b | bonsai2-27b | down | 1544 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
@@ -94,5 +93,5 @@ Updated 2026-12-10 06:30 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 157 |
 | mai-flash-b | mai-code-1.1-flash | idle | 114 |
 | mai-flash-esc | mai-code-1.1-flash | gate | 190 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1430 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 846 |
+| tturbo-mac | tturbo-ultraheretic | merging | 1431 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 847 |
