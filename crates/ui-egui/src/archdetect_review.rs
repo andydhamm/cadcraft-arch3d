@@ -297,4 +297,72 @@ mod tests {
         let walls = h.state().session.try_doc().map_or(0, |d| d.arch.walls.len());
         assert!(walls >= 4, "{}", h.state().ui.archdetect_note);
     }
+
+    #[test]
+    fn length_text_mm_units() {
+        let reply = json!({"units": "mm"});
+        assert_eq!(length_text(&reply, 1.5), "1500 mm");
+        assert_eq!(length_text(&reply, 0.001), "1 mm");
+        assert_eq!(length_text(&reply, 0.0), "0 mm");
+    }
+
+    #[test]
+    fn length_text_metre_units() {
+        let reply = json!({"units": "m"});
+        assert_eq!(length_text(&reply, 1.5), "1.50 m");
+        assert_eq!(length_text(&reply, 0.0), "0.00 m");
+
+        // Missing units field defaults to metres
+        let reply2 = json!({});
+        assert_eq!(length_text(&reply2, 2.0), "2.00 m");
+    }
+
+    #[test]
+    fn point_handles_degenerate_values() {
+        assert!(point(None).is_none());
+        assert!(point(Some(&json!(null))).is_none());
+        assert!(point(Some(&json!([]))).is_none());
+        assert!(point(Some(&json!([1.0]))).is_none());
+        assert!(point(Some(&json!([1.0, "y"]))).is_none());
+        assert!(point(Some(&json!([1.0, 2.0, 3.0]))).is_some());
+        assert_eq!(point(Some(&json!([1.0, 2.0]))), Some([1.0, 2.0]));
+        // Non-finite values are rejected
+        assert!(point(Some(&json!(["NaN", 2.0]))).is_none());
+    }
+
+    #[test]
+    fn all_ids_returns_ids_in_order() {
+        let reply = json!({
+            "walls": [{"id": "c0"}, {"id": "c1"}],
+            "openings": [{"id": "c2"}],
+            "rooms": [{"id": "c3"}]
+        });
+        let ids: Vec<String> = all_ids(&reply).collect();
+        assert_eq!(ids, vec!["c0", "c1", "c2", "c3"]);
+
+        // Missing sections are skipped
+        let reply2 = json!({
+            "walls": [{"id": "c0"}]
+        });
+        let ids2: Vec<String> = all_ids(&reply2).collect();
+        assert_eq!(ids2, vec!["c0"]);
+
+        // Entries without ids are skipped
+        let reply3 = json!({
+            "walls": [{"id": "c0"}, {}],
+            "openings": [],
+            "rooms": []
+        });
+        let ids3: Vec<String> = all_ids(&reply3).collect();
+        assert_eq!(ids3, vec!["c0"]);
+    }
+
+    #[test]
+    fn num_returns_zero_for_missing_or_non_finite() {
+        let c = json!({"value": 3.14});
+        assert_eq!(num(&c, "value"), 3.14);
+        assert_eq!(num(&c, "missing"), 0.0);
+        assert_eq!(num(&json!({"value": null}), "value"), 0.0);
+        assert_eq!(num(&json!({"value": "text"}), "value"), 0.0);
+    }
 }
