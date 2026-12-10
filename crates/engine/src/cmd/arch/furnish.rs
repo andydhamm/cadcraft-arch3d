@@ -1510,4 +1510,129 @@ mod tests {
         assert!(e.contains("no finite position") || e.contains("no wall face within 0.3 m"), "{e}");
         assert_eq!(s.state().map(|st| st.undo.len()).unwrap_or_default(), undo_before, "{e} made an undo step");
     }
+
+    #[test]
+    fn move_furnishing_by_command_moves_it() {
+        let mut s = session();
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [1.0, 1.0] }));
+        let f = model(&s).furnishing(ArchId(0)).unwrap().clone();
+        let handle = furnishing_handle(ArchId(0)).hex();
+
+        // Move by delta
+        let r = run(&mut s, "move", json!({ "handles": [handle], "delta": [2.0, 3.0] }));
+        assert_eq!(r, json!({ "moved": 1 }));
+
+        let f = model(&s).furnishing(ArchId(0)).unwrap().clone();
+        near(f.at[0], 3.0, "x moved");
+        near(f.at[1], 4.0, "y moved");
+
+        // Undo restores
+        assert!(s.undo().is_ok());
+        let f = model(&s).furnishing(ArchId(0)).unwrap().clone();
+        near(f.at[0], 1.0, "x restored");
+        near(f.at[1], 1.0, "y restored");
+    }
+
+    #[test]
+    fn rotate_furnishing_by_command_rotates_it() {
+        let mut s = session();
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [1.0, 1.0] }));
+        let handle = furnishing_handle(ArchId(0)).hex();
+
+        // Rotate by 90 degrees around its center (implicit base point for single object?)
+        // The move/rotate commands usually take a base point.
+        // Let's check how rotate works. It usually takes `base` and `angle`.
+        let r = run(&mut s, "rotate", json!({ "handles": [handle], "base": [1.0, 1.0], "angle": 90.0 }));
+        assert_eq!(r["handles"], json!([handle]), "rotate returns the handles it acted on");
+
+        let f = model(&s).furnishing(ArchId(0)).unwrap().clone();
+        near(f.rotation, 90.0, "rotation changed");
+
+        // Undo restores
+        assert!(s.undo().is_ok());
+        let f = model(&s).furnishing(ArchId(0)).unwrap().clone();
+        near(f.rotation, 0.0, "rotation restored");
+    }
+
+    #[test]
+    fn move_furnishing_with_nan_delta_is_refused() {
+        let mut s = session();
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [1.0, 1.0] }));
+        let handle = furnishing_handle(ArchId(0)).hex();
+
+        // Move with NaN delta
+        let e = refused(&mut s, "move", json!({ "handles": [handle], "from": [1.0, 1.0], "to": [f64::NAN, 0.0] }));
+        assert!(e.contains("to") || e.contains("finite"), "{e}");
+
+        // Verify position unchanged
+        let f = model(&s).furnishing(ArchId(0)).unwrap().clone();
+        near(f.at[0], 1.0, "x unchanged");
+        near(f.at[1], 1.0, "y unchanged");
+    }
+
+    #[test]
+    fn rotate_furnishing_with_nan_angle_is_refused() {
+        let mut s = session();
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [1.0, 1.0] }));
+        let handle = furnishing_handle(ArchId(0)).hex();
+
+        // Rotate with NaN angle
+        let e = refused(&mut s, "rotate", json!({ "handles": [handle], "base": [1.0, 1.0], "angle": f64::NAN }));
+        assert!(e.contains("angle") || e.contains("finite"), "{e}");
+
+        // Verify rotation unchanged
+        let f = model(&s).furnishing(ArchId(0)).unwrap().clone();
+        near(f.rotation, 0.0, "rotation unchanged");
+    }
+
+    #[test]
+    fn move_furnishing_with_infinite_delta_is_refused() {
+        let mut s = session();
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [1.0, 1.0] }));
+        let handle = furnishing_handle(ArchId(0)).hex();
+
+        // Move with infinite delta
+        let e = refused(&mut s, "move", json!({ "handles": [handle], "from": [1.0, 1.0], "to": [f64::INFINITY, 0.0] }));
+        assert!(e.contains("to") || e.contains("finite"), "{e}");
+
+        // Verify position unchanged
+        let f = model(&s).furnishing(ArchId(0)).unwrap().clone();
+        near(f.at[0], 1.0, "x unchanged");
+        near(f.at[1], 1.0, "y unchanged");
+    }
+
+    #[test]
+    fn edit_furnishing_with_nan_size_is_refused() {
+        let mut s = session();
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [1.0, 1.0] }));
+
+        let e = refused(&mut s, EDIT, json!({ "id": "f0", "size": [f64::NAN, 1.0, 1.0] }));
+        assert!(e.contains("`size` must be"), "{e}");
+
+        let e = refused(&mut s, EDIT, json!({ "id": "f0", "size": [1.0, f64::INFINITY, 1.0] }));
+        assert!(e.contains("`size` must be"), "{e}");
+
+        let e = refused(&mut s, EDIT, json!({ "id": "f0", "size": [1.0, 1.0, -1.0] }));
+        assert!(e.contains("`size` must be"), "{e}");
+    }
+
+    #[test]
+    fn centre_furnishing_on_wall_with_degenerate_face_is_refused() {
+        let mut s = session();
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [1.0, 1.0] }));
+
+        // Create a wall with zero length
+        if let Ok(d) = s.doc_mut() {
+            d.arch.walls.push(cadcraft_doc::arch::Wall {
+                id: cadcraft_doc::ArchId(0),
+                start: Vec2::new(0.0, 0.0),
+                end: Vec2::new(0.0, 0.0),
+                thickness: 0.2,
+                ..Default::default()
+            });
+        }
+
+        let e = refused(&mut s, CENTRE, json!({ "id": "f0", "on": "wall" }));
+        assert!(e.contains("no wall face within 0.3 m") || e.contains("no finite"), "{e}");
+    }
 }
