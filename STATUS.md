@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 14:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 15:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 25 of 25: Every tool works with the mouse — 53 of 54 segments merged · 1 of 7 acceptance checks**
 
@@ -35,15 +35,15 @@ Updated 2026-12-10 14:45 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 1 / 7 | 22.5 h so far · expected done Dec 10 15:01–Dec 10 22:35 UTC |
+| 25 | Every tool works with the mouse | building | 1 / 7 | 22.8 h so far · expected done Dec 10 15:17–Dec 10 23:04 UTC |
 
 ## Phase 25 segments
 
-53 merged, 1 gate
+53 merged, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p25-guide-gap-rule` | The guide test allows a gap only for the left-out list | gate | claude-sonnet-d |
+| `p25-guide-gap-rule` | The guide test allows a gap only for the left-out list | merging | claude-sonnet-d |
 
 ## Recent merges
 
@@ -73,8 +73,8 @@ Updated 2026-12-10 14:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-a | sonnet | idle | 231 |
 | claude-sonnet-b | sonnet | idle | 232 |
 | claude-sonnet-c | sonnet | idle | 159 |
-| claude-sonnet-d | sonnet | gate | 166 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1644 |
+| claude-sonnet-d | sonnet | idle | 167 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1645 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 158 |
 | mai-flash-b | mai-code-1.1-flash | idle | 116 |
