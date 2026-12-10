@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 13:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 13:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 25 of 25: Every tool works with the mouse — 51 of 54 segments merged · 0 of 7 acceptance checks**
 
@@ -35,7 +35,7 @@ Updated 2026-12-10 13:30 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 21.3 h so far · expected done Dec 10 14:18–Dec 10 21:57 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 21.5 h so far · expected done Dec 10 14:33–Dec 10 22:12 UTC |
 
 ## Phase 25 segments
 
@@ -69,7 +69,7 @@ Updated 2026-12-10 13:30 UTC. This page and the card in the README are regenerat
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | idle | 1606 |
-| bonsai-b | bonsai2-27b | agent | 1557 |
+| bonsai-b | bonsai2-27b | agent | 1558 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | agent | 227 |
