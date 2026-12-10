@@ -5,10 +5,11 @@ use crate::Result;
 use crate::Session;
 use crate::cmd::CommandSpec;
 use crate::cmd::table::make_table;
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use cadcraft_doc::arch::{
     ArchId, LAYER_SCHEDULE, LINK_SCHEDULE, MAX_SCHEDULE_ROWS, MAX_SCHEDULES, Schedule, ScheduleKind, link_tags, read_link, set_link,
 };
-use cadcraft_doc::{Drawing, Handle, Space, Table, TableStyle};
+use cadcraft_doc::{Drawing, EntityKind, Handle, Space, Table, TableStyle};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -464,11 +465,84 @@ fn parse_schedule_id(s: &str) -> Result<ArchId> {
     }
 }
 
+/// The kind keywords of the interactive `schedule` prompt.
+const KINDS: [(&str, ScheduleKind); 4] =
+    [("Door", ScheduleKind::Door), ("Window", ScheduleKind::Window), ("Cabinet", ScheduleKind::Cabinet), ("Room", ScheduleKind::Room)];
+
+/// Interactive `schedule` machine: a keyword picks what is scheduled (default doors), a click
+/// gives the insertion point and Enter places the table through the JSON `schedule` command.
+struct ScheduleM {
+    kind: ScheduleKind,
+    at: Option<Vec2>,
+}
+
+impl Default for ScheduleM {
+    fn default() -> Self {
+        Self { kind: ScheduleKind::Door, at: None }
+    }
+}
+
+impl Interactive for ScheduleM {
+    fn name(&self) -> &'static str {
+        "schedule"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        let message = if self.at.is_none() { "Specify schedule insertion point" } else { "Press Enter to place the schedule" };
+        let current = KINDS.iter().find(|(_, kind)| *kind == self.kind).map_or("Door", |(k, _)| *k);
+        Prompt::new(message, Accept::POINT).kw(&KINDS.map(|(k, _)| k)).default(current)
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Point(p) => {
+                if !p.is_finite() {
+                    return Err(EngineError::Other("at coordinates must be finite".into()));
+                }
+                self.at = Some(p);
+            }
+            Input::Keyword(t) | Input::Text(t) if !t.trim().is_empty() => {
+                let word = self.prompt(s).match_keyword(&t);
+                self.kind = KINDS
+                    .iter()
+                    .find(|(k, _)| Some(*k) == word.as_deref())
+                    .map(|(_, kind)| *kind)
+                    .ok_or_else(|| EngineError::Other("Click a point or choose what to schedule.".into()))?;
+            }
+            Input::Enter | Input::Keyword(_) | Input::Text(_) => {
+                let at = self.at.ok_or_else(|| EngineError::Other("Click where the schedule goes.".into()))?;
+                let params = json!({ "kind": kind_str(self.kind), "at": [at.x, at.y] });
+                s.execute("schedule", &params).map_err(|e| match e {
+                    EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+                    other => other,
+                })?;
+                return Ok(Step::Done);
+            }
+            Input::Cancel => return Ok(Step::Cancel),
+            _ => {}
+        }
+        Ok(Step::Continue)
+    }
+
+    fn preview(&self, s: &Session, cursor: Vec2) -> Vec<EntityKind> {
+        let at = self.at.unwrap_or(cursor);
+        let Ok(d) = s.doc() else { return Vec::new() };
+        if !at.is_finite() {
+            return Vec::new();
+        }
+        let columns = cadcraft_arch::schedule::default_columns(self.kind).iter().map(|c| c.to_string()).collect();
+        let schedule = Schedule { name: default_name(self.kind), kind: self.kind, columns, at: [at.x, at.y], ..Default::default() };
+        let rows = cadcraft_arch::schedule::rows(&d.arch, &schedule);
+        build_table(d, &schedule, &rows, at).map(|t| vec![EntityKind::Table(t)]).unwrap_or_default()
+    }
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("schedule", "Schedule", run_schedule)
             .menu(&["Architecture", "Dimensions and Schedules", "Schedule"])
-            .params("{kind: door|window|cabinet|room, columns?: [...], name?: string, at?: [x,y], level?: name|index|all}"),
+            .params("{kind: door|window|cabinet|room, columns?: [...], name?: string, at?: [x,y], level?: name|index|all}")
+            .interactive(|_| Ok(Box::new(ScheduleM::default()))),
         CommandSpec::new("schedule.edit", "Edit Schedule", run_schedule_edit)
             .menu(&["Architecture", "Dimensions and Schedules", "Edit Schedule"])
             .params("{id: sc<n>, columns?: [...], name?: string, level?: name|index|all, at?: [x,y]}"),
@@ -484,6 +558,57 @@ mod tests {
     use crate::Session;
     use cadcraft_doc::arch::{ArchModel, ScheduleKind};
     use serde_json::json;
+
+    /// A started `schedule` tool over a wall with one door.
+    fn tool_with_a_door() -> Session {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[10,0],[10,10],[0,10],[0,0]]})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 5.0})).unwrap();
+        s.start("schedule").unwrap();
+        s
+    }
+
+    #[test]
+    fn schedule_tool_places_a_door_schedule_at_the_click() {
+        let mut s = tool_with_a_door();
+        assert!(s.current_prompt().is_some());
+        s.input(Input::Point(Vec2::new(20.0, 9.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let schedules = &s.doc().unwrap().arch.schedules;
+        assert_eq!(schedules.len(), 1);
+        assert_eq!(schedules[0].kind, ScheduleKind::Door);
+        assert_eq!(schedules[0].at, [20.0, 9.0]);
+    }
+
+    #[test]
+    fn schedule_tool_keyword_picks_the_kind() {
+        let mut s = tool_with_a_door();
+        s.input(Input::Keyword("Window".into())).unwrap();
+        s.input(Input::Point(Vec2::new(20.0, 9.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let schedules = &s.doc().unwrap().arch.schedules;
+        assert_eq!(schedules.len(), 1);
+        assert_eq!(schedules[0].kind, ScheduleKind::Window);
+    }
+
+    #[test]
+    fn schedule_tool_enter_after_the_point_finishes() {
+        let mut s = tool_with_a_door();
+        // Enter with no point keeps the tool at its prompt and places nothing.
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_some());
+        assert!(s.doc().unwrap().arch.schedules.is_empty());
+
+        s.input(Input::Point(Vec2::new(20.0, 9.0))).unwrap();
+        assert!(s.doc().unwrap().arch.schedules.is_empty());
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert_eq!(s.doc().unwrap().arch.schedules.len(), 1);
+        // The JSON form is unchanged: no params is still refused.
+        assert!(s.execute("schedule", &Value::Null).is_err());
+    }
 
     #[test]
     fn schedule_makes_a_linked_table() {
