@@ -13,7 +13,8 @@ use cadcraft_doc::{AssocSnap, DimAssoc, DimKind, Dimension, Drawing, Entity, Ent
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, bad};
-use crate::{Result, Session};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
+use crate::{EngineError, Result, Session};
 
 /// The layer the rows are drawn on.
 const DIMS_LAYER: &str = "A-ANNO-DIMS";
@@ -24,8 +25,41 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("dimauto", "Auto Exterior Dimensions", run_dimauto)
             .menu(&["Dimension", "Auto Exterior Dimensions"])
-            .params("{level?: name|index (default the shown level, else 0), on?: bool (default true), rows?: [\"openings\"|\"walls\"|\"overall\"]}"),
+            .params("{level?: name|index (default the shown level, else 0), on?: bool (default true), rows?: [\"openings\"|\"walls\"|\"overall\"]}")
+            .interactive(|_| Ok(Box::new(DimAutoM))),
     ]
+}
+
+/// Interactive `dimauto`: there is nothing to ask, so starting it runs the command with its
+/// defaults, logs how many dimension strings the level has and finishes.
+pub struct DimAutoM;
+
+impl Interactive for DimAutoM {
+    fn name(&self) -> &'static str {
+        "dimauto"
+    }
+
+    fn begin(&mut self, s: &mut Session) -> Result<Step> {
+        match s.execute("dimauto", &json!({})) {
+            Ok(r) => match r.get("rows").and_then(Value::as_array).map_or(0, Vec::len) {
+                0 => s.echo("Auto Exterior Dimensions made no dimension strings: there are no exterior walls to dimension on this level."),
+                n => s.echo(format!("Auto Exterior Dimensions made {n} dimension strings.")),
+            },
+            // A refusal is echoed without the `invalid parameters for` lead.
+            Err(EngineError::BadParams { msg, .. }) => s.echo(msg),
+            Err(e) => s.echo(e.to_string()),
+        }
+        Ok(Step::Done)
+    }
+
+    // Never shown: `begin` always finishes the command.
+    fn prompt(&self, _s: &Session) -> Prompt {
+        Prompt::new("Press Enter to finish", Accept::TEXT)
+    }
+
+    fn input(&mut self, _s: &mut Session, i: Input) -> Result<Step> {
+        Ok(if i == Input::Cancel { Step::Cancel } else { Step::Done })
+    }
 }
 
 fn level_index(d: &Drawing, value: &Value, cmd: &str, key: &str) -> Result<u32> {
@@ -1108,5 +1142,41 @@ mod tests {
         assert!(after.edited);
         assert_eq!(after.handles, north.handles);
         assert_eq!(dim(&s, h).text, "EDITED");
+    }
+
+    #[test]
+    fn dimauto_tool_runs_at_once_and_logs_its_strings() {
+        let mut s = house();
+        s.start("dimauto").unwrap();
+        let strings = record(&s, 0).generated.len();
+        assert!(strings > 0);
+        let line = format!("made {strings} dimension strings");
+        assert!(s.history.iter().any(|l| l.contains(&line)), "{:?}", s.history);
+        // One undo takes the whole run back.
+        s.execute("u", &json!({})).unwrap();
+        assert!(s.doc().unwrap().arch.auto_dims.is_empty());
+    }
+
+    #[test]
+    fn dimauto_tool_twice_does_not_double_the_dimensions() {
+        let mut s = house();
+        s.start("dimauto").unwrap();
+        let (handles, entities) = (all_handles(&s, 0), s.doc().unwrap().model.len());
+        s.start("dimauto").unwrap();
+        assert_eq!(all_handles(&s, 0), handles);
+        assert_eq!(s.doc().unwrap().model.len(), entities);
+        assert!(record(&s, 0).generated.iter().all(|r| !r.edited));
+    }
+
+    #[test]
+    fn dimauto_tool_leaves_nothing_running() {
+        let mut s = house();
+        s.start("dimauto").unwrap();
+        assert!(s.current_prompt().is_none());
+        // With nothing to dimension it finishes too, rather than being refused.
+        let mut empty = Session::new();
+        empty.start("dimauto").unwrap();
+        assert!(empty.current_prompt().is_none());
+        assert!(!empty.history.iter().any(|l| l.contains("invalid parameters")), "{:?}", empty.history);
     }
 }
