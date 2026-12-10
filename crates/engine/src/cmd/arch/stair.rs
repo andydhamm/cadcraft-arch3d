@@ -1326,4 +1326,97 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn stair_tool_refuses_coincident_start_and_direction() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(9.0, 6.0))).unwrap();
+        s.input(Input::Point(Vec2::new(9.0, 6.0))).unwrap();
+        assert!(s.doc().unwrap().arch.stairs.is_empty(), "nothing is made for coincident points");
+    }
+
+    #[test]
+    fn stair_tool_refuses_nan_start_point() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(f64::NAN, 6.0))).unwrap();
+        assert!(s.doc().unwrap().arch.stairs.is_empty(), "nothing is made for NaN start");
+    }
+
+    #[test]
+    fn stair_tool_cancel_at_any_stage() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(9.0, 6.0))).unwrap();
+        s.input(Input::Cancel).unwrap();
+        assert!(s.doc().unwrap().arch.stairs.is_empty(), "cancel leaves no stair");
+    }
+
+    #[test]
+    fn stair_command_refuses_string_width() {
+        let mut s = two_level_session();
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "width": "1.0", "fromLevel": 0, "toLevel": 1 }));
+        assert!(r.is_err());
+        assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
+    }
+
+    #[test]
+    fn stair_command_refuses_one_element_start() {
+        let mut s = two_level_session();
+        let r = s.execute("stair", &json!({ "start": [0.0], "direction": 90.0, "fromLevel": 0, "toLevel": 1 }));
+        assert!(r.is_err());
+        assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
+    }
+
+    #[test]
+    fn stair_command_refuses_negative_tread() {
+        let mut s = two_level_session();
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "tread": -0.1, "fromLevel": 0, "toLevel": 1 }));
+        assert!(r.is_err());
+        assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
+    }
+
+    #[test]
+    fn stair_tool_enter_before_start_stays_at_prompt() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_some(), "Enter before start stays at prompt");
+        assert!(s.doc().unwrap().arch.stairs.is_empty());
+    }
+
+    #[test]
+    fn stair_tool_invalid_width_text_stays_at_prompt() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Width".to_string())).unwrap();
+        s.input(Input::Text("abc".to_string())).unwrap();
+        assert!(s.current_prompt().is_some(), "invalid width stays at prompt");
+        assert!(s.doc().unwrap().arch.stairs.is_empty());
+    }
+
+    #[test]
+    fn stair_tool_refuses_huge_width() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Width".to_string())).unwrap();
+        s.input(Input::Text("100".to_string())).unwrap();
+        assert!(s.current_prompt().is_some(), "huge width stays at prompt");
+    }
+
+    #[test]
+    fn stair_tool_refuses_negative_width() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Width".to_string())).unwrap();
+        s.input(Input::Text("-1".to_string())).unwrap();
+        assert!(s.current_prompt().is_some(), "negative width stays at prompt");
+    }
 }
