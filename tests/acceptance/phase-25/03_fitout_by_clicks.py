@@ -6,10 +6,14 @@ import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p25lib.inc')).read())
 
 E = [{"key": "Enter"}]
-devices = tool("Outlet") + [{"plan": [10.5, 5.15]}] + E + tool("Switch") + [{"plan": [8.15, 7.5]}] + E + tool("Light Fixture") + [{"plan": [12, 9]}] + E
+outlet_switch = tool("Outlet") + [{"plan": [10.5, 5.15]}] + E + tool("Switch") + [{"plan": [8.15, 7.5]}] + E
+light = tool("Light Fixture") + [{"plan": [12, 9]}] + E
+devices = outlet_switch + light
 cab = tool("Cabinet") + [{"label": "Base"}, {"plan": [12, 12.8]}] + E
 jobs = [
-    ("Outlet, Switch and Light Fixture", [], devices, "electrical", {"electrical": True, "lights": True}, 3),
+    # arch.inspect lists outlets and switches under "electrical" and light fixtures under "lights"
+    ("Outlet and Switch", [], outlet_switch, "electrical", {"electrical": True}, 2),
+    ("Light Fixture", [], light, "lights", {"lights": True}),
     ("Connection", [], devices + tool("Connection") + [{"plan": [8.15, 7.5]}, {"plan": [12, 9]}] + E, "connections", {"electrical": True, "lights": True}),
     ("Auto Outlets", [], tool("Auto Outlets") + [{"plan": [12, 9]}] + E, "electrical", {"electrical": True, "lights": True}, 4),
     ("Room Moldings", [], tool("Room Moldings") + [{"plan": [12, 9]}] + E, "moldings", {"rooms": True, "moldings": True}),

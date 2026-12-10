@@ -1,6 +1,7 @@
 # Editing what is selected: a click on a door in the plan selects it and Edit Opening then asks for its new
 # width; Move Opening moves it along its wall to a clicked point; Split Wall splits the clicked wall; a furnishing
-# picked up in the plan is put down somewhere else.
+# picked up in the plan is put down somewhere else (selected by a click, Move from its context menu, base point, new point;
+# the menu's first "Move" is the furnishing's own entry, the second the drafting one).
 # needs: p25-edit-opening-on-selection, p25-move-opening-by-click, p25-tool-split-wall, p25-furnishing-moves-in-plan
 import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p25lib.inc')).read())
@@ -17,7 +18,7 @@ steps += tool("Split Wall") + [{"plan": [16, 9]}] + E + idle() + [INS]
 d = len(steps) - 1
 steps += [{"run": "library.place", "params": {"item": "chair-dining-wood", "at": [12, 9]}}, INS]
 e = len(steps) - 1
-steps += [{"plan": [12, 9]}] + [{"label": "Move"}, {"plan": [12, 9]}, {"plan": [14, 11]}] + idle() + [INS]
+steps += [{"plan": [12, 9]}, {"plan": [12, 9], "button": "secondary"}] + [{"label": "Move", "index": 0}, {"plan": [12, 9]}, {"plan": [14, 11]}] + idle() + [INS]
 f = len(steps) - 1
 r, out, _ = ui_script(steps, timeout=850)
 

@@ -6,7 +6,8 @@ import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p25lib.inc')).read())
 
 TOOLS = [["Wall", "wall", 0], ["Niche", "niche", 0], ["Split Wall", "wall.split", 0], ["Detect from Linework", "archdetect", 0], ["Door", "door", 0], ["Window", "window", 0], ["Garage Door", "garagedoor", 0], ["Edit Opening", "opening.edit", 0], ["Move Opening", "arch.opening.move", 0], ["Room", "room", 0], ["Level", "level", 0], ["Room Detect", "roomdetect", 0], ["Room Label", "room.label", 0], ["Show Level", "level.show", 0], ["Room Moldings", "room.moldings", 0], ["Stair", "stair", 0], ["Railing", "railing", 0], ["Roof Automatic", "roofauto", 0], ["Roof Plane", "roofplane", 0], ["Tray Ceiling", "tray", 0], ["Soffit", "soffit", 0], ["Foundation", "foundation", 0], ["Deck", "deck", 0], ["Cabinet", "cabinet", 0], ["Countertop", "countertop", 0], ["Fixture", "fixture", 0], ["Fill Cabinet Run", "cabinet.fill", 0], ["Backsplash", "backsplash", 0], ["Light Fixture", "lightfixture", 0], ["Outlet", "outlet", 0], ["Switch", "switch", 0], ["Light Set", "lightset", 0], ["Connection", "connection", 0], ["Auto Outlets", "outlets.auto", 0], ["Site Location", "site", 1], ["Terrain", "terrain", 1], ["Plant", "plant", 1], ["Contours", "terrain.contours", 1], ["Cut and Fill", "terrain.volumes", 1], ["Auto Exterior Dimensions", "dimauto", 1], ["Schedule", "schedule", 1], ["Drive Dimension", "dimdrive", 1], ["New Plan View", "planview", 1], ["Elevation", "elevation", 1], ["Section", "section", 1], ["Camera", "camera", 1], ["Sheet", "sheet", 1], ["Render Look", "look", 1], ["Sun", "sun", 1]]
-ONCE = ('roofauto', 'roomdetect', 'dimauto', 'terrain.volumes', 'archdetect')   # these have nothing to ask and run at once
+ONCE = ('roofauto', 'roomdetect', 'dimauto', 'terrain.volumes', 'archdetect', 'level.show')   # these have nothing to ask and run at once
+# (Show Level in this one-level house has nothing to offer and says so: "There is only one level.")
 steps = house() + [STATE]
 at = {}
 for label, cmd, lower in TOOLS:
@@ -34,6 +35,6 @@ for label, cmd, lower in TOOLS:
 if refused_tools:
     fail(f"{len(refused_tools)} tool(s) still answer a click with \"invalid parameters\": {', '.join(refused_tools)}")
 if silent:
-    fail(f"{len(silent)} tool(s) do not start their command with a prompt (only Roof Automatic, Room Detect, Auto Exterior Dimensions, Cut and Fill and Detect from Linework may run at once): {', '.join(silent)}")
+    fail(f"{len(silent)} tool(s) do not start their command with a prompt (only Roof Automatic, Room Detect, Auto Exterior Dimensions, Cut and Fill, Detect from Linework and, in a one-level plan, Show Level may run at once): {', '.join(silent)}")
 print(f"ok: {started} of {len(TOOLS)} Architecture tools start or run on a click, none is refused")
 print("PASS 01")
