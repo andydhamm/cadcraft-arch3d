@@ -14,7 +14,7 @@ const CHECK_CONFIDENCE: f64 = 0.5;
 enum Act {
     Detect,
     SelectAll,
-    Clear,
+    Reject,
     Accept,
     Zoom(Value),
 }
