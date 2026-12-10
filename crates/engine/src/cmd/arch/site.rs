@@ -124,6 +124,14 @@ impl SiteM {
     }
 }
 
+fn refusal_message(e: &EngineError) -> String {
+    match e {
+        EngineError::Other(m) => m.clone(),
+        EngineError::BadParams { msg, .. } => msg.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
 impl Interactive for SiteM {
     fn name(&self) -> &'static str {
         "site"
@@ -144,29 +152,16 @@ impl Interactive for SiteM {
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
         match i {
             Input::Cancel => Ok(Step::Cancel),
-            Input::Enter => {
-                if let Some(field) = self.ask {
-                    match field {
-                        SiteAsk::Latitude => self.latitude = Some(self.current(s).latitude),
-                        SiteAsk::Longitude => self.longitude = Some(self.current(s).longitude),
-                        SiteAsk::North => self.true_north = Some(self.current(s).true_north),
-                        SiteAsk::TimeZone => self.time_zone = Some(self.time_zone.unwrap_or(0.0)),
-                    }
-                    self.ask = None;
-                    return Ok(Step::Continue);
-                }
-                self.finish(s)
-            }
             Input::Keyword(k) => {
                 let word = k.trim();
                 if word.is_empty() {
                     if self.ask.is_some() {
+                        self.ask = None;
                         return Ok(Step::Continue);
                     }
                     return self.finish(s);
                 }
-                let lower = word.to_ascii_lowercase();
-                match lower.as_str() {
+                match word.to_ascii_lowercase().as_str() {
                     "latitude" => {
                         self.ask = Some(SiteAsk::Latitude);
                         Ok(Step::Continue)
@@ -186,22 +181,23 @@ impl Interactive for SiteM {
                     _ => Err(EngineError::Other(format!("Unknown option `{word}`: choose Latitude, Longitude, North or TimeZone, or press Enter."))),
                 }
             }
+            Input::Enter => {
+                if self.ask.is_some() {
+                    self.ask = None;
+                    return Ok(Step::Continue);
+                }
+                self.finish(s)
+            }
             Input::Text(t) => {
                 let text = t.trim();
                 if text.is_empty() {
-                    if let Some(field) = self.ask {
-                        match field {
-                            SiteAsk::Latitude => self.latitude = Some(self.current(s).latitude),
-                            SiteAsk::Longitude => self.longitude = Some(self.current(s).longitude),
-                            SiteAsk::North => self.true_north = Some(self.current(s).true_north),
-                            SiteAsk::TimeZone => self.time_zone = Some(self.time_zone.unwrap_or(0.0)),
-                        }
+                    if self.ask.is_some() {
                         self.ask = None;
                         return Ok(Step::Continue);
                     }
                     return self.finish(s);
                 }
-                if let Some(field) = self.ask {
+                if let Some(field) = self.ask.take() {
                     let value = match field {
                         SiteAsk::Latitude => Self::parse_number(text, "Latitude")?,
                         SiteAsk::Longitude => Self::parse_number(text, "Longitude")?,
@@ -209,7 +205,6 @@ impl Interactive for SiteM {
                         SiteAsk::TimeZone => {
                             let v = Self::parse_number(text, "TimeZone")?;
                             self.time_zone = Some(v);
-                            self.ask = None;
                             return Ok(Step::Continue);
                         }
                     };
@@ -219,32 +214,27 @@ impl Interactive for SiteM {
                         SiteAsk::North => self.true_north = Some(value),
                         SiteAsk::TimeZone => {}
                     }
-                    self.ask = None;
-                    return Ok(Step::Continue);
-                }
-                if let Ok((lat, lon)) = self.parse_pair(text) {
-                    self.latitude = Some(lat);
-                    self.longitude = Some(lon);
                     return Ok(Step::Continue);
                 }
                 match text.to_ascii_lowercase().as_str() {
-                    "latitude" => {
-                        self.ask = Some(SiteAsk::Latitude);
+                    "latitude" | "longitude" | "north" | "timezone" => {
+                        self.ask = Some(match text.to_ascii_lowercase().as_str() {
+                            "latitude" => SiteAsk::Latitude,
+                            "longitude" => SiteAsk::Longitude,
+                            "north" => SiteAsk::North,
+                            _ => SiteAsk::TimeZone,
+                        });
                         Ok(Step::Continue)
                     }
-                    "longitude" => {
-                        self.ask = Some(SiteAsk::Longitude);
-                        Ok(Step::Continue)
+                    _ => {
+                        if let Ok((lat, lon)) = self.parse_pair(text) {
+                            self.latitude = Some(lat);
+                            self.longitude = Some(lon);
+                            Ok(Step::Continue)
+                        } else {
+                            Err(EngineError::Other("Use latitude,longitude or a keyword.".into()))
+                        }
                     }
-                    "north" => {
-                        self.ask = Some(SiteAsk::North);
-                        Ok(Step::Continue)
-                    }
-                    "timezone" => {
-                        self.ask = Some(SiteAsk::TimeZone);
-                        Ok(Step::Continue)
-                    }
-                    _ => Err(EngineError::Other("Use latitude,longitude or a keyword.".into())),
                 }
             }
             _ => Ok(Step::Continue),
