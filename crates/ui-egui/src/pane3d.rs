@@ -6992,11 +6992,11 @@ mod tests {
             kind: cadcraft_doc::arch::CameraKind::Orbit,
             ..cadcraft_doc::arch::Camera3d::default()
         });
-        arch.active_camera = Some("Beta".into());
+        arch.active_camera = Some("Beta".to_string());
         let mut pane = Pane3d::new();
         pane.available = true;
         assert!(pane.sync(1, Some(&arch)));
-        assert_eq!(pane.saved_cameras, vec!["Alpha".into(), "Beta".into()]);
+        assert_eq!(pane.saved_cameras, vec!["Alpha".to_string(), "Beta".to_string()]);
         let mut h = egui_kittest::Harness::builder()
             .with_size(egui::vec2(900.0, 900.0))
             .with_accessibility_check(false)
