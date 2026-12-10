@@ -172,7 +172,7 @@ fn floor_materials() -> Vec<String> {
         text: String::new(),
         chips: vec![cadcraft_arch::library::Chip { kind: cadcraft_arch::library::ChipKind::Category, value: "floor".into() }],
     };
-    let items = cadcraft_arch::library::catalog::items();
+    let items = cadcraft_arch::library::items();
     search(&items, &query).into_iter().map(|r| r.name.clone()).collect()
 }
 
