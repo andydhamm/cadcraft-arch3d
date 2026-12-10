@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 07:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 07:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 25 of 25: Every tool works with the mouse — 27 of 53 segments merged · 0 of 7 acceptance checks**
 
@@ -35,7 +35,7 @@ Updated 2026-12-10 07:30 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 15.2 h so far · expected done Dec 10 17:54–Dec 11 10:33 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 15.5 h so far · expected done Dec 10 18:09–Dec 11 10:48 UTC |
 
 ## Phase 25 segments
 
@@ -79,8 +79,8 @@ Updated 2026-12-10 07:30 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | down | 1600 |
-| bonsai-b | bonsai2-27b | down | 1544 |
+| bonsai-a | bonsai2-27b | agent | 1600 |
+| bonsai-b | bonsai2-27b | agent | 1544 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 226 |
@@ -93,4 +93,4 @@ Updated 2026-12-10 07:30 UTC. This page and the card in the README are regenerat
 | mai-flash-b | mai-code-1.1-flash | idle | 114 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 191 |
 | tturbo-mac | tturbo-ultraheretic | merging | 1431 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 849 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 850 |
