@@ -922,6 +922,77 @@ mod tests {
     }
 
     #[test]
+    fn move_opening_tool_cancel_leaves_opening_in_place() {
+        let mut s = session_with_door();
+        s.start("arch.opening.move").expect("start");
+        click(&mut s, 3.0, 0.0);
+        s.input(Input::Cancel).expect("cancel");
+        assert!((door_offset(&s) - 3.0).abs() < 1e-9, "offset should be unchanged after cancel");
+        assert!(s.current_prompt().is_none(), "cancel ends the tool");
+    }
+
+    #[test]
+    fn move_opening_tool_moves_a_window() {
+        let mut s = session_with_wall();
+        s.execute("window", &json!({"wall": "w0", "offset": 3.0, "width": 1.2, "height": 1.2, "sill": 0.9})).expect("create window");
+        s.start("arch.opening.move").expect("start");
+        click(&mut s, 3.0, 0.0);
+        click(&mut s, 7.0, 0.0);
+        let d = s.doc().expect("doc");
+        let offset = d.arch.opening(ArchId(0)).expect("window").offset;
+        assert!((offset - 7.0).abs() < 1e-9, "window offset should be 7.0, got {}", offset);
+        s.input(Input::Enter).expect("enter");
+    }
+
+    #[test]
+    fn move_opening_tool_undo_restores_position() {
+        let mut s = session_with_door();
+        s.start("arch.opening.move").expect("start");
+        click(&mut s, 3.0, 0.0);
+        click(&mut s, 7.0, 0.0);
+        assert!((door_offset(&s) - 7.0).abs() < 1e-9, "offset should be 7.0 before undo");
+        s.input(Input::Enter).expect("enter");
+        s.undo().expect("undo");
+        assert!((door_offset(&s) - 3.0).abs() < 1e-9, "offset should be 3.0 after undo");
+    }
+
+    #[test]
+    fn move_opening_tool_clicks_far_vertically() {
+        let mut s = session_with_door();
+        s.start("arch.opening.move").expect("start");
+        click(&mut s, 3.0, 0.0);
+        click(&mut s, 6.0, 15.0);
+        assert!((door_offset(&s) - 6.0).abs() < 1e-9, "offset should be 6.0 after far click");
+        s.input(Input::Enter).expect("enter");
+    }
+
+    #[test]
+    fn move_opening_tool_move_to_same_position_is_noop() {
+        let mut s = session_with_door();
+        s.start("arch.opening.move").expect("start");
+        click(&mut s, 3.0, 0.0);
+        click(&mut s, 3.0, 0.0);
+        assert!((door_offset(&s) - 3.0).abs() < 1e-9, "offset should be unchanged");
+        s.input(Input::Enter).expect("enter");
+    }
+
+    #[test]
+    fn move_opening_tool_one_wall_two_openings() {
+        let mut s = session_with_wall();
+        s.execute("door", &json!({"wall": "w0", "offset": 2.0, "width": 0.9, "height": 2.1})).expect("door 1");
+        s.execute("door", &json!({"wall": "w0", "offset": 7.0, "width": 0.9, "height": 2.1})).expect("door 2");
+        s.start("arch.opening.move").expect("start");
+        click(&mut s, 2.0, 0.0);
+        click(&mut s, 4.0, 0.0);
+        let d = s.doc().expect("doc");
+        let o0 = d.arch.opening(ArchId(0)).expect("door 0").offset;
+        let o1 = d.arch.opening(ArchId(1)).expect("door 1").offset;
+        assert!((o0 - 4.0).abs() < 1e-9, "door 0 should be at 4.0, got {}", o0);
+        assert!((o1 - 7.0).abs() < 1e-9, "door 1 should be unchanged at 7.0, got {}", o1);
+        s.input(Input::Enter).expect("enter");
+    }
+
+    #[test]
     fn move_opening_tool_uses_the_selected_opening() {
         let mut s = session_with_door();
         s.set_selection(vec![opening_handle(ArchId(0))]);
