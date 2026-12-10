@@ -286,7 +286,13 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     // --- width: default 1.0 m, finite in (0, 5] ---
-    let width = f64_or(p, "width", 1.0);
+    let width = match p.get("width") {
+        None | Some(Value::Null) => 1.0,
+        Some(v) => match v.as_f64() {
+            Some(w) => w,
+            None => return Err(bad("stair", "width must be a number")),
+        },
+    };
     if !(width > 0.0 && width <= 5.0) {
         return Err(bad("stair", format!("width {width} must be a finite number in (0, 5]")));
     }
@@ -1359,6 +1365,34 @@ mod tests {
         let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "width": "1.0", "fromLevel": 0, "toLevel": 1 }));
         assert!(r.is_err());
         assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
+    }
+
+    #[test]
+    fn stair_command_refuses_nan_width() {
+        let mut s = two_level_session();
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "width": f64::NAN, "fromLevel": 0, "toLevel": 1 }));
+        assert!(r.is_err());
+        assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
+    }
+
+    #[test]
+    fn stair_command_accepts_zero_direction() {
+        let mut s = two_level_session();
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 0.0, "fromLevel": 0, "toLevel": 1 })).unwrap();
+        assert_eq!(r["risers"].as_u64(), Some(16));
+        let st = &s.doc().unwrap().arch.stairs[0];
+        assert!((st.direction - 0.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn stair_command_direction_normalizes_past_full_circle() {
+        let mut s = two_level_session();
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 720.0, "fromLevel": 0, "toLevel": 1 })).unwrap();
+        assert_eq!(r["risers"].as_u64(), Some(16));
+        let st = &s.doc().unwrap().arch.stairs[0];
+        // 720 degrees = 4π radians, which is a full two turns back to +x
+        let expected = 2.0 * PI;
+        assert!((st.direction - expected).abs() < 1e-9);
     }
 
     #[test]
