@@ -4049,7 +4049,94 @@ mod tests {
         let (top, bottom) = (mean(0), mean(size.1 - size.1 / 10));
         assert!(is_plain(top), "Sky off with no content: top {top:?} must be plain background");
         assert!(is_plain(bottom), "Sky off with no content: bottom {bottom:?} must be plain background");
-        assert!(!apart(top, bottom) > 40.0, "no sky or ground anywhere: {top:?} vs {bottom:?}");
+        assert!(apart(top, bottom) <= 40.0, "no sky or ground anywhere: {top:?} vs {bottom:?}");
+    }
+
+    /// Invariant for [`Pane3d::sky_and_ground`]: the default sky and ground are the
+    /// interactive picture's background only for a synced default look, in daylight,
+    /// with Sky on, no named backdrop, and a sun above the horizon; every other
+    /// combination is the plain background. The winter-solstice case is a noon at
+    /// 70.65\u{00b0}N, where the sun is below the horizon for the whole day.
+    #[test]
+    fn sky_and_ground_flag_pins_the_default_sky_condition() {
+        let mut pane = Pane3d::new();
+        pane.view.look.sky.on = true;
+        assert!(!pane.sky_and_ground(), "a fresh pane has no synced model, so no default sky");
+        pane.default_sky = true;
+        assert!(pane.sky_and_ground(), "a synced default look in daylight shows the sky");
+
+        pane.night = true;
+        assert!(!pane.sky_and_ground(), "Night keeps its own background");
+        pane.night = false;
+        pane.view.look.sky.on = false;
+        assert!(!pane.sky_and_ground(), "Sky off keeps the plain background");
+        pane.view.look.sky.on = true;
+        pane.view.look.backdrop = Some(cadcraft_doc::arch::Backdrop::Sky);
+        assert!(!pane.sky_and_ground(), "a named backdrop keeps its own background");
+        pane.view.look.backdrop = None;
+
+        pane.site = Some(cadcraft_doc::arch::SiteLocation {
+            latitude: 70.65,
+            longitude: 0.0,
+            true_north: 0.0,
+            ..Default::default(),
+        });
+        pane.sun_date = "2026-12-21".into();
+        pane.sun_time = "12:00".into();
+        assert!(!pane.sky_and_ground(), "a sun below the horizon keeps the plain background");
+
+        pane.sun_date = "2026-06-21".into();
+        assert!(pane.sky_and_ground(), "a sun above the horizon shows the sky and ground");
+    }
+
+    /// Sky off gives the plain background in every style, not only Shaded,
+    /// Shaded Edges and Clay: the flag is style-independent in the render options.
+    #[test]
+    fn sky_off_gives_plain_background_in_all_styles() {
+        for style in Style3d::ALL {
+            let Some((top, bottom)) = default_pose_bands(style, false) else { return };
+            assert!(is_plain(top), "{style:?}: sky-off top {top:?} must be the plain background");
+            assert!(is_plain(bottom), "{style:?}: sky-off bottom {bottom:?} must be the plain background");
+            assert!(apart(top, bottom) <= 40.0, "{style:?}: no sky or ground anywhere: {top:?} vs {bottom:?}");
+        }
+    }
+
+    /// Round trip: two frames of the empty model at the same pose are pixel
+    /// identical, the first draw paints the sky/ground and the second only
+    /// re-blits the same offscreen colour target. The empty model is the edge
+    /// case where there is no mesh to anchor the frame, so the bands must come
+    /// from the view-based environment alone.
+    #[test]
+    fn sky_and_ground_round_trip_stable_with_empty_model() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (320u32, 240u32);
+        let mut empty = cadcraft_doc::ArchModel::default();
+        empty.look.sky.on = true;
+        let mut pane = Pane3d::new();
+        pane.style = Style3d::Shaded;
+        assert!(pane.sync(1, Some(&empty)), "an empty model still builds a (contentless) scene");
+        pane.full =
+            Some(cadcraft_render3d::camera::FullCamera::new(cadcraft_geom::Vec3::new(3.0, -8.0, 2.0), cadcraft_geom::Vec3::new(3.0, 0.0, 0.0), 60.0));
+        let mut rig = Rig::new(device, queue, size);
+        let px1 = {
+            rig.frame(&callback_for(&pane, size));
+            rig.pixels()
+        };
+        let px2 = {
+            rig.frame(&callback_for(&pane, size));
+            rig.pixels()
+        };
+        assert_eq!(px1, px2, "two frames of the empty scene are identical");
+        assert_eq!(rig.res().draws, 1, "the second frame only re-blits");
+        let mean = |from: u32| {
+            let rows = size.1 / 10;
+            let band = &px1[(from * size.0 * 4) as usize..((from + rows) * size.0 * 4) as usize];
+            let n = f64::from(rows * size.0);
+            [0, 1, 2].map(|k| band.chunks_exact(4).map(|p| f64::from(p[k])).sum::<f64>() / n)
+        };
+        let (top, bottom) = (mean(0), mean(size.1 - size.1 / 10));
+        assert!(top[2] > top[0] + 8.0, "top {top:?} must be bluish with the empty model");
+        assert!(apart(top, bottom) > 40.0, "sky {top:?} and ground {bottom:?} must differ");
     }
 
     /// Round trip: two frames of the same model at the same revision must be pixel
