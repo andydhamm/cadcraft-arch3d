@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 18:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 18:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: Phase 26**
 
@@ -36,7 +36,7 @@ Updated 2026-12-10 18:30 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | Phase 26 | pending | — |  · expected done Dec 10 23:59–Dec 24 01:22 UTC |
+| 26 | Phase 26 | pending | — |  · expected done Dec 11 00:14–Dec 24 01:37 UTC |
 
 ## Phase 26 segments
 
@@ -64,7 +64,7 @@ none yet
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1615 |
+| bonsai-a | bonsai2-27b | agent | 1617 |
 | bonsai-b | bonsai2-27b | agent | 1570 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
@@ -77,5 +77,5 @@ none yet
 | mai-flash | mai-code-1.1-flash | idle | 158 |
 | mai-flash-b | mai-code-1.1-flash | idle | 116 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 193 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1447 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 867 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1448 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 868 |
