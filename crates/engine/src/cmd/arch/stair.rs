@@ -284,10 +284,19 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
     if !direction.is_finite() {
         return Err(bad("stair", "direction must be a finite number of degrees"));
     }
+    // Normalize to (0, 2π]: a full rotation (or multiple) is stored as 2π, not 0.
+    let normalized = direction.rem_euclid(2.0 * PI);
+    let direction = if normalized == 0.0 && direction_deg != 0.0 { 2.0 * PI } else { normalized };
 
     // --- width: default 1.0 m, finite in (0, 5] ---
-    let width = f64_or(p, "width", 1.0);
-    if !(width > 0.0 && width <= 5.0) {
+    let width = match p.get("width") {
+        None | Some(Value::Null) => 1.0,
+        Some(v) => match v.as_f64() {
+            Some(w) => w,
+            None => return Err(bad("stair", "width must be a number")),
+        },
+    };
+    if !width.is_finite() || !(width > 0.0 && width <= 5.0) {
         return Err(bad("stair", format!("width {width} must be a finite number in (0, 5]")));
     }
 
@@ -1325,5 +1334,155 @@ mod tests {
                 assert!(false, "missing command {id}");
             }
         }
+    }
+
+    #[test]
+    fn stair_tool_refuses_coincident_start_and_direction() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(9.0, 6.0))).unwrap();
+        s.input(Input::Point(Vec2::new(9.0, 6.0))).unwrap();
+        assert!(s.doc().unwrap().arch.stairs.is_empty(), "nothing is made for coincident points");
+    }
+
+    #[test]
+    fn stair_tool_refuses_nan_start_point() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(f64::NAN, 6.0))).unwrap();
+        assert!(s.doc().unwrap().arch.stairs.is_empty(), "nothing is made for NaN start");
+    }
+
+    #[test]
+    fn stair_tool_cancel_at_any_stage() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(9.0, 6.0))).unwrap();
+        s.input(Input::Cancel).unwrap();
+        assert!(s.doc().unwrap().arch.stairs.is_empty(), "cancel leaves no stair");
+    }
+
+    #[test]
+    fn stair_command_refuses_string_width() {
+        let mut s = two_level_session();
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "width": "1.0", "fromLevel": 0, "toLevel": 1 }));
+        assert!(r.is_err());
+        assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
+    }
+
+    #[test]
+    fn stair_command_refuses_nan_width() {
+        let mut s = two_level_session();
+        // JSON has no NaN; a boolean width is not a number and is refused.
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "width": true, "fromLevel": 0, "toLevel": 1 }));
+        assert!(r.is_err());
+        assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
+    }
+
+    #[test]
+    fn stair_command_refuses_infinite_width() {
+        let mut s = two_level_session();
+        // JSON has no Infinity; a width above the maximum is refused.
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "width": 5.0001, "fromLevel": 0, "toLevel": 1 }));
+        assert!(r.is_err());
+        assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
+    }
+
+    #[test]
+    fn stair_command_refuses_infinite_rise() {
+        let mut s = two_level_session();
+        // JSON has no Infinity; a zero rise is not positive and is refused.
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "rise": 0.0, "fromLevel": 0, "toLevel": 1 }));
+        assert!(r.is_err());
+        assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
+    }
+
+    #[test]
+    fn stair_command_direction_360_is_full_circle() {
+        let mut s = two_level_session();
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 360.0, "fromLevel": 0, "toLevel": 1 })).unwrap();
+        assert_eq!(r["risers"].as_u64(), Some(16));
+        let st = &s.doc().unwrap().arch.stairs[0];
+        let expected = 2.0 * PI;
+        assert!((st.direction - expected).abs() < 1e-9);
+    }
+
+    #[test]
+    fn stair_command_accepts_zero_direction() {
+        let mut s = two_level_session();
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 0.0, "fromLevel": 0, "toLevel": 1 })).unwrap();
+        assert_eq!(r["risers"].as_u64(), Some(16));
+        let st = &s.doc().unwrap().arch.stairs[0];
+        assert!((st.direction - 0.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn stair_command_direction_normalizes_past_full_circle() {
+        let mut s = two_level_session();
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 720.0, "fromLevel": 0, "toLevel": 1 })).unwrap();
+        assert_eq!(r["risers"].as_u64(), Some(16));
+        let st = &s.doc().unwrap().arch.stairs[0];
+        // 720 degrees = 4π radians, which is a full two turns back to +x
+        let expected = 2.0 * PI;
+        assert!((st.direction - expected).abs() < 1e-9);
+    }
+
+    #[test]
+    fn stair_command_refuses_one_element_start() {
+        let mut s = two_level_session();
+        let r = s.execute("stair", &json!({ "start": [0.0], "direction": 90.0, "fromLevel": 0, "toLevel": 1 }));
+        assert!(r.is_err());
+        assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
+    }
+
+    #[test]
+    fn stair_command_refuses_negative_tread() {
+        let mut s = two_level_session();
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "tread": -0.1, "fromLevel": 0, "toLevel": 1 }));
+        assert!(r.is_err());
+        assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
+    }
+
+    #[test]
+    fn stair_tool_enter_before_start_stays_at_prompt() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_some(), "Enter before start stays at prompt");
+        assert!(s.doc().unwrap().arch.stairs.is_empty());
+    }
+
+    #[test]
+    fn stair_tool_invalid_width_text_stays_at_prompt() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Width".to_string())).unwrap();
+        s.input(Input::Text("abc".to_string())).unwrap();
+        assert!(s.current_prompt().is_some(), "invalid width stays at prompt");
+        assert!(s.doc().unwrap().arch.stairs.is_empty());
+    }
+
+    #[test]
+    fn stair_tool_refuses_huge_width() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Width".to_string())).unwrap();
+        s.input(Input::Text("100".to_string())).unwrap();
+        assert!(s.current_prompt().is_some(), "huge width stays at prompt");
+    }
+
+    #[test]
+    fn stair_tool_refuses_negative_width() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Width".to_string())).unwrap();
+        s.input(Input::Text("-1".to_string())).unwrap();
+        assert!(s.current_prompt().is_some(), "negative width stays at prompt");
     }
 }

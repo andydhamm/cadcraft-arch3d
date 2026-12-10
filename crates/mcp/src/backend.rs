@@ -478,6 +478,8 @@ fn state(s: &Session) -> Value {
         "buffer": "",
         "history": s.log.iter().rev().take(20).rev().cloned().collect::<Vec<_>>(),
         "historyExpanded": false,
+        "rect": null,
+        "keywordWidgets": [],
     })
 }
 

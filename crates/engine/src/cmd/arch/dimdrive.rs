@@ -365,4 +365,28 @@ mod tests {
         let _ = s.execute("dimdrive", &json!({ "dimension": "ZZ", "value": 2.0 }));
         assert_eq!(s.doc().unwrap().arch, before);
     }
+
+    #[test]
+    fn dimdrive_refuses_nan_value() {
+        let mut s = make_session();
+        let err = s.execute("dimdrive", &json!({ "dimension": "1", "value": serde_json::Value::from(f64::NAN) }));
+        assert!(err.is_err());
+        assert!(err.unwrap_err().to_string().contains("finite"));
+    }
+
+    #[test]
+    fn dimdrive_refuses_zero_value() {
+        let mut s = make_session();
+        let err = s.execute("dimdrive", &json!({ "dimension": "1", "value": 0.0 }));
+        assert!(err.is_err());
+        assert!(err.unwrap_err().to_string().contains("(0, 1e5]"));
+    }
+
+    #[test]
+    fn dimdrive_refuses_too_large_value() {
+        let mut s = make_session();
+        let err = s.execute("dimdrive", &json!({ "dimension": "1", "value": 1e6 }));
+        assert!(err.is_err());
+        assert!(err.unwrap_err().to_string().contains("(0, 1e5]"));
+    }
 }

@@ -63,7 +63,7 @@ impl Interactive for BackdropM {
                     let item = ids.iter().find_map(|id| s.library.item(id).filter(|i| i.name == k && i.kind == ItemKind::Backdrop));
                     match item {
                         Some(i) => json!({"kind": "image", "item": i.id}),
-                        None => json!({"kind": "sky"}),
+                        None => return Ok(Step::Continue),
                     }
                 };
                 let _ = s.execute("backdrop", &params);
@@ -778,5 +778,17 @@ mod tests {
         // Pick Sky
         s.input(Input::Keyword("Sky".to_string())).unwrap();
         assert_eq!(s.doc().unwrap().arch.backdrop, Some(Backdrop::Sky));
+    }
+
+    #[test]
+    fn backdrop_tool_ignores_unknown_keyword() {
+        let mut s = session();
+        s.start("backdrop").unwrap();
+        // Unknown keyword should not change backdrop
+        s.input(Input::Keyword("Unknown".to_string())).unwrap();
+        assert!(s.doc().unwrap().arch.backdrop.is_none());
+        // Enter ends tool
+        s.input(Input::Enter).unwrap();
+        assert!(s.doc().unwrap().arch.backdrop.is_none());
     }
 }

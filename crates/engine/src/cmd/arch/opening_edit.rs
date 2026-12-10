@@ -161,7 +161,24 @@ enum Field {
     Sill,
     Swing,
     Style,
-    Grille,
+    /// The grille's first number, bars across.
+    GrilleAcross,
+    /// The grille's second number, bars down, holding the count already given across.
+    GrilleDown(u32),
+}
+
+/// The bars a grille stage offers when the opening has no grille yet.
+const DEFAULT_BARS: u32 = 2;
+
+/// A grille count as typed: a whole number in the range `opening.edit` accepts.
+fn parse_bars(text: &str) -> Option<u32> {
+    text.trim().parse::<u32>().ok().filter(|n| (1..=cadcraft_doc::arch::MAX_GRILLE_LITES).contains(n))
+}
+
+/// A style value written as a prompt keyword (`single-hung` is `Single-hung`).
+fn keyword_for(value: &str) -> String {
+    let mut chars = value.chars();
+    chars.next().map(|c| c.to_ascii_uppercase()).into_iter().chain(chars).collect()
 }
 
 #[derive(Default)]
@@ -219,14 +236,39 @@ impl OpeningEditM {
                 Swing::Out => "out".to_string(),
             }),
             Field::Style => Some(opening.style.clone()),
-            Field::Grille => Some(
-                opening
-                    .grille
-                    .as_ref()
-                    .map(|g| format!("{{\"across\":{},\"down\":{},\"part\":\"{}\"}}", g.across, g.down, if g.top_only { "top" } else { "whole" }))
-                    .unwrap_or_else(|| "plain".to_string()),
-            ),
+            Field::GrilleAcross => Some(opening.grille.as_ref().map_or(DEFAULT_BARS, |g| g.across).to_string()),
+            Field::GrilleDown(_) => Some(opening.grille.as_ref().map_or(DEFAULT_BARS, |g| g.down).to_string()),
         }
+    }
+
+    /// One input at either grille stage. A refused number leaves the stage in place, so the session
+    /// asks again.
+    fn grille_input(&mut self, s: &mut Session, field: Field, input: Input) -> Result<Step, EngineError> {
+        let Some(id) = self.target else {
+            return Ok(Step::Continue);
+        };
+        let text = match input {
+            Input::Text(text) => text,
+            Input::Enter => String::new(),
+            Input::Keyword(k) if field == Field::GrilleAcross && k.eq_ignore_ascii_case("none") => {
+                self.field = None;
+                s.execute("opening.edit", &json!({"id": opening_label(id), "grille": "none"}))?;
+                return Ok(Step::Continue);
+            }
+            Input::Cancel => return Ok(Step::Cancel),
+            _ => return Ok(Step::Continue),
+        };
+        let typed = if text.trim().is_empty() { self.value_for(s, field).unwrap_or_default() } else { text };
+        let bars = parse_bars(&typed).ok_or_else(|| EngineError::Other("Enter a whole number of bars.".to_string()))?;
+        let Field::GrilleDown(across) = field else {
+            self.field = Some(Field::GrilleDown(bars));
+            return Ok(Step::Continue);
+        };
+        self.field = None;
+        let top_only = s.doc()?.arch.opening(id).and_then(|o| o.grille.as_ref()).is_some_and(|g| g.top_only);
+        let part = if top_only { "top" } else { "whole" };
+        s.execute("opening.edit", &json!({"id": opening_label(id), "grille": {"across": across, "down": bars, "part": part}}))?;
+        Ok(Step::Continue)
     }
 
     fn apply_value(&mut self, s: &mut Session, field: Field, value: &str) -> Result<Step, crate::EngineError> {
@@ -268,16 +310,8 @@ impl OpeningEditM {
                 let style = value.trim();
                 params.insert("style".to_string(), json!(style.to_string()));
             }
-            Field::Grille => {
-                let raw = value.trim();
-                if raw.is_empty() || raw.eq_ignore_ascii_case("plain") || raw.eq_ignore_ascii_case("none") {
-                    params.insert("grille".to_string(), json!(null));
-                } else if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) {
-                    params.insert("grille".to_string(), v);
-                } else {
-                    return Err(bad("opening.edit", "`grille` must be a JSON object or `plain`"));
-                }
-            }
+            // The grille stages run the command themselves (`grille_input`).
+            Field::GrilleAcross | Field::GrilleDown(_) => return Ok(Step::Continue),
         }
         s.execute("opening.edit", &Value::Object(params)).map(|_| Step::Continue)
     }
@@ -296,15 +330,21 @@ impl Interactive for OpeningEditM {
     fn prompt(&self, s: &Session) -> Prompt {
         if let Some(field) = self.field {
             let default = self.value_for(s, field).unwrap_or_default();
-            let message = match field {
-                Field::Width => "Specify width:".to_string(),
-                Field::Height => "Specify height:".to_string(),
-                Field::Sill => "Specify sill:".to_string(),
-                Field::Swing => "Specify swing:".to_string(),
-                Field::Style => "Specify style:".to_string(),
-                Field::Grille => "Specify grille:".to_string(),
+            // A prompt with keywords has no colon of its own: the display adds one after them.
+            let prompt = match field {
+                Field::Width => Prompt::new("Specify width:", Accept::TEXT),
+                Field::Height => Prompt::new("Specify height:", Accept::TEXT),
+                Field::Sill => Prompt::new("Specify sill:", Accept::TEXT),
+                Field::Swing => Prompt::new("Specify swing", Accept::TEXT).kw(&["In", "Out"]),
+                Field::Style => {
+                    let kind = self.target.and_then(|id| s.doc().ok()?.arch.opening(id).map(|o| o.kind));
+                    let styles: Vec<String> = kind.map_or(&[][..], valid_style_list).iter().map(|v| keyword_for(v)).collect();
+                    Prompt::new("Specify style", Accept::TEXT).kw(&styles.iter().map(String::as_str).collect::<Vec<_>>())
+                }
+                Field::GrilleAcross => Prompt::new("Grille bars across", Accept::NUMBER).kw(&["None"]),
+                Field::GrilleDown(_) => Prompt::new("Grille bars down", Accept::NUMBER),
             };
-            return Prompt::new(message, Accept::TEXT).default(default);
+            return prompt.default(default);
         }
         if let Some(id) = self.target {
             let message = format!("Edit opening {}:", opening_label(id));
@@ -323,6 +363,9 @@ impl Interactive for OpeningEditM {
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step, crate::EngineError> {
+        if let Some(field @ (Field::GrilleAcross | Field::GrilleDown(_))) = self.field {
+            return self.grille_input(s, field, i);
+        }
         match i {
             Input::Pick(handles) => {
                 for h in &handles {
@@ -345,7 +388,7 @@ impl Interactive for OpeningEditM {
                     "sill" => Some(Field::Sill),
                     "swing" => Some(Field::Swing),
                     "style" => Some(Field::Style),
-                    "grille" => Some(Field::Grille),
+                    "grille" => Some(Field::GrilleAcross),
                     _ => None,
                 };
                 if let Some(f) = field {
@@ -353,8 +396,15 @@ impl Interactive for OpeningEditM {
                 }
                 Ok(Step::Continue)
             }
+            Input::Keyword(k) => match self.field {
+                Some(field @ (Field::Swing | Field::Style)) => {
+                    self.field = None;
+                    self.apply_value(s, field, &k)
+                }
+                _ => Ok(Step::Continue),
+            },
             Input::Text(txt) if self.field.is_some() => {
-                let field = self.field.take().unwrap();
+                let Some(field) = self.field.take() else { return Ok(Step::Continue) };
                 let value = txt.trim();
                 if value.is_empty() {
                     let v = match self.value_for(s, field) {
@@ -366,7 +416,7 @@ impl Interactive for OpeningEditM {
                 self.apply_value(s, field, value)
             }
             Input::Enter if self.field.is_some() => {
-                let field = self.field.take().unwrap();
+                let Some(field) = self.field.take() else { return Ok(Step::Continue) };
                 let value = match self.value_for(s, field) {
                     Some(v) => v,
                     None => return Ok(Step::Continue),
@@ -797,18 +847,118 @@ mod tests {
         s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
         s.start("opening.edit").unwrap();
         s.input(Input::Keyword("Grille".to_string()));
-        s.input(Input::Text("{\"across\":2,\"down\":2,\"part\":\"top\"}".to_string()));
+        s.input(Input::Text("3".to_string()));
+        s.input(Input::Text("2".to_string()));
         s.input(Input::Enter);
         let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
         assert!(opening.grille.is_some(), "grille should be set");
         let g = opening.grille.as_ref().unwrap();
-        assert_eq!(g.across, 2);
-        assert_eq!(g.down, 2);
-        assert_eq!(g.top_only, true);
+        assert_eq!((g.across, g.down, g.top_only), (3, 2, false));
         assert!(s.current_prompt().is_none(), "Enter must end the tool");
         assert_eq!(s.undo().unwrap(), Some("Edit Opening".to_string()));
         let restored = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
         assert_eq!(restored.grille, before, "undo should restore the previous grille");
+    }
+
+    fn editing(mut s: Session, keyword: &str) -> Session {
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.input(Input::Keyword(keyword.to_string())).unwrap();
+        s
+    }
+
+    fn grille(s: &Session) -> Option<Grille> {
+        s.doc().unwrap().arch.opening(ArchId(0)).unwrap().grille
+    }
+
+    #[test]
+    fn grille_asks_for_across_then_down_as_numbers() {
+        let mut s = editing(with_window(), "Grille");
+        let across = s.current_prompt().unwrap();
+        assert_eq!((across.message.as_str(), across.default.as_deref(), across.accept), ("Grille bars across", Some("2"), Accept::NUMBER));
+        s.input(Input::Enter).unwrap();
+        let down = s.current_prompt().unwrap();
+        assert_eq!((down.message.as_str(), down.default.as_deref(), down.accept), ("Grille bars down", Some("2"), Accept::NUMBER));
+        s.cmdline("3").unwrap();
+        assert_eq!(grille(&s).map(|g| (g.across, g.down, g.top_only)), Some((2, 3, false)));
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
+
+        // The current counts are the defaults, and a `top` part set through the command is kept.
+        let mut w = with_window();
+        w.execute("opening.edit", &json!({"id": "o0", "grille": {"across": 4, "down": 3, "part": "top"}})).unwrap();
+        let mut w = editing(w, "Grille");
+        assert_eq!(w.current_prompt().unwrap().default.as_deref(), Some("4"));
+        w.cmdline("5").unwrap();
+        assert_eq!(w.current_prompt().unwrap().default.as_deref(), Some("3"));
+        w.input(Input::Enter).unwrap();
+        assert_eq!(grille(&w).map(|g| (g.across, g.down, g.top_only)), Some((5, 3, true)));
+    }
+
+    #[test]
+    fn a_grille_count_that_is_not_a_number_is_refused_and_asked_again() {
+        let mut s = editing(with_window(), "Grille");
+        for stage in ["Grille bars across", "Grille bars down"] {
+            for refused in ["two", "2.5", "0", "-1", "99", "NaN", "{\"across\":2}", "99999999999999999999"] {
+                s.input(Input::Text(refused.to_string())).unwrap();
+                assert_eq!(s.current_prompt().unwrap().message, stage, "`{refused}` must be asked again");
+                assert_eq!(grille(&s), None, "`{refused}` must change nothing");
+            }
+            s.input(Input::Text("2".to_string())).unwrap();
+        }
+        assert_eq!(grille(&s).map(|g| (g.across, g.down)), Some((2, 2)));
+    }
+
+    #[test]
+    fn the_none_keyword_removes_the_grille() {
+        let mut s = with_window();
+        s.execute("opening.edit", &json!({"id": "o0", "grille": {"across": 2, "down": 2}})).unwrap();
+        let mut s = editing(s, "Grille");
+        assert!(s.current_prompt().unwrap().keywords.contains(&"None".to_string()));
+        s.cmdline("None").unwrap();
+        assert_eq!(grille(&s), None);
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
+    }
+
+    #[test]
+    fn no_opening_edit_prompt_takes_json() {
+        for with in [with_door as fn() -> Session, with_window] {
+            let mut base = with();
+            base.execute("opening.edit", &json!({"id": "o0", "grille": {"across": 2, "down": 2}})).unwrap();
+            let mut s = editing(base, "nonsense");
+            for keyword in s.current_prompt().unwrap().keywords {
+                s.input(Input::Keyword(keyword.clone())).unwrap();
+                // Take every default until the main prompt is back (the grille asks twice).
+                for _ in 0..3 {
+                    let p = s.current_prompt().unwrap();
+                    if p.message.starts_with("Edit opening") {
+                        break;
+                    }
+                    assert!(!p.display().contains('{'), "{keyword} asks for JSON: {}", p.display());
+                    s.input(Input::Enter).unwrap();
+                }
+                assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:", "after {keyword}");
+            }
+        }
+    }
+
+    #[test]
+    fn swing_and_style_offer_their_values_as_keywords() {
+        for (with, kind) in [(with_door as fn() -> Session, OpeningKind::Door), (with_window, OpeningKind::Window)] {
+            let s = editing(with(), "Style");
+            let offered: Vec<String> = s.current_prompt().unwrap().keywords.iter().map(|k| k.to_ascii_lowercase()).collect();
+            assert_eq!(offered, valid_style_list(kind));
+        }
+        let mut s = editing(with_door(), "Swing");
+        assert_eq!(s.current_prompt().unwrap().keywords, ["In", "Out"]);
+        s.input(Input::Keyword("Out".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.opening(ArchId(0)).unwrap().swing, Swing::Out);
+        s.input(Input::Keyword("Style".to_string())).unwrap();
+        s.input(Input::Keyword("Pocket".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.opening(ArchId(0)).unwrap().style, "pocket");
+        // Typed text still works.
+        s.input(Input::Keyword("Style".to_string())).unwrap();
+        s.cmdline("sliding").unwrap();
+        assert_eq!(s.doc().unwrap().arch.opening(ArchId(0)).unwrap().style, "sliding");
     }
 
     /// Typing an empty value for a numeric field applies the field's current value (a

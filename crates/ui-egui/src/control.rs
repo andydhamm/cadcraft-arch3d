@@ -221,7 +221,7 @@ const METHODS: &[(&str, &str, &str)] = &[
     ("cmdline.input", "{text}", "Type a line at the command line exactly like a user (commands, prompts, keywords; empty = Enter)."),
     ("cmdline.script", "{text}", "Run a multi-line script, like a .scr file."),
     ("cmdline.key", "{key: \"enter\"|\"escape\"}", "Press Enter or Escape at the command line."),
-    ("cmdline.state", "", "Current prompt, keywords, accepted input kinds and history tail."),
+    ("cmdline.state", "", "Current prompt, keywords, accepted input kinds, history tail, command line rect and keyword widget rects."),
     ("engine.execute", "{command, params}", "Run any command with JSON parameters. Never opens a dialog."),
     ("engine.commands", "", "Every command: id, label, menu path, shortcut, aliases, params doc, enabled."),
     ("drawing.inspect", "{entities?, limit?}", "Drawing summary and entities with handles and geometry."),
@@ -274,6 +274,15 @@ fn menu_json(e: &crate::menus::Entry) -> Value {
 
 pub fn cmdline_state(app: &CadApp) -> Value {
     let p = app.session.current_prompt();
+    let rect = |r: egui::Rect| json!([r.left(), r.top(), r.width(), r.height()]);
+    // The widgets are from the last frame: leave out any the current prompt no longer offers.
+    let widgets: Vec<Value> = app
+        .cmd
+        .keyword_rects
+        .iter()
+        .filter(|(k, _)| p.as_ref().is_some_and(|p| p.keywords.contains(k)))
+        .map(|(k, r)| json!({"keyword": k, "rect": rect(*r)}))
+        .collect();
     json!({
         "prompt": app.session.prompt_text(),
         "running": app.session.running.as_ref().map(|r| r.id.clone()),
@@ -282,6 +291,8 @@ pub fn cmdline_state(app: &CadApp) -> Value {
         "buffer": app.cmd.buffer,
         "history": app.session.log.iter().rev().take(20).rev().cloned().collect::<Vec<_>>(),
         "historyExpanded": app.cmd.expanded,
+        "rect": app.cmd.shown.map(rect),
+        "keywordWidgets": widgets,
     })
 }
 

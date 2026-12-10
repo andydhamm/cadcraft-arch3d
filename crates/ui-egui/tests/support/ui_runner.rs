@@ -1,6 +1,11 @@
 //! The UI script runner shared by the demo test: replays a JSON script (the format of
 //! `tests/acceptance/phase-23/p23lib.inc`) against `CadApp` in an egui_kittest harness and records
 //! what the app answered. The same behaviour as the driver in `ui_script.rs`.
+//!
+//! `{"keyword": "Save"}` or `{"keyword": 1}` clicks a keyword of the running prompt where the
+//! command line draws it: by name (exactly, else ignoring ASCII case) or by position from 0. It is
+//! refused without a prompt, for a keyword the prompt doesn't offer, or when the widget is drawn
+//! outside the command line or the window. Answers `{"at": [x, y], "keyword": k}`.
 use cadcraft_engine::Session;
 use cadcraft_ui_egui::control::{self, ControlRequest, Outcome};
 use cadcraft_ui_egui::{CadApp, Services, UiState, workspace_file};
@@ -241,6 +246,43 @@ fn plan_click(h: &mut App, step: &Value) -> Result<Value, String> {
     Ok(json!({"at": [at.x, at.y]}))
 }
 
+/// Clicks a keyword widget of the command line (the `keyword` step).
+fn keyword(h: &mut App, wanted: &Value, size: [f32; 2]) -> Result<Value, String> {
+    let seen = control_call(h, "cmdline.state", json!({}));
+    let state = seen.get("reply").ok_or("cmdline.state failed")?;
+    if state.get("running").is_none_or(Value::is_null) {
+        return Err("keyword needs a running prompt".into());
+    }
+    let widgets = state.get("keywordWidgets").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let name = |w: &Value| w.get("keyword").and_then(Value::as_str).map(str::to_owned);
+    let found = match wanted {
+        Value::String(k) => widgets
+            .iter()
+            .find(|w| name(w).is_some_and(|n| n == *k))
+            .or_else(|| widgets.iter().find(|w| name(w).is_some_and(|n| n.eq_ignore_ascii_case(k)))),
+        v => v.as_u64().and_then(|n| usize::try_from(n).ok()).and_then(|n| widgets.get(n)),
+    };
+    let Some((widget, k)) = found.and_then(|w| Some((w, name(w)?))) else {
+        let offered: Vec<String> = widgets.iter().filter_map(name).collect();
+        return Err(format!("no keyword {wanted} at this prompt; its keywords are [{}]", offered.join(", ")));
+    };
+    let rect = |v: Option<&Value>| -> Option<egui::Rect> {
+        let a = v?.as_array()?;
+        let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
+        Some(egui::Rect::from_min_size(pos2(n(0)?, n(1)?), vec2(n(2)?, n(3)?)))
+    };
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(size[0], size[1]));
+    let (Some(r), Some(line)) = (rect(widget.get("rect")), rect(state.get("rect"))) else {
+        return Err(format!("the keyword {k} has no drawn rect"));
+    };
+    if !window.expand(0.5).contains_rect(r) || !line.expand(0.5).contains_rect(r) {
+        return Err(format!("the keyword {k} is drawn outside the command line or the window"));
+    }
+    let at = r.center();
+    click(h, &json!({"click": [at.x, at.y]}))?;
+    Ok(json!({"at": [at.x, at.y], "keyword": k}))
+}
+
 fn shot(h: &mut App, name: &str, out: Option<&std::path::Path>, render: bool) -> Result<Value, String> {
     if !render {
         return Err("shot needs \"render\": true".into());
@@ -306,6 +348,8 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                 } else if let Some(name) = text("label") {
                     let index = map.get("index").and_then(Value::as_u64).map(|i| i as usize);
                     answer(label(&mut h, &name, index))
+                } else if let Some(wanted) = map.get("keyword") {
+                    answer(keyword(&mut h, wanted, size))
                 } else if map.contains_key("plan") {
                     answer(plan_click(&mut h, step))
                 } else if map.contains_key("scroll") {
