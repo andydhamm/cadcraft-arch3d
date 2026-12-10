@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 00:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 00:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 25 of 25: Every tool works with the mouse — 12 of 53 segments merged · 0 of 7 acceptance checks**
 
@@ -35,15 +35,15 @@ Updated 2026-12-10 00:30 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 8.3 h so far · expected done Dec 10 23:04–Dec 12 02:37 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 8.5 h so far · expected done Dec 10 23:59–Dec 12 04:21 UTC |
 
 ## Phase 25 segments
 
-29 queued, 12 merged, 5 merging, 4 gate, 3 working
+29 queued, 12 merged, 6 merging, 3 working, 3 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p25-tool-soffit` | Soffit works from two clicks along a wall | gate | claude-sonnet-c |
+| `p25-tool-soffit` | Soffit works from two clicks along a wall | merging | claude-sonnet-c |
 | `p25-tool-room-moldings` | Room Moldings works from a click in a room | merging | claude-sonnet-a |
 | `p25-tool-outlet-switch` | Outlet and Switch place a device at each click on a wall | merging | claude-sonnet-c |
 | `p25-tool-lightfixture` | Light Fixture places a light at each click | merging | claude-sonnet-d |
@@ -83,12 +83,12 @@ Updated 2026-12-10 00:30 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 223 |
 | claude-sonnet-b | sonnet | agent | 224 |
-| claude-sonnet-c | sonnet | gate | 151 |
+| claude-sonnet-c | sonnet | idle | 152 |
 | claude-sonnet-d | sonnet | agent | 157 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1597 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 153 |
 | mai-flash-b | mai-code-1.1-flash | agent | 112 |
 | mai-flash-esc | mai-code-1.1-flash | gate | 188 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1417 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1417 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 834 |
