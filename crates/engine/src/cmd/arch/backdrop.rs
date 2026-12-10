@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     EngineError, Session,
     cmd::{CommandSpec, bad},
-    prompt::{Input, Interactive, Prompt, Step},
+    prompt::{Accept, Input, Interactive, Prompt, Step},
 };
 
 const KEYS: &[&str] = &["kind", "colour", "top", "bottom", "item", "file", "projection", "intensity", "rotation", "horizon"];
@@ -45,10 +45,12 @@ impl Interactive for BackdropM {
                 }
             }
         }
-        Prompt::new("Backdrop: pick", keywords)
+        let mut p = Prompt::new("Backdrop: pick", Accept::TEXT);
+        p.keywords = keywords;
+        p
     }
 
-    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step, EngineError> {
         match i {
             Input::Keyword(k) => {
                 let params = if k == "Sky" {
@@ -65,9 +67,9 @@ impl Interactive for BackdropM {
                     }
                 };
                 let _ = s.execute("backdrop", &params);
-                Ok(Step::Finish)
+                Ok(Step::Done)
             }
-            Input::Enter => Ok(Step::Finish),
+            Input::Enter => Ok(Step::Done),
             _ => Ok(Step::Continue),
         }
     }

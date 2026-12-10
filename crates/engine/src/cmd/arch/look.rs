@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 
 use super::backdrop::describe as describe_backdrop;
 use crate::cmd::{CommandSpec, bad};
+use crate::prompt::Accept;
 use crate::prompt::{Input, Interactive, Prompt, Step};
 use crate::{EngineError, Session};
 
@@ -77,9 +78,9 @@ impl Interactive for LookM {
 
     fn prompt(&self, s: &Session) -> Prompt {
         match self.state {
-            LookState::Main => Prompt::new(
-                "Look: pick a setting",
-                vec![
+            LookState::Main => {
+                let mut p = Prompt::new("Look: pick a setting", Accept::TEXT);
+                p.keywords = vec![
                     "Technique".into(),
                     "Exposure".into(),
                     "ToneMap".into(),
@@ -95,37 +96,86 @@ impl Interactive for LookM {
                     "Focus".into(),
                     "Film".into(),
                     "Backdrop".into(),
-                ],
-            ),
-            LookState::Technique => {
-                Prompt::new("Technique:", vec!["standard".into(), "path".into(), "clay".into(), "technical".into(), "photoreal".into()])
+                ];
+                p
             }
-            LookState::Exposure => Prompt::new("EV100 (-10..24):", vec![]),
-            LookState::ToneMap => Prompt::new("Tone map:", vec!["aces".into(), "hable".into(), "none".into()]),
+            LookState::Technique => {
+                let mut p = Prompt::new("Technique:", Accept::TEXT);
+                p.keywords = vec!["standard".into(), "path".into(), "clay".into(), "technical".into(), "photoreal".into()];
+                p
+            }
+            LookState::Exposure => {
+                let mut p = Prompt::new("EV100 (-10..24):", Accept::TEXT);
+                p
+            }
+            LookState::ToneMap => {
+                let mut p = Prompt::new("Tone map:", Accept::TEXT);
+                p.keywords = vec!["aces".into(), "hable".into(), "none".into()];
+                p
+            }
             LookState::Sun => {
                 let angles: Vec<String> = s.doc().map(|d| d.arch.sun_angles.iter().map(|a| a.name.clone()).collect()).unwrap_or_default();
-                Prompt::new("Sun angle:", angles)
+                let mut p = Prompt::new("Sun angle:", Accept::TEXT);
+                p.keywords = angles;
+                p
             }
-            LookState::Sky => Prompt::new("Sky on/off:", vec!["on".into(), "off".into()]),
+            LookState::Sky => {
+                let mut p = Prompt::new("Sky on/off:", Accept::TEXT);
+                p.keywords = vec!["on".into(), "off".into()];
+                p
+            }
             LookState::LightSet => {
                 let sets: Vec<String> = s.doc().map(|d| d.arch.light_sets.iter().map(|ls| ls.name.clone()).collect()).unwrap_or_default();
-                Prompt::new("Light set:", sets)
+                let mut p = Prompt::new("Light set:", Accept::TEXT);
+                p.keywords = sets;
+                p
             }
-            LookState::Cutaway => Prompt::new("Cutaway on/off:", vec!["on".into(), "off".into()]),
-            LookState::NearClip => Prompt::new("Near clip (metres, empty = none):", vec![]),
-            LookState::Projection => Prompt::new("Projection:", vec!["rectilinear".into(), "panini".into()]),
-            LookState::Compression => Prompt::new("Compression (0..1):", vec![]),
-            LookState::Shift => Prompt::new("Shift (-1..1):", vec![]),
-            LookState::Aperture => Prompt::new("Aperture f-number (empty = none):", vec![]),
-            LookState::Focus => Prompt::new("Focus distance (metres, empty = none):", vec![]),
-            LookState::Film => Prompt::new("Film:", vec!["none".into(), "photoreal".into()]),
-            LookState::Backdrop => Prompt::new("Backdrop:", vec!["sky".into(), "none".into()]),
+            LookState::Cutaway => {
+                let mut p = Prompt::new("Cutaway on/off:", Accept::TEXT);
+                p.keywords = vec!["on".into(), "off".into()];
+                p
+            }
+            LookState::NearClip => {
+                let mut p = Prompt::new("Near clip (metres, empty = none):", Accept::TEXT);
+                p
+            }
+            LookState::Projection => {
+                let mut p = Prompt::new("Projection:", Accept::TEXT);
+                p.keywords = vec!["rectilinear".into(), "panini".into()];
+                p
+            }
+            LookState::Compression => {
+                let mut p = Prompt::new("Compression (0..1):", Accept::TEXT);
+                p
+            }
+            LookState::Shift => {
+                let mut p = Prompt::new("Shift (-1..1):", Accept::TEXT);
+                p
+            }
+            LookState::Aperture => {
+                let mut p = Prompt::new("Aperture f-number (empty = none):", Accept::TEXT);
+                p
+            }
+            LookState::Focus => {
+                let mut p = Prompt::new("Focus distance (metres, empty = none):", Accept::TEXT);
+                p
+            }
+            LookState::Film => {
+                let mut p = Prompt::new("Film:", Accept::TEXT);
+                p.keywords = vec!["none".into(), "photoreal".into()];
+                p
+            }
+            LookState::Backdrop => {
+                let mut p = Prompt::new("Backdrop:", Accept::TEXT);
+                p.keywords = vec!["sky".into(), "none".into()];
+                p
+            }
         }
     }
 
-    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step, EngineError> {
         match i {
-            Input::Enter => Ok(Step::Finish),
+            Input::Enter => Ok(Step::Done),
             Input::Keyword(k) => {
                 let result = match self.state {
                     LookState::Main => {
