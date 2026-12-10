@@ -211,11 +211,11 @@ pub fn host_wall(model: &ArchModel, c: &Cabinet) -> Option<(ArchId, f64, f64)> {
         let Some(dir) = crate::wall::wall_dir(w) else { continue };
         let left = dir.perp();
         let d = (c.position - (w.start + left * (w.thickness / 2.0))).dot(left);
-        if !(d.abs() <= 1e-6) {
+        if !(d.abs() <= 1e-4) {
             continue;
         }
         let turn = (c.rotation - dir.y.atan2(dir.x).to_degrees() + 180.0).rem_euclid(360.0) - 180.0;
-        if !(turn.abs() <= 1e-6) {
+        if !(turn.abs() <= 1e-4) {
             continue;
         }
         let s = (c.position - w.start).dot(dir);
