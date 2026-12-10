@@ -256,7 +256,10 @@ impl Interactive for LookM {
             Input::Text(t) => {
                 let result = match self.state {
                     LookState::Exposure => {
-                        let ev: f64 = t.trim().parse().unwrap_or(0.0);
+                        let ev: f64 = match t.trim().parse() {
+                            Ok(v) => v,
+                            Err(_) => return Ok(Step::Continue),
+                        };
                         let params = json!({"exposure": {"ev100": ev}});
                         self.state = LookState::Main;
                         s.execute("look", &params)
@@ -266,20 +269,29 @@ impl Interactive for LookM {
                         let params = if t.is_empty() {
                             json!({"nearClip": null})
                         } else {
-                            let v: f64 = t.parse().unwrap_or(0.0);
+                            let v: f64 = match t.parse() {
+                                Ok(v) => v,
+                                Err(_) => return Ok(Step::Continue),
+                            };
                             json!({"nearClip": v})
                         };
                         self.state = LookState::Main;
                         s.execute("look", &params)
                     }
                     LookState::Compression => {
-                        let v: f64 = t.trim().parse().unwrap_or(0.7);
+                        let v: f64 = match t.trim().parse() {
+                            Ok(v) => v,
+                            Err(_) => return Ok(Step::Continue),
+                        };
                         let params = json!({"compression": v});
                         self.state = LookState::Main;
                         s.execute("look", &params)
                     }
                     LookState::Shift => {
-                        let v: f64 = t.trim().parse().unwrap_or(0.0);
+                        let v: f64 = match t.trim().parse() {
+                            Ok(v) => v,
+                            Err(_) => return Ok(Step::Continue),
+                        };
                         let params = json!({"shift": v});
                         self.state = LookState::Main;
                         s.execute("look", &params)
@@ -289,7 +301,10 @@ impl Interactive for LookM {
                         let params = if t.is_empty() {
                             json!({"aperture": null})
                         } else {
-                            let v: f64 = t.parse().unwrap_or(2.8);
+                            let v: f64 = match t.parse() {
+                                Ok(v) => v,
+                                Err(_) => return Ok(Step::Continue),
+                            };
                             json!({"aperture": v})
                         };
                         self.state = LookState::Main;
@@ -300,7 +315,10 @@ impl Interactive for LookM {
                         let params = if t.is_empty() {
                             json!({"focus": null})
                         } else {
-                            let v: f64 = t.parse().unwrap_or(5.0);
+                            let v: f64 = match t.parse() {
+                                Ok(v) => v,
+                                Err(_) => return Ok(Step::Continue),
+                            };
                             json!({"focus": v})
                         };
                         self.state = LookState::Main;
@@ -1381,6 +1399,64 @@ mod tests {
         // The look should be preserved
         assert_eq!(s.doc().unwrap().arch.look.technique, Technique::Path);
         assert_eq!(s.doc().unwrap().arch.look.tone_map, ToneMap::Hable);
+    }
+
+    #[test]
+    fn look_tool_rejects_invalid_exposure_text() {
+        let mut s = Session::new();
+        s.start("look").unwrap();
+
+        // Go to Exposure state
+        s.input(Input::Keyword("Exposure".to_string())).unwrap();
+
+        // Enter invalid text
+        s.input(Input::Text("not_a_number".to_string())).unwrap();
+
+        // Should not have changed exposure (still auto)
+        assert_eq!(s.doc().unwrap().arch.look.exposure, ExposureSetting::Auto);
+
+        // Should still be in Exposure state (prompt continues)
+        // We can't easily check state directly, but we can try entering valid text now
+        s.input(Input::Text("5.0".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.exposure, ExposureSetting::Manual { ev100: 5.0 });
+    }
+
+    #[test]
+    fn look_tool_rejects_invalid_near_clip_text() {
+        let mut s = Session::new();
+        s.start("look").unwrap();
+
+        // Go to NearClip state
+        s.input(Input::Keyword("Near".to_string())).unwrap();
+
+        // Enter invalid text
+        s.input(Input::Text("abc".to_string())).unwrap();
+
+        // Should not have changed near clip (still None)
+        assert_eq!(s.doc().unwrap().arch.look.near_clip, None);
+
+        // Enter valid text
+        s.input(Input::Text("1.5".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.near_clip, Some(1.5));
+    }
+
+    #[test]
+    fn look_tool_rejects_invalid_compression_text() {
+        let mut s = Session::new();
+        s.start("look").unwrap();
+
+        // Go to Compression state
+        s.input(Input::Keyword("Compression".to_string())).unwrap();
+
+        // Enter invalid text
+        s.input(Input::Text("xyz".to_string())).unwrap();
+
+        // Should not have changed compression (still default 0.7)
+        assert_eq!(s.doc().unwrap().arch.look.lens.compression, 0.7);
+
+        // Enter valid text
+        s.input(Input::Text("0.5".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.lens.compression, 0.5);
     }
 }
 
