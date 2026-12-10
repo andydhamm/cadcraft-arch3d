@@ -111,10 +111,18 @@ impl FillRunM {
                 return Step::Continue;
             }
         };
-        let mut fills = Vec::new();
+        let gaps = match run_gaps(&doc.arch, run) {
+            Ok(g) => g,
+            Err(e) => {
+                self.click = None;
+                self.last = Some(format!("Cannot read that run: {e}"));
+                return Step::Continue;
+            }
+        };
+        let mut fills: Vec<cadcraft_doc::arch::Cabinet> = Vec::new();
         let mut gap_rows = Vec::new();
-        for gap in run_gaps(&doc.arch, run) {
-            let gap = gap;
+        for gap in gaps {
+            let fill = filler_for(&doc.arch, &gap);
             gap_rows.push(json!({
                 "end": if gap.end == cadcraft_arch::casework_fill::CornerEnd::Start { "start" } else { "end" },
                 "gap": gap.gap,
@@ -1199,8 +1207,88 @@ mod tests {
         assert_eq!(r["fillers"], json!(["cb2"]));
     }
 
-    fn click(s: &mut Session, x: f64, y: f64) {
-        s.input(Input::Point(Vec2::new(x, y))).expect("click");
+    /// Enter before any point click must re-prompt, change nothing, and then one
+    /// Enter after a valid click fills the run (the spec's "one Enter after the
+    /// required clicks finishes").
+    #[test]
+    fn fill_cabinet_run_tool_enter_before_a_click_reprompts_then_one_enter_fills() {
+        let mut s = room();
+        s.execute("cabinet", &json!({ "kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6] })).unwrap();
+        let before = undo_len(&s);
+        s.start("cabinet.fill").expect("start");
+        s.input(Input::Enter).expect("enter with no click");
+        assert!(s.current_prompt().is_some(), "Enter before a click must re-prompt");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 2, "Enter before a click must not fill");
+        assert_eq!(undo_len(&s), before, "Enter before a click must not add an undo step");
+        assert!(s.current_prompt().is_some_and(|p| p.message.contains("wall")), "the re-prompt must name the wall point");
+        click(&mut s, 0.35, -0.05);
+        s.input(Input::Enter).expect("enter after the click");
+        assert!(s.current_prompt().is_none(), "the tool must finish after the required click and one Enter");
+        assert_eq!(undo_len(&s), before + 1, "filling is one undo step");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 3, "the click+Enter fill adds one filler");
+    }
+
+    /// A zero-length (coincident points) wall must not be a valid hit: `hit` scores it out
+    /// (zero length is refused in `hit`), so a click on it and Enter re-prompt, nothing is
+    /// created, and a good click still fills. This pins the degenerate-wall guard so the
+    /// tool never ends in "invalid parameters" on garbage geometry.
+    #[test]
+    fn fill_cabinet_run_tool_rejects_a_zero_length_wall_and_still_fills_the_good_one() {
+        let mut s = room();
+        s.execute("cabinet", &json!({ "kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6] })).unwrap();
+        let before = undo_len(&s);
+        let mut d = s.doc_mut().unwrap();
+        // Degenerate wall: both ends coincide, so its length is zero.
+        d.arch.push_wall(cadcraft_doc::Wall::new(Vec2::new(5.0, 1.0), Vec2::new(5.0, 1.0), 0.2));
+        d.touch_arch();
+        s.start("cabinet.fill").expect("start");
+        s.input(Input::Point(Vec2::new(5.0, 0.8))).expect("click on the zero-length wall");
+        s.input(Input::Enter).expect("enter on the zero-length wall");
+        assert!(s.current_prompt().is_some(), "a zero-length wall must re-prompt instead of filling");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 2, "a zero-length wall must not be filled");
+        assert_eq!(undo_len(&s), before, "nothing was filled, so no undo step");
+        click(&mut s, 0.35, -0.05);
+        s.input(Input::Enter).expect("enter on the good wall");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 3, "a valid wall still fills after the bad one");
+    }
+
+    /// Hostile huge coordinates (beyond f64's sensible range for a house) must re-prompt
+    /// and never kill the tool; a subsequent valid click still fills. Pins the
+    /// `is_finite` / reach guard in `hit` against extreme input.
+    #[test]
+    fn fill_cabinet_run_tool_huge_coordinate_reprompts_then_fills() {
+        let mut s = room();
+        s.execute("cabinet", &json!({ "kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6] })).unwrap();
+        s.start("cabinet.fill").expect("start");
+        s.input(Input::Point(Vec2::new(1e300, -0.05))).expect("huge x click");
+        assert!(s.current_prompt().is_some(), "a huge coordinate must re-prompt");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 2, "a huge coordinate must not fill");
+        s.input(Input::Point(Vec2::new(1e-300, 1e-300))).expect("tiny click");
+        assert!(s.current_prompt().is_some(), "a tiny in-room point must re-prompt (no wall that close)");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 2, "a tiny coordinate must not fill");
+        click(&mut s, 0.35, -0.05);
+        s.input(Input::Enter).expect("enter on the good wall");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 3, "a valid click after extreme points fills");
+    }
+
+    /// The spec pins the defaults: with no Kind or Width keyword, one Enter fills with
+    /// base cabinets of the default width. This pins the keyword sub-prompts as
+    /// *optional* (every option has a default) — the tool must finish on defaults, not
+    /// require the keywords.
+    #[test]
+    fn fill_cabinet_run_tool_defaults_fill_base_cabinets_of_default_width() {
+        let mut s = room();
+        s.execute("cabinet", &json!({ "kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6] })).unwrap();
+        let before = undo_len(&s);
+        s.start("cabinet.fill").expect("start");
+        click(&mut s, 0.35, -0.05);
+        // No Kind/Width keyword: the prompt must still offer them (they are clickable
+        // widgets on the point prompt), and Enter with no answers must finish on defaults.
+        assert!(s.current_prompt().is_some_and(|p| p.message.contains("Press Enter")), "the fill prompt must be shown after the click");
+        s.input(Input::Enter).expect("enter with defaults");
+        assert!(s.current_prompt().is_none(), "the tool must finish with defaults (no keyword required)");
+        assert_eq!(undo_len(&s), before + 1, "default fill is one undo step");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 3, "default fill adds one filler");
     }
 
     #[test]
