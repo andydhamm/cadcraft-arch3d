@@ -3,11 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use cadcraft_doc::arch::{LightSet, LightState, light_label};
+use cadcraft_doc::arch::{ArchId, LightFixture, LightSet, LightState, light_label};
+use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, bad};
-use crate::{EngineError, Session};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
+use crate::{EngineError, Result, Session};
 
 const MAX_LIGHT_SETS: usize = 64;
 const MAX_NAME_LEN: usize = 64;
@@ -16,11 +18,132 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("lightset", "Light Set", run_lightset)
             .menu(&["Architecture", "Electrical and Lighting", "Light Set"])
-            .params("{name, lights: {\"lf0\": {on: bool, brightness?: 0..=1}, ...}} | {delete: name} | {list: true}"),
+            .params("{name, lights: {\"lf0\": {on: bool, brightness?: 0..=1}, ...}} | {delete: name} | {list: true}")
+            .interactive(|_| Ok(Box::new(LightSetM::default()))),
     ]
 }
 
-fn parse_name(value: &Value, cmd: &str, key: &str) -> Result<String, EngineError> {
+const LIGHT_PICK_REACH: f64 = 0.5;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum LightSetAsk {
+    #[default]
+    Name,
+    Lights,
+}
+
+#[derive(Default)]
+struct LightSetM {
+    ask: LightSetAsk,
+    name: String,
+    lights: BTreeMap<String, LightState>,
+}
+
+impl LightSetM {
+    fn default_name(&self, s: &Session) -> String {
+        let doc = s.try_doc();
+        let used: std::collections::BTreeSet<String> = doc.iter().flat_map(|d| d.arch.light_sets.iter().map(|set| set.name.clone())).collect();
+        for i in 1..=MAX_LIGHT_SETS + 1 {
+            let name = format!("Set {i}");
+            if !used.contains(&name) {
+                return name;
+            }
+        }
+        "Set 1".to_string()
+    }
+
+    fn choose_light(&self, s: &Session, pt: Vec2) -> Option<String> {
+        let doc = s.try_doc()?;
+        doc.arch
+            .lights
+            .iter()
+            .filter_map(|fixture| {
+                let dist = (fixture.position - pt).len();
+                (dist <= LIGHT_PICK_REACH).then_some((dist, light_label(fixture.id)))
+            })
+            .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(_, id)| id)
+    }
+
+    fn all_lights(&self, s: &Session) -> BTreeMap<String, LightState> {
+        let Some(doc) = s.try_doc() else { return BTreeMap::new() };
+        doc.arch.lights.iter().map(|fixture| (light_label(fixture.id), LightState { on: true, brightness: 1.0, ..Default::default() })).collect()
+    }
+}
+
+impl Interactive for LightSetM {
+    fn name(&self) -> &'static str {
+        "lightset"
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        match self.ask {
+            LightSetAsk::Name => {
+                let default = if self.name.is_empty() { self.default_name(s) } else { self.name.clone() };
+                Prompt::new("Name for light set", Accept::TEXT).default(default)
+            }
+            LightSetAsk::Lights => Prompt::new("Select light or [All]", Accept::POINT).kw(&["All"]),
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match self.ask {
+            LightSetAsk::Name => match i {
+                Input::Text(t) => {
+                    let trimmed = t.trim();
+                    self.name = if trimmed.is_empty() { self.default_name(s) } else { trimmed.to_string() };
+                    self.ask = LightSetAsk::Lights;
+                    Ok(Step::Continue)
+                }
+                Input::Keyword(k) => {
+                    let trimmed = k.trim();
+                    self.name = if trimmed.is_empty() { self.default_name(s) } else { trimmed.to_string() };
+                    self.ask = LightSetAsk::Lights;
+                    Ok(Step::Continue)
+                }
+                Input::Enter => {
+                    self.name = self.default_name(s);
+                    self.ask = LightSetAsk::Lights;
+                    Ok(Step::Continue)
+                }
+                Input::Cancel => Ok(Step::Cancel),
+                _ => Ok(Step::Continue),
+            },
+            LightSetAsk::Lights => match i {
+                Input::Point(pt) => {
+                    if !pt.is_finite() {
+                        return Ok(Step::Continue);
+                    }
+                    if let Some(label) = self.choose_light(s, pt) {
+                        self.lights.insert(label, LightState { on: true, brightness: 1.0, ..Default::default() });
+                    }
+                    Ok(Step::Continue)
+                }
+                Input::Keyword(k) if k.eq_ignore_ascii_case("all") => {
+                    self.lights = self.all_lights(s);
+                    Ok(Step::Continue)
+                }
+                Input::Text(t) if t.trim().eq_ignore_ascii_case("all") => {
+                    self.lights = self.all_lights(s);
+                    Ok(Step::Continue)
+                }
+                Input::Enter => {
+                    let name = if self.name.trim().is_empty() { self.default_name(s) } else { self.name.clone() };
+                    let params = json!({ "name": name, "lights": self.lights });
+                    s.execute("lightset", &params).map_err(|e| match e {
+                        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+                        other => other,
+                    })?;
+                    Ok(Step::Done)
+                }
+                Input::Cancel => Ok(Step::Cancel),
+                _ => Ok(Step::Continue),
+            },
+        }
+    }
+}
+
+fn parse_name(value: &Value, cmd: &str, key: &str) -> Result<String> {
     let name = value
         .as_str()
         .map(str::trim)
@@ -29,7 +152,7 @@ fn parse_name(value: &Value, cmd: &str, key: &str) -> Result<String, EngineError
     Ok(name.to_string())
 }
 
-fn parse_light_states(doc: &cadcraft_doc::Drawing, value: &Value, cmd: &str) -> Result<BTreeMap<String, LightState>, EngineError> {
+fn parse_light_states(doc: &cadcraft_doc::Drawing, value: &Value, cmd: &str) -> Result<BTreeMap<String, LightState>> {
     let obj = value.as_object().ok_or_else(|| bad(cmd, "`lights` must be an object keyed by light label"))?;
     let valid: BTreeMap<String, ()> = doc.arch.lights.iter().map(|f| (light_label(f.id), ())).collect();
 
@@ -60,7 +183,7 @@ pub(crate) fn light_set_json(set: &LightSet) -> Value {
     })
 }
 
-fn run_lightset(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
+fn run_lightset(s: &mut Session, params: &Value) -> Result<Value> {
     if params.get("list").and_then(Value::as_bool) == Some(true) {
         let doc = s.doc()?;
         return Ok(json!({ "ok": true, "lightSets": doc.arch.light_sets.iter().map(light_set_json).collect::<Vec<_>>() }));
@@ -108,6 +231,51 @@ mod tests {
         doc.arch.lights.push(LightFixture::new(ArchId(0), "Recessed can", Vec2::new(0.0, 0.0)));
         doc.touch_arch();
         s
+    }
+
+    #[test]
+    fn lightset_tool_defaults_its_name() {
+        let mut s = session_with_light();
+        s.start("lightset").unwrap();
+        assert_eq!(s.current_prompt().unwrap().default.as_deref(), Some("Set 1"));
+        s.input(Input::Enter).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.arch.light_sets.len(), 1);
+        assert_eq!(doc.arch.light_sets[0].name, "Set 1");
+    }
+
+    #[test]
+    fn lightset_tool_makes_a_named_set_from_clicked_lights() {
+        let mut s = session_with_light();
+        s.start("lightset").unwrap();
+        s.input(Input::Text("Evening".into())).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.arch.light_sets.len(), 1);
+        assert_eq!(doc.arch.light_sets[0].name, "Evening");
+        assert_eq!(doc.arch.light_sets[0].lights.keys().cloned().collect::<Vec<_>>(), vec!["lf0".to_string()]);
+    }
+
+    #[test]
+    fn lightset_tool_all_takes_every_light() {
+        let mut s = Session::new();
+        let mut doc = s.doc_mut().unwrap();
+        doc.arch.lights.push(LightFixture::new(ArchId(0), "Recessed can", Vec2::new(0.0, 0.0)));
+        doc.arch.lights.push(LightFixture::new(ArchId(1), "Pendant", Vec2::new(2.0, 0.0)));
+        doc.touch_arch();
+        s.start("lightset").unwrap();
+        s.input(Input::Text("AllSet".into())).unwrap();
+        s.input(Input::Keyword("All".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.arch.light_sets.len(), 1);
+        assert_eq!(doc.arch.light_sets[0].name, "AllSet");
+        assert_eq!(doc.arch.light_sets[0].lights.len(), 2);
+        assert!(doc.arch.light_sets[0].lights.contains_key("lf0"));
+        assert!(doc.arch.light_sets[0].lights.contains_key("lf1"));
     }
 
     #[test]
