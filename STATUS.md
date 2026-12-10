@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 12:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 12:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 25 of 25: Every tool works with the mouse — 46 of 54 segments merged · 0 of 7 acceptance checks**
 
@@ -35,11 +35,11 @@ Updated 2026-12-10 12:15 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 20.0 h so far · expected done Dec 10 14:30–Dec 10 23:24 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 20.2 h so far · expected done Dec 10 14:45–Dec 10 23:39 UTC |
 
 ## Phase 25 segments
 
-46 merged, 5 working, 1 merging, 1 queued, 1 gate
+46 merged, 4 working, 2 merging, 1 queued, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -48,7 +48,7 @@ Updated 2026-12-10 12:15 UTC. This page and the card in the README are regenerat
 | `p25-guide-d-kitchen-furniture-materials` | Guide sections 12, 13, 14, 15 use the interface for every step | working | mai-flash-b |
 | `p25-guide-e-electrical-and-light` | Guide sections 16, 23 use the interface for every step | merging | claude-sonnet-a |
 | `p25-guide-f-site-and-plants` | Guide sections 18, 19 use the interface for every step | working | mai-flash-esc |
-| `p25-guide-g-drawings-and-views` | Guide sections 20, 21, 22, 24, 26 use the interface for every step | working | claude-sonnet-d |
+| `p25-guide-g-drawings-and-views` | Guide sections 20, 21, 22, 24, 26 use the interface for every step | merging | claude-sonnet-d |
 | `upstream-sync-451f84779` | merge upstream upstream/main up to 451f84779 (18 commits) | gate | mai-flash |
 
 ## Recent merges
@@ -79,11 +79,11 @@ Updated 2026-12-10 12:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-a | sonnet | idle | 227 |
 | claude-sonnet-b | sonnet | agent | 231 |
 | claude-sonnet-c | sonnet | agent | 157 |
-| claude-sonnet-d | sonnet | agent | 165 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1634 |
+| claude-sonnet-d | sonnet | idle | 166 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1635 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 157 |
-| mai-flash-b | mai-code-1.1-flash | agent | 114 |
+| mai-flash-b | mai-code-1.1-flash | agent | 115 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 192 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1441 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1442 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 858 |
