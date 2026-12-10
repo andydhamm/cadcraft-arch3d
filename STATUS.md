@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 21:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 21:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: Phase 26**
 
@@ -36,7 +36,7 @@ Updated 2026-12-10 21:00 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | Phase 26 | pending | — |  · expected done Dec 11 02:29–Dec 24 03:52 UTC |
+| 26 | Phase 26 | pending | — |  · expected done Dec 11 02:44–Dec 24 04:07 UTC |
 
 ## Phase 26 segments
 
@@ -64,8 +64,8 @@ none yet
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | gate | 1625 |
-| bonsai-b | bonsai2-27b | agent | 1578 |
+| bonsai-a | bonsai2-27b | agent | 1627 |
+| bonsai-b | bonsai2-27b | agent | 1579 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 231 |
@@ -78,4 +78,4 @@ none yet
 | mai-flash-b | mai-code-1.1-flash | idle | 116 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 193 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1453 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 874 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 875 |
