@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 10:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 10:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 25 of 25: Every tool works with the mouse — 42 of 54 segments merged · 0 of 7 acceptance checks**
 
@@ -35,11 +35,11 @@ Updated 2026-12-10 10:30 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 18.3 h so far · expected done Dec 10 14:06–Dec 11 00:13 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 18.5 h so far · expected done Dec 10 14:21–Dec 11 00:28 UTC |
 
 ## Phase 25 segments
 
-42 merged, 8 working, 3 queued, 1 merging
+42 merged, 8 working, 2 queued, 1 merging, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -51,7 +51,8 @@ Updated 2026-12-10 10:30 UTC. This page and the card in the README are regenerat
 | `p25-guide-e-electrical-and-light` | Guide sections 16, 23 use the interface for every step | working | claude-sonnet-a |
 | `p25-guide-f-site-and-plants` | Guide sections 18, 19 use the interface for every step | working | tturbo-mac2 |
 | `p25-guide-g-drawings-and-views` | Guide sections 20, 21, 22, 24, 26 use the interface for every step | working | claude-sonnet-d |
-| `upstream-sync-451f84779` | merge upstream upstream/main up to 451f84779 (18 commits) | working | mai-flash |
+| `p25-guide-h-first-plan-detect-workspaces` | Guide sections 01, 25, 27, 28 use the interface for every step | working | bonsai-a |
+| `upstream-sync-451f84779` | merge upstream upstream/main up to 451f84779 (18 commits) | gate | mai-flash |
 
 ## Recent merges
 
@@ -74,18 +75,18 @@ Updated 2026-12-10 10:30 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | down | 1604 |
-| bonsai-b | bonsai2-27b | down | 1548 |
+| bonsai-a | bonsai2-27b | agent | 1604 |
+| bonsai-b | bonsai2-27b | agent | 1548 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | agent | 226 |
 | claude-sonnet-b | sonnet | agent | 230 |
 | claude-sonnet-c | sonnet | agent | 156 |
 | claude-sonnet-d | sonnet | agent | 164 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | down | 1624 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1624 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | agent | 157 |
+| mai-flash | mai-code-1.1-flash | gate | 157 |
 | mai-flash-b | mai-code-1.1-flash | agent | 114 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 192 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1437 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 855 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 856 |
