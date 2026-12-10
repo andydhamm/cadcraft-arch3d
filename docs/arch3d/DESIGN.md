@@ -677,3 +677,55 @@ Phase 18 (interior finish, kitchen and bath) was planned against arch3d at febe3
 - **Phase 23** (15 segments in five waves, checks at 2143759c6; the plan's text is this file at 7d04629e9): the two segments the plan marked large (the 3D panel, the menu registrations) were the two that had to be split, into four and nine. The one generic driver in place of nine purpose-built tests held, and every check assertion stayed in the locked checks; its cost was that the driver's own start path was a product surface nobody had specified (decision 89). The fix round was all integration (decisions 89, 90, 92), so an interface phase needs one end-to-end check passing before its feature wave starts.
 - **Phase 24** (37 segments, checks at 9e8f63ef0; the plan's text is this file at 61ac15a71): the order held (the gable interface after the gable command; the three 3D panel segments one after another in the same file; section 01 after the two fixes it shows; 27 sections independent of everything). What the plan did not foresee was a seat unable to create a new folder, and a gate that could not see a missing file (decision 100). The fit took three rounds because the bound in the check (4 %) was used as the design value (decision 98).
 - **Phase 25** (54 segments, checks at c167e13c6; the plan's text is this file at d8625651e): one command module per tool segment and one rule for all of them (decision 102) gave a wave of 31 with one fix segment after it. The section batches were made safe to merge in any order against the tool wave by a commit that let a section hold with or without a tool's mode (089329976). The plan's stated risk, click points not probed, cost one check revision. What the plan missed is in the phase-25 lessons: the measure counted typed commands, not typed keywords, and the command line's width was nobody's segment.
+
+## Phase 26 plan
+
+## Phase 26 plan — no typed choices, and every picture shows its subject (planned 2026-12-10)
+
+Planned by the lead against arch3d at f48013708: 8 checks under `tests/acceptance/phase-26` with `p26lib.inc` (on top of the phase-25 library), 15 segments. The phase adds no building feature.
+
+### What the survey found
+- Of the 13 typed choices, only two need a tool change. Cabinet's and Fixture's kinds, Show Level's level names, Sun's Save and Render Look's Lights and Backdrop are already prompt keywords; the sections typed them because the keyword widgets were drawn past the right edge of a 360 pt command bar (Home Design's plan is about 520 pt wide and the bar is 48 % of it, clamped to 360). Part B fixes the cause; those sections then only change their steps.
+- The two real tool faults: Edit Opening's Grille prompt takes raw JSON, and the Material Painter takes a typed material and paints the nearest wall within 1 m of any click, so a floor could only be named by its key.
+- A refusal keeps its lead because `Session::feed` echoes `e.to_string()`; one helper (`EngineError::sentence`) at the two echo sites fixes every tool at once. `execute`, MCP and the CLI are untouched.
+- The command line is an overlay inside the canvas, so `canvasRect` included it.
+
+### Decisions
+108. **A keyword is one widget inside the command line, wherever it is drawn.** A prompt that does not fit the input row moves its keywords to an options strip above it; the strip is part of the command line's rect. `cmdline.state` reports that rect and one rect per keyword widget (`rect`, `keywordWidgets`), and the checks read those rects (decision 90: the thing drawn, not a table beside it).
+109. **In Home Design the plan ends above the command line.** The canvas panel is split into the plan and a command strip, so `app.canvas.rect`, and with it `canvasRect`, is exactly the area that takes plan clicks. Drafting keeps the floating bar (phase 23 pins its picture); there the old overlap remains and is listed as a gap. The input row keeps its place (the window point (500, 845) at 1600 x 900), because the guide clicks there to type.
+110. **A refusal at a prompt is a sentence; an error from a command is an error.** `EngineError::sentence()` drops the `invalid parameters for` lead for what a person reads in the command line; programmatic callers keep the full error.
+111. **The driver clicks a keyword by its rect (`{"keyword": ..}`), not by its label.** A keyword's text can also be a tool, a tab or a level name elsewhere on screen (Sun, Window, Level 2); the keyword step is unambiguous and refuses a widget outside the window or the command line, so a check that uses it also proves reach.
+112. **The painter's click decides the surface.** On or within 0.25 m of a wall: the face on the click's side of the centre line. Inside a room, further from its walls: the floor. A Library click on a material answers the running painter (and starts it when idle); a 3D click arrives as the struck surface's key. One function (`plan_target`) holds the rule.
+113. **A picture's subject is proved by a pick, not by a caption.** `view3d.see {target}` casts the panel's own pick at the target's projected centre (then at its largest triangles) in the view as it is, with the look's filter; the guide's `see` step fails with *not visible* and names what was struck. It sits directly before the shot.
+114. **A text step types a value.** The guide test refuses a typed prompt keyword (or its abbreviation), JSON, a library id, an object or surface id, and typing with no command running; the first and last are judged at replay from `cmdline.state` just before the step. This closes the hole decision 96 and the phase-25 lessons named: the measure now counts typed choices, not only typed commands.
+115. **A rule is tested by a section that breaks it.** `CADCRAFT_GUIDE_SECTIONS=<dir>` points the guide test at another folder; check 07 writes one small section done by clicks and five faulty twins (typed keyword, typed JSON, typed surface id, typed library id, a `see` on a floor under its ceiling) and requires the test to pass the first and refuse each of the others for its own reason (decision 68).
+
+### Segments
+- Interface chain (one file, in order): `p26-cmdline-observables` → `p26-keywords-wrap` → `p26-plan-ends-above-command-line`.
+- Tools, in parallel: `p26-refusal-sentence`, `p26-grille-by-numbers`, `p26-painter-click-targets` → `p26-painter-library-and-3d`.
+- Guide harness: `p26-view3d-see-method` → `p26-guide-see-and-keyword-steps`.
+- Sections, in parallel, each with a standalone test file so they never edit one file: `p26-guide-04-windows`, `p26-guide-06-levels`, `p26-guide-09-ceilings`, `p26-guide-12-13-kitchen`, `p26-guide-15-materials`, `p26-guide-23-sun`.
+- Last: `p26-guide-text-rule` (the rule goes on only after every section clicks, so no merge breaks the guide test; it also rewrites the README's tool list).
+
+### Acceptance
+`01_choices_are_clicks` (grille, Show Level, cabinet, three fixtures) · `02_painter_takes_clicks` · `03_sun_and_look_by_clicks` · `04_keywords_within_reach` (44 tools: one widget per keyword, inside the command line and the window, none overlapping, plan clear of the command line; a raw click at Backdrop's reported rect opens the backdrop choice) · `05_refusal_is_a_sentence` · `06_plan_clicks_to_its_bottom_edge` · `07_guide_types_values_only` · `08_layers_wasm_i18n`.
+
+### Numbers locked
+- **Grille:** Grille, 2, Enter, 2, Enter → `grille {across: 2, down: 2}`; the two prompts say *across* and *down* and hold no brace.
+- **Levels:** a click on the second level's name → `arch.inspect {plan}` `level` 1; on the first → 0.
+- **Painter** (8 m square house, walls 0.2 m): a click at (12, 4.8) → oak on `wall/w0/right` only; then (12, 9) → also `room/r0/floor`; nothing else carries the oak.
+- **Look:** `sun.angle` dusk, `lightSet` Evening, a sky backdrop.
+- **Plan edge:** `canvasRect` inside the plan panel with at least 75 % of its height and 90 % of its width, no overlap with the command line; two clicks 20 px above its bottom at 40 % and 60 % of its width make one wall within 0.3 m of where those pixels lie.
+- **Refusal:** a tray click with no roof → a new history line naming the roof, no *invalid parameters* anywhere in the history, `running` still `tray`, no tray.
+
+### Risks the plan knows about
+- The checks were written from the code before the changes exist (as in phases 22 and 25). Most likely to need one revision: the Library label clicks in check 02 (`Library` index 0, `Materials`, `Oak`), the fixture click points in check 01, and whether the first fitted view really hides `room/r0/floor` (check 07's sixth case; the phase-25 pictures say it does).
+- `p26-plan-ends-above-command-line` changes the plan's pixel scale in Home Design by about 8 %. `plan` steps map through `canvasRect`, so sections should hold; the segment's gate runs the whole guide test.
+- Section 09 needs a view from inside or below; if no interface path gives one, the segment reports a fault instead of hiding a command.
+- Five `harden-p25-*` segments are still live on files this phase edits (`cmdline.rs`, `paint.rs`, sections); a late merge of one can conflict.
+
+### Not in this phase
+- Drafting's floating command line still covers the bottom of its plan.
+- The expanded history window (F2) still overlays the plan while open.
+- Dragging (Move Opening, furnishings), the 3D floor click in a check (segment tests only), the operator's built guide and a look at it by anyone on the team.
+- The per-section tests are standalone test files, a stated departure from AGENTS rule 30 (one integration binary per crate), so six parallel segments do not edit one file.
