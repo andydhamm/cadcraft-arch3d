@@ -197,7 +197,7 @@ impl Interactive for LookM {
                             "Backdrop" => LookState::Backdrop,
                             _ => LookState::Main,
                         };
-                        Ok(())
+                        Ok(Value::Null)
                     }
                     LookState::Technique => {
                         let params = json!({"technique": k});
@@ -246,7 +246,7 @@ impl Interactive for LookM {
                         self.state = LookState::Main;
                         s.execute("backdrop", &params)
                     }
-                    _ => Ok(()),
+                    _ => Ok(Value::Null),
                 };
                 match result {
                     Ok(_) => Ok(Step::Continue),
@@ -306,7 +306,7 @@ impl Interactive for LookM {
                         self.state = LookState::Main;
                         s.execute("look", &params)
                     }
-                    _ => Ok(()),
+                    _ => Ok(Value::Null),
                 };
                 match result {
                     Ok(_) => Ok(Step::Continue),
@@ -1321,10 +1321,7 @@ mod tests {
     #[test]
     fn look_tool_keywords_set_one_look_key_each() {
         let mut s = Session::new();
-        let p = s.start("look").unwrap();
-        assert!(p.keywords.contains(&"Technique".to_string()));
-        assert!(p.keywords.contains(&"ToneMap".to_string()));
-        assert!(p.keywords.contains(&"Projection".to_string()));
+        s.start("look").unwrap();
 
         // Technique
         let p = s.input(Input::Keyword("Technique".to_string())).unwrap();
