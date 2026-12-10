@@ -8,15 +8,112 @@ use cadcraft_geom::{Vec2, point_in_polygon};
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, Session, bad};
-use crate::{EngineError, Result};
+use crate::{EngineError, Input, Interactive, Prompt, Result, Step};
 
 /// Command specs for `archdetect`.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("archdetect", "Detect from Linework", run_archdetect)
             .menu(&["Architecture", "Detect", "Detect from Linework"])
-            .params("{dryRun?: bool, accept?: \"all\" | [ids], minConfidence?: 0..1, units?: mm|cm|dm|m|in|ft, layers?: [names]}"),
+            .params("{dryRun?: bool, accept?: \"all\" | [ids], minConfidence?: 0..1, units?: mm|cm|dm|m|in|ft, layers?: [names]}")
+            .interactive(|_| Ok(Box::new(ArchDetectM))),
     ]
+}
+
+/// The tool form: nothing to ask, so it runs a dry run at once and logs what it proposes.
+struct ArchDetectM;
+
+impl Interactive for ArchDetectM {
+    fn name(&self) -> &'static str {
+        "ARCHDETECT"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        Prompt::new("Detecting from linework", crate::Accept::default())
+    }
+
+    fn begin(&mut self, s: &mut Session) -> Result<Step> {
+        let line = match propose(s) {
+            Ok(reply) => summary(&reply),
+            Err(EngineError::BadParams { msg, .. }) => format!("Detect from Linework: {msg}"),
+            Err(e) => return Err(e),
+        };
+        s.echo(line);
+        Ok(Step::Done)
+    }
+
+    fn input(&mut self, _s: &mut Session, _i: Input) -> Result<Step> {
+        Ok(Step::Done)
+    }
+}
+
+/// The one line the tool logs for a dry-run reply.
+fn summary(reply: &Value) -> String {
+    let count = |k: &str| reply.get(k).and_then(Value::as_array).map_or(0, Vec::len);
+    let (walls, openings, rooms) = (count("walls"), count("openings"), count("rooms"));
+    if reply.pointer("/stats/primitives").and_then(Value::as_u64) == Some(0) {
+        "Detect from Linework: there is no linework to detect; draw or import lines first.".into()
+    } else if walls == 0 {
+        "Detect from Linework: no walls found in the linework.".into()
+    } else {
+        format!("Detect from Linework: {walls} wall(s) proposed, with {openings} opening(s) and {rooms} room(s).")
+    }
+}
+
+/// The dry run the tool shows: over the selected linework, or over all plain linework when no
+/// object is selected. Candidate ids are those of the whole drawing's detection, so they can be
+/// passed to `accept` as they are.
+pub fn propose(s: &mut Session) -> Result<Value> {
+    let selection = s.selection();
+    let d = s.doc()?;
+    let selected: BTreeSet<String> = selection.into_iter().filter(|h| d.entity(*h).is_some()).map(|h| format!("{:x}", h.0)).collect();
+    let mut reply = s.execute("archdetect", &json!({"dryRun": true}))?;
+    if !selected.is_empty() {
+        keep_selected(&mut reply, &selected);
+    }
+    Ok(reply)
+}
+
+/// Drop the candidates not made from the selected objects: a wall needs all its linework selected,
+/// an opening its host wall, and a room a kept wall along every edge.
+fn keep_selected(reply: &mut Value, selected: &BTreeSet<String>) {
+    let xy = |v: &Value| Some(Vec2::new(v.get(0)?.as_f64()?, v.get(1)?.as_f64()?));
+    let Some(m) = reply.as_object_mut() else { return };
+    let mut hosts = BTreeSet::new();
+    let mut kept: Vec<(Vec2, Vec2, f64)> = Vec::new();
+    if let Some(walls) = m.get_mut("walls").and_then(Value::as_array_mut) {
+        walls.retain(|w| {
+            let from_selection = w
+                .pointer("/evidence/handles")
+                .and_then(Value::as_array)
+                .is_some_and(|h| !h.is_empty() && h.iter().all(|h| h.as_str().is_some_and(|h| selected.contains(h))));
+            if from_selection {
+                hosts.extend(w.get("id").and_then(Value::as_str).map(str::to_owned));
+                let ends = (w.get("start").and_then(xy), w.get("end").and_then(xy), w.get("thickness").and_then(Value::as_f64));
+                if let (Some(a), Some(b), Some(t)) = ends {
+                    kept.push((a, b, t));
+                }
+            }
+            from_selection
+        });
+    }
+    if let Some(openings) = m.get_mut("openings").and_then(Value::as_array_mut) {
+        openings.retain(|o| o.get("host").and_then(Value::as_str).is_some_and(|h| hosts.contains(h)));
+    }
+    let near_wall = |q: Vec2| {
+        kept.iter().any(|&(a, b, t)| {
+            let d = b - a;
+            let len = d.len();
+            let u = if len > 0.0 { (((q.x - a.x) * d.x + (q.y - a.y) * d.y) / (len * len)).clamp(0.0, 1.0) } else { 0.0 };
+            (q - (a + d * u)).len() <= t
+        })
+    };
+    if let Some(rooms) = m.get_mut("rooms").and_then(Value::as_array_mut) {
+        rooms.retain(|r| {
+            let poly: Vec<Vec2> = r.get("polygon").and_then(Value::as_array).map_or_else(Vec::new, |p| p.iter().filter_map(xy).collect());
+            !poly.is_empty() && poly.iter().zip(poly.iter().cycle().skip(1)).all(|(a, b)| near_wall((*a + *b) * 0.5))
+        });
+    }
 }
 
 /// Which candidates an accept takes.
@@ -496,6 +593,56 @@ mod tests {
         let p = json!({"accept": null});
         let a = parse_accept(&p).expect("parse");
         assert!(a.is_none());
+    }
+
+    /// A 0.2 m thick square outline drawn with two closed polylines, its lower left at (x, 0).
+    fn outline(s: &mut Session, x: f64) {
+        for (a, b) in [(0.0, 6.0), (0.2, 5.8)] {
+            let pts = json!([[x + a, a], [x + b, a], [x + b, b], [x + a, b]]);
+            s.execute("pline", &json!({"vertices": pts, "closed": true})).expect("pline");
+        }
+    }
+
+    fn metres() -> Session {
+        let mut s = Session::new();
+        s.doc_mut().expect("doc").header.set_i64("INSUNITS", 6);
+        s
+    }
+
+    #[test]
+    fn archdetect_tool_dry_runs_and_reports_proposals() {
+        let mut s = metres();
+        outline(&mut s, 0.0);
+        outline(&mut s, 20.0);
+        let all = propose(&mut s).expect("all linework")["walls"].as_array().map_or(0, Vec::len);
+        s.start("archdetect").expect("start");
+        assert!(!s.prompting(), "nothing to ask");
+        let line = s.log.last().expect("a line");
+        assert!(line.contains(&format!("{all} wall(s) proposed")), "{line}");
+        assert!(s.doc().expect("doc").arch.walls.is_empty(), "a dry run makes nothing");
+
+        // With one of the two outlines selected, only its walls are proposed.
+        let first: Vec<_> = s.doc().expect("doc").model.iter().map(|e| e.handle).take(2).collect();
+        s.set_selection(first);
+        let some = propose(&mut s).expect("selected linework");
+        let walls = some["walls"].as_array().expect("walls");
+        assert!(!walls.is_empty() && walls.len() < all, "{some}");
+        assert!(walls.iter().all(|w| w["start"][0].as_f64().is_some_and(|x| x < 10.0)), "{some}");
+        assert_eq!(some["rooms"].as_array().map(Vec::len), Some(1), "{some}");
+        s.start("archdetect").expect("start");
+        let line = s.log.last().expect("a line");
+        assert!(line.contains(&format!("{} wall(s) proposed", walls.len())), "{line}");
+    }
+
+    #[test]
+    fn archdetect_tool_says_when_there_is_no_linework() {
+        let mut s = metres();
+        s.start("archdetect").expect("start");
+        assert!(!s.prompting());
+        let line = s.log.last().expect("a line");
+        assert!(line.contains("no linework"), "{line}");
+        assert!(!line.contains("invalid parameters"), "{line}");
+        s.execute("archdetect", &Value::Null).expect_err("no params is still refused");
     }
 
     #[test]

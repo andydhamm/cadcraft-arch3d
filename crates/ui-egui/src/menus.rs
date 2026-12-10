@@ -238,6 +238,10 @@ fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Res
     if id == "library" && params.is_null() {
         return Some(crate::docking::command(app, false, &json!({"operation":"open","panel":"library"})));
     }
+    // The tool picked or typed runs the engine's dry run and opens its review; JSON calls get the reply.
+    if id == "archdetect" && params.is_null() {
+        return Some(crate::archdetect_review::start_tool(app));
+    }
     if id == "archdetect.review" {
         return Some(crate::docking::command(app, false, &json!({"operation":"open","panel":"detection-review"})));
     }
