@@ -21,4 +21,19 @@ impl From<cadcraft_doc::DocError> for EngineError {
     }
 }
 
+impl EngineError {
+    /// The error as the command history says it to a person: a refusal of input
+    /// ([`EngineError::BadParams`]) is its message alone, as a sentence; any other error is its
+    /// [`Display`](std::fmt::Display) text.
+    pub fn sentence(&self) -> String {
+        let EngineError::BadParams { msg, .. } = self else { return self.to_string() };
+        let mut chars = msg.chars();
+        let mut out: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+        if !out.ends_with(['.', '!', '?']) {
+            out.push('.');
+        }
+        out
+    }
+}
+
 pub type Result<T> = std::result::Result<T, EngineError>;

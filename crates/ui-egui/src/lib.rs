@@ -795,8 +795,13 @@ impl CadApp {
             return;
         }
         self.sync_bars();
+        let mark = self.session.log_mark();
         if let Err(e) = self.session.start(name) {
-            self.session.echo(e.to_string());
+            // The engine has already said it when the command ran with its defaults.
+            let why = e.sentence();
+            if !self.session.log_since(mark).contains(&why) {
+                self.session.echo(why);
+            }
         }
     }
 
@@ -855,15 +860,20 @@ impl CadApp {
                 return None;
             }
         }
+        let mark = self.session.log_mark();
         let r = self.session.cmdline(text);
         self.sync_bars();
         let e = match (r, fallback) {
             (Ok(()), _) => return None,
             (Err(cadcraft_engine::EngineError::UnknownCommand(_)), Some(f)) => return self.cmdline(f),
-            (Err(e), _) => e.to_string(),
+            (Err(e), _) => e,
         };
-        self.session.echo(e.clone());
-        Some(e)
+        let why = e.to_string();
+        // A refusal the engine already said as a sentence is not said again with its lead.
+        if !self.session.log_since(mark).contains(&e.sentence()) {
+            self.session.echo(why.clone());
+        }
+        Some(why)
     }
 
     /// Apply a menu bar / tool bar change MENUBAR or TOOLBAR asked for, and report the bars shown.
