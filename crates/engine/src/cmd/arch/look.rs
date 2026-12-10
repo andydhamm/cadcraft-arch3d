@@ -1324,7 +1324,8 @@ mod tests {
         s.start("look").unwrap();
 
         // Technique
-        let p = s.input(Input::Keyword("Technique".to_string())).unwrap();
+        s.input(Input::Keyword("Technique".to_string())).unwrap();
+        let p = s.prompt();
         assert!(p.keywords.contains(&"path".to_string()));
         s.input(Input::Keyword("path".to_string())).unwrap();
         assert_eq!(s.doc().unwrap().arch.look.technique, Technique::Path);
@@ -1353,13 +1354,15 @@ mod tests {
         s.start("look").unwrap();
 
         // Sun should list saved angles
-        let p = s.input(Input::Keyword("Sun".to_string())).unwrap();
+        s.input(Input::Keyword("Sun".to_string())).unwrap();
+        let p = s.prompt();
         assert!(p.keywords.contains(&"noon".to_string()), "should list saved sun angle");
         s.input(Input::Keyword("noon".to_string())).unwrap();
         assert_eq!(s.doc().unwrap().arch.look.sun.angle.as_deref(), Some("noon"));
 
         // Lights should list light sets
-        let p = s.input(Input::Keyword("Lights".to_string())).unwrap();
+        s.input(Input::Keyword("Lights".to_string())).unwrap();
+        let p = s.prompt();
         assert!(p.keywords.contains(&"Evening".to_string()), "should list light sets");
         s.input(Input::Keyword("Evening".to_string())).unwrap();
         assert_eq!(s.doc().unwrap().arch.look.light_set.as_deref(), Some("Evening"));
