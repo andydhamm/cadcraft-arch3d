@@ -232,7 +232,7 @@ fn rect_json(rect: Rect) -> Value {
 
 /// Count the distinct rows of controls from their rects: rects whose y-centres are within 6 points
 /// are on the same row.
-fn control_rows_from_rects(rects: &[egui::Rect]) -> u64 {
+pub(crate) fn control_rows_from_rects(rects: &[egui::Rect]) -> usize {
     if rects.is_empty() {
         return 0;
     }
@@ -246,7 +246,7 @@ fn control_rows_from_rects(rects: &[egui::Rect]) -> u64 {
             last = y;
         }
     }
-    rows as u64
+    rows
 }
 
 /// `ui.inspect`'s `workspaceView`: the active workspace, its Tool Sets tab, and every panel with whether it is open,
@@ -275,7 +275,7 @@ pub fn view(app: &CadApp) -> Value {
     let picture = app.view3d_open().then_some(app.pane3d.picture_rect()).flatten();
     let model = app.view3d_open().then_some(app.pane3d.model_rect()).flatten();
     let controls = app.view3d_open().then_some(app.pane3d.controls()).flatten().unwrap_or_default();
-    let control_rows = control_rows_from_rects(&controls.iter().map(|(_, rect)| *rect).collect());
+    let control_rows = control_rows_from_rects(&controls.iter().map(|(_, rect)| *rect).collect::<Vec<_>>());
     json!({
         "name": app.ui.workspace.name(),
         "toolsetTab": app.ui.toolset_tab,
@@ -607,6 +607,26 @@ mod tests {
         let v = view(&app);
         let rows = v["view3d"]["controlRows"].as_u64().expect("controlRows must be a number");
         assert!(rows <= 2, "at most two rows of controls, got {rows}");
+        // Widgets of one row share their top edge, so grouping by tops finds the same two rows.
+        let mut tops: Vec<f64> = v["view3d"]["controls"].as_array().expect("controls").iter().filter_map(|c| c["rect"][1].as_f64()).collect();
+        tops.sort_by(f64::total_cmp);
+        tops.dedup();
+        assert!(tops.len() <= 2, "controls of a row share a top edge: {tops:?}");
+
+        // A saved camera adds the picker, which must stay on those rows and inside the panel.
+        app.run("home.new", json!({})).expect("home.new");
+        app.run("camera", json!({"save": "A rather long camera name", "kind": "overview", "level": 0})).expect("save a camera");
+        run_frames(&mut app, &ctx, 4);
+        let v = view(&app);
+        assert!(v["view3d"]["controlRows"].as_u64().is_some_and(|rows| rows <= 2), "{}", v["view3d"]);
+        let controls = v["view3d"]["controls"].as_array().expect("controls");
+        assert!(controls.iter().any(|c| c["label"] == "Camera"), "the camera picker is drawn: {controls:?}");
+        let panel_rect = &panel(&v, "view3d")["rect"];
+        let right = panel_rect[0].as_f64().unwrap_or_default() + panel_rect[2].as_f64().unwrap_or_default();
+        for c in controls {
+            let end = c["rect"][0].as_f64().unwrap_or_default() + c["rect"][2].as_f64().unwrap_or_default();
+            assert!(end <= right + 0.5, "{c} ends past the panel's right edge {right}");
+        }
     }
 
     #[test]
@@ -647,7 +667,7 @@ mod tests {
             .collect();
         let expected_rows = control_rows_from_rects(&rects);
         let reported_rows = v["view3d"]["controlRows"].as_u64().expect("controlRows must be a number");
-        assert_eq!(reported_rows, expected_rows, "controlRows must match the distinct rows of drawn widgets");
+        assert_eq!(reported_rows, expected_rows as u64, "controlRows must match the distinct rows of drawn widgets");
     }
 
     #[test]
