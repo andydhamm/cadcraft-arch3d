@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-10 11:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 11:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 25 of 25: Every tool works with the mouse — 42 of 54 segments merged · 0 of 7 acceptance checks**
+**Phase 25 of 25: Every tool works with the mouse — 43 of 54 segments merged · 0 of 7 acceptance checks**
 
-15,720 workspace tests passing at the last merge · 1719 segments merged in all · 0 of 15 seats working
+15,724 workspace tests passing at the last merge · 1720 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -35,16 +35,16 @@ Updated 2026-12-10 11:30 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 19.3 h so far · expected done Dec 10 15:06–Dec 11 01:13 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 19.5 h so far · expected done Dec 10 15:09–Dec 11 01:26 UTC |
 
 ## Phase 25 segments
 
-42 merged, 5 working, 4 merging, 2 queued, 1 gate
+43 merged, 6 working, 3 merging, 1 queued, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p25-move-opening-by-click` | Move Opening moves a door or window to a clicked point | merging | claude-sonnet-d |
-| `p25-view3d-panel-rows` | The 3D panel's controls are two rows, without the electrical buttons | working | tturbo-mac |
+| `p25-view3d-panel-rows` | The 3D panel's controls are two rows, without the electrical buttons | working | claude-sonnet-c |
+| `p25-guide-a-walls-openings-rooms` | Guide sections 02, 03, 04, 05 use the interface for every step | working | claude-sonnet-b |
 | `p25-guide-b-levels-foundations-roofs` | Guide sections 06, 07, 08, 09 use the interface for every step | merging | claude-sonnet-b |
 | `p25-guide-c-stairs-decks-framing` | Guide sections 10, 11, 17 use the interface for every step | merging | claude-sonnet-c |
 | `p25-guide-d-kitchen-furniture-materials` | Guide sections 12, 13, 14, 15 use the interface for every step | working | mai-flash-b |
@@ -58,6 +58,7 @@ Updated 2026-12-10 11:30 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 10 11:36 | `p25-move-opening-by-click` | merged | 15,724 pass | claude-sonnet-d |
 | Dec 10 10:55 | `harden-p25-tool-tray` | refused | 15,747 pass | darwin-ws3 |
 | Dec 10 10:16 | `p25-guide-readme` | merged | 15,720 pass | claude-sonnet-b |
 | Dec 10 09:59 | `p25-view3d-sky-and-ground` | merged | 15,720 pass | claude-sonnet-b |
@@ -69,24 +70,23 @@ Updated 2026-12-10 11:30 UTC. This page and the card in the README are regenerat
 | Dec 10 08:37 | `p25-view3d-camera-picker` | merged | 15,708 pass | mai-flash |
 | Dec 10 08:16 | `p25-prompt-keywords-are-widgets` | merged | 15,689 pass | tturbo-mac |
 | Dec 10 08:16 | `p25-tool-look` | merged | 15,689 pass | tturbo-mac |
-| Dec 10 08:16 | `p25-tool-drive-dimension-planview` | merged | 15,689 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1605 |
-| bonsai-b | bonsai2-27b | agent | 1552 |
+| bonsai-a | bonsai2-27b | merging | 1606 |
+| bonsai-b | bonsai2-27b | agent | 1554 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | agent | 226 |
-| claude-sonnet-b | sonnet | idle | 231 |
-| claude-sonnet-c | sonnet | idle | 157 |
+| claude-sonnet-b | sonnet | agent | 231 |
+| claude-sonnet-c | sonnet | agent | 157 |
 | claude-sonnet-d | sonnet | agent | 165 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1629 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1631 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 157 |
 | mai-flash-b | mai-code-1.1-flash | agent | 114 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 192 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1438 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1440 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 858 |
