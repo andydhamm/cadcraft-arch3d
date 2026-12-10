@@ -654,7 +654,7 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect) {
                     let g = p.layout_no_wrap(k.clone(), font.clone(), t.cmd_keyword);
                     let r = Rect::from_min_size(pos2(x, bar.top() + 3.0), vec2(g.size().x, h - 6.0));
                     let resp = ui.interact(r, ui.scope_id().with(("kw", i)), Sense::click());
-                    resp.widget_info(|| egui::WidgetInfo::button(resp.enabled(), k));
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, resp.enabled(), k));
                     if resp.hovered() {
                         p.rect_filled(r, 2.0, t.cmd_keyword_hover);
                     }
