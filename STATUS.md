@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 15:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 15:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 25 of 25: Every tool works with the mouse — 54 of 55 segments merged · 2 of 7 acceptance checks**
 
@@ -35,7 +35,7 @@ Updated 2026-12-10 15:15 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 2 / 7 | 23.0 h so far · expected done Dec 10 15:31–Dec 10 21:31 UTC |
+| 25 | Every tool works with the mouse | building | 2 / 7 | 23.2 h so far · expected done Dec 10 15:46–Dec 10 21:45 UTC |
 
 ## Phase 25 segments
 
@@ -67,17 +67,17 @@ Updated 2026-12-10 15:15 UTC. This page and the card in the README are regenerat
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | idle | 1608 |
-| bonsai-b | bonsai2-27b | agent | 1562 |
+| bonsai-b | bonsai2-27b | idle | 1563 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 231 |
 | claude-sonnet-b | sonnet | agent | 232 |
 | claude-sonnet-c | sonnet | idle | 159 |
 | claude-sonnet-d | sonnet | idle | 167 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1648 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1651 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 158 |
 | mai-flash-b | mai-code-1.1-flash | idle | 116 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 193 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1444 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 861 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1444 |
+| tturbo-mac2 | tturbo-ultraheretic | idle | 862 |
