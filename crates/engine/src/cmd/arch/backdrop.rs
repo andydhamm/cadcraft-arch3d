@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     EngineError, Session,
     cmd::{CommandSpec, bad},
+    prompt::{Input, Interactive, Prompt, Step},
 };
 
 const KEYS: &[&str] = &["kind", "colour", "top", "bottom", "item", "file", "projection", "intensity", "rotation", "horizon"];
@@ -19,8 +20,57 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("backdrop", "Backdrop", run_backdrop)
             .menu(&["Architecture", "Render", "Backdrop"])
-            .params("{kind?: colour|gradient|image|sky|none, colour?, top?, bottom?, item?, projection?: flat|equirect}"),
+            .params("{kind?: colour|gradient|image|sky|none, colour?, top?, bottom?, item?, projection?: flat|equirect}")
+            .interactive(|_| Ok(Box::new(BackdropM::default()))),
     ]
+}
+
+/// Interactive backdrop tool: pick Sky, Color, or a library backdrop.
+#[derive(Debug, Default)]
+struct BackdropM {}
+
+impl Interactive for BackdropM {
+    fn name(&self) -> &'static str {
+        "Backdrop"
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        let mut keywords = vec!["Sky".to_string(), "Color".to_string()];
+        // Offer library backdrop image items by name.
+        let ids = ["own:backdrop-sky"];
+        for id in ids {
+            if let Some(item) = s.library.item(id) {
+                if item.kind == ItemKind::Backdrop {
+                    keywords.push(item.name.clone());
+                }
+            }
+        }
+        Prompt::new("Backdrop: pick", keywords)
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Keyword(k) => {
+                let params = if k == "Sky" {
+                    json!({"kind": "sky"})
+                } else if k == "Color" {
+                    json!({"kind": "colour", "colour": "#000000"})
+                } else {
+                    // Resolve by name against known library backdrop items.
+                    let ids = ["own:backdrop-sky"];
+                    let item = ids.iter().find_map(|id| s.library.item(id).filter(|i| i.name == k && i.kind == ItemKind::Backdrop));
+                    match item {
+                        Some(i) => json!({"kind": "image", "item": i.id}),
+                        None => json!({"kind": "sky"}),
+                    }
+                };
+                let _ = s.execute("backdrop", &params);
+                Ok(Step::Finish)
+            }
+            Input::Enter => Ok(Step::Finish),
+            _ => Ok(Step::Continue),
+        }
+    }
 }
 
 /// `#rrggbb` text for a colour.
@@ -716,5 +766,17 @@ mod tests {
         let err = s.execute("backdrop", &json!({"kind": "hdri", "file": "/nonexistent/path/test.hdr"})).unwrap_err().to_string();
         assert!(err.contains("file") || err.contains("nonexistent"), "{err}");
         assert!(s.doc().unwrap().arch.backdrop.is_none());
+    }
+
+    #[test]
+    fn backdrop_tool_offers_sky_and_library_backdrops() {
+        let mut s = session();
+        let p = s.start("backdrop").unwrap();
+        assert!(p.keywords.contains(&"Sky".to_string()), "should offer Sky");
+        assert!(p.keywords.contains(&"Color".to_string()), "should offer Color");
+
+        // Pick Sky
+        s.input(Input::Keyword("Sky".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.backdrop, Some(Backdrop::Sky));
     }
 }
