@@ -13,7 +13,7 @@ use cadcraft_doc::{Drawing, LayerRule, MAX_LAYER_PATTERN, MAX_LAYER_RULES, Space
 use serde_json::{Map, Value, json};
 
 use crate::cmd::{CommandSpec, bad};
-use crate::{EngineError, Result, Session, View};
+use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step, View};
 
 const MENU: &str = "Plan Views";
 
@@ -26,11 +26,10 @@ macro_rules! view_fields {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("planview", "New Plan View", run_new).menu(&["Architecture", "Views and Sheets", MENU, "New Plan View"]).params(concat!(
-            "{name, from?: view name (default \"Working\"), ",
-            view_fields!(),
-            ", open?: bool (default true)}"
-        )),
+        CommandSpec::new("planview", "New Plan View", run_new)
+            .menu(&["Architecture", "Views and Sheets", MENU, "New Plan View"])
+            .params(concat!("{name, from?: view name (default \"Working\"), ", view_fields!(), ", open?: bool (default true)}"))
+            .interactive(|_| Ok(Box::new(NewView::default()))),
         CommandSpec::new("planview.edit", "Edit Plan View", run_edit)
             .menu(&["Architecture", "Views and Sheets", MENU, "Edit Plan View"])
             .params(concat!("{name, rename?, ", view_fields!(), "}")),
@@ -393,6 +392,79 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(out)
 }
 
+/// The first `View <n>` no plan view of the drawing has.
+fn default_name(d: &Drawing) -> String {
+    let mut n = 1usize;
+    // At most one candidate per existing view can be taken.
+    while n <= d.arch.plan_views.len() && d.arch.plan_view(&format!("View {n}")).is_some() {
+        n += 1;
+    }
+    format!("View {n}")
+}
+
+/// The interactive New Plan View tool: Enter takes the default name and makes a view of the
+/// shown level; a keyword picks the plan kind first.
+#[derive(Default)]
+struct NewView {
+    kind: Option<PlanKind>,
+}
+
+impl NewView {
+    fn create(&self, s: &mut Session, name: Option<String>) -> Result<Step> {
+        let d = s.doc()?;
+        let name = name.unwrap_or_else(|| default_name(d));
+        let mut params = json!({ "name": name });
+        let level = d.arch.plan_level.unwrap_or(0);
+        if (level as usize) < d.arch.levels.len() {
+            params["level"] = json!(level);
+        }
+        if let Some(k) = self.kind {
+            params["kind"] = json!(k.key());
+        }
+        s.execute("planview", &params).map_err(|e| match e {
+            EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+            other => other,
+        })?;
+        s.echo(format!("Plan view {} made and opened.", name.trim()));
+        Ok(Step::Done)
+    }
+}
+
+impl Interactive for NewView {
+    fn name(&self) -> &'static str {
+        "planview"
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        let message = match self.kind {
+            None => "Enter a view name",
+            Some(PlanKind::Floor) => "Enter a floor plan view name",
+            Some(PlanKind::ReflectedCeiling) => "Enter a reflected ceiling view name",
+            Some(PlanKind::Roof) => "Enter a roof plan view name",
+        };
+        let name = s.doc().map(default_name).unwrap_or_else(|_| "View 1".into());
+        Prompt::new(message, Accept::TEXT).kw(&["Floor", "Ceiling", "Roof"]).default(name)
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Enter => self.create(s, None),
+            Input::Keyword(k) => {
+                self.kind = match k.as_str() {
+                    "Floor" => Some(PlanKind::Floor),
+                    "Ceiling" => Some(PlanKind::ReflectedCeiling),
+                    "Roof" => Some(PlanKind::Roof),
+                    _ => self.kind,
+                };
+                Ok(Step::Continue)
+            }
+            Input::Text(t) => self.create(s, Some(t).filter(|t| !t.trim().is_empty())),
+            _ => Ok(Step::Continue),
+        }
+    }
+}
+
 fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "planview.edit";
     let m = params_object(CMD, p, &["name", "rename"])?;
@@ -537,6 +609,35 @@ mod tests {
         assert_eq!(v["active"], "My View");
         let d = s.doc().unwrap();
         assert!(d.arch.plan_view("My View").is_some());
+    }
+
+    #[test]
+    fn new_plan_view_tool_enter_makes_and_opens_a_view() {
+        let mut s = session_with_house();
+        s.execute("level", &json!({ "name": "Upper", "elevation": 2.7 })).unwrap();
+        s.execute("level.show", &json!({ "level": 1 })).unwrap();
+        s.start("planview").unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.active_plan_view.as_deref(), Some("View 1"));
+        assert_eq!(d.arch.plan_view("View 1").unwrap().level, Some(1));
+        assert!(d.arch.open_plan_views.iter().any(|n| n == "View 1"));
+    }
+
+    #[test]
+    fn new_plan_view_tool_defaults_its_name() {
+        let mut s = session_with_house();
+        s.execute("planview", &json!({ "name": "view 1" })).unwrap();
+        s.start("planview").unwrap();
+        assert_eq!(s.current_prompt().unwrap().default.as_deref(), Some("View 2"));
+        // A taken name re-prompts without leaving the tool.
+        s.input(Input::Text("View 1".into())).unwrap();
+        assert!(s.current_prompt().is_some());
+        assert!(s.log.last().is_some_and(|l| l.contains("already exists") && !l.contains("invalid parameters")));
+        s.input(Input::Keyword("Roof".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert_eq!(s.doc().unwrap().arch.plan_view("View 2").unwrap().kind, PlanKind::Roof);
     }
 
     #[test]
@@ -926,15 +1027,15 @@ mod menu_group_tests {
         }
     }
 
-    /// The spec pins the `Views and Sheets` level at 12 commands plus the single
-    /// "Plan Views" submenu (13 immediate children), under the 16-child limit.
+    /// The spec pins the `Views and Sheets` level at 13 commands plus the single
+    /// "Plan Views" submenu (14 immediate children), under the 16-child limit.
     #[test]
     fn views_and_sheets_level_holds_twelve_commands_and_the_plan_views_submenu() {
         let specs = crate::cmd::command_specs();
         let direct: Vec<_> = specs.iter().filter(|c| c.menu.len() == 3 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").collect();
         let submenus: std::collections::HashSet<&'static str> =
             specs.iter().filter(|c| c.menu.len() == 4 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").map(|c| c.menu[2]).collect();
-        assert_eq!(direct.len(), 12, "the Views and Sheets level should hold 12 commands");
+        assert_eq!(direct.len(), 13, "the Views and Sheets level should hold 13 commands");
         assert_eq!(submenus.len(), 1, "the Views and Sheets level should hold one submenu");
         assert!(submenus.contains("Plan Views"), "that one submenu should be Plan Views");
         assert_eq!(
@@ -945,11 +1046,32 @@ mod menu_group_tests {
             6,
             "the Plan Views submenu should hold 6 commands"
         );
-        let immediate_children = direct.len() + submenus.len(); // commands + submenus
+        let immediate_children = direct.len() + submenus.len();
         assert!(immediate_children <= 16, "Views and Sheets must stay within its 16-child limit");
     }
 
-    /// The twelve direct (3-part) children of `Views and Sheets` are exactly the
+    #[test]
+    fn views_and_sheets_level_holds_thirteen_commands_and_the_plan_views_submenu() {
+        let specs = crate::cmd::command_specs();
+        let direct: Vec<_> = specs.iter().filter(|c| c.menu.len() == 3 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").collect();
+        let submenus: std::collections::HashSet<&'static str> =
+            specs.iter().filter(|c| c.menu.len() == 4 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").map(|c| c.menu[2]).collect();
+        assert_eq!(direct.len(), 13, "the Views and Sheets level should hold 13 commands");
+        assert_eq!(submenus.len(), 1, "the Views and Sheets level should hold one submenu");
+        assert!(submenus.contains("Plan Views"), "that one submenu should be Plan Views");
+        assert_eq!(
+            specs
+                .iter()
+                .filter(|c| { c.menu.len() == 4 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets" && c.menu[2] == "Plan Views" })
+                .count(),
+            6,
+            "the Plan Views submenu should hold 6 commands"
+        );
+        let immediate_children = direct.len() + submenus.len();
+        assert!(immediate_children <= 16, "Views and Sheets must stay within its 16-child limit");
+    }
+
+    /// The thirteen direct (3-part) children of `Views and Sheets` are exactly the
     /// commands the spec names for that group.
     #[test]
     fn views_and_sheets_direct_children_are_the_twelve_named_commands() {
@@ -969,11 +1091,38 @@ mod menu_group_tests {
             "List Sheets",
             "Open Sheet",
             "Sheet Set",
+            "Project Information",
         ]
         .iter()
         .copied()
         .collect();
-        assert_eq!(actual, expected, "the twelve Views and Sheets commands must be exactly these");
+        assert_eq!(actual, expected, "the thirteen direct children include the project information command");
+    }
+
+    #[test]
+    fn views_and_sheets_direct_children_are_the_thirteen_named_commands() {
+        let specs = crate::cmd::command_specs();
+        let actual: std::collections::HashSet<&'static str> =
+            specs.iter().filter(|c| c.menu.len() == 3 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").map(|c| c.menu[2]).collect();
+        let expected: std::collections::HashSet<&'static str> = [
+            "Elevation",
+            "Section",
+            "Delete View",
+            "View Sheet",
+            "3D View",
+            "Walkthrough",
+            "Sheet",
+            "Edit Sheet",
+            "Delete Sheet",
+            "List Sheets",
+            "Open Sheet",
+            "Sheet Set",
+            "Project Information",
+        ]
+        .iter()
+        .copied()
+        .collect();
+        assert_eq!(actual, expected, "the thirteen Views and Sheets commands must be exactly these");
     }
 
     /// The camera commands in view.rs take no `.menu` call and must stay out of the
