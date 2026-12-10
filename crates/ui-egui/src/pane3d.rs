@@ -4075,12 +4075,7 @@ mod tests {
         assert!(!pane.sky_and_ground(), "a named backdrop keeps its own background");
         pane.view.look.backdrop = None;
 
-        pane.site = Some(cadcraft_doc::arch::SiteLocation {
-            latitude: 70.65,
-            longitude: 0.0,
-            true_north: 0.0,
-            ..Default::default(),
-        });
+        pane.site = Some(cadcraft_doc::arch::SiteLocation { latitude: 70.65, longitude: 0.0, true_north: 0.0, ..Default::default() });
         pane.sun_date = "2026-12-21".into();
         pane.sun_time = "12:00".into();
         assert!(!pane.sky_and_ground(), "a sun below the horizon keeps the plain background");
