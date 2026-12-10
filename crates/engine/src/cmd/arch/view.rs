@@ -846,10 +846,12 @@ mod tests {
 
         // Enter too early and a second click on the first stay at the prompt; Escape saves nothing.
         s.start("camera").unwrap();
-        assert!(s.input(Input::Enter).is_err());
+        let asks = |s: &Session| s.current_prompt().map(|p| p.message);
+        s.input(Input::Enter).unwrap();
+        assert_eq!(asks(&s).as_deref(), Some("Specify where the camera stands"));
         s.input(Input::Point(Vec2::new(1.0, 1.0))).unwrap();
-        assert!(s.input(Input::Point(Vec2::new(1.0, 1.0))).is_err());
-        assert!(s.current_prompt().is_some());
+        s.input(Input::Point(Vec2::new(1.0, 1.0))).unwrap();
+        assert_eq!(asks(&s).as_deref(), Some("Specify what the camera looks at"));
         s.input(Input::Cancel).unwrap();
         assert!(s.current_prompt().is_none());
         assert_eq!(cam_count(&s), 0);
