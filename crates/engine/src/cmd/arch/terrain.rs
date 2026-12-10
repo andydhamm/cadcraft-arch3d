@@ -3,17 +3,26 @@
 use serde_json::{Value, json};
 
 use cadcraft_doc::arch::{ElevationLine, Terrain};
-use cadcraft_geom::{Vec2, Vec3};
+use cadcraft_geom::{PolyVertex, Vec2, Vec3};
 
+use crate::cmd::helpers::lwpoly;
 use crate::cmd::{CommandSpec, bad, bool_or, point_value};
-use crate::{Result, Session};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
+use crate::{EngineError, Result, Session};
+
+/// How far (m) the TERRAIN tool's automatic perimeter lies outside the building, unless `Margin`
+/// says otherwise.
+const DEFAULT_MARGIN: f64 = 10.0;
+/// The largest margin (m) the tool takes.
+const MAX_MARGIN: f64 = 10_000.0;
 
 /// Command specs.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("terrain", "Terrain", run_terrain)
             .menu(&["Architecture", "Site and Terrain", "Terrain"])
-            .params("{boundary: [[x,y],...], elevation?, points?: [[x,y,z],...], lines?: [{points: [[x,y],...], elevation, closed?}], csv?: path, csvText?: text, subtractReference?: bool, contours?: [minor, major], pad?: bool, padMargin?}"),
+            .params("{boundary: [[x,y],...], elevation?, points?: [[x,y,z],...], lines?: [{points: [[x,y],...], elevation, closed?}], csv?: path, csvText?: text, subtractReference?: bool, contours?: [minor, major], pad?: bool, padMargin?}")
+            .interactive(|_| Ok(Box::new(TerrainM::default()))),
         CommandSpec::new("terrain.delete", "Delete Terrain", run_delete).menu(&["Architecture", "Site and Terrain", "Delete Terrain"]),
     ]
 }
@@ -222,6 +231,172 @@ fn run_terrain(s: &mut Session, params: &Value) -> Result<Value> {
     )
 }
 
+/// The value the TERRAIN tool is waiting to have typed.
+#[derive(Clone, Copy)]
+enum Ask {
+    Margin,
+    Elevation,
+}
+
+/// The interactive TERRAIN tool: Enter at once makes a flat terrain around the building (its
+/// bounds grown by `Margin`); clicked points draw the perimeter instead, closed on the first
+/// point, with `Close` or with Enter. `Elevation` sets the terrain's height. It finishes through
+/// the `terrain` command.
+#[derive(Default)]
+struct TerrainM {
+    points: Vec<Vec2>,
+    margin: Option<f64>,
+    elevation: Option<f64>,
+    asking: Option<Ask>,
+}
+
+/// An engine refusal as a re-prompt message (no `invalid parameters for …` lead).
+fn retry(e: EngineError) -> EngineError {
+    match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    }
+}
+
+/// The building's wall bounds grown by `margin`, counter-clockwise; `None` without walls.
+fn building_perimeter(s: &Session, margin: f64) -> Option<Vec<Vec2>> {
+    let b = s.doc().ok()?.arch.bounds();
+    if b.is_empty() {
+        return None;
+    }
+    let min = b.min - Vec2::new(margin, margin);
+    let max = b.max + Vec2::new(margin, margin);
+    Some(vec![min, Vec2::new(max.x, min.y), max, Vec2::new(min.x, max.y)])
+}
+
+impl TerrainM {
+    fn finish(&self, s: &mut Session) -> Result<Step> {
+        let ring = if self.points.is_empty() {
+            building_perimeter(s, self.margin.unwrap_or(DEFAULT_MARGIN))
+                .ok_or_else(|| EngineError::Other("There is no building yet: click the terrain perimeter (three or more points).".into()))?
+        } else if self.points.len() < 3 {
+            return Err(EngineError::Other("A perimeter needs at least three points.".into()));
+        } else {
+            self.points.clone()
+        };
+        let mut params = json!({"boundary": ring.iter().map(|p| json!([p.x, p.y])).collect::<Vec<_>>()});
+        if let Some(z) = self.elevation {
+            params["elevation"] = json!(z);
+        }
+        s.execute("terrain", &params).map_err(retry)?;
+        Ok(Step::Done)
+    }
+
+    fn point(&mut self, s: &mut Session, p: Vec2) -> Result<Step> {
+        if !p.is_finite() {
+            return Ok(Step::Continue);
+        }
+        let reach = s.pixel_size() * s.settings.pickbox.max(1.0) * 1.5;
+        if self.points.len() >= 3 && self.points.first().is_some_and(|first| first.dist(p) <= reach) {
+            return self.finish(s);
+        }
+        if self.points.last().is_some_and(|last| last.dist(p) <= 1e-9) {
+            return Ok(Step::Continue);
+        }
+        if self.points.len() >= cadcraft_doc::arch::MAX_RING_POINTS {
+            return Err(EngineError::Other("The perimeter can take no more points: press Enter to finish.".into()));
+        }
+        self.points.push(p);
+        Ok(Step::Continue)
+    }
+
+    fn value(&mut self, ask: Ask, text: &str) -> Result<Step> {
+        let v = crate::units::parse_distance(text.trim()).filter(|v| v.is_finite());
+        match ask {
+            Ask::Margin => match v.filter(|m| (0.0..=MAX_MARGIN).contains(m)) {
+                Some(m) => self.margin = Some(m),
+                None => return Err(EngineError::Other(format!("Enter a margin from 0 to {MAX_MARGIN} metres."))),
+            },
+            Ask::Elevation => match v {
+                Some(z) => self.elevation = Some(z),
+                None => return Err(EngineError::Other("Enter an elevation in metres.".into())),
+            },
+        }
+        self.asking = None;
+        Ok(Step::Continue)
+    }
+}
+
+impl Interactive for TerrainM {
+    fn name(&self) -> &'static str {
+        "terrain"
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        match self.asking {
+            Some(Ask::Margin) => {
+                return Prompt::new("Specify margin around the building in metres", Accept::NUMBER)
+                    .default(format!("{}", self.margin.unwrap_or(DEFAULT_MARGIN)));
+            }
+            Some(Ask::Elevation) => {
+                let current = self.elevation.or_else(|| s.doc().ok()?.arch.terrain.as_ref().map(|t| t.default_elevation));
+                return Prompt::new("Specify terrain elevation in metres", Accept::NUMBER).default(format!("{}", current.unwrap_or(0.0)));
+            }
+            None => {}
+        }
+        match self.points.last() {
+            None => Prompt::new("Specify first perimeter point, or press Enter for flat terrain around the building", Accept::POINT)
+                .kw(&["Margin", "Elevation"]),
+            Some(last) => {
+                let keywords: &[&str] = if self.points.len() >= 3 { &["Close", "Undo", "Elevation"] } else { &["Undo", "Elevation"] };
+                Prompt::new("Specify next perimeter point", Accept::POINT).kw(keywords).base(*last)
+            }
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        if let Some(ask) = self.asking {
+            return match i {
+                Input::Cancel => Ok(Step::Cancel),
+                Input::Enter => {
+                    self.asking = None;
+                    Ok(Step::Continue)
+                }
+                Input::Text(t) | Input::Keyword(t) => self.value(ask, &t),
+                _ => Ok(Step::Continue),
+            };
+        }
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Point(p) => self.point(s, p),
+            Input::Enter => self.finish(s),
+            Input::Text(t) | Input::Keyword(t) => {
+                if t.trim().is_empty() {
+                    return self.finish(s);
+                }
+                match self.prompt(s).match_keyword(&t).as_deref() {
+                    Some("Margin") => self.asking = Some(Ask::Margin),
+                    Some("Elevation") => self.asking = Some(Ask::Elevation),
+                    Some("Undo") => {
+                        self.points.pop();
+                    }
+                    Some("Close") => return self.finish(s),
+                    _ => return Err(EngineError::Other("Click a perimeter point, choose an option, or press Enter.".into())),
+                }
+                Ok(Step::Continue)
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
+
+    fn preview(&self, s: &Session, cursor: Vec2) -> Vec<cadcraft_doc::EntityKind> {
+        let ring = if self.points.is_empty() {
+            let Some(ring) = building_perimeter(s, self.margin.unwrap_or(DEFAULT_MARGIN)) else { return Vec::new() };
+            ring
+        } else {
+            let mut ring = self.points.clone();
+            ring.push(cursor);
+            ring
+        };
+        vec![lwpoly(ring.into_iter().map(PolyVertex::new).collect(), true)]
+    }
+}
+
 fn run_delete(s: &mut Session, _params: &Value) -> Result<Value> {
     let cmd = "terrain.delete";
     let has_terrain = s.doc()?.arch.terrain.is_some();
@@ -239,6 +414,85 @@ mod tests {
     use super::*;
     use cadcraft_doc::arch::{ModifierKind, TerrainModifier};
     use cadcraft_geom::Vec2;
+
+    fn house() -> Session {
+        let mut s = Session::new();
+        s.execute(
+            "wall",
+            &json!({"points": [[8.0, 5.0], [16.0, 5.0], [16.0, 13.0], [8.0, 13.0]], "closed": true, "thickness": 0.2, "exterior": true}),
+        )
+        .unwrap();
+        s
+    }
+
+    fn assert_grown_from_building(s: &Session, margin: f64) {
+        let d = s.doc().unwrap();
+        let building = d.arch.bounds();
+        let t = d.arch.terrain.as_ref().unwrap();
+        let ring = cadcraft_geom::Bounds2::from_points(t.boundary.iter().copied());
+        assert!(ring.min.near(building.min - Vec2::new(margin, margin), 1e-9));
+        assert!(ring.max.near(building.max + Vec2::new(margin, margin), 1e-9));
+        assert!(t.points.is_empty() && t.lines.is_empty());
+    }
+
+    #[test]
+    fn terrain_tool_enter_makes_a_flat_terrain_around_the_building() {
+        let mut s = house();
+        assert!(s.execute("terrain", &json!({})).is_err());
+        s.start("terrain").unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert_grown_from_building(&s, DEFAULT_MARGIN);
+
+        // With no building, Enter re-prompts and writes nothing.
+        let mut s = Session::new();
+        s.start("terrain").unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_some());
+        assert!(s.doc().unwrap().arch.terrain.is_none());
+    }
+
+    #[test]
+    fn terrain_tool_takes_a_clicked_perimeter() {
+        let corners = [Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0), Vec2::new(40.0, 30.0)];
+        // Closed on the first point, and closed with Enter.
+        for close in [Input::Point(corners[0]), Input::Enter] {
+            let mut s = Session::new();
+            s.start("terrain").unwrap();
+            for p in corners {
+                s.input(Input::Point(p)).unwrap();
+            }
+            s.input(close).unwrap();
+            assert!(s.current_prompt().is_none());
+            assert_eq!(s.doc().unwrap().arch.terrain.as_ref().unwrap().boundary, corners.to_vec());
+        }
+        // Too few points re-prompts; Escape leaves nothing behind.
+        let mut s = house();
+        s.start("terrain").unwrap();
+        s.input(Input::Point(corners[0])).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_some());
+        assert!(s.doc().unwrap().arch.terrain.is_none());
+        s.input(Input::Cancel).unwrap();
+        assert!(s.doc().unwrap().arch.terrain.is_none());
+    }
+
+    #[test]
+    fn terrain_tool_keywords_set_margin_and_elevation() {
+        let mut s = house();
+        s.start("terrain").unwrap();
+        s.input(Input::Keyword("Margin".into())).unwrap();
+        let asking = s.current_prompt().unwrap().message;
+        s.input(Input::Text("-1".into())).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, asking, "a bad margin asks again");
+        s.input(Input::Text("3".into())).unwrap();
+        s.input(Input::Keyword("Elevation".into())).unwrap();
+        s.input(Input::Text("-1.5".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert_grown_from_building(&s, 3.0);
+        let elevation = s.doc().unwrap().arch.terrain.as_ref().unwrap().default_elevation;
+        assert!((elevation + 1.5).abs() < 1e-9);
+    }
 
     #[test]
     fn terrain_command_builds_from_points_and_lines() {
