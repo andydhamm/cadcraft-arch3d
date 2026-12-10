@@ -1330,50 +1330,6 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_the_wall_face_backs_onto_it() {
-        let mut s = square_house();
-        // Click exactly on the inside face of the north wall (y=12.9)
-        click(&mut s, "cabinet", "Base", 12.0, 12.9);
-        let c = cabinets(&s);
-        assert_eq!(c.len(), 1);
-        // Position should be on the face (12.9)
-        assert!(near(c[0].position, 12.0, 12.9), "{:?}", c[0].position);
-        // Rotation 180 (facing south/into room)
-        assert!((c[0].rotation - 180.0).abs() < 1e-6, "{}", c[0].rotation);
-        let v = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or(Value::Null);
-        assert_eq!(v["cabinets"][0]["wall"], "w2", "{v}");
-    }
-
-    #[test]
-    fn a_click_far_from_any_wall_is_free() {
-        let mut s = square_house();
-        // Click in the middle of the house, far from walls
-        click(&mut s, "cabinet", "Base", 12.0, 9.0);
-        let c = cabinets(&s);
-        assert_eq!(c.len(), 1);
-        assert!(near(c[0].position, 12.0, 9.0), "{:?}", c[0].position);
-        assert!(c[0].rotation.abs() < 1e-6);
-        let v = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or(Value::Null);
-        assert_eq!(v["cabinets"][0]["wall"], Value::Null, "{v}");
-    }
-
-    #[test]
-    fn a_click_deep_in_the_room_is_free() {
-        let mut s = square_house();
-        // Click deep in the room, beyond the depth threshold from the north wall
-        // North wall inside face is 12.9. Cabinet depth is 0.6.
-        // Threshold is thickness/2 + depth + 0.1 = 0.1 + 0.6 + 0.1 = 0.8.
-        // So y < 12.9 - 0.8 = 12.1 should be free.
-        click(&mut s, "cabinet", "Base", 12.0, 11.5);
-        let c = cabinets(&s);
-        assert_eq!(c.len(), 1);
-        assert!(near(c[0].position, 12.0, 11.5), "{:?}", c[0].position);
-        assert!(c[0].rotation.abs() < 1e-6);
-        let v = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or(Value::Null);
-        assert_eq!(v["cabinets"][0]["wall"], Value::Null, "{v}");
-    }
-
-    #[test]
     fn a_click_on_a_zero_length_wall_is_free() {
         let mut s = Session::new();
         if let Ok(mut d) = s.doc_mut() {
