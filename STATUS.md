@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 10:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 11:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 25 of 25: Every tool works with the mouse — 42 of 54 segments merged · 0 of 7 acceptance checks**
 
@@ -35,7 +35,7 @@ Updated 2026-12-10 10:45 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 18.5 h so far · expected done Dec 10 14:21–Dec 11 00:28 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 18.8 h so far · expected done Dec 10 14:36–Dec 11 00:43 UTC |
 
 ## Phase 25 segments
 
@@ -58,6 +58,7 @@ Updated 2026-12-10 10:45 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 10 10:55 | `harden-p25-tool-tray` | refused | 15,747 pass | darwin-ws3 |
 | Dec 10 10:16 | `p25-guide-readme` | merged | 15,720 pass | claude-sonnet-b |
 | Dec 10 09:59 | `p25-view3d-sky-and-ground` | merged | 15,720 pass | claude-sonnet-b |
 | Dec 10 09:39 | `p25-tool-archdetect` | merged | 15,716 pass | claude-sonnet-d |
@@ -69,7 +70,6 @@ Updated 2026-12-10 10:45 UTC. This page and the card in the README are regenerat
 | Dec 10 08:16 | `p25-prompt-keywords-are-widgets` | merged | 15,689 pass | tturbo-mac |
 | Dec 10 08:16 | `p25-tool-look` | merged | 15,689 pass | tturbo-mac |
 | Dec 10 08:16 | `p25-tool-drive-dimension-planview` | merged | 15,689 pass | claude-sonnet-b |
-| Dec 10 08:16 | `p25-tool-camera` | merged | 15,689 pass | claude-sonnet-a |
 
 ## Seats active in the last hour
 
