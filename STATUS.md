@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 00:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 00:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 25 of 25: Every tool works with the mouse — 12 of 53 segments merged · 0 of 7 acceptance checks**
 
@@ -35,11 +35,11 @@ Updated 2026-12-10 00:00 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 7.7 h so far · expected done Dec 10 21:10–Dec 11 23:02 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 8.0 h so far · expected done Dec 10 22:07–Dec 12 00:49 UTC |
 
 ## Phase 25 segments
 
-30 queued, 12 merged, 4 working, 4 gate, 3 merging
+30 queued, 12 merged, 5 working, 3 merging, 3 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -47,12 +47,12 @@ Updated 2026-12-10 00:00 UTC. This page and the card in the README are regenerat
 | `p25-tool-room-moldings` | Room Moldings works from a click in a room | working | claude-sonnet-a |
 | `p25-tool-outlet-switch` | Outlet and Switch place a device at each click on a wall | merging | claude-sonnet-c |
 | `p25-tool-lightfixture` | Light Fixture places a light at each click | merging | claude-sonnet-d |
-| `p25-tool-connection` | Connection wires a clicked switch to clicked lights | working | mai-flash-b |
+| `p25-tool-connection` | Connection wires a clicked switch to clicked lights | gate | mai-flash-b |
 | `p25-tool-outlets-auto` | Auto Outlets works from a click in a room | merging | claude-sonnet-b |
 | `p25-tool-site` | Site Location works from a click | gate | mai-flash |
 | `p25-tool-terrain` | Terrain works from a click | working | claude-sonnet-d |
-| `p25-tool-terrain-queries` | Contours and Cut and Fill run from a click | gate | claude-sonnet-b |
-| `p25-tool-plant` | Plant places a plant at each click | gate | bonsai-ws5 |
+| `p25-tool-terrain-queries` | Contours and Cut and Fill run from a click | working | claude-sonnet-b |
+| `p25-tool-plant` | Plant places a plant at each click | working | bonsai-ws5 |
 | `p25-project-information` | Project Information sets the name and date the title block shows | gate | mai-flash-esc |
 
 ## Recent merges
@@ -76,18 +76,18 @@ Updated 2026-12-10 00:00 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1586 |
-| bonsai-b | bonsai2-27b | agent | 1521 |
+| bonsai-a | bonsai2-27b | agent | 1587 |
+| bonsai-b | bonsai2-27b | gate | 1522 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | agent | 222 |
-| claude-sonnet-b | sonnet | gate | 223 |
+| claude-sonnet-b | sonnet | agent | 224 |
 | claude-sonnet-c | sonnet | agent | 151 |
 | claude-sonnet-d | sonnet | agent | 157 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1595 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1596 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 153 |
-| mai-flash-b | mai-code-1.1-flash | agent | 111 |
+| mai-flash-b | mai-code-1.1-flash | gate | 111 |
 | mai-flash-esc | mai-code-1.1-flash | gate | 188 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1416 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 832 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1417 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 833 |
