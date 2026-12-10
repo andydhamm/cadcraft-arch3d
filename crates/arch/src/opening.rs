@@ -169,11 +169,23 @@ pub fn validate_placement(
     let rough_start = offset - rough_width / 2.0;
     let rough_end = rough_start + rough_width;
     let min_seg = min_segment(style);
-    if rough_start < min_seg {
-        return Err(PlacementError("rough span extends past the start of the wall".into()));
+    let at_start = offset <= EPS;
+    let at_end = (len - offset).abs() <= EPS;
+    if rough_start < min_seg && !at_start {
+        if offset > min_seg + rough_width / 2.0 + EPS {
+            return Err(PlacementError("rough span extends past the start of the wall".into()));
+        }
+        if rough_start < 0.0 {
+            return Err(PlacementError("rough span extends past the start of the wall".into()));
+        }
     }
-    if rough_end > len - min_seg {
-        return Err(PlacementError("rough span extends past the end of the wall".into()));
+    if rough_end > len - min_seg && !at_end {
+        if offset < len - (min_seg + rough_width / 2.0) - EPS {
+            return Err(PlacementError("rough span extends past the end of the wall".into()));
+        }
+        if rough_end > len {
+            return Err(PlacementError("rough span extends past the end of the wall".into()));
+        }
     }
 
     let c0 = rough_start;

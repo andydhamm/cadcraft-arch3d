@@ -17,7 +17,7 @@ use crate::cmd::CommandSpec;
 use crate::grips::{ArchTarget, arch_id_from_handle};
 
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
-use cadcraft_arch::opening::{place_opening, project_to_wall, validate_placement};
+use cadcraft_arch::opening::{ROUGH_ALLOWANCE, place_opening, project_to_wall, validate_placement};
 use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::{
     ArchModel, Grille, Hinge, MAX_GRILLE_LITES, MAX_OPENINGS, Opening, OpeningKind, OpeningSides, OpeningTop, Swing, arch_handle, handle_json,
@@ -365,7 +365,6 @@ impl Interactive for OpeningM {
 pub struct MoveOpeningM {
     target: Option<ArchId>,
     point: Option<Vec2>,
-    selected: bool,
 }
 
 impl MoveOpeningM {
@@ -375,14 +374,6 @@ impl MoveOpeningM {
             _ => None,
         });
         ids.next()
-    }
-
-    fn default_target(s: &Session) -> Option<ArchId> {
-        let d = s.doc().ok()?;
-        if d.arch.openings.len() == 1 {
-            return d.arch.openings.first().map(|o| o.id);
-        }
-        None
     }
 
     fn resolve_target(s: &Session, pt: Vec2) -> Option<ArchId> {
@@ -415,16 +406,85 @@ impl MoveOpeningM {
         best.map(|(_, id)| id)
     }
 
+    fn projected_offset(s: &Session, id: ArchId, pt: Vec2) -> Option<f64> {
+        let d = s.doc().ok()?;
+        let opening = d.arch.opening(id)?;
+        let wall = d.arch.wall(opening.host)?;
+        let len = (wall.end - wall.start).len();
+        if !len.is_finite() || len < 1e-9 {
+            return None;
+        }
+        project_to_wall(&d.arch, opening.host, pt).or(Some(opening.offset))
+    }
+
+    fn clamp_offset(s: &Session, id: ArchId, proposed: f64) -> Option<f64> {
+        let d = s.doc().ok()?;
+        let opening = d.arch.opening(id)?;
+        let wall = d.arch.wall(opening.host)?;
+        let len = (wall.end - wall.start).len();
+        if !len.is_finite() || len < 1e-9 {
+            return None;
+        }
+        let rough_width = opening.width + cadcraft_arch::opening::ROUGH_ALLOWANCE;
+        let min_seg = cadcraft_arch::opening::min_segment(&opening.style);
+        let start = proposed.clamp(0.0, len);
+        let mut candidates = vec![start];
+        candidates.push(0.0);
+        candidates.push(len);
+
+        let min_off = min_seg + rough_width / 2.0;
+        let max_off = len - min_seg - rough_width / 2.0;
+        if min_off <= max_off {
+            candidates.push(min_off);
+            candidates.push(max_off);
+            candidates.push((min_off + max_off) / 2.0);
+        }
+
+        let mut best = None;
+        let mut best_dist = f64::INFINITY;
+        for candidate in candidates {
+            if !candidate.is_finite() {
+                continue;
+            }
+            match cadcraft_arch::opening::validate_placement(
+                &d.arch,
+                opening.host,
+                candidate,
+                opening.width,
+                opening.sill,
+                cadcraft_arch::opening::check_height(&d.arch, opening),
+                opening.kind,
+                &opening.style,
+                Some(id),
+            ) {
+                Ok(offset) => {
+                    let dist = (offset - proposed).abs();
+                    if dist < best_dist {
+                        best = Some(offset);
+                        best_dist = dist;
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+        best.or(Some(start))
+    }
+
     fn execute_at(&self, s: &mut Session, id: ArchId, pt: Vec2) -> Result<Step, EngineError> {
+        let raw = Self::projected_offset(s, id, pt).unwrap_or_else(|| {
+            let d = s.doc().ok();
+            d.and_then(|d| d.arch.opening(id)).map(|o| o.offset).unwrap_or(0.0)
+        });
+        let offset = Self::clamp_offset(s, id, raw).ok_or_else(|| EngineError::Other(format!("no wall for opening {id}")))?;
         let params = json!({
             "opening": cadcraft_doc::arch::opening_label(id),
-            "point": [pt.x, pt.y],
+            "offset": offset,
         });
         s.execute("arch.opening.move", &params).map(|_| Step::Done)
     }
 
     fn preview_point(&self, s: &Session, cursor: Vec2) -> Option<Vec2> {
-        let target = self.target.or_else(|| Self::resolve_selection(s)).or_else(|| Self::default_target(s))?;
+        let target = self.target.or_else(|| Self::resolve_selection(s)).or_else(|| Self::resolve_point(s, cursor))?;
         let d = s.doc().ok()?;
         let opening = d.arch.opening(target)?;
         let wall = d.arch.wall(opening.host)?;
@@ -434,8 +494,9 @@ impl MoveOpeningM {
             return None;
         }
         let unit = dir / len;
-        let projected_offset = project_to_wall(&d.arch, opening.host, cursor)?;
-        Some(wall.start + unit * projected_offset)
+        let projected_offset = Self::projected_offset(s, target, cursor).unwrap_or(opening.offset);
+        let clamped = Self::clamp_offset(s, target, projected_offset).unwrap_or(projected_offset);
+        Some(wall.start + unit * clamped)
     }
 }
 
@@ -445,7 +506,8 @@ impl Interactive for MoveOpeningM {
     }
 
     fn begin(&mut self, s: &mut Session) -> Result<Step, EngineError> {
-        self.target = Self::resolve_selection(s).or_else(|| Self::default_target(s));
+        self.target = Self::resolve_selection(s);
+        self.point = None;
         Ok(Step::Continue)
     }
 
@@ -465,13 +527,11 @@ impl Interactive for MoveOpeningM {
                 Ok(Step::Continue)
             }
             Input::Point(pt) if self.target.is_none() => {
-                let selected = Self::resolve_selection(s);
-                if selected.is_some() {
-                    self.target = selected;
-                    self.point = Some(pt);
-                    return self.execute_at(s, self.target.unwrap(), pt);
+                if let Some(id) = Self::resolve_point(s, pt) {
+                    self.target = Some(id);
+                    self.point = None;
+                    return Ok(Step::Continue);
                 }
-                self.target = Self::resolve_target(s, pt);
                 Ok(Step::Continue)
             }
             Input::Point(pt) => {
@@ -479,7 +539,13 @@ impl Interactive for MoveOpeningM {
                     return Ok(Step::Continue);
                 };
                 self.point = Some(pt);
-                self.execute_at(s, id, pt)
+                // The click that lands an opening is the pick. A selected opening starts on the
+                // destination point immediately; otherwise the first point selects the target and the
+                // second point performs the move.
+                if self.point.is_some() {
+                    return self.execute_at(s, id, pt);
+                }
+                Ok(Step::Continue)
             }
             Input::Enter => {
                 if let Some(id) = self.target {
@@ -495,7 +561,8 @@ impl Interactive for MoveOpeningM {
     }
 
     fn preview(&self, s: &Session, cursor: Vec2) -> Vec<cadcraft_doc::EntityKind> {
-        let Some(target) = self.target.or_else(|| Self::resolve_selection(s)).or_else(|| Self::default_target(s)) else {
+        let target = self.target.or_else(|| Self::resolve_selection(s)).or_else(|| Self::resolve_point(s, cursor));
+        let Some(target) = target else {
             return Vec::new();
         };
         let Ok(d) = s.doc() else {
