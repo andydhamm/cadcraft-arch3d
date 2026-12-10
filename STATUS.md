@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-10 15:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 15:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 25 of 25: Every tool works with the mouse — 53 of 54 segments merged · 1 of 7 acceptance checks**
+**Phase 25 of 25: Every tool works with the mouse — 54 of 55 segments merged · 2 of 7 acceptance checks**
 
-15,738 workspace tests passing at the last merge · 1730 segments merged in all · 0 of 15 seats working
+15,742 workspace tests passing at the last merge · 1731 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -35,20 +35,21 @@ Updated 2026-12-10 15:00 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 1 / 7 | 22.8 h so far · expected done Dec 10 15:17–Dec 10 23:04 UTC |
+| 25 | Every tool works with the mouse | building | 2 / 7 | 23.0 h so far · expected done Dec 10 15:31–Dec 10 21:31 UTC |
 
 ## Phase 25 segments
 
-53 merged, 1 merging
+54 merged, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p25-guide-gap-rule` | The guide test allows a gap only for the left-out list | merging | claude-sonnet-d |
+| `p25f-cabinet-click-backs-onto-wall` | A Cabinet or Fixture clicked near a wall stands against that wall, facing the room | working | claude-sonnet-b |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 10 15:01 | `p25-guide-gap-rule` | merged | 15,742 pass | claude-sonnet-d |
 | Dec 10 14:43 | `p25-view3d-panel-rows` | merged | 15,738 pass | claude-sonnet-c |
 | Dec 10 14:15 | `p25-view3d-panel-rows` | refused | 15,737 pass, 1 fail | claude-sonnet-c |
 | Dec 10 13:51 | `upstream-sync-451f84779` | merged | 15,734 pass | mai-flash |
@@ -60,21 +61,20 @@ Updated 2026-12-10 15:00 UTC. This page and the card in the README are regenerat
 | Dec 10 12:04 | `p25-guide-c-stairs-decks-framing` | merged | 15,724 pass | claude-sonnet-c |
 | Dec 10 12:04 | `p25-guide-b-levels-foundations-roofs` | merged | 15,724 pass | claude-sonnet-b |
 | Dec 10 12:04 | `p25-guide-h-first-plan-detect-workspaces` | merged | 15,724 pass | bonsai-a |
-| Dec 10 11:36 | `p25-move-opening-by-click` | merged | 15,724 pass | claude-sonnet-d |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | idle | 1608 |
-| bonsai-b | bonsai2-27b | idle | 1561 |
+| bonsai-b | bonsai2-27b | agent | 1562 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 231 |
-| claude-sonnet-b | sonnet | idle | 232 |
+| claude-sonnet-b | sonnet | agent | 232 |
 | claude-sonnet-c | sonnet | idle | 159 |
 | claude-sonnet-d | sonnet | idle | 167 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1645 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1648 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 158 |
 | mai-flash-b | mai-code-1.1-flash | idle | 116 |
