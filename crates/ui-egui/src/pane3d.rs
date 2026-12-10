@@ -623,10 +623,26 @@ impl Pane3d {
         } else {
             cadcraft_arch3d::sky::moon_dir(m, &self.view.look.sky.moon)
         };
+        // Build the sky environment whenever the *effective* backdrop is the sky (an explicit
+        // `Backdrop::Sky`, or the implicit default-sky when there is no named backdrop), not just
+        // in the narrow `sky_and_ground()` interactive case. Night is the only hard "off": the
+        // environment is then left untouched for the HDRI, and the Sky checkbox only gates what the
+        // background actually *draws* (the `sky_and_ground` flag), so the env still "follows the
+        // look" and stays attached to the Lighting for IBL.
         if let (look, Ok(sun_dir)) = self.look_and_sun() {
-            let look = self.env_look(&look);
-            self.environment = cadcraft_render3d::environment_for(m, &look, sun_dir);
-            self.environment_for = Some((look, sun_dir));
+            let eff_sky = match backdrop {
+                Some(cadcraft_doc::arch::Backdrop::Sky) => true,
+                None => self.default_sky,
+                _ => false,
+            };
+            if !self.night && eff_sky {
+                let look = self.env_look(&look);
+                self.environment = cadcraft_render3d::environment_for(m, &look, sun_dir);
+                self.environment_for = Some((look, sun_dir));
+            } else {
+                self.environment = None;
+                self.environment_for = None;
+            }
         }
         self.env_built = Some((self.night, self.sun_date.clone(), self.sun_time.clone()));
         self.env_gen = self.env_gen.wrapping_add(1);
@@ -3855,6 +3871,438 @@ mod tests {
         for label in ["Clay", "Technical"] {
             assert!(file.contains(&format!("\t{label}\t")), "uk.tsv missing row for {label}");
         }
+    }
+
+    /// Sky off gives the plain background in ShadedEdges and Clay, not just Shaded: the
+    /// interactive pass must drop the sky+ground environment (not only in Shaded).
+    #[test]
+    fn sky_off_plain_background_in_shaded_edges_and_clay() {
+        for style in [Style3d::ShadedEdges, Style3d::Clay] {
+            let Some((top, bottom)) = default_pose_bands(style, false) else { return };
+            assert!(is_plain(top), "{style:?}: sky-off top {top:?} must be the plain background");
+            assert!(is_plain(bottom), "{style:?}: sky-off bottom {bottom:?} must be the plain background");
+        }
+    }
+
+    /// Degenerate input: an empty model (no walls or any content) must still render the sky
+    /// above and the ground below, when Sky is on and the default look is in effect.
+    #[test]
+    fn sky_and_ground_drawn_with_empty_model() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (320u32, 240u32);
+        let mut empty = cadcraft_doc::ArchModel::default();
+        empty.look.sky.on = true;
+        let mut pane = Pane3d::new();
+        pane.style = Style3d::Shaded;
+        assert!(pane.sync(1, Some(&empty)), "an empty model still builds a (contentless) scene");
+        // A known-good, horizontal pose so the floor is visible and the sky sits above it.
+        pane.full =
+            Some(cadcraft_render3d::camera::FullCamera::new(cadcraft_geom::Vec3::new(3.0, -8.0, 2.0), cadcraft_geom::Vec3::new(3.0, 0.0, 0.0), 60.0));
+        let mut rig = Rig::new(device, queue, size);
+        let cb = callback_for(&pane, size);
+        rig.frame(&cb);
+        let px = rig.pixels();
+        let mean = |from: u32| {
+            let rows = size.1 / 10;
+            let band = &px[(from * size.0 * 4) as usize..((from + rows) * size.0 * 4) as usize];
+            let n = f64::from(rows * size.0);
+            [0, 1, 2].map(|k| band.chunks_exact(4).map(|p| f64::from(p[k])).sum::<f64>() / n)
+        };
+        let (top, bottom) = (mean(0), mean(size.1 - size.1 / 10));
+        assert!(top[2] > top[0] + 8.0, "top {top:?} must stay bluish with no content");
+        assert!(!is_plain(top), "the sky must be drawn even with the empty model");
+        assert!(apart(top, bottom) > 40.0, "ground {bottom:?} must differ from sky {top:?}");
+        assert!(!is_plain(bottom), "the ground must be drawn even with the empty model");
+    }
+
+    /// Invariant: a small camera orbit must not destroy the sky-above/ground-below relationship
+    /// (the re-rendered frame keeps bluish sky on top and a distinct ground below).
+    #[test]
+    fn sky_and_ground_survive_a_small_orbit() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (320u32, 240u32);
+        let mut arch = house();
+        arch.look.sky.on = true;
+        let mut pane = Pane3d::new();
+        pane.style = Style3d::Shaded;
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.0 as f32, size.1 as f32)));
+        assert!(pane.sync(1, Some(&arch)));
+        orbit_by_drag(&mut pane, 15.0, 5.0, 0.01);
+        let mut rig = Rig::new(device, queue, size);
+        let cb = callback_for(&pane, size);
+        rig.frame(&cb);
+        let px = rig.pixels();
+        let mean = |from: u32| {
+            let rows = size.1 / 10;
+            let band = &px[(from * size.0 * 4) as usize..((from + rows) * size.0 * 4) as usize];
+            let n = f64::from(rows * size.0);
+            [0, 1, 2].map(|k| band.chunks_exact(4).map(|p| f64::from(p[k])).sum::<f64>() / n)
+        };
+        let (top, bottom) = (mean(0), mean(size.1 - size.1 / 10));
+        assert!(top[2] > top[0] + 8.0, "after orbit, the top {top:?} must stay bluish");
+        assert!(apart(top, bottom) > 40.0, "after orbit, sky {top:?} and ground {bottom:?} must still differ");
+    }
+
+    /// The sky lightens toward the horizon (spec: "lighter toward the horizon"): the zenith band
+    /// is darker and more blue-dominant than a band lower in the frame. Brightness is used
+    /// because it is robust to any model pixels in the middle band (both lit model and a
+    /// horizon-side sky are brighter than the deep blue zenith).
+    #[test]
+    fn sky_is_lighter_toward_the_horizon() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (320u32, 240u32);
+        let arch = house();
+        let mut pane = Pane3d::new();
+        pane.style = Style3d::Shaded;
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.0 as f32, size.1 as f32)));
+        assert!(pane.sync(1, Some(&arch)));
+        let mut rig = Rig::new(device, queue, size);
+        let cb = callback_for(&pane, size);
+        rig.frame(&cb);
+        let px = rig.pixels();
+        let mean = |row: u32, rows: u32| {
+            let band = &px[(row * size.0 * 4) as usize..((row + rows) * size.0 * 4) as usize];
+            let n = f64::from(rows * size.0);
+            [0, 1, 2].map(|k| band.chunks_exact(4).map(|p| f64::from(p[k])).sum::<f64>() / n)
+        };
+        // The top tenth is the deep-blue zenith. The second band (rows 10–20%) is horizon-side
+        // sky at the auto-fit pose (it lies above the house/ground, which sit lower in the frame),
+        // so it must be *lighter* than the zenith sky — the "lightens toward the horizon" rule.
+        let zenith = mean(0, size.1 / 10);
+        let lower = mean(size.1 / 10, size.1 / 10);
+        let brightness = |c: [f64; 3]| c[0] + c[1] + c[2];
+        assert!(zenith[2] > zenith[0] + 8.0, "zenith {zenith:?} must be blue-dominant");
+        assert!(brightness(zenith) < brightness(lower), "the sky must lighten toward the horizon: zenith {zenith:?} vs lower {lower:?}");
+    }
+
+    /// Hostile input: a NaN site must not break the default sky. The sun computation
+    /// gives up (no sun, no shadows), but the default sky environment is still built,
+    /// so the top must stay bluish sky and the bottom a distinct ground plane.
+    #[test]
+    fn sky_and_ground_with_nan_site() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (320u32, 240u32);
+        let mut arch = cadcraft_doc::ArchModel::default();
+        arch.site = Some(cadcraft_doc::arch::SiteLocation { latitude: f64::NAN, longitude: f64::NAN, true_north: f64::NAN, ..Default::default() });
+        let mut pane = Pane3d::new();
+        pane.style = Style3d::Shaded;
+        pane.full =
+            Some(cadcraft_render3d::camera::FullCamera::new(cadcraft_geom::Vec3::new(3.0, -8.0, 2.0), cadcraft_geom::Vec3::new(3.0, 0.0, 0.0), 60.0));
+        let mut rig = Rig::new(device, queue, size);
+        assert!(pane.sync(1, Some(&arch)), "a NaN site must not break the scene build");
+        let cb = callback_for(&pane, size);
+        rig.frame(&cb);
+        let px = rig.pixels();
+        let mean = |from: u32| {
+            let rows = size.1 / 10;
+            let band = &px[(from * size.0 * 4) as usize..((from + rows) * size.0 * 4) as usize];
+            let n = f64::from(rows * size.0);
+            [0, 1, 2].map(|k| band.chunks_exact(4).map(|p| f64::from(p[k])).sum::<f64>() / n)
+        };
+        let (top, bottom) = (mean(0), mean(size.1 - size.1 / 10));
+        assert!(top[2] > top[0] + 8.0, "top {top:?} must be bluish with a NaN site");
+        assert!(!is_plain(top), "the sky must still be drawn with a NaN site");
+        assert!(apart(top, bottom) > 40.0, "sky {top:?} and ground {bottom:?} must differ with a NaN site");
+        assert!(!is_plain(bottom), "the ground must still be drawn with a NaN site");
+    }
+
+    /// Hostile input: a 10 m wall at a world offset of 1e7 m. The sky/ground are a
+    /// view-based environment, not a mesh at the scene's position, so the bands must
+    /// be unchanged from the origin: bluish sky above, distinct ground below.
+    #[test]
+    fn sky_and_ground_with_huge_coordinates() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (320u32, 240u32);
+        let mut arch = cadcraft_doc::ArchModel::default();
+        arch.push_wall(cadcraft_doc::Wall {
+            start: cadcraft_geom::Vec2::new(1e7, 0.0),
+            end: cadcraft_geom::Vec2::new(1e7 + 10.0, 0.0),
+            thickness: 0.2,
+            height: 2.7,
+            ..Default::default()
+        });
+        let mut pane = Pane3d::new();
+        pane.style = Style3d::Shaded;
+        let cx = 1e7 + 5.0;
+        pane.full =
+            Some(cadcraft_render3d::camera::FullCamera::new(cadcraft_geom::Vec3::new(cx, -8.0, 2.0), cadcraft_geom::Vec3::new(cx, 0.0, 0.0), 60.0));
+        let mut rig = Rig::new(device, queue, size);
+        assert!(pane.sync(1, Some(&arch)), "a 1e7 m wall must build without overflow");
+        let cb = callback_for(&pane, size);
+        rig.frame(&cb);
+        let px = rig.pixels();
+        let mean = |from: u32| {
+            let rows = size.1 / 10;
+            let band = &px[(from * size.0 * 4) as usize..((from + rows) * size.0 * 4) as usize];
+            let n = f64::from(rows * size.0);
+            [0, 1, 2].map(|k| band.chunks_exact(4).map(|p| f64::from(p[k])).sum::<f64>() / n)
+        };
+        let (top, bottom) = (mean(0), mean(size.1 - size.1 / 10));
+        assert!(top[2] > top[0] + 8.0, "top {top:?} must be bluish at a 1e7 m offset");
+        assert!(apart(top, bottom) > 40.0, "sky {top:?} and ground {bottom:?} must differ at a 1e7 m offset");
+    }
+
+    /// Edge case: no content and Sky off. With nothing to draw and no sky/ground
+    /// environment, the whole picture must be the plain background.
+    #[test]
+    fn sky_off_empty_model_is_plain_background() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (320u32, 240u32);
+        let mut arch = cadcraft_doc::ArchModel::default();
+        arch.look.sky.on = false;
+        let mut pane = Pane3d::new();
+        pane.style = Style3d::Shaded;
+        pane.full =
+            Some(cadcraft_render3d::camera::FullCamera::new(cadcraft_geom::Vec3::new(3.0, -8.0, 2.0), cadcraft_geom::Vec3::new(3.0, 0.0, 0.0), 60.0));
+        let mut rig = Rig::new(device, queue, size);
+        assert!(pane.sync(1, Some(&arch)), "an empty model still builds a (contentless) scene");
+        let mut cb = callback_for(&pane, size);
+        cb.lighting = pane.lighting();
+        rig.frame(&cb);
+        let px = rig.pixels();
+        let mean = |from: u32| {
+            let rows = size.1 / 10;
+            let band = &px[(from * size.0 * 4) as usize..((from + rows) * size.0 * 4) as usize];
+            let n = f64::from(rows * size.0);
+            [0, 1, 2].map(|k| band.chunks_exact(4).map(|p| f64::from(p[k])).sum::<f64>() / n)
+        };
+        let (top, bottom) = (mean(0), mean(size.1 - size.1 / 10));
+        assert!(is_plain(top), "Sky off with no content: top {top:?} must be plain background");
+        assert!(is_plain(bottom), "Sky off with no content: bottom {bottom:?} must be plain background");
+        assert!(apart(top, bottom) <= 40.0, "no sky or ground anywhere: {top:?} vs {bottom:?}");
+    }
+
+    /// Hostile input: a wall at 1e7 m with Sky off must still give the plain
+    /// background (no sky, no ground, no overflow from the huge coordinates).
+    #[test]
+    fn sky_off_with_huge_coordinates_is_plain_background() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (320u32, 240u32);
+        let mut arch = cadcraft_doc::ArchModel::default();
+        arch.look.sky.on = false;
+        arch.push_wall(cadcraft_doc::Wall {
+            start: cadcraft_geom::Vec2::new(1e7, 0.0),
+            end: cadcraft_geom::Vec2::new(1e7 + 10.0, 0.0),
+            thickness: 0.2,
+            height: 2.7,
+            ..Default::default()
+        });
+        let mut pane = Pane3d::new();
+        pane.style = Style3d::Shaded;
+        let cx = 1e7 + 5.0;
+        pane.full =
+            Some(cadcraft_render3d::camera::FullCamera::new(cadcraft_geom::Vec3::new(cx, -8.0, 2.0), cadcraft_geom::Vec3::new(cx, 0.0, 0.0), 60.0));
+        let mut rig = Rig::new(device, queue, size);
+        assert!(pane.sync(1, Some(&arch)), "a 1e7 m wall must build without overflow");
+        let mut cb = callback_for(&pane, size);
+        cb.lighting = pane.lighting();
+        rig.frame(&cb);
+        let px = rig.pixels();
+        let mean = |from: u32| {
+            let rows = size.1 / 10;
+            let band = &px[(from * size.0 * 4) as usize..((from + rows) * size.0 * 4) as usize];
+            let n = f64::from(rows * size.0);
+            [0, 1, 2].map(|k| band.chunks_exact(4).map(|p| f64::from(p[k])).sum::<f64>() / n)
+        };
+        let (top, bottom) = (mean(0), mean(size.1 - size.1 / 10));
+        assert!(is_plain(top), "Sky off at 1e7 m: top {top:?} must be plain background");
+        assert!(is_plain(bottom), "Sky off at 1e7 m: bottom {bottom:?} must be plain background");
+        assert!(apart(top, bottom) <= 40.0, "no sky or ground anywhere: {top:?} vs {bottom:?}");
+    }
+
+    /// Hostile input: a NaN site with Sky off must give the plain background
+    /// (no sky, no ground, no NaN leaking into the pixel colours).
+    #[test]
+    fn sky_off_with_nan_site_is_plain_background() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (320u32, 240u32);
+        let mut arch = cadcraft_doc::ArchModel::default();
+        arch.look.sky.on = false;
+        arch.site = Some(cadcraft_doc::arch::SiteLocation { latitude: f64::NAN, longitude: f64::NAN, true_north: f64::NAN, ..Default::default() });
+        let mut pane = Pane3d::new();
+        pane.style = Style3d::Shaded;
+        pane.full =
+            Some(cadcraft_render3d::camera::FullCamera::new(cadcraft_geom::Vec3::new(3.0, -8.0, 2.0), cadcraft_geom::Vec3::new(3.0, 0.0, 0.0), 60.0));
+        let mut rig = Rig::new(device, queue, size);
+        assert!(pane.sync(1, Some(&arch)), "a NaN site must not break the scene build");
+        let mut cb = callback_for(&pane, size);
+        cb.lighting = pane.lighting();
+        rig.frame(&cb);
+        let px = rig.pixels();
+        let mean = |from: u32| {
+            let rows = size.1 / 10;
+            let band = &px[(from * size.0 * 4) as usize..((from + rows) * size.0 * 4) as usize];
+            let n = f64::from(rows * size.0);
+            [0, 1, 2].map(|k| band.chunks_exact(4).map(|p| f64::from(p[k])).sum::<f64>() / n)
+        };
+        let (top, bottom) = (mean(0), mean(size.1 - size.1 / 10));
+        assert!(is_plain(top), "NaN site + sky off: top {top:?} must be plain background");
+        assert!(is_plain(bottom), "NaN site + sky off: bottom {bottom:?} must be plain background");
+        assert!(apart(top, bottom) <= 40.0, "no sky or ground anywhere: {top:?} vs {bottom:?}");
+    }
+
+    /// Round trip: Sky off → on → off with an empty model. Each transition must
+    /// produce the correct background (plain → bluish sky → plain).
+    #[test]
+    fn sky_off_on_roundtrip_stable() {
+        let size = (320u32, 240u32);
+        let frame = |sky: bool| -> Option<([f64; 3], [f64; 3])> {
+            let Some((device, queue)) = test_device() else { return None };
+            let mut arch = cadcraft_doc::ArchModel::default();
+            arch.look.sky.on = sky;
+            let mut pane = Pane3d::new();
+            pane.style = Style3d::Shaded;
+            pane.full = Some(cadcraft_render3d::camera::FullCamera::new(
+                cadcraft_geom::Vec3::new(3.0, -8.0, 2.0),
+                cadcraft_geom::Vec3::new(3.0, 0.0, 0.0),
+                60.0,
+            ));
+            let mut rig = Rig::new(device, queue, size);
+            assert!(pane.sync(1, Some(&arch)), "empty model builds");
+            let mut cb = callback_for(&pane, size);
+            cb.lighting = pane.lighting();
+            rig.frame(&cb);
+            let px = rig.pixels();
+            let mean = |from: u32| {
+                let rows = size.1 / 10;
+                let band = &px[(from * size.0 * 4) as usize..((from + rows) * size.0 * 4) as usize];
+                let n = f64::from(rows * size.0);
+                [0, 1, 2].map(|k| band.chunks_exact(4).map(|p| f64::from(p[k])).sum::<f64>() / n)
+            };
+            Some((mean(0), mean(size.1 - size.1 / 10)))
+        };
+
+        let (off_top, off_bottom) = frame(false).unwrap();
+        assert!(is_plain(off_top), "off: top {off_top:?} must be plain");
+        assert!(is_plain(off_bottom), "off: bottom {off_bottom:?} must be plain");
+        assert!(apart(off_top, off_bottom) <= 40.0, "off: {off_top:?} vs {off_bottom:?}");
+
+        let (on_top, on_bottom) = frame(true).unwrap();
+        assert!(on_top[2] > on_top[0] + 8.0, "on: top {on_top:?} must be bluish");
+        assert!(!is_plain(on_top), "on: sky must not be plain");
+        assert!(apart(on_top, on_bottom) > 40.0, "on: sky {on_top:?} and ground {on_bottom:?} must differ");
+
+        let (off2_top, off2_bottom) = frame(false).unwrap();
+        assert!(is_plain(off2_top), "off (again): top {off2_top:?} must be plain");
+        assert!(apart(off2_top, off2_bottom) <= 40.0, "off (again): {off2_top:?} vs {off2_bottom:?}");
+    }
+
+    /// Invariant for [`Pane3d::sky_and_ground`]: the default sky and ground are the
+    /// interactive picture's background only for a synced default look, in daylight,
+    /// with Sky on, no named backdrop, and a sun above the horizon; every other
+    /// combination is the plain background. The winter-solstice case is a noon at
+    /// 70.65\u{00b0}N, where the sun is below the horizon for the whole day.
+    #[test]
+    fn sky_and_ground_flag_pins_the_default_sky_condition() {
+        let mut pane = Pane3d::new();
+        pane.view.look.sky.on = true;
+        assert!(!pane.sky_and_ground(), "a fresh pane has no synced model, so no default sky");
+        pane.default_sky = true;
+        assert!(pane.sky_and_ground(), "a synced default look in daylight shows the sky");
+
+        pane.night = true;
+        assert!(!pane.sky_and_ground(), "Night keeps its own background");
+        pane.night = false;
+        pane.view.look.sky.on = false;
+        assert!(!pane.sky_and_ground(), "Sky off keeps the plain background");
+        pane.view.look.sky.on = true;
+        pane.view.look.backdrop = Some(cadcraft_doc::arch::Backdrop::Sky);
+        assert!(!pane.sky_and_ground(), "a named backdrop keeps its own background");
+        pane.view.look.backdrop = None;
+
+        pane.site = Some(cadcraft_doc::arch::SiteLocation { latitude: 70.65, longitude: 0.0, true_north: 0.0, ..Default::default() });
+        pane.sun_date = "2026-12-21".into();
+        pane.sun_time = "12:00".into();
+        assert!(!pane.sky_and_ground(), "a sun below the horizon keeps the plain background");
+
+        pane.sun_date = "2026-06-21".into();
+        assert!(pane.sky_and_ground(), "a sun above the horizon shows the sky and ground");
+    }
+
+    /// Sky off gives the plain background in every style, not only Shaded,
+    /// Shaded Edges and Clay: the flag is style-independent in the render options.
+    #[test]
+    fn sky_off_gives_plain_background_in_all_styles() {
+        for style in Style3d::ALL {
+            let Some((top, bottom)) = default_pose_bands(style, false) else { return };
+            assert!(is_plain(top), "{style:?}: sky-off top {top:?} must be the plain background");
+            assert!(is_plain(bottom), "{style:?}: sky-off bottom {bottom:?} must be the plain background");
+            assert!(apart(top, bottom) <= 40.0, "{style:?}: no sky or ground anywhere: {top:?} vs {bottom:?}");
+        }
+    }
+
+    /// Round trip: two frames of the empty model at the same pose are pixel
+    /// identical, the first draw paints the sky/ground and the second only
+    /// re-blits the same offscreen colour target. The empty model is the edge
+    /// case where there is no mesh to anchor the frame, so the bands must come
+    /// from the view-based environment alone.
+    #[test]
+    fn sky_and_ground_round_trip_stable_with_empty_model() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (320u32, 240u32);
+        let mut empty = cadcraft_doc::ArchModel::default();
+        empty.look.sky.on = true;
+        let mut pane = Pane3d::new();
+        pane.style = Style3d::Shaded;
+        assert!(pane.sync(1, Some(&empty)), "an empty model still builds a (contentless) scene");
+        pane.full =
+            Some(cadcraft_render3d::camera::FullCamera::new(cadcraft_geom::Vec3::new(3.0, -8.0, 2.0), cadcraft_geom::Vec3::new(3.0, 0.0, 0.0), 60.0));
+        let mut rig = Rig::new(device, queue, size);
+        let px1 = {
+            rig.frame(&callback_for(&pane, size));
+            rig.pixels()
+        };
+        let px2 = {
+            rig.frame(&callback_for(&pane, size));
+            rig.pixels()
+        };
+        assert_eq!(px1, px2, "two frames of the empty scene are identical");
+        assert_eq!(rig.res().draws, 1, "the second frame only re-blits");
+        let mean = |from: u32| {
+            let rows = size.1 / 10;
+            let band = &px1[(from * size.0 * 4) as usize..((from + rows) * size.0 * 4) as usize];
+            let n = f64::from(rows * size.0);
+            [0, 1, 2].map(|k| band.chunks_exact(4).map(|p| f64::from(p[k])).sum::<f64>() / n)
+        };
+        let (top, bottom) = (mean(0), mean(size.1 - size.1 / 10));
+        assert!(top[2] > top[0] + 8.0, "top {top:?} must be bluish with the empty model");
+        assert!(apart(top, bottom) > 40.0, "sky {top:?} and ground {bottom:?} must differ");
+    }
+
+    /// Round trip: two frames of the same model at the same revision must be pixel
+    /// identical. The scene is not rebuilt, and the second frame only re-blits the
+    /// same offscreen colour target.
+    #[test]
+    fn sky_and_ground_round_trip_is_stable() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (320u32, 240u32);
+        let mut arch = house();
+        arch.look.sky.on = true;
+        let mut pane = Pane3d::new();
+        pane.style = Style3d::Shaded;
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.0 as f32, size.1 as f32)));
+        assert!(pane.sync(1, Some(&arch)), "first build");
+        assert!(!pane.sync(1, Some(&arch)), "same revision must not rebuild");
+        let mut rig = Rig::new(device, queue, size);
+        let px1 = {
+            rig.frame(&callback_for(&pane, size));
+            rig.pixels()
+        };
+        let px2 = {
+            rig.frame(&callback_for(&pane, size));
+            rig.pixels()
+        };
+        assert_eq!(px1, px2, "two frames of the same scene are identical");
+        assert_eq!(rig.res().draws, 1, "the second frame only re-blits");
+        let mean = |from: u32| {
+            let rows = size.1 / 10;
+            let band = &px1[(from * size.0 * 4) as usize..((from + rows) * size.0 * 4) as usize];
+            let n = f64::from(rows * size.0);
+            [0, 1, 2].map(|k| band.chunks_exact(4).map(|p| f64::from(p[k])).sum::<f64>() / n)
+        };
+        let (top, bottom) = (mean(0), mean(size.1 - size.1 / 10));
+        assert!(top[2] > top[0] + 8.0, "top {top:?} must be bluish");
+        assert!(apart(top, bottom) > 40.0, "sky {top:?} and ground {bottom:?} must differ");
     }
 
     fn full_of(pane: &Pane3d) -> cadcraft_render3d::camera::FullCamera {
