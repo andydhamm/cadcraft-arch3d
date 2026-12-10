@@ -593,7 +593,7 @@ mod tests {
         for c in controls {
             assert!(c["label"].is_string(), "each control has a label: {c}");
             let rect = c["rect"].as_array().expect("each control has a rect");
-            assert_eq!(rect.len(), 4, "rect has 4 numbers: {rect}");
+            assert_eq!(rect.len(), 4, "rect has 4 numbers: {:?}", rect);
         }
     }
 
