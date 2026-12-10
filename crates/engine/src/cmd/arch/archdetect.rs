@@ -117,6 +117,7 @@ fn keep_selected(reply: &mut Value, selected: &BTreeSet<String>) {
 }
 
 /// Which candidates an accept takes.
+#[derive(Debug)]
 enum Accept {
     /// Every candidate at or above `minConfidence`.
     All,
