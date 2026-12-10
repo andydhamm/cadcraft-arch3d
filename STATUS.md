@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-10 17:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 17:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: Phase 26**
 
-15,746 workspace tests passing at the last merge · 1732 segments merged in all · 0 of 15 seats working
+15,756 workspace tests passing at the last merge · 1733 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -36,7 +36,7 @@ Updated 2026-12-10 17:15 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | Phase 26 | done | — | — |
+| 26 | Phase 26 | pending | — |  · expected done Dec 10 22:59–Dec 24 00:22 UTC |
 
 ## Phase 26 segments
 
@@ -47,6 +47,7 @@ none yet
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 10 17:18 | `harden-p25-view3d-panel-rows` | merged | 15,756 pass | bonsai-b |
 | Dec 10 16:04 | `p25f-cabinet-click-backs-onto-wall` | merged | 15,746 pass | claude-sonnet-b |
 | Dec 10 15:01 | `p25-guide-gap-rule` | merged | 15,742 pass | claude-sonnet-d |
 | Dec 10 14:43 | `p25-view3d-panel-rows` | merged | 15,738 pass | claude-sonnet-c |
@@ -58,14 +59,13 @@ none yet
 | Dec 10 12:31 | `p25-guide-e-electrical-and-light` | merged | 15,724 pass | claude-sonnet-a |
 | Dec 10 12:31 | `p25-guide-f-site-and-plants` | merged | 15,724 pass | bonsai-a |
 | Dec 10 12:04 | `p25-guide-c-stairs-decks-framing` | merged | 15,724 pass | claude-sonnet-c |
-| Dec 10 12:04 | `p25-guide-b-levels-foundations-roofs` | merged | 15,724 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1610 |
-| bonsai-b | bonsai2-27b | gate | 1564 |
+| bonsai-a | bonsai2-27b | agent | 1612 |
+| bonsai-b | bonsai2-27b | agent | 1565 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 231 |
@@ -78,4 +78,4 @@ none yet
 | mai-flash-b | mai-code-1.1-flash | idle | 116 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 193 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1446 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 863 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 864 |
