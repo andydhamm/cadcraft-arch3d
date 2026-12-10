@@ -836,4 +836,93 @@ mod tests {
         let new_area = r["area"].as_f64().unwrap();
         assert!((new_area - original_area).abs() > 1e-9, "moving a vertex changes the area");
     }
+
+    #[test]
+    fn countertop_tool_refuses_cabinet_with_custom_countertop() {
+        let mut s = kitchen();
+        // Create a custom countertop over the first two cabinets.
+        s.execute(
+            "countertop",
+            &json!({"polygon": [[12.0, 12.8], [13.8, 12.8], [13.8, 13.4], [12.0, 13.4]], "elevation": 0.914, "thickness": 0.038}),
+        )
+        .unwrap();
+        let before = s.doc().unwrap().clone();
+        s.start("countertop").unwrap();
+        click(&mut s, 12.0, 12.6);
+        assert!(running(&s), "the tool stays at its prompt");
+        assert_eq!(*s.doc().unwrap(), before);
+        s.input(Input::Cancel).unwrap();
+        assert!(!running(&s));
+    }
+
+    #[test]
+    fn countertop_tool_invalid_thickness_reprompts() {
+        let mut s = kitchen();
+        let before = s.doc().unwrap().clone();
+        s.start("countertop").unwrap();
+        click(&mut s, 12.0, 12.6);
+        word(&mut s, "Thickness");
+        typed(&mut s, "abc");
+        assert!(running(&s), "the tool stays at its prompt");
+        assert_eq!(*s.doc().unwrap(), before);
+        s.input(Input::Cancel).unwrap();
+        assert!(!running(&s));
+    }
+
+    #[test]
+    fn countertop_tool_thickness_zero_reprompts() {
+        let mut s = kitchen();
+        let before = s.doc().unwrap().clone();
+        s.start("countertop").unwrap();
+        click(&mut s, 12.0, 12.6);
+        word(&mut s, "Thickness");
+        typed(&mut s, "0");
+        assert!(running(&s), "the tool stays at its prompt");
+        assert_eq!(*s.doc().unwrap(), before);
+        s.input(Input::Cancel).unwrap();
+        assert!(!running(&s));
+    }
+
+    #[test]
+    fn countertop_tool_overhang_too_large_reprompts() {
+        let mut s = kitchen();
+        let before = s.doc().unwrap().clone();
+        s.start("countertop").unwrap();
+        click(&mut s, 12.0, 12.6);
+        word(&mut s, "Overhang");
+        typed(&mut s, "2");
+        assert!(running(&s), "the tool stays at its prompt");
+        assert_eq!(*s.doc().unwrap(), before);
+        s.input(Input::Cancel).unwrap();
+        assert!(!running(&s));
+    }
+
+    #[test]
+    fn countertop_tool_invalid_material_reprompts() {
+        let mut s = kitchen();
+        let before = s.doc().unwrap().clone();
+        s.start("countertop").unwrap();
+        click(&mut s, 12.0, 12.6);
+        word(&mut s, "Material");
+        typed(&mut s, "not a material");
+        assert!(running(&s), "the tool stays at its prompt");
+        assert_eq!(*s.doc().unwrap(), before);
+        s.input(Input::Cancel).unwrap();
+        assert!(!running(&s));
+    }
+
+    #[test]
+    fn countertop_tool_clicks_middle_cabinet_of_run() {
+        let mut s = kitchen();
+        let n = undo_len(&s);
+        s.start("countertop").unwrap();
+        // Click cabinet 1 (at x=12.9), the middle of the two-cabinet run.
+        click(&mut s, 12.9, 12.6);
+        s.input(Input::Enter).unwrap();
+        assert!(!running(&s));
+        let ct = s.doc().unwrap().arch.countertops.clone();
+        assert_eq!(ct.len(), 1);
+        assert_eq!(ct[0].cabinets, vec![ArchId(0), ArchId(1)], "the run, not just the clicked cabinet");
+        assert_eq!(undo_len(&s), n + 1);
+    }
 }
