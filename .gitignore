@@ -17,3 +17,8 @@
 /craft-i18n
 /craft-fonts
 __pycache__/
+
+# Build output and scratch files that segment rounds once committed at the root (removed at phase 25 close)
+/target-*
+/tmp_*
+/*.patch
