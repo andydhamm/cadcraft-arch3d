@@ -33,7 +33,7 @@
     {"run": "arch.inspect", "params": {"electrical": true, "lights": true}},
     {"expect": {"at": "/reply/electrical", "len": 3}},
     {"expect": {"at": "/reply/lights", "len": 1}},
-    {"label": "Connection", "index": 1, "say": "Click **Connection** to wire the switch to the light."},
+    {"label": "Connection", "say": "Click **Connection** to wire the switch to the light."},
     {"plan": [8.1, 10.5], "say": "Click the switch on the west wall."},
     {"plan": [12.0, 9.0], "say": "Click the ceiling light, the light the switch will work."},
     {"key": "Enter", "say": "Press **Enter** to make the connection."},
