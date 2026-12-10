@@ -618,7 +618,9 @@ fn clicked_wall(doc: &Drawing, pt: Vec2, depth: f64) -> Option<(ArchId, f64, f64
             let length = w.start.dist(w.end);
             let t = (pt - w.start).dot(dir);
             let from_face = (pt - w.start).dot(dir.perp()) - w.thickness / 2.0;
-            ((0.0..=length).contains(&t) && (-0.05..=depth + 0.1).contains(&from_face)).then_some((from_face, w.id, t, length))
+            // Ignore clicks exactly on the wall face to avoid ambiguity at corners
+            let on_face = from_face.abs() < 0.01;
+            ((0.0..=length).contains(&t) && !on_face && (-0.05..=depth + 0.1).contains(&from_face)).then_some((from_face, w.id, t, length))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, id, t, length)| (id, t, length))
