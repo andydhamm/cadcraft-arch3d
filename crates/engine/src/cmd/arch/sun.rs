@@ -62,37 +62,46 @@ impl SunM {
         (self.date.clone().unwrap_or_else(current_date), self.time.clone().unwrap_or_else(current_time))
     }
 
-    fn apply(&mut self, s: &mut Session, date: String, time: String) -> Result<Step, EngineError> {
+    /// Apply the sun date/time at `s`; return true on success. On refusal the values are
+    /// not stored, `self.asking` is left as the caller last set it, and the caller decides
+    /// whether to re-prompt the sub-prompt or stay at the main prompt.
+    fn apply(&mut self, s: &mut Session, date: String, time: String) -> bool {
         let params = match s.doc().ok().and_then(|d| d.arch.site.as_ref().map(|site| site.latitude)) {
             Some(lat) => json!({ "lat": lat, "date": date, "time": time }),
             None => json!({ "date": date, "time": time }),
         };
-        self.date = Some(date.clone());
-        self.time = Some(time.clone());
-        self.asking = None;
         match s.execute("sun", &params) {
-            Ok(_) => Ok(Step::Continue),
+            Ok(_) => {
+                self.date = Some(date);
+                self.time = Some(time);
+                self.asking = None;
+                true
+            }
             Err(e) => {
                 s.echo(refusal_message(&e));
-                Ok(Step::Continue)
+                false
             }
         }
     }
 
-    fn save_named(&mut self, s: &mut Session, name: &str) -> Result<Step, EngineError> {
+    /// Save the current sun as a named sun angle; return true on success. On refusal the
+    /// values are not changed and `self.asking` is left as the caller last set it.
+    fn save_named(&mut self, s: &mut Session, name: &str) -> bool {
         let (date, time) = self.current_date_time();
         let name = name.trim();
         if name.is_empty() {
             s.echo("A name is required for the saved sun angle.");
-            return Ok(Step::Continue);
+            return false;
         }
         let params = json!({ "name": name, "date": date, "time": time });
-        self.asking = None;
         match s.execute("sunangle", &params) {
-            Ok(_) => Ok(Step::Continue),
+            Ok(_) => {
+                self.asking = None;
+                true
+            }
             Err(e) => {
                 s.echo(refusal_message(&e));
-                Ok(Step::Continue)
+                false
             }
         }
     }
@@ -127,24 +136,41 @@ impl Interactive for SunM {
             Input::Enter => Ok(Step::Done),
             Input::Keyword(k) | Input::Text(k) => {
                 let word = k.trim();
-                if self.asking.is_some() {
-                    match self.asking.take() {
-                        Some(SunAsk::Date) => {
+                if let Some(ask) = self.asking.take() {
+                    match ask {
+                        SunAsk::Date => {
                             if word.is_empty() {
+                                // Empty reply: keep the sub-prompt in place and re-ask, so the
+                                // caller does not drop back to the main prompt.
+                                self.asking = Some(SunAsk::Date);
                                 return Ok(Step::Continue);
                             }
                             let (_, time) = self.current_date_time();
-                            return self.apply(s, word.to_string(), time);
+                            if !self.apply(s, word.to_string(), time) {
+                                // Refused: keep the Date sub-prompt so the user can retry.
+                                self.asking = Some(SunAsk::Date);
+                            }
+                            return Ok(Step::Continue);
                         }
-                        Some(SunAsk::Time) => {
+                        SunAsk::Time => {
                             if word.is_empty() {
+                                self.asking = Some(SunAsk::Time);
                                 return Ok(Step::Continue);
                             }
                             let (date, _) = self.current_date_time();
-                            return self.apply(s, date, word.to_string());
+                            if !self.apply(s, date, word.to_string()) {
+                                // Refused: keep the Time sub-prompt so the user can retry.
+                                self.asking = Some(SunAsk::Time);
+                            }
+                            return Ok(Step::Continue);
                         }
-                        Some(SunAsk::Name) => return self.save_named(s, word),
-                        None => unreachable!(),
+                        SunAsk::Name => {
+                            if !self.save_named(s, word) {
+                                // Refused: keep the Name sub-prompt so the user can retry.
+                                self.asking = Some(SunAsk::Name);
+                            }
+                            return Ok(Step::Continue);
+                        }
                     }
                 }
                 let lower = word.to_ascii_lowercase();
@@ -160,19 +186,23 @@ impl Interactive for SunM {
                     "now" => {
                         let date = current_date();
                         let time = current_time();
-                        self.apply(s, date, time)
+                        let _ = self.apply(s, date, time);
+                        Ok(Step::Continue)
                     }
                     "summersolstice" => {
                         let date = format!("{}-06-21", Local::now().format("%Y"));
-                        self.apply(s, date, "solar-noon".to_string())
+                        let _ = self.apply(s, date, "solar-noon".to_string());
+                        Ok(Step::Continue)
                     }
                     "wintersolstice" => {
                         let date = format!("{}-12-21", Local::now().format("%Y"));
-                        self.apply(s, date, "solar-noon".to_string())
+                        let _ = self.apply(s, date, "solar-noon".to_string());
+                        Ok(Step::Continue)
                     }
                     "noon" => {
                         let (date, _) = self.current_date_time();
-                        self.apply(s, date, "solar-noon".to_string())
+                        let _ = self.apply(s, date, "solar-noon".to_string());
+                        Ok(Step::Continue)
                     }
                     "save" => {
                         self.asking = Some(SunAsk::Name);
@@ -436,5 +466,229 @@ mod tests {
         s.execute("site", &json!({ "latitude": 51.05 })).unwrap();
         let r = s.execute("sun", &json!({ "date": "2026-06-21", "time": "solar-noon" })).unwrap();
         assert_eq!(r["trueNorth"], json!(0.0));
+    }
+
+    // Hostile/edge: an empty (or whitespace) reply to a sub-prompt must re-ask the same
+    // sub-prompt instead of dropping back to the main "Current sun" prompt (contract:
+    // "the tool stays at the prompt").
+    #[test]
+    fn sun_tool_empty_text_in_date_prompt_stays_at_date_prompt() {
+        let mut s = Session::new();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("Date".into())).unwrap();
+        assert!(s.current_prompt().unwrap().message.contains("Specify date"));
+        s.input(Input::Text("".into())).unwrap();
+        assert!(
+            s.running.is_some() && s.current_prompt().unwrap().message.contains("Specify date"),
+            "empty date reply must re-ask 'Specify date', got {:?}",
+            s.current_prompt().map(|p| p.message.clone())
+        );
+    }
+
+    #[test]
+    fn sun_tool_empty_text_in_time_prompt_stays_at_time_prompt() {
+        let mut s = Session::new();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("Time".into())).unwrap();
+        assert!(s.current_prompt().unwrap().message.contains("Specify time"));
+        s.input(Input::Text("   ".into())).unwrap();
+        assert!(
+            s.running.is_some() && s.current_prompt().unwrap().message.contains("Specify time"),
+            "empty time reply must re-ask 'Specify time', got {:?}",
+            s.current_prompt().map(|p| p.message.clone())
+        );
+    }
+
+    // Hostile/edge: a blank or whitespace-only saved sun angle name is refused; no angle is
+    // stored and the tool stays alive at the prompt, ending cleanly on Enter.
+    #[test]
+    fn sun_tool_save_with_blank_name_is_refused_and_no_angle() {
+        let mut s = Session::new();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("Save".into())).unwrap();
+        assert!(s.current_prompt().unwrap().message.contains("sun angle name"));
+        s.input(Input::Text("   ".into())).unwrap();
+        assert!(s.running.is_some(), "blank name must not end the tool");
+        let v: Value = s.execute("sunangle", &json!({ "list": true })).unwrap();
+        let names: Vec<String> = v["sunAngles"]
+            .as_array()
+            .expect("sunAngles should be an array")
+            .iter()
+            .map(|x| x["name"].as_str().map(str::to_owned).unwrap_or_default())
+            .collect();
+        assert!(names.is_empty(), "blank name must not store a sun angle: {names:?}");
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+    }
+
+    // Hostile: an unknown keyword is ignored (not treated as text, not ending the tool) and
+    // leaves the main prompt with its declared keywords intact.
+    #[test]
+    fn sun_tool_unknown_keyword_stays_at_main_prompt() {
+        let mut s = Session::new();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("NotARealOption".into())).unwrap();
+        let p = s.current_prompt().unwrap();
+        assert!(p.message.contains("Current sun"), "unknown keyword lost the main prompt: {}", p.message);
+        assert!(p.keywords.iter().any(|k| k == "Save"), "main prompt still offers Save");
+    }
+
+    // Degenerate: no site on the drawing. `Now` has no latitude to pass, so `sun` refuses;
+    // the tool echoes, stays at the prompt, stores nothing, and ends on Enter.
+    #[test]
+    fn sun_tool_now_without_site_stays_at_prompt() {
+        let mut s = Session::new();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("Now".into())).unwrap();
+        assert!(s.running.is_some(), "Now without a site must keep the tool running");
+        assert!(s.current_prompt().is_some(), "tool must re-prompt after the refusal");
+        let v: Value = s.execute("sunangle", &json!({ "list": true })).unwrap();
+        assert!(v["sunAngles"].as_array().map_or(true, |a| a.is_empty()), "Now without a site must not store a sun angle");
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+    }
+
+    /// A keyword typed while the Time sub-prompt is active is consumed as *text* for that
+    /// sub-prompt, not as a switch to another sub-prompt. Pressing `Date` in the Time
+    /// sub-prompt must treat "Date" as the time value (which the `sun` command refuses
+    /// as invalid), echo the refusal, and leave the tool running at the Time sub-prompt.
+    #[test]
+    fn sun_tool_time_subprompt_treats_keyword_as_text() {
+        let mut s = Session::new();
+        let mut d = s.doc_mut().unwrap();
+        d.arch.site = Some(cadcraft_doc::arch::site::SiteLocation { latitude: 51.05, ..cadcraft_doc::arch::site::SiteLocation::default() });
+        d.touch_arch();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("Time".into())).unwrap();
+        assert!(s.current_prompt().unwrap().message.contains("Specify time"));
+        s.input(Input::Keyword("Date".into())).unwrap();
+        assert!(
+            s.running.is_some() && s.current_prompt().unwrap().message.contains("Specify time"),
+            "Date keyword in the Time sub-prompt must re-ask Time after the refusal, got {:?}",
+            s.current_prompt().map(|p| p.message.clone())
+        );
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+    }
+
+    /// After a successful date and time entry through the sub-prompts, the main prompt
+    /// reports the updated values (round trip: stored state feeds the prompt text).
+    #[test]
+    fn sun_tool_date_time_roundtrip_shows_updated_prompt() {
+        let mut s = Session::new();
+        let mut d = s.doc_mut().unwrap();
+        d.arch.site = Some(cadcraft_doc::arch::site::SiteLocation { latitude: 51.05, ..cadcraft_doc::arch::site::SiteLocation::default() });
+        d.touch_arch();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("Date".into())).unwrap();
+        s.input(Input::Text("2024-01-15".into())).unwrap();
+        s.input(Input::Keyword("Time".into())).unwrap();
+        s.input(Input::Text("08:30".into())).unwrap();
+        let p = s.current_prompt().unwrap();
+        assert!(p.message.contains("2024-01-15"), "prompt should show the new date");
+        assert!(p.message.contains("08:30"), "prompt should show the new time");
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+    }
+
+    /// Free text entered in the main sun prompt is ignored (not treated as a keyword,
+    /// not applied as a date/time), and the prompt keeps its declared keywords.
+    #[test]
+    fn sun_tool_main_prompt_text_ignored_and_keywords_intact() {
+        let mut s = Session::new();
+        s.start("sun").unwrap();
+        s.input(Input::Text("some random text".into())).unwrap();
+        let p = s.current_prompt().unwrap();
+        assert!(p.message.contains("Current sun"), "free text must not change the prompt");
+        assert!(p.keywords.iter().any(|k| k == "Save"), "Save keyword must remain");
+        assert!(p.keywords.iter().any(|k| k == "Date"), "Date keyword must remain");
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+    }
+
+    /// Enter with no inputs ends the tool and leaves no trace: no sun angles, no changed
+    /// document revision, no prompt state.
+    #[test]
+    fn sun_tool_enter_immediately_ends_with_no_side_effects() {
+        let mut s = Session::new();
+        let before = s.doc().unwrap().arch_revision;
+        s.start("sun").unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none(), "Enter must end the tool");
+        assert!(s.current_prompt().is_none(), "prompt must be gone after Enter");
+        assert_eq!(s.doc().unwrap().arch_revision, before, "document must be untouched");
+        let v: Value = s.execute("sunangle", &json!({ "list": true })).unwrap();
+        assert!(v["sunAngles"].as_array().map_or(true, |a| a.is_empty()), "no angles should be created");
+    }
+
+    /// A keyword typed while a sub-prompt is active is consumed as *text* for that
+    /// sub-prompt, not as a switch to another sub-prompt. Pressing `Time` in the Date
+    /// sub-prompt must treat "Time" as the date value (which the `sun` command refuses
+    /// as invalid), echo the refusal, and leave the tool running at the Date sub-prompt.
+    #[test]
+    fn sun_tool_keyword_in_subprompt_is_treated_as_text() {
+        let mut s = Session::new();
+        let mut d = s.doc_mut().unwrap();
+        d.arch.site = Some(cadcraft_doc::arch::site::SiteLocation { latitude: 51.05, ..cadcraft_doc::arch::site::SiteLocation::default() });
+        d.touch_arch();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("Date".into())).unwrap();
+        assert!(s.current_prompt().unwrap().message.contains("Specify date"));
+        s.input(Input::Keyword("Time".into())).unwrap();
+        assert!(
+            s.running.is_some() && s.current_prompt().unwrap().message.contains("Specify date"),
+            "Time keyword in the Date sub-prompt must re-ask Date after the refusal, got {:?}",
+            s.current_prompt().map(|p| p.message.clone())
+        );
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+    }
+
+    /// Saving a sun angle whose name already exists is refused by `sunangle`; the tool
+    /// echoes the refusal, keeps running, and the list still holds exactly one copy.
+    #[test]
+    fn sun_tool_save_duplicate_name_leaves_one_angle() {
+        let mut s = Session::new();
+        let mut d = s.doc_mut().unwrap();
+        d.arch.site = Some(cadcraft_doc::arch::site::SiteLocation { latitude: 51.05, ..cadcraft_doc::arch::site::SiteLocation::default() });
+        d.touch_arch();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("Now".into())).unwrap();
+        s.input(Input::Keyword("Save".into())).unwrap();
+        s.input(Input::Text("Test".into())).unwrap();
+        // Second save with the same name:
+        s.input(Input::Keyword("Now".into())).unwrap();
+        s.input(Input::Keyword("Save".into())).unwrap();
+        s.input(Input::Text("Test".into())).unwrap();
+        assert!(s.running.is_some(), "tool must still be running after the duplicate is refused");
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+        let v: Value = s.execute("sunangle", &json!({ "list": true })).unwrap();
+        let names: Vec<String> = v["sunAngles"]
+            .as_array()
+            .expect("sunAngles should be an array")
+            .iter()
+            .map(|x| x["name"].as_str().map(str::to_owned).unwrap_or_default())
+            .collect();
+        assert_eq!(names, vec!["Test".to_string()], "only one Test angle may exist: {:?}", names);
+    }
+
+    /// An invalid date entered through the Date sub-prompt is refused by the `sun`
+    /// command; the tool echoes the refusal, keeps running with no stored state, and
+    /// Enter ends it cleanly.
+    #[test]
+    fn sun_tool_invalid_date_via_subprompt_keeps_running() {
+        let mut s = Session::new();
+        let mut d = s.doc_mut().unwrap();
+        d.arch.site = Some(cadcraft_doc::arch::site::SiteLocation { latitude: 51.05, ..cadcraft_doc::arch::site::SiteLocation::default() });
+        d.touch_arch();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("Date".into())).unwrap();
+        s.input(Input::Text("not-a-valid-date".into())).unwrap();
+        assert!(s.running.is_some(), "tool must still be running after a refused invalid date");
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+        let v: Value = s.execute("sunangle", &json!({ "list": true })).unwrap();
+        assert!(v["sunAngles"].as_array().map_or(true, |a| a.is_empty()), "no angles may be created from a refused date");
     }
 }
