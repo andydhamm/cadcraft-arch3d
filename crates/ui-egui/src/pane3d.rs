@@ -6273,8 +6273,8 @@ mod tests {
         h.run();
         h.get_by_label("Two").click();
         h.run();
-        assert_eq!(pane.saved_cameras, saved_before, "the picker must not reorder or change saved cameras");
-        assert_eq!(pane.loaded_camera, loaded_before, "the picker must not change loaded_camera without a sync");
+        assert_eq!(h.state().saved_cameras, saved_before, "the picker must not reorder or change saved cameras");
+        assert_eq!(h.state().loaded_camera, loaded_before, "the picker must not change loaded_camera without a sync");
         assert_eq!(h.state().look_cmds, vec![("camera", json!({ "use": "Two" }))], "the only effect is a queued camera command");
     }
 
@@ -6907,5 +6907,106 @@ mod tests {
         let (id, params) = &cmds[cmds.len() - 1];
         assert_eq!(*id, "camera", "the command must be `camera`");
         assert_eq!(params["use"].as_str(), Some("Second"), "the command must carry the selected name",);
+    }
+
+    /// The picker stays visible and functional when the scene has no content
+    /// (e.g. after `new`), proving the controls are independent of the scene.
+    #[test]
+    fn camera_picker_still_works_when_scene_empty() {
+        let mut arch = house();
+        arch.cameras.push(cadcraft_doc::arch::Camera3d {
+            name: "Front".into(),
+            kind: cadcraft_doc::arch::CameraKind::Orbit,
+            ..cadcraft_doc::arch::Camera3d::default()
+        });
+        arch.active_camera = Some("Front".into());
+        let mut pane = Pane3d::new();
+        pane.available = true;
+        assert!(pane.sync(1, Some(&arch)));
+        // Clear the scene: the picture area shows the placeholder, but the
+        // controls (and the picker) must remain.
+        pane.scene = None;
+        pane.has_content = false;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 900.0))
+            .with_accessibility_check(false)
+            .build_ui_state(|ui, pane: &mut Pane3d| draw(ui, pane), pane);
+        h.run();
+        assert!(h.query_by_label("Camera").is_some(), "the picker draws even when the scene is empty");
+        h.get_by_label("Camera").click();
+        h.run();
+        assert!(h.query_by_label("Front").is_some(), "the saved camera is selectable with an empty scene");
+    }
+
+    /// A camera name carrying Unicode and hyphens is carried through to the
+    /// `camera {"use": name}` command unmodified: display truncation must not
+    /// leak into the command.
+    #[test]
+    fn camera_picker_unicode_and_hyphen_name_carries_exact_name() {
+        let fancy = "North-Wall 25\u{00b0}".to_string();
+        let mut arch = house();
+        arch.cameras.push(cadcraft_doc::arch::Camera3d {
+            name: "Plain".into(),
+            kind: cadcraft_doc::arch::CameraKind::Orbit,
+            ..cadcraft_doc::arch::Camera3d::default()
+        });
+        arch.cameras.push(cadcraft_doc::arch::Camera3d {
+            name: fancy.clone(),
+            kind: cadcraft_doc::arch::CameraKind::Orbit,
+            ..cadcraft_doc::arch::Camera3d::default()
+        });
+        arch.active_camera = Some("Plain".into());
+        let mut pane = Pane3d::new();
+        pane.available = true;
+        assert!(pane.sync(1, Some(&arch)));
+        assert_eq!(pane.saved_cameras, vec!["Plain".into(), fancy.clone()]);
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 900.0))
+            .with_accessibility_check(false)
+            .build_ui_state(|ui, pane: &mut Pane3d| draw(ui, pane), pane);
+        h.run();
+        h.get_by_label("Camera").click();
+        h.run();
+        h.get_by_label(&fancy).click();
+        h.run();
+        let cmds = &h.state().look_cmds;
+        assert!(!cmds.is_empty(), "selecting the fancy-named camera must queue a command");
+        let (id, params) = &cmds[cmds.len() - 1];
+        assert_eq!(*id, "camera");
+        assert_eq!(params["use"].as_str(), Some(fancy.as_str()), "the command must carry the exact name: {:?}", params["use"]);
+    }
+
+    /// When the active camera is the *last* saved one (not the first — the picker's
+    /// fallback when no camera is active), it must still be shown as the selected
+    /// entry, and selecting it must be a no-op.
+    #[test]
+    fn camera_picker_active_camera_is_last_saved_shows_it_selected() {
+        let mut arch = house();
+        arch.cameras.push(cadcraft_doc::arch::Camera3d {
+            name: "Alpha".into(),
+            kind: cadcraft_doc::arch::CameraKind::Orbit,
+            ..cadcraft_doc::arch::Camera3d::default()
+        });
+        arch.cameras.push(cadcraft_doc::arch::Camera3d {
+            name: "Beta".into(),
+            kind: cadcraft_doc::arch::CameraKind::Orbit,
+            ..cadcraft_doc::arch::Camera3d::default()
+        });
+        arch.active_camera = Some("Beta".into());
+        let mut pane = Pane3d::new();
+        pane.available = true;
+        assert!(pane.sync(1, Some(&arch)));
+        assert_eq!(pane.saved_cameras, vec!["Alpha".into(), "Beta".into()]);
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 900.0))
+            .with_accessibility_check(false)
+            .build_ui_state(|ui, pane: &mut Pane3d| draw(ui, pane), pane);
+        h.run();
+        let before_cmds = h.state().look_cmds.clone();
+        h.get_by_label("Camera").click();
+        h.run();
+        h.get_by_label("Beta").click();
+        h.run();
+        assert_eq!(h.state().look_cmds, before_cmds, "selecting the active (last-saved) camera queues no command");
     }
 }
