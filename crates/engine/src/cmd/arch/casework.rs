@@ -1243,12 +1243,108 @@ mod tests {
     }
 
     #[test]
-    fn a_click_near_a_wall_end_keeps_the_cabinet_on_the_wall() {
-        let mut s = session();
-        click(&mut s, "cabinet", "Base", 0.1, 0.3);
+    fn a_click_on_the_wall_face_backs_onto_it() {
+        let mut s = square_house();
+        // Click exactly on the inside face of the north wall (y=12.9)
+        click(&mut s, "cabinet", "Base", 12.0, 12.9);
         let c = cabinets(&s);
         assert_eq!(c.len(), 1);
-        let half = cabinet_defaults(CabinetKind::Base).width / 2.0;
-        assert!(near(c[0].position, half, 0.1), "{:?}", c[0].position);
+        // Position should be on the face (12.9)
+        assert!(near(c[0].position, 12.0, 12.9), "{:?}", c[0].position);
+        // Rotation 180 (facing south/into room)
+        assert!((c[0].rotation - 180.0).abs() < 1e-6, "{}", c[0].rotation);
+        let v = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or(Value::Null);
+        assert_eq!(v["cabinets"][0]["wall"], "w2", "{v}");
+    }
+
+    #[test]
+    fn a_click_far_from_any_wall_is_free() {
+        let mut s = square_house();
+        // Click in the middle of the house, far from walls
+        click(&mut s, "cabinet", "Base", 12.0, 9.0);
+        let c = cabinets(&s);
+        assert_eq!(c.len(), 1);
+        assert!(near(c[0].position, 12.0, 9.0), "{:?}", c[0].position);
+        assert!(c[0].rotation.abs() < 1e-6);
+        let v = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or(Value::Null);
+        assert_eq!(v["cabinets"][0]["wall"], Value::Null, "{v}");
+    }
+
+    #[test]
+    fn a_click_deep_in_the_room_is_free() {
+        let mut s = square_house();
+        // Click deep in the room, beyond the depth threshold from the north wall
+        // North wall inside face is 12.9. Cabinet depth is 0.6.
+        // Threshold is thickness/2 + depth + 0.1 = 0.1 + 0.6 + 0.1 = 0.8.
+        // So y < 12.9 - 0.8 = 12.1 should be free.
+        click(&mut s, "cabinet", "Base", 12.0, 11.5);
+        let c = cabinets(&s);
+        assert_eq!(c.len(), 1);
+        assert!(near(c[0].position, 12.0, 11.5), "{:?}", c[0].position);
+        assert!(c[0].rotation.abs() < 1e-6);
+        let v = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or(Value::Null);
+        assert_eq!(v["cabinets"][0]["wall"], Value::Null, "{v}");
+    }
+
+    #[test]
+    fn a_click_near_a_wall_end_clamps_offset() {
+        let mut s = square_house();
+        // Click near the left end of the north wall (x=8).
+        // Wall w2 runs from (16,13) to (8,13). Length 8.
+        // Cabinet width 0.6. Half-width 0.3.
+        // Click at x=8.1.
+        // t = (8.1 - 16) * -1 = 7.9? No, w2 start is (16,13), end (8,13).
+        // dir = (-1, 0). t = (click - start).dot(dir) = (8.1-16, 12.8-13).dot(-1,0) = -7.9 * -1 = 7.9.
+        // Wait, w2 is (16,13)->(8,13).
+        // start=(16,13), end=(8,13). dir=(-1,0).
+        // click=(8.1, 12.8).
+        // t = (8.1-16)*-1 + (12.8-13)*0 = 7.9.
+        // length = 8.
+        // offset = 7.9.
+        // clamped to [0.3, 7.7]. 7.9 > 7.7, so offset becomes 7.7.
+        // Position along wall: start + dir * 7.7 = (16,13) + (-1,0)*7.7 = (8.3, 13).
+        // Left face is y=12.9. Position is (8.3, 12.9).
+        click(&mut s, "cabinet", "Base", 8.1, 12.8);
+        let c = cabinets(&s);
+        assert_eq!(c.len(), 1);
+        // Expected x: 16 - 7.7 = 8.3. Expected y: 12.9.
+        assert!(near(c[0].position, 8.3, 12.9), "{:?}", c[0].position);
+        assert!((c[0].rotation - 180.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_click_near_a_wall_start_clamps_offset() {
+        let mut s = square_house();
+        // Click near the right end of the north wall (x=16).
+        // t = (15.9 - 16) * -1 = 0.1.
+        // clamped to [0.3, 7.7]. 0.1 < 0.3, so offset becomes 0.3.
+        // Position: start + dir * 0.3 = (16,13) + (-1,0)*0.3 = (15.7, 13).
+        // Left face y=12.9. Position (15.7, 12.9).
+        click(&mut s, "cabinet", "Base", 15.9, 12.8);
+        let c = cabinets(&s);
+        assert_eq!(c.len(), 1);
+        assert!(near(c[0].position, 15.7, 12.9), "{:?}", c[0].position);
+        assert!((c[0].rotation - 180.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_click_behind_a_wall_is_free() {
+        let mut s = square_house();
+        // Click outside the house, behind the north wall (y > 13.1).
+        // n = (13.2 - 13) * -1? No.
+        // w2 start (16,13), end (8,13). dir (-1,0). perp (0,-1).
+        // left = perp = (0,-1).
+        // n = (click - start).dot(left) = (12, 13.2 - 13).dot(0,-1) = -0.2.
+        // Condition: thickness/2 - 0.05 <= n <= thickness/2 + depth + 0.1
+        // 0.1 - 0.05 <= -0.2 <= 0.1 + 0.6 + 0.1
+        // 0.05 <= -0.2 is false.
+        // So it should be free.
+        click(&mut s, "cabinet", "Base", 12.0, 13.2);
+        let c = cabinets(&s);
+        assert_eq!(c.len(), 1);
+        assert!(near(c[0].position, 12.0, 13.2), "{:?}", c[0].position);
+        assert!(c[0].rotation.abs() < 1e-6);
+        let v = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or(Value::Null);
+        assert_eq!(v["cabinets"][0]["wall"], Value::Null, "{v}");
     }
 }
