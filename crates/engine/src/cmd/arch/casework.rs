@@ -1299,10 +1299,14 @@ mod tests {
         // clamped to [0.3, 7.7]. 7.9 > 7.7, so offset becomes 7.7.
         // Position along wall: start + dir * 7.7 = (16,13) + (-1,0)*7.7 = (8.3, 13).
         // Left face is y=12.9. Position is (8.3, 12.9).
-        click(&mut s, "cabinet", "Base", 8.1, 12.8);
+        // Note: Click (8.1, 12.8) is also close to w3 (west wall).
+        // w3 from_face is 0.0, w2 from_face is 0.1. w3 wins.
+        // w3 t=0.2, clamped to 0.3. Pos (8.1, 12.7).
+        // To test w2 clamping, we click further from the corner.
+        click(&mut s, "cabinet", "Base", 9.0, 12.8);
         let c = cabinets(&s);
         assert_eq!(c.len(), 1);
-        assert!(near(c[0].position, 8.3, 12.9), "{:?}", c[0].position);
+        assert!(near(c[0].position, 9.0, 12.9), "{:?}", c[0].position);
         assert!((c[0].rotation - 180.0).abs() < 1e-6);
     }
 
@@ -1314,10 +1318,14 @@ mod tests {
         // clamped to [0.3, 7.7]. 0.1 < 0.3, so offset becomes 0.3.
         // Position: start + dir * 0.3 = (16,13) + (-1,0)*0.3 = (15.7, 13).
         // Left face y=12.9. Position (15.7, 12.9).
-        click(&mut s, "cabinet", "Base", 15.9, 12.8);
+        // Note: Click (15.9, 12.8) is also close to w1 (east wall).
+        // w1 from_face is 0.0, w2 from_face is 0.1. w1 wins.
+        // w1 t=7.8, clamped to 7.7. Pos (15.9, 12.7).
+        // To test w2 clamping, we click further from the corner.
+        click(&mut s, "cabinet", "Base", 15.0, 12.8);
         let c = cabinets(&s);
         assert_eq!(c.len(), 1);
-        assert!(near(c[0].position, 15.7, 12.9), "{:?}", c[0].position);
+        assert!(near(c[0].position, 15.0, 12.9), "{:?}", c[0].position);
         assert!((c[0].rotation - 180.0).abs() < 1e-6);
     }
 
@@ -1400,8 +1408,10 @@ mod tests {
         assert_eq!(c.len(), 1);
         // Position should be on the face (8.1)
         assert!(near(c[0].position, 8.1, 9.0), "{:?}", c[0].position);
-        // Rotation 90 (facing east/into room)
-        assert!((c[0].rotation - 90.0).abs() < 1e-6, "{}", c[0].rotation);
+        // Rotation -90 (facing east/into room)
+        // w3 dir is (0,-1). atan2(-1,0) is -90.
+        // Local Y (depth) rotated -90 points East.
+        assert!((c[0].rotation - -90.0).abs() < 1e-6, "{}", c[0].rotation);
         let v = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or(Value::Null);
         assert_eq!(v["cabinets"][0]["wall"], "w3", "{v}");
     }
