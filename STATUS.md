@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-10 18:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 19:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: Phase 26**
 
-15,762 workspace tests passing at the last merge · 1734 segments merged in all · 0 of 15 seats working
+15,774 workspace tests passing at the last merge · 1735 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -36,7 +36,7 @@ Updated 2026-12-10 18:45 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | Phase 26 | pending | — |  · expected done Dec 11 00:14–Dec 24 01:37 UTC |
+| 26 | Phase 26 | pending | — |  · expected done Dec 11 00:29–Dec 24 01:52 UTC |
 
 ## Phase 26 segments
 
@@ -47,6 +47,7 @@ none yet
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 10 18:45 | `harden-p25-tool-archdetect` | merged | 15,774 pass | tturbo-mac2 |
 | Dec 10 18:24 | `harden-p25-move-opening-by-click` | merged | 15,762 pass | tturbo-mac |
 | Dec 10 17:18 | `harden-p25-view3d-panel-rows` | merged | 15,756 pass | bonsai-b |
 | Dec 10 16:04 | `p25f-cabinet-click-backs-onto-wall` | merged | 15,746 pass | claude-sonnet-b |
@@ -58,24 +59,23 @@ none yet
 | Dec 10 13:14 | `p25-guide-a-walls-openings-rooms` | merged | 15,724 pass | claude-sonnet-b |
 | Dec 10 12:52 | `p25-guide-g-drawings-and-views` | merged | 15,724 pass | claude-sonnet-d |
 | Dec 10 12:31 | `p25-guide-e-electrical-and-light` | merged | 15,724 pass | claude-sonnet-a |
-| Dec 10 12:31 | `p25-guide-f-site-and-plants` | merged | 15,724 pass | bonsai-a |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1617 |
-| bonsai-b | bonsai2-27b | agent | 1570 |
+| bonsai-a | bonsai2-27b | gate | 1617 |
+| bonsai-b | bonsai2-27b | gate | 1571 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 231 |
 | claude-sonnet-b | sonnet | idle | 233 |
 | claude-sonnet-c | sonnet | idle | 159 |
 | claude-sonnet-d | sonnet | idle | 167 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1661 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1662 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 158 |
 | mai-flash-b | mai-code-1.1-flash | idle | 116 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 193 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1448 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 868 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1450 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 869 |
