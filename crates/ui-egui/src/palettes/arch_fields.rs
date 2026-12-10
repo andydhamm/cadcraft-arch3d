@@ -155,16 +155,24 @@ fn fields<T: Serialize>(obj: &T, specs: &[Spec], command: Option<&'static str>) 
     let stored = serde_json::to_value(obj).unwrap_or(Value::Null);
     specs
         .iter()
-        .map(|&(key, label, src, input)| ArchField { key, label, value: stored.get(src).cloned().unwrap_or(Value::Null), input, command })
+        .map(|(key, label, src, input)| ArchField {
+            key,
+            label,
+            value: stored.get(src).cloned().unwrap_or(Value::Null),
+            input: input.clone(),
+            command,
+        })
         .collect()
 }
 
 /// The floor materials available in the library for a room's floor finish.
 fn floor_materials() -> Vec<String> {
-    cadcraft_engine::library::search(&cadcraft_engine::library::Query { category: Some("floor".to_string()), ..Default::default() })
-        .into_iter()
-        .map(|r| r.name)
-        .collect()
+    use cadcraft_arch::library::{Category, Query, search};
+    let query = Query {
+        text: String::new(),
+        chips: vec![cadcraft_arch::library::Chip { kind: cadcraft_arch::library::ChipKind::Category, value: "floor".into() }],
+    };
+    search(&query).into_iter().map(|r| r.name).collect()
 }
 
 /// The object `h` names in `model` with its own fields, or `None` when `h` is no arch object
@@ -196,7 +204,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         }
 
         // Add Floor finish field for rooms
-        let finish_value = r.floor_finish.as_ref().map(|f| Value::String(f.clone())).unwrap_or(Value::Null);
+        let finish_value = r.floor_finish.as_ref().map(|f| Value::String(f.name.clone())).unwrap_or(Value::Null);
         f.push(ArchField {
             key: "floorFinish",
             label: "Floor finish",

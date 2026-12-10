@@ -1,4 +1,4 @@
-use super::arch_fields::{describe, display, edit_call};
+use super::arch_fields::{Input, describe, display, edit_call};
 use crate::{CadApp, Services};
 use cadcraft_doc::arch::{
     ArchModel, RoofDirective, arch_handle, backsplash_handle, cabinet_handle, countertop_handle, electrical_handle, fixture_handle,
@@ -286,4 +286,69 @@ fn a_selected_foundation_shows_kind_and_depth_fields() {
     let depth_field = obj.fields.iter().find(|f| f.key == "footingDepth").expect("foundation has depth field");
     assert_eq!(depth_field.label, "Depth");
     assert_eq!(depth_field.command, Some("foundation.edit"));
+}
+
+#[test]
+fn a_selected_room_shows_name_and_floor_finish_fields() {
+    let mut s = Session::default();
+    s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+    s.execute("room", &json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9]], "name": "Test Room" })).unwrap();
+
+    let d = s.doc().unwrap();
+    let room_handle = room_handle(d.arch.rooms[0].id);
+    let obj = describe(&d.arch, room_handle).expect("room described");
+
+    assert_eq!(obj.title, "Room");
+
+    let name_field = obj.fields.iter().find(|f| f.key == "name").expect("room has name field");
+    assert_eq!(name_field.label, "Name");
+    assert_eq!(name_field.value, json!("Test Room"));
+    assert_eq!(name_field.command, Some("room"));
+
+    let finish_field = obj.fields.iter().find(|f| f.key == "floorFinish").expect("room has floor finish field");
+    assert_eq!(finish_field.label, "Floor finish");
+    assert_eq!(finish_field.command, Some("material"));
+    assert!(matches!(finish_field.input, Input::ChoiceDynamic(_)));
+}
+
+#[test]
+fn editing_the_room_name_field_renames_the_room() {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+    app.run("room", json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9]], "name": "Old Name" })).unwrap();
+
+    let d = app.session.doc().unwrap();
+    let room_handle = room_handle(d.arch.rooms[0].id);
+    let obj = describe(&d.arch, room_handle).unwrap();
+
+    let (cmd, params) = edit_call(&obj, "name", json!("New Name")).expect("name is editable");
+    assert_eq!(cmd, "room");
+    assert_eq!(params, json!({ "id": obj.id, "name": "New Name" }));
+
+    app.run(cmd, params).unwrap();
+
+    let d = app.session.doc().unwrap();
+    assert_eq!(d.arch.rooms[0].name, "New Name");
+}
+
+#[test]
+fn the_floor_finish_field_lists_library_materials() {
+    let mut s = Session::default();
+    s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+    s.execute("room", &json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9]], "name": "Room" })).unwrap();
+
+    let d = s.doc().unwrap();
+    let room_handle = room_handle(d.arch.rooms[0].id);
+    let obj = describe(&d.arch, room_handle).unwrap();
+
+    let finish_field = obj.fields.iter().find(|f| f.key == "floorFinish").expect("room has floor finish field");
+
+    if let Input::ChoiceDynamic(options) = &finish_field.input {
+        // The library should have some floor materials (e.g. from the sample set)
+        assert!(!options.is_empty(), "floor finish options should not be empty");
+        // Check that they are strings
+        assert!(options.iter().all(|s| !s.is_empty()));
+    } else {
+        panic!("floor finish field should have ChoiceDynamic input");
+    }
 }
