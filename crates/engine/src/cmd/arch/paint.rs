@@ -6,13 +6,14 @@
 //! written, so a refused call changes nothing; a successful one is one undo step. Hostile
 //! parameters are refused, never repaired.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
 use cadcraft_arch::library::{ItemKind, ItemRecord};
 use cadcraft_arch::paint::{Scope, effective_material, finish_fits, select, select_objects, surfaces};
+use cadcraft_arch::room::{room_at, wall_on_level};
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{ArchId, CabinetPart, Finish, FrontStyle, ImageRgba, MaterialRef, Paint, Surface, SymbolMesh, furnishing_label};
+use cadcraft_doc::arch::{ArchId, CabinetPart, Finish, FrontStyle, ImageRgba, MaterialRef, Paint, Side, Surface, SymbolMesh, furnishing_label};
 use serde_json::{Map, Value, json};
 
 use crate::cmd::{CommandSpec, bad};
@@ -500,16 +501,17 @@ impl Interactive for PaintM {
     }
 }
 
-/// The interactive Material Painter: picks a material (keyword or text) then clicks walls to paint.
+/// The interactive Material Painter: asks for a material (keyword or text), then paints the
+/// surface under each plan click, or the surface key typed in (how a 3D pick arrives), until
+/// Enter. `Material` asks for another material.
 struct PaintMaterialTool {
     material: Option<String>,
     scope: &'static str,
-    last_error: Option<String>,
 }
 
 impl Default for PaintMaterialTool {
     fn default() -> Self {
-        Self { material: None, scope: "component", last_error: None }
+        Self { material: None, scope: "component" }
     }
 }
 
@@ -521,6 +523,13 @@ impl PaintMaterialTool {
         match MaterialRef::parse(&p.material)? {
             MaterialRef::Item(id) => matches!(kind_of(&id), Some(ItemKind::Material | ItemKind::Finish)).then_some(p.material),
             _ => Some(p.material),
+        }
+    }
+
+    /// Paint `target`; a refusal is echoed and the tool keeps running.
+    fn paint(&self, s: &mut Session, material: &str, target: &str) {
+        if let Err(e) = run_material(s, &json!({ "material": material, "target": target, "scope": self.scope })) {
+            s.echo(sentence(&strip_invalid_params(&e.to_string())));
         }
     }
 }
@@ -535,98 +544,64 @@ impl Interactive for PaintMaterialTool {
         if let Ok(uid) = s.state().map(|st| st.uid)
             && let Some(p) = take_pick(uid)
         {
-            if let Some(m) = self.usable_pick(s, p) {
-                self.material = Some(m);
-            }
+            self.material = self.usable_pick(s, p);
         }
         Ok(Step::Continue)
     }
 
     fn prompt(&self, _s: &Session) -> Prompt {
-        if self.material.is_none() {
-            Prompt::new("Enter a material (finish name, #rrggbb or library item):", Accept::TEXT)
-                .kw(&["brick", "siding", "wood", "stone", "glass", "metal", "plaster", "drywall", "tile", "carpet", "concrete"])
-        } else {
-            let mut msg = format!(
-                "Click a wall to paint with {} or [Component/Object/Room/Floor/Plan] <{}>:",
-                self.material.as_deref().unwrap_or(""),
-                self.scope
-            );
-            if let Some(err) = &self.last_error {
-                msg.push_str(&format!(" ({})", err));
-            }
-            Prompt::new(msg, Accept::POINT).kw(&["Component", "Object", "Room", "Floor", "Plan"])
+        match &self.material {
+            None => Prompt::new("Pick a material in the Library, or choose a finish", Accept::TEXT)
+                .kw(&["brick", "siding", "wood", "stone", "glass", "metal", "plaster", "drywall", "tile", "carpet", "concrete"]),
+            Some(material) => Prompt::new(format!("Click a surface to paint with {material}"), Accept::POINT)
+                .kw(&["Material", "Component", "Object", "Room", "Floor", "Plan"])
+                .default(self.scope),
         }
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
-        self.last_error = None;
         match i {
             Input::Cancel => return Ok(Step::Cancel),
             Input::Enter => return Ok(Step::Done),
             Input::Point(pt) => {
                 if let Some(material) = &self.material {
-                    // Resolve the clicked point to a wall surface
-                    let doc = s.doc()?;
-                    let model = &doc.arch;
-                    // Find nearest wall face within a reasonable reach (e.g. 1.0m)
-                    if let Some((wall_id, side)) = nearest_wall_face(model, pt, 1.0) {
-                        let target = format!("wall/w{}/{}", wall_id.0, side);
-                        // Run the command directly to avoid session state issues
-                        if let Err(e) = run_material(
-                            s,
-                            &json!({
-                                "material": material,
-                                "target": target,
-                                "scope": self.scope
-                            }),
-                        ) {
-                            self.last_error = Some(strip_invalid_params(&e.to_string()));
-                        }
-                        return Ok(Step::Continue);
-                    } else {
-                        self.last_error = Some("No wall found near click".to_string());
-                        return Ok(Step::Continue);
+                    match plan_target(&s.doc()?.arch, pt) {
+                        Some(surface) => self.paint(s, material, &surface.key()),
+                        None => s.echo("Nothing to paint there."),
                     }
-                } else {
-                    // If no material yet, treat point as text? No, prompt says TEXT for material.
-                    // But if we are in POINT mode, we shouldn't get here without material.
-                    return Ok(Step::Continue);
                 }
             }
             Input::Text(t) | Input::Keyword(t) => {
-                let t = t.trim().to_string();
+                let t = t.trim();
                 if t.is_empty() {
                     return Ok(Step::Done);
                 }
-                if self.material.is_none() {
-                    self.material = Some(t);
+                let Some(material) = &self.material else {
+                    self.material = Some(t.to_string());
                     return Ok(Step::Continue);
-                }
-                let lower = t.to_ascii_lowercase();
-                if let Some(sc) = SCOPES.iter().find(|sc| **sc == lower) {
+                };
+                if t.eq_ignore_ascii_case("material") {
+                    self.material = None;
+                } else if let Some(sc) = SCOPES.iter().find(|sc| sc.eq_ignore_ascii_case(t)) {
                     self.scope = sc;
-                    return Ok(Step::Continue);
+                } else {
+                    self.paint(s, material, t);
                 }
-                // If we have a material and get text, maybe they are typing a surface key manually?
-                // The prompt says "Click a wall... or [Scope]".
-                // If it's not a scope keyword, treat it as a surface key target.
-                let material = self.material.clone().unwrap();
-                if let Err(e) = run_material(
-                    s,
-                    &json!({
-                        "material": material,
-                        "target": t,
-                        "scope": self.scope
-                    }),
-                ) {
-                    self.last_error = Some(strip_invalid_params(&e.to_string()));
-                }
-                return Ok(Step::Continue);
             }
-            _ => return Ok(Step::Continue),
+            _ => {}
         }
+        Ok(Step::Continue)
     }
+}
+
+/// `msg` as a sentence: a capital first letter and a final period.
+fn sentence(msg: &str) -> String {
+    let mut chars = msg.chars();
+    let mut out: String = chars.next().into_iter().flat_map(char::to_uppercase).chain(chars).collect();
+    if !out.ends_with(['.', '!', '?']) {
+        out.push('.');
+    }
+    out
 }
 
 /// Strip the "invalid parameters for ..." lead from an error message for display.
@@ -639,37 +614,45 @@ fn strip_invalid_params(msg: &str) -> String {
     }
 }
 
-/// Find the nearest wall face to `pt` within `reach` metres.
-/// Returns `(wall_id, side)` where side is "left" or "right".
-fn nearest_wall_face(model: &ArchModel, pt: Vec2, reach: f64) -> Option<(cadcraft_doc::ArchId, &'static str)> {
-    let mut best: Option<(f64, cadcraft_doc::ArchId, &'static str)> = None;
-    for w in &model.walls {
-        let p0 = w.start;
-        let p1 = w.end;
-        let d = p1 - p0;
-        let len = d.len();
-        if len < 1e-6 {
-            continue;
-        }
-        // Project pt onto segment
-        let t = ((pt - p0).dot(d) / (len * len)).clamp(0.0, 1.0);
-        let proj = p0 + d * t;
-        let dist = (pt - proj).len();
-        if dist > reach {
-            continue;
-        }
-        // Determine side. Left is +normal, Right is -normal relative to direction p0->p1.
-        // Normal is (-dy, dx).
-        let normal = Vec2::new(-d.y, d.x).normalized();
-        let vec_to_pt = pt - proj;
-        let dot = vec_to_pt.dot(normal);
-        let side = if dot >= 0.0 { "left" } else { "right" };
+/// How far past a wall's face, in metres, a plan click still means that face.
+const FACE_REACH: f64 = 0.25;
 
-        if best.is_none() || dist < best.unwrap().0 {
-            best = Some((dist, w.id, side));
-        }
+/// The surface a plan click at `pt` paints, on the shown level (all levels when none is shown):
+/// the face, on the click's side, of the nearest wall when the click is on it or just outside it,
+/// else the floor of the room the click is in. `None` for nothing there or a non-finite point.
+fn plan_target(model: &ArchModel, pt: Vec2) -> Option<Surface> {
+    if !pt.is_finite() {
+        return None;
     }
-    best.map(|(_, id, side)| (id, side))
+    let shown = model.plan_level;
+    // Distance to the centre line, the wall and the side of it the point is on.
+    let nearest = model
+        .walls
+        .iter()
+        .filter(|w| w.thickness > 0.0 && shown.is_none_or(|l| wall_on_level(model, w, l)))
+        .filter_map(|w| {
+            let d = w.end - w.start;
+            let len = d.len();
+            if !len.is_finite() || len < 1e-6 {
+                return None;
+            }
+            let t = ((pt - w.start).dot(d) / (len * len)).clamp(0.0, 1.0);
+            let off = pt - (w.start + d * t);
+            let dist = off.len();
+            let side = if off.dot(Vec2::new(-d.y, d.x)) >= 0.0 { Side::Left } else { Side::Right };
+            dist.is_finite().then_some((dist, w, side))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    if let Some((dist, w, side)) = nearest
+        && dist <= w.thickness / 2.0 + FACE_REACH
+    {
+        return Some(Surface::WallSide { wall: w.id, side });
+    }
+    let levels: BTreeSet<u32> = match shown {
+        Some(l) => BTreeSet::from([l]),
+        None => model.rooms.iter().map(|r| r.level).collect(),
+    };
+    levels.into_iter().find_map(|l| room_at(model, l, pt)).map(Surface::RoomFloor)
 }
 
 #[cfg(test)]
@@ -1066,7 +1049,7 @@ mod tests {
         assert_eq!(undo_depth(&s), depth + 1);
         // The pick was used: the next painter asks for its material; a refused surface re-prompts.
         s.start("paint.material").unwrap();
-        assert!(s.current_prompt().unwrap().message.starts_with("Enter a material"));
+        assert!(s.current_prompt().unwrap().message.starts_with("Pick a material"));
         s.input(Input::Text("#c04020".into())).unwrap();
         s.input(Input::Text("wall/w9/left".into())).unwrap();
         assert!(s.running.is_some());
@@ -1087,7 +1070,7 @@ mod tests {
         s.start("paint.pick").unwrap();
         s.input(Input::Text("cabinet/cb2/carcass".into())).unwrap();
         s.start("paint.material").unwrap();
-        assert!(s.current_prompt().unwrap().message.starts_with("Enter a material"));
+        assert!(s.current_prompt().unwrap().message.starts_with("Pick a material"));
         s.input(Input::Cancel).unwrap();
     }
 
@@ -1267,5 +1250,114 @@ mod tests {
         let m = &s.doc().unwrap().arch;
         assert_eq!(m.paints.get("wall/w0/left").and_then(|p| p.material.clone()), Some(MaterialRef::Finish(Finish::Brick)));
         assert_eq!(m.paints.get("wall/w1/left").and_then(|p| p.material.clone()), Some(MaterialRef::Finish(Finish::Brick)));
+    }
+
+    /// The 8 m square house (walls w0..w3 counter-clockwise from (8,5), one room r0) with the
+    /// Material Painter running and `finish` chosen.
+    fn house(dir: &std::path::Path, finish: &str) -> Session {
+        let mut s = session(dir);
+        run(&mut s, "wall", json!({"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true}));
+        run(&mut s, "roomdetect", json!({}));
+        s.start("paint.material").unwrap();
+        s.input(Input::Keyword(finish.into())).unwrap();
+        s
+    }
+
+    fn click(s: &mut Session, x: f64, y: f64) {
+        s.input(Input::Point(Vec2::new(x, y))).unwrap();
+    }
+
+    /// The surfaces whose material is `material`, as `arch.inspect` lists them.
+    fn painted(s: &mut Session, material: &str) -> Vec<String> {
+        let v = run(s, "arch.inspect", json!({"surfaces": true}));
+        v["surfaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["material"] == material)
+            .filter_map(|r| r["surface"].as_str().map(str::to_string))
+            .collect()
+    }
+
+    #[test]
+    fn a_click_just_outside_a_wall_paints_its_outer_face_only() {
+        let dir = TempDir::new("paint-outer-face");
+        let mut s = house(&dir, "wood");
+        click(&mut s, 12.0, 4.8);
+        let walls: Vec<_> = painted(&mut s, "finish:wood").into_iter().filter(|k| k.starts_with("wall/")).collect();
+        assert_eq!(walls, ["wall/w0/right"]);
+        assert!(s.running.is_some());
+    }
+
+    #[test]
+    fn a_click_on_the_inner_half_of_a_wall_paints_its_inner_face() {
+        let dir = TempDir::new("paint-inner-face");
+        let mut s = house(&dir, "brick");
+        click(&mut s, 12.0, 5.05);
+        assert_eq!(painted(&mut s, "finish:brick"), ["wall/w0/left"]);
+    }
+
+    #[test]
+    fn a_click_inside_a_room_away_from_walls_paints_its_floor() {
+        let dir = TempDir::new("paint-room-floor");
+        let mut s = house(&dir, "tile");
+        click(&mut s, 12.0, 5.5);
+        assert_eq!(painted(&mut s, "finish:tile"), ["room/r0/floor"]);
+    }
+
+    #[test]
+    fn a_click_on_nothing_paints_nothing_and_keeps_the_tool() {
+        let dir = TempDir::new("paint-nothing");
+        let mut s = house(&dir, "siding");
+        let before = s.doc().unwrap().arch.clone();
+        let mark = s.log_mark();
+        click(&mut s, 30.0, 30.0);
+        assert!(s.log_since(mark).iter().any(|l| l == "Nothing to paint there."));
+        // Siding does not fit a floor, and a bad key is no surface: both are said, neither paints.
+        let mark = s.log_mark();
+        click(&mut s, 12.0, 9.0);
+        s.input(Input::Text("nonsense".into())).unwrap();
+        let said = s.log_since(mark);
+        assert!(said.iter().any(|l| l.contains("does not fit")), "{said:?}");
+        assert!(said.iter().any(|l| l.contains("not a surface key")), "{said:?}");
+        assert!(s.running.is_some());
+        assert_eq!(s.doc().unwrap().arch, before);
+        // A surface key typed in (a 3D pick) still paints; Escape ends the tool.
+        s.input(Input::Text("wall/w1/right".into())).unwrap();
+        assert_eq!(material(&s, "wall/w1/right"), Some(MaterialRef::Finish(Finish::Siding)));
+        s.input(Input::Cancel).unwrap();
+        assert!(s.running.is_none());
+    }
+
+    #[test]
+    fn the_material_keyword_asks_for_a_material_again() {
+        let dir = TempDir::new("paint-change-material");
+        let mut s = house(&dir, "wood");
+        s.input(Input::Keyword("Material".into())).unwrap();
+        assert!(s.current_prompt().unwrap().message.starts_with("Pick a material"));
+        s.input(Input::Keyword("brick".into())).unwrap();
+        click(&mut s, 12.0, 4.8);
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+        assert_eq!(material(&s, "wall/w0/right"), Some(MaterialRef::Finish(Finish::Brick)));
+    }
+
+    #[test]
+    fn plan_target_survives_hostile_points_and_empty_models() {
+        let points = [(f64::NAN, 0.0), (0.0, f64::INFINITY), (f64::NEG_INFINITY, f64::NAN), (f64::MAX, -f64::MAX), (0.0, 0.0)];
+        let empty = ArchModel::default();
+        let mut hostile = ArchModel::default();
+        hostile.push_wall(Wall::new(Vec2::new(f64::NAN, 0.0), Vec2::new(1.0, 0.0), 0.2));
+        hostile.push_wall(Wall::new(Vec2::new(-f64::MAX, 1.0), Vec2::new(f64::MAX, 1.0), 0.2));
+        hostile.push_wall(Wall::new(Vec2::new(5.0, 5.0), Vec2::new(5.0, 5.0), 0.2));
+        hostile.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), f64::NAN));
+        // A room divider is no wall to paint.
+        hostile.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), 0.0));
+        for (x, y) in points {
+            assert_eq!(plan_target(&empty, Vec2::new(x, y)), None);
+            assert_eq!(plan_target(&hostile, Vec2::new(x, y)), None, "{x} {y}");
+        }
+        hostile.plan_level = Some(u32::MAX);
+        assert_eq!(plan_target(&hostile, Vec2::ZERO), None);
     }
 }
