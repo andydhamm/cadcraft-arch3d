@@ -5,11 +5,11 @@
 
 use cadcraft_doc::Handle;
 use cadcraft_doc::arch::{
-    ArchModel, OpeningKind, arch_handle, backsplash_handle, backsplash_label, cabinet_handle, cabinet_label, countertop_handle, countertop_label,
-    electrical_handle, electrical_label, fixture_handle, fixture_label, foundation_handle, foundation_label, furnishing_handle, furnishing_label,
-    light_handle, light_label, molding_line_handle, molding_line_label, opening_handle, opening_label, plant_handle, plant_label, railing_handle,
-    railing_label, roof_handle, roof_label, room_handle, room_label, soffit_handle, soffit_label, stair_handle, stair_label, tray_handle, tray_label,
-    wall_label,
+    ArchModel, Finish, OpeningKind, arch_handle, backsplash_handle, backsplash_label, cabinet_handle, cabinet_label, countertop_handle,
+    countertop_label, electrical_handle, electrical_label, fixture_handle, fixture_label, foundation_handle, foundation_label, furnishing_handle,
+    furnishing_label, light_handle, light_label, molding_line_handle, molding_line_label, opening_handle, opening_label, plant_handle, plant_label,
+    railing_handle, railing_label, roof_handle, roof_label, room_handle, room_label, soffit_handle, soffit_label, stair_handle, stair_label,
+    tray_handle, tray_label, wall_label,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -165,11 +165,9 @@ fn fields<T: Serialize>(obj: &T, specs: &[Spec], command: Option<&'static str>) 
         .collect()
 }
 
-/// The floor materials available in the library for a room's floor finish.
+/// The floor finishes the `material` command accepts for a room, in `Finish::ALL` order.
 fn floor_materials() -> Vec<String> {
-    // Fetching library items requires CadApp context which is not available here.
-    // Returning empty list to satisfy compilation; dynamic population should be handled elsewhere.
-    Vec::new()
+    Finish::ALL.iter().copied().filter(|f| f.for_floors()).map(|f| f.name().to_string()).collect()
 }
 
 /// The object `h` names in `model` with its own fields, or `None` when `h` is no arch object
@@ -290,8 +288,8 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
         return Some((cmd, json!({ "wall": obj.id, "gable": value })));
     }
     if cmd == "material" && key == "floorFinish" {
-        // The material command for a room's floor takes target rooms, the finish name and ids.
-        return Some((cmd, json!({ "target": "rooms", "finish": value, "ids": [obj.id] })));
+        // `material` takes the target as its key (`rooms`: the ids) and the finish name.
+        return Some((cmd, json!({ "rooms": [obj.id], "finish": value })));
     }
     Some((cmd, json!({ "id": obj.id, key: value })))
 }

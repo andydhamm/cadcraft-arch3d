@@ -1,7 +1,7 @@
 use super::arch_fields::{Input, describe, display, edit_call};
 use crate::{CadApp, Services};
 use cadcraft_doc::arch::{
-    ArchModel, RoofDirective, arch_handle, backsplash_handle, cabinet_handle, countertop_handle, electrical_handle, fixture_handle,
+    ArchModel, Finish, RoofDirective, arch_handle, backsplash_handle, cabinet_handle, countertop_handle, electrical_handle, fixture_handle,
     foundation_handle, furnishing_handle, light_handle, molding_line_handle, opening_handle, plant_handle, railing_handle, roof_handle, room_handle,
     soffit_handle, stair_handle, tray_handle,
 };
@@ -278,12 +278,27 @@ fn the_floor_finish_field_lists_library_materials() {
 
     let finish_field = obj.fields.iter().find(|f| f.key == "floorFinish").expect("room has floor finish field");
 
-    if let Input::ChoiceDynamic(options) = &finish_field.input {
-        // The library should have some floor materials (e.g. from the sample set)
-        // Note: floor_materials() currently returns empty list due to missing CadApp context.
-        // This test might fail if non-empty list is expected, but compiles now.
-        assert!(options.is_empty() || !options.is_empty());
-    } else {
+    let Input::ChoiceDynamic(options) = &finish_field.input else {
         panic!("floor finish field should have ChoiceDynamic input");
-    }
+    };
+    let floors: Vec<String> = Finish::ALL.iter().copied().filter(|f| f.for_floors()).map(|f| f.name().to_string()).collect();
+    assert!(!floors.is_empty());
+    assert_eq!(options, &floors, "the Floor finish row lists every floor finish the material command accepts");
+}
+
+#[test]
+fn picking_a_floor_finish_sets_the_room_floor() {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+    app.run("room", json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Room" })).unwrap();
+
+    let d = app.session.doc().unwrap();
+    let obj = describe(&d.arch, room_handle(d.arch.rooms[0].id)).unwrap();
+    let floor = Finish::ALL.iter().copied().find(|f| f.for_floors()).unwrap();
+
+    let (cmd, params) = edit_call(&obj, "floorFinish", json!(floor.name())).expect("floor finish is editable");
+    assert_eq!(cmd, "material");
+    app.run(cmd, params).unwrap();
+
+    assert_eq!(app.session.doc().unwrap().arch.rooms[0].floor_finish, Some(floor));
 }
