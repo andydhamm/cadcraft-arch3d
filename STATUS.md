@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-10 12:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 13:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 25 of 25: Every tool works with the mouse — 48 of 54 segments merged · 0 of 7 acceptance checks**
+**Phase 25 of 25: Every tool works with the mouse — 49 of 54 segments merged · 0 of 7 acceptance checks**
 
-15,724 workspace tests passing at the last merge · 1725 segments merged in all · 0 of 15 seats working
+15,724 workspace tests passing at the last merge · 1726 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -35,24 +35,24 @@ Updated 2026-12-10 12:45 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 20.5 h so far · expected done Dec 10 14:21–Dec 10 22:27 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 20.8 h so far · expected done Dec 10 14:24–Dec 10 22:50 UTC |
 
 ## Phase 25 segments
 
-48 merged, 2 working, 2 merging, 1 queued, 1 gate
+49 merged, 2 working, 1 merging, 1 queued, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p25-view3d-panel-rows` | The 3D panel's controls are two rows, without the electrical buttons | working | claude-sonnet-c |
 | `p25-guide-a-walls-openings-rooms` | Guide sections 02, 03, 04, 05 use the interface for every step | merging | claude-sonnet-b |
 | `p25-guide-d-kitchen-furniture-materials` | Guide sections 12, 13, 14, 15 use the interface for every step | working | mai-flash-b |
-| `p25-guide-g-drawings-and-views` | Guide sections 20, 21, 22, 24, 26 use the interface for every step | merging | claude-sonnet-d |
 | `upstream-sync-451f84779` | merge upstream upstream/main up to 451f84779 (18 commits) | gate | mai-flash |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 10 12:52 | `p25-guide-g-drawings-and-views` | merged | 15,724 pass | claude-sonnet-d |
 | Dec 10 12:31 | `p25-guide-e-electrical-and-light` | merged | 15,724 pass | claude-sonnet-a |
 | Dec 10 12:31 | `p25-guide-f-site-and-plants` | merged | 15,724 pass | bonsai-a |
 | Dec 10 12:04 | `p25-guide-c-stairs-decks-framing` | merged | 15,724 pass | claude-sonnet-c |
@@ -64,21 +64,20 @@ Updated 2026-12-10 12:45 UTC. This page and the card in the README are regenerat
 | Dec 10 09:59 | `p25-view3d-sky-and-ground` | merged | 15,720 pass | claude-sonnet-b |
 | Dec 10 09:39 | `p25-tool-archdetect` | merged | 15,716 pass | claude-sonnet-d |
 | Dec 10 09:00 | `p25-material-painter-tool` | merged | 15,712 pass | claude-sonnet-c |
-| Dec 10 08:37 | `p25-furnishing-moves-in-plan` | merged | 15,708 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | down | 1606 |
-| bonsai-b | bonsai2-27b | down | 1556 |
+| bonsai-a | bonsai2-27b | idle | 1606 |
+| bonsai-b | bonsai2-27b | agent | 1556 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 227 |
 | claude-sonnet-b | sonnet | idle | 232 |
 | claude-sonnet-c | sonnet | agent | 157 |
 | claude-sonnet-d | sonnet | idle | 166 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1638 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1641 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 157 |
 | mai-flash-b | mai-code-1.1-flash | agent | 115 |
