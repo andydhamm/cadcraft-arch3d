@@ -2058,29 +2058,19 @@ mod tests {
 
     #[test]
     fn wall_tool_respects_max_walls_cap() {
+        // The model is filled to the cap by ONE command (a single run of MAX_WALLS segments), then the tool is asked
+        // for one more. Drawing 4096 walls one click at a time re-ran the joins for every wall: two minutes on an
+        // idle host and over fifteen on a busy one, where the gate killed the test binary as hung (2026-12-09).
         let mut s = new_session_with_level();
+        let points: Vec<[f64; 2]> = (0..=super::super::MAX_WALLS).map(|i| [i as f64, 0.0]).collect();
+        s.execute("wall", &serde_json::json!({"points": points})).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), super::super::MAX_WALLS);
         s.start("wall").unwrap();
-        // Create walls up to the cap
-        let mut x = 0.0;
-        let mut count = 0;
-        while count < super::super::MAX_WALLS {
-            s.input(Input::Point(Vec2::new(x, 0.0))).unwrap();
-            x += 1.0;
-            s.input(Input::Point(Vec2::new(x, 0.0))).unwrap();
-            count += 1;
-            if s.doc().unwrap().arch.walls.len() < count {
-                break;
-            }
-        }
-        let walls_before = s.doc().unwrap().arch.walls.len();
-        assert!(walls_before > 0);
-        assert!(walls_before <= super::super::MAX_WALLS);
-        // Try to create one more wall — it should be refused at the cap
-        if walls_before == super::super::MAX_WALLS {
-            s.input(Input::Point(Vec2::new(x + 2.0, 0.0))).unwrap();
-            assert_eq!(s.doc().unwrap().arch.walls.len(), super::super::MAX_WALLS);
-        }
-        s.input(Input::Text("".to_string()).into()).unwrap();
+        let x = super::super::MAX_WALLS as f64;
+        let _ = s.input(Input::Point(Vec2::new(x + 2.0, 5.0)));
+        let _ = s.input(Input::Point(Vec2::new(x + 4.0, 5.0)));
+        assert_eq!(s.doc().unwrap().arch.walls.len(), super::super::MAX_WALLS, "the tool must not pass the cap");
+        let _ = s.input(Input::Cancel);
     }
 
     #[test]

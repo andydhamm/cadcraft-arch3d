@@ -1329,4 +1329,99 @@ mod tests {
         let roof2 = &s2.doc().unwrap().arch.roofs[0];
         assert_eq!(roof2.planes[0].thickness, 0.0, "thickness should be 0.0");
     }
+
+    /// The Overhang keyword sets the overhang and returns to the side prompt.
+    #[test]
+    fn roofplane_tool_overhang_keyword() {
+        let mut s = Session::new();
+        s.start("roofplane").unwrap();
+        click(&mut s, 0.0, 0.0);
+        click(&mut s, 6.0, 0.0);
+        click(&mut s, 3.0, -4.0);
+        s.input(Input::Keyword("Overhang".into())).unwrap();
+        s.input(Input::Text("0.5".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let doc = s.doc().unwrap();
+        let roof = &doc.arch.roofs[0];
+        let p = &roof.planes[0];
+        // With 0.5 overhang, the base is pushed 0.5 outward: ring is 6 wide, 4.5 deep.
+        assert!((p.projected_area - 27.0).abs() < 1e-6, "projected area with 0.5 overhang");
+    }
+
+    /// A third click on the eave line re-prompts; the tool does not dead-end.
+    #[test]
+    fn roofplane_tool_collinear_third_point_reprompts() {
+        let mut s = Session::new();
+        s.start("roofplane").unwrap();
+        click(&mut s, 0.0, 0.0);
+        click(&mut s, 6.0, 0.0);
+        s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+        assert!(s.current_prompt().is_some(), "the tool should still be prompting");
+        assert!(s.doc().unwrap().arch.roofs.is_empty());
+        click(&mut s, 3.0, 4.0);
+        s.input(Input::Enter).unwrap();
+        assert_eq!(s.doc().unwrap().arch.roofs.len(), 1);
+    }
+
+    /// Escape cancels the tool and leaves no roof behind.
+    #[test]
+    fn roofplane_tool_cancel_leaves_nothing() {
+        let mut s = Session::new();
+        s.start("roofplane").unwrap();
+        click(&mut s, 0.0, 0.0);
+        click(&mut s, 6.0, 0.0);
+        s.input(Input::Cancel).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert!(s.doc().unwrap().arch.roofs.is_empty());
+    }
+
+    /// Two planes can be made in sequence by starting the tool twice.
+    #[test]
+    fn roofplane_tool_two_planes_in_sequence() {
+        let mut s = Session::new();
+        s.start("roofplane").unwrap();
+        click(&mut s, 0.0, 0.0);
+        click(&mut s, 6.0, 0.0);
+        click(&mut s, 3.0, -4.0);
+        s.input(Input::Enter).unwrap();
+        assert_eq!(s.doc().unwrap().arch.roofs.len(), 1);
+
+        s.start("roofplane").unwrap();
+        click(&mut s, 6.0, 0.0);
+        click(&mut s, 12.0, 0.0);
+        click(&mut s, 9.0, -4.0);
+        s.input(Input::Enter).unwrap();
+        assert_eq!(s.doc().unwrap().arch.roofs.len(), 2);
+    }
+
+    /// A NaN point is rejected and the tool stays at its prompt.
+    #[test]
+    fn roofplane_tool_nan_point_rejected() {
+        let mut s = Session::new();
+        s.start("roofplane").unwrap();
+        s.input(Input::Point(Vec2::new(f64::NAN, 0.0))).unwrap();
+        assert!(s.current_prompt().is_some(), "the tool should still be prompting");
+        assert!(s.doc().unwrap().arch.roofs.is_empty());
+        click(&mut s, 0.0, 0.0);
+        click(&mut s, 6.0, 0.0);
+        click(&mut s, 3.0, 4.0);
+        s.input(Input::Enter).unwrap();
+        assert_eq!(s.doc().unwrap().arch.roofs.len(), 1);
+    }
+
+    /// Very large coordinates work in the interactive tool.
+    #[test]
+    fn roofplane_tool_huge_coordinates() {
+        let mut s = Session::new();
+        s.start("roofplane").unwrap();
+        click(&mut s, 0.0, 0.0);
+        click(&mut s, 1e6, 0.0);
+        click(&mut s, 5e5, 4e5);
+        s.input(Input::Enter).unwrap();
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.arch.roofs.len(), 1);
+        let p = &doc.arch.roofs[0].planes[0];
+        assert!(p.projected_area.is_finite());
+        assert!((p.projected_area - 4e11).abs() < 1e5, "area 1e6 x 4e5");
+    }
 }
