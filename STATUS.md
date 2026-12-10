@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-10 16:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 16:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 25 of 25: Every tool works with the mouse — 54 of 55 segments merged · 2 of 7 acceptance checks**
+**Phase 25 of 25: Every tool works with the mouse — 55 of 55 segments merged · 7 of 7 acceptance checks**
 
-15,742 workspace tests passing at the last merge · 1731 segments merged in all · 0 of 15 seats working
+15,746 workspace tests passing at the last merge · 1732 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -35,20 +35,18 @@ Updated 2026-12-10 16:00 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 2 / 7 | 23.8 h so far · expected done Dec 10 16:19–Dec 10 23:18 UTC |
+| 25 | Every tool works with the mouse | building | 7 / 7 | 24.0 h so far · expected done Dec 10 16:15–Dec 10 22:50 UTC |
 
 ## Phase 25 segments
 
-54 merged, 1 merging
+55 merged
 
-| Segment | What | State | Seat |
-|---|---|---|---|
-| `p25f-cabinet-click-backs-onto-wall` | A Cabinet or Fixture clicked near a wall stands against that wall, facing the room | merging | claude-sonnet-b |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 10 16:04 | `p25f-cabinet-click-backs-onto-wall` | merged | 15,746 pass | claude-sonnet-b |
 | Dec 10 15:01 | `p25-guide-gap-rule` | merged | 15,742 pass | claude-sonnet-d |
 | Dec 10 14:43 | `p25-view3d-panel-rows` | merged | 15,738 pass | claude-sonnet-c |
 | Dec 10 14:15 | `p25-view3d-panel-rows` | refused | 15,737 pass, 1 fail | claude-sonnet-c |
@@ -60,7 +58,6 @@ Updated 2026-12-10 16:00 UTC. This page and the card in the README are regenerat
 | Dec 10 12:31 | `p25-guide-f-site-and-plants` | merged | 15,724 pass | bonsai-a |
 | Dec 10 12:04 | `p25-guide-c-stairs-decks-framing` | merged | 15,724 pass | claude-sonnet-c |
 | Dec 10 12:04 | `p25-guide-b-levels-foundations-roofs` | merged | 15,724 pass | claude-sonnet-b |
-| Dec 10 12:04 | `p25-guide-h-first-plan-detect-workspaces` | merged | 15,724 pass | bonsai-a |
 
 ## Seats active in the last hour
 
@@ -74,10 +71,10 @@ Updated 2026-12-10 16:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 233 |
 | claude-sonnet-c | sonnet | idle | 159 |
 | claude-sonnet-d | sonnet | idle | 167 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1655 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | yielding | 1655 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 158 |
 | mai-flash-b | mai-code-1.1-flash | idle | 116 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 193 |
-| tturbo-mac | tturbo-ultraheretic | merging | 1445 |
+| tturbo-mac | tturbo-ultraheretic | idle | 1445 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 862 |
