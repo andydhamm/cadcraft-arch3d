@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 05:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 05:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 25 of 25: Every tool works with the mouse — 25 of 53 segments merged · 0 of 7 acceptance checks**
 
@@ -35,11 +35,11 @@ Updated 2026-12-10 05:30 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 13.2 h so far · expected done Dec 10 16:15–Dec 11 08:40 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 13.5 h so far · expected done Dec 10 16:30–Dec 11 08:55 UTC |
 
 ## Phase 25 segments
 
-25 merged, 12 queued, 11 merging, 4 working, 1 gate
+25 merged, 12 merging, 12 queued, 3 working, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -58,7 +58,7 @@ Updated 2026-12-10 05:30 UTC. This page and the card in the README are regenerat
 | `p25-room-fields-in-properties` | A room's name and floor finish are edited in Properties | merging | darwin-ws3 |
 | `p25-material-painter-tool` | The Material Painter is a tool in the tool set | merging | claude-sonnet-c |
 | `p25-project-information` | Project Information sets the name and date the title block shows | merging | claude-sonnet-d |
-| `p25-view3d-camera-picker` | The 3D panel has a saved-camera picker | working | mai-flash |
+| `p25-view3d-camera-picker` | The 3D panel has a saved-camera picker | merging | mai-flash |
 
 ## Recent merges
 
@@ -82,17 +82,17 @@ Updated 2026-12-10 05:30 UTC. This page and the card in the README are regenerat
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | gate | 1598 |
-| bonsai-b | bonsai2-27b | agent | 1541 |
+| bonsai-b | bonsai2-27b | agent | 1543 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 226 |
 | claude-sonnet-b | sonnet | idle | 227 |
 | claude-sonnet-c | sonnet | idle | 156 |
 | claude-sonnet-d | sonnet | idle | 161 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1619 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1619 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | agent | 156 |
+| mai-flash | mai-code-1.1-flash | idle | 157 |
 | mai-flash-b | mai-code-1.1-flash | idle | 114 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 190 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1428 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 844 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1429 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 845 |
