@@ -146,9 +146,9 @@ fn refresh_filters(app: &mut CadApp, st: &mut State) {
     }
 }
 
-/// Select item `id` for the details and arm it: a material or finish arms the Material Painter,
-/// anything else arms `library.place`, whose point the next click in the plan canvas or the 3D
-/// pane gives. Esc disarms.
+/// Select item `id` for the details and arm it: a material or finish becomes the material of the
+/// `paint.material` command (started if it is not running), anything else arms `library.place`,
+/// whose point the next click in the plan canvas or the 3D pane gives. Esc disarms.
 fn select(app: &mut CadApp, st: &mut State, id: &str) {
     if refresh_detail(app, st, id) {
         // Replace from Library: the choice replaces the object instead of arming a placement.
@@ -180,18 +180,18 @@ fn refresh_detail(app: &mut CadApp, st: &mut State, id: &str) -> bool {
 
 /// Arm item `id` (see [`select`]).
 fn arm(app: &mut CadApp, st: &mut State, id: &str) {
-    use crate::pane3d::PaintTool;
     let kind = st.detail.as_ref().map_or("", |d| str_of(d, "kind")).to_owned();
     app.pane3d.paint_item = Some(id.to_owned());
+    app.pane3d.armed = None;
+    // A running command does the work here, not the pane's own painter.
+    app.pane3d.tool = crate::pane3d::PaintTool::Off;
+    if kind == "material" || kind == "finish" {
+        give_painter(app, st, id);
+        return;
+    }
     if app.session.prompting() {
         let _ = app.session.input(cadcraft_engine::Input::Cancel);
     }
-    app.pane3d.armed = None;
-    if kind == "material" || kind == "finish" {
-        app.pane3d.tool = PaintTool::Material;
-        return;
-    }
-    app.pane3d.tool = PaintTool::Off;
     app.start("library.place");
     if !app.session.prompting() {
         st.note = crate::tl!("Cannot place that here").to_owned();
@@ -204,6 +204,32 @@ fn arm(app: &mut CadApp, st: &mut State, id: &str) {
             st.note = e.to_string();
             let _ = app.session.input(cadcraft_engine::Input::Cancel);
         }
+    }
+}
+
+/// Make material or finish `id` the material of `paint.material`: a running painter keeps
+/// running and takes it; otherwise whatever command runs is cancelled and the painter started.
+fn give_painter(app: &mut CadApp, st: &mut State, id: &str) {
+    use cadcraft_engine::Input;
+    const PAINT: &str = "paint.material";
+    let painting = |app: &CadApp| app.session.running.as_ref().is_some_and(|r| r.id == PAINT);
+    st.note.clear();
+    if !painting(app) {
+        if app.session.prompting() {
+            let _ = app.session.input(Input::Cancel);
+        }
+        app.start(PAINT);
+        if !painting(app) {
+            st.note = crate::tl!("Cannot paint here").to_owned();
+            return;
+        }
+    }
+    // The painter may have a material already (chosen before, or sampled by the eyedropper).
+    let chosen = app.session.current_prompt().is_some_and(|p| p.keywords.iter().any(|k| k == "Material"));
+    let key = if id.starts_with("finish:") { id.to_owned() } else { format!("item:{id}") };
+    let ready = if chosen { app.session.input(Input::Keyword("Material".into())) } else { Ok(()) };
+    if let Err(e) = ready.and_then(|()| app.session.input(Input::Text(key))) {
+        st.note = e.to_string();
     }
 }
 
@@ -394,8 +420,9 @@ fn results(app: &mut CadApp, st: &mut State, ui: &mut egui::Ui, act: &mut Option
         return;
     }
     let width = ((ui.available_width() - 32.0) / 3.0).max(60.0);
-    ui.horizontal_wrapped(|ui| {
-        for item in items {
+    // A grid, not a wrapped row: a wrapped row does not break between these two-widget cells.
+    egui::Grid::new("library-results").num_columns(3).spacing([4.0, 4.0]).show(ui, |ui| {
+        for (i, item) in items.iter().enumerate() {
             let id = str_of(item, "id");
             let tex = icon(app, st, ui.ctx(), &format!("item:{id}"), budget);
             ui.vertical(|ui| {
@@ -405,6 +432,9 @@ fn results(app: &mut CadApp, st: &mut State, ui: &mut egui::Ui, act: &mut Option
                 }
                 star(ui, item, act);
             });
+            if i % 3 == 2 {
+                ui.end_row();
+            }
         }
     });
 }
@@ -804,6 +834,78 @@ mod tests {
         let f = doc.arch.furnishings.last().expect("the furnishing from the 3D click");
         assert!((f.at[0] - 4.0).abs() < 1e-9 && (f.at[1] - 5.0).abs() < 1e-9, "placed at the struck point: {:?}", f.at);
         assert!(app.pane3d.armed.is_none() && !app.session.prompting());
+    }
+
+    /// The panel over Home Design with an 8 m square house and its room.
+    fn house_harness() -> Harness<'static, CadApp> {
+        let mut h = harness();
+        let app = h.state_mut();
+        app.run("workspace", json!({"name": "Home Design"})).expect("Home Design");
+        let walls = json!({"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true});
+        app.session.execute("wall", &walls).expect("the walls");
+        app.session.execute("roomdetect", &json!({})).expect("the room");
+        h.run_steps(3);
+        h
+    }
+
+    fn click_label(h: &mut Harness<'_, CadApp>, label: &str) {
+        h.get_by_label(label).click();
+        h.run_steps(3);
+    }
+
+    fn running(h: &Harness<'_, CadApp>) -> Option<String> {
+        h.state().session.running.as_ref().map(|r| r.id.to_string())
+    }
+
+    fn prompt(h: &Harness<'_, CadApp>) -> String {
+        h.state().session.current_prompt().map(|p| p.message).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_library_material_click_gives_the_running_painter_its_material() {
+        let mut h = house_harness();
+        h.state_mut().start("paint.material");
+        click_label(&mut h, "Materials");
+        click_label(&mut h, "Oak");
+        assert_eq!(running(&h).as_deref(), Some("paint.material"), "{}", h.state().ui.library.note);
+        assert!(prompt(&h).contains("material-oak"), "{}", prompt(&h));
+        assert_eq!(h.state().pane3d.tool, crate::pane3d::PaintTool::Off);
+        assert_eq!(h.state().pane3d.paint_item.as_deref(), Some("material-oak"));
+    }
+
+    #[test]
+    fn a_library_material_click_starts_the_painter_when_idle() {
+        let mut h = house_harness();
+        click_label(&mut h, "Materials");
+        assert!(running(&h).is_none());
+        click_label(&mut h, "Oak");
+        assert_eq!(running(&h).as_deref(), Some("paint.material"), "{}", h.state().ui.library.note);
+        assert!(prompt(&h).contains("material-oak"), "{}", prompt(&h));
+        assert_eq!(h.state().pane3d.tool, crate::pane3d::PaintTool::Off);
+    }
+
+    #[test]
+    fn browsing_the_library_keeps_the_painter_running() {
+        let mut h = house_harness();
+        h.state_mut().start("paint.material");
+        for label in ["Materials", "Back", "Forward", "List", "Grid", "Plants"] {
+            click_label(&mut h, label);
+            assert_eq!(running(&h).as_deref(), Some("paint.material"), "after {label}");
+        }
+        click_label(&mut h, "category: Plants ×");
+        assert_eq!(running(&h).as_deref(), Some("paint.material"), "after removing a chip");
+        search_for(&mut h, "chair");
+        assert_eq!(running(&h).as_deref(), Some("paint.material"), "after a search");
+    }
+
+    #[test]
+    fn a_second_material_click_changes_the_painters_material() {
+        let mut h = house_harness();
+        click_label(&mut h, "Materials");
+        click_label(&mut h, "Oak");
+        click_label(&mut h, "Marble");
+        assert_eq!(running(&h).as_deref(), Some("paint.material"), "{}", h.state().ui.library.note);
+        assert!(prompt(&h).contains("material-marble"), "{}", prompt(&h));
     }
 
     #[test]
