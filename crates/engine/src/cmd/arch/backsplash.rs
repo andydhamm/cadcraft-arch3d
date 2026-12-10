@@ -770,7 +770,9 @@ mod tests {
         s.start("backsplash").unwrap();
         click(&mut s, 1.5, 0.3);
         s.input(Input::Keyword("Material".into())).unwrap();
-        let _ = s.input(Input::Text("not a material".into()));
+        // A material key longer than 128 chars is always rejected.
+        let long = "a".repeat(129);
+        let _ = s.input(Input::Text(long.into()));
         assert!(message(&s).contains("material"), "an invalid material asks again");
         s.input(Input::Text("siding".into())).unwrap();
         s.input(Input::Enter).unwrap();
