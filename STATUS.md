@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 15:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 16:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 25 of 25: Every tool works with the mouse — 54 of 55 segments merged · 2 of 7 acceptance checks**
 
@@ -35,15 +35,15 @@ Updated 2026-12-10 15:45 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 2 / 7 | 23.5 h so far · expected done Dec 10 16:04–Dec 10 23:03 UTC |
+| 25 | Every tool works with the mouse | building | 2 / 7 | 23.8 h so far · expected done Dec 10 16:19–Dec 10 23:18 UTC |
 
 ## Phase 25 segments
 
-54 merged, 1 gate
+54 merged, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p25f-cabinet-click-backs-onto-wall` | A Cabinet or Fixture clicked near a wall stands against that wall, facing the room | gate | claude-sonnet-b |
+| `p25f-cabinet-click-backs-onto-wall` | A Cabinet or Fixture clicked near a wall stands against that wall, facing the room | merging | claude-sonnet-b |
 
 ## Recent merges
 
@@ -71,13 +71,13 @@ Updated 2026-12-10 15:45 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 231 |
-| claude-sonnet-b | sonnet | gate | 233 |
+| claude-sonnet-b | sonnet | idle | 233 |
 | claude-sonnet-c | sonnet | idle | 159 |
 | claude-sonnet-d | sonnet | idle | 167 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1653 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1655 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 158 |
 | mai-flash-b | mai-code-1.1-flash | idle | 116 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 193 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1444 |
+| tturbo-mac | tturbo-ultraheretic | merging | 1445 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 862 |
