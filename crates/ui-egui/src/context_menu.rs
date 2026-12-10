@@ -164,7 +164,7 @@ pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
         out.push(arch_item("Rotate", "rotate"));
     }
     if find_command(&format!("{prefix}.edit")).is_some() {
-        if let Some(entry) = item(app, "edit", Some("Edit")) {
+        if let Some(entry) = item(app, &format!("{prefix}.edit"), Some("Edit")) {
             out.push(entry);
         }
     }
@@ -194,17 +194,17 @@ pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
         _ => false,
     };
     if defaults && find_command("arch.default").is_some() {
-        if let Some(entry) = item(app, "default", Some("Set as Default")) {
+        if let Some(entry) = item(app, "arch.default", Some("Set as Default")) {
             out.push(entry);
         }
     }
     if prefix == "furnishing" && find_command("library.place").is_some() {
-        if let Some(entry) = item(app, "replace", Some("Replace from Library")) {
+        if let Some(entry) = item(app, "library.place", Some("Replace from Library")) {
             out.push(entry);
         }
     }
     if find_command(&format!("{prefix}.delete")).is_some() {
-        if let Some(entry) = item(app, "delete", Some("Delete")) {
+        if let Some(entry) = item(app, &format!("{prefix}.delete"), Some("Delete")) {
             out.push(entry);
         }
     }
@@ -217,8 +217,9 @@ fn choose_arch(app: &mut CadApp, rest: &str) {
     let (Some(op), Some(prefix), Some(label)) = (parts.next(), parts.next(), parts.next()) else { return };
     let params = json!({ "id": label });
     match op {
+        // The tools take the current selection; no params of their own.
         "move" | "rotate" => {
-            let _ = app.run(op, params);
+            let _ = app.run(op, serde_json::Value::Null);
         }
         "edit" => {
             // Properties shows the selected object; the kind's command takes the fields it is given.
