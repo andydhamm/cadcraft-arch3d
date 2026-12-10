@@ -308,7 +308,7 @@ impl Interactive for OpeningEditM {
         }
         if let Some(id) = self.target {
             let message = format!("Edit opening {}:", opening_label(id));
-            let is_window = s.doc().and_then(|d| d.arch.opening(id).ok()).map(|o| o.kind == OpeningKind::Window).unwrap_or(true);
+            let is_window = s.doc().and_then(|d| d.arch.opening(id)).map(|o| o.kind == OpeningKind::Window).unwrap_or(true);
             let keywords: Vec<&'static str> = if is_window {
                 vec!["Width", "Height", "Sill", "Swing", "Style", "Grille"]
             } else {
@@ -676,8 +676,8 @@ mod tests {
         let mut s = with_window();
         s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
         s.start("opening.edit").unwrap();
-        s.input(Input::Keyword("Width"));
-        s.input(Input::Text("1.0"));
+        s.input(Input::Keyword("Width".to_string()));
+        s.input(Input::Text("1.0".to_string()));
         s.input(Input::Enter);
         let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
         assert!((opening.width - 1.0).abs() < 1e-9, "width {} != 1.0", opening.width);
@@ -690,8 +690,8 @@ mod tests {
         let mut s = with_window();
         s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
         s.start("opening.edit").unwrap();
-        s.input(Input::Keyword("Width"));
-        s.input(Input::Text("1.5"));
+        s.input(Input::Keyword("Width".to_string()));
+        s.input(Input::Text("1.5".to_string()));
         s.input(Input::Enter);
         let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
         assert!((opening.width - 1.5).abs() < 1e-9, "width {} != 1.5", opening.width);
@@ -707,7 +707,7 @@ mod tests {
         s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
         let before = s.doc().unwrap().arch.opening(ArchId(0)).unwrap().clone();
         s.start("opening.edit").unwrap();
-        s.input(Input::Keyword("Width"));
+        s.input(Input::Keyword("Width".to_string()));
         s.input(Input::Cancel);
         assert!(s.current_prompt().is_none(), "Cancel must end the tool");
         let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
@@ -724,8 +724,8 @@ mod tests {
         let mut s = with_window();
         s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
         s.start("opening.edit").unwrap();
-        let _ = s.input(Input::Keyword("Width"));
-        let _ = s.input(Input::Text("NaN"));
+        let _ = s.input(Input::Keyword("Width".to_string()));
+        let _ = s.input(Input::Text("NaN".to_string()));
         let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
         assert!((opening.width - 1.2).abs() < 1e-9, "NaN width should not change width");
     }
@@ -736,8 +736,8 @@ mod tests {
         let mut s = with_window();
         s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
         s.start("opening.edit").unwrap();
-        let _ = s.input(Input::Keyword("Height"));
-        let _ = s.input(Input::Text("inf"));
+        let _ = s.input(Input::Keyword("Height".to_string()));
+        let _ = s.input(Input::Text("inf".to_string()));
         let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
         assert!((opening.height - 1.2).abs() < 1e-9, "inf height should not change height");
     }
@@ -748,8 +748,8 @@ mod tests {
         let mut s = with_window();
         s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
         s.start("opening.edit").unwrap();
-        let _ = s.input(Input::Keyword("Width"));
-        let _ = s.input(Input::Text("99999999999999999999.0"));
+        let _ = s.input(Input::Keyword("Width".to_string()));
+        let _ = s.input(Input::Text("99999999999999999999.0".to_string()));
         let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
         assert!((opening.width - 1.2).abs() < 1e-9, "huge width should not change width");
     }
@@ -760,7 +760,7 @@ mod tests {
         let mut s = with_window();
         s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
         s.start("opening.edit").unwrap();
-        s.input(Input::Keyword("nonsense"));
+        s.input(Input::Keyword("nonsense".to_string()));
         let prompt = s.current_prompt().unwrap();
         assert_eq!(prompt.message, "Edit opening o0:");
         assert!(prompt.keywords.contains(&"Width".to_string()));
