@@ -790,14 +790,13 @@ mod tests {
     fn outlet_tool_click_at_wall_end() {
         let mut s = walled();
         s.start("outlet").unwrap();
-        // Click exactly at the end of wall w0 (at (16, 5))
+        // Click at the corner where w0 and w1 meet; w1 (distance 0.0) is closer than w0 (0.15)
         click(&mut s, 16.0, 5.15);
         s.input(Input::Enter).unwrap();
         let found = s.doc().unwrap().arch.electrical.clone();
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].wall, ArchId(0));
-        // The offset should be very close to the wall length (8.0 m)
-        assert!((found[0].offset - 8.0).abs() < 1e-9, "offset should be at wall end");
+        assert_eq!(found[0].wall, ArchId(1));
+        assert!((found[0].offset - 0.15).abs() < 1e-9, "offset from w1 start");
     }
 
     #[test]
