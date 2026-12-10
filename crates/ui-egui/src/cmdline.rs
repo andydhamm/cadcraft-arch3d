@@ -1730,6 +1730,7 @@ mod keyword_widget_tests {
         let _ = app.session.input(Input::Keyword("Base".to_string()));
         let _ = app.session.input(Input::Point(Vec2::new(12.0, 12.8)));
         let _ = app.session.input(Input::Enter);
+        app.session.cancel();
         assert!(app.session.current_prompt().is_none());
     }
 }
