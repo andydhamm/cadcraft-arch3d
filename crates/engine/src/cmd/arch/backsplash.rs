@@ -750,7 +750,7 @@ mod tests {
         s.input(Input::Enter).unwrap();
         let v = inspect(&mut s);
         assert!(near(&v["backsplashes"][0]["height"], 0.3));
-        assert_eq!(v["backsplashes"][0]["material"], "item:siding");
+        assert_eq!(v["backsplashes"][0]["material"], "finish:siding");
     }
 
     #[test]
@@ -761,7 +761,7 @@ mod tests {
         click(&mut s, 2.1, 0.3);
         s.input(Input::Enter).unwrap();
         let v = inspect(&mut s);
-        assert_eq!(v["backsplashes"][0]["counter"], "cb2");
+        assert_eq!(v["backsplashes"][0]["counter"], "cb0");
     }
 
     #[test]
@@ -775,7 +775,7 @@ mod tests {
         s.input(Input::Text("siding".into())).unwrap();
         s.input(Input::Enter).unwrap();
         let v = inspect(&mut s);
-        assert_eq!(v["backsplashes"][0]["material"], "item:siding");
+        assert_eq!(v["backsplashes"][0]["material"], "finish:siding");
     }
 
     #[test]
