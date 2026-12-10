@@ -157,7 +157,7 @@ impl Session {
             // Transparent commands (zoom, pan…) run without cancelling the active one.
             if spec.interactive.is_none() {
                 self.echo(format!(">>{}", spec.label));
-                return self.execute(spec.id, &Value::Null).map(|_| ());
+                return self.execute_for_start(spec.id).map(|_| ());
             }
             if self.suspended.is_some() {
                 self.echo("A transparent command is already in progress.");
@@ -209,7 +209,7 @@ impl Session {
                 Ok(())
             }
             None => {
-                let r = self.execute(spec.id, &Value::Null)?;
+                let r = self.execute_for_start(spec.id)?;
                 if let Some(s) = r.as_str() {
                     self.echo(s.to_string());
                 } else if !r.is_null()
@@ -222,6 +222,12 @@ impl Session {
                 Ok(())
             }
         }
+    }
+
+    /// Run a command with no interactive machine with its defaults, as starting it does: a
+    /// failure is said in the history ([`EngineError::sentence`]) and returned unchanged.
+    fn execute_for_start(&mut self, id: &str) -> Result<Value> {
+        self.execute(id, &Value::Null).inspect_err(|e| self.echo(e.sentence()))
     }
 
     /// Feed an object-snap pick, retaining its viewport origin for measurements. Point modifiers
@@ -543,7 +549,7 @@ impl Session {
             }
             Err(e) => {
                 // Invalid input: report and keep prompting (AutoCAD re-prompts).
-                self.echo(e.to_string());
+                self.echo(e.sentence());
                 self.running = Some(run);
                 Ok(())
             }
@@ -910,5 +916,58 @@ impl Session {
         }
         self.feed(Some(Input::Keyword("eXit".into())))?;
         Ok(self.running.is_none())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Four closed walls with their room detected, and no roof.
+    fn room() -> Session {
+        let mut s = Session::new();
+        s.execute("new", &Value::Null).unwrap();
+        s.execute("wall", &json!({ "points": [[0, 0], [6, 0], [6, 4], [0, 4]], "closed": true })).unwrap();
+        s.execute("roomdetect", &Value::Null).unwrap();
+        s
+    }
+
+    #[test]
+    fn a_refused_tray_click_reads_as_a_sentence_and_keeps_the_tool_running() {
+        let mut s = room();
+        s.start("tray").unwrap();
+        s.input(Input::Point(Vec2::new(3.0, 2.0))).unwrap();
+        let said = s.log.last().cloned().unwrap_or_default();
+        assert!(!said.contains("invalid parameters") && said.contains("roof"), "{said}");
+        assert_eq!(s.running.as_ref().map(|r| r.id.as_str()), Some("tray"));
+        assert!(s.doc().unwrap().arch.trays.is_empty());
+    }
+
+    #[test]
+    fn execute_keeps_the_invalid_parameters_lead() {
+        let mut s = room();
+        let e = s.execute("tray", &json!({ "room": "r0","inset": 0.6, "depth": 0.3 })).unwrap_err().to_string();
+        assert!(e.starts_with("invalid parameters for") && e.contains("roof"), "{e}");
+    }
+
+    #[test]
+    fn sentence_drops_the_lead_and_ends_with_a_full_stop() {
+        let bad = |msg: &str| EngineError::BadParams { cmd: "tray".into(), msg: msg.into() }.sentence();
+        assert_eq!(bad("no roof above"), "No roof above.");
+        assert_eq!(bad("Which room?"), "Which room?");
+        let other = EngineError::UnknownCommand("x".into());
+        assert_eq!(other.sentence(), other.to_string());
+    }
+
+    #[test]
+    fn a_tool_with_no_click_mode_says_why_without_the_lead() {
+        let mut s = room();
+        let mark = s.log_mark();
+        let e = s.start("walkthrough").unwrap_err();
+        assert!(e.to_string().starts_with("invalid parameters for"), "{e}");
+        let said = s.log_since(mark);
+        assert!(said.contains(&e.sentence()), "{said:?}");
+        assert!(!said.iter().any(|l| l.contains("invalid parameters")), "{said:?}");
     }
 }
