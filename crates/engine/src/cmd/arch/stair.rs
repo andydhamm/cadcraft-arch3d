@@ -284,6 +284,9 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
     if !direction.is_finite() {
         return Err(bad("stair", "direction must be a finite number of degrees"));
     }
+    // Normalize to (0, 2π]: a full rotation (or multiple) is stored as 2π, not 0.
+    let normalized = direction.rem_euclid(2.0 * PI);
+    let direction = if normalized == 0.0 && direction_deg != 0.0 { 2.0 * PI } else { normalized };
 
     // --- width: default 1.0 m, finite in (0, 5] ---
     let width = match p.get("width") {
@@ -293,7 +296,7 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
             None => return Err(bad("stair", "width must be a number")),
         },
     };
-    if !(width > 0.0 && width <= 5.0) {
+    if !width.is_finite() || !(width > 0.0 && width <= 5.0) {
         return Err(bad("stair", format!("width {width} must be a finite number in (0, 5]")));
     }
 
