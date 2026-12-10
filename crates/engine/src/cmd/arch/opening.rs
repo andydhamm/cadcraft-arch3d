@@ -365,6 +365,7 @@ impl Interactive for OpeningM {
 pub struct MoveOpeningM {
     target: Option<ArchId>,
     point: Option<Vec2>,
+    selected: bool,
 }
 
 impl MoveOpeningM {
@@ -376,36 +377,54 @@ impl MoveOpeningM {
         ids.next()
     }
 
+    fn default_target(s: &Session) -> Option<ArchId> {
+        let d = s.doc().ok()?;
+        if d.arch.openings.len() == 1 {
+            return d.arch.openings.first().map(|o| o.id);
+        }
+        None
+    }
+
+    fn resolve_target(s: &Session, pt: Vec2) -> Option<ArchId> {
+        Self::resolve_selection(s).or_else(|| Self::resolve_point(s, pt))
+    }
+
     fn resolve_point(s: &Session, pt: Vec2) -> Option<ArchId> {
         let d = s.doc().ok()?;
+        if !pt.is_finite() {
+            return None;
+        }
+
         let mut best: Option<(f64, ArchId)> = None;
         for opening in &d.arch.openings {
-            let wall = d.arch.wall(opening.host)?;
+            let Some(wall) = d.arch.wall(opening.host) else {
+                continue;
+            };
             let dir = wall.end - wall.start;
-            let len2 = dir.dot(dir);
-            if len2 < 1e-12 || !pt.is_finite() {
+            let len = dir.len();
+            if len < 1e-9 {
                 continue;
             }
-            let len = len2.sqrt();
-            let unit = dir / len;
-            let clamped = wall.start + unit * ((pt - wall.start).dot(unit)).clamp(0.0, len);
-            let dist = (pt - clamped).len();
-            let along = (opening.offset + opening.width / 2.0) - ((clamped - wall.start).dot(unit));
-            let touch = dist <= wall.thickness * 0.75 + 0.25 && along.abs() <= opening.width * 0.75 + 0.25;
-            if touch && best.map_or(true, |(best_dist, _)| dist < best_dist) {
-                best = Some((dist, opening.id));
+            let projected = project_to_wall(&d.arch, opening.host, pt).unwrap_or(opening.offset);
+            let nearest = wall.start + (dir / len) * projected;
+            let score = (pt - nearest).len();
+            if best.map_or(true, |(best_score, _)| score < best_score) {
+                best = Some((score, opening.id));
             }
         }
         best.map(|(_, id)| id)
     }
 
     fn execute_at(&self, s: &mut Session, id: ArchId, pt: Vec2) -> Result<Step, EngineError> {
-        let params = serde_json::Map::from_iter([("opening".to_string(), json!(opening_label(id))), ("point".to_string(), json!([pt.x, pt.y]))]);
-        s.execute("arch.opening.move", &Value::Object(params)).map(|_| Step::Done)
+        let params = json!({
+            "opening": cadcraft_doc::arch::opening_label(id),
+            "point": [pt.x, pt.y],
+        });
+        s.execute("arch.opening.move", &params).map(|_| Step::Done)
     }
 
     fn preview_point(&self, s: &Session, cursor: Vec2) -> Option<Vec2> {
-        let target = self.target.or_else(|| Self::resolve_selection(s))?;
+        let target = self.target.or_else(|| Self::resolve_selection(s)).or_else(|| Self::default_target(s))?;
         let d = s.doc().ok()?;
         let opening = d.arch.opening(target)?;
         let wall = d.arch.wall(opening.host)?;
@@ -415,8 +434,8 @@ impl MoveOpeningM {
             return None;
         }
         let unit = dir / len;
-        let t = ((cursor - wall.start).dot(unit)).clamp(0.0, len);
-        Some(wall.start + unit * t)
+        let projected_offset = project_to_wall(&d.arch, opening.host, cursor)?;
+        Some(wall.start + unit * projected_offset)
     }
 }
 
@@ -426,7 +445,7 @@ impl Interactive for MoveOpeningM {
     }
 
     fn begin(&mut self, s: &mut Session) -> Result<Step, EngineError> {
-        self.target = Self::resolve_selection(s);
+        self.target = Self::resolve_selection(s).or_else(|| Self::default_target(s));
         Ok(Step::Continue)
     }
 
@@ -436,7 +455,7 @@ impl Interactive for MoveOpeningM {
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step, EngineError> {
         match i {
-            Input::Pick(handles) => {
+            Input::Pick(handles) if self.target.is_none() => {
                 for h in &handles {
                     if let Some(ArchTarget::Opening(id)) = arch_id_from_handle(*h) {
                         self.target = Some(id);
@@ -446,7 +465,13 @@ impl Interactive for MoveOpeningM {
                 Ok(Step::Continue)
             }
             Input::Point(pt) if self.target.is_none() => {
-                self.target = Self::resolve_point(s, pt);
+                let selected = Self::resolve_selection(s);
+                if selected.is_some() {
+                    self.target = selected;
+                    self.point = Some(pt);
+                    return self.execute_at(s, self.target.unwrap(), pt);
+                }
+                self.target = Self::resolve_target(s, pt);
                 Ok(Step::Continue)
             }
             Input::Point(pt) => {
@@ -457,13 +482,12 @@ impl Interactive for MoveOpeningM {
                 self.execute_at(s, id, pt)
             }
             Input::Enter => {
-                let Some(id) = self.target else {
-                    return Ok(Step::Continue);
-                };
-                let Some(pt) = self.point else {
-                    return Ok(Step::Continue);
-                };
-                self.execute_at(s, id, pt)
+                if let Some(id) = self.target {
+                    if let Some(pt) = self.point {
+                        return self.execute_at(s, id, pt);
+                    }
+                }
+                Ok(Step::Continue)
             }
             Input::Cancel => Ok(Step::Cancel),
             _ => Ok(Step::Continue),
@@ -471,7 +495,7 @@ impl Interactive for MoveOpeningM {
     }
 
     fn preview(&self, s: &Session, cursor: Vec2) -> Vec<cadcraft_doc::EntityKind> {
-        let Some(target) = self.target.or_else(|| Self::resolve_selection(s)) else {
+        let Some(target) = self.target.or_else(|| Self::resolve_selection(s)).or_else(|| Self::default_target(s)) else {
             return Vec::new();
         };
         let Ok(d) = s.doc() else {
@@ -489,15 +513,19 @@ impl Interactive for MoveOpeningM {
             return Vec::new();
         }
         let unit = dir / len;
-        let centre = self.preview_point(s, cursor).unwrap_or_else(|| wall.start + unit * (cursor - wall.start).dot(unit));
+        let projected = match self.preview_point(s, cursor) {
+            Some(p) => p,
+            None => wall.start + unit * (cursor - wall.start).dot(unit),
+        };
+        let centred = projected;
         let half = opening.width * 0.5;
-        let a = centre - unit * half;
-        let b = centre + unit * half;
+        let a = centred - unit * half;
+        let b = centred + unit * half;
         vec![
             cadcraft_doc::EntityKind::Line(cadcraft_doc::Line { a: a.to3(0.0), b: b.to3(0.0) }),
             cadcraft_doc::EntityKind::Line(cadcraft_doc::Line {
-                a: (centre - Vec2::new(-unit.y, unit.x) * 0.05).to3(0.0),
-                b: (centre + Vec2::new(-unit.y, unit.x) * 0.05).to3(0.0),
+                a: (centred - Vec2::new(-unit.y, unit.x) * 0.05).to3(0.0),
+                b: (centred + Vec2::new(-unit.y, unit.x) * 0.05).to3(0.0),
             }),
         ]
     }
