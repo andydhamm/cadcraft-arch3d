@@ -198,6 +198,7 @@ pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
         out.push(item("Delete", "delete"));
     }
     if prefix == "furnishing" {
+        // Move and Rotate start the interactive tools, acting on the selection.
         out.push(item("Move", "move"));
         out.push(item("Rotate", "rotate"));
     }
@@ -235,6 +236,10 @@ fn choose_arch(app: &mut CadApp, rest: &str) {
             Ok(_) => app.session.set_selection(Vec::new()),
             Err(e) => app.session.echo(e),
         },
+        "move" | "rotate" => {
+            // Start the interactive tool. It acts on the current selection.
+            app.start(op);
+        }
         _ => {}
     }
 }
