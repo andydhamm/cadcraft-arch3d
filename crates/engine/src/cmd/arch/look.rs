@@ -5,11 +5,13 @@
 
 use cadcraft_arch::site::true_to_drawing;
 use cadcraft_arch::sun::{Sun, sun_dir, sun_position};
-use cadcraft_doc::arch::{ArchModel, Camera3d, ClipBox, ExposureSetting, Film, LensProjection, Look, SunAngle, Technique, ToneMap};
+use cadcraft_doc::arch::{ArchModel, Camera3d, ClipBox, ExposureSetting, Film, LensProjection, LightSet, Look, SunAngle, Technique, ToneMap};
 use serde_json::{Map, Value, json};
 
 use super::backdrop::describe as describe_backdrop;
 use crate::cmd::{CommandSpec, bad};
+use crate::prompt::Accept;
+use crate::prompt::{Input, Interactive, Prompt, Step};
 use crate::{EngineError, Session};
 
 /// The keys the look reads (shared by `look` and `render`).
@@ -36,8 +38,284 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("look", "Render Look", run_look)
             .menu(&["Architecture", "Render", "Render Look"])
-            .params("{technique?: standard|path|clay|technical|photoreal, exposure?: \"auto\"|{ev100: -10..24}, toneMap?: aces|hable|none, sun?: false|\"default\"|{on?, intensity?: 0..200000, shadows?, angle?: name|null}, sky?: bool|{on?, turbidity?: 1.7..10, stars?, moon?: {lux?: 0..10, azimuth?, elevation?: -90..90}}, lightSet?: name|null, cutaway?: bool, clip?: null|{min: [x,y,z], max: [x,y,z]}, nearClip?: null|metres, projection?: rectilinear|panini, compression?: 0..1, shift?: -1..1, aperture?: null|0.5..64, focus?: null|metres in (0, 10000], film?: null|photoreal|{bloom?: 0..1, bloomThreshold?: >0, vignette?: 0..1, whiteBalance?: null|1500..15000, contrast?: 0.5..2, saturation?: 0..2, lift?: -0.5..0.5}} (sun also takes disc?: 0..10 degrees)"),
+            .params("{technique?: standard|path|clay|technical|photoreal, exposure?: \"auto\"|{ev100: -10..24}, toneMap?: aces|hable|none, sun?: false|\"default\"|{on?, intensity?: 0..200000, shadows?, angle?: name|null}, sky?: bool|{on?, turbidity?: 1.7..10, stars?, moon?: {lux?: 0..10, azimuth?, elevation?: -90..90}}, lightSet?: name|null, cutaway?: bool, clip?: null|{min: [x,y,z], max: [x,y,z]}, nearClip?: null|metres, projection?: rectilinear|panini, compression?: 0..1, shift?: -1..1, aperture?: null|0.5..64, focus?: null|metres in (0, 10000], film?: null|photoreal|{bloom?: 0..1, bloomThreshold?: >0, vignette?: 0..1, whiteBalance?: null|1500..15000, contrast?: 0.5..2, saturation?: 0..2, lift?: -0.5..0.5}} (sun also takes disc?: 0..10 degrees)")
+            .interactive(|_| Ok(Box::new(LookM::default()))),
     ]
+}
+
+/// Which look key the interactive tool is currently setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum LookState {
+    #[default]
+    Main,
+    Technique,
+    Exposure,
+    ToneMap,
+    Sun,
+    Sky,
+    LightSet,
+    Cutaway,
+    NearClip,
+    Projection,
+    Compression,
+    Shift,
+    Aperture,
+    Focus,
+    Film,
+    Backdrop,
+}
+
+/// Interactive render-look tool: one keyword per look key, each applies at once.
+#[derive(Debug, Default)]
+struct LookM {
+    state: LookState,
+}
+
+impl Interactive for LookM {
+    fn name(&self) -> &'static str {
+        "Render Look"
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        match self.state {
+            LookState::Main => {
+                let mut p = Prompt::new("Look: pick a setting", Accept::TEXT);
+                p.keywords = vec![
+                    "Technique".into(),
+                    "Exposure".into(),
+                    "ToneMap".into(),
+                    "Sun".into(),
+                    "Sky".into(),
+                    "Lights".into(),
+                    "Cutaway".into(),
+                    "Near".into(),
+                    "Projection".into(),
+                    "Compression".into(),
+                    "Shift".into(),
+                    "Aperture".into(),
+                    "Focus".into(),
+                    "Film".into(),
+                    "Backdrop".into(),
+                ];
+                p
+            }
+            LookState::Technique => {
+                let mut p = Prompt::new("Technique:", Accept::TEXT);
+                p.keywords = vec!["standard".into(), "path".into(), "clay".into(), "technical".into(), "photoreal".into()];
+                p
+            }
+            LookState::Exposure => {
+                let mut p = Prompt::new("EV100 (-10..24):", Accept::TEXT);
+                p
+            }
+            LookState::ToneMap => {
+                let mut p = Prompt::new("Tone map:", Accept::TEXT);
+                p.keywords = vec!["aces".into(), "hable".into(), "none".into()];
+                p
+            }
+            LookState::Sun => {
+                let angles: Vec<String> = s.doc().map(|d| d.arch.sun_angles.iter().map(|a| a.name.clone()).collect()).unwrap_or_default();
+                let mut p = Prompt::new("Sun angle:", Accept::TEXT);
+                p.keywords = angles;
+                p
+            }
+            LookState::Sky => {
+                let mut p = Prompt::new("Sky on/off:", Accept::TEXT);
+                p.keywords = vec!["on".into(), "off".into()];
+                p
+            }
+            LookState::LightSet => {
+                let sets: Vec<String> = s.doc().map(|d| d.arch.light_sets.iter().map(|ls| ls.name.clone()).collect()).unwrap_or_default();
+                let mut p = Prompt::new("Light set:", Accept::TEXT);
+                p.keywords = sets;
+                p
+            }
+            LookState::Cutaway => {
+                let mut p = Prompt::new("Cutaway on/off:", Accept::TEXT);
+                p.keywords = vec!["on".into(), "off".into()];
+                p
+            }
+            LookState::NearClip => {
+                let mut p = Prompt::new("Near clip (metres, empty = none):", Accept::TEXT);
+                p
+            }
+            LookState::Projection => {
+                let mut p = Prompt::new("Projection:", Accept::TEXT);
+                p.keywords = vec!["rectilinear".into(), "panini".into()];
+                p
+            }
+            LookState::Compression => {
+                let mut p = Prompt::new("Compression (0..1):", Accept::TEXT);
+                p
+            }
+            LookState::Shift => {
+                let mut p = Prompt::new("Shift (-1..1):", Accept::TEXT);
+                p
+            }
+            LookState::Aperture => {
+                let mut p = Prompt::new("Aperture f-number (empty = none):", Accept::TEXT);
+                p
+            }
+            LookState::Focus => {
+                let mut p = Prompt::new("Focus distance (metres, empty = none):", Accept::TEXT);
+                p
+            }
+            LookState::Film => {
+                let mut p = Prompt::new("Film:", Accept::TEXT);
+                p.keywords = vec!["none".into(), "photoreal".into()];
+                p
+            }
+            LookState::Backdrop => {
+                let mut p = Prompt::new("Backdrop:", Accept::TEXT);
+                p.keywords = vec!["sky".into(), "none".into()];
+                p
+            }
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step, EngineError> {
+        match i {
+            Input::Enter => Ok(Step::Done),
+            Input::Keyword(k) => {
+                let result = match self.state {
+                    LookState::Main => {
+                        self.state = match k.as_str() {
+                            "Technique" => LookState::Technique,
+                            "Exposure" => LookState::Exposure,
+                            "ToneMap" => LookState::ToneMap,
+                            "Sun" => LookState::Sun,
+                            "Sky" => LookState::Sky,
+                            "Lights" => LookState::LightSet,
+                            "Cutaway" => LookState::Cutaway,
+                            "Near" => LookState::NearClip,
+                            "Projection" => LookState::Projection,
+                            "Compression" => LookState::Compression,
+                            "Shift" => LookState::Shift,
+                            "Aperture" => LookState::Aperture,
+                            "Focus" => LookState::Focus,
+                            "Film" => LookState::Film,
+                            "Backdrop" => LookState::Backdrop,
+                            _ => LookState::Main,
+                        };
+                        Ok(Value::Null)
+                    }
+                    LookState::Technique => {
+                        let params = json!({"technique": k});
+                        self.state = LookState::Main;
+                        s.execute("look", &params)
+                    }
+                    LookState::ToneMap => {
+                        let params = json!({"toneMap": k});
+                        self.state = LookState::Main;
+                        s.execute("look", &params)
+                    }
+                    LookState::Sun => {
+                        let params = json!({"sun": {"angle": k}});
+                        self.state = LookState::Main;
+                        s.execute("look", &params)
+                    }
+                    LookState::Sky => {
+                        let on = k == "on";
+                        let params = json!({"sky": on});
+                        self.state = LookState::Main;
+                        s.execute("look", &params)
+                    }
+                    LookState::LightSet => {
+                        let params = json!({"lightSet": k});
+                        self.state = LookState::Main;
+                        s.execute("look", &params)
+                    }
+                    LookState::Cutaway => {
+                        let on = k == "on";
+                        let params = json!({"cutaway": on});
+                        self.state = LookState::Main;
+                        s.execute("look", &params)
+                    }
+                    LookState::Projection => {
+                        let params = json!({"projection": k});
+                        self.state = LookState::Main;
+                        s.execute("look", &params)
+                    }
+                    LookState::Film => {
+                        let params = if k == "none" { json!({"film": null}) } else { json!({"film": k}) };
+                        self.state = LookState::Main;
+                        s.execute("look", &params)
+                    }
+                    LookState::Backdrop => {
+                        let params = if k == "sky" { json!({"kind": "sky"}) } else { json!({"kind": "none"}) };
+                        self.state = LookState::Main;
+                        s.execute("backdrop", &params)
+                    }
+                    _ => Ok(Value::Null),
+                };
+                match result {
+                    Ok(_) => Ok(Step::Continue),
+                    Err(_) => Ok(Step::Continue),
+                }
+            }
+            Input::Text(t) => {
+                let result = match self.state {
+                    LookState::Exposure => {
+                        let ev: f64 = t.trim().parse().unwrap_or(0.0);
+                        let params = json!({"exposure": {"ev100": ev}});
+                        self.state = LookState::Main;
+                        s.execute("look", &params)
+                    }
+                    LookState::NearClip => {
+                        let t = t.trim();
+                        let params = if t.is_empty() {
+                            json!({"nearClip": null})
+                        } else {
+                            let v: f64 = t.parse().unwrap_or(0.0);
+                            json!({"nearClip": v})
+                        };
+                        self.state = LookState::Main;
+                        s.execute("look", &params)
+                    }
+                    LookState::Compression => {
+                        let v: f64 = t.trim().parse().unwrap_or(0.7);
+                        let params = json!({"compression": v});
+                        self.state = LookState::Main;
+                        s.execute("look", &params)
+                    }
+                    LookState::Shift => {
+                        let v: f64 = t.trim().parse().unwrap_or(0.0);
+                        let params = json!({"shift": v});
+                        self.state = LookState::Main;
+                        s.execute("look", &params)
+                    }
+                    LookState::Aperture => {
+                        let t = t.trim();
+                        let params = if t.is_empty() {
+                            json!({"aperture": null})
+                        } else {
+                            let v: f64 = t.parse().unwrap_or(2.8);
+                            json!({"aperture": v})
+                        };
+                        self.state = LookState::Main;
+                        s.execute("look", &params)
+                    }
+                    LookState::Focus => {
+                        let t = t.trim();
+                        let params = if t.is_empty() {
+                            json!({"focus": null})
+                        } else {
+                            let v: f64 = t.parse().unwrap_or(5.0);
+                            json!({"focus": v})
+                        };
+                        self.state = LookState::Main;
+                        s.execute("look", &params)
+                    }
+                    _ => Ok(Value::Null),
+                };
+                match result {
+                    Ok(_) => Ok(Step::Continue),
+                    Err(_) => Ok(Step::Continue),
+                }
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
 }
 
 fn parse_err(cmd: &str, key: &str, v: &Value, want: &str) -> EngineError {
@@ -1038,6 +1316,71 @@ mod tests {
         let r = s.execute("look", &json!({})).unwrap();
         assert_eq!(r["look"]["lens"]["projection"], "rectilinear");
         assert_eq!(r["look"]["film"]["bloom"], 0.0);
+    }
+
+    #[test]
+    fn look_tool_keywords_set_one_look_key_each() {
+        let mut s = Session::new();
+        s.start("look").unwrap();
+
+        // Technique
+        s.input(Input::Keyword("Technique".to_string())).unwrap();
+        s.input(Input::Keyword("path".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.technique, Technique::Path);
+
+        // ToneMap
+        s.input(Input::Keyword("ToneMap".to_string())).unwrap();
+        s.input(Input::Keyword("hable".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.tone_map, ToneMap::Hable);
+
+        // Projection
+        s.input(Input::Keyword("Projection".to_string())).unwrap();
+        s.input(Input::Keyword("panini".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.lens.projection, LensProjection::Panini);
+
+        s.input(Input::Enter).unwrap();
+    }
+
+    #[test]
+    fn look_tool_lists_saved_sun_angles_and_light_sets() {
+        let mut s = Session::new();
+        let d = s.doc_mut().unwrap();
+        d.arch.sun_angles.push(SunAngle { name: "noon".into(), azimuth: Some(180.0), elevation: Some(60.0), ..Default::default() });
+        d.arch.light_sets.push(LightSet { name: "Evening".into(), ..Default::default() });
+        d.touch_arch();
+
+        s.start("look").unwrap();
+
+        // Sun should accept saved angle
+        s.input(Input::Keyword("Sun".to_string())).unwrap();
+        s.input(Input::Keyword("noon".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.sun.angle.as_deref(), Some("noon"));
+
+        // Lights should accept light set
+        s.input(Input::Keyword("Lights".to_string())).unwrap();
+        s.input(Input::Keyword("Evening".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.light_set.as_deref(), Some("Evening"));
+
+        s.input(Input::Enter).unwrap();
+    }
+
+    #[test]
+    fn look_tool_enter_ends_and_keeps_the_look() {
+        let mut s = Session::new();
+        s.start("look").unwrap();
+
+        // Set some look values
+        s.input(Input::Keyword("Technique".to_string())).unwrap();
+        s.input(Input::Keyword("path".to_string())).unwrap();
+        s.input(Input::Keyword("ToneMap".to_string())).unwrap();
+        s.input(Input::Keyword("hable".to_string())).unwrap();
+
+        // Enter ends the tool
+        s.input(Input::Enter).unwrap();
+
+        // The look should be preserved
+        assert_eq!(s.doc().unwrap().arch.look.technique, Technique::Path);
+        assert_eq!(s.doc().unwrap().arch.look.tone_map, ToneMap::Hable);
     }
 }
 
