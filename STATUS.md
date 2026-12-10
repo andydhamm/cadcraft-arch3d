@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-10 14:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 14:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 25 of 25: Every tool works with the mouse — 52 of 54 segments merged · 0 of 7 acceptance checks**
+**Phase 25 of 25: Every tool works with the mouse — 53 of 54 segments merged · 1 of 7 acceptance checks**
 
-15,734 workspace tests passing at the last merge · 1729 segments merged in all · 0 of 15 seats working
+15,738 workspace tests passing at the last merge · 1730 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -35,21 +35,21 @@ Updated 2026-12-10 14:30 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 22.3 h so far · expected done Dec 10 15:04–Dec 10 23:00 UTC |
+| 25 | Every tool works with the mouse | building | 1 / 7 | 22.5 h so far · expected done Dec 10 15:01–Dec 10 22:35 UTC |
 
 ## Phase 25 segments
 
-52 merged, 1 merging, 1 gate
+53 merged, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p25-view3d-panel-rows` | The 3D panel's controls are two rows, without the electrical buttons | merging | claude-sonnet-c |
 | `p25-guide-gap-rule` | The guide test allows a gap only for the left-out list | gate | claude-sonnet-d |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 10 14:43 | `p25-view3d-panel-rows` | merged | 15,738 pass | claude-sonnet-c |
 | Dec 10 14:15 | `p25-view3d-panel-rows` | refused | 15,737 pass, 1 fail | claude-sonnet-c |
 | Dec 10 13:51 | `upstream-sync-451f84779` | merged | 15,734 pass | mai-flash |
 | Dec 10 13:28 | `p25-guide-d-kitchen-furniture-materials` | merged | 15,724 pass | bonsai-ws5 |
@@ -61,7 +61,6 @@ Updated 2026-12-10 14:30 UTC. This page and the card in the README are regenerat
 | Dec 10 12:04 | `p25-guide-b-levels-foundations-roofs` | merged | 15,724 pass | claude-sonnet-b |
 | Dec 10 12:04 | `p25-guide-h-first-plan-detect-workspaces` | merged | 15,724 pass | bonsai-a |
 | Dec 10 11:36 | `p25-move-opening-by-click` | merged | 15,724 pass | claude-sonnet-d |
-| Dec 10 10:55 | `harden-p25-tool-tray` | refused | 15,747 pass | darwin-ws3 |
 
 ## Seats active in the last hour
 
@@ -75,10 +74,10 @@ Updated 2026-12-10 14:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 232 |
 | claude-sonnet-c | sonnet | idle | 159 |
 | claude-sonnet-d | sonnet | gate | 166 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1643 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1644 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 158 |
 | mai-flash-b | mai-code-1.1-flash | idle | 116 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 193 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1444 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 859 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 861 |
