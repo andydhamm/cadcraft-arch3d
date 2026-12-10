@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use cadcraft_arch::interior::{face_of, wall_on_side};
 use cadcraft_arch::plan::ring_label_point;
-use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::Room;
+use cadcraft_doc::{ArchId, EntityKind, Line};
 use cadcraft_geom::Vec2;
 
 use cadcraft_doc::arch::{
@@ -18,7 +18,7 @@ use cadcraft_doc::arch::{
 };
 
 use crate::cmd::{CommandSpec, bad};
-use crate::{EngineError, Result, Session};
+use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Smallest accepted look-vector length.
 const MIN_LOOK: f64 = 1e-9;
@@ -90,11 +90,13 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("elevation", "Elevation", run_elevation)
             .menu(&["Architecture", "Views and Sheets", "Elevation"])
             .alias(&["elev"])
-            .params("{side?: south|north|east|west, look?: [dx,dy], name?, insert?: [x,y], scale?, scope?: [[x0,y0],[x1,y1]], dimensions?: bool, room?: \"r0\"|name, level?: name|index, wall?: \"w5\"}"),
+            .params("{side?: south|north|east|west, look?: [dx,dy], name?, insert?: [x,y], scale?, scope?: [[x0,y0],[x1,y1]], dimensions?: bool, room?: \"r0\"|name, level?: name|index, wall?: \"w5\"}")
+            .interactive(|_| Ok(Box::new(ElevationM::default()))),
         CommandSpec::new("section", "Section", run_section)
             .menu(&["Architecture", "Views and Sheets", "Section"])
             .alias(&["sect"])
-            .params("{from: [x,y], to: [x,y], look?, depth?, name?, insert?, scale?, scope?, dimensions?}"),
+            .params("{from: [x,y], to: [x,y], look?, depth?, name?, insert?, scale?, scope?, dimensions?}")
+            .interactive(|_| Ok(Box::new(SectionM::default()))),
         CommandSpec::new("view.delete", "Delete View", run_view_delete).menu(&["Architecture", "Views and Sheets", "Delete View"]).params("{view: \"v0\"}"),
     ]
 }
@@ -339,6 +341,207 @@ fn run_section(s: &mut Session, p: &Value) -> Result<Value> {
     create(s, CMD, v, &["A-SECT", "A-SECT-MCUT"])
 }
 
+/// Shortest distance, in metres, between two clicks that give a direction or a cut line.
+const MIN_CLICK: f64 = 1e-3;
+
+/// The keywords that pick an elevation's side outright.
+const SIDES: [&str; 4] = ["North", "South", "East", "West"];
+
+/// An engine refusal as a re-prompt message (no `invalid parameters for …` lead).
+fn retry(e: EngineError) -> EngineError {
+    match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    }
+}
+
+/// The side word (as `elevation` takes it) a typed value or keyword names.
+fn side_word(text: &str) -> Option<&'static str> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "north" | "n" => Some("north"),
+        "south" | "s" => Some("south"),
+        "east" | "e" => Some("east"),
+        "west" | "w" => Some("west"),
+        _ => None,
+    }
+}
+
+/// The side of the house a viewer looking along `dir` sees, taking the nearest of the four sides.
+fn side_seen(dir: Vec2) -> &'static str {
+    match compass([dir.x, dir.y]) {
+        "North" => "south",
+        "South" => "north",
+        "East" => "west",
+        _ => "east",
+    }
+}
+
+fn segment(a: Vec2, b: Vec2) -> EntityKind {
+    EntityKind::Line(Line { a: a.to3(0.0), b: b.to3(0.0) })
+}
+
+/// A view arrow from `from` to `tip`, with its head.
+fn arrow(from: Vec2, tip: Vec2) -> Vec<EntityKind> {
+    let d = tip - from;
+    let len = d.x.hypot(d.y);
+    if !len.is_finite() || len < MIN_CLICK {
+        return Vec::new();
+    }
+    let back = Vec2::new(-d.x * 0.2, -d.y * 0.2);
+    let across = Vec2::new(-d.y * 0.1, d.x * 0.1);
+    vec![segment(from, tip), segment(tip, tip + back + across), segment(tip, tip + back - across)]
+}
+
+/// The Elevation tool: where the viewer stands and where they look (or a side keyword), then Enter.
+#[derive(Default)]
+struct ElevationM {
+    stand: Option<Vec2>,
+    side: Option<&'static str>,
+}
+
+impl Interactive for ElevationM {
+    fn name(&self) -> &'static str {
+        "elevation"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        match (self.side, self.stand) {
+            (Some(_), _) => Prompt::new("Press Enter to make the elevation", Accept::POINT).kw(&SIDES),
+            (None, None) => Prompt::new("Specify where you stand", Accept::POINT).kw(&SIDES),
+            (None, Some(p)) => Prompt::new("Specify where you look", Accept::POINT).kw(&SIDES).base(p),
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Cancel => return Ok(Step::Cancel),
+            Input::Point(p) if p.is_finite() => match self.stand {
+                Some(from) => {
+                    let dir = p - from;
+                    if dir.x.hypot(dir.y) < MIN_CLICK {
+                        return Err(EngineError::Other("Click away from where you stand.".into()));
+                    }
+                    self.side = Some(side_seen(dir));
+                }
+                // A side picked by keyword has no standpoint: a click starts over.
+                None => {
+                    self.stand = Some(p);
+                    self.side = None;
+                }
+            },
+            Input::Keyword(t) | Input::Text(t) if !t.trim().is_empty() => {
+                let side = side_word(&t).ok_or_else(|| EngineError::Other("Choose North, South, East or West.".into()))?;
+                self.side = Some(side);
+                self.stand = None;
+            }
+            Input::Enter | Input::Keyword(_) | Input::Text(_) => {
+                let Some(side) = self.side else {
+                    return Err(EngineError::Other("Click where you stand and where you look, or choose a side.".into()));
+                };
+                return s.execute("elevation", &json!({ "side": side })).map(|_| Step::Done).map_err(retry);
+            }
+            _ => {}
+        }
+        Ok(Step::Continue)
+    }
+
+    fn preview(&self, _s: &Session, cursor: Vec2) -> Vec<EntityKind> {
+        match (self.side, self.stand) {
+            (None, Some(from)) if cursor.is_finite() => arrow(from, cursor),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The unit direction square to the cut `from`-`to` towards `p`; `None` when `p` is on the line.
+fn towards(from: Vec2, to: Vec2, p: Vec2) -> Option<Vec2> {
+    let d = to - from;
+    let len = d.x.hypot(d.y);
+    let across = (d.x * (p.y - from.y) - d.y * (p.x - from.x)) / len;
+    if !across.is_finite() || across.abs() < MIN_CLICK {
+        return None;
+    }
+    let sign = across.signum();
+    Some(Vec2::new(-d.y / len * sign, d.x / len * sign))
+}
+
+/// The Section tool: two clicks for the cut line, one for the side looked at, then Enter.
+#[derive(Default)]
+struct SectionM {
+    from: Option<Vec2>,
+    to: Option<Vec2>,
+    /// The picked look direction; without one, `section` looks to the left of the cut line.
+    look: Option<Vec2>,
+}
+
+impl SectionM {
+    fn finish(&self, s: &mut Session) -> Result<Step> {
+        let (Some(from), Some(to)) = (self.from, self.to) else {
+            return Err(EngineError::Other("Click both ends of the cut line first.".into()));
+        };
+        let mut params = json!({ "from": [from.x, from.y], "to": [to.x, to.y] });
+        if let (Some(l), Some(map)) = (self.look, params.as_object_mut()) {
+            map.insert("look".into(), json!([l.x, l.y]));
+        }
+        s.execute("section", &params).map(|_| Step::Done).map_err(retry)
+    }
+}
+
+impl Interactive for SectionM {
+    fn name(&self) -> &'static str {
+        "section"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        match (self.from, self.to, self.look) {
+            (None, ..) => Prompt::new("Specify start of the cut line", Accept::POINT),
+            (Some(a), None, _) => Prompt::new("Specify end of the cut line", Accept::POINT).base(a),
+            (_, Some(_), None) => Prompt::new("Specify the side to look at", Accept::POINT),
+            (_, Some(_), Some(_)) => Prompt::new("Press Enter to make the section", Accept::POINT),
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Cancel => return Ok(Step::Cancel),
+            Input::Point(p) if p.is_finite() => match (self.from, self.to) {
+                (None, _) => self.from = Some(p),
+                (Some(a), None) => {
+                    let d = p - a;
+                    if d.x.hypot(d.y) < MIN_CLICK {
+                        return Err(EngineError::Other("Click away from the start of the cut line.".into()));
+                    }
+                    self.to = Some(p);
+                }
+                (Some(a), Some(b)) => {
+                    self.look = Some(towards(a, b, p).ok_or_else(|| EngineError::Other("Click to one side of the cut line.".into()))?);
+                }
+            },
+            Input::Enter => return self.finish(s),
+            Input::Text(t) if t.trim().is_empty() => return self.finish(s),
+            Input::Text(_) | Input::Keyword(_) => return Err(EngineError::Other("Click a point in the plan, or press Enter.".into())),
+            _ => {}
+        }
+        Ok(Step::Continue)
+    }
+
+    fn preview(&self, _s: &Session, cursor: Vec2) -> Vec<EntityKind> {
+        let Some(a) = self.from else { return Vec::new() };
+        if !cursor.is_finite() {
+            return Vec::new();
+        }
+        let Some(b) = self.to else { return vec![segment(a, cursor)] };
+        let d = b - a;
+        let mut out = vec![segment(a, b)];
+        if let Some(l) = self.look.or_else(|| towards(a, b, cursor)) {
+            let mid = Vec2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+            let size = d.x.hypot(d.y) * 0.15;
+            out.extend(arrow(mid, mid + Vec2::new(l.x * size, l.y * size)));
+        }
+        out
+    }
+}
+
 fn run_view_delete(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "view.delete";
     let label = present(p, "view").and_then(Value::as_str).ok_or_else(|| bad(CMD, "`view` (such as \"v0\") is required"))?;
@@ -547,8 +750,96 @@ mod tests {
         }
     }
 
-    use crate::Session;
     use crate::cmd::find_command;
+    use crate::{Input, Session};
+
+    /// A session with a square house and the tool `id` running.
+    fn tool(id: &str) -> Session {
+        let mut s = Session::new();
+        ok(run(&mut s, "wall", json!({"points":[[8,5],[16,5],[16,13],[8,13],[8,5]],"thickness":0.2,"exterior":true})));
+        assert!(s.start(id).is_ok());
+        assert!(s.current_prompt().is_some());
+        s
+    }
+
+    fn click(s: &mut Session, x: f64, y: f64) {
+        let r = s.input(Input::Point(Vec2::new(x, y)));
+        assert!(r.is_ok(), "{r:?}");
+    }
+
+    fn enter(s: &mut Session) {
+        let r = s.input(Input::Enter);
+        assert!(r.is_ok(), "{r:?}");
+        assert!(s.current_prompt().is_none(), "the tool is still running");
+    }
+
+    fn views(s: &Session) -> Vec<ArchView> {
+        s.doc().map(|d| d.arch.views.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn elevation_tool_takes_a_standpoint_and_a_look_point() {
+        assert!(run(&mut Session::new(), "elevation", Value::Null).is_err());
+        let mut s = tool("elevation");
+        // Enter before the clicks, and a second click on the first, keep the tool at its prompt.
+        let _ = s.input(Input::Enter);
+        click(&mut s, 12.0, 2.0);
+        let _ = s.input(Input::Point(Vec2::new(12.0, 2.0)));
+        assert!(s.current_prompt().is_some() && views(&s).is_empty());
+        click(&mut s, 12.0, 5.0);
+        enter(&mut s);
+        let v = views(&s);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].kind, ViewKind::Elevation);
+        assert!(v[0].look[1] > 0.9, "looking north, got {:?}", v[0].look);
+    }
+
+    #[test]
+    fn elevation_tool_keyword_picks_the_side() {
+        let mut s = tool("elevation");
+        assert!(s.current_prompt().is_some_and(|p| SIDES.iter().all(|k| p.keywords.iter().any(|w| w == k))));
+        assert!(s.input(Input::Keyword("East".into())).is_ok());
+        enter(&mut s);
+        let v = views(&s);
+        assert_eq!(v.len(), 1);
+        assert!(v[0].look[0] < -0.9, "the east side is seen looking west, got {:?}", v[0].look);
+    }
+
+    #[test]
+    fn section_tool_takes_a_cut_line_and_a_side() {
+        assert!(run(&mut Session::new(), "section", Value::Null).is_err());
+        for (side_y, sign) in [(12.0, 1.0), (6.0, -1.0)] {
+            let mut s = tool("section");
+            click(&mut s, 6.0, 9.0);
+            click(&mut s, 18.0, 9.0);
+            // A click on the cut line names no side.
+            let _ = s.input(Input::Point(Vec2::new(10.0, 9.0)));
+            assert!(s.current_prompt().is_some() && views(&s).is_empty());
+            click(&mut s, 12.0, side_y);
+            enter(&mut s);
+            let v = views(&s);
+            assert_eq!(v.len(), 1);
+            assert_eq!(v[0].kind, ViewKind::Section);
+            assert!(v[0].look[1] * sign > 0.9, "{:?}", v[0].look);
+        }
+    }
+
+    #[test]
+    fn views_tools_name_their_views_by_default() {
+        let mut s = tool("elevation");
+        click(&mut s, 12.0, 2.0);
+        click(&mut s, 12.0, 5.0);
+        enter(&mut s);
+        assert!(s.start("section").is_ok());
+        click(&mut s, 6.0, 9.0);
+        click(&mut s, 18.0, 9.0);
+        click(&mut s, 12.0, 12.0);
+        enter(&mut s);
+        let v = views(&s);
+        assert_eq!(v.len(), 2);
+        assert!(v.iter().all(|v| !v.name.trim().is_empty()));
+        assert_ne!(v[0].name, v[1].name);
+    }
 
     fn run(s: &mut Session, cmd: &str, p: Value) -> Result<Value> {
         s.execute(cmd, &p)
