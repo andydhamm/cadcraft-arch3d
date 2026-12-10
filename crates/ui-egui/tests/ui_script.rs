@@ -559,3 +559,49 @@ fn script_handles_restart_with_profile_invalid_workspace_name() {
     assert_eq!(steps[0]["ok"], true, "Restart with invalid workspace name should succeed by ignoring profile");
     assert_eq!(steps[1]["reply"]["workspaceView"]["name"], "Home Design", "Should be in default workspace");
 }
+
+/// A new home plan with the Cabinet prompt up, then `step`, then `cmdline.state`.
+fn at_the_cabinet_prompt(step: Value) -> (Value, Value) {
+    let script = json!({"steps": [
+        {"run": "home.new"},
+        {"key": "Escape"},
+        {"key": "Escape"},
+        {"label": "Cabinet"},
+        {"control": "cmdline.state"},
+        step,
+        {"control": "cmdline.state"},
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    let before = result["steps"][4]["reply"].clone();
+    assert_eq!(before["running"], "cabinet", "{result}");
+    (result["steps"][5].clone(), result["steps"][6]["reply"].clone())
+}
+
+#[test]
+fn a_keyword_step_clicks_the_keyword_widget() {
+    let (step, after) = at_the_cabinet_prompt(json!({"keyword": "wall"}));
+    assert_eq!(step["ok"], true, "{step}");
+    assert_eq!(step["reply"]["keyword"], "Wall", "{step}");
+    assert!(step["reply"]["at"].is_array(), "{step}");
+    assert_eq!(after["running"], "cabinet", "{after}");
+    assert_eq!(after["accept"]["point"], true, "the type was answered: {after}");
+}
+
+#[test]
+fn a_keyword_step_for_a_missing_keyword_is_refused() {
+    let (step, after) = at_the_cabinet_prompt(json!({"keyword": "Nonesuch"}));
+    assert_eq!(step["ok"], false, "{step}");
+    let error = step["error"].as_str().unwrap_or_default();
+    assert!(error.contains("Nonesuch") && error.contains("Base"), "{error}");
+    assert_eq!(after["running"], "cabinet", "nothing was clicked: {after}");
+    let idle = run_script(&json!({"steps": [{"keyword": 0}]}), None).expect("the script runs");
+    assert_eq!(idle["steps"][0]["error"], "keyword needs a running prompt", "{idle}");
+}
+
+#[test]
+fn a_keyword_step_by_number_clicks_that_keyword() {
+    let (step, after) = at_the_cabinet_prompt(json!({"keyword": 1}));
+    assert_eq!(step["ok"], true, "{step}");
+    assert_eq!(step["reply"]["keyword"], "Wall", "{step}");
+    assert_eq!(after["accept"]["point"], true, "{after}");
+}

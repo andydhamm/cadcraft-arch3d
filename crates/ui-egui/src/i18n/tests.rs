@@ -733,6 +733,15 @@ fn the_command_line_says_or_before_keywords_as_the_prompt_does() {
 
 #[test]
 fn live_switch_translates_the_shell_without_mutating_drawing_or_automation() {
+    // The drawn rects move with the translated text.
+    let cmdline_text_state = |app: &CadApp| {
+        let mut state = crate::control::cmdline_state(app);
+        if let Some(o) = state.as_object_mut() {
+            o.remove("rect");
+            o.remove("keywordWidgets");
+        }
+        state
+    };
     let mut app = CadApp::new(Session::new(), Services::default());
     app.ui.in_window_menu = true;
     app.session.state_mut().unwrap().title = "Open".into();
@@ -744,7 +753,7 @@ fn live_switch_translates_the_shell_without_mutating_drawing_or_automation() {
     let (menu_request, _) = crate::ControlRequest::new("ui.menu.list", json!({}));
     let crate::control::Outcome::Done(menu_before) = crate::control::handle(&mut app, &ctx, &menu_request) else { panic!("expected menu reply") };
     app.start("line");
-    let prompt = crate::control::cmdline_state(&app);
+    let prompt = cmdline_text_state(&app);
     for language in translated() {
         app.run("ui.language", json!({ "lang": language.code })).unwrap();
         app.logic(&ctx);
@@ -758,7 +767,7 @@ fn live_switch_translates_the_shell_without_mutating_drawing_or_automation() {
             assert!(text.contains(tr(shown, source)), "{}: {source}: {text}", language.code);
         }
         assert!(text.contains("Open"), "the drawing title must remain unchanged");
-        assert_eq!(crate::control::cmdline_state(&app), prompt);
+        assert_eq!(cmdline_text_state(&app), prompt);
         assert_eq!(crate::control::all_commands(&app), commands);
         let crate::control::Outcome::Done(menu_after) = crate::control::handle(&mut app, &ctx, &menu_request) else { panic!("expected menu reply") };
         assert_eq!(menu_before, menu_after);
@@ -1254,7 +1263,16 @@ fn live_finnish_switch_preserves_drawing_command_and_saved_choice() {
     app.logic(&ctx);
     assert!(render(&mut app, &ctx).contains("Properties"));
     app.start("line");
-    let prompt = crate::control::cmdline_state(&app);
+    // The drawn rects move with the translated text.
+    let cmdline_text_state = |app: &CadApp| {
+        let mut state = crate::control::cmdline_state(app);
+        if let Some(o) = state.as_object_mut() {
+            o.remove("rect");
+            o.remove("keywordWidgets");
+        }
+        state
+    };
+    let prompt = cmdline_text_state(&app);
     let commands = crate::control::all_commands(&app);
     app.run("ui.language", json!({"lang":"fi"})).unwrap();
     let text = render(&mut app, &ctx);
@@ -1263,7 +1281,7 @@ fn live_finnish_switch_preserves_drawing_command_and_saved_choice() {
     }
     assert_eq!(app.language(), "fi");
     assert_eq!(app.session.state().unwrap().title, "Open");
-    assert_eq!(crate::control::cmdline_state(&app), prompt);
+    assert_eq!(cmdline_text_state(&app), prompt);
     assert_eq!(crate::control::all_commands(&app), commands);
     app.run("ui.language", json!({"lang":"en"})).unwrap();
     assert!(render(&mut app, &ctx).contains("Properties"));

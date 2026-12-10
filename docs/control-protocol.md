@@ -53,7 +53,7 @@ field. `engine.commands` returns a separate command catalog, not a list of addit
 | `cmdline.input` | `{text}` | Type a line at the command line exactly like a user. Starts commands by name/alias and answers prompts (points `x,y`, `@dx,dy`, `@d<a`, distances, keywords, empty = Enter). Spaces act as Enter except at text prompts. |
 | `cmdline.script` | `{text}` | Run a multi-line script (like `.scr` files). |
 | `cmdline.key` | `{key: "enter"\|"escape"}` | Press Enter or Escape. Replies like `cmdline.input`: the state, `output`, and `error` when Enter was refused. |
-| `cmdline.state` | | Current prompt, keywords, accepted input kinds, history tail. |
+| `cmdline.state` | | Current prompt, keywords, accepted input kinds, history tail, command line rect and keyword widget rects. |
 | `engine.execute` | `{command, params}` | Run any command with JSON parameters. Never opens a dialog. `command` is an alias of this method, with the same parameters and result. |
 | `engine.commands` | | Every command: id, label, menu path, shortcut, aliases, params doc, enabled. |
 | `drawing.inspect` | `{entities?, limit?}` | Drawing summary (counts, extents, layers, styles, blocks, layouts, selection, undo, and what reading the file left out: `skipped` records by section, `readNotes` in words) and entities with handles and geometry. |
@@ -234,6 +234,8 @@ The app and the headless session reply with the same fields.
 | `buffer` | Text typed in the command line but not yet submitted (always `""` headless). |
 | `history` | The last 20 history lines. |
 | `historyExpanded` | Whether the history is expanded (always `false` headless). |
+| `rect` | `[x, y, w, h]` in screen points of everything the command line covers (bar, history lines or history window), or `null` when it isn't drawn (always `null` headless). |
+| `keywordWidgets` | `[{"keyword", "rect": [x, y, w, h]}]`: the clickable keywords as drawn, in prompt order; empty without a prompt (always empty headless). |
 
 `cmdline.input` adds:
 
