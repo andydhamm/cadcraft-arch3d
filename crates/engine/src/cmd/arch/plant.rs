@@ -4,19 +4,218 @@ use std::fs;
 
 use cadcraft_arch::plant::{catalogue, find_species, plant_size, validate_species};
 use cadcraft_doc::arch::{ArchId, CrownShape, MAX_PLANT_SPECIES, MAX_PLANTS, Plant, PlantForm, PlantSpecies};
+use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, bad, point_req, str_param};
-use crate::{Result, Session};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
+use crate::{EngineError, Result, Session};
 
 /// Species list `add` / `file` command.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("plant", "Plant", run_plant)
             .menu(&["Architecture", "Site and Terrain", "Plant"])
-            .params("{species, at: [x,y], age?: years, plantedHeight?: m, delete?: \"pl0\"}"),
+            .params("{species, at: [x,y], age?: years, plantedHeight?: m, delete?: \"pl0\"}")
+            .interactive(|_| Ok(Box::new(PlantM::default()))),
         CommandSpec::new("plant.species", "Plant Species", run_species).params("{add?: [species...], file?: path}").noundo(),
     ]
+}
+
+/// The default species (the first in the built-in catalogue).
+fn default_species() -> String {
+    catalogue().first().map(|sp| sp.name.clone()).unwrap_or_default()
+}
+
+/// An engine refusal as a re-prompt message (no `invalid parameters for` lead).
+fn retry_message(e: EngineError) -> String {
+    match e {
+        EngineError::BadParams { msg, .. } => msg,
+        other => format!("{other}"),
+    }
+}
+
+/// Interactive `plant` machine: places one plant per click at the current species and
+/// height. Enter or Escape ends the run. The species is picked with a keyword from the
+/// command's own species list; the `Height` keyword asks for the planted height.
+pub struct PlantM {
+    species: String,
+    height: Option<f64>,
+    height_pending: bool,
+}
+
+impl Default for PlantM {
+    fn default() -> Self {
+        Self { species: default_species(), height: None, height_pending: false }
+    }
+}
+
+impl Interactive for PlantM {
+    fn name(&self) -> &'static str {
+        "plant"
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        if self.height_pending {
+            return Prompt {
+                message: "Specify planted height:".to_string(),
+                keywords: Vec::new(),
+                default: None,
+                accept: Accept::TEXT,
+                base: None,
+                corner: false,
+                xy: false,
+                grip: None,
+                picker: None,
+                distance: false,
+                deferred: false,
+                raw: false,
+                picks_one: false,
+                takes_block: false,
+                angle: false,
+                factor: true,
+                factor_size: None,
+                factor_unit: None,
+            };
+        }
+        Prompt {
+            message: "Specify plant location:".to_string(),
+            keywords: self.species_keywords(s),
+            default: None,
+            accept: Accept::POINT,
+            base: None,
+            corner: false,
+            xy: false,
+            grip: None,
+            picker: None,
+            distance: false,
+            deferred: false,
+            raw: false,
+            picks_one: false,
+            takes_block: false,
+            angle: false,
+            factor: true,
+            factor_size: None,
+            factor_unit: None,
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Point(pt) => {
+                if self.height_pending || !pt.is_finite() {
+                    return Ok(Step::Continue);
+                }
+                let params = self.plant_params(&pt);
+                match s.execute("plant", &params) {
+                    Ok(_) => Ok(Step::Continue),
+                    // A refusal is shown as a re-prompt message; the tool stays at the prompt.
+                    Err(e) => {
+                        s.echo(retry_message(e));
+                        Ok(Step::Continue)
+                    }
+                }
+            }
+            Input::Text(txt) => {
+                if self.height_pending {
+                    return self.parse_height(s, txt);
+                }
+                let t = txt.trim();
+                if t.is_empty() {
+                    return Ok(Step::Continue);
+                }
+                if t.eq_ignore_ascii_case("height") {
+                    self.height_pending = true;
+                    return Ok(Step::Continue);
+                }
+                if let Some(name) = self.species_for(s, t) {
+                    self.species = name;
+                }
+                Ok(Step::Continue)
+            }
+            // The command line sends the prompt's keywords as these inputs.
+            Input::Keyword(k) => self.input(s, Input::Text(k)),
+            Input::Enter => {
+                if self.height_pending {
+                    self.height_pending = false;
+                    Ok(Step::Continue)
+                } else {
+                    Ok(Step::Done)
+                }
+            }
+            Input::Cancel => Ok(Step::Cancel),
+            _ => Ok(Step::Continue),
+        }
+    }
+}
+
+impl PlantM {
+    /// All species the command accepts (built-in catalogue plus user species).
+    fn species_list(&self, s: &Session) -> Vec<String> {
+        let mut list: Vec<String> = catalogue().iter().map(|sp| sp.name.clone()).collect();
+        if let Ok(doc) = s.doc() {
+            for sp in &doc.arch.plant_species {
+                list.push(sp.name.clone());
+            }
+        }
+        list
+    }
+
+    /// The keyword list shown in the prompt: every species plus `Height`.
+    fn species_keywords(&self, s: &Session) -> Vec<String> {
+        let mut keywords = self.species_list(s);
+        keywords.push("Height".to_string());
+        keywords
+    }
+
+    /// The species whose name matches `text` (case-insensitive), if any.
+    fn species_for(&self, s: &Session, text: &str) -> Option<String> {
+        self.species_list(s).into_iter().find(|name| name.eq_ignore_ascii_case(text)).cloned()
+    }
+
+    /// The selected species' mature height (the `plantedHeight` upper bound).
+    fn mature_height(&self, s: &Session) -> Option<f64> {
+        let name = &self.species;
+        if let Ok(doc) = s.doc() {
+            if let Some(sp) = doc.arch.plant_species.iter().find(|sp| sp.name.eq_ignore_ascii_case(name)) {
+                return Some(sp.mature_height);
+            }
+        }
+        catalogue().iter().find(|sp| sp.name.eq_ignore_ascii_case(name)).map(|sp| sp.mature_height)
+    }
+
+    /// Build the JSON parameter object the JSON `plant` command accepts.
+    fn plant_params(&self, at: &Vec2) -> Value {
+        let mut map = serde_json::Map::new();
+        map.insert("species".to_string(), json!(self.species));
+        map.insert("at".to_string(), json!([at.x, at.y]));
+        if let Some(h) = self.height {
+            map.insert("plantedHeight".to_string(), json!(h));
+        }
+        Value::Object(map)
+    }
+
+    /// Parse `txt` as the planted height; rejects non-positive, non-finite and
+    /// over-mature values by re-prompting.
+    fn parse_height(&mut self, s: &mut Session, txt: &str) -> Result<Step> {
+        match txt.trim().parse::<f64>() {
+            Ok(v) if v.is_finite() && v > 0.0 => {
+                if let Some(max) = self.mature_height(s) {
+                    if v > max {
+                        s.echo(format!("`plantedHeight` must be <= {} m for `{}`", max, self.species));
+                        return Ok(Step::Continue);
+                    }
+                }
+                self.height = Some(v);
+                self.height_pending = false;
+                Ok(Step::Continue)
+            }
+            _ => {
+                s.echo("Enter a height in metres.");
+                Ok(Step::Continue)
+            }
+        }
+    }
 }
 
 fn parse_plant_label(label: &str) -> Option<ArchId> {
@@ -347,5 +546,48 @@ mod tests {
         let mut session = Session::new();
         let err = run_plant(&mut session, &json!({"species": "Colorado Blue Spruce"})).unwrap_err();
         assert!(matches!(err, crate::EngineError::BadParams { .. }));
+    }
+
+    #[test]
+    fn plant_tool_places_a_plant_at_each_click() {
+        let mut s = Session::new();
+        s.start("plant").unwrap();
+        s.input(Input::Point(Vec2::new(5.0, 3.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.plants.len(), 1);
+        s.input(Input::Point(Vec2::new(6.0, 3.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.plants.len(), 2);
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+        assert_eq!(s.doc().unwrap().arch.plants.len(), 2);
+    }
+
+    #[test]
+    fn plant_tool_keyword_picks_the_species() {
+        let mut s = Session::new();
+        let list = catalogue();
+        assert!(!list.is_empty());
+        let species = list
+            .iter()
+            .find(|sp| sp.name != default_species())
+            .map(|sp| sp.name.clone())
+            .unwrap_or_else(|| list.first().map(|sp| sp.name.clone()).unwrap_or_default());
+        s.start("plant").unwrap();
+        s.input(Input::Keyword(species.clone())).unwrap();
+        s.input(Input::Point(Vec2::new(5.0, 3.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.plants.len(), 1);
+        assert_eq!(s.doc().unwrap().arch.plants[0].species, species);
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+    }
+
+    #[test]
+    fn plant_tool_enter_ends_the_run() {
+        let mut s = Session::new();
+        s.start("plant").unwrap();
+        s.input(Input::Point(Vec2::new(5.0, 3.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.plants.len(), 1);
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+        assert_eq!(s.doc().unwrap().arch.plants.len(), 1);
     }
 }
