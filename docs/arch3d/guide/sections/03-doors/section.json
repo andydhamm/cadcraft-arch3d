@@ -28,13 +28,22 @@
     {"run": "arch.inspect", "params": {"openings": true}},
     {"expect": {"at": "/reply/openings", "len": 2}},
     {"shot": "two-doors", "caption": "Both doors placed: the front door on the south wall and the interior door on the interior wall."},
-    {"run": "opening.edit", "params": {"id": "o0", "width": 1.0}, "say": "Change the front door's width to 1.0 m.", "gap": "Edit Opening has no interactive mode: clicking it only reports invalid parameters."},
+    {"label": "Edit Opening", "say": "Click **Edit Opening** in the Doors and Windows group."},
+    {"plan": [12, 5], "say": "Click the front door in the plan to choose it."},
+    {"label": "Width", "say": "Click **Width** in the command line."},
+    {"click": [500, 845], "say": "Click the command line at the bottom of the window to type there."},
+    {"text": "1.0", "say": "Type 1.0 for a width of 1.0 m, then press Enter."},
+    {"key": "Enter"},
+    {"key": "Enter"},
     {"run": "arch.inspect", "params": {"openings": true}},
     {"expect": {"at": "/reply/openings/0/width", "equals": 1.0}},
-    {"run": "arch.opening.move", "params": {"opening": "o1", "offset": 6.0}, "say": "Move the interior door to offset 6 m along its wall.", "gap": "Move Opening has no interactive mode: clicking it only reports invalid parameters."},
+    {"label": "Move Opening", "say": "Click **Move Opening** to slide the interior door along its wall."},
+    {"plan": [12, 9], "say": "Click the interior door in the plan to choose it."},
+    {"plan": [14, 9], "say": "Click the interior wall 2 m further right, where the middle of the door is to go."},
+    {"key": "Enter"},
     {"run": "arch.inspect", "params": {"openings": true}},
-    {"expect": {"at": "/reply/openings/1/offset", "equals": 6.0}},
+    {"expect": {"at": "/reply/openings/1/offset", "min": 5.9, "max": 6.1}},
     {"shot": "door-edited", "caption": "The front door is now 1.0 m wide and the interior door has moved along its wall."}
   ],
-  "notes": "Edit Opening and Move Opening have no interactive mode in this build, so they are run as commands with gap notes. A garage door was not added: the 8 m south wall already has a door and the job focuses on the four door commands."
+  "notes": "A garage door was not added: the 8 m south wall already has a door and the job focuses on the four door commands."
 }

@@ -144,7 +144,7 @@ are keywords.
 
 **Rooms and Levels**
 
-- **Room:** click each corner, then Enter or [Close].
+- **Room:** click each corner, click the first corner again, then Enter or [Close].
 - **Level:** Enter adds the next level. [Name/Elevation]
 - **Room Detect:** runs at once.
 - **Room Label:** click inside a room, then Enter to label it with its name, or type a new one.
