@@ -447,7 +447,7 @@ mod tests {
         // With no building, Enter re-prompts and writes nothing.
         let mut s = Session::new();
         s.start("terrain").unwrap();
-        assert!(s.input(Input::Enter).is_err());
+        s.input(Input::Enter).unwrap();
         assert!(s.current_prompt().is_some());
         assert!(s.doc().unwrap().arch.terrain.is_none());
     }
@@ -470,8 +470,9 @@ mod tests {
         let mut s = house();
         s.start("terrain").unwrap();
         s.input(Input::Point(corners[0])).unwrap();
-        assert!(s.input(Input::Enter).is_err());
+        s.input(Input::Enter).unwrap();
         assert!(s.current_prompt().is_some());
+        assert!(s.doc().unwrap().arch.terrain.is_none());
         s.input(Input::Cancel).unwrap();
         assert!(s.doc().unwrap().arch.terrain.is_none());
     }
@@ -481,7 +482,9 @@ mod tests {
         let mut s = house();
         s.start("terrain").unwrap();
         s.input(Input::Keyword("Margin".into())).unwrap();
-        assert!(s.input(Input::Text("-1".into())).is_err());
+        let asking = s.current_prompt().unwrap().message;
+        s.input(Input::Text("-1".into())).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, asking, "a bad margin asks again");
         s.input(Input::Text("3".into())).unwrap();
         s.input(Input::Keyword("Elevation".into())).unwrap();
         s.input(Input::Text("-1.5".into())).unwrap();
