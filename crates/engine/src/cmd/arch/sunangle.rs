@@ -497,4 +497,71 @@ mod tests {
         let r = s.execute("sunangle", &json!({"name": "LOW", "azimuth": 180.0, "elevation": -90.1}));
         assert!(r.is_err(), "elevation -90.1 should be refused");
     }
+
+    // Invariant: a `list` row is a mapping with all documented keys, and a compass angle's
+    // resolved `dir` is a unit 3-vector; the name is echoed.
+    fn list_reply_shape_and_dir_round_trip() {
+        let mut s = Session::new();
+        s.execute("sunangle", &json!({"name": "AZ45", "azimuth": 45.0, "elevation": 40.0})).expect("add compass");
+        let v: Value = s.execute("sunangle", &json!({"list": true})).expect("list");
+        assert!(v["sunAngles"].as_array().map_or(false, |a| a.len() == 1), "list should hold one row");
+        let row = &v["sunAngles"][0];
+        for key in ["name", "date", "time", "azimuth", "elevation", "dir", "sunElevation", "sunAzimuth"] {
+            assert!(row.get(key).is_some(), "list row missing key {key}");
+        }
+        assert!(row["azimuth"].as_f64().is_some(), "stored azimuth should be numeric");
+        assert!(row["dir"].as_array().is_some(), "compass angle should resolve a dir");
+        assert_eq!(row["name"], json!("AZ45"), "list should echo the name");
+        let d: Vec<f64> = row["dir"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+        assert_eq!(d.len(), 3, "dir must be a 3-vector");
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        assert!((len - 1.0).abs() < 1e-6, "resolved dir must be unit, got {}", len);
+    }
+
+    // Huge-value edge: azimuth is unbounded (any finite value is legal) while elevation is
+    // clamped to -90..=90; a huge finite elevation must be refused, not wrapped or clamped.
+    fn huge_finite_azimuth_accepted_but_huge_elevation_refused() {
+        let mut s = Session::new();
+        let big = 1e9;
+        assert!(s.execute("sunangle", &json!({"name": "BIGAZ", "azimuth": big, "elevation": 30.0})).is_ok(), "huge finite azimuth must be accepted");
+        assert!(s.execute("sunangle", &json!({"name": "BIGEL", "azimuth": 10.0, "elevation": big })).is_err(), "huge elevation must be refused");
+        assert!(
+            s.execute("sunangle", &json!({"name": "BIGELN", "azimuth": 10.0, "elevation": -big })).is_err(),
+            "huge negative elevation must be refused"
+        );
+        let v: Value = s.execute("sunangle", &json!({"list": true})).expect("list");
+        let names: Vec<String> = v["sunAngles"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap().to_string()).collect();
+        assert_eq!(names, vec!["BIGAZ".to_string()], "only the big-azimuth angle should be stored");
+    }
+
+    // Round trip: a date/time angle stores the date and time (no stored compass pair), the
+    // resolved compass values are present and finite, and the date/time keys are echoed.
+    fn date_time_round_trip_stays_consistent() {
+        let mut s = Session::new();
+        {
+            let mut d = s.doc_mut().unwrap();
+            d.arch.site = Some(SiteLocation { latitude: 51.05, ..SiteLocation::default() });
+            d.touch_arch();
+        }
+        s.execute("sunangle", &json!({"name": "WINTER", "date": "2024-12-21", "time": "solar-noon"})).expect("add date/time angle");
+        let row = &s.execute("sunangle", &json!({"list": true})).expect("list")["sunAngles"][0];
+        assert_eq!(row["date"], json!("2024-12-21"));
+        assert_eq!(row["time"], json!("solar-noon"));
+        assert!(row["azimuth"].is_null(), "date/time angle stores no stored azimuth");
+        assert!(row["elevation"].is_null(), "date/time angle stores no stored elevation");
+        assert!(row["sunAzimuth"].as_f64().is_some(), "resolved azimuth must be present");
+        assert!(row["sunElevation"].as_f64().is_some(), "resolved elevation must be present");
+    }
+
+    // Invariant: a delete's reply is the full list JSON (same shape as a bare list) and the
+    // deleted angle is absent from it.
+    fn delete_returns_full_list_json() {
+        let mut s = Session::new();
+        s.execute("sunangle", &json!({"name": "ONE", "azimuth": 0.0, "elevation": 90.0})).expect("add one");
+        s.execute("sunangle", &json!({"name": "TWO", "azimuth": 180.0, "elevation": 0.0})).expect("add two");
+        let v: Value = s.execute("sunangle", &json!({"delete": "TWO"})).expect("delete two");
+        assert!(v["sunAngles"].as_array().is_some(), "delete reply must carry the full list");
+        let names: Vec<String> = v["sunAngles"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap().to_string()).collect();
+        assert_eq!(names, vec!["ONE".to_string()], "deleted angle must be gone from the reply");
+    }
 }

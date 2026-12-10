@@ -131,6 +131,9 @@ impl Interactive for SunM {
                     match self.asking.take() {
                         Some(SunAsk::Date) => {
                             if word.is_empty() {
+                                // Empty reply: keep the sub-prompt in place and re-ask, so the
+                                // caller does not drop back to the main prompt.
+                                self.asking = Some(SunAsk::Date);
                                 return Ok(Step::Continue);
                             }
                             let (_, time) = self.current_date_time();
@@ -138,13 +141,14 @@ impl Interactive for SunM {
                         }
                         Some(SunAsk::Time) => {
                             if word.is_empty() {
+                                self.asking = Some(SunAsk::Time);
                                 return Ok(Step::Continue);
                             }
                             let (date, _) = self.current_date_time();
                             return self.apply(s, date, word.to_string());
                         }
                         Some(SunAsk::Name) => return self.save_named(s, word),
-                        None => unreachable!(),
+                        None => Ok(Step::Continue),
                     }
                 }
                 let lower = word.to_ascii_lowercase();
@@ -436,5 +440,80 @@ mod tests {
         s.execute("site", &json!({ "latitude": 51.05 })).unwrap();
         let r = s.execute("sun", &json!({ "date": "2026-06-21", "time": "solar-noon" })).unwrap();
         assert_eq!(r["trueNorth"], json!(0.0));
+    }
+
+    // Hostile/edge: an empty (or whitespace) reply to a sub-prompt must re-ask the same
+    // sub-prompt instead of dropping back to the main "Current sun" prompt (contract:
+    // "the tool stays at the prompt").
+    fn sun_tool_empty_text_in_date_prompt_stays_at_date_prompt() {
+        let mut s = Session::new();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("Date".into())).unwrap();
+        assert!(s.current_prompt().unwrap().message.contains("Specify date"));
+        s.input(Input::Text("".into())).unwrap();
+        assert!(
+            s.running.is_some() && s.current_prompt().unwrap().message.contains("Specify date"),
+            "empty date reply must re-ask 'Specify date', got {:?}",
+            s.current_prompt().map(|p| p.message.clone())
+        );
+    }
+
+    fn sun_tool_empty_text_in_time_prompt_stays_at_time_prompt() {
+        let mut s = Session::new();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("Time".into())).unwrap();
+        assert!(s.current_prompt().unwrap().message.contains("Specify time"));
+        s.input(Input::Text("   ".into())).unwrap();
+        assert!(
+            s.running.is_some() && s.current_prompt().unwrap().message.contains("Specify time"),
+            "empty time reply must re-ask 'Specify time', got {:?}",
+            s.current_prompt().map(|p| p.message.clone())
+        );
+    }
+
+    // Hostile/edge: a blank or whitespace-only saved sun angle name is refused; no angle is
+    // stored and the tool stays alive at the prompt, ending cleanly on Enter.
+    fn sun_tool_save_with_blank_name_is_refused_and_no_angle() {
+        let mut s = Session::new();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("Save".into())).unwrap();
+        assert!(s.current_prompt().unwrap().message.contains("sun angle name"));
+        s.input(Input::Text("   ".into())).unwrap();
+        assert!(s.running.is_some(), "blank name must not end the tool");
+        let v: Value = s.execute("sunangle", &json!({ "list": true })).unwrap();
+        let names: Vec<String> = v["sunAngles"]
+            .as_array()
+            .expect("sunAngles should be an array")
+            .iter()
+            .map(|x| x["name"].as_str().map(str::to_owned).unwrap_or_default())
+            .collect();
+        assert!(names.is_empty(), "blank name must not store a sun angle: {names:?}");
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+    }
+
+    // Hostile: an unknown keyword is ignored (not treated as text, not ending the tool) and
+    // leaves the main prompt with its declared keywords intact.
+    fn sun_tool_unknown_keyword_stays_at_main_prompt() {
+        let mut s = Session::new();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("NotARealOption".into())).unwrap();
+        let p = s.current_prompt().unwrap();
+        assert!(p.message.contains("Current sun"), "unknown keyword lost the main prompt: {}", p.message);
+        assert!(p.keywords.iter().any(|k| k == "Save"), "main prompt still offers Save");
+    }
+
+    // Degenerate: no site on the drawing. `Now` has no latitude to pass, so `sun` refuses;
+    // the tool echoes, stays at the prompt, stores nothing, and ends on Enter.
+    fn sun_tool_now_without_site_stays_at_prompt() {
+        let mut s = Session::new();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("Now".into())).unwrap();
+        assert!(s.running.is_some(), "Now without a site must keep the tool running");
+        assert!(s.current_prompt().is_some(), "tool must re-prompt after the refusal");
+        let v: Value = s.execute("sunangle", &json!({ "list": true })).unwrap();
+        assert!(v["sunAngles"].as_array().map_or(true, |a| a.is_empty()), "Now without a site must not store a sun angle");
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
     }
 }
