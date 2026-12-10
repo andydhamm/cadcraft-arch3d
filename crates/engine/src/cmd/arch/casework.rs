@@ -1293,21 +1293,13 @@ mod tests {
         // Wall w2 runs from (16,13) to (8,13). Length 8.
         // Cabinet width 0.6. Half-width 0.3.
         // Click at x=8.1.
-        // t = (8.1 - 16) * -1 = 7.9? No, w2 start is (16,13), end (8,13).
-        // dir = (-1, 0). t = (click - start).dot(dir) = (8.1-16, 12.8-13).dot(-1,0) = -7.9 * -1 = 7.9.
-        // Wait, w2 is (16,13)->(8,13).
-        // start=(16,13), end=(8,13). dir=(-1,0).
-        // click=(8.1, 12.8).
-        // t = (8.1-16)*-1 + (12.8-13)*0 = 7.9.
-        // length = 8.
-        // offset = 7.9.
+        // t = (8.1 - 16) * -1 = 7.9.
         // clamped to [0.3, 7.7]. 7.9 > 7.7, so offset becomes 7.7.
         // Position along wall: start + dir * 7.7 = (16,13) + (-1,0)*7.7 = (8.3, 13).
         // Left face is y=12.9. Position is (8.3, 12.9).
         click(&mut s, "cabinet", "Base", 8.1, 12.8);
         let c = cabinets(&s);
         assert_eq!(c.len(), 1);
-        // Expected x: 16 - 7.7 = 8.3. Expected y: 12.9.
         assert!(near(c[0].position, 8.3, 12.9), "{:?}", c[0].position);
         assert!((c[0].rotation - 180.0).abs() < 1e-6);
     }
@@ -1325,6 +1317,52 @@ mod tests {
         assert_eq!(c.len(), 1);
         assert!(near(c[0].position, 15.7, 12.9), "{:?}", c[0].position);
         assert!((c[0].rotation - 180.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_click_on_a_zero_length_wall_is_free() {
+        let mut s = Session::new();
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0), 0.2));
+            d.touch_arch();
+        }
+        click(&mut s, "cabinet", "Base", 0.0, 0.0);
+        let c = cabinets(&s);
+        assert_eq!(c.len(), 1);
+        assert!(near(c[0].position, 0.0, 0.0), "{:?}", c[0].position);
+        assert!(c[0].rotation.abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_click_near_a_wall_with_nan_coords_is_free() {
+        let mut s = Session::new();
+        if let Ok(mut d) = s.doc_mut() {
+            let w = Wall { start: Vec2::new(f64::NAN, 0.0), end: Vec2::new(4.0, 0.0), thickness: 0.2, ..Wall::default() };
+            d.arch.push_wall(w);
+            d.touch_arch();
+        }
+        click(&mut s, "cabinet", "Base", 2.0, 0.1);
+        let c = cabinets(&s);
+        assert_eq!(c.len(), 1);
+        assert!(near(c[0].position, 2.0, 0.1), "{:?}", c[0].position);
+        assert!(c[0].rotation.abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_click_near_a_wall_but_wider_than_wall_is_free() {
+        let mut s = Session::new();
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(0.5, 0.0), 0.2));
+            d.touch_arch();
+        }
+        // Base cabinet default width is 0.6. Wall length is 0.5.
+        // Click at (0.25, 0.1) which is near the wall.
+        click(&mut s, "cabinet", "Base", 0.25, 0.1);
+        let c = cabinets(&s);
+        assert_eq!(c.len(), 1);
+        // Should be free because width > length
+        assert!(near(c[0].position, 0.25, 0.1), "{:?}", c[0].position);
+        assert!(c[0].rotation.abs() < 1e-6);
     }
 
     #[test]
