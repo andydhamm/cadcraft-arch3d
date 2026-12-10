@@ -1,8 +1,8 @@
 # arch3d build status
 
-Updated 2026-12-10 16:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 16:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 25 of 25: Every tool works with the mouse — 55 of 55 segments merged · 7 of 7 acceptance checks**
+**Phase 26 of 26: Phase 26**
 
 15,746 workspace tests passing at the last merge · 1732 segments merged in all · 0 of 15 seats working
 
@@ -35,11 +35,12 @@ Updated 2026-12-10 16:15 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 7 / 7 | 24.0 h so far · expected done Dec 10 16:15–Dec 10 22:50 UTC |
+| 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
+| 26 | Phase 26 | done | — | — |
 
-## Phase 25 segments
+## Phase 26 segments
 
-55 merged
+none yet
 
 
 ## Recent merges
@@ -71,7 +72,7 @@ Updated 2026-12-10 16:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 233 |
 | claude-sonnet-c | sonnet | idle | 159 |
 | claude-sonnet-d | sonnet | idle | 167 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | yielding | 1655 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1655 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 158 |
 | mai-flash-b | mai-code-1.1-flash | idle | 116 |
