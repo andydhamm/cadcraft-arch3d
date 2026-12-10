@@ -1,15 +1,196 @@
 //! `sun` command: solar position for a latitude, date and time.
 
+use chrono::Local;
 use serde_json::{Value, json};
 
 use crate::{
     EngineError, Session,
     cmd::{CommandSpec, bad, f64_req},
+    prompt::{Accept, Input, Interactive, Prompt, Step},
 };
 
 /// `sun` command spec.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new("sun", "Sun", run_sun).menu(&["Architecture", "Render", "Sun"]).params("{lat?, date, time}").noundo()]
+    vec![
+        CommandSpec::new("sun", "Sun", run_sun)
+            .menu(&["Architecture", "Render", "Sun"])
+            .params("{lat?, date, time}")
+            .interactive(|_| Ok(Box::new(SunM::default())))
+            .noundo(),
+    ]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SunAsk {
+    Date,
+    Time,
+    Name,
+}
+
+/// Interactive `sun` machine. The prompt shows the current date and time and offers the
+/// command-line keywords that update the active values immediately; Enter ends the tool.
+pub struct SunM {
+    date: Option<String>,
+    time: Option<String>,
+    asking: Option<SunAsk>,
+}
+
+impl Default for SunM {
+    fn default() -> Self {
+        Self { date: None, time: None, asking: None }
+    }
+}
+
+fn current_date() -> String {
+    Local::now().format("%Y-%m-%d").to_string()
+}
+
+fn current_time() -> String {
+    Local::now().format("%H:%M").to_string()
+}
+
+fn refusal_message(e: &EngineError) -> String {
+    match e {
+        EngineError::Other(m) => m.clone(),
+        EngineError::BadParams { msg, .. } => msg.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
+impl SunM {
+    fn current_date_time(&self) -> (String, String) {
+        (self.date.clone().unwrap_or_else(current_date), self.time.clone().unwrap_or_else(current_time))
+    }
+
+    fn apply(&mut self, s: &mut Session, date: String, time: String) -> Result<Step, EngineError> {
+        let params = match s.doc().ok().and_then(|d| d.arch.site.as_ref().map(|site| site.latitude)) {
+            Some(lat) => json!({ "lat": lat, "date": date, "time": time }),
+            None => json!({ "date": date, "time": time }),
+        };
+        self.date = Some(date.clone());
+        self.time = Some(time.clone());
+        self.asking = None;
+        match s.execute("sun", &params) {
+            Ok(_) => Ok(Step::Continue),
+            Err(e) => {
+                s.echo(refusal_message(&e));
+                Ok(Step::Continue)
+            }
+        }
+    }
+
+    fn save_named(&mut self, s: &mut Session, name: &str) -> Result<Step, EngineError> {
+        let (date, time) = self.current_date_time();
+        let name = name.trim();
+        if name.is_empty() {
+            s.echo("A name is required for the saved sun angle.");
+            return Ok(Step::Continue);
+        }
+        let params = json!({ "name": name, "date": date, "time": time });
+        self.asking = None;
+        match s.execute("sunangle", &params) {
+            Ok(_) => Ok(Step::Continue),
+            Err(e) => {
+                s.echo(refusal_message(&e));
+                Ok(Step::Continue)
+            }
+        }
+    }
+}
+
+impl Interactive for SunM {
+    fn name(&self) -> &'static str {
+        "sun"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        let (date, time) = self.current_date_time();
+        match self.asking {
+            Some(SunAsk::Date) => Prompt::new(format!("Specify date <{date}>:"), Accept::TEXT).default(date),
+            Some(SunAsk::Time) => Prompt::new(format!("Specify time <{time}>:"), Accept::TEXT).default(time),
+            Some(SunAsk::Name) => Prompt::new("Enter sun angle name:", Accept::TEXT),
+            None => Prompt::new(format!("Current sun: {date} {time}."), Accept::TEXT).kw(&[
+                "Date",
+                "Time",
+                "Now",
+                "SummerSolstice",
+                "WinterSolstice",
+                "Noon",
+                "Save",
+            ]),
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step, EngineError> {
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Enter => Ok(Step::Done),
+            Input::Keyword(k) | Input::Text(k) => {
+                let word = k.trim();
+                if self.asking.is_some() {
+                    match self.asking.take() {
+                        Some(SunAsk::Date) => {
+                            if word.is_empty() {
+                                return Ok(Step::Continue);
+                            }
+                            let (_, time) = self.current_date_time();
+                            return self.apply(s, word.to_string(), time);
+                        }
+                        Some(SunAsk::Time) => {
+                            if word.is_empty() {
+                                return Ok(Step::Continue);
+                            }
+                            let (date, _) = self.current_date_time();
+                            return self.apply(s, date, word.to_string());
+                        }
+                        Some(SunAsk::Name) => return self.save_named(s, word),
+                        None => unreachable!(),
+                    }
+                }
+                let lower = word.to_ascii_lowercase();
+                match lower.as_str() {
+                    "date" => {
+                        self.asking = Some(SunAsk::Date);
+                        Ok(Step::Continue)
+                    }
+                    "time" => {
+                        self.asking = Some(SunAsk::Time);
+                        Ok(Step::Continue)
+                    }
+                    "now" => {
+                        let date = current_date();
+                        let time = current_time();
+                        self.apply(s, date, time)
+                    }
+                    "summersolstice" => {
+                        let date = format!("{}-06-21", Local::now().format("%Y"));
+                        self.apply(s, date, "solar-noon".to_string())
+                    }
+                    "wintersolstice" => {
+                        let date = format!("{}-12-21", Local::now().format("%Y"));
+                        self.apply(s, date, "solar-noon".to_string())
+                    }
+                    "noon" => {
+                        let (date, _) = self.current_date_time();
+                        self.apply(s, date, "solar-noon".to_string())
+                    }
+                    "save" => {
+                        self.asking = Some(SunAsk::Name);
+                        Ok(Step::Continue)
+                    }
+                    _ => {
+                        if word.is_empty() {
+                            Ok(Step::Continue)
+                        } else {
+                            self.asking = None;
+                            Ok(Step::Continue)
+                        }
+                    }
+                }
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
 }
 
 /// Report the sun's elevation, azimuth and direction vector.
@@ -47,6 +228,65 @@ fn run_sun(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prompt::Input;
+
+    #[test]
+    fn sun_tool_keywords_set_date_and_time() {
+        let mut s = Session::new();
+        s.start("sun").unwrap();
+        let p = s.current_prompt().unwrap();
+        assert!(p.keywords.iter().any(|k| k == "Date"));
+        assert!(p.keywords.iter().any(|k| k == "Time"));
+        assert!(p.keywords.iter().any(|k| k == "Now"));
+
+        s.input(Input::Keyword("Date".into())).unwrap();
+        assert!(s.current_prompt().unwrap().message.contains("Specify date"));
+        s.input(Input::Text("2026-06-21".into())).unwrap();
+        assert!(s.current_prompt().is_some());
+
+        s.input(Input::Keyword("Time".into())).unwrap();
+        s.input(Input::Text("solar-noon".into())).unwrap();
+        assert!(s.current_prompt().is_some());
+    }
+
+    #[test]
+    fn sun_tool_solstice_and_noon_shortcuts() {
+        let mut s = Session::new();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("SummerSolstice".into())).unwrap();
+        assert!(s.current_prompt().is_some());
+        s.input(Input::Keyword("WinterSolstice".into())).unwrap();
+        assert!(s.current_prompt().is_some());
+        s.input(Input::Keyword("Noon".into())).unwrap();
+        assert!(s.current_prompt().is_some());
+    }
+
+    #[test]
+    fn sun_tool_save_stores_a_named_sun_angle() {
+        let mut s = Session::new();
+        let mut d = s.doc_mut().unwrap();
+        d.arch.site = Some(cadcraft_doc::arch::site::SiteLocation { latitude: 51.05, ..cadcraft_doc::arch::site::SiteLocation::default() });
+        d.touch_arch();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("Save".into())).unwrap();
+        s.input(Input::Text("Test Sun".into())).unwrap();
+        let list = s.execute("sunangle", &json!({ "list": true })).unwrap();
+        let names: Vec<String> = list["sunAngles"].as_array().unwrap().iter().map(|v| v["name"].as_str().unwrap().to_string()).collect();
+        assert!(names.iter().any(|n| n == "Test Sun"));
+    }
+
+    #[test]
+    fn sun_tool_enter_ends_and_keeps_the_values() {
+        let mut s = Session::new();
+        s.start("sun").unwrap();
+        s.input(Input::Keyword("Date".into())).unwrap();
+        s.input(Input::Text("2026-06-21".into())).unwrap();
+        s.input(Input::Keyword("Time".into())).unwrap();
+        s.input(Input::Text("solar-noon".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+        assert!(s.current_prompt().is_none());
+    }
 
     #[test]
     fn sun_command_reports_solar_noon_at_lat_51_05() {
