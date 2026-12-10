@@ -124,14 +124,6 @@ impl SiteM {
     }
 }
 
-fn refusal_message(e: &EngineError) -> String {
-    match e {
-        EngineError::Other(m) => m.clone(),
-        EngineError::BadParams { msg, .. } => msg.clone(),
-        other => format!("{other:?}"),
-    }
-}
-
 impl Interactive for SiteM {
     fn name(&self) -> &'static str {
         "site"
@@ -477,5 +469,82 @@ mod tests {
         let mut s = Session::new();
         let r = s.execute("site", &json!({ "latitude": 51.05, "northArrowAt": [5, 6] })).unwrap();
         assert_eq!(r["site"]["northArrow"]["at"], json!([5.0, 6.0]));
+    }
+
+    #[test]
+    fn site_tool_extra_comma_pair_is_refused() {
+        let mut s = Session::new();
+        s.start("site").unwrap();
+        assert!(s.input(Input::Text("51.05,-114.07,99".into())).is_err());
+        assert!(s.doc().unwrap().arch.site.is_none());
+        s.input(Input::Text("51.05,-114.07".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.doc().unwrap().arch.site.is_some());
+    }
+
+    #[test]
+    fn site_tool_nan_pair_is_refused() {
+        let mut s = Session::new();
+        s.start("site").unwrap();
+        assert!(s.input(Input::Text("NaN,-114.07".into())).is_err());
+        assert!(s.doc().unwrap().arch.site.is_none());
+        s.input(Input::Text("51.05,-114.07".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.doc().unwrap().arch.site.is_some());
+    }
+
+    #[test]
+    fn site_tool_empty_text_cancels_pending_ask() {
+        let mut s = Session::new();
+        s.start("site").unwrap();
+        s.input(Input::Keyword("Latitude".into())).unwrap();
+        // Empty text while a field is pending cancels back to the start prompt.
+        s.input(Input::Text("".into())).unwrap();
+        // Entering now applies the current (zero) defaults and finishes.
+        s.input(Input::Enter).unwrap();
+        let site = s.doc().unwrap().arch.site.as_ref().unwrap();
+        assert_eq!(site.latitude, 0.0);
+        assert_eq!(site.longitude, 0.0);
+        assert_eq!(site.true_north, 0.0);
+    }
+
+    #[test]
+    fn site_tool_out_of_range_latitude_is_refused_and_recoverable() {
+        let mut s = Session::new();
+        s.start("site").unwrap();
+        s.input(Input::Keyword("Latitude".into())).unwrap();
+        // A finite but out-of-range number is stored and only rejected at finish.
+        s.input(Input::Text("95.0".into())).unwrap();
+        assert!(s.input(Input::Enter).is_err(), "latitude 95 must be refused");
+        assert!(s.doc().unwrap().arch.site.is_none());
+        // The tool stays at the prompt: a valid re-entry completes it (not a dead end).
+        s.input(Input::Keyword("Latitude".into())).unwrap();
+        s.input(Input::Text("-40.0".into())).unwrap();
+        s.input(Input::Keyword("Longitude".into())).unwrap();
+        s.input(Input::Text("150.0".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let site = s.doc().unwrap().arch.site.as_ref().unwrap();
+        assert!((site.latitude - (-40.0)).abs() < 1e-9);
+        assert!((site.longitude - 150.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn site_tool_huge_pair_value_is_refused_and_recoverable() {
+        let mut s = Session::new();
+        s.start("site").unwrap();
+        // 1e300 is a finite f64, so it is stored then rejected by range validation.
+        s.input(Input::Keyword("Latitude".into())).unwrap();
+        s.input(Input::Text("1e300".into())).unwrap();
+        assert!(s.input(Input::Enter).is_err(), "huge latitude must be refused");
+        assert!(s.doc().unwrap().arch.site.is_none());
+        // A finite, in-range value recovers the tool.
+        s.input(Input::Keyword("Latitude".into())).unwrap();
+        s.input(Input::Text("51.05".into())).unwrap();
+        s.input(Input::Keyword("Longitude".into())).unwrap();
+        s.input(Input::Text("-114.07".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let site = s.doc().unwrap().arch.site.as_ref().unwrap();
+        assert!((site.latitude - 51.05).abs() < 1e-9);
+        assert!((site.longitude + 114.07).abs() < 1e-9);
     }
 }
