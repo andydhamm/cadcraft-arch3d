@@ -1373,9 +1373,37 @@ mod tests {
     #[test]
     fn stair_command_refuses_nan_width() {
         let mut s = two_level_session();
-        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "width": f64::NAN, "fromLevel": 0, "toLevel": 1 }));
+        let mut p = json!({ "start": [0.0, 0.0], "direction": 90.0, "fromLevel": 0, "toLevel": 1 });
+        p["width"] = Value::Number(serde_json::Number::from_f64(f64::NAN).unwrap());
+        let r = s.execute("stair", &p);
         assert!(r.is_err());
         assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
+    }
+
+    #[test]
+    fn stair_command_refuses_infinite_width() {
+        let mut s = two_level_session();
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "width": f64::INFINITY, "fromLevel": 0, "toLevel": 1 }));
+        assert!(r.is_err());
+        assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
+    }
+
+    #[test]
+    fn stair_command_refuses_infinite_rise() {
+        let mut s = two_level_session();
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "rise": f64::INFINITY, "fromLevel": 0, "toLevel": 1 }));
+        assert!(r.is_err());
+        assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
+    }
+
+    #[test]
+    fn stair_command_direction_360_is_full_circle() {
+        let mut s = two_level_session();
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 360.0, "fromLevel": 0, "toLevel": 1 })).unwrap();
+        assert_eq!(r["risers"].as_u64(), Some(16));
+        let st = &s.doc().unwrap().arch.stairs[0];
+        let expected = 2.0 * PI;
+        assert!((st.direction - expected).abs() < 1e-9);
     }
 
     #[test]
