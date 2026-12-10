@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 17:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 18:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: Phase 26**
 
@@ -36,7 +36,7 @@ Updated 2026-12-10 17:45 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | Phase 26 | pending | — |  · expected done Dec 10 23:14–Dec 24 00:37 UTC |
+| 26 | Phase 26 | pending | — |  · expected done Dec 10 23:29–Dec 24 00:52 UTC |
 
 ## Phase 26 segments
 
@@ -65,17 +65,17 @@ none yet
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | agent | 1612 |
-| bonsai-b | bonsai2-27b | agent | 1566 |
+| bonsai-b | bonsai2-27b | agent | 1568 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 231 |
 | claude-sonnet-b | sonnet | idle | 233 |
 | claude-sonnet-c | sonnet | idle | 159 |
 | claude-sonnet-d | sonnet | idle | 167 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1659 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1660 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 158 |
 | mai-flash-b | mai-code-1.1-flash | idle | 116 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 193 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1446 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 865 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1447 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 865 |
