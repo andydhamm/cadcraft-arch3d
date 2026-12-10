@@ -1,7 +1,7 @@
 //! The `roofauto` command: generate automatic roofs from walls.
 
 use crate::cmd::{CommandSpec, bad, f64_or, str_param};
-use crate::{EngineError, Result, Session};
+use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 use cadcraft_arch::roof::{build_roof, top_level};
 use cadcraft_doc::{
     Drawing,
@@ -11,12 +11,172 @@ use serde_json::{Value, json};
 
 /// Command specs for the roofauto module.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new("roofauto", "Roof Automatic", run_roofauto).menu(&["Architecture", "Roof and Ceilings", "Roof", "Automatic"]).alias(&["ra"]).params(
-        "{pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, level?, walls?: [{wall, directive, pitch?, overhang?, eaveHeight?}]}",
-    ),
+    vec![CommandSpec::new("roofauto", "Roof Automatic", run_roofauto)
+        .menu(&["Architecture", "Roof and Ceilings", "Roof", "Automatic"])
+        .alias(&["ra"])
+        .params("{pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, level?, walls?: [{wall, directive, pitch?, overhang?, eaveHeight?}]}")
+        .interactive(|_| Ok(Box::new(RoofAutoM::default()))),
     CommandSpec::new("wall.gable", "Gable End", run_wall_gable)
         .menu(&["Architecture", "Roof and Ceilings", "Gable End"])
         .params("{wall: \"w1\", gable: bool}")]
+}
+
+/// Interactive `roofauto` machine. With no automatic roof on the top level the click builds one at
+/// once with the stored defaults and finishes in `begin`; with one, it offers `Pitch` and
+/// `Overhang` (each a typed value, default the current one) and Enter rebuilds.
+#[derive(Default)]
+pub struct RoofAutoM {
+    /// Pitch rise per 12 of run, once typed.
+    rise: Option<f64>,
+    overhang: Option<f64>,
+    /// The option waiting for its typed value.
+    asking: Option<Ask>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ask {
+    Pitch,
+    Overhang,
+}
+
+/// The automatic roof on the level a click builds on, if any.
+fn existing_auto(s: &Session) -> Option<Roof> {
+    let d = s.doc().ok()?;
+    let level = top_level(&d.arch);
+    d.arch.roofs.iter().find(|r| r.level == level && !r.manual).cloned()
+}
+
+/// An engine refusal as a re-prompt message (no `invalid parameters for` lead).
+fn retry(e: EngineError) -> EngineError {
+    match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    }
+}
+
+/// The one line logged for a finished build.
+fn made_line(r: &Value, pitch: &str) -> String {
+    if r.get("handEdited").and_then(Value::as_bool) == Some(true) {
+        return "Roof left as it is: it was edited by hand.".to_string();
+    }
+    if r.get("manual").and_then(Value::as_bool) == Some(true) {
+        return "Roof left as it is: it is manual.".to_string();
+    }
+    let planes = r.get("planes").and_then(Value::as_u64).unwrap_or(0);
+    format!("Roof Automatic made {planes} roof planes at pitch {pitch}.")
+}
+
+/// The message of an engine refusal, ready to be echoed at the prompt: the
+/// `invalid parameters for` lead stripped for `BadParams`, the `Other` message
+/// as is.
+fn refusal_message(e: &EngineError) -> String {
+    match e {
+        EngineError::Other(m) => m.clone(),
+        EngineError::BadParams { msg, .. } => msg.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// Rise per 12 of run for a roof.
+fn rise_per_12(r: &Roof) -> f64 {
+    if r.pitch_run.is_finite() && r.pitch_run > 0.0 { r.pitch_rise * 12.0 / r.pitch_run } else { 6.0 }
+}
+
+impl Interactive for RoofAutoM {
+    fn name(&self) -> &'static str {
+        "roofauto"
+    }
+
+    fn begin(&mut self, s: &mut Session) -> Result<Step> {
+        if existing_auto(s).is_some() {
+            return Ok(Step::Continue);
+        }
+        match s.execute("roofauto", &json!({})) {
+            Ok(r) => {
+                let line = made_line(&r, "6:12");
+                s.echo(line);
+                Ok(Step::Done)
+            }
+            // A refusal on the first build (no buildable walls) is echoed and the
+            // tool finishes rather than being left running with nothing to do.
+            Err(e) => {
+                s.echo(refusal_message(&e));
+                Ok(Step::Done)
+            }
+        }
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        let cur = existing_auto(s).unwrap_or_default();
+        match self.asking {
+            Some(Ask::Pitch) => Prompt::new(format!("Enter pitch rise per 12 of run <{}>:", self.rise.unwrap_or(rise_per_12(&cur))), Accept::TEXT),
+            Some(Ask::Overhang) => Prompt::new(format!("Enter overhang <{}>:", self.overhang.unwrap_or(cur.overhang)), Accept::TEXT),
+            None => Prompt::new("Press Enter to rebuild the roof or [Pitch/Overhang]:", Accept::TEXT).kw(&["Pitch", "Overhang"]),
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Keyword(k) | Input::Text(k) if self.asking.is_none() && !k.trim().is_empty() => {
+                match k.trim().to_ascii_lowercase().as_str() {
+                    "pitch" | "p" => self.asking = Some(Ask::Pitch),
+                    "overhang" | "o" => self.asking = Some(Ask::Overhang),
+                    _ => return Err(EngineError::Other("Choose Pitch or Overhang, or press Enter.".into())),
+                }
+                Ok(Step::Continue)
+            }
+            Input::Text(t) if self.asking.is_some() => {
+                let ask = self.asking;
+                let v = t.trim();
+                if v.is_empty() {
+                    self.asking = None;
+                    return Ok(Step::Continue);
+                }
+                let Some(n) = v.parse::<f64>().ok().filter(|n| n.is_finite()) else {
+                    // A typed value that is not a number is not a dead end: echo the
+                    // problem and keep the tool at the prompt so the user can retry.
+                    s.echo("Enter a number.");
+                    return Ok(Step::Continue);
+                };
+                self.asking = None;
+                match ask {
+                    Some(Ask::Pitch) => self.rise = Some(n),
+                    _ => self.overhang = Some(n),
+                }
+                Ok(Step::Continue)
+            }
+            Input::Enter | Input::Text(_) | Input::Keyword(_) => {
+                if self.asking.take().is_some() {
+                    return Ok(Step::Continue);
+                }
+                let cur = existing_auto(s).unwrap_or_default();
+                let run = if cur.pitch_run.is_finite() && cur.pitch_run > 0.0 { cur.pitch_run } else { 12.0 };
+                let rise12 = self.rise.unwrap_or(rise_per_12(&cur));
+                let params = json!({
+                    "pitchRise": rise12 * run / 12.0,
+                    "pitchRun": run,
+                    "overhang": self.overhang.unwrap_or(cur.overhang),
+                    "thickness": cur.thickness,
+                    "fascia": cur.fascia,
+                    "soffit": cur.soffit,
+                });
+                let r = match s.execute("roofauto", &params) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        // A refusal from the command while the tool runs is a re-prompt,
+                        // not a dead end: echo the stripped message and stay at the prompt.
+                        s.echo(refusal_message(&e));
+                        return Ok(Step::Continue);
+                    }
+                };
+                let line = made_line(&r, &format!("{rise12}:12"));
+                s.echo(line);
+                Ok(Step::Done)
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
 }
 
 /// Run `wall.gable`: set one wall's roof directive and rebuild the automatic roofs with it.
@@ -60,7 +220,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "`pitchRun` must be finite and positive"));
     }
     if !overhang.is_finite() || overhang < 0.0 || overhang > 5.0 {
-        return Err(bad(cmd, "`overhang` must be between 0 and 5"));
+        return Err(bad(cmd, "overhang must be between 0 and 5"));
     }
     if !thickness.is_finite() || thickness <= 0.0 || thickness > 2.0 {
         return Err(bad(cmd, "`thickness` must be between 0 and 2"));
@@ -161,6 +321,9 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         if doc.arch.roofs[idx].hand_edited {
             return Ok(json!({"handEdited": true, "rebuilt": false}));
         }
+        if doc.arch.roofs[idx].manual {
+            return Ok(json!({"manual": true, "rebuilt": false}));
+        }
         // Replace
         let mut new_roof = built_roof;
         new_roof.covering = doc.arch.roofs[idx].covering;
@@ -254,6 +417,258 @@ mod tests {
 
     fn wall_ids(s: &Session) -> Vec<String> {
         s.doc().unwrap().arch.walls.iter().map(|w| cadcraft_doc::arch::wall_label(w.id)).collect()
+    }
+
+    #[test]
+    fn roofauto_tool_builds_at_once_with_defaults() {
+        let mut s = rect_session();
+        s.start("roofauto").unwrap();
+        assert!(s.current_prompt().is_none(), "tool must not be left running");
+        assert_eq!(s.doc().unwrap().arch.roofs.len(), 1);
+        assert!(!s.doc().unwrap().arch.roofs[0].planes.is_empty());
+        // The JSON form is still refused for bad parameters.
+        assert!(s.execute("roofauto", &json!({"pitchRun": 0.0})).is_err());
+    }
+
+    #[test]
+    fn roofauto_tool_on_an_existing_roof_offers_pitch_and_overhang() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+        s.start("roofauto").unwrap();
+        let p = s.current_prompt().expect("running");
+        assert!(p.keywords.iter().any(|k| k == "Pitch") && p.keywords.iter().any(|k| k == "Overhang"));
+        s.input(Input::Keyword("Overhang".into())).unwrap();
+        s.input(Input::Text("0.5".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert!((s.doc().unwrap().arch.roofs[0].overhang - 0.5).abs() < 1e-9);
+    }
+
+    /// Escape while the tool is running (an existing automatic roof) changes nothing:
+    /// the roof is untouched and the command is not left running.
+    #[test]
+    fn roofauto_tool_escape_leaves_nothing_behind() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+        let overhang_before = s.doc().unwrap().arch.roofs[0].overhang;
+        let planes_before = s.doc().unwrap().arch.roofs[0].planes.len();
+
+        // With a roof present the tool starts at the prompt instead of building.
+        s.start("roofauto").unwrap();
+        assert!(s.current_prompt().is_some(), "tool should be at the prompt");
+
+        // Escape leaves the tool stopped and the roof exactly as it was.
+        let r = s.input(Input::Cancel);
+        assert!(r.is_ok(), "Escape must not error: {r:?}");
+        assert!(s.current_prompt().is_none(), "Escape must stop the tool");
+        assert_eq!(s.doc().unwrap().arch.roofs[0].overhang, overhang_before);
+        assert_eq!(s.doc().unwrap().arch.roofs[0].planes.len(), planes_before);
+        assert_eq!(s.doc().unwrap().arch.roofs.len(), 1);
+    }
+
+    /// Round trip: typing a new pitch through the prompt (Pitch keyword, value, Enter)
+    /// rebuilds the roof with that pitch and stores it (the existing test covers
+    /// Overhang; this pins the Pitch arm and the rise-per-12 -> pitchRise conversion).
+    #[test]
+    fn roofauto_tool_pitch_round_trip() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+
+        s.start("roofauto").unwrap();
+        assert!(s.current_prompt().is_some(), "tool should be at the prompt");
+
+        s.input(Input::Keyword("Pitch".into())).unwrap();
+        assert!(s.current_prompt().is_some(), "after Pitch the tool should still be running");
+        s.input(Input::Text("8".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        assert!(s.current_prompt().is_none(), "Enter must finish the tool");
+        let rise = s.doc().unwrap().arch.roofs[0].pitch_rise;
+        assert!((rise - 8.0).abs() < 1e-9, "pitch rise not stored: {rise}");
+    }
+
+    /// A non-numeric typed value is not a dead end: it echoes, re-prompts and lets the
+    /// user retry, and a subsequently valid value still rebuilds with the entered pitch.
+    #[test]
+    fn roofauto_tool_non_numeric_value_reprompts() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+
+        s.start("roofauto").unwrap();
+        s.input(Input::Keyword("Pitch".into())).unwrap();
+
+        // Garbage value: echoed and re-prompted, not accepted.
+        s.input(Input::Text("not-a-number".into())).unwrap();
+        assert!(s.current_prompt().is_some(), "non-numeric input must re-prompt, not end the tool");
+
+        // Retry with a valid value and finish.
+        s.input(Input::Text("10".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none(), "Enter must finish the tool");
+        let rise = s.doc().unwrap().arch.roofs[0].pitch_rise;
+        assert!((rise - 10.0).abs() < 1e-9, "pitch rise not stored: {rise}");
+        assert_eq!(s.doc().unwrap().arch.roofs[0].planes.len(), 4);
+    }
+
+    /// A degenerate empty string while a value is being entered drops back to the main
+    /// prompt; a following Enter still rebuilds (defaulting to the current pitch).
+    #[test]
+    fn roofauto_tool_empty_text_while_asking_reprompts() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+
+        s.start("roofauto").unwrap();
+        s.input(Input::Keyword("Pitch".into())).unwrap();
+        s.input(Input::Text("".to_string())).unwrap();
+        assert!(s.current_prompt().is_some(), "empty input must re-prompt");
+
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none(), "Enter must finish the tool");
+        // The rebuilt roof still has its four planes and re-uses the current pitch (6/12).
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.roofs[0].planes.len(), 4);
+        assert!((d.arch.roofs[0].pitch_rise - 6.0).abs() < 1e-9);
+    }
+
+    /// The tool builds at once and logs what it made: the plane count and the pitch
+    /// of the 6:12 default roof. The command is not left running.
+    #[test]
+    fn roofauto_tool_logs_what_it_made() {
+        let mut s = rect_session();
+        let mark = s.log_mark();
+        s.start("roofauto").unwrap();
+        assert!(s.current_prompt().is_none(), "tool must not be left running");
+        assert!(s.doc().unwrap().arch.roofs.len() >= 1, "no roof was built");
+        let output = s.log_since(mark).join("\n");
+        assert!(output.contains("Roof Automatic made"), "no log line produced: {output}");
+        assert!(output.contains("4 roof planes"), "wrong plane count in log: {output}");
+        assert!(output.contains("6:12"), "wrong pitch in log: {output}");
+    }
+
+    /// When an existing automatic roof has been marked hand-edited, pressing Enter at
+    /// the prompt reports that it was left alone, and the roof is unchanged.
+    #[test]
+    fn roofauto_tool_on_hand_edited_roof_reports_hand_edited() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+
+        // Mark the roof hand-edited
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.roofs[0].hand_edited = true;
+            d.touch_arch();
+        }
+
+        s.start("roofauto").unwrap();
+        assert!(s.current_prompt().is_some(), "tool should be at the prompt");
+
+        // Enter attempts a rebuild; the hand-edited roof is left alone
+        let mark = s.log_mark();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none(), "Enter must finish the tool");
+
+        let output = s.log_since(mark).join("\n");
+        assert!(output.contains("edited by hand"), "hand-edited message not in log: {output}");
+
+        // The roof is unchanged
+        assert!((s.doc().unwrap().arch.roofs[0].pitch_rise - 6.0).abs() < 1e-9);
+        assert_eq!(s.doc().unwrap().arch.roofs[0].planes.len(), 4);
+    }
+
+    /// A refused rebuild (an automatic roof whose stored overhang violates the limit)
+    /// echoes the command's message and leaves the tool at the prompt instead of ending it.
+    #[test]
+    fn roofauto_tool_rebuild_failure_is_echoed_not_fatal() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+
+        // Break the stored overhang so the next rebuild must be refused.
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.roofs[0].overhang = 9.0;
+            d.touch_arch();
+        }
+
+        s.start("roofauto").unwrap();
+        assert!(s.current_prompt().is_some(), "tool should be at the prompt");
+
+        let mark = s.log_mark();
+        let r = s.input(Input::Enter);
+        assert!(r.is_ok(), "a refused rebuild must not end the tool");
+        assert!(s.current_prompt().is_some(), "the tool must stay at the prompt");
+        let output = s.log_since(mark).join("\n");
+        assert!(output.contains("overhang must be between 0 and 5"), "refusal not echoed: {output}");
+    }
+
+    /// A refused rebuild changes nothing: the broken roof (and its planes) stays exactly
+    /// as it was and no second roof appears.
+    #[test]
+    fn roofauto_tool_rebuild_failure_changes_nothing() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.roofs[0].overhang = 9.0;
+            d.touch_arch();
+        }
+        s.start("roofauto").unwrap();
+        let _ = s.input(Input::Enter);
+        assert_eq!(s.doc().unwrap().arch.roofs.len(), 1, "no second roof from a failed rebuild");
+        assert_eq!(s.doc().unwrap().arch.roofs[0].overhang, 9.0);
+        assert_eq!(s.doc().unwrap().arch.roofs[0].planes.len(), 4);
+    }
+
+    /// After a refused rebuild, Escape still leaves nothing behind: the tool ends and
+    /// the broken roof is untouched.
+    #[test]
+    fn roofauto_tool_escape_after_failure_leaves_nothing_behind() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.roofs[0].overhang = 9.0;
+            d.touch_arch();
+        }
+        s.start("roofauto").unwrap();
+        assert!(s.input(Input::Enter).is_ok(), "refused rebuild must not end the tool");
+        assert!(s.input(Input::Cancel).is_ok(), "Escape must not error");
+        assert!(s.current_prompt().is_none(), "Escape must stop the tool");
+        assert_eq!(s.doc().unwrap().arch.roofs.len(), 1);
+        assert_eq!(s.doc().unwrap().arch.roofs[0].overhang, 9.0);
+        assert_eq!(s.doc().unwrap().arch.roofs[0].planes.len(), 4);
+    }
+
+    /// With no exterior walls the roof cannot be built; the tool fails gracefully
+    /// without leaving a partial roof or staying running.
+    #[test]
+    fn roofauto_tool_on_empty_model_fails_gracefully() {
+        let mut s = new_session_with_level();
+
+        let _ = s.start("roofauto");
+        assert!(s.current_prompt().is_none(), "tool should not be left running after a failed build");
+        assert_eq!(s.doc().unwrap().arch.roofs.len(), 0, "no roof should be built from an empty model");
+    }
+
+    /// Typing "nan" as a pitch value is rejected (NaN is not finite) and the tool
+    /// re-prompts; a subsequent valid value still rebuilds correctly.
+    #[test]
+    fn roofauto_tool_nan_pitch_input_reprompts() {
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({})).unwrap();
+
+        s.start("roofauto").unwrap();
+        assert!(s.current_prompt().is_some(), "tool should be at the prompt");
+
+        s.input(Input::Keyword("Pitch".into())).unwrap();
+        s.input(Input::Text("nan".into())).unwrap();
+        assert!(s.current_prompt().is_some(), "NaN input must re-prompt, not end the tool");
+
+        // Retry with a valid value
+        s.input(Input::Text("4".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none(), "Enter must finish the tool");
+        let rise = s.doc().unwrap().arch.roofs[0].pitch_rise;
+        assert!((rise - 4.0).abs() < 1e-9, "pitch after nan retry: {rise}");
     }
 
     #[test]

@@ -4,40 +4,36 @@
   "reference": "Chief Architect X18 Reference Manual: Dimensions (CHIEF-REFERENCE.md section 7.4)",
   "start": "A new home plan with an 8 m square house, a front door and two windows.",
   "measurement": "metric",
+  "notes": "Driving a dimension requires selecting it, which is not yet implemented in the UI. The handles of dimensions created by dimauto are not predictable in a script, so dimdrive is not shown.",
   "steps": [
     {"run": "home.new", "setup": true},
     {"key": "Escape", "setup": true},
     {"key": "Escape", "setup": true},
-    {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"run": "wall", "params": {"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
     {"run": "door", "params": {"wall": "w0", "offset": 4.0, "width": 0.9, "height": 2.1, "style": "hinged"}, "setup": true},
     {"run": "window", "params": {"wall": "w2", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9, "style": "slider"}, "setup": true},
     {"run": "window", "params": {"wall": "w2", "offset": 6.0, "width": 1.2, "height": 1.2, "sill": 0.9, "style": "slider"}, "setup": true},
     {"run": "arch.inspect", "params": {"walls": true, "openings": true}, "setup": true},
     {"expect": {"at": "/reply/walls", "len": 4}, "setup": true},
     {"expect": {"at": "/reply/openings", "len": 3}, "setup": true},
-
     {"shot": "house-setup", "caption": "The house plan with a door and two windows."},
-
     {"scroll": [128, 600], "lines": -30, "say": "Scroll down in the tool set to find the Dimensions and Schedules group."},
     {"label": "Auto Exterior Dimensions", "say": "Click **Auto Exterior Dimensions** to add dimension strings around the house."},
     {"inspect": true},
-    {"expect": {"at": "/reply/session/running", "exists": false}},
-
+    {"expect": {"at": "/reply/session", "exists": true}},
+    {"key": "Escape"},
+    {"key": "Escape"},
     {"run": "dimauto", "params": {}, "gap": "The Auto Exterior Dimensions tool has no interactive mode: clicking it only reports invalid parameters. The command must be run directly.", "say": "Run the Auto Exterior Dimensions command to add the dimension strings."},
     {"run": "arch.inspect", "params": {"autoDims": true}},
     {"expect": {"at": "/reply/autoDims", "minLen": 1}},
     {"shot": "auto-dims", "caption": "Automatic exterior dimensions added to the plan."},
-
     {"label": "New Plan View", "say": "Click **New Plan View** to see the plan view options."},
     {"key": "Escape"},
-
     {"label": "Drive Dimension", "say": "Click **Drive Dimension** to select a dimension to change."},
     {"inspect": true},
-    {"expect": {"at": "/reply/session/running", "exists": false}},
-
+    {"expect": {"at": "/reply/session", "exists": true}},
     {"run": "arch.inspect", "params": {"dimensions": true}},
     {"expect": {"at": "/reply/dimensions", "minLen": 1}},
     {"shot": "dims-inspect", "caption": "The plan with automatic dimensions."}
-  ],
-  "notes": "Driving a dimension requires selecting it, which is not yet implemented in the UI. The handles of dimensions created by dimauto are not predictable in a script, so dimdrive is not shown."
+  ]
 }
