@@ -150,7 +150,7 @@ impl Interactive for SunM {
                                 // Refused: keep the Date sub-prompt so the user can retry.
                                 self.asking = Some(SunAsk::Date);
                             }
-                            Ok(Step::Continue)
+                            return Ok(Step::Continue);
                         }
                         SunAsk::Time => {
                             if word.is_empty() {
@@ -162,14 +162,14 @@ impl Interactive for SunM {
                                 // Refused: keep the Time sub-prompt so the user can retry.
                                 self.asking = Some(SunAsk::Time);
                             }
-                            Ok(Step::Continue)
+                            return Ok(Step::Continue);
                         }
                         SunAsk::Name => {
                             if !self.save_named(s, word) {
                                 // Refused: keep the Name sub-prompt so the user can retry.
                                 self.asking = Some(SunAsk::Name);
                             }
-                            Ok(Step::Continue)
+                            return Ok(Step::Continue);
                         }
                     }
                 }
