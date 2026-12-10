@@ -101,30 +101,140 @@ A gap is a finding, not a failure. Write the section so the reader can finish th
 command they would have to type as a gap, and say plainly what is missing. The gaps are collected
 into one list for the next round of interface work. Do not hide a gap inside setup.
 
-## What the tools do today (found on 2026-12-08)
+## What the tools do today
 
-- **A tool below the fold is not clicked.** The tool set shows the groups down to Electrical and
-  Lighting at 1600 x 900. Scroll it first (`{"scroll": [128, 600], "lines": -30}`) before a `label`
-  step for a tool in Site and Terrain, Dimensions and Schedules, Views and Sheets or Render.
-- **Some tools start a command that asks for points.** Wall, Door, Window, Garage Door, Room, Deck,
-  Railing and Stair prompt in the command line, and `plan` steps answer them. Library items work the
-  same way: click the category tile, the item tile, then the plan.
-- **Some tools ask for a keyword first.** Cabinet asks `[Base/Wall/Tall]` and Fixture asks for its
-  kind. Answer at the command line: `{"click": [500, 845]}` puts the keyboard in the command line,
-  `{"text": "Base"}` types and `{"key": "Enter"}` sends it.
-- **Many tools do nothing when clicked.** Their command has no interactive mode, so the click only
-  prints "invalid parameters" in the command line, and the `label` step still reports ok. Seen for
-  Foundation, Tray Ceiling, Soffit, Roof Plane, Niche, Split Wall, Room Label, Level, Countertop,
-  Backsplash, Fill Cabinet Run, Light Fixture, Outlet, Switch, Auto Outlets, Connection, Elevation,
-  Section, Schedule, Terrain, Sheet, Camera and Sun. To tell: put `{"inspect": true}` after the
-  tool click and expect `{"at": "/reply/session/running", "equals": "<command id>"}`. When the
-  command is not running, do not tell the reader to click that tool: run the command with its
-  params as a gap, with the note "The <label> tool has no interactive mode: clicking it only
-  reports invalid parameters."
-- **Clicking an object in the plan does not select it yet** (a phase 24 fix). Until it does, a job
-  that needs a selection is a gap.
-- **Closing an outline by clicking its first point** does not close it yet for walls (a phase 24
-  fix) or decks; the typed `Close` keyword is the way.
+The Architecture tools work with the mouse:
+
+- **A click starts a tool or runs it at once.** A running tool says in the command line what to do
+  next. The few tools with no click mode are named in the list below.
+- **Points are plan clicks.** Answer a prompt for a point with a `plan` step.
+- **Options have defaults.** After the clicks a tool requires, one `Enter` finishes it with the
+  defaults. A tool that places one object per click ends its run on `Enter`. A tool that requires
+  no click finishes on `Enter` straight away.
+- **A prompt keyword is clicked by its label.** `{"label": "Base"}` answers `[Base/Wall/Tall]`. When
+  a keyword asks for a value, type it with a `text` step and press `Enter`.
+- **`Escape` cancels the tool.** What a tool already placed click by click (wall segments, outlets,
+  plants) stays; undo removes it.
+- **A click in the plan selects an object**, so a job on a selection needs no command.
+- **A tool below the fold needs a scroll first.** At 1600 x 900 the upper groups show at the top.
+  Before an Electrical and Lighting tool use `{"scroll": [128, 600], "lines": -8}`; before a tool in
+  Site and Terrain or any group after it use `"lines": -30`.
+- **Library items** are placed the same way: click the category tile, the item tile, then the plan.
+
+Each tool's clicks, in the order it asks. "Enter" is `{"key": "Enter"}`; names in square brackets
+are keywords.
+
+**Walls**
+
+- **Wall:** click the start, then each next point (each segment is built at once); click the first
+  point to close, or Enter. After the first point: [Type/Thickness/Height/Close].
+- **Niche:** click a point on a wall, Enter. [Width/Height/Sill/Depth]
+- **Split Wall:** click the split point on a wall, Enter. [Height]
+- **Detect from Linework:** runs at once and opens its review.
+
+**Doors and Windows**
+
+- **Door, Window, Garage Door:** click a wall, then click the place on it, or Enter to use the first
+  click. After the first click: [Width/Height/Sill/Hinge/Swing].
+- **Edit Opening:** uses the selected door or window, otherwise click one; click
+  [Width/Height/Sill/Swing/Style] (a window also has [Grille]), type the value, Enter; Enter again
+  ends.
+- **Move Opening:** click the door or window, click its new place, Enter. This click mode was not
+  yet merged when this list was written; without it the click is refused.
+
+**Rooms and Levels**
+
+- **Room:** click each corner, then Enter or [Close].
+- **Level:** Enter adds the next level. [Name/Elevation]
+- **Room Detect:** runs at once.
+- **Room Label:** click inside a room, then Enter to label it with its name, or type a new one.
+  [Interior/Standard]
+- **Show Level:** click the level's name. With only one level it says so and ends.
+- **Room Moldings:** click inside a room, Enter. [Base/Crown/Chair/Profile]
+
+**Stairs and Railings**
+
+- **Stair:** click the start, click the direction, Enter. It goes up to the next level, so there
+  must be one. After the start: [Width/From/To].
+- **Railing:** click each point, then Enter or [Close]; a click on the first point also ends it.
+
+**Roof and Ceilings**
+
+- **Roof Automatic:** runs at once. If the automatic roof already exists, Enter rebuilds it.
+  [Pitch/Overhang]
+- **Roof Plane:** click both ends of the eave, click the side the plane rises to, Enter. With the
+  side prompt: [Pitch/Overhang].
+- **Tray Ceiling:** click inside a room; the tray is made at once. Before the click:
+  [Inset/Drop/Sides].
+- **Soffit:** click the start, click the end, Enter. [Depth/Drop]
+
+**Foundation and Deck**
+
+- **Foundation:** Enter builds it. [Stem/Slab/Depth]
+- **Deck:** click each corner, then click the first point again, press Enter or click [Close].
+
+**Kitchen and Bath**
+
+- **Cabinet:** click [Base/Wall/Tall], then click where it goes.
+- **Fixture:** click [Sink/Lavatory/Toilet/Bathtub/Shower/Range/Refrigerator/Dishwasher], then click
+  where it goes.
+- **Countertop:** click a base cabinet, Enter. [Thickness/Overhang/Material]
+- **Fill Cabinet Run:** click the inner face of a wall, Enter. [Kind/Width]
+- **Backsplash:** click a countertop (or a cabinet with one), Enter. [Height/Material]
+
+**Electrical and Lighting**
+
+- **Light Fixture:** click inside a room for each light, Enter to end.
+  [Recessed/Pendant/Sconce/Dome/Floor/LEd]
+- **Outlet:** click a wall for each outlet, Enter to end. [Duplex/GFCI/240V/Height]
+- **Switch:** click a wall for each switch, Enter to end. [Single-pole/Three-way/Dimmer/Height]
+- **Light Set:** Enter for the default name, click each light or [All], Enter.
+- **Connection:** click a switch, click each light it works, Enter.
+- **Auto Outlets:** click inside a room or [All], Enter. [Spacing] states the spacing rule.
+
+**Site and Terrain**
+
+- **Site Location:** Enter keeps the location shown. [Latitude/Longitude/North/TimeZone]
+- **Terrain:** Enter makes flat ground around the building, or click the perimeter points, then
+  Enter. [Margin/Elevation] first; [Undo/Elevation/Close] while clicking points.
+- **Plant:** click for each plant, Enter to end. The species names and [Height] are keywords.
+- **Contours:** Enter. It needs a terrain.
+- **Cut and Fill:** runs at once and logs the volumes.
+
+**Dimensions and Schedules**
+
+- **Auto Exterior Dimensions:** runs at once.
+- **Schedule:** click where the table goes, Enter. [Door/Window/Cabinet/Room]
+- **Drive Dimension:** click a dimension, type the new value, Enter.
+- **New Plan View:** Enter takes the default name. [Floor/Ceiling/Roof]
+
+**Views and Sheets**
+
+- **Elevation:** click where you stand, click where you look, Enter; or click
+  [North/South/East/West], Enter.
+- **Section:** click both ends of the cut line, click the side to look at if you want, Enter.
+- **Camera:** click where it stands, click what it looks at, Enter. [Name/Height/Lens]
+- **3D View:** runs at once; the 3D view is already part of Home Design.
+- **Walkthrough:** no click mode; the click is refused ("invalid parameters").
+- **Sheet:** Enter. [Number/Name/Size/Scale/Views]
+
+**Render**
+
+- **Render 3D:** runs at once with its defaults and writes no picture file.
+- **Render Look:** click a setting, click or type its value, Enter to end.
+- **Sun:** click [Date/Time/Now/SummerSolstice/WinterSolstice/Noon/Save], then Enter to end.
+- **Sun Study:** no click mode; the click is refused.
+- **Realism Ladder:** no click mode; the click is refused.
+- **Material Painter:** click or type a material, then click each wall face to paint, Enter to end.
+  [Component/Object/Room/Floor/Plan]
+
+## Left out
+
+A section may still mark only these three as a gap. Use the words in bold in the `gap` text.
+
+- A step that opens a **file dialog**.
+- A step that starts a **final render**.
+- Setting a camera **below ground**.
 
 ## Writing a good section
 
@@ -156,7 +266,7 @@ step and read the reply in the failure message):
 | Site and Terrain | Site Location (`site`), Terrain (`terrain`), Plant (`plant`), Contours (`terrain.contours`), Cut and Fill (`terrain.volumes`) |
 | Dimensions and Schedules | Auto Exterior Dimensions (`dimauto`), Schedule (`schedule`), Drive Dimension (`dimdrive`), New Plan View (`planview`) |
 | Views and Sheets | Elevation (`elevation`), Section (`section`), Camera (`camera`), 3D View (`view3d`), Walkthrough (`walkthrough`), Sheet (`sheet`) |
-| Render | Render 3D (`render`), Render Look (`look`), Sun (`sun`), Sun Study (`sunstudy`), Realism Ladder (`render.ladder`) |
+| Render | Render 3D (`render`), Render Look (`look`), Sun (`sun`), Sun Study (`sunstudy`), Realism Ladder (`render.ladder`), Material Painter (`paint.material`) |
 
 Some labels appear twice (a tool and a menu entry, for example **Window**): give `"index"`. A group
 below the fold of the tool set may not be reachable by its label; if a `label` step is refused,
