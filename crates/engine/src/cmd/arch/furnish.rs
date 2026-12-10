@@ -1561,8 +1561,8 @@ mod tests {
         let handle = furnishing_handle(ArchId(0)).hex();
 
         // Move with NaN delta
-        let e = refused(&mut s, "move", json!({ "handles": [handle], "delta": [f64::NAN, 0.0] }));
-        assert!(e.contains("delta") || e.contains("finite"), "{e}");
+        let e = refused(&mut s, "move", json!({ "handles": [handle], "from": [1.0, 1.0], "to": [f64::NAN, 0.0] }));
+        assert!(e.contains("to") || e.contains("finite"), "{e}");
 
         // Verify position unchanged
         let f = model(&s).furnishing(ArchId(0)).unwrap().clone();
@@ -1592,8 +1592,8 @@ mod tests {
         let handle = furnishing_handle(ArchId(0)).hex();
 
         // Move with infinite delta
-        let e = refused(&mut s, "move", json!({ "handles": [handle], "delta": [f64::INFINITY, 0.0] }));
-        assert!(e.contains("delta") || e.contains("finite"), "{e}");
+        let e = refused(&mut s, "move", json!({ "handles": [handle], "from": [1.0, 1.0], "to": [f64::INFINITY, 0.0] }));
+        assert!(e.contains("to") || e.contains("finite"), "{e}");
 
         // Verify position unchanged
         let f = model(&s).furnishing(ArchId(0)).unwrap().clone();
