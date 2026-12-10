@@ -148,10 +148,11 @@ fn selected_arch(app: &CadApp) -> Option<(&'static str, String)> {
 }
 
 /// The entries leading the menu of a selected arch object: Edit, Set as Default, Replace from
-/// Library and Delete. A kind that does not support one leaves it out.
+/// Library and Delete, then Move and Rotate for a furnishing. A kind that does not support one
+/// leaves it out.
 pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
     let Some((prefix, label)) = selected_arch(app) else { return Vec::new() };
-    let arch_item = |text: &str, op: &str| Entry::Item {
+    let item = |text: &str, op: &str| Entry::Item {
         label: text.into(),
         id: format!("{ARCH}{op}:{prefix}:{label}"),
         shortcut: None,
@@ -159,14 +160,8 @@ pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
         checked: None,
     };
     let mut out = Vec::new();
-    if prefix == "furnishing" {
-        out.push(arch_item("Move", "move"));
-        out.push(arch_item("Rotate", "rotate"));
-    }
     if find_command(&format!("{prefix}.edit")).is_some() {
-        if let Some(entry) = item(app, &format!("{prefix}.edit"), Some("Edit")) {
-            out.push(entry);
-        }
+        out.push(item("Edit", "edit"));
     }
     if prefix == "wall" && find_command("wall.gable").is_some() {
         let gable = app
@@ -194,19 +189,17 @@ pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
         _ => false,
     };
     if defaults && find_command("arch.default").is_some() {
-        if let Some(entry) = item(app, "arch.default", Some("Set as Default")) {
-            out.push(entry);
-        }
+        out.push(item("Set as Default", "default"));
     }
     if prefix == "furnishing" && find_command("library.place").is_some() {
-        if let Some(entry) = item(app, "library.place", Some("Replace from Library")) {
-            out.push(entry);
-        }
+        out.push(item("Replace from Library", "replace"));
     }
     if find_command(&format!("{prefix}.delete")).is_some() {
-        if let Some(entry) = item(app, &format!("{prefix}.delete"), Some("Delete")) {
-            out.push(entry);
-        }
+        out.push(item("Delete", "delete"));
+    }
+    if prefix == "furnishing" {
+        out.push(item("Move", "move"));
+        out.push(item("Rotate", "rotate"));
     }
     out
 }
@@ -217,10 +210,8 @@ fn choose_arch(app: &mut CadApp, rest: &str) {
     let (Some(op), Some(prefix), Some(label)) = (parts.next(), parts.next(), parts.next()) else { return };
     let params = json!({ "id": label });
     match op {
-        // The tools take the current selection; no params of their own.
-        "move" | "rotate" => {
-            let _ = app.run(op, serde_json::Value::Null);
-        }
+        // The interactive tools, as the palette starts them: they act on the selection.
+        "move" | "rotate" => app.start(op),
         "edit" => {
             // Properties shows the selected object; the kind's command takes the fields it is given.
             let _ = app.run("ui.dock", json!({"operation": "open", "panel": "properties"}));
@@ -735,22 +726,16 @@ mod arch_tests {
     }
 
     #[test]
-    fn furnishing_context_menu_has_move_and_rotate_entries() {
-        let mut app = app_with_furnishing();
-        app.session.set_selection(vec![cadcraft_doc::arch::furnishing_handle(ArchId(0))]);
-        let labels: Vec<_> =
-            arch_entries(&app).into_iter().filter_map(|e| if let Entry::Item { label, .. } = e { Some(label) } else { None }).collect();
-        assert!(labels.iter().any(|label| label == "Move"), "Move entry should exist for selected furnishing: {labels:?}");
-        assert!(labels.iter().any(|label| label == "Rotate"), "Rotate entry should exist for selected furnishing: {labels:?}");
-    }
-
-    #[test]
-    fn furnishing_context_menu_move_runs_the_move_command() {
-        let mut app = app_with_furnishing();
-        app.session.set_selection(vec![cadcraft_doc::arch::furnishing_handle(ArchId(0))]);
-        let item = id_of(&app, "Move").expect("Move exists");
-        choose(&mut app, &item);
-        assert!(app.session.last_command.as_deref() == Some("move"), "Move command was started");
+    fn furnishing_context_menu_move_and_rotate_start_the_tools() {
+        for (label, command) in [("Move", "move"), ("Rotate", "rotate")] {
+            let mut app = app_with_furnishing();
+            app.session.set_selection(vec![cadcraft_doc::arch::furnishing_handle(ArchId(0))]);
+            let item = id_of(&app, label).expect("a furnishing entry");
+            assert!(item.starts_with(ARCH), "the furnishing's own entry comes first: {item}");
+            choose(&mut app, &item);
+            assert!(app.session.current_prompt().is_some(), "{command} waits for a point");
+            assert_eq!(app.session.last_command.as_deref(), Some(command));
+        }
     }
 
     #[test]
