@@ -1,6 +1,6 @@
 {
   "title": "Walls",
-  "summary": "Draw interior partitions with the Wall tool, then use Split Wall to change a wall's height or thickness in one step.",
+  "summary": "Draw interior partitions with the Wall tool, then use Split Wall to cut a partition and make one part a half-height pony wall.",
   "reference": "Chief Architect X18 Reference Manual: Walls, Railings and Fencing (CHIEF-REFERENCE.md section 3, phase 1)",
   "start": "A new home plan with an 8 m square exterior shell already drawn.",
   "measurement": "metric",
@@ -30,12 +30,17 @@
     {"run": "arch.inspect", "params": {"walls": true}},
     {"expect": {"at": "/reply/walls", "len": 6}},
     {"shot": "t-junction", "caption": "A second partition meets the first in a T-junction."},
-    {"run": "wall.split", "params": {"id": "w4", "height": 1.2, "lower": true, "upper": false},
-     "say": "Use Split Wall to make the first partition a half-height pony wall.",
-     "gap": "The Split Wall tool requires selecting the wall first, which is not yet fully interactive via clicks in the plan view; the command is run directly."},
+    {"label": "Split Wall", "say": "In the Walls group, click **Split Wall** to cut the first partition and make part of it a half-height pony wall."},
+    {"label": "Height", "say": "Click **Height** in the command line to say how tall the pony wall will be."},
+    {"click": [500, 845], "say": "Click the command line at the bottom of the window to type there."},
+    {"text": "1.2", "say": "Type 1.2 for a height of 1.2 m, then press Enter."},
+    {"key": "Enter"},
+    {"plan": [12, 11], "say": "Click the first partition at x=12, y=11. The wall will be cut here, and the part toward the back becomes the pony wall."},
+    {"key": "Enter"},
     {"run": "arch.inspect", "params": {"walls": true}},
-    {"expect": {"at": "/reply/walls", "len": 6}},
-    {"shot": "split-wall", "caption": "The partition is now a half-height pony wall."}
+    {"expect": {"at": "/reply/walls", "len": 7}},
+    {"expect": {"at": "/reply/walls/6/split/height", "equals": 1.2}},
+    {"shot": "split-wall", "caption": "The partition is cut in two; its back part is now a half-height pony wall."}
   ],
-  "notes": "Split Wall is marked as a gap because interactive selection of walls in the plan view for modification commands is limited."
+  "notes": "Split Wall cuts the wall at the clicked point; the Height keyword makes the part toward the wall's end a pony wall."
 }
