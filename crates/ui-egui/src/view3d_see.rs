@@ -60,7 +60,8 @@ pub fn see(app: &CadApp, target: &str) -> Result<Value, String> {
     let camera = pane.camera();
     let saved = model.active_camera.as_deref().and_then(|n| model.camera_by_name(n));
     let lens = cadcraft_engine::effective_look(model, saved).lens;
-    let view = LensView { panini: lens.projection == LensProjection::Panini, compression: lens.compression, shift: lens.shift };
+    let view =
+        LensView { panini: lens.projection == LensProjection::Panini, compression: lens.compression, shift: lens.shift, ..LensView::default() };
 
     let mut first: Option<([f32; 2], Option<String>)> = None;
     for point in candidates(triangles(model, &scene.meshes, &wanted)) {
