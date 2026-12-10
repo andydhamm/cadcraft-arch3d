@@ -261,6 +261,8 @@ pub struct Pane3d {
     orbit_fov: Option<f64>,
     /// The saved camera last loaded from the drawing.
     loaded_camera: Option<cadcraft_doc::arch::Camera3d>,
+    /// The saved cameras available in the current drawing, in the order they are stored.
+    saved_cameras: Vec<String>,
     /// The proxy handle of the last 3D click that hit something, until the app takes it.
     picked: Option<cadcraft_doc::Handle>,
     /// A primary click in the panel struck nothing (and no tool took it): the selection clears.
@@ -468,6 +470,7 @@ impl Pane3d {
             orbit_target: None,
             orbit_fov: None,
             loaded_camera: None,
+            saved_cameras: Vec::new(),
             picked: None,
             missed: false,
             highlight: Vec::new(),
@@ -1035,6 +1038,7 @@ impl Pane3d {
     pub fn sync(&mut self, revision: u64, model: Option<&cadcraft_doc::ArchModel>) -> bool {
         match model {
             Some(m) => {
+                self.saved_cameras = m.cameras.iter().map(|c| c.name.clone()).collect();
                 let mut rebuilt = false;
                 if self.site != m.site {
                     self.site = m.site.clone();
@@ -1117,6 +1121,7 @@ impl Pane3d {
             }
             None => {
                 self.site = None;
+                self.saved_cameras.clear();
                 self.view = cadcraft_engine::ViewLook::default();
                 self.moon_dir = None;
                 self.environment = None;
@@ -1148,6 +1153,7 @@ impl Pane3d {
             self.cache = None;
             self.last_revision = 0;
             self.loaded_camera = None;
+            self.saved_cameras.clear();
             self.full = None;
             self.orbit_target = None;
             self.orbit_fov = None;
@@ -1312,6 +1318,18 @@ pub fn apply_look(pane: &mut Pane3d, session: &mut cadcraft_engine::Session) -> 
 
 /// The camera and look controls that stay in view: Reset camera, Floor overview, Cutaway and Sky.
 fn quick_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
+    if !pane.saved_cameras.is_empty() {
+        let current = pane.loaded_camera.as_ref().map(|cam| cam.name.clone()).or_else(|| pane.saved_cameras.first().cloned()).unwrap_or_default();
+        let mut selected = current.clone();
+        egui::ComboBox::from_label(crate::i18n::t("Camera")).width(150.0).selected_text(selected.clone()).show_ui(ui, |ui| {
+            for name in &pane.saved_cameras {
+                if ui.selectable_value(&mut selected, name.clone(), name.clone()).clicked() && selected != current {
+                    pane.look_cmds.push(("camera", serde_json::json!({ "use": selected })));
+                }
+            }
+        });
+    }
+
     let reset = ui.add_enabled(pane.loaded_camera.is_some(), egui::Button::new(crate::i18n::t("Reset camera")));
     if reset.clicked() {
         pane.set_auto_fit(false);
@@ -5735,6 +5753,93 @@ mod tests {
         }
         h.run();
         assert_eq!(h.state().control_rows(), 2, "controls persist when the scene is lost");
+    }
+
+    #[test]
+    fn the_3d_panel_lists_saved_cameras() {
+        let mut arch = house();
+        arch.cameras.push(cadcraft_doc::arch::Camera3d { name: "Front".into(), kind: cadcraft_doc::arch::CameraKind::Orbit, ..Default::default() });
+        arch.cameras.push(cadcraft_doc::arch::Camera3d {
+            name: "Isometric".into(),
+            kind: cadcraft_doc::arch::CameraKind::Orbit,
+            ..Default::default()
+        });
+        let mut pane = Pane3d::new();
+        pane.available = true;
+        assert!(pane.sync(1, Some(&arch)));
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 900.0))
+            .with_accessibility_check(false)
+            .build_ui_state(|ui, pane: &mut Pane3d| draw(ui, pane), pane);
+        h.run();
+        h.get_by_label("Camera").click();
+        h.run();
+        assert!(h.query_by_label("Front").is_some(), "front camera is listed");
+        assert!(h.query_by_label("Isometric").is_some(), "isometric camera is listed");
+    }
+
+    #[test]
+    fn picking_a_saved_camera_makes_it_current() {
+        let mut arch = house();
+        arch.cameras.push(cadcraft_doc::arch::Camera3d { name: "Front".into(), kind: cadcraft_doc::arch::CameraKind::Orbit, ..Default::default() });
+        arch.cameras.push(cadcraft_doc::arch::Camera3d {
+            name: "Isometric".into(),
+            kind: cadcraft_doc::arch::CameraKind::Orbit,
+            ..Default::default()
+        });
+        let mut pane = Pane3d::new();
+        pane.available = true;
+        assert!(pane.sync(1, Some(&arch)));
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 900.0))
+            .with_accessibility_check(false)
+            .build_ui_state(|ui, pane: &mut Pane3d| draw(ui, pane), pane);
+        h.run();
+        h.get_by_label("Camera").click();
+        h.run();
+        h.get_by_label("Isometric").click();
+        h.run();
+        assert_eq!(
+            h.state().look_cmds.last().map(|(id, params)| (*id, params.clone())),
+            Some(("camera", serde_json::json!({ "use": "Isometric" }))),
+            "camera use command queued"
+        );
+    }
+
+    #[test]
+    fn the_camera_picker_shows_the_current_camera() {
+        let mut arch = house();
+        arch.cameras.push(cadcraft_doc::arch::Camera3d { name: "Front".into(), kind: cadcraft_doc::arch::CameraKind::Orbit, ..Default::default() });
+        arch.cameras.push(cadcraft_doc::arch::Camera3d {
+            name: "Isometric".into(),
+            kind: cadcraft_doc::arch::CameraKind::Orbit,
+            ..Default::default()
+        });
+        arch.active_camera = Some("Isometric".into());
+        let mut pane = Pane3d::new();
+        pane.available = true;
+        assert!(pane.sync(1, Some(&arch)));
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 900.0))
+            .with_accessibility_check(false)
+            .build_ui_state(|ui, pane: &mut Pane3d| draw(ui, pane), pane);
+        h.run();
+        h.get_by_label("Camera").click();
+        h.run();
+        assert!(h.query_by_label("Isometric").is_some(), "active camera stays selected in the picker");
+    }
+
+    #[test]
+    fn the_camera_picker_is_hidden_with_no_saved_camera() {
+        let mut pane = Pane3d::new();
+        pane.available = true;
+        assert!(pane.sync(1, Some(&house())));
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 900.0))
+            .with_accessibility_check(false)
+            .build_ui_state(|ui, pane: &mut Pane3d| draw(ui, pane), pane);
+        h.run();
+        assert!(h.query_by_label("Camera").is_none(), "camera picker is hidden when the drawing has no saved cameras");
     }
 
     /// The "Orbit" entry in the More menu appears only while a walk-through (full)
