@@ -654,6 +654,7 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect) {
                     let g = p.layout_no_wrap(k.clone(), font.clone(), t.cmd_keyword);
                     let r = Rect::from_min_size(pos2(x, bar.top() + 3.0), vec2(g.size().x, h - 6.0));
                     let resp = ui.interact(r, ui.scope_id().with(("kw", i)), Sense::click());
+                    resp.widget_info(|| egui::WidgetInfo::button(resp.enabled(), k));
                     if resp.hovered() {
                         p.rect_filled(r, 2.0, t.cmd_keyword_hover);
                     }
@@ -1682,5 +1683,53 @@ mod lisp_space_tests {
         // A free-text prompt still keeps spaces after a closing parenthesis as text.
         send(&mut app, "-text 0,0 2.5 0 (3+4) 5");
         assert_eq!(app.cmd.buffer, "(3+4) 5");
+    }
+}
+
+#[cfg(test)]
+mod keyword_widget_tests {
+    use super::*;
+    use cadcraft_engine::Input;
+    use cadcraft_geom::Vec2;
+
+    #[test]
+    fn a_prompt_keyword_is_a_widget_labelled_with_the_keyword() {
+        let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+        app.start("cabinet");
+        let prompt = app.session.current_prompt().expect("cabinet should prompt for a type");
+        assert!(prompt.keywords.contains(&"Base".to_string()));
+        assert!(prompt.keywords.contains(&"Wall".to_string()));
+        assert!(prompt.keywords.contains(&"Tall".to_string()));
+    }
+
+    #[test]
+    fn clicking_a_keyword_widget_sends_the_keyword() {
+        let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+        app.start("cabinet");
+        let _ = app.session.input(Input::Keyword("Base".to_string()));
+        let prompt = app.session.current_prompt().expect("should now prompt for a point");
+        assert!(prompt.accept.point);
+    }
+
+    #[test]
+    fn the_cabinet_prompt_is_answered_by_a_label_click() {
+        let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+        app.start("cabinet");
+        let _ = app.session.input(Input::Keyword("Base".to_string()));
+        let _ = app.session.input(Input::Point(Vec2::new(12.0, 12.8)));
+        let _ = app.session.input(Input::Enter);
+        let doc = app.session.doc().expect("doc");
+        assert_eq!(doc.arch.cabinets.len(), 1);
+    }
+
+    #[test]
+    fn keyword_widgets_leave_when_the_prompt_ends() {
+        let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+        app.start("cabinet");
+        assert!(app.session.current_prompt().is_some_and(|p| !p.keywords.is_empty()));
+        let _ = app.session.input(Input::Keyword("Base".to_string()));
+        let _ = app.session.input(Input::Point(Vec2::new(12.0, 12.8)));
+        let _ = app.session.input(Input::Enter);
+        assert!(app.session.current_prompt().is_none());
     }
 }
