@@ -982,6 +982,56 @@ mod tests {
         let err = s.execute("planview", &json!({ "name": "V3", "layers": { "rules": [{ "pattern": "*", "transparency": 100 }] } })).unwrap_err();
         assert!(err.to_string().contains("transparency"));
     }
+
+    #[test]
+    fn planview_refuses_empty_name() {
+        let mut s = session_with_house();
+        let err = s.execute("planview", &json!({ "name": "" })).unwrap_err();
+        assert!(err.to_string().contains("name"));
+    }
+
+    #[test]
+    fn planview_refuses_zoom_with_nan() {
+        let mut s = session_with_house();
+        let err = s.execute("planview", &json!({ "name": "Z1", "zoom": { "center": [f64::NAN, 0], "width": 1, "height": 1 } })).unwrap_err();
+        assert!(err.to_string().contains("zoom.center"));
+    }
+
+    #[test]
+    fn planview_refuses_reference_bad_color() {
+        let mut s = session_with_house();
+        let err = s.execute("planview", &json!({ "name": "V1", "reference": { "level": 0, "color": "red" } })).unwrap_err();
+        assert!(err.to_string().contains("reference.color"));
+    }
+
+    #[test]
+    fn planview_refuses_reference_transparency_out_of_range() {
+        let mut s = session_with_house();
+        let err = s.execute("planview", &json!({ "name": "V1", "reference": { "level": 0, "transparency": 100 } })).unwrap_err();
+        assert!(err.to_string().contains("reference.transparency"));
+    }
+
+    #[test]
+    fn planview_open_already_open_view() {
+        let mut s = session_with_house();
+        s.execute("planview", &json!({ "name": "V1" })).unwrap();
+        // Opening an already open view should not error.
+        let v = s.execute("planview.open", &json!({ "name": "V1" })).unwrap();
+        assert_eq!(v["planView"], "V1");
+        // The tab should appear only once.
+        let open = v["open"].as_array().unwrap();
+        let count = open.iter().filter(|n| n == "V1").count();
+        assert_eq!(count, 1, "opening an already open view must not duplicate the tab");
+    }
+
+    #[test]
+    fn planview_edit_rename_case_insensitive_same() {
+        let mut s = session_with_house();
+        s.execute("planview", &json!({ "name": "My View" })).unwrap();
+        // Renaming to the same name (different case) should not error.
+        let v = s.execute("planview.edit", &json!({ "name": "My View", "rename": "MY VIEW" })).unwrap();
+        assert_eq!(v["planView"], "MY VIEW");
+    }
 }
 
 #[cfg(test)]
