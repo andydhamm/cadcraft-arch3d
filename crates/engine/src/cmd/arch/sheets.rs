@@ -12,7 +12,8 @@
 
 use crate::Session;
 use crate::cmd::{CommandSpec, bad};
-use crate::error::Result;
+use crate::error::{EngineError, Result};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use cadcraft_doc::arch::planview::PlanKind;
 use cadcraft_doc::arch::sheet::{
     LAYER_TITLE, LINK_SCHEDULE, LINK_SHEET_IMAGE, LINK_SHEET_VIEW, LINK_VIEW_TITLE, MAX_SHEET_TEXT, MAX_SHEET_VIEWS, MAX_SHEETS, Sheet, SheetSource,
@@ -54,11 +55,10 @@ pub fn specs() -> Vec<CommandSpec> {
         };
     }
     vec![
-        CommandSpec::new("sheet", "Sheet", run_sheet).menu(&["Architecture", "Views and Sheets", "Sheet"]).params(concat!(
-            "{name, number?, title?, size?: paper (default \"ARCH D\"), landscape?: bool, views: [",
-            view!(),
-            "]}"
-        )),
+        CommandSpec::new("sheet", "Sheet", run_sheet)
+            .menu(&["Architecture", "Views and Sheets", "Sheet"])
+            .params(concat!("{name, number?, title?, size?: paper (default \"ARCH D\"), landscape?: bool, views: [", view!(), "]}"))
+            .interactive(|_| Ok(Box::new(SheetM::default()))),
         CommandSpec::new("sheet.edit", "Edit Sheet", run_edit).menu(&["Architecture", "Views and Sheets", "Edit Sheet"]).params(concat!(
             "{name, rename?, number?, title?, add?: [",
             view!(),
@@ -693,6 +693,273 @@ fn make_sheet(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(sheet_row(s.doc()?, &name))
 }
 
+// ---------- interactive `sheet` ----------
+
+/// Scale denominator of every view the interactive `sheet` places unless another is chosen.
+const TOOL_SCALE: f64 = 100.0;
+/// Paper of the interactive `sheet` unless another is chosen.
+const TOOL_SIZE: &str = "ARCH D";
+/// Paper sizes offered as keywords; any other paper name can be typed.
+const TOOL_SIZES: [&str; 3] = ["ARCH C", "ARCH D", "ARCH E"];
+/// Scales offered as keywords; any other scale can be typed.
+const TOOL_SCALES: [&str; 4] = ["1:20", "1:50", "1:100", "1:200"];
+
+/// What the interactive `sheet` is asking for.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum SheetStage {
+    #[default]
+    Main,
+    Number,
+    Name,
+    Size,
+    Scale,
+    Views,
+}
+
+/// A view the interactive `sheet` can put on the sheet.
+struct Candidate {
+    /// What the command line shows and takes.
+    keyword: String,
+    /// What the `sheet` command is given.
+    reference: String,
+    /// Not yet on a sheet, and of a kind that goes on a sheet by default.
+    default: bool,
+}
+
+/// Every view, schedule and plan view of the drawing.
+fn candidates(d: &Drawing) -> Vec<Candidate> {
+    let placed = |want: &SheetSource| d.arch.sheets.iter().flat_map(|sh| &sh.views).any(|v| v.source == *want);
+    let views = d.arch.views.iter().map(|v| (v.name.clone(), view_label(v.id), !placed(&SheetSource::View { id: v.id })));
+    let schedules = d.arch.schedules.iter().map(|x| (x.name.clone(), schedule_label(x.id), !placed(&SheetSource::Schedule { id: x.id })));
+    let plans = d.arch.plan_views.iter().map(|p| (p.name.clone(), p.name.clone(), false));
+    let all: Vec<(String, String, bool)> = views.chain(schedules).chain(plans).collect();
+    all.iter()
+        .map(|(name, reference, default)| {
+            // A name shared by two entries, or none, is told apart by the label.
+            let unique = !name.trim().is_empty() && all.iter().filter(|(n, _, _)| same(n, name)).count() == 1;
+            let keyword = if unique { name.trim().to_string() } else { reference.clone() };
+            Candidate { keyword, reference: reference.clone(), default: *default }
+        })
+        .collect()
+}
+
+/// The first free sheet number from "A-101" on.
+fn next_tool_number(d: &Drawing) -> String {
+    let free = |n: &String| !d.arch.sheets.iter().any(|sh| same(&sh.number, n));
+    let last = 101usize.saturating_add(MAX_SHEETS);
+    (101..=last).map(|k| format!("A-{k}")).find(free).unwrap_or_else(|| format!("A-{last}"))
+}
+
+/// A refusal as a re-prompt message (without the `invalid parameters for …` lead).
+fn retry(e: EngineError) -> EngineError {
+    match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    }
+}
+
+/// Interactive `sheet`: Enter makes the sheet with the defaults; keywords change the number,
+/// name, paper size, scale and views first. It finishes through the JSON `sheet` command.
+#[derive(Default)]
+struct SheetM {
+    stage: SheetStage,
+    number: Option<String>,
+    name: Option<String>,
+    size: Option<String>,
+    scale: Option<f64>,
+    /// The views picked by hand (their references); empty takes the default.
+    picked: Vec<String>,
+}
+
+impl SheetM {
+    fn number(&self, d: &Drawing) -> String {
+        self.number.clone().unwrap_or_else(|| next_tool_number(d))
+    }
+
+    /// The sheet's name: the one typed, else the number (made unique among the layouts).
+    fn name(&self, d: &Drawing) -> String {
+        if let Some(n) = &self.name {
+            return n.clone();
+        }
+        let number = self.number(d);
+        let free = |n: &String| d.arch.sheet(n).is_none() && crate::cmd::layout::check_name("sheet", d, n, None).is_ok();
+        if free(&number) {
+            return number;
+        }
+        (2..=1000).map(|i| format!("{number} ({i})")).find(free).unwrap_or(number)
+    }
+
+    fn size(&self) -> String {
+        self.size.clone().unwrap_or_else(|| TOOL_SIZE.to_string())
+    }
+
+    fn scale(&self) -> f64 {
+        self.scale.unwrap_or(TOOL_SCALE)
+    }
+
+    /// The default views: those not yet on a sheet, as many as fit it, else the floor plan.
+    fn default_views(&self, d: &Drawing) -> Vec<Value> {
+        let scale = self.scale();
+        let entry = |reference: &str| json!({"view": reference, "scale": scale});
+        let paper = paper_dims("sheet", &self.size(), true).ok();
+        let mut out: Vec<Value> = Vec::new();
+        let mut first = None;
+        for c in candidates(d).into_iter().filter(|c| c.default) {
+            if out.len() >= MAX_SHEET_VIEWS {
+                break;
+            }
+            first.get_or_insert_with(|| entry(&c.reference));
+            out.push(entry(&c.reference));
+            let fits =
+                paper.as_ref().is_some_and(|(_, w, h)| parse_views("sheet", d, &out).and_then(|v| place_views(d, v, &[], 1, (*w, *h), true)).is_ok());
+            if !fits {
+                out.pop();
+            }
+        }
+        if out.is_empty() {
+            // Nothing fits: hand over the first so the command says why.
+            let plan = || d.arch.plan_view("Floor Plan").or_else(|| d.arch.plan_views.first()).map(|p| entry(&p.name));
+            out.extend(first.or_else(plan));
+        }
+        out
+    }
+
+    fn finish(&self, s: &mut Session) -> Result<Step> {
+        let d = s.doc()?;
+        let views = if self.picked.is_empty() {
+            self.default_views(d)
+        } else {
+            self.picked.iter().map(|r| json!({"view": r, "scale": self.scale()})).collect()
+        };
+        let params = json!({"name": self.name(d), "number": self.number(d), "size": self.size(), "views": views});
+        let before = s.state()?.doc.clone();
+        let r = s.execute("sheet", &params).map_err(retry)?;
+        // The tool records its own undo step when it ends; drop the one `execute` made.
+        let st = s.state_mut()?;
+        if st.undo.last().is_some_and(|u| std::sync::Arc::ptr_eq(&u.doc, &before)) {
+            st.undo.pop();
+        }
+        let made = r.get("views").and_then(Value::as_array).map_or(0, Vec::len);
+        s.echo(format!("Sheet {} made with {made} view(s).", r.get("number").and_then(Value::as_str).unwrap_or_default()));
+        Ok(Step::Done)
+    }
+
+    /// An answer at the main prompt: a keyword opening an option.
+    fn option(&mut self, keyword: &str) -> Result<Step> {
+        self.stage = match keyword {
+            "Number" => SheetStage::Number,
+            "Name" => SheetStage::Name,
+            "Size" => SheetStage::Size,
+            "Scale" => SheetStage::Scale,
+            "Views" => SheetStage::Views,
+            _ => return Err(EngineError::Other("Press Enter to make the sheet, or choose an option.".into())),
+        };
+        Ok(Step::Continue)
+    }
+
+    /// An answer at an option's prompt.
+    fn answer(&mut self, d: &Drawing, text: &str) -> Result<()> {
+        const CMD: &str = "sheet";
+        match self.stage {
+            SheetStage::Number => self.number = Some(pick_number(CMD, d, Some(text.to_string()), None).map_err(retry)?),
+            SheetStage::Name => {
+                let name = crate::cmd::layout::check_name(CMD, d, text, None).map_err(retry)?;
+                if d.arch.sheet(&name).is_some() {
+                    return Err(EngineError::Other(format!("sheet `{name}` already exists")));
+                }
+                self.name = Some(name);
+            }
+            SheetStage::Size => self.size = Some(paper_dims(CMD, text, true).map_err(retry)?.0),
+            SheetStage::Scale => {
+                let scale = parse_scale(&json!(text)).ok_or_else(|| EngineError::Other("Enter a scale 1:n with n within 1..=10000.".into()))?;
+                self.scale = Some(scale);
+            }
+            SheetStage::Views => {
+                let c = candidates(d)
+                    .into_iter()
+                    .find(|c| same(&c.keyword, text) || same(&c.reference, text))
+                    .ok_or_else(|| EngineError::Other(format!("unknown view `{text}`")))?;
+                // Choosing a view a second time takes it off again; the prompt stays.
+                match self.picked.iter().position(|r| *r == c.reference) {
+                    Some(i) => {
+                        self.picked.remove(i);
+                    }
+                    None => self.picked.push(c.reference),
+                }
+                return Ok(());
+            }
+            SheetStage::Main => {}
+        }
+        self.stage = SheetStage::Main;
+        Ok(())
+    }
+}
+
+impl Interactive for SheetM {
+    fn name(&self) -> &'static str {
+        "sheet"
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        let d = s.try_doc();
+        let ask = |message: &str, words: &[&str]| Prompt::new(message, Accept::TEXT).kw(words);
+        match self.stage {
+            SheetStage::Main => {
+                let p = ask("Press Enter to make the sheet", &["Number", "Name", "Size", "Scale", "Views"]);
+                match d {
+                    Some(d) => p.default(format!("{}, {}, {}", self.number(d), self.size(), scale_text(self.scale()))),
+                    None => p,
+                }
+            }
+            SheetStage::Number => {
+                let p = ask("Enter sheet number", &[]);
+                match d {
+                    Some(d) => p.default(self.number(d)),
+                    None => p,
+                }
+            }
+            SheetStage::Name => {
+                let p = ask("Enter sheet name", &[]);
+                match d {
+                    Some(d) => p.default(self.name(d)),
+                    None => p,
+                }
+            }
+            SheetStage::Size => ask("Enter paper size", &TOOL_SIZES).default(self.size()),
+            SheetStage::Scale => ask("Enter scale", &TOOL_SCALES).default(scale_text(self.scale())),
+            SheetStage::Views => {
+                let all = d.map(candidates).unwrap_or_default();
+                let chosen: Vec<&str> =
+                    self.picked.iter().filter_map(|r| all.iter().find(|c| c.reference == *r)).map(|c| c.keyword.as_str()).collect();
+                let mut p = Prompt::new("Choose views, then press Enter", Accept::TEXT);
+                p.keywords = all.iter().map(|c| c.keyword.clone()).collect();
+                if chosen.is_empty() { p } else { p.default(chosen.join(", ")) }
+            }
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        let text = match i {
+            Input::Cancel => return Ok(Step::Cancel),
+            Input::Keyword(t) | Input::Text(t) => t.trim().to_string(),
+            Input::Enter => String::new(),
+            _ => return Ok(Step::Continue),
+        };
+        if text.is_empty() {
+            if self.stage == SheetStage::Main {
+                return self.finish(s);
+            }
+            self.stage = SheetStage::Main;
+        } else if self.stage == SheetStage::Main {
+            let keyword = self.prompt(s).match_keyword(&text).unwrap_or(text);
+            return self.option(&keyword);
+        } else {
+            self.answer(s.doc()?, &text)?;
+        }
+        Ok(Step::Continue)
+    }
+}
+
 // ---------- sheet.edit ----------
 
 fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
@@ -986,6 +1253,82 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    fn answer(s: &mut Session, k: &str) {
+        s.input(Input::Keyword(k.into())).unwrap();
+    }
+
+    #[test]
+    fn sheet_tool_enter_makes_a_sheet_with_defaults() {
+        let mut s = house();
+        elevation(&mut s);
+        assert!(s.execute("sheet", &json!({})).is_err(), "the JSON form still needs its params");
+        let undo = s.state().unwrap().undo.len();
+        s.start("sheet").unwrap();
+        s.input(Input::Enter).unwrap();
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.sheets.len(), 1);
+        let sheet = &d.arch.sheets[0];
+        assert_eq!(sheet.number, "A-101");
+        assert!(sheet.size.starts_with("ARCH D"), "{}", sheet.size);
+        assert_eq!(sheet.views.len(), 1);
+        assert!((sheet.views[0].scale - 100.0).abs() < 1e-9);
+        assert_eq!(s.state().unwrap().undo.len(), undo + 1);
+        // With every view on a sheet, the next one shows the floor plan.
+        s.start("sheet").unwrap();
+        s.input(Input::Enter).unwrap();
+        let sheet = &s.doc().unwrap().arch.sheets[1];
+        assert_eq!(sheet.number, "A-102");
+        assert!(matches!(sheet.views[0].source, SheetSource::Plan { .. }));
+    }
+
+    #[test]
+    fn sheet_tool_puts_unplaced_views_on_the_sheet() {
+        let mut s = house();
+        elevation(&mut s);
+        run(&mut s, "sheet", json!({"name": "Old", "views": [{"view": "v0", "scale": 100}]}));
+        run(&mut s, "elevation", json!({"side": "north", "dimensions": false}));
+        run(&mut s, "elevation", json!({"side": "east", "dimensions": false}));
+        s.start("sheet").unwrap();
+        s.input(Input::Enter).unwrap();
+        let d = s.doc().unwrap();
+        let sources: Vec<SheetSource> = d.arch.sheets[1].views.iter().map(|v| v.source.clone()).collect();
+        let want: Vec<SheetSource> = d.arch.views.iter().skip(1).map(|v| SheetSource::View { id: v.id }).collect();
+        assert_eq!(sources, want);
+        // `Views` lists the views as keywords and puts the chosen one on the sheet.
+        s.start("sheet").unwrap();
+        answer(&mut s, "Views");
+        assert!(s.current_prompt().unwrap().keywords.iter().any(|k| k == "Floor Plan"));
+        answer(&mut s, "Floor Plan");
+        s.input(Input::Enter).unwrap();
+        s.input(Input::Enter).unwrap();
+        let sheet = &s.doc().unwrap().arch.sheets[2];
+        assert_eq!(sheet.views.len(), 1);
+        assert!(matches!(sheet.views[0].source, SheetSource::Plan { .. }));
+    }
+
+    #[test]
+    fn sheet_tool_keywords_set_number_name_and_scale() {
+        let mut s = house();
+        elevation(&mut s);
+        run(&mut s, "sheet", json!({"name": "Old", "number": "A-1", "views": [{"view": "Floor Plan", "scale": 200}]}));
+        s.start("sheet").unwrap();
+        answer(&mut s, "Number");
+        // A used number is refused and the tool stays at the prompt.
+        let _ = s.input(Input::Text("a-1".into()));
+        s.input(Input::Text("A-7".into())).unwrap();
+        answer(&mut s, "Name");
+        s.input(Input::Text("Elevations".into())).unwrap();
+        answer(&mut s, "Scale");
+        answer(&mut s, "1:50");
+        answer(&mut s, "Size");
+        answer(&mut s, "ARCH E");
+        s.input(Input::Enter).unwrap();
+        let sheet = s.doc().unwrap().arch.sheet("Elevations").unwrap();
+        assert_eq!(sheet.number, "A-7");
+        assert!(sheet.size.starts_with("ARCH E"), "{}", sheet.size);
+        assert!((sheet.views[0].scale - 50.0).abs() < 1e-9);
     }
 
     #[test]
