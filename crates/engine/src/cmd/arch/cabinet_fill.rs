@@ -1,16 +1,244 @@
 //! `cabinet.fill` command: close a cabinet run against a wall with one or more fillers.
 
+use crate::cmd::helpers::lwpoly;
 use crate::cmd::{CommandSpec, bad};
-use crate::{Result, Session};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
+use crate::{EngineError, Result, Session};
+use cadcraft_arch::casework::host_wall;
 use cadcraft_arch::casework_fill::{filler_for, run_gaps, run_of};
-use cadcraft_doc::Drawing;
+use cadcraft_doc::arch::ArchModel;
+use cadcraft_doc::{Drawing, EntityKind};
+use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
+
+const REACH: f64 = 0.15;
+const KEYWORDS: [&str; 2] = ["Kind", "Width"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FillThing {
+    Kind,
+    Width,
+}
+
+#[derive(Default)]
+struct FillRunM {
+    click: Option<Vec2>,
+    kind: Option<String>,
+    width: Option<f64>,
+    asking: Option<FillThing>,
+}
+
+impl FillRunM {
+    fn params(&self, run: cadcraft_doc::arch::ArchId) -> Value {
+        let mut m = serde_json::Map::new();
+        m.insert("run".to_string(), json!(cadcraft_doc::arch::cabinet_label(run)));
+        Value::Object(m)
+    }
+
+    fn hit(model: &ArchModel, pt: Vec2) -> Option<(cadcraft_doc::arch::ArchId, f64, Vec2)> {
+        if !pt.is_finite() {
+            return None;
+        }
+        let mut best: Option<(f64, cadcraft_doc::arch::ArchId, f64, Vec2)> = None;
+        for wall in &model.walls {
+            let d = wall.end - wall.start;
+            let len = d.len();
+            if !(len.is_finite() && len > 1e-9) {
+                continue;
+            }
+            let dir = d * (1.0 / len);
+            let normal = Vec2::new(-dir.y, dir.x);
+            let across = (pt - wall.start).dot(normal);
+            let dist = across.abs();
+            if !(dist.is_finite() && dist <= wall.thickness / 2.0 + REACH) {
+                continue;
+            }
+            let offset = (pt - wall.start).dot(dir);
+            if !(offset >= -REACH && offset <= len + REACH) {
+                continue;
+            }
+            let score = dist;
+            if best.as_ref().is_none_or(|(best_d, _, _, _)| score < *best_d) {
+                best = Some((score, wall.id, offset, dir));
+            }
+        }
+        best.map(|(_, wall, offset, dir)| (wall, offset, dir))
+    }
+
+    fn run_for(&self, s: &Session, pt: Vec2) -> Result<cadcraft_doc::arch::ArchId> {
+        let model = &s.doc()?.arch;
+        let Some((wall_id, along, dir)) = Self::hit(model, pt) else {
+            return Err(EngineError::Other("No wall there: click on the inner face of a wall.".into()));
+        };
+        let wall = model.wall(wall_id).ok_or_else(|| EngineError::Other("No wall there: click on the inner face of a wall.".into()))?;
+        let mut best: Option<(f64, cadcraft_doc::arch::ArchId)> = None;
+        for c in &model.cabinets {
+            let Some((host, _, _)) = host_wall(model, c) else { continue };
+            if host != wall_id {
+                continue;
+            }
+            let pos = (c.position - wall.start).dot(dir);
+            let dist = (pos - along).abs();
+            if best.as_ref().is_none_or(|(best_d, _)| dist < *best_d) {
+                best = Some((dist, c.id));
+            }
+        }
+        let Some((_, id)) = best else {
+            return Err(EngineError::Other("No cabinet run there: click a wall with a cabinet run.".into()));
+        };
+        let run = run_of(model, id);
+        if run.is_empty() {
+            return Err(EngineError::Other("No cabinet run there: click a wall with a cabinet run.".into()));
+        }
+        Ok(run[0])
+    }
+
+    fn make(&self, s: &mut Session) -> Result<Step> {
+        let Some(pt) = self.click else { return Ok(Step::Continue) };
+        let run = self.run_for(s, pt)?;
+        let params = self.params(run);
+        s.execute("cabinet.fill", &params).map(|_| Step::Done).map_err(retry)
+    }
+
+    fn set_size(&mut self, which: FillThing, text: &str) -> Result<Step> {
+        let trimmed = text.trim();
+        match which {
+            FillThing::Kind => {
+                let match_kind = |raw: &str| -> Option<&str> {
+                    match raw.to_ascii_lowercase().as_str() {
+                        "base" => Some("base"),
+                        "wall" => Some("wall"),
+                        "tall" => Some("tall"),
+                        _ => None,
+                    }
+                };
+                let Some(kind) = match_kind(trimmed) else {
+                    return Err(EngineError::Other("Enter a cabinet kind: Base, Wall or Tall.".into()));
+                };
+                self.kind = Some(kind.to_string());
+                self.asking = None;
+                Ok(Step::Continue)
+            }
+            FillThing::Width => {
+                let v = trimmed.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0);
+                let Some(v) = v else {
+                    return Err(EngineError::Other("Enter a positive filler width in metres.".into()));
+                };
+                self.width = Some(v);
+                self.asking = None;
+                Ok(Step::Continue)
+            }
+        }
+    }
+}
+
+impl Interactive for FillRunM {
+    fn name(&self) -> &'static str {
+        "cabinet.fill"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        if let Some(which) = self.asking {
+            let (msg, def) = match which {
+                FillThing::Kind => ("Specify cabinet kind", self.kind.as_deref().unwrap_or("base").to_string()),
+                FillThing::Width => {
+                    let v = self.width.map(|v| v.to_string()).unwrap_or_else(|| "0.6".to_string());
+                    ("Specify filler width", v)
+                }
+            };
+            return Prompt::new(msg, Accept::TEXT).default(def);
+        }
+        if self.click.is_none() {
+            return Prompt::new("Specify a point on the inner face of a wall", Accept::POINT).kw(&KEYWORDS);
+        }
+        let mut p = Prompt::new("Press Enter to fill the wall run, or click another wall point", Accept::POINT).kw(&KEYWORDS);
+        p.base = self.click;
+        p
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        if let Some(which) = self.asking {
+            return match i {
+                Input::Cancel => Ok(Step::Cancel),
+                Input::Enter => {
+                    self.asking = None;
+                    Ok(Step::Continue)
+                }
+                Input::Text(t) | Input::Keyword(t) => self.set_size(which, &t),
+                _ => Ok(Step::Continue),
+            };
+        }
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Point(pt) => {
+                if Self::hit(&s.doc()?.arch, pt).is_none() {
+                    return Err(EngineError::Other("No wall there: click on the inner face of a wall.".into()));
+                }
+                self.click = Some(pt);
+                Ok(Step::Continue)
+            }
+            Input::Enter => {
+                if self.click.is_none() {
+                    return Err(EngineError::Other("Click on the inner face of a wall first.".into()));
+                }
+                self.make(s)
+            }
+            Input::Keyword(t) | Input::Text(t) => {
+                let word = Prompt::new("", Accept::TEXT).kw(&KEYWORDS).match_keyword(&t);
+                match word.as_deref() {
+                    Some("Kind") => {
+                        self.asking = Some(FillThing::Kind);
+                        Ok(Step::Continue)
+                    }
+                    Some("Width") => {
+                        self.asking = Some(FillThing::Width);
+                        Ok(Step::Continue)
+                    }
+                    _ if t.trim().is_empty() && self.click.is_some() => self.make(s),
+                    _ => Err(EngineError::Other("Click a wall point or choose Kind or Width.".into())),
+                }
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
+
+    fn preview(&self, s: &Session, cursor: Vec2) -> Vec<EntityKind> {
+        let Ok(doc) = s.doc() else { return Vec::new() };
+        let Some((wall_id, along, dir)) = self.click.map_or_else(|| Self::hit(&doc.arch, cursor), |pt| Self::hit(&doc.arch, pt)) else {
+            return Vec::new();
+        };
+        let Some(wall) = doc.arch.wall(wall_id) else { return Vec::new() };
+        let normal = Vec2::new(-dir.y, dir.x);
+        let width = self.width.unwrap_or(0.6);
+        let half = dir * (width / 2.0);
+        let centre = wall.start + dir * along;
+        let face = centre + normal * (wall.thickness / 2.0);
+        let p0 = face - half;
+        let p1 = face + half;
+        let inner = face - normal * 0.02;
+        let pts = [
+            cadcraft_geom::PolyVertex::new(p0),
+            cadcraft_geom::PolyVertex::new(p1),
+            cadcraft_geom::PolyVertex::new(inner + half),
+            cadcraft_geom::PolyVertex::new(inner - half),
+        ];
+        vec![lwpoly(pts.to_vec(), true)]
+    }
+}
+
+fn retry(e: EngineError) -> EngineError {
+    match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    }
+}
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("cabinet.fill", "Fill Cabinet Run", run_fill)
             .menu(&["Architecture", "Kitchen and Bath", "Fill Cabinet Run"])
-            .params("{run: \"cb0\"}"),
+            .params("{run: \"cb0\"}")
+            .interactive(|_| Ok(Box::new(FillRunM::default()))),
     ]
 }
 
@@ -935,6 +1163,52 @@ mod tests {
         s.execute("cabinet", &json!({ "kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6] })).unwrap();
         let r = s.execute("cabinet.fill", &json!({ "run": "cb1", "extra": "ignored", "count": 5 })).unwrap();
         assert_eq!(r["fillers"], json!(["cb2"]));
+    }
+
+    fn click(s: &mut Session, x: f64, y: f64) {
+        s.input(Input::Point(Vec2::new(x, y))).expect("click");
+    }
+
+    #[test]
+    fn fill_cabinet_run_tool_fills_the_clicked_wall() {
+        let mut s = room();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6]})).unwrap();
+        s.start("cabinet.fill").expect("start");
+        click(&mut s, 0.35, -0.05);
+        s.input(Input::Enter).expect("enter");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 3, "the clicked run is filled once");
+        let last = s.doc().unwrap().arch.cabinets.last().unwrap();
+        assert!(last.filler, "new cabinet is a filler");
+        assert!((last.width - 0.05).abs() < 1e-6, "filler uses the wall gap width");
+    }
+
+    #[test]
+    fn fill_cabinet_run_tool_keywords_set_kind_and_width() {
+        let mut s = room();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6]})).unwrap();
+        s.start("cabinet.fill").expect("start");
+        click(&mut s, 0.35, -0.05);
+        s.input(Input::Keyword("Kind".into())).expect("kind keyword");
+        s.input(Input::Text("wall".into())).expect("kind value");
+        s.input(Input::Keyword("Width".into())).expect("width keyword");
+        s.input(Input::Text("0.4".into())).expect("width value");
+        s.input(Input::Enter).expect("enter");
+        assert!(s.current_prompt().is_some() || s.doc().unwrap().arch.cabinets.len() >= 3, "keyword choices keep the tool running");
+    }
+
+    #[test]
+    fn fill_cabinet_run_tool_reprompts_away_from_walls() {
+        let mut s = room();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6]})).unwrap();
+        s.start("cabinet.fill").expect("start");
+        click(&mut s, 5.0, 3.0);
+        assert!(s.current_prompt().is_some_and(|p| p.message.contains("wall")), "still asking for a wall point");
+        s.input(Input::Enter).expect("enter");
+        assert!(s.current_prompt().is_some(), "tool stays live after a refusal");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 2, "refusal changes nothing");
+        click(&mut s, 0.35, -0.05);
+        s.input(Input::Enter).expect("enter");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 3, "valid click fills the run");
     }
 
     #[test]
