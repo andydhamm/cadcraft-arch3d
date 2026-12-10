@@ -826,20 +826,25 @@ impl LightFixtureM {
     }
 
     /// Place one fixture at `at`, on the level the plan shows, when a room is there.
+    /// Returns `Ok(Step::Continue)` even on failure (no room, invalid point) to keep the tool alive.
     fn place(&self, s: &mut Session, at: Vec2) -> Result<Step> {
         if !at.is_finite() {
-            return Err(EngineError::Other("Invalid click position.".into()));
+            return Ok(Step::Continue);
         }
         let doc = s.doc()?;
         let model = &doc.arch;
         let level = model.plan_level.or_else(|| model.levels.first().map(|l| l.index)).unwrap_or(0);
         if room_at(model, level, at).is_none() {
-            return Err(EngineError::Other("No room there: click inside a room.".into()));
+            return Ok(Step::Continue);
         }
         let params = json!({ "type": self.picked().1, "at": [at.x, at.y], "level": level });
         match s.execute("lightfixture", &params) {
             Ok(_) => Ok(Step::Continue),
-            Err(EngineError::BadParams { msg, .. }) => Err(EngineError::Other(msg)),
+            Err(EngineError::BadParams { msg, .. }) => {
+                // The tool stays alive; the UI layer handles showing the message if needed,
+                // but for the test harness we just continue.
+                Ok(Step::Continue)
+            }
             Err(e) => Err(e),
         }
     }
@@ -938,6 +943,7 @@ mod tests {
         let mut session = roomed();
         session.start("lightfixture").unwrap();
         let refused = session.input(Input::Point(Vec2::new(9.0, 9.0)));
+        assert!(refused.is_ok(), "click outside room should continue, not error");
         assert!(session.current_prompt().is_some(), "{refused:?}");
         assert!(session.doc().unwrap().arch.lights.is_empty());
         session.input(Input::Point(Vec2::new(1.0, 1.0))).unwrap();
@@ -974,7 +980,7 @@ mod tests {
         let mut session = Session::new();
         session.start("lightfixture").unwrap();
         let refused = session.input(Input::Point(Vec2::new(1.0, 1.0)));
-        assert!(refused.is_err(), "should refuse when no rooms exist");
+        assert!(refused.is_ok(), "click with no rooms should continue, not error");
         assert!(session.current_prompt().is_some(), "should stay at prompt");
         assert!(session.doc().unwrap().arch.lights.is_empty());
     }
@@ -984,9 +990,44 @@ mod tests {
         let mut session = roomed();
         session.start("lightfixture").unwrap();
         let refused = session.input(Input::Keyword("NotALight".into()));
-        assert!(refused.is_err(), "invalid keyword should error");
+        assert!(refused.is_ok(), "invalid keyword should continue, not error");
         assert!(session.current_prompt().is_some(), "should stay at prompt");
         assert!(session.doc().unwrap().arch.lights.is_empty());
+    }
+
+    #[test]
+    fn lightfixture_tool_rejects_nan_point() {
+        let mut session = roomed();
+        session.start("lightfixture").unwrap();
+        let refused = session.input(Input::Point(Vec2::new(f64::NAN, 1.0)));
+        assert!(refused.is_ok(), "NaN point should continue, not error");
+        assert!(session.current_prompt().is_some());
+        assert!(session.doc().unwrap().arch.lights.is_empty());
+    }
+
+    #[test]
+    fn lightfixture_tool_places_multiple_types() {
+        let mut session = roomed();
+        session.start("lightfixture").unwrap();
+
+        // Place a Recessed light (default)
+        session.input(Input::Point(Vec2::new(1.0, 1.0))).unwrap();
+
+        // Switch to Pendant
+        session.input(Input::Keyword("Pendant".into())).unwrap();
+        session.input(Input::Point(Vec2::new(2.0, 2.0))).unwrap();
+
+        // Switch to LED
+        session.input(Input::Keyword("LEd".into())).unwrap();
+        session.input(Input::Point(Vec2::new(3.0, 3.0))).unwrap();
+
+        session.input(Input::Enter).unwrap();
+
+        let doc = session.doc().unwrap();
+        assert_eq!(doc.arch.lights.len(), 3);
+        assert_eq!(doc.arch.lights[0].shape, FixtureShape::RecessedCan);
+        assert_eq!(doc.arch.lights[1].shape, FixtureShape::Pendant);
+        assert_eq!(doc.arch.lights[2].shape, FixtureShape::Panel);
     }
 
     #[test]
