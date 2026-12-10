@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-10 08:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 09:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 25 of 25: Every tool works with the mouse — 38 of 53 segments merged · 0 of 7 acceptance checks**
+**Phase 25 of 25: Every tool works with the mouse — 39 of 53 segments merged · 0 of 7 acceptance checks**
 
-15,708 workspace tests passing at the last merge · 1715 segments merged in all · 0 of 15 seats working · PAUSED
+15,712 workspace tests passing at the last merge · 1716 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -35,22 +35,23 @@ Updated 2026-12-10 08:45 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 16.5 h so far · expected done Dec 10 12:59–Dec 10 22:59 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 16.8 h so far · expected done Dec 10 12:50–Dec 10 22:24 UTC |
 
 ## Phase 25 segments
 
-38 merged, 12 queued, 2 merging, 1 working
+39 merged, 11 queued, 2 working, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p25-tool-archdetect` | Detect from Linework runs from a click and opens its review | merging | claude-sonnet-d |
-| `p25-material-painter-tool` | The Material Painter is a tool in the tool set | merging | claude-sonnet-c |
+| `p25-move-opening-by-click` | Move Opening moves a door or window to a clicked point | working | claude-sonnet-d |
 | `p25-view3d-sky-and-ground` | The default 3D look shows a sky above and ground below | working | claude-sonnet-b |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 10 09:00 | `p25-material-painter-tool` | merged | 15,712 pass | claude-sonnet-c |
 | Dec 10 08:37 | `p25-furnishing-moves-in-plan` | merged | 15,708 pass | claude-sonnet-b |
 | Dec 10 08:37 | `p25-project-information` | merged | 15,708 pass | claude-sonnet-d |
 | Dec 10 08:37 | `p25-room-fields-in-properties` | merged | 15,708 pass | darwin-ws3 |
@@ -62,24 +63,23 @@ Updated 2026-12-10 08:45 UTC. This page and the card in the README are regenerat
 | Dec 10 08:16 | `p25-tool-sun` | merged | 15,689 pass | mai-flash-b |
 | Dec 10 08:16 | `p25-stair-by-clicks` | merged | 15,689 pass | mai-flash |
 | Dec 10 07:51 | `p25-tool-dimauto` | merged | 15,666 pass | claude-sonnet-c |
-| Dec 10 07:22 | `p25-tool-sheet` | merged | 15,663 pass | claude-sonnet-d |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | idle | 1604 |
-| bonsai-b | bonsai2-27b | gate | 1548 |
+| bonsai-a | bonsai2-27b | agent | 1604 |
+| bonsai-b | bonsai2-27b | agent | 1548 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 226 |
 | claude-sonnet-b | sonnet | agent | 228 |
 | claude-sonnet-c | sonnet | idle | 156 |
-| claude-sonnet-d | sonnet | idle | 163 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1620 |
+| claude-sonnet-d | sonnet | agent | 163 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1621 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 157 |
 | mai-flash-b | mai-code-1.1-flash | idle | 114 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 192 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1433 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1433 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 853 |
