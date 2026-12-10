@@ -151,6 +151,9 @@ pub struct RenderOptions<'a> {
     /// and the fixture lights; see [`Offscreen::lit_frame`]). `shadow` is then ignored: the sun
     /// map, if any, is in the frame. `None` draws exactly as before.
     pub lit: Option<&'a crate::lit::LitFrame>,
+    /// Draw the default sky and ground behind the model (every style but hidden-line), in place of
+    /// any other backdrop or visible environment. Lighting is not affected.
+    pub sky_and_ground: bool,
 }
 
 /// Per-draw uniform slots: one buffer, one bind group, addressed by dynamic offset.
@@ -564,6 +567,16 @@ impl Offscreen {
             .and_then(|frame| frame.lighting.environment.clone())
             .filter(|e| e.visible && e.is_valid() && self.last_look.tone_map != 0 && opts.style != Style::HiddenLine);
         let with_backdrop = match (&scene.backdrop, opts.style) {
+            (_, style) if opts.sky_and_ground && style != Style::HiddenLine => {
+                let pass = match &mut self.backdrop {
+                    Some(p) => p,
+                    slot => slot.insert(BackdropPass::new(&self.device, &self.queue)),
+                };
+                let pitch = crate::camera::forward(camera).z.clamp(-1.0, 1.0).asin().to_degrees();
+                let horizon = crate::backdrop::sky_horizon(pitch, camera.fov_deg());
+                pass.prepare_sky_and_ground(&self.device, &self.queue, (self.targets.width, self.targets.height), horizon);
+                true
+            }
             _ if visible_env.is_some() => {
                 let pass = match &mut self.backdrop {
                     Some(p) => p,
@@ -889,7 +902,7 @@ pub fn render_png(scene: &Scene3d, camera: &Camera, light: &Light, size: (u32, u
 pub fn render_png_with(scene: &Scene3d, camera: &Camera, light: &Light, size: (u32, u32), opts: &RenderOptions) -> Result<Vec<u8>, Render3dError> {
     let mut offscreen = Offscreen::create(size)?;
     let map = if opts.shadow.is_some() { offscreen.build_shadow(scene, scene.revision, light, opts.ground) } else { None };
-    let own = RenderOptions { shadow: map.as_ref(), style: opts.style, ground: opts.ground, lit: None };
+    let own = RenderOptions { shadow: map.as_ref(), style: opts.style, ground: opts.ground, ..Default::default() };
     offscreen.render_with(scene, scene.revision, camera, light, &own);
     offscreen.read_png()
 }

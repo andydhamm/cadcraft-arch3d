@@ -35,6 +35,30 @@ struct BackdropUniform {
     kind: [u32; 4],
 }
 
+/// The least share of the picture the default sky takes while the view looks down no steeper than
+/// `SKY_FULL_PITCH`.
+const MIN_SKY: f64 = 0.25;
+/// Downward pitch, degrees, up to which the whole `MIN_SKY` band is kept.
+const SKY_FULL_PITCH: f64 = 35.0;
+/// Downward pitch, degrees, from which no sky is forced into the picture.
+const SKY_GONE_PITCH: f64 = 60.0;
+
+/// The row of the default sky's horizon as a share of the picture height from the top, for a view
+/// pitched `pitch_deg` (positive looks up) with a vertical field of view of `fov_deg`. It is the
+/// true horizon, except that a view looking down a little keeps a band of sky in the picture (the
+/// framed house view has its true horizon just above the frame); the band fades out toward a view
+/// from above. 0 is all ground, 1 all sky.
+pub fn sky_horizon(pitch_deg: f64, fov_deg: f64) -> f64 {
+    if !pitch_deg.is_finite() || !fov_deg.is_finite() {
+        return MIN_SKY;
+    }
+    let pitch = pitch_deg.clamp(-89.0, 89.0);
+    let half = (fov_deg.clamp(1.0, 179.0) / 2.0).to_radians();
+    let horizon = 0.5 + 0.5 * pitch.to_radians().tan() / half.tan();
+    let band = MIN_SKY * ((SKY_GONE_PITCH + pitch) / (SKY_GONE_PITCH - SKY_FULL_PITCH)).clamp(0.0, 1.0);
+    horizon.max(band).clamp(0.0, 1.0)
+}
+
 /// The texture key of a backdrop image item in `Scene3d.textures`.
 fn image_key(item: &str) -> String {
     format!("item:{item}")
@@ -498,6 +522,27 @@ impl BackdropPass {
             ],
         }));
         true
+    }
+
+    /// Like [`BackdropPass::prepare`] for the default sky and ground (kind 5) on a `size` target,
+    /// with the horizon `horizon` of the height from the top (see [`sky_horizon`]).
+    pub fn prepare_sky_and_ground(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: (u32, u32), horizon: f64) {
+        let u = BackdropUniform {
+            inv_view_proj: [[0.0; 4]; 4],
+            top: [0.0; 4],
+            bottom: [0.0; 4],
+            size: [size.0 as f32, size.1 as f32, (horizon * f64::from(size.1)) as f32, 0.0],
+            kind: [5, 0, 0, 0],
+        };
+        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
+        self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render3d backdrop sky and ground"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.dummy) },
+            ],
+        }));
     }
 
     /// Draw the backdrop (call after a `true` [`BackdropPass::prepare`], before the meshes).

@@ -599,6 +599,16 @@ impl Pane3d {
         look
     }
 
+    /// Whether the interactive picture shows the default sky and ground: the default look (see
+    /// `env_look`) by day. A named backdrop, Sky off and Night keep their own background.
+    fn sky_and_ground(&self) -> bool {
+        if !self.default_sky || self.night || !self.view.look.sky.on || self.view.look.backdrop.is_some() {
+            return false;
+        }
+        // A sun below the horizon leaves the twilight sky of the environment.
+        matches!(self.look_and_sun().1, Ok(dir) if dir.is_none_or(|d| d[2] > 0.0))
+    }
+
     /// Take the view look, moon and environment from `m`.
     fn refresh_look(&mut self, m: &cadcraft_doc::ArchModel) {
         self.view = view_of(m);
@@ -1755,6 +1765,7 @@ fn draw_picture(
         size,
         style: pane.style,
         lighting,
+        sky_and_ground: pane.sky_and_ground(),
         path: pane.finalize_options(),
         finalize,
     };
@@ -1926,6 +1937,8 @@ struct Pane3dCallback {
     size: (u32, u32),
     style: Style3d,
     lighting: cadcraft_render3d::Lighting,
+    /// Draw the default sky and ground behind the model.
+    sky_and_ground: bool,
     /// The options and lighting a path-traced Finalize starts with ([`Pane3d::finalize_options`]).
     path: (cadcraft_render3d::pathtrace::PathOptions, cadcraft_render3d::Lighting),
     finalize: Arc<std::sync::Mutex<FinalUi>>,
@@ -1989,7 +2002,12 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         // Redraw only when something visible changed; an idle pane costs one textured triangle.
         let state: ViewState = (self.key, (w, h), vp, self.style, self.lighting.clone(), frame.as_ref().map_or(0, |f| f.lights));
         if res.drawn != Some(state.clone()) {
-            let opts = cadcraft_render3d::RenderOptions { lit: frame.as_ref(), style: self.style.render_style(), ..Default::default() };
+            let opts = cadcraft_render3d::RenderOptions {
+                lit: frame.as_ref(),
+                style: self.style.render_style(),
+                sky_and_ground: self.sky_and_ground,
+                ..Default::default()
+            };
             let sun = self.lighting.sun.unwrap_or(cadcraft_render3d::Light::DEFAULT);
             off.encode_with(encoder, &self.scene, self.key, &self.camera, &sun, &opts);
             res.drawn = Some(state.clone());
@@ -3465,6 +3483,7 @@ mod tests {
             size,
             style: pane.style,
             lighting: cadcraft_render3d::Lighting::default(),
+            sky_and_ground: pane.sky_and_ground(),
             path: pane.finalize_options(),
             finalize: pane.finalize.clone(),
         }
@@ -3613,6 +3632,69 @@ mod tests {
         let (px, (w, h)) = default_look_frame(&mut pane, None);
         let row = |y: u32| px[(y * w * 4) as usize..((y + 1) * w * 4) as usize].to_vec();
         assert_ne!(row(0), row(h - 1), "the top row is sky and the bottom row is ground");
+    }
+
+    /// The mean colour of the top and of the bottom tenth of the house seen in the default pose,
+    /// as the interactive pass draws it; `None` without a GPU.
+    fn default_pose_bands(style: Style3d, sky: bool) -> Option<([f64; 3], [f64; 3])> {
+        let (device, queue) = test_device()?;
+        let size = (320u32, 240u32);
+        let mut arch = house();
+        arch.look.sky.on = sky;
+        let mut pane = Pane3d::new();
+        pane.style = style;
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.0 as f32, size.1 as f32)));
+        assert!(pane.sync(1, Some(&arch)));
+        let mut rig = Rig::new(device, queue, size);
+        let mut cb = callback_for(&pane, size);
+        cb.lighting = pane.lighting();
+        rig.frame(&cb);
+        let px = rig.pixels();
+        let mean = |from: u32| {
+            let rows = size.1 / 10;
+            let band = &px[(from * size.0 * 4) as usize..((from + rows) * size.0 * 4) as usize];
+            let n = f64::from(rows * size.0);
+            [0, 1, 2].map(|k| band.chunks_exact(4).map(|p| f64::from(p[k])).sum::<f64>() / n)
+        };
+        Some((mean(0), mean(size.1 - size.1 / 10)))
+    }
+
+    fn apart(a: [f64; 3], b: [f64; 3]) -> f64 {
+        a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum()
+    }
+
+    fn is_plain(c: [f64; 3]) -> bool {
+        c.iter().zip(cadcraft_render3d::backdrop::CLEAR_RGB).all(|(a, b)| (a - f64::from(b)).abs() <= 2.0)
+    }
+
+    #[test]
+    fn the_default_view_draws_sky_above_the_horizon() {
+        let Some((top, _)) = default_pose_bands(Style3d::Shaded, true) else { return };
+        assert!(top[2] > top[0] + 8.0, "the sky is bluish: {top:?}");
+        assert!(!is_plain(top), "the sky is not the plain background: {top:?}");
+    }
+
+    #[test]
+    fn the_default_view_draws_ground_below_the_horizon() {
+        let Some((top, bottom)) = default_pose_bands(Style3d::Shaded, true) else { return };
+        assert!(apart(top, bottom) > 40.0, "ground {bottom:?} differs from sky {top:?}");
+        assert!((bottom[2] - bottom[0]).abs() < 16.0, "the ground is neutral: {bottom:?}");
+        assert!(!is_plain(bottom), "the ground is not the plain background: {bottom:?}");
+    }
+
+    #[test]
+    fn sky_off_returns_the_plain_background() {
+        let Some((top, bottom)) = default_pose_bands(Style3d::Shaded, false) else { return };
+        assert!(is_plain(top) && is_plain(bottom), "{top:?} {bottom:?}");
+    }
+
+    #[test]
+    fn the_sky_shows_in_every_shaded_style() {
+        for style in [Style3d::Shaded, Style3d::ShadedEdges, Style3d::Clay] {
+            let Some((top, bottom)) = default_pose_bands(style, true) else { return };
+            assert!(top[2] > top[0] + 8.0, "{style:?}: the sky is bluish: {top:?}");
+            assert!(apart(top, bottom) > 40.0, "{style:?}: {top:?} over {bottom:?}");
+        }
     }
 
     #[test]
