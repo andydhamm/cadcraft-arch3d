@@ -10,6 +10,7 @@
     {"key": "Escape", "setup": true},
     {"run": "wall", "params": {"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
     {"run": "roofauto", "setup": true},
+    {"run": "zoom", "params": {"mode": "center", "center": [12, 6], "height": 20}, "setup": true},
     {"inspect": true},
     {"expect": {"at": "/reply/workspaceView/startPage", "equals": false}},
     {"shot": "house-3d", "caption": "The house with its roof, in the plan and in the 3D view."},
