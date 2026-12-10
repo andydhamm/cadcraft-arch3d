@@ -1179,4 +1179,62 @@ mod tests {
         assert!(empty.current_prompt().is_none());
         assert!(!empty.log.iter().any(|l| l.contains("invalid parameters")), "{:?}", empty.log);
     }
+
+    #[test]
+    fn dimauto_rows_walls_only() {
+        let mut s = house();
+        let r = s.execute("dimauto", &json!({"rows": ["walls"]})).unwrap();
+        let rows = r["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 3); // east, north, west walls
+        for row in rows {
+            assert_eq!(row["row"].as_str().unwrap(), "walls");
+        }
+        assert!(row(&s, 0, "south", AutoRowKind::Walls).is_none());
+        assert!(row(&s, 0, "north", AutoRowKind::Walls).is_some());
+        assert!(row(&s, 0, "east", AutoRowKind::Walls).is_some());
+        assert!(row(&s, 0, "west", AutoRowKind::Walls).is_some());
+        assert!(row(&s, 0, "north", AutoRowKind::Overall).is_none());
+    }
+
+    #[test]
+    fn dimauto_empty_rows_list_defaults_to_all() {
+        let mut s = house();
+        let r = s.execute("dimauto", &json!({"rows": []})).unwrap();
+        assert_eq!(r["dimensions"], 10);
+        let rows = r["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 7);
+    }
+
+    #[test]
+    fn dimauto_tool_redo_restores_dimensions() {
+        let mut s = house();
+        s.start("dimauto").unwrap();
+        let handles = all_handles(&s, 0);
+        assert!(!handles.is_empty());
+        s.execute("u", &json!({})).unwrap();
+        assert!(s.doc().unwrap().arch.auto_dims.is_empty());
+        s.execute("redo", &json!({})).unwrap();
+        assert_eq!(all_handles(&s, 0), handles);
+    }
+
+    #[test]
+    fn dimauto_huge_coordinates() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points":[[0,0],[1000000,0],[1000000,800000],[0,800000],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}))
+            .unwrap();
+        let r = s.execute("dimauto", &json!({})).unwrap();
+        assert!(r["dimensions"].as_u64().unwrap() > 0);
+        let south = row(&s, 0, "south", AutoRowKind::Overall).unwrap();
+        let val = measure(&s, south.handles[0]);
+        assert!((val - 1000000.2).abs() < 1e-3, "got {}", val);
+    }
+
+    #[test]
+    fn dimauto_level_with_no_walls() {
+        let mut s = house();
+        s.execute("level", &json!({"above": 0})).unwrap();
+        let r = s.execute("dimauto", &json!({"level": 1})).unwrap();
+        assert_eq!(r["dimensions"], 0);
+        assert!(r["rows"].as_array().unwrap().is_empty());
+    }
 }
