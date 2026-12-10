@@ -632,8 +632,8 @@ impl Pane3d {
         if let (look, Ok(sun_dir)) = self.look_and_sun() {
             let eff_sky = match backdrop {
                 Some(cadcraft_doc::arch::Backdrop::Sky) => true,
-                Some(cadcraft_doc::arch::Backdrop::Hdri { .. }) => false,
                 None => self.default_sky,
+                _ => false,
             };
             if !self.night && eff_sky {
                 let look = self.env_look(&look);
