@@ -148,7 +148,8 @@ fn selected_arch(app: &CadApp) -> Option<(&'static str, String)> {
 }
 
 /// The entries leading the menu of a selected arch object: Edit, Set as Default, Replace from
-/// Library and Delete. A kind that does not support one leaves it out.
+/// Library and Delete, then Move and Rotate for a furnishing. A kind that does not support one
+/// leaves it out.
 pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
     let Some((prefix, label)) = selected_arch(app) else { return Vec::new() };
     let item = |text: &str, op: &str| Entry::Item {
@@ -196,6 +197,10 @@ pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
     if find_command(&format!("{prefix}.delete")).is_some() {
         out.push(item("Delete", "delete"));
     }
+    if prefix == "furnishing" {
+        out.push(item("Move", "move"));
+        out.push(item("Rotate", "rotate"));
+    }
     out
 }
 
@@ -205,6 +210,8 @@ fn choose_arch(app: &mut CadApp, rest: &str) {
     let (Some(op), Some(prefix), Some(label)) = (parts.next(), parts.next(), parts.next()) else { return };
     let params = json!({ "id": label });
     match op {
+        // The interactive tools, as the palette starts them: they act on the selection.
+        "move" | "rotate" => app.start(op),
         "edit" => {
             // Properties shows the selected object; the kind's command takes the fields it is given.
             let _ = app.run("ui.dock", json!({"operation": "open", "panel": "properties"}));
@@ -679,6 +686,13 @@ mod arch_tests {
         CadApp::new(s, crate::Services::default())
     }
 
+    fn app_with_furnishing() -> CadApp {
+        crate::start_page::install_library_readers();
+        let mut s = Session::new();
+        s.execute("library.place", &json!({"item": "armchair", "at": [12.0, 9.0], "rotation": 0.0})).expect("a furnishing");
+        CadApp::new(s, crate::Services::default())
+    }
+
     fn id_of(app: &CadApp, label: &str) -> Option<String> {
         entries(app).into_iter().flatten().find_map(|e| match e {
             Entry::Item { label: l, id, .. } if l == label => Some(id),
@@ -709,6 +723,19 @@ mod arch_tests {
         choose(&mut app, &delete);
         assert!(app.session.doc().is_ok_and(|d| d.arch.cabinets.is_empty()), "Delete ran cabinet.delete");
         assert!(app.session.selection().is_empty(), "the deleted object is no longer selected");
+    }
+
+    #[test]
+    fn furnishing_context_menu_move_and_rotate_start_the_tools() {
+        for (label, command) in [("Move", "move"), ("Rotate", "rotate")] {
+            let mut app = app_with_furnishing();
+            app.session.set_selection(vec![cadcraft_doc::arch::furnishing_handle(ArchId(0))]);
+            let item = id_of(&app, label).expect("a furnishing entry");
+            assert!(item.starts_with(ARCH), "the furnishing's own entry comes first: {item}");
+            choose(&mut app, &item);
+            assert!(app.session.current_prompt().is_some(), "{command} waits for a point");
+            assert_eq!(app.session.last_command.as_deref(), Some(command));
+        }
     }
 
     #[test]
