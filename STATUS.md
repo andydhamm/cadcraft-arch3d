@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 22:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 22:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: No typed choices, and every picture shows its subject — 0 of 16 segments merged · 0 of 8 acceptance checks**
 
@@ -36,15 +36,15 @@ Updated 2026-12-10 22:30 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | No typed choices, and every picture shows its subject | building | 0 / 8 | 0.8 h so far · expected done Dec 11 01:01–Dec 20 06:58 UTC |
+| 26 | No typed choices, and every picture shows its subject | building | 0 / 8 | 1.1 h so far · expected done Dec 11 01:16–Dec 20 07:13 UTC |
 
 ## Phase 26 segments
 
-12 queued, 3 gate, 1 working
+12 queued, 2 gate, 1 merging, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p26-cmdline-observables` | cmdline.state reports the command line's rect and one rect per keyword widget; the driver gains a keyword step | gate | claude-sonnet-b |
+| `p26-cmdline-observables` | cmdline.state reports the command line's rect and one rect per keyword widget; the driver gains a keyword step | merging | claude-sonnet-b |
 | `p26-refusal-sentence` | A tool's refusal is echoed as a sentence, without the invalid-parameters lead, and the tool keeps running | working | claude-sonnet-d |
 | `p26-grille-by-numbers` | Edit Opening asks for a grille as two numbers, and offers Swing and Style values as keywords | gate | claude-sonnet-c |
 | `p26-painter-click-targets` | Material Painter: a plan click paints the wall face on its side or the room's floor; a Material keyword changes the material | gate | claude-sonnet-a |
@@ -70,18 +70,18 @@ Updated 2026-12-10 22:30 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1633 |
-| bonsai-b | bonsai2-27b | agent | 1585 |
+| bonsai-a | bonsai2-27b | agent | 1634 |
+| bonsai-b | bonsai2-27b | agent | 1587 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | gate | 231 |
-| claude-sonnet-b | sonnet | gate | 234 |
-| claude-sonnet-c | sonnet | gate | 159 |
-| claude-sonnet-d | sonnet | agent | 167 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1668 |
+| claude-sonnet-b | sonnet | idle | 235 |
+| claude-sonnet-c | sonnet | gate | 160 |
+| claude-sonnet-d | sonnet | agent | 168 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1669 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 158 |
 | mai-flash-b | mai-code-1.1-flash | idle | 116 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 193 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1455 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 879 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 880 |
