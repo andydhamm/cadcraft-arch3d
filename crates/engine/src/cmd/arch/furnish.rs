@@ -1543,7 +1543,7 @@ mod tests {
         // The move/rotate commands usually take a base point.
         // Let's check how rotate works. It usually takes `base` and `angle`.
         let r = run(&mut s, "rotate", json!({ "handles": [handle], "base": [1.0, 1.0], "angle": 90.0 }));
-        assert_eq!(r, json!({ "rotated": 1 }));
+        assert_eq!(r["handles"], json!([handle]), "rotate returns the handles it acted on");
 
         let f = model(&s).furnishing(ArchId(0)).unwrap().clone();
         near(f.rotation, 90.0, "rotation changed");
@@ -1552,6 +1552,53 @@ mod tests {
         assert!(s.undo().is_ok());
         let f = model(&s).furnishing(ArchId(0)).unwrap().clone();
         near(f.rotation, 0.0, "rotation restored");
+    }
+
+    #[test]
+    fn move_furnishing_with_nan_delta_is_refused() {
+        let mut s = session();
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [1.0, 1.0] }));
+        let handle = furnishing_handle(ArchId(0)).hex();
+
+        // Move with NaN delta
+        let e = refused(&mut s, "move", json!({ "handles": [handle], "delta": [f64::NAN, 0.0] }));
+        assert!(e.contains("delta") || e.contains("finite"), "{e}");
+
+        // Verify position unchanged
+        let f = model(&s).furnishing(ArchId(0)).unwrap().clone();
+        near(f.at[0], 1.0, "x unchanged");
+        near(f.at[1], 1.0, "y unchanged");
+    }
+
+    #[test]
+    fn rotate_furnishing_with_nan_angle_is_refused() {
+        let mut s = session();
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [1.0, 1.0] }));
+        let handle = furnishing_handle(ArchId(0)).hex();
+
+        // Rotate with NaN angle
+        let e = refused(&mut s, "rotate", json!({ "handles": [handle], "base": [1.0, 1.0], "angle": f64::NAN }));
+        assert!(e.contains("angle") || e.contains("finite"), "{e}");
+
+        // Verify rotation unchanged
+        let f = model(&s).furnishing(ArchId(0)).unwrap().clone();
+        near(f.rotation, 0.0, "rotation unchanged");
+    }
+
+    #[test]
+    fn move_furnishing_with_infinite_delta_is_refused() {
+        let mut s = session();
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [1.0, 1.0] }));
+        let handle = furnishing_handle(ArchId(0)).hex();
+
+        // Move with infinite delta
+        let e = refused(&mut s, "move", json!({ "handles": [handle], "delta": [f64::INFINITY, 0.0] }));
+        assert!(e.contains("delta") || e.contains("finite"), "{e}");
+
+        // Verify position unchanged
+        let f = model(&s).furnishing(ArchId(0)).unwrap().clone();
+        near(f.at[0], 1.0, "x unchanged");
+        near(f.at[1], 1.0, "y unchanged");
     }
 
     #[test]
