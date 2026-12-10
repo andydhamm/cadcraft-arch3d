@@ -81,8 +81,13 @@ fn keep_selected(reply: &mut Value, selected: &BTreeSet<String>) {
     let Some(m) = reply.as_object_mut() else { return };
     let mut hosts = BTreeSet::new();
     let mut kept: Vec<(Vec2, Vec2, f64)> = Vec::new();
+    let mut all_walls: Vec<(Vec2, Vec2, f64)> = Vec::new();
     if let Some(walls) = m.get_mut("walls").and_then(Value::as_array_mut) {
         walls.retain(|w| {
+            if let (Some(a), Some(b), Some(t)) = (w.get("start").and_then(xy), w.get("end").and_then(xy), w.get("thickness").and_then(Value::as_f64))
+            {
+                all_walls.push((a, b, t));
+            }
             let from_selection = w
                 .pointer("/evidence/handles")
                 .and_then(Value::as_array)
@@ -100,8 +105,8 @@ fn keep_selected(reply: &mut Value, selected: &BTreeSet<String>) {
     if let Some(openings) = m.get_mut("openings").and_then(Value::as_array_mut) {
         openings.retain(|o| o.get("host").and_then(Value::as_str).is_some_and(|h| hosts.contains(h)));
     }
-    let near_wall = |q: Vec2| {
-        kept.iter().any(|&(a, b, t)| {
+    let near = |q: Vec2, walls: &[(Vec2, Vec2, f64)]| {
+        walls.iter().any(|&(a, b, t)| {
             let d = b - a;
             let len = d.len();
             let u = if len > 0.0 { (((q.x - a.x) * d.x + (q.y - a.y) * d.y) / (len * len)).clamp(0.0, 1.0) } else { 0.0 };
@@ -111,12 +116,19 @@ fn keep_selected(reply: &mut Value, selected: &BTreeSet<String>) {
     if let Some(rooms) = m.get_mut("rooms").and_then(Value::as_array_mut) {
         rooms.retain(|r| {
             let poly: Vec<Vec2> = r.get("polygon").and_then(Value::as_array).map_or_else(Vec::new, |p| p.iter().filter_map(xy).collect());
-            !poly.is_empty() && poly.iter().zip(poly.iter().cycle().skip(1)).all(|(a, b)| near_wall((*a + *b) * 0.5))
+            if poly.is_empty() {
+                return false;
+            }
+            poly.iter().zip(poly.iter().cycle().skip(1)).all(|(a, b)| {
+                let mid = (*a + *b) * 0.5;
+                if near(mid, &all_walls) { near(mid, &kept) } else { true }
+            })
         });
     }
 }
 
 /// Which candidates an accept takes.
+#[derive(Debug)]
 enum Accept {
     /// Every candidate at or above `minConfidence`.
     All,
@@ -650,5 +662,158 @@ mod tests {
         assert_eq!(kind_name(CandKind::Door), "door");
         assert_eq!(kind_name(CandKind::Window), "window");
         assert_eq!(kind_name(CandKind::Cased), "cased");
+    }
+
+    #[test]
+    fn keep_selected_filters_walls_openings_and_rooms() {
+        let reply = json!({
+            "units": "m",
+            "scale": 1.0,
+            "walls": [
+                {
+                    "id": "c0",
+                    "start": [0.0, 0.0],
+                    "end": [10.0, 0.0],
+                    "thickness": 0.2,
+                    "evidence": {"handles": ["a", "b"]}
+                },
+                {
+                    "id": "c1",
+                    "start": [10.0, 0.0],
+                    "end": [10.0, 8.0],
+                    "thickness": 0.2,
+                    "evidence": {"handles": ["c", "d"]}
+                }
+            ],
+            "openings": [
+                {"id": "c2", "host": "c0", "kind": "door"},
+                {"id": "c3", "host": "c1", "kind": "window"}
+            ],
+            "rooms": [
+                {
+                    "id": "c4",
+                    "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]]
+                }
+            ]
+        });
+        let mut r = reply.clone();
+        let selected: BTreeSet<String> = ["a", "b", "c", "d"].iter().map(|s| s.to_string()).collect();
+        keep_selected(&mut r, &selected);
+        assert_eq!(r["walls"].as_array().map(Vec::len), Some(2));
+        assert_eq!(r["openings"].as_array().map(Vec::len), Some(2));
+        assert_eq!(r["rooms"].as_array().map(Vec::len), Some(1));
+
+        // Select only wall c0's handles
+        let mut r2 = reply.clone();
+        let selected2: BTreeSet<String> = ["a", "b"].iter().map(|s| s.to_string()).collect();
+        keep_selected(&mut r2, &selected2);
+        assert_eq!(r2["walls"].as_array().map(Vec::len), Some(1));
+        assert_eq!(r2["walls"][0]["id"], "c0");
+        assert_eq!(r2["openings"].as_array().map(Vec::len), Some(1));
+        assert_eq!(r2["openings"][0]["id"], "c2");
+        // Room edges: [0,0]-[10,0] is on wall c0 (kept), [10,0]-[10,8] is on wall c1 (not kept)
+        // The midpoint of [10,0]-[10,8] is [10,4], which is not near wall c0, so the room is dropped.
+        assert_eq!(r2["rooms"].as_array().map(Vec::len), Some(0));
+
+        // Empty selection drops everything
+        let mut r3 = reply.clone();
+        let selected3: BTreeSet<String> = BTreeSet::new();
+        keep_selected(&mut r3, &selected3);
+        assert_eq!(r3["walls"].as_array().map(Vec::len), Some(0));
+        assert_eq!(r3["openings"].as_array().map(Vec::len), Some(0));
+        assert_eq!(r3["rooms"].as_array().map(Vec::len), Some(0));
+    }
+
+    #[test]
+    fn summary_shows_openings_and_rooms() {
+        let reply = json!({
+            "walls": [{"id": "c0"}, {"id": "c1"}],
+            "openings": [{"id": "c2"}],
+            "rooms": [{"id": "c3"}, {"id": "c4"}],
+            "stats": {"primitives": 10}
+        });
+        let s = summary(&reply);
+        assert!(s.contains("2 wall(s) proposed"), "{s}");
+        assert!(s.contains("1 opening(s)"), "{s}");
+        assert!(s.contains("2 room(s)"), "{s}");
+
+        let reply2 = json!({
+            "walls": [],
+            "openings": [],
+            "rooms": [],
+            "stats": {"primitives": 5}
+        });
+        let s2 = summary(&reply2);
+        assert!(s2.contains("no walls found"), "{s2}");
+    }
+
+    #[test]
+    fn accept_with_specific_ids_and_min_confidence() {
+        let mut s = metres();
+        outline(&mut s, 0.0);
+        let dry = s.execute("archdetect", &json!({"dryRun": true})).expect("dry run");
+        let walls = dry["walls"].as_array().expect("walls");
+        assert!(!walls.is_empty(), "need walls for this test");
+
+        // Accept only the first wall
+        let r = s.execute("archdetect", &json!({"accept": ["c0"]})).expect("accept c0");
+        assert_eq!(r["walls"], 1);
+        assert!(r["accepted"].get("c0").is_some());
+
+        // Accept all with high minConfidence should accept fewer or equal
+        let mut s2 = metres();
+        outline(&mut s2, 0.0);
+        let dry2 = s2.execute("archdetect", &json!({"dryRun": true})).expect("dry run");
+        let all_count = dry2["walls"].as_array().map_or(0, Vec::len);
+        let high = s2.execute("archdetect", &json!({"accept": "all", "minConfidence": 0.99})).expect("accept high");
+        let high_count = high["walls"].as_u64().expect("walls count") as usize;
+        assert!(high_count <= all_count, "high confidence should accept fewer or equal");
+    }
+
+    #[test]
+    fn accept_empty_array_returns_nothing() {
+        let mut s = metres();
+        outline(&mut s, 0.0);
+        let r = s.execute("archdetect", &json!({"accept": []})).expect("accept empty");
+        assert_eq!(r["walls"], 0);
+        assert_eq!(r["openings"], 0);
+        assert_eq!(r["rooms"], 0);
+        assert!(r["accepted"].is_object());
+    }
+
+    #[test]
+    fn accept_opening_without_host_wall_fails() {
+        let mut s = metres();
+        outline(&mut s, 0.0);
+        let dry = s.execute("archdetect", &json!({"dryRun": true})).expect("dry run");
+        let openings = dry["openings"].as_array().expect("openings");
+        if openings.is_empty() {
+            return; // No openings to test with
+        }
+        let opening_id = openings[0]["id"].as_str().expect("id");
+        let r = s.execute("archdetect", &json!({"accept": [opening_id]}));
+        let err = r.expect_err("opening without host wall should fail");
+        assert!(err.to_string().contains("host wall"), "{}", err);
+    }
+
+    #[test]
+    fn parse_accept_ids_must_be_strings() {
+        let p = json!({"accept": ["c0", 42]});
+        let r = parse_accept(&p);
+        let err = r.expect_err("non-string id should fail");
+        assert!(err.to_string().contains("strings"), "{}", err);
+    }
+
+    #[test]
+    fn parse_accept_ids_must_be_valid_format() {
+        let mut s = metres();
+        outline(&mut s, 0.0);
+        let r = s.execute("archdetect", &json!({"accept": ["c0x"]}));
+        let err = r.expect_err("invalid id format should fail");
+        assert!(err.to_string().contains("unknown candidate id"), "{}", err);
+
+        let r = s.execute("archdetect", &json!({"accept": ["c"]}));
+        let err = r.expect_err("incomplete id should fail");
+        assert!(err.to_string().contains("unknown candidate id"), "{}", err);
     }
 }
