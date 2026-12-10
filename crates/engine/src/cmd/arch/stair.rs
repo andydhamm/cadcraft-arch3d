@@ -455,17 +455,24 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(Value::Object(m))
 }
 
+/// Interactive `stair` machine: the click flow is two plan points and then Enter,
+/// with keyword overrides for width and levels. The command delegates to the JSON
+/// `stair` implementation so validation and undo are single-sourced.
+enum StairStage {
+    Start,
+    Direction,
+    Width,
+    From,
+    To,
+}
+
 /// Interactive `stair` machine: collect the start point, then direction,
-/// width (optional), from level and to level one prompt at a time, then
-/// delegate to the JSON `stair` command on finish so there is exactly one
-/// implementation path and one undo step. Mirrors the `room` machine style.
+/// optionally override width or the level pair, and finish with one Enter.
 pub struct StairM {
-    /// 0 = start point, 1 = direction, 2 = width, 3 = from level,
-    /// 4 = to level.
-    phase: u8,
+    stage: StairStage,
     start: Option<Vec2>,
-    direction: Option<String>,
-    width: Option<String>,
+    direction: Option<f64>,
+    width: Option<f64>,
     from_level: Option<String>,
     to_level: Option<String>,
     base: Option<Vec2>,
@@ -473,41 +480,96 @@ pub struct StairM {
 
 impl Default for StairM {
     fn default() -> Self {
-        Self { phase: 0, start: None, direction: None, width: None, from_level: None, to_level: None, base: None }
+        Self { stage: StairStage::Start, start: None, direction: None, width: None, from_level: None, to_level: None, base: None }
     }
 }
 
 impl StairM {
-    /// The text of the input (free text or a matched keyword), or `None` for
-    /// points/enter/cancel/other.
-    fn text_of(i: &Input) -> Option<String> {
-        match i {
-            Input::Text(t) => Some(t.to_string()),
-            Input::Keyword(k) => Some(k.to_string()),
-            _ => None,
+    fn level_names(s: &Session) -> Vec<String> {
+        s.try_doc().map(|d| d.arch.levels.iter().map(|l| l.name.clone()).collect()).unwrap_or_default()
+    }
+
+    fn active_level_index(s: &Session) -> Option<usize> {
+        let doc = s.try_doc()?;
+        let active = doc.arch.plan_level.unwrap_or(0) as usize;
+        if active < doc.arch.levels.len() { Some(active) } else { None }
+    }
+
+    fn default_from_level(s: &Session) -> Option<String> {
+        let doc = s.try_doc()?;
+        let index = Self::active_level_index(s).unwrap_or(0);
+        doc.arch.levels.get(index).map(|l| l.name.clone())
+    }
+
+    fn default_to_level(s: &Session) -> Option<String> {
+        let doc = s.try_doc()?;
+        let index = Self::active_level_index(s).unwrap_or(0);
+        let next = index + 1;
+        doc.arch.levels.get(next).map(|l| l.name.clone())
+    }
+
+    /// One clear message when the active level has no level above to climb to.
+    fn no_higher_level(s: &mut Session) -> Result<Step> {
+        s.echo("Add a level first (Level tool)".to_string());
+        Ok(Step::Continue)
+    }
+
+    fn finish(&mut self, s: &mut Session) -> Result<Step> {
+        let Some(start) = self.start else {
+            return Ok(Step::Continue);
+        };
+        let Some(direction) = self.direction else {
+            return Ok(Step::Continue);
+        };
+        let default_from = Self::default_from_level(s).unwrap_or_else(|| "Level 0".to_string());
+        let default_to = Self::default_to_level(s);
+        if default_to.is_none() {
+            return Self::no_higher_level(s);
+        }
+        let mut m = serde_json::Map::new();
+        m.insert("start".into(), json!([start.x, start.y]));
+        m.insert("direction".into(), json!(direction));
+        if let Some(w) = self.width {
+            m.insert("width".into(), json!(w));
+        }
+        m.insert("fromLevel".into(), json!(self.from_level.clone().unwrap_or_else(|| default_from.clone())));
+        m.insert("toLevel".into(), json!(self.to_level.clone().unwrap_or_else(|| default_to.clone().unwrap())));
+        s.execute("stair", &Value::Object(m)).map(|_| Step::Done)
+    }
+
+    fn set_keyword_prompt(&mut self, keyword: &str) -> Step {
+        match keyword.to_ascii_lowercase().as_str() {
+            "width" => {
+                self.stage = StairStage::Width;
+                Step::Continue
+            }
+            "from" => {
+                self.stage = StairStage::From;
+                Step::Continue
+            }
+            "to" => {
+                self.stage = StairStage::To;
+                Step::Continue
+            }
+            _ => Step::Continue,
         }
     }
 
-    /// The parameters the JSON `stair` command accepts, built from the values
-    /// collected so far (only fields set are emitted).
-    fn build_params(&self) -> Value {
-        let mut m = serde_json::Map::new();
-        if let Some(pt) = self.start {
-            m.insert("start".into(), json!([pt.x, pt.y]));
+    fn prompt_for_levels(&self, s: &Session, label: &str) -> Prompt {
+        let names = Self::level_names(s);
+        Prompt::new(format!("Specify {label} level"), Accept { point: false, number: true, text: true, select: false, enter: true })
+            .kw(&names.iter().map(String::as_str).collect::<Vec<_>>())
+    }
+
+    fn parse_level_value(s: &Session, value: &str) -> Option<String> {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return None;
         }
-        if let Some(d) = self.direction.as_deref() {
-            m.insert("direction".into(), json!(d));
+        if s.try_doc().is_some_and(|d| d.arch.levels.iter().any(|l| l.name.eq_ignore_ascii_case(trimmed))) {
+            return Some(trimmed.to_string());
         }
-        if let Some(w) = self.width.as_deref() {
-            m.insert("width".into(), json!(w));
-        }
-        if let Some(f) = self.from_level.as_deref() {
-            m.insert("fromLevel".into(), json!(f));
-        }
-        if let Some(t) = self.to_level.as_deref() {
-            m.insert("toLevel".into(), json!(t));
-        }
-        Value::Object(m)
+        trimmed.parse::<u32>().ok().and_then(|n| s.try_doc().and_then(|d| d.arch.levels.get(n as usize)).map(|l| l.name.clone()))
     }
 }
 
@@ -516,111 +578,143 @@ impl Interactive for StairM {
         "stair"
     }
 
-    fn prompt(&self, _s: &Session) -> Prompt {
-        let (message, keywords, accept) = match self.phase {
-            0 => ("Specify start point:".to_string(), Vec::new(), Accept::POINT),
-            1 => ("Specify direction (degrees) or [Cancel]:".to_string(), vec!["Cancel".to_string()], TEXT_OR_NUMBER),
-            2 => ("Specify width in metres or [Enter for 1]:".to_string(), Vec::new(), TEXT_OR_NUMBER),
-            3 => ("Specify from level or [Cancel]:".to_string(), vec!["Cancel".to_string()], TEXT_OR_NUMBER),
-            4 => ("Specify to level:".to_string(), vec![], TEXT_OR_NUMBER),
-            _ => ("Specify to level:".to_string(), Vec::new(), TEXT_OR_NUMBER),
-        };
-        Prompt {
-            message,
-            keywords,
-            default: None,
-            accept,
-            base: self.base,
-            corner: false,
-            xy: false,
-            grip: None,
-            picker: None,
-            distance: false,
-            deferred: false,
-            raw: false,
-            picks_one: false,
-            takes_block: false,
-            angle: false,
-            factor: true,
-            factor_size: None,
-            factor_unit: None,
+    fn prompt(&self, s: &Session) -> Prompt {
+        match self.stage {
+            StairStage::Start => Prompt::new("Specify start point:", Accept::POINT).base_opt(self.base),
+            StairStage::Direction => Prompt::new("Specify direction", Accept { point: true, number: false, text: true, select: false, enter: true })
+                .kw(&["Width", "From", "To"])
+                .base_opt(self.base),
+            StairStage::Width => {
+                Prompt::new("Specify width in metres", Accept { point: false, number: true, text: true, select: false, enter: true })
+                    .default(self.width.map(|v| v.to_string()).unwrap_or_else(|| "1".to_string()))
+            }
+            StairStage::From => self.prompt_for_levels(s, "from"),
+            StairStage::To => self.prompt_for_levels(s, "to"),
         }
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
-        // Cancel (the input, or a "cancel" keyword/text) exits the command.
-        match &i {
-            Input::Cancel => return Ok(Step::Cancel),
-            Input::Keyword(k) => {
-                if k.to_ascii_lowercase() == "cancel" {
-                    return Ok(Step::Cancel);
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Enter => match self.stage {
+                StairStage::Direction => self.finish(s),
+                StairStage::Width => {
+                    self.stage = StairStage::Direction;
+                    Ok(Step::Continue)
                 }
-            }
-            Input::Text(t) => {
-                if t.to_ascii_lowercase() == "cancel" {
-                    return Ok(Step::Cancel);
+                StairStage::From | StairStage::To => {
+                    self.stage = StairStage::Direction;
+                    Ok(Step::Continue)
                 }
-            }
-            _ => {}
-        }
-
-        // Phase 0: start point (points only; anything else re-prompts).
-        if self.phase == 0 {
-            if let Input::Point(pt) = i {
-                if pt.is_finite() {
+                StairStage::Start => Ok(Step::Continue),
+            },
+            Input::Point(pt) => match self.stage {
+                StairStage::Start => {
+                    if !pt.is_finite() {
+                        return Ok(Step::Continue);
+                    }
                     self.start = Some(pt);
                     self.base = Some(pt);
-                    self.phase = 1;
+                    self.stage = StairStage::Direction;
+                    Ok(Step::Continue)
+                }
+                StairStage::Direction => {
+                    let Some(start) = self.start else {
+                        return Ok(Step::Continue);
+                    };
+                    if !pt.is_finite() {
+                        return Ok(Step::Continue);
+                    }
+                    let dx = pt.x - start.x;
+                    let dy = pt.y - start.y;
+                    if dx == 0.0 && dy == 0.0 {
+                        return Ok(Step::Continue);
+                    }
+                    let degrees = dy.atan2(dx).to_degrees();
+                    self.direction = Some(degrees.rem_euclid(360.0));
+                    Ok(Step::Continue)
+                }
+                StairStage::Width | StairStage::From | StairStage::To => Ok(Step::Continue),
+            },
+            Input::Text(text) => {
+                let value = text.trim();
+                match self.stage {
+                    StairStage::Width => {
+                        if value.is_empty() {
+                            self.stage = StairStage::Direction;
+                            return Ok(Step::Continue);
+                        }
+                        if let Ok(v) = value.parse::<f64>() {
+                            if v.is_finite() && v > 0.0 && v <= 5.0 {
+                                self.width = Some(v);
+                                self.stage = StairStage::Direction;
+                            }
+                        }
+                        Ok(Step::Continue)
+                    }
+                    StairStage::From | StairStage::To => {
+                        let Some(level) = Self::parse_level_value(s, value) else {
+                            return Ok(Step::Continue);
+                        };
+                        if matches!(self.stage, StairStage::From) {
+                            self.from_level = Some(level);
+                        } else {
+                            self.to_level = Some(level);
+                        }
+                        self.stage = StairStage::Direction;
+                        Ok(Step::Continue)
+                    }
+                    StairStage::Direction => {
+                        let lower = value.to_ascii_lowercase();
+                        if lower == "width" || lower == "from" || lower == "to" {
+                            return Ok(self.set_keyword_prompt(&lower));
+                        }
+                        Ok(Step::Continue)
+                    }
+                    StairStage::Start => Ok(Step::Continue),
                 }
             }
-            return Ok(Step::Continue);
-        }
-
-        let Some(txt) = StairM::text_of(&i) else {
-            // Enter etc.
-            // Width is the only phase where "no answer" means "use the
-            // default"; every required phase re-prompts.
-            if self.phase == 2 {
-                self.phase = 3;
-            }
-            return Ok(Step::Continue);
-        };
-
-        let txt = txt.trim();
-        match self.phase {
-            // Direction: required.
-            1 => {
-                if !txt.is_empty() {
-                    self.direction = Some(txt.to_string());
-                    self.phase = 2;
+            Input::Keyword(key) => {
+                let value = key.trim();
+                if value.is_empty() {
+                    return Ok(Step::Continue);
                 }
-                return Ok(Step::Continue);
-            }
-            // Width: optional; empty = default.
-            2 => {
-                if !txt.is_empty() {
-                    self.width = Some(txt.to_string());
+                match self.stage {
+                    StairStage::Direction => {
+                        let lower = value.to_ascii_lowercase();
+                        if lower == "cancel" {
+                            return Ok(Step::Cancel);
+                        }
+                        if lower == "width" || lower == "from" || lower == "to" {
+                            return Ok(self.set_keyword_prompt(&lower));
+                        }
+                        Ok(Step::Continue)
+                    }
+                    StairStage::Width => {
+                        if let Ok(v) = value.parse::<f64>() {
+                            if v.is_finite() && v > 0.0 && v <= 5.0 {
+                                self.width = Some(v);
+                                self.stage = StairStage::Direction;
+                            }
+                        }
+                        Ok(Step::Continue)
+                    }
+                    StairStage::From | StairStage::To => {
+                        let Some(level) = Self::parse_level_value(s, value) else {
+                            return Ok(Step::Continue);
+                        };
+                        if matches!(self.stage, StairStage::From) {
+                            self.from_level = Some(level);
+                        } else {
+                            self.to_level = Some(level);
+                        }
+                        self.stage = StairStage::Direction;
+                        Ok(Step::Continue)
+                    }
+                    StairStage::Start => Ok(Step::Continue),
                 }
-                self.phase = 3;
-                return Ok(Step::Continue);
             }
-            // From level: required.
-            3 => {
-                if !txt.is_empty() {
-                    self.from_level = Some(txt.to_string());
-                    self.phase = 4;
-                }
-                return Ok(Step::Continue);
-            }
-            // To level: required; a non-empty answer finishes the command.
-            4 | _ => {
-                if !txt.is_empty() {
-                    self.to_level = Some(txt.to_string());
-                    return s.execute("stair", &self.build_params()).map(|_| Step::Done);
-                }
-                // Empty text / enter: to level is required, re-prompt.
-                Ok(Step::Continue)
-            }
+            _ => Ok(Step::Continue),
         }
     }
 }
@@ -641,6 +735,60 @@ mod tests {
         let mut s = new_session();
         let _ = s.execute("level", &json!({"above": 0}));
         s
+    }
+
+    #[test]
+    fn stair_tool_two_clicks_and_enter_make_a_stair() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(9.0, 6.0))).unwrap();
+        s.input(Input::Point(Vec2::new(9.0, 10.0))).unwrap();
+        assert!(s.doc().unwrap().arch.stairs.is_empty(), "nothing is made before Enter");
+        s.input(Input::Enter).unwrap();
+        let stairs = s.doc().unwrap().arch.stairs.clone();
+        assert_eq!(stairs.len(), 1);
+        assert_eq!(stairs[0].from_level, 0);
+        assert_eq!(stairs[0].to_level, 1);
+    }
+
+    #[test]
+    fn stair_tool_defaults_its_levels_to_the_active_one_and_the_next() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let st = &s.doc().unwrap().arch.stairs[0];
+        assert_eq!(st.from_level, 0);
+        assert_eq!(st.to_level, 1);
+    }
+
+    #[test]
+    fn stair_tool_keywords_set_width_and_levels() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Width".to_string())).unwrap();
+        s.input(Input::Text("1.2".to_string())).unwrap();
+        s.input(Input::Keyword("To".to_string())).unwrap();
+        s.input(Input::Text("Level 2".to_string())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let st = &s.doc().unwrap().arch.stairs[0];
+        assert!((st.width - 1.2).abs() < 1e-9);
+        assert_eq!(st.to_level, 1);
+    }
+
+    #[test]
+    fn stair_tool_says_when_there_is_no_level_above() {
+        let mut s = new_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_some(), "the tool stays at its prompt");
+        assert!(s.log.iter().any(|m| m == "Add a level first (Level tool)"), "{}", s.log.join(" | "));
+        assert!(s.doc().unwrap().arch.stairs.is_empty());
     }
 
     #[test]
