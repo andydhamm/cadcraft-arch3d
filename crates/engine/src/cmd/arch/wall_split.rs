@@ -278,7 +278,10 @@ impl Interactive for SplitWallM {
                     self.asking_height = false;
                     Ok(Step::Continue)
                 }
-                None => Err(EngineError::Other("The height must be a positive number of metres.".into())),
+                None => {
+                    s.echo("The height must be a positive number of metres.");
+                    return Ok(Step::Continue);
+                }
             };
         }
         match i {
@@ -291,13 +294,21 @@ impl Interactive for SplitWallM {
                 if !pt.is_finite() {
                     return Ok(Step::Continue);
                 }
-                let id = Self::wall_at(s, pt).ok_or_else(|| EngineError::Other("There is no wall at that point; click on a wall.".into()))?;
-                self.target = Some((id, pt));
-                Ok(Step::Continue)
+                match Self::wall_at(s, pt) {
+                    Some(id) => {
+                        self.target = Some((id, pt));
+                        return Ok(Step::Continue);
+                    }
+                    None => {
+                        s.echo("There is no wall at that point; click on a wall.");
+                        return Ok(Step::Continue);
+                    }
+                }
             }
             Input::Enter => {
                 let Some((id, pt)) = self.target else {
-                    return Err(EngineError::Other("Click the point on a wall where it is to be split.".into()));
+                    s.echo("Click the point on a wall where it is to be split.");
+                    return Ok(Step::Continue);
                 };
                 let mut params = json!({ "id": id.to_string(), "at": [pt.x, pt.y] });
                 if let (Some(h), Some(o)) = (self.height, params.as_object_mut()) {
@@ -305,8 +316,14 @@ impl Interactive for SplitWallM {
                 }
                 match s.execute("wall.split", &params) {
                     Ok(_) => Ok(Step::Done),
-                    Err(EngineError::BadParams { msg, .. }) => Err(EngineError::Other(msg)),
-                    Err(e) => Err(e),
+                    Err(EngineError::BadParams { msg, .. }) => {
+                        s.echo(msg.to_string());
+                        Ok(Step::Continue)
+                    }
+                    Err(e) => {
+                        s.echo(format!("{:?}", e));
+                        Ok(Step::Continue)
+                    }
                 }
             }
             _ => Ok(Step::Continue),
@@ -808,5 +825,108 @@ mod tests {
         assert_eq!(walls.len(), 3);
         assert!((walls[0].end.x - 10.0).abs() < 1e-9);
         assert!((walls[1].end.x - 3.0).abs() < 1e-9);
+    }
+
+    /// Clicking far from any wall (outside reach) re-prompts instead of dead-ending.
+    /// The tool is still running, and a subsequent valid click + Enter completes the split.
+    #[test]
+    fn split_wall_tool_reprompts_on_no_wall_click() {
+        use crate::prompt::Input;
+        let mut s = new_session_with_level();
+        interior(&mut s, [[0.0, 0.0], [10.0, 0.0]]);
+        s.start("wall.split").unwrap();
+        assert!(s.running.is_some(), "tool should be running after start");
+
+        // Click far from the wall: no wall within reach
+        s.input(Input::Point(Vec2::new(100.0, 50.0))).unwrap();
+        assert!(s.running.is_some(), "tool should still be running after a failed click");
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1, "no change from a failed click");
+
+        // Now click a valid point and finish
+        s.input(Input::Point(Vec2::new(5.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none(), "tool should be done after a valid split");
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2, "wall should be split");
+    }
+
+    /// A wall too short to split is refused; the tool re-prompts and Escape leaves nothing behind.
+    #[test]
+    fn split_wall_tool_reprompts_on_split_refusal() {
+        use crate::prompt::Input;
+        let mut s = new_session_with_level();
+        // A 0.2 m wall: 2 * MIN_PART = 0.2, and the check is len > 0.2, so it is too short.
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [0.2, 0.0]], "type": "Interior"})).unwrap();
+        s.start("wall.split").unwrap();
+        assert!(s.running.is_some(), "tool should be running after start");
+
+        // Click at the midpoint and Enter: the split is refused (wall too short)
+        s.input(Input::Point(Vec2::new(0.1, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_some(), "tool should still be running after a refusal; it re-prompts");
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1, "no change from a refused split");
+
+        // Escape leaves nothing behind
+        s.input(Input::Cancel).unwrap();
+        assert!(s.running.is_none(), "tool should be cancelled");
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1, "wall unchanged after escape");
+    }
+
+    /// Invalid height input (negative, zero, non-numeric) re-prompts instead of dead-ending.
+    /// A valid height after invalid attempts still completes the split.
+    #[test]
+    fn split_wall_tool_reprompts_on_invalid_height() {
+        use crate::prompt::Input;
+        let mut s = new_session_with_level();
+        interior(&mut s, [[0.0, 0.0], [10.0, 0.0]]);
+        s.start("wall.split").unwrap();
+
+        // Click a valid point
+        s.input(Input::Point(Vec2::new(5.0, 0.0))).unwrap();
+        assert!(s.running.is_some());
+
+        // Try Height with a negative number
+        s.input(Input::Keyword("Height".into())).unwrap();
+        s.input(Input::Text("-5.0".into())).unwrap();
+        assert!(s.running.is_some(), "tool should still be running after an invalid height");
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1, "no change from an invalid height");
+
+        // Try Height again with zero
+        s.input(Input::Keyword("Height".into())).unwrap();
+        s.input(Input::Text("0".into())).unwrap();
+        assert!(s.running.is_some(), "tool should still be running after a zero height");
+
+        // Try Height with a non-numeric value
+        s.input(Input::Keyword("Height".into())).unwrap();
+        s.input(Input::Text("abc".into())).unwrap();
+        assert!(s.running.is_some(), "tool should still be running after a non-numeric height");
+
+        // Now try a valid height and finish
+        s.input(Input::Keyword("Height".into())).unwrap();
+        s.input(Input::Text("1.0".into())).unwrap();
+        assert!(s.running.is_some());
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none(), "tool should be done");
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2, "wall split with valid height");
+        assert_eq!(s.doc().unwrap().arch.walls[1].split.as_ref().map(|p| p.height), Some(1.0));
+    }
+
+    /// Pressing Escape from the start of the tool (no clicks, no changes) leaves the drawing
+    /// untouched and ends the tool.
+    #[test]
+    fn split_wall_tool_esc_cleans_up() {
+        use crate::prompt::Input;
+        let mut s = new_session_with_level();
+        interior(&mut s, [[0.0, 0.0], [10.0, 0.0]]);
+        let before = s.doc().unwrap().arch.walls.len();
+        let before_rev = s.doc().unwrap().arch_revision;
+
+        s.start("wall.split").unwrap();
+        assert!(s.running.is_some(), "tool should be running after start");
+
+        // Immediate Escape
+        s.input(Input::Cancel).unwrap();
+        assert!(s.running.is_none(), "tool should be cancelled by Escape");
+        assert_eq!(s.doc().unwrap().arch.walls.len(), before, "wall count unchanged");
+        assert_eq!(s.doc().unwrap().arch_revision, before_rev, "no revision bump");
     }
 }
