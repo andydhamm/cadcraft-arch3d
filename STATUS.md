@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-10 22:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 22:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: No typed choices, and every picture shows its subject — 0 of 16 segments merged · 0 of 8 acceptance checks**
 
-15,816 workspace tests passing at the last merge · 1738 segments merged in all · 0 of 15 seats working
+15,823 workspace tests passing at the last merge · 1739 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -36,23 +36,24 @@ Updated 2026-12-10 22:15 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | No typed choices, and every picture shows its subject | building | 0 / 8 | 0.6 h so far · expected done Dec 11 00:46–Dec 20 06:43 UTC |
+| 26 | No typed choices, and every picture shows its subject | building | 0 / 8 | 0.8 h so far · expected done Dec 11 01:01–Dec 20 06:58 UTC |
 
 ## Phase 26 segments
 
-12 queued, 4 working
+12 queued, 3 gate, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p26-cmdline-observables` | cmdline.state reports the command line's rect and one rect per keyword widget; the driver gains a keyword step | working | claude-sonnet-b |
+| `p26-cmdline-observables` | cmdline.state reports the command line's rect and one rect per keyword widget; the driver gains a keyword step | gate | claude-sonnet-b |
 | `p26-refusal-sentence` | A tool's refusal is echoed as a sentence, without the invalid-parameters lead, and the tool keeps running | working | claude-sonnet-d |
-| `p26-grille-by-numbers` | Edit Opening asks for a grille as two numbers, and offers Swing and Style values as keywords | working | claude-sonnet-c |
-| `p26-painter-click-targets` | Material Painter: a plan click paints the wall face on its side or the room's floor; a Material keyword changes the material | working | claude-sonnet-a |
+| `p26-grille-by-numbers` | Edit Opening asks for a grille as two numbers, and offers Swing and Style values as keywords | gate | claude-sonnet-c |
+| `p26-painter-click-targets` | Material Painter: a plan click paints the wall face on its side or the room's floor; a Material keyword changes the material | gate | claude-sonnet-a |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 10 22:29 | `harden-p25-furnishing-moves-in-plan` | merged | 15,823 pass | darwin-ws3 |
 | Dec 10 20:28 | `harden-p25-view3d-sky-and-ground` | merged | 15,816 pass | bonsai-b |
 | Dec 10 19:52 | `harden-p25-room-fields-in-properties` | merged | 15,802 pass | tturbo-mac2 |
 | Dec 10 19:25 | `harden-p25f-cabinet-click-backs-onto-wall` | merged | 15,793 pass | darwin-ws3 |
@@ -64,24 +65,23 @@ Updated 2026-12-10 22:15 UTC. This page and the card in the README are regenerat
 | Dec 10 14:43 | `p25-view3d-panel-rows` | merged | 15,738 pass | claude-sonnet-c |
 | Dec 10 14:15 | `p25-view3d-panel-rows` | refused | 15,737 pass, 1 fail | claude-sonnet-c |
 | Dec 10 13:51 | `upstream-sync-451f84779` | merged | 15,734 pass | mai-flash |
-| Dec 10 13:28 | `p25-guide-d-kitchen-furniture-materials` | merged | 15,724 pass | bonsai-ws5 |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1632 |
-| bonsai-b | bonsai2-27b | agent | 1584 |
+| bonsai-a | bonsai2-27b | agent | 1633 |
+| bonsai-b | bonsai2-27b | agent | 1585 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | agent | 231 |
-| claude-sonnet-b | sonnet | agent | 233 |
-| claude-sonnet-c | sonnet | agent | 159 |
+| claude-sonnet-a | sonnet | gate | 231 |
+| claude-sonnet-b | sonnet | gate | 234 |
+| claude-sonnet-c | sonnet | gate | 159 |
 | claude-sonnet-d | sonnet | agent | 167 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1667 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1668 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 158 |
 | mai-flash-b | mai-code-1.1-flash | idle | 116 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 193 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1455 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 878 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 879 |
