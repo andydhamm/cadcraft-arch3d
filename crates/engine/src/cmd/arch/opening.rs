@@ -14,9 +14,10 @@ use std::str::FromStr;
 use crate::EngineError;
 use crate::Session;
 use crate::cmd::CommandSpec;
+use crate::grips::{ArchTarget, arch_id_from_handle};
 
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
-use cadcraft_arch::opening::{place_opening, project_to_wall, validate_placement};
+use cadcraft_arch::opening::{ROUGH_ALLOWANCE, min_segment, place_opening, project_to_wall, validate_placement};
 use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::{
     ArchModel, Grille, Hinge, MAX_GRILLE_LITES, MAX_OPENINGS, Opening, OpeningKind, OpeningSides, OpeningTop, Swing, arch_handle, handle_json,
@@ -710,6 +711,141 @@ pub(crate) fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, Engi
     }))
 }
 
+/// How far beyond a wall face a click still picks the opening it is next to, in metres.
+const PICK_MARGIN: f64 = 0.15;
+
+/// The interactive form of `arch.opening.move`: pick a door or window (or start on the one
+/// selected), then click its new place along the same wall. Enter ends the tool.
+///
+/// Each move runs the JSON command, so it is one undo step with the usual checks.
+#[derive(Default)]
+struct MoveOpeningM {
+    target: Option<ArchId>,
+    /// The target came from the selection and has not been clicked on yet.
+    preselected: bool,
+}
+
+/// The one selected opening, if exactly one is selected and still exists.
+fn selected_opening(s: &Session) -> Option<ArchId> {
+    let d = s.doc().ok()?;
+    let mut ids = s.selection().into_iter().filter_map(|h| match arch_id_from_handle(h) {
+        Some(ArchTarget::Opening(id)) if d.arch.opening(id).is_some() => Some(id),
+        _ => None,
+    });
+    let first = ids.next()?;
+    ids.next().is_none().then_some(first)
+}
+
+/// How far `p` is from the part of the host wall's centre line that opening `o` takes up, if
+/// that is near enough to pick it. Only walls of the level shown in the plan count.
+fn pick_distance(model: &ArchModel, o: &Opening, p: Vec2) -> Option<f64> {
+    let wall = model.wall(o.host)?;
+    if model.plan_level.is_some_and(|l| wall.base_level != l) {
+        return None;
+    }
+    let along = (wall.end - wall.start).normalized();
+    let from_centre = (p - wall.start).dot(along) - o.offset;
+    let half = o.width / 2.0;
+    let nearest = wall.start + along * (o.offset + from_centre.max(-half).min(half));
+    let dist = p.dist(nearest);
+    (dist <= wall.thickness / 2.0 + PICK_MARGIN).then_some(dist)
+}
+
+/// The opening under the plan point `p`.
+fn opening_under(model: &ArchModel, p: Vec2) -> Option<ArchId> {
+    model.openings.iter().filter_map(|o| pick_distance(model, o, p).map(|d| (d, o.id))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id)
+}
+
+/// Where the centre of opening `id` goes for a click at `p`: the click projected onto the host
+/// wall and held far enough from both ends.
+fn new_place(model: &ArchModel, id: ArchId, p: Vec2) -> Option<Vec2> {
+    let o = model.opening(id)?;
+    let wall = model.wall(o.host)?;
+    let mut offset = project_to_wall(model, o.host, p)?;
+    // The small extra keeps rounding of the point from putting the offset past the limit.
+    let lo = min_segment(&o.style) + (o.width + ROUGH_ALLOWANCE) / 2.0 + 1e-6;
+    let hi = wall.start.dist(wall.end) - lo;
+    // A wall too short for any place is left for the command to refuse.
+    if lo <= hi {
+        offset = offset.clamp(lo, hi);
+    }
+    Some(wall.start + (wall.end - wall.start).normalized() * offset)
+}
+
+impl Interactive for MoveOpeningM {
+    fn name(&self) -> &'static str {
+        "arch.opening.move"
+    }
+
+    fn begin(&mut self, s: &mut Session) -> Result<Step, EngineError> {
+        self.target = selected_opening(s);
+        self.preselected = self.target.is_some();
+        Ok(Step::Continue)
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        let centre = self.target.and_then(|id| {
+            let model = &s.doc().ok()?.arch;
+            let o = model.opening(id)?;
+            let wall = model.wall(o.host)?;
+            Some(wall.start + (wall.end - wall.start).normalized() * o.offset)
+        });
+        match centre {
+            Some(c) => Prompt::new("Specify new position of the opening:", Accept::POINT).base(c),
+            None => Prompt::new("Select a door or window:", Accept::POINT),
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step, EngineError> {
+        let p = match i {
+            Input::Point(p) if p.is_finite() => p,
+            Input::Enter => return Ok(Step::Done),
+            Input::Cancel => return Ok(Step::Cancel),
+            _ => return Ok(Step::Continue),
+        };
+        let model = &s.doc()?.arch;
+        // The target may have been removed while the tool was running (undo).
+        let Some(id) = self.target.filter(|id| model.opening(*id).is_some()) else {
+            self.preselected = false;
+            self.target = opening_under(model, p);
+            return match self.target {
+                Some(_) => Ok(Step::Continue),
+                None => Err(EngineError::Other("No door or window there.".into())),
+            };
+        };
+        // A first click on the selected opening itself takes hold of it; it is not a new place.
+        if std::mem::take(&mut self.preselected) && model.opening(id).is_some_and(|o| pick_distance(model, o, p).is_some()) {
+            return Ok(Step::Continue);
+        }
+        let Some(to) = new_place(model, id, p) else {
+            return Err(EngineError::Other("The opening has no wall to move along.".into()));
+        };
+        s.execute("arch.opening.move", &json!({"opening": opening_label(id), "point": [to.x, to.y]})).map_err(|e| match e {
+            EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+            other => other,
+        })?;
+        self.target = None;
+        Ok(Step::Continue)
+    }
+
+    fn preview(&self, s: &Session, cursor: Vec2) -> Vec<cadcraft_doc::EntityKind> {
+        let outline = || {
+            let model = &s.doc().ok()?.arch;
+            let id = self.target?;
+            let o = model.opening(id)?;
+            let wall = model.wall(o.host)?;
+            let centre = new_place(model, id, cursor)?;
+            let unit = (wall.end - wall.start).normalized();
+            let along = unit * (o.width / 2.0);
+            let across = unit.perp() * (wall.thickness / 2.0);
+            let corners = [centre - along - across, centre + along - across, centre + along + across, centre - along + across];
+            let sides = corners.iter().zip(corners.iter().cycle().skip(1));
+            Some(sides.map(|(a, b)| cadcraft_doc::EntityKind::Line(cadcraft_doc::Line { a: a.to3(0.0), b: b.to3(0.0) })).collect())
+        };
+        outline().unwrap_or_default()
+    }
+}
+
 /// Command specs for the opening module.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -738,7 +874,9 @@ pub fn specs() -> Vec<CommandSpec> {
                  grille?: null|{across,down,part?: whole|top}, sillSides?|casingSides?: left|right|both|none}",
             )
             .interactive(|_| Ok(Box::new(OpeningM::new(OpeningKind::GarageDoor)))),
-        CommandSpec::new("arch.opening.move", "Move Opening", run_opening_move).params("{opening:\"w0\", offset?|point?}"),
+        CommandSpec::new("arch.opening.move", "Move Opening", run_opening_move)
+            .params("{opening:\"w0\", offset?|point?}")
+            .interactive(|_| Ok(Box::new(MoveOpeningM::default()))),
     ]
 }
 
@@ -760,6 +898,76 @@ mod tests {
         let mut s = session_with_wall();
         s.execute("door", &json!({"wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1})).expect("create door");
         s
+    }
+
+    fn door_offset(s: &Session) -> f64 {
+        s.doc().expect("doc").arch.opening(ArchId(0)).expect("door").offset
+    }
+
+    fn click(s: &mut Session, x: f64, y: f64) {
+        s.input(Input::Point(Vec2::new(x, y))).expect("click");
+    }
+
+    #[test]
+    fn move_opening_tool_moves_the_clicked_opening_to_the_second_click() {
+        let mut s = session_with_door();
+        s.start("arch.opening.move").expect("start");
+        click(&mut s, 8.0, 4.0);
+        assert!(s.current_prompt().is_some_and(|p| p.base.is_none()), "a click on nothing picks nothing and keeps the tool");
+        click(&mut s, 3.4, 0.0);
+        click(&mut s, 6.0, 0.7);
+        assert!((door_offset(&s) - 6.0).abs() < 1e-9, "offset {}", door_offset(&s));
+        s.input(Input::Enter).expect("enter");
+        assert!(s.current_prompt().is_none(), "one Enter ends the tool");
+    }
+
+    #[test]
+    fn move_opening_tool_uses_the_selected_opening() {
+        let mut s = session_with_door();
+        s.set_selection(vec![opening_handle(ArchId(0))]);
+        s.start("arch.opening.move").expect("start");
+        click(&mut s, 7.0, 0.0);
+        assert!((door_offset(&s) - 7.0).abs() < 1e-9, "offset {}", door_offset(&s));
+        s.input(Input::Enter).expect("enter");
+
+        // Clicking the selected door first, as one would to pick it, does not move it.
+        s.set_selection(vec![opening_handle(ArchId(0))]);
+        s.start("arch.opening.move").expect("start");
+        click(&mut s, 7.4, 0.0);
+        assert!((door_offset(&s) - 7.0).abs() < 1e-9, "offset {}", door_offset(&s));
+        click(&mut s, 4.0, 0.0);
+        assert!((door_offset(&s) - 4.0).abs() < 1e-9, "offset {}", door_offset(&s));
+    }
+
+    #[test]
+    fn move_opening_tool_keeps_the_opening_inside_its_wall() {
+        let mut s = session_with_door();
+        for x in [-5.0, 20.0] {
+            s.start("arch.opening.move").expect("start");
+            let at = door_offset(&s);
+            click(&mut s, at, 0.0);
+            click(&mut s, x, 0.0);
+            let now = door_offset(&s);
+            assert!(now > 0.45 && now < 9.55 && (now - x).abs() < (at - x).abs(), "offset {now}");
+            s.input(Input::Enter).expect("enter");
+        }
+    }
+
+    #[test]
+    fn move_opening_tool_previews_the_new_place() {
+        let mut s = session_with_door();
+        s.start("arch.opening.move").expect("start");
+        click(&mut s, 3.0, 0.0);
+        let xs: Vec<f64> = s
+            .preview(Vec2::new(7.0, 1.0))
+            .iter()
+            .filter_map(|e| match &e.kind {
+                cadcraft_doc::EntityKind::Line(l) => Some(l.a.x),
+                _ => None,
+            })
+            .collect();
+        assert!(!xs.is_empty() && xs.iter().all(|x| (x - 7.0).abs() < 0.5), "{xs:?}");
+        assert!((door_offset(&s) - 3.0).abs() < 1e-9, "the preview moves nothing");
     }
 
     #[test]
