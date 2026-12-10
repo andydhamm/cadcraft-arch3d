@@ -227,7 +227,7 @@ fn a_selected_foundation_shows_kind_and_depth_fields() {
 fn a_selected_room_shows_name_and_floor_finish_fields() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    s.execute("room", &json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9]], "name": "Test Room" })).unwrap();
+    s.execute("room", &json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Test Room" })).unwrap();
 
     let d = s.doc().unwrap();
     let room_handle = room_handle(d.arch.rooms[0].id);
@@ -250,7 +250,7 @@ fn a_selected_room_shows_name_and_floor_finish_fields() {
 fn editing_the_room_name_field_renames_the_room() {
     let mut app = CadApp::new(Session::default(), Services::default());
     app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    app.run("room", json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9]], "name": "Old Name" })).unwrap();
+    app.run("room", json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Old Name" })).unwrap();
 
     let d = app.session.doc().unwrap();
     let room_handle = room_handle(d.arch.rooms[0].id);
@@ -270,7 +270,7 @@ fn editing_the_room_name_field_renames_the_room() {
 fn the_floor_finish_field_lists_library_materials() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    s.execute("room", &json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9]], "name": "Room" })).unwrap();
+    s.execute("room", &json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Room" })).unwrap();
 
     let d = s.doc().unwrap();
     let room_handle = room_handle(d.arch.rooms[0].id);
