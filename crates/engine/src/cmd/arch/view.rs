@@ -3,13 +3,15 @@
 //! `view3d` builds and reports the architectural 3D scene. `camera`
 //! validates and echoes the orbit camera parameters used by the 3D pane.
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use cadcraft_doc::arch::{Camera3d, CameraKind};
+use cadcraft_doc::arch::{ArchModel, Camera3d, CameraKind};
+use cadcraft_doc::{EntityKind, Line};
+use cadcraft_geom::Vec2;
 
 use super::look::{LOOK_KEYS, apply_look_params, apply_look_params_with, effective_look};
 use crate::{
-    EngineError, Session,
+    Accept, EngineError, Input, Interactive, Prompt, Session, Step,
     cmd::{CommandSpec, bad},
 };
 
@@ -17,6 +19,8 @@ use crate::{
 const MAX_DISTANCE: f64 = 1_000_000.0;
 /// Walkthrough inputs at or beyond this magnitude are refused.
 const MAX_WALK: f64 = 1e6;
+/// Eye height above the active level of a camera placed by clicks, in metres.
+const EYE_HEIGHT: f64 = 1.6;
 
 /// `view3d`, `camera` and `walkthrough` command specs.
 pub fn specs() -> Vec<CommandSpec> {
@@ -24,7 +28,8 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("view3d", "3D View", run_view3d).menu(&["Architecture", "Views and Sheets", "3D View"]).params("{}").noundo(),
         CommandSpec::new("camera", "Camera", run_camera).params(
             "{save:name, kind?:orbit|full|overview, target?, azimuth?, elevation?, distance?, eye?, eyeHeight?, fov?, level?: name|index, lowerLevels?: bool, technique?, exposure?, toneMap?, sun?: {angle?…}, sky?, lightSet?, cutaway?, clip?, nearClip?, projection?: rectilinear|panini, compression?, shift?, aperture?: null|f-number, focus?: null|metres|{pick: [x,y]}, film?: null|photoreal|{bloom?, bloomThreshold?, vignette?, whiteBalance?, contrast?, saturation?, lift?}} | {list:true} | {use:name} | {delete:name} | {azimuth?, elevation?, distance?, target?}",
-        ),
+        )
+        .interactive(|_| Ok(Box::new(CameraM::default()))),
         CommandSpec::new("camera.reset", "Reset Camera", run_camera_reset).params("{name?: camera (default: the active one)}"),
         CommandSpec::new("camera.orbit", "Orbit Camera", run_camera_orbit)
             .params("{name?, azimuth?: delta degrees, elevation?: delta degrees (result within ±89), distance?: factor > 0}"),
@@ -538,6 +543,186 @@ fn run_camera_update(s: &mut Session, params: &Value) -> Result<Value, EngineErr
     store_camera(s, cam)
 }
 
+/// What the running `camera` tool is asking for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    Points,
+    Name,
+    Height,
+    Lens,
+}
+
+/// The `camera` tool: a click where the camera stands, a click on what it looks at, then Enter
+/// saves it (keywords `Name`, `Height`, `Lens`) through the JSON `camera {save}` command.
+struct CameraM {
+    ask: Ask,
+    eye: Option<Vec2>,
+    target: Option<Vec2>,
+    /// The typed name; `None` takes the first free `Camera <n>`.
+    name: Option<String>,
+    /// Eye height above the active level, in metres.
+    height: f64,
+    /// Field of view in degrees; `None` leaves the command's default.
+    fov: Option<f64>,
+}
+
+impl Default for CameraM {
+    fn default() -> Self {
+        CameraM { ask: Ask::Points, eye: None, target: None, name: None, height: EYE_HEIGHT, fov: None }
+    }
+}
+
+/// The first `Camera <n>` no saved camera has.
+fn free_name(arch: &ArchModel) -> String {
+    let mut n = 1_usize;
+    loop {
+        let name = format!("Camera {n}");
+        if arch.camera_by_name(&name).is_none() {
+            return name;
+        }
+        n = n.saturating_add(1);
+    }
+}
+
+/// A refusal as a re-prompt message (no `invalid parameters for` lead).
+fn retry(e: EngineError) -> EngineError {
+    match e {
+        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
+        other => other,
+    }
+}
+
+impl CameraM {
+    /// The `camera` params for the two clicked points: a level `full` camera.
+    fn params(&self, arch: &ArchModel) -> Option<Value> {
+        let (eye, target) = (self.eye?, self.target?);
+        let level = arch.plan_level.and_then(|i| arch.level(i)).or_else(|| arch.levels.first());
+        let z = level.map_or(0.0, |l| l.elevation) + self.height;
+        let mut params = Map::new();
+        params.insert("save".to_string(), json!(self.name.clone().unwrap_or_else(|| free_name(arch))));
+        params.insert("kind".to_string(), json!("full"));
+        params.insert("eye".to_string(), json!([eye.x, eye.y, z]));
+        params.insert("target".to_string(), json!([target.x, target.y, z]));
+        if let Some(fov) = self.fov {
+            params.insert("fov".to_string(), json!(fov));
+        }
+        Some(Value::Object(params))
+    }
+
+    /// Take the answer to the `Name`, `Height` or `Lens` question; Enter keeps the current value.
+    fn answer(&mut self, s: &mut Session, i: Input) -> Result<Step, EngineError> {
+        let text = match i {
+            Input::Text(t) | Input::Keyword(t) => t.trim().to_string(),
+            Input::Enter => String::new(),
+            _ => return Ok(Step::Continue),
+        };
+        if !text.is_empty() {
+            let number = text.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0);
+            match self.ask {
+                Ask::Name => {
+                    if s.doc()?.arch.camera_by_name(&text).is_some() {
+                        return Err(EngineError::Other(format!("A camera named `{text}` already exists.")));
+                    }
+                    self.name = Some(text);
+                }
+                Ask::Height => {
+                    self.height = number.filter(|v| *v < MAX_WALK).ok_or_else(|| EngineError::Other("Enter a height above zero.".into()))?;
+                }
+                Ask::Lens => {
+                    let fov = number.filter(|v| *v < 180.0);
+                    self.fov = Some(fov.ok_or_else(|| EngineError::Other("Enter an angle between 0 and 180 degrees.".into()))?);
+                }
+                Ask::Points => {}
+            }
+        }
+        self.ask = Ask::Points;
+        Ok(Step::Continue)
+    }
+}
+
+impl Interactive for CameraM {
+    fn name(&self) -> &'static str {
+        "camera"
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        let message = match (self.ask, self.eye, self.target) {
+            (Ask::Name, ..) => {
+                let name = self.name.clone().or_else(|| s.doc().ok().map(|d| free_name(&d.arch)));
+                return Prompt::new("Enter camera name", Accept::TEXT).default(name.unwrap_or_default());
+            }
+            (Ask::Height, ..) => return Prompt::new("Enter eye height above the level", Accept::NUMBER).default(self.height.to_string()),
+            (Ask::Lens, ..) => {
+                let p = Prompt::new("Enter field of view in degrees", Accept::NUMBER);
+                return match self.fov {
+                    Some(f) => p.default(f.to_string()),
+                    None => p,
+                };
+            }
+            (Ask::Points, None, _) => "Specify where the camera stands",
+            (Ask::Points, Some(_), None) => "Specify what the camera looks at",
+            (Ask::Points, Some(_), Some(_)) => "Press Enter to save the camera",
+        };
+        Prompt::new(message, Accept::POINT).kw(&["Name", "Height", "Lens"]).base_opt(self.eye.filter(|_| self.target.is_none()))
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step, EngineError> {
+        if matches!(i, Input::Cancel) {
+            return Ok(Step::Cancel);
+        }
+        if self.ask != Ask::Points {
+            return self.answer(s, i);
+        }
+        // Keywords may be typed as text, and a blank line is Enter.
+        let i = match i {
+            Input::Text(t) if t.trim().is_empty() => Input::Enter,
+            Input::Text(t) => match self.prompt(s).match_keyword(&t) {
+                Some(k) => Input::Keyword(k),
+                None => Input::Text(t),
+            },
+            other => other,
+        };
+        match i {
+            Input::Point(p) if p.is_finite() => match self.eye {
+                None => self.eye = Some(p),
+                Some(eye) if eye.near(p, 1e-6) => {
+                    return Err(EngineError::Other("The camera must look at a point away from where it stands.".into()));
+                }
+                Some(_) => self.target = Some(p),
+            },
+            Input::Keyword(k) if k.eq_ignore_ascii_case("Name") => self.ask = Ask::Name,
+            Input::Keyword(k) if k.eq_ignore_ascii_case("Height") => self.ask = Ask::Height,
+            Input::Keyword(k) if k.eq_ignore_ascii_case("Lens") => self.ask = Ask::Lens,
+            Input::Enter => {
+                let Some(params) = self.params(&s.doc()?.arch) else {
+                    return Err(EngineError::Other("Click where the camera stands and what it looks at first.".into()));
+                };
+                return s.execute("camera", &params).map(|_| Step::Done).map_err(retry);
+            }
+            _ => {}
+        }
+        Ok(Step::Continue)
+    }
+
+    /// The line of sight and the two edges of the view.
+    fn preview(&self, _s: &Session, cursor: Vec2) -> Vec<EntityKind> {
+        let Some(eye) = self.eye else { return Vec::new() };
+        let sight = self.target.unwrap_or(cursor) - eye;
+        if !sight.is_finite() || eye.near(eye + sight, 1e-6) {
+            return Vec::new();
+        }
+        let half = (self.fov.unwrap_or(60.0) / 2.0).to_radians();
+        [0.0, half, -half]
+            .into_iter()
+            .map(|a| {
+                let (sin, cos) = a.sin_cos();
+                let end = eye + Vec2::new(sight.x * cos - sight.y * sin, sight.x * sin + sight.y * cos);
+                EntityKind::Line(Line { a: eye.to3(0.0), b: end.to3(0.0) })
+            })
+            .collect()
+    }
+}
+
 /// `{"ok":true,"cameras":[…],"active":name|null}` for the current drawing.
 fn cameras_json(s: &Session) -> Result<Value, EngineError> {
     let arch = &s.doc()?.arch;
@@ -633,10 +818,73 @@ fn run_walkthrough(_s: &mut Session, params: &Value) -> Result<Value, EngineErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{EngineError, Session};
 
     fn cam_count(s: &Session) -> usize {
         s.doc().unwrap().arch.cameras.len()
+    }
+
+    /// Start the tool, click both points, press Enter.
+    fn click_camera(s: &mut Session, eye: Vec2, target: Vec2) {
+        s.start("camera").unwrap();
+        s.input(Input::Point(eye)).unwrap();
+        s.input(Input::Point(target)).unwrap();
+        s.input(Input::Enter).unwrap();
+    }
+
+    #[test]
+    fn camera_tool_saves_a_camera_from_two_clicks() {
+        let mut s = Session::new();
+        click_camera(&mut s, Vec2::new(12.0, 0.0), Vec2::new(12.0, 9.0));
+        assert!(s.current_prompt().is_none());
+        assert_eq!(cam_count(&s), 1);
+        let cam = s.doc().unwrap().arch.cameras[0].clone();
+        assert_eq!(cam.kind, CameraKind::Full);
+        assert_eq!(cam.eye, Some([12.0, 0.0]));
+        assert_eq!(cam.target.map(|t| [t[0], t[1]]), Some([12.0, 9.0]));
+        s.execute("u", &json!({})).unwrap();
+        assert_eq!(cam_count(&s), 0);
+
+        // Enter too early and a second click on the first stay at the prompt; Escape saves nothing.
+        s.start("camera").unwrap();
+        assert!(s.input(Input::Enter).is_err());
+        s.input(Input::Point(Vec2::new(1.0, 1.0))).unwrap();
+        assert!(s.input(Input::Point(Vec2::new(1.0, 1.0))).is_err());
+        assert!(s.current_prompt().is_some());
+        s.input(Input::Cancel).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert_eq!(cam_count(&s), 0);
+    }
+
+    #[test]
+    fn camera_tool_defaults_its_name_and_eye_height() {
+        let mut s = Session::new();
+        s.execute("camera", &json!({ "save": "Camera 1", "azimuth": 0.0 })).unwrap();
+        click_camera(&mut s, Vec2::new(0.0, 0.0), Vec2::new(0.0, 5.0));
+        let floor = s.doc().unwrap().arch.levels.first().map_or(0.0, |l| l.elevation);
+        let cam = s.doc().unwrap().arch.camera_by_name("Camera 2").cloned().unwrap();
+        assert_eq!(cam.eye_height, Some(floor + EYE_HEIGHT));
+        assert_eq!(cam.target.map(|t| t[2]), cam.eye_height);
+
+        // The keywords change the name, the eye height and the lens.
+        s.start("camera").unwrap();
+        for (keyword, value) in [("Name", "Porch"), ("Height", "2.5"), ("Lens", "40")] {
+            s.input(Input::Keyword(keyword.into())).unwrap();
+            s.input(Input::Text(value.into())).unwrap();
+        }
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let cam = s.doc().unwrap().arch.camera_by_name("Porch").cloned().unwrap();
+        assert_eq!(cam.eye_height, Some(floor + 2.5));
+        assert_eq!(cam.fov_deg, Some(40.0));
+    }
+
+    #[test]
+    fn camera_tool_makes_the_camera_current() {
+        let mut s = Session::new();
+        s.execute("camera", &json!({ "save": "old", "azimuth": 0.0 })).unwrap();
+        click_camera(&mut s, Vec2::new(12.0, 0.0), Vec2::new(12.0, 9.0));
+        assert_eq!(s.doc().unwrap().arch.active_camera.as_deref(), Some("Camera 1"));
     }
 
     #[test]
