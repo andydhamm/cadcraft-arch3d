@@ -1151,7 +1151,7 @@ mod tests {
         let strings = record(&s, 0).generated.len();
         assert!(strings > 0);
         let line = format!("made {strings} dimension strings");
-        assert!(s.history.iter().any(|l| l.contains(&line)), "{:?}", s.history);
+        assert!(s.log.iter().any(|l| l.contains(&line)), "{:?}", s.log);
         // One undo takes the whole run back.
         s.execute("u", &json!({})).unwrap();
         assert!(s.doc().unwrap().arch.auto_dims.is_empty());
@@ -1177,6 +1177,6 @@ mod tests {
         let mut empty = Session::new();
         empty.start("dimauto").unwrap();
         assert!(empty.current_prompt().is_none());
-        assert!(!empty.history.iter().any(|l| l.contains("invalid parameters")), "{:?}", empty.history);
+        assert!(!empty.log.iter().any(|l| l.contains("invalid parameters")), "{:?}", empty.log);
     }
 }
