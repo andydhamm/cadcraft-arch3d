@@ -81,8 +81,13 @@ fn keep_selected(reply: &mut Value, selected: &BTreeSet<String>) {
     let Some(m) = reply.as_object_mut() else { return };
     let mut hosts = BTreeSet::new();
     let mut kept: Vec<(Vec2, Vec2, f64)> = Vec::new();
+    let mut all_walls: Vec<(Vec2, Vec2, f64)> = Vec::new();
     if let Some(walls) = m.get_mut("walls").and_then(Value::as_array_mut) {
         walls.retain(|w| {
+            if let (Some(a), Some(b), Some(t)) = (w.get("start").and_then(xy), w.get("end").and_then(xy), w.get("thickness").and_then(Value::as_f64))
+            {
+                all_walls.push((a, b, t));
+            }
             let from_selection = w
                 .pointer("/evidence/handles")
                 .and_then(Value::as_array)
@@ -100,8 +105,8 @@ fn keep_selected(reply: &mut Value, selected: &BTreeSet<String>) {
     if let Some(openings) = m.get_mut("openings").and_then(Value::as_array_mut) {
         openings.retain(|o| o.get("host").and_then(Value::as_str).is_some_and(|h| hosts.contains(h)));
     }
-    let near_wall = |q: Vec2| {
-        kept.iter().any(|&(a, b, t)| {
+    let near = |q: Vec2, walls: &[(Vec2, Vec2, f64)]| {
+        walls.iter().any(|&(a, b, t)| {
             let d = b - a;
             let len = d.len();
             let u = if len > 0.0 { (((q.x - a.x) * d.x + (q.y - a.y) * d.y) / (len * len)).clamp(0.0, 1.0) } else { 0.0 };
@@ -111,7 +116,13 @@ fn keep_selected(reply: &mut Value, selected: &BTreeSet<String>) {
     if let Some(rooms) = m.get_mut("rooms").and_then(Value::as_array_mut) {
         rooms.retain(|r| {
             let poly: Vec<Vec2> = r.get("polygon").and_then(Value::as_array).map_or_else(Vec::new, |p| p.iter().filter_map(xy).collect());
-            !poly.is_empty() && poly.iter().zip(poly.iter().cycle().skip(1)).all(|(a, b)| near_wall((*a + *b) * 0.5))
+            if poly.is_empty() {
+                return false;
+            }
+            poly.iter().zip(poly.iter().cycle().skip(1)).all(|(a, b)| {
+                let mid = (*a + *b) * 0.5;
+                if near(mid, &all_walls) { near(mid, &kept) } else { true }
+            })
         });
     }
 }
