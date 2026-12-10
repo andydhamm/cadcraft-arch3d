@@ -238,14 +238,23 @@ impl OpeningEditM {
         match field {
             Field::Width => {
                 let width = value.trim().parse::<f64>().map_err(|_| bad("opening.edit", "`width` must be a number"))?;
+                if !width.is_finite() {
+                    return Err(bad("opening.edit", "`width` must be finite"));
+                }
                 params.insert("width".to_string(), json!(width));
             }
             Field::Height => {
                 let height = value.trim().parse::<f64>().map_err(|_| bad("opening.edit", "`height` must be a number"))?;
+                if !height.is_finite() {
+                    return Err(bad("opening.edit", "`height` must be finite"));
+                }
                 params.insert("height".to_string(), json!(height));
             }
             Field::Sill => {
                 let sill = value.trim().parse::<f64>().map_err(|_| bad("opening.edit", "`sill` must be a number"))?;
+                if !sill.is_finite() {
+                    return Err(bad("opening.edit", "`sill` must be finite"));
+                }
                 params.insert("sill".to_string(), json!(sill));
             }
             Field::Swing => {
@@ -298,17 +307,17 @@ impl Interactive for OpeningEditM {
             return Prompt::new(message, Accept::TEXT).default(default);
         }
         if let Some(id) = self.target {
-            let labels = ["Width", "Height", "Sill", "Swing", "Style", "Grille"];
-            let mut prompt = Prompt::new(format!("Edit opening {}:", opening_label(id)), Accept::POINT).kw(&labels);
-            if let Ok(d) = s.doc() {
-                let opening = d.arch.opening(id).cloned().unwrap_or_else(Opening::default);
-                if opening.kind == cadcraft_doc::arch::OpeningKind::Window {
-                    prompt = prompt.kw(&["Width", "Height", "Sill", "Swing", "Style", "Grille"]);
-                } else {
-                    prompt = prompt.kw(&["Width", "Height", "Sill", "Swing", "Style"]);
-                }
-            }
-            return prompt;
+            let message = format!("Edit opening {}:", opening_label(id));
+            let is_window = match s.doc().ok().and_then(|d| d.arch.opening(id)) {
+                None => true,
+                Some(o) => o.kind == OpeningKind::Window,
+            };
+            let keywords: Vec<&'static str> = if is_window {
+                vec!["Width", "Height", "Sill", "Swing", "Style", "Grille"]
+            } else {
+                vec!["Width", "Height", "Sill", "Swing", "Style"]
+            };
+            return Prompt::new(message, Accept::POINT).kw(&keywords);
         }
         Prompt::new("Select an opening:", Accept::POINT)
     }
@@ -384,6 +393,7 @@ pub fn specs() -> Vec<CommandSpec> {
 mod tests {
     use super::*;
     use crate::EngineError;
+    use crate::prompt::Input;
     use serde_json::json;
 
     fn with_wall() -> Session {
@@ -610,5 +620,232 @@ mod tests {
         let rev = r["revision"].as_u64().expect("revision should be a number");
         let d = s.doc().unwrap();
         assert_eq!(rev, d.arch_revision, "revision in response should match doc revision");
+    }
+
+    /// A door (non‑window) must not offer the `Grille` field; only windows do.
+    #[test]
+    fn edit_opening_door_prompt_has_no_grille() {
+        let mut s = with_door();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        let prompt = s.current_prompt().unwrap();
+        assert_eq!(prompt.message, "Edit opening o0:");
+        assert!(prompt.keywords.contains(&"Width".to_string()));
+        assert!(prompt.keywords.contains(&"Style".to_string()));
+        assert!(!prompt.keywords.contains(&"Grille".to_string()), "a door prompt must not offer Grille");
+        let mut w = with_window();
+        w.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        w.start("opening.edit").unwrap();
+        assert!(w.current_prompt().unwrap().keywords.contains(&"Grille".to_string()), "a window prompt must offer Grille");
+    }
+
+    /// More than one opening in the selection means the tool falls back to
+    /// asking for a click instead of auto‑starting.
+    #[test]
+    fn edit_opening_two_openings_asks_for_pick() {
+        let mut s = with_door();
+        let _ = s.execute("window", &json!({"wall": "w0", "offset": 7.0, "width": 1.0, "height": 1.0})).unwrap();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0)), cadcraft_doc::arch::opening_handle(ArchId(1))]);
+        s.start("opening.edit").unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Select an opening:");
+    }
+
+    /// With nothing selected, a plan click on an opening starts the tool on it.
+    #[test]
+    fn edit_opening_point_pick_selects_opening() {
+        let mut s = with_door();
+        s.start("opening.edit").unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Select an opening:");
+        // The door's centre is at offset = 3.0 on wall w0 ((0,0) -> (10,0)).
+        s.input(Input::Point(cadcraft_geom::Vec2::new(3.0, 0.0)));
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
+        assert!(s.current_prompt().unwrap().keywords.contains(&"Width".to_string()));
+        assert!(!s.current_prompt().unwrap().keywords.contains(&"Grille".to_string()), "picking a door must not offer Grille");
+    }
+
+    /// A raw pick of an opening's handle also starts the tool on it.
+    #[test]
+    fn edit_opening_pick_handle_starts_on_opening() {
+        let mut s = with_door();
+        s.start("opening.edit").unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Select an opening:");
+        s.input(Input::Pick(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]));
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
+    }
+
+    /// Typing a value applies it at once and Enter ends the tool.
+    #[test]
+    fn edit_opening_text_applies_and_enter_ends() {
+        let mut s = with_window();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.input(Input::Keyword("Width".to_string()));
+        s.input(Input::Text("1.0".to_string()));
+        s.input(Input::Enter);
+        let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert!((opening.width - 1.0).abs() < 1e-9, "width {} != 1.0", opening.width);
+        assert!(s.current_prompt().is_none(), "Enter must end the tool");
+    }
+
+    /// The tool's edit is one undo step that restores the original width.
+    #[test]
+    fn edit_opening_tool_round_trip_width() {
+        let mut s = with_window();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.input(Input::Keyword("Width".to_string()));
+        s.input(Input::Text("1.5".to_string()));
+        s.input(Input::Enter);
+        let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert!((opening.width - 1.5).abs() < 1e-9, "width {} != 1.5", opening.width);
+        assert_eq!(s.undo().unwrap(), Some("Edit Opening".to_string()));
+        let restored = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert!((restored.width - 1.2).abs() < 1e-9, "width after undo {} != 1.2", restored.width);
+    }
+
+    /// Cancelling before typing a value leaves the model untouched.
+    #[test]
+    fn edit_opening_cancel_without_typing_leaves_nothing() {
+        let mut s = with_window();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        let before = s.doc().unwrap().arch.opening(ArchId(0)).unwrap().clone();
+        s.start("opening.edit").unwrap();
+        s.input(Input::Keyword("Width".to_string()));
+        s.input(Input::Cancel);
+        assert!(s.current_prompt().is_none(), "Cancel must end the tool");
+        let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert_eq!(opening.width, before.width);
+        assert_eq!(opening.height, before.height);
+        assert_eq!(opening.sill, before.sill);
+        assert_eq!(opening.style, before.style);
+        assert_eq!(opening.kind, before.kind);
+    }
+
+    /// A NaN value typed into a numeric field is refused and changes nothing.
+    #[test]
+    fn edit_opening_nan_width_is_refused() {
+        let mut s = with_window();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        let _ = s.input(Input::Keyword("Width".to_string()));
+        let _ = s.input(Input::Text("NaN".to_string()));
+        let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert!((opening.width - 1.2).abs() < 1e-9, "NaN width should not change width");
+    }
+
+    /// A non‑finite height is refused and changes nothing.
+    #[test]
+    fn edit_opening_inf_height_is_refused() {
+        let mut s = with_window();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        let _ = s.input(Input::Keyword("Height".to_string()));
+        let _ = s.input(Input::Text("inf".to_string()));
+        let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert!((opening.height - 1.2).abs() < 1e-9, "inf height should not change height");
+    }
+
+    /// A huge value is refused by the command's placement limits and changes nothing.
+    #[test]
+    fn edit_opening_huge_width_is_refused() {
+        let mut s = with_window();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        let _ = s.input(Input::Keyword("Width".to_string()));
+        let _ = s.input(Input::Text("99999999999999999999.0".to_string()));
+        let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert!((opening.width - 1.2).abs() < 1e-9, "huge width should not change width");
+    }
+
+    /// A keyword that is not a known field is ignored and the tool stays at its prompt.
+    #[test]
+    fn edit_opening_unknown_keyword_is_ignored() {
+        let mut s = with_window();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.input(Input::Keyword("nonsense".to_string()));
+        let prompt = s.current_prompt().unwrap();
+        assert_eq!(prompt.message, "Edit opening o0:");
+        assert!(prompt.keywords.contains(&"Width".to_string()));
+    }
+
+    /// The Swing field edits a door's swing, Enter ends the tool, and undo restores the
+    /// exact previous swing value.
+    #[test]
+    fn edit_opening_door_swings_round_trip() {
+        let mut s = with_door();
+        let before = s.doc().unwrap().arch.opening(ArchId(0)).unwrap().swing;
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.input(Input::Keyword("Swing".to_string()));
+        s.input(Input::Text("out".to_string()));
+        s.input(Input::Enter);
+        let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert!(matches!(opening.swing, Swing::Out), "swing should be out");
+        assert!(s.current_prompt().is_none(), "Enter must end the tool");
+        assert_eq!(s.undo().unwrap(), Some("Edit Opening".to_string()));
+        let restored = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert_eq!(restored.swing, before, "undo should restore the previous swing");
+    }
+
+    /// The window-only Grille field applies a grille and Enter ends the tool; undo restores
+    /// the previous grille.
+    #[test]
+    fn edit_opening_window_grille_round_trip() {
+        let mut s = with_window();
+        let before = s.doc().unwrap().arch.opening(ArchId(0)).unwrap().grille.clone();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.input(Input::Keyword("Grille".to_string()));
+        s.input(Input::Text("{\"across\":2,\"down\":2,\"part\":\"top\"}".to_string()));
+        s.input(Input::Enter);
+        let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert!(opening.grille.is_some(), "grille should be set");
+        let g = opening.grille.as_ref().unwrap();
+        assert_eq!(g.across, 2);
+        assert_eq!(g.down, 2);
+        assert_eq!(g.top_only, true);
+        assert!(s.current_prompt().is_none(), "Enter must end the tool");
+        assert_eq!(s.undo().unwrap(), Some("Edit Opening".to_string()));
+        let restored = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert_eq!(restored.grille, before, "undo should restore the previous grille");
+    }
+
+    /// Typing an empty value for a numeric field applies the field's current value (a
+    /// no-op), Enter ends the tool, and nothing is changed.
+    #[test]
+    fn edit_opening_empty_text_applies_current_value() {
+        let mut s = with_window();
+        let before = s.doc().unwrap().arch.opening(ArchId(0)).unwrap().clone();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.input(Input::Keyword("Width".to_string()));
+        s.input(Input::Text("".to_string()));
+        s.input(Input::Enter);
+        let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert_eq!(opening.width, before.width, "empty width should keep the current width");
+        assert_eq!(opening.height, before.height);
+        assert_eq!(opening.sill, before.sill);
+        assert_eq!(opening.style, before.style);
+        assert_eq!(opening.kind, before.kind);
+        assert_eq!(opening.style, before.style);
+        assert!(s.current_prompt().is_none(), "Enter must end the tool");
+    }
+
+    /// A huge height is refused by the placement limits and changes nothing (mirrors the
+    /// existing `edit_opening_huge_width_is_refused`).
+    #[test]
+    fn edit_opening_huge_height_is_refused() {
+        let mut s = with_window();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        let before = s.doc().unwrap().arch.opening(ArchId(0)).unwrap().clone();
+        s.start("opening.edit").unwrap();
+        s.input(Input::Keyword("Height".to_string()));
+        s.input(Input::Text("99999999999999999999.0".to_string()));
+        let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert!((opening.height - before.height).abs() < 1e-9, "huge height should not change height");
+        assert_eq!(opening.width, before.width);
+        assert_eq!(opening.sill, before.sill);
+        assert_eq!(opening.style, before.style);
     }
 }
