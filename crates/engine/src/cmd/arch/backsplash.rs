@@ -725,4 +725,84 @@ mod tests {
         assert!(s.doc().unwrap().arch.backsplashes.is_empty());
         assert!(!s.doc().unwrap().arch.paints.contains_key("backsplash/bs0"));
     }
+
+    #[test]
+    fn backsplash_tool_enter_at_height_prompt_uses_default() {
+        let mut s = kitchen();
+        s.start("backsplash").unwrap();
+        click(&mut s, 1.5, 0.3);
+        s.input(Input::Keyword("Height".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        s.input(Input::Enter).unwrap();
+        let v = inspect(&mut s);
+        assert!(near(&v["backsplashes"][0]["height"], Backsplash::default().height));
+    }
+
+    #[test]
+    fn backsplash_tool_keywords_are_case_insensitive() {
+        let mut s = kitchen();
+        s.start("backsplash").unwrap();
+        click(&mut s, 1.5, 0.3);
+        s.input(Input::Keyword("height".into())).unwrap();
+        s.input(Input::Text("0.3".into())).unwrap();
+        s.input(Input::Keyword("material".into())).unwrap();
+        s.input(Input::Text("siding".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let v = inspect(&mut s);
+        assert!(near(&v["backsplashes"][0]["height"], 0.3));
+        assert_eq!(v["backsplashes"][0]["material"], "item:siding");
+    }
+
+    #[test]
+    fn backsplash_tool_second_click_wins() {
+        let mut s = kitchen();
+        s.start("backsplash").unwrap();
+        click(&mut s, 0.9, 0.3);
+        click(&mut s, 2.1, 0.3);
+        s.input(Input::Enter).unwrap();
+        let v = inspect(&mut s);
+        assert_eq!(v["backsplashes"][0]["counter"], "cb2");
+    }
+
+    #[test]
+    fn backsplash_tool_invalid_material_reprompts() {
+        let mut s = kitchen();
+        s.start("backsplash").unwrap();
+        click(&mut s, 1.5, 0.3);
+        s.input(Input::Keyword("Material".into())).unwrap();
+        let _ = s.input(Input::Text("not a material".into()));
+        assert!(message(&s).contains("material"), "an invalid material asks again");
+        s.input(Input::Text("siding".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let v = inspect(&mut s);
+        assert_eq!(v["backsplashes"][0]["material"], "item:siding");
+    }
+
+    #[test]
+    fn backsplash_tool_does_not_affect_wall_backsplashes() {
+        let mut s = kitchen();
+        s.execute("backsplash", &json!({ "wall": "w0", "height": 0.3 })).unwrap();
+        s.start("backsplash").unwrap();
+        click(&mut s, 1.5, 0.3);
+        s.input(Input::Enter).unwrap();
+        let v = inspect(&mut s);
+        let rows = v["backsplashes"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["wall"], "w0");
+        assert_eq!(rows[1]["counter"], "cb0");
+    }
+
+    #[test]
+    fn backsplash_tool_detached_counter_with_keywords() {
+        let mut s = kitchen();
+        s.execute("countertop.detach", &json!({ "run": "cb0" })).unwrap();
+        s.start("backsplash").unwrap();
+        click(&mut s, 1.5, 0.3);
+        s.input(Input::Keyword("Height".into())).unwrap();
+        s.input(Input::Text("0.6".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let v = inspect(&mut s);
+        assert_eq!(v["backsplashes"][0]["counter"], "ct0");
+        assert!(near(&v["backsplashes"][0]["height"], 0.6));
+    }
 }
