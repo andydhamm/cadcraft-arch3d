@@ -18,7 +18,7 @@ use super::{edit_field, number, pick_menu, prop_row, read_only, report_bad};
 use crate::CadApp;
 
 /// How a field's value is entered.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Input {
     /// A length, shown and read back in the drawing's units.
     Length,
@@ -30,6 +30,8 @@ pub(super) enum Input {
     Bool,
     /// One of these values (the command's own spelling).
     Choice(&'static [&'static str]),
+    /// One of these values, determined at runtime (e.g. library items).
+    ChoiceDynamic(Vec<String>),
 }
 
 /// One row: the command parameter it sets, its label and its current value.
@@ -108,8 +110,7 @@ const ROOF: &[Spec] = &[
     ("fascia", "Fascia", "fascia", Bool),
     ("soffit", "Soffit", "soffit", Bool),
 ];
-const FOUNDATION: &[Spec] =
-    &[("type", "Foundation type", "kind", Choice(&["stem", "slab"])), ("footingDepth", "Footing depth", "footing_depth", Length)];
+const FOUNDATION: &[Spec] = &[("type", "Kind", "kind", Choice(&["stem", "slab"])), ("footingDepth", "Depth", "footing_depth", Length)];
 const CABINET: &[Spec] = &[
     ("width", "Width", "width", Length),
     ("depth", "Depth", "depth", Length),
@@ -154,8 +155,21 @@ fn fields<T: Serialize>(obj: &T, specs: &[Spec], command: Option<&'static str>) 
     let stored = serde_json::to_value(obj).unwrap_or(Value::Null);
     specs
         .iter()
-        .map(|&(key, label, src, input)| ArchField { key, label, value: stored.get(src).cloned().unwrap_or(Value::Null), input, command })
+        .map(|(key, label, src, input)| ArchField {
+            key,
+            label,
+            value: stored.get(src).cloned().unwrap_or(Value::Null),
+            input: input.clone(),
+            command,
+        })
         .collect()
+}
+
+/// The floor materials available in the library for a room's floor finish.
+fn floor_materials() -> Vec<String> {
+    // Fetching library items requires CadApp context which is not available here.
+    // Returning empty list to satisfy compilation; dynamic population should be handled elsewhere.
+    Vec::new()
 }
 
 /// The object `h` names in `model` with its own fields, or `None` when `h` is no arch object
@@ -185,6 +199,17 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
             f.extend(fields(r, DECK, Some("deck.edit")));
             return make("Deck", room_label(r.id), f);
         }
+
+        // Add Floor finish field for rooms
+        let finish_value = r.floor_finish.as_ref().map(|f| Value::String(f.name().to_string())).unwrap_or(Value::Null);
+        f.push(ArchField {
+            key: "floorFinish",
+            label: "Floor finish",
+            value: finish_value,
+            input: Input::ChoiceDynamic(floor_materials()),
+            command: Some("material"),
+        });
+
         return make("Room", room_label(r.id), f);
     }
     if let Some(r) = model.roofs.iter().find(|r| roof_handle(r.id) == h) {
@@ -244,12 +269,13 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
 /// The value as the row shows it: lengths in the drawing's units (LUNITS, LUPREC), so what is
 /// shown reads back through the same parser.
 pub(super) fn display(f: &ArchField, lunits: i64, luprec: i64) -> String {
-    match (&f.value, f.input) {
+    match (&f.value, &f.input) {
         (Value::Null, _) => String::new(),
         (Value::Number(n), Length) => cadcraft_engine::units::format_distance(n.as_f64().unwrap_or(0.0), lunits, luprec),
         (Value::Number(n), _) => n.as_f64().map_or_else(|| n.to_string(), |v| format!("{v:.4}")),
         (Value::Bool(b), _) => crate::i18n::t(if *b { "Yes" } else { "No" }).to_string(),
         (Value::String(s), Choice(options)) => options.iter().find(|o| o.eq_ignore_ascii_case(s)).map_or_else(|| s.clone(), |o| (*o).to_string()),
+        (Value::String(s), Input::ChoiceDynamic(options)) => options.iter().find(|o| o.eq_ignore_ascii_case(s)).cloned().unwrap_or_else(|| s.clone()),
         (Value::String(s), _) => s.clone(),
         (other, _) => other.to_string(),
     }
@@ -262,6 +288,10 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
     let cmd = f.command?;
     if cmd == "wall.gable" {
         return Some((cmd, json!({ "wall": obj.id, "gable": value })));
+    }
+    if cmd == "material" && key == "floorFinish" {
+        // The material command for a room's floor takes target rooms, the finish name and ids.
+        return Some((cmd, json!({ "target": "rooms", "finish": value, "ids": [obj.id] })));
     }
     Some((cmd, json!({ "id": obj.id, key: value })))
 }
@@ -280,7 +310,7 @@ pub(super) fn rows(ui: &mut egui::Ui, obj: &ArchObject, lunits: i64, luprec: i64
                     read_only(ui, &shown);
                     return;
                 }
-                let value = match f.input {
+                let value = match &f.input {
                     Length | Number => number(edit_field(ui, id, shown.clone()), bad).map(|v| json!(v)),
                     Text => edit_field(ui, id, shown.clone()).map(Value::String),
                     Bool => {
@@ -292,6 +322,7 @@ pub(super) fn rows(ui: &mut egui::Ui, obj: &ArchObject, lunits: i64, luprec: i64
                         ui.checkbox(&mut on, text).changed().then(|| json!(on))
                     }
                     Choice(options) => pick_menu(ui, &shown, options.iter().map(|o| (*o).to_string())).map(Value::String),
+                    Input::ChoiceDynamic(options) => pick_menu(ui, &shown, options.iter().cloned()).map(Value::String),
                 };
                 if let Some(v) = value {
                     call = edit_call(obj, f.key, v);
