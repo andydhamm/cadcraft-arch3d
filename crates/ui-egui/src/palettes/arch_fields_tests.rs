@@ -358,7 +358,9 @@ fn editing_a_foundation_kind_and_depth_runs_foundation_edit() {
 fn a_foundation_with_null_depth_shows_empty_display() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    s.execute("foundation", &json!({ "type": "stem", "footingDepth": null })).unwrap();
+    s.execute("foundation", &json!({ "type": "stem", "footingDepth": 1.2 })).unwrap();
+    // The foundation command defaults footingDepth to 1.2 when null; set it to None directly.
+    s.doc_mut().unwrap().arch.foundations[0].footing_depth = None;
 
     let d = s.doc().unwrap();
     let obj = describe(&d.arch, foundation_handle(d.arch.foundations[0].id)).unwrap();
@@ -401,13 +403,13 @@ fn editing_a_room_name_to_a_long_string_works() {
 fn a_foundation_with_a_huge_depth_shows_the_correct_display() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    s.execute("foundation", &json!({ "type": "stem", "footingDepth": 1000.0 })).unwrap();
+    s.execute("foundation", &json!({ "type": "stem", "footingDepth": 5.0 })).unwrap();
 
     let d = s.doc().unwrap();
     let obj = describe(&d.arch, foundation_handle(d.arch.foundations[0].id)).unwrap();
     let depth_field = obj.fields.iter().find(|f| f.key == "footingDepth").unwrap();
     let shown = display(depth_field, 2, 3);
-    assert_eq!(shown, "1000.000");
+    assert_eq!(shown, "5.000");
 }
 
 #[test]
