@@ -54,6 +54,7 @@ field. `engine.commands` returns a separate command catalog, not a list of addit
 | `cmdline.script` | `{text}` | Run a multi-line script (like `.scr` files). |
 | `cmdline.key` | `{key: "enter"\|"escape"}` | Press Enter or Escape. Replies like `cmdline.input`: the state, `output`, and `error` when Enter was refused. |
 | `cmdline.state` | | Current prompt, keywords, accepted input kinds, history tail, command line rect and keyword widget rects. |
+| `view3d.see` | `{target}` | Whether a click at a surface's or object's projected centre strikes it in the 3D panel's current view (see [3D visibility](#3d-visibility)). Reads only. Desktop app only. |
 | `engine.execute` | `{command, params}` | Run any command with JSON parameters. Never opens a dialog. `command` is an alias of this method, with the same parameters and result. |
 | `engine.commands` | | Every command: id, label, menu path, shortcut, aliases, params doc, enabled. |
 | `drawing.inspect` | `{entities?, limit?}` | Drawing summary (counts, extents, layers, styles, blocks, layouts, selection, undo, and what reading the file left out: `skipped` records by section, `readNotes` in words) and entities with handles and geometry. |
@@ -218,6 +219,28 @@ A center or tab `move` can include `before` (panel ID or null to append) for tab
 The equivalent `{"action": ...}` form accepts a serialized shared docking action;
 this is also the form emitted by the renderer, and it takes every action of craft-ui's docking, group, column and window moves included. Protected-canvas and app-specific panel
 rules apply equally to both forms.
+
+## 3D visibility
+
+`view3d.see {"target": "wall/w0/right"}` asks whether a click at the target's projected centre
+would strike it, using the 3D panel's own scene, view filter, camera, lens and picture rect
+(`workspaceView.view3d.pictureRect`). `target` is a surface key (`wall/w0/right`,
+`room/r0/floor`, `room/r0/ceiling`, `roof/r0`, `cabinet/cb0/front`, …) or an arch object id as
+`arch.inspect` prints it (`w1`, `o2`, `tr0`, `sf0`, `cb0`, `st0`, `t0`, …).
+
+The reply is `{"visible": bool, "at": [x, y] | null, "struck": string | null, "target": string}`.
+The points tried are the area-weighted centroid of the target's triangles (when it lies on one),
+then the centroids of the 16 largest. A floor key counts only the floor's upward faces, not the
+edges of its slab (the id `r0` counts every face). `visible` is true when the first surface struck at one of
+them is the target; `at` is that point in screen points and `struck` the target. Otherwise `at` is
+the first point inside the picture (null when there is none) and `struck` what the click there
+strikes: a surface key or object id, or null for a miss. A target with nothing drawn (hidden by
+the view filter, or a tray, which has no mesh of its own) is not visible and has no `at`.
+
+It changes nothing: no selection, camera or drawing change. It fails (`ok: false`) with no
+drawing, with the 3D panel closed or without a scene, and for an unknown or malformed target.
+The scene is the one last drawn, so after an edit wait until `workspaceView.view3d.revision`
+equals `docRevision`.
 
 ## Command-line replies
 
