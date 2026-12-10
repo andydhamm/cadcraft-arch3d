@@ -6,13 +6,18 @@ struct Backdrop {
     top: vec4<f32>,      // sRGB 0..255
     bottom: vec4<f32>,   // sRGB 0..255
     size: vec4<f32>,     // target w, h, image w, h
-    kind: vec4<u32>,     // 0 colour, 1 gradient, 2 flat image, 3 equirect image
+    kind: vec4<u32>,     // 0 colour, 1 gradient, 2 flat image, 3 equirect image, 4 environment, 5 sky and ground
 };
 
 @group(0) @binding(0) var<uniform> u: Backdrop;
 @group(0) @binding(1) var img: texture_2d<f32>;
 
 const PI: f32 = 3.14159265358979;
+
+// The default sky and ground (kind 5), sRGB 0..255.
+const SKY_ZENITH: vec3<f32> = vec3<f32>(104.0, 152.0, 214.0);
+const SKY_HORIZON: vec3<f32> = vec3<f32>(196.0, 218.0, 242.0);
+const GROUND: vec3<f32> = vec3<f32>(128.0, 125.0, 120.0);
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -77,7 +82,14 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let nits = sample_img(vec2<f32>(uu, vv), true) / 255.0;
         return vec4<f32>(tone_map_rgb(nits * u.bottom.x, u.kind.y), 1.0);
     }
-    if (k == 1u) {
+    if (k == 5u) {
+        // size.z is the horizon's row in pixels: sky above it, lighter toward it, ground below.
+        if (frag.y < u.size.z) {
+            c = mix(SKY_ZENITH, SKY_HORIZON, clamp(frag.y / u.size.z, 0.0, 1.0));
+        } else {
+            c = GROUND;
+        }
+    } else if (k == 1u) {
         let t = frag.y / u.size.y;
         c = round(mix(u.top.rgb, u.bottom.rgb, t));
     } else if (k == 2u) {
