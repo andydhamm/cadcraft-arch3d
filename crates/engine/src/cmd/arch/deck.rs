@@ -39,6 +39,10 @@ const DEFAULT_DECK_HEIGHT: f64 = 0.9;
 /// Maximum accepted deck height (metres).
 const MAX_DECK_HEIGHT: f64 = 10.0;
 
+/// Distance (metres) within which a click on the ring's first point closes the
+/// outline, like the wall tool's close run.
+const CLOSE_DISTANCE: f64 = 0.3;
+
 /// Command specs for the deck module.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -344,17 +348,15 @@ impl Interactive for DeckM {
             _ => false,
         };
         if closes {
-            // Fewer than 3 points: re-prompt instead of erroring (never a model change).
-            if self.pts.len() < 3 {
-                return Ok(Step::Continue);
-            }
-            let params = self.build_params();
-            return s.execute("deck", &params).map(|_| Step::Done);
+            return self.close_run(s);
         }
         match i {
             Input::Point(pt) => {
                 if !pt.is_finite() {
                     return Ok(Step::Continue);
+                }
+                if self.is_near_first_point(pt) {
+                    return self.close_run(s);
                 }
                 self.pts.push(pt);
                 self.base = Some(pt);
@@ -367,6 +369,39 @@ impl Interactive for DeckM {
 }
 
 impl DeckM {
+    /// Whether `pt` is within `CLOSE_DISTANCE` of the ring's first point, with at
+    /// least three points placed so the ring can actually close.
+    fn is_near_first_point(&self, pt: Vec2) -> bool {
+        if self.pts.len() < 3 {
+            return false;
+        }
+        pt.dist(self.pts[0]) <= CLOSE_DISTANCE
+    }
+
+    /// Close the outline (appending the first point so the ring is explicitly
+    /// closed) and run the `deck` command. The machine ends on success and stays
+    /// alive at its last point if the command refuses the ring.
+    fn close_run(&mut self, s: &mut Session) -> Result<Step> {
+        if self.pts.len() < 3 {
+            return Ok(Step::Continue);
+        }
+        let first = self.pts[0];
+        let last = self.pts.last();
+        if last.map(|p| p.near(first, 1e-6)).unwrap_or(false) {
+            // Already explicitly closed; run as-is.
+        } else {
+            self.pts.push(first);
+        }
+        let params = self.build_params();
+        match s.execute("deck", &params) {
+            Ok(_) => Ok(Step::Done),
+            Err(_) => {
+                self.pts.pop();
+                Ok(Step::Continue)
+            }
+        }
+    }
+
     /// Build the JSON parameter object the JSON `deck` command accepts. Only the
     /// fields the interactive form set (points) are emitted.
     fn build_params(&self) -> Value {
@@ -642,5 +677,55 @@ mod tests {
         assert_eq!(r["deckHeight"], json!(0.001));
         let r = s.execute("deck.edit", &json!({"id": "r0", "height": 9.999})).unwrap();
         assert_eq!(r["deckHeight"], json!(9.999));
+    }
+
+    #[test]
+    fn deck_tool_closes_on_a_click_on_its_first_point() {
+        let mut s = new_session();
+        s.start("deck").unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 13.2))).unwrap();
+        s.input(Input::Point(Vec2::new(14.0, 13.2))).unwrap();
+        s.input(Input::Point(Vec2::new(14.0, 16.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 16.0))).unwrap();
+        // A click back on the first point closes the ring and makes the deck.
+        s.input(Input::Point(Vec2::new(10.0, 13.2))).unwrap();
+        assert!(s.running.is_none(), "click on the first point should finish the deck run");
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.rooms.len(), 1);
+        assert_eq!(d.arch.rooms[0].room_type, RoomType::Deck);
+        assert_eq!(d.arch.rooms[0].deck_height, Some(DEFAULT_DECK_HEIGHT));
+    }
+
+    #[test]
+    fn deck_tool_enter_closes_three_or_more_points() {
+        let mut s = new_session();
+        s.start("deck").unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 13.2))).unwrap();
+        s.input(Input::Point(Vec2::new(14.0, 13.2))).unwrap();
+        s.input(Input::Point(Vec2::new(14.0, 16.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 16.0))).unwrap();
+        // Enter closes the ring (first point appended) and makes the deck.
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none(), "Enter should finish the deck run");
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.rooms.len(), 1);
+        assert_eq!(d.arch.rooms[0].room_type, RoomType::Deck);
+        assert_eq!(d.arch.rooms[0].deck_height, Some(DEFAULT_DECK_HEIGHT));
+    }
+
+    #[test]
+    fn deck_tool_close_keyword_still_works() {
+        let mut s = new_session();
+        s.start("deck").unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 13.2))).unwrap();
+        s.input(Input::Point(Vec2::new(14.0, 13.2))).unwrap();
+        s.input(Input::Point(Vec2::new(14.0, 16.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 16.0))).unwrap();
+        // The Close keyword closes the ring and makes the deck.
+        s.input(Input::Keyword("Close".to_string())).unwrap();
+        assert!(s.running.is_none(), "Close should finish the deck run");
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.rooms.len(), 1);
+        assert_eq!(d.arch.rooms[0].room_type, RoomType::Deck);
     }
 }
