@@ -118,7 +118,7 @@ impl Interactive for PlantM {
             }
             Input::Text(txt) => {
                 if self.height_pending {
-                    return self.parse_height(s, txt);
+                    return self.parse_height(s, &txt);
                 }
                 let t = txt.trim();
                 if t.is_empty() {
@@ -170,7 +170,7 @@ impl PlantM {
 
     /// The species whose name matches `text` (case-insensitive), if any.
     fn species_for(&self, s: &Session, text: &str) -> Option<String> {
-        self.species_list(s).into_iter().find(|name| name.eq_ignore_ascii_case(text)).cloned()
+        self.species_list(s).into_iter().find(|name| name.eq_ignore_ascii_case(text))
     }
 
     /// The selected species' mature height (the `plantedHeight` upper bound).
