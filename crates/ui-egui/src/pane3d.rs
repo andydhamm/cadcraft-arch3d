@@ -310,8 +310,8 @@ pub struct Pane3d {
     pub auto_fit: bool,
     /// The rectangle the pane last drew into, in points.
     last_rect: Option<egui::Rect>,
-    /// How many rows of controls the pane drew last frame (0 when it drew none).
-    control_rows: usize,
+    /// Label and rect of each control drawn above the picture last frame.
+    controls: Vec<(String, egui::Rect)>,
     /// Night: no sun, only the fixture lights.
     pub night: bool,
     /// The sun's date, `YYYY-MM-DD`.
@@ -493,7 +493,7 @@ impl Pane3d {
             framed: false,
             auto_fit: true,
             last_rect: None,
-            control_rows: 0,
+            controls: Vec::new(),
             night: false,
             sun_date: "2026-06-21".into(),
             sun_time: "15:00".into(),
@@ -672,7 +672,18 @@ impl Pane3d {
 
     /// How many rows of controls the pane drew last frame.
     pub fn control_rows(&self) -> usize {
-        self.control_rows
+        let rects: Vec<egui::Rect> = self.controls.iter().map(|(_, rect)| *rect).collect();
+        crate::workspaces::control_rows_from_rects(&rects)
+    }
+
+    /// Label and rect of each control drawn above the picture last frame (`None` before the first draw).
+    pub fn controls(&self) -> Option<Vec<(String, egui::Rect)>> {
+        self.last_rect.map(|_| self.controls.clone())
+    }
+
+    /// Record a control drawn above the picture under its visible label.
+    fn note_control(&mut self, label: &str, response: &egui::Response) {
+        self.controls.push((label.to_owned(), response.rect));
     }
 
     /// The rectangle the pane last drew into, in points (`None` before the first draw).
@@ -1326,21 +1337,43 @@ pub fn apply_look(pane: &mut Pane3d, session: &mut cadcraft_engine::Session) -> 
     count
 }
 
+/// The saved-camera picker (nothing until a camera is saved). It ends the second row and takes the
+/// width left there, so a long camera name is cut short instead of pushing the row off the panel.
+fn camera_picker(ui: &mut egui::Ui, pane: &mut Pane3d) {
+    if pane.saved_cameras.is_empty() {
+        return;
+    }
+    let current = pane.loaded_camera.as_ref().map(|cam| cam.name.clone()).or_else(|| pane.saved_cameras.first().cloned()).unwrap_or_default();
+    let mut selected = current.clone();
+    let caption = crate::i18n::t("Camera");
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let caption_width = ui.painter().layout_no_wrap(caption.to_owned(), font, ui.visuals().text_color()).size().x;
+    let width = (ui.available_width() - caption_width - ui.spacing().item_spacing.x).clamp(40.0, 150.0);
+    // egui cuts the name off at the space available, not at the combo's width, so bound the space.
+    let combo = ui
+        .scope(|ui| {
+            ui.set_max_width(width);
+            let combo = egui::ComboBox::from_id_salt("saved-camera").width(width).truncate().selected_text(selected.clone());
+            combo
+                .show_ui(ui, |ui| {
+                    for name in &pane.saved_cameras {
+                        if ui.selectable_value(&mut selected, name.clone(), name.clone()).clicked() && selected != current {
+                            pane.look_cmds.push(("camera", serde_json::json!({ "use": selected })));
+                        }
+                    }
+                })
+                .response
+        })
+        .inner;
+    let label = ui.label(caption);
+    let response = combo.labelled_by(label.id).union(label);
+    pane.note_control(caption, &response);
+}
+
 /// The camera and look controls that stay in view: Reset camera, Floor overview, Cutaway and Sky.
 fn quick_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
-    if !pane.saved_cameras.is_empty() {
-        let current = pane.loaded_camera.as_ref().map(|cam| cam.name.clone()).or_else(|| pane.saved_cameras.first().cloned()).unwrap_or_default();
-        let mut selected = current.clone();
-        egui::ComboBox::from_label(crate::i18n::t("Camera")).width(150.0).selected_text(selected.clone()).show_ui(ui, |ui| {
-            for name in &pane.saved_cameras {
-                if ui.selectable_value(&mut selected, name.clone(), name.clone()).clicked() && selected != current {
-                    pane.look_cmds.push(("camera", serde_json::json!({ "use": selected })));
-                }
-            }
-        });
-    }
-
     let reset = ui.add_enabled(pane.loaded_camera.is_some(), egui::Button::new(crate::i18n::t("Reset camera")));
+    pane.note_control(crate::i18n::t("Reset camera"), &reset);
     if reset.clicked() {
         pane.set_auto_fit(false);
         if let Some(name) = pane.loaded_camera.as_ref().map(|cam| cam.name.clone()) {
@@ -1349,6 +1382,7 @@ fn quick_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
     }
 
     let overview = ui.button(crate::i18n::t("Floor overview"));
+    pane.note_control(crate::i18n::t("Floor overview"), &overview);
     if overview.clicked() {
         let level = pane.plan_level.unwrap_or(0) as i64;
         pane.look_cmds.push((
@@ -1358,13 +1392,17 @@ fn quick_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
     }
 
     let mut cutaway = pane.view.look.cutaway;
-    if ui.checkbox(&mut cutaway, crate::i18n::t("Cutaway")).changed() {
+    let response = ui.checkbox(&mut cutaway, crate::i18n::t("Cutaway"));
+    pane.note_control(crate::i18n::t("Cutaway"), &response);
+    if response.changed() {
         pane.view.look.cutaway = cutaway;
         pane.look_cmds.push(look_edit(pane, "cutaway", serde_json::json!(cutaway)));
     }
 
     let mut sky = pane.view.look.sky.on;
-    if ui.checkbox(&mut sky, crate::i18n::t("Sky")).changed() {
+    let response = ui.checkbox(&mut sky, crate::i18n::t("Sky"));
+    pane.note_control(crate::i18n::t("Sky"), &response);
+    if response.changed() {
         pane.view.look.sky.on = sky;
         pane.look_cmds.push(look_edit(pane, "sky", serde_json::json!({ "on": sky })));
     }
@@ -1574,25 +1612,35 @@ fn look_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
 /// shown. When a scene exists it is rendered through the paint callback set up by [`install`];
 /// dragging orbits and the wheel zooms.
 pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
+    draw_with(ui, pane, |_| {});
+}
+
+/// [`draw`], with `extra` adding the host's own render controls to the More menu.
+pub(crate) fn draw_with(ui: &mut egui::Ui, pane: &mut Pane3d, mut extra: impl FnMut(&mut egui::Ui)) {
     pane.last_rect = Some(ui.available_rect_before_wrap());
-    pane.control_rows = 0;
+    pane.controls.clear();
     let scene = pane.scene.clone().filter(|_| pane.available && pane.has_content).map(|s| pane.tinted(&s));
     ui.horizontal(|ui| {
         for style in Style3d::ALL {
-            ui.selectable_value(&mut pane.style, style, crate::i18n::t(style.label()));
+            let response = ui.selectable_value(&mut pane.style, style, crate::i18n::t(style.label()));
+            pane.note_control(crate::i18n::t(style.label()), &response);
         }
     });
     let lighting = pane.lighting();
     let finalize = pane.finalize.clone();
     ui.horizontal(|ui| {
+        // One height for buttons and checkboxes, so their rects line up as one row.
+        let button = (ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y).ceil();
+        ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.max(button);
         quick_row(ui, pane);
         let more = ui.button(crate::i18n::t("More"));
+        pane.note_control(crate::i18n::t("More"), &more);
         egui::Popup::from_toggle_button_response(&more)
             .width(380.0)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| more_menu(ui, pane, &finalize));
+            .show(|ui| more_menu(ui, pane, &finalize, &mut extra));
+        camera_picker(ui, pane);
     });
-    pane.control_rows = 2;
     if let Some(scene) = scene {
         draw_picture(ui, pane, scene, lighting, finalize);
     } else {
@@ -1617,7 +1665,7 @@ fn menu_heading(ui: &mut egui::Ui, text: &str) {
 }
 
 /// The More menu: every control that is not on the two rows, grouped under sub-headings.
-fn more_menu(ui: &mut egui::Ui, pane: &mut Pane3d, finalize: &Arc<std::sync::Mutex<FinalUi>>) {
+fn more_menu(ui: &mut egui::Ui, pane: &mut Pane3d, finalize: &Arc<std::sync::Mutex<FinalUi>>, extra: &mut dyn FnMut(&mut egui::Ui)) {
     egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() * 0.7).show(ui, |ui| {
         menu_heading(ui, "Materials");
         tool_row(ui, pane);
@@ -1630,6 +1678,7 @@ fn more_menu(ui: &mut egui::Ui, pane: &mut Pane3d, finalize: &Arc<std::sync::Mut
         sun_angle_row(ui, pane);
         menu_heading(ui, "Render");
         render_row(ui, pane, finalize);
+        extra(ui);
     });
 }
 
