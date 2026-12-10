@@ -521,4 +521,60 @@ mod tests {
         s.input(Input::Cancel).unwrap();
         assert!(s.current_prompt().is_none());
     }
+
+    /// A `NEG_INFINITY` point is rejected exactly like `NaN`: re-prompt, nothing placed.
+    #[test]
+    fn auto_outlets_tool_neg_infinity_point_reprompts() {
+        let mut s = two_rooms();
+        s.start("outlets.auto").unwrap();
+        s.input(Input::Point(Vec2::new(f64::NEG_INFINITY, 0.0))).unwrap();
+        assert!(s.current_prompt().is_some(), "a negative infinity re-prompts");
+        assert!(s.doc().unwrap().arch.electrical.is_empty(), "no outlets placed for a non-finite point");
+        s.input(Input::Cancel).unwrap();
+        assert!(s.current_prompt().is_none());
+    }
+
+    /// Clicking in a drawing with no rooms (and no walls) re-prompts; nothing is placed.
+    #[test]
+    fn auto_outlets_tool_empty_drawing_click_reprompts() {
+        let mut s = Session::new();
+        s.start("outlets.auto").unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 1.0))).unwrap();
+        assert!(s.current_prompt().is_some(), "a click in an empty drawing re-prompts");
+        assert!(s.doc().unwrap().arch.electrical.is_empty(), "no outlets in an empty drawing");
+        assert!(!s.log.iter().any(|l| l.contains("invalid parameters")), "no dead end");
+        s.input(Input::Cancel).unwrap();
+        assert!(s.current_prompt().is_none());
+    }
+
+    /// Typing whitespace-only text when a room is already targeted finishes the tool
+    /// (documents the empty-text → finish contract in `OutletsAutoM::word`).
+    #[test]
+    fn auto_outlets_tool_empty_text_after_click_finishes() {
+        let mut s = two_rooms();
+        s.start("outlets.auto").unwrap();
+        s.input(Input::Point(Vec2::new(2.0, 2.0))).unwrap();
+        s.input(Input::Text("   ".into())).unwrap();
+        assert!(s.current_prompt().is_none(), "empty text finished the tool");
+        assert!(s.doc().unwrap().arch.electrical.len() >= 4, "outlets were placed");
+        s.undo().unwrap();
+        assert!(s.doc().unwrap().arch.electrical.is_empty());
+    }
+
+    /// Clicking after `All` overrides to the specific room under the cursor, so Enter
+    /// fills only that room and not every room on the level.
+    #[test]
+    fn auto_outlets_tool_click_after_all_overrides_to_single_room() {
+        let mut s = two_rooms();
+        s.start("outlets.auto").unwrap();
+        s.input(Input::Keyword("All".into())).unwrap();
+        s.input(Input::Point(Vec2::new(2.0, 2.0))).unwrap();
+        assert!(s.current_prompt().is_some(), "prompt persists after re-targeting");
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert!(devices_in(&s, -1.0, 3.8) > 0, "left room was filled");
+        assert!(devices_in(&s, 4.2, 9.0) == 0, "right room was NOT filled");
+        s.undo().unwrap();
+        assert!(s.doc().unwrap().arch.electrical.is_empty());
+    }
 }
