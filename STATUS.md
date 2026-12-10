@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 19:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 19:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: Phase 26**
 
@@ -36,7 +36,7 @@ Updated 2026-12-10 19:00 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | Phase 26 | pending | — |  · expected done Dec 11 00:29–Dec 24 01:52 UTC |
+| 26 | Phase 26 | pending | — |  · expected done Dec 11 00:44–Dec 24 02:07 UTC |
 
 ## Phase 26 segments
 
@@ -72,10 +72,10 @@ none yet
 | claude-sonnet-b | sonnet | idle | 233 |
 | claude-sonnet-c | sonnet | idle | 159 |
 | claude-sonnet-d | sonnet | idle | 167 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1662 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1663 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 158 |
 | mai-flash-b | mai-code-1.1-flash | idle | 116 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 193 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1450 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1450 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 869 |
