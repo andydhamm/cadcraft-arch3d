@@ -7,10 +7,11 @@
 
 use cadcraft_arch::casework::{cabinet_defaults, cabinet_layer, fixture_defaults, fixture_layer, on_wall, validate_cabinet, validate_fixture};
 use cadcraft_arch::room::room_at;
+use cadcraft_arch::wall::wall_dir;
 use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{
     ArchId, ArchModel, Cabinet, CabinetKind, Fixture, FixtureKind, FrontStyle, Fronts, MAX_CABINETS, MAX_FIXTURES, SymbolMesh, cabinet_handle,
-    cabinet_label, fixture_handle, fixture_label, handle_json, room_label,
+    cabinet_label, fixture_handle, fixture_label, handle_json, room_label, wall_label,
 };
 use cadcraft_geom::Vec2;
 use serde_json::{Map, Value, json};
@@ -553,7 +554,7 @@ pub(crate) fn inspect_casework(model: &ArchModel, p: &Value, out: &mut Map<Strin
                     .then(|| level_elevation(model, c.level) + c.elevation + c.height + c.counter_thickness);
                 let host = cadcraft_arch::casework::host_wall(model, c);
                 json!({
-                    "wall": host.map_or(Value::Null, |(id, _, _)| Value::String(cadcraft_doc::arch::wall_label(id))),
+                    "wall": host.map_or(Value::Null, |(id, _, _)| Value::String(wall_label(id))),
                     "alongWall": host.map_or(Value::Null, |(_, s0, s1)| json!([s0, s1])),
                     "id": cabinet_label(c.id), "handle": handle_json(cabinet_handle(c.id)), "kind": kind_name_cabinet(c.kind),
                     "level": c.level, "at": [c.position.x, c.position.y], "rotation": c.rotation,
@@ -585,6 +586,44 @@ pub(crate) fn inspect_casework(model: &ArchModel, p: &Value, out: &mut Map<Strin
 // ---------- interactive ----------
 
 /// Asks for the kind, then a point; places with the defaults at rotation 0 through the JSON form.
+/// The command parameters for a click at `pt` with the interactive tool: an item clicked near a
+/// wall's left face stands against that wall (`wall` + `offset`); anywhere else it is placed free
+/// at the click.
+fn click_params(doc: &Drawing, fixture: bool, kind: &str, pt: Vec2) -> Value {
+    let size = if fixture {
+        FIXTURE_KINDS.iter().find(|(n, _)| *n == kind).map(|(_, k)| fixture_defaults(*k)).map(|f| (f.width, f.depth))
+    } else {
+        CABINET_KINDS.iter().find(|(n, _)| *n == kind).map(|(_, k)| cabinet_defaults(*k)).map(|c| (c.width, c.depth))
+    };
+    if let Some((width, depth)) = size
+        && let Some((id, t, length)) = clicked_wall(doc, pt, depth)
+        && length >= width
+    {
+        let offset = t.max(width / 2.0).min(length - width / 2.0);
+        return json!({ "kind": kind, "wall": wall_label(id), "offset": offset });
+    }
+    json!({ "kind": kind, "at": [pt.x, pt.y], "rotation": 0.0 })
+}
+
+/// The wall an item `depth` deep clicked at `pt` backs onto: the one whose left face is nearest
+/// among those with `pt` in front of them. Returns `(wall, distance along it, its length)`.
+fn clicked_wall(doc: &Drawing, pt: Vec2, depth: f64) -> Option<(ArchId, f64, f64)> {
+    let level = first_level(doc);
+    doc.arch
+        .walls
+        .iter()
+        .filter(|w| w.base_level == level)
+        .filter_map(|w| {
+            let dir = wall_dir(w)?;
+            let length = w.start.dist(w.end);
+            let t = (pt - w.start).dot(dir);
+            let from_face = (pt - w.start).dot(dir.perp()) - w.thickness / 2.0;
+            ((0.0..=length).contains(&t) && (-0.05..=depth + 0.1).contains(&from_face)).then_some((from_face, w.id, t, length))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, id, t, length)| (id, t, length))
+}
+
 struct CaseworkM {
     fixture: bool,
     kind: Option<&'static str>,
@@ -628,7 +667,8 @@ impl Interactive for CaseworkM {
             }
             (Some(kind), Input::Point(pt)) if pt.is_finite() => {
                 let cmd = self.name();
-                s.execute(cmd, &json!({ "kind": kind, "at": [pt.x, pt.y], "rotation": 0.0 })).map(|_| Step::Done)
+                let params = click_params(s.doc()?, self.fixture, kind, pt);
+                s.execute(cmd, &params).map(|_| Step::Done)
             }
             _ => Ok(Step::Continue),
         }
@@ -1143,5 +1183,72 @@ mod tests {
         let r = run(&mut s, "arch.default", json!({ "id": "cb0" })).unwrap_or(Value::Null);
         assert_eq!(r["kind"], "cabinet.base");
         assert!(r["default"].get("pull").is_none());
+    }
+
+    /// The 8 x 8 m house of the acceptance check, walls counter-clockwise.
+    fn square_house() -> Session {
+        let mut s = Session::new();
+        let r = run(&mut s, "wall", json!({ "points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true }));
+        assert!(r.is_ok(), "{r:?}");
+        s
+    }
+
+    fn click(s: &mut Session, cmd: &str, kind: &str, x: f64, y: f64) {
+        assert!(s.start(cmd).is_ok());
+        assert!(s.input(Input::Keyword(kind.into())).is_ok());
+        let r = s.input(Input::Point(Vec2::new(x, y)));
+        assert!(r.is_ok(), "{r:?}");
+    }
+
+    fn fixtures(s: &Session) -> Vec<Fixture> {
+        s.doc().map(|d| d.arch.fixtures.clone()).unwrap_or_default()
+    }
+
+    fn near(p: Vec2, x: f64, y: f64) -> bool {
+        (p.x - x).abs() < 1e-6 && (p.y - y).abs() < 1e-6
+    }
+
+    #[test]
+    fn cabinet_click_near_a_wall_backs_onto_its_inside_face() {
+        let mut s = square_house();
+        click(&mut s, "cabinet", "Base", 12.0, 12.8);
+        let c = cabinets(&s);
+        assert_eq!(c.len(), 1);
+        assert!(near(c[0].position, 12.0, 12.9), "{:?}", c[0].position);
+        assert!((c[0].rotation - 180.0).abs() < 1e-6, "{}", c[0].rotation);
+        let v = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or(Value::Null);
+        assert_eq!(v["cabinets"][0]["wall"], "w2", "{v}");
+    }
+
+    #[test]
+    fn fixture_click_near_a_wall_backs_onto_it() {
+        let mut s = square_house();
+        click(&mut s, "fixture", "sink", 9.0, 5.3);
+        let f = fixtures(&s);
+        assert_eq!(f.len(), 1);
+        assert!(near(f[0].position, 9.0, 5.1), "{:?}", f[0].position);
+        assert!(f[0].rotation.abs() < 1e-6, "{}", f[0].rotation);
+    }
+
+    #[test]
+    fn a_click_in_open_floor_still_places_a_free_cabinet() {
+        let mut s = square_house();
+        click(&mut s, "cabinet", "Base", 12.0, 9.0);
+        let c = cabinets(&s);
+        assert_eq!(c.len(), 1);
+        assert!(near(c[0].position, 12.0, 9.0), "{:?}", c[0].position);
+        assert!(c[0].rotation.abs() < 1e-6);
+        let v = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or(Value::Null);
+        assert_eq!(v["cabinets"][0]["wall"], Value::Null, "{v}");
+    }
+
+    #[test]
+    fn a_click_near_a_wall_end_keeps_the_cabinet_on_the_wall() {
+        let mut s = session();
+        click(&mut s, "cabinet", "Base", 0.1, 0.3);
+        let c = cabinets(&s);
+        assert_eq!(c.len(), 1);
+        let half = cabinet_defaults(CabinetKind::Base).width / 2.0;
+        assert!(near(c[0].position, half, 0.1), "{:?}", c[0].position);
     }
 }
