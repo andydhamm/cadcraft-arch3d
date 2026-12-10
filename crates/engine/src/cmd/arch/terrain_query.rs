@@ -280,9 +280,15 @@ mod tests {
         let mut s = session([0.0, 2.0, 2.0, 0.0]);
         let before = s.doc().unwrap().arch.terrain.clone().unwrap();
         s.start("terrain.contours").unwrap();
-        assert!(s.input(Input::Text("-1".into())).is_err());
-        assert!(s.input(Input::Text("0.001".into())).is_err());
-        assert!(s.current_prompt().is_some());
+        // A refused interval is said and asked again.
+        for bad_interval in ["-1", "0.001"] {
+            let mark = s.log_mark();
+            s.input(Input::Text(bad_interval.into())).unwrap();
+            assert!(s.current_prompt().is_some(), "{bad_interval}");
+            let said = s.log_since(mark);
+            assert!(!said.is_empty() && !said.iter().any(|l| l.contains("invalid parameters")), "{bad_interval}: {said:?}");
+            assert_eq!(s.doc().unwrap().arch.terrain.as_ref(), Some(&before), "{bad_interval}");
+        }
         s.input(Input::Text("0.5 m".into())).unwrap();
         assert!(s.current_prompt().is_none());
         let mut expected = before.clone();
