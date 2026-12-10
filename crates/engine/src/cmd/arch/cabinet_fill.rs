@@ -26,6 +26,9 @@ struct FillRunM {
     kind: Option<String>,
     width: Option<f64>,
     asking: Option<FillThing>,
+    /// Most recent refusal message, shown on the point prompt so a bad click or a
+    /// failed fill re-prompts instead of killing the tool.
+    last: Option<String>,
 }
 
 impl FillRunM {
@@ -93,11 +96,21 @@ impl FillRunM {
         Ok(run[0])
     }
 
-    fn make(&self, s: &mut Session) -> Result<Step> {
-        let Some(pt) = self.click else { return Ok(Step::Continue) };
-        let run = self.run_for(s, pt)?;
+    fn make(&self, s: &mut Session) -> Step {
+        let Some(pt) = self.click else { return Step::Continue };
+        let Ok(run) = self.run_for(s, pt) else {
+            self.click = None;
+            self.last = Some("No cabinet run there: click a wall with a cabinet run.".to_string());
+            return Step::Continue;
+        };
         let params = self.params(run);
-        s.execute("cabinet.fill", &params).map(|_| Step::Done).map_err(retry)
+        if s.execute("cabinet.fill", &params).is_ok() {
+            Step::Done
+        } else {
+            self.click = None;
+            self.last = Some("Could not fill the run: try again.".to_string());
+            Step::Continue
+        }
     }
 
     fn set_size(&mut self, which: FillThing, text: &str) -> Result<Step> {
@@ -149,7 +162,8 @@ impl Interactive for FillRunM {
             return Prompt::new(msg, Accept::TEXT).default(def);
         }
         if self.click.is_none() {
-            return Prompt::new("Specify a point on the inner face of a wall", Accept::POINT).kw(&KEYWORDS);
+            let msg = self.last.unwrap_or_else(|| "Specify a point on the inner face of a wall".to_string());
+            return Prompt::new(msg, Accept::POINT).kw(&KEYWORDS);
         }
         let mut p = Prompt::new("Press Enter to fill the wall run, or click another wall point", Accept::POINT).kw(&KEYWORDS);
         p.base = self.click;
@@ -164,24 +178,32 @@ impl Interactive for FillRunM {
                     self.asking = None;
                     Ok(Step::Continue)
                 }
-                Input::Text(t) | Input::Keyword(t) => self.set_size(which, &t),
+                Input::Text(t) | Input::Keyword(t) => {
+                    let _ = self.set_size(which, &t);
+                    Ok(Step::Continue)
+                }
                 _ => Ok(Step::Continue),
             };
         }
         match i {
             Input::Cancel => Ok(Step::Cancel),
             Input::Point(pt) => {
-                if Self::hit(&s.doc()?.arch, pt).is_none() {
-                    return Err(EngineError::Other("No wall there: click on the inner face of a wall.".into()));
+                if Self::hit(&s.doc()?.arch, pt).is_some() {
+                    self.click = Some(pt);
+                    self.last = None;
+                } else {
+                    self.click = None;
+                    self.last = Some("No wall there: click on the inner face of a wall.".to_string());
                 }
-                self.click = Some(pt);
                 Ok(Step::Continue)
             }
             Input::Enter => {
                 if self.click.is_none() {
-                    return Err(EngineError::Other("Click on the inner face of a wall first.".into()));
+                    self.last = Some("Click on the inner face of a wall first.".to_string());
+                    Ok(Step::Continue)
+                } else {
+                    Ok(self.make(s))
                 }
-                self.make(s)
             }
             Input::Keyword(t) | Input::Text(t) => {
                 let word = Prompt::new("", Accept::TEXT).kw(&KEYWORDS).match_keyword(&t);
@@ -194,8 +216,8 @@ impl Interactive for FillRunM {
                         self.asking = Some(FillThing::Width);
                         Ok(Step::Continue)
                     }
-                    _ if t.trim().is_empty() && self.click.is_some() => self.make(s),
-                    _ => Err(EngineError::Other("Click a wall point or choose Kind or Width.".into())),
+                    _ if t.trim().is_empty() && self.click.is_some() => Ok(self.make(s)),
+                    _ => Ok(Step::Continue),
                 }
             }
             _ => Ok(Step::Continue),
@@ -223,13 +245,6 @@ impl Interactive for FillRunM {
             cadcraft_geom::PolyVertex::new(inner - half),
         ];
         vec![lwpoly(pts.to_vec(), true)]
-    }
-}
-
-fn retry(e: EngineError) -> EngineError {
-    match e {
-        EngineError::BadParams { msg, .. } => EngineError::Other(msg),
-        other => other,
     }
 }
 
@@ -1259,5 +1274,92 @@ mod tests {
             assert_eq!(s.doc().unwrap().arch, before, "{p} must not change the doc");
             assert_eq!(undo_len(&s), before_undo, "{p} must not undo");
         }
+    }
+
+    /// A bad cabinet kind typed at the Kind prompt must not kill the tool: it re-prompts,
+    /// leaves the doc unchanged, and a subsequent valid kind still fills the run.
+    #[test]
+    fn fill_cabinet_run_tool_invalid_kind_text_reprompts() {
+        let mut s = room();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6]})).unwrap();
+        s.start("cabinet.fill").expect("start");
+        click(&mut s, 0.35, -0.05);
+        s.input(Input::Keyword("Kind".into())).expect("kind keyword");
+        s.input(Input::Text("nonsense".into())).expect("invalid kind text");
+        assert!(s.current_prompt().is_some(), "tool should still be running after invalid kind");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 2, "invalid kind must not change the doc");
+        s.input(Input::Text("base".into())).expect("valid kind");
+        s.input(Input::Enter).expect("enter");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 3, "fill should have added one filler");
+    }
+
+    /// A negative or otherwise invalid width typed at the Width prompt must re-prompt,
+    /// change nothing, and let a valid width fill the run.
+    #[test]
+    fn fill_cabinet_run_tool_invalid_width_reprompts() {
+        let mut s = room();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6]})).unwrap();
+        s.start("cabinet.fill").expect("start");
+        click(&mut s, 0.35, -0.05);
+        s.input(Input::Keyword("Width".into())).expect("width keyword");
+        s.input(Input::Text("-1.0".into())).expect("negative width text");
+        assert!(s.current_prompt().is_some(), "tool should still be running after negative width");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 2, "negative width must not change the doc");
+        s.input(Input::Text("0.3".into())).expect("valid width");
+        s.input(Input::Enter).expect("enter");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 3, "fill should have added one filler");
+    }
+
+    /// A NaN width (which `parse::<f64>` accepts but the finiteness check must reject) must
+    /// re-prompt instead of killing the tool, and a valid width still fills the run.
+    #[test]
+    fn fill_cabinet_run_tool_nan_width_reprompts() {
+        let mut s = room();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6]})).unwrap();
+        s.start("cabinet.fill").expect("start");
+        click(&mut s, 0.35, -0.05);
+        s.input(Input::Keyword("Width".into())).expect("width keyword");
+        s.input(Input::Text("NaN".into())).expect("NaN width text");
+        assert!(s.current_prompt().is_some(), "tool should still be running after NaN width");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 2, "NaN width must not change the doc");
+        s.input(Input::Text("0.5".into())).expect("valid width");
+        s.input(Input::Enter).expect("enter");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 3, "fill should have added one filler");
+    }
+
+    /// Clicking a wall that has no cabinet run (a point that `hit` accepts but `run_for`
+    /// cannot resolve to a run) must re-prompt with a clear message, change nothing, and
+    /// the tool must then still fill a wall that does have a run.
+    #[test]
+    fn fill_cabinet_run_tool_wall_without_cabinet_reprompts() {
+        let mut s = room();
+        s.start("cabinet.fill").expect("start");
+        click(&mut s, 5.0, -0.05);
+        s.input(Input::Enter).expect("enter on wall with no cabinet");
+        assert!(s.current_prompt().is_some(), "tool should re-prompt when the wall has no cabinet run");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 0, "nothing should have been created");
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6]})).unwrap();
+        click(&mut s, 0.35, -0.05);
+        s.input(Input::Enter).expect("enter on populated wall");
+        let after = s.doc().unwrap().arch.cabinets.len();
+        assert!(after > 1, "the populated wall must have gained fillers (got {after})");
+    }
+
+    /// The tool must survive any number of bad point clicks (interior, beyond the wall,
+    /// off every face) without changing the doc, and must still fill when a good click
+    /// finally lands.
+    #[test]
+    fn fill_cabinet_run_tool_multiple_bad_points_then_good() {
+        let mut s = room();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6]})).unwrap();
+        s.start("cabinet.fill").expect("start");
+        click(&mut s, 5.0, 3.0);
+        click(&mut s, 1.0, 1.0);
+        click(&mut s, 6.5, 0.5);
+        assert!(s.current_prompt().is_some(), "tool must survive multiple bad point clicks");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 2, "bad clicks must not change the doc");
+        click(&mut s, 0.35, -0.05);
+        s.input(Input::Enter).expect("enter on valid point");
+        assert_eq!(s.doc().unwrap().arch.cabinets.len(), 3, "valid click after bad ones fills the run");
     }
 }
