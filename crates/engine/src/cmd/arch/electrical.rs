@@ -722,4 +722,108 @@ mod tests {
         assert_eq!(cache.scene().digest(), rebuilt.digest(), "cache should exactly match the full build after electrical edits");
         assert!(stats.rebuilt > 0 || before == rebuilt.digest(), "cache did not update");
     }
+
+    #[test]
+    fn outlet_tool_nan_click_reprompts() {
+        let mut s = walled();
+        s.start("outlet").unwrap();
+        click(&mut s, f64::NAN, 5.15);
+        assert!(s.log.last().unwrap().contains("No wall"), "{:?}", s.log.last());
+        assert!(s.current_prompt().is_some(), "the tool stays at the prompt");
+        s.input(Input::Cancel).unwrap();
+        assert!(s.doc().unwrap().arch.electrical.is_empty());
+    }
+
+    #[test]
+    fn outlet_tool_huge_click_reprompts() {
+        let mut s = walled();
+        s.start("outlet").unwrap();
+        click(&mut s, 1e300, 1e300);
+        assert!(s.log.last().unwrap().contains("No wall"), "{:?}", s.log.last());
+        assert!(s.current_prompt().is_some(), "the tool stays at the prompt");
+        s.input(Input::Cancel).unwrap();
+        assert!(s.doc().unwrap().arch.electrical.is_empty());
+    }
+
+    #[test]
+    fn outlet_tool_zero_length_wall_skipped() {
+        let mut s = Session::empty();
+        s.new_drawing(false);
+        let mut doc = s.doc_mut().unwrap();
+        // A zero-length wall at the origin
+        wall(&mut doc.arch, 0, Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0));
+        // A normal wall nearby
+        wall(&mut doc.arch, 1, Vec2::new(0.0, 2.0), Vec2::new(6.0, 2.0));
+        doc.arch.rooms.push(cadcraft_doc::Room {
+            id: ArchId(0),
+            level: 0,
+            polygon: vec![Vec2::new(0.0, 2.0), Vec2::new(6.0, 2.0), Vec2::new(6.0, 6.0), Vec2::new(0.0, 6.0)],
+            ..Default::default()
+        });
+        drop(doc);
+        s.start("outlet").unwrap();
+        // Click near the zero-length wall — it should be skipped and the tool should reprompt
+        click(&mut s, 0.0, 0.15);
+        assert!(s.log.last().unwrap().contains("No wall"), "{:?}", s.log.last());
+        // Click on the real wall — it should place
+        click(&mut s, 3.0, 2.15);
+        s.input(Input::Enter).unwrap();
+        assert_eq!(s.doc().unwrap().arch.electrical.len(), 1);
+        assert_eq!(s.doc().unwrap().arch.electrical[0].wall, ArchId(1));
+    }
+
+    #[test]
+    fn outlet_tool_enter_accepts_default_height() {
+        let mut s = walled();
+        s.start("outlet").unwrap();
+        s.input(Input::Keyword("Height".into())).unwrap();
+        // Press Enter without typing a value — should accept the default (0.3 m for duplex)
+        s.input(Input::Enter).unwrap();
+        click(&mut s, 10.5, 5.15);
+        s.input(Input::Enter).unwrap();
+        let found = s.doc().unwrap().arch.electrical.clone();
+        assert_eq!(found.len(), 1);
+        assert!((found[0].height - 0.3).abs() < 1e-9, "default height should be used");
+    }
+
+    #[test]
+    fn outlet_tool_click_at_wall_end() {
+        let mut s = walled();
+        s.start("outlet").unwrap();
+        // Click exactly at the end of wall w0 (at (16, 5))
+        click(&mut s, 16.0, 5.15);
+        s.input(Input::Enter).unwrap();
+        let found = s.doc().unwrap().arch.electrical.clone();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].wall, ArchId(0));
+        // The offset should be very close to the wall length (8.0 m)
+        assert!((found[0].offset - 8.0).abs() < 1e-9, "offset should be at wall end");
+    }
+
+    #[test]
+    fn outlet_tool_no_walls_reprompts() {
+        let mut s = Session::empty();
+        s.new_drawing(false);
+        s.start("outlet").unwrap();
+        click(&mut s, 5.0, 5.0);
+        assert!(s.log.last().unwrap().contains("No wall"), "{:?}", s.log.last());
+        assert!(s.current_prompt().is_some(), "the tool stays at the prompt");
+        s.input(Input::Cancel).unwrap();
+        assert!(s.doc().unwrap().arch.electrical.is_empty());
+    }
+
+    #[test]
+    fn switch_tool_accepts_switch_keywords() {
+        let mut s = walled();
+        s.start("switch").unwrap();
+        s.input(Input::Keyword("Three-way".into())).unwrap();
+        click(&mut s, 8.15, 7.5);
+        s.input(Input::Keyword("Dimmer".into())).unwrap();
+        click(&mut s, 8.15, 10.0);
+        s.input(Input::Enter).unwrap();
+        let found = s.doc().unwrap().arch.electrical.clone();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].kind, ElectricalKind::ThreeWay);
+        assert_eq!(found[1].kind, ElectricalKind::Dimmer);
+    }
 }
