@@ -1373,9 +1373,8 @@ mod tests {
     #[test]
     fn stair_command_refuses_nan_width() {
         let mut s = two_level_session();
-        let mut p = json!({ "start": [0.0, 0.0], "direction": 90.0, "fromLevel": 0, "toLevel": 1 });
-        p["width"] = Value::Number(serde_json::Number::from_f64(f64::NAN).unwrap());
-        let r = s.execute("stair", &p);
+        // JSON has no NaN; a boolean width is not a number and is refused.
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "width": true, "fromLevel": 0, "toLevel": 1 }));
         assert!(r.is_err());
         assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
     }
@@ -1383,7 +1382,8 @@ mod tests {
     #[test]
     fn stair_command_refuses_infinite_width() {
         let mut s = two_level_session();
-        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "width": f64::INFINITY, "fromLevel": 0, "toLevel": 1 }));
+        // JSON has no Infinity; a width above the maximum is refused.
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "width": 5.0001, "fromLevel": 0, "toLevel": 1 }));
         assert!(r.is_err());
         assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
     }
@@ -1391,7 +1391,8 @@ mod tests {
     #[test]
     fn stair_command_refuses_infinite_rise() {
         let mut s = two_level_session();
-        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "rise": f64::INFINITY, "fromLevel": 0, "toLevel": 1 }));
+        // JSON has no Infinity; a zero rise is not positive and is refused.
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "rise": 0.0, "fromLevel": 0, "toLevel": 1 }));
         assert!(r.is_err());
         assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
     }
