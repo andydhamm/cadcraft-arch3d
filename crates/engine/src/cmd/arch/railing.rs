@@ -40,6 +40,10 @@ const MAX_POST_SPACING: f64 = 3.0;
 /// Largest horizontal offset of the built railing from its path (metres).
 const MAX_INSET: f64 = 0.5;
 
+/// Distance (metres) within which a click on the path's first point closes the
+/// path, like the wall tool's close run.
+const CLOSE_DISTANCE: f64 = 0.3;
+
 /// Command specs for the railing module.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -243,17 +247,15 @@ impl Interactive for RailingM {
             _ => false,
         };
         if closes {
-            // Fewer than 2 points: re-prompt instead of erroring (never a model change).
-            if self.pts.len() < 2 {
-                return Ok(Step::Continue);
-            }
-            let params = self.build_params();
-            return s.execute("railing", &params).map(|_| Step::Done);
+            return self.close_run(s);
         }
         match i {
             Input::Point(pt) => {
                 if !pt.is_finite() {
                     return Ok(Step::Continue);
+                }
+                if self.is_near_first_point(pt) {
+                    return self.close_run(s);
                 }
                 self.pts.push(pt);
                 self.base = Some(pt);
@@ -266,6 +268,28 @@ impl Interactive for RailingM {
 }
 
 impl RailingM {
+    /// Whether `pt` is within `CLOSE_DISTANCE` of the path's first point, with at
+    /// least two points placed so the path can actually close.
+    fn is_near_first_point(&self, pt: Vec2) -> bool {
+        if self.pts.len() < 2 {
+            return false;
+        }
+        pt.dist(self.pts[0]) <= CLOSE_DISTANCE
+    }
+
+    /// Run the `railing` command over the collected path. The machine ends on
+    /// success and stays alive at its last point if the command refuses the path.
+    fn close_run(&mut self, s: &mut Session) -> Result<Step> {
+        if self.pts.len() < 2 {
+            return Ok(Step::Continue);
+        }
+        let params = self.build_params();
+        match s.execute("railing", &params) {
+            Ok(_) => Ok(Step::Done),
+            Err(_) => Ok(Step::Continue),
+        }
+    }
+
     /// Build the JSON parameter object the JSON `railing` command accepts. Only the
     /// fields the interactive form set (path) are emitted.
     fn build_params(&self) -> Value {
@@ -467,5 +491,20 @@ mod tests {
         let r = s.execute("railing", &json!({"path": [[0.0, 0.0], [1.0, 0.0]]})).unwrap();
         assert!(r["posts"].as_array().is_some_and(|p| p.len() >= 2));
         assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
+    }
+
+    #[test]
+    fn railing_tool_enter_ends_the_path() {
+        let mut s = new_session();
+        s.start("railing").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(3.0, 2.0))).unwrap();
+        // Enter makes the railing along the collected path.
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none(), "Enter should finish the railing run");
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.railings.len(), 1);
+        assert_eq!(d.arch.railings[0].height, 0.914);
     }
 }
