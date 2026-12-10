@@ -2,6 +2,7 @@
 //! with a checkbox each, to accept the checked ones. A thin view over the engine's `archdetect`
 //! command: it acts through [`CadApp::run`] and keeps the reply in [`crate::UiState`].
 
+use cadcraft_engine::archdetect_proposals;
 use egui::RichText;
 use serde_json::{Value, json};
 
@@ -14,8 +15,10 @@ const CHECK_CONFIDENCE: f64 = 0.5;
 enum Act {
     Detect,
     SelectAll,
-    Clear,
+    RejectAll,
+    AcceptAll,
     Accept,
+    Clear,
     Zoom(Value),
 }
 
@@ -87,21 +90,39 @@ fn uncheck_orphans(app: &mut CadApp) {
     }
 }
 
+/// Show a dry run's candidates, checking the confident ones.
+fn show(app: &mut CadApp, reply: Value) {
+    app.ui.archdetect_checked = ["walls", "openings", "rooms"]
+        .into_iter()
+        .flat_map(|k| list(&reply, k))
+        .filter(|c| num(c, "confidence") >= CHECK_CONFIDENCE)
+        .filter_map(|c| id_of(c).map(str::to_owned))
+        .collect();
+    app.ui.archdetect = Some(reply);
+    app.ui.archdetect_note.clear();
+    uncheck_orphans(app);
+}
+
 fn detect(app: &mut CadApp) {
-    match app.run("archdetect", json!({"dryRun": true})) {
-        Ok(reply) => {
-            app.ui.archdetect_checked = ["walls", "openings", "rooms"]
-                .into_iter()
-                .flat_map(|k| list(&reply, k))
-                .filter(|c| num(c, "confidence") >= CHECK_CONFIDENCE)
-                .filter_map(|c| id_of(c).map(str::to_owned))
-                .collect();
-            app.ui.archdetect = Some(reply);
-            app.ui.archdetect_note.clear();
-            uncheck_orphans(app);
-        }
-        Err(e) => app.ui.archdetect_note = e,
+    match archdetect_proposals(&mut app.session) {
+        Ok(reply) => show(app, reply),
+        Err(e) => app.ui.archdetect_note = e.to_string(),
     }
+}
+
+/// The Detect from Linework tool: the engine's command logs what it proposes, and the panel opens
+/// on the proposals when there are any.
+pub(crate) fn start_tool(app: &mut CadApp) -> Result<Value, String> {
+    // Taken before the command runs, while the selection it works over is still there.
+    let reply = archdetect_proposals(&mut app.session);
+    app.session.start("archdetect").map_err(|e| e.to_string())?;
+    if let Ok(reply) = reply
+        && all_ids(&reply).next().is_some()
+    {
+        crate::docking::command(app, false, &json!({"operation": "open", "panel": "detection-review"}))?;
+        show(app, reply);
+    }
+    Ok(Value::Null)
 }
 
 fn accept(app: &mut CadApp) {
@@ -185,6 +206,16 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
             act = Some(Act::Accept);
         }
     });
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        let has = app.ui.archdetect.is_some();
+        if ui.add_enabled(has, egui::Button::new(crate::tl!("Accept All"))).clicked() {
+            act = Some(Act::AcceptAll);
+        }
+        if ui.add_enabled(has, egui::Button::new(crate::tl!("Reject All"))).clicked() {
+            act = Some(Act::RejectAll);
+        }
+    });
     if !app.ui.archdetect_note.is_empty() {
         ui.horizontal(|ui| {
             ui.add_space(8.0);
@@ -217,6 +248,53 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
         }
         Some(Act::Clear) => app.ui.archdetect_checked.clear(),
         Some(Act::Accept) => accept(app),
+        Some(Act::AcceptAll) => {
+            if let Some(reply) = app.ui.archdetect.as_ref() {
+                app.ui.archdetect_checked = all_ids(reply).collect();
+                accept(app);
+            }
+        }
+        Some(Act::RejectAll) => {
+            app.ui.archdetect = None;
+            app.ui.archdetect_checked.clear();
+            app.ui.archdetect_note.clear();
+        }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    #[test]
+    fn detection_review_opens_from_the_tool_and_accept_all_makes_walls() {
+        let mut app = CadApp::new(cadcraft_engine::Session::default(), crate::Services::default());
+        app.ui.in_window_menu = false;
+        app.session.doc_mut().expect("doc").header.set_i64("INSUNITS", 6);
+        for (a, b) in [(0.0, 6.0), (0.2, 5.8)] {
+            let pts = json!([[a, a], [b, a], [b, b], [a, b]]);
+            app.session.execute("pline", &json!({"vertices": pts, "closed": true})).expect("pline");
+        }
+        let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1400.0, 900.0)).build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(&ui.ctx().clone());
+                app.ui(ui);
+            },
+            app,
+        );
+        h.run_steps(4);
+        assert!(review_rect(h.state()).is_none(), "closed until the tool is used");
+        h.state_mut().start("archdetect");
+        h.run_steps(4);
+        assert!(review_rect(h.state()).is_some(), "the review panel is drawn");
+        assert!(h.state().ui.archdetect.is_some(), "with the proposals");
+        h.get_by_label("Reject All");
+        h.get_by_label("Accept All").click();
+        h.run_steps(4);
+        let walls = h.state().session.try_doc().map_or(0, |d| d.arch.walls.len());
+        assert!(walls >= 4, "{}", h.state().ui.archdetect_note);
     }
 }
