@@ -683,4 +683,86 @@ mod tests {
         let rows = view(&app)["view3d"]["controlRows"].clone();
         assert_eq!(rows, json!(0), "closed panel reports 0 rows");
     }
+
+    // Hardening for the spec's "compute controlRows from those rects, not from a constant":
+    // `control_rows_from_rects` is the pure row-counting function behind that. These tests pin
+    // the 6‑point grouping and the degenerate / hostile inputs the pure Rust no‑crash rule demands.
+
+    /// A rect centred on y‑axis position `cy` (only `centre().y` is used by the helper).
+    fn rect_centre_y(cy: f32) -> egui::Rect {
+        egui::Rect::from_center_size(egui::Pos2::new(0.0, cy), egui::vec2(20.0, 20.0))
+    }
+
+    #[test]
+    fn control_rows_empty_is_zero() {
+        assert_eq!(control_rows_from_rects(&[]), 0);
+    }
+
+    #[test]
+    fn control_rows_single_rect_is_one() {
+        let [r] = [rect_centre_y(42.0)];
+        assert_eq!(control_rows_from_rects(&[r]), 1);
+    }
+
+    #[test]
+    fn control_rows_within_six_points_stay_in_one_row() {
+        // 0, 2 and 4 are all within 6 of each other -> one row.
+        let rects = [rect_centre_y(0.0), rect_centre_y(2.0), rect_centre_y(4.0)];
+        assert_eq!(control_rows_from_rects(&rects), 1);
+    }
+
+    #[test]
+    fn control_rows_exactly_six_points_apart_stay_in_one_row() {
+        // The spec groups "within 6 points"; a gap of exactly 6.0 must not split a row.
+        assert_eq!(control_rows_from_rects(&[rect_centre_y(0.0), rect_centre_y(6.0)]), 1);
+    }
+
+    #[test]
+    fn control_rows_more_than_six_points_apart_split() {
+        assert_eq!(control_rows_from_rects(&[rect_centre_y(0.0), rect_centre_y(6.5)]), 2);
+    }
+
+    #[test]
+    fn control_rows_two_clusters_give_two_rows() {
+        // Tight cluster at 0/2, then a tight cluster at 12/14 (gap of 10 between them).
+        let rects = [rect_centre_y(0.0), rect_centre_y(2.0), rect_centre_y(12.0), rect_centre_y(14.0)];
+        assert_eq!(control_rows_from_rects(&rects), 2);
+    }
+
+    #[test]
+    fn control_rows_typical_two_row_panel_is_two() {
+        // A 3D panel: several widgets on row 1 (same y) and several on row 2 (y ~20).
+        let rects = [rect_centre_y(0.0), rect_centre_y(0.0), rect_centre_y(0.0), rect_centre_y(20.0), rect_centre_y(20.0), rect_centre_y(20.0)];
+        assert_eq!(control_rows_from_rects(&rects), 2);
+    }
+
+    #[test]
+    fn control_rows_is_order_independent() {
+        // The helper sorts internally, so input order must not change the row count.
+        let base = [rect_centre_y(0.0), rect_centre_y(2.0), rect_centre_y(12.0), rect_centre_y(14.0), rect_centre_y(25.0)];
+        let shuffled = [base[2], base[0], base[4], base[1], base[3]];
+        let ordered = control_rows_from_rects(&base);
+        let unordered = control_rows_from_rects(&shuffled);
+        assert_eq!(ordered, 3, "sorted input yields 3 rows: {ordered}");
+        assert_eq!(ordered, unordered, "row count is independent of input order: {ordered} vs {unordered}");
+    }
+
+    #[test]
+    fn control_rows_nan_centres_do_not_panic_and_stay_bounded() {
+        // A NaN centre can never come from a real drawn widget, but the helper must survive one
+        // (hostile‑input rule) without panicking or running away.
+        let nan = f32::NAN;
+        let rects = [egui::Rect::from_center_size(egui::Pos2::new(nan, nan), egui::vec2(1.0, 1.0)), rect_centre_y(0.0), rect_centre_y(20.0)];
+        let rows = control_rows_from_rects(&rects);
+        assert!(rows <= rects.len(), "rows must be bounded by the input size: {rows}");
+        assert!(rows <= 5, "rows must stay small with a NaN present: {rows}");
+    }
+
+    #[test]
+    fn control_rows_huge_centres_do_not_panic() {
+        // Huge (but finite) centres must not overflow the gap test or hang.
+        let rects = [rect_centre_y(f32::MAX / 8.0), rect_centre_y(f32::MAX / 4.0)];
+        let rows = control_rows_from_rects(&rects);
+        assert!(rows >= 1 && rows <= 2, "two well‑separated huge rows: {rows}");
+    }
 }
