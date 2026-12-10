@@ -16,8 +16,14 @@
     {"shot": "house", "caption": "The house with its door and three windows, before any schedule."},
     {"run": "arch.inspect", "params": {"openings": true}},
     {"expect": {"at": "/reply/openings", "len": 4}},
-    {"run": "schedule", "params": {"kind": "door", "at": [19, 14]}, "say": "Place the door schedule to the right of the house.", "gap": "The Schedule tool has no interactive mode: clicking it only reports invalid parameters."},
-    {"run": "schedule", "params": {"kind": "window", "at": [19, 8]}, "say": "Place the window schedule below it.", "gap": "The Schedule tool has no interactive mode: clicking it only reports invalid parameters."},
+    {"scroll": [128, 600], "lines": -30, "say": "Scroll down in the tool set to find the Dimensions and Schedules group."},
+    {"label": "Schedule", "say": "Click **Schedule**. It makes a door schedule unless you choose another kind."},
+    {"plan": [17.5, 13], "say": "Click to the right of the house, where the table goes."},
+    {"key": "Enter", "say": "Press Enter to place the door schedule."},
+    {"label": "Schedule", "say": "Click **Schedule** again."},
+    {"label": "Window", "index": 1, "say": "Click **Window** in the command line to choose a window schedule."},
+    {"plan": [17.5, 8], "say": "Click below the door schedule."},
+    {"key": "Enter", "say": "Press Enter to place the window schedule."},
     {"run": "arch.inspect", "params": {"schedules": true}},
     {"expect": {"at": "/reply/schedules", "len": 2}},
     {"expect": {"at": "/reply/schedules/0/rows", "len": 1}},
@@ -37,5 +43,5 @@
     {"expect": {"at": "/reply/schedules/1/rows/0/count", "equals": 3}},
     {"shot": "window-added", "caption": "The new window is in the plan and its row is in the window schedule."}
   ],
-  "notes": "The Schedule tool has no interactive mode (clicking it does not start the command), so both schedules are placed with typed commands, marked as gaps. The new window has the default size, so it joins the first window group (W01 count 2 to 3) instead of adding a row; a different-size window would add a row."
+  "notes": "The new window has the default size, so it joins the first window group (W01 count 2 to 3) instead of adding a row; a different-size window would add a row."
 }
