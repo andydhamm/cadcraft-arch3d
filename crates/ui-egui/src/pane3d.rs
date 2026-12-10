@@ -624,9 +624,14 @@ impl Pane3d {
             cadcraft_arch3d::sky::moon_dir(m, &self.view.look.sky.moon)
         };
         if let (look, Ok(sun_dir)) = self.look_and_sun() {
-            let look = self.env_look(&look);
-            self.environment = cadcraft_render3d::environment_for(m, &look, sun_dir);
-            self.environment_for = Some((look, sun_dir));
+            if self.sky_and_ground() {
+                let look = self.env_look(&look);
+                self.environment = cadcraft_render3d::environment_for(m, &look, sun_dir);
+                self.environment_for = Some((look, sun_dir));
+            } else {
+                self.environment = None;
+                self.environment_for = None;
+            }
         }
         self.env_built = Some((self.night, self.sun_date.clone(), self.sun_time.clone()));
         self.env_gen = self.env_gen.wrapping_add(1);
