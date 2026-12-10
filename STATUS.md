@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 03:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 03:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 25 of 25: Every tool works with the mouse — 19 of 53 segments merged · 0 of 7 acceptance checks**
 
@@ -35,16 +35,16 @@ Updated 2026-12-10 03:15 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 11.0 h so far · expected done Dec 10 18:59–Dec 11 16:21 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 11.3 h so far · expected done Dec 10 19:36–Dec 11 17:28 UTC |
 
 ## Phase 25 segments
 
-19 merged, 17 queued, 10 working, 5 merging, 1 escalate, 1 gate
+19 merged, 17 queued, 11 working, 6 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p25-tool-lightset` | Light Set works from a name and clicks on lights | merging | mai-flash-b |
-| `p25-tool-site` | Site Location works from a click | escalate |  |
+| `p25-tool-site` | Site Location works from a click | working | bonsai-ws5 |
 | `p25-tool-terrain` | Terrain works from a click | merging | claude-sonnet-d |
 | `p25-tool-plant` | Plant places a plant at each click | merging | bonsai-ws5 |
 | `p25-tool-dimauto` | Auto Exterior Dimensions runs from a click | working | claude-sonnet-c |
@@ -56,7 +56,7 @@ Updated 2026-12-10 03:15 UTC. This page and the card in the README are regenerat
 | `p25-tool-look` | Render Look and Backdrop work from a click | working | tturbo-mac |
 | `p25-tool-archdetect` | Detect from Linework runs from a click and opens its review | working | bonsai-a |
 | `p25-tool-drive-dimension-planview` | Drive Dimension and New Plan View work from a click | working | claude-sonnet-b |
-| `p25-deck-and-railing-finish` | Deck and Railing finish from the interface | gate | bonsai-ws5 |
+| `p25-deck-and-railing-finish` | Deck and Railing finish from the interface | merging | bonsai-ws5 |
 | `p25-stair-by-clicks` | Stair is finished by clicks | working | mai-flash |
 | `p25-prompt-keywords-are-widgets` | Every prompt keyword is a clickable widget with its own label | working | bonsai-b |
 | `p25-move-opening-by-click` | Move Opening moves a door or window to a clicked point | working | mai-flash-esc |
@@ -82,7 +82,7 @@ Updated 2026-12-10 03:15 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1592 |
+| bonsai-a | bonsai2-27b | agent | 1593 |
 | bonsai-b | bonsai2-27b | agent | 1533 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
@@ -90,10 +90,10 @@ Updated 2026-12-10 03:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | agent | 226 |
 | claude-sonnet-c | sonnet | agent | 154 |
 | claude-sonnet-d | sonnet | agent | 159 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1605 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1607 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 155 |
 | mai-flash-b | mai-code-1.1-flash | agent | 113 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 189 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1423 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 838 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 839 |
