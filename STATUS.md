@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 16:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 17:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: Phase 26**
 
@@ -64,18 +64,18 @@ none yet
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | idle | 1608 |
-| bonsai-b | bonsai2-27b | idle | 1563 |
+| bonsai-a | bonsai2-27b | gate | 1609 |
+| bonsai-b | bonsai2-27b | gate | 1563 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 231 |
 | claude-sonnet-b | sonnet | idle | 233 |
 | claude-sonnet-c | sonnet | idle | 159 |
 | claude-sonnet-d | sonnet | idle | 167 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1655 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1656 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 158 |
 | mai-flash-b | mai-code-1.1-flash | idle | 116 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 193 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1445 |
-| tturbo-mac2 | tturbo-ultraheretic | idle | 862 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1445 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 862 |
