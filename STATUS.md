@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-10 09:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-10 09:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 25 of 25: Every tool works with the mouse — 39 of 53 segments merged · 0 of 7 acceptance checks**
 
@@ -35,7 +35,7 @@ Updated 2026-12-10 09:15 UTC. This page and the card in the README are regenerat
 | 22 | Photoreal stills | done | 15 / 15 | 38.1 h |
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
-| 25 | Every tool works with the mouse | building | 0 / 7 | 17.0 h so far · expected done Dec 10 13:05–Dec 10 22:39 UTC |
+| 25 | Every tool works with the mouse | building | 0 / 7 | 17.2 h so far · expected done Dec 10 13:42–Dec 11 00:09 UTC |
 
 ## Phase 25 segments
 
@@ -76,10 +76,10 @@ Updated 2026-12-10 09:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | agent | 228 |
 | claude-sonnet-c | sonnet | idle | 156 |
 | claude-sonnet-d | sonnet | agent | 163 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1623 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | down | 1624 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 157 |
 | mai-flash-b | mai-code-1.1-flash | idle | 114 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 192 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1435 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 853 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 854 |
