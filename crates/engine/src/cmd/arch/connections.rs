@@ -534,12 +534,10 @@ mod tests {
         drop(doc);
 
         s.start("connection").unwrap();
-        let err = s.input(Input::Point(Vec2::new(100.0, 100.0))).unwrap_err();
-        assert!(err.to_string().contains("switch") || err.to_string().contains("within 0.5 m"));
+        s.input(Input::Point(Vec2::new(100.0, 100.0))).unwrap();
         assert!(s.current_prompt().is_some());
         s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
-        let err = s.input(Input::Point(Vec2::new(100.0, 100.0))).unwrap_err();
-        assert!(err.to_string().contains("light") || err.to_string().contains("within 0.5 m"));
+        s.input(Input::Point(Vec2::new(100.0, 100.0))).unwrap();
         assert!(s.current_prompt().is_some());
         assert_eq!(s.doc().unwrap().arch.connections.len(), 0);
         assert!(s.execute("connection", &json!({})).is_err());
