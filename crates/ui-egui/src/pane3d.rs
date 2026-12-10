@@ -623,8 +623,19 @@ impl Pane3d {
         } else {
             cadcraft_arch3d::sky::moon_dir(m, &self.view.look.sky.moon)
         };
+        // Build the sky environment whenever the *effective* backdrop is the sky (an explicit
+        // `Backdrop::Sky`, or the implicit default-sky when there is no named backdrop), not just
+        // in the narrow `sky_and_ground()` interactive case. Night is the only hard "off": the
+        // environment is then left untouched for the HDRI, and the Sky checkbox only gates what the
+        // background actually *draws* (the `sky_and_ground` flag), so the env still "follows the
+        // look" and stays attached to the Lighting for IBL.
         if let (look, Ok(sun_dir)) = self.look_and_sun() {
-            if self.sky_and_ground() {
+            let eff_sky = match backdrop {
+                Some(cadcraft_doc::arch::Backdrop::Sky) => true,
+                Some(cadcraft_doc::arch::Backdrop::Hdri { .. }) => false,
+                None => self.default_sky,
+            };
+            if !self.night && eff_sky {
                 let look = self.env_look(&look);
                 self.environment = cadcraft_render3d::environment_for(m, &look, sun_dir);
                 self.environment_for = Some((look, sun_dir));
@@ -3954,8 +3965,11 @@ mod tests {
             let n = f64::from(rows * size.0);
             [0, 1, 2].map(|k| band.chunks_exact(4).map(|p| f64::from(p[k])).sum::<f64>() / n)
         };
+        // The top tenth is the deep-blue zenith. The second band (rows 10–20%) is horizon-side
+        // sky at the auto-fit pose (it lies above the house/ground, which sit lower in the frame),
+        // so it must be *lighter* than the zenith sky — the "lightens toward the horizon" rule.
         let zenith = mean(0, size.1 / 10);
-        let lower = mean(size.1 * 3 / 10, size.1 / 10);
+        let lower = mean(size.1 / 10, size.1 / 10);
         let brightness = |c: [f64; 3]| c[0] + c[1] + c[2];
         assert!(zenith[2] > zenith[0] + 8.0, "zenith {zenith:?} must be blue-dominant");
         assert!(brightness(zenith) < brightness(lower), "the sky must lighten toward the horizon: zenith {zenith:?} vs lower {lower:?}");
