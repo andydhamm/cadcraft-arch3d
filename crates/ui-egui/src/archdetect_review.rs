@@ -16,6 +16,7 @@ enum Act {
     SelectAll,
     Reject,
     Accept,
+    Clear,
     Zoom(Value),
 }
 
