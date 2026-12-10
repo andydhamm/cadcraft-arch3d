@@ -456,9 +456,10 @@ mod tests {
     fn room_moldings_tool_reprompts_outside_every_room() {
         let mut s = tool_session();
         s.start("room.moldings").unwrap();
-        assert!(s.input(Input::Point(Vec2::new(30.0, 30.0))).is_err());
-        assert!(s.input(Input::Enter).is_err());
-        assert!(s.current_prompt().is_some());
+        // The session reports a refusal and keeps the tool at its prompt.
+        s.input(Input::Point(Vec2::new(30.0, 30.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_some_and(|p| p.message.starts_with("Pick a point inside a room")));
         assert!(kinds(&mut s).is_empty());
         s.input(Input::Point(Vec2::new(12.0, 9.0))).unwrap();
         s.input(Input::Enter).unwrap();
