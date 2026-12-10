@@ -358,13 +358,56 @@ fn editing_a_foundation_kind_and_depth_runs_foundation_edit() {
 fn a_foundation_with_null_depth_shows_empty_display() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    s.execute("foundation", &json!({ "type": "stem" })).unwrap();
+    s.execute("foundation", &json!({ "type": "stem", "footingDepth": null })).unwrap();
 
     let d = s.doc().unwrap();
     let obj = describe(&d.arch, foundation_handle(d.arch.foundations[0].id)).unwrap();
     let depth_field = obj.fields.iter().find(|f| f.key == "footingDepth").unwrap();
     let shown = display(depth_field, 2, 3);
     assert_eq!(shown, "");
+}
+
+#[test]
+fn a_room_with_an_empty_name_shows_empty_display() {
+    let mut s = Session::default();
+    s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+    s.execute("room", &json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "" })).unwrap();
+
+    let d = s.doc().unwrap();
+    let obj = describe(&d.arch, room_handle(d.arch.rooms[0].id)).unwrap();
+    let name_field = obj.fields.iter().find(|f| f.key == "name").unwrap();
+    let shown = display(name_field, 2, 3);
+    assert_eq!(shown, "");
+}
+
+#[test]
+fn editing_a_room_name_to_a_long_string_works() {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+    app.run("room", json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Old" })).unwrap();
+
+    let d = app.session.doc().unwrap();
+    let obj = describe(&d.arch, room_handle(d.arch.rooms[0].id)).unwrap();
+    let long_name = "A".repeat(1000);
+
+    let (cmd, params) = edit_call(&obj, "name", json!(long_name)).expect("name is editable");
+    app.run(cmd, params).unwrap();
+
+    let d = app.session.doc().unwrap();
+    assert_eq!(d.arch.rooms[0].name, long_name);
+}
+
+#[test]
+fn a_foundation_with_a_huge_depth_shows_the_correct_display() {
+    let mut s = Session::default();
+    s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+    s.execute("foundation", &json!({ "type": "stem", "footingDepth": 1000.0 })).unwrap();
+
+    let d = s.doc().unwrap();
+    let obj = describe(&d.arch, foundation_handle(d.arch.foundations[0].id)).unwrap();
+    let depth_field = obj.fields.iter().find(|f| f.key == "footingDepth").unwrap();
+    let shown = display(depth_field, 2, 3);
+    assert_eq!(shown, "1000.000");
 }
 
 #[test]
