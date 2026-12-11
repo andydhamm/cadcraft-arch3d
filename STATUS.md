@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-11 11:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 11:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 27: Phase 27**
 
-16,209 workspace tests passing at the last merge · 1783 segments merged in all · 0 of 15 seats working
+16,209 workspace tests passing at the last merge · 1784 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -41,11 +41,8 @@ Updated 2026-12-11 11:15 UTC. This page and the card in the README are regenerat
 
 ## Phase 27 segments
 
-1 escalate
+1 merged
 
-| Segment | What | State | Seat |
-|---|---|---|---|
-| `upstream-sync-aed41565a` | merge upstream upstream/main up to aed41565a (21 commits) | escalate |  |
 
 ## Recent merges
 
