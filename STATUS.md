@@ -1,8 +1,8 @@
 # arch3d build status
 
-Updated 2026-12-11 18:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 19:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 27 of 27: Phase 27**
+**Phase 18 of 28: Interior finish, kitchen and bath — 44 of 44 segments merged · 20 of 20 acceptance checks**
 
 16,209 workspace tests passing at the last merge · 1784 segments merged in all · 0 of 15 seats working
 
@@ -28,7 +28,7 @@ Updated 2026-12-11 18:45 UTC. This page and the card in the README are regenerat
 | 15 | Electrical, technical illustration and the showcase house | done | 14 / 14 | 115.8 h |
 | 16 | Ceilings and foundations | done | 20 / 20 | 63.2 h |
 | 17 | Stairs, decks, railings and openings in detail | done | 14 / 14 | 49.6 h |
-| 18 | Interior finish, kitchen and bath | done | 20 / 20 | 96.7 h |
+| 18 | Interior finish, kitchen and bath | building | 20 / 20 | 733.5 h so far · expected done Dec 11 19:00–Dec 15 05:30 UTC |
 | 19 | Light, sky and cameras | done | 17 / 17 | 118.1 h |
 | 20 | Plan views and dimensions | done | 13 / 13 | 54.9 h |
 | 21 | Schedules, elevations and sheets | done | 13 / 13 | 105.8 h |
@@ -37,17 +37,19 @@ Updated 2026-12-11 18:45 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | Phase 27 | done | — | — |
+| 27 | The guide tells the truth | planned | — | — |
+| 28 | Drag to move | planned | — | — |
 
-## Phase 27 segments
+## Phase 18 segments
 
-1 merged
+44 merged, 6 abandoned, 3 replaced
 
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 11 18:51 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
 | Dec 11 18:04 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
 | Dec 11 17:44 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
 | Dec 11 17:19 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
@@ -59,7 +61,6 @@ Updated 2026-12-11 18:45 UTC. This page and the card in the README are regenerat
 | Dec 11 13:59 | `harden-p26-guide-text-rule` | refused | 16,224 pass | tturbo-mac |
 | Dec 11 13:14 | `harden-p26-guide-text-rule` | refused | 16,224 pass | tturbo-mac |
 | Dec 11 12:38 | `harden-p26-guide-text-rule` | refused | 16,224 pass | tturbo-mac |
-| Dec 11 10:43 | `harden-p26-guide-09-ceilings` | merged | 16,209 pass | bonsai-a |
 
 ## Seats active in the last hour
 
@@ -73,10 +74,10 @@ Updated 2026-12-11 18:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 236 |
 | claude-sonnet-c | sonnet | idle | 163 |
 | claude-sonnet-d | sonnet | idle | 176 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1708 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | yielding | 1708 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 159 |
 | mai-flash-b | mai-code-1.1-flash | idle | 117 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 196 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1480 |
+| tturbo-mac | tturbo-ultraheretic | idle | 1481 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 902 |
