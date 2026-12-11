@@ -475,6 +475,20 @@ fn sound() -> Value {
     })
 }
 
+/// A sound section carrying the new kinds: a read-only `see` step (no `say`, not an
+/// interface step, so it must not trip rules 2 or 4) and an interface `keyword` step
+/// (counted for rule 4 and needing a `say` of at least 12 characters, like `label`).
+fn sound_with_see_keyword() -> Value {
+    let mut s = sound();
+    if let Some(steps) = s["steps"].as_array_mut() {
+        // `see` before the second plan click: read-only, needs no `say`.
+        steps.insert(1, json!({"see": "w0"}));
+        // Replace the `Door` label with a `keyword` step: an interface step, needs a `say`.
+        steps[5] = json!({"keyword": "Base", "say": "Click **Base** in the command line."});
+    }
+    s
+}
+
 #[test]
 fn a_sound_section_breaks_no_rule() {
     assert_eq!(rule_breaks(&sound()), Vec::<String>::new());
@@ -1305,4 +1319,113 @@ fn sections_can_be_read_from_another_folder() {
     let dirs = section_dirs_in(&root);
     assert_eq!(dirs, vec![section]);
     assert_eq!(read_section(&dirs[0]), Ok(sound()));
+}
+
+// ---------------------------------------------------------------------------
+// Hardening for the `see` and `keyword` kinds: JSON round trips, the runner's
+// keyword refusal, the reader on missing/empty/`files-only` roots, and the
+// invariant that every `see` failure carries the words `not visible`.
+// ---------------------------------------------------------------------------
+
+/// A section with `see` and `keyword` steps is round-tripped through its own JSON
+/// text and keeps every step and the invariants the rules check: the read-only `see`
+/// still carries no `say`, the `keyword` still carries a `say`, and `rule_breaks`
+/// is empty — pinning that the new kinds survive a parse-and-reparse without the
+/// round trip changing what is read-only or what is an interface step.
+#[test]
+fn a_see_keyword_section_round_trips_through_json() {
+    let s = sound_with_see_keyword();
+    let again = serde_json::from_str::<Value>(&s.to_string()).expect("reparses");
+    assert_eq!(again, s, "a round trip changed the section");
+    let steps = section_steps(&again);
+    let see = steps.iter().find(|st| step_kind(st) == Some("see".to_owned())).expect("a see step");
+    assert!(see.get("say").is_none(), "see must be read-only (no say) after the round trip");
+    let kw = steps.iter().find(|st| step_kind(st) == Some("keyword".to_owned())).expect("a keyword step");
+    assert!(kw.get("say").is_some(), "keyword must carry a say after the round trip");
+    assert_eq!(rule_breaks(&again), Vec::<String>::new(), "round-tripped see/keyword section breaks a rule");
+}
+
+/// Replaying a `keyword` step where no prompt is running must refuse it (keyword needs
+/// a running prompt) and report exactly one break — pinning the runner's keyword refusal
+/// path, which no earlier test exercised (the existing keyword tests only check
+/// `rule_breaks`/`typed_at_prompt`, not the runner).
+#[test]
+fn a_keyword_step_without_a_running_prompt_is_refused() {
+    let breaks = replay_breaks(&json!({"steps": [json!({"keyword": "Base", "say": "Click **Base** in the command line."})]}), None);
+    assert_eq!(breaks.len(), 1, "{breaks:?}");
+    assert!(breaks[0].starts_with("step 0"), "{breaks:?}");
+    assert!(breaks[0].contains("was refused"), "{breaks:?}");
+    assert!(breaks[0].contains("running prompt"), "{breaks:?}");
+}
+
+/// The spec requires the words `not visible` in every `see` failure. This pins that
+/// invariant across the distinct target shapes: a hidden floor (pick strikes a wall),
+/// a non-existent object (pick strikes nothing or another surface), a non-string target
+/// (error prefixed with the rendered target text), and a visible surface (no break at
+/// all, so `not visible` never appears).
+#[test]
+fn every_see_failure_names_not_visible() {
+    let house = square_house();
+
+    // Hidden floor.
+    let mut steps = house.clone();
+    steps.push(json!({"see": "room/r0/floor"}));
+    let breaks = replay_breaks(&json!({"steps": steps}), None);
+    assert_eq!(breaks.len(), 1, "{breaks:?}");
+    assert!(breaks[0].contains("not visible"), "{breaks:?}");
+
+    // Non-existent object.
+    let mut steps = house.clone();
+    steps.push(json!({"see": "w99"}));
+    let breaks = replay_breaks(&json!({"steps": steps}), None);
+    assert_eq!(breaks.len(), 1, "{breaks:?}");
+    assert!(breaks[0].contains("not visible") && breaks[0].contains("w99"), "{breaks:?}");
+
+    // Non-string target: the error is prefixed with the rendered target text.
+    let mut steps = house.clone();
+    steps.push(json!({"see": 7}));
+    let breaks = replay_breaks(&json!({"steps": steps}), None);
+    assert_eq!(breaks.len(), 1, "{breaks:?}");
+    assert!(breaks[0].contains("not visible") && breaks[0].contains("7"), "{breaks:?}");
+
+    // A visible surface produces no break; `not visible` never appears.
+    let mut steps = house.clone();
+    steps.push(json!({"see": "wall/w0/right"}));
+    assert!(replay_breaks(&json!({"steps": steps}), None).is_empty(), "a visible see must not break");
+}
+
+/// `section_dirs_in` on a root that does not exist, an empty root, or a root holding
+/// only non-directory entries returns an empty list and never panics: the
+/// `CADCRAFT_GUIDE_SECTIONS` override must not crash when the folder is absent or holds
+/// no section folders.
+#[test]
+fn section_dirs_in_survives_a_missing_or_empty_root() {
+    // A path that does not exist yields no sub-folders.
+    assert_eq!(section_dirs_in(Path::new("/does/not/exist/guide")), Vec::<PathBuf>::new());
+
+    // A real, empty folder also yields no sub-folders.
+    let root = temp_dir::TempDir::new("empty-guide-sections").expect("make empty root");
+    assert_eq!(section_dirs_in(&root), Vec::<PathBuf>::new());
+
+    // A root with only non-directory entries (files, not section folders) yields none.
+    let root = temp_dir::TempDir::new("files-only-sections").expect("make files-only root");
+    std::fs::write(root.join("not-a-folder.json"), "x").expect("write scratch file");
+    assert_eq!(section_dirs_in(&root), Vec::<PathBuf>::new());
+}
+
+/// `read_section` is path-driven (not only `SECTIONS`), so the "another folder" override
+/// and the in-folder reader share one code path: a valid `section.json` parses back to
+/// the same value, and a missing `section.json` is a readable error, never a panic.
+#[test]
+fn read_section_by_path_returns_the_value_or_a_readable_error() {
+    let root = temp_dir::TempDir::new("read-section-by-path").expect("make root");
+    let section = root.join("02-a-sound-section");
+    std::fs::create_dir(&section).expect("make the section folder");
+    std::fs::write(section.join("section.json"), sound().to_string()).expect("write section.json");
+    assert_eq!(read_section(&section.join("section.json")), Ok(sound()));
+
+    // A folder with no `section.json` is an error, not a panic.
+    let empty = root.join("99-empty");
+    std::fs::create_dir(&empty).expect("make empty folder");
+    assert!(matches!(read_section(&empty), Err(_)), "a missing section.json must be an error");
 }
