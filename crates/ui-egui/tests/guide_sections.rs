@@ -1246,7 +1246,7 @@ fn keyword_abbreviation_edge_cases() {
     assert!(typed_at_prompt(0, "2", &state).is_some(), "digit keyword matches text");
     // Keyword with mixed case and digits
     let state = json!({"running": "x", "keywords": ["2Point"]});
-    assert_eq!(typed_at_prompt(0, "2P", &state), None, "2P matches abbreviation");
+    assert!(typed_at_prompt(0, "2P", &state).is_some(), "2P matches abbreviation");
     assert!(typed_at_prompt(0, "2point", &state).is_some(), "2point matches full keyword");
     // Text that is a number skips abbreviation test
     let state = json!({"running": "x", "keywords": ["2Point"]});
