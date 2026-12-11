@@ -791,14 +791,16 @@ mod tests {
         assert_eq!(grille(&s), Some(Grille { across: 5, down: 4, top_only: true, ..Default::default() }), "undo must restore the top grille");
     }
 
-    /// Leading zeros and surrounding whitespace parse as whole bar counts, and a `top` part
-    /// set through the JSON command is kept after the two-number flow.
+    /// Leading zeros and surrounding whitespace parse as whole bar counts. The across text
+    /// advances to the down stage without executing; the down text executes both counts.
     #[test]
     fn grille_counts_accept_leading_zeros_and_surrounding_spaces() {
         let mut s = editing(with_window(), "Grille");
-        s.cmdline(" 02 ").unwrap();
-        s.cmdline("03").unwrap();
+        s.input(Input::Text(" 02 ".to_string())).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Grille bars down", "across text must advance to the down stage");
+        s.input(Input::Text(" 03 ".to_string())).unwrap();
         assert_eq!(grille(&s).map(|g| (g.across, g.down, g.top_only)), Some((2, 3, false)), "leading zeros and spaces must parse as whole numbers");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:", "the flow must return to the main prompt");
     }
 
     /// Bar counts are capped at `MAX_GRILLE_LITES` (64): `65` is refused at the across stage
@@ -806,12 +808,14 @@ mod tests {
     #[test]
     fn grille_counts_refuse_values_beyond_sixty_four() {
         let mut s = editing(with_window(), "Grille");
-        s.cmdline("65").unwrap();
+        s.input(Input::Text("65".to_string())).unwrap();
         assert_eq!(s.current_prompt().unwrap().message, "Grille bars across", "`65` must be asked again");
         assert_eq!(grille(&s), None, "`65` must change nothing");
-        s.cmdline("64").unwrap();
-        s.cmdline("1").unwrap();
+        s.input(Input::Text("64".to_string())).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Grille bars down", "`64` at across must advance to the down stage");
+        s.input(Input::Text("1".to_string())).unwrap();
         assert_eq!(grille(&s).map(|g| g.across), Some(64), "`64` is the maximum accepted count");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:", "the flow must return to the main prompt");
     }
 
     /// `None` only clears at the *across* stage. At the *down* stage it is not a whole number
@@ -1099,5 +1103,59 @@ mod tests {
         assert_eq!(opening.width, before.width);
         assert_eq!(opening.sill, before.sill);
         assert_eq!(opening.style, before.style);
+    }
+
+    /// A two-number grille flow is one undo step that restores the *previous* grille (across,
+    /// down and its part), proving the tool path runs the command exactly once, after the
+    /// second count, and keeps the main prompt as the result.
+    #[test]
+    fn grille_two_number_flow_undoes_to_previous_grille() {
+        let mut s = with_window();
+        s.execute("opening.edit", &json!({"id": "o0", "grille": {"across": 4, "down": 3, "part": "whole"}})).unwrap();
+        let mut s = editing(s, "Grille");
+        s.input(Input::Text("2".to_string())).unwrap();
+        s.input(Input::Text("3".to_string())).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:", "the flow must return to the main prompt");
+        let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert_eq!(
+            (opening.grille.as_ref().unwrap().across, opening.grille.as_ref().unwrap().down),
+            (2, 3),
+            "across must be the first count, down the second"
+        );
+        assert_eq!(opening.grille.unwrap().top_only, false, "part defaults to whole");
+        assert_eq!(s.undo().unwrap(), Some("Edit Opening".to_string()));
+        assert_eq!(
+            s.doc().unwrap().arch.opening(ArchId(0)).unwrap().grille,
+            Some(Grille { across: 4, down: 3, top_only: false, ..Default::default() }),
+            "undo must restore the previous grille"
+        );
+    }
+
+    /// Entering the default at the across stage uses the opening's *current* across count, and
+    /// entering the default at the down stage keeps the current down count *and* the stored
+    /// `top` part (so a top grille stays top through a defaults-only flow).
+    #[test]
+    fn grille_enter_defaults_keep_current_counts_and_top_part() {
+        let mut s = with_window();
+        s.execute("opening.edit", &json!({"id": "o0", "grille": {"across": 5, "down": 3, "part": "top"}})).unwrap();
+        let mut s = editing(s, "Grille");
+        s.input(Input::Enter).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Grille bars down", "Enter at the across stage must advance to the down stage");
+        assert_eq!(s.current_prompt().unwrap().default.as_deref(), Some("3"), "the down default must be the current down count");
+        s.input(Input::Enter).unwrap();
+        assert_eq!(grille(&s).map(|g| (g.across, g.down, g.top_only)), Some((5, 3, true)), "defaults must keep the current counts and the top part");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:", "the flow must return to the main prompt");
+    }
+
+    /// `None` typed as plain text (not the `None` keyword) removes the grille at the across
+    /// stage and returns to the main prompt — the text path must behave like the keyword path.
+    #[test]
+    fn grille_none_text_removes_grille_and_reverts_to_main() {
+        let mut s = with_window();
+        s.execute("opening.edit", &json!({"id": "o0", "grille": {"across": 2, "down": 2, "part": "whole"}})).unwrap();
+        let mut s = editing(s, "Grille");
+        s.input(Input::Text("none".to_string())).unwrap();
+        assert_eq!(grille(&s), None, "typed `None` must clear the grille");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:", "must return to the main prompt");
     }
 }
