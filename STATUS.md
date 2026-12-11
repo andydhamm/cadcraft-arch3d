@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-11 00:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 00:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: No typed choices, and every picture shows its subject — 5 of 16 segments merged · 0 of 8 acceptance checks**
 
@@ -36,7 +36,7 @@ Updated 2026-12-11 00:15 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | No typed choices, and every picture shows its subject | building | 0 / 8 | 2.6 h so far · expected done Dec 11 04:35–Dec 11 18:56 UTC |
+| 26 | No typed choices, and every picture shows its subject | building | 0 / 8 | 2.8 h so far · expected done Dec 11 05:16–Dec 11 21:01 UTC |
 
 ## Phase 26 segments
 
@@ -69,18 +69,18 @@ Updated 2026-12-11 00:15 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1640 |
-| bonsai-b | bonsai2-27b | gate | 1590 |
+| bonsai-a | bonsai2-27b | gate | 1641 |
+| bonsai-b | bonsai2-27b | agent | 1592 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | agent | 234 |
-| claude-sonnet-b | sonnet | canary | 236 |
-| claude-sonnet-c | sonnet | canary | 161 |
-| claude-sonnet-d | sonnet | canary | 171 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1675 |
+| claude-sonnet-b | sonnet | idle | 236 |
+| claude-sonnet-c | sonnet | idle | 161 |
+| claude-sonnet-d | sonnet | idle | 171 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1676 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | canary | 158 |
-| mai-flash-b | mai-code-1.1-flash | canary | 116 |
-| mai-flash-esc | mai-code-1.1-flash | canary | 193 |
+| mai-flash | mai-code-1.1-flash | idle | 158 |
+| mai-flash-b | mai-code-1.1-flash | idle | 116 |
+| mai-flash-esc | mai-code-1.1-flash | idle | 193 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1459 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 884 |
+| tturbo-mac2 | tturbo-ultraheretic | canary | 886 |
