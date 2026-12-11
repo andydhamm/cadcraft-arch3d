@@ -17,6 +17,13 @@ pub(crate) fn transform_entities(s: &mut Session, hs: &[Handle], m: &Mat3, copy:
 /// [`transform_entities`] without the command line note about the objects left out, for a caller
 /// that makes several copies of the same objects and says it once ([`say_skipped`]).
 pub(crate) fn transform_entities_quiet(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool) -> Result<Vec<Handle>> {
+    apply_transform(s, hs, m, copy, |e| e.kind.transform(m))
+}
+
+/// The shared transform for an entity list: split off furnishings (arch data, edited in the
+/// same undo step) and hand the remaining ordinary entities to `edit` (which may apply the
+/// hatch fill-direction policy). Returns the handles edited or made.
+fn apply_transform(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: impl Fn(&mut Entity)) -> Result<Vec<Handle>> {
     refuse_ole_frames(s, hs, m, copy)?;
     let furnishings = furnishings_of(s, hs)?;
     if copy {
@@ -123,9 +130,9 @@ pub(super) fn mirror_kind(k: &mut EntityKind, m: &Mat3) {
 /// Furnishings are arch data, not entities, so they are split off and edited in the same
 /// command (its one undo step), like the move/copy/rotate paths.
 pub(super) fn mirror_entities(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool) -> Result<Vec<Handle>> {
-    refuse_ole_frames(s, hs, m, copy)?;
+    let done = apply_transform(s, hs, m, copy, |e| mirror_kind(&mut e.kind, m))?;
     say_skipped(s, hs);
-    edit_entities(s, hs, copy, |e| mirror_kind(&mut e.kind, m))
+    Ok(done)
 }
 
 /// Scale `hs` by `f` about `base` in 3D, as AutoCAD 2024's SCALE does: about the base point's XY,
