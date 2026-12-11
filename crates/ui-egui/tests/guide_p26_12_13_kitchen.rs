@@ -228,12 +228,15 @@ fn sections_round_trip_through_json() {
 
         // Serialize the value and parse the serialization back; the round trip must be identity.
         let re_serialized = serde_json::to_string(&value).unwrap_or_else(|err| format!("section {path} must serialize: {err}"));
-        let again: Value = serde_json::from_str(&re_serialized).unwrap_or_else(|err| format!("section {path} must re-parse: {err}"));
+        let again: Value = serde_json::from_str(&re_serialized).unwrap_or_else(|err| {
+            panic!("section {path} must re-parse: {err}");
+        });
         assert_eq!(value, again, "section {path} must round-trip through JSON");
 
         // The serialized text must itself re-parse to the same value (a true file round trip).
-        let file_round_trip: Value =
-            serde_json::from_str(&re_serialized).unwrap_or_else(|err| format!("section {path} serialized form must re-parse: {err}"));
+        let file_round_trip: Value = serde_json::from_str(&re_serialized).unwrap_or_else(|err| {
+            panic!("section {path} serialized form must re-parse: {err}");
+        });
         assert_eq!(value, file_round_trip, "section {path}: serialized form must match the original value");
     }
 }
