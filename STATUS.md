@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-11 23:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 23:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 2 of 21 segments merged · 0 of 6 acceptance checks**
 
@@ -37,12 +37,12 @@ Updated 2026-12-11 23:15 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 0 / 6 | 2.8 h so far · expected done Dec 12 01:19–Jan 18 12:10 UTC |
-| 28 | Drag to move | building | 0 / 6 | 0.7 h so far · expected done Dec 12 00:53–Jan 14 08:07 UTC |
+| 27 | The guide tells the truth | building | 0 / 6 | 3.0 h so far · expected done Dec 12 01:34–Jan 18 12:25 UTC |
+| 28 | Drag to move | building | 0 / 6 | 1.0 h so far · expected done Dec 12 01:08–Jan 14 08:22 UTC |
 
 ## Phase 27 segments
 
-11 queued, 5 gate, 3 working, 2 merged
+11 queued, 6 gate, 2 merged, 1 working, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -50,10 +50,10 @@ Updated 2026-12-11 23:15 UTC. This page and the card in the README are regenerat
 | `p27-level-rooms-and-casework` | Rooms, cabinets, fixtures and furnishings go on the level the plan shows | gate | bonsai-ws5 |
 | `p27-lit-from-inside` | A face seen from inside is lit: a saved camera keeps the daylight look | gate | claude-sonnet-d |
 | `p27-drafting-docked-command-line` | Drafting's plan ends above the command line | gate | bonsai-a |
-| `p27-driver-in-and-scroll-to` | The driver names panels: label "in", scroll to a widget, double clicks, ui.inspect popup | working | tturbo-mac |
-| `p27-guide-step-keys` | Guide sections may use the new step keys | working | tturbo-mac2 |
+| `p27-driver-in-and-scroll-to` | The driver names panels: label "in", scroll to a widget, double clicks, ui.inspect popup | gate | tturbo-mac |
+| `p27-guide-step-keys` | Guide sections may use the new step keys | gate | tturbo-mac2 |
 | `p27-fold-guide-tests` | The phase-26 guide tests live in tests/it | gate | claude-sonnet-c |
-| `upstream-sync-db5d8474e` | merge upstream upstream/main up to db5d8474e (1 commits) | gate | claude-sonnet-a |
+| `upstream-sync-db5d8474e` | merge upstream upstream/main up to db5d8474e (1 commits) | merging | claude-sonnet-a |
 
 ## Recent merges
 
@@ -77,10 +77,10 @@ Updated 2026-12-11 23:15 UTC. This page and the card in the README are regenerat
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | gate | 1700 |
-| bonsai-b | bonsai2-27b | gate | 1615 |
+| bonsai-b | bonsai2-27b | agent | 1616 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | gate | 237 |
+| claude-sonnet-a | sonnet | idle | 238 |
 | claude-sonnet-b | sonnet | gate | 236 |
 | claude-sonnet-c | sonnet | gate | 165 |
 | claude-sonnet-d | sonnet | gate | 176 |
@@ -89,5 +89,5 @@ Updated 2026-12-11 23:15 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | agent | 159 |
 | mai-flash-b | mai-code-1.1-flash | gate | 117 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 196 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1486 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 904 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1486 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 904 |
