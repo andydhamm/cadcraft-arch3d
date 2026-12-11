@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-11 02:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 02:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: No typed choices, and every picture shows its subject — 14 of 16 segments merged · 2 of 8 acceptance checks**
 
-15,959 workspace tests passing at the last merge · 1763 segments merged in all · 0 of 15 seats working
+15,964 workspace tests passing at the last merge · 1764 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -36,20 +36,21 @@ Updated 2026-12-11 02:30 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | No typed choices, and every picture shows its subject | building | 2 / 8 | 4.8 h so far · expected done Dec 11 03:03–Dec 11 10:41 UTC |
+| 26 | No typed choices, and every picture shows its subject | building | 2 / 8 | 5.1 h so far · expected done Dec 11 03:20–Dec 11 11:22 UTC |
 
 ## Phase 26 segments
 
-14 merged, 1 working, 1 queued
+14 merged, 1 gate, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p26-guide-09-ceilings` | Guide section 09 Ceilings: the tray picture is taken from a view that shows the tray | working | bonsai-ws5 |
+| `p26-guide-09-ceilings` | Guide section 09 Ceilings: the tray picture is taken from a view that shows the tray | gate | bonsai-ws5 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 11 02:39 | `harden-p26-refusal-sentence` | merged | 15,964 pass | bonsai-a |
 | Dec 11 02:20 | `harden-p25-tool-lightset` | merged | 15,959 pass | tturbo-mac2 |
 | Dec 11 02:20 | `p26-guide-15-materials` | merged | 15,959 pass | claude-sonnet-d |
 | Dec 11 02:20 | `p26-guide-12-13-kitchen` | merged | 15,959 pass | mai-flash |
@@ -61,24 +62,23 @@ Updated 2026-12-11 02:30 UTC. This page and the card in the README are regenerat
 | Dec 11 01:12 | `harden-p25-deck-and-railing-finish` | merged | 15,933 pass | tturbo-mac2 |
 | Dec 11 01:12 | `p26-guide-see-and-keyword-steps` | merged | 15,933 pass | claude-sonnet-a |
 | Dec 11 00:53 | `harden-p25-tool-site` | merged | 15,924 pass | bonsai-a |
-| Dec 11 00:32 | `p26-painter-library-and-3d` | merged | 15,915 pass | claude-sonnet-d |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | gate | 1650 |
-| bonsai-b | bonsai2-27b | agent | 1597 |
+| bonsai-a | bonsai2-27b | gate | 1651 |
+| bonsai-b | bonsai2-27b | gate | 1598 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 237 |
 | claude-sonnet-b | sonnet | idle | 236 |
 | claude-sonnet-c | sonnet | idle | 163 |
 | claude-sonnet-d | sonnet | idle | 172 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1687 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1688 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 159 |
 | mai-flash-b | mai-code-1.1-flash | idle | 117 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 193 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1462 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 890 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 891 |
