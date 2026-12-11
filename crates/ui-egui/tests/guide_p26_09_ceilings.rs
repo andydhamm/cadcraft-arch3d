@@ -135,3 +135,87 @@ fn only_reads_classifies_read_and_write_steps() {
     assert!(!only_reads(&Value::Null));
     assert!(!only_reads(&json!({})));
 }
+
+/// The read-only classification is exact: an `expect` or `inspect` key (even carrying a null value) marks the
+/// step as read; a `run` counts only when it is exactly the string `arch.inspect` (case-sensitive, no
+/// trimming, no suffix/prefix). Any other shape — `null`, a number, an array, a bare object, or a different
+/// `run` — is a write step and is therefore *not* skipped by `nearest_step_before`.
+#[test]
+fn only_reads_classifies_exactly_and_is_case_sensitive() {
+    // `expect` / `inspect` are read even when their values are null or empty objects.
+    assert!(only_reads(&json!({"expect": null})));
+    assert!(only_reads(&json!({"expect": {}})));
+    assert!(only_reads(&json!({"inspect": null})));
+    assert!(only_reads(&json!({"inspect": {}})));
+
+    // `run` is read only for the exact string `arch.inspect`.
+    assert!(only_reads(&json!({"run": "arch.inspect"})));
+    assert!(only_reads(&json!({"run": "arch.inspect", "say": "x"})));
+    assert!(!only_reads(&json!({"run": "arch.inspect "})));
+    assert!(!only_reads(&json!({"run": " ARCH.inspect"})));
+    assert!(!only_reads(&json!({"run": "arch.inspect2"})));
+    assert!(!only_reads(&json!({"run": "arch.inspect " })));
+    assert!(!only_reads(&json!({"run": "arch.inspect", "params": {}})));
+    assert!(!only_reads(&json!({"run": null})));
+    assert!(!only_reads(&json!({"run": "arch"})));
+
+    // Non-object and empty-object steps are write steps.
+    assert!(!only_reads(&json!(null)));
+    assert!(!only_reads(&json!(42)));
+    assert!(!only_reads(&json!([])));
+    assert!(!only_reads(&json!({})));
+
+    // Any read key still makes the step read, regardless of extra keys.
+    assert!(only_reads(&json!({"run": "arch.inspect", "see": "tr0"})));
+    assert!(only_reads(&json!({"expect": {"at": "/x"}, "see": "tr0"})));
+}
+
+/// `nearest_step_before` skips read steps that sit between the shot and the nearest write step, and it uses the
+/// *first* occurrence of the shot name as its reference point: a write step that comes after the first shot is
+/// never returned.
+#[test]
+fn nearest_step_before_skips_read_steps_and_stops_at_first_shot() {
+    // A read step immediately before the shot is skipped; the earlier write step is returned.
+    let steps1: Vec<Value> = vec![json!({"see": "tr0"}), json!({"expect": {"at": "/x"}}), json!({"shot": "tray"})];
+    assert_eq!(nearest_step_before(&steps1, "tray"), Some(&json!({"see": "tr0"})));
+
+    // A write step after the first shot is ignored (reference is the first `tray`).
+    let steps2: Vec<Value> = vec![json!({"run": "wall", "params": {}}), json!({"shot": "tray"}), json!({"see": "tr0"})];
+    assert_eq!(nearest_step_before(&steps2, "tray"), Some(&json!({"run": "wall", "params": {}})));
+
+    // A write step followed by several reads before the shot returns that write step.
+    let steps3: Vec<Value> = vec![
+        json!({"see": "tr0"}),
+        json!({"inspect": true}),
+        json!({"expect": {"at": "/x"}}),
+        json!({"run": "arch.inspect", "params": {}}),
+        json!({"shot": "tray"}),
+    ];
+    assert_eq!(nearest_step_before(&steps3, "tray"), Some(&json!({"see": "tr0"})));
+}
+
+/// The green section test relies on `step_before_shot` returning *the* nearest non-read step before the `tray`
+/// shot. The helper panics when the `tray` shot is absent or when only read steps precede it — this is what makes
+/// the file "fail when there is no shot named `tray`".
+#[test]
+fn step_before_shot_panics_without_a_non_read_predecessor_before_tray() {
+    // No `tray` shot at all.
+    let no_shot: Vec<Value> = vec![json!({"see": "tr0"})];
+    assert!(std::panic::catch_unwind(|| step_before_shot(&no_shot, "tray")).is_err());
+
+    // `tray` is the first step: nothing precedes it.
+    let first: Vec<Value> = vec![json!({"shot": "tray"})];
+    assert!(std::panic::catch_unwind(|| step_before_shot(&first, "tray")).is_err());
+
+    // `tray` is preceded only by read steps.
+    let reads_only: Vec<Value> = vec![json!({"expect": {"at": "/x"}}), json!({"shot": "tray"})];
+    assert!(std::panic::catch_unwind(|| step_before_shot(&reads_only, "tray")).is_err());
+}
+
+/// `steps_at` (and therefore `steps`) panics when the section file cannot be read: this is what makes the file
+/// "fail when the file is missing". The path is guaranteed non-existent on this host.
+#[test]
+fn steps_at_panics_on_a_missing_section_file() {
+    let missing = "/nonexistent/cadcraft-guide-09-section-does-not-exist.json";
+    assert!(std::panic::catch_unwind(|| steps_at(&missing)).is_err());
+}
