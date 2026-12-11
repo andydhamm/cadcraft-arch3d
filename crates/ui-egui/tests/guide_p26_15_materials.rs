@@ -132,7 +132,7 @@ fn section_15_seen_before_is_safe_on_degenerate_input() {
     let coincident = vec![json!({"points": [[12.0, 4.8], [12.0, 4.8]]}), json!({"shot": "wall-painted"})];
     assert!(seen_before(&coincident, "wall-painted").is_none(), "coincident points");
 
-    let huge = vec![json!({"plan": [1e100.0, -1e100.0]}), json!({"shot": "wall-painted"})];
+    let huge = vec![json!({"plan": [1e100, -1e100]}), json!({"shot": "wall-painted"})];
     assert!(seen_before(&huge, "wall-painted").is_none(), "huge coordinates");
 }
 
@@ -142,7 +142,7 @@ fn section_15_seen_before_is_safe_on_degenerate_input() {
 fn section_15_round_trip_preserves_the_invariants() {
     let text = std::fs::read_to_string(SECTION);
     assert!(text.is_ok(), "{SECTION} cannot be read");
-    let parsed: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    let parsed: Value = serde_json::from_str(&text.unwrap_or_default()).unwrap_or(Value::Null);
     let reserialized = serde_json::to_string(&parsed);
     assert!(reserialized.is_ok(), "re-serialize the round trip");
     let reparsed: Value = serde_json::from_str(&reserialized.unwrap_or_default()).unwrap_or(Value::Null);
