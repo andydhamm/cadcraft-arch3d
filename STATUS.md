@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-11 04:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 05:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: No typed choices, and every picture shows its subject — 14 of 17 segments merged · 2 of 8 acceptance checks**
 
-16,009 workspace tests passing at the last merge · 1770 segments merged in all · 0 of 15 seats working
+16,017 workspace tests passing at the last merge · 1771 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -36,7 +36,7 @@ Updated 2026-12-11 04:45 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | No typed choices, and every picture shows its subject | building | 2 / 8 | 7.1 h so far · expected done Dec 11 05:58–Dec 11 17:23 UTC |
+| 26 | No typed choices, and every picture shows its subject | building | 2 / 8 | 7.3 h so far · expected done Dec 11 06:15–Dec 11 18:04 UTC |
 
 ## Phase 26 segments
 
@@ -51,6 +51,7 @@ Updated 2026-12-11 04:45 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 11 04:55 | `harden-p25-tool-terrain` | merged | 16,017 pass | tturbo-mac2 |
 | Dec 11 03:57 | `harden-p26-guide-23-sun` | merged | 16,009 pass | tturbo-mac2 |
 | Dec 11 03:39 | `harden-p26-guide-15-materials` | merged | 16,000 pass | bonsai-a |
 | Dec 11 03:39 | `harden-p26-guide-04-windows` | merged | 16,000 pass | tturbo-mac2 |
@@ -62,24 +63,23 @@ Updated 2026-12-11 04:45 UTC. This page and the card in the README are regenerat
 | Dec 11 02:20 | `p26-guide-15-materials` | merged | 15,959 pass | claude-sonnet-d |
 | Dec 11 02:20 | `p26-guide-12-13-kitchen` | merged | 15,959 pass | mai-flash |
 | Dec 11 02:20 | `p26-guide-23-sun` | merged | 15,959 pass | claude-sonnet-a |
-| Dec 11 02:20 | `p26-guide-04-windows` | merged | 15,959 pass | mai-flash-b |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | gate | 1660 |
-| bonsai-b | bonsai2-27b | gate | 1607 |
+| bonsai-a | bonsai2-27b | gate | 1661 |
+| bonsai-b | bonsai2-27b | gate | 1608 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | idle | 237 |
-| claude-sonnet-b | sonnet | idle | 236 |
-| claude-sonnet-c | sonnet | idle | 163 |
+| claude-sonnet-a | sonnet | canary | 237 |
+| claude-sonnet-b | sonnet | canary | 236 |
+| claude-sonnet-c | sonnet | canary | 163 |
 | claude-sonnet-d | sonnet | gate | 172 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1697 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1697 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 159 |
-| mai-flash-b | mai-code-1.1-flash | idle | 117 |
+| mai-flash-b | mai-code-1.1-flash | canary | 117 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 193 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1465 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 899 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1465 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 900 |
