@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-11 00:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 00:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 26 of 26: No typed choices, and every picture shows its subject — 4 of 16 segments merged · 0 of 8 acceptance checks**
+**Phase 26 of 26: No typed choices, and every picture shows its subject — 5 of 16 segments merged · 0 of 8 acceptance checks**
 
-15,886 workspace tests passing at the last merge · 1748 segments merged in all · 0 of 15 seats working
+15,904 workspace tests passing at the last merge · 1750 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -36,22 +36,24 @@ Updated 2026-12-11 00:00 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | No typed choices, and every picture shows its subject | building | 0 / 8 | 2.3 h so far · expected done Dec 11 05:03–Dec 11 23:05 UTC |
+| 26 | No typed choices, and every picture shows its subject | building | 0 / 8 | 2.6 h so far · expected done Dec 11 04:35–Dec 11 18:56 UTC |
 
 ## Phase 26 segments
 
-9 queued, 4 merged, 2 merging, 1 gate
+8 queued, 5 merged, 2 merging, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p26-keywords-wrap` | A prompt too long for the command line moves its keywords to an options strip | merging | claude-sonnet-b |
-| `p26-painter-library-and-3d` | A click on a Library material answers the running Material Painter, and a 3D click paints the struck surface | gate | claude-sonnet-d |
-| `p26-view3d-see-method` | Control method view3d.see: does a pick at an object's projected centre strike it in the 3D panel's current view | merging | claude-sonnet-a |
+| `p26-painter-library-and-3d` | A click on a Library material answers the running Material Painter, and a 3D click paints the struck surface | merging | claude-sonnet-d |
+| `p26-guide-see-and-keyword-steps` | The driver and the guide gain the see and keyword steps, and the guide test can read sections from another folder | working | claude-sonnet-a |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 11 00:13 | `harden-p25-tool-sun` | merged | 15,904 pass | bonsai-a |
+| Dec 11 00:13 | `p26-view3d-see-method` | merged | 15,904 pass | claude-sonnet-a |
 | Dec 10 23:54 | `harden-p25-view3d-camera-picker` | merged | 15,886 pass, 1 fail | bonsai-b |
 | Dec 10 23:54 | `p26-refusal-sentence` | merged | 15,886 pass, 1 fail | claude-sonnet-d |
 | Dec 10 23:31 | `harden-p25-tool-dimauto` | merged | 15,873 pass | tturbo-mac2 |
@@ -62,25 +64,23 @@ Updated 2026-12-11 00:00 UTC. This page and the card in the README are regenerat
 | Dec 10 22:50 | `harden-p25-tool-look` | merged | 15,843 pass | darwin-ws3 |
 | Dec 10 22:50 | `harden-p25-stair-by-clicks` | merged | 15,843 pass | tturbo-mac2 |
 | Dec 10 22:29 | `harden-p25-furnishing-moves-in-plan` | merged | 15,823 pass | darwin-ws3 |
-| Dec 10 20:28 | `harden-p25-view3d-sky-and-ground` | merged | 15,816 pass | bonsai-b |
-| Dec 10 19:52 | `harden-p25-room-fields-in-properties` | merged | 15,802 pass | tturbo-mac2 |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1639 |
-| bonsai-b | bonsai2-27b | agent | 1589 |
+| bonsai-a | bonsai2-27b | agent | 1640 |
+| bonsai-b | bonsai2-27b | gate | 1590 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | idle | 234 |
-| claude-sonnet-b | sonnet | idle | 236 |
-| claude-sonnet-c | sonnet | idle | 161 |
-| claude-sonnet-d | sonnet | gate | 170 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1675 |
+| claude-sonnet-a | sonnet | agent | 234 |
+| claude-sonnet-b | sonnet | canary | 236 |
+| claude-sonnet-c | sonnet | canary | 161 |
+| claude-sonnet-d | sonnet | canary | 171 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1675 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | idle | 158 |
-| mai-flash-b | mai-code-1.1-flash | idle | 116 |
-| mai-flash-esc | mai-code-1.1-flash | idle | 193 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1458 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 883 |
+| mai-flash | mai-code-1.1-flash | canary | 158 |
+| mai-flash-b | mai-code-1.1-flash | canary | 116 |
+| mai-flash-esc | mai-code-1.1-flash | canary | 193 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1459 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 884 |
