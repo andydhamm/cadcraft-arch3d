@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-11 03:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 03:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 26 of 26: No typed choices, and every picture shows its subject — 14 of 16 segments merged · 2 of 8 acceptance checks**
+**Phase 26 of 26: No typed choices, and every picture shows its subject — 14 of 17 segments merged · 2 of 8 acceptance checks**
 
-15,976 workspace tests passing at the last merge · 1766 segments merged in all · 0 of 15 seats working
+16,000 workspace tests passing at the last merge · 1769 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -36,20 +36,24 @@ Updated 2026-12-11 03:30 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | No typed choices, and every picture shows its subject | building | 2 / 8 | 5.8 h so far · expected done Dec 11 04:10–Dec 11 13:23 UTC |
+| 26 | No typed choices, and every picture shows its subject | building | 2 / 8 | 6.1 h so far · expected done Dec 11 04:47–Dec 11 14:35 UTC |
 
 ## Phase 26 segments
 
-14 merged, 1 working, 1 queued
+14 merged, 2 working, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p26-guide-09-ceilings` | Guide section 09 Ceilings: the tray picture is taken from a view that shows the tray | working | mai-flash-esc |
+| `upstream-sync-99e974d07` | merge upstream upstream/main up to 99e974d07 (4 commits) | working | claude-sonnet-d |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 11 03:39 | `harden-p26-guide-15-materials` | merged | 16,000 pass | bonsai-a |
+| Dec 11 03:39 | `harden-p26-guide-04-windows` | merged | 16,000 pass | tturbo-mac2 |
+| Dec 11 03:39 | `harden-p26-grille-by-numbers` | merged | 16,000 pass | bonsai-b |
 | Dec 11 03:11 | `harden-p26-guide-06-levels` | merged | 15,976 pass | bonsai-a |
 | Dec 11 02:58 | `harden-p25-tool-elevation-section` | merged | 15,969 pass | tturbo-mac2 |
 | Dec 11 02:39 | `harden-p26-refusal-sentence` | merged | 15,964 pass | bonsai-a |
@@ -59,26 +63,23 @@ Updated 2026-12-11 03:30 UTC. This page and the card in the README are regenerat
 | Dec 11 02:20 | `p26-guide-23-sun` | merged | 15,959 pass | claude-sonnet-a |
 | Dec 11 02:20 | `p26-guide-04-windows` | merged | 15,959 pass | mai-flash-b |
 | Dec 11 02:20 | `p26-guide-06-levels` | merged | 15,959 pass | claude-sonnet-c |
-| Dec 11 01:56 | `harden-p25-tool-schedule` | merged | 15,947 pass | tturbo-mac2 |
-| Dec 11 01:27 | `p26-plan-ends-above-command-line` | merged | 15,938 pass | claude-sonnet-c |
-| Dec 11 01:12 | `harden-p25-deck-and-railing-finish` | merged | 15,933 pass | tturbo-mac2 |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | agent | 1656 |
-| bonsai-b | bonsai2-27b | agent | 1602 |
+| bonsai-b | bonsai2-27b | agent | 1603 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 237 |
 | claude-sonnet-b | sonnet | idle | 236 |
 | claude-sonnet-c | sonnet | idle | 163 |
-| claude-sonnet-d | sonnet | idle | 172 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1691 |
+| claude-sonnet-d | sonnet | agent | 172 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1693 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | idle | 159 |
+| mai-flash | mai-code-1.1-flash | canary | 159 |
 | mai-flash-b | mai-code-1.1-flash | idle | 117 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 193 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1463 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 895 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1463 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 896 |
