@@ -781,11 +781,8 @@ mod tests {
     fn the_none_keyword_clears_and_undoes_a_top_grille() {
         let mut s = with_window();
         s.execute("opening.edit", &json!({"id": "o0", "grille": {"across": 5, "down": 4, "part": "top"}})).unwrap();
-        let mut w = editing(with_window(), "Grille");
-        w.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
-        let mut w = with_window();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
         w.execute("opening.edit", &json!({"id": "o0", "grille": {"across": 5, "down": 4, "part": "top"}})).unwrap();
-        w.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
         s.start("opening.edit").unwrap();
         s.input(Input::Keyword("Grille".to_string())).unwrap();
         s.cmdline("None").unwrap();
@@ -793,6 +790,40 @@ mod tests {
         assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:", "must return to the main prompt");
         assert_eq!(s.undo().unwrap(), Some("Edit Opening".to_string()));
         assert_eq!(grille(&s), Some(Grille { across: 5, down: 4, top_only: true, ..Default::default() }), "undo must restore the top grille");
+    }
+
+    /// Leading zeros and surrounding whitespace parse as whole bar counts, and a `top` part
+    /// set through the JSON command is kept after the two-number flow.
+    #[test]
+    fn grille_counts_accept_leading_zeros_and_surrounding_spaces() {
+        let mut s = editing(with_window(), "Grille");
+        s.cmdline(" 02 ").unwrap();
+        s.cmdline("03").unwrap();
+        assert_eq!(grille(&s).map(|g| (g.across, g.down, g.top_only)), Some((2, 3, false)), "leading zeros and spaces must parse as whole numbers");
+    }
+
+    /// Bar counts are capped at `MAX_GRILLE_LITES` (64): `65` is refused at the across stage
+    /// (re-prompting with the grille still unset) while `64` is accepted.
+    #[test]
+    fn grille_counts_refuse_values_beyond_sixty_four() {
+        let mut s = editing(with_window(), "Grille");
+        s.cmdline("65").unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Grille bars across", "`65` must be asked again");
+        assert_eq!(grille(&s), None, "`65` must change nothing");
+        s.cmdline("64").unwrap();
+        s.cmdline("1").unwrap();
+        assert_eq!(grille(&s).map(|g| g.across), Some(64), "`64` is the maximum accepted count");
+    }
+
+    /// `None` only clears at the *across* stage. At the *down* stage it is not a whole number
+    /// and is refused, re-prompting the down stage and leaving the grille untouched.
+    #[test]
+    fn the_none_text_at_the_grille_down_stage_is_refused() {
+        let mut s = editing(with_window(), "Grille");
+        s.cmdline("2").unwrap();
+        s.cmdline("None").unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Grille bars down", "the down stage must ask again");
+        assert_eq!(grille(&s), None, "the down stage must not treat `None` as a clear");
     }
 
     /// Typing a value applies it at once and Enter ends the tool.
