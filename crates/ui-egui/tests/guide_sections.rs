@@ -1301,7 +1301,7 @@ fn sections_can_be_read_from_another_folder() {
     std::fs::create_dir(&section).expect("make the section folder");
     std::fs::write(section.join("section.json"), sound().to_string()).expect("write section.json");
     // A stray file beside it is not a section.
-    root.file("notes.txt", "scratch");
+    std::fs::write(root.join("notes.txt"), "scratch").expect("write notes.txt");
     let dirs = section_dirs_in(&root);
     assert_eq!(dirs, vec![section]);
     assert_eq!(read_section(&dirs[0]), Ok(sound()));
