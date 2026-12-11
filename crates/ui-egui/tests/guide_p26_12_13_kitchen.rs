@@ -512,9 +512,9 @@ fn keyword_values(steps: &[Value]) -> Vec<String> {
 /// Index of the first `expect` step whose `at` path and `equals` string both match.
 fn expect_index(steps: &[Value], at: &str, equals: &str) -> Option<usize> {
     steps.iter().enumerate().position(|(_, step)| {
-        step.get("expect").and_then(|e| {
-            (e.get("at").and_then(Value::as_str), e.get("equals").and_then(Value::as_str)).map_or(false, |(a, b)| a == at && b == equals)
-        })
+        let expect = step.get("expect");
+        expect.and_then(|e| e.get("at").and_then(Value::as_str)).is_some_and(|a| a == at)
+            && expect.and_then(|e| e.get("equals").and_then(Value::as_str)).is_some_and(|b| b == equals)
     })
 }
 
@@ -535,7 +535,7 @@ fn check_known_kinds(path: &str, allowed: &[&str]) {
 fn check_kinds_exact(path: &str, wanted: &[&str]) {
     let section = read_section(path);
     let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("steps missing").to_vec();
-    let lowered: Vec<String> = keyword_values(&steps).into_iter().map(String::to_ascii_lowercase).collect();
+    let lowered: Vec<String> = keyword_values(&steps).into_iter().map(|s| s.to_ascii_lowercase()).collect();
 
     for kind in wanted {
         let kind = kind.to_ascii_lowercase();
