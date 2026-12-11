@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-11 21:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 21:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 2 of 2 segments merged**
 
-16,229 workspace tests passing at the last merge · 1786 segments merged in all · 0 of 15 seats working
+16,237 workspace tests passing at the last merge · 1787 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -37,7 +37,7 @@ Updated 2026-12-11 21:30 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | planning | — | 1.0 h so far · expected done Dec 11 21:30–Dec 29 15:13 UTC |
+| 27 | The guide tells the truth | planning | — | 1.3 h so far · expected done Dec 11 21:45–Dec 29 15:28 UTC |
 | 28 | Drag to move | planned | — | — |
 
 ## Phase 27 segments
@@ -49,6 +49,7 @@ Updated 2026-12-11 21:30 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 11 21:41 | `harden-p26-guide-see-and-keyword-steps` | merged | 16,237 pass | bonsai-a |
 | Dec 11 20:42 | `harden-p26-guide-text-rule` | merged | 16,229 pass | tturbo-mac |
 | Dec 11 20:29 | `upstream-sync-629fd1041` | merged | 16,219 pass | bonsai-ws5 |
 | Dec 11 20:11 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
@@ -60,21 +61,20 @@ Updated 2026-12-11 21:30 UTC. This page and the card in the README are regenerat
 | Dec 11 17:19 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
 | Dec 11 16:34 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
 | Dec 11 16:13 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
-| Dec 11 15:52 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | idle | 1699 |
-| bonsai-b | bonsai2-27b | idle | 1612 |
+| bonsai-b | bonsai2-27b | agent | 1612 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 237 |
 | claude-sonnet-b | sonnet | idle | 236 |
 | claude-sonnet-c | sonnet | idle | 164 |
 | claude-sonnet-d | sonnet | idle | 176 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1708 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | yielding | 1708 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 159 |
 | mai-flash-b | mai-code-1.1-flash | idle | 117 |
