@@ -15,6 +15,77 @@ fn ends_answer(step: &Value) -> bool {
     ["label", "keyword", "plan"].iter().any(|k| step.get(k).is_some())
 }
 
+/// Load and parse the section file's steps. The spec's invariants are checked
+/// separately, so a test can fail on one line at a time.
+fn load_steps(path: &str) -> Result<Vec<Value>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let section: Value = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+    match section.get("steps") {
+        Some(v) if let Some(arr) = v.as_array() => Ok(arr.to_vec()),
+        _ => Err(format!("{path}: steps is missing or not an array")),
+    }
+}
+
+/// The **Show Level** clicks in the section and the level-name clicks that answer
+/// them: a following `keyword`, or a `label` beginning `Level `.
+fn show_level_click_counts(steps: &[Value]) -> (usize, usize) {
+    let mut clicks = 0;
+    let mut answered = 0;
+    for (i, step) in steps.iter().enumerate() {
+        if label(step) != Some("Show Level") {
+            continue;
+        }
+        clicks += 1;
+        for next in steps.iter().skip(i + 1) {
+            if ends_answer(next) {
+                if next.get("keyword").is_some() || label(next).is_some_and(|l| l.starts_with("Level ")) {
+                    answered += 1;
+                }
+                break;
+            }
+        }
+    }
+    (clicks, answered)
+}
+
+/// The indices of the `text` steps that answer a Show Level prompt: any `text`
+/// step before the next `label`, `keyword` or `plan` step after the click, or the
+/// last such step before the end of the section.
+fn show_level_text_answers(steps: &[Value]) -> Vec<usize> {
+    let mut out = Vec::new();
+    for (i, step) in steps.iter().enumerate() {
+        if label(step) != Some("Show Level") {
+            continue;
+        }
+        for (j, next) in steps.iter().enumerate().skip(i + 1) {
+            if next.get("text").is_some() {
+                out.push(j);
+                break;
+            }
+            if ends_answer(next) {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// The phase-26 spec's invariants for the section's steps, one violation per line:
+/// every **Show Level** click is answered by a keyword or level-name click (never
+/// a `text` step), at least two such clicks follow the Show Level clicks, and at
+/// least one `expect` reads `/reply/plan/level`.
+fn violations(steps: &[Value]) -> Vec<String> {
+    let mut out = show_level_text_answers(steps).into_iter().map(|j| format!("a `text` step at {j} follows a Show Level click")).collect::<Vec<_>>();
+    let (clicks, answered) = show_level_click_counts(steps);
+    if clicks > 0 && answered < 2 {
+        out.push(format!("only {answered} keyword or level-name click(s) follow the {clicks} Show Level click(s)"));
+    }
+    if !steps.iter().any(|s| s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/plan/level")) {
+        out.push("no `expect` reads /reply/plan/level");
+    }
+    out
+}
+
 #[test]
 fn section_06_picks_levels_by_clicking_their_names() -> Result<(), String> {
     let text = std::fs::read_to_string(SECTION).map_err(|e| format!("{SECTION}: {e}"))?;
@@ -42,5 +113,247 @@ fn section_06_picks_levels_by_clicking_their_names() -> Result<(), String> {
     assert_eq!(clicks, 2, "the section clicks Show Level twice");
     assert!(answered >= 2, "each Show Level click is followed by a click on a level's name, found {answered}");
     assert!(steps.iter().any(|s| s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/plan/level")), "no expect reads /reply/plan/level");
+    Ok(())
+}
+
+/// The real section holds the spec: no `text` answer to Show Level, two level-name
+/// clicks, and an expect on the plan level.
+#[test]
+fn section_06_holds_the_spec() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let bad = violations(&steps);
+    assert!(bad.is_empty(), "section 06 holds the spec, found violations: {bad:?}");
+    Ok(())
+}
+
+/// A missing section file must not parse; the test fails on the error, not silently.
+#[test]
+fn section_06_missing_section_file_is_an_error() -> Result<(), String> {
+    let path = format!("{SECTION}/missing");
+    match load_steps(&path) {
+        Err(e) => {
+            assert!(e.contains("missing"), "error for a missing file must name the path, got: {e}");
+        }
+        Ok(_) => Err(format!("unexpectedly present: {path}")),
+    }
+    Ok(())
+}
+
+/// A `text` step that answers a Show Level prompt is a violation: the old typed
+/// number, an empty string, or a `text` step hidden behind an intervening step.
+#[test]
+fn section_06_fails_when_text_step_answers_show_level() -> Result<(), String> {
+    let bad: Vec<Value> = vec![
+        // The old spec: type the number after clicking the command line.
+        serde_json::json!({
+            "label": "Show Level"
+        }),
+        serde_json::json!({
+            "text": "2"
+        }),
+        serde_json::json!({
+            "keyword": "Level 2"
+        }),
+        serde_json::json!({
+            "run": "arch.inspect",
+            "params": {
+                "plan": true
+            }
+        }),
+        serde_json::json!({
+            "expect": {
+                "at": "/reply/plan/level",
+                "equals": 1
+            }
+        }),
+    ];
+    let bad2: Vec<Value> = vec![
+        serde_json::json!({
+            "label": "Show Level"
+        }),
+        serde_json::json!({
+            "text": ""
+        }),
+        serde_json::json!({
+            "keyword": "Level 1"
+        }),
+    ];
+    let bad3: Vec<Value> = vec![
+        serde_json::json!({
+            "label": "Show Level"
+        }),
+        serde_json::json!({
+            "shot": "between",
+            "caption": "an intervening shot"
+        }),
+        serde_json::json!({
+            "text": "1"
+        }),
+        serde_json::json!({
+            "plan": [8, 5]
+        }),
+    ];
+    for steps in [&bad[..], &bad2[..], &bad3[..]] {
+        let txt = show_level_text_answers(steps);
+        assert!(!txt.is_empty(), "expected a `text` answer to Show Level, found none: {steps:?}");
+        assert!(violations(steps).iter().any(|m| m.contains("text")), "violations: {violations:?}");
+    }
+    Ok(())
+}
+
+/// Fewer than two keyword or level-name clicks after the Show Level clicks fail:
+/// one Show Level with no answer, and two Show Levels with one answered by a
+/// plan point instead of a click.
+#[test]
+fn section_06_fails_when_fewer_than_two_level_clicks() -> Result<(), String> {
+    let bad: Vec<Value> = vec![
+        // One Show Level, answered by nothing.
+        serde_json::json!({
+            "label": "Show Level"
+        }),
+        serde_json::json!({
+            "run": "arch.inspect",
+            "params": {
+                "plan": true
+            }
+        }),
+        serde_json::json!({
+            "expect": {
+                "at": "/reply/plan/level",
+                "equals": 0
+            }
+        }),
+        // Two Show Levels, the second one "answered" by a plan point.
+        serde_json::json!({
+            "label": "Show Level"
+        }),
+        serde_json::json!({
+            "keyword": "Level 1"
+        }),
+        serde_json::json!({
+            "run": "arch.inspect",
+            "params": {
+                "plan": true
+            }
+        }),
+        serde_json::json!({
+            "expect": {
+                "at": "/reply/plan/level",
+                "equals": 0
+            }
+        }),
+        serde_json::json!({
+            "label": "Show Level"
+        }),
+        serde_json::json!({
+            "plan": [8, 5]
+        }),
+        serde_json::json!({
+            "run": "arch.inspect",
+            "params": {
+                "plan": true
+            }
+        }),
+        serde_json::json!({
+            "expect": {
+                "at": "/reply/plan/level",
+                "equals": 1
+            }
+        }),
+    ];
+    // Split the vector into the two cases.
+    for steps in [&bad[..3], &bad[3..]] {
+        let bad = violations(steps);
+        assert!(
+            bad.iter().any(|m| m.contains("level-name click") || m.contains("Show Level click")),
+            "expected a fewer-than-two-level-clicks violation, got: {bad:?}"
+        );
+    }
+    Ok(())
+}
+
+/// No `expect` reading the plan level is a violation, even with two valid level
+/// clicks; the missing expect is the only violation.
+#[test]
+fn section_06_fails_without_level_expect() -> Result<(), String> {
+    let steps: Vec<Value> = vec![
+        serde_json::json!({
+            "label": "Show Level"
+        }),
+        serde_json::json!({
+            "keyword": "Level 1"
+        }),
+        serde_json::json!({
+            "run": "arch.inspect",
+            "params": {
+                "plan": true
+            }
+        }),
+        serde_json::json!({
+            "expect": {
+                "at": "/reply/session/running",
+                "equals": "level.show"
+            }
+        }),
+        serde_json::json!({
+            "label": "Show Level"
+        }),
+        serde_json::json!({
+            "keyword": "Level 2"
+        }),
+        serde_json::json!({
+            "run": "arch.inspect",
+            "params": {
+                "plan": true
+            }
+        }),
+    ];
+    let bad = violations(&steps);
+    assert!(bad.iter().any(|m| m.contains("/reply/plan/level")), "expected a missing-expect violation, got: {bad:?}");
+    assert_eq!(bad.len(), 1, "only the missing expect should be a violation, got: {bad:?}");
+    Ok(())
+}
+
+/// Steps that are not objects (null, a number, a bare string) are read as "no
+/// fields": they must never crash the check and must never count as Show Level
+/// clicks, while an object step with the label still does.
+#[test]
+fn section_06_hostile_non_object_steps_do_not_crash_or_count() -> Result<(), String> {
+    let steps: Vec<Value> = vec![
+        serde_json::json!(null),
+        serde_json::json!(42),
+        serde_json::json!("Show Level"),
+        serde_json::json!({
+            "label": "Show Level"
+        }),
+        serde_json::json!({
+            "text": "1"
+        }),
+        serde_json::json!({
+            "label": "Show Level"
+        }),
+    ];
+    let (clicks, answered) = show_level_click_counts(&steps);
+    assert_eq!(clicks, 2, "only the two object steps with the Show Level label count");
+    assert_eq!(answered, 0, "neither is answered by a level-name click");
+    assert_eq!(show_level_text_answers(&steps), vec![4], "the `text` step answers the first Show Level click");
+    assert!(!violations(&steps).is_empty(), "hostile steps still produce violations");
+    Ok(())
+}
+
+/// The real section has exactly the spec's shape: two Show Level clicks, two
+/// level-name answers, and two expects on `/reply/plan/level`.
+#[test]
+fn section_06_show_level_clicks_are_exact() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let (clicks, answered) = show_level_click_counts(&steps);
+    assert_eq!(clicks, 2, "two Show Level clicks");
+    assert_eq!(answered, 2, "both Show Level clicks answered by a level name: {steps:?}");
+    assert_eq!(
+        steps.iter().filter(|s| s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/plan/level")).count(),
+        2,
+        "two expects read /reply/plan/level (one per level shown)"
+    );
+    assert!(show_level_text_answers(&steps).is_empty());
     Ok(())
 }
