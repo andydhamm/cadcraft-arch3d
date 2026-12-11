@@ -332,7 +332,7 @@ pub fn drop_object(model: &ArchModel, level: usize, size: [f64; 2], at: Vec2, ro
     // Final overlap check
     let final_corners = rect_corners(final_at, size, final_rot);
     let levels = &model.levels;
-    let current_level = levels.get(level)?;
+    let current_level = levels.get(level).ok_or(DropRefusal::NotFinite)?;
 
     for wall in model.walls.iter() {
         if !wall.spans_level(current_level, levels) {

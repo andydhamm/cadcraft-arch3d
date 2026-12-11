@@ -36,7 +36,6 @@ pub mod deck;
 pub mod detect;
 pub mod dimension;
 pub mod drag_place;
-pub mod drag_place;
 pub mod drive;
 pub use drive::{translate_object, translate_wall};
 pub mod electrical;
