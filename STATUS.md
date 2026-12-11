@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-11 07:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 07:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: No typed choices, and every picture shows its subject — 15 of 18 segments merged · 6 of 8 acceptance checks**
 
@@ -36,7 +36,7 @@ Updated 2026-12-11 07:30 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | No typed choices, and every picture shows its subject | building | 6 / 8 | 9.8 h so far · expected done Dec 11 09:04–Dec 11 23:53 UTC |
+| 26 | No typed choices, and every picture shows its subject | building | 6 / 8 | 10.1 h so far · expected done Dec 11 09:21–Dec 12 00:32 UTC |
 
 ## Phase 26 segments
 
@@ -68,7 +68,7 @@ Updated 2026-12-11 07:30 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1673 |
+| bonsai-a | bonsai2-27b | agent | 1675 |
 | bonsai-b | bonsai2-27b | idle | 1612 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
