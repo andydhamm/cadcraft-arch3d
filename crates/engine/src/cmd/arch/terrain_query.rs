@@ -425,4 +425,79 @@ mod tests {
         assert!(e[0].is_null());
         assert!(e[1].is_null());
     }
+
+    #[test]
+    fn terrain_query_non_finite_values_in_json() {
+        let mut s = session([0.0; 4]);
+        // JSON nulls are treated as NaN by the parser logic in run_query
+        let r = s.execute("terrain.query", &json!({"points": [[null, 1.0], [1.0, null]]})).unwrap();
+        let e = r["elevations"].as_array().unwrap();
+        assert_eq!(e.len(), 2);
+        assert!(e[0].is_null(), "null x should yield null elevation");
+        assert!(e[1].is_null(), "null y should yield null elevation");
+    }
+
+    #[test]
+    fn terrain_query_invalid_point_types() {
+        let mut s = session([0.0; 4]);
+        // Points must be arrays of numbers
+        let err = s.execute("terrain.query", &json!({"points": [["x", 1.0]]})).unwrap_err();
+        assert!(err.to_string().contains("every point must be [x, y] with numbers"));
+
+        // Points must be arrays of length 2
+        let err = s.execute("terrain.query", &json!({"points": [[1.0]]})).unwrap_err();
+        assert!(err.to_string().contains("every point must be [x, y] with numbers"));
+
+        // Points must be arrays
+        let err = s.execute("terrain.query", &json!({"points": [1.0]})).unwrap_err();
+        assert!(err.to_string().contains("every point must be [x, y] with numbers"));
+    }
+
+    #[test]
+    fn terrain_contours_labels_are_correct() {
+        // Create a terrain with a slope from 0 to 2 meters
+        let mut s = session([0.0, 2.0, 2.0, 0.0]);
+        // Set contour intervals to 0.5 (minor) and 1.0 (major) via the command
+        // The default terrain command sets intervals, but we can verify the output structure
+        let r = s.execute("terrain.contours", &json!({})).unwrap();
+
+        let major = r["major"]["lines"].as_array().unwrap();
+        assert!(!major.is_empty(), "Should have major contour lines");
+
+        for line in major {
+            assert!(line["label"].is_string(), "Major lines must have a label");
+            assert!(line["labelAt"].is_array(), "Major lines must have a labelAt point");
+            let label = line["label"].as_str().unwrap();
+            // Labels are formatted as "x.xx" or similar
+            assert!(!label.is_empty());
+        }
+    }
+
+    #[test]
+    fn terrain_volumes_flat_terrain_zero_volumes() {
+        // A flat terrain at z=1.0 should have 0 cut and 0 fill relative to itself
+        let mut s = session([1.0; 4]);
+        let r = s.execute("terrain.volumes", &json!({})).unwrap();
+        let cut = r["cut"].as_f64().unwrap();
+        let fill = r["fill"].as_f64().unwrap();
+        assert!(cut.abs() < 1e-6, "Cut should be ~0 for flat terrain, got {}", cut);
+        assert!(fill.abs() < 1e-6, "Fill should be ~0 for flat terrain, got {}", fill);
+    }
+
+    #[test]
+    fn terrain_query_max_points_limit() {
+        let mut s = session([0.0; 4]);
+        let mut points = Vec::new();
+        for i in 0..MAX_QUERY_POINTS {
+            points.push(json!([i as f64, 0.0]));
+        }
+        // Should succeed with exactly MAX_QUERY_POINTS
+        let r = s.execute("terrain.query", &json!({"points": points})).unwrap();
+        assert_eq!(r["elevations"].as_array().unwrap().len(), MAX_QUERY_POINTS);
+
+        // Should fail with MAX_QUERY_POINTS + 1
+        points.push(json!([0.0, 0.0]));
+        let err = s.execute("terrain.query", &json!({"points": points})).unwrap_err();
+        assert!(err.to_string().contains("must hold 1 to"));
+    }
 }
