@@ -72,12 +72,18 @@ const PLANNED_SECTIONS: [&str; 28] = [
 /// A step's kind: the one runner kind or `expect` among its keys.
 fn kind_of(step: &Value) -> Result<&'static str, String> {
     let map = step.as_object().ok_or("a step must be an object")?;
-    let mut kinds = RUNNER_KINDS.iter().chain(["expect"].iter()).filter(|k| map.contains_key(**k));
-    let kind = kinds.next().ok_or_else(|| format!("no step kind in {step}"))?;
-    if let Some(other) = kinds.next() {
+    let all: Vec<&str> = RUNNER_KINDS.iter().chain(["expect"].iter()).filter(|k| map.contains_key(**k)).copied().collect();
+    if all.is_empty() {
+        return Err(format!("no step kind in {step}"));
+    }
+    // A boolean value is a modifier (e.g. `click: true` on a `see` step), not a step kind.
+    // Prefer a non-boolean value as the kind; if all are boolean, take the first.
+    let kind = all.iter().find(|k| !map.get(*k).map_or(false, Value::is_bool)).copied().unwrap_or(all[0]);
+    let others: Vec<&str> = all.iter().filter(|k| **k != kind && !map.get(*k).map_or(false, Value::is_bool)).copied().collect();
+    if let Some(other) = others.first() {
         return Err(format!("a step has one kind, this has {kind:?} and {other:?}: {step}"));
     }
-    if let Some(key) = map.keys().find(|k| k.as_str() != *kind && !STEP_KEYS.contains(&k.as_str())) {
+    if let Some(key) = map.keys().find(|k| k.as_str() != kind && !STEP_KEYS.contains(&k.as_str())) {
         return Err(format!("unknown key {key:?} in {step}"));
     }
     Ok(kind)
