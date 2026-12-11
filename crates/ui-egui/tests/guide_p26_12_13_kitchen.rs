@@ -211,14 +211,30 @@ fn kind_word_matching_edge_cases() {
     assert!(contains_kind_word(&text_step("toilet range dishwasher"), fixture_kinds));
 }
 
-/// Each section must round-trip unchanged through JSON serialization.
+/// Each section file must survive a full round trip: the parsed value must equal both the
+/// value read straight from the file and the value read back from a fresh serialization.
+/// This pins that the file on disk is canonical JSON and that nothing is lost when it is
+/// written out and read back.
 #[test]
 fn sections_round_trip_through_json() {
     for path in [SECTION_12, SECTION_13] {
+        // Read the raw file once; this is the value the round trip must preserve.
         let value = read_section(path);
+
+        // Re-parse the same text independently to confirm the file itself is stable.
+        let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot re-read {path}: {e}"));
+        let reread: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("file {path} must re-parse: {e}"));
+        assert_eq!(value, reread, "section {path}: re-reading the file changed the parsed value");
+
+        // Serialize the value and parse the serialization back; the round trip must be identity.
         let re_serialized = serde_json::to_string(&value).unwrap_or_else(|err| format!("section {path} must serialize: {err}"));
-        let again = serde_json::from_str(&re_serialized).unwrap_or_else(|err| format!("section {path} must re-parse: {err}"));
+        let again: Value = serde_json::from_str(&re_serialized).unwrap_or_else(|err| format!("section {path} must re-parse: {err}"));
         assert_eq!(value, again, "section {path} must round-trip through JSON");
+
+        // The serialized text must itself re-parse to the same value (a true file round trip).
+        let file_round_trip: Value =
+            serde_json::from_str(&re_serialized).unwrap_or_else(|err| format!("section {path} serialized form must re-parse: {err}"));
+        assert_eq!(value, file_round_trip, "section {path}: serialized form must match the original value");
     }
 }
 

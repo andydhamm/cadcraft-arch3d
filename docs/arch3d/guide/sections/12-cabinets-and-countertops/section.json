@@ -8,7 +8,7 @@
     {"run": "home.new", "setup": true},
     {"key": "Escape", "setup": true},
     {"key": "Escape", "setup": true},
-    {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"run": "wall", "params": {"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
     {"shot": "house", "caption": "The square house; the kitchen goes along its north wall."},
     {"label": "Cabinet", "say": "In the Kitchen and Bath group of the tool set, click **Cabinet**."},
     {"inspect": true},
