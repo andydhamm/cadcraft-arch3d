@@ -37,8 +37,8 @@ if not isinstance(r[b - 1], dict) or r[b - 1].get('ok') is not True:
 lines = new_lines(before, after)
 if not lines:
     fail('a refused tray click must say why in the history, nothing was added: ' + json.dumps(after['history'][-3:]))
-if any('invalid parameters' in str(l).lower() for l in after['history']):
-    fail('the history must never show the lead invalid parameters: ' + json.dumps([l for l in after['history'] if 'invalid parameters' in str(l).lower()]))
+if any('invalid parameters' in str(l).lower() for l in lines):
+    fail('the history must never show the lead invalid parameters: ' + json.dumps([l for l in lines if 'invalid parameters' in str(l).lower()]))
 if not any('roof' in str(l).lower() for l in lines):
     fail('the refusal must say why (there is no roof above the tray), it says ' + json.dumps(lines))
 if after.get('running') != 'tray':

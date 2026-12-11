@@ -14,6 +14,7 @@ def add(more):
     return len(steps) - 1
 
 
+add([{'run': 'site', 'params': {'latitude': 51.05, 'longitude': -114.07, 'trueNorth': 0}}])
 add(tool('Light Fixture') + [{'plan': [12, 9]}] + E + idle())
 add(tool('Light Set') + [{'text': 'Evening'}, {'key': 'Enter'}, {'plan': [12, 9]}, {'key': 'Enter'}] + idle())
 a0 = add(tool('Sun', True) + [KW('Save'), STATE])

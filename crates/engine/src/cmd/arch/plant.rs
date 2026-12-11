@@ -590,4 +590,80 @@ mod tests {
         assert!(s.running.is_none());
         assert_eq!(s.doc().unwrap().arch.plants.len(), 1);
     }
+
+    #[test]
+    fn plant_tool_height_keyword_sets_planted_height() {
+        let mut s = Session::new();
+        s.start("plant").unwrap();
+        s.input(Input::Keyword("Height".to_string())).unwrap();
+        s.input(Input::Text("5".to_string())).unwrap();
+        s.input(Input::Point(Vec2::new(5.0, 3.0))).unwrap();
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.arch.plants.len(), 1);
+        assert_eq!(doc.arch.plants[0].planted_height, Some(5.0));
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+    }
+
+    #[test]
+    fn plant_tool_non_finite_point_is_ignored() {
+        let mut s = Session::new();
+        s.start("plant").unwrap();
+        s.input(Input::Point(Vec2::new(f64::NAN, 3.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.plants.len(), 0);
+        s.input(Input::Point(Vec2::new(f64::INFINITY, 3.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.plants.len(), 0);
+        s.input(Input::Point(Vec2::new(5.0, 3.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.plants.len(), 1);
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+    }
+
+    #[test]
+    fn plant_tool_unknown_keyword_is_ignored() {
+        let mut s = Session::new();
+        s.start("plant").unwrap();
+        s.input(Input::Keyword("Nonesuch".to_string())).unwrap();
+        s.input(Input::Point(Vec2::new(5.0, 3.0))).unwrap();
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.arch.plants.len(), 1);
+        assert_eq!(doc.arch.plants[0].species, default_species());
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+    }
+
+    #[test]
+    fn plant_tool_height_too_large_is_rejected() {
+        let mut s = Session::new();
+        s.start("plant").unwrap();
+        s.input(Input::Keyword("Height".to_string())).unwrap();
+        s.input(Input::Text("100".to_string())).unwrap();
+        s.input(Input::Point(Vec2::new(5.0, 3.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.plants.len(), 0);
+        s.input(Input::Text("5".to_string())).unwrap();
+        s.input(Input::Point(Vec2::new(5.0, 3.0))).unwrap();
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.arch.plants.len(), 1);
+        assert_eq!(doc.arch.plants[0].planted_height, Some(5.0));
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none());
+    }
+
+    #[test]
+    fn plant_tool_cancel_with_escape() {
+        let mut s = Session::new();
+        s.start("plant").unwrap();
+        s.input(Input::Point(Vec2::new(5.0, 3.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.plants.len(), 1);
+        s.input(Input::Cancel).unwrap();
+        assert!(s.running.is_none());
+        assert_eq!(s.doc().unwrap().arch.plants.len(), 1);
+    }
+
+    #[test]
+    fn run_plant_planted_height_exactly_mature_is_ok() {
+        let mut session = Session::new();
+        let out = run_plant(&mut session, &json!({"species": "Colorado Blue Spruce", "at": [0.0, 0.0], "plantedHeight": 15.0})).unwrap();
+        assert_eq!(out["plant"], "pl0");
+    }
 }

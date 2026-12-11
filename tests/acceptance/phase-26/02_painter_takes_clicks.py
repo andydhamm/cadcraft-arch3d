@@ -17,7 +17,10 @@ def add(more):
 
 s0 = add([SURF])
 t0 = add(tool('Material Painter', True) + [STATE])
-t1 = add([{'label': 'Library', 'index': 0}, {'label': 'Materials'}, {'label': 'Oak'}, STATE])
+# At 1600 x 900 the Oak tile lies below the Library's visible list (a click there lands on nothing), so the list is
+# scrolled first. Measured: the Library panel is [1272, 162, 320, 704]; 6 to 30 lines down show Oak.
+LIBRARY_LIST = [1432, 584]
+t1 = add([{'label': 'Library', 'index': 0}, {'label': 'Materials'}, {'scroll': LIBRARY_LIST, 'lines': -16}, {'label': 'Oak'}, STATE])
 s1 = add([{'plan': [12, 4.8]}, SURF])
 s2 = add([{'plan': [12, 9]}, SURF])
 t2 = add([{'key': 'Enter'}, STATE])
