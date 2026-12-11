@@ -106,8 +106,8 @@ fn expect_equals(step: &Value, at: &str, equals: &str) -> bool {
     step.get("expect").and_then(|e| {
         let at_path = e.get("at").and_then(Value::as_str);
         let equals_value = e.get("equals").and_then(Value::as_str);
-        (at_path, equals_value)
-    }) == (Some(at), Some(equals))
+        Some((at_path, equals_value))
+    }) == Some((Some(at), Some(equals)))
 }
 
 /// Whether `step` carries an `expect` whose `at` path and `len` both match.
@@ -115,8 +115,8 @@ fn expect_len(step: &Value, at: &str, len: u64) -> bool {
     step.get("expect").and_then(|e| {
         let at_path = e.get("at").and_then(Value::as_str);
         let len_value = e.get("len").and_then(Value::as_u64);
-        (at_path, len_value)
-    }) == (Some(at), Some(len))
+        Some((at_path, len_value))
+    }) == Some((Some(at), Some(len)))
 }
 
 /// Index of the first step that runs `arch.inspect` with `param_key` set to `true`.
@@ -136,7 +136,7 @@ fn keyword_index(steps: &[Value], name: &str) -> Option<usize> {
 #[test]
 fn section_12_expects_cabinet_kind_base_after_inspect() {
     let section = read_section(SECTION_12);
-    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 12 steps missing");
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 12 steps missing").to_vec();
 
     let inspect = inspect_index(&steps, "cabinets").expect("section 12 must inspect cabinets");
     assert!(steps.iter().any(|step| expect_len(step, "reply/cabinets", 1)), "section 12 must expect exactly one cabinet",);
@@ -151,7 +151,7 @@ fn section_12_expects_cabinet_kind_base_after_inspect() {
 #[test]
 fn section_13_expects_fixture_kinds_in_order_after_inspect() {
     let section = read_section(SECTION_13);
-    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 13 steps missing");
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 13 steps missing").to_vec();
 
     let inspect = inspect_index(&steps, "fixtures").expect("section 13 must inspect fixtures");
     for (index, kind) in [(0, "sink"), (1, "toilet"), (2, "range")] {
@@ -160,7 +160,6 @@ fn section_13_expects_fixture_kinds_in_order_after_inspect() {
             steps.iter().enumerate().any(|(i, step)| i > inspect && expect_equals(step, &at, kind)),
             "section 13 must expect fixtures[{}] kind {kind} after inspecting fixtures",
             index,
-            kind,
         );
     }
 }
@@ -169,7 +168,7 @@ fn section_13_expects_fixture_kinds_in_order_after_inspect() {
 #[test]
 fn fixture_kinds_chosen_in_placement_order() {
     let section = read_section(SECTION_13);
-    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 13 steps missing");
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 13 steps missing").to_vec();
 
     let sink = keyword_index(&steps, "Sink").expect("Sink must be chosen");
     let toilet = keyword_index(&steps, "Toilet").expect("Toilet must be chosen");
@@ -228,4 +227,62 @@ fn sections_round_trip_through_json() {
 fn read_section_result_reports_missing_file() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/no-such-guide-section.json");
     assert!(read_section_result(path).is_err(), "a missing section file must be an error",);
+}
+
+/// Neither section may contain a `text` step at all — every choice is a click, never a typed word.
+#[test]
+fn sections_have_no_text_steps_at_all() {
+    for path in [SECTION_12, SECTION_13] {
+        let section = read_section(path);
+        let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("steps missing").to_vec();
+
+        assert!(!steps.iter().any(|step| step.get("text").is_some()), "section {path} must have no text steps",);
+    }
+}
+
+/// Every `plan` click must land inside the 8 m house interior (8.1..=15.9, 5.1..=12.9),
+/// so the reader's placements cannot land outside the walls.
+#[test]
+fn placement_clicks_are_inside_the_house() {
+    for path in [SECTION_12, SECTION_13] {
+        let section = read_section(path);
+        let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("steps missing").to_vec();
+
+        for (i, step) in steps.iter().enumerate() {
+            if let Some(coords) = step.get("plan").and_then(Value::as_array) {
+                let x = coords.get(0).and_then(Value::as_f64).expect("plan x missing");
+                let y = coords.get(1).and_then(Value::as_f64).expect("plan y missing");
+                assert!(
+                    (8.1..=15.9).contains(&x) && (5.1..=12.9).contains(&y),
+                    "step {i} in {path}: plan click ({x}, {y}) is outside the house interior",
+                );
+            }
+        }
+    }
+}
+
+/// Each kind keyword must come after its tool label, so the reader selects the tool
+/// before choosing a kind.
+#[test]
+fn keyword_steps_follow_their_tool_label() {
+    // Section 12: Cabinet label precedes Base keyword.
+    let section = read_section(SECTION_12);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 12 steps missing").to_vec();
+
+    let cabinet = keyword_index(&steps, "Cabinet").expect("section 12 must select the Cabinet tool");
+    let base = keyword_index(&steps, "Base").expect("section 12 must choose Base");
+    assert!(cabinet < base, "section 12 must choose the Cabinet tool before the Base kind",);
+
+    // Section 13: each Fixture label precedes its kind keyword.
+    let section = read_section(SECTION_13);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 13 steps missing").to_vec();
+
+    let fixture = keyword_index(&steps, "Fixture").expect("section 13 must select the Fixture tool");
+    let sink = keyword_index(&steps, "Sink").expect("section 13 must choose Sink");
+    assert!(fixture < sink, "section 13 must select the Fixture tool before choosing Sink",);
+
+    let toilet = keyword_index(&steps, "Toilet").expect("section 13 must choose Toilet");
+    let range = keyword_index(&steps, "Range").expect("section 13 must choose Range");
+    assert!(sink < toilet, "section 13 must choose Sink before Toilet");
+    assert!(toilet < range, "section 13 must choose Toilet before Range");
 }
