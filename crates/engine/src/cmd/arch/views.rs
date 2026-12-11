@@ -1171,4 +1171,77 @@ mod tests {
         assert!(r.is_ok(), "{r:?}");
         s.set_views_deferred(false);
     }
+
+    #[test]
+    fn elevation_tool_ignores_non_finite_points() {
+        let mut s = tool("elevation");
+        // A non-finite point is ignored; the tool stays at its prompt.
+        let r = s.input(Input::Point(Vec2::new(f64::NAN, 0.0)));
+        assert!(r.is_ok(), "{r:?}");
+        assert!(s.current_prompt().is_some(), "the tool should still be running");
+        assert!(views(&s).is_empty());
+        // A finite point then works normally.
+        click(&mut s, 12.0, 2.0);
+        click(&mut s, 12.0, 5.0);
+        enter(&mut s);
+        assert_eq!(views(&s).len(), 1);
+    }
+
+    #[test]
+    fn section_tool_coincident_cut_endpoints() {
+        let mut s = tool("section");
+        click(&mut s, 10.0, 9.0);
+        // Clicking the same point for the second end re-prompts.
+        let r = s.input(Input::Point(Vec2::new(10.0, 9.0)));
+        assert!(r.is_ok(), "{r:?}");
+        assert!(s.current_prompt().is_some(), "the tool should still be running");
+        assert!(views(&s).is_empty());
+        // A proper second click then works.
+        click(&mut s, 18.0, 9.0);
+        click(&mut s, 12.0, 12.0);
+        enter(&mut s);
+        assert_eq!(views(&s).len(), 1);
+        assert_eq!(views(&s)[0].kind, ViewKind::Section);
+    }
+
+    #[test]
+    fn elevation_tool_side_keyword_clears_standpoint() {
+        let mut s = tool("elevation");
+        click(&mut s, 12.0, 2.0);
+        // A side keyword after a standpoint click clears the standpoint.
+        let r = s.input(Input::Keyword("South".into()));
+        assert!(r.is_ok(), "{r:?}");
+        enter(&mut s);
+        let v = views(&s);
+        assert_eq!(v.len(), 1);
+        // South side is seen looking north.
+        assert!(v[0].look[1] > 0.9, "looking north, got {:?}", v[0].look);
+    }
+
+    #[test]
+    fn section_tool_without_look_defaults_left() {
+        let mut s = tool("section");
+        click(&mut s, 6.0, 9.0);
+        click(&mut s, 18.0, 9.0);
+        // No look click; Enter directly. The view looks to the left of the cut line (north).
+        enter(&mut s);
+        let v = views(&s);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].kind, ViewKind::Section);
+        assert!(v[0].look[1] > 0.9, "default look is north, got {:?}", v[0].look);
+    }
+
+    #[test]
+    fn elevation_tool_multiple_side_keywords() {
+        let mut s = tool("elevation");
+        let r1 = s.input(Input::Keyword("North".into()));
+        assert!(r1.is_ok(), "{r1:?}");
+        let r2 = s.input(Input::Keyword("East".into()));
+        assert!(r2.is_ok(), "{r2:?}");
+        enter(&mut s);
+        let v = views(&s);
+        assert_eq!(v.len(), 1);
+        // East side is seen looking west.
+        assert!(v[0].look[0] < -0.9, "the east side is seen looking west, got {:?}", v[0].look);
+    }
 }
