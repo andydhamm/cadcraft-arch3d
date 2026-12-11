@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-11 05:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 05:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: No typed choices, and every picture shows its subject — 14 of 17 segments merged · 2 of 8 acceptance checks**
 
@@ -36,7 +36,7 @@ Updated 2026-12-11 05:30 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | No typed choices, and every picture shows its subject | building | 2 / 8 | 7.8 h so far · expected done Dec 11 06:50–Dec 11 19:28 UTC |
+| 26 | No typed choices, and every picture shows its subject | building | 2 / 8 | 8.1 h so far · expected done Dec 11 07:08–Dec 11 20:10 UTC |
 
 ## Phase 26 segments
 
@@ -68,7 +68,7 @@ Updated 2026-12-11 05:30 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | gate | 1663 |
+| bonsai-a | bonsai2-27b | idle | 1664 |
 | bonsai-b | bonsai2-27b | idle | 1609 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
@@ -76,7 +76,7 @@ Updated 2026-12-11 05:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 236 |
 | claude-sonnet-c | sonnet | idle | 163 |
 | claude-sonnet-d | sonnet | gate | 173 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1702 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1704 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 159 |
 | mai-flash-b | mai-code-1.1-flash | idle | 117 |
