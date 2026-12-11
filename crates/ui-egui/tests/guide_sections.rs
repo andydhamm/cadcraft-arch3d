@@ -403,6 +403,7 @@ fn is_section_name(name: &str) -> bool {
     name.len() > 3 && name.as_bytes()[..2].iter().all(u8::is_ascii_digit) && name.as_bytes()[2] == b'-' && is_stem(&name[3..])
 }
 
+/// Reads `section.json` from the section folder `dir` (a directory, never a file path).
 fn read_section(dir: &Path) -> Result<Value, String> {
     let path = dir.join("section.json");
     let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read section.json: {e}"))?;
@@ -1422,10 +1423,53 @@ fn read_section_by_path_returns_the_value_or_a_readable_error() {
     let section = root.join("02-a-sound-section");
     std::fs::create_dir(&section).expect("make the section folder");
     std::fs::write(section.join("section.json"), sound().to_string()).expect("write section.json");
-    assert_eq!(read_section(&section.join("section.json")), Ok(sound()));
+    assert_eq!(read_section(&section), Ok(sound()));
 
     // A folder with no `section.json` is an error, not a panic.
     let empty = root.join("99-empty");
     std::fs::create_dir(&empty).expect("make empty folder");
     assert!(matches!(read_section(&empty), Err(_)), "a missing section.json must be an error");
+}
+
+// ---------------------------------------------------------------------------
+// read_section takes a section folder and reads dir/section.json. These pin its
+// two error paths (bad JSON, a file where a folder is expected) and the name-order
+// listing that a CADCRAFT_GUIDE_SECTIONS override depends on.
+// ---------------------------------------------------------------------------
+
+/// A section folder whose `section.json` is not JSON returns a readable parse
+/// error, never a panic, and the error names JSON.
+#[test]
+fn a_malformed_section_json_is_a_readable_parse_error() {
+    let root = temp_dir::TempDir::new("malformed-section");
+    let section = root.join("01-broken");
+    std::fs::create_dir(&section).expect("make the section folder");
+    std::fs::write(section.join("section.json"), "{ this is not json").expect("write section.json");
+    let err = read_section(&section).err().expect("read_section must reject malformed JSON");
+    assert!(err.contains("not JSON"), "the error names the parse failure: {err:?}");
+}
+
+/// `read_section` expects a folder; a path to a file (not a directory) is a readable
+/// "cannot read" error, never a panic — so passing the `section.json` file itself
+/// is a failure with a message, not a panic or a silently wrong read.
+#[test]
+fn read_section_of_a_file_is_a_readable_error() {
+    let root = temp_dir::TempDir::new("section-file");
+    let file = root.join("99-is-a-file");
+    std::fs::write(&file, "x").expect("write the file");
+    let err = read_section(&file).err().expect("read_section must reject a file path");
+    assert!(err.contains("cannot read section.json"), "a file is not a section folder: {err:?}");
+}
+
+/// `section_dirs_in` returns every directory under `root` in name order and ignores
+/// plain files, so a `CADCRAFT_GUIDE_SECTIONS` override with several sections
+/// replays them all, in order.
+#[test]
+fn section_dirs_in_lists_every_section_folder_in_name_order() {
+    let root = temp_dir::TempDir::new("multi-sections");
+    for name in ["03-cars", "01-car", "02-buses"] {
+        std::fs::create_dir(root.join(name)).expect("make the section folder");
+    }
+    std::fs::write(root.join("stray.txt"), "x").expect("write the stray file");
+    assert_eq!(section_dirs_in(&root), vec![root.join("01-car"), root.join("02-buses"), root.join("03-cars")]);
 }
