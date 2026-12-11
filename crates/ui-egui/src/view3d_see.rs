@@ -6,6 +6,7 @@ use cadcraft_arch3d::lens::{LensView, project_point_lens};
 use cadcraft_arch3d::mesh::Mesh;
 use cadcraft_doc::arch::{LensProjection, Surface, tray_label};
 use cadcraft_doc::{ArchId, ArchModel};
+use cadcraft_geom::{Vec2, point_in_polygon};
 use serde_json::{Value, json};
 
 use crate::CadApp;
@@ -24,6 +25,27 @@ enum Target {
     Surface(Surface),
     /// An object: every mesh of `kind`, of the one `id` or (for the terrain `t0`) of any.
     Object { kind: Option<ObjectKind>, id: Option<ArchId> },
+    /// A tray (`tr0`). It has no mesh of its own: it is the part of its room's ceiling (`ceiling`)
+    /// that lies inside its outline.
+    Tray { ceiling: Surface, outline: Vec<Vec2> },
+}
+
+impl Target {
+    /// The surface the target's triangles and strikes must belong to.
+    fn surface(&self) -> Option<&Surface> {
+        match self {
+            Target::Surface(surface) | Target::Tray { ceiling: surface, .. } => Some(surface),
+            Target::Object { .. } => None,
+        }
+    }
+
+    /// Whether a plan point lies where the target is: inside a tray's outline; anywhere for the rest.
+    fn covers(&self, x: f64, y: f64) -> bool {
+        match self {
+            Target::Tray { outline, .. } => point_in_polygon(outline, Vec2::new(x, y)),
+            _ => true,
+        }
+    }
 }
 
 /// One triangle of the target.
@@ -105,9 +127,12 @@ fn parse_target(model: &ArchModel, target: &str) -> Result<Target, String> {
     }
     let digits = label.trim_start_matches(|c: char| c.is_ascii_alphabetic());
     let id = ArchId(digits.parse().map_err(|_| unknown())?);
-    // A tray has no mesh of its own, so it is known but never seen.
-    if label == tray_label(id) && model.trays.iter().any(|t| t.id == id) {
-        return Ok(Target::Object { kind: None, id: Some(id) });
+    // A tray has no mesh of its own: it is seen where its room's ceiling, inside its outline, is.
+    if label == tray_label(id)
+        && let Some(tray) = model.trays.iter().find(|t| t.id == id)
+    {
+        let outline = cadcraft_arch::ceiling::tray::outline(model, tray).map_err(|e| format!("{target} cannot be seen: {e}"))?;
+        return Ok(Target::Tray { ceiling: Surface::RoomCeiling(tray.room), outline });
     }
     use ObjectKind as K;
     [
@@ -180,7 +205,10 @@ fn triangles(model: &ArchModel, meshes: &[Mesh], wanted: &Target) -> Vec<Triangl
             if !(area.is_finite() && area > 1e-12) {
                 continue;
             }
-            if let Target::Surface(surface) = wanted {
+            if !wanted.covers((a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0) {
+                continue;
+            }
+            if let Some(surface) = wanted.surface() {
                 // The vertex normals face out of the solid; the winding is the fallback.
                 let mut normal = [0.0; 3];
                 for &i in t {
@@ -250,18 +278,18 @@ fn lies_on(p: [f64; 3], t: &Triangle) -> bool {
 /// Whether the click struck the target.
 fn strikes(model: &ArchModel, click: &Click, wanted: &Target) -> bool {
     match wanted {
-        Target::Surface(surface) => surface_of(model, click.object, &click.part, &click.material, click.normal).as_ref() == Some(surface),
+        Target::Surface(surface) | Target::Tray { ceiling: surface, .. } => {
+            surface_of(model, click.object, &click.part, &click.material, click.normal).as_ref() == Some(surface)
+                && wanted.covers(click.point.x, click.point.y)
+        }
         Target::Object { kind, id } => *kind == Some(click.owner) && id.is_none_or(|id| id == click.object),
     }
 }
 
-/// What the click struck, in the target's own terms: a surface key for a surface target (when the
-/// struck face is a surface), else the object id.
+/// What the click struck, in the target's own terms: a surface key for a surface or tray target
+/// (when the struck face is a surface), else the object id.
 fn struck_name(model: &ArchModel, click: &Click, wanted: &Target) -> String {
-    let surface = match wanted {
-        Target::Surface(_) => surface_of(model, click.object, &click.part, &click.material, click.normal),
-        Target::Object { .. } => None,
-    };
+    let surface = wanted.surface().and_then(|_| surface_of(model, click.object, &click.part, &click.material, click.normal));
     surface.map_or_else(|| click.owner.label(click.object), |s| s.key())
 }
 
@@ -365,6 +393,47 @@ mod tests {
         assert!(inner["at"].is_array(), "{inner}");
         let wall = ask(&h, "w0");
         assert_eq!(wall["visible"], true, "{wall}");
+    }
+
+    /// The house with a tray in its room (0.5 m in from the walls, 0.3 m deep) under a gable roof.
+    fn house_with_tray_under_roof() -> Harness<'static, CadApp> {
+        let mut h = house();
+        // A tray is recessed up under the roof, so the roof comes first.
+        run(&mut h, "roofauto", json!({"pitchRise": 6, "pitchRun": 12, "overhang": 0.5}));
+        run(&mut h, "tray", json!({"room": "r0", "inset": 0.5, "depth": 0.3}));
+        settle(&mut h);
+        h
+    }
+
+    #[test]
+    fn a_tray_is_seen_from_a_camera_under_it() {
+        let mut h = house_with_tray_under_roof();
+        run(&mut h, "camera", json!({"save": "in the room", "kind": "full", "eye": [0.5, 0.5, 1.6], "target": [4, 4, 1.6]}));
+        settle(&mut h);
+        let reply = ask(&h, "tr0");
+        assert_eq!(reply["visible"], true, "{reply}");
+        assert_eq!(reply["struck"], "tr0", "{reply}");
+        assert_inside_picture(&h, &reply);
+    }
+
+    #[test]
+    fn a_tray_under_the_roof_is_not_seen_from_outside() {
+        let h = house_with_tray_under_roof();
+        let reply = ask(&h, "tr0");
+        assert_eq!(reply["visible"], false, "{reply}");
+        assert!(reply["struck"].is_string(), "{reply}");
+        assert_ne!(reply["struck"], "tr0", "{reply}");
+    }
+
+    #[test]
+    fn a_tray_covers_its_room_ceiling_inside_its_outline_only() {
+        let h = house_with_tray_under_roof();
+        let model = &h.state().session.state().expect("drawing").doc.arch;
+        let target = parse_target(model, "tr0").expect("tr0");
+        assert!(matches!(target.surface(), Some(Surface::RoomCeiling(ArchId(0)))));
+        // The middle of the room is under the tray; the band 0.25 m from a wall is not.
+        assert!(target.covers(4.0, 4.0) && !target.covers(4.0, 0.25) && !target.covers(0.25, 4.0));
+        assert!(parse_target(model, "tr1").is_err(), "no second tray");
     }
 
     #[test]
