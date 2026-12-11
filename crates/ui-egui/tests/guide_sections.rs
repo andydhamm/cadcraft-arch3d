@@ -1260,6 +1260,41 @@ fn keyword_abbreviation_edge_cases() {
 }
 
 #[test]
+fn a_number_in_scientific_notation_is_allowed() {
+    for text in ["1e5", "1.5e-3", "2E10"] {
+        assert_eq!(breaks_typing(text).1, Vec::<String>::new(), "{text}");
+    }
+}
+
+#[test]
+fn a_decimal_with_no_leading_digit_is_allowed() {
+    for text in [".5", ".0", ".123"] {
+        assert_eq!(breaks_typing(text).1, Vec::<String>::new(), "{text}");
+    }
+}
+
+#[test]
+fn a_number_with_a_trailing_dot_is_allowed() {
+    for text in ["1.", "0.", "12."] {
+        assert_eq!(breaks_typing(text).1, Vec::<String>::new(), "{text}");
+    }
+}
+
+#[test]
+fn the_catalog_is_loaded_and_item_ids_are_found() {
+    let ids = library_ids();
+    assert!(!ids.is_empty(), "the catalog must have items");
+    assert!(ids.iter().any(|id| id == "material-oak"), "material-oak must be in the catalog");
+    assert!(ids.iter().any(|id| id == "armchair"), "armchair must be in the catalog");
+}
+
+#[test]
+fn a_very_long_text_step_is_allowed() {
+    let long = "a".repeat(100_000);
+    assert_eq!(breaks_typing(&long).1, Vec::<String>::new(), "a long text step must be allowed");
+}
+
+#[test]
 fn sections_can_be_read_from_another_folder() {
     let root = temp_dir::TempDir::new("guide-sections");
     let section = root.join("01-a-sound-section");
