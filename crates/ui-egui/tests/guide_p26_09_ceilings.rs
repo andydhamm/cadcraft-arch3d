@@ -15,7 +15,7 @@ fn steps() -> Vec<Value> {
 /// lacks a `steps` array (the documented "fails when the file is missing / is not a section" contract).
 fn steps_at(path: &str) -> Vec<Value> {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
-    steps_from_json(text).unwrap_or_else(|| panic!("{path} is not a section (not JSON, or no `steps` list)"))
+    steps_from_json(&text).unwrap_or_else(|| panic!("{path} is not a section (not JSON, or no `steps` list)"))
 }
 
 /// Parses `json` into the section's `steps` list without panicking: None when `json` is not valid JSON, is not a
@@ -34,7 +34,7 @@ fn only_reads(step: &Value) -> bool {
 
 /// The nearest step before the shot named `shot` that does *not* merely read state; None when `shot` is absent,
 /// is the first step, or only read steps precede it. Pure (no panic) so its degenerate-input behaviour is testable.
-fn nearest_step_before(steps: &[Value], shot: &str) -> Option<&Value> {
+fn nearest_step_before<'a>(steps: &'a [Value], shot: &'a str) -> Option<&'a Value> {
     steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some(shot)).and_then(|at| steps[..at].iter().rev().find(|s| !only_reads(s)))
 }
 
@@ -47,14 +47,91 @@ fn step_before_shot(steps: &[Value], shot: &str) -> Value {
     }
 }
 
-/// Steps that only read state and so do not change what the shot shows.
-fn only_reads(step: &Value) -> bool {
-    step.get("expect").is_some() || step.get("inspect").is_some() || step.get("run").and_then(Value::as_str) == Some("arch.inspect")
-}
-
 #[test]
 fn section_09_sees_the_tray_before_its_picture() {
     let step = step_before_shot(&steps(), "tray");
     let target = step.get("see").and_then(Value::as_str);
     assert!(target.is_some_and(|t| t.starts_with("tr")), "the step before the `tray` shot must be a `see` step on the tray (`tr…`), not {step}");
+}
+
+/// Hostile input to `steps_from_json`: empty, malformed, non-object, and missing or non-array `steps`
+/// all return `None`; a valid empty `steps` array returns `Some(vec![])`.
+#[test]
+fn steps_from_json_none_for_empty_malformed_and_incomplete() {
+    assert_eq!(steps_from_json(""), None);
+    assert_eq!(steps_from_json("not json"), None);
+    assert_eq!(steps_from_json("[1, 2, 3]"), None);
+    assert_eq!(steps_from_json("42"), None);
+    assert_eq!(steps_from_json("{}"), None);
+    assert_eq!(steps_from_json(r#"{"steps": 42}"#), None);
+    assert_eq!(steps_from_json(r#"{"steps": null}"#), None);
+    assert_eq!(steps_from_json(r#"{"steps": []}"#), Some(vec![]));
+    assert_eq!(steps_from_json(r#"{"steps": [{"a": 1}, {"b": 2}]}"#), Some(vec![json!({"a": 1}), json!({"b": 2})]));
+}
+
+/// `nearest_step_before` returns `None` when the shot is absent, is the first step, or every
+/// preceding step only reads state.
+#[test]
+fn nearest_step_before_none_when_shot_missing_or_first_or_all_reads() {
+    let empty: Vec<Value> = vec![];
+    assert_eq!(nearest_step_before(&empty, "tray"), None);
+
+    let no_shot: Vec<Value> = vec![json!({"see": "tr0"})];
+    assert_eq!(nearest_step_before(&no_shot, "nonexistent"), None);
+
+    let shot_first: Vec<Value> = vec![json!({"shot": "tray"}), json!({"see": "tr0"})];
+    assert_eq!(nearest_step_before(&shot_first, "tray"), None);
+
+    let reads_then_shot: Vec<Value> =
+        vec![json!({"expect": {"at": "/x"}}), json!({"inspect": true}), json!({"run": "arch.inspect", "params": {}}), json!({"shot": "tray"})];
+    assert_eq!(nearest_step_before(&reads_then_shot, "tray"), None);
+}
+
+/// `nearest_step_before` returns the nearest non-read step before the shot, and only `arch.inspect`
+/// runs count as read-only among run steps.
+#[test]
+fn nearest_step_before_finds_nearest_non_read_step() {
+    // Read, then non-read, then shot: finds the non-read.
+    let steps1: Vec<Value> = vec![json!({"expect": {"at": "/x"}}), json!({"see": "tr0"}), json!({"shot": "tray"})];
+    assert_eq!(nearest_step_before(&steps1, "tray"), Some(&json!({"see": "tr0"})));
+
+    // Two non-reads before the shot: returns the closest one.
+    let steps2: Vec<Value> = vec![json!({"run": "wall", "params": {}}), json!({"see": "tr0"}), json!({"shot": "tray"})];
+    assert_eq!(nearest_step_before(&steps2, "tray"), Some(&json!({"see": "tr0"})));
+
+    // A run other than arch.inspect is not read-only.
+    let steps3: Vec<Value> = vec![json!({"run": "wall", "params": {}}), json!({"shot": "tray"})];
+    assert_eq!(nearest_step_before(&steps3, "tray"), Some(&json!({"run": "wall", "params": {}})));
+
+    // A null step is not read-only.
+    let steps4: Vec<Value> = vec![Value::Null, json!({"shot": "tray"})];
+    assert_eq!(nearest_step_before(&steps4, "tray"), Some(&Value::Null));
+
+    // arch.inspect between two non-reads: the nearest non-read wins over the read.
+    let steps5: Vec<Value> = vec![json!({"run": "wall", "params": {}}), json!({"run": "arch.inspect", "params": {}}), json!({"shot": "tray"})];
+    assert_eq!(nearest_step_before(&steps5, "tray"), Some(&json!({"run": "wall", "params": {}})));
+}
+
+/// Invariant: `only_reads` is true for expect / inspect / arch.inspect and false for every other
+/// step shape, including null and empty objects.
+#[test]
+fn only_reads_classifies_read_and_write_steps() {
+    assert!(only_reads(&json!({"expect": {"at": "/x"}})));
+    assert!(only_reads(&json!({"inspect": true})));
+    assert!(only_reads(&json!({"run": "arch.inspect", "params": {}})));
+
+    assert!(!only_reads(&json!({"run": "wall", "params": {}})));
+    assert!(!only_reads(&json!({"run": "roomdetect"})));
+    assert!(!only_reads(&json!({"run": null})));
+    assert!(!only_reads(&json!({"shot": "tray", "caption": "x"})));
+    assert!(!only_reads(&json!({"see": "tr0"})));
+    assert!(!only_reads(&json!({"key": "Enter"})));
+    assert!(!only_reads(&json!({"click": [500, 845]})));
+    assert!(!only_reads(&json!({"text": "0.5"})));
+    assert!(!only_reads(&json!({"plan": [12, 5]})));
+    assert!(!only_reads(&json!({"label": "Tray Ceiling", "say": "x"})));
+    assert!(!only_reads(&json!({"scroll": [128, 600], "lines": -30})));
+    assert!(!only_reads(&json!({"run": "home.new", "setup": true})));
+    assert!(!only_reads(&Value::Null));
+    assert!(!only_reads(&json!({})));
 }
