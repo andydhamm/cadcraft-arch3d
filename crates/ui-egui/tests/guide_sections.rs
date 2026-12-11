@@ -1404,11 +1404,11 @@ fn section_dirs_in_survives_a_missing_or_empty_root() {
     assert_eq!(section_dirs_in(Path::new("/does/not/exist/guide")), Vec::<PathBuf>::new());
 
     // A real, empty folder also yields no sub-folders.
-    let root = temp_dir::TempDir::new("empty-guide-sections").expect("make empty root");
+    let root = temp_dir::TempDir::new("empty-guide-sections");
     assert_eq!(section_dirs_in(&root), Vec::<PathBuf>::new());
 
     // A root with only non-directory entries (files, not section folders) yields none.
-    let root = temp_dir::TempDir::new("files-only-sections").expect("make files-only root");
+    let root = temp_dir::TempDir::new("files-only-sections");
     std::fs::write(root.join("not-a-folder.json"), "x").expect("write scratch file");
     assert_eq!(section_dirs_in(&root), Vec::<PathBuf>::new());
 }
@@ -1418,7 +1418,7 @@ fn section_dirs_in_survives_a_missing_or_empty_root() {
 /// the same value, and a missing `section.json` is a readable error, never a panic.
 #[test]
 fn read_section_by_path_returns_the_value_or_a_readable_error() {
-    let root = temp_dir::TempDir::new("read-section-by-path").expect("make root");
+    let root = temp_dir::TempDir::new("read-section-by-path");
     let section = root.join("02-a-sound-section");
     std::fs::create_dir(&section).expect("make the section folder");
     std::fs::write(section.join("section.json"), sound().to_string()).expect("write section.json");
