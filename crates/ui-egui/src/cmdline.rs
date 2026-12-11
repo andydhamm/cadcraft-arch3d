@@ -2410,10 +2410,13 @@ mod docked_tests {
         let area = Rect::from_min_max(pos2(strip.left(), canvas.top()), canvas.max);
         let place = Place::docked(area, strip);
         let z = zones(&app, &place);
+        let chevron = z.chevron;
+        let grip = z.grip;
+        let lines = z.lines;
         assert!(strip.contains_rect(place.bar), "{bar:?} over {strip:?}");
-        assert!(strip.contains_rect(z.chevron), "{chevron:?} over {strip:?}");
-        assert!(z.grip.width() > 0.0, "{grip:?}");
-        assert!(z.lines.is_none_or(|r| strip.contains_rect(*r)), "{strip:?} over {lines:?}");
+        assert!(strip.contains_rect(chevron), "{chevron:?} over {strip:?}");
+        assert!(grip.width() > 0.0, "{grip:?}");
+        assert!(lines.is_none_or(|r| strip.contains_rect(r)), "{strip:?} over {lines:?}");
         assert_eq!(app.ui.history_lines, 12);
     }
 
