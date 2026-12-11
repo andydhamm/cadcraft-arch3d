@@ -13,7 +13,7 @@ fn load_section() -> Result<Value, String> {
 }
 
 fn steps_of(section: &Value) -> Result<&[Value], String> {
-    section.get("steps").and_then(Value::as_array).ok_or("no steps".to_owned())
+    section.get("steps").and_then(Value::as_array).map(|v| v.as_slice()).ok_or("no steps".to_owned())
 }
 
 fn field(step: &Value, key: &str) -> Option<String> {
@@ -34,6 +34,60 @@ fn section_23_clicks_save_lights_and_backdrop() -> Result<(), String> {
     }
     let reads_light_set = steps.iter().any(|s| s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/lightSet"));
     assert!(reads_light_set, "no expect reads /reply/look/lightSet");
+    Ok(())
+}
+
+#[test]
+fn section_23_keyword_steps_have_say() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    for step in steps.iter().filter_map(|s| field(s, "keyword").map(|k| (k, s))) {
+        let (word, s) = step;
+        let has_say = field(s, "say").is_some();
+        assert!(has_say, "keyword `{word}` has no say field");
+    }
+    Ok(())
+}
+
+#[test]
+fn section_23_expect_steps_well_formed() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("expect").is_none() {
+            continue;
+        }
+        let expect = step.get("expect").ok_or(format!("step {i}: expect is null"))?;
+        let has_at = expect.get("at").and_then(Value::as_str).is_some();
+        assert!(has_at, "step {i}: expect has no at field");
+        let has_check =
+            expect.get("equals").is_some() || expect.get("len").is_some() || expect.get("contains").is_some() || expect.get("exists").is_some();
+        assert!(has_check, "step {i}: expect has no check field (equals, len, contains, or exists)");
+    }
+    Ok(())
+}
+
+#[test]
+fn section_23_text_steps_non_empty() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(text) = field(step, "text") {
+            assert!(!text.trim().is_empty(), "step {i}: text is empty or whitespace-only");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn section_23_has_measurement_and_notes() -> Result<(), String> {
+    let section = load_section()?;
+
+    assert!(section.get("measurement").and_then(Value::as_str).is_some(), "missing measurement");
+    assert!(section.get("notes").and_then(Value::as_str).is_some(), "missing notes");
     Ok(())
 }
 
