@@ -188,35 +188,32 @@ pub fn key(h: &mut App, name: &str) -> Result<Value, String> {
 
 fn label(h: &mut App, text: &str, index: Option<usize>, in_panel: Option<&str>, size: [f32; 2]) -> Result<Value, String> {
     let nodes: Vec<_> = h.query_all_by_label(text).collect();
+    // Collect owned rect data before any mutable borrow of h.
+    let node_rects: Vec<egui::Rect> = nodes.iter().map(|n| n.rect()).collect();
+    drop(nodes);
     // With "in", only nodes whose rect centre lies in that panel's visible area count.
-    let filtered: Vec<_> = if let Some(panel) = in_panel {
+    let filtered: Vec<usize> = if let Some(panel) = in_panel {
         let panel_rect = panel_rect(h, panel, size)?;
-        nodes
-            .iter()
-            .filter(|node| {
-                let center = node.rect().center();
-                panel_rect.contains(center)
-            })
-            .collect()
+        node_rects.iter().enumerate().filter(|(_, rect)| panel_rect.contains(rect.center())).map(|(i, _)| i).collect()
     } else {
-        nodes.iter().collect()
+        (0..node_rects.len()).collect()
     };
-    let chosen = match (filtered.len(), index) {
+    let chosen_idx = match (filtered.len(), index) {
         (0, _) => return Err(format!("no widget is labelled {text:?}")),
         (n, Some(i)) if i >= n => return Err(format!("{n} widgets are labelled {text:?}, so \"index\" must be under {n}")),
         (_, Some(i)) => filtered[i],
         (1, None) => filtered[0],
         (n, None) => return Err(format!("{n} widgets are labelled {text:?}")),
     };
-    let rect = chosen.rect();
+    let rect = node_rects[chosen_idx];
     let center = rect.center();
     // Click through the driver's click() so modifiers and double-clicks work.
     click(h, &json!({"click": [center.x, center.y]}))?;
     let in_name = panel_of(h, center, size)?;
     let matches: Vec<String> = filtered
         .iter()
-        .map(|n| {
-            let c = n.rect().center();
+        .map(|&i| {
+            let c = node_rects[i].center();
             panel_of(h, c, size).unwrap_or_else(|_| "?".to_string())
         })
         .collect();
@@ -276,7 +273,7 @@ fn panel_rect(h: &mut App, panel: &str, size: [f32; 2]) -> Result<egui::Rect, St
             let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
             Ok(egui::Rect::from_min_size(
                 pos2(n(0).ok_or("bad rect")?, n(1).ok_or("bad rect")?),
-                vec2(n(2).ok_or("bad rect")?, n(3).ok_or("bad rect"?)),
+                vec2(n(2).ok_or("bad rect")?, n(3).ok_or("bad rect")?),
             ))
         }
         "status bar" => Ok(egui::Rect::from_min_size(pos2(0.0, size[1] - 22.0), vec2(size[0], 22.0))),
@@ -305,7 +302,7 @@ fn panel_rect(h: &mut App, panel: &str, size: [f32; 2]) -> Result<egui::Rect, St
                     let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
                     return Ok(egui::Rect::from_min_size(
                         pos2(n(0).ok_or("bad rect")?, n(1).ok_or("bad rect")?),
-                        vec2(n(2).ok_or("bad rect")?, n(3).ok_or("bad rect"?)),
+                        vec2(n(2).ok_or("bad rect")?, n(3).ok_or("bad rect")?),
                     ));
                 }
             }
