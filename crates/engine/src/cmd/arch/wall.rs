@@ -2460,7 +2460,6 @@ mod tests {
     #[test]
     fn wall_tool_draws_on_the_shown_level() {
         let mut s = new_session_with_level();
-        // Add a second level and show it
         {
             let d = s.doc_mut().unwrap();
             d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
@@ -2469,19 +2468,63 @@ mod tests {
         }
 
         s.start("wall").unwrap();
-        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
-        s.input(Input::Point(Vec2::new(10.0, 0.0))).unwrap();
-        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
-        assert_eq!(s.doc().unwrap().arch.walls[0].base_level, 1);
+        for p in [Vec2::new(8.0, 5.0), Vec2::new(16.0, 5.0), Vec2::new(16.0, 13.0), Vec2::new(8.0, 13.0), Vec2::new(8.0, 5.0)] {
+            s.input(Input::Point(p)).unwrap();
+        }
+
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.walls.len(), 4);
+        for w in &d.arch.walls {
+            assert_eq!(w.base_level, 1);
+        }
+        assert!((d.arch.walls[0].start - Vec2::new(8.0, 5.0)).len() < 1e-6);
+        assert!((d.arch.walls[0].end - Vec2::new(16.0, 5.0)).len() < 1e-6);
+        assert!((d.arch.walls[1].start - Vec2::new(16.0, 5.0)).len() < 1e-6);
+        assert!((d.arch.walls[1].end - Vec2::new(16.0, 13.0)).len() < 1e-6);
+        assert!((d.arch.walls[2].start - Vec2::new(16.0, 13.0)).len() < 1e-6);
+        assert!((d.arch.walls[2].end - Vec2::new(8.0, 13.0)).len() < 1e-6);
+        assert!((d.arch.walls[3].start - Vec2::new(8.0, 13.0)).len() < 1e-6);
+        assert!((d.arch.walls[3].end - Vec2::new(8.0, 5.0)).len() < 1e-6);
     }
 
     #[test]
     fn wall_tool_on_level_two_ends_where_it_was_clicked() {
         let mut s = new_session_with_level();
-        // Add a second level and show it
         {
             let d = s.doc_mut().unwrap();
             d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+            d.arch.walls.push(Wall {
+                id: cadcraft_arch::ArchId(1),
+                start: Vec2::new(8.0, 5.0),
+                end: Vec2::new(16.0, 5.0),
+                thickness: 0.2,
+                base_level: 0,
+                ..Default::default()
+            });
+            d.arch.walls.push(Wall {
+                id: cadcraft_arch::ArchId(2),
+                start: Vec2::new(16.0, 5.0),
+                end: Vec2::new(16.0, 13.0),
+                thickness: 0.2,
+                base_level: 0,
+                ..Default::default()
+            });
+            d.arch.walls.push(Wall {
+                id: cadcraft_arch::ArchId(3),
+                start: Vec2::new(16.0, 13.0),
+                end: Vec2::new(8.0, 13.0),
+                thickness: 0.2,
+                base_level: 0,
+                ..Default::default()
+            });
+            d.arch.walls.push(Wall {
+                id: cadcraft_arch::ArchId(4),
+                start: Vec2::new(8.0, 13.0),
+                end: Vec2::new(8.0, 5.0),
+                thickness: 0.2,
+                base_level: 0,
+                ..Default::default()
+            });
             d.arch.plan_level = Some(1);
             d.touch_arch();
         }
@@ -2491,22 +2534,24 @@ mod tests {
         s.input(Input::Point(Vec2::new(16.0, 5.0))).unwrap();
         s.input(Input::Point(Vec2::new(16.0, 13.0))).unwrap();
         s.input(Input::Point(Vec2::new(8.0, 13.0))).unwrap();
-        s.input(Input::Point(Vec2::new(8.0, 5.0))).unwrap(); // Close
+        s.input(Input::Point(Vec2::new(8.0, 5.0))).unwrap();
 
         let d = s.doc().unwrap();
-        assert_eq!(d.arch.walls.len(), 4);
-        for w in &d.arch.walls {
+        assert_eq!(d.arch.walls.len(), 8);
+        for w in &d.arch.walls[..4] {
+            assert_eq!(w.base_level, 0);
+        }
+        for w in &d.arch.walls[4..] {
             assert_eq!(w.base_level, 1);
         }
-        // Check endpoints
-        assert_eq!(d.arch.walls[0].start, Vec2::new(8.0, 5.0));
-        assert_eq!(d.arch.walls[0].end, Vec2::new(16.0, 5.0));
-        assert_eq!(d.arch.walls[1].start, Vec2::new(16.0, 5.0));
-        assert_eq!(d.arch.walls[1].end, Vec2::new(16.0, 13.0));
-        assert_eq!(d.arch.walls[2].start, Vec2::new(16.0, 13.0));
-        assert_eq!(d.arch.walls[2].end, Vec2::new(8.0, 13.0));
-        assert_eq!(d.arch.walls[3].start, Vec2::new(8.0, 13.0));
-        assert_eq!(d.arch.walls[3].end, Vec2::new(8.0, 5.0));
+        assert!((d.arch.walls[4].start - Vec2::new(8.0, 5.0)).len() < 1e-6);
+        assert!((d.arch.walls[4].end - Vec2::new(16.0, 5.0)).len() < 1e-6);
+        assert!((d.arch.walls[5].start - Vec2::new(16.0, 5.0)).len() < 1e-6);
+        assert!((d.arch.walls[5].end - Vec2::new(16.0, 13.0)).len() < 1e-6);
+        assert!((d.arch.walls[6].start - Vec2::new(16.0, 13.0)).len() < 1e-6);
+        assert!((d.arch.walls[6].end - Vec2::new(8.0, 13.0)).len() < 1e-6);
+        assert!((d.arch.walls[7].start - Vec2::new(8.0, 13.0)).len() < 1e-6);
+        assert!((d.arch.walls[7].end - Vec2::new(8.0, 5.0)).len() < 1e-6);
     }
 
     #[test]
