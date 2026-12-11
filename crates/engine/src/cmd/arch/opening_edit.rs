@@ -806,18 +806,20 @@ mod tests {
         assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:", "the flow must return to the main prompt");
     }
 
-    /// Bar counts are capped at `MAX_GRILLE_LITES` (64): `65` is refused at the across stage
-    /// (re-prompting with the grille still unset) while `64` is accepted.
+    /// Bar counts are capped at `MAX_GRILLE_LITES`: a value above the cap is refused at the
+    /// across stage (re-prompting with the grille still unset) while the cap itself is accepted.
     #[test]
     fn grille_counts_refuse_values_beyond_sixty_four() {
+        let max = u32::from(cadcraft_doc::arch::MAX_GRILLE_LITES);
+        let above = max + 1;
         let mut s = editing(with_window(), "Grille");
-        s.input(Input::Text("65".to_string())).unwrap();
-        assert_eq!(s.current_prompt().unwrap().message, "Grille bars across", "`65` must be asked again");
-        assert_eq!(grille(&s), None, "`65` must change nothing");
-        s.input(Input::Text("64".to_string())).unwrap();
-        assert_eq!(s.current_prompt().unwrap().message, "Grille bars down", "`64` at across must advance to the down stage");
+        s.input(Input::Text(above.to_string())).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Grille bars across", "`{above}` must be asked again");
+        assert_eq!(grille(&s), None, "`{above}` must change nothing");
+        s.input(Input::Text(max.to_string())).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Grille bars down", "`{max}` at across must advance to the down stage");
         s.input(Input::Text("1".to_string())).unwrap();
-        assert_eq!(grille(&s).map(|g| g.across), Some(64), "`64` is the maximum accepted count");
+        assert_eq!(grille(&s).map(|g| g.across), Some(max), "`{max}` is the maximum accepted count");
         assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:", "the flow must return to the main prompt");
     }
 
