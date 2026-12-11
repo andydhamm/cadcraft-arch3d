@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-11 20:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 20:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 1 of 2 segments merged**
 
@@ -37,7 +37,7 @@ Updated 2026-12-11 20:00 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | done | — | 10.7 h so far |
+| 27 | The guide tells the truth | done | — | 11.0 h so far |
 | 28 | Drag to move | planned | — | — |
 
 ## Phase 27 segments
@@ -52,6 +52,7 @@ Updated 2026-12-11 20:00 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 11 20:11 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
 | Dec 11 19:43 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
 | Dec 11 19:13 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
 | Dec 11 18:51 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
@@ -63,7 +64,6 @@ Updated 2026-12-11 20:00 UTC. This page and the card in the README are regenerat
 | Dec 11 15:52 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
 | Dec 11 15:31 | `harden-p26-guide-text-rule` | refused | 16,224 pass | tturbo-mac |
 | Dec 11 14:45 | `harden-p26-guide-text-rule` | refused | 16,224 pass | tturbo-mac |
-| Dec 11 13:59 | `harden-p26-guide-text-rule` | refused | 16,224 pass | tturbo-mac |
 
 ## Seats active in the last hour
 
@@ -82,5 +82,5 @@ Updated 2026-12-11 20:00 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 159 |
 | mai-flash-b | mai-code-1.1-flash | idle | 117 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 196 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1483 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1483 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 902 |
