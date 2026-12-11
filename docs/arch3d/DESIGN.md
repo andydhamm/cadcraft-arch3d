@@ -766,3 +766,41 @@ Every phase from 0 to 26 is now checkpointed. Next, in order: **phase 27, the gu
 - **Phase 24** (37 segments, checks at 9e8f63ef0; the plan's text is this file at 61ac15a71): the order held (the gable interface after the gable command; the three 3D panel segments one after another in the same file; section 01 after the two fixes it shows; 27 sections independent of everything). What the plan did not foresee was a seat unable to create a new folder, and a gate that could not see a missing file (decision 100). The fit took three rounds because the bound in the check (4 %) was used as the design value (decision 98).
 - **Phase 25** (54 segments, checks at c167e13c6; the plan's text is this file at d8625651e): one command module per tool segment and one rule for all of them (decision 102) gave a wave of 31 with one fix segment after it. The section batches were made safe to merge in any order against the tool wave by a commit that let a section hold with or without a tool's mode (089329976). The plan's stated risk, click points not probed, cost one check revision. What the plan missed: the measure counted typed commands, not typed keywords, and the command line's width was nobody's segment.
 - **Phase 26** (16 segments, checks at 21fef1350; the plan's text is this file at ae01f97f5): a survey of the code before planning reduced 13 typed choices to one cause and two tool faults. The interface chain in one file ran in order and the rule went on last, so no merge broke the guide test. What the plan missed: a required `see` on an object with no mesh (decisions 116, 117), and four check set-ups that were not legal uses of commands that already existed (decision 118). Both are the same omission: the lead did not run, on the tree as it stood, the parts of the gate and the checks that could already run. And the phase's own measure passed while 25 pictures were wrong: a rule enforced only where a section opts in is not a rule.
+
+## Phase 27 plan
+
+## Phase 27 — the guide tells the truth (planned)
+
+- **Source:** the operator built the phase 26 guide (709eb1250) and looked at all 109 pictures: 25 do not show their
+  subject, while every step reported ok. Three product faults hid behind them.
+- **A, measured on 38976043c:** (1) WallM never sends `level`, so with Level 2 shown the walls land on level 0, and
+  arch_snap snaps to other levels' wall faces (the 0.1 m offset); rooms, casework and furnishings had the same gap
+  (stairs, outlets, switches and light fixtures already used the shown level). (2) Any saved camera stores a look, which
+  turned off the default sky: with no site the panel drew a moonlit night with zero ambient, and every face turned from the
+  one light rendered (0,0,0) — the ceiling through a camera inside a room, the interior walls in the Floor overview.
+  (3) Drafting kept the floating command bar over the bottom of its plan (`docks_command_line` was Home Design only).
+- **B:** a label step counts only visible widgets (centre inside the window and inside its panel's visible area); a twin
+  label needs `in` (a dock panel's tab label, `menu`, `command line`, `status bar`); `scroll ... to` replaces measured
+  line counts. Measured twins: Architecture (2), Library (2), Window (2), 3D View (4). Ruling (operator): a bare `index`
+  keeps working in the driver, because the locked checks of phases 23-26 use it (`Window` index 1); the step answers the
+  panels of all its matches, and the guide test refuses a bare index across panels, so the guide meets B.
+- **Order:** the additive driver steps, plan see, ui.inspect `layout`/`popup` and the new step keys land first; the six
+  section segments re-shoot on them; the refusals (`p27-driver-label-visible`) and the picture rules
+  (`p27-guide-shot-rules`) land last, because a stricter rule that merged first would fail the guide test and be refused.
+- **C:** `see` has a plan form (control method plan.see) and a 3D click form; the guide test snapshots arch.inspect at every
+  shot and wants a see on a changed object (any see for settings-only changes; an expect on ui.inspect `layout` for a new
+  view or sheet), and refuses a shot while `popup` is set unless the shot says `"menu": true`.
+- **Swarm note:** a test moved into tests/it changes its binary-qualified name; the integrator counts it as moved
+  (swarm bbeb0811d), so the fold segment can merge.
+
+### Numbers locked
+
+- Measured at 1600 x 900 (Home Design): canvasRect [250, 114, 509, 692]; Drafting canvasRect [230, 114, 1060, 752] with the
+  floating command line at [505.6, 777, 508.8, 79].
+- Lit faces: the pixel at a face's view3d.see point (median of 7 x 7) has a channel above 40.
+
+### Planning lessons
+
+- A driver step that reports ok must have done what it says: a click is aimed at a visible widget in a named panel, or it
+  fails. Run each new check against HEAD before locking it and read why it fails.
+
