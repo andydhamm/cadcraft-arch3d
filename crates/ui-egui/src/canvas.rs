@@ -155,6 +155,8 @@ pub struct CanvasState {
     /// Milliseconds spent converting the display list to vertex data (last rebuild).
     pub mesh_ms: f64,
     pub rect: Option<Rect>,
+    /// The drawing area and the command strip's height in the last frame, while it had a strip.
+    docked: Option<(Rect, f32)>,
     pub xf: Option<Xf>,
     pub hover: Option<Handle>,
     pub snap: Option<SnapHit>,
@@ -428,6 +430,8 @@ struct CanvasPaint<'a> {
     painter: &'a egui::Painter,
     tokens: Tokens,
     full: Rect,
+    /// The command line's own strip under the plan ([`command_strip`]).
+    strip: Option<Rect>,
     tiles: &'a [(Rect, cadcraft_engine::ModelTile)],
     rect: Rect,
     xf: Xf,
@@ -607,6 +611,7 @@ fn paint_pointer_overlay(frame: &mut CanvasPaint<'_>, paper_rect: Option<Rect>, 
     let t = frame.tokens;
     let rect = frame.rect;
     let full = frame.full;
+    let strip = frame.strip;
     let tiles = frame.tiles;
     let xf = frame.xf;
     let inside = frame.inside;
@@ -641,9 +646,18 @@ fn paint_pointer_overlay(frame: &mut CanvasPaint<'_>, paper_rect: Option<Rect>, 
     if !crate::parametric::take_keyboard(app) {
         crate::cmdline::keyboard(app, ui.ctx());
     }
-    // Command line overlay.
+    // The command line: in its strip under the plan, or floating over the drawing.
     if app.ui.show_command_line {
-        crate::cmdline::show(app, ui, full);
+        match strip {
+            Some(strip) => crate::cmdline::show_docked(app, ui, strip),
+            None => crate::cmdline::show(app, ui, full),
+        }
+    }
+    // A prompt or history line that came up during this frame resizes the strip in the next one.
+    let panel = strip.map_or(full, |s| full.union(s));
+    let wanted = docks_command_line(app).then(|| strip_height(app, panel));
+    if wanted.is_some() != strip.is_some() || wanted.zip(strip).is_some_and(|(h, s)| (h - s.height()).abs() > 0.5) {
+        ui.ctx().request_repaint();
     }
     // Crosshair cursor.
     if inside && !on_menu {
@@ -1112,6 +1126,39 @@ pub(crate) fn focus_opened(app: &mut CadApp, ctx: &egui::Context) {
     }
 }
 
+/// Whether the command line takes a strip under the plan instead of floating over it.
+fn docks_command_line(app: &CadApp) -> bool {
+    app.ui.show_command_line && app.ui.workspace == crate::workspaces::WorkspaceKind::HomeDesign
+}
+
+/// The command strip's height in the drawing area `panel`: what the command line needs, at most
+/// half of it.
+fn strip_height(app: &CadApp, panel: Rect) -> f32 {
+    crate::cmdline::docked_height(app, panel.width()).min(panel.height() * 0.5)
+}
+
+/// The strip at the bottom of `panel` that the command line takes, when it takes one.
+fn command_strip(app: &mut CadApp, ui: &egui::Ui, panel: Rect) -> Option<Rect> {
+    docks_command_line(app).then(|| {
+        crate::cmdline::measure_docked(app, ui, panel);
+        Rect::from_min_max(pos2(panel.left(), panel.bottom() - strip_height(app, panel)), panel.max)
+    })
+}
+
+/// The command strip resized the plan from `old` to `new`: keep the drawing where it is on screen
+/// and at the same scale, so that nothing moves under the pointer between two picks.
+fn hold_plan(app: &mut CadApp, old: Rect, new: Rect) {
+    let Ok(st) = app.session.state_mut() else { return };
+    if st.mspace.is_some() {
+        return;
+    }
+    let view = st.view();
+    let scale = f64::from(old.height().max(1.0)) / view.height.max(1e-12);
+    let xf = Xf { rect: old, center: view.center, scale, twist: view.twist };
+    let height = f64::from(new.height().max(1.0)) / scale;
+    st.set_view_quiet(cadcraft_engine::View { center: xf.to_world(new.center()), height, twist: view.twist });
+}
+
 /// Draw the drawing area and handle its input (zoom and pan, picking, the crosshair) for this
 /// frame.
 ///
@@ -1122,7 +1169,12 @@ pub(crate) fn focus_opened(app: &mut CadApp, ctx: &egui::Context) {
 /// visible (#1701), and so do the menus painted on the canvas itself (see [`over_canvas_menu`]).
 pub fn show(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
-    let full = ui.available_rect_before_wrap();
+    let panel = ui.available_rect_before_wrap();
+    // In Home Design the command line has a strip of its own and the plan ends above it, so every
+    // point of the plan takes plan clicks. (The expanded history window, F2, still opens upward
+    // over the plan and takes its clicks while it is open, as does the AutoComplete list.)
+    let strip = command_strip(app, ui, panel);
+    let full = strip.map_or(panel, |s| Rect::from_min_max(panel.min, pos2(panel.right(), s.top())));
     // Tiled model viewports (VPORTS): the current tile is the drawing area below; `draw_tiles`
     // draws the others.
     let tiles = tile_rects(app, full);
@@ -1131,6 +1183,12 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui) {
     focus_on_press(&resp);
     settle_before_click(app, ui, full);
     let painter = ui.painter_at(rect);
+    let docked = strip.map(|s| (panel, s.height()));
+    let strip_resized = app.canvas.docked.zip(docked).is_some_and(|((was, h), (is, k))| was == is && (h - k).abs() > 0.01);
+    if let Some(old) = app.canvas.rect.filter(|_| strip_resized) {
+        hold_plan(app, old, rect);
+    }
+    app.canvas.docked = docked;
     app.canvas.rect = Some(rect);
     app.session.viewport_px = (f64::from(rect.width()).max(1.0), f64::from(rect.height()).max(1.0));
     if app.canvas.zoom_pending {
@@ -1301,6 +1359,7 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui) {
         painter: &painter,
         tokens: t,
         full,
+        strip,
         tiles: &tiles,
         rect,
         xf,
@@ -1490,6 +1549,7 @@ fn paint_canvas(frame: CanvasPaint<'_>) {
         painter,
         tokens: t,
         full,
+        strip,
         tiles,
         rect,
         xf,
@@ -1546,6 +1606,7 @@ fn paint_canvas(frame: CanvasPaint<'_>) {
             painter,
             tokens: t,
             full,
+            strip,
             tiles,
             rect,
             xf,
@@ -1653,6 +1714,7 @@ fn paint_canvas(frame: CanvasPaint<'_>) {
             painter,
             tokens: t,
             full,
+            strip,
             tiles,
             rect,
             xf,
