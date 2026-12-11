@@ -19,9 +19,9 @@
     {"label": "Show Level", "say": "Click **Show Level** to switch to the second level."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "equals": "level.show"}},
-    {"click": [500, 845], "say": "Click the command line at the bottom of the window so the keyboard goes there."},
-    {"text": "2", "say": "Type **2** to show the second level."},
-    {"key": "Enter"},
+    {"keyword": "Level 2", "say": "In the command line, click **Level 2** to show the second level."},
+    {"run": "arch.inspect", "params": {"plan": true}},
+    {"expect": {"at": "/reply/plan/level", "equals": 1}},
     {"shot": "level-one-empty", "caption": "The second level, empty, ready for its walls."},
     {"label": "Wall", "say": "Click the **Wall** tool to draw the second-floor walls."},
     {"inspect": true},
@@ -37,10 +37,10 @@
     {"expect": {"at": "/reply/walls", "len": 8}},
     {"shot": "level-one-walls", "caption": "The second-floor walls, drawn over the ground floor's footprint."},
     {"label": "Show Level", "say": "Click **Show Level** to go back to the ground floor."},
-    {"click": [500, 845], "say": "Click the command line at the bottom of the window so the keyboard goes there."},
-    {"text": "1", "say": "Type **1** to show the ground floor."},
-    {"key": "Enter"},
+    {"keyword": "Level 1", "say": "In the command line, click **Level 1** to show the ground floor."},
+    {"run": "arch.inspect", "params": {"plan": true}},
+    {"expect": {"at": "/reply/plan/level", "equals": 0}},
     {"shot": "back-to-ground", "caption": "Back on the ground floor; the second floor is above it."}
   ],
-  "notes": "Level adds a level from a click and Enter; Show Level lists the levels and takes a click or a number."
+  "notes": "Level adds a level from a click and Enter; Show Level lists the levels as keywords in the command line; a click on a level's name shows it."
 }

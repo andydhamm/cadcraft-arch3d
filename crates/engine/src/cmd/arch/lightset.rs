@@ -371,4 +371,86 @@ mod tests {
         let names: Vec<String> = r["lightSets"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_string()).collect();
         assert_eq!(names, vec!["a", "b"]);
     }
+
+    #[test]
+    fn lightset_tool_trims_name_whitespace() {
+        let mut s = session_with_light();
+        s.start("lightset").unwrap();
+        s.input(Input::Text("  My Set  ".into())).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.arch.light_sets.len(), 1);
+        assert_eq!(doc.arch.light_sets[0].name, "My Set");
+    }
+
+    #[test]
+    fn lightset_tool_ignores_nan_point() {
+        let mut s = session_with_light();
+        s.start("lightset").unwrap();
+        s.input(Input::Text("NanTest".into())).unwrap();
+        s.input(Input::Point(Vec2::new(f64::NAN, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.arch.light_sets.len(), 1);
+        assert_eq!(doc.arch.light_sets[0].name, "NanTest");
+        assert!(doc.arch.light_sets[0].lights.is_empty());
+    }
+
+    #[test]
+    fn lightset_tool_ignores_distant_point() {
+        let mut s = session_with_light();
+        s.start("lightset").unwrap();
+        s.input(Input::Text("Distant".into())).unwrap();
+        s.input(Input::Point(Vec2::new(100.0, 100.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.arch.light_sets.len(), 1);
+        assert_eq!(doc.arch.light_sets[0].name, "Distant");
+        assert!(doc.arch.light_sets[0].lights.is_empty());
+    }
+
+    #[test]
+    fn lightset_tool_picks_one_of_coincident_lights() {
+        let mut s = Session::new();
+        let mut doc = s.doc_mut().unwrap();
+        doc.arch.lights.push(LightFixture::new(ArchId(0), "Light A", Vec2::new(0.0, 0.0)));
+        doc.arch.lights.push(LightFixture::new(ArchId(1), "Light B", Vec2::new(0.0, 0.0)));
+        doc.touch_arch();
+        s.start("lightset").unwrap();
+        s.input(Input::Text("Coincident".into())).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.arch.light_sets.len(), 1);
+        assert_eq!(doc.arch.light_sets[0].name, "Coincident");
+        assert_eq!(doc.arch.light_sets[0].lights.len(), 1);
+    }
+
+    #[test]
+    fn lightset_tool_all_with_no_lights() {
+        let mut s = Session::new();
+        s.start("lightset").unwrap();
+        s.input(Input::Text("EmptyAll".into())).unwrap();
+        s.input(Input::Keyword("All".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.arch.light_sets.len(), 1);
+        assert_eq!(doc.arch.light_sets[0].name, "EmptyAll");
+        assert!(doc.arch.light_sets[0].lights.is_empty());
+    }
+
+    #[test]
+    fn lightset_tool_overwrites_existing_name() {
+        let mut s = session_with_light();
+        s.execute("lightset", &json!({ "name": "Existing", "lights": {} })).unwrap();
+        s.start("lightset").unwrap();
+        s.input(Input::Text("Existing".into())).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.arch.light_sets.len(), 1);
+        assert_eq!(doc.arch.light_sets[0].name, "Existing");
+        assert_eq!(doc.arch.light_sets[0].lights.len(), 1);
+    }
 }
