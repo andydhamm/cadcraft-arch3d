@@ -475,22 +475,31 @@ mod tests {
     fn site_tool_extra_comma_pair_is_refused() {
         let mut s = Session::new();
         s.start("site").unwrap();
-        assert!(s.input(Input::Text("51.05,-114.07,99".into())).is_err());
-        assert!(s.doc().unwrap().arch.site.is_none());
+        // A pair with a third value is not `latitude,longitude`: the tool re-prompts and
+        // writes nothing, then a valid pair completes it.
+        s.input(Input::Text("51.05,-114.07,99".into())).unwrap();
+        assert!(s.doc().unwrap().arch.site.is_none(), "a bad pair must not be written");
+        assert!(s.current_prompt().is_some(), "the tool must stay at the prompt, not end");
         s.input(Input::Text("51.05,-114.07".into())).unwrap();
         s.input(Input::Enter).unwrap();
-        assert!(s.doc().unwrap().arch.site.is_some());
+        let site = s.doc().unwrap().arch.site.as_ref().unwrap();
+        assert!((site.latitude - 51.05).abs() < 1e-9);
+        assert!((site.longitude + 114.07).abs() < 1e-9);
     }
 
     #[test]
     fn site_tool_nan_pair_is_refused() {
         let mut s = Session::new();
         s.start("site").unwrap();
-        assert!(s.input(Input::Text("NaN,-114.07".into())).is_err());
-        assert!(s.doc().unwrap().arch.site.is_none());
+        // `NaN` fails the finite check in `parse_number`, so the pair is refused.
+        s.input(Input::Text("NaN,-114.07".into())).unwrap();
+        assert!(s.doc().unwrap().arch.site.is_none(), "a NaN pair must not be written");
+        assert!(s.current_prompt().is_some(), "the tool must stay at the prompt, not end");
         s.input(Input::Text("51.05,-114.07".into())).unwrap();
         s.input(Input::Enter).unwrap();
-        assert!(s.doc().unwrap().arch.site.is_some());
+        let site = s.doc().unwrap().arch.site.as_ref().unwrap();
+        assert!((site.latitude - 51.05).abs() < 1e-9);
+        assert!((site.longitude + 114.07).abs() < 1e-9);
     }
 
     #[test]
@@ -513,10 +522,12 @@ mod tests {
         let mut s = Session::new();
         s.start("site").unwrap();
         s.input(Input::Keyword("Latitude".into())).unwrap();
-        // A finite but out-of-range number is stored and only rejected at finish.
+        // A finite but out-of-range number is stored and only rejected at finish:
+        // the tool re-prompts and writes nothing.
         s.input(Input::Text("95.0".into())).unwrap();
-        assert!(s.input(Input::Enter).is_err(), "latitude 95 must be refused");
-        assert!(s.doc().unwrap().arch.site.is_none());
+        s.input(Input::Enter).unwrap();
+        assert!(s.doc().unwrap().arch.site.is_none(), "latitude 95 must not be written");
+        assert!(s.current_prompt().is_some(), "the tool must stay at the prompt, not end");
         // The tool stays at the prompt: a valid re-entry completes it (not a dead end).
         s.input(Input::Keyword("Latitude".into())).unwrap();
         s.input(Input::Text("-40.0".into())).unwrap();
@@ -532,16 +543,92 @@ mod tests {
     fn site_tool_huge_pair_value_is_refused_and_recoverable() {
         let mut s = Session::new();
         s.start("site").unwrap();
-        // 1e300 is a finite f64, so it is stored then rejected by range validation.
+        // 1e300 is a finite f64, so it is stored then rejected by range validation:
+        // the tool re-prompts and writes nothing.
         s.input(Input::Keyword("Latitude".into())).unwrap();
         s.input(Input::Text("1e300".into())).unwrap();
-        assert!(s.input(Input::Enter).is_err(), "huge latitude must be refused");
-        assert!(s.doc().unwrap().arch.site.is_none());
+        s.input(Input::Enter).unwrap();
+        assert!(s.doc().unwrap().arch.site.is_none(), "a huge latitude must not be written");
+        assert!(s.current_prompt().is_some(), "the tool must stay at the prompt, not end");
         // A finite, in-range value recovers the tool.
         s.input(Input::Keyword("Latitude".into())).unwrap();
         s.input(Input::Text("51.05".into())).unwrap();
         s.input(Input::Keyword("Longitude".into())).unwrap();
         s.input(Input::Text("-114.07".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let site = s.doc().unwrap().arch.site.as_ref().unwrap();
+        assert!((site.latitude - 51.05).abs() < 1e-9);
+        assert!((site.longitude + 114.07).abs() < 1e-9);
+    }
+
+    #[test]
+    fn site_tool_cancel_leaves_nothing_behind() {
+        let mut s = Session::new();
+        s.execute("site", &json!({ "latitude": 51.05, "longitude": -114.07 })).unwrap();
+        s.start("site").unwrap();
+        // Escape ends the tool without writing (the tool has not yet finished).
+        s.input(Input::Cancel).unwrap();
+        assert!(s.current_prompt().is_none(), "cancel must end the tool");
+        // The pre-existing site is untouched: cancel writes nothing.
+        let site = s.doc().unwrap().arch.site.as_ref().unwrap();
+        assert!((site.latitude - 51.05).abs() < 1e-9);
+        assert!((site.longitude + 114.07).abs() < 1e-9);
+        assert_eq!(
+            s.doc().unwrap().arch.site.clone(),
+            Some(SiteLocation { latitude: 51.05, longitude: -114.07, elevation: 0.0, true_north: 0.0, reference: None, north_arrow_at: None })
+        );
+    }
+
+    #[test]
+    fn site_tool_non_finite_field_value_is_refused_and_recoverable() {
+        let mut s = Session::new();
+        s.start("site").unwrap();
+        // A non-finite answer in a single field (NaN, then Infinity) is refused each time
+        // and drops back to the prompt without writing; the tool stays recoverable.
+        s.input(Input::Keyword("Latitude").into()).unwrap();
+        s.input(Input::Text("NaN".into())).unwrap();
+        assert!(s.doc().unwrap().arch.site.is_none(), "NaN must not be written");
+        assert!(s.current_prompt().is_some(), "the tool must stay at the prompt");
+        s.input(Input::Keyword("Longitude").into()).unwrap();
+        s.input(Input::Text("Infinity".into())).unwrap();
+        assert!(s.doc().unwrap().arch.site.is_none(), "Infinity must not be written");
+        // A finite value completes the tool.
+        s.input(Input::Keyword("Latitude").into()).unwrap();
+        s.input(Input::Text("51.05".into())).unwrap();
+        s.input(Input::Keyword("Longitude").into()).unwrap();
+        s.input(Input::Text("-114.07".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let site = s.doc().unwrap().arch.site.as_ref().unwrap();
+        assert!((site.latitude - 51.05).abs() < 1e-9);
+        assert!((site.longitude + 114.07).abs() < 1e-9);
+    }
+
+    #[test]
+    fn site_tool_unknown_keyword_is_refused_and_recoverable() {
+        let mut s = Session::new();
+        s.start("site").unwrap();
+        // A keyword the tool does not offer is refused and re-prompted, nothing written.
+        s.input(Input::Keyword("Bogus".into())).unwrap();
+        assert!(s.doc().unwrap().arch.site.is_none(), "an unknown keyword must not be written");
+        assert!(s.current_prompt().is_some(), "the tool must stay at the prompt");
+        // The tool is still usable: a valid pair finishes it.
+        s.input(Input::Text("51.05,-114.07".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let site = s.doc().unwrap().arch.site.as_ref().unwrap();
+        assert!((site.latitude - 51.05).abs() < 1e-9);
+        assert!((site.longitude + 114.07).abs() < 1e-9);
+    }
+
+    #[test]
+    fn site_tool_free_text_is_refused_and_recoverable() {
+        let mut s = Session::new();
+        s.start("site").unwrap();
+        // Free text at the start prompt is neither a keyword nor a pair: refused, no write.
+        s.input(Input::Text("hello".into())).unwrap();
+        assert!(s.doc().unwrap().arch.site.is_none(), "free text must not be written");
+        assert!(s.current_prompt().is_some(), "the tool must stay at the prompt");
+        // The tool is still usable: a valid pair finishes it.
+        s.input(Input::Text("51.05,-114.07".into())).unwrap();
         s.input(Input::Enter).unwrap();
         let site = s.doc().unwrap().arch.site.as_ref().unwrap();
         assert!((site.latitude - 51.05).abs() < 1e-9);
