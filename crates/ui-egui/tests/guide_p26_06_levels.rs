@@ -81,7 +81,7 @@ fn violations(steps: &[Value]) -> Vec<String> {
         out.push(format!("only {answered} keyword or level-name click(s) follow the {clicks} Show Level click(s)"));
     }
     if !steps.iter().any(|s| s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/plan/level")) {
-        out.push("no `expect` reads /reply/plan/level");
+        out.push("no `expect` reads /reply/plan/level".to_string());
     }
     out
 }
@@ -133,10 +133,10 @@ fn section_06_missing_section_file_is_an_error() -> Result<(), String> {
     match load_steps(&path) {
         Err(e) => {
             assert!(e.contains("missing"), "error for a missing file must name the path, got: {e}");
+            Ok(())
         }
         Ok(_) => Err(format!("unexpectedly present: {path}")),
     }
-    Ok(())
 }
 
 /// A `text` step that answers a Show Level prompt is a violation: the old typed
@@ -196,7 +196,8 @@ fn section_06_fails_when_text_step_answers_show_level() -> Result<(), String> {
     for steps in [&bad[..], &bad2[..], &bad3[..]] {
         let txt = show_level_text_answers(steps);
         assert!(!txt.is_empty(), "expected a `text` answer to Show Level, found none: {steps:?}");
-        assert!(violations(steps).iter().any(|m| m.contains("text")), "violations: {violations:?}");
+        let vs = violations(steps);
+        assert!(vs.iter().any(|m| m.contains("text")), "violations: {vs:?}");
     }
     Ok(())
 }
