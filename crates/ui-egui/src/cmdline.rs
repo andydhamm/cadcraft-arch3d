@@ -2185,12 +2185,12 @@ mod options_strip_tests {
         let at = keyword_layout(&[f32::NAN, 40.0, f32::INFINITY, 20.0], 100.0_f32);
         assert_eq!(at.len(), 4);
         for (row, x) in &at {
-            assert!(*x.is_finite(), "non-finite x at row {row}: {x}");
+            assert!(x.is_finite(), "non-finite x at row {row}: {x}");
         }
-        assert_eq!(*at[0], (0, 0.0));
-        assert_eq!(*at[1], (0, 12.0));
-        assert_eq!(*at[2], (0, 64.0));
-        assert_eq!(*at[3], (0, 76.0));
+        assert_eq!(at[0], (0, 0.0));
+        assert_eq!(at[1], (0, 12.0));
+        assert_eq!(at[2], (0, 64.0));
+        assert_eq!(at[3], (0, 76.0));
     }
 
     /// With no prompt running, `strip_rows` reports 0 rows — even if `wrapped`
@@ -2199,7 +2199,7 @@ mod options_strip_tests {
     #[test]
     fn strip_rows_is_zero_without_a_running_prompt() {
         let bar = Rect::from_min_size(Pos2::ZERO, vec2(360.0, BAR_H));
-        let app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
         assert_eq!(strip_rows(&app, bar), 0);
         app.cmd.wrapped = vec![("Base".into(), 40.0), ("Wall".into(), 30.0), ("Tall".into(), 40.0)];
         assert_eq!(strip_rows(&app, bar), 0);
