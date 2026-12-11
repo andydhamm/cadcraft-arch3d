@@ -307,9 +307,18 @@ fn workspace_view(app: &CadApp) -> Value {
 pub fn inspect(app: &CadApp, ctx: &egui::Context) -> Value {
     let r = ctx.content_rect();
     let view = app.session.state().map(|s| s.view()).ok();
+    let open_menu = ctx.data(|data| data.get_temp::<String>(egui::Id::new("cadcraft-open-menu")));
+    let popup = if let Some(menu) = open_menu {
+        Some(menu)
+    } else if egui::Popup::is_open(ctx) {
+        Some("popup".to_string())
+    } else {
+        None
+    };
     json!({
         "ui": serde_json::to_value(&app.ui).unwrap_or_default(),
         "workspaceView": workspace_view(app),
+        "popup": popup,
         "theme": if app.shown_theme() == egui::Theme::Light { "light" } else { "dark" },
         "animations": app.shows_animations(),
         "focus": focus_json(ctx),

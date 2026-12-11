@@ -406,6 +406,93 @@ fn script_handles_click_on_nonexistent_label() {
 }
 
 #[test]
+fn label_in_menu_opens_the_menu_and_inspect_reports_the_popup() {
+    let script = json!({"steps": [
+        {"label": "File", "in": "menu"},
+        {"inspect": true}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    assert_eq!(result["steps"][0]["ok"], true, "{}", result["steps"][0]);
+    let reply = &result["steps"][1]["reply"];
+    assert_eq!(reply["popup"], "File", "{reply}");
+}
+
+#[test]
+fn label_in_tool_sets_clicks_the_tab() {
+    let script = json!({"steps": [
+        {"label": "Architecture", "in": "Tool Sets"},
+        {"inspect": true}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    assert_eq!(result["steps"][0]["ok"], true, "{}", result["steps"][0]);
+    let reply = &result["steps"][1]["reply"];
+    assert_eq!(reply["workspaceView"]["toolsetTab"], "Architecture", "{reply}");
+}
+
+#[test]
+fn label_step_answers_at_rect_panel_and_matches() {
+    let script = json!({"steps": [
+        {"label": "Architecture"}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], true, "{step}");
+    assert!(step["reply"]["at"].is_array(), "{step}");
+    assert!(step["reply"]["rect"].is_array(), "{step}");
+    assert!(step["reply"]["in"].is_string(), "{step}");
+    assert!(step["reply"]["matches"].is_array(), "{step}");
+    assert!(step["reply"]["matches"].as_array().unwrap().len() >= 2, "Architecture appears in at least the menu and the tool sets: {step}");
+}
+
+#[test]
+fn scroll_to_brings_a_tool_into_the_tool_sets_view() {
+    let script = json!({"steps": [
+        {"run": "home.new"},
+        {"key": "Escape"},
+        {"key": "Escape"},
+        {"scroll": "Tool Sets", "to": "Auto Exterior Dimensions"},
+        {"label": "Auto Exterior Dimensions", "in": "Tool Sets"},
+        {"inspect": true}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    assert_eq!(result["steps"][3]["ok"], true, "{}", result["steps"][3]);
+    assert_eq!(result["steps"][4]["ok"], true, "{}", result["steps"][4]);
+}
+
+#[test]
+fn scroll_to_an_unknown_label_is_refused() {
+    let script = json!({"steps": [
+        {"scroll": "Tool Sets", "to": "Nonesuch Tool"}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    assert_eq!(result["steps"][0]["ok"], false, "{}", result["steps"][0]);
+    assert!(result["steps"][0]["error"].as_str().unwrap_or_default().contains("Nonesuch Tool"), "{}", result["steps"][0]);
+}
+
+#[test]
+fn a_double_click_step_double_clicks() {
+    let script = json!({"steps": [
+        {"run": "home.new"},
+        {"key": "Escape"},
+        {"key": "Escape"},
+        {"click": [100, 100], "double": true},
+        {"inspect": true}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    assert_eq!(result["steps"][3]["ok"], true, "{}", result["steps"][3]);
+}
+
+#[test]
+fn inspect_popup_is_null_with_no_menu_open() {
+    let script = json!({"steps": [
+        {"inspect": true}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    let reply = &result["steps"][0]["reply"];
+    assert!(reply["popup"].is_null(), "{reply}");
+}
+
+#[test]
 fn script_handles_shot_without_render() {
     // Edge case: Shot step when render is not enabled (default is false in script unless specified)
     // The spec says: "A step that cannot run (shot without render) records {ok: false, error}"

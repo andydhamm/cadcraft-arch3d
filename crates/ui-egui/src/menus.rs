@@ -953,6 +953,13 @@ pub fn menu_bar(app: &mut CadApp, ui: &mut egui::Ui) {
                 // Titles first, so a hovered title can take over before any menu is drawn.
                 let titles: Vec<egui::Response> = tree.iter().map(|(name, _)| ui.add(egui::Button::new(crate::i18n::menu(name)))).collect();
                 switch_on_hover(ui.ctx(), &titles);
+                // Record which top-level menu is open for ui.inspect's "popup" field.
+                let open_menu = tree.iter().zip(&titles).find(|(_, t)| egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(t)));
+                if let Some((name, _)) = open_menu {
+                    ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("cadcraft-open-menu"), name.clone()));
+                } else {
+                    ui.ctx().data_mut(|data| data.remove::<String>(egui::Id::new("cadcraft-open-menu")));
+                }
                 for ((menu, entries), title) in tree.iter().zip(&titles) {
                     egui::Popup::menu(title).show(|ui| {
                         if menu == "File" && app.file_providers.enabled() {
