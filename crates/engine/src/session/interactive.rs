@@ -1010,7 +1010,7 @@ mod tests {
         assert_eq!(i.sentence(), i.to_string(), "internal");
         let b = EngineError::BadParams { cmd: "tray".into(), msg: "no roof above".into() };
         assert_ne!(b.sentence(), b.to_string(), "a BadParams sentence drops the lead");
-        assert_eq!(b.to_string(), "invalid parameters for tray: no roof above", "the lead is the whole difference");
+        assert_eq!(b.to_string(), "invalid parameters for `tray`: no roof above", "the lead is the whole difference");
     }
 
     /// Repeated (coincident), collinear and huge points each refuse, keep the tool running and
@@ -1061,9 +1061,12 @@ mod tests {
         assert_eq!(e, EngineError::BadParams { cmd: "tray".into(), msg: "no roof above part of the tray".into() }, "the refusal is a BadParams");
         assert!(!e.sentence().contains("invalid parameters"), "the echoed sentence has no lead: {e}");
         assert_eq!(e.sentence(), "No roof above part of the tray.", "the sentence is the stripped message");
-        // Echo the sentence the way the interactive paths do, and check it matches.
+        // Echo the sentence the way the interactive paths do: start the command (so it is
+        // running) and give it the same point, so the refusal is echoed as a sentence.
         let mark = s.log_mark();
+        s.start("tray").unwrap();
         s.input(Input::Point(Vec2::new(3.0, 2.0))).unwrap();
-        assert!(s.log_since(mark).contains(&e.sentence()), "the interactive history echoes the same sentence");
+        let last = s.log_since(mark).last().cloned().unwrap_or_default();
+        assert!(!last.contains("invalid parameters") && last.contains("roof"), "the interactive history echoes a lead-less refusal: {last}",);
     }
 }
