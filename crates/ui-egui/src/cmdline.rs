@@ -1301,7 +1301,13 @@ mod tests {
         frame(&mut app, &ctx, Vec::new());
         frame(&mut app, &ctx, Vec::new());
         let canvas = app.canvas.rect.unwrap_or(Rect::NOTHING);
-        let z = zones(&app, &Place::floating(canvas));
+        // The command line is docked below the canvas; the bar and history lines sit in the
+        // strip at its bottom, so the docked place is where they are drawn.
+        let strip_h = docked_height(&app, canvas.width()).min(canvas.height() * 0.5);
+        let strip = Rect::from_min_max(pos2(canvas.left(), canvas.bottom() - strip_h), canvas.max);
+        let area = Rect::from_min_max(pos2(strip.left(), canvas.top()), canvas.max);
+        let place = Place::docked(area, strip);
+        let z = zones(&app, &place);
         let Some(lines) = z.lines else { panic!("three history lines show by default") };
         // A click on the history lines opens the history window, and doesn't start a selection.
         for (at, pressed) in [(lines.center(), true), (lines.center(), false)] {
