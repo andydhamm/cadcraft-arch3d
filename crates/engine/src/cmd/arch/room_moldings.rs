@@ -789,4 +789,126 @@ mod tests {
         let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "offset": 3.0}]}));
         assert!(res.is_ok(), "{res:?}");
     }
+
+    /// NaN in offset must be refused.
+    #[test]
+    fn nan_offset_is_refused() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0], [0.0, 0.0]], "thickness": 0.2})).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        let rev = s.doc().unwrap().arch_revision;
+
+        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "offset": f64::NAN}]}));
+        assert!(res.is_err(), "{res:?}");
+        assert_eq!(s.doc().unwrap().arch_revision, rev);
+    }
+
+    /// Size outside [0.002, 0.5] must be refused.
+    #[test]
+    fn size_out_of_range_is_refused() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0], [0.0, 0.0]], "thickness": 0.2})).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        let rev = s.doc().unwrap().arch_revision;
+
+        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "size": [0.001, 0.1]}]}));
+        assert!(res.is_err(), "{res:?}");
+        assert_eq!(s.doc().unwrap().arch_revision, rev);
+
+        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "size": [0.6, 0.1]}]}));
+        assert!(res.is_err(), "{res:?}");
+        assert_eq!(s.doc().unwrap().arch_revision, rev);
+
+        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "size": [0.1, 0.001]}]}));
+        assert!(res.is_err(), "{res:?}");
+        assert_eq!(s.doc().unwrap().arch_revision, rev);
+
+        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "size": [0.1, 0.6]}]}));
+        assert!(res.is_err(), "{res:?}");
+        assert_eq!(s.doc().unwrap().arch_revision, rev);
+    }
+
+    /// Offset outside [0, 3] must be refused.
+    #[test]
+    fn offset_out_of_range_is_refused() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0], [0.0, 0.0]], "thickness": 0.2})).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        let rev = s.doc().unwrap().arch_revision;
+
+        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "offset": -0.1}]}));
+        assert!(res.is_err(), "{res:?}");
+        assert_eq!(s.doc().unwrap().arch_revision, rev);
+
+        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "offset": 3.1}]}));
+        assert!(res.is_err(), "{res:?}");
+        assert_eq!(s.doc().unwrap().arch_revision, rev);
+    }
+
+    /// Pressing Enter without picking a room must re-prompt.
+    #[test]
+    fn interactive_enter_without_room_is_refused() {
+        let mut s = tool_session();
+        s.start("room.moldings").unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_some());
+        assert!(kinds(&mut s).is_empty());
+    }
+
+    /// Escape cancels the tool and adds no moldings.
+    #[test]
+    fn interactive_escape_cancels() {
+        let mut s = tool_session();
+        s.start("room.moldings").unwrap();
+        s.input(Input::Point(Vec2::new(12.0, 9.0))).unwrap();
+        s.input(Input::Cancel).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert!(kinds(&mut s).is_empty());
+    }
+
+    /// Clicking a second room updates the pick before Enter.
+    #[test]
+    fn interactive_second_click_updates_room() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0], [0.0, 0.0]], "thickness": 0.2})).unwrap();
+        s.execute("wall", &json!({"points": [[0.0, 4.0], [10.0, 4.0]], "thickness": 0.1})).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+
+        s.start("room.moldings").unwrap();
+        s.input(Input::Point(Vec2::new(5.0, 2.0))).unwrap();
+        s.input(Input::Point(Vec2::new(5.0, 6.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let v = s.execute("arch.inspect", &json!({"moldings": true})).unwrap();
+        let rows = v["moldings"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        let first_room = rows[0]["room"].as_str().unwrap();
+        assert!(rows.iter().all(|r| r["room"].as_str().unwrap() == first_room));
+    }
+
+    /// Multiple moldings of the same kind are allowed.
+    #[test]
+    fn multiple_moldings_same_kind_allowed() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0], [0.0, 0.0]], "thickness": 0.2})).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+
+        s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base"}, {"kind": "base"}]})).unwrap();
+
+        let room = &s.doc().unwrap().arch.rooms[0];
+        assert_eq!(room.moldings.len(), 2);
+    }
+
+    /// Null profile and offset use the kind's defaults.
+    #[test]
+    fn null_profile_and_offset_use_defaults() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0], [0.0, 0.0]], "thickness": 0.2})).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+
+        s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "chair", "profile": null, "offset": null}]})).unwrap();
+
+        let room = &s.doc().unwrap().arch.rooms[0];
+        assert_eq!(room.moldings[0].offset, 0.9);
+    }
 }
