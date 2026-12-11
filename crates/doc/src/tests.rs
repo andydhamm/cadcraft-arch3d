@@ -802,6 +802,7 @@ fn rotating_a_gradient_hatch_turns_its_gradient() {
         origin: Vec2::ZERO,
         background: None,
         pattern_lines: vec![],
+        pixel_size: None,
     });
     k.transform(&Mat3::rotate(std::f64::consts::FRAC_PI_2));
     let EntityKind::Hatch(h) = k else { panic!("a hatch") };
@@ -834,6 +835,7 @@ fn mirroring_a_gradient_hatch_reflects_its_angles() {
             origin: Vec2::ZERO,
             background: None,
             pattern_lines: vec![],
+            pixel_size: None,
         })
     };
     let quarter = std::f64::consts::FRAC_PI_4;
@@ -875,6 +877,7 @@ fn mirroring_a_file_defined_hatch_pattern_reflects_its_line_families() {
         origin: Vec2::new(2.0, 3.0),
         background: None,
         pattern_lines: vec![crate::library::PatternLine { angle: 45.0, origin: (1.0, 2.0), delta: (3.0, 4.0), dashes: vec![] }],
+        pixel_size: None,
     };
 
     // Across any mirror line, through any point: the family drawn after the mirror is the mirror
