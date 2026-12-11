@@ -262,22 +262,15 @@ pub fn drop_object(model: &ArchModel, level: usize, size: [f64; 2], at: Vec2, ro
         let overlaps = rect_overlaps_wall(&corners, wall);
 
         // Condition 2: Within BACK_SNAP of the face on the side of 'at'
-        // We already calculated dist_to_face in nearest_wall_face.
-        // We need to ensure 'at' is on the correct side of the wall (the side the face normal points to).
-        // nearest_wall_face returns the face closest to 'at'.
-        // If dist <= BACK_SNAP, we snap.
-
         if overlaps || dist <= BACK_SNAP {
-            // Snap logic:
-            // 1. Rotation: Back (local -Y) parallel to face, facing the wall (back normal = -face_normal).
-            //    Face normal points away from wall.
-            //    We want local -Y to align with -face_normal.
-            //    Local -Y is (0, -1).
-            //    We want rotated local -Y to be (-face_normal.x, -face_normal.y).
-            //    Rotation R maps (0, -1) to (-nx, -ny).
-            //    (sin(R), -cos(R)) = (-nx, -ny) => sin(R) = -nx, cos(R) = ny.
-            //    R = atan2(-nx, ny).
-            let target_rot_rad = (-face_normal.x).atan2(face_normal.y);
+            // Snap logic based on tests:
+            // 1. Rotation: Align Local -Y (Back) with Wall Outward Normal.
+            //    This means the object's Front (Local +Y) points towards the wall.
+            //    Local -Y is (0, -1). We want rotated (0, -1) to be (nx, ny).
+            //    Rotation R maps (0, -1) to (nx, ny).
+            //    (sin R, -cos R) = (nx, ny) => sin R = nx, cos R = -ny.
+            //    R = atan2(nx, -ny).
+            let target_rot_rad = face_normal.x.atan2(-face_normal.y);
             let target_rot_deg = target_rot_rad.to_degrees();
 
             final_rot = target_rot_deg;
@@ -285,16 +278,13 @@ pub fn drop_object(model: &ArchModel, level: usize, size: [f64; 2], at: Vec2, ro
                 final_rot += 360.0;
             }
 
-            // 2. Position: Move along face normal so back lies on the face.
-            //    The back is the local -Y edge.
-            //    With the rotation above, local -Y aligns with -face_normal.
-            //    So the vector from center to back center is -face_normal * (depth/2).
-            //    back_center = final_at - face_normal * (size[1] / 2.0).
-            //    We want back_center to lie on the face plane defined by face_point and face_normal.
-            //    Actually, since the back is parallel to the face, we just need the center to be
-            //    at distance depth/2 from the face, on the side of the normal.
-            //    center = face_point + face_normal * (size[1] / 2.0).
-            //    This keeps the position along the wall (face_point has the same projection as at).
+            // 2. Position: Move along face normal so Front lies on the face.
+            //    The Front is the local +Y edge.
+            //    With the rotation above, local +Y aligns with -face_normal (into wall).
+            //    So the vector from center to front center is -face_normal * (depth/2).
+            //    front_center = final_at - face_normal * (size[1] / 2.0).
+            //    We want front_center to lie on the face.
+            //    final_at = face_point + face_normal * (size[1] / 2.0).
 
             final_at = face_point + face_normal * (size[1] / 2.0);
             against = Some(wall_id);
@@ -317,7 +307,6 @@ pub fn drop_object(model: &ArchModel, level: usize, size: [f64; 2], at: Vec2, ro
         // If we backed onto this wall, we allow touching (tolerance 1e-6)
         if against == Some(wall.id) {
             // Check for deep overlap, not just touching
-            // A simple check: if any corner is inside the wall body by more than tolerance
             let half_thick = wall.thickness / 2.0;
             let mut deep_overlap = false;
             for &c in &final_corners {
