@@ -174,13 +174,8 @@ const DEFAULT_BARS: u32 = 2;
 /// Mirrors the JSON path in `run_opening_edit`, which allows `1..=MAX_GRILLE_LITES`
 /// (inclusive) — the across count may be the maximum, the next stage then re-prompts.
 fn parse_bars(text: &str) -> Option<u32> {
-    text.trim()
-        .parse::<u32>()
-        .ok()?
-        .into_iter()
-        .next()
-        .filter(|n| *n > 0 && *n <= u32::from(cadcraft_doc::arch::MAX_GRILLE_LITES))
-        .map_or_else(|| None, |n| Some(n))
+    let n = text.trim().parse::<u32>().ok()?;
+    if n > 0 && n <= u32::from(cadcraft_doc::arch::MAX_GRILLE_LITES) { Some(n) } else { None }
 }
 
 /// A style value written as a prompt keyword (`single-hung` is `Single-hung`).
