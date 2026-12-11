@@ -14,6 +14,7 @@ mod ui_runner;
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// The sections directory from this crate.
 const SECTIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections");
@@ -108,6 +109,65 @@ fn names_left_out(gap: &str) -> bool {
     LEFT_OUT.iter().any(|reason| gap.contains(reason))
 }
 
+/// The library catalog whose item ids a `text` step may not type.
+const CATALOG: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/library/sample/catalog.json"));
+
+/// The item ids of the library catalog, which is a list of items or an object with an `items` list.
+fn library_ids() -> &'static [String] {
+    static IDS: OnceLock<Vec<String>> = OnceLock::new();
+    IDS.get_or_init(|| {
+        let catalog: Value = serde_json::from_str(CATALOG).unwrap_or_default();
+        let items = catalog.as_array().or_else(|| catalog.get("items").and_then(Value::as_array));
+        items.into_iter().flatten().filter_map(|i| i.get("id").and_then(Value::as_str).map(str::to_owned)).collect()
+    })
+}
+
+/// A surface id such as `room/r0/floor`: `[a-z]+/[a-z]+[0-9]+(/[a-z0-9-]+)?`, in full.
+fn is_surface_id(text: &str) -> bool {
+    let mut parts = text.split('/');
+    let (Some(kind), Some(object)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let face_ok = parts.next().is_none_or(is_stem);
+    let letters = object.trim_end_matches(|c: char| c.is_ascii_digit());
+    let lower = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase());
+    face_ok && parts.next().is_none() && lower(kind) && lower(letters) && letters.len() < object.len()
+}
+
+/// An object id such as `w0` or `tr12`: one of the model's id prefixes, then digits, in full.
+fn is_object_id(text: &str) -> bool {
+    const PREFIXES: [&str; 18] = ["w", "o", "r", "rf", "st", "rl", "cb", "fx", "f", "tr", "sf", "fd", "ct", "bs", "ml", "lf", "e", "v"];
+    let letters = text.trim_end_matches(|c: char| c.is_ascii_digit());
+    letters.len() < text.len() && PREFIXES.contains(&letters)
+}
+
+/// Why step `i` may not type `text`, judged from the text alone; None for a value.
+fn typed_choice(i: usize, text: &str) -> Option<String> {
+    let text = text.trim();
+    if matches!(serde_json::from_str::<Value>(text), Ok(Value::Object(_) | Value::Array(_) | Value::String(_))) {
+        return Some(format!("step {i} types JSON ({text}); a prompt asks for one value at a time"));
+    }
+    if text.starts_with("item:") || text.starts_with("finish:") || library_ids().iter().any(|id| id == text) {
+        return Some(format!("step {i} types a library id ({text}); click the item in the Library"));
+    }
+    (is_surface_id(text) || is_object_id(text)).then(|| format!("step {i} types an object or surface id ({text}); click the object"))
+}
+
+/// Why step `i` may not type `text` at the prompt `state` (a `cmdline.state` reply); None for a value.
+fn typed_at_prompt(i: usize, text: &str, state: &Value) -> Option<String> {
+    let text = text.trim();
+    if state.get("running").is_none_or(Value::is_null) {
+        return Some(format!("step {i} types with no command running ({text}); a text step answers a prompt for a value"));
+    }
+    let number = text.parse::<f64>().is_ok();
+    let keywords = state.get("keywords").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let keyword = keywords.iter().filter_map(Value::as_str).find(|k| {
+        let short: String = k.chars().filter(|c| c.is_ascii_uppercase() || c.is_ascii_digit()).collect();
+        text.eq_ignore_ascii_case(k) || (!number && !short.is_empty() && text.eq_ignore_ascii_case(&short))
+    })?;
+    Some(format!("step {i} types the keyword {keyword}; click it in the command line (a keyword step)"))
+}
+
 /// The rule breaks of a section file, each one a sentence. Empty when it follows the rules.
 fn rule_breaks(section: &Value) -> Vec<String> {
     let mut out = Vec::new();
@@ -146,6 +206,9 @@ fn rule_breaks(section: &Value) -> Vec<String> {
             out.push(format!(
                 "step {i}: this step can be done in the interface now; a gap is allowed only for a file dialog, a final render or a camera below ground"
             ));
+        }
+        if kind == "text" {
+            out.extend(typed_choice(i, text_of(step, "text")));
         }
         match kind {
             "expect" => {
@@ -248,7 +311,8 @@ fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
     let empty = Vec::new();
     let steps = section.get("steps").and_then(Value::as_array).unwrap_or(&empty);
     // What the runner replays, each with its index in the section; a shot only when rendering.
-    let mut sent: Vec<(usize, Value)> = Vec::new();
+    // Before each `text` step goes a hidden step, with no index, that reads the prompt it answers.
+    let mut sent: Vec<(Option<usize>, Value)> = Vec::new();
     // Each expect with the place in `sent` of the step it checks.
     let mut expects: Vec<(usize, Option<usize>)> = Vec::new();
     let mut last = None;
@@ -259,12 +323,15 @@ fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
                 if out.is_some() {
                     let mut shot = step.clone();
                     shot["shot"] = json!(format!("{}.png", text_of(step, "shot")));
-                    sent.push((i, shot));
+                    sent.push((Some(i), shot));
                 }
             }
-            Ok(_) => {
+            Ok(kind) => {
+                if kind == "text" {
+                    sent.push((None, json!({"control": "cmdline.state", "params": {}})));
+                }
                 last = Some(sent.len());
-                sent.push((i, step.clone()));
+                sent.push((Some(i), step.clone()));
             }
             Err(_) => {}
         }
@@ -280,15 +347,27 @@ fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
         Err(e) => return vec![format!("the script did not run: {e}")],
     };
     if let Some(dir) = out {
-        let named: Vec<Value> =
-            sent.iter().zip(result["steps"].as_array().unwrap_or(&empty)).map(|((i, _), r)| json!({"step": i, "result": r})).collect();
+        let named: Vec<Value> = sent
+            .iter()
+            .zip(result["steps"].as_array().unwrap_or(&empty))
+            .filter_map(|((i, _), r)| i.map(|i| json!({"step": i, "result": r})))
+            .collect();
         std::fs::write(dir.join("result.json"), serde_json::to_vec_pretty(&named).unwrap_or_default()).expect("write result.json");
     }
     let results = result["steps"].as_array().cloned().unwrap_or_default();
     let mut breaks = Vec::new();
+    // The last hidden step's reply: the prompt the next `text` step answers.
+    let mut prompt = None;
     for ((i, step), res) in sent.iter().zip(&results) {
+        let Some(i) = i else {
+            prompt = res.get("reply");
+            continue;
+        };
         if res["ok"] != true {
             breaks.push(format!("step {i} {step} was refused: {}", res["error"]));
+        }
+        if let Some(state) = prompt.take() {
+            breaks.extend(typed_at_prompt(*i, text_of(step, "text"), state));
         }
     }
     for (i, target) in expects {
@@ -950,6 +1029,132 @@ fn the_driver_see_step_reports_what_was_struck() {
         let error = step["error"].as_str().unwrap_or_default();
         assert!(error.starts_with(&format!("{target} is not visible in the 3D view: ")), "{step}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Rule 10: a `text` step types a value, not a choice.
+// ---------------------------------------------------------------------------
+
+/// A `text` step typing `text`.
+fn text_step(text: &str) -> Value {
+    json!({"text": text, "say": "Type the answer, then press Enter."})
+}
+
+/// The breaks of `sound()` with a `text` step typing `text` added, and that step's index.
+fn breaks_typing(text: &str) -> (usize, Vec<String>) {
+    let mut s = sound();
+    let step = section_steps(&s).len();
+    if let Some(steps) = s["steps"].as_array_mut() {
+        steps.push(text_step(text));
+    }
+    (step, rule_breaks(&s))
+}
+
+/// The breaks of replaying a new home plan and then `steps`.
+fn replayed(steps: Vec<Value>) -> Vec<String> {
+    let mut all = vec![json!({"run": "home.new", "setup": true}), json!({"key": "Escape", "setup": true}), json!({"key": "Escape", "setup": true})];
+    all.extend(steps);
+    replay_breaks(&json!({"steps": all}), None)
+}
+
+/// The steps that start Light Fixture, whose prompt offers `Recessed` and `LEd` among others.
+fn light_fixture() -> Vec<Value> {
+    vec![json!({"scroll": [128, 600], "lines": -8}), json!({"label": "Light Fixture"})]
+}
+
+#[test]
+fn typed_json_is_a_break() {
+    for text in [r#"{"across": 2, "down": 2}"#, " [1, 2] ", r#""West""#] {
+        let (i, breaks) = breaks_typing(text);
+        assert_eq!(breaks, vec![format!("step {i} types JSON ({}); a prompt asks for one value at a time", text.trim())]);
+    }
+    // A setup step types values too.
+    let mut s = sound();
+    s["start"] = json!("Start from a new home plan.");
+    if let Some(steps) = s["steps"].as_array_mut() {
+        steps.insert(0, json!({"text": "{}", "setup": true}));
+    }
+    assert!(rule_breaks(&s).iter().any(|b| b.starts_with("step 0 types JSON")), "{:?}", rule_breaks(&s));
+}
+
+#[test]
+fn a_typed_library_id_is_a_break() {
+    assert!(library_ids().iter().any(|id| id == "material-oak"), "the catalog must be read");
+    for text in ["material-oak", " armchair ", "item:anything", "finish:oak"] {
+        let (i, breaks) = breaks_typing(text);
+        assert_eq!(breaks, vec![format!("step {i} types a library id ({}); click the item in the Library", text.trim())]);
+    }
+}
+
+#[test]
+fn a_typed_surface_or_object_id_is_a_break() {
+    for text in ["room/r0/floor", "wall/w0/right", "roof/rf12", "w0", "o3", "rf1", "cb12", "tr0", "v7"] {
+        let (i, breaks) = breaks_typing(text);
+        assert_eq!(breaks, vec![format!("step {i} types an object or surface id ({text}); click the object")]);
+    }
+}
+
+#[test]
+fn a_typed_keyword_is_a_break() {
+    for text in ["Base", " wall "] {
+        let breaks = replayed(vec![json!({"label": "Cabinet"}), text_step(text)]);
+        assert_eq!(breaks.len(), 1, "{breaks:?}");
+        let keyword = if text == "Base" { "Base" } else { "Wall" };
+        assert!(breaks[0].starts_with(&format!("step 4 types the keyword {keyword}; click it")), "{breaks:?}");
+    }
+}
+
+#[test]
+fn a_typed_keyword_abbreviation_is_a_break() {
+    for text in ["LE", "le"] {
+        let mut steps = light_fixture();
+        steps.push(text_step(text));
+        let breaks = replayed(steps);
+        assert_eq!(breaks.len(), 1, "{breaks:?}");
+        assert!(breaks[0].contains("types the keyword LEd;"), "{breaks:?}");
+    }
+    // A number is a value even where it matches a keyword's digits.
+    let state = json!({"running": "x", "keywords": ["2Point"]});
+    assert_eq!(typed_at_prompt(0, "2", &state), None);
+    assert!(typed_at_prompt(0, "2P", &state).is_some());
+}
+
+#[test]
+fn typing_with_no_command_running_is_a_break() {
+    let breaks = replayed(vec![text_step("2.4")]);
+    assert_eq!(breaks, vec!["step 3 types with no command running (2.4); a text step answers a prompt for a value".to_owned()]);
+}
+
+#[test]
+fn a_typed_value_is_allowed() {
+    for text in ["1.2", "2", "-0.5", "51.05,-114.07", "2026-12-21", "16:15", "front", "Level 2", "Square House"] {
+        assert_eq!(breaks_typing(text).1, Vec::<String>::new(), "{text}");
+    }
+    // An expect after a text step reads that step's result, not the hidden prompt read before it.
+    let breaks = replayed(vec![
+        json!({"label": "Wall"}),
+        json!({"plan": [8, 5]}),
+        json!({"keyword": "Height"}),
+        text_step("2.4"),
+        json!({"expect": {"at": "/reply/running", "exists": false}}),
+        json!({"key": "Enter"}),
+    ]);
+    assert_eq!(breaks, Vec::<String>::new());
+}
+
+#[test]
+fn the_id_matchers_survive_hostile_text() {
+    let long = "9".repeat(100_000);
+    for text in
+        ["", " ", "/", "//", "a/", "/a1", "a/1", "a/b", "A/b1", "a/b1/", "a/b1/c/d", "a/b1x", "w", "12", "ww1", "w-1", "w1 ", "é1", "w١", "💥/💥1"]
+    {
+        assert!(!is_surface_id(text) && !is_object_id(text), "{text:?}");
+    }
+    assert!(is_object_id(&format!("w{long}")));
+    assert!(is_surface_id(&format!("wall/w{long}/left")));
+    assert!(typed_choice(0, &"[".repeat(100_000)).is_none());
+    assert!(typed_at_prompt(0, "x", &json!({"running": "x", "keywords": [null, 7, ""]})).is_none());
+    assert!(typed_at_prompt(0, "", &json!(null)).is_some());
 }
 
 #[test]
