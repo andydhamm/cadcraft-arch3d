@@ -86,3 +86,146 @@ fn section_13_clicks_each_fixture_kind() {
         "section 13 must not type a fixture kind in a text step"
     );
 }
+
+/// Reads a guide section without panicking: `Ok` when the file exists and is valid JSON,
+/// otherwise an error describing the failure.
+fn read_section_result(path: &str) -> Result<Value, String> {
+    let text = fs::read_to_string(path).map_err(|err| format!("missing or unreadable guide section {path}: {err}"))?;
+    serde_json::from_str(&text).map_err(|err| format!("invalid JSON in {path}: {err}"))
+}
+
+/// A single-`text`-field step, used to probe the kind-word matcher in isolation.
+fn text_step(text: &str) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("text".to_string(), Value::String(text.to_string()));
+    Value::Object(map)
+}
+
+/// Whether `step` carries an `expect` whose `at` path and `equals` both match.
+fn expect_equals(step: &Value, at: &str, equals: &str) -> bool {
+    step.get("expect").and_then(|e| {
+        let at_path = e.get("at").and_then(Value::as_str);
+        let equals_value = e.get("equals").and_then(Value::as_str);
+        (at_path, equals_value)
+    }) == (Some(at), Some(equals))
+}
+
+/// Whether `step` carries an `expect` whose `at` path and `len` both match.
+fn expect_len(step: &Value, at: &str, len: u64) -> bool {
+    step.get("expect").and_then(|e| {
+        let at_path = e.get("at").and_then(Value::as_str);
+        let len_value = e.get("len").and_then(Value::as_u64);
+        (at_path, len_value)
+    }) == (Some(at), Some(len))
+}
+
+/// Index of the first step that runs `arch.inspect` with `param_key` set to `true`.
+fn inspect_index(steps: &[Value], param_key: &str) -> Option<usize> {
+    steps.iter().enumerate().position(|(_, step)| {
+        step.get("run").and_then(Value::as_str) == Some("arch.inspect")
+            && step.get("params").and_then(|params| params.get(param_key)).and_then(Value::as_bool) == Some(true)
+    })
+}
+
+/// Index of the first step that chooses `name` (keyword or label), or `None`.
+fn keyword_index(steps: &[Value], name: &str) -> Option<usize> {
+    steps.iter().enumerate().position(|(_, step)| has_keyword(step, name) || has_label(step, name))
+}
+
+/// Section 12 must expect the first cabinet's kind to be `base`, after inspecting cabinets.
+#[test]
+fn section_12_expects_cabinet_kind_base_after_inspect() {
+    let section = read_section(SECTION_12);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 12 steps missing");
+
+    let inspect = inspect_index(&steps, "cabinets").expect("section 12 must inspect cabinets");
+    assert!(steps.iter().any(|step| expect_len(step, "reply/cabinets", 1)), "section 12 must expect exactly one cabinet",);
+    assert!(
+        steps.iter().enumerate().any(|(i, step)| i > inspect && expect_equals(step, "reply/cabinets/0/kind", "base")),
+        "section 12 must expect the cabinet kind is base after inspecting cabinets",
+    );
+}
+
+/// Section 13 must expect sink, toilet and range at fixtures[0..2]/kind, in the placed order,
+/// after inspecting fixtures.
+#[test]
+fn section_13_expects_fixture_kinds_in_order_after_inspect() {
+    let section = read_section(SECTION_13);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 13 steps missing");
+
+    let inspect = inspect_index(&steps, "fixtures").expect("section 13 must inspect fixtures");
+    for (index, kind) in [(0, "sink"), (1, "toilet"), (2, "range")] {
+        let at = format!("reply/fixtures/{}/kind", index);
+        assert!(
+            steps.iter().enumerate().any(|(i, step)| i > inspect && expect_equals(step, &at, kind)),
+            "section 13 must expect fixtures[{}] kind {kind} after inspecting fixtures",
+            index,
+            kind,
+        );
+    }
+}
+
+/// The three fixture kinds must be chosen (keyword or label) in the order they are placed.
+#[test]
+fn fixture_kinds_chosen_in_placement_order() {
+    let section = read_section(SECTION_13);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 13 steps missing");
+
+    let sink = keyword_index(&steps, "Sink").expect("Sink must be chosen");
+    let toilet = keyword_index(&steps, "Toilet").expect("Toilet must be chosen");
+    let range = keyword_index(&steps, "Range").expect("Range must be chosen");
+
+    assert!(sink < toilet, "Sink must be chosen before Toilet");
+    assert!(toilet < range, "Toilet must be chosen before Range");
+}
+
+/// The kind-word matcher must be case-insensitive, whole-word, and survive blank/hostile input.
+#[test]
+fn kind_word_matching_edge_cases() {
+    let cabinet_kinds = &["base", "wall", "tall"];
+    let fixture_kinds = &["sink", "lavatory", "toilet", "bathtub", "shower", "range", "refrigerator", "dishwasher"];
+
+    // Null and blank text never match.
+    assert!(!contains_kind_word(&Value::Null, cabinet_kinds));
+    assert!(!contains_kind_word(&Value::Null, fixture_kinds));
+    assert!(!contains_kind_word(&text_step(""), cabinet_kinds));
+    assert!(!contains_kind_word(&text_step("   "), cabinet_kinds));
+    assert!(!contains_kind_word(&text_step("no kind here"), cabinet_kinds));
+
+    // Any case is caught.
+    assert!(contains_kind_word(&text_step("BASE"), cabinet_kinds));
+    assert!(contains_kind_word(&text_step("tALL"), cabinet_kinds));
+    assert!(contains_kind_word(&text_step("Sink"), fixture_kinds));
+    assert!(contains_kind_word(&text_step("TOILET"), fixture_kinds));
+    assert!(contains_kind_word(&text_step("  Range  "), fixture_kinds));
+
+    // Whole words only: a kind embedded inside a longer word does not match.
+    assert!(!contains_kind_word(&text_step("baseboard"), cabinet_kinds));
+    assert!(!contains_kind_word(&text_step("wallpaper"), cabinet_kinds));
+    assert!(!contains_kind_word(&text_step("rebase"), cabinet_kinds));
+    assert!(!contains_kind_word(&text_step("sinking"), fixture_kinds));
+    assert!(!contains_kind_word(&text_step("ranges"), fixture_kinds));
+
+    // Multiple kinds separated by punctuation are still caught.
+    assert!(contains_kind_word(&text_step("Base, wall, tall"), cabinet_kinds));
+    assert!(contains_kind_word(&text_step("Sink; Range"), fixture_kinds));
+    assert!(contains_kind_word(&text_step("toilet range dishwasher"), fixture_kinds));
+}
+
+/// Each section must round-trip unchanged through JSON serialization.
+#[test]
+fn sections_round_trip_through_json() {
+    for path in [SECTION_12, SECTION_13] {
+        let value = read_section(path);
+        let re_serialized = serde_json::to_string(&value).unwrap_or_else(|err| format!("section {path} must serialize: {err}"));
+        let again = serde_json::from_str(&re_serialized).unwrap_or_else(|err| format!("section {path} must re-parse: {err}"));
+        assert_eq!(value, again, "section {path} must round-trip through JSON");
+    }
+}
+
+/// A missing section file must surface as an error rather than silently producing a value.
+#[test]
+fn read_section_result_reports_missing_file() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/no-such-guide-section.json");
+    assert!(read_section_result(path).is_err(), "a missing section file must be an error",);
+}
