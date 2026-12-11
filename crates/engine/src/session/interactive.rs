@@ -970,4 +970,103 @@ mod tests {
         assert!(said.contains(&e.sentence()), "{said:?}");
         assert!(!said.iter().any(|l| l.contains("invalid parameters")), "{said:?}");
     }
+
+    /// Sentence shapes for degenerate `BadParams` messages: empty, single, whitespace,
+    /// non-letter and multi-character upper-case, and punctuation already present. The rest of
+    /// the string is upper-cased only for the first character and otherwise preserved verbatim.
+    #[test]
+    fn sentence_handles_degenerate_messages() {
+        let s = |m: &str| EngineError::BadParams { cmd: "x".into(), msg: m.into() }.sentence();
+        assert_eq!(s(""), ".", "an empty message becomes just a full stop");
+        assert_eq!(s("a"), "A.", "a single letter is upper-cased and stops");
+        assert_eq!(s("A"), "A.", "a single capital letter stops, no double letter");
+        assert_eq!(s("done"), "Done.", "lowercase gets a stop");
+        assert_eq!(s("Done"), "Done.", "a capital message is not re-capitalised");
+        assert_eq!(s("3 walls"), "3 walls.", "a leading digit is left alone");
+        assert_eq!(s("  "), "  .", "whitespace keeps its spaces and gains a stop");
+        assert_eq!(s("."), ".", "a lone stop is a no-op");
+        assert_eq!(s("why?"), "Why?", "a question mark needs no stop");
+        assert_eq!(s("stop!"), "Stop!", "an exclamation needs no stop");
+        assert_eq!(s("no roof."), "No roof.", "a trailing dot is not doubled");
+        assert_eq!(s("ß"), "SS.", "a multi-character upper-case maps to its form");
+        assert_eq!(s("no RoOf Above"), "No RoOf Above.", "only the first letter changes case");
+        assert_eq!(s("no roof above part of the tray"), "No roof above part of the tray.", "the whole message is kept");
+    }
+
+    /// Every non-`BadParams` variant echoes its own `Display` text, and `BadParams` differs
+    /// from `Display` by exactly the `invalid parameters for` lead.
+    #[test]
+    fn sentence_other_variants_match_display() {
+        let u = EngineError::UnknownCommand("foo".into());
+        assert_eq!(u.sentence(), u.to_string(), "unknown command");
+        assert!(u.sentence().contains("unknown command"));
+        let d = EngineError::Disabled("tray".into(), "no roof above".into());
+        assert_eq!(d.sentence(), d.to_string(), "disabled");
+        let n = EngineError::NoDocument;
+        assert_eq!(n.sentence(), n.to_string(), "no document");
+        let o = EngineError::Other("boom".into());
+        assert_eq!(o.sentence(), o.to_string(), "other");
+        let i = EngineError::Internal("tray".into(), "boom".into());
+        assert_eq!(i.sentence(), i.to_string(), "internal");
+        let b = EngineError::BadParams { cmd: "tray".into(), msg: "no roof above".into() };
+        assert_ne!(b.sentence(), b.to_string(), "a BadParams sentence drops the lead");
+        assert_eq!(b.to_string(), "invalid parameters for `tray`: no roof above", "the lead is the whole difference");
+    }
+
+    /// Repeated (coincident), collinear and huge points each refuse, keep the tool running and
+    /// leave no tray behind — the tool never learns to accept a click it should not.
+    #[test]
+    fn coincident_and_huge_points_refuse_without_a_phantom_tray() {
+        let mut s = room();
+        s.start("tray").unwrap();
+        for p in [
+            Vec2::new(3.0, 2.0),     // over the room, no roof
+            Vec2::new(3.0, 2.0),     // coincident repeat
+            Vec2::new(1.0, 1.0),     // collinear with the corner
+            Vec2::new(4.0, 3.0),     // another room point
+            Vec2::new(1e12, 1e12),   // huge, out of the room
+            Vec2::new(-1e12, -1e12), // huge, negative
+        ] {
+            let r = s.input(Input::Point(p));
+            assert!(r.is_ok(), "a refused tray input must not abort the session: {r:?}");
+            assert_eq!(s.running.as_ref().map(|r| r.id.as_str()), Some("tray"), "the tool keeps running");
+            assert!(s.doc().unwrap().arch.trays.is_empty(), "no phantom tray");
+            let said = s.log.last().cloned().unwrap_or_default();
+            assert!(!said.is_empty(), "a refusal was echoed");
+            assert!(!said.contains("invalid parameters"), "the refusal has no lead: {said}");
+        }
+    }
+
+    /// A non-finite (NaN) point must neither crash the session nor leave a phantom tray; the
+    /// session must still be able to do real work afterwards.
+    #[test]
+    fn a_nan_point_neither_crashes_the_session_nor_makes_a_tray() {
+        let mut s = room();
+        s.start("tray").unwrap();
+        let _ = s.input(Input::Point(Vec2::new(f64::NAN, f64::NAN)));
+        assert!(s.doc().unwrap().arch.trays.is_empty(), "no phantom tray from a NaN click");
+        // The session is still alive and functional.
+        assert!(s.execute("roomdetect", &Value::Null).is_ok(), "roomdetect still works after a NaN click");
+        // Nothing was echoed with a bad lead.
+        assert!(!s.log.iter().any(|l| l.contains("invalid parameters")), "no lead leaked into history");
+    }
+
+    /// The `execute`/`start` invariant from one error value: `execute` returns the full
+    /// `invalid parameters for ...` lead, while the history echoes the stripped sentence.
+    #[test]
+    fn start_echoes_the_sentence_execute_keeps_the_lead() {
+        let mut s = room();
+        let e = s.execute("tray", &json!({ "room": "r0", "inset": 0.6, "depth": 0.3 })).unwrap_err();
+        assert!(e.to_string().starts_with("invalid parameters for"), "execute keeps the lead: {e}");
+        assert_eq!(e, EngineError::BadParams { cmd: "tray".into(), msg: "no roof above part of the tray".into() }, "the refusal is a BadParams");
+        assert!(!e.sentence().contains("invalid parameters"), "the echoed sentence has no lead: {e}");
+        assert_eq!(e.sentence(), "No roof above part of the tray.", "the sentence is the stripped message");
+        // Echo the sentence the way the interactive paths do: start the command (so it is
+        // running) and give it the same point, so the refusal is echoed as a sentence.
+        let mark = s.log_mark();
+        s.start("tray").unwrap();
+        s.input(Input::Point(Vec2::new(3.0, 2.0))).unwrap();
+        let last = s.log_since(mark).last().cloned().unwrap_or_default();
+        assert!(!last.contains("invalid parameters") && last.contains("roof"), "the interactive history echoes a lead-less refusal: {last}",);
+    }
 }
