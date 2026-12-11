@@ -235,7 +235,7 @@ impl WallM {
     }
 
     /// Build the JSON parameter object for a single wall segment.
-    fn segment_params(&self, start: Vec2, end: Vec2) -> Value {
+    fn segment_params(&self, s: &Session, start: Vec2, end: Vec2) -> Value {
         let mut map = serde_json::Map::new();
         map.insert("points".to_string(), json!([[start.x, start.y], [end.x, end.y]]));
         map.insert("exterior".to_string(), json!(self.exterior));
@@ -245,6 +245,9 @@ impl WallM {
         }
         if let Some(h) = self.height {
             map.insert("height".to_string(), json!(h));
+        }
+        if let Some(level) = s.doc().ok().and_then(|d| d.arch.plan_level) {
+            map.insert("level".to_string(), json!(level));
         }
         Value::Object(map)
     }
@@ -260,7 +263,7 @@ impl WallM {
         if dist < MIN_WALL_LENGTH {
             return Ok(Step::Continue);
         }
-        let params = self.segment_params(last, pt);
+        let params = self.segment_params(s, last, pt);
         if s.execute("wall", &params).is_err() {
             return Ok(Step::Continue);
         }
@@ -2452,6 +2455,76 @@ mod tests {
         assert_eq!(w.thickness, 0.3);
         assert_eq!(w.freeboard, Some(0.15));
         assert_eq!(w.footing, Some(0.3));
+    }
+
+    #[test]
+    fn wall_tool_draws_on_the_shown_level() {
+        let mut s = new_session_with_level();
+        // Add a second level and show it
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+            d.arch.plan_level = Some(1);
+            d.touch_arch();
+        }
+
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+        assert_eq!(s.doc().unwrap().arch.walls[0].base_level, 1);
+    }
+
+    #[test]
+    fn wall_tool_on_level_two_ends_where_it_was_clicked() {
+        let mut s = new_session_with_level();
+        // Add a second level and show it
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+            d.arch.plan_level = Some(1);
+            d.touch_arch();
+        }
+
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(8.0, 5.0))).unwrap();
+        s.input(Input::Point(Vec2::new(16.0, 5.0))).unwrap();
+        s.input(Input::Point(Vec2::new(16.0, 13.0))).unwrap();
+        s.input(Input::Point(Vec2::new(8.0, 13.0))).unwrap();
+        s.input(Input::Point(Vec2::new(8.0, 5.0))).unwrap(); // Close
+
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.walls.len(), 4);
+        for w in &d.arch.walls {
+            assert_eq!(w.base_level, 1);
+        }
+        // Check endpoints
+        assert_eq!(d.arch.walls[0].start, Vec2::new(8.0, 5.0));
+        assert_eq!(d.arch.walls[0].end, Vec2::new(16.0, 5.0));
+        assert_eq!(d.arch.walls[1].start, Vec2::new(16.0, 5.0));
+        assert_eq!(d.arch.walls[1].end, Vec2::new(16.0, 13.0));
+        assert_eq!(d.arch.walls[2].start, Vec2::new(16.0, 13.0));
+        assert_eq!(d.arch.walls[2].end, Vec2::new(8.0, 13.0));
+        assert_eq!(d.arch.walls[3].start, Vec2::new(8.0, 13.0));
+        assert_eq!(d.arch.walls[3].end, Vec2::new(8.0, 5.0));
+    }
+
+    #[test]
+    fn wall_tool_with_all_levels_shown_still_draws_on_the_first() {
+        let mut s = new_session_with_level();
+        // Add a second level but show None (or 0 explicitly)
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+            d.arch.plan_level = None; // Or Some(0)
+            d.touch_arch();
+        }
+
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+        assert_eq!(s.doc().unwrap().arch.walls[0].base_level, 0);
     }
 
     #[test]

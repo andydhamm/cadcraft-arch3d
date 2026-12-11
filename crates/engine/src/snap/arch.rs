@@ -28,7 +28,8 @@ pub fn arch_snap(d: &Drawing, cursor: Vec2, aperture: f64, osmode: u32) -> Optio
     }
 
     let model = &d.arch;
-    let walls: Vec<&Wall> = model.walls.iter().take(MAX_ARCH_WALLS).collect();
+    let shown_level = model.plan_level;
+    let walls: Vec<&Wall> = model.walls.iter().filter(|w| shown_level.is_none_or(|l| w.spans_level(l, &model.levels))).take(MAX_ARCH_WALLS).collect();
 
     let mut cands: Vec<(f64, u8, u32, Vec2, &'static str)> = Vec::with_capacity(256);
     // (dist, priority, osmode, point, name)
@@ -280,5 +281,63 @@ mod tests {
         let hit = arch_snap(&d, Vec2::new(10.0, 0.15), 2.0, mode::END).unwrap();
         assert_eq!(hit.name, "wall end");
         assert!((hit.point - Vec2::new(10.0, 0.15)).len() < 0.01);
+    }
+
+    #[test]
+    fn arch_snap_ignores_walls_of_other_levels() {
+        let mut d = Drawing::new_imperial();
+        // Add levels
+        d.arch.levels.push(cadcraft_doc::Level {
+            index: 0,
+            name: "Lower".into(),
+            elevation: 0.0,
+            ceiling_height: 2.4,
+            structure: 0.3,
+            ..Default::default()
+        });
+        d.arch.levels.push(cadcraft_doc::Level {
+            index: 1,
+            name: "Upper".into(),
+            elevation: 2.7,
+            ceiling_height: 2.4,
+            structure: 0.3,
+            ..Default::default()
+        });
+
+        // Wall on level 0
+        let w0 = cadcraft_doc::Wall {
+            id: cadcraft_arch::ArchId(1),
+            start: Vec2::new(8.0, 5.0),
+            end: Vec2::new(16.0, 5.0),
+            thickness: 0.2,
+            base_level: 0,
+            ..Default::default()
+        };
+        d.arch.walls.push(w0);
+
+        // Wall on level 1
+        let w1 = cadcraft_doc::Wall {
+            id: cadcraft_arch::ArchId(2),
+            start: Vec2::new(8.0, 5.0),
+            end: Vec2::new(16.0, 5.0),
+            thickness: 0.2,
+            base_level: 1,
+            ..Default::default()
+        };
+        d.arch.walls.push(w1);
+
+        // Show level 1
+        d.arch.plan_level = Some(1);
+
+        // Snap at (8, 5) should find w1's endpoint (8, 5.1) or (8, 4.9)
+        // But NOT w0's endpoint.
+        // Since w0 and w1 are at same XY, we just check that we get a hit.
+        // To be precise, we can check that if we only had w0, we'd get nothing.
+        d.arch.walls.clear();
+        d.arch.walls.push(w0);
+        assert!(arch_snap(&d, Vec2::new(8.0, 5.0), 0.1, mode::END).is_none());
+
+        d.arch.walls.push(w1);
+        assert!(arch_snap(&d, Vec2::new(8.0, 5.0), 0.1, mode::END).is_some());
     }
 }
