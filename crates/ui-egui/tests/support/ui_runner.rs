@@ -6,6 +6,11 @@
 //! command line draws it: by name (exactly, else ignoring ASCII case) or by position from 0. It is
 //! refused without a prompt, for a keyword the prompt doesn't offer, or when the widget is drawn
 //! outside the command line or the window. Answers `{"at": [x, y], "keyword": k}`.
+//!
+//! `{"see": "tr0"}` or `{"see": "wall/w0/right"}` asks the control method `view3d.see` whether a pick
+//! at the target's projected centre strikes it in the 3D view as it is now. Answers with that
+//! method's reply when it is visible; otherwise the step fails with an error saying the target is
+//! `not visible`, and what the pick struck.
 use cadcraft_engine::Session;
 use cadcraft_ui_egui::control::{self, ControlRequest, Outcome};
 use cadcraft_ui_egui::{CadApp, Services, UiState, workspace_file};
@@ -283,6 +288,23 @@ fn keyword(h: &mut App, wanted: &Value, size: [f32; 2]) -> Result<Value, String>
     Ok(json!({"at": [at.x, at.y], "keyword": k}))
 }
 
+/// Whether the 3D view shows `target` (the `see` step).
+fn see(h: &mut App, target: &Value) -> Value {
+    let name = target.as_str().map_or_else(|| target.to_string(), str::to_owned);
+    let hidden = |why: &str| failed(format!("{name} is not visible in the 3D view: {why}"));
+    let seen = control_call(h, "view3d.see", json!({"target": target}));
+    if seen["ok"] != true {
+        return hidden(seen["error"].as_str().unwrap_or("the control method failed"));
+    }
+    let reply = &seen["reply"];
+    if reply["visible"] == true {
+        return seen;
+    }
+    let at = reply["at"].as_array().and_then(|a| Some(format!("[{}, {}]", a.first()?, a.get(1)?)));
+    let struck = reply["struck"].as_str().unwrap_or("nothing");
+    hidden(&format!("the pick at {} strikes {struck}", at.as_deref().unwrap_or("[no point]")))
+}
+
 fn shot(h: &mut App, name: &str, out: Option<&std::path::Path>, render: bool) -> Result<Value, String> {
     if !render {
         return Err("shot needs \"render\": true".into());
@@ -350,6 +372,8 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                     answer(label(&mut h, &name, index))
                 } else if let Some(wanted) = map.get("keyword") {
                     answer(keyword(&mut h, wanted, size))
+                } else if let Some(target) = map.get("see") {
+                    see(&mut h, target)
                 } else if map.contains_key("plan") {
                     answer(plan_click(&mut h, step))
                 } else if map.contains_key("scroll") {

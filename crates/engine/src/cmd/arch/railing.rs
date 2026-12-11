@@ -507,4 +507,33 @@ mod tests {
         assert_eq!(d.arch.railings.len(), 1);
         assert_eq!(d.arch.railings[0].height, 0.914);
     }
+
+    #[test]
+    fn railing_tool_enter_with_one_point_does_not_close() {
+        let mut s = new_session();
+        s.start("railing").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        // Enter with only 1 point should not close (need 2+).
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_some(), "Enter with 1 point should not finish the railing run");
+        // Add a second point and close.
+        s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none(), "Enter with 2 points should finish the railing run");
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
+    }
+
+    #[test]
+    fn railing_tool_click_near_first_with_one_point_does_not_close() {
+        let mut s = new_session();
+        s.start("railing").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        // Click near first point with only 1 point should not close (need 2+).
+        s.input(Input::Point(Vec2::new(0.1, 0.0))).unwrap();
+        assert!(s.running.is_some(), "click near first point with 1 point should not finish");
+        // The click was accepted as a second point; now close.
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none(), "Enter should finish the railing run");
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
+    }
 }
