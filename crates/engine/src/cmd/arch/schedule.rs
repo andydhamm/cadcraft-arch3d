@@ -990,4 +990,84 @@ mod tests {
         assert_eq!(schedule.at[0], 0.0);
         assert_eq!(schedule.at[1], 0.0);
     }
+
+    #[test]
+    fn schedule_tool_cancel_leaves_nothing() {
+        let mut s = tool_with_a_door();
+        s.input(Input::Cancel).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert!(s.doc().unwrap().arch.schedules.is_empty());
+    }
+
+    #[test]
+    fn multiple_schedules_stack_vertically() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[10,0],[10,10],[0,10],[0,0]]})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 5.0})).unwrap();
+
+        let res1 = s.execute("schedule", &json!({"kind": "door"})).unwrap();
+        let res2 = s.execute("schedule", &json!({"kind": "window"})).unwrap();
+
+        let id1 = res1.get("schedule").and_then(Value::as_str).unwrap();
+        let id2 = res2.get("schedule").and_then(Value::as_str).unwrap();
+        let n1 = id1[2..].parse::<u32>().unwrap();
+        let n2 = id2[2..].parse::<u32>().unwrap();
+
+        let doc = s.doc().unwrap();
+        let s1 = doc.arch.schedules.iter().find(|s| s.id.0 == n1).unwrap();
+        let s2 = doc.arch.schedules.iter().find(|s| s.id.0 == n2).unwrap();
+
+        // Same x, second schedule is 3.0 lower in y
+        assert!((s1.at[0] - s2.at[0]).abs() < 1e-9);
+        assert!((s1.at[1] - s2.at[1] - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn schedule_tool_non_finite_point_rejected() {
+        let mut s = tool_with_a_door();
+        let result = s.input(Input::Point(Vec2::new(f64::NAN, 5.0)));
+        assert!(result.is_err());
+        assert!(s.doc().unwrap().arch.schedules.is_empty());
+    }
+
+    #[test]
+    fn schedule_works_with_all_kinds() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[10,0],[10,10],[0,10],[0,0]]})).unwrap();
+
+        for kind in ["door", "window", "cabinet", "room"] {
+            let res = s.execute("schedule", &json!({"kind": kind})).unwrap();
+            assert_eq!(res.get("kind").and_then(Value::as_str).unwrap(), kind);
+        }
+
+        let doc = s.doc().unwrap();
+        assert_eq!(doc.arch.schedules.len(), 4);
+    }
+
+    #[test]
+    fn schedule_tool_text_input_picks_kind() {
+        let mut s = tool_with_a_door();
+        s.input(Input::Text("Cabinet".into())).unwrap();
+        s.input(Input::Point(Vec2::new(20.0, 9.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let schedules = &s.doc().unwrap().arch.schedules;
+        assert_eq!(schedules.len(), 1);
+        assert_eq!(schedules[0].kind, ScheduleKind::Cabinet);
+    }
+
+    #[test]
+    fn schedule_with_huge_coordinates() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[10,0],[10,10],[0,10],[0,0]]})).unwrap();
+
+        let res = s.execute("schedule", &json!({"kind": "door", "at": [1e10, 1e10]})).unwrap();
+        let schedule_id = res.get("schedule").and_then(Value::as_str).unwrap();
+        let id_num = schedule_id[2..].parse::<u32>().unwrap();
+
+        let doc = s.doc().unwrap();
+        let schedule = doc.arch.schedules.iter().find(|s| s.id.0 == id_num).unwrap();
+        assert!((schedule.at[0] - 1e10).abs() < 1e-9);
+        assert!((schedule.at[1] - 1e10).abs() < 1e-9);
+    }
 }
