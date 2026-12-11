@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-11 18:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 18:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 27: Phase 27**
 
@@ -78,5 +78,5 @@ Updated 2026-12-11 18:30 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 159 |
 | mai-flash-b | mai-code-1.1-flash | idle | 117 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 196 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1479 |
+| tturbo-mac | tturbo-ultraheretic | idle | 1480 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 902 |
