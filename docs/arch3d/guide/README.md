@@ -11,7 +11,10 @@ The pictures are not committed. `CADCRAFT_GUIDE_OUT=<dir>` makes the same test r
 cargo test -p cadcraft-ui-egui --test guide_sections
 CADCRAFT_GUIDE_ONLY=03-doors cargo test -p cadcraft-ui-egui --test guide_sections
 CADCRAFT_GUIDE_OUT=/tmp/guide cargo test -p cadcraft-ui-egui --test guide_sections
+CADCRAFT_GUIDE_SECTIONS=/tmp/my-sections cargo test -p cadcraft-ui-egui --test guide_sections every_guide_section_follows_the_rules_and_replays_clean
 ```
+
+The last line replays sections from another folder.
 
 `sections/01-first-floor-plan/section.json` is the pattern. Read it before writing a section.
 
@@ -59,6 +62,8 @@ Each step is an object with exactly one kind.
 | Step | What it does |
 | --- | --- |
 | `{"label": "Door"}` | Clicks the one widget with this accessible label. When several widgets share it, add `"index": n` (0 is the first in the window, top to bottom). |
+| `{"keyword": "Base"}` | Clicks that keyword of the running prompt in the command line; use it for a prompt keyword, and `label` for everything else; `{"keyword": 1}` clicks the second keyword. |
+| `{"see": "tr0"}` | Checks that the named object, or the surface for a key such as `wall/w0/right` or `room/r0/floor`, can be seen in the 3D view as it is now: a pick at its projected centre strikes it. Put one before the shot of anything the section made or changed, and choose a view that shows it: Cutaway, Floor overview, a saved camera inside the room, or the outer face. |
 | `{"plan": [x, y]}` | Clicks the plan at a drawing point, in drawing units. The point must be inside the plan panel at the current zoom. |
 | `{"click": [x, y]}` | Clicks a window point. Use it only for what `label` and `plan` cannot reach (the 3D view, a dialog). `"button": "secondary"` for the other button. |
 | `{"scroll": [x, y], "lines": -30}` | Turns the wheel over a window point; negative lines move further down a list. `{"scroll": [128, 600], "lines": -30}` brings the lower groups of the tool set into view. |
@@ -86,13 +91,13 @@ with a JSON pointer in `"at"` and one or more tests: `equals`, `len`, `minLen`, 
 ## Rules the test enforces
 
 1. Every step the app is asked to do succeeds.
-2. Every interface step (`label`, `plan`, `click`, `text`) outside setup has a `say` of at least 12 characters.
+2. Every interface step (`label`, `keyword`, `plan`, `click`, `text`) outside setup has a `say` of at least 12 characters. A `"see"` step only looks, so it needs none.
 3. A `run` or `control` step outside setup is a **gap**: a step the reader would have to type as a
    command. It needs a `say` and a `gap` of at least 20 characters. Read-only steps are exempt:
    `inspect`, any command whose id ends in `.inspect`, `workspace.catalog`, and `workspace` with no
    params. A `gap` note on any step is accepted only when it names a left-out reason (see
    [Left out](#left-out)): it contains `file dialog`, `final render` or `below ground`, in any case.
-4. A section has at least 3 interface steps (`label`, `plan`, `click`, `text`) outside setup.
+4. A section has at least 3 interface steps (`label`, `keyword`, `plan`, `click`, `text`) outside setup; `"see"` is not one.
 5. At least 3 shots, each with a caption of at least 12 characters and a name used once.
 6. At least 3 `expect` steps, each right after the step it checks (several may follow one step).
 7. `title`, `summary` and `reference` are filled in; the folder is `NN-words-with-dashes`.
@@ -113,8 +118,8 @@ The Architecture tools work with the mouse:
 - **Options have defaults.** After the clicks a tool requires, one `Enter` finishes it with the
   defaults. A tool that places one object per click ends its run on `Enter`. A tool that requires
   no click finishes on `Enter` straight away.
-- **A prompt keyword is clicked by its label.** `{"label": "Base"}` answers `[Base/Wall/Tall]`. When
-  a keyword asks for a value, type it with a `text` step and press `Enter`.
+- **A prompt keyword is clicked with a `keyword` step.** `{"keyword": "Base"}` answers
+  `[Base/Wall/Tall]`. When a keyword asks for a value, type it with a `text` step and press `Enter`.
 - **`Escape` cancels the tool.** What a tool already placed click by click (wall segments, outlets,
   plants) stays; undo removes it.
 - **A click in the plan selects an object**, so a job on a selection needs no command.

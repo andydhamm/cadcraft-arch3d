@@ -5,6 +5,10 @@
 //!
 //! `CADCRAFT_GUIDE_ONLY=<nn-slug>` runs one section. `CADCRAFT_GUIDE_OUT=<dir>` also renders and
 //! writes each section's pictures and `result.json` to `<dir>/<nn-slug>/`.
+//! `CADCRAFT_GUIDE_SECTIONS=<dir>` replays the section folders of `<dir>` instead of the
+//! repository's.
+#[path = "support/temp_dir.rs"]
+mod temp_dir;
 #[path = "support/ui_runner.rs"]
 mod ui_runner;
 
@@ -17,7 +21,8 @@ const SECTIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/g
 /// The keys a step may carry besides its kind.
 const STEP_KEYS: [&str; 10] = ["params", "button", "index", "lines", "profile", "say", "gap", "setup", "caption", "note"];
 /// The step kinds the runner replays.
-const RUNNER_KINDS: [&str; 11] = ["run", "control", "inspect", "click", "plan", "scroll", "key", "text", "label", "shot", "restart"];
+const RUNNER_KINDS: [&str; 13] =
+    ["run", "control", "inspect", "click", "plan", "scroll", "key", "text", "label", "keyword", "see", "shot", "restart"];
 /// The keys of a section file.
 const SECTION_KEYS: [&str; 8] = ["title", "summary", "reference", "start", "launch", "measurement", "steps", "notes"];
 
@@ -164,7 +169,7 @@ fn rule_breaks(section: &Value) -> Vec<String> {
                 shots.push(name.to_owned());
             }
             _ if setup || is_probe(step, kind) => {}
-            "label" | "plan" | "click" | "text" => {
+            "label" | "keyword" | "plan" | "click" | "text" => {
                 actions += 1;
                 if say < 12 {
                     out.push(format!("step {i}: tell the reader what to do in \"say\" (at least 12 characters): {step}"));
@@ -185,7 +190,9 @@ fn rule_breaks(section: &Value) -> Vec<String> {
         out.push("a section with \"setup\" steps says in \"start\" what the reader begins with (at least 20 characters)".into());
     }
     if actions < MIN_INTERFACE_ACTIONS {
-        out.push(format!("{actions} interface actions (label, plan, click, text) outside setup; a section needs at least {MIN_INTERFACE_ACTIONS}"));
+        out.push(format!(
+            "{actions} interface actions (label, keyword, plan, click, text) outside setup; a section needs at least {MIN_INTERFACE_ACTIONS}"
+        ));
     }
     if shots.len() < MIN_SHOTS {
         out.push(format!("{} shots; a section needs at least {MIN_SHOTS}", shots.len()));
@@ -295,10 +302,15 @@ fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
     breaks
 }
 
-/// The section directories, in name order.
+/// The repository's section directories, in name order.
 fn section_dirs() -> Vec<PathBuf> {
+    section_dirs_in(Path::new(SECTIONS))
+}
+
+/// The section directories under `root`, in name order.
+fn section_dirs_in(root: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> =
-        std::fs::read_dir(SECTIONS).map(|d| d.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_dir()).collect()).unwrap_or_default();
+        std::fs::read_dir(root).map(|d| d.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_dir()).collect()).unwrap_or_default();
     dirs.sort();
     dirs
 }
@@ -322,8 +334,9 @@ fn read_section(dir: &Path) -> Result<Value, String> {
 fn every_guide_section_follows_the_rules_and_replays_clean() {
     let only = std::env::var("CADCRAFT_GUIDE_ONLY").ok();
     let out = std::env::var_os("CADCRAFT_GUIDE_OUT").map(PathBuf::from);
-    let dirs = section_dirs();
-    assert!(!dirs.is_empty(), "no guide sections under {SECTIONS}");
+    let root = std::env::var_os("CADCRAFT_GUIDE_SECTIONS").map_or_else(|| PathBuf::from(SECTIONS), PathBuf::from);
+    let dirs = section_dirs_in(&root);
+    assert!(!dirs.is_empty(), "no guide sections under {}", root.display());
     let mut failures = Vec::new();
     let mut titles: Vec<(String, String)> = Vec::new();
     let mut ran = 0;
@@ -866,4 +879,88 @@ fn section_01_json_round_trip_preserves_the_phase_24_invariants() {
     for name in ["room-detected", "gable-roof", "finished-house"] {
         assert!(steps.iter().any(|st| step_kind(st) == Some("shot".to_owned()) && text_of(st, "shot") == name), "no shot {name}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// The `see` and `keyword` steps, and sections read from another folder.
+// ---------------------------------------------------------------------------
+
+/// Setup steps for an 8 m square house on a new home plan, drawn counterclockwise so each wall's
+/// right side is outside, and its room detected.
+fn square_house() -> Vec<Value> {
+    vec![
+        json!({"run": "home.new", "setup": true}),
+        json!({"run": "wall", "params": {"points": [[8, 5], [16, 5], [16, 13], [8, 13], [8, 5]]}, "setup": true}),
+        json!({"run": "roomdetect", "setup": true}),
+    ]
+}
+
+#[test]
+fn a_keyword_step_is_an_interface_step_and_needs_a_say() {
+    let mut s = sound();
+    s["steps"][4] = json!({"keyword": "Base", "say": "Click **Base** in the command line."});
+    // With one plan click gone, the keyword is the third interface step rule 4 asks for.
+    s["steps"].as_array_mut().unwrap().remove(2);
+    assert_eq!(rule_breaks(&s), Vec::<String>::new());
+    s["steps"][3] = json!({"keyword": 1});
+    let breaks = rule_breaks(&s);
+    assert_eq!(breaks.len(), 1, "{breaks:?}");
+    assert!(breaks[0].starts_with("step 3:") && breaks[0].contains("\"say\""), "{breaks:?}");
+}
+
+#[test]
+fn a_see_step_needs_no_say_and_must_succeed() {
+    let mut s = sound();
+    s["steps"].as_array_mut().unwrap().push(json!({"see": "w0"}));
+    s["steps"].as_array_mut().unwrap().push(json!({"expect": {"at": "/reply/visible", "equals": true}}));
+    assert_eq!(rule_breaks(&s), Vec::<String>::new());
+
+    let mut steps = square_house();
+    steps.push(json!({"see": "wall/w0/right"}));
+    steps.push(json!({"expect": {"at": "/reply/visible", "equals": true}}));
+    assert_eq!(replay_breaks(&json!({"steps": steps}), None), Vec::<String>::new());
+
+    steps.push(json!({"see": "w99"}));
+    let breaks = replay_breaks(&json!({"steps": steps}), None);
+    assert_eq!(breaks.len(), 1, "{breaks:?}");
+    assert!(breaks[0].contains("was refused") && breaks[0].contains("not visible"), "{breaks:?}");
+}
+
+#[test]
+fn a_see_step_on_a_hidden_floor_is_a_break_that_says_not_visible() {
+    let mut steps = square_house();
+    steps.push(json!({"see": "room/r0/floor"}));
+    let breaks = replay_breaks(&json!({"steps": steps}), None);
+    assert_eq!(breaks.len(), 1, "{breaks:?}");
+    assert!(breaks[0].contains("not visible"), "{breaks:?}");
+}
+
+#[test]
+fn the_driver_see_step_reports_what_was_struck() {
+    let mut steps = square_house();
+    steps.extend([json!({"see": "wall/w0/right"}), json!({"see": "room/r0/floor"}), json!({"see": "w99"}), json!({"see": 7})]);
+    let result = ui_runner::run_script(&json!({"steps": steps}), None).expect("the script runs");
+    let seen = &result["steps"].as_array().expect("step results")[3..];
+    assert_eq!(seen[0]["ok"], true, "{}", seen[0]);
+    assert_eq!(seen[0]["reply"]["struck"], "wall/w0/right", "{}", seen[0]);
+    let hidden = seen[1]["error"].as_str().unwrap_or_default();
+    assert!(hidden.starts_with("room/r0/floor is not visible in the 3D view: the pick at ["), "{}", seen[1]);
+    assert!(hidden.contains("] strikes ") && !hidden.ends_with("strikes nothing"), "{}", seen[1]);
+    for (step, target) in [(&seen[2], "w99"), (&seen[3], "7")] {
+        let error = step["error"].as_str().unwrap_or_default();
+        assert!(error.starts_with(&format!("{target} is not visible in the 3D view: ")), "{step}");
+    }
+}
+
+#[test]
+fn sections_can_be_read_from_another_folder() {
+    let root = temp_dir::TempDir::new("guide-sections");
+    let section = root.join("01-a-sound-section");
+    std::fs::create_dir(&section).expect("make the section folder");
+    std::fs::write(section.join("section.json"), sound().to_string()).expect("write section.json");
+    // A stray file beside it is not a section.
+    root.file("notes.txt", "scratch");
+    let dirs = section_dirs_in(&root);
+    assert_eq!(dirs, vec![section]);
+    assert_eq!(read_section(&dirs[0]), Ok(sound()));
 }
