@@ -155,7 +155,7 @@ fn only_reads_classifies_exactly_and_is_case_sensitive() {
     assert!(!only_reads(&json!({"run": " ARCH.inspect"})));
     assert!(!only_reads(&json!({"run": "arch.inspect2"})));
     assert!(!only_reads(&json!({"run": "arch.inspect " })));
-    assert!(!only_reads(&json!({"run": "arch.inspect", "params": {}})));
+    assert!(only_reads(&json!({"run": "arch.inspect", "params": {}})));
     assert!(!only_reads(&json!({"run": null})));
     assert!(!only_reads(&json!({"run": "arch"})));
 
@@ -218,4 +218,58 @@ fn step_before_shot_panics_without_a_non_read_predecessor_before_tray() {
 fn steps_at_panics_on_a_missing_section_file() {
     let missing = "/nonexistent/cadcraft-guide-09-section-does-not-exist.json";
     assert!(std::panic::catch_unwind(|| steps_at(&missing)).is_err());
+}
+
+/// An `arch.inspect` run is read regardless of what non-string keys it carries; only the exact `run`
+/// string decides. Huge or nested param values must not flip a read into a write, and a `run` that is
+/// not a string (a huge number, an array, null) is a write step.
+#[test]
+fn only_reads_ignores_param_values_and_rejects_non_string_run() {
+    assert!(only_reads(&json!({"run": "arch.inspect", "params": {"n": 9.9e100, "label": "very long", "nested": [[1, 2], 3], "flag": true}})));
+    assert!(only_reads(&json!({"run": "arch.inspect", "params": {}})));
+    assert!(!only_reads(&json!({"run": 9.9e100})));
+    assert!(!only_reads(&json!({"run": ["arch.inspect"]})));
+    assert!(!only_reads(&json!({"run": 999999999999.0})));
+    assert!(!only_reads(&json!({"run": "arch.insp ect with a very long suffix"})));
+}
+
+/// A step whose `shot` is a number or null is *not* a shot step (it has no `as_str` match) and is treated
+/// as a write step; only the first `shot` with the exact string names the reference point.
+#[test]
+fn nearest_step_before_treats_non_string_shot_as_write_and_stops_at_first() {
+    let steps: Vec<Value> =
+        vec![json!({"shot": 42}), json!({"shot": null}), json!({"shot": "tray"}), json!({"expect": {"at": "/x"}}), json!({"shot": "tray"})];
+    // First "tray" is index 2; before it are the 42-step (index 0, write) and the null-step (index 1, write).
+    // The nearest non-read is the null-step at index 1.
+    assert_eq!(nearest_step_before(&steps, "tray"), Some(&json!({"shot": null})));
+    // The later (second) "tray" at index 4 is not the reference: a write step after it is never returned.
+    assert_eq!(nearest_step_before(&steps, "nonexistent"), None);
+}
+
+/// `steps_from_json` is idempotent on valid input: serialising the steps back and re-parsing returns the
+/// same list, in the same order (order is what `nearest_step_before` depends on).
+#[test]
+fn steps_from_json_round_trip_preserves_steps_in_order() {
+    let steps: Vec<Value> = vec![
+        json!({"run": "wall", "params": {"points": [[0.0, 0.0], [1.0, 0.0]]}}),
+        json!({"expect": {"at": "/reply/walls", "len": 1}}),
+        json!({"see": "tr0"}),
+        json!({"shot": "tray", "caption": "c"}),
+        Value::Null,
+        json!({"run": "arch.inspect", "params": {"trays": true}}),
+    ];
+    let section: Value = json!({"title": "Ceilings", "steps": steps});
+    let s = steps_from_json(&section.to_string());
+    assert_eq!(s, Some(steps));
+}
+
+/// Hostile numeric input: `serde_json` rejects `NaN`/`Inf`/`-Inf` (never valid JSON), so any section
+/// that tries to carry a non-finite number is "not a section" and `steps_from_json` returns `None`
+/// rather than panicking.
+#[test]
+fn steps_from_json_rejects_non_finite_numbers() {
+    assert_eq!(steps_from_json(r#"{"steps": [NaN]}"#), None);
+    assert_eq!(steps_from_json(r#"{"steps": [Infinity]}"#), None);
+    assert_eq!(steps_from_json(r#"{"steps": [-Inf]}"#), None);
+    assert_eq!(steps_from_json(r#"{"steps": [1e999999999999999999]}"#), None);
 }
