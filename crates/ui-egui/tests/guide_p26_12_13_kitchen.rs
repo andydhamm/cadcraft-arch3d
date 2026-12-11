@@ -393,7 +393,8 @@ fn only_a_string_text_field_can_type_a_kind() {
     assert!(step_text(&say_only).is_none());
 
     // A `text` field that is not a string is ignored (no words, no kind).
-    let non_string_texts = [Value::Null, Value::Number(42), Value::Bool(true), Value::Array(Vec::new()), Value::Object(serde_json::Map::new())];
+    let non_string_texts: [Value; 5] =
+        [Value::Null, serde_json::json!(42), Value::Bool(true), Value::Array(Vec::new()), Value::Object(serde_json::Map::new())];
     for non_string in non_string_texts {
         let step = serde_json::json!({ "text": non_string });
         assert!(!contains_kind_word(&step, cabinet_kinds), "non-string text must not type a kind",);
@@ -488,7 +489,7 @@ fn synthetic_sections_round_trip_including_hostile_values() {
         ]
     });
     let re_serialized = serde_json::to_string(&clean).expect("clean section must serialize");
-    let again = serde_json::from_str(&re_serialized).expect("clean section must re-parse");
+    let again: Value = serde_json::from_str(&re_serialized).expect("clean section must re-parse");
     assert_eq!(clean, again, "a synthetic section must round-trip through JSON");
 
     let hostile = serde_json::json!({
@@ -499,6 +500,83 @@ fn synthetic_sections_round_trip_including_hostile_values() {
         ]
     });
     let host_re = serde_json::to_string(&hostile).expect("hostile section must serialize");
-    let host_again = serde_json::from_str(&host_re).expect("hostile section must re-parse");
+    let host_again: Value = serde_json::from_str(&host_re).expect("hostile section must re-parse");
     assert_eq!(hostile, host_again, "a hostile synthetic section must round-trip without panicking");
+}
+
+/// The `keyword` field values in the given steps, in order.
+fn keyword_values(steps: &[Value]) -> Vec<String> {
+    steps.iter().filter_map(|step| step.get("keyword").and_then(Value::as_str)).map(String::from).collect()
+}
+
+/// Index of the first `expect` step whose `at` path and `equals` string both match.
+fn expect_index(steps: &[Value], at: &str, equals: &str) -> Option<usize> {
+    steps.iter().enumerate().position(|(_, step)| {
+        step.get("expect").and_then(|e| {
+            (e.get("at").and_then(Value::as_str), e.get("equals").and_then(Value::as_str)).map_or(false, |(a, b)| a == at && b == equals)
+        })
+    })
+}
+
+/// Asserts every `keyword` step in `path` is a known kind in `allowed`.
+fn check_known_kinds(path: &str, allowed: &[&str]) {
+    let section = read_section(path);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("steps missing").to_vec();
+
+    for (i, kw) in keyword_values(&steps).iter().enumerate() {
+        assert!(
+            allowed.iter().any(|kind| kind.eq_ignore_ascii_case(kw.as_str())),
+            "step {i} in {path}: keyword {kw} is not a known kind for this section",
+        );
+    }
+}
+
+/// Asserts every kind in `wanted` appears exactly once as a `keyword` step in `path`.
+fn check_kinds_exact(path: &str, wanted: &[&str]) {
+    let section = read_section(path);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("steps missing").to_vec();
+    let lowered: Vec<String> = keyword_values(&steps).into_iter().map(String::to_ascii_lowercase).collect();
+
+    for kind in wanted {
+        let kind = kind.to_ascii_lowercase();
+        let count = lowered.iter().filter(|v| **v == kind).count();
+        assert_eq!(count, 1, "section {path}: keyword {kind} must appear exactly once, found {count}",);
+    }
+}
+
+/// Every `keyword` step in both sections must be a kind that tool actually offers:
+/// Base/Wall/Tall in section 12 and the eight fixture kinds in section 13. Pins that
+/// kinds are clicked from the command line's real keyword set, never invented or crossed.
+#[test]
+fn keyword_steps_are_known_kinds_for_their_section() {
+    let cabinet = &["base", "wall", "tall"];
+    let fixture = &["sink", "lavatory", "toilet", "bathtub", "shower", "range", "refrigerator", "dishwasher"];
+
+    check_known_kinds(SECTION_12, cabinet);
+    check_known_kinds(SECTION_13, fixture);
+}
+
+/// Each required kind must be chosen exactly once (not twice, not zero times): Base in
+/// section 12; Sink, Toilet and Range in section 13. A duplicated or missing keyword
+/// step would place a cabinet or fixture the wrong number of times.
+#[test]
+fn each_required_kind_keyword_appears_exactly_once() {
+    check_kinds_exact(SECTION_12, &["Base"]);
+    check_kinds_exact(SECTION_13, &["Sink", "Toilet", "Range"]);
+}
+
+/// Before any plan placement, each section must assert the running command is the tool
+/// that owns the kind (cabinet / fixture), so a command-line click lands on the right
+/// tool rather than a stray or previously cancelled one.
+#[test]
+fn running_tool_is_verified_before_the_first_placement() {
+    for (path, tool) in [(SECTION_12, "cabinet"), (SECTION_13, "fixture")] {
+        let section = read_section(path);
+        let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("steps missing").to_vec();
+
+        let running = expect_index(&steps, "/reply/session/running", tool).expect(&format!("section {path} must verify running == {tool}"));
+        let first_plan = steps.iter().enumerate().position(|(_, s)| s.get("plan").is_some()).expect(&format!("section {path} has no plan click"));
+
+        assert!(running < first_plan, "section {path}: verify running == {tool} before the first plan click",);
+    }
 }
