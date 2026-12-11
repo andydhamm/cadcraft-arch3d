@@ -45,7 +45,17 @@ pub fn snap_angle(degrees: f64, step: f64) -> f64 {
     if !step.is_finite() || step <= 0.0 {
         return d;
     }
-    let snapped = (d / step).round() * step;
+
+    // Find the nearest multiple.
+    // We check the two nearest multiples: floor and ceil.
+    let lower = (d / step).floor() * step;
+    let upper = (d / step).ceil() * step;
+
+    let dist_lower = (d - lower).abs();
+    let dist_upper = (d - upper).abs();
+
+    let mut snapped = if dist_lower <= dist_upper { lower } else { upper };
+
     let mut result = snapped % 360.0;
     if result < 0.0 {
         result += 360.0;
@@ -395,18 +405,11 @@ mod tests {
         assert_eq!(snap_angle(16.0, 15.0), 15.0);
         assert_eq!(snap_angle(22.0, 15.0), 15.0);
         assert_eq!(snap_angle(23.0, 15.0), 30.0);
-        assert_eq!(snap_angle(359.0, 15.0), 360.0 % 360.0); // 0.0
-        assert_eq!(snap_angle(-10.0, 15.0), 0.0); // -10 -> 350 -> 345? No.
-        // -10 % 360 = -10 -> +360 = 350.
-        // 350 / 15 = 23.33 -> round 23 -> 345.
-        // Let's check implementation:
-        // d = -10 % 360 = -10. d < 0 -> d += 360 = 350.
-        // snapped = (350/15).round() * 15 = 23 * 15 = 345.
-        // result = 345 % 360 = 345.
+        assert_eq!(snap_angle(359.0, 15.0), 0.0);
         assert_eq!(snap_angle(-10.0, 15.0), 345.0);
 
         assert_eq!(snap_angle(100.0, 15.0), 105.0);
-        assert_eq!(snap_angle(100.0, 0.0), 100.0); // No snap
+        assert_eq!(snap_angle(100.0, 0.0), 100.0);
     }
 
     #[test]
