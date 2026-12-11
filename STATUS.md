@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-11 10:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 10:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 26 of 26: No typed choices, and every picture shows its subject — 19 of 20 segments merged · 8 of 8 acceptance checks**
+**Phase 27 of 27: Phase 27**
 
-16,197 workspace tests passing at the last merge · 1782 segments merged in all · 0 of 15 seats working
+16,209 workspace tests passing at the last merge · 1783 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -36,11 +36,12 @@ Updated 2026-12-11 10:30 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | No typed choices, and every picture shows its subject | building | 8 / 8 | 12.8 h so far · expected done Dec 11 11:02–Dec 12 01:31 UTC |
+| 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
+| 27 | Phase 27 | done | — | — |
 
-## Phase 26 segments
+## Phase 27 segments
 
-19 merged, 1 escalate
+1 escalate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -50,6 +51,7 @@ Updated 2026-12-11 10:30 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 11 10:43 | `harden-p26-guide-09-ceilings` | merged | 16,209 pass | bonsai-a |
 | Dec 11 10:19 | `p26-guide-text-rule` | merged | 16,197 pass | claude-sonnet-d |
 | Dec 11 09:17 | `upstream-sync-66b0e59a6` | merged | 16,185 pass | claude-sonnet-d |
 | Dec 11 07:55 | `upstream-sync-0295dbe04` | merged | 16,153 pass | bonsai-ws5 |
@@ -61,7 +63,6 @@ Updated 2026-12-11 10:30 UTC. This page and the card in the README are regenerat
 | Dec 11 05:18 | `harden-p25-tool-plant` | merged | 16,044 pass | tturbo-mac2 |
 | Dec 11 05:18 | `harden-p26-guide-12-13-kitchen` | merged | 16,044 pass | bonsai-b |
 | Dec 11 04:55 | `harden-p25-tool-terrain` | merged | 16,017 pass | tturbo-mac2 |
-| Dec 11 03:57 | `harden-p26-guide-23-sun` | merged | 16,009 pass | tturbo-mac2 |
 
 ## Seats active in the last hour
 
@@ -75,7 +76,7 @@ Updated 2026-12-11 10:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 236 |
 | claude-sonnet-c | sonnet | idle | 163 |
 | claude-sonnet-d | sonnet | idle | 176 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | yielding | 1708 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1708 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 159 |
 | mai-flash-b | mai-code-1.1-flash | idle | 117 |
