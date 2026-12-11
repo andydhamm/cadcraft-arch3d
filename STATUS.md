@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-11 08:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 08:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: No typed choices, and every picture shows its subject — 16 of 19 segments merged · 6 of 8 acceptance checks**
 
@@ -36,15 +36,15 @@ Updated 2026-12-11 08:15 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | No typed choices, and every picture shows its subject | building | 6 / 8 | 10.6 h so far · expected done Dec 11 09:50–Dec 12 00:46 UTC |
+| 26 | No typed choices, and every picture shows its subject | building | 6 / 8 | 10.8 h so far · expected done Dec 11 10:07–Dec 12 01:26 UTC |
 
 ## Phase 26 segments
 
-16 merged, 2 gate, 1 queued
+16 merged, 1 escalate, 1 queued, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p26-guide-09-ceilings` | Guide section 09 Ceilings: the tray picture is taken from a view that shows the tray | gate | mai-flash-esc |
+| `p26-guide-09-ceilings` | Guide section 09 Ceilings: the tray picture is taken from a view that shows the tray | escalate |  |
 | `upstream-sync-66b0e59a6` | merge upstream upstream/main up to 66b0e59a6 (38 commits) | gate | claude-sonnet-d |
 
 ## Recent merges
@@ -68,7 +68,7 @@ Updated 2026-12-11 08:15 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1677 |
+| bonsai-a | bonsai2-27b | agent | 1679 |
 | bonsai-b | bonsai2-27b | idle | 1612 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
@@ -80,6 +80,6 @@ Updated 2026-12-11 08:15 UTC. This page and the card in the README are regenerat
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 159 |
 | mai-flash-b | mai-code-1.1-flash | idle | 117 |
-| mai-flash-esc | mai-code-1.1-flash | gate | 195 |
+| mai-flash-esc | mai-code-1.1-flash | idle | 196 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1467 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 902 |
