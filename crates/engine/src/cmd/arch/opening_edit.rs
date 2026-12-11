@@ -401,7 +401,7 @@ impl Interactive for OpeningEditM {
                     "grille" => self
                         .target
                         .and_then(|id| s.doc().ok()?.arch.opening(id))
-                        .and_then(|o| (o.kind == OpeningKind::Window).then(|| Some(Field::GrilleAcross))),
+                        .and_then(|o| (o.kind == OpeningKind::Window).then(|| Field::GrilleAcross)),
                     _ => None,
                 };
                 if let Some(f) = field {
