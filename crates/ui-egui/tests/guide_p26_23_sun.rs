@@ -7,12 +7,23 @@ const SECTION: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/gu
 /// Words the reader must click, never type.
 const CLICKED: [&str; 7] = ["Save", "Lights", "Backdrop", "Date", "Time", "Sun", "sky"];
 
+fn load_section() -> Result<Value, String> {
+    let text = std::fs::read_to_string(SECTION).map_err(|e| format!("{SECTION}: {e}"))?;
+    serde_json::from_str(&text).map_err(|e| format!("{SECTION}: {e}"))
+}
+
+fn steps_of(section: &Value) -> Result<&[Value], String> {
+    section.get("steps").and_then(Value::as_array).ok_or("no steps".to_owned())
+}
+
+fn field(step: &Value, key: &str) -> Option<String> {
+    step.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
 #[test]
 fn section_23_clicks_save_lights_and_backdrop() -> Result<(), String> {
-    let text = std::fs::read_to_string(SECTION).map_err(|e| format!("{SECTION}: {e}"))?;
-    let section: Value = serde_json::from_str(&text).map_err(|e| format!("{SECTION}: {e}"))?;
-    let steps = section.get("steps").and_then(Value::as_array).ok_or("no steps")?;
-    let field = |step: &Value, key: &str| step.get(key).and_then(Value::as_str).map(str::to_owned);
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
 
     for typed in steps.iter().filter_map(|s| field(s, "text")) {
         assert!(!CLICKED.iter().any(|w| w.eq_ignore_ascii_case(typed.trim())), "`{typed}` is typed instead of clicked");
@@ -23,5 +34,127 @@ fn section_23_clicks_save_lights_and_backdrop() -> Result<(), String> {
     }
     let reads_light_set = steps.iter().any(|s| s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/lightSet"));
     assert!(reads_light_set, "no expect reads /reply/look/lightSet");
+    Ok(())
+}
+
+#[test]
+fn section_23_expects_sun_angle_dusk() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // After arch.inspect {sunAngles: true}, expect an angle named "dusk"
+    let has_sun_angles_inspect = steps.iter().any(|s| {
+        s.get("run").and_then(Value::as_str) == Some("arch.inspect") && s.pointer("/params/sunAngles").and_then(Value::as_bool) == Some(true)
+    });
+    assert!(has_sun_angles_inspect, "no arch.inspect with sunAngles: true");
+
+    let expects_dusk_name = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/sunAngles/0/name")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("dusk")
+    });
+    assert!(expects_dusk_name, "no expect that /reply/sunAngles/0/name equals dusk");
+
+    let expects_sun_angles_len = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/sunAngles") && s.pointer("/expect/len").and_then(Value::as_u64) == Some(1)
+    });
+    assert!(expects_sun_angles_len, "no expect that /reply/sunAngles has length 1");
+    Ok(())
+}
+
+#[test]
+fn section_23_expects_look_fields() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // After arch.inspect {look: true}, expect the look fields
+    let has_look_inspect = steps
+        .iter()
+        .any(|s| s.get("run").and_then(Value::as_str) == Some("arch.inspect") && s.pointer("/params/look").and_then(Value::as_bool) == Some(true));
+    assert!(has_look_inspect, "no arch.inspect with look: true");
+
+    let expects_sun_angle = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/sun/angle")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("dusk")
+    });
+    assert!(expects_sun_angle, "no expect that /reply/look/sun/angle equals dusk");
+
+    let expects_light_set = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/lightSet")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("Evening")
+    });
+    assert!(expects_light_set, "no expect that /reply/look/lightSet equals Evening");
+
+    let expects_exposure = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure/ev100")
+            && s.pointer("/expect/equals").and_then(Value::as_f64) == Some(4.0)
+    });
+    assert!(expects_exposure, "no expect that /reply/look/exposure/ev100 equals 4.0");
+
+    let expects_backdrop = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/backdrop/kind")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("sky")
+    });
+    assert!(expects_backdrop, "no expect that /reply/look/backdrop/kind equals sky");
+    Ok(())
+}
+
+#[test]
+fn section_23_expects_light_set_evening() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // After arch.inspect {lightSets: true}, expect the Evening set
+    let has_light_sets_inspect = steps.iter().any(|s| {
+        s.get("run").and_then(Value::as_str) == Some("arch.inspect") && s.pointer("/params/lightSets").and_then(Value::as_bool) == Some(true)
+    });
+    assert!(has_light_sets_inspect, "no arch.inspect with lightSets: true");
+
+    let expects_light_set_len = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/lightSets") && s.pointer("/expect/len").and_then(Value::as_u64) == Some(1)
+    });
+    assert!(expects_light_set_len, "no expect that /reply/lightSets has length 1");
+
+    let expects_light_on = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/lightSets/0/lights/lf0/on")
+            && s.pointer("/expect/equals").and_then(Value::as_bool) == Some(true)
+    });
+    assert!(expects_light_on, "no expect that /reply/lightSets/0/lights/lf0/on is true");
+    Ok(())
+}
+
+#[test]
+fn section_23_values_still_typed() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // The actual values must still be typed (not clicked)
+    let typed_values: Vec<String> = steps.iter().filter_map(|s| field(s, "text")).collect();
+
+    assert!(typed_values.iter().any(|t| t.trim() == "2026-12-21"), "date 2026-12-21 not typed");
+    assert!(typed_values.iter().any(|t| t.trim() == "16:15"), "time 16:15 not typed");
+    assert!(typed_values.iter().any(|t| t.trim() == "dusk"), "name dusk not typed");
+    assert!(typed_values.iter().any(|t| t.trim() == "Evening"), "name Evening not typed");
+    assert!(typed_values.iter().any(|t| t.trim() == "4"), "exposure 4 not typed");
+    Ok(())
+}
+
+#[test]
+fn section_23_has_required_structure() -> Result<(), String> {
+    let section = load_section()?;
+
+    // Top-level required fields
+    assert!(section.get("title").and_then(Value::as_str).is_some(), "missing title");
+    assert!(section.get("summary").and_then(Value::as_str).is_some(), "missing summary");
+    assert!(section.get("steps").and_then(Value::as_array).is_some(), "missing steps");
+
+    let steps = steps_of(&section)?;
+    assert!(!steps.is_empty(), "steps is empty");
+
+    // Every step must have at least one action key
+    let action_keys = ["run", "key", "click", "text", "label", "keyword", "plan", "scroll", "shot", "expect", "say"];
+    for (i, step) in steps.iter().enumerate() {
+        let has_action = action_keys.iter().any(|k| step.get(*k).is_some());
+        assert!(has_action, "step {i} has no action key");
+    }
     Ok(())
 }
