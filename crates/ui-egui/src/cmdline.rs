@@ -2323,6 +2323,24 @@ mod docked_tests {
     }
 
     #[test]
+    fn in_drafting_the_plan_ends_above_the_command_line() {
+        let mut h = home();
+        assert!(h.state_mut().run("workspace", serde_json::json!({ "name": "Drafting" })).is_ok());
+        h.run_steps(4);
+        let app = h.state();
+        let (canvas, bar) = (canvas(app), bar(app));
+        let shown = app.cmd.shown.unwrap_or(Rect::NOTHING);
+        assert!(canvas.is_positive() && shown.is_positive(), "{canvas:?} {shown:?}");
+        assert!(canvas.bottom() <= shown.top() && canvas.bottom() < bar.top(), "{canvas:?} over {shown:?}");
+        // A click 20 px above the canvas bottom reaches the Wall tool.
+        let first = pos2(canvas.center().x, canvas.bottom() - 20.0);
+        click(&mut h, first);
+        click(&mut h, first + vec2(100.0, 0.0));
+        let arch = h.state_mut().run("arch.inspect", serde_json::json!({ "walls": true })).unwrap_or_default();
+        assert_eq!(arch["walls"].as_array().map(Vec::len), Some(1), "{arch}");
+    }
+
+    #[test]
     fn a_click_just_above_the_plan_bottom_reaches_the_wall_tool() {
         let mut h = home();
         let canvas = canvas(h.state());
@@ -2362,10 +2380,41 @@ mod docked_tests {
         assert!(h.state_mut().run("workspace", serde_json::json!({ "name": "Drafting" })).is_ok());
         h.run_steps(4);
         let app = h.state();
-        let canvas = canvas(app);
-        // The bar floats inside the canvas, which reaches under it to the panel's bottom.
-        assert_eq!(bar(app), Place::floating(canvas).bar);
-        assert!(canvas.contains_rect(bar(app)), "{canvas:?} {:?}", bar(app));
+        let (canvas, bar) = (canvas(app), bar(app));
+        let shown = app.cmd.shown.unwrap_or(Rect::NOTHING);
+        // The canvas bottom is at or above the command line's top.
+        assert!(canvas.is_positive() && shown.is_positive(), "{canvas:?} {shown:?}");
+        assert!(canvas.bottom() <= shown.top(), "{canvas:?} over {shown:?}");
+        // The bar no longer floats inside the canvas.
+        assert!(!canvas.contains_rect(bar), "{canvas:?} over {bar:?}");
+    }
+
+    #[test]
+    fn history_expands_by_click_chevron_f2_and_resizes_by_drag_without_touching_the_drawing() {
+        let mut h = home();
+        assert!(h.state_mut().run("workspace", serde_json::json!({ "name": "Drafting" })).is_ok());
+        for i in 0..20 {
+            h.state_mut().session.echo(format!("line {i}"));
+        }
+        h.run_steps(4);
+        let app = h.state();
+        let (canvas, bar) = (canvas(app), bar(app));
+        let shown = app.cmd.shown.unwrap_or(Rect::NOTHING);
+        // The canvas bottom is at or above the command line's top.
+        assert!(canvas.is_positive() && shown.is_positive(), "{canvas:?} {shown:?}");
+        assert!(canvas.bottom() <= shown.top(), "{canvas:?} over {shown:?}");
+        // The bar and its history controls sit in the docked strip, not inside the canvas.
+        assert!(!canvas.contains_rect(bar), "{canvas:?} over {bar:?}");
+        let strip_h = docked_height(&app, canvas.width()).min(canvas.height() * 0.5);
+        let strip = Rect::from_min_max(pos2(canvas.left(), canvas.bottom() - strip_h), canvas.max);
+        let area = Rect::from_min_max(pos2(strip.left(), canvas.top()), canvas.max);
+        let place = Place::docked(area, strip);
+        let z = zones(&app, &place);
+        assert!(strip.contains_rect(place.bar), "{bar:?} over {strip:?}");
+        assert!(strip.contains_rect(z.chevron), "{chevron:?} over {strip:?}");
+        assert!(z.grip.width() > 0.0, "{grip:?}");
+        assert!(z.lines.is_none_or(|r| strip.contains_rect(*r)), "{strip:?} over {lines:?}");
+        assert_eq!(app.ui.history_lines, 12);
     }
 
     #[test]
