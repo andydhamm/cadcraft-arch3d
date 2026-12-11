@@ -1158,6 +1158,108 @@ fn the_id_matchers_survive_hostile_text() {
 }
 
 #[test]
+fn surface_id_matcher_edge_cases() {
+    // Valid surface ids
+    for text in ["room/r0/floor", "wall/w0/right", "wall/w12/left", "roof/rf3/top", "room/r999"] {
+        assert!(is_surface_id(text), "{text:?} should be a surface id");
+    }
+    // Invalid: uppercase in kind, object, or face
+    assert!(!is_surface_id("Room/r0/floor"), "uppercase kind");
+    assert!(!is_surface_id("room/R0/floor"), "uppercase object letter");
+    assert!(!is_surface_id("room/r0/Floor"), "uppercase face");
+    // Invalid: no digit in object
+    assert!(!is_surface_id("room/r/floor"), "object has no digit");
+    // Invalid: digit-only object
+    assert!(!is_surface_id("room/0/floor"), "object is digit-only");
+    // Invalid: trailing slash (empty face)
+    assert!(!is_surface_id("room/r0/"), "trailing slash");
+    // Invalid: too few parts
+    assert!(!is_surface_id("room"), "one part");
+    assert!(!is_surface_id("room/"), "slash only");
+    // Invalid: too many parts
+    assert!(!is_surface_id("room/r0/floor/extra"), "four parts");
+    // Invalid: face with underscore (not a stem)
+    assert!(!is_surface_id("room/r0/floor_face"), "face has underscore");
+    // Valid: face with dash and digits
+    assert!(is_surface_id("room/r0/floor-1"), "face with dash and digit");
+    // Invalid: empty face
+    assert!(!is_surface_id("room/r0//"), "double slash");
+    // Invalid: object with trailing non-digit
+    assert!(!is_surface_id("room/r0a/floor"), "object has trailing letter");
+}
+
+#[test]
+fn object_id_matcher_edge_cases() {
+    // All 18 prefixes with a digit
+    for prefix in ["w", "o", "r", "rf", "st", "rl", "cb", "fx", "f", "tr", "sf", "fd", "ct", "bs", "ml", "lf", "e", "v"] {
+        assert!(is_object_id(&format!("{prefix}0")), "{prefix}0 should be an object id");
+        assert!(is_object_id(&format!("{prefix}12")), "{prefix}12 should be an object id");
+    }
+    // Invalid: prefix alone, no digit
+    for prefix in ["w", "o", "r", "rf", "st", "rl", "cb", "fx", "f", "tr", "sf", "fd", "ct", "bs", "ml", "lf", "e", "v"] {
+        assert!(!is_object_id(prefix), "{prefix} alone is not an object id");
+    }
+    // Invalid: unknown prefix
+    assert!(!is_object_id("x1"), "unknown prefix x");
+    assert!(!is_object_id("ww1"), "unknown prefix ww");
+    // Invalid: no digit
+    assert!(!is_object_id("w"), "w alone");
+    // Invalid: trailing space
+    assert!(!is_object_id("w1 "), "trailing space");
+    // Valid: large number
+    assert!(is_object_id("w999999"), "large number");
+    // Valid: leading zero
+    assert!(is_object_id("w01"), "leading zero");
+}
+
+#[test]
+fn json_detection_edge_cases() {
+    // Caught as JSON
+    for text in ["{}", "[]", "\"hello\"", " [1,2] ", " {\"a\":1} ", "\"\""] {
+        assert!(typed_choice(0, text).is_some(), "{text:?} should be caught as JSON or similar");
+    }
+    // Not caught: booleans, null, numbers (these are values)
+    for text in ["true", "false", "null", "1.0", "1e5", "1.", ".5", "-3"] {
+        assert!(typed_choice(0, text).is_none(), "{text:?} should not be caught");
+    }
+}
+
+#[test]
+fn text_step_in_setup_is_checked() {
+    // A text step in setup is still checked by typed_choice (the spec says "in setup or outside it")
+    let mut s = sound();
+    s["start"] = json!("Start from a new home plan.");
+    if let Some(steps) = s["steps"].as_array_mut() {
+        steps.insert(0, json!({"text": "room/r0/floor", "setup": true}));
+    }
+    let breaks = rule_breaks(&s);
+    assert!(breaks.iter().any(|b| b.starts_with("step 0 types an object or surface id")), "{breaks:?}");
+}
+
+#[test]
+fn keyword_abbreviation_edge_cases() {
+    // All-lowercase keyword has no abbreviation (short is empty)
+    let state = json!({"running": "x", "keywords": ["close"]});
+    assert_eq!(typed_at_prompt(0, "c", &state), None, "lowercase keyword has no abbreviation");
+    // Digit-only keyword
+    let state = json!({"running": "x", "keywords": ["2"]});
+    assert!(typed_at_prompt(0, "2", &state).is_some(), "digit keyword matches text");
+    // Keyword with mixed case and digits
+    let state = json!({"running": "x", "keywords": ["2Point"]});
+    assert_eq!(typed_at_prompt(0, "2P", &state), None, "2P matches abbreviation");
+    assert!(typed_at_prompt(0, "2point", &state).is_some(), "2point matches full keyword");
+    // Text that is a number skips abbreviation test
+    let state = json!({"running": "x", "keywords": ["2Point"]});
+    assert_eq!(typed_at_prompt(0, "2", &state), None, "number 2 does not match 2Point");
+    // Empty keyword list
+    let state = json!({"running": "x", "keywords": []});
+    assert_eq!(typed_at_prompt(0, "Base", &state), None, "no keywords to match");
+    // Null keywords
+    let state = json!({"running": "x"});
+    assert_eq!(typed_at_prompt(0, "Base", &state), None, "no keywords field");
+}
+
+#[test]
 fn sections_can_be_read_from_another_folder() {
     let root = temp_dir::TempDir::new("guide-sections");
     let section = root.join("01-a-sound-section");
