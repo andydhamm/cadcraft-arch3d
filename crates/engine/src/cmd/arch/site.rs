@@ -585,17 +585,17 @@ mod tests {
         s.start("site").unwrap();
         // A non-finite answer in a single field (NaN, then Infinity) is refused each time
         // and drops back to the prompt without writing; the tool stays recoverable.
-        s.input(Input::Keyword("Latitude").into()).unwrap();
+        s.input(Input::Keyword("Latitude".into())).unwrap();
         s.input(Input::Text("NaN".into())).unwrap();
         assert!(s.doc().unwrap().arch.site.is_none(), "NaN must not be written");
         assert!(s.current_prompt().is_some(), "the tool must stay at the prompt");
-        s.input(Input::Keyword("Longitude").into()).unwrap();
+        s.input(Input::Keyword("Longitude".into())).unwrap();
         s.input(Input::Text("Infinity".into())).unwrap();
         assert!(s.doc().unwrap().arch.site.is_none(), "Infinity must not be written");
         // A finite value completes the tool.
-        s.input(Input::Keyword("Latitude").into()).unwrap();
+        s.input(Input::Keyword("Latitude".into())).unwrap();
         s.input(Input::Text("51.05".into())).unwrap();
-        s.input(Input::Keyword("Longitude").into()).unwrap();
+        s.input(Input::Keyword("Longitude".into())).unwrap();
         s.input(Input::Text("-114.07".into())).unwrap();
         s.input(Input::Enter).unwrap();
         let site = s.doc().unwrap().arch.site.as_ref().unwrap();
