@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-11 15:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 16:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 27: Phase 27**
 
@@ -48,6 +48,7 @@ Updated 2026-12-11 15:45 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 11 15:52 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
 | Dec 11 15:31 | `harden-p26-guide-text-rule` | refused | 16,224 pass | tturbo-mac |
 | Dec 11 14:45 | `harden-p26-guide-text-rule` | refused | 16,224 pass | tturbo-mac |
 | Dec 11 13:59 | `harden-p26-guide-text-rule` | refused | 16,224 pass | tturbo-mac |
@@ -59,7 +60,6 @@ Updated 2026-12-11 15:45 UTC. This page and the card in the README are regenerat
 | Dec 11 07:55 | `upstream-sync-0295dbe04` | merged | 16,153 pass | bonsai-ws5 |
 | Dec 11 06:35 | `upstream-sync-99e974d07` | merged | 16,066 pass | claude-sonnet-d |
 | Dec 11 06:15 | `harden-p25-tool-room-moldings` | merged | 16,066 pass | tturbo-mac2 |
-| Dec 11 06:15 | `harden-p26-keywords-wrap` | merged | 16,066 pass | bonsai-a |
 
 ## Seats active in the last hour
 
@@ -78,5 +78,5 @@ Updated 2026-12-11 15:45 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 159 |
 | mai-flash-b | mai-code-1.1-flash | idle | 117 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 196 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1474 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1474 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 902 |
