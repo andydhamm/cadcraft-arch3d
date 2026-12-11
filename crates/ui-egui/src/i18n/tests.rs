@@ -690,7 +690,12 @@ fn painted_text(shapes: &[egui::epaint::ClippedShape]) -> String {
 }
 
 fn render(app: &mut CadApp, ctx: &egui::Context) -> String {
-    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 1000.0))), ..Default::default() };
+    render_wide(app, ctx, 1600.0)
+}
+
+/// [`render`] in a window `width` points wide.
+fn render_wide(app: &mut CadApp, ctx: &egui::Context, width: f32) -> String {
+    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1000.0))), ..Default::default() };
     // Windows fade in; a second pass makes their text visible without a time dependency.
     let mut text = String::new();
     for _ in 0..2 {
@@ -713,8 +718,10 @@ fn the_command_line_says_or_before_keywords_as_the_prompt_does() {
         let mut app = CadApp::new(Session::new(), Services::default());
         app.run("ui.language", json!({ "lang": lang })).unwrap();
         app.logic(&ctx);
-        app.session.cmdline("-layer").unwrap();
-        let text = render(&mut app, &ctx);
+        // A prompt short enough for a wide window's bar: one that doesn't fit shows its keywords
+        // alone, above it.
+        app.session.cmdline("attsync").unwrap();
+        let text = render_wide(&mut app, &ctx, 3200.0);
         let option = format!("\n{}\n [\n", tr(lang, "Enter an option"));
         assert!(text.contains(&option), "{lang}: {option:?} in {text:?}");
         app.session.cancel();

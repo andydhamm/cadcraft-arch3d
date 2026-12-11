@@ -39,6 +39,9 @@ pub struct CmdLine {
     pub shown: Option<Rect>,
     /// The prompt's keyword widgets as drawn in the last frame (screen), in prompt order.
     pub keyword_rects: Vec<(String, Rect)>,
+    /// The prompt's keywords and their text widths when the prompt is too long for the bar, so
+    /// they go to the options strip; empty when they fit (see [`measure`]).
+    wrapped: Vec<(String, f32)>,
     /// Where the options menu's rows were drawn last frame (screen), for clicks on them.
     pub option_rows: Vec<(Rect, String)>,
     /// Where the Dynamic Input tooltip stays while the options menu is open.
@@ -58,6 +61,20 @@ pub struct CmdLine {
 /// The most history lines the command line shows above its bar.
 pub const MAX_LINES: usize = 12;
 const LINE_H: f32 = 16.0;
+/// Where the bar's text starts, from its left edge (after the prompt glyph).
+const TEXT_LEFT: f32 = 30.0;
+/// The room at the bar's right edge for the history chevron.
+const TEXT_RIGHT: f32 = 28.0;
+/// The room a prompt drawn on one row leaves for typing.
+const TYPING_ROOM: f32 = 120.0;
+/// The options strip's row height.
+const STRIP_ROW_H: f32 = 20.0;
+/// The options strip's padding at its sides.
+const STRIP_PAD: f32 = 8.0;
+/// The options strip's padding at its top and bottom.
+const STRIP_PAD_Y: f32 = 2.0;
+/// The gap between keywords in the options strip.
+const STRIP_GAP: f32 = 12.0;
 
 /// The Dynamic Input frame for the prompt on screen, or `None` when the value boxes are not live
 /// (Dynamic Input off, no point prompt, a prompt asking for a scale factor, which shows its own
@@ -598,8 +615,128 @@ pub fn submit(app: &mut CadApp) {
 }
 
 fn visible_lines(app: &CadApp, canvas: Rect, bar: Rect) -> usize {
-    let available = ((bar.top() - canvas.top() - 8.0).max(0.0) / LINE_H) as usize;
+    let top = strip_rect(app, canvas, bar).map_or(bar.top(), |r| r.top());
+    let available = ((top - canvas.top() - 8.0).max(0.0) / LINE_H) as usize;
     app.ui.history_lines.min(MAX_LINES).min(available)
+}
+
+/// Where each keyword of the options strip goes: its row and its x offset in the row. Keywords of
+/// the given `widths` are laid left to right with a gap, and start a new row when the next one does
+/// not fit in `row_width`; one wider than a row takes a row to itself (and is clipped to it).
+fn keyword_layout(widths: &[f32], row_width: f32) -> Vec<(usize, f32)> {
+    let row_width = row_width.max(0.0);
+    let (mut row, mut x) = (0_usize, 0.0_f32);
+    widths
+        .iter()
+        .map(|w| {
+            let w = w.max(0.0).min(row_width);
+            if x > 0.0 && x + w > row_width {
+                row = row.saturating_add(1);
+                x = 0.0;
+            }
+            let at = (row, x);
+            x += w + STRIP_GAP;
+            at
+        })
+        .collect()
+}
+
+/// The rows the options strip needs above `bar`: 0 when the keywords fit on the bar or there is no
+/// prompt.
+fn strip_rows(app: &CadApp, bar: Rect) -> usize {
+    let current = app.session.current_prompt().is_some_and(|p| !p.raw && p.keywords.iter().eq(app.cmd.wrapped.iter().map(|(k, _)| k)));
+    if !current {
+        return 0;
+    }
+    let widths: Vec<f32> = app.cmd.wrapped.iter().map(|(_, w)| *w).collect();
+    keyword_layout(&widths, bar.width() - 2.0 * STRIP_PAD).last().map_or(0, |(row, _)| row.saturating_add(1))
+}
+
+/// The options strip directly above `bar`, at most the rows that fit in half the canvas height.
+fn strip_rect(app: &CadApp, canvas: Rect, bar: Rect) -> Option<Rect> {
+    let max_rows = ((canvas.height() * 0.5 - 2.0 * STRIP_PAD_Y).max(0.0) / STRIP_ROW_H) as usize;
+    let rows = strip_rows(app, bar).min(max_rows.max(1));
+    (rows > 0).then(|| {
+        let h = STRIP_ROW_H * rows as f32 + 2.0 * STRIP_PAD_Y;
+        Rect::from_min_size(pos2(bar.left(), bar.top() - h), vec2(bar.width(), h))
+    })
+}
+
+/// The command name shown before the prompt; the grip modes name themselves ("** STRETCH **…").
+fn prompt_name(app: &CadApp) -> String {
+    app.session.running.as_ref().filter(|r| r.id != "grip").map(|r| r.id.to_ascii_uppercase() + " ").unwrap_or_default()
+}
+
+/// What goes before the keywords, translated.
+fn keyword_lead(pr: &cadcraft_engine::Prompt) -> &'static str {
+    // As the engine's prompt text says it; only " or [" has words to translate.
+    match pr.keyword_lead() {
+        " or [" => crate::tl!(" or ["),
+        lead => lead,
+    }
+}
+
+/// Measure the prompt as one row; when it does not fit on `bar` with room left to type, note the
+/// keywords' widths so they go to the options strip.
+fn measure(app: &mut CadApp, ui: &egui::Ui, bar: Rect) {
+    app.cmd.wrapped.clear();
+    let Some(pr) = app.session.current_prompt().filter(|p| !p.raw && !p.keywords.is_empty()) else {
+        return;
+    };
+    let width = |text: String| ui.painter().layout_no_wrap(text, crate::theme::body(), egui::Color32::PLACEHOLDER).size().x;
+    let keywords: Vec<(String, f32)> = pr.keywords.iter().map(|k| (k.clone(), width(k.clone()))).collect();
+    let slashes = width("/".into()) * keywords.len().saturating_sub(1) as f32;
+    let total = width(prompt_name(app))
+        + width(crate::i18n::t(&pr.message).to_string())
+        + width(keyword_lead(&pr).into())
+        + keywords.iter().map(|(_, w)| w).sum::<f32>()
+        + slashes
+        + width("]".into())
+        + pr.default.as_ref().map_or(0.0, |d| width(format!(" <{d}>")))
+        + width(": ".into());
+    if total > bar.width() - TEXT_LEFT - TEXT_RIGHT - TYPING_ROOM {
+        app.cmd.wrapped = keywords;
+    }
+}
+
+/// One keyword of the prompt as a widget in `r`: its label is the keyword, and a click sends it.
+fn keyword_widget(app: &mut CadApp, ui: &mut egui::Ui, p: &egui::Painter, i: usize, k: &str, r: Rect) {
+    let t = Tokens::get();
+    let resp = ui.interact(r, ui.scope_id().with(("kw", i)), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, resp.enabled(), k));
+    app.cmd.keyword_rects.push((k.to_string(), r));
+    if resp.hovered() {
+        p.rect_filled(r, 2.0, t.cmd_keyword_hover);
+    }
+    let g = p.layout_no_wrap(k.to_string(), crate::theme::body(), t.cmd_keyword);
+    p.with_clip_rect(r.intersect(p.clip_rect())).galley(pos2(r.left(), r.center().y - g.size().y / 2.0), g, t.cmd_keyword);
+    if resp.clicked() {
+        let _ = app.session.input(Input::Keyword(k.to_string()));
+    }
+}
+
+/// The options strip: the keywords of a prompt too long for the bar, wrapped into rows. Keywords
+/// past the last row that fits are clipped into it.
+fn options_strip(app: &mut CadApp, ui: &mut egui::Ui, p: &egui::Painter, strip: Rect) {
+    let t = Tokens::get();
+    p.rect_filled(strip, 3.0, t.cmd_bg);
+    p.rect_stroke(strip, 3.0, Stroke::new(1.0, t.cmd_border), egui::StrokeKind::Inside);
+    let inner = strip.shrink2(vec2(STRIP_PAD, STRIP_PAD_Y));
+    let keywords = app.cmd.wrapped.clone();
+    let widths: Vec<f32> = keywords.iter().map(|(_, w)| *w).collect();
+    let last = ((inner.height() / STRIP_ROW_H).round() as usize).saturating_sub(1);
+    // Where the next keyword past the last row goes.
+    let mut spill = 0.0_f32;
+    for (i, ((k, w), (row, x))) in keywords.iter().zip(keyword_layout(&widths, inner.width())).enumerate() {
+        let (row, x) = if row <= last { (row, x) } else { (last, spill) };
+        if row == last {
+            spill = x + w.min(inner.width()) + STRIP_GAP;
+        }
+        let left = (inner.left() + x).min(inner.right());
+        let right = (left + w).min(inner.right());
+        let top = inner.top() + STRIP_ROW_H * row as f32;
+        keyword_widget(app, ui, p, i, k, Rect::from_min_max(pos2(left, top + 1.0), pos2(right, top + STRIP_ROW_H - 1.0)));
+    }
 }
 
 /// Draw the floating command bar and its history over the bottom-centre of `canvas`; the bar is 48 % of the canvas width, clamped to 360–760 points and never wider than the canvas minus 8 points.
@@ -611,16 +748,20 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect) {
     let h = 24.0;
     let bar = Rect::from_min_size(pos2(canvas.center().x - w / 2.0, canvas.bottom() - h - 10.0), vec2(w, h));
     let p = ui.painter_at(canvas);
+    measure(app, ui, bar);
     history(app, ui, canvas, bar);
-    // After `history`, which can open or close the window.
+    // After `history`, which can open or close the window, or change the prompt.
+    measure(app, ui, bar);
     let z = zones(app, canvas, bar);
     app.cmd.shown = Some([z.lines, z.window].into_iter().flatten().fold(z.all, Rect::union));
     // History lines above the bar (the expanded window replaces them).
     let n = if app.cmd.expanded { 0 } else { visible_lines(app, canvas, bar) };
     let lines: Vec<String> = app.session.log.iter().rev().take(n).rev().cloned().collect();
+    let strip = strip_rect(app, canvas, bar);
+    let base = strip.map_or(bar.top(), |r| r.top());
     if !lines.is_empty() {
         let lh = 16.0;
-        let hr = Rect::from_min_size(pos2(bar.left(), bar.top() - lh * lines.len() as f32 - 4.0), vec2(w, lh * lines.len() as f32 + 2.0));
+        let hr = Rect::from_min_size(pos2(bar.left(), base - lh * lines.len() as f32 - 4.0), vec2(w, lh * lines.len() as f32 + 2.0));
         p.rect_filled(hr, 3.0, t.cmd_history);
         for (i, l) in lines.iter().enumerate() {
             p.text(pos2(hr.left() + 8.0, hr.top() + 1.0 + lh * i as f32), egui::Align2::LEFT_TOP, l, crate::theme::small(), t.text_dim);
@@ -630,50 +771,46 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect) {
     p.rect_stroke(bar, 3.0, Stroke::new(1.0, t.cmd_border), egui::StrokeKind::Inside);
     // Prompt glyph.
     p.text(pos2(bar.left() + 8.0, bar.center().y), egui::Align2::LEFT_CENTER, ">_", crate::theme::mono(), t.text_dim);
-    let mut x = bar.left() + 30.0;
+    let mut x = bar.left() + TEXT_LEFT;
     let prompt = app.session.current_prompt();
     let font = crate::theme::body();
+    // With the keywords in the strip, nothing on the bar row runs past the bar.
+    let row = Rect::from_min_max(bar.min, pos2(bar.right() - TEXT_RIGHT, bar.bottom()));
+    let bar_p = if strip.is_some() { p.with_clip_rect(row.intersect(canvas)) } else { p.clone() };
+    if let Some(strip) = strip {
+        options_strip(app, ui, &p, strip);
+    }
     match &prompt {
         Some(pr) => {
-            // The grip modes name themselves ("** STRETCH **…").
-            let name = app.session.running.as_ref().filter(|r| r.id != "grip").map(|r| r.id.to_ascii_uppercase() + " ").unwrap_or_default();
-            let g = p.layout_no_wrap(name, font.clone(), t.text_faint);
+            let g = p.layout_no_wrap(prompt_name(app), font.clone(), t.text_faint);
             let gw = g.size().x;
-            p.galley(pos2(x, bar.center().y - g.size().y / 2.0), g, t.text_faint);
+            bar_p.galley(pos2(x, bar.center().y - g.size().y / 2.0), g, t.text_faint);
             x += gw;
             // A LISP `get…` prompt shows as the routine wrote it (no keywords, default or colon added).
             let message = if pr.raw { pr.display() } else { crate::i18n::t(&pr.message).to_string() };
             let g = p.layout_no_wrap(message, font.clone(), t.text);
-            let gw = g.size().x;
-            p.galley(pos2(x, bar.center().y - g.size().y / 2.0), g, t.text);
+            let mut gw = g.size().x;
+            let mut message_p = bar_p.clone();
+            if strip.is_some() {
+                // Clip the message so the default, the colon and what is typed stay in sight.
+                let width = |text: String| p.layout_no_wrap(text, font.clone(), t.text).size().x;
+                let tail = pr.default.as_ref().map_or(0.0, |d| width(format!(" <{d}>"))) + width(": ".into());
+                let typed = width(app.cmd.buffer.clone()).min(TYPING_ROOM);
+                gw = gw.min((row.right() - x - tail - typed).max(0.0));
+                message_p = bar_p.with_clip_rect(Rect::from_min_max(pos2(x, row.top()), pos2(x + gw, row.bottom())).intersect(bar_p.clip_rect()));
+            }
+            message_p.galley(pos2(x, bar.center().y - g.size().y / 2.0), g, t.text);
             x += gw;
-            if !pr.raw && !pr.keywords.is_empty() {
-                // As the engine's prompt text says it; only " or [" has words to translate.
-                let lead = match pr.keyword_lead() {
-                    " or [" => crate::tl!(" or ["),
-                    lead => lead,
-                };
-                let g = p.layout_no_wrap(lead.into(), font.clone(), t.text);
+            if !pr.raw && !pr.keywords.is_empty() && strip.is_none() {
+                let g = p.layout_no_wrap(keyword_lead(pr).into(), font.clone(), t.text);
                 let gw = g.size().x;
                 p.galley(pos2(x, bar.center().y - g.size().y / 2.0), g, t.text);
                 x += gw;
-                let kws = pr.keywords.clone();
-                for (i, k) in kws.iter().enumerate() {
-                    let g = p.layout_no_wrap(k.clone(), font.clone(), t.cmd_keyword);
-                    let r = Rect::from_min_size(pos2(x, bar.top() + 3.0), vec2(g.size().x, h - 6.0));
-                    let resp = ui.interact(r, ui.scope_id().with(("kw", i)), Sense::click());
-                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, resp.enabled(), k));
-                    app.cmd.keyword_rects.push((k.clone(), r));
-                    if resp.hovered() {
-                        p.rect_filled(r, 2.0, t.cmd_keyword_hover);
-                    }
-                    let gw = g.size().x;
-                    p.galley(pos2(x, bar.center().y - g.size().y / 2.0), g, t.cmd_keyword);
+                for (i, k) in pr.keywords.iter().enumerate() {
+                    let gw = p.layout_no_wrap(k.clone(), font.clone(), t.cmd_keyword).size().x;
+                    keyword_widget(app, ui, &p, i, k, Rect::from_min_size(pos2(x, bar.top() + 3.0), vec2(gw, h - 6.0)));
                     x += gw;
-                    if resp.clicked() {
-                        let _ = app.session.input(Input::Keyword(k.clone()));
-                    }
-                    if i + 1 < kws.len() {
+                    if i + 1 < pr.keywords.len() {
                         let g = p.layout_no_wrap("/".into(), font.clone(), t.text);
                         let gw = g.size().x;
                         p.galley(pos2(x, bar.center().y - g.size().y / 2.0), g, t.text);
@@ -688,13 +825,13 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect) {
             if let Some(d) = pr.default.as_ref().filter(|_| !pr.raw) {
                 let g = p.layout_no_wrap(format!(" <{d}>"), font.clone(), t.text);
                 let gw = g.size().x;
-                p.galley(pos2(x, bar.center().y - g.size().y / 2.0), g, t.text);
+                bar_p.galley(pos2(x, bar.center().y - g.size().y / 2.0), g, t.text);
                 x += gw;
             }
             if !pr.raw {
                 let g = p.layout_no_wrap(": ".into(), font.clone(), t.text);
                 let gw = g.size().x;
-                p.galley(pos2(x, bar.center().y - g.size().y / 2.0), g, t.text);
+                bar_p.galley(pos2(x, bar.center().y - g.size().y / 2.0), g, t.text);
                 x += gw;
             } else if !pr.message.ends_with(' ') {
                 x += 4.0;
@@ -714,20 +851,20 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect) {
     }
     let g = p.layout_no_wrap(app.cmd.buffer.clone(), font.clone(), t.text);
     let gw = g.size().x;
-    p.galley(pos2(x, bar.center().y - g.size().y / 2.0), g, t.text);
+    bar_p.galley(pos2(x, bar.center().y - g.size().y / 2.0), g, t.text);
     let mut caret_x = x + gw;
     // The IME's composition text sits after the buffer (underlined) until it is committed.
     if !app.cmd.preedit.is_empty() {
         let pg = p.layout_no_wrap(app.cmd.preedit.clone(), font, t.text);
         let pw = pg.size().x;
-        p.galley(pos2(caret_x, bar.center().y - pg.size().y / 2.0), pg, t.text);
-        p.line_segment([pos2(caret_x, bar.bottom() - 7.0), pos2(caret_x + pw, bar.bottom() - 7.0)], Stroke::new(1.0, t.accent));
+        bar_p.galley(pos2(caret_x, bar.center().y - pg.size().y / 2.0), pg, t.text);
+        bar_p.line_segment([pos2(caret_x, bar.bottom() - 7.0), pos2(caret_x + pw, bar.bottom() - 7.0)], Stroke::new(1.0, t.accent));
         caret_x += pw;
     }
     // Caret.
     let blink = (ui.input(|i| i.time) * 2.0).floor() as i64 % 2 == 0;
     if blink {
-        p.line_segment([pos2(caret_x + 1.0, bar.top() + 5.0), pos2(caret_x + 1.0, bar.bottom() - 5.0)], Stroke::new(1.0, t.text));
+        bar_p.line_segment([pos2(caret_x + 1.0, bar.top() + 5.0), pos2(caret_x + 1.0, bar.bottom() - 5.0)], Stroke::new(1.0, t.text));
     }
     // Where the IME's composition window follows: the whole command line and the caret in it.
     let caret = Rect::from_min_size(pos2(caret_x + 1.0, bar.top() + 5.0), vec2(1.0, h - 10.0));
@@ -793,17 +930,25 @@ struct Zones {
 
 fn zones(app: &CadApp, canvas: Rect, bar: Rect) -> Zones {
     let n = if app.cmd.expanded { 0 } else { visible_lines(app, canvas, bar).min(app.session.log.len()) };
-    let lines =
-        (n > 0).then(|| Rect::from_min_size(pos2(bar.left(), bar.top() - LINE_H * n as f32 - 4.0), vec2(bar.width(), LINE_H * n as f32 + 2.0)));
+    // The options strip sits on the bar; the history goes above it.
+    let strip = strip_rect(app, canvas, bar);
+    let base = strip.map_or(bar.top(), |r| r.top());
+    let lines = (n > 0).then(|| Rect::from_min_size(pos2(bar.left(), base - LINE_H * n as f32 - 4.0), vec2(bar.width(), LINE_H * n as f32 + 2.0)));
     let window = app.cmd.expanded.then(|| {
         // As tall as the log (at least three lines), at most half the drawing area.
         let full = LINE_H * app.session.log.len().max(3) as f32 + 4.0;
-        let h = full.min((canvas.height() * 0.5).max(3.0 * LINE_H));
-        Rect::from_min_size(pos2(bar.left(), bar.top() - h - 4.0), vec2(bar.width(), h + 2.0))
+        let mut h = full.min((canvas.height() * 0.5).max(3.0 * LINE_H));
+        if strip.is_some() {
+            h = h.min((base - canvas.top() - 8.0).max(0.0));
+        }
+        Rect::from_min_size(pos2(bar.left(), base - h - 4.0), vec2(bar.width(), h + 2.0))
     });
-    let top = window.or(lines).map_or(bar.top(), |r| r.top());
+    let top = window.or(lines).map_or(base, |r| r.top());
     let grip = Rect::from_min_max(pos2(bar.left(), top - 3.0), pos2(bar.right(), top + 3.0));
     let mut all = bar.union(grip);
+    if let Some(strip) = strip {
+        all = all.union(strip);
+    }
     if !app.session.prompting() {
         let k = suggestions_in(&app.session, &app.cmd.buffer).len();
         if k > 0 {
@@ -1802,5 +1947,143 @@ mod keyword_widget_tests {
         let hidden = drawn(&mut app, &ctx);
         assert!(hidden["rect"].is_null(), "{hidden}");
         assert_eq!(hidden["keywordWidgets"], serde_json::json!([]));
+    }
+}
+
+#[cfg(test)]
+mod options_strip_tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    const SIZE: egui::Vec2 = vec2(1600.0, 900.0);
+
+    /// Home Design after `home.new`, with `command` running and drawn.
+    fn running(command: &str) -> Harness<'static, CadApp> {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        assert!(app.run("home.new", serde_json::json!({})).is_ok());
+        app.session.cancel();
+        let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(SIZE).build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            },
+            app,
+        );
+        h.run_steps(3);
+        h.state_mut().start(command);
+        h.run_steps(3);
+        assert!(h.state().session.current_prompt().is_some(), "{command} prompts");
+        h
+    }
+
+    fn bar(app: &CadApp) -> Rect {
+        app.cmd.ime_rect.map_or(Rect::NOTHING, |(bar, _)| bar)
+    }
+
+    fn keywords(app: &CadApp) -> Vec<String> {
+        app.session.current_prompt().map(|p| p.keywords).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_short_prompt_keeps_its_keywords_on_the_bar() {
+        // Cabinet's three kinds, on a window wide enough for the one row.
+        let mut h = running("cabinet");
+        h.set_size(vec2(3400.0, 900.0));
+        h.run_steps(3);
+        let app = h.state();
+        let bar = bar(app);
+        assert_eq!(strip_rows(app, bar), 0);
+        assert_eq!(app.cmd.keyword_rects.len(), keywords(app).len());
+        assert!(app.cmd.keyword_rects.iter().all(|(_, r)| bar.contains_rect(*r)), "{bar:?} {:?}", app.cmd.keyword_rects);
+    }
+
+    #[test]
+    fn a_long_prompt_moves_its_keywords_to_the_options_strip() {
+        let h = running("look");
+        let app = h.state();
+        let bar = bar(app);
+        assert!(strip_rows(app, bar) > 0);
+        assert!(!app.cmd.keyword_rects.is_empty());
+        assert!(app.cmd.keyword_rects.iter().all(|(_, r)| r.bottom() <= bar.top()), "{bar:?} {:?}", app.cmd.keyword_rects);
+        assert!(app.cmd.shown.is_some_and(|s| s.top() < bar.top()));
+    }
+
+    #[test]
+    fn every_keyword_widget_is_inside_the_command_line_at_360_points() {
+        for command in ["sun", "look", "fixture", "cabinet"] {
+            let h = running(command);
+            let app = h.state();
+            assert!((bar(app).width() - 360.0).abs() < 1.0, "{:?}", bar(app));
+            let window = Rect::from_min_size(Pos2::ZERO, SIZE).expand(0.5);
+            let shown = app.cmd.shown.unwrap_or(Rect::NOTHING).expand(0.5);
+            let rects = &app.cmd.keyword_rects;
+            assert_eq!(rects.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(), keywords(app), "{command}");
+            for (i, (k, r)) in rects.iter().enumerate() {
+                assert!(r.width() > 0.0 && shown.contains_rect(*r) && window.contains_rect(*r), "{command} {k}: {r:?} in {shown:?}");
+                assert!(rects.iter().skip(i + 1).all(|(_, other)| !r.intersects(*other)), "{command} {k} overlaps: {rects:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_wrapped_keyword_sends_it() {
+        let mut h = running("sun");
+        let before = h.state().session.current_prompt().map(|p| p.message);
+        // Home Design has another "Save" button, so take the one drawn where the keyword is.
+        let at = h.state().cmd.keyword_rects.iter().find(|(k, _)| k == "Save").map_or(Rect::NOTHING, |(_, r)| *r);
+        let save = h.get_all_by_label("Save").find(|n| at.expand(0.5).contains(n.rect().center()));
+        assert!(save.is_some(), "a Save widget at {at:?}");
+        if let Some(save) = save {
+            save.click();
+        }
+        h.run_steps(3);
+        let app = h.state();
+        assert_eq!(app.session.running.as_ref().map(|r| r.id.as_str()), Some("sun"));
+        let after = app.session.current_prompt().map(|p| p.message);
+        assert_ne!(after, before);
+        assert!(after.as_ref().is_some_and(|m| m.to_lowercase().contains("name")), "{after:?}");
+    }
+
+    #[test]
+    fn the_options_strip_keeps_clicks_off_the_drawing() {
+        let mut h = running("look");
+        let app = h.state();
+        let bar = bar(app);
+        let canvas = app.canvas.rect.unwrap_or(Rect::NOTHING);
+        let strip = strip_rect(app, canvas, bar).unwrap_or(Rect::NOTHING);
+        assert!(strip.is_positive() && zones(app, canvas, bar).all.contains_rect(strip), "{strip:?}");
+        // The strip's padding, beside every keyword.
+        let at = pos2(strip.left() + 3.0, strip.center().y);
+        assert!(app.cmd.keyword_rects.iter().all(|(_, r)| !r.contains(at)));
+        let before = app.session.current_prompt().map(|p| p.message);
+        let log = app.session.log.len();
+        h.hover_at(at);
+        h.run_steps(1);
+        h.drag_at(at);
+        h.run_steps(1);
+        h.drop_at(at);
+        h.run_steps(2);
+        let app = h.state();
+        assert!(app.session.pending_window.is_none(), "the click stayed on the command line");
+        assert_eq!(app.session.current_prompt().map(|p| p.message), before);
+        assert_eq!(app.session.log.len(), log);
+    }
+
+    #[test]
+    fn keyword_layout_wraps_and_never_overflows_a_row() {
+        let widths = [50.0, 60.0, 40.0, 500.0, 30.0, 70.0];
+        let row_width = 130.0_f32;
+        let at = keyword_layout(&widths, row_width);
+        assert_eq!(at.len(), widths.len());
+        for ((_, x), w) in at.iter().zip(widths) {
+            assert!(*x >= 0.0 && x + w.min(row_width) <= row_width, "{at:?}");
+        }
+        for (pair, w) in at.windows(2).zip(widths) {
+            let [(row, x), (next_row, next_x)] = pair else { continue };
+            assert!(next_row > row || *next_x > x + w, "{at:?}");
+        }
+        assert!(at.last().is_some_and(|(row, _)| *row > 0));
+        assert!(keyword_layout(&[], row_width).is_empty());
     }
 }
