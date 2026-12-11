@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-11 23:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 23:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 2 of 21 segments merged · 0 of 6 acceptance checks**
 
@@ -37,8 +37,8 @@ Updated 2026-12-11 23:00 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 0 / 6 | 2.5 h so far · expected done Dec 12 01:04–Jan 18 11:55 UTC |
-| 28 | Drag to move | building | 0 / 6 | 0.5 h so far · expected done Dec 12 00:38–Jan 14 07:52 UTC |
+| 27 | The guide tells the truth | building | 0 / 6 | 2.8 h so far · expected done Dec 12 01:19–Jan 18 12:10 UTC |
+| 28 | Drag to move | building | 0 / 6 | 0.7 h so far · expected done Dec 12 00:53–Jan 14 08:07 UTC |
 
 ## Phase 27 segments
 
@@ -76,18 +76,18 @@ Updated 2026-12-11 23:00 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | gate | 1699 |
-| bonsai-b | bonsai2-27b | gate | 1614 |
+| bonsai-a | bonsai2-27b | gate | 1700 |
+| bonsai-b | bonsai2-27b | gate | 1615 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | gate | 237 |
 | claude-sonnet-b | sonnet | gate | 236 |
 | claude-sonnet-c | sonnet | gate | 165 |
 | claude-sonnet-d | sonnet | gate | 176 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1712 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1714 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 159 |
 | mai-flash-b | mai-code-1.1-flash | gate | 117 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 196 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1484 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 903 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1486 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 904 |
