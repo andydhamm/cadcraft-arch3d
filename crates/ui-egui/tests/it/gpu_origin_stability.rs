@@ -231,8 +231,14 @@ fn model_space_far_from_origin_reuses_mesh_recenters_and_keeps_highlight_aligned
     let h_base = (band_lo + band_hi) * 0.5;
     let list_bounds = h.state().canvas.list.as_ref().unwrap().bounds;
     let base_origin = gpu::choose_origin(&list_bounds, TARGET1, h_base);
-    let h_zoom =
-        [band_lo * 1.05, band_hi * 0.95].into_iter().find(|&h| gpu::choose_origin(&list_bounds, TARGET1, h) != base_origin).unwrap_or(h_base * 0.9);
+    // A zoom that stays inside the hysteresis window: same origin as the base view, so the
+    // mesh is reused (not rebuilt). Try real zooms (10 %, 5 %, 2 %) about the band centre and
+    // fall back to a near-instantaneous one; the predicate is `==`, never `!=` (picking a
+    // height whose origin differs would rebuild by construction).
+    let h_zoom = [h_base * 1.1, h_base * 0.9, h_base * 1.05, h_base * 0.95, h_base * 1.02, h_base * 0.98]
+        .into_iter()
+        .find(|&h| gpu::choose_origin(&list_bounds, TARGET1, h) == base_origin)
+        .unwrap_or(h_base * 0.99);
 
     {
         let st = h.state_mut().session.state_mut().unwrap();

@@ -889,7 +889,7 @@ mod tests {
         let r = run(&mut s, PLACE, json!({ "item": "armchair", "at": [3.0, 1.0] }));
         assert_eq!(r["furnishing"], "f1", "undo took f1 back, so its id is free again: {r}");
         let moved = run(&mut s, "move", json!({ "handles": [r["handle"].clone()], "delta": [0.5, 0.0] }));
-        assert_eq!(moved, json!({ "moved": 1 }), "{r}");
+        assert_eq!(moved, json!({ "moved": 1, "skipped": [] }), "{r}");
         assert_eq!(model(&s).furnishing(ArchId(1)).map(|f| f.at), Some([3.5, 1.0]));
     }
 
@@ -1520,7 +1520,7 @@ mod tests {
 
         // Move by delta
         let r = run(&mut s, "move", json!({ "handles": [handle], "delta": [2.0, 3.0] }));
-        assert_eq!(r, json!({ "moved": 1 }));
+        assert_eq!(r, json!({ "moved": 1, "skipped": [] }));
 
         let f = model(&s).furnishing(ArchId(0)).unwrap().clone();
         near(f.at[0], 3.0, "x moved");
