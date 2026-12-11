@@ -542,4 +542,191 @@ mod tests {
         assert_eq!(s.doc().unwrap().arch.connections.len(), 0);
         assert!(s.execute("connection", &json!({})).is_err());
     }
+
+    #[test]
+    fn connection_tool_selects_nearest_switch() {
+        let mut s = crate::Session::empty();
+        s.new_drawing(false);
+        let mut doc = s.doc_mut().unwrap();
+        let wall = doc.arch.push_wall(Wall::new(Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2));
+        let switch_a = doc.arch.push_electrical(ElectricalDevice {
+            wall,
+            kind: ElectricalKind::SinglePole,
+            side: WallSide::Left,
+            offset: 1.0,
+            height: 1.2,
+            ..Default::default()
+        });
+        let switch_b = doc.arch.push_electrical(ElectricalDevice {
+            wall,
+            kind: ElectricalKind::SinglePole,
+            side: WallSide::Left,
+            offset: 1.3,
+            height: 1.2,
+            ..Default::default()
+        });
+        let light_id = ArchId(1);
+        doc.arch.lights.push(LightFixture::new(light_id, "Recessed pot light", Vec2::new(2.0, 0.1)));
+        drop(doc);
+
+        s.start("connection").unwrap();
+        // Switch A is at (1.0, 0.1); Switch B at (1.3, 0.1).
+        // Click at (1.1, 0.1): 0.1 m from A, 0.2 m from B. Both within REACH; A wins.
+        s.input(Input::Point(Vec2::new(1.1, 0.1))).unwrap();
+        s.input(Input::Point(Vec2::new(2.0, 0.1))).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let conn = s.doc().unwrap().arch.connections.iter().find(|c| c.from == switch_a).unwrap();
+        assert_eq!(conn.from, switch_a);
+        assert_eq!(conn.to, vec![light_id]);
+        assert_eq!(s.doc().unwrap().arch.connections.len(), 1);
+    }
+
+    #[test]
+    fn connection_tool_ignores_nan_click_in_light_stage() {
+        let mut s = crate::Session::empty();
+        s.new_drawing(false);
+        let mut doc = s.doc_mut().unwrap();
+        let wall = doc.arch.push_wall(Wall::new(Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2));
+        let switch_id = doc.arch.push_electrical(ElectricalDevice {
+            wall,
+            kind: ElectricalKind::SinglePole,
+            side: WallSide::Left,
+            offset: 1.0,
+            height: 1.2,
+            ..Default::default()
+        });
+        let light_id = ArchId(1);
+        doc.arch.lights.push(LightFixture::new(light_id, "Recessed pot light", Vec2::new(2.0, 0.1)));
+        drop(doc);
+
+        s.start("connection").unwrap();
+        // Select the switch.
+        s.input(Input::Point(Vec2::new(1.0, 0.1))).unwrap();
+        assert!(s.current_prompt().is_some());
+        // NaN point is ignored: the tool stays in light-selection mode.
+        s.input(Input::Point(Vec2::new(f64::NAN, f64::NAN))).unwrap();
+        assert!(s.current_prompt().is_some());
+        assert_eq!(s.doc().unwrap().arch.connections.len(), 0);
+        // Now pick the real light and finish.
+        s.input(Input::Point(Vec2::new(2.0, 0.1))).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let conn = s.doc().unwrap().arch.connections.iter().find(|c| c.from == switch_id).unwrap();
+        assert_eq!(conn.to, vec![light_id]);
+    }
+
+    #[test]
+    fn connection_tool_dedupes_same_light_clicked_twice() {
+        let mut s = crate::Session::empty();
+        s.new_drawing(false);
+        let mut doc = s.doc_mut().unwrap();
+        let wall = doc.arch.push_wall(Wall::new(Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2));
+        let switch_id = doc.arch.push_electrical(ElectricalDevice {
+            wall,
+            kind: ElectricalKind::SinglePole,
+            side: WallSide::Left,
+            offset: 1.0,
+            height: 1.2,
+            ..Default::default()
+        });
+        let light_id = ArchId(1);
+        doc.arch.lights.push(LightFixture::new(light_id, "Recessed pot light", Vec2::new(2.0, 0.1)));
+        drop(doc);
+
+        s.start("connection").unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 0.1))).unwrap();
+        // Click the same light twice; the second click is a no-op.
+        s.input(Input::Point(Vec2::new(2.0, 0.1))).unwrap();
+        s.input(Input::Point(Vec2::new(2.0, 0.1))).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let conn = s.doc().unwrap().arch.connections.iter().find(|c| c.from == switch_id).unwrap();
+        assert_eq!(conn.to, vec![light_id]);
+        assert_eq!(conn.to.len(), 1);
+    }
+
+    #[test]
+    fn connection_tool_switch_on_degenerate_wall_not_found() {
+        let mut s = crate::Session::empty();
+        s.new_drawing(false);
+        let mut doc = s.doc_mut().unwrap();
+        // A zero-length wall: start == end.
+        let wall = doc.arch.push_wall(Wall::new(Vec2::ZERO, Vec2::ZERO, 0.2));
+        let _ = doc.arch.push_electrical(ElectricalDevice {
+            wall,
+            kind: ElectricalKind::SinglePole,
+            side: WallSide::Left,
+            offset: 0.0,
+            height: 1.2,
+            ..Default::default()
+        });
+        let light_id = ArchId(1);
+        doc.arch.lights.push(LightFixture::new(light_id, "Recessed pot light", Vec2::new(1.0, 0.1)));
+        drop(doc);
+
+        s.start("connection").unwrap();
+        // Click near where the switch would be on a valid wall.
+        // The degenerate wall's switch is skipped, so nothing is selected.
+        s.input(Input::Point(Vec2::new(0.1, 0.1))).unwrap();
+        assert!(s.current_prompt().is_some());
+        assert_eq!(s.doc().unwrap().arch.connections.len(), 0);
+    }
+
+    #[test]
+    fn connection_tool_light_with_nan_position_not_found() {
+        let mut s = crate::Session::empty();
+        s.new_drawing(false);
+        let mut doc = s.doc_mut().unwrap();
+        let wall = doc.arch.push_wall(Wall::new(Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2));
+        let switch_id = doc.arch.push_electrical(ElectricalDevice {
+            wall,
+            kind: ElectricalKind::SinglePole,
+            side: WallSide::Left,
+            offset: 1.0,
+            height: 1.2,
+            ..Default::default()
+        });
+        // The only light has a NaN position, so (pt - pos).len() is NaN and
+        // NaN <= REACH is false; nearest_light returns None.
+        doc.arch.lights.push(LightFixture::new(ArchId(1), "Bad light", Vec2::new(f64::NAN, 0.1)));
+        drop(doc);
+
+        s.start("connection").unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 0.1))).unwrap();
+        // Click at a finite point near where the light "should" be.
+        s.input(Input::Point(Vec2::new(2.0, 0.1))).unwrap();
+        // No light selected: still in light-selection mode, no connection.
+        assert!(s.current_prompt().is_some());
+        assert_eq!(s.doc().unwrap().arch.connections.len(), 0);
+    }
+
+    #[test]
+    fn connection_tool_switch_at_exact_reach_is_found() {
+        let mut s = crate::Session::empty();
+        s.new_drawing(false);
+        let mut doc = s.doc_mut().unwrap();
+        let wall = doc.arch.push_wall(Wall::new(Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2));
+        let switch_id = doc.arch.push_electrical(ElectricalDevice {
+            wall,
+            kind: ElectricalKind::SinglePole,
+            side: WallSide::Left,
+            offset: 1.0,
+            height: 1.2,
+            ..Default::default()
+        });
+        let light_id = ArchId(1);
+        doc.arch.lights.push(LightFixture::new(light_id, "Recessed pot light", Vec2::new(2.0, 0.1)));
+        drop(doc);
+
+        s.start("connection").unwrap();
+        // Switch sits at (1.0, 0.1). Click at (1.5, 0.1) is exactly REACH (0.5 m)
+        // away. The check is dist <= REACH, so the switch must be found.
+        s.input(Input::Point(Vec2::new(1.5, 0.1))).unwrap();
+        s.input(Input::Point(Vec2::new(2.0, 0.1))).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let conn = s.doc().unwrap().arch.connections.iter().find(|c| c.from == switch_id).unwrap();
+        assert_eq!(conn.to, vec![light_id]);
+    }
 }
