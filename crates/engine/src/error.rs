@@ -1,4 +1,4 @@
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum EngineError {
     #[error("unknown command `{0}`")]
     UnknownCommand(String),
