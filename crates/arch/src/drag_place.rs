@@ -121,50 +121,91 @@ fn point_in_wall(p: Vec2, wall: &Wall) -> bool {
     dist <= wall.thickness / 2.0
 }
 
-/// Check if the rotated rectangle overlaps the wall's body.
-///
-/// Uses a simplified check: if any corner is inside the wall, or if the wall's centerline
-/// intersects the rectangle.
-fn rect_overlaps_wall(corners: &[Vec2; 4], wall: &Wall) -> bool {
-    // Check if any corner is inside the wall
-    for &c in corners {
-        if point_in_wall(c, wall) {
-            return true;
-        }
+/// Calculate the four corners of a wall's 2D footprint.
+fn wall_corners(wall: &Wall) -> [Vec2; 4] {
+    let start = wall.start;
+    let end = wall.end;
+    let dir = end - start;
+    let len = dir.len();
+    if len <= 1e-6 {
+        // Degenerate wall
+        let r = wall.thickness / 2.0;
+        return [
+            Vec2::new(start.x - r, start.y - r),
+            Vec2::new(start.x + r, start.y - r),
+            Vec2::new(start.x + r, start.y + r),
+            Vec2::new(start.x - r, start.y + r),
+        ];
     }
-    // Check if wall centerline intersects rectangle
-    // This is a simplified check. For robustness, we might need SAT,
-    // but for "back to wall" logic, corner checks are often sufficient
-    // if we assume the object is small relative to walls or we just want
-    // to detect gross overlap.
-    // Let's add a check for wall endpoints inside rect.
-    if point_in_rect(wall.start, corners) || point_in_rect(wall.end, corners) {
-        return true;
-    }
-    false
+    let unit_dir = dir / len;
+    let normal = Vec2::new(-unit_dir.y, unit_dir.x);
+    let half_thick = wall.thickness / 2.0;
+
+    // Wall corners: start-left, start-right, end-right, end-left
+    // Or simply: start + n*h, start - n*h, end - n*h, end + n*h
+    let c0 = start + normal * half_thick;
+    let c1 = start - normal * half_thick;
+    let c2 = end - normal * half_thick;
+    let c3 = end + normal * half_thick;
+
+    [c0, c1, c2, c3]
 }
 
-/// Check if a point is inside a convex polygon defined by 4 corners (CCW or CW).
+/// Check if two convex polygons (rectangles) intersect using Separating Axis Theorem.
 ///
-/// Assumes the corners are ordered around the perimeter.
-fn point_in_rect(p: Vec2, corners: &[Vec2; 4]) -> bool {
-    // Check if p is on the same side of all edges
-    let mut sign = 0;
-    for i in 0..4 {
-        let a = corners[i];
-        let b = corners[(i + 1) % 4];
-        let cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-        if cross.abs() < 1e-9 {
-            continue;
+/// Returns true if they overlap.
+fn rects_intersect(a: &[Vec2; 4], b: &[Vec2; 4]) -> bool {
+    // Helper to get axes for a polygon (normals of edges)
+    let get_axes = |poly: &[Vec2; 4]| -> [Vec2; 2] {
+        // Only need 2 unique axes for a rectangle (orthogonal pairs)
+        let e0 = poly[1] - poly[0];
+        let e1 = poly[2] - poly[1];
+        // Normal to e0 and e1
+        [Vec2::new(-e0.y, e0.x), Vec2::new(-e1.y, e1.x)]
+    };
+
+    let axes_a = get_axes(a);
+    let axes_b = get_axes(b);
+
+    for axis in axes_a.iter().chain(axes_b.iter()) {
+        // Project both polygons onto axis
+        let mut min_a = f64::MAX;
+        let mut max_a = f64::MIN;
+        for p in a.iter() {
+            let proj = p.dot(*axis);
+            if proj < min_a {
+                min_a = proj;
+            }
+            if proj > max_a {
+                max_a = proj;
+            }
         }
-        let s = if cross > 0.0 { 1 } else { -1 };
-        if sign == 0 {
-            sign = s;
-        } else if sign != s {
+
+        let mut min_b = f64::MAX;
+        let mut max_b = f64::MIN;
+        for p in b.iter() {
+            let proj = p.dot(*axis);
+            if proj < min_b {
+                min_b = proj;
+            }
+            if proj > max_b {
+                max_b = proj;
+            }
+        }
+
+        // Check for separation
+        if max_a < min_b || max_b < min_a {
             return false;
         }
     }
+
     true
+}
+
+/// Check if the rotated rectangle overlaps the wall's body.
+fn rect_overlaps_wall(corners: &[Vec2; 4], wall: &Wall) -> bool {
+    let wall_rect = wall_corners(wall);
+    rects_intersect(corners, &wall_rect)
 }
 
 /// Find the nearest wall face to a point `at`, considering only walls on `level`.
@@ -306,30 +347,41 @@ pub fn drop_object(model: &ArchModel, level: usize, size: [f64; 2], at: Vec2, ro
 
         // If we backed onto this wall, we allow touching (tolerance 1e-6)
         if against == Some(wall.id) {
-            // Check for deep overlap, not just touching
-            let half_thick = wall.thickness / 2.0;
-            let mut deep_overlap = false;
-            for &c in &final_corners {
-                if point_in_wall(c, wall) {
-                    // Check depth of penetration
-                    let start = wall.start;
-                    let end = wall.end;
-                    let dir = end - start;
-                    let len = dir.len();
-                    if len > 1e-6 {
-                        let unit_dir = dir / len;
-                        let t = (c - start).dot(unit_dir).clamp(0.0, len);
-                        let closest = start + unit_dir * t;
-                        let dist = (c - closest).len();
-                        if dist < half_thick - 1e-6 {
-                            deep_overlap = true;
-                            break;
+            // Check for deep overlap, not just touching.
+            // We use SAT to check intersection. If they intersect, we check if the
+            // intersection is significant (more than just touching).
+            // Since SAT returns true for touching, we can shrink the object slightly
+            // or check penetration depth.
+            // Simpler approach: if SAT says they intersect, check if any corner of the
+            // object is strictly inside the wall (distance to centerline < half_thick - eps).
+
+            let wall_rect = wall_corners(wall);
+            if rects_intersect(&final_corners, &wall_rect) {
+                // Check for strict interior penetration
+                let half_thick = wall.thickness / 2.0;
+                let mut deep_overlap = false;
+                for &c in &final_corners {
+                    if point_in_wall(c, wall) {
+                        // Check depth of penetration
+                        let start = wall.start;
+                        let end = wall.end;
+                        let dir = end - start;
+                        let len = dir.len();
+                        if len > 1e-6 {
+                            let unit_dir = dir / len;
+                            let t = (c - start).dot(unit_dir).clamp(0.0, len);
+                            let closest = start + unit_dir * t;
+                            let dist = (c - closest).len();
+                            if dist < half_thick - 1e-6 {
+                                deep_overlap = true;
+                                break;
+                            }
                         }
                     }
                 }
-            }
-            if deep_overlap {
-                return Err(DropRefusal::InsideWall(wall.id));
+                if deep_overlap {
+                    return Err(DropRefusal::InsideWall(wall.id));
+                }
             }
         } else {
             if rect_overlaps_wall(&final_corners, wall) {
