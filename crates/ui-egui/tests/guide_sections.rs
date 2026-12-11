@@ -78,8 +78,8 @@ fn kind_of(step: &Value) -> Result<&'static str, String> {
     }
     // A boolean value is a modifier (e.g. `click: true` on a `see` step), not a step kind.
     // Prefer a non-boolean value as the kind; if all are boolean, take the first.
-    let kind = all.iter().find(|k| !map.get(*k).map_or(false, Value::is_bool)).copied().unwrap_or(all[0]);
-    let others: Vec<&str> = all.iter().filter(|k| **k != kind && !map.get(*k).map_or(false, Value::is_bool)).copied().collect();
+    let kind = all.iter().copied().find(|k| !map.get(k).map_or(false, Value::is_boolean)).unwrap_or(all[0]);
+    let others: Vec<&str> = all.iter().copied().filter(|k| k != kind && !map.get(k).map_or(false, Value::is_boolean)).collect();
     if let Some(other) = others.first() {
         return Err(format!("a step has one kind, this has {kind:?} and {other:?}: {step}"));
     }
