@@ -75,6 +75,14 @@ const STRIP_PAD: f32 = 8.0;
 const STRIP_PAD_Y: f32 = 2.0;
 /// The gap between keywords in the options strip.
 const STRIP_GAP: f32 = 12.0;
+/// The bar's height.
+const BAR_H: f32 = 24.0;
+/// The room under the bar.
+const BAR_MARGIN: f32 = 10.0;
+/// The docked bar's margin at its sides.
+const DOCK_SIDE: f32 = 8.0;
+/// The room above the docked bar and what stacks on it.
+const DOCK_GAP: f32 = 4.0;
 
 /// The Dynamic Input frame for the prompt on screen, or `None` when the value boxes are not live
 /// (Dynamic Input off, no point prompt, a prompt asking for a scale factor, which shows its own
@@ -614,9 +622,60 @@ pub fn submit(app: &mut CadApp) {
     app.cmdline_or(&text, completion.as_deref());
 }
 
-fn visible_lines(app: &CadApp, canvas: Rect, bar: Rect) -> usize {
-    let top = strip_rect(app, canvas, bar).map_or(bar.top(), |r| r.top());
-    let available = ((top - canvas.top() - 8.0).max(0.0) / LINE_H) as usize;
+/// Where the command line is drawn in this frame.
+#[derive(Clone, Copy)]
+struct Place {
+    bar: Rect,
+    /// The area the history window and the AutoComplete list may open over.
+    area: Rect,
+    /// What the bar, the options strip and the history lines are drawn in.
+    clip: Rect,
+    /// The highest the inline history lines may reach.
+    lines_top: f32,
+    /// In its own strip under the plan, not floating over the drawing.
+    docked: bool,
+}
+
+impl Place {
+    /// Floating over the bottom-centre of `canvas`.
+    fn floating(canvas: Rect) -> Self {
+        let w = (canvas.width() * 0.48).clamp(360.0, 760.0).min((canvas.width() - 8.0).max(0.0));
+        let bar = Rect::from_min_size(pos2(canvas.center().x - w / 2.0, canvas.bottom() - BAR_H - BAR_MARGIN), vec2(w, BAR_H));
+        Place { bar, area: canvas, clip: canvas, lines_top: canvas.top() + 8.0, docked: false }
+    }
+
+    /// In `strip`, which is at the bottom of the drawing area `area`.
+    fn docked(area: Rect, strip: Rect) -> Self {
+        let size = vec2(docked_bar_width(strip.width()), BAR_H);
+        let bar = Rect::from_min_size(pos2(strip.left() + DOCK_SIDE, strip.bottom() - BAR_H - BAR_MARGIN), size);
+        Place { bar, area, clip: strip, lines_top: strip.top() + DOCK_GAP, docked: true }
+    }
+}
+
+/// The bar's width in a command strip `strip_width` wide.
+fn docked_bar_width(strip_width: f32) -> f32 {
+    (strip_width - 2.0 * DOCK_SIDE).max(0.0)
+}
+
+/// Note which of the prompt's keywords go to the options strip in a command strip at the bottom
+/// of `panel`, so that [`docked_height`] counts their rows.
+pub(crate) fn measure_docked(app: &mut CadApp, ui: &egui::Ui, panel: Rect) {
+    measure(app, ui, Place::docked(panel, panel).bar);
+}
+
+/// The height of a command strip `width` wide: the bar and its margin, the rows of the options
+/// strip and the inline history lines.
+pub(crate) fn docked_height(app: &CadApp, width: f32) -> f32 {
+    let bar = Rect::from_min_size(Pos2::ZERO, vec2(docked_bar_width(width), BAR_H));
+    let rows = strip_rows(app, bar) as f32;
+    let lines = if app.cmd.expanded { 0 } else { app.ui.history_lines.min(MAX_LINES).min(app.session.log.len()) };
+    let history = if lines > 0 { LINE_H * lines as f32 + 6.0 } else { 0.0 };
+    BAR_MARGIN + BAR_H + DOCK_GAP + STRIP_ROW_H * rows + history
+}
+
+fn visible_lines(app: &CadApp, place: &Place) -> usize {
+    let top = strip_rect(app, place.area, place.bar).map_or(place.bar.top(), |r| r.top());
+    let available = ((top - place.lines_top).max(0.0) / LINE_H) as usize;
     app.ui.history_lines.min(MAX_LINES).min(available)
 }
 
@@ -741,23 +800,36 @@ fn options_strip(app: &mut CadApp, ui: &mut egui::Ui, p: &egui::Painter, strip: 
 
 /// Draw the floating command bar and its history over the bottom-centre of `canvas`; the bar is 48 % of the canvas width, clamped to 360–760 points and never wider than the canvas minus 8 points.
 pub fn show(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect) {
+    draw(app, ui, Place::floating(canvas));
+}
+
+/// Draw the command line in `strip`, its own area under the plan at the bottom of the drawing
+/// area: the same bar and widgets as [`show`], the bar spanning the strip's width.
+pub fn show_docked(app: &mut CadApp, ui: &mut egui::Ui, strip: Rect) {
+    let area = Rect::from_min_max(pos2(strip.left(), ui.max_rect().top().min(strip.top())), strip.max);
+    ui.painter_at(strip).rect_filled(strip, 0.0, Tokens::get().panel);
+    draw(app, ui, Place::docked(area, strip));
+}
+
+/// The command line's drawing and widgets, laid out as `place` says.
+fn draw(app: &mut CadApp, ui: &mut egui::Ui, place: Place) {
     app.cmd.shown = None;
     app.cmd.keyword_rects.clear();
     let t = Tokens::get();
-    let w = (canvas.width() * 0.48).clamp(360.0, 760.0).min((canvas.width() - 8.0).max(0.0));
-    let h = 24.0;
-    let bar = Rect::from_min_size(pos2(canvas.center().x - w / 2.0, canvas.bottom() - h - 10.0), vec2(w, h));
-    let p = ui.painter_at(canvas);
+    let Place { bar, area, clip, .. } = place;
+    let (w, h) = (bar.width(), bar.height());
+    let p = ui.painter_at(clip);
     measure(app, ui, bar);
-    history(app, ui, canvas, bar);
+    history(app, ui, &place);
     // After `history`, which can open or close the window, or change the prompt.
     measure(app, ui, bar);
-    let z = zones(app, canvas, bar);
-    app.cmd.shown = Some([z.lines, z.window].into_iter().flatten().fold(z.all, Rect::union));
+    let z = zones(app, &place);
+    let used = [z.lines, z.window].into_iter().flatten().fold(z.all, Rect::union);
+    app.cmd.shown = Some(if place.docked && !app.cmd.expanded { used.intersect(clip) } else { used });
     // History lines above the bar (the expanded window replaces them).
-    let n = if app.cmd.expanded { 0 } else { visible_lines(app, canvas, bar) };
+    let n = if app.cmd.expanded { 0 } else { visible_lines(app, &place) };
     let lines: Vec<String> = app.session.log.iter().rev().take(n).rev().cloned().collect();
-    let strip = strip_rect(app, canvas, bar);
+    let strip = strip_rect(app, area, bar);
     let base = strip.map_or(bar.top(), |r| r.top());
     if !lines.is_empty() {
         let lh = 16.0;
@@ -776,7 +848,7 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect) {
     let font = crate::theme::body();
     // With the keywords in the strip, nothing on the bar row runs past the bar.
     let row = Rect::from_min_max(bar.min, pos2(bar.right() - TEXT_RIGHT, bar.bottom()));
-    let bar_p = if strip.is_some() { p.with_clip_rect(row.intersect(canvas)) } else { p.clone() };
+    let bar_p = if strip.is_some() { p.with_clip_rect(row.intersect(clip)) } else { p.clone() };
     if let Some(strip) = strip {
         options_strip(app, ui, &p, strip);
     }
@@ -880,6 +952,8 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect) {
     if !app.session.prompting() {
         let sug = suggestions_in(&app.session, &app.cmd.buffer);
         if !sug.is_empty() {
+            // The list opens upward, over the plan when docked.
+            let p = ui.painter_at(area);
             let rh = 20.0;
             let lr = Rect::from_min_size(
                 pos2(
@@ -928,8 +1002,9 @@ struct Zones {
     all: Rect,
 }
 
-fn zones(app: &CadApp, canvas: Rect, bar: Rect) -> Zones {
-    let n = if app.cmd.expanded { 0 } else { visible_lines(app, canvas, bar).min(app.session.log.len()) };
+fn zones(app: &CadApp, place: &Place) -> Zones {
+    let Place { bar, area: canvas, .. } = *place;
+    let n = if app.cmd.expanded { 0 } else { visible_lines(app, place).min(app.session.log.len()) };
     // The options strip sits on the bar; the history goes above it.
     let strip = strip_rect(app, canvas, bar);
     let base = strip.map_or(bar.top(), |r| r.top());
@@ -963,9 +1038,14 @@ fn zones(app: &CadApp, canvas: Rect, bar: Rect) -> Zones {
 /// off the drawing (the keywords and AutoComplete rows sit on top of it). Clicking the history
 /// lines or the chevron opens/closes the history window (`ui.toggle.history`, also F2); dragging
 /// the top edge sets how many lines show (`ui.cmdline.lines`).
-fn history(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect, bar: Rect) {
-    let z = zones(app, canvas, bar);
-    let resp = ui.interact(z.all, ui.scope_id().with("cmdline"), Sense::click_and_drag());
+fn history(app: &mut CadApp, ui: &mut egui::Ui, place: &Place) {
+    let z = zones(app, place);
+    // A docked command line keeps off the plan unless its window or list is open over it.
+    let popup = app.cmd.expanded || (!app.session.prompting() && !suggestions_in(&app.session, &app.cmd.buffer).is_empty());
+    // Starting under the strip's top edge: the plan's own bottom edge is the plan's.
+    let below_plan = Rect::from_min_max(place.clip.min + vec2(0.0, 1.0), place.clip.max);
+    let all = if place.docked && !popup { z.all.intersect(below_plan) } else { z.all };
+    let resp = ui.interact(all, ui.scope_id().with("cmdline"), Sense::click_and_drag());
     let at = resp.hover_pos().or(resp.interact_pointer_pos());
     let on_grip = |p: Pos2| z.grip.contains(p) && z.window.is_none();
     let on_toggle = |p: Pos2| z.chevron.contains(p) || z.lines.is_some_and(|r| r.contains(p));
@@ -978,7 +1058,7 @@ fn history(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect, bar: Rect) {
         && let Some(o) = ui.input(|i| i.pointer.press_origin())
         && on_grip(o)
     {
-        app.cmd.resize_from = Some((o.y, visible_lines(app, canvas, bar)));
+        app.cmd.resize_from = Some((o.y, visible_lines(app, place)));
     }
     if let Some((y0, n0)) = app.cmd.resize_from {
         if let (true, Some(p)) = (resp.dragged(), resp.interact_pointer_pos()) {
@@ -994,7 +1074,7 @@ fn history(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect, bar: Rect) {
         let _ = app.run("ui.toggle.history", serde_json::json!({}));
     }
     crate::shortcut_menus::attach(app, &resp, crate::shortcut_menus::command_line_entries);
-    if let Some(r) = zones(app, canvas, bar).window {
+    if let Some(r) = zones(app, place).window {
         history_window(app, ui, r);
     }
 }
@@ -1036,10 +1116,9 @@ mod tests {
             app.session.echo(format!("line {i}"));
         }
         let canvas = Rect::from_min_size(Pos2::ZERO, vec2(300.0, 180.0));
-        let w = (canvas.width() * 0.48).clamp(360.0, 760.0).min((canvas.width() - 8.0).max(0.0));
-        let bar = Rect::from_min_size(pos2(canvas.center().x - w / 2.0, canvas.bottom() - 34.0), vec2(w, 24.0));
-        let z = zones(&app, canvas, bar);
-        assert!(canvas.contains_rect(bar));
+        let place = Place::floating(canvas);
+        let z = zones(&app, &place);
+        assert!(canvas.contains_rect(place.bar));
         assert!(canvas.contains_rect(z.chevron));
         assert!(z.lines.is_some_and(|r| canvas.contains_rect(r)));
         assert!(canvas.contains_rect(z.grip));
@@ -1158,9 +1237,7 @@ mod tests {
         frame(&mut app, &ctx, Vec::new());
         frame(&mut app, &ctx, Vec::new());
         let canvas = app.canvas.rect.unwrap_or(Rect::NOTHING);
-        let w = (canvas.width() * 0.48).clamp(360.0, 760.0).min((canvas.width() - 8.0).max(0.0));
-        let bar = Rect::from_min_size(pos2(canvas.center().x - w / 2.0, canvas.bottom() - 34.0), vec2(w, 24.0));
-        let z = zones(&app, canvas, bar);
+        let z = zones(&app, &Place::floating(canvas));
         let Some(lines) = z.lines else { panic!("three history lines show by default") };
         // A click on the history lines opens the history window, and doesn't start a selection.
         for (at, pressed) in [(lines.center(), true), (lines.center(), false)] {
@@ -2012,7 +2089,10 @@ mod options_strip_tests {
     #[test]
     fn every_keyword_widget_is_inside_the_command_line_at_360_points() {
         for command in ["sun", "look", "fixture", "cabinet"] {
-            let h = running(command);
+            let mut h = running(command);
+            // The docked bar spans the plan's width, so a narrower window narrows it.
+            h.set_size(vec2(SIZE.x - 266.0, SIZE.y));
+            h.run_steps(3);
             let app = h.state();
             assert!((bar(app).width() - 360.0).abs() < 1.0, "{:?}", bar(app));
             let window = Rect::from_min_size(Pos2::ZERO, SIZE).expand(0.5);
@@ -2052,7 +2132,7 @@ mod options_strip_tests {
         let bar = bar(app);
         let canvas = app.canvas.rect.unwrap_or(Rect::NOTHING);
         let strip = strip_rect(app, canvas, bar).unwrap_or(Rect::NOTHING);
-        assert!(strip.is_positive() && zones(app, canvas, bar).all.contains_rect(strip), "{strip:?}");
+        assert!(strip.is_positive() && app.cmd.shown.is_some_and(|s| s.contains_rect(strip)), "{strip:?}");
         // The strip's padding, beside every keyword.
         let at = pos2(strip.left() + 3.0, strip.center().y);
         assert!(app.cmd.keyword_rects.iter().all(|(_, r)| !r.contains(at)));
@@ -2085,5 +2165,110 @@ mod options_strip_tests {
         }
         assert!(at.last().is_some_and(|(row, _)| *row > 0));
         assert!(keyword_layout(&[], row_width).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod docked_tests {
+    use super::*;
+    use egui_kittest::Harness;
+
+    const SIZE: egui::Vec2 = vec2(1600.0, 900.0);
+
+    /// A first run in Home Design with a new plan, drawn.
+    fn home() -> Harness<'static, CadApp> {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.start_first_run();
+        assert!(app.run("home.new", serde_json::json!({})).is_ok());
+        let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(SIZE).build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            },
+            app,
+        );
+        h.run_steps(4);
+        h
+    }
+
+    fn canvas(app: &CadApp) -> Rect {
+        app.canvas.rect.unwrap_or(Rect::NOTHING)
+    }
+
+    fn bar(app: &CadApp) -> Rect {
+        app.cmd.ime_rect.map_or(Rect::NOTHING, |(bar, _)| bar)
+    }
+
+    fn click(h: &mut Harness<'static, CadApp>, at: Pos2) {
+        h.hover_at(at);
+        h.run_steps(1);
+        h.drag_at(at);
+        h.run_steps(1);
+        h.drop_at(at);
+        h.run_steps(2);
+    }
+
+    #[test]
+    fn in_home_design_the_plan_ends_above_the_command_line() {
+        let h = home();
+        let app = h.state();
+        let (canvas, bar) = (canvas(app), bar(app));
+        let shown = app.cmd.shown.unwrap_or(Rect::NOTHING);
+        assert!(canvas.is_positive() && shown.is_positive(), "{canvas:?} {shown:?}");
+        assert!(canvas.bottom() <= shown.top() && canvas.bottom() < bar.top(), "{canvas:?} over {shown:?}");
+        assert!((bar.left() - canvas.left() - 8.0).abs() < 0.5 && (canvas.right() - bar.right() - 8.0).abs() < 0.5, "{canvas:?} {bar:?}");
+        assert!((app.session.viewport_px.1 - f64::from(canvas.height())).abs() < 0.5);
+    }
+
+    #[test]
+    fn a_click_just_above_the_plan_bottom_reaches_the_wall_tool() {
+        let mut h = home();
+        let canvas = canvas(h.state());
+        let first = pos2(canvas.center().x, canvas.bottom() - 20.0);
+        click(&mut h, first);
+        click(&mut h, first + vec2(100.0, 0.0));
+        let arch = h.state_mut().run("arch.inspect", serde_json::json!({ "walls": true })).unwrap_or_default();
+        assert_eq!(arch["walls"].as_array().map(Vec::len), Some(1), "{arch}");
+    }
+
+    #[test]
+    fn the_canvas_rect_never_overlaps_the_command_line_while_a_long_prompt_runs() {
+        let mut h = home();
+        // The world point under a fixed screen point: the drawing stays put as the strip resizes.
+        let under = |app: &CadApp| app.canvas.xf.map(|xf| xf.to_world(pos2(400.0, 300.0)));
+        let before = under(h.state());
+        for command in ["", "look", "sun", "fixture", "cabinet"] {
+            h.state_mut().session.cancel();
+            if !command.is_empty() {
+                h.state_mut().start(command);
+            }
+            h.run_steps(4);
+            let app = h.state();
+            let canvas = canvas(app);
+            let shown = app.cmd.shown.unwrap_or(Rect::NOTHING);
+            assert!(canvas.bottom() <= shown.top(), "{command}: {canvas:?} over {shown:?}");
+            assert!(app.cmd.keyword_rects.iter().all(|(_, r)| r.top() >= canvas.bottom()), "{command}: {:?}", app.cmd.keyword_rects);
+            let panel = bar(app).bottom() + BAR_MARGIN - canvas.top();
+            assert!(canvas.height() >= 0.75 * panel, "{command}: {} of {panel}", canvas.height());
+            assert!(under(app).zip(before).is_some_and(|(a, b)| a.dist(b) < 1e-3), "{command}: the drawing moved");
+        }
+    }
+
+    #[test]
+    fn drafting_keeps_the_floating_command_line() {
+        let mut h = home();
+        assert!(h.state_mut().run("workspace", serde_json::json!({ "name": "Drafting" })).is_ok());
+        h.run_steps(4);
+        let app = h.state();
+        let canvas = canvas(app);
+        // The bar floats inside the canvas, which reaches under it to the panel's bottom.
+        assert_eq!(bar(app), Place::floating(canvas).bar);
+        assert!(canvas.contains_rect(bar(app)), "{canvas:?} {:?}", bar(app));
+    }
+
+    #[test]
+    fn the_command_bar_stays_under_the_window_point_500_845() {
+        let h = home();
+        assert!(bar(h.state()).contains(pos2(500.0, 845.0)), "{:?}", bar(h.state()));
     }
 }
