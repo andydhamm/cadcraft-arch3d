@@ -105,6 +105,8 @@ struct Rx {
     /// they are read).
     records_done: usize,
     records_total: usize,
+    /// Handles of architecture proxy entities found while reading.
+    arch_proxies: HashSet<Handle>,
 }
 
 // Tests: cancel the read once this many records have been read, as a person pressing Cancel

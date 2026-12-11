@@ -1067,6 +1067,15 @@ mod tests {
         assert_eq!(after.contains(InstanceFlags::VALIDATION_INDIRECT_CALL), asked, "{before:?} -> {after:?}");
         assert_eq!(after - InstanceFlags::VALIDATION_INDIRECT_CALL, before - InstanceFlags::VALIDATION_INDIRECT_CALL);
     }
+
+    #[test]
+    fn desktop_installs_library_readers() {
+        install_io();
+        assert!(cadcraft_engine::library::library_io().is_some());
+        let mut s = Session::new();
+        let r = s.execute("library", &serde_json::json!({})).expect("library lists");
+        assert!(r.to_string().contains("sample"), "sample items listed: {r}");
+    }
 }
 
 #[cfg(test)]
