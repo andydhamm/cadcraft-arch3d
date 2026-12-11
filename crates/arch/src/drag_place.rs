@@ -269,30 +269,16 @@ pub fn drop_object(model: &ArchModel, level: usize, size: [f64; 2], at: Vec2, ro
 
         if overlaps || dist <= BACK_SNAP {
             // Snap logic:
-            // 1. Rotation: Back (local -Y) parallel to face, facing away.
+            // 1. Rotation: Back (local -Y) parallel to face, facing the wall (back normal = -face_normal).
             //    Face normal points away from wall.
-            //    Local -Y vector rotated by R should equal Face Normal.
+            //    We want local -Y to align with -face_normal.
             //    Local -Y is (0, -1).
-            //    Rotated -Y: (sin(R), -cos(R)) if R is CCW?
-            //    Let's check:
-            //    R=0: (0, -1).
-            //    R=90: (1, 0).
-            //    We want (sin(R), -cos(R)) == face_normal.
-            //    So sin(R) = face_normal.x, -cos(R) = face_normal.y => cos(R) = -face_normal.y.
-            //    R = atan2(face_normal.x, -face_normal.y).
-
-            let target_rot_rad = face_normal.x.atan2(-face_normal.y);
+            //    We want rotated local -Y to be (-face_normal.x, -face_normal.y).
+            //    Rotation R maps (0, -1) to (-nx, -ny).
+            //    (sin(R), -cos(R)) = (-nx, -ny) => sin(R) = -nx, cos(R) = ny.
+            //    R = atan2(-nx, ny).
+            let target_rot_rad = (-face_normal.x).atan2(face_normal.y);
             let target_rot_deg = target_rot_rad.to_degrees();
-
-            // Snap angle to 15 degrees? The prompt says "rotated so its back is parallel...".
-            // It doesn't explicitly say to snap the angle to 15 degrees here, but `snap_angle` is provided.
-            // Usually "back to wall" implies exact alignment.
-            // However, the prompt says "return the object rotated so its back is parallel...".
-            // It does not say "snap the rotation".
-            // But `snap_angle` is a required public function.
-            // Let's assume exact alignment for the back-to-wall rule,
-            // but maybe the caller uses snap_angle for free rotation.
-            // I will use exact alignment for the back-to-wall snap.
 
             final_rot = target_rot_deg;
             if final_rot < 0.0 {
@@ -301,40 +287,16 @@ pub fn drop_object(model: &ArchModel, level: usize, size: [f64; 2], at: Vec2, ro
 
             // 2. Position: Move along face normal so back lies on the face.
             //    The back is the local -Y edge.
-            //    In local coords, back center is (0, -depth/2).
-            //    We want the world position of the back center to be on the face line.
-            //    Actually, we want the *rectangle* to touch the face.
-            //    The object is rotated. The "back" is the edge.
-            //    We want to translate the object along `face_normal` until the back edge touches the face.
+            //    With the rotation above, local -Y aligns with -face_normal.
+            //    So the vector from center to back center is -face_normal * (depth/2).
+            //    back_center = final_at - face_normal * (size[1] / 2.0).
+            //    We want back_center to lie on the face plane defined by face_point and face_normal.
+            //    Actually, since the back is parallel to the face, we just need the center to be
+            //    at distance depth/2 from the face, on the side of the normal.
+            //    center = face_point + face_normal * (size[1] / 2.0).
+            //    This keeps the position along the wall (face_point has the same projection as at).
 
-            // Current corners with new rotation
-            let new_corners = rect_corners(final_at, size, final_rot);
-
-            // Find the point on the object that is furthest in the direction of -face_normal (the back)
-            // Or simpler: The distance from the center to the back edge along the normal.
-            // Since the back is parallel to the face, the distance from center to back edge
-            // projected onto the normal is depth/2.
-            // Wait, the back is local -Y. The normal is aligned with local -Y (after rotation).
-            // So the distance from center to the back edge is exactly size[1] / 2.0.
-
-            // We want the back edge to lie on the face.
-            // The face is at `face_point`.
-            // The current back edge center is at `final_at + rotated_local_back_center`.
-            // rotated_local_back_center = (0, -size[1]/2) rotated by final_rot.
-            // Since final_rot aligns local -Y with face_normal,
-            // rotated_local_back_center = face_normal * (size[1] / 2.0).
-
-            // Current back center = final_at + face_normal * (size[1] / 2.0).
-            // We want Current back center to be on the face plane.
-            // The face plane passes through `face_point` with normal `face_normal`.
-            // Distance from Current back center to face plane:
-            // d = (Current back center - face_point).dot(face_normal)
-            // We want to move `final_at` by `-d * face_normal`.
-
-            let back_center = final_at + face_normal * (size[1] / 2.0);
-            let dist_to_face_plane = (back_center - face_point).dot(face_normal);
-
-            final_at = final_at - face_normal * dist_to_face_plane;
+            final_at = face_point + face_normal * (size[1] / 2.0);
             against = Some(wall_id);
         }
     }
