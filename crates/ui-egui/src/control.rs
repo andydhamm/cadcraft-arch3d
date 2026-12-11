@@ -6,6 +6,7 @@
 //! - `cmdline.script {text}`: run a multi-line script (spaces separate inputs, as in .scr files)
 //! - `cmdline.key {key}`: Enter / Escape at the command line
 //! - `cmdline.state`: current prompt, keywords, history tail
+//! - `view3d.see {target}`: whether a click at the target's projected centre strikes it in the 3D panel
 //! - `engine.commands`: every command with menu path, aliases, params and enablement
 //! - `drawing.inspect {entities?, limit?}`: drawing summary and entities (verifies agent work)
 //! - `ui.inspect`: UI state, canvas rect, view, performance
@@ -222,6 +223,7 @@ const METHODS: &[(&str, &str, &str)] = &[
     ("cmdline.script", "{text}", "Run a multi-line script, like a .scr file."),
     ("cmdline.key", "{key: \"enter\"|\"escape\"}", "Press Enter or Escape at the command line."),
     ("cmdline.state", "", "Current prompt, keywords, accepted input kinds, history tail, command line rect and keyword widget rects."),
+    ("view3d.see", "{target}", "Whether a click at a surface's or object's projected centre strikes it in the 3D panel; reads only."),
     ("engine.execute", "{command, params}", "Run any command with JSON parameters. Never opens a dialog."),
     ("engine.commands", "", "Every command: id, label, menu path, shortcut, aliases, params doc, enabled."),
     ("drawing.inspect", "{entities?, limit?}", "Drawing summary and entities with handles and geometry."),
@@ -419,6 +421,10 @@ fn handle_request(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -
             ok(st)
         }
         "cmdline.state" => ok(cmdline_state(app)),
+        "view3d.see" => {
+            let Some(target) = s("target") else { return err("missing `target`") };
+            wrap(crate::view3d_see::see(app, target))
+        }
         "engine.commands" => ok(all_commands(app)),
         "drawing.inspect" | "document.inspect" => wrap(app.session.execute("drawing.inspect", p).map_err(|e| e.to_string())),
         "ui.inspect" => ok(inspect(app, ctx)),
