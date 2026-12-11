@@ -728,4 +728,38 @@ mod tests {
         assert_eq!(d.arch.rooms.len(), 1);
         assert_eq!(d.arch.rooms[0].room_type, RoomType::Deck);
     }
+
+    #[test]
+    fn deck_tool_enter_with_two_points_does_not_close() {
+        let mut s = new_session();
+        s.start("deck").unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 13.2))).unwrap();
+        s.input(Input::Point(Vec2::new(14.0, 13.2))).unwrap();
+        // Enter with only 2 points should not close (need 3+).
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_some(), "Enter with 2 points should not finish the deck run");
+        // Complete the deck with two more points.
+        s.input(Input::Point(Vec2::new(14.0, 16.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 16.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none(), "Enter with 4 points should finish the deck run");
+        assert_eq!(s.doc().unwrap().arch.rooms.len(), 1);
+    }
+
+    #[test]
+    fn deck_tool_close_keyword_with_two_points_does_not_close() {
+        let mut s = new_session();
+        s.start("deck").unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 13.2))).unwrap();
+        s.input(Input::Point(Vec2::new(14.0, 13.2))).unwrap();
+        // Close with only 2 points should not close (need 3+).
+        s.input(Input::Keyword("Close".to_string())).unwrap();
+        assert!(s.running.is_some(), "Close with 2 points should not finish the deck run");
+        // Complete the deck.
+        s.input(Input::Point(Vec2::new(14.0, 16.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 16.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none(), "Enter should finish the deck run");
+        assert_eq!(s.doc().unwrap().arch.rooms.len(), 1);
+    }
 }
