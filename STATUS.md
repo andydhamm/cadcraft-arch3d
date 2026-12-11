@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-11 18:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 18:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 27: Phase 27**
 
@@ -48,6 +48,7 @@ Updated 2026-12-11 18:00 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 11 18:04 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
 | Dec 11 17:44 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
 | Dec 11 17:19 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
 | Dec 11 16:34 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
@@ -59,7 +60,6 @@ Updated 2026-12-11 18:00 UTC. This page and the card in the README are regenerat
 | Dec 11 13:14 | `harden-p26-guide-text-rule` | refused | 16,224 pass | tturbo-mac |
 | Dec 11 12:38 | `harden-p26-guide-text-rule` | refused | 16,224 pass | tturbo-mac |
 | Dec 11 10:43 | `harden-p26-guide-09-ceilings` | merged | 16,209 pass | bonsai-a |
-| Dec 11 10:19 | `p26-guide-text-rule` | merged | 16,197 pass | claude-sonnet-d |
 
 ## Seats active in the last hour
 
@@ -78,5 +78,5 @@ Updated 2026-12-11 18:00 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 159 |
 | mai-flash-b | mai-code-1.1-flash | idle | 117 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 196 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1479 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1479 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 902 |
