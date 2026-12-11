@@ -93,12 +93,13 @@ fn point_in_wall(p: Vec2, wall: &Wall) -> bool {
     let start = wall.start;
     let end = wall.end;
     let dir = end - start;
-    let len_sq = dir.len_sq();
-    if len_sq <= 1e-12 {
+    let len = dir.len();
+    if len <= 1e-6 {
         // Degenerate wall, treat as circle or point?
         // For simplicity, if length is near zero, check distance to start.
         return (p - start).len() <= wall.thickness / 2.0;
     }
+    let len_sq = len * len;
 
     // Project p onto line segment start-end
     let t = (p - start).dot(dir) / len_sq;
@@ -164,8 +165,11 @@ fn nearest_wall_face(model: &ArchModel, level: usize, at: Vec2) -> Option<(ArchI
     let mut best: Option<(ArchId, Vec2, Vec2, f64)> = None;
     let mut best_dist = f64::MAX;
 
+    let levels = &model.levels;
+    let current_level = levels.get(level)?;
+
     for wall in model.walls.iter() {
-        if !wall.spans_level(level) {
+        if !wall.spans_level(current_level, levels) {
             continue;
         }
         if wall.thickness <= 0.0 {
@@ -175,11 +179,10 @@ fn nearest_wall_face(model: &ArchModel, level: usize, at: Vec2) -> Option<(ArchI
         let start = wall.start;
         let end = wall.end;
         let dir = end - start;
-        let len_sq = dir.len_sq();
-        if len_sq <= 1e-12 {
+        let len = dir.len();
+        if len <= 1e-6 {
             continue;
         }
-        let len = len_sq.sqrt();
         let unit_dir = dir / len;
         let normal = Vec2::new(-unit_dir.y, unit_dir.x); // Left normal
 
@@ -328,8 +331,11 @@ pub fn drop_object(model: &ArchModel, level: usize, size: [f64; 2], at: Vec2, ro
 
     // Final overlap check
     let final_corners = rect_corners(final_at, size, final_rot);
+    let levels = &model.levels;
+    let current_level = levels.get(level)?;
+
     for wall in model.walls.iter() {
-        if !wall.spans_level(level) {
+        if !wall.spans_level(current_level, levels) {
             continue;
         }
         if wall.thickness <= 0.0 {
@@ -348,9 +354,8 @@ pub fn drop_object(model: &ArchModel, level: usize, size: [f64; 2], at: Vec2, ro
                     let start = wall.start;
                     let end = wall.end;
                     let dir = end - start;
-                    let len_sq = dir.len_sq();
-                    if len_sq > 1e-12 {
-                        let len = len_sq.sqrt();
+                    let len = dir.len();
+                    if len > 1e-6 {
                         let unit_dir = dir / len;
                         let t = (c - start).dot(unit_dir).clamp(0.0, len);
                         let closest = start + unit_dir * t;
