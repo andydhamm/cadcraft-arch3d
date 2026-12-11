@@ -494,28 +494,44 @@ fn technical_outlines_a_small_cylinder() {
 fn technical_outlines_cube_edges() {
     let Some(mut r) = renderer((96, 96)) else { return };
     let s = scene(vec![cuboid("wall", [-1.5, -1.5, -1.5], [1.5, 1.5, 1.5])]);
-    let cam = Camera::Orbit(Orbit::at_origin(35.0, 25.0, 8.0, 45.0));
+    let orbit = Orbit::at_origin(35.0, 25.0, 8.0, 45.0);
+    let eye = orbit.eye();
+    let eye = [eye.x, eye.y, eye.z];
+    let cam = Camera::Orbit(orbit);
     r.render_with(&s, 1, &cam, &Light::DEFAULT, &RenderOptions { style: Style::Technical, ..Default::default() });
     let img = r.read_rgba().expect("readback");
     let lum = |p: [u8; 4]| 0.299 * f64::from(p[0]) + 0.587 * f64::from(p[1]) + 0.114 * f64::from(p[2]);
-    let bg = clear_srgb();
-    // Count dark pixels (edges) that are not the background.
-    let mut dark = 0;
-    let mut total = 0;
-    for y in 0..96 {
-        for x in 0..96 {
-            let p = px(&img, 96, x, y);
-            if !close(p, bg, 12) {
-                total += 1;
-                if lum(p) < 60.0 {
-                    dark += 1;
-                }
+    let vp = crate::camera::view_proj(&cam, 1.0);
+    // A line may land one pixel to either side of the projected edge, depending on the rasterizer.
+    let lined = |p: [f32; 3]| {
+        let clip: [f32; 4] = std::array::from_fn(|i| vp[0][i] * p[0] + vp[1][i] * p[1] + vp[2][i] * p[2] + vp[3][i]);
+        let x = ((clip[0] / clip[3] + 1.0) * 48.0) as u32;
+        let y = ((1.0 - clip[1] / clip[3]) * 48.0) as u32;
+        (y.saturating_sub(1)..=(y + 1).min(95)).any(|y| (x.saturating_sub(1)..=(x + 1).min(95)).any(|x| lum(px(&img, 96, x, y)) < 60.0))
+    };
+    let mut edges = 0;
+    for axis in 0..3 {
+        let (b, c) = ((axis + 1) % 3, (axis + 2) % 3);
+        for (sb, sc) in [(-1.5, -1.5), (-1.5, 1.5), (1.5, -1.5), (1.5, 1.5)] {
+            // An edge of a convex solid is seen when either of its two faces looks at the eye.
+            let faces_eye = |k: usize, side: f32| eye[k] * f64::from(side.signum()) > 1.5;
+            if !faces_eye(b, sb) && !faces_eye(c, sc) {
+                continue;
             }
+            edges += 1;
+            let dark = (1..20)
+                .filter(|&t| {
+                    let mut p = [0.0f32; 3];
+                    p[axis] = -1.5 + 3.0 * t as f32 / 20.0;
+                    p[b] = sb;
+                    p[c] = sc;
+                    lined(p)
+                })
+                .count();
+            assert!(dark * 10 >= 19 * 8, "the edge along axis {axis} at ({sb}, {sc}) is outlined: {dark} of 19 samples");
         }
     }
-    assert!(total > 100, "the cube is drawn: {total} non-background pixels");
-    // A significant fraction of the cube's pixels are dark edges.
-    assert!(dark * 10 >= total, "cube edges are outlined: {dark} of {total} pixels are dark");
+    assert_eq!(edges, 9, "the view shows three faces of the cube");
 }
 
 /// The fill depth bias is applied to the shadowed main-pass pipelines too: a technical render
