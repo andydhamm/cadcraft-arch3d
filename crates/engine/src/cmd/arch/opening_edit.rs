@@ -247,9 +247,20 @@ impl OpeningEditM {
         let Some(id) = self.target else {
             return Ok(Step::Continue);
         };
-        let text = match input {
-            Input::Text(text) => text,
-            Input::Enter => String::new(),
+        let typed = match input {
+            Input::Text(text) => {
+                let trimmed = text.trim().to_string();
+                if trimmed.is_empty() {
+                    return Err(EngineError::Other("Enter a whole number of bars.".to_string()));
+                }
+                if field == Field::GrilleAcross && trimmed.eq_ignore_ascii_case("none") {
+                    self.field = None;
+                    s.execute("opening.edit", &json!({"id": opening_label(id), "grille": "none"}))?;
+                    return Ok(Step::Continue);
+                }
+                trimmed
+            }
+            Input::Enter => self.value_for(s, field).unwrap_or_default(),
             Input::Keyword(k) if field == Field::GrilleAcross && k.eq_ignore_ascii_case("none") => {
                 self.field = None;
                 s.execute("opening.edit", &json!({"id": opening_label(id), "grille": "none"}))?;
@@ -258,7 +269,6 @@ impl OpeningEditM {
             Input::Cancel => return Ok(Step::Cancel),
             _ => return Ok(Step::Continue),
         };
-        let typed = if text.trim().is_empty() { self.value_for(s, field).unwrap_or_default() } else { text };
         let bars = parse_bars(&typed).ok_or_else(|| EngineError::Other("Enter a whole number of bars.".to_string()))?;
         let Field::GrilleDown(across) = field else {
             self.field = Some(Field::GrilleDown(bars));
@@ -388,7 +398,10 @@ impl Interactive for OpeningEditM {
                     "sill" => Some(Field::Sill),
                     "swing" => Some(Field::Swing),
                     "style" => Some(Field::Style),
-                    "grille" => Some(Field::GrilleAcross),
+                    "grille" => self
+                        .target
+                        .and_then(|id| s.doc().ok()?.arch.opening(id))
+                        .and_then(|o| (o.kind == OpeningKind::Window).then(|| Some(Field::GrilleAcross))),
                     _ => None,
                 };
                 if let Some(f) = field {
