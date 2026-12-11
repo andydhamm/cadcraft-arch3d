@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-11 07:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 08:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 26 of 26: No typed choices, and every picture shows its subject — 15 of 18 segments merged · 6 of 8 acceptance checks**
+**Phase 26 of 26: No typed choices, and every picture shows its subject — 16 of 19 segments merged · 6 of 8 acceptance checks**
 
-16,066 workspace tests passing at the last merge · 1778 segments merged in all · 0 of 15 seats working
+16,153 workspace tests passing at the last merge · 1779 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -36,21 +36,22 @@ Updated 2026-12-11 07:45 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | No typed choices, and every picture shows its subject | building | 6 / 8 | 10.1 h so far · expected done Dec 11 09:21–Dec 12 00:32 UTC |
+| 26 | No typed choices, and every picture shows its subject | building | 6 / 8 | 10.3 h so far · expected done Dec 11 09:33–Dec 12 00:08 UTC |
 
 ## Phase 26 segments
 
-15 merged, 1 working, 1 queued, 1 merging
+16 merged, 2 working, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p26-guide-09-ceilings` | Guide section 09 Ceilings: the tray picture is taken from a view that shows the tray | working | mai-flash-esc |
-| `upstream-sync-0295dbe04` | merge upstream upstream/main up to 0295dbe04 (39 commits) | merging | bonsai-ws5 |
+| `upstream-sync-66b0e59a6` | merge upstream upstream/main up to 66b0e59a6 (38 commits) | working | claude-sonnet-d |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 11 07:55 | `upstream-sync-0295dbe04` | merged | 16,153 pass | bonsai-ws5 |
 | Dec 11 06:35 | `upstream-sync-99e974d07` | merged | 16,066 pass | claude-sonnet-d |
 | Dec 11 06:15 | `harden-p25-tool-room-moldings` | merged | 16,066 pass | tturbo-mac2 |
 | Dec 11 06:15 | `harden-p26-keywords-wrap` | merged | 16,066 pass | bonsai-a |
@@ -62,20 +63,19 @@ Updated 2026-12-11 07:45 UTC. This page and the card in the README are regenerat
 | Dec 11 03:57 | `harden-p26-guide-23-sun` | merged | 16,009 pass | tturbo-mac2 |
 | Dec 11 03:39 | `harden-p26-guide-15-materials` | merged | 16,000 pass | bonsai-a |
 | Dec 11 03:39 | `harden-p26-guide-04-windows` | merged | 16,000 pass | tturbo-mac2 |
-| Dec 11 03:39 | `harden-p26-grille-by-numbers` | merged | 16,000 pass | bonsai-b |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1675 |
+| bonsai-a | bonsai2-27b | agent | 1676 |
 | bonsai-b | bonsai2-27b | idle | 1612 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 237 |
 | claude-sonnet-b | sonnet | idle | 236 |
 | claude-sonnet-c | sonnet | idle | 163 |
-| claude-sonnet-d | sonnet | idle | 174 |
+| claude-sonnet-d | sonnet | agent | 174 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1708 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 159 |
