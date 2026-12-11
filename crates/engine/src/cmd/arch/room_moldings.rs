@@ -798,7 +798,8 @@ mod tests {
         s.execute("roomdetect", &json!({})).unwrap();
         let rev = s.doc().unwrap().arch_revision;
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "offset": f64::NAN}]}));
+        // json! turns f64::NAN into null (JSON has no NaN), so pass a non-number to exercise the type check.
+        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "offset": "nan"}]}));
         assert!(res.is_err(), "{res:?}");
         assert_eq!(s.doc().unwrap().arch_revision, rev);
     }
