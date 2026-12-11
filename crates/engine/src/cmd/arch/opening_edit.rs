@@ -171,8 +171,16 @@ enum Field {
 const DEFAULT_BARS: u32 = 2;
 
 /// A grille count as typed: a whole number in the range `opening.edit` accepts.
+/// Mirrors the JSON path in `run_opening_edit`, which allows `1..=MAX_GRILLE_LITES`
+/// (inclusive) — the across count may be the maximum, the next stage then re-prompts.
 fn parse_bars(text: &str) -> Option<u32> {
-    text.trim().parse::<u32>().ok().filter(|n| (1..=cadcraft_doc::arch::MAX_GRILLE_LITES).contains(n))
+    text.trim()
+        .parse::<u32>()
+        .ok()?
+        .into_iter()
+        .next()
+        .filter(|n| *n > 0 && *n <= u32::from(cadcraft_doc::arch::MAX_GRILLE_LITES))
+        .map_or_else(|| None, |n| Some(n))
 }
 
 /// A style value written as a prompt keyword (`single-hung` is `Single-hung`).
@@ -1156,6 +1164,70 @@ mod tests {
         let mut s = editing(s, "Grille");
         s.input(Input::Text("none".to_string())).unwrap();
         assert_eq!(grille(&s), None, "typed `None` must clear the grille");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:", "must return to the main prompt");
+    }
+
+    /// The maximum allowed count (the cap) is accepted at the across stage and round-trips
+    /// through undo, restoring the previous grille. This pins the inclusive upper bound so
+    /// the prompt cannot silently reject a count the JSON command would accept.
+    #[test]
+    fn max_grille_count_is_accepted_at_across_and_undoes() {
+        let max = u32::from(cadcraft_doc::arch::MAX_GRILLE_LITES);
+        let mut s = with_window();
+        let before = s.doc().unwrap().arch.opening(ArchId(0)).unwrap().grille.clone();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.input(Input::Keyword("Grille".to_string())).unwrap();
+        s.input(Input::Text(max.to_string())).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Grille bars down", "the max across count must advance");
+        s.input(Input::Text("1".to_string())).unwrap();
+        let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert_eq!(opening.grille.as_ref().map(|g| g.across), Some(max), "max across count must be stored");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:", "must return to the main prompt");
+        assert_eq!(s.undo().unwrap(), Some("Edit Opening".to_string()));
+        assert_eq!(s.doc().unwrap().arch.opening(ArchId(0)).unwrap().grille, before, "undo must restore the previous (none) grille");
+    }
+
+    /// A whole number above the cap at the across stage is refused and re-prompts, and the
+    /// refusal does not clobber a pre-existing grille's `top` part (mirrors the refusal
+    /// invariant on the JSON path, which caps at the same bound).
+    #[test]
+    fn above_cap_across_count_is_refused_and_preserves_existing_grille() {
+        let cap = u32::from(cadcraft_doc::arch::MAX_GRILLE_LITES);
+        let above = cap + 1;
+        let mut s = with_window();
+        let pre = Grille { across: 3, down: 2, top_only: true, ..Default::default() };
+        s.execute("opening.edit", &json!({"id": "o0", "grille": {"across": 3, "down": 2, "part": "top"}})).unwrap();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.input(Input::Keyword("Grille".to_string())).unwrap();
+        let before = s.doc().unwrap().arch.opening(ArchId(0)).unwrap().clone();
+        s.input(Input::Text(above.to_string())).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Grille bars across", "above cap must re-prompt");
+        assert_eq!(s.doc().unwrap().arch.opening(ArchId(0)).unwrap().grille, Some(pre), "refusal must change nothing");
+        s.input(Input::Text("3".to_string())).unwrap();
+        s.input(Input::Text("2".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.opening(ArchId(0)).unwrap().grille, Some(pre), "part must survive a valid redo");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:", "must return to the main prompt");
+        assert_eq!(before, s.doc().unwrap().arch.opening(ArchId(0)).unwrap().clone(), "unchanged fields stay put");
+    }
+
+    /// The two-number flow writes `part` equal to the opening's *current* part (default
+    /// `whole`), so redoing the grille through the prompt never silently flips a `top`
+    /// grille to `whole` — the spec requires reusing the existing part, not the default.
+    #[test]
+    fn two_number_flow_keeps_existing_part_not_default() {
+        let mut s = with_window();
+        s.execute("opening.edit", &json!({"id": "o0", "grille": {"across": 4, "down": 3, "part": "top"}})).unwrap();
+        let mut s = editing(s, "Grille");
+        s.input(Input::Text("5".to_string())).unwrap();
+        s.input(Input::Text("2".to_string())).unwrap();
+        let opening = s.doc().unwrap().arch.opening(ArchId(0)).unwrap();
+        assert_eq!(
+            opening.grille.as_ref().map(|g| (g.across, g.down, g.top_only)),
+            Some((5, 2, true)),
+            "part must be preserved (top, not default whole)"
+        );
         assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:", "must return to the main prompt");
     }
 }
