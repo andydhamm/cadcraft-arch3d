@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-11 03:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 03:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: No typed choices, and every picture shows its subject — 14 of 16 segments merged · 2 of 8 acceptance checks**
 
@@ -36,7 +36,7 @@ Updated 2026-12-11 03:15 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | No typed choices, and every picture shows its subject | building | 2 / 8 | 5.6 h so far · expected done Dec 11 03:53–Dec 11 12:42 UTC |
+| 26 | No typed choices, and every picture shows its subject | building | 2 / 8 | 5.8 h so far · expected done Dec 11 04:10–Dec 11 13:23 UTC |
 
 ## Phase 26 segments
 
@@ -67,18 +67,18 @@ Updated 2026-12-11 03:15 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1655 |
-| bonsai-b | bonsai2-27b | agent | 1600 |
+| bonsai-a | bonsai2-27b | agent | 1656 |
+| bonsai-b | bonsai2-27b | agent | 1602 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 237 |
 | claude-sonnet-b | sonnet | idle | 236 |
 | claude-sonnet-c | sonnet | idle | 163 |
 | claude-sonnet-d | sonnet | idle | 172 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1689 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1691 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 159 |
 | mai-flash-b | mai-code-1.1-flash | idle | 117 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 193 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1463 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 894 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 895 |
