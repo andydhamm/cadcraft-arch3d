@@ -782,7 +782,6 @@ mod tests {
         let mut s = with_window();
         s.execute("opening.edit", &json!({"id": "o0", "grille": {"across": 5, "down": 4, "part": "top"}})).unwrap();
         s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
-        w.execute("opening.edit", &json!({"id": "o0", "grille": {"across": 5, "down": 4, "part": "top"}})).unwrap();
         s.start("opening.edit").unwrap();
         s.input(Input::Keyword("Grille".to_string())).unwrap();
         s.cmdline("None").unwrap();
