@@ -295,5 +295,5 @@ fn section_04_arch_inspect_openings_appears_twice() {
         }
     }
 
-    assert_eq!(inspect_count, 2, "expected two arch.inspect {openings: true} steps");
+    assert_eq!(inspect_count, 2, "expected two arch.inspect {{openings: true}} steps");
 }
