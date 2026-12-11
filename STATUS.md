@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-11 09:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 09:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 26 of 26: No typed choices, and every picture shows its subject — 17 of 20 segments merged · 6 of 8 acceptance checks**
 
@@ -36,16 +36,16 @@ Updated 2026-12-11 09:30 UTC. This page and the card in the README are regenerat
 | 23 | Home Design workspace | done | 9 / 9 | 30.5 h |
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
-| 26 | No typed choices, and every picture shows its subject | building | 6 / 8 | 11.8 h so far · expected done Dec 11 11:10–Dec 12 02:53 UTC |
+| 26 | No typed choices, and every picture shows its subject | building | 6 / 8 | 12.1 h so far · expected done Dec 11 11:26–Dec 12 03:25 UTC |
 
 ## Phase 26 segments
 
-17 merged, 1 escalate, 1 queued, 1 working
+17 merged, 2 escalate, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p26-guide-09-ceilings` | Guide section 09 Ceilings: the tray picture is taken from a view that shows the tray | escalate |  |
-| `upstream-sync-aed41565a` | merge upstream upstream/main up to aed41565a (21 commits) | working | bonsai-a |
+| `upstream-sync-aed41565a` | merge upstream upstream/main up to aed41565a (21 commits) | escalate |  |
 
 ## Recent merges
 
@@ -68,7 +68,7 @@ Updated 2026-12-11 09:30 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1685 |
+| bonsai-a | bonsai2-27b | idle | 1688 |
 | bonsai-b | bonsai2-27b | idle | 1612 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
