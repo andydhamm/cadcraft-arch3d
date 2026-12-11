@@ -688,7 +688,7 @@ fn keyword_layout(widths: &[f32], row_width: f32) -> Vec<(usize, f32)> {
     widths
         .iter()
         .map(|w| {
-            let w = w.max(0.0).min(row_width);
+            let w = if w.is_finite() { w.max(0.0).min(row_width) } else { 0.0 };
             if x > 0.0 && x + w > row_width {
                 row = row.saturating_add(1);
                 x = 0.0;
@@ -2165,6 +2165,44 @@ mod options_strip_tests {
         }
         assert!(at.last().is_some_and(|(row, _)| *row > 0));
         assert!(keyword_layout(&[], row_width).is_empty());
+    }
+
+    /// A bar narrower than the strip's own padding leaves zero usable width:
+    /// every keyword takes a row to itself at x = 0.
+    #[test]
+    fn keyword_layout_zero_row_width_puts_each_keyword_on_its_own_row() {
+        let at = keyword_layout(&[50.0, 60.0, 40.0], 0.0);
+        assert_eq!(at, vec![(0, 0.0), (1, 0.0), (2, 0.0)]);
+        assert_eq!(keyword_layout(&[], 0.0), vec![]);
+        assert_eq!(keyword_layout(&[0.0, 0.0], 0.0), vec![(0, 0.0), (1, 0.0)]);
+    }
+
+    /// A NaN or infinite keyword width must not corrupt the layout: it is treated
+    /// as a zero-width keyword so no position or subsequent x offset becomes
+    /// non-finite.
+    #[test]
+    fn keyword_layout_non_finite_widths_are_treated_as_zero() {
+        let at = keyword_layout(&[f32::NAN, 40.0, f32::INFINITY, 20.0], 100.0_f32);
+        assert_eq!(at.len(), 4);
+        for (row, x) in &at {
+            assert!(x.is_finite(), "non-finite x at row {row}: {x}");
+        }
+        assert_eq!(at[0], (0, 0.0));
+        assert_eq!(at[1], (0, 12.0));
+        assert_eq!(at[2], (0, 64.0));
+        assert_eq!(at[3], (0, 76.0));
+    }
+
+    /// With no prompt running, `strip_rows` reports 0 rows — even if `wrapped`
+    /// still holds keyword widths from a last-drawn frame, so a cancelled command
+    /// can't resurrect the strip.
+    #[test]
+    fn strip_rows_is_zero_without_a_running_prompt() {
+        let bar = Rect::from_min_size(Pos2::ZERO, vec2(360.0, BAR_H));
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        assert_eq!(strip_rows(&app, bar), 0);
+        app.cmd.wrapped = vec![("Base".into(), 40.0), ("Wall".into(), 30.0), ("Tall".into(), 40.0)];
+        assert_eq!(strip_rows(&app, bar), 0);
     }
 }
 
