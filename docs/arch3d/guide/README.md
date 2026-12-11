@@ -103,6 +103,15 @@ with a JSON pointer in `"at"` and one or more tests: `equals`, `len`, `minLen`, 
 7. `title`, `summary` and `reference` are filled in; the folder is `NN-words-with-dashes`.
 8. The whole guide holds at most 6 gaps.
 9. Each of the 28 planned sections has its `section.json`. The list of names is in the test file.
+10. A text step types a value: a number, a length, a name, a date, a time or coordinates. It makes no
+    choice, in setup or outside it. The test refuses a `text` step that:
+    - types JSON (an object, an array or a quoted string): a prompt asks for one value at a time;
+    - types a library id (an id in the sample catalog, or text starting `item:` or `finish:`): click
+      the item in the Library;
+    - types an object or surface id (`w0`, `room/r0/floor`): click the object;
+    - types a keyword of the running prompt, in full or as its capital letters and digits: click it
+      with a `keyword` step;
+    - is reached with no command running: a `text` step answers a prompt.
 
 A gap is allowed only for what the list under [Left out](#left-out) names. Every other job is done
 with the interface; if you find one that cannot be, report it as a fault to fix, not as a gap. Do
@@ -114,12 +123,17 @@ The Architecture tools work with the mouse:
 
 - **A click starts a tool or runs it at once.** A running tool says in the command line what to do
   next. The few tools with no click mode are named in the list below.
+- **A refused click is explained.** A tool that cannot do what a click asked says why in the command
+  line and keeps running.
+- **In Home Design the plan ends above the command line,** so a `plan` step never lands on it.
 - **Points are plan clicks.** Answer a prompt for a point with a `plan` step.
 - **Options have defaults.** After the clicks a tool requires, one `Enter` finishes it with the
   defaults. A tool that places one object per click ends its run on `Enter`. A tool that requires
   no click finishes on `Enter` straight away.
 - **A prompt keyword is clicked with a `keyword` step.** `{"keyword": "Base"}` answers
-  `[Base/Wall/Tall]`. When a keyword asks for a value, type it with a `text` step and press `Enter`.
+  `[Base/Wall/Tall]`. A long prompt shows its keywords on an options strip above the input row; the
+  strip and the row are both inside the command line. When a keyword asks for a value, type it with a
+  `text` step and press `Enter`.
 - **`Escape` cancels the tool.** What a tool already placed click by click (wall segments, outlets,
   plants) stays; undo removes it.
 - **A click in the plan selects an object**, so a job on a selection needs no command.
@@ -145,7 +159,7 @@ are keywords.
   click. After the first click: [Width/Height/Sill/Hinge/Swing].
 - **Edit Opening:** uses the selected door or window, otherwise click one; click
   [Width/Height/Sill/Swing/Style] (a window also has [Grille]), type the value, Enter; Enter again
-  ends.
+  ends. [Grille] asks for the bars across and then the bars down.
 - **Move Opening:** click the door or window, click its new place, Enter. This click mode was not
   yet merged when this list was written; without it the click is refused.
 
@@ -156,7 +170,8 @@ are keywords.
 - **Room Detect:** runs at once.
 - **Room Label:** click inside a room, then Enter to label it with its name, or type a new one.
   [Interior/Standard]
-- **Show Level:** click the level's name. With only one level it says so and ends.
+- **Show Level:** answer by clicking the level's name (a `keyword` step), not by typing its number.
+  With only one level it says so and ends.
 - **Room Moldings:** click inside a room, Enter. [Base/Crown/Chair/Profile]
 
 **Stairs and Railings**
@@ -222,7 +237,8 @@ are keywords.
 - **Section:** click both ends of the cut line, click the side to look at if you want, Enter.
 - **Camera:** click where it stands, click what it looks at, Enter. [Name/Height/Lens]
 - **3D View:** runs at once; the 3D view is already part of Home Design.
-- **Walkthrough:** no click mode; the click is refused ("invalid parameters").
+- **Walkthrough:** no click mode; the click is refused and the command line says why, without the
+  words "invalid parameters".
 - **Sheet:** Enter. [Number/Name/Size/Scale/Views]
 
 **Render**
@@ -230,10 +246,13 @@ are keywords.
 - **Render 3D:** runs at once with its defaults and writes no picture file.
 - **Render Look:** click a setting, click or type its value, Enter to end.
 - **Sun:** click [Date/Time/Now/SummerSolstice/WinterSolstice/Noon/Save], then Enter to end.
-- **Sun Study:** no click mode; the click is refused.
-- **Realism Ladder:** no click mode; the click is refused.
-- **Material Painter:** click or type a material, then click each wall face to paint, Enter to end.
-  [Component/Object/Room/Floor/Plan]
+- **Sun Study:** no click mode; the click is refused and the command line says why, without the
+  words "invalid parameters".
+- **Realism Ladder:** no click mode; the click is refused and the command line says why, without the
+  words "invalid parameters".
+- **Material Painter:** click a material in the Library's Materials category, then click outside or
+  inside a wall to paint that face, or click inside a room to paint its floor; Enter to end.
+  [Material/Component/Object/Room/Floor/Plan]
 
 ## Left out
 
