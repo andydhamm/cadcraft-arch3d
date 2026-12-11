@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-11 20:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-11 21:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 2 of 2 segments merged**
 
@@ -37,7 +37,7 @@ Updated 2026-12-11 20:45 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | planning | — | 0.3 h so far · expected done Dec 11 20:45–Dec 29 14:28 UTC |
+| 27 | The guide tells the truth | planning | — | 0.5 h so far · expected done Dec 11 21:00–Dec 29 14:43 UTC |
 | 28 | Drag to move | planned | — | — |
 
 ## Phase 27 segments
@@ -66,7 +66,7 @@ Updated 2026-12-11 20:45 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1693 |
+| bonsai-a | bonsai2-27b | agent | 1695 |
 | bonsai-b | bonsai2-27b | idle | 1612 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
