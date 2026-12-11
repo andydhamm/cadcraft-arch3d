@@ -723,4 +723,98 @@ mod tests {
         let terrain = s.doc().unwrap().arch.terrain.as_ref().unwrap();
         assert_eq!(terrain.boundary.len(), 3, "coincident interior points are deduplicated");
     }
+
+    #[test]
+    fn terrain_command_rejects_two_point_boundary() {
+        let mut s = Session::new();
+        let err = s
+            .execute(
+                "terrain",
+                &json!({
+                    "boundary": [[0.0, 0.0], [10.0, 0.0]],
+                    "points": [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]]
+                }),
+            )
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            crate::EngineError::BadParams { cmd, msg }
+                if cmd == "terrain" && msg.contains("at least 3 points")
+        ));
+        assert!(s.doc().unwrap().arch.terrain.is_none());
+    }
+
+    #[test]
+    fn terrain_tool_undo_removes_last_point() {
+        let mut s = Session::new();
+        s.start("terrain").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 10.0))).unwrap();
+        s.input(Input::Keyword("Undo".into())).unwrap();
+        // After undo, only 2 points remain, so Enter should re-prompt (too few).
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_some());
+        assert!(s.doc().unwrap().arch.terrain.is_none());
+        // Add the third point back and finish.
+        s.input(Input::Point(Vec2::new(10.0, 10.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        let terrain = s.doc().unwrap().arch.terrain.as_ref().unwrap();
+        assert_eq!(terrain.boundary.len(), 3);
+    }
+
+    #[test]
+    fn terrain_command_rejects_non_number_in_boundary() {
+        let mut s = Session::new();
+        let err = s
+            .execute(
+                "terrain",
+                &json!({
+                    "boundary": [["x", 0.0], [10.0, 0.0], [5.0, 10.0]],
+                    "points": [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [5.0, 10.0, 0.0]]
+                }),
+            )
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            crate::EngineError::BadParams { cmd, msg }
+                if cmd == "terrain" && msg.contains("boundary[0]")
+        ));
+        assert!(s.doc().unwrap().arch.terrain.is_none());
+    }
+
+    #[test]
+    fn terrain_tool_margin_rejects_too_large() {
+        let mut s = house();
+        s.start("terrain").unwrap();
+        s.input(Input::Keyword("Margin".into())).unwrap();
+        let asking = s.current_prompt().unwrap().message;
+        s.input(Input::Text("100001".into())).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, asking, "a margin over the cap asks again");
+        s.input(Input::Text("100000".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert_grown_from_building(&s, 100000.0);
+    }
+
+    #[test]
+    fn terrain_command_rejects_empty_boundary() {
+        let mut s = Session::new();
+        let err = s
+            .execute(
+                "terrain",
+                &json!({
+                    "boundary": [],
+                    "points": [[0.0, 0.0, 0.0]]
+                }),
+            )
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            crate::EngineError::BadParams { cmd, msg }
+                if cmd == "terrain" && msg.contains("at least 3 points")
+        ));
+        assert!(s.doc().unwrap().arch.terrain.is_none());
+    }
 }
