@@ -1025,9 +1025,49 @@ mod tests {
     #[test]
     fn schedule_tool_non_finite_point_rejected() {
         let mut s = tool_with_a_door();
-        let result = s.input(Input::Point(Vec2::new(f64::NAN, 5.0)));
-        assert!(result.is_err());
+        s.input(Input::Point(Vec2::new(f64::NAN, 5.0))).unwrap();
+        // Non-finite point is rejected; tool stays at prompt with no schedule placed.
+        assert!(s.current_prompt().is_some());
         assert!(s.doc().unwrap().arch.schedules.is_empty());
+    }
+
+    #[test]
+    fn schedule_with_inf_in_at_fails() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[10,0],[10,10],[0,10],[0,0]]})).unwrap();
+
+        let res = s.execute("schedule", &json!({"kind": "door", "at": [f64::INFINITY, 0.0]}));
+        assert!(res.is_err());
+
+        let res = s.execute("schedule", &json!({"kind": "door", "at": [0.0, f64::NEG_INFINITY]}));
+        assert!(res.is_err());
+    }
+
+    #[test]
+    fn schedule_tool_multiple_points_updates_location() {
+        let mut s = tool_with_a_door();
+        s.input(Input::Point(Vec2::new(20.0, 9.0))).unwrap();
+        s.input(Input::Point(Vec2::new(25.0, 8.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let schedules = &s.doc().unwrap().arch.schedules;
+        assert_eq!(schedules.len(), 1);
+        assert_eq!(schedules[0].at, [25.0, 8.0]);
+    }
+
+    #[test]
+    fn schedule_with_large_drawing() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[1000,0],[1000,1000],[0,1000],[0,0]]})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 500.0})).unwrap();
+
+        let res = s.execute("schedule", &json!({"kind": "door"})).unwrap();
+        let schedule_id = res.get("schedule").and_then(Value::as_str).unwrap();
+        let id_num = schedule_id[2..].parse::<u32>().unwrap();
+
+        let doc = s.doc().unwrap();
+        let schedule = doc.arch.schedules.iter().find(|s| s.id.0 == id_num).unwrap();
+        assert!(schedule.at[0] > 1000.0);
     }
 
     #[test]
