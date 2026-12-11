@@ -2223,6 +2223,9 @@ pub fn zoom_by_wheel(pane: &mut Pane3d, delta: f64) {
 /// With a painter armed the click runs the painter's command instead, and with a library item
 /// armed (`library.place` waiting for its point) it places the item at the struck point on the
 /// struck level; neither changes the selection. Esc over the pane disarms.
+///
+/// With no pane painter armed and the `paint.material` command running, the click gives that
+/// command the struck surface; the selection does not change.
 pub fn apply_pick(pane: &mut Pane3d, session: &mut cadcraft_engine::Session) -> Option<cadcraft_doc::Handle> {
     let placing = session.running.as_ref().is_some_and(|r| r.id == PLACE);
     if std::mem::take(&mut pane.escaped) {
@@ -2244,8 +2247,15 @@ pub fn apply_pick(pane: &mut Pane3d, session: &mut cadcraft_engine::Session) -> 
             return None;
         }
     }
+    let painting = pane.tool == PaintTool::Off && session.running.as_ref().is_some_and(|r| r.id == PAINT);
     if let Some(click) = pane.click.take() {
         let handle = click.owner.handle(click.object);
+        if painting {
+            pane.picked = None;
+            pane.missed = false;
+            painter_click(session, &click);
+            return Some(handle);
+        }
         if pane.tool != PaintTool::Off {
             pane.picked = None;
             paint_click(pane, session, &click);
@@ -2260,7 +2270,7 @@ pub fn apply_pick(pane: &mut Pane3d, session: &mut cadcraft_engine::Session) -> 
     let missed = std::mem::take(&mut pane.missed);
     let Some(h) = pane.take_picked() else {
         // A click on nothing, with no tool armed, clears the selection like a click on empty plan.
-        if missed && pane.tool == PaintTool::Off && !placing {
+        if missed && pane.tool == PaintTool::Off && !placing && !painting {
             session.set_selection(Vec::new());
         }
         return None;
@@ -2331,6 +2341,26 @@ pub(crate) fn finish_replace(app: &mut crate::CadApp, item: &str) -> bool {
 
 /// The command a library item is placed with.
 const PLACE: &str = "library.place";
+
+/// The interactive Material Painter's command.
+const PAINT: &str = "paint.material";
+
+/// Give the running `paint.material` the surface `click` struck, as its key.
+fn painter_click(session: &mut cadcraft_engine::Session, click: &Click) {
+    // Until it has a material, the painter would take the key for one.
+    if !session.current_prompt().is_some_and(|p| p.keywords.iter().any(|k| k == "Material")) {
+        session.echo("Pick a material first.");
+        return;
+    }
+    let surface = session.doc().ok().and_then(|d| surface_of(&d.arch, click.object, &click.part, &click.material, click.normal));
+    let Some(surface) = surface else {
+        session.echo("Nothing paintable there.");
+        return;
+    };
+    if let Err(e) = session.input(cadcraft_engine::Input::Text(surface.key())) {
+        session.echo(e.to_string());
+    }
+}
 
 /// The tool row above the pane: the three painters with their scope and mode.
 fn tool_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
@@ -2829,6 +2859,44 @@ mod tests {
         let n = undo(&session);
         apply_pick(&mut pane, &mut session);
         assert_eq!(undo(&session), n);
+    }
+
+    #[test]
+    fn a_3d_click_on_the_floor_paints_the_floor_while_the_painter_runs() {
+        use serde_json::json;
+        let mut app = crate::CadApp::new(Session::new(), crate::Services::default());
+        app.run("workspace", json!({"name": "Home Design"})).expect("Home Design");
+        let walls = json!({"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true});
+        app.session.execute("wall", &walls).expect("the walls");
+        app.session.execute("roomdetect", &json!({})).expect("the room");
+        let room = app.session.doc().expect("doc").arch.rooms.first().map(|r| r.id).expect("a room");
+        let floor = || Click {
+            object: room,
+            part: "floor".into(),
+            owner: cadcraft_arch3d::incremental::ObjectKind::Room,
+            material: "floor".into(),
+            normal: [0.0, 0.0, 1.0],
+            point: cadcraft_geom::Vec3::new(12.0, 9.0, 0.0),
+            level: 0.0,
+        };
+        let painted = |s: &mut Session| {
+            let v = s.execute("arch.inspect", &json!({"surfaces": true})).expect("inspect");
+            let rows = v["surfaces"].as_array().cloned().unwrap_or_default();
+            rows.iter().any(|r| r["surface"] == "room/r0/floor" && r["material"] == "finish:tile")
+        };
+        app.start("paint.material");
+        // Without a material the click is not taken for one.
+        app.pane3d.click = Some(floor());
+        apply_pick(&mut app.pane3d, &mut app.session);
+        app.session.input(cadcraft_engine::Input::Text("finish:tile".into())).expect("the material");
+        assert!(!painted(&mut app.session));
+        let selection = sel_handles(&app.session);
+        app.pane3d.click = Some(floor());
+        apply_pick(&mut app.pane3d, &mut app.session);
+        assert!(painted(&mut app.session));
+        assert_eq!(sel_handles(&app.session), selection);
+        assert!(app.pane3d.click.is_none());
+        assert!(app.session.running.as_ref().is_some_and(|r| r.id == PAINT));
     }
 
     #[test]
