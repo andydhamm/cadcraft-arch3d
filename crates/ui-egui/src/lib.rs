@@ -77,6 +77,7 @@ pub mod os_window;
 pub mod palettes;
 pub mod pane3d;
 pub mod parametric;
+mod plan_see;
 mod plan_tabs;
 pub mod plotstyles;
 pub mod quick;
