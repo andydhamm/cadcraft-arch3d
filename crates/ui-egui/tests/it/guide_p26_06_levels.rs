@@ -584,3 +584,86 @@ fn section_06_ground_floor_see_uses_plan_form() -> Result<(), String> {
     assert!(found_plan_see, "expected a 'see' step with 'in': 'plan' for a ground floor wall before the last shot");
     Ok(())
 }
+
+/// Verify that the `see` steps are correctly structured as objects with `see` and `in` keys.
+/// The spec requires `{"see": "target", "in": "plan"}`.
+#[test]
+fn section_06_see_steps_are_objects() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(see_val) = step.get("see") {
+            // The see step itself is an object like {"see": "w4", "in": "plan"}
+            // So step["see"] is the object containing the target and the view.
+            if let Some(obj) = see_val.as_object() {
+                if !obj.contains_key("see") {
+                    return Err(format!("step {i}: 'see' object missing 'see' key: {see_val}"));
+                }
+                if !obj.contains_key("in") {
+                    return Err(format!("step {i}: 'see' object missing 'in' key: {see_val}"));
+                }
+            } else {
+                return Err(format!("step {i}: 'see' value is not an object: {see_val}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that every shot step is immediately preceded by a proof step (see, expect, inspect, scroll).
+/// This is a stricter check than `section_06_shots_follow_proofs` which allows gaps if they are proof steps.
+/// This test ensures no non-proof steps (like label, plan, key) intervene between the last proof and the shot.
+#[test]
+fn section_06_shots_immediately_follow_proofs() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("shot").is_some() {
+            if i == 0 {
+                return Err("shot at 0 has no preceding proof step".to_string());
+            }
+            let prev_step = &steps[i - 1];
+            let is_proof = prev_step.get("see").is_some()
+                || prev_step.get("expect").is_some()
+                || prev_step.get("inspect").is_some()
+                || prev_step.get("scroll").is_some();
+            if !is_proof {
+                return Err(format!("step {i} is a shot, but step {i_minus_1} is not a proof step: {prev_step}", i_minus_1 = i - 1));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that the section contains exactly two `see` steps with `in: plan` targeting walls.
+/// One for the second floor (w4-w7) and one for the ground floor (w0-w3).
+#[test]
+fn section_06_exactly_two_plan_see_steps() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut plan_see_count = 0;
+    let mut second_floor_seen = false;
+    let mut ground_floor_seen = false;
+
+    for step in &steps {
+        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
+            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    if let Some(target) = see_obj.get("see").and_then(Value::as_str) {
+                        if target.starts_with("w") {
+                            plan_see_count += 1;
+                            if let Ok(num) = target[1..].parse::<u32>() {
+                                if num >= 4 && num <= 7 {
+                                    second_floor_seen = true;
+                                } else if num < 4 {
+                                    ground_floor_seen = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(plan_see_count, 2, "expected exactly two 'see' steps with 'in': 'plan' targeting walls");
+    assert!(second_floor_seen, "expected a 'see' step for a second floor wall");
+    assert!(ground_floor_seen, "expected a 'see' step for a ground floor wall");
+    Ok(())
+}
