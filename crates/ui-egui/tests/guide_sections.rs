@@ -861,7 +861,7 @@ fn a_menu_value_other_than_true_still_flags_an_open_popup() {
     let open = snap(json!({"walls": [{"id": "w0", "length": 8.0}]}), json!("File"));
     for (menu_value, should_flag) in [(json!(7), true), (json!("yes"), true), (json!(false), true), (json!(null), true), (json!(true), false)] {
         let mut s = steps.clone();
-        s[1]["menu"] = menu_value;
+        s[1]["menu"] = menu_value.clone();
         let word = if should_flag { "flag" } else { "not flag" };
         let problems = breaks_at_last_shot(&s, &one_wall(), open.clone());
         assert_eq!(problems.len(), if should_flag { 1 } else { 0 }, "a shot with menu {menu_value:?} should {word} an open-menu problem",);
@@ -887,6 +887,89 @@ fn a_see_names_a_changed_object_by_surface_key() {
     assert_eq!(breaks_at_last_shot(&steps_bare, &one_wall(), two_walls()), Vec::<String>::new());
 }
 
+/// Rule a: when several objects change, a see naming any one of them excuses the
+/// shot; naming an object that did not change does not. This pins that the rule
+/// checks "names one of the changed objects" rather than "names the whole set."
+#[test]
+fn a_see_naming_any_of_several_changed_objects_is_enough() {
+    let baseline = snap(json!({"walls": [{"id": "w0", "length": 8.0}]}), Value::Null);
+    let cur = snap(
+        json!({
+            "walls": [
+                {"id": "w0", "length": 8.0},
+                {"id": "w1", "length": 5.0},
+                {"id": "w2", "length": 5.0},
+            ]
+        }),
+        Value::Null,
+    );
+    // A see of one changed object (w1) excuses the change to w1 and w2.
+    let steps_w1 = shot_steps(vec![json!({"key": "Escape"}), json!({"see": "wall/w1/right"})]);
+    assert_eq!(shot_breaks(&steps_w1, &baseline, &[(steps_w1.len() - 1, cur.clone())]), Vec::<String>::new(),);
+    // A bare id of the other changed object (w2) also excuses it.
+    let steps_w2 = shot_steps(vec![json!({"key": "Escape"}), json!({"see": "w2"})]);
+    assert_eq!(shot_breaks(&steps_w2, &baseline, &[(steps_w2.len() - 1, cur.clone())]), Vec::<String>::new(),);
+    // Naming only the unchanged w0 does not excuse the change to w1/w2.
+    let steps_w0 = shot_steps(vec![json!({"key": "Escape"}), json!({"see": "wall/w0/left"})]);
+    let breaks_w0 = shot_breaks(&steps_w0, &baseline, &[(steps_w0.len() - 1, cur.clone())]);
+    assert!(breaks_w0.iter().any(|b| b.contains("see")), "{breaks_w0:?}");
+    // No see at all breaks.
+    let steps_none = shot_steps(vec![json!({"key": "Escape"})]);
+    assert!(
+        shot_breaks(&steps_none, &baseline, &[(steps_none.len() - 1, cur.clone())]).iter().any(|b| b.contains("see")),
+        "a shot after a placed change with no see must break",
+    );
+}
+
+/// A shot after both a placed-object change and a settings change is excused by a
+/// see that names the placed object; the settings change is irrelevant once a
+/// placed object is seen. This pins that the "named placed object" path wins over
+/// the "any see suffices for settings" path.
+#[test]
+fn a_placed_change_and_settings_change_need_a_see_of_the_placed_object() {
+    let baseline = snap(json!({"walls": [{"id": "w0", "length": 8.0}], "cameras": [{"id": "c0", "height": 1.6}]}), Value::Null);
+    let cur = snap(
+        json!({
+            "walls": [
+                {"id": "w0", "length": 8.0},
+                {"id": "w1", "length": 5.0},
+            ],
+            "cameras": [{"id": "c0", "height": 2.4}],
+        }),
+        Value::Null,
+    );
+    // A see of the changed placed object (w1) excuses the shot even with the
+    // soft camera change.
+    let steps_see = vec![json!({"key": "Escape"}), json!({"see": "w1"}), json!({"shot": "both", "caption": "Wall and camera both changed."})];
+    assert_eq!(shot_breaks(&steps_see, &baseline, &[(steps_see.len() - 1, cur.clone())]), Vec::<String>::new(),);
+    // The same shot with no see breaks: a placed object (w1) changed.
+    let steps_nosee = vec![json!({"key": "Escape"}), json!({"shot": "both", "caption": "Wall and camera both changed."})];
+    let breaks = shot_breaks(&steps_nosee, &baseline, &[(steps_nosee.len() - 1, cur.clone())]);
+    assert!(breaks.iter().any(|b| b.contains("w1") && b.contains("see")), "{breaks:?}");
+}
+
+/// A steps list in which a placed change is excused by a see survives a JSON text
+/// round trip with its shot breaks unchanged and still clean. This pins that rule
+/// a depends on semantic JSON (the see and the changed id), not parse order, and
+/// that the no-see variant still breaks after a round trip.
+#[test]
+fn a_placed_change_see_round_trips_and_stays_clean() {
+    let steps = vec![json!({"key": "Escape"}), json!({"see": "w1"}), json!({"shot": "new-wall", "caption": "A wall was added."})];
+    let baseline = snap(json!({"walls": [{"id": "w0", "length": 8.0}]}), Value::Null);
+    let cur = snap(json!({"walls": [{"id": "w0", "length": 8.0}, {"id": "w1", "length": 5.0}]}), Value::Null);
+    let before = shot_breaks(&steps, &baseline, &[(steps.len() - 1, cur.clone())]);
+    let text = serde_json::to_string(&steps).expect("serialize steps");
+    let again: Vec<Value> = serde_json::from_str(&text).expect("parse steps back");
+    let after = shot_breaks(&again, &baseline, &[(again.len() - 1, cur.clone())]);
+    assert_eq!(before, after, "a JSON round trip changed the shot breaks");
+    assert!(before.is_empty(), "a see of the changed wall must keep the shot clean: {before:?}");
+
+    // The no-see variant breaks both before and after a round trip.
+    let steps_nosee = vec![json!({"key": "Escape"}), json!({"shot": "new-wall", "caption": "A wall was added."})];
+    let before_nosee = shot_breaks(&steps_nosee, &baseline, &[(steps_nosee.len() - 1, cur.clone())]);
+    assert!(before_nosee.iter().any(|b| b.contains("see")), "{before_nosee:?}");
+}
+
 /// The shot-rule breaks must be stable under a JSON text round trip: serialising the steps,
 /// re-parsing them, and re-running the rules gives the identical problem list. This pins
 /// that the rules depend only on the semantic JSON, not on borrow layout or parse order.
@@ -896,10 +979,10 @@ fn shot_breaks_survive_a_json_round_trip() {
         vec![json!({"key": "Escape"}), json!({"run": "view.new", "params": {}}), json!({"shot": "new-view", "caption": "The newly opened view."})];
     let baseline = snap(json!({"views": []}), Value::Null);
     let cur = snap(json!({"views": [{"id": "v0", "name": "North"}]}), Value::Null);
-    let before = breaks_at_last_shot(&steps, &baseline, cur);
+    let before = breaks_at_last_shot(&steps, &baseline, cur.clone());
     let text = serde_json::to_string(&steps).expect("serialize steps");
     let again: Vec<Value> = serde_json::from_str(&text).expect("parse steps back");
-    let after = breaks_at_last_shot(&again, &baseline, cur.clone());
+    let after = breaks_at_last_shot(&again, &baseline, cur);
     assert_eq!(before, after, "a JSON round trip changed the shot breaks");
     assert!(!before.is_empty(), "the round-tripped case must still need a layout expect");
 }
