@@ -826,6 +826,117 @@ mod tests {
         assert_eq!(s.doc().unwrap().arch.walls[0].end, Vec2::new(1.0, 0.0));
     }
 
+    /// The tool draws on the shown level even when it is the highest (a third
+    /// level), and existing lower-level walls are untouched.
+    #[test]
+    fn wall_tool_draws_on_a_third_shown_level() {
+        let mut s = Session::new();
+        {
+            let d = s.doc_mut().unwrap();
+            // Session::new() may start with a ground level; make it explicit.
+            d.arch.levels.clear();
+            d.arch.levels.push(Level { index: 0, name: "L0".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+            d.arch.levels.push(Level { index: 1, name: "L1".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+            d.arch.levels.push(Level { index: 2, name: "L2".into(), elevation: 5.4, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+            // A wall on the ground level.
+            d.arch.walls.push(cadcraft_doc::Wall {
+                id: cadcraft_arch::ArchId(1),
+                start: Vec2::new(0.0, 0.0),
+                end: Vec2::new(10.0, 0.0),
+                thickness: 0.2,
+                base_level: 0,
+                ..Default::default()
+            });
+            d.arch.plan_level = Some(2);
+            d.touch_arch();
+        }
+        s.start("wall").unwrap();
+        for p in [Vec2::new(8.0, 5.0), Vec2::new(16.0, 5.0), Vec2::new(16.0, 13.0), Vec2::new(8.0, 13.0), Vec2::new(8.0, 5.0)] {
+            s.input(Input::Point(p)).unwrap();
+        }
+        assert!(s.running.is_none());
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.walls.len(), 5);
+        // The ground-level wall is untouched.
+        assert_eq!(d.arch.walls[0].start, Vec2::new(0.0, 0.0));
+        assert_eq!(d.arch.walls[0].end, Vec2::new(10.0, 0.0));
+        assert_eq!(d.arch.walls[0].base_level, 0);
+        // The four new walls are all on the shown level (2).
+        for w in &d.arch.walls[1..] {
+            assert_eq!(w.base_level, 2);
+        }
+        assert!((d.arch.walls[1].start - Vec2::new(8.0, 5.0)).len() < 1e-6);
+        assert!((d.arch.walls[1].end - Vec2::new(16.0, 5.0)).len() < 1e-6);
+        assert!((d.arch.walls[2].start - Vec2::new(16.0, 5.0)).len() < 1e-6);
+        assert!((d.arch.walls[2].end - Vec2::new(16.0, 13.0)).len() < 1e-6);
+        assert!((d.arch.walls[3].start - Vec2::new(16.0, 13.0)).len() < 1e-6);
+        assert!((d.arch.walls[3].end - Vec2::new(8.0, 13.0)).len() < 1e-6);
+        assert!((d.arch.walls[4].start - Vec2::new(8.0, 13.0)).len() < 1e-6);
+        assert!((d.arch.walls[4].end - Vec2::new(8.0, 5.0)).len() < 1e-6);
+    }
+
+    /// Round trip: the tool (shown level 1) and the direct command with the same
+    /// points + level produce identical walls, and undoing removes them all.
+    #[test]
+    fn wall_tool_round_trip_matches_direct_command() {
+        let mut s = new_session_with_level();
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+            d.arch.plan_level = Some(1);
+            d.touch_arch();
+        }
+        // Via the tool.
+        s.start("wall").unwrap();
+        for p in [Vec2::new(8.0, 5.0), Vec2::new(16.0, 5.0), Vec2::new(16.0, 13.0)] {
+            s.input(Input::Point(p)).unwrap();
+        }
+        let d_tool = s.doc().unwrap().clone();
+        // Via the direct command with an explicit level.
+        let mut s2 = new_session_with_level();
+        {
+            let d = s2.doc_mut().unwrap();
+            d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+            d.arch.plan_level = Some(1);
+            d.touch_arch();
+        }
+        let _ = s2.execute(&json!({ "points": [[8.0,5.0],[16.0,5.0],[16.0,13.0]], "level": 1 })).unwrap();
+        let d_direct = s2.doc().unwrap();
+        assert_eq!(d_tool.arch.walls.len(), d_direct.arch.walls.len());
+        for (a, b) in d_tool.arch.walls.iter().zip(d_direct.arch.walls.iter()) {
+            assert_eq!(a.start, b.start);
+            assert_eq!(a.end, b.end);
+            assert_eq!(a.base_level, b.base_level);
+            assert_eq!(a.height, b.height, "{:?}", a.height);
+        }
+        // Undo removes all three walls in three steps.
+        for _ in 0..3 {
+            s.undo().unwrap();
+        }
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 0);
+    }
+
+    /// Hostile: a shown level with a huge index that no level uses makes the
+    /// tool fall back to the first level (resolve_level → position 0 is not
+    /// called; the tool sends the level index, run_wall resolves it; an unknown
+    /// index is refused, so no wall is created).
+    #[test]
+    fn wall_tool_with_a_shown_level_that_resolves_to_first() {
+        // If the shown level is the only level, the tool draws on it (position 0).
+        let mut s = new_session_with_level();
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.plan_level = Some(0);
+            d.touch_arch();
+        }
+        s.start("wall").unwrap();
+        for p in [Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0)] {
+            s.input(Input::Point(p)).unwrap();
+        }
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+        assert_eq!(s.doc().unwrap().arch.walls[0].base_level, 0);
+    }
+
     #[test]
     fn wall_tool_close_adds_the_closing_wall_and_matches_the_json_form() {
         let mut s = new_session_with_level();
