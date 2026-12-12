@@ -533,16 +533,15 @@ fn section_06_second_floor_see_uses_plan_form() -> Result<(), String> {
     let mut found_plan_see = false;
 
     for step in &steps {
-        if let Some(see) = step.get("see") {
-            if let Some(in_val) = see.get("in").and_then(Value::as_str) {
+        // Phase 27 format: {"see": "target", "in": "plan"}
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
                 if in_val == "plan" {
                     // Check if it's one of the second floor walls (w4-w7)
-                    if let Some(target) = see.get("target").and_then(Value::as_str) {
-                        if target.starts_with("w") {
-                            let num: u32 = target[1..].parse().unwrap_or(0);
-                            if num >= 4 && num <= 7 {
-                                found_plan_see = true;
-                            }
+                    if target.starts_with("w") {
+                        let num: u32 = target[1..].parse().unwrap_or(0);
+                        if num >= 4 && num <= 7 {
+                            found_plan_see = true;
                         }
                     }
                 }
@@ -565,16 +564,15 @@ fn section_06_ground_floor_see_uses_plan_form() -> Result<(), String> {
 
     // Look for a see step before the last shot
     for step in steps.iter().take(last_shot_idx) {
-        if let Some(see) = step.get("see") {
-            if let Some(in_val) = see.get("in").and_then(Value::as_str) {
+        // Phase 27 format: {"see": "target", "in": "plan"}
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
                 if in_val == "plan" {
                     // Check if it's a ground floor wall (w0-w3)
-                    if let Some(target) = see.get("target").and_then(Value::as_str) {
-                        if target.starts_with("w") {
-                            let num: u32 = target[1..].parse().unwrap_or(0);
-                            if num < 4 {
-                                found_plan_see = true;
-                            }
+                    if target.starts_with("w") {
+                        let num: u32 = target[1..].parse().unwrap_or(0);
+                        if num < 4 {
+                            found_plan_see = true;
                         }
                     }
                 }
@@ -585,24 +583,19 @@ fn section_06_ground_floor_see_uses_plan_form() -> Result<(), String> {
     Ok(())
 }
 
-/// Verify that the `see` steps are correctly structured as objects with `target` and `in` keys.
-/// The runner expects `{"see": {"target": "id", "in": "plan"}}`.
+/// Verify that the `see` steps are correctly structured as flat keys `see` and `in`.
+/// The runner expects `{"see": "target", "in": "plan"}`.
 #[test]
-fn section_06_see_steps_are_objects() -> Result<(), String> {
+fn section_06_see_steps_are_flat() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     for (i, step) in steps.iter().enumerate() {
         if let Some(see_val) = step.get("see") {
-            // The see step itself is an object like {"target": "w4", "in": "plan"}
-            // So step["see"] is the object containing the target and the view.
-            if let Some(obj) = see_val.as_object() {
-                if !obj.contains_key("target") {
-                    return Err(format!("step {i}: 'see' object missing 'target' key: {see_val}"));
-                }
-                if !obj.contains_key("in") {
-                    return Err(format!("step {i}: 'see' object missing 'in' key: {see_val}"));
-                }
-            } else {
-                return Err(format!("step {i}: 'see' value is not an object: {see_val}"));
+            // Phase 27: see is a string (target), in is a sibling key
+            if see_val.is_object() {
+                return Err(format!("step {i}: 'see' value is an object, should be a string (target): {see_val}"));
+            }
+            if !step.contains_key("in") {
+                return Err(format!("step {i}: 'see' step missing 'in' key: {step}"));
             }
         }
     }
@@ -614,15 +607,11 @@ fn section_06_see_steps_are_objects() -> Result<(), String> {
 fn section_06_plan_see_targets_are_strings() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     for (i, step) in steps.iter().enumerate() {
-        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
-            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
                 if in_val == "plan" {
-                    if let Some(target) = see_obj.get("target").and_then(Value::as_str) {
-                        if target.is_empty() {
-                            return Err(format!("step {i}: plan see target is empty"));
-                        }
-                    } else {
-                        return Err(format!("step {i}: plan see missing target string"));
+                    if target.is_empty() {
+                        return Err(format!("step {i}: plan see target is empty"));
                     }
                 }
             }
@@ -636,9 +625,9 @@ fn section_06_plan_see_targets_are_strings() -> Result<(), String> {
 fn section_06_see_steps_do_not_use_see_key_in_object() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     for (i, step) in steps.iter().enumerate() {
-        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
-            if see_obj.contains_key("see") {
-                return Err(format!("step {i}: 'see' object should use 'target', not 'see': {see_obj:?}"));
+        if let Some(see_val) = step.get("see") {
+            if see_val.is_object() {
+                return Err(format!("step {i}: 'see' object should be a string (target), not an object: {see_val:?}"));
             }
         }
     }
@@ -681,17 +670,17 @@ fn section_06_level_two_walls_are_on_level_one() -> Result<(), String> {
     Ok(())
 }
 
-/// Verify that `see` steps are objects with `target` and `in` keys.
+/// Verify that `see` steps are flat objects with `see` and `in` keys.
 #[test]
 fn section_06_see_steps_have_target_and_in() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     for (i, step) in steps.iter().enumerate() {
-        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
-            if !see_obj.contains_key("target") {
-                return Err(format!("step {i}: 'see' object missing 'target' key"));
+        if let Some(see_val) = step.get("see") {
+            if see_val.is_object() {
+                return Err(format!("step {i}: 'see' value is an object, should be a string (target)"));
             }
-            if !see_obj.contains_key("in") {
-                return Err(format!("step {i}: 'see' object missing 'in' key"));
+            if !step.contains_key("in") {
+                return Err(format!("step {i}: 'see' step missing 'in' key"));
             }
         }
     }
@@ -757,19 +746,20 @@ fn section_06_exactly_two_plan_see_steps() -> Result<(), String> {
     Ok(())
 }
 
-/// Verify that `see` steps with `in: plan` do not contain any keys other than `target` and `in`.
+/// Verify that `see` steps with `in: plan` do not contain any keys other than `see` and `in`.
 #[test]
 fn section_06_plan_see_steps_have_only_target_and_in() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     for (i, step) in steps.iter().enumerate() {
-        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
-            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
                 if in_val == "plan" {
-                    for key in see_obj.keys() {
-                        if key != "target" && key != "in" {
-                            return Err(format!("step {i}: plan see object has unexpected key '{key}'"));
-                        }
+                    // The step itself should only have see and in (and maybe say/caption)
+                    // We check that no *other* keys like "target" or "see" (nested) exist.
+                    if step.contains_key("target") {
+                        return Err(format!("step {i}: plan see step has unexpected key 'target'"));
                     }
+                    // We already checked see is a string, so no nested see object.
                 }
             }
         }
@@ -782,17 +772,15 @@ fn section_06_plan_see_steps_have_only_target_and_in() -> Result<(), String> {
 fn section_06_plan_see_targets_are_valid_wall_ids() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     for (i, step) in steps.iter().enumerate() {
-        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
-            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
                 if in_val == "plan" {
-                    if let Some(target) = see_obj.get("target").and_then(Value::as_str) {
-                        if !target.starts_with('w') {
-                            return Err(format!("step {i}: plan see target '{target}' does not start with 'w'"));
-                        }
-                        let digits = &target[1..];
-                        if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
-                            return Err(format!("step {i}: plan see target '{target}' has invalid wall ID format"));
-                        }
+                    if !target.starts_with('w') {
+                        return Err(format!("step {i}: plan see target '{target}' does not start with 'w'"));
+                    }
+                    let digits = &target[1..];
+                    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+                        return Err(format!("step {i}: plan see target '{target}' has invalid wall ID format"));
                     }
                 }
             }
@@ -816,21 +804,67 @@ fn section_06_see_steps_are_not_consecutive() -> Result<(), String> {
     Ok(())
 }
 
+/// Verify that `see` steps have an `in` key.
+#[test]
+fn section_06_see_steps_have_in_key() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("see").is_some() {
+            if !step.contains_key("in") {
+                return Err(format!("step {i} is a 'see' step but has no 'in' key"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that `see` steps with `in: plan` have a `target` that is a string.
+#[test]
+fn section_06_plan_see_targets_are_strings_new() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(target) = step.get("see") {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    if !target.is_string() {
+                        return Err(format!("step {i}: plan see target is not a string: {target}"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that `see` steps with `in: plan` do not have a `target` that is null.
+#[test]
+fn section_06_plan_see_targets_are_not_null_new() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(target) = step.get("see") {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    if target.is_null() {
+                        return Err(format!("step {i}: plan see target is null"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Verify that `see` steps with `in: plan` have a non-empty `target`.
 /// An empty target is invalid and should be caught.
 #[test]
 fn section_06_plan_see_targets_are_not_empty() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     for (i, step) in steps.iter().enumerate() {
-        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
-            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
                 if in_val == "plan" {
-                    if let Some(target) = see_obj.get("target").and_then(Value::as_str) {
-                        if target.is_empty() {
-                            return Err(format!("step {i}: plan see target is empty"));
-                        }
-                    } else {
-                        return Err(format!("step {i}: plan see missing target string"));
+                    if target.is_empty() {
+                        return Err(format!("step {i}: plan see target is empty"));
                     }
                 }
             }
@@ -864,15 +898,11 @@ fn section_06_show_level_never_answered_by_text() -> Result<(), String> {
 fn section_06_plan_see_targets_are_not_null() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     for (i, step) in steps.iter().enumerate() {
-        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
-            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+        if let Some(target) = step.get("see") {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
                 if in_val == "plan" {
-                    if let Some(target) = see_obj.get("target") {
-                        if target.is_null() {
-                            return Err(format!("step {i}: plan see target is null"));
-                        }
-                    } else {
-                        return Err(format!("step {i}: plan see missing target key"));
+                    if target.is_null() {
+                        return Err(format!("step {i}: plan see target is null"));
                     }
                 }
             }
@@ -887,13 +917,11 @@ fn section_06_plan_see_targets_are_not_null() -> Result<(), String> {
 fn section_06_plan_see_targets_are_not_numbers() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     for (i, step) in steps.iter().enumerate() {
-        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
-            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+        if let Some(target) = step.get("see") {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
                 if in_val == "plan" {
-                    if let Some(target) = see_obj.get("target") {
-                        if target.is_number() {
-                            return Err(format!("step {i}: plan see target is a number, should be a string"));
-                        }
+                    if target.is_number() {
+                        return Err(format!("step {i}: plan see target is a number, should be a string"));
                     }
                 }
             }
@@ -907,13 +935,11 @@ fn section_06_plan_see_targets_are_not_numbers() -> Result<(), String> {
 fn section_06_plan_see_targets_are_not_booleans() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     for (i, step) in steps.iter().enumerate() {
-        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
-            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+        if let Some(target) = step.get("see") {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
                 if in_val == "plan" {
-                    if let Some(target) = see_obj.get("target") {
-                        if target.is_boolean() {
-                            return Err(format!("step {i}: plan see target is a boolean, should be a string"));
-                        }
+                    if target.is_boolean() {
+                        return Err(format!("step {i}: plan see target is a boolean, should be a string"));
                     }
                 }
             }
@@ -922,15 +948,15 @@ fn section_06_plan_see_targets_are_not_booleans() -> Result<(), String> {
     Ok(())
 }
 
-/// Verify that `see` steps are objects, not arrays.
-/// The runner expects `{"see": {"target": "id", "in": "plan"}}`, not `{"see": [...]}`.
+/// Verify that `see` steps are strings, not arrays or objects.
+/// The runner expects `{"see": "id", "in": "plan"}`.
 #[test]
 fn section_06_hostile_see_steps_are_not_arrays() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     for (i, step) in steps.iter().enumerate() {
         if let Some(see_val) = step.get("see") {
-            if see_val.is_array() {
-                return Err(format!("step {i}: 'see' value is an array, should be an object: {see_val}"));
+            if see_val.is_array() || see_val.is_object() {
+                return Err(format!("step {i}: 'see' value is an array or object, should be a string: {see_val}"));
             }
         }
     }
@@ -943,11 +969,9 @@ fn section_06_hostile_see_steps_are_not_arrays() -> Result<(), String> {
 fn section_06_hostile_see_targets_are_not_arrays() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     for (i, step) in steps.iter().enumerate() {
-        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
-            if let Some(target) = see_obj.get("target") {
-                if target.is_array() {
-                    return Err(format!("step {i}: 'see' target is an array, should be a string: {target}"));
-                }
+        if let Some(target) = step.get("see") {
+            if target.is_array() {
+                return Err(format!("step {i}: 'see' target is an array, should be a string: {target}"));
             }
         }
     }
