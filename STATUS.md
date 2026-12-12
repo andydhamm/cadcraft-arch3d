@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-12 07:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 07:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 16 of 23 segments merged · 3 of 6 acceptance checks**
 
@@ -37,17 +37,17 @@ Updated 2026-12-12 07:00 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 3 / 6 | 10.5 h so far · expected done Dec 12 11:12–Dec 13 05:32 UTC |
-| 28 | Drag to move | building | 1 / 6 | 8.5 h so far · expected done Dec 12 14:44–Dec 13 20:50 UTC |
+| 27 | The guide tells the truth | building | 3 / 6 | 10.8 h so far · expected done Dec 12 11:33–Dec 13 06:19 UTC |
+| 28 | Drag to move | building | 1 / 6 | 8.7 h so far · expected done Dec 12 15:13–Dec 13 22:13 UTC |
 
 ## Phase 27 segments
 
-16 merged, 3 queued, 2 working, 2 gate
+16 merged, 3 queued, 2 working, 1 merging, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p27-guide-15-materials` | Guide 15 shot again, and a wall face painted by a click in the 3D view | working | claude-sonnet-b |
-| `p27-guide-12-14-17` | Guide 12, 14 and 17 shot again: objects seen from a view that shows them | gate | claude-sonnet-c |
+| `p27-guide-12-14-17` | Guide 12, 14 and 17 shot again: objects seen from a view that shows them | merging | claude-sonnet-c |
 | `p27-guide-22-23` | Guide 22 and 23 shot again: a camera that sees the house, an exposure that shows it | working | mai-flash-b |
 | `upstream-sync-54c2918b8` | merge upstream upstream/main up to 54c2918b8 (1 commits) | gate | claude-sonnet-a |
 
@@ -72,18 +72,18 @@ Updated 2026-12-12 07:00 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | gate | 1715 |
-| bonsai-b | bonsai2-27b | agent | 1628 |
+| bonsai-a | bonsai2-27b | agent | 1716 |
+| bonsai-b | bonsai2-27b | agent | 1629 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | gate | 244 |
-| claude-sonnet-b | sonnet | agent | 243 |
-| claude-sonnet-c | sonnet | gate | 168 |
+| claude-sonnet-b | sonnet | agent | 244 |
+| claude-sonnet-c | sonnet | idle | 169 |
 | claude-sonnet-d | sonnet | idle | 186 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1734 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 162 |
-| mai-flash-b | mai-code-1.1-flash | agent | 121 |
+| mai-flash-b | mai-code-1.1-flash | agent | 122 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 198 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1496 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 911 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1498 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 911 |
