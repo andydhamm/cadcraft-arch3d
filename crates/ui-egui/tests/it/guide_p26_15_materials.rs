@@ -220,7 +220,7 @@ fn section_15_3d_click_pattern() {
     let material_idx = steps
         .iter()
         .skip(inspect_idx + 1)
-        .position(|s| s.get("expect").is_some() && s.pointer("/at").and_then(Value::as_str).is_some_and(|p| p.contains("material")))
+        .position(|s| s.get("expect").is_some() && s.pointer("/expect/at").and_then(Value::as_str).is_some_and(|p| p.contains("material")))
         .map(|i| i + inspect_idx + 1)
         .expect("a material expect must follow");
     assert!(material_idx > inspect_idx, "the material expect must follow the surfaces inspect");
@@ -348,7 +348,7 @@ fn section_15_synthetic_3d_click_full_order() {
     let material_idx = steps
         .iter()
         .skip(inspect_idx + 1)
-        .position(|s| s.get("expect").is_some() && s.pointer("/at").and_then(Value::as_str).is_some_and(|p| p.contains("material")))
+        .position(|s| s.get("expect").is_some() && s.pointer("/expect/at").and_then(Value::as_str).is_some_and(|p| p.contains("material")))
         .map(|i| i + inspect_idx + 1)
         .expect("material after inspect");
     assert_eq!(material_idx, 6, "material expect at index 6, not the earlier one at 1");
