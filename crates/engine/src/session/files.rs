@@ -43,6 +43,10 @@ impl Session {
     /// [`Self::open_drawing`] without the command line's `OPEN_TOO_LARGE`, for a caller that
     /// changes the drawing next (RECOVER) and says it, if still true, afterwards.
     pub(crate) fn open_drawing_unsaid(&mut self, d: Drawing, title: &str, path: Option<String>) -> usize {
+        let mut d = d;
+        // Views read from a file carry no geometry: generate it before the drawing is stored.
+        let rev = d.arch_revision;
+        cadcraft_arch3d::views::refresh(&mut d.arch, rev);
         let mut st = DocState::new(d, title, path);
         // The view the file was saved at is the one every other reader opens on. Fitting the
         // extents instead showed a drawing whose extents are dominated by far-off geometry at a
