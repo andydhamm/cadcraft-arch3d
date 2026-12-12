@@ -31,6 +31,7 @@ mod file_tab_titles;
 mod flatpak_updates;
 mod gpu_origin_stability;
 mod gpu_viewport_stencil;
+mod guide_sections;
 mod guide_p26_04_windows;
 mod guide_p26_06_levels;
 mod guide_p26_09_ceilings;
