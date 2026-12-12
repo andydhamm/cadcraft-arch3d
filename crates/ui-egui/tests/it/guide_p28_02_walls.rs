@@ -468,12 +468,13 @@ fn section_02_moved_partition_seen_after_inspect_and_neighbor_off_centre() {
             if p.len() != 2 {
                 continue;
             }
-            let y = p[1].as_f64();
             if in_interior {
                 // Skip the w4 creation clicks (5 and 13) — the first partition.
                 // We only care about the second partition's y.
-                if *y != 5.0 && *y != 13.0 && *y != 8.0 && *y != 16.0 {
-                    partition_y_values.push(*y);
+                if let Some(y) = p[1].as_f64() {
+                    if y != 5.0 && y != 13.0 && y != 8.0 && y != 16.0 {
+                        partition_y_values.push(y);
+                    }
                 }
             } else if s.get("label").and_then(Value::as_str) == Some("Wall") {
                 in_interior = true;
