@@ -3,6 +3,7 @@ mod agents_window;
 mod alias_dialog;
 mod animation_effects;
 mod appload_dialog;
+mod arch_drag;
 mod archdetect_review_panel;
 mod attedit_dialog;
 mod block_description_palette;
