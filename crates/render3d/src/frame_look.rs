@@ -290,8 +290,6 @@ pub fn exposure_look(f: &mut FrameLook, scene: &Scene3d, camera: &Camera, size: 
         // Moonlit nights meter the moon as a directional light; the sky's ambient term is not part of
         // the auto-exposure target, otherwise the moonlit ground comes out too bright and the EV100 is
         // too low compared with the acceptance check's 22.6 scale.
-        // A small floor stays so that no face turned from the moon is pure black.
-        // The floor is applied after metering (below), so the moonlit exposure is unchanged.
         (false, true, true) => 0.0,
         (false, _, _) => crate::lights::NIGHT_AMBIENT * std::f32::consts::PI / crate::lights::DEFAULT_EXPOSURE,
     };
@@ -327,10 +325,6 @@ pub fn exposure_look(f: &mut FrameLook, scene: &Scene3d, camera: &Camera, size: 
     };
     f.exposure = if scale.is_finite() && scale >= 0.0 { scale } else { crate::lights::DEFAULT_EXPOSURE };
     f.exposure_mode = mode;
-    // Moonlit nights: the ambient floor joins after metering, so no shaded face is pure black.
-    if !has_env && !sun && look.sky.on && lighting.moon.is_some() {
-        f.ambient_lux = 0.25 * crate::lights::NIGHT_AMBIENT * std::f32::consts::PI / crate::lights::DEFAULT_EXPOSURE;
-    }
 }
 
 /// The clip box of a look as `[min, max]` in drawing space; `None` without one or when a corner is
@@ -509,18 +503,6 @@ mod tests {
         // With nothing hit the daylight scale is the day exposure.
         let f = frame_look(&scene, &camera, (64, 48), &lighting, false, &mut meter);
         assert_eq!(f.exposure, crate::pathtrace::DAY_EXPOSURE);
-    }
-
-    #[test]
-    fn moonlit_night_keeps_an_ambient_floor() {
-        let scene = Scene3d::default();
-        let camera = down_at([0.0, 0.0, 0.0]);
-        let mut lighting = Lighting { sun: None, moon: Some(([0.0, 0.0, 1.0], 0.25)), ..Lighting::default() };
-        lighting.look.sky.on = true;
-        let mut f = FrameLook::default();
-        let mut meter = Meter::default();
-        exposure_look(&mut f, &scene, &camera, (64, 48), &lighting, false, &mut meter);
-        assert!(f.ambient_lux > 0.0, "{}", f.ambient_lux);
     }
 
     #[test]
