@@ -849,3 +849,93 @@ fn section_06_plan_see_steps_have_only_target_and_in() -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Phase 27 hardening: Verify that every shot is immediately preceded by a proof step.
+/// A proof step is `see`, `expect`, `inspect`, or `scroll`.
+/// No other step type (like `label`, `plan`, `key`, `run`) may intervene between
+/// the last proof step and a `shot`.
+#[test]
+fn section_06_shots_immediately_follow_proofs_strict() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("shot").is_some() {
+            if i == 0 {
+                return Err("shot at 0 has no preceding proof step".to_string());
+            }
+            let prev_step = &steps[i - 1];
+            let is_proof = prev_step.get("see").is_some()
+                || prev_step.get("expect").is_some()
+                || prev_step.get("inspect").is_some()
+                || prev_step.get("scroll").is_some();
+            if !is_proof {
+                return Err(format!("step {i} is a shot, but step {} is not a proof step: {prev_step}", i - 1));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Phase 27 hardening: Verify that keywords used to select levels are valid.
+/// After a "Show Level" label, the next answering step (keyword or label) must
+/// refer to a valid level name (e.g., "Level 1", "Level 2").
+#[test]
+fn section_06_level_keywords_are_valid_names() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if label(step) == Some("Show Level") {
+            // Find the next answering step
+            for (j, next) in steps.iter().enumerate().skip(i + 1) {
+                if ends_answer(next) {
+                    if let Some(kw) = next.get("keyword").and_then(Value::as_str) {
+                        // Valid level names in this section are "Level 1" and "Level 2"
+                        if kw != "Level 1" && kw != "Level 2" {
+                            return Err(format!("step {j}: keyword '{kw}' is not a valid level name"));
+                        }
+                    } else if let Some(lbl) = next.get("label").and_then(Value::as_str) {
+                        if !lbl.starts_with("Level ") {
+                            return Err(format!("step {j}: label '{lbl}' is not a level name"));
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Phase 27 hardening: Verify consistency between `see` steps and `expect` steps for walls.
+/// If a `see` step targets a wall (e.g., `w4`), and that wall is one of the new
+/// Level 2 walls (indices 4-7), there should be a corresponding `expect` step
+/// checking its level is 1.
+#[test]
+fn section_06_see_walls_have_level_expectations() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+
+    // Collect all wall indices targeted by 'see' steps
+    let mut seen_walls = Vec::new();
+    for step in &steps {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" && target.starts_with('w') {
+                    if let Ok(num) = target[1..].parse::<u32>() {
+                        seen_walls.push(num);
+                    }
+                }
+            }
+        }
+    }
+
+    // For each seen wall, check if there's an expectation for its level if it's a new wall
+    for &wall_idx in &seen_walls {
+        // New walls are 4, 5, 6, 7. Ground walls are 0, 1, 2, 3.
+        if wall_idx >= 4 && wall_idx <= 7 {
+            let expect_path = format!("/reply/walls/{wall_idx}/level");
+            let has_expect = steps.iter().any(|s| s.pointer("/expect/at").and_then(Value::as_str) == Some(expect_path.as_str()));
+            if !has_expect {
+                return Err(format!("seen wall w{wall_idx} (Level 2) has no expect step for its level"));
+            }
+        }
+    }
+    Ok(())
+}
