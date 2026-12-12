@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-12 10:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 11:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 21 of 24 segments merged · 3 of 6 acceptance checks**
 
-16,398 workspace tests passing at the last merge · 1820 segments merged in all · 0 of 15 seats working
+16,453 workspace tests passing at the last merge · 1825 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -37,8 +37,8 @@ Updated 2026-12-12 10:45 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 3 / 6 | 14.3 h so far · expected done Dec 12 12:16–Dec 13 02:33 UTC |
-| 28 | Drag to move | building | 2 / 6 | 12.2 h so far · expected done Dec 12 17:09–Dec 14 01:07 UTC |
+| 27 | The guide tells the truth | building | 3 / 6 | 14.5 h so far · expected done Dec 12 12:31–Dec 13 02:48 UTC |
+| 28 | Drag to move | building | 2 / 6 | 12.5 h so far · expected done Dec 12 15:48–Dec 13 20:02 UTC |
 
 ## Phase 27 segments
 
@@ -53,6 +53,11 @@ Updated 2026-12-12 10:45 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 12 10:49 | `harden-p27-guide-06-levels` | merged | 16,453 pass | darwin-ws3 |
+| Dec 12 10:49 | `harden-p27-guide-22-23` | merged | 16,453 pass | tturbo-mac2 |
+| Dec 12 10:49 | `harden-p27-guide-15-materials` | merged | 16,453 pass | bonsai-b |
+| Dec 12 10:49 | `harden-p28-ui-arch-drag` | merged | 16,453 pass | bonsai-b |
+| Dec 12 10:49 | `p28-drag-kind-objects` | merged | 16,453 pass | mai-flash |
 | Dec 12 10:22 | `p27-guide-shot-rules` | refused | 16,405 pass, 1 fail | claude-sonnet-d |
 | Dec 12 09:06 | `harden-p28-drag-kind-camera` | merged | 16,398 pass | tturbo-mac2 |
 | Dec 12 09:06 | `p27-driver-label-visible` | merged | 16,398 pass | claude-sonnet-c |
@@ -60,28 +65,23 @@ Updated 2026-12-12 10:45 UTC. This page and the card in the README are regenerat
 | Dec 12 08:17 | `harden-p28-drag-kind-opening` | merged | 16,371 pass | bonsai-b |
 | Dec 12 08:17 | `p27-guide-22-23` | merged | 16,371 pass | mai-flash-b |
 | Dec 12 07:57 | `harden-p28-rule-wall-move` | merged | 16,357 pass | tturbo-mac2 |
-| Dec 12 07:57 | `p27-guide-15-materials` | merged | 16,357 pass | claude-sonnet-b |
-| Dec 12 07:32 | `p28-ui-arch-drag` | merged | 16,341 pass | claude-sonnet-d |
-| Dec 12 07:32 | `p27-guide-12-14-17` | merged | 16,341 pass | claude-sonnet-c |
-| Dec 12 07:15 | `harden-p27-level-walls-and-snap` | merged | 16,333 pass | bonsai-b |
-| Dec 12 07:15 | `p28-drag-kind-wall` | merged | 16,333 pass | claude-sonnet-d |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | idle | 1725 |
-| bonsai-b | bonsai2-27b | agent | 1643 |
+| bonsai-a | bonsai2-27b | agent | 1725 |
+| bonsai-b | bonsai2-27b | gate | 1643 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 245 |
 | claude-sonnet-b | sonnet | idle | 246 |
 | claude-sonnet-c | sonnet | idle | 172 |
 | claude-sonnet-d | sonnet | idle | 187 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1754 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1755 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 165 |
 | mai-flash-b | mai-code-1.1-flash | idle | 123 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 198 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1503 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 923 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 923 |
