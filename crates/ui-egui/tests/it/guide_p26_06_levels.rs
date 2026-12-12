@@ -638,7 +638,60 @@ fn section_06_see_steps_do_not_use_see_key_in_object() -> Result<(), String> {
     for (i, step) in steps.iter().enumerate() {
         if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
             if see_obj.contains_key("see") {
-                return Err(format!("step {i}: 'see' object should use 'target', not 'see': {see_obj}"));
+                return Err(format!("step {i}: 'see' object should use 'target', not 'see': {see_obj:?}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that every `shot` step has a `caption`.
+#[test]
+fn section_06_shots_have_captions() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("shot").is_some() {
+            if step.get("caption").is_none() {
+                return Err(format!("step {i} is a shot but has no caption"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that the walls drawn on Level 2 are expected to have level 1.
+#[test]
+fn section_06_level_two_walls_are_on_level_one() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut found_level_1_expect = false;
+    for step in &steps {
+        if let Some(expect) = step.get("expect") {
+            if let Some(at) = expect.get("at").and_then(Value::as_str) {
+                if at.starts_with("/reply/walls/") && at.ends_with("/level") {
+                    if let Some(equals) = expect.get("equals").and_then(Value::as_u64) {
+                        if equals == 1 {
+                            found_level_1_expect = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_level_1_expect, "expected an expect step for walls on level 1");
+    Ok(())
+}
+
+/// Verify that `see` steps are objects with `target` and `in` keys.
+#[test]
+fn section_06_see_steps_have_target_and_in() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
+            if !see_obj.contains_key("target") {
+                return Err(format!("step {i}: 'see' object missing 'target' key"));
+            }
+            if !see_obj.contains_key("in") {
+                return Err(format!("step {i}: 'see' object missing 'in' key"));
             }
         }
     }
