@@ -943,7 +943,7 @@ mod tests {
         let mut s = make_u(10.0);
         // w0 = (0,10)-(0,0), w1 = (0,0)-(10,0), w2 = (10,0)-(10,10).
         let r = s.execute("arch.wall.move", &json!({"wall": "w0", "distance": 1.0}));
-        let res = r.expect("move w0 should succeed: {:?}", r);
+        let res = r.expect("move w0 should succeed: {:?}");
         let moved: Vec<&str> = res["moved"].as_array().expect("moved should be an array").iter().filter_map(Value::as_str).collect();
         assert_eq!(moved, vec!["w0", "w1"], "only w0 and its neighbour w1 move");
 
