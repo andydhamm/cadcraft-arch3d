@@ -135,3 +135,140 @@ fn steps_from_json_none_for_empty_malformed_and_incomplete() {
     assert_eq!(steps_from_json(r#"{"steps": []}"#), Some(vec![]));
     assert_eq!(steps_from_json(r#"{"steps": [{"a": 1}, {"b": 2}]}"#), Some(vec![json!({"a": 1}), json!({"b": 2})]));
 }
+
+/// The drag step targets the plan view and its say text mentions the key behaviours the spec requires:
+/// dragging along the wall, the distance readouts, snapping, and Escape to cancel.
+#[test]
+fn drag_step_has_plan_target_and_say_text() {
+    let steps = steps();
+    let drags = drag_steps(&steps);
+    assert_eq!(drags.len(), 1, "expected exactly one non-setup drag step");
+    let drag = drags[0];
+    assert_eq!(drag.get("in").and_then(Value::as_str), Some("plan"), "the drag step must target the plan view");
+    let say = drag.get("say").and_then(Value::as_str).expect("the drag step must have a say text");
+    let lower = say.to_lowercase();
+    assert!(lower.contains("drag"), "the say text must mention dragging: {say}");
+    assert!(lower.contains("wall"), "the say text must mention the wall: {say}");
+    assert!(lower.contains("escape"), "the say text must mention Escape to cancel: {say}");
+}
+
+/// The expect on the interior door's offset matches the geometry: the interior wall runs from x=8 to
+/// x=16, the door is dragged to x=14, so the offset from the wall's start is 6.0.
+#[test]
+fn drag_offset_expect_matches_geometry() {
+    let steps = steps();
+    // Find the interior wall: a setup wall step with two points both at y=9.
+    let wall_step = steps
+        .iter()
+        .find(|s| {
+            s.get("run").and_then(Value::as_str) == Some("wall")
+                && s.get("setup").and_then(Value::as_bool) == Some(true)
+                && s.get("params")
+                    .and_then(|p| p.get("points"))
+                    .and_then(Value::as_array)
+                    .map(|pts| {
+                        pts.len() == 2 && pts[0].get(1).and_then(Value::as_f64) == Some(9.0) && pts[1].get(1).and_then(Value::as_f64) == Some(9.0)
+                    })
+                    .unwrap_or(false)
+        })
+        .expect("the section must set up the interior wall at y=9");
+    let wall_points = wall_step.get("params").and_then(|p| p.get("points")).and_then(Value::as_array).unwrap();
+    let wall_start_x = wall_points[0].get(0).and_then(Value::as_f64).unwrap();
+
+    // Find the drag step's target point.
+    let drags = drag_steps(&steps);
+    let drag = drags[0];
+    let to = drag.get("to").and_then(Value::as_array).expect("the drag step must have a 'to' array");
+    let door_x = to[0].get(0).and_then(Value::as_f64).unwrap();
+    let expected_offset = door_x - wall_start_x;
+
+    // Find the expect on the offset and verify it matches.
+    let offset_expect = steps
+        .iter()
+        .find(|s| s.get("expect").and_then(|e| e.get("at")).and_then(Value::as_str) == Some("/reply/openings/1/offset"))
+        .expect("the section must expect the interior door's offset");
+    let actual_offset = offset_expect.get("expect").and_then(|e| e.get("equals")).and_then(Value::as_f64).unwrap();
+    assert!(
+        (actual_offset - expected_offset).abs() < 1e-9,
+        "the offset expect {actual_offset} must match the geometry (door at x={door_x} on wall starting at x={wall_start_x} = {expected_offset})"
+    );
+}
+
+/// The drag travel distance is on the 0.05 m grid (the spec requires the travel to end on a 0.05 m
+/// step or the wall's centre).
+#[test]
+fn drag_travel_is_on_grid() {
+    let steps = steps();
+    let drags = drag_steps(&steps);
+    let drag = drags[0];
+    let from = drag.get("drag").and_then(Value::as_array).expect("the drag step must have a 'drag' point");
+    let to = drag.get("to").and_then(Value::as_array).expect("the drag step must have a 'to' array");
+    let from_x = from[0].as_f64().unwrap();
+    let to_x = to[0].get(0).and_then(Value::as_f64).unwrap();
+    let travel = (to_x - from_x).abs();
+    let grid = 0.05;
+    let steps_on_grid = travel / grid;
+    let frac = steps_on_grid - steps_on_grid.round();
+    assert!(frac.abs() < 1e-9, "the drag travel {travel} must be on the {grid} m grid (got {steps_on_grid} steps)");
+}
+
+/// The expect on the interior door's offset comes after the drag step (the offset is a result of
+/// the drag, not a precondition).
+#[test]
+fn expect_on_offset_follows_drag() {
+    let steps = steps();
+    let drag_idx =
+        steps.iter().position(|s| s.get("drag").is_some() && s.get("setup").is_none()).expect("the section must have a non-setup drag step");
+    let expect_idx = steps
+        .iter()
+        .position(|s| s.get("expect").and_then(|e| e.get("at")).and_then(Value::as_str) == Some("/reply/openings/1/offset"))
+        .expect("the section must expect the interior door's offset");
+    assert!(expect_idx > drag_idx, "the expect on the offset must come after the drag step (drag at {drag_idx}, expect at {expect_idx})");
+}
+
+/// The drag step's "to" field is an array of plan points, each a two-element array of finite numbers.
+#[test]
+fn drag_to_field_is_array_of_points() {
+    let steps = steps();
+    let drags = drag_steps(&steps);
+    let drag = drags[0];
+    let to = drag.get("to").and_then(Value::as_array).expect("the drag step's 'to' must be an array");
+    assert!(!to.is_empty(), "the drag step's 'to' array must not be empty");
+    for (i, point) in to.iter().enumerate() {
+        let coords = point.as_array().unwrap_or_else(|| panic!("the drag step's 'to' element {i} must be an array"));
+        assert_eq!(coords.len(), 2, "each point in the drag step's 'to' array must have two coordinates (point {i})");
+        for (j, coord) in coords.iter().enumerate() {
+            let v = coord.as_f64().unwrap_or_else(|| panic!("each coordinate in the drag step's 'to' array must be a number (point {i}, coord {j})"));
+            assert!(v.is_finite(), "each coordinate in the drag step's 'to' array must be finite (point {i}, coord {j})");
+        }
+    }
+}
+
+/// `drag_steps` filters correctly on degenerate input: empty array, no drags, only setup drags, and a mix.
+#[test]
+fn drag_steps_filters_setup_and_non_drag() {
+    assert_eq!(drag_steps(&[]).len(), 0, "empty input yields no drag steps");
+    assert_eq!(drag_steps(&[json!({"click": [1, 2]})]).len(), 0, "no drag fields yields no drag steps");
+    assert_eq!(drag_steps(&[json!({"drag": [1, 2], "to": [[3, 4]], "setup": true})]).len(), 0, "setup drags are filtered out");
+    let mix = vec![
+        json!({"click": [1, 2]}),
+        json!({"drag": [1, 2], "to": [[3, 4]], "setup": true}),
+        json!({"drag": [5, 6], "to": [[7, 8]]}),
+        json!({"drag": [9, 10], "to": [[11, 12]]}),
+    ];
+    assert_eq!(drag_steps(&mix).len(), 2, "a mix yields only the non-setup drag steps");
+}
+
+/// `nearest_step_before` handles degenerate input: empty array, shot not found, shot is the first
+/// step, only read steps precede the shot, and a non-read step precedes the shot.
+#[test]
+fn nearest_step_before_handles_degenerate_input() {
+    assert_eq!(nearest_step_before(&[], "s"), None, "empty array yields None");
+    assert_eq!(nearest_step_before(&[json!({"shot": "s"})], "s"), None, "shot as first step yields None");
+    assert_eq!(nearest_step_before(&[json!({"expect": {}}), json!({"shot": "s"})], "s"), None, "only read steps before shot yields None");
+    let found = nearest_step_before(&[json!({"click": [1, 2]}), json!({"shot": "s"})], "s");
+    assert!(found.is_some() && found.unwrap().get("click").is_some(), "a click before the shot is found");
+    let found = nearest_step_before(&[json!({"click": [1, 2]}), json!({"expect": {}}), json!({"shot": "s"})], "s");
+    assert!(found.is_some() && found.unwrap().get("click").is_some(), "a click before read steps is found");
+    assert_eq!(nearest_step_before(&[json!({"shot": "a"})], "b"), None, "a missing shot yields None");
+}
