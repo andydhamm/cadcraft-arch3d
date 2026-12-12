@@ -244,6 +244,14 @@ fn at(h: &Harness<'_, CadApp>, x: f32, y: f32) -> egui::Pos2 {
     h.state().canvas.rect.unwrap().center() + vec2(x, y)
 }
 
+/// The screen point of the drawing point `p` in this frame.
+fn screen(h: &Harness<'_, CadApp>, p: [f64; 2]) -> egui::Pos2 {
+    let xf = h.state().canvas.xf.unwrap();
+    let mut v = xf.to_world(egui::Pos2::ZERO);
+    (v.x, v.y) = (p[0], p[1]);
+    xf.to_screen(v)
+}
+
 /// The drawing's coordinates under [`at`]`(x, y)`.
 fn world(h: &Harness<'_, CadApp>, x: f32, y: f32) -> [f64; 2] {
     let p = h.state().canvas.xf.unwrap().to_world(at(h, x, y));
@@ -276,7 +284,8 @@ fn tab_after_a_click_in_the_drawing_works_on_the_command_line() {
     assert_eq!((h.state().cmd.buffer.as_str(), focused(&h)), ("LINE", drawing()), "Tab completes");
     tap(&mut h, Key::Enter, Modifiers::NONE);
     steps(&mut h, 3);
-    let circle = at(&h, 100.0, 0.0);
+    // Where the circle's centre is now: the command strip grew with the history, so the plan's centre moved on screen.
+    let circle = screen(&h, centre);
     move_to(&mut h, circle);
     assert!(h.state().canvas.snap.is_some());
     press(&mut h, Modifiers::NONE);

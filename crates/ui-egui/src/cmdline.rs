@@ -1301,7 +1301,11 @@ mod tests {
         frame(&mut app, &ctx, Vec::new());
         frame(&mut app, &ctx, Vec::new());
         let canvas = app.canvas.rect.unwrap_or(Rect::NOTHING);
-        let z = zones(&app, &Place::floating(canvas));
+        // The command line is docked in a strip under the plan (every workspace, phase 27): the
+        // strip starts at the canvas bottom and is as tall as the docked command line.
+        let strip = Rect::from_min_size(pos2(canvas.left(), canvas.bottom()), vec2(canvas.width(), docked_height(&app, canvas.width())));
+        let place = Place::docked(Rect::from_min_max(canvas.min, strip.max), strip);
+        let z = zones(&app, &place);
         let Some(lines) = z.lines else { panic!("three history lines show by default") };
         // A click on the history lines opens the history window, and doesn't start a selection.
         for (at, pressed) in [(lines.center(), true), (lines.center(), false)] {
@@ -2323,6 +2327,24 @@ mod docked_tests {
     }
 
     #[test]
+    fn in_drafting_the_plan_ends_above_the_command_line() {
+        let mut h = home();
+        assert!(h.state_mut().run("workspace", serde_json::json!({ "name": "Drafting" })).is_ok());
+        h.run_steps(4);
+        let app = h.state();
+        let (canvas, bar) = (canvas(app), bar(app));
+        let shown = app.cmd.shown.unwrap_or(Rect::NOTHING);
+        assert!(canvas.is_positive() && shown.is_positive(), "{canvas:?} {shown:?}");
+        assert!(canvas.bottom() <= shown.top() && canvas.bottom() < bar.top(), "{canvas:?} over {shown:?}");
+        // A click 20 px above the canvas bottom reaches the Wall tool.
+        let first = pos2(canvas.center().x, canvas.bottom() - 20.0);
+        click(&mut h, first);
+        click(&mut h, first + vec2(100.0, 0.0));
+        let arch = h.state_mut().run("arch.inspect", serde_json::json!({ "walls": true })).unwrap_or_default();
+        assert_eq!(arch["walls"].as_array().map(Vec::len), Some(1), "{arch}");
+    }
+
+    #[test]
     fn a_click_just_above_the_plan_bottom_reaches_the_wall_tool() {
         let mut h = home();
         let canvas = canvas(h.state());
@@ -2362,10 +2384,13 @@ mod docked_tests {
         assert!(h.state_mut().run("workspace", serde_json::json!({ "name": "Drafting" })).is_ok());
         h.run_steps(4);
         let app = h.state();
-        let canvas = canvas(app);
-        // The bar floats inside the canvas, which reaches under it to the panel's bottom.
-        assert_eq!(bar(app), Place::floating(canvas).bar);
-        assert!(canvas.contains_rect(bar(app)), "{canvas:?} {:?}", bar(app));
+        let (canvas, bar) = (canvas(app), bar(app));
+        let shown = app.cmd.shown.unwrap_or(Rect::NOTHING);
+        // The canvas bottom is at or above the command line's top.
+        assert!(canvas.is_positive() && shown.is_positive(), "{canvas:?} {shown:?}");
+        assert!(canvas.bottom() <= shown.top(), "{canvas:?} over {shown:?}");
+        // The bar no longer floats inside the canvas.
+        assert!(!canvas.contains_rect(bar), "{canvas:?} over {bar:?}");
     }
 
     #[test]

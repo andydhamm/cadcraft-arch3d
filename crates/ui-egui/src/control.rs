@@ -6,6 +6,7 @@
 //! - `cmdline.script {text}`: run a multi-line script (spaces separate inputs, as in .scr files)
 //! - `cmdline.key {key}`: Enter / Escape at the command line
 //! - `cmdline.state`: current prompt, keywords, history tail
+//! - `plan.see {target}`: whether an arch object is drawn in the plan where a click takes it
 //! - `view3d.see {target}`: whether a click at the target's projected centre strikes it in the 3D panel
 //! - `engine.commands`: every command with menu path, aliases, params and enablement
 //! - `drawing.inspect {entities?, limit?}`: drawing summary and entities (verifies agent work)
@@ -223,6 +224,11 @@ const METHODS: &[(&str, &str, &str)] = &[
     ("cmdline.script", "{text}", "Run a multi-line script, like a .scr file."),
     ("cmdline.key", "{key: \"enter\"|\"escape\"}", "Press Enter or Escape at the command line."),
     ("cmdline.state", "", "Current prompt, keywords, accepted input kinds, history tail, command line rect and keyword widget rects."),
+    (
+        "plan.see",
+        "{target}",
+        "Whether an arch object (w0, cb0, ...) is drawn in the plan where a click at its centre takes it: {visible, at, picked}; reads only.",
+    ),
     ("view3d.see", "{target}", "Whether a click at a surface's or object's projected centre strikes it in the 3D panel; reads only."),
     ("engine.execute", "{command, params}", "Run any command with JSON parameters. Never opens a dialog."),
     ("engine.commands", "", "Every command: id, label, menu path, shortcut, aliases, params doc, enabled."),
@@ -303,13 +309,43 @@ fn workspace_view(app: &CadApp) -> Value {
     crate::workspaces::view(app)
 }
 
+/// The layout tab on show for `ui.inspect`: `name` (the tab, null in model space), `sheet` (the
+/// arch sheet whose layout it is) and `views` (the ids of the views placed on that sheet: `v<n>`
+/// for an elevation, section or interior view, the name for a plan view).
+fn layout_json(app: &CadApp) -> Value {
+    use cadcraft_doc::arch::sheet::SheetSource;
+    let space = app.session.layout_space();
+    let Some(name) = space.layout() else { return json!({"name": null, "sheet": null, "views": []}) };
+    let sheet = app.session.doc().ok().and_then(|d| d.arch.sheets.iter().find(|sh| d.layout(&sh.name).is_some_and(|l| l.name == name)));
+    let views: Vec<String> = sheet
+        .map(|sh| {
+            sh.views
+                .iter()
+                .filter_map(|v| match &v.source {
+                    SheetSource::View { .. } | SheetSource::Plan { .. } => Some(v.source.name()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({"name": name, "sheet": sheet.map(|sh| sh.name.clone()), "views": views})
+}
+
 /// Build the `ui.inspect` snapshot: UI state and theme, animations, focus, canvas/window rects, view, cursor, snap, session summary, close prompt and performance counters.
 pub fn inspect(app: &CadApp, ctx: &egui::Context) -> Value {
     let r = ctx.content_rect();
     let view = app.session.state().map(|s| s.view()).ok();
+    let popup = ctx.data(|data| data.get_temp::<String>(egui::Id::new("cadcraft-open-menu")));
+    let menu_bar =
+        ctx.data(|data| data.get_temp::<[f32; 4]>(egui::Id::new("cadcraft-menu-bar-rect"))).map(|rect| json!([rect[0], rect[1], rect[2], rect[3]]));
+    let popup_rect =
+        ctx.data(|data| data.get_temp::<[f32; 4]>(egui::Id::new("cadcraft-popup-rect"))).map(|rect| json!([rect[0], rect[1], rect[2], rect[3]]));
     json!({
         "ui": serde_json::to_value(&app.ui).unwrap_or_default(),
         "workspaceView": workspace_view(app),
+        "popup": popup,
+        "menuBar": menu_bar,
+        "popupRect": popup_rect,
         "theme": if app.shown_theme() == egui::Theme::Light { "light" } else { "dark" },
         "animations": app.shows_animations(),
         "focus": focus_json(ctx),
@@ -319,6 +355,7 @@ pub fn inspect(app: &CadApp, ctx: &egui::Context) -> Value {
         "cursor": app.canvas.cursor.map(|c| [c.x, c.y]),
         "snap": app.canvas.snap.map(|s| json!({"point": [s.point.x, s.point.y], "mode": s.name})),
         "session": app.session.summary(),
+        "layout": layout_json(app),
         "closePrompt": app.close_prompt(),
         "agents": agents_json(app),
         "perf": {"frameMs": app.frame_ms, "buildMs": app.canvas.build_ms, "drawMs": app.canvas.draw_ms, "meshMs": app.canvas.mesh_ms, "building": app.canvas.building(), "renderer": if app.canvas.gpu.is_some() { "gpu" } else { "cpu" }, "prims": app.canvas.list.as_ref().map(|l| l.prims.len()), "truncated": app.canvas.list.as_ref().map(|l| l.truncated), "uiFrames": app.ui_frames, "passIndex": ctx.current_pass_index()},
@@ -424,6 +461,10 @@ fn handle_request(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -
         "view3d.see" => {
             let Some(target) = s("target") else { return err("missing `target`") };
             wrap(crate::view3d_see::see(app, target))
+        }
+        "plan.see" => {
+            let Some(target) = s("target") else { return err("missing `target`") };
+            wrap(crate::plan_see::see(app, target))
         }
         "engine.commands" => ok(all_commands(app)),
         "drawing.inspect" | "document.inspect" => wrap(app.session.execute("drawing.inspect", p).map_err(|e| e.to_string())),
@@ -899,6 +940,43 @@ mod tests {
         let b64 = reply["result"]["pngBase64"].as_str().unwrap_or_default();
         assert!(b64.starts_with("iVBORw0KGgo"), "a PNG signature in base64: {b64:.20}");
         assert!(reply["result"]["bytes"].as_u64().is_some_and(|n| n > 30), "the PNG byte count is reported");
+    }
+
+    /// The `layout` object of a `ui.inspect` reply.
+    fn inspected_layout(app: &mut CadApp) -> Value {
+        let (req, _rx) = ControlRequest::new("ui.inspect", json!({}));
+        let Outcome::Done(r) = handle(app, &egui::Context::default(), &req) else { panic!("ui.inspect took a screenshot") };
+        r["result"]["layout"].clone()
+    }
+
+    #[test]
+    fn inspect_layout_is_null_in_model_space() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.session.new_drawing(false);
+        let l = inspected_layout(&mut app);
+        assert!(l["name"].is_null() && l["sheet"].is_null(), "{l}");
+        assert_eq!(l["views"], json!([]), "{l}");
+    }
+
+    #[test]
+    fn inspect_layout_names_the_sheet_and_its_views() {
+        use cadcraft_geom::Vec2;
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.session.new_drawing(false);
+        if let Ok(d) = app.session.doc_mut() {
+            let c = [Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 8.0), Vec2::new(0.0, 8.0)];
+            for i in 0..4 {
+                d.arch.push_wall(cadcraft_doc::arch::Wall { start: c[i], end: c[(i + 1) % 4], thickness: 0.2, height: 2.7, ..Default::default() });
+            }
+            d.touch_arch();
+        }
+        app.session.execute("elevation", &json!({"side": "south", "dimensions": false})).unwrap();
+        app.session.execute("sheet", &json!({"name": "Elev", "views": [{"view": "v0", "scale": 100}]})).unwrap();
+        app.session.execute("sheet.open", &json!({"name": "Elev"})).unwrap();
+        let l = inspected_layout(&mut app);
+        assert_eq!(l["sheet"], "Elev", "{l}");
+        assert!(l["name"].is_string(), "{l}");
+        assert_eq!(l["views"], json!(["v0"]), "{l}");
     }
 
     #[test]

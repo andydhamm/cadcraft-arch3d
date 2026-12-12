@@ -159,11 +159,22 @@ pub fn click(h: &mut App, step: &Value) -> Result<Value, String> {
         Some("secondary") => PointerButton::Secondary,
         Some(other) => return Err(format!("unknown button {other:?}")),
     };
+    let double = step.get("double").and_then(Value::as_bool).unwrap_or(false);
     h.event(Event::PointerMoved(pos));
+    if step.get("settle").and_then(Value::as_bool).unwrap_or(false) {
+        // A widget takes the press only once a frame has seen the pointer over it.
+        h.run_steps(1);
+    }
     h.event(Event::PointerButton { pos, button, pressed: true, modifiers: Modifiers::NONE });
     h.run_steps(1);
     h.event(Event::PointerButton { pos, button, pressed: false, modifiers: Modifiers::NONE });
     h.run_steps(1);
+    if double {
+        h.event(Event::PointerButton { pos, button, pressed: true, modifiers: Modifiers::NONE });
+        h.run_steps(1);
+        h.event(Event::PointerButton { pos, button, pressed: false, modifiers: Modifiers::NONE });
+        h.run_steps(1);
+    }
     Ok(json!({}))
 }
 
@@ -179,20 +190,243 @@ pub fn key(h: &mut App, name: &str) -> Result<Value, String> {
     Ok(json!({}))
 }
 
-fn label(h: &mut App, text: &str, index: Option<usize>) -> Result<Value, String> {
+fn label(h: &mut App, text: &str, index: Option<usize>, in_panel: Option<&str>, size: [f32; 2]) -> Result<Value, String> {
     let nodes: Vec<_> = h.query_all_by_label(text).collect();
-    match (nodes.len(), index) {
-        (0, _) => Err(format!("no widget is labelled {text:?}")),
-        (n, Some(i)) if i >= n => Err(format!("{n} widgets are labelled {text:?}, so \"index\" must be under {n}")),
-        (_, Some(i)) => {
-            nodes[i].click();
-            Ok(json!({}))
+    let node_rects: Vec<egui::Rect> = nodes.iter().map(|n| n.rect()).collect();
+    drop(nodes);
+    let filtered: Vec<usize> = if let Some(panel) = in_panel {
+        let panel_rect = panel_rect(h, panel, size)?;
+        node_rects.iter().enumerate().filter(|(_, rect)| panel_rect.contains(rect.center())).map(|(i, _)| i).collect()
+    } else {
+        (0..node_rects.len()).collect()
+    };
+    let chosen_idx = match (filtered.len(), index) {
+        (0, _) => return Err(format!("no widget is labelled {text:?}")),
+        (n, Some(i)) if i >= n => return Err(format!("{n} widgets are labelled {text:?}, so \"index\" must be under {n}")),
+        (_, Some(i)) => filtered[i],
+        (1, None) => filtered[0],
+        (n, None) => return Err(format!("{n} widgets are labelled {text:?}")),
+    };
+    let rect = node_rects[chosen_idx];
+    let center = rect.center();
+    click(h, &json!({"click": [center.x, center.y]}))?;
+    let in_name = panel_of(h, center, size)?;
+    let matches: Vec<String> = filtered
+        .iter()
+        .map(|&i| {
+            let c = node_rects[i].center();
+            panel_of(h, c, size).unwrap_or_else(|_| "?".to_string())
+        })
+        .collect();
+    Ok(json!({
+        "at": [center.x, center.y],
+        "rect": [rect.left(), rect.top(), rect.width(), rect.height()],
+        "in": in_name,
+        "matches": matches
+    }))
+}
+
+/// Tab labels of the dock panels, mapped to their workspaceView ids.
+fn panel_id_for_label(label: &str) -> Option<&'static str> {
+    match label {
+        "Drawing" => Some("canvas"),
+        "Tool Sets" => Some("toolSets"),
+        "QuickCalc" => Some("quickcalc"),
+        "Layers" => Some("layers"),
+        "Properties" => Some("properties"),
+        "External References" => Some("externalRefs"),
+        "Detection Review" => Some("detectionReview"),
+        "Library" => Some("library"),
+        "Blocks" => Some("blocks"),
+        "3D View" => Some("view3d"),
+        _ => None,
+    }
+}
+
+/// The id-to-label reverse map for reporting which panel a point is in.
+fn panel_label_for_id(id: &str) -> &str {
+    match id {
+        "canvas" => "Drawing",
+        "toolSets" => "Tool Sets",
+        "quickcalc" => "QuickCalc",
+        "layers" => "Layers",
+        "properties" => "Properties",
+        "externalRefs" => "External References",
+        "detectionReview" => "Detection Review",
+        "library" => "Library",
+        "blocks" => "Blocks",
+        "view3d" => "3D View",
+        other => other,
+    }
+}
+
+/// The visible rect of a named panel: a dock panel by tab label, "menu", "command line" or "status bar".
+fn panel_rect(h: &mut App, panel: &str, size: [f32; 2]) -> Result<egui::Rect, String> {
+    match panel {
+        "menu" => {
+            let seen = control_call(h, "ui.inspect", json!({}));
+            if seen["ok"] == true {
+                let mut rects = Vec::new();
+                if let Some(a) = seen["reply"]["menuBar"].as_array() {
+                    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
+                    if let (Some(x), Some(y), Some(w), Some(h)) = (n(0), n(1), n(2), n(3)) {
+                        rects.push(egui::Rect::from_min_size(pos2(x, y), vec2(w, h)));
+                    }
+                }
+                if let Some(a) = seen["reply"]["popupRect"].as_array() {
+                    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
+                    if let (Some(x), Some(y), Some(w), Some(h)) = (n(0), n(1), n(2), n(3)) {
+                        rects.push(egui::Rect::from_min_size(pos2(x, y), vec2(w, h)));
+                    }
+                }
+                if let Some(rect) = rects.into_iter().reduce(|a, b| a.union(b)) {
+                    return Ok(rect);
+                }
+            }
+            Ok(egui::Rect::from_min_size(pos2(8.0, 42.0), vec2(size[0] - 16.0, 22.0)))
         }
-        (1, None) => {
-            nodes[0].click();
-            Ok(json!({}))
+        "command line" => {
+            let seen = control_call(h, "cmdline.state", json!({}));
+            let rect = &seen["reply"]["rect"];
+            if rect.is_null() {
+                return Err("the command line is not shown".into());
+            }
+            let a = rect.as_array().ok_or("cmdline.state rect is not an array")?;
+            let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
+            Ok(egui::Rect::from_min_size(
+                pos2(n(0).ok_or("bad rect")?, n(1).ok_or("bad rect")?),
+                vec2(n(2).ok_or("bad rect")?, n(3).ok_or("bad rect")?),
+            ))
         }
-        (n, None) => Err(format!("{n} widgets are labelled {text:?}")),
+        "status bar" => Ok(egui::Rect::from_min_size(pos2(0.0, size[1] - 22.0), vec2(size[0], 22.0))),
+        _ => {
+            let seen = control_call(h, "ui.inspect", json!({}));
+            if seen["ok"] != true {
+                return Err("ui.inspect failed".into());
+            }
+            let panels = &seen["reply"]["workspaceView"]["panels"];
+            let panels = panels.as_array().ok_or("workspaceView.panels is not an array")?;
+            for p in panels {
+                if p["open"] != true {
+                    continue;
+                }
+                let p_label = p["label"].as_str();
+                let p_id = p["id"].as_str();
+                let by_label = p_label == Some(panel);
+                let by_id = p_id == Some(panel);
+                let by_map = panel_id_for_label(panel) == p_id;
+                if by_label || by_id || by_map {
+                    let rect = &p["rect"];
+                    if rect.is_null() {
+                        continue;
+                    }
+                    let a = rect.as_array().ok_or("panel rect is not an array")?;
+                    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
+                    return Ok(egui::Rect::from_min_size(
+                        pos2(n(0).ok_or("bad rect")?, n(1).ok_or("bad rect")?),
+                        vec2(n(2).ok_or("bad rect")?, n(3).ok_or("bad rect")?),
+                    ));
+                }
+            }
+            Err(format!("no open panel is labelled {panel:?}"))
+        }
+    }
+}
+
+/// The name of the panel that contains `point` (dock panel label, "menu", "command line", "status bar" or "drawing").
+fn panel_of(h: &mut App, point: egui::Pos2, size: [f32; 2]) -> Result<String, String> {
+    // Dock panels first.
+    let seen = control_call(h, "ui.inspect", json!({}));
+    if seen["ok"] == true {
+        let panels = &seen["reply"]["workspaceView"]["panels"];
+        if let Some(panels) = panels.as_array() {
+            for p in panels {
+                if p["open"] != true {
+                    continue;
+                }
+                let rect = &p["rect"];
+                if rect.is_null() {
+                    continue;
+                }
+                if let Some(a) = rect.as_array() {
+                    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
+                    if let (Some(x), Some(y), Some(w), Some(h)) = (n(0), n(1), n(2), n(3)) {
+                        let r = egui::Rect::from_min_size(pos2(x, y), vec2(w, h));
+                        if r.contains(point) {
+                            let label = p["label"].as_str().map(str::to_string);
+                            let id = p["id"].as_str().unwrap_or("?");
+                            return Ok(label.unwrap_or_else(|| panel_label_for_id(id).to_string()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Menu bar + popup.
+    if let Ok(menu_rect) = panel_rect(h, "menu", size) {
+        if menu_rect.contains(point) {
+            return Ok("menu".to_string());
+        }
+    }
+    // Command line.
+    let seen = control_call(h, "cmdline.state", json!({}));
+    if seen["ok"] == true {
+        let rect = &seen["reply"]["rect"];
+        if !rect.is_null() {
+            if let Some(a) = rect.as_array() {
+                let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
+                if let (Some(x), Some(y), Some(w), Some(h)) = (n(0), n(1), n(2), n(3)) {
+                    let r = egui::Rect::from_min_size(pos2(x, y), vec2(w, h));
+                    if r.contains(point) {
+                        return Ok("command line".to_string());
+                    }
+                }
+            }
+        }
+    }
+    // Status bar.
+    if egui::Rect::from_min_size(pos2(0.0, size[1] - 22.0), vec2(size[0], 22.0)).contains(point) {
+        return Ok("status bar".to_string());
+    }
+    Ok("drawing".to_string())
+}
+
+/// `{"scroll": "<panel>", "to": "<label>"}`: scroll a panel until a labelled widget is wholly
+/// inside its visible area, at most 200 turns of three wheel lines each.
+fn scroll_to(h: &mut App, panel: &str, label: &str, size: [f32; 2]) -> Result<Value, String> {
+    let panel_rect = panel_rect(h, panel, size)?;
+    let panel_center = panel_rect.center();
+    let mut turns = 0;
+    loop {
+        let mut candidates = Vec::new();
+        for node in h.query_all_by_label(label) {
+            let rect = node.rect();
+            let center = rect.center();
+            if panel_rect.x_range().contains(center.x) {
+                candidates.push((center, rect));
+            }
+        }
+        let Some((_, node_rect)) = candidates.into_iter().min_by(|(c1, r1), (c2, r2)| {
+            let a = (r1.center().y - c1.y).abs();
+            let b = (r2.center().y - c2.y).abs();
+            a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
+        }) else {
+            return Err(format!("no widget labelled {label:?} in {panel:?}"));
+        };
+        if node_rect.left() >= panel_rect.left()
+            && node_rect.right() <= panel_rect.right()
+            && node_rect.top() >= panel_rect.top()
+            && node_rect.bottom() <= panel_rect.bottom()
+        {
+            return Ok(json!({"rect": [node_rect.left(), node_rect.top(), node_rect.width(), node_rect.height()]}));
+        }
+        if turns >= 200 {
+            return Err(format!("{label:?} never came into view in {panel:?}"));
+        }
+        let lines = if node_rect.center().y < panel_center.y { 3.0 } else { -3.0 };
+        let scroll_step = json!({"scroll": [panel_center.x, panel_center.y], "lines": lines});
+        scroll(h, &scroll_step)?;
+        turns += 1;
     }
 }
 
@@ -288,8 +522,39 @@ fn keyword(h: &mut App, wanted: &Value, size: [f32; 2]) -> Result<Value, String>
     Ok(json!({"at": [at.x, at.y], "keyword": k}))
 }
 
-/// Whether the 3D view shows `target` (the `see` step).
-fn see(h: &mut App, target: &Value) -> Value {
+/// Whether the plan or the 3D view shows `target` (the `see` step). `"in": "plan"` asks the plan;
+/// `"click": true` (3D form) clicks the 3D view at the point the reply gives, once the target is
+/// visible.
+fn see(h: &mut App, target: &Value, step: &Value) -> Value {
+    let name = target.as_str().map_or_else(|| target.to_string(), str::to_owned);
+    if step.get("in").and_then(Value::as_str) == Some("plan") {
+        let hidden = |why: &str| failed(format!("{name} is not visible in the plan: {why}"));
+        let seen = control_call(h, "plan.see", json!({"target": target}));
+        if seen["ok"] != true {
+            return hidden(seen["error"].as_str().unwrap_or("the control method failed"));
+        }
+        let reply = &seen["reply"];
+        if reply["visible"] == true {
+            return seen;
+        }
+        let at = reply["at"].as_array().and_then(|a| Some(format!("[{}, {}]", a.first()?, a.get(1)?)));
+        let picked = reply["picked"].as_str().unwrap_or("nothing");
+        return hidden(&format!("the click at {} takes {picked}", at.as_deref().unwrap_or("[no point]")));
+    }
+    let seen = see_3d(h, target);
+    if seen["ok"] == true && step.get("click").and_then(Value::as_bool) == Some(true) {
+        let at = &seen["reply"]["at"];
+        let clicked = point(Some(at)).and_then(|p| click(h, &json!({"click": [p.x, p.y], "settle": true})));
+        return match clicked {
+            Ok(_) => seen,
+            Err(e) => failed(format!("{name} cannot be clicked in the 3D view: {e}")),
+        };
+    }
+    seen
+}
+
+/// Whether the 3D view shows `target`.
+fn see_3d(h: &mut App, target: &Value) -> Value {
     let name = target.as_str().map_or_else(|| target.to_string(), str::to_owned);
     let hidden = |why: &str| failed(format!("{name} is not visible in the 3D view: {why}"));
     let seen = control_call(h, "view3d.see", json!({"target": target}));
@@ -363,21 +628,29 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                     control_call(&mut h, &method, params())
                 } else if map.contains_key("inspect") {
                     control_call(&mut h, "ui.inspect", json!({}))
+                } else if let Some(target) = map.get("see") {
+                    see(&mut h, target, step)
                 } else if map.contains_key("click") {
                     answer(click(&mut h, step))
                 } else if let Some(name) = text("key") {
                     answer(key(&mut h, &name))
                 } else if let Some(name) = text("label") {
                     let index = map.get("index").and_then(Value::as_u64).map(|i| i as usize);
-                    answer(label(&mut h, &name, index))
+                    let in_panel = text("in");
+                    answer(label(&mut h, &name, index, in_panel.as_deref(), size))
                 } else if let Some(wanted) = map.get("keyword") {
                     answer(keyword(&mut h, wanted, size))
-                } else if let Some(target) = map.get("see") {
-                    see(&mut h, target)
                 } else if map.contains_key("plan") {
                     answer(plan_click(&mut h, step))
                 } else if map.contains_key("scroll") {
-                    answer(scroll(&mut h, step))
+                    let scroll_val = map.get("scroll").unwrap();
+                    if scroll_val.is_string() {
+                        let panel = scroll_val.as_str().unwrap();
+                        let to = map.get("to").and_then(Value::as_str).unwrap_or("");
+                        answer(scroll_to(&mut h, panel, to, size))
+                    } else {
+                        answer(scroll(&mut h, step))
+                    }
                 } else if let Some(typed) = text("text") {
                     answer(type_text(&mut h, &typed))
                 } else if let Some(name) = text("shot") {
