@@ -1,14 +1,187 @@
-use cadcraft_doc::Drawing;
+//! Dragging a door or window along its host wall.
+
+use cadcraft_arch::drag_opening::{SlideRefusal, SlideSnap, slide_opening};
+use cadcraft_doc::arch::{Opening, Wall, opening_label};
+use cadcraft_doc::{ArchId, Drawing};
 use cadcraft_geom::Vec2;
+use serde_json::json;
 
-use super::{DragPreview, DragTarget, HandleSet, refused_preview};
+use super::{DragKind, DragPart, DragPreview, DragTarget, HandleSet, refused_preview};
 
-pub(super) fn hit(_d: &Drawing, _level: usize, _p: Vec2, _aperture: f64) -> Option<DragTarget> {
-    None
+/// The sentence for a drag on a locked layer (the one the other editing commands use).
+const LOCKED: &str = "The object is on a locked layer.";
+
+/// `o<n>` back to the opening's id.
+fn parse_id(id: &str) -> Option<ArchId> {
+    id.strip_prefix('o')?.parse::<u32>().ok().map(ArchId)
 }
 
+/// The wall's unit direction and length, or `None` for a degenerate wall.
+fn wall_axis(w: &Wall) -> Option<(Vec2, f64)> {
+    let len = w.start.dist(w.end);
+    (len.is_finite() && len > 1e-12).then(|| ((w.end - w.start) / len, len))
+}
+
+/// The opening's plan rectangle at `offset` along its wall: width along the wall, the wall's
+/// thickness across.
+fn rectangle(w: &Wall, o: &Opening, offset: f64) -> Option<Vec<Vec2>> {
+    let (dir, _) = wall_axis(w)?;
+    let normal = Vec2::new(-dir.y, dir.x);
+    let c = w.start + dir * offset;
+    let (hw, ht) = (o.width / 2.0, w.thickness / 2.0);
+    Some(vec![c - dir * hw - normal * ht, c + dir * hw - normal * ht, c + dir * hw + normal * ht, c - dir * hw + normal * ht])
+}
+
+/// The opening on the shown level whose plan rectangle contains `p`, grown by `aperture`.
+pub(super) fn hit(d: &Drawing, level: usize, p: Vec2, aperture: f64) -> Option<DragTarget> {
+    d.arch.openings.iter().find_map(|o| {
+        let w = d.arch.wall(o.host)?;
+        if w.base_level as usize != level {
+            return None;
+        }
+        let (dir, _) = wall_axis(w)?;
+        let rel = p - w.start;
+        let u = rel.dot(dir) - o.offset;
+        let v = rel.cross(dir);
+        let inside = u.abs() <= o.width / 2.0 + aperture && v.abs() <= w.thickness / 2.0 + aperture;
+        inside.then(|| DragTarget { id: opening_label(o.id), kind: DragKind::Opening, part: DragPart::Body })
+    })
+}
+
+/// An opening has no handles beyond its body.
 pub(super) fn handles(_d: &Drawing, _id: &str, _unit_per_px: f64, _out: &mut HandleSet) {}
 
-pub(super) fn preview(_d: &Drawing, _target: &DragTarget, _press: Vec2, _pointer: Vec2, _unit_per_px: f64) -> DragPreview {
-    refused_preview()
+/// A distance as the drawing's current dimension style writes it.
+fn text(d: &Drawing, v: f64) -> String {
+    let style = d.dim_style(&d.header.str("DIMSTYLE", "Standard")).cloned().unwrap_or_default();
+    cadcraft_render::format_linear_value(v, &style)
+}
+
+/// The preview of dragging an opening from `press` to `pointer`.
+pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Vec2, _unit_per_px: f64) -> DragPreview {
+    let Some(id) = parse_id(&target.id) else { return refused_preview() };
+    let sentence = |why: &str, values: serde_json::Value| DragPreview { values, refused: Some(why.to_string()), ..DragPreview::default() };
+    let (Some(o), Some(w)) = (d.arch.opening(id), d.arch.opening(id).and_then(|o| d.arch.wall(o.host))) else {
+        return sentence("That opening no longer exists.", serde_json::Value::Null);
+    };
+    let Some((dir, length)) = wall_axis(w) else { return sentence("That opening no longer exists.", serde_json::Value::Null) };
+    let current = json!({
+        "offset": o.offset,
+        "toStart": o.offset - o.width / 2.0,
+        "toEnd": length - o.offset - o.width / 2.0,
+    });
+    if d.layer(&o.layer).is_some_and(|l| l.locked) {
+        return sentence(LOCKED, current);
+    }
+    let along = (pointer - press).dot(dir);
+    let across = (pointer - w.start).cross(dir).abs();
+    let slide = match slide_opening(&d.arch, id, o.offset, along, across) {
+        Ok(s) => s,
+        Err(SlideRefusal::OffTheWall) => return sentence("A door or window stays in its wall.", current),
+        Err(SlideRefusal::NoRoom) => return sentence("There is no room for it on this wall.", current),
+        Err(SlideRefusal::NoSuchOpening) => return sentence("That opening no longer exists.", current),
+    };
+    let snap = match slide.snap {
+        SlideSnap::Centre => "centre",
+        SlideSnap::Step => "step",
+        SlideSnap::End => "end",
+        SlideSnap::Opening => "opening",
+    };
+    let commit =
+        ((slide.offset - o.offset).abs() > 1e-9).then(|| ("arch.opening.move".to_string(), json!({"opening": target.id, "offset": slide.offset})));
+    let near = slide.offset - o.width / 2.0;
+    let far = slide.offset + o.width / 2.0;
+    DragPreview {
+        values: json!({"offset": slide.offset, "toStart": slide.to_start, "toEnd": slide.to_end}),
+        snap: Some(snap),
+        refused: None,
+        commit,
+        outline: rectangle(w, o, slide.offset).into_iter().collect(),
+        labels: vec![(w.start + dir * (near / 2.0), text(d, slide.to_start)), (w.start + dir * ((far + length) / 2.0), text(d, slide.to_end))],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Session;
+
+    /// A session with a 10 m wall `w0` and a 0.9 m door `o0` at offset 3.
+    fn session() -> Session {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
+        s.execute("door", &json!({"wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1})).expect("door");
+        s
+    }
+
+    fn target() -> DragTarget {
+        DragTarget { id: "o0".to_string(), kind: DragKind::Opening, part: DragPart::Body }
+    }
+
+    #[test]
+    fn arch_drag_opening_preview_commits_arch_opening_move() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(5.0, 0.2), 0.01);
+        assert!(p.refused.is_none());
+        let (cmd, params) = p.commit.expect("commit");
+        assert_eq!(cmd, "arch.opening.move");
+        assert_eq!(params["opening"], "o0");
+        assert!((params["offset"].as_f64().unwrap_or(0.0) - 5.0).abs() < 0.06);
+        assert!(p.snap.is_some());
+        assert_eq!(p.outline.len(), 1);
+        // No movement, no commit.
+        let still = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(3.0, 0.0), 0.01);
+        assert!(still.commit.is_none() && still.refused.is_none());
+    }
+
+    #[test]
+    fn arch_drag_opening_preview_reports_both_distances() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(4.0, 0.0), 0.01);
+        let offset = p.values["offset"].as_f64().unwrap_or(f64::NAN);
+        assert!((p.values["toStart"].as_f64().unwrap_or(f64::NAN) - (offset - 0.45)).abs() < 1e-9);
+        assert!((p.values["toEnd"].as_f64().unwrap_or(f64::NAN) - (10.0 - offset - 0.45)).abs() < 1e-9);
+        assert_eq!(p.labels.len(), 2);
+        assert!(p.labels[0].0.x < offset && p.labels[1].0.x > offset);
+        assert!(p.labels.iter().all(|(_, t)| !t.is_empty()));
+    }
+
+    #[test]
+    fn arch_drag_opening_off_the_wall_is_refused_with_a_sentence() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(4.0, 3.0), 0.01);
+        assert_eq!(p.refused.as_deref(), Some("A door or window stays in its wall."));
+        assert!(p.commit.is_none());
+        assert!((p.values["offset"].as_f64().unwrap_or(f64::NAN) - 3.0).abs() < 1e-9);
+        let gone = DragTarget { id: "o9".to_string(), ..target() };
+        assert_eq!(preview(d, &gone, Vec2::ZERO, Vec2::ZERO, 0.01).refused.as_deref(), Some("That opening no longer exists."));
+    }
+
+    #[test]
+    fn arch_drag_opening_commit_runs_and_moves_the_opening() {
+        let mut s = session();
+        let (cmd, params) = {
+            let d = s.doc().expect("doc");
+            preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(6.0, 0.0), 0.01).commit.expect("commit")
+        };
+        s.execute(&cmd, &params).expect("run");
+        let offset = s.doc().expect("doc").arch.opening(ArchId(0)).expect("door").offset;
+        assert!(offset > 5.5, "offset {offset}");
+    }
+
+    #[test]
+    fn arch_drag_opening_hit_finds_the_opening_not_its_wall() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let on = hit(d, 0, Vec2::new(3.2, 0.05), 0.0).expect("opening");
+        assert_eq!((on.id.as_str(), on.kind, on.part), ("o0", DragKind::Opening, DragPart::Body));
+        assert!(hit(d, 0, Vec2::new(7.0, 0.0), 0.0).is_none(), "wall away from the opening");
+        assert!(hit(d, 1, Vec2::new(3.2, 0.0), 0.0).is_none(), "other level");
+        let mut out = HandleSet::default();
+        handles(d, "o0", 0.01, &mut out);
+        assert!(out.handles.is_empty());
+    }
 }
