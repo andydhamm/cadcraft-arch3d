@@ -877,5 +877,45 @@ fn a_single_match_in_named_panel_reports_exactly_one() {
     assert_eq!(step["reply"]["in"], "menu", "clicked the menu copy: {step}");
     let matches: Vec<String> =
         step["reply"]["matches"].as_array().expect("matches is an array").iter().filter_map(|s| s.as_str().map(str::to_owned)).collect();
-    assert_eq!(matches.len(), 1, "only one 'File' widget: {matches}");
+    assert_eq!(matches.len(), 1, "only one 'File' widget: {matches:?}");
+}
+
+/// `"index"` that is at or above the count of visible matches is refused, naming the count.
+#[test]
+fn a_label_with_index_out_of_range_is_refused() {
+    let script = json!({"steps": [{"label": "Architecture", "index": 99}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    let error = step["error"].as_str().unwrap_or_default();
+    assert!(error.contains("index"), "the refusal mentions index: {error}");
+    assert!(error.contains("must be under"), "the refusal names the bound: {error}");
+}
+
+/// `"in"` naming a panel that does not exist is refused before any match lookup.
+#[test]
+fn a_label_with_in_naming_a_nonexistent_panel_is_refused() {
+    let script = json!({"steps": [{"label": "File", "in": "NonesuchPanel"}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    let error = step["error"].as_str().unwrap_or_default();
+    assert!(error.contains("not visible in NonesuchPanel"), "the refusal names the requested panel: {error}");
+}
+
+/// A label that is scrolled out of a named panel is refused with "scrolled out of <panel>".
+#[test]
+fn a_scrolled_out_label_with_in_names_the_named_panel() {
+    let script = json!({"size": [1600, 500], "steps": [
+        {"run": "home.new"},
+        {"key": "Escape"},
+        {"key": "Escape"},
+        {"label": "Auto Exterior Dimensions", "in": "Tool Sets"}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][3];
+    assert_eq!(step["ok"], false, "{step}");
+    let error = step["error"].as_str().unwrap_or_default();
+    assert!(error.contains("not visible"), "the refusal says not visible: {error}");
+    assert!(error.contains("scrolled out of Tool Sets"), "the refusal names the specific panel: {error}");
 }

@@ -264,7 +264,7 @@ fn label(h: &mut App, text: &str, index: Option<usize>, in_panel: Option<&str>, 
     let matches: Vec<String> = all_visible
         .iter()
         .map(|(i, _)| {
-            let c = node_rects[i].center();
+            let c = node_rects[*i].center();
             panel_of(h, c, size).unwrap_or_else(|_| "?".to_string())
         })
         .collect();
