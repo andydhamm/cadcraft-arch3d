@@ -32,7 +32,7 @@
     {"run": "arch.inspect", "params": {"views": true}},
     {"expect": {"at": "/reply/views", "len": 1}},
     {"label": "Architecture", "in": "menu", "say": "Open the **Architecture** menu."},
-    {"label": "Project Information", "in": "menu", "say": "Click **Project Information** to set what the title block shows."},
+    {"label": "Project...", "in": "menu", "say": "Click **Project...** to set what the title block shows."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "equals": "project.info"}},
     {"click": [500, 845], "say": "Click in the command line, so that you can type."},
