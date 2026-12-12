@@ -999,6 +999,7 @@ pub fn menu_bar(app: &mut CadApp, ui: &mut egui::Ui) {
             }
             menu
         });
+    // Record the final menu bar rect from the panel response, which includes the frame margins.
     ui.ctx().data_mut(|data| {
         data.insert_temp(
             egui::Id::new("cadcraft-menu-bar-rect"),

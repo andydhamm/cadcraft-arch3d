@@ -32,7 +32,9 @@ def cam(mark):
 
 
 v = s.get('handles')
-canvas = rect(v.get('canvasRect'), 'canvasRect')
+canvas = v.get('canvasRect')
+if not is_rect(canvas):
+    fail('ui.inspect must report canvasRect as [x, y, w, h]: ' + json.dumps(canvas))
 parts = {h.get('part'): h for h in (v.get('handles') or []) if h.get('id') == 'c1'}
 for part in ('eye', 'target', 'height'):
     if part not in parts or not is_rect(parts[part].get('rect')) or not within(parts[part]['rect'], canvas):
