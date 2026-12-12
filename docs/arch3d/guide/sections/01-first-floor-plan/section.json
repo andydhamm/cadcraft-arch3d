@@ -34,6 +34,7 @@
     {"plan": [12, 13], "say": "Click the middle of the north wall to choose it for the window."},
     {"plan": [12, 13], "say": "Click again to place the window on the north wall."},
     {"key": "Escape"},
+    {"see": "o1", "in": "plan"},
     {"shot": "window", "caption": "The north wall now has a window in it, and the 3D view updates with it."},
     {"label": "Room Detect", "say": "In the Rooms and Levels group, click **Room Detect** to find the room from the walls."},
     {"run": "arch.inspect", "params": {"rooms": true}},
@@ -53,7 +54,11 @@
     {"expect": {"at": "/reply/walls/1/roof", "equals": "gable"}},
     {"expect": {"at": "/reply/walls/3/roof", "equals": "gable"}},
     {"shot": "gable-roof", "caption": "The roof is a gable roof, drawn from the east and west walls that were marked as gable ends."},
-    {"label": "Auto Exterior Dimensions", "say": "Click **Auto Exterior Dimensions** to add the exterior dimension strings around the house."},
+    {"scroll": "Tool Sets", "to": "Auto Exterior Dimensions"},
+    {"label": "Auto Exterior Dimensions", "in": "Tool Sets", "say": "Click **Auto Exterior Dimensions** to add the exterior dimension strings around the house."},
+    {"run": "arch.inspect", "params": {"autoDims": true}},
+    {"expect": {"at": "/reply/autoDims", "minLen": 4}},
+    {"see": "w0"},
     {"shot": "finished-house", "caption": "The first-floor plan is complete: walls, a door, a north window, one room, a gable roof and exterior dimensions."}
   ]
 }
