@@ -432,7 +432,7 @@ fn label_in_tool_sets_clicks_the_tab() {
 #[test]
 fn label_step_answers_at_rect_panel_and_matches() {
     let script = json!({"steps": [
-        {"label": "Architecture"}
+        {"label": "Architecture", "index": 0}
     ]});
     let result = run_script(&script, None).expect("the script runs");
     let step = &result["steps"][0];

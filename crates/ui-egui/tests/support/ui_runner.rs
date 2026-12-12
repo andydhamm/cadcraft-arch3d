@@ -188,10 +188,8 @@ pub fn key(h: &mut App, name: &str) -> Result<Value, String> {
 
 fn label(h: &mut App, text: &str, index: Option<usize>, in_panel: Option<&str>, size: [f32; 2]) -> Result<Value, String> {
     let nodes: Vec<_> = h.query_all_by_label(text).collect();
-    // Collect owned rect data before any mutable borrow of h.
     let node_rects: Vec<egui::Rect> = nodes.iter().map(|n| n.rect()).collect();
     drop(nodes);
-    // With "in", only nodes whose rect centre lies in that panel's visible area count.
     let filtered: Vec<usize> = if let Some(panel) = in_panel {
         let panel_rect = panel_rect(h, panel, size)?;
         node_rects.iter().enumerate().filter(|(_, rect)| panel_rect.contains(rect.center())).map(|(i, _)| i).collect()
@@ -207,7 +205,6 @@ fn label(h: &mut App, text: &str, index: Option<usize>, in_panel: Option<&str>, 
     };
     let rect = node_rects[chosen_idx];
     let center = rect.center();
-    // Click through the driver's click() so modifiers and double-clicks work.
     click(h, &json!({"click": [center.x, center.y]}))?;
     let in_name = panel_of(h, center, size)?;
     let matches: Vec<String> = filtered
@@ -262,7 +259,28 @@ fn panel_label_for_id(id: &str) -> &str {
 /// The visible rect of a named panel: a dock panel by tab label, "menu", "command line" or "status bar".
 fn panel_rect(h: &mut App, panel: &str, size: [f32; 2]) -> Result<egui::Rect, String> {
     match panel {
-        "menu" => Ok(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(size[0], 22.0))),
+        "menu" => {
+            let seen = control_call(h, "ui.inspect", json!({}));
+            if seen["ok"] == true {
+                let mut rects = Vec::new();
+                if let Some(a) = seen["reply"]["menuBar"].as_array() {
+                    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
+                    if let (Some(x), Some(y), Some(w), Some(h)) = (n(0), n(1), n(2), n(3)) {
+                        rects.push(egui::Rect::from_min_size(pos2(x, y), vec2(w, h)));
+                    }
+                }
+                if let Some(a) = seen["reply"]["popupRect"].as_array() {
+                    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
+                    if let (Some(x), Some(y), Some(w), Some(h)) = (n(0), n(1), n(2), n(3)) {
+                        rects.push(egui::Rect::from_min_size(pos2(x, y), vec2(w, h)));
+                    }
+                }
+                if let Some(rect) = rects.into_iter().reduce(|a, b| a.union(b)) {
+                    return Ok(rect);
+                }
+            }
+            Ok(egui::Rect::from_min_size(pos2(8.0, 42.0), vec2(size[0] - 16.0, 22.0)))
+        }
         "command line" => {
             let seen = control_call(h, "cmdline.state", json!({}));
             let rect = &seen["reply"]["rect"];
@@ -340,9 +358,11 @@ fn panel_of(h: &mut App, point: egui::Pos2, size: [f32; 2]) -> Result<String, St
             }
         }
     }
-    // Menu bar.
-    if egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(size[0], 22.0)).contains(point) {
-        return Ok("menu".to_string());
+    // Menu bar + popup.
+    if let Ok(menu_rect) = panel_rect(h, "menu", size) {
+        if menu_rect.contains(point) {
+            return Ok("menu".to_string());
+        }
     }
     // Command line.
     let seen = control_call(h, "cmdline.state", json!({}));
@@ -374,27 +394,32 @@ fn scroll_to(h: &mut App, panel: &str, label: &str, size: [f32; 2]) -> Result<Va
     let panel_center = panel_rect.center();
     let mut turns = 0;
     loop {
-        let nodes: Vec<_> = h.query_all_by_label(label).collect();
-        let node = nodes.iter().find(|node| {
-            let center = node.rect().center();
-            panel_rect.contains(center)
-        });
-        let Some(node) = node else {
-            if turns == 0 {
-                return Err(format!("no widget labelled {label:?} in {panel:?}"));
+        let mut candidates = Vec::new();
+        for node in h.query_all_by_label(label) {
+            let rect = node.rect();
+            let center = rect.center();
+            if panel_rect.x_range().contains(center.x) {
+                candidates.push((center, rect));
             }
-            return Err(format!("{label:?} never came into view in {panel:?}"));
+        }
+        let Some((_, node_rect)) = candidates.into_iter().min_by(|(c1, r1), (c2, r2)| {
+            let a = (r1.center().y - c1.y).abs();
+            let b = (r2.center().y - c2.y).abs();
+            a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
+        }) else {
+            return Err(format!("no widget labelled {label:?} in {panel:?}"));
         };
-        let node_rect = node.rect();
-        if panel_rect.intersect(node_rect) == node_rect {
+        if node_rect.left() >= panel_rect.left()
+            && node_rect.right() <= panel_rect.right()
+            && node_rect.top() >= panel_rect.top()
+            && node_rect.bottom() <= panel_rect.bottom()
+        {
             return Ok(json!({"rect": [node_rect.left(), node_rect.top(), node_rect.width(), node_rect.height()]}));
         }
         if turns >= 200 {
             return Err(format!("{label:?} never came into view in {panel:?}"));
         }
-        let node_center = node_rect.center();
-        // Negative lines scroll the content up (showing items further down the list).
-        let lines = if node_center.y > panel_center.y { -3.0 } else { 3.0 };
+        let lines = if node_rect.center().y < panel_center.y { 3.0 } else { -3.0 };
         let scroll_step = json!({"scroll": [panel_center.x, panel_center.y], "lines": lines});
         scroll(h, &scroll_step)?;
         turns += 1;

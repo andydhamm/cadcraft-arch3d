@@ -946,22 +946,18 @@ pub fn menu_bar(app: &mut CadApp, ui: &mut egui::Ui) {
     let mut clicked = None;
     let active = app.ui.workspace;
     ui.ctx().data_mut(|data| data.insert_temp(active_workspace_id(), active));
-    egui::Panel::top("cc_menubar").exact_size(22.0).frame(egui::Frame::NONE.fill(t.chrome_dark).inner_margin(egui::Margin::symmetric(6, 0))).show(
-        ui,
-        |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
+    let mut popup_rect = None;
+    let response = egui::Panel::top("cc_menubar")
+        .exact_size(22.0)
+        .frame(egui::Frame::NONE.fill(t.chrome_dark).inner_margin(egui::Margin::symmetric(6, 0)))
+        .show(ui, |ui| {
+            let menu = egui::MenuBar::new().ui(ui, |ui| {
                 // Titles first, so a hovered title can take over before any menu is drawn.
                 let titles: Vec<egui::Response> = tree.iter().map(|(name, _)| ui.add(egui::Button::new(crate::i18n::menu(name)))).collect();
                 switch_on_hover(ui.ctx(), &titles);
-                // Record which top-level menu is open for ui.inspect's "popup" field.
-                let open_menu = tree.iter().zip(&titles).find(|(_, t)| egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(t)));
-                if let Some((name, _)) = open_menu {
-                    ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("cadcraft-open-menu"), name.clone()));
-                } else {
-                    ui.ctx().data_mut(|data| data.remove::<String>(egui::Id::new("cadcraft-open-menu")));
-                }
+                let mut open_menu = None;
                 for ((menu, entries), title) in tree.iter().zip(&titles) {
-                    egui::Popup::menu(title).show(|ui| {
+                    if let Some(show) = egui::Popup::menu(title).show(|ui| {
                         if menu == "File" && app.file_providers.enabled() {
                             let resource = ui.menu_button("Open Recent — file provider", |ui| app.file_providers.recent_ui(ui)).inner.flatten();
                             if let Some(resource) = resource
@@ -973,11 +969,47 @@ pub fn menu_bar(app: &mut CadApp, ui: &mut egui::Ui) {
                         for e in entries {
                             entry_ui(ui, e, &mut clicked);
                         }
-                    });
+                    }) {
+                        open_menu = Some(menu.as_str());
+                        let rect = show.response.rect;
+                        if rect.width() > 0.0 && rect.height() > 0.0 {
+                            popup_rect = Some(rect);
+                        }
+                    }
+                }
+                if let Some(name) = open_menu {
+                    ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("cadcraft-open-menu"), name.to_string()));
+                } else {
+                    ui.ctx().data_mut(|data| data.remove::<String>(egui::Id::new("cadcraft-open-menu")));
                 }
             });
-        },
-    );
+            // The MenuBar's outer frame can sit slightly under the app chrome. Keep the exact bar
+            // rect for ui.inspect so the menu area matches what's actually active this frame.
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::new("cadcraft-menu-bar-rect"),
+                    [menu.response.rect.left(), menu.response.rect.top(), menu.response.rect.width(), menu.response.rect.height()],
+                )
+            });
+            if let Some(rect) = popup_rect {
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(egui::Id::new("cadcraft-popup-rect"), [rect.left(), rect.top(), rect.width(), rect.height()]));
+            } else {
+                ui.ctx().data_mut(|data| data.remove::<[f32; 4]>(egui::Id::new("cadcraft-popup-rect")));
+            }
+            menu
+        });
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            egui::Id::new("cadcraft-menu-bar-rect"),
+            [response.response.rect.left(), response.response.rect.top(), response.response.rect.width(), response.response.rect.height()],
+        )
+    });
+    if let Some(rect) = popup_rect {
+        ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("cadcraft-popup-rect"), [rect.left(), rect.top(), rect.width(), rect.height()]));
+    } else {
+        ui.ctx().data_mut(|data| data.remove::<[f32; 4]>(egui::Id::new("cadcraft-popup-rect")));
+    }
     if let Some(id) = clicked {
         activate(app, &id);
     }
