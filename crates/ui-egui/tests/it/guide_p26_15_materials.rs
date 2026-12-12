@@ -54,6 +54,43 @@ fn seen_before<'a>(steps: &'a [Value], name: &str) -> Option<&'a str> {
         .and_then(|s| s.get("see").and_then(Value::as_str))
 }
 
+/// The index of the first 3D click step (`see` + `"click": true`), or `None`.
+/// A step must carry both a string `see` target and `"click": true` to be a
+/// 3D click; a bare `click: true` with no `see` is not one.
+fn first_3d_click_idx(steps: &[Value]) -> Option<usize> {
+    steps.iter().position(|s| s.pointer("/see").and_then(Value::as_str).is_some() && s.pointer("/click").as_bool() == Some(true))
+}
+
+/// For a shot named `name`, whether every step between the nearest preceding proof
+/// (`see`, `expect`, or an `arch.inspect` run) and the shot is itself a `see`,
+/// `expect`, an `arch.inspect` run, or a `scroll`. `None` if there is no proof
+/// step before the shot; `Some(false)` if the proof step exists but a forbidden
+/// step (e.g. `run`, `key`, `plan`, `label`, `text`) appears between them.
+fn proof_to_shot_clean(steps: &[Value], name: &str) -> Option<bool> {
+    let shot_pos = steps.iter().position(|s| s.pointer("/shot").and_then(Value::as_str) == Some(name))?;
+    if shot_pos == 0 {
+        return Some(false);
+    }
+    let proof_pos = (0..shot_pos).rev().find(|i| {
+        steps[*i].pointer("/see").and_then(Value::as_str).is_some()
+            || steps[*i].get("expect").is_some()
+            || steps[*i].pointer("/run").and_then(Value::as_str).is_some_and(|r| r.ends_with(".inspect"))
+    })?;
+    let allowed = |i: usize| {
+        let s = &steps[i];
+        s.pointer("/see").and_then(Value::as_str).is_some()
+            || s.get("expect").is_some()
+            || s.pointer("/run").and_then(Value::as_str).is_some_and(|r| r.ends_with(".inspect"))
+            || s.get("scroll").is_some()
+    };
+    Some((proof_pos + 1..shot_pos).all(allowed))
+}
+
+/// The names of all shots in the section, in order.
+fn shot_names(steps: &[Value]) -> Vec<String> {
+    steps.iter().filter_map(|s| s.pointer("/shot").and_then(Value::as_str).map(String::from)).collect()
+}
+
 #[test]
 fn section_15_paints_from_the_library_and_sees_both_surfaces() {
     let text = std::fs::read_to_string(SECTION);
@@ -153,4 +190,117 @@ fn section_15_round_trip_preserves_the_invariants() {
     assert!(seen_before(&steps, "wall-painted").is_some_and(|t| t.starts_with("wall/")), "wall seen after round trip");
     assert!(seen_before(&steps, "floor-finish").is_some_and(|t| t.starts_with("room/")), "floor seen after round trip");
     assert!(oak_expect_count(&steps) >= 2, "two oak expects after round trip");
+}
+
+/// The section paints an interior wall face by a 3D click: a `see` with
+/// `"click": true` targeting a `wall/…` face is followed by
+/// `arch.inspect {surfaces: true}`, a material expect naming the material id,
+/// and a shot preceded by a `see`.
+#[test]
+fn section_15_3d_click_pattern() {
+    let text = std::fs::read_to_string(SECTION);
+    assert!(text.is_ok(), "{SECTION} cannot be read");
+    let json: Value = serde_json::from_str(&text.unwrap_or_default()).unwrap_or_default();
+    let steps = steps_of(&json);
+
+    let click_idx = first_3d_click_idx(&steps).expect("a 3D click see step must exist");
+    let click_see = steps[click_idx].pointer("/see").and_then(Value::as_str).unwrap_or_default();
+    assert!(click_see.starts_with("wall/"), "the 3D click must target a wall face, got {click_see}");
+
+    let inspect_idx = steps
+        .iter()
+        .position(|s| s.pointer("/run").and_then(Value::as_str) == Some("arch.inspect") && s.pointer("/params/surfaces").as_bool() == Some(true))
+        .expect("arch.inspect {surfaces: true} must follow the 3D click");
+    assert!(inspect_idx > click_idx, "the surfaces inspect must come after the click");
+
+    let material_idx = steps
+        .iter()
+        .position(|s| s.get("expect").is_some() && s.pointer("/at").and_then(Value::as_str).is_some_and(|p| p.contains("material")))
+        .expect("a material expect must follow");
+    assert!(material_idx > inspect_idx, "the material expect must follow the surfaces inspect");
+
+    let material_value = {
+        let e = steps[material_idx].get("expect").unwrap();
+        e.pointer("/equals").and_then(Value::as_str).or_else(|| e.pointer("/contains").and_then(Value::as_str)).unwrap_or_default()
+    };
+    assert!(material_value.contains("material-oak"), "the material expect must name material-oak, got {material_value}");
+
+    assert!(seen_before(&steps, "wall-inside-painted").is_some(), "a see must precede the 3D paint shot");
+}
+
+/// Every result shot in the section (every shot other than the initial
+/// `start-house`) is proved by a `see` that names the surface it shows.
+#[test]
+fn section_15_all_result_shots_proved_by_see() {
+    let text = std::fs::read_to_string(SECTION);
+    assert!(text.is_ok(), "{SECTION} cannot be read");
+    let json: Value = serde_json::from_str(&text.unwrap_or_default()).unwrap_or_default();
+    let steps = steps_of(&json);
+    for name in shot_names(&steps) {
+        if name == "start-house" {
+            continue;
+        }
+        assert!(seen_before(&steps, name).is_some(), "shot {name} has no see before it");
+    }
+}
+
+/// Between the nearest proof step (`see`/`expect`/inspect run) before each
+/// result shot and the shot itself, only `see`, `expect`, inspect and
+/// `scroll` steps may appear; no `run`, `key`, `plan`, `label` or `text`
+/// step is allowed in between.
+#[test]
+fn section_15_proof_to_shot_only_allowed_steps() {
+    let text = std::fs::read_to_string(SECTION);
+    assert!(text.is_ok(), "{SECTION} cannot be read");
+    let json: Value = serde_json::from_str(&text.unwrap_or_default()).unwrap_or_default();
+    let steps = steps_of(&json);
+    for name in shot_names(&steps) {
+        if name == "start-house" {
+            continue;
+        }
+        let clean = proof_to_shot_clean(&steps, name);
+        assert!(clean == Some(true), "steps between the proof and shot {name} include a forbidden kind");
+    }
+}
+
+/// `first_3d_click_idx` is strict (both a string `see` and `"click": true`
+/// are required) and safe on empty, zero-length, non-object and non-finite
+/// input: no panic, no false positives.
+#[test]
+fn section_15_click_idx_is_safe_and_strict() {
+    // Empty step list.
+    assert!(first_3d_click_idx(&[]).is_none(), "empty steps");
+
+    // A `click: true` with no `see` is not a 3D click.
+    let no_see = vec![json!({"click": true, "say": "no see"})];
+    assert!(first_3d_click_idx(&no_see).is_none(), "click without see is not a 3D click");
+
+    // A `see` that is not a string (a number) is rejected.
+    let bad_see = vec![json!({"see": 42, "click": true})];
+    assert!(first_3d_click_idx(&bad_see).is_none(), "non-string see is not a 3D click");
+
+    // `"click": false` is not a 3D click even with a valid `see`.
+    let not_click = vec![json!({"see": "wall/w0/left", "click": false})];
+    assert!(first_3d_click_idx(&not_click).is_none(), "click false is not a 3D click");
+
+    // A valid 3D click is found at its index.
+    let valid = vec![json!({"plan": [1.0, 2.0]}), json!({"see": "wall/w3/left", "click": true})];
+    assert_eq!(first_3d_click_idx(&valid), Some(1), "valid 3D click found at index 1");
+
+    // A non-object step in the array is skipped.
+    let mixed = vec![json!("click"), json!({"see": "wall/w3/left", "click": true})];
+    assert_eq!(first_3d_click_idx(&mixed), Some(1), "non-object steps are skipped");
+}
+
+/// Every `label` step in the section carries an `"in"` field naming its host
+/// panel, so no label is left ambiguous when a twin could be on screen
+/// (the spec's `"in"` wherever a label has a twin).
+#[test]
+fn section_15_all_labels_name_their_panel() {
+    let text = std::fs::read_to_string(SECTION);
+    assert!(text.is_ok(), "{SECTION} cannot be read");
+    let json: Value = serde_json::from_str(&text.unwrap_or_default()).unwrap_or_default();
+    let steps = steps_of(&json);
+    let missing: Vec<&Value> = steps.iter().filter(|s| s.get("label").is_some() && s.get("in").is_none()).collect();
+    assert!(missing.is_empty(), "label steps missing an in field: {:?} ({}) labels", missing, missing.len());
 }
