@@ -434,18 +434,12 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
     let wall_type = if wall_type.eq_ignore_ascii_case("glass") { "Glass".to_string() } else { wall_type };
     let wall_type_lower = wall_type.to_ascii_lowercase();
 
-    // Level: from param, or the first level in the model when absent.
-    // Keep the actual level index (`Level.index`), not the vector position in
-    // `levels`, because the list can include a default "ground" entry and a
-    // user-added level with the same 0-based slot index regime.
+    // Level: from param, or the first level in the model when absent
     let level_pos = match &level_ref {
         Some(r) => resolve_level(&d_read.arch.levels, r).ok_or_else(|| bad("wall", format!("unknown level `{r}`")))?,
-        None => match d_read.arch.plan_level {
-            Some(level_index) => d_read.arch.levels.iter().position(|l| l.index == level_index).unwrap_or(0),
-            None => 0,
-        },
+        None => 0,
     };
-    let base_level_idx = d_read.arch.levels.get(level_pos).map(|l| l.index).unwrap_or(0);
+    let base_level_idx = level_pos as u32;
 
     // Height: `topLevel` derives it (and refuses a given height); otherwise
     // explicit, or the level's derived floor-to-floor (ceiling + structure)
@@ -2465,7 +2459,8 @@ mod tests {
 
     #[test]
     fn wall_tool_draws_on_the_shown_level() {
-        let mut s = new_session_with_level();
+        // A new session already holds the ground level (index 0, position 0).
+        let mut s = Session::new();
         {
             let d = s.doc_mut().unwrap();
             d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
@@ -2495,7 +2490,7 @@ mod tests {
 
     #[test]
     fn wall_tool_on_level_two_ends_where_it_was_clicked() {
-        let mut s = new_session_with_level();
+        let mut s = Session::new();
         {
             let d = s.doc_mut().unwrap();
             d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
