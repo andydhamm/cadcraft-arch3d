@@ -1194,7 +1194,7 @@ pub(crate) fn focus_opened(app: &mut CadApp, ctx: &egui::Context) {
 
 /// Whether the command line takes a strip under the plan instead of floating over it.
 fn docks_command_line(app: &CadApp) -> bool {
-    app.ui.show_command_line && app.ui.workspace == crate::workspaces::WorkspaceKind::HomeDesign
+    app.ui.show_command_line
 }
 
 /// The command strip's height in the drawing area `panel`: what the command line needs, at most
