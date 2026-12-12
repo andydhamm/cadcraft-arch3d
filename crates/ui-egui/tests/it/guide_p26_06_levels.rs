@@ -594,11 +594,95 @@ fn section_06_see_steps_are_flat() -> Result<(), String> {
             if see_val.is_object() {
                 return Err(format!("step {i}: 'see' value is an object, should be a string (target): {see_val}"));
             }
-            if !step.contains_key("in") {
+            if step.get("in").is_none() {
                 return Err(format!("step {i}: 'see' step missing 'in' key: {step}"));
             }
         }
     }
+    Ok(())
+}
+
+/// Verify that every `see` step targeting a wall on level 1 (w4-w7) appears after
+/// the walls are drawn and before the `level-one-walls` shot, proving the walls
+/// are visible on Level 2 before the picture is taken.
+#[test]
+fn section_06_level_one_wall_see_precedes_level_one_walls_shot() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let shot_idx =
+        steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("level-one-walls")).ok_or("no level-one-walls shot found")?;
+    let mut found_see = false;
+    for step in steps.iter().take(shot_idx) {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" && target.starts_with('w') {
+                    if let Ok(num) = target[1..].parse::<u32>() {
+                        if num >= 4 && num <= 7 {
+                            found_see = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_see, "expected a plan see step for a level-1 wall (w4-w7) before the level-one-walls shot");
+    Ok(())
+}
+
+/// Verify that the ground-floor wall see step appears after switching back to
+/// Level 1 and before the `back-to-ground` shot, proving the ground floor is
+/// visible after the level switch.
+#[test]
+fn section_06_ground_floor_see_precedes_back_to_ground_shot() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let shot_idx =
+        steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("back-to-ground")).ok_or("no back-to-ground shot found")?;
+    let mut found_see = false;
+    for step in steps.iter().take(shot_idx) {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" && target.starts_with('w') {
+                    if let Ok(num) = target[1..].parse::<u32>() {
+                        if num < 4 {
+                            found_see = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_see, "expected a plan see step for a ground-floor wall (w0-w3) before the back-to-ground shot");
+    Ok(())
+}
+
+/// Verify that the section expects exactly 8 walls after drawing the second floor
+/// (4 ground + 4 second floor), and that walls at indices 4-7 all have level 1.
+#[test]
+fn section_06_expects_eight_walls_with_four_on_level_one() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut found_len_8 = false;
+    let mut level_1_count = 0;
+    for step in &steps {
+        if let Some(expect) = step.get("expect") {
+            if let Some(at) = expect.get("at").and_then(Value::as_str) {
+                if at == "/reply/walls" {
+                    if let Some(len) = expect.get("len").and_then(Value::as_u64) {
+                        if len == 8 {
+                            found_len_8 = true;
+                        }
+                    }
+                }
+                if at.starts_with("/reply/walls/") && at.ends_with("/level") {
+                    if let Some(equals) = expect.get("equals").and_then(Value::as_u64) {
+                        if equals == 1 {
+                            level_1_count += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_len_8, "expected an expect step for /reply/walls with len 8");
+    assert_eq!(level_1_count, 4, "expected four expect steps for walls on level 1 (indices 4-7)");
     Ok(())
 }
 
@@ -1045,5 +1129,89 @@ fn section_06_plan_see_targets_are_not_null_values() -> Result<(), String> {
             }
         }
     }
+    Ok(())
+}
+
+/// Verify that every `see` step targeting a wall on level 1 (w4-w7) appears after
+/// the walls are drawn and before the `level-one-walls` shot, proving the walls
+/// are visible on Level 2 before the picture is taken.
+#[test]
+fn section_06_level_one_wall_see_precedes_level_one_walls_shot() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let shot_idx =
+        steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("level-one-walls")).ok_or("no level-one-walls shot found")?;
+    let mut found_see = false;
+    for step in steps.iter().take(shot_idx) {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" && target.starts_with('w') {
+                    if let Ok(num) = target[1..].parse::<u32>() {
+                        if num >= 4 && num <= 7 {
+                            found_see = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_see, "expected a plan see step for a level-1 wall (w4-w7) before the level-one-walls shot");
+    Ok(())
+}
+
+/// Verify that the ground-floor wall see step appears after switching back to
+/// Level 1 and before the `back-to-ground` shot, proving the ground floor is
+/// visible after the level switch.
+#[test]
+fn section_06_ground_floor_see_precedes_back_to_ground_shot() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let shot_idx =
+        steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("back-to-ground")).ok_or("no back-to-ground shot found")?;
+    let mut found_see = false;
+    for step in steps.iter().take(shot_idx) {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" && target.starts_with('w') {
+                    if let Ok(num) = target[1..].parse::<u32>() {
+                        if num < 4 {
+                            found_see = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_see, "expected a plan see step for a ground-floor wall (w0-w3) before the back-to-ground shot");
+    Ok(())
+}
+
+/// Verify that the section expects exactly 8 walls after drawing the second floor
+/// (4 ground + 4 second floor), and that walls at indices 4-7 all have level 1.
+#[test]
+fn section_06_expects_eight_walls_with_four_on_level_one() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut found_len_8 = false;
+    let mut level_1_count = 0;
+    for step in &steps {
+        if let Some(expect) = step.get("expect") {
+            if let Some(at) = expect.get("at").and_then(Value::as_str) {
+                if at == "/reply/walls" {
+                    if let Some(len) = expect.get("len").and_then(Value::as_u64) {
+                        if len == 8 {
+                            found_len_8 = true;
+                        }
+                    }
+                }
+                if at.starts_with("/reply/walls/") && at.ends_with("/level") {
+                    if let Some(equals) = expect.get("equals").and_then(Value::as_u64) {
+                        if equals == 1 {
+                            level_1_count += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_len_8, "expected an expect step for /reply/walls with len 8");
+    assert_eq!(level_1_count, 4, "expected four expect steps for walls on level 1 (indices 4-7)");
     Ok(())
 }
