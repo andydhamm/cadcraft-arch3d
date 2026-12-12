@@ -291,7 +291,8 @@ pub fn exposure_look(f: &mut FrameLook, scene: &Scene3d, camera: &Camera, size: 
         // the auto-exposure target, otherwise the moonlit ground comes out too bright and the EV100 is
         // too low compared with the acceptance check's 22.6 scale.
         // A small floor stays so that no face turned from the moon is pure black.
-        (false, true, true) => 0.25 * crate::lights::NIGHT_AMBIENT * std::f32::consts::PI / crate::lights::DEFAULT_EXPOSURE,
+        // The floor is applied after metering (below), so the moonlit exposure is unchanged.
+        (false, true, true) => 0.0,
         (false, _, _) => crate::lights::NIGHT_AMBIENT * std::f32::consts::PI / crate::lights::DEFAULT_EXPOSURE,
     };
     // A bare-number exposure of the request arrives as a `Lighting::exposure` off the default.
@@ -326,6 +327,10 @@ pub fn exposure_look(f: &mut FrameLook, scene: &Scene3d, camera: &Camera, size: 
     };
     f.exposure = if scale.is_finite() && scale >= 0.0 { scale } else { crate::lights::DEFAULT_EXPOSURE };
     f.exposure_mode = mode;
+    // Moonlit nights: the ambient floor joins after metering, so no shaded face is pure black.
+    if !has_env && !sun && look.sky.on && lighting.moon.is_some() {
+        f.ambient_lux = 0.25 * crate::lights::NIGHT_AMBIENT * std::f32::consts::PI / crate::lights::DEFAULT_EXPOSURE;
+    }
 }
 
 /// The clip box of a look as `[min, max]` in drawing space; `None` without one or when a corner is
