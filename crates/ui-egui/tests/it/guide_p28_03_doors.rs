@@ -4,8 +4,6 @@
 //! JSON; the replay itself is `guide_sections`.
 use serde_json::{json, Value};
 
-mod guide_p28_03_doors;
-
 const SECTION: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/03-doors/section.json");
 
 /// The section's steps; panics when the file is missing or is not a section.

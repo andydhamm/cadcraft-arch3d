@@ -39,7 +39,7 @@
     {"key": "Enter"},
     {"run": "arch.inspect", "params": {"openings": true}},
     {"expect": {"at": "/reply/openings/0/width", "equals": 1.0}},
-    {"drag": [12, 9], "to": [14, 9], "say": "Press on the door and drag it along the wall. The two numbers beside it are the distances to the wall's ends; it snaps to the middle of the wall and stops at the ends. Escape during the drag puts the door back."},
+    {"drag": [12, 9], "to": [14, 9], "in": "plan", "say": "Press on the door and drag it along the wall. The two numbers beside it are the distances to the wall's ends; it snaps to the middle of the wall and stops at the ends. Escape during the drag puts the door back."},
     {"run": "arch.inspect", "params": {"openings": true}},
     {"expect": {"at": "/reply/openings/1/offset", "min": 5.9, "max": 6.1}},
     {"see": "o1", "in": "plan"},
