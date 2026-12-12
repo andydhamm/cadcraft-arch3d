@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-12 19:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 19:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 28 of 28: Drag to move — 14 of 15 segments merged · 5 of 6 acceptance checks**
 
@@ -38,7 +38,7 @@ Updated 2026-12-12 19:15 UTC. This page and the card in the README are regenerat
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
-| 28 | Drag to move | building | 5 / 6 | 20.7 h so far · expected done Dec 12 20:37–Dec 14 09:52 UTC |
+| 28 | Drag to move | building | 5 / 6 | 21.0 h so far · expected done Dec 12 21:06–Dec 14 16:33 UTC |
 
 ## Phase 28 segments
 
@@ -46,12 +46,13 @@ Updated 2026-12-12 19:15 UTC. This page and the card in the README are regenerat
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p28-guide-no-gaps` | The guide test allows no gap; README and USER-GUIDE describe dragging | merging | claude-sonnet-c |
+| `p28-guide-no-gaps` | The guide test allows no gap; README and USER-GUIDE describe dragging | merging | claude-sonnet-d |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 12 19:18 | `p28-guide-no-gaps` | refused | 16,669 pass | claude-sonnet-c |
 | Dec 12 19:00 | `p28-guide-07-foundations` | merged | 16,666 pass | mai-flash-esc |
 | Dec 12 18:39 | `harden-p27-guide-12-14-17` | merged | 16,663 pass | darwin-ws3 |
 | Dec 12 17:38 | `harden-p28-guide-14-furniture` | merged | 16,637 pass | bonsai-a |
@@ -63,7 +64,6 @@ Updated 2026-12-12 19:15 UTC. This page and the card in the README are regenerat
 | Dec 12 15:04 | `p28-guide-03-doors` | merged | 16,568 pass | claude-sonnet-b |
 | Dec 12 14:42 | `harden-p28-guide-02-walls` | merged | 16,564 pass | bonsai-b |
 | Dec 12 14:26 | `harden-p28-drag-kind-wall` | merged | 16,548 pass | bonsai-a |
-| Dec 12 13:31 | `harden-p28-drag-kind-objects` | merged | 16,545 pass | bonsai-a |
 
 ## Seats active in the last hour
 
@@ -76,7 +76,7 @@ Updated 2026-12-12 19:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-a | sonnet | idle | 246 |
 | claude-sonnet-b | sonnet | idle | 251 |
 | claude-sonnet-c | sonnet | idle | 175 |
-| claude-sonnet-d | sonnet | idle | 187 |
+| claude-sonnet-d | sonnet | idle | 188 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1803 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 166 |
