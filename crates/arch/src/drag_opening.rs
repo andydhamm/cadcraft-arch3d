@@ -210,4 +210,60 @@ mod tests {
         assert!(slide_opening(&m, ids[0], 2.0, 0.0, f64::NAN).is_err());
         assert!(slide_opening(&m, ArchId(9999), 2.0, 0.0, 0.0).is_err());
     }
+
+    #[test]
+    fn slide_zero_travel_keeps_original_offset() {
+        let (m, ids) = model_with(&[2.0]);
+        let s = slide_opening(&m, ids[0], 2.0, 0.0, 0.0).unwrap();
+        assert!((s.offset - 2.0).abs() < 1e-9);
+        assert_eq!(s.snap, SlideSnap::Step);
+    }
+
+    #[test]
+    fn slide_across_exactly_at_off_wall_is_allowed() {
+        let (m, ids) = model_with(&[2.0]);
+        let s = slide_opening(&m, ids[0], 2.0, 0.5, 1.5).unwrap();
+        assert!((s.offset - 2.5).abs() < 1e-9);
+        let s = slide_opening(&m, ids[0], 2.0, 0.5, -1.5).unwrap();
+        assert!((s.offset - 2.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn slide_with_multiple_neighbours_stops_at_nearest() {
+        let (m, ids) = model_with(&[2.0, 4.0, 6.0, 8.0]);
+        let s = slide_opening(&m, ids[0], 2.0, 3.0, 0.0).unwrap();
+        assert_eq!(s.snap, SlideSnap::Opening);
+        assert!(s.offset < 4.0 - 1.12 + 1e-9);
+        let s = slide_opening(&m, ids[3], 8.0, -3.0, 0.0).unwrap();
+        assert_eq!(s.snap, SlideSnap::Opening);
+        assert!(s.offset > 6.0 + 1.12 - 1e-9);
+    }
+
+    #[test]
+    fn slide_round_trip_returns_to_start() {
+        let (m, ids) = model_with(&[2.0]);
+        let forward = slide_opening(&m, ids[0], 2.0, 1.0, 0.0).unwrap();
+        let back = slide_opening(&m, ids[0], forward.offset, -1.0, 0.0).unwrap();
+        assert!((back.offset - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn slide_on_huge_wall() {
+        let mut m = ArchModel::default();
+        let host = m.push_wall(Wall { start: Vec2::ZERO, end: Vec2::new(1e15, 0.0), thickness: 0.2, ..Wall::default() });
+        let mut o = Opening::new(host, 1e14, 1.0, 2.0, OpeningKind::Door);
+        o.rough_width = 1.0 + ROUGH_ALLOWANCE;
+        let id = m.push_opening(o);
+        let s = slide_opening(&m, id, 1e14, 0.5, 0.0).unwrap();
+        assert!((s.offset - 1e14 - 0.5).abs() < 1e-3);
+        assert_eq!(s.snap, SlideSnap::Step);
+    }
+
+    #[test]
+    fn slide_backwards_is_negative_along() {
+        let (m, ids) = model_with(&[5.0]);
+        let s = slide_opening(&m, ids[0], 5.0, -1.0, 0.0).unwrap();
+        assert!((s.offset - 4.0).abs() < 1e-9);
+        assert_eq!(s.snap, SlideSnap::Step);
+    }
 }
