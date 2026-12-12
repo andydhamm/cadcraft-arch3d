@@ -98,12 +98,13 @@ with a JSON pointer in `"at"` and one or more tests: `equals`, `len`, `minLen`, 
    command. It needs a `say` and a `gap` of at least 20 characters. Read-only steps are exempt:
    `inspect`, any command whose id ends in `.inspect`, `workspace.catalog`, and `workspace` with no
    params. A `gap` note on any step is accepted only when it names a left-out reason (see
-   [Left out](#left-out)): it contains `file dialog`, `final render` or `below ground`, in any case.
+   [Left out](#left-out)): it contains `file dialog` or `final render`, in any case. The guide test
+   then still reports every gap step as a problem, because the guide holds no gap.
 4. A section has at least 3 interface steps (`label`, `keyword`, `plan`, `drag`, `release`, `click`, `text`) outside setup; `"see"` is not one.
 5. At least 3 shots, each with a caption of at least 12 characters and a name used once.
 6. At least 3 `expect` steps, each right after the step it checks (several may follow one step).
 7. `title`, `summary` and `reference` are filled in; the folder is `NN-words-with-dashes`.
-8. The whole guide holds at most 6 gaps.
+8. The whole guide holds no gap: any step with a `gap` note is a problem line `<folder>: ...`.
 9. Each of the 28 planned sections has its `section.json`. The list of names is in the test file.
 10. A text step types a value: a number, a length, a name, a date, a time or coordinates. It makes no
     choice, in setup or outside it. The test refuses a `text` step that:
@@ -258,11 +259,21 @@ are keywords.
 
 ## Left out
 
-A section may mark only these three as a gap. Use the words in bold in the `gap` text.
+Two things the harness cannot run are left out of the guide. They are not gaps in a section: a
+section does not contain them, and the guide test refuses any `gap` note.
 
 - A step that opens a **file dialog**.
 - A step that starts a **final render**.
-- Setting a camera **below ground**.
+
+Setting a camera below ground is no longer left out: drag the camera's height handle in the plan.
+
+### When a section drags
+
+A section whose job moves something in the plan uses `drag` steps, not a typed command. Sections
+whose folder starts with `02-`, `03-`, `07-` or `14-` MUST hold at least one non-setup `drag` step
+(the test's problem line says `drag`). Drag when the reader would move an opening along its wall,
+a wall by its body or end handle, a piece of furniture, or the camera's eye, target or height.
+Give each drag step a `say`, and `expect` the new position right after it.
 
 ## Writing a good section
 
