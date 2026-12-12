@@ -76,7 +76,7 @@ if p.returncode != 0:
     fail('the guide test (cargo test -p cadcraft-ui-egui --test guide_sections) fails:' + chr(10) + (p.stdout + p.stderr)[-2500:])
 
 SEE = [{'see': 'cb0', 'in': 'plan'}]
-MENU = [{'label': 'Architecture', 'in': 'menu'}]
+MENU = [{'label': 'Architecture', 'in': 'menu', 'say': 'Open the **Architecture** menu.'}]
 cases = {'01-done-right': (small_section('Done right', SEE), None),
          '04-no-see': (small_section('No see', []), 'see'),
          '05-see-on-an-unchanged-wall': (small_section('An unchanged wall', [{'see': 'w0', 'in': 'plan'}]), 'see'),
