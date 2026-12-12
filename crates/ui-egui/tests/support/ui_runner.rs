@@ -210,6 +210,9 @@ fn label(h: &mut App, text: &str, index: Option<usize>, in_panel: Option<&str>, 
             None => hidden.push(i),
         }
     }
+    // "matches" is the full pre-filter snapshot (every node the window shows in some
+    // region), so an `"in"` pick still reports every visible twin, not just the panel's.
+    let all_visible: Vec<(usize, String)> = visible.clone();
     let wanted = match in_panel {
         Some(panel) => {
             match panel_rect(h, panel, size) {
@@ -256,9 +259,11 @@ fn label(h: &mut App, text: &str, index: Option<usize>, in_panel: Option<&str>, 
     let center = rect.center();
     click(h, &json!({"click": [center.x, center.y]}))?;
     let in_name = panel_of(h, center, size)?;
-    let matches: Vec<String> = filtered
+    // Build "matches" from the raw pre-filter snapshot, not `visible` (which may have
+    // been `retain`-ed down to the named panel). Every visible twin must be reported.
+    let matches: Vec<String> = all_visible
         .iter()
-        .map(|&i| {
+        .map(|(&i, _)| {
             let c = node_rects[i].center();
             panel_of(h, c, size).unwrap_or_else(|_| "?".to_string())
         })

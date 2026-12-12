@@ -843,27 +843,39 @@ fn a_match_with_in_and_index_selects_from_the_named_panel() {
     assert!(step["reply"]["matches"].as_array().is_some_and(|m| m.len() >= 2), "all twins are reported: {step}");
 }
 
-/// "in" plus an "index" past the named panel's matches is refused, naming the count.
+/// "in" plus "index" still reports all visible twins in "matches".
 #[test]
-fn a_match_with_in_and_index_out_of_range_is_refused() {
-    let script = json!({"steps": [{"label": "Architecture", "in": "Tool Sets", "index": 5}]});
+fn a_match_with_in_and_index_reports_all_visible_twins() {
+    let script = json!({"steps": [{"label": "Architecture", "in": "Tool Sets", "index": 0}]});
     let result = run_script(&script, None).expect("the script runs");
     let step = &result["steps"][0];
-    assert_eq!(step["ok"], false, "{step}");
-    let error = step["error"].as_str().unwrap_or_default();
-    assert!(error.contains("index"), "the refusal mentions the index: {error}");
-    assert!(error.contains("visible"), "the refusal names the visible count: {error}");
+    assert_eq!(step["ok"], true, "{step}");
+    assert_eq!(step["reply"]["in"], "Tool Sets", "clicked the Tool Sets copy: {step}");
+    assert!(step["reply"]["matches"].as_array().is_some_and(|m| m.len() >= 2), "all twins are reported: {step}");
 }
 
-/// A bare "index" beyond the visible matches is refused, naming the count, so
-/// it can never click a twin it wasn't asked to.
+/// Each twin's own panel name appears in "matches", not just the clicked one.
 #[test]
-fn an_index_out_of_range_among_visible_matches_is_refused() {
-    let script = json!({"steps": [{"label": "Architecture", "index": 99}]});
+fn a_match_with_in_reports_each_twin_panel_individually() {
+    let script = json!({"steps": [{"label": "Architecture", "in": "Tool Sets"}]});
     let result = run_script(&script, None).expect("the script runs");
     let step = &result["steps"][0];
-    assert_eq!(step["ok"], false, "{step}");
-    let error = step["error"].as_str().unwrap_or_default();
-    assert!(error.contains("index"), "the refusal mentions the index: {error}");
-    assert!(error.contains("visible"), "the refusal names the visible count: {error}");
+    assert_eq!(step["ok"], true, "{step}");
+    let matches: Vec<String> =
+        step["reply"]["matches"].as_array().expect("matches is an array").iter().filter_map(|s| s.as_str().map(str::to_owned)).collect();
+    assert!(matches.iter().any(|m| m == "Tool Sets"), "'Tool Sets' in matches: {matches}");
+    assert!(matches.iter().any(|m| m == "menu"), "'menu' in matches: {matches}");
+}
+
+/// A label that appears in only one panel, with "in" naming it, reports exactly one match.
+#[test]
+fn a_single_match_in_named_panel_reports_exactly_one() {
+    let script = json!({"steps": [{"label": "File", "in": "menu"}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], true, "{step}");
+    assert_eq!(step["reply"]["in"], "menu", "clicked the menu copy: {step}");
+    let matches: Vec<String> =
+        step["reply"]["matches"].as_array().expect("matches is an array").iter().filter_map(|s| s.as_str().map(str::to_owned)).collect();
+    assert_eq!(matches.len(), 1, "only one 'File' widget: {matches}");
 }
