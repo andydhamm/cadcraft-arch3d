@@ -347,6 +347,46 @@ mod tests {
         assert!(arch_snap(&d, Vec2::new(8.0, 5.0), 0.1, mode::END).is_none());
     }
 
+    /// MID and NEA snaps honour the shown level: the lower (level 0) wall is
+    /// invisible when level 1 is shown, even at its own midpoint and nearest
+    /// face, while the shown (level 1) wall's own mid and near points are
+    /// returned.
+    #[test]
+    fn arch_snap_mid_nea_honour_the_shown_level() {
+        let mut d = Drawing::new_imperial();
+        d.arch.levels.push(Level { index: 0, name: "Lower".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        let w_lower = cadcraft_doc::Wall {
+            id: cadcraft_arch::ArchId(1),
+            start: Vec2::new(8.0, 5.0),
+            end: Vec2::new(10.0, 5.0),
+            thickness: 0.2,
+            base_level: 0,
+            ..Default::default()
+        };
+        let w_upper = cadcraft_doc::Wall {
+            id: cadcraft_arch::ArchId(2),
+            start: Vec2::new(8.0, 9.0),
+            end: Vec2::new(10.0, 9.0),
+            thickness: 0.2,
+            base_level: 1,
+            ..Default::default()
+        };
+        d.arch.walls.push(w_lower.clone());
+        d.arch.walls.push(w_upper);
+        d.arch.plan_level = Some(1);
+        // At the lower wall's own midpoint / nearest face the shown-level snap must not find it.
+        assert!(arch_snap(&d, Vec2::new(9.0, 5.1), 0.1, mode::MID).is_none());
+        assert!(arch_snap(&d, Vec2::new(9.0, 5.2), 0.2, mode::NEA).is_none());
+        // The shown (level 1) wall's own points are reachable.
+        let hit_mid = arch_snap(&d, Vec2::new(9.0, 9.1), 0.1, mode::MID).unwrap();
+        assert_eq!(hit_mid.name, "wall mid");
+        assert!((hit_mid.point - Vec2::new(9.0, 9.1)).len() < 0.01);
+        let hit_nea = arch_snap(&d, Vec2::new(9.0, 9.3), 0.5, mode::NEA).unwrap();
+        assert_eq!(hit_nea.name, "wall nearest");
+        assert!((hit_nea.point - Vec2::new(9.0, 9.1)).len() < 0.01);
+    }
+
     /// An opening hosted on a wall that spans the shown level still snaps, while an
     /// opening on a wall that does not span the shown level does not: openings drop
     /// out with their host wall. (Spec: "Openings hosted on other levels drop out
@@ -411,7 +451,7 @@ mod tests {
     /// keeps no walls (fail closed) rather than falling back to every wall.
     #[test]
     fn arch_snap_fails_closed_when_shown_level_missing() {
-        let d = wall_drawing();
+        let mut d = wall_drawing();
         // `plan_level` names index 99, which does not exist.
         d.arch.plan_level = Some(99);
         assert!(arch_snap(&d, Vec2::new(10.0, 0.15), 0.5, mode::END).is_none());

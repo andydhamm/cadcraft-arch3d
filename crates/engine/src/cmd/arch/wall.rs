@@ -900,7 +900,7 @@ mod tests {
             d.arch.plan_level = Some(1);
             d.touch_arch();
         }
-        let _ = s2.execute(&json!({ "points": [[8.0,5.0],[16.0,5.0],[16.0,13.0]], "level": 1 })).unwrap();
+        let _ = s2.execute("wall", &json!({ "points": [[8.0,5.0],[16.0,5.0],[16.0,13.0]], "level": 1 })).unwrap();
         let d_direct = s2.doc().unwrap();
         assert_eq!(d_tool.arch.walls.len(), d_direct.arch.walls.len());
         for (a, b) in d_tool.arch.walls.iter().zip(d_direct.arch.walls.iter()) {
@@ -2969,6 +2969,96 @@ mod tests {
         assert!(w.retaining);
         assert_eq!(w.freeboard, Some(0.2));
         assert_eq!(w.footing, Some(0.3));
+    }
+
+    /// The direct `wall` command ignores the shown level (no `level` param →
+    /// position 0, as before) while the interactive tool draws on the shown
+    /// level. Pins the run_wall revert: `base_level` is always the level
+    /// POSITION, never the shown level for a level-less direct command.
+    #[test]
+    fn direct_wall_ignores_shown_level_and_tool_draws_on_it() {
+        let mut s = Session::new();
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+            d.arch.plan_level = Some(1);
+            d.touch_arch();
+        }
+        // Direct command with no `level`: must land on position 0.
+        let p = json!({ "points": [[0.0, 0.0], [2.0, 0.0]] });
+        s.execute("wall", &p).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls[0].base_level, 0, "direct command with no `level` must use position 0, not the shown level");
+        // The tool must land on the shown level (1).
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(5.0, 5.0))).unwrap();
+        s.input(Input::Point(Vec2::new(7.0, 5.0))).unwrap();
+        s.input(Input::Text("".to_string()).into()).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls[1].base_level, 1, "the tool must draw on the shown level");
+    }
+
+    /// Hostile points through the tool on the shown level: NaN is rejected,
+    /// coincident points are skipped, a zero-length segment is refused, and
+    /// huge coordinates are kept — every committed wall lands on the shown level.
+    #[test]
+    fn wall_tool_on_shown_level_skips_nan_coincident_and_keeps_huge_on_it() {
+        let mut s = Session::new();
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+            d.arch.plan_level = Some(1);
+            d.touch_arch();
+        }
+        s.start("wall").unwrap();
+        // NaN is rejected (no wall, no base).
+        s.input(Input::Point(Vec2::new(f64::NAN, 0.0))).unwrap();
+        // First valid point becomes the run's base.
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        // Coincident point: still no wall.
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 0);
+        // Huge coordinate: a wall is made on the shown level.
+        s.input(Input::Point(Vec2::new(1e15, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+        let w = &s.doc().unwrap().arch.walls[0];
+        assert_eq!(w.base_level, 1, "huge wall must still be on the shown level");
+        assert_eq!(w.start, Vec2::new(0.0, 0.0));
+        assert_eq!(w.end, Vec2::new(1e15, 0.0));
+        s.input(Input::Cancel).unwrap();
+    }
+
+    /// Round trip with a level above the first: the tool's wall height is
+    /// derived from the SHOWN level's floor-to-floor (Upper 2.7 + 2.4 = 5.1,
+    /// not level 0's), and the direct command with that level matches it.
+    #[test]
+    fn wall_tool_height_comes_from_the_shown_level() {
+        let mut s = Session::new();
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+            d.arch.plan_level = Some(1);
+            d.touch_arch();
+        }
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(8.0, 5.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 5.0))).unwrap();
+        s.input(Input::Text("".to_string()).into()).unwrap();
+        let tool = s.doc().unwrap();
+        assert!(
+            (tool.arch.walls[0].height - 5.1).abs() < 1e-9,
+            "tool wall height should be the shown level's floor-to-floor (5.1), got {}",
+            tool.arch.walls[0].height
+        );
+        // Direct command with an explicit level gives the same base and height.
+        let mut s2 = Session::new();
+        {
+            let d = s2.doc_mut().unwrap();
+            d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+            d.touch_arch();
+        }
+        let _ = s2.execute("wall", &json!({ "points": [[8.0, 5.0], [10.0, 5.0]], "level": 1 })).unwrap();
+        let d2 = s2.doc().unwrap();
+        assert_eq!(d2.arch.walls[0].base_level, tool.arch.walls[0].base_level);
+        assert!((d2.arch.walls[0].height - tool.arch.walls[0].height).abs() < 1e-9);
     }
 }
 
