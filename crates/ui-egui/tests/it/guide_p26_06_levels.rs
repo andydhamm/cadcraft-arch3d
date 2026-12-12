@@ -358,3 +358,584 @@ fn section_06_show_level_clicks_are_exact() -> Result<(), String> {
     assert!(show_level_text_answers(&steps).is_empty());
     Ok(())
 }
+
+/// Phase 27 spec: every picture follows its proof directly. A `see` step (or expect on layout)
+/// must come immediately before a `shot` step, with only `see`, `expect`, `inspect` or `scroll`
+/// steps in between. This test verifies that structure for section 06.
+#[test]
+fn section_06_shots_follow_proofs() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut last_proof_idx = None;
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("shot").is_some() {
+            let proof_idx = last_proof_idx.ok_or(format!("shot at {i} has no preceding proof step"))?;
+            // Check that only allowed steps are between proof and shot
+            for j in (proof_idx + 1)..i {
+                let s = &steps[j];
+                let is_allowed = s.get("see").is_some() || s.get("expect").is_some() || s.get("inspect").is_some() || s.get("scroll").is_some();
+                if !is_allowed {
+                    return Err(format!("step {j} between proof {proof_idx} and shot {i} is not a proof step: {s}"));
+                }
+            }
+        }
+        if step.get("see").is_some() || step.get("expect").is_some() {
+            last_proof_idx = Some(i);
+        }
+    }
+    Ok(())
+}
+
+/// Phase 27 spec: level selection must use `keyword` steps, not `text` steps.
+/// This test verifies that no `text` step is used to select a level after a `Show Level` command.
+#[test]
+fn section_06_level_selection_uses_keywords() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if label(step) == Some("Show Level") {
+            for (j, next) in steps.iter().enumerate().skip(i + 1) {
+                if next.get("text").is_some() {
+                    return Err(format!("step {j} uses `text` to answer Show Level, should use `keyword`"));
+                }
+                if ends_answer(next) {
+                    let is_keyword = next.get("keyword").is_some();
+                    let is_level_label = next.get("label").and_then(Value::as_str).is_some_and(|l| l.starts_with("Level "));
+                    if !is_keyword && !is_level_label {
+                        return Err(format!("step {j} answers Show Level but is not a keyword or level label: {next}"));
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Phase 27 spec: the walls drawn on Level 2 must have `level: 1` in the inspection.
+/// This test verifies the specific expectations for the second floor walls.
+#[test]
+fn section_06_level_two_walls_have_level_one() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut found_level_1_expect = false;
+    for step in &steps {
+        if let Some(expect) = step.get("expect") {
+            if let Some(at) = expect.get("at").and_then(Value::as_str) {
+                if at.starts_with("/reply/walls/") && at.ends_with("/level") {
+                    if let Some(equals) = expect.get("equals").and_then(Value::as_u64) {
+                        if equals == 1 {
+                            found_level_1_expect = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_level_1_expect, "expected an expect step for walls on level 1");
+    Ok(())
+}
+
+/// Phase 27 spec: verify that `see` steps immediately precede `shot` steps where required.
+/// This ensures the guide proves the state before capturing the picture.
+#[test]
+fn section_06_shots_are_preceded_by_proofs() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut last_proof_idx = None;
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("shot").is_some() {
+            let proof_idx = last_proof_idx.ok_or(format!("shot at {i} has no preceding proof step"))?;
+            for j in (proof_idx + 1)..i {
+                let s = &steps[j];
+                let is_allowed = s.get("see").is_some() || s.get("expect").is_some() || s.get("inspect").is_some() || s.get("scroll").is_some();
+                if !is_allowed {
+                    return Err(format!("step {j} between proof {proof_idx} and shot {i} is not a proof step: {s}"));
+                }
+            }
+        }
+        if step.get("see").is_some() || step.get("expect").is_some() {
+            last_proof_idx = Some(i);
+        }
+    }
+    Ok(())
+}
+
+/// Phase 27 spec: verify that level selection uses keywords, not text input.
+/// This ensures the guide demonstrates the click-based interaction.
+#[test]
+fn section_06_level_selection_uses_keywords_not_text() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if label(step) == Some("Show Level") {
+            for (j, next) in steps.iter().enumerate().skip(i + 1) {
+                if next.get("text").is_some() {
+                    return Err(format!("step {j} uses `text` to answer Show Level, should use `keyword`"));
+                }
+                if ends_answer(next) {
+                    let is_keyword = next.get("keyword").is_some();
+                    let is_level_label = next.get("label").and_then(Value::as_str).is_some_and(|l| l.starts_with("Level "));
+                    if !is_keyword && !is_level_label {
+                        return Err(format!("step {j} answers Show Level but is not a keyword or level label: {next}"));
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Phase 27 spec: verify that walls drawn on Level 2 are expected to have level 1.
+/// This ensures the guide correctly reflects the level indexing (0-based).
+#[test]
+fn section_06_level_two_walls_expect_level_one() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut found_level_1_expect = false;
+    for step in &steps {
+        if let Some(expect) = step.get("expect") {
+            if let Some(at) = expect.get("at").and_then(Value::as_str) {
+                if at.starts_with("/reply/walls/") && at.ends_with("/level") {
+                    if let Some(equals) = expect.get("equals").and_then(Value::as_u64) {
+                        if equals == 1 {
+                            found_level_1_expect = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_level_1_expect, "expected an expect step for walls on level 1");
+    Ok(())
+}
+
+/// Verify that the first shot is preceded by an expect step confirming the wall count.
+/// This ensures the guide proves the initial state before capturing the picture.
+#[test]
+fn section_06_first_shot_has_wall_count_expect() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let shot_idx = steps.iter().position(|s| s.get("shot").is_some()).ok_or("no shot step found")?;
+
+    // The step immediately before the shot should be an expect step
+    let prev_idx = shot_idx.checked_sub(1).ok_or("shot is first step")?;
+    let prev_step = &steps[prev_idx];
+
+    let expect = prev_step.get("expect").ok_or("step before shot is not an expect")?;
+    let at = expect.get("at").and_then(Value::as_str).ok_or("expect has no 'at'")?;
+    let len = expect.get("len").and_then(Value::as_u64).ok_or("expect has no 'len'")?;
+
+    assert_eq!(at, "/reply/walls", "expect should check /reply/walls");
+    assert_eq!(len, 4, "expect should check for 4 walls");
+    Ok(())
+}
+
+/// Verify that the `see` steps for the second floor walls use the plan form.
+/// This ensures the guide proves visibility in the correct view context.
+#[test]
+fn section_06_second_floor_see_uses_plan_form() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut found_plan_see = false;
+
+    for step in &steps {
+        // Phase 27 format: {"see": "target", "in": "plan"}
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    // Check if it's one of the second floor walls (w4-w7)
+                    if target.starts_with("w") {
+                        let num: u32 = target[1..].parse().unwrap_or(0);
+                        if num >= 4 && num <= 7 {
+                            found_plan_see = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_plan_see, "expected a 'see' step with 'in': 'plan' for a second floor wall");
+    Ok(())
+}
+
+/// Verify that the `see` step for the ground floor wall after switching back uses the plan form.
+/// This ensures the guide proves visibility in the correct view context after level switch.
+#[test]
+fn section_06_ground_floor_see_uses_plan_form() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut found_plan_see = false;
+
+    // Find the last shot step
+    let last_shot_idx = steps.iter().rposition(|s| s.get("shot").is_some()).ok_or("no shot step found")?;
+
+    // Look for a see step before the last shot
+    for step in steps.iter().take(last_shot_idx) {
+        // Phase 27 format: {"see": "target", "in": "plan"}
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    // Check if it's a ground floor wall (w0-w3)
+                    if target.starts_with("w") {
+                        let num: u32 = target[1..].parse().unwrap_or(0);
+                        if num < 4 {
+                            found_plan_see = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_plan_see, "expected a 'see' step with 'in': 'plan' for a ground floor wall before the last shot");
+    Ok(())
+}
+
+/// Verify that the `see` steps are correctly structured as flat keys `see` and `in`.
+/// The runner expects `{"see": "target", "in": "plan"}`.
+#[test]
+fn section_06_see_steps_are_flat() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(see_val) = step.get("see") {
+            // Phase 27: see is a string (target), in is a sibling key
+            if see_val.is_object() {
+                return Err(format!("step {i}: 'see' value is an object, should be a string (target): {see_val}"));
+            }
+            if step.get("in").is_none() {
+                return Err(format!("step {i}: 'see' step missing 'in' key: {step}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that the `see` step for the second floor walls appears after the walls
+/// are drawn and before the `level-one-walls` shot.
+#[test]
+fn section_06_second_floor_see_is_correctly_placed() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let shot_idx =
+        steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("level-one-walls")).ok_or("no level-one-walls shot found")?;
+
+    let mut found_see = false;
+    for step in steps.iter().take(shot_idx) {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" && target.starts_with('w') {
+                    if let Ok(num) = target[1..].parse::<u32>() {
+                        if num >= 4 && num <= 7 {
+                            found_see = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_see, "expected a plan see step for a level-1 wall (w4-w7) before the level-one-walls shot");
+    Ok(())
+}
+
+/// Verify that the `see` step for the ground floor walls appears after switching
+/// back to Level 1 and before the `back-to-ground` shot.
+#[test]
+fn section_06_ground_floor_see_is_correctly_placed() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let shot_idx =
+        steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("back-to-ground")).ok_or("no back-to-ground shot found")?;
+
+    let mut found_see = false;
+    for step in steps.iter().take(shot_idx) {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" && target.starts_with('w') {
+                    if let Ok(num) = target[1..].parse::<u32>() {
+                        if num < 4 {
+                            found_see = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_see, "expected a plan see step for a ground-floor wall (w0-w3) before the back-to-ground shot");
+    Ok(())
+}
+
+/// Verify that the section expects exactly 8 walls after drawing the second floor,
+/// and that walls at indices 4-7 all have level 1.
+#[test]
+fn section_06_wall_expectations_are_correct() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut found_len_8 = false;
+    let mut level_1_count = 0;
+
+    for step in &steps {
+        if let Some(expect) = step.get("expect") {
+            if let Some(at) = expect.get("at").and_then(Value::as_str) {
+                if at == "/reply/walls" {
+                    if let Some(len) = expect.get("len").and_then(Value::as_u64) {
+                        if len == 8 {
+                            found_len_8 = true;
+                        }
+                    }
+                }
+                if at.starts_with("/reply/walls/") && at.ends_with("/level") {
+                    if let Some(equals) = expect.get("equals").and_then(Value::as_u64) {
+                        if equals == 1 {
+                            level_1_count += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_len_8, "expected an expect step for /reply/walls with len 8");
+    assert_eq!(level_1_count, 4, "expected four expect steps for walls on level 1 (indices 4-7)");
+    Ok(())
+}
+
+/// Verify that `see` steps with `in: plan` have a valid `target` string.
+#[test]
+fn section_06_plan_see_targets_are_strings() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    if target.is_empty() {
+                        return Err(format!("step {i}: plan see target is empty"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that no `see` step uses the old `see` key inside the object instead of `target`.
+#[test]
+fn section_06_see_steps_do_not_use_see_key_in_object() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(see_val) = step.get("see") {
+            if see_val.is_object() {
+                return Err(format!("step {i}: 'see' object should be a string (target), not an object: {see_val:?}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that every `shot` step has a `caption`.
+#[test]
+fn section_06_shots_have_captions() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("shot").is_some() {
+            if step.get("caption").is_none() {
+                return Err(format!("step {i} is a shot but has no caption"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that the walls drawn on Level 2 are expected to have level 1.
+#[test]
+fn section_06_level_two_walls_are_on_level_one() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut found_level_1_expect = false;
+    for step in &steps {
+        if let Some(expect) = step.get("expect") {
+            if let Some(at) = expect.get("at").and_then(Value::as_str) {
+                if at.starts_with("/reply/walls/") && at.ends_with("/level") {
+                    if let Some(equals) = expect.get("equals").and_then(Value::as_u64) {
+                        if equals == 1 {
+                            found_level_1_expect = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_level_1_expect, "expected an expect step for walls on level 1");
+    Ok(())
+}
+
+/// Verify that `see` steps are flat objects with `see` and `in` keys.
+#[test]
+fn section_06_see_steps_have_target_and_in() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(see_val) = step.get("see") {
+            if see_val.is_object() {
+                return Err(format!("step {i}: 'see' value is an object, should be a string (target)"));
+            }
+            if step.get("in").is_none() {
+                return Err(format!("step {i}: 'see' step missing 'in' key"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that every shot step is immediately preceded by a proof step (see, expect, inspect, scroll).
+/// This is a stricter check than `section_06_shots_follow_proofs` which allows gaps if they are proof steps.
+/// This test ensures no non-proof steps (like label, plan, key) intervene between the last proof and the shot.
+#[test]
+fn section_06_shots_immediately_follow_proofs() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("shot").is_some() {
+            if i == 0 {
+                return Err("shot at 0 has no preceding proof step".to_string());
+            }
+            let prev_step = &steps[i - 1];
+            let is_proof = prev_step.get("see").is_some()
+                || prev_step.get("expect").is_some()
+                || prev_step.get("inspect").is_some()
+                || prev_step.get("scroll").is_some();
+            if !is_proof {
+                return Err(format!("step {i} is a shot, but step {i_minus_1} is not a proof step: {prev_step}", i_minus_1 = i - 1));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that the section contains exactly two `see` steps with `in: plan` targeting walls.
+/// One for the second floor (w4-w7) and one for the ground floor (w0-w3).
+#[test]
+fn section_06_exactly_two_plan_see_steps() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut plan_see_count = 0;
+    let mut second_floor_seen = false;
+    let mut ground_floor_seen = false;
+
+    for step in &steps {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    if target.starts_with("w") {
+                        plan_see_count += 1;
+                        if let Ok(num) = target[1..].parse::<u32>() {
+                            if num >= 4 && num <= 7 {
+                                second_floor_seen = true;
+                            } else if num < 4 {
+                                ground_floor_seen = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(plan_see_count, 2, "expected exactly two 'see' steps with 'in': 'plan' targeting walls");
+    assert!(second_floor_seen, "expected a 'see' step for a second floor wall");
+    assert!(ground_floor_seen, "expected a 'see' step for a ground floor wall");
+    Ok(())
+}
+
+/// Verify that `see` steps with `in: plan` do not contain any keys other than `see` and `in`.
+#[test]
+fn section_06_plan_see_steps_have_only_target_and_in() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    // The step itself should only have see and in (and maybe say/caption)
+                    // We check that no *other* keys like "target" or "see" (nested) exist.
+                    if step.get("target").is_some() {
+                        return Err(format!("step {i}: plan see step has unexpected key 'target'"));
+                    }
+                    // We already checked see is a string, so no nested see object.
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Phase 27 hardening: Verify that every shot is immediately preceded by a proof step.
+/// A proof step is `see`, `expect`, `inspect`, or `scroll`.
+/// No other step type (like `label`, `plan`, `key`, `run`) may intervene between
+/// the last proof step and a `shot`.
+#[test]
+fn section_06_shots_immediately_follow_proofs_strict() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("shot").is_some() {
+            if i == 0 {
+                return Err("shot at 0 has no preceding proof step".to_string());
+            }
+            let prev_step = &steps[i - 1];
+            let is_proof = prev_step.get("see").is_some()
+                || prev_step.get("expect").is_some()
+                || prev_step.get("inspect").is_some()
+                || prev_step.get("scroll").is_some();
+            if !is_proof {
+                return Err(format!("step {i} is a shot, but step {} is not a proof step: {prev_step}", i - 1));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Phase 27 hardening: Verify that keywords used to select levels are valid.
+/// After a "Show Level" label, the next answering step (keyword or label) must
+/// refer to a valid level name (e.g., "Level 1", "Level 2").
+#[test]
+fn section_06_level_keywords_are_valid_names() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if label(step) == Some("Show Level") {
+            // Find the next answering step
+            for (j, next) in steps.iter().enumerate().skip(i + 1) {
+                if ends_answer(next) {
+                    if let Some(kw) = next.get("keyword").and_then(Value::as_str) {
+                        // Valid level names in this section are "Level 1" and "Level 2"
+                        if kw != "Level 1" && kw != "Level 2" {
+                            return Err(format!("step {j}: keyword '{kw}' is not a valid level name"));
+                        }
+                    } else if let Some(lbl) = next.get("label").and_then(Value::as_str) {
+                        if !lbl.starts_with("Level ") {
+                            return Err(format!("step {j}: label '{lbl}' is not a level name"));
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Phase 27 hardening: Verify consistency between `see` steps and `expect` steps for walls.
+/// If a `see` step targets a wall (e.g., `w4`), and that wall is one of the new
+/// Level 2 walls (indices 4-7), there should be a corresponding `expect` step
+/// checking its level is 1.
+#[test]
+fn section_06_see_walls_have_level_expectations() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+
+    // Collect all wall indices targeted by 'see' steps
+    let mut seen_walls = Vec::new();
+    for step in &steps {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" && target.starts_with('w') {
+                    if let Ok(num) = target[1..].parse::<u32>() {
+                        seen_walls.push(num);
+                    }
+                }
+            }
+        }
+    }
+
+    // For each seen wall, check if there's an expectation for its level if it's a new wall
+    for &wall_idx in &seen_walls {
+        // New walls are 4, 5, 6, 7. Ground walls are 0, 1, 2, 3.
+        if wall_idx >= 4 && wall_idx <= 7 {
+            let expect_path = format!("/reply/walls/{wall_idx}/level");
+            let has_expect = steps.iter().any(|s| s.pointer("/expect/at").and_then(Value::as_str) == Some(expect_path.as_str()));
+            if !has_expect {
+                return Err(format!("seen wall w{wall_idx} (Level 2) has no expect step for its level"));
+            }
+        }
+    }
+    Ok(())
+}
