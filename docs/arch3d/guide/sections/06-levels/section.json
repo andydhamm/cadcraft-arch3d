@@ -9,6 +9,7 @@
     {"key": "Escape", "setup": true},
     {"key": "Escape", "setup": true},
     {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"expect": {"at": "/reply/walls", "len": 4}},
     {"shot": "ground-floor", "caption": "The ground floor: an 8 m square house with four exterior walls."},
     {"label": "Level", "say": "In the Rooms and Levels group, click **Level**."},
     {"inspect": true},
