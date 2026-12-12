@@ -862,8 +862,9 @@ fn a_menu_value_other_than_true_still_flags_an_open_popup() {
     for (menu_value, should_flag) in [(json!(7), true), (json!("yes"), true), (json!(false), true), (json!(null), true), (json!(true), false)] {
         let mut s = steps.clone();
         s[1]["menu"] = menu_value;
+        let word = if should_flag { "flag" } else { "not flag" };
         let problems = breaks_at_last_shot(&s, &one_wall(), open.clone());
-        assert_eq!(problems.len(), if should_flag { 1 } else { 0 }, "a shot with menu {menu_value:?} should {flag} an open-menu problem",);
+        assert_eq!(problems.len(), if should_flag { 1 } else { 0 }, "a shot with menu {menu_value:?} should {word} an open-menu problem",);
         if should_flag {
             assert!(problems[0].contains("is open"), "{problems:?}");
         }
@@ -898,7 +899,7 @@ fn shot_breaks_survive_a_json_round_trip() {
     let before = breaks_at_last_shot(&steps, &baseline, cur);
     let text = serde_json::to_string(&steps).expect("serialize steps");
     let again: Vec<Value> = serde_json::from_str(&text).expect("parse steps back");
-    let after = breaks_at_last_shot(&again, &baseline, cur);
+    let after = breaks_at_last_shot(&again, &baseline, cur.clone());
     assert_eq!(before, after, "a JSON round trip changed the shot breaks");
     assert!(!before.is_empty(), "the round-tripped case must still need a layout expect");
 }
