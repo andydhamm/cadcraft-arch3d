@@ -26,7 +26,7 @@ fn outline_contains(poly: &[Vec2], p: Vec2, aperture: f64) -> bool {
         }
     }
     if collapsed.len() < 3 {
-        collapsed.iter().any(|&v| (p - v).len() <= aperture)
+        return collapsed.iter().any(|&v| (p - v).len() <= aperture);
     } else if point_in_polygon(&collapsed, p) {
         return true;
     }
@@ -206,7 +206,11 @@ pub(super) fn handles(d: &Drawing, id: &str, unit_per_px: f64, out: &mut HandleS
         return;
     };
     let offset = depth / 2.0 + 24.0 * unit_per_px;
-    out.handles.push(DragHandle { id: format!("{id}.rotate"), part: DragPart::Rotate, at: centre + dir * offset });
+    let at = centre + dir * offset;
+    if !at.is_finite() {
+        return;
+    }
+    out.handles.push(DragHandle { id: format!("{id}.rotate"), part: DragPart::Rotate, at });
 }
 
 pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Vec2, unit_per_px: f64) -> DragPreview {
@@ -708,5 +712,47 @@ mod tests {
         let d = s.doc().unwrap();
         let gone = hit(&d, 0, Vec2::new(0.0, 0.0), 0.1);
         assert!(gone.is_none(), "a level-1 chair should not be hit on level 0");
+    }
+
+    #[test]
+    fn arch_drag_outline_contains_empty_poly_no_hit() {
+        let poly: Vec<Vec2> = Vec::new();
+        assert!(
+            !outline_contains(&poly, Vec2::new(0.0, 0.0), f64::MAX),
+            "an empty outline must never be a hit, even at an unreasonably large aperture",
+        );
+    }
+
+    #[test]
+    fn arch_drag_outline_contains_single_point_polygon() {
+        let poly = vec![Vec2::new(3.0, 3.0)];
+        assert!(outline_contains(&poly, Vec2::new(3.0, 3.0), 0.1), "a point on the vertex within aperture is a hit");
+        assert!(outline_contains(&poly, Vec2::new(3.05, 3.0), 0.1), "a point within aperture of the single vertex is a hit");
+        assert!(!outline_contains(&poly, Vec2::new(4.0, 4.0), 0.1), "a point beyond aperture of the single vertex is no hit");
+    }
+
+    #[test]
+    fn arch_drag_handles_non_finite_unit_per_px_creates_no_handle() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        s.execute("library.place", &json!({ "item": "chair-dining-2", "at": [0.0, 0.0] })).expect("sample chair");
+        let d = s.doc().unwrap();
+        let id = furnishing_label(d.arch.furnishings[0].id);
+        let mut hs = super::HandleSet { handles: vec![], lines: vec![] };
+        handles(d, id.as_str(), f64::NAN, &mut hs);
+        assert_eq!(hs.handles.len(), 0, "a non-finite unit_per_px must not produce a rotate handle");
+    }
+
+    #[test]
+    fn arch_drag_cabinet_rotate_non_finite_rotation_refuses() {
+        let mut s = Session::new();
+        s.execute("cabinet", &json!({"kind": "base", "at": [0.0, 0.0], "rotation": 0.0, "width": 0.6, "depth": 0.6})).expect("cabinet");
+        let mut d = s.doc_mut().unwrap();
+        d.arch.cabinets[0].rotation = f64::NAN;
+        let d = s.doc().unwrap();
+        let id = cabinet_label(d.arch.cabinets[0].id);
+        let p = preview(&d, &DragTarget { id: id.clone(), kind: DragKind::Cabinet, part: DragPart::Rotate }, Vec2::ZERO, Vec2::new(1.0, 0.1), 0.01);
+        assert!(p.refused.is_some(), "a non-finite cabinet rotation must refuse the rotate preview");
+        assert!(p.commit.is_none());
     }
 }
