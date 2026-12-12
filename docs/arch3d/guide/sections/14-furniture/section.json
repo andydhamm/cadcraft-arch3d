@@ -42,7 +42,7 @@
     {"run": "arch.inspect", "params": {"furnishings": true}},
     {"expect": {"at": "/reply/furnishings/1/rotation", "min": 0}},
     {"see": "f1"},
-    {"shot": "chair-rotated", "caption": "The chair after turning it by dragging its handle."},
+    {"shot": "chair-rotated", "caption": "chair-rotated: The chair after turning it by dragging its handle."},
     {"drag": [14.5, 11], "to": [[14.5, 12.5]], "say": "Drag the chair up to the north wall. It turns its back to the wall when it gets close."},
     {"run": "arch.inspect", "params": {"furnishings": true}},
     {"expect": {"at": "/reply/furnishings/1/at/1", "min": 12}},
