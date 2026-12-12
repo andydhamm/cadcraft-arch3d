@@ -211,7 +211,14 @@ fn label(h: &mut App, text: &str, index: Option<usize>, in_panel: Option<&str>, 
         }
     }
     let wanted = match in_panel {
-        Some(panel) => Some((panel, panel_rect(h, panel, size)?)),
+        Some(panel) => {
+            match panel_rect(h, panel, size) {
+                Ok(rect) => Some((panel, rect)),
+                // A panel named by "in" that has no usable rect is a "not visible"
+                // refusal that names the panel the script asked for.
+                Err(_) => return Err(format!("{text:?} is not visible in {panel}")),
+            }
+        }
         None => None,
     };
     if let Some((_, rect)) = &wanted {

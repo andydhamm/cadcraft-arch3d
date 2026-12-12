@@ -819,6 +819,42 @@ fn a_match_with_in_pointing_to_wrong_panel_is_refused() {
     assert!(error.contains("Properties"), "the refusal names the requested panel: {error}");
 }
 
+/// With "in" picking a panel, "matches" still reports every visible twin (menu and
+/// Tool Sets) and "in" names the clicked panel.
+#[test]
+fn a_match_with_in_names_the_clicked_panel_and_all_visible_twins() {
+    let script = json!({"steps": [{"label": "Architecture", "in": "Tool Sets"}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], true, "{step}");
+    assert_eq!(step["reply"]["in"], "Tool Sets", "clicked the Tool Sets copy: {step}");
+    assert!(step["reply"]["rect"].as_array().is_some_and(|r| r.len() == 4), "the clicked widget has a rect: {step}");
+    assert!(step["reply"]["matches"].as_array().is_some_and(|m| m.len() >= 2), "both twins are still reported: {step}");
+}
+
+/// "in" plus "index" picks among the named panel's visible matches only.
+#[test]
+fn a_match_with_in_and_index_selects_from_the_named_panel() {
+    let script = json!({"steps": [{"label": "Architecture", "in": "Tool Sets", "index": 0}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], true, "{step}");
+    assert_eq!(step["reply"]["in"], "Tool Sets", "clicked the Tool Sets copy: {step}");
+    assert!(step["reply"]["matches"].as_array().is_some_and(|m| m.len() >= 2), "all twins are reported: {step}");
+}
+
+/// "in" plus an "index" past the named panel's matches is refused, naming the count.
+#[test]
+fn a_match_with_in_and_index_out_of_range_is_refused() {
+    let script = json!({"steps": [{"label": "Architecture", "in": "Tool Sets", "index": 5}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    let error = step["error"].as_str().unwrap_or_default();
+    assert!(error.contains("index"), "the refusal mentions the index: {error}");
+    assert!(error.contains("visible"), "the refusal names the visible count: {error}");
+}
+
 /// A bare "index" beyond the visible matches is refused, naming the count, so
 /// it can never click a twin it wasn't asked to.
 #[test]
