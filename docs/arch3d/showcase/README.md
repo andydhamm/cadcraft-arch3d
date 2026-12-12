@@ -68,7 +68,7 @@ The script saves seven cameras: Front, Back, Kitchen and Living for the plan-sty
 
 ### Realism ladders
 
-`render.ladder {"camera": "Kitchen-photo", "out": "ladder-kitchen"}` writes one PNG per realism rung and a labelled contact sheet. The 1920 x 1080 finals are `render {"camera": "Kitchen-photo", "size": [1920, 1080], "out": "photoreal-kitchen.png"}` (likewise for `Living-photo` and `Dusk-photo`). These images are written by `render_all.py --full` and are not committed until that run (decision 69).
+`render.ladder {"camera": "Kitchen-photo", "out": "ladder-kitchen"}` writes one PNG per realism rung and a labelled contact sheet. The 1920 x 1080 finals are `render {"camera": "Kitchen-photo", "size": [1920, 1080], "out": "photoreal-kitchen.png"}` (likewise for `Living-photo` and `Dusk-photo`). `render_all.py --full` writes these images, the ladder folders and the finals, into its `--out` folder (`docs/arch3d/showcase/renders` for the committed gallery; decision 69).
 
 [Phase 19 demo](./phase-19-demo.json) is the small demo of the same features on a tiny model. The script also creates four elevations (South, North, East, West) and two sections (Section A across the house, Section B across x = 13).
 
