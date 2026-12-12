@@ -647,7 +647,7 @@ Phase-1 house, walls 2.4, 6/12 gable roof with gables on x = 0 and x = 10 (under
 
 ### Phase-25 gaps
 - **Closed by phase 26:** the 12 typed keyword, JSON and id steps; keyword widgets past the right edge; the painter that could not take a clicked surface.
-- **Dragging was not built.** Move Opening is a click, not a drag; a furnishing moves with the Move tool and its rotation was not tried. The driver cannot drag. Phase 28.
+- **Dragging was not built.** Move Opening is a click, not a drag; a furnishing moves with the Move tool and its rotation was not tried. The driver cannot drag. Phase 28 built it (decisions 126 to 129).
 - **Not covered by a check:** live previews while a tool runs; Escape leaving nothing behind for each tool; the backdrop picker and Project Information beyond their segment tests; the camera picker on the web build.
 - **Left out by the brief:** a camera below ground by dragging; file dialogs and final renders in the guide.
 
@@ -726,9 +726,9 @@ The operator built the phase-26 guide and looked at all 109 pictures: 25 do not 
 
 ## Phase plan
 
-0–17 ✅ → 18 ✅ interior finish, kitchen and bath (built 2026-11-10 to 2026-11-15; checkpoint 2026-12-11) → 20 ✅ plan views and dimensions (2026-11-13) → 21 ✅ schedules, elevations and sheets (2026-11-15; `p21t` round 2026-11-16) → 19 ✅ light, sky and cameras (2026-11-16) → 22 ✅ photoreal stills (2026-11-25; ladders and finals in the gallery since 2026-12-06) → 23 ✅ Home Design workspace (2026-12-08; screenshots and recording owed) → 24 ✅ first-plan fixes and the scripted guide (2026-12-09) → 25 ✅ every tool works with the mouse (2026-12-10) → 26 ✅ no typed choices, and every picture shows its subject (2026-12-11).
+0–17 ✅ → 18 ✅ interior finish, kitchen and bath (built 2026-11-10 to 2026-11-15; checkpoint 2026-12-11) → 20 ✅ plan views and dimensions (2026-11-13) → 21 ✅ schedules, elevations and sheets (2026-11-15; `p21t` round 2026-11-16) → 19 ✅ light, sky and cameras (2026-11-16) → 22 ✅ photoreal stills (2026-11-25; ladders and finals in the gallery since 2026-12-06) → 23 ✅ Home Design workspace (2026-12-08; screenshots and recording owed) → 24 ✅ first-plan fixes and the scripted guide (2026-12-09) → 25 ✅ every tool works with the mouse (2026-12-10) → 26 ✅ no typed choices, and every picture shows its subject (2026-12-11) → 27 ✅ the guide tells the truth (2026-12-12) → 28 ✅ drag to move (2026-12-12).
 
-Every phase from 0 to 26 is now checkpointed. Next, in order: **phase 27, the guide tells the truth** (three product faults: the shown level, interior faces lit, Drafting's plan edge; a driver that refuses a miss; every picture checked; the 25 pictures re-shot; the docs and test-folding segments), about 15 to 20 segments; then **phase 28, drag to move** (the driver drags; openings, furnishings, walls and cameras drag in the plan; the guide drags; `GAPS.md` empty), about 12 to 16 segments. Before planning phase 27 the lead runs, on today's tree, each part of its gates and checks that can already run (decisions 117, 118).
+Every phase from 0 to 28 is now checkpointed; the brief has no phase after 28. Phases 27 and 28 were planned while the lead's model was at its weekly limit (27 by the operator, 28 by the lead on API credit) and both finished on 2026-12-12.
 
 ## Building blocks added outside the swarm (assisted)
 
@@ -757,8 +757,9 @@ Every phase from 0 to 26 is now checkpointed. Next, in order: **phase 27, the gu
 - **Phase 26:** the brief's phase text (from the phase-25 guide) was the operator's; the plan and checks were the lead's (21fef1350). Operator work: checks 01, 02, 03 and 05 corrected in their set-ups, each run on ws5 against 34dcbc860 (9960d24ef); section 09 and the rule that a tray is seen through its room's ceiling inside its outline, in `view3d_see.rs`, with `guide_p26_09_ceilings.rs` (84fdc3946, merged as 302cebc13), after the segment's 21 rounds.
 - **After phase 26:** the operator's upstream sync to aed41565a (709eb1250: arch3d's furnishing transform kept under upstream's quiet transform; the `move` reply names the objects it skipped); the operator built the phase-26 guide at 709eb1250 and looked at all 109 pictures, which is the source of the brief's phases 27 and 28.
 - **Phase 27:** the plan and checks were the operator's (3982f4411; Fable at its weekly limit, the lead's limit parsing fixed in swarm 9f9aa047a). Operator commits: the six phase-26 guide tests folded into `tests/it` (4e7506107; the integrator counts a moved test as moved since swarm bbeb0811d, and an empty branch no longer finishes its segment since 7af30ffbe); three Drafting tests moved by the docked strip (b16d0a9ce); the moonlit ambient floor dropped from `p27-lit-from-inside` (e4a1a4738); the fixture sections of checks phase-26/07 and phase-27/04, 05 (9cadd0024).
+- **Phase 28:** the plan and checks were the lead's (12-11 16:45, on the API credit). Operator work: check 04's own canvasRect bug and engine::arch_drag::handles (the active camera's handles with nothing selected, every kind resolved from a selection, a rotate handle named by its object; 320a1f7f6); `tests/it.rs` removed from p28-guide-14-furniture's branch (a second test target named `it`; a seat cannot delete files); swarm 4c2c5c0e5 (a failed test's panic comes first in the gate's feedback).
 
-## Planning lessons kept from the phase-18, phase-19, phase-22, phase-23, phase-24, phase-25, phase-26 and phase-27 plans
+## Planning lessons kept from the phase-18, phase-19, phase-22, phase-23, phase-24, phase-25, phase-26, phase-27 and phase-28 plans
 
 - **Phase 18** (20 packages as 35 segments, checks at d739bd4b1; the plan's text is this file at 709eb1250): open decisions were taken in the plan, not left to workers (the template is code; lengths are measured along wall faces; fillers never resize; moldings on solid faces only), and none was reopened. The fix rounds were features reported before they were meshed, and a demo script that did not replay. The checkpoint was then left pending for four weeks: write it when the checks pass.
 - **Phase 19** (19 packages in five waves, checks at 7de67d3fa; the plan's text is in this file's history): the last wave's UI package had no acceptance check and its own tests were its only judge (decision 67); it was redone as three narrow segments, each naming the pane function its tests call. The demo was planned on a small house against decision 48 and reached the showcase only two segments later (decisions 52, 68).
@@ -768,6 +769,7 @@ Every phase from 0 to 26 is now checkpointed. Next, in order: **phase 27, the gu
 - **Phase 25** (54 segments, checks at c167e13c6; the plan's text is this file at d8625651e): one command module per tool segment and one rule for all of them (decision 102) gave a wave of 31 with one fix segment after it. The section batches were made safe to merge in any order against the tool wave by a commit that let a section hold with or without a tool's mode (089329976). The plan's stated risk, click points not probed, cost one check revision. What the plan missed: the measure counted typed commands, not typed keywords, and the command line's width was nobody's segment.
 - **Phase 26** (16 segments, checks at 21fef1350; the plan's text is this file at ae01f97f5): a survey of the code before planning reduced 13 typed choices to one cause and two tool faults. The interface chain in one file ran in order and the rule went on last, so no merge broke the guide test. What the plan missed: a required `see` on an object with no mesh (decisions 116, 117), and four check set-ups that were not legal uses of commands that already existed (decision 118). Both are the same omission: the lead did not run, on the tree as it stood, the parts of the gate and the checks that could already run. And the phase's own measure passed while 25 pictures were wrong: a rule enforced only where a section opts in is not a rule.
 - **Phase 27** (18 segments, checks at 3982f4411; planned by the operator while the lead's model was at its weekly limit): the staging held (additive driver features, then the sections, then the refusals last). What cost merges was content written before the rules it had to meet: a check's fixture sections must follow every guide rule, old and new, and a check that cannot run at plan time is re-run with the last segment's branch merged before that segment reaches the integrator. A plan never gives a worker a file move or rename (a seat cannot run `git mv`; the fold was an operator commit).
+- **Phase 28** (15 segments): the split held (rules, core, one file per kind, the UI, then the sections), but the joint between the core and the kind files was nobody's tested deliverable: each kind tested its own handles directly, and the acceptance checks were the first place the pieces met, after every segment they needed had merged. A plan that splits one function across a core and per-kind segments gives the dispatch an end-to-end test per kind. Every guide segment adds a mod line at the same spot in `tests/it/main.rs`; the catch-up merges dropped it.
 
 ## Phase 27 plan
 
@@ -822,7 +824,7 @@ Every phase from 0 to 26 is now checkpointed. Next, in order: **phase 27, the gu
 
 ## Phase 28 plan
 
-## Phase 28 plan — drag to move (planned)
+## Phase 28 — drag to move (done 12-12)
 
 - **Source:** the brief's phase 28. Surveyed on 3982f4411: the driver (`tests/support/ui_runner.rs`) has click, plan, label, keyword, see, scroll and text steps and no way to hold a button; `Session::grip_edit` already turns a grip stretch of an arch wall end into `arch.wall.stretch` and of an opening into `arch.opening.move`, and is a silent no-op for cabinets and fixtures; `canvas/press.rs` says a drag from a grip does nothing (#2813); `furnishing.edit`, `cabinet.edit`, `fixture.edit` and `camera.update` exist; there is no parallel wall move, no `plant.edit`, and cameras are not drawn in the plan. Two gap steps remain, both in section 07.
 - **Decision 126: a drag is decided below the UI and committed by one command.** `engine::arch_drag` answers three questions for every kind: what is under a plan point (`target_at`), which handles a selection shows (`handles`), and what a pointer position means (`preview` → values, snap, refusal sentence, the outline to paint, and the command a drop runs). The canvas only forwards pointers, paints the preview and runs `preview.commit` on release, so one drag is one undo step (decision 68), scripts and MCP can do the same edit, and a new draggable kind is one file in `engine/src/arch_drag/` with no UI change. The pure rules are in `arch` (`drag_opening`, `drag_wall`, `drag_place`).
@@ -848,3 +850,12 @@ Every phase from 0 to 26 is now checkpointed. Next, in order: **phase 27, the gu
 - A cabinet hosted by wall and offset may not be freely movable through `cabinet.edit`; the objects segment must say what it found.
 - Phase 27's live segments touch `ui_runner.rs`, `guide_sections.rs` and sections 07 and 14; the phase-28 segments on those files depend on them.
 - Cabinets, fixtures and plants are covered by segment tests only, not by an acceptance check; dragging in the 3D view, several objects at once and copy-by-drag are left out by the brief.
+
+### Outcome
+
+- Done 12-12: 6/6 phase-28 checks; 15 segments merged. Openings, walls, furnishings, cabinets, fixtures, plants and the
+  active camera drag in the plan with a preview, one command and one undo step; the driver drags; sections 02, 03, 07
+  and 14 drag; the guide has no gap step.
+- The operator fixed `engine::arch_drag::handles` (320a1f7f6) after checks 02 and 04 still failed with every segment
+  they needed merged, and check 04's own set-up; guide 07 had been refused "no handle \"height\" is shown" for 14
+  rounds behind the same fault.
