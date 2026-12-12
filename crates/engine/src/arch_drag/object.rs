@@ -17,11 +17,11 @@ fn outline_contains(poly: &[Vec2], p: Vec2, aperture: f64) -> bool {
     if poly.is_empty() {
         return false;
     }
-    // Collapse consecutive duplicate vertices so degenerate zero-length edges
-    // don't self-intersect and fool the even-odd test.
+    // Collapse duplicate vertices so degenerate zero-length edges (consecutive
+    // or repeated) and self-touching outlines don't fool the even-odd test.
     let mut collapsed: Vec<Vec2> = Vec::with_capacity(poly.len());
     for &v in poly {
-        if collapsed.is_empty() || v != collapsed[collapsed.len() - 1] {
+        if !collapsed.contains(&v) {
             collapsed.push(v);
         }
     }
@@ -753,6 +753,75 @@ mod tests {
         let id = cabinet_label(d.arch.cabinets[0].id);
         let p = preview(&d, &DragTarget { id: id.clone(), kind: DragKind::Cabinet, part: DragPart::Rotate }, Vec2::ZERO, Vec2::new(1.0, 0.1), 0.01);
         assert!(p.refused.is_some(), "a non-finite cabinet rotation must refuse the rotate preview");
+        assert!(p.commit.is_none());
+    }
+
+    // ---- new regression tests (p28 hardening) ----
+
+    /// A closed outline (last vertex repeats the first) must still hit a point in
+    /// its body; global de-dup keeps the triangle intact for the even-odd test.
+    #[test]
+    fn outline_contains_closed_outline_that_repeats_the_first_vertex() {
+        let poly = vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(0.0, 10.0), Vec2::new(0.0, 0.0)];
+        assert!(outline_contains(&poly, Vec2::new(2.0, 2.0), 0.1), "a point inside a closed outline is a hit");
+        assert!(!outline_contains(&poly, Vec2::new(20.0, 20.0), 0.1), "a point outside a closed outline is no hit");
+    }
+
+    /// A consecutive duplicate vertex (a zero-length edge) must not change the
+    /// hit region of the triangle body.
+    #[test]
+    fn outline_contains_consecutive_duplicate_zero_length_edge() {
+        let poly = vec![Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(0.0, 10.0)];
+        assert!(outline_contains(&poly, Vec2::new(2.0, 2.0), 0.1), "a point inside is a hit despite a zero-length edge");
+        assert!(!outline_contains(&poly, Vec2::new(20.0, 20.0), 0.1), "a point far from the body is no hit");
+    }
+
+    /// A furnishing whose position is non-finite (hostile data) must yield no
+    /// rotate handle, per "never crash / reject non-finite numbers".
+    #[test]
+    fn arch_drag_handles_no_rotate_handle_for_non_finite_centre() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        s.execute("library.place", &json!({ "item": "chair-dining-2", "at": [0.0, 0.0] })).expect("sample chair");
+        {
+            let mut d = s.doc_mut().unwrap();
+            d.arch.furnishings[0].at = [f64::NAN, f64::NAN];
+        }
+        let d = s.doc().unwrap();
+        let id = furnishing_label(d.arch.furnishings[0].id);
+        let mut hs = super::HandleSet { handles: vec![], lines: vec![] };
+        handles(d, id.as_str(), 0.01, &mut hs);
+        assert_eq!(hs.handles.len(), 0, "a non-finite centre must not produce a rotate handle");
+    }
+
+    /// A plant preview whose `id` is stale (not present in the doc) is refused,
+    /// so a stale drag target can never commit.
+    #[test]
+    fn arch_drag_plant_preview_refuses_a_stale_item_id() {
+        let mut s = Session::new();
+        s.execute("plant", &json!({ "species": "Colorado Blue Spruce", "at": [0.0, 0.0] })).expect("plant");
+        let d = s.doc().unwrap();
+        let p =
+            preview(&d, &DragTarget { id: "pl999".to_string(), kind: DragKind::Plant, part: DragPart::Body }, Vec2::ZERO, Vec2::new(1.0, 0.0), 0.01);
+        assert!(p.refused.is_some(), "a plant preview for an unknown id must be refused");
+        assert!(p.commit.is_none());
+        assert_eq!(p.values, Value::Null, "a refused preview carries no values");
+    }
+
+    /// A furniture drag preview whose item is missing from the doc is refused for
+    /// the same stale-target reason (covers the furnishing branch).
+    #[test]
+    fn arch_drag_furnishing_preview_refuses_a_stale_item_id() {
+        let mut s = Session::new();
+        let d = s.doc();
+        let p = preview(
+            &d,
+            &DragTarget { id: "f999".to_string(), kind: DragKind::Furnishing, part: DragPart::Body },
+            Vec2::ZERO,
+            Vec2::new(1.0, 0.0),
+            0.01,
+        );
+        assert!(p.refused.is_some(), "a furnishing preview for an unknown id must be refused");
         assert!(p.commit.is_none());
     }
 }
