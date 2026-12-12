@@ -806,18 +806,16 @@ fn section_06_exactly_two_plan_see_steps() -> Result<(), String> {
     let mut ground_floor_seen = false;
 
     for step in &steps {
-        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
-            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
                 if in_val == "plan" {
-                    if let Some(target) = see_obj.get("target").and_then(Value::as_str) {
-                        if target.starts_with("w") {
-                            plan_see_count += 1;
-                            if let Ok(num) = target[1..].parse::<u32>() {
-                                if num >= 4 && num <= 7 {
-                                    second_floor_seen = true;
-                                } else if num < 4 {
-                                    ground_floor_seen = true;
-                                }
+                    if target.starts_with("w") {
+                        plan_see_count += 1;
+                        if let Ok(num) = target[1..].parse::<u32>() {
+                            if num >= 4 && num <= 7 {
+                                second_floor_seen = true;
+                            } else if num < 4 {
+                                ground_floor_seen = true;
                             }
                         }
                     }
@@ -828,6 +826,57 @@ fn section_06_exactly_two_plan_see_steps() -> Result<(), String> {
     assert_eq!(plan_see_count, 2, "expected exactly two 'see' steps with 'in': 'plan' targeting walls");
     assert!(second_floor_seen, "expected a 'see' step for a second floor wall");
     assert!(ground_floor_seen, "expected a 'see' step for a ground floor wall");
+    Ok(())
+}
+
+/// Verify that `see` steps with `in: plan` have a `target` that is a valid wall ID (starts with 'w' followed by digits).
+#[test]
+fn section_06_plan_see_targets_are_valid_wall_ids() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    if !target.starts_with('w') {
+                        return Err(format!("step {i}: plan see target '{target}' does not start with 'w'"));
+                    }
+                    let digits = &target[1..];
+                    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+                        return Err(format!("step {i}: plan see target '{target}' has invalid wall ID format"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that `see` steps are not followed immediately by another `see` step (they should be separated by other steps or shots).
+#[test]
+fn section_06_see_steps_are_not_consecutive() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut last_was_see = false;
+    for (i, step) in steps.iter().enumerate() {
+        let is_see = step.get("see").is_some();
+        if is_see && last_was_see {
+            return Err(format!("step {i} is a 'see' step immediately following another 'see' step"));
+        }
+        last_was_see = is_see;
+    }
+    Ok(())
+}
+
+/// Verify that `see` steps have an `in` key.
+#[test]
+fn section_06_see_steps_have_in_key() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("see").is_some() {
+            if step.get("in").is_none() {
+                return Err(format!("step {i} is a 'see' step but has no 'in' key"));
+            }
+        }
+    }
     Ok(())
 }
 
