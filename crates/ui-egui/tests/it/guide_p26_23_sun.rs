@@ -295,6 +295,56 @@ fn section_22_every_shot_has_see_before_it() -> Result<(), String> {
 }
 
 #[test]
+fn section_22_all_shots_have_captions() -> Result<(), String> {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/22-cameras-and-3d-views/section.json"))
+        .map_err(|e| format!("read section 22: {e}"))?;
+    let section: Value = serde_json::from_str(&text).map_err(|e| format!("parse section 22: {e}"))?;
+    let steps = steps_of(&section)?;
+
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(shot) = field(step, "shot") {
+            let caption = field(step, "caption");
+            assert!(caption.is_some(), "shot `{shot}` at step {i} has no caption");
+            assert!(!caption.unwrap().trim().is_empty(), "shot `{shot}` at step {i} has empty caption");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn section_23_all_shots_have_captions() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(shot) = field(step, "shot") {
+            let caption = field(step, "caption");
+            assert!(caption.is_some(), "shot `{shot}` at step {i} has no caption");
+            assert!(!caption.unwrap().trim().is_empty(), "shot `{shot}` at step {i} has empty caption");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn section_22_floor_overview_creates_second_camera() -> Result<(), String> {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/22-cameras-and-3d-views/section.json"))
+        .map_err(|e| format!("read section 22: {e}"))?;
+    let section: Value = serde_json::from_str(&text).map_err(|e| format!("parse section 22: {e}"))?;
+    let steps = steps_of(&section)?;
+
+    // After the Floor overview label click, there should be an expect that cameras has length 2
+    let floor_overview_idx = steps.iter().position(|s| field(s, "label").as_deref() == Some("Floor overview"));
+    assert!(floor_overview_idx.is_some(), "no Floor overview label step");
+
+    let found = steps.iter().skip(floor_overview_idx.unwrap()).any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/cameras") && s.pointer("/expect/len").and_then(Value::as_u64) == Some(2)
+    });
+    assert!(found, "no expect that cameras has length 2 after Floor overview");
+    Ok(())
+}
+
+#[test]
 fn section_23_has_required_structure() -> Result<(), String> {
     let section = load_section()?;
 

@@ -13,6 +13,7 @@
     {"run": "zoom", "params": {"mode": "center", "center": [12, 6], "height": 20}, "setup": true},
     {"inspect": true},
     {"expect": {"at": "/reply/workspaceView/startPage", "equals": false}},
+    {"see": "wall/w0/right"},
     {"shot": "house-3d", "caption": "The house with its roof, in the plan and in the 3D view."},
     {"label": "Shaded Edges", "say": "In the 3D panel, click **Shaded Edges** to draw the house with its edges outlined."},
     {"shot": "shaded-edges", "caption": "Shaded Edges outlines every edge of the house."},
