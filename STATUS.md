@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-12 14:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 14:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 28 of 28: Drag to move — 11 of 15 segments merged · 2 of 6 acceptance checks**
 
@@ -38,7 +38,7 @@ Updated 2026-12-12 14:00 UTC. This page and the card in the README are regenerat
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
-| 28 | Drag to move | building | 2 / 6 | 15.5 h so far · expected done Dec 12 17:29–Dec 13 18:39 UTC |
+| 28 | Drag to move | building | 2 / 6 | 15.7 h so far · expected done Dec 12 17:44–Dec 13 18:55 UTC |
 
 ## Phase 28 segments
 
@@ -79,10 +79,10 @@ Updated 2026-12-12 14:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 248 |
 | claude-sonnet-c | sonnet | idle | 172 |
 | claude-sonnet-d | sonnet | idle | 187 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1773 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1774 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 166 |
 | mai-flash-b | mai-code-1.1-flash | idle | 123 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 198 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1511 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1513 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 933 |
