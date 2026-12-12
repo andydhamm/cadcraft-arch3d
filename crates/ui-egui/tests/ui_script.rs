@@ -1263,7 +1263,7 @@ fn scroll_with_nan_is_refused() {
 
 /// A label in a closed panel is refused.
 #[test]
-fn label_in_closed_panel_is_refused() {
+fn label_in_closed_panel_is_refused_again() {
     let script = json!({"steps": [
         {"run": "ui.dock", "params": {"operation": "close", "panel": "library"}},
         {"label": "Library", "in": "Library"}
