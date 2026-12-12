@@ -210,7 +210,7 @@ pub(super) fn handles(d: &Drawing, id: &str, unit_per_px: f64, out: &mut HandleS
     if !at.is_finite() {
         return;
     }
-    out.handles.push(DragHandle { id: format!("{id}.rotate"), part: DragPart::Rotate, at });
+    out.handles.push(DragHandle { id: id.to_string(), part: DragPart::Rotate, at });
 }
 
 pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Vec2, unit_per_px: f64) -> DragPreview {
@@ -579,7 +579,7 @@ mod tests {
         let mut hs = super::HandleSet { handles: vec![], lines: vec![] };
         handles(d, id.as_str(), 0.01, &mut hs);
         assert_eq!(hs.handles.len(), 1, "one rotate handle on a furnished item");
-        assert_eq!(hs.handles[0].id, format!("{id}.rotate"));
+        assert_eq!(hs.handles[0].id, id, "the handle names its object; the part says rotate");
         assert_eq!(hs.handles[0].at.x, expected.x);
         assert_eq!(hs.handles[0].at.y, expected.y);
     }

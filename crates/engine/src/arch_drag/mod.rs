@@ -134,15 +134,32 @@ pub fn target_of_handle(h: Handle) -> Option<(DragKind, String)> {
     None
 }
 
-/// Handles for a single selected arch object, plus the active saved camera's, when one is set.
-/// Empty for several selected objects, for a non-arch handle and with a non-finite `unit_per_px`.
-/// The UI (and MCP/CLI through `preview`) reads the grips it shows from here.
+/// The drag kind and label of one selected proxy handle, by the lookup the plan's labels use, so every draggable kind
+/// resolves (`target_of_handle` reads walls and openings only, and takes any other arch proxy for a wall). Plants have
+/// no handles of their own, so they resolve to nothing here.
+fn selected_target(d: &Drawing, h: Handle) -> Option<(DragKind, String)> {
+    use cadcraft_arch::dimension::{ArchObject, object_label, object_of};
+    let kind = match object_of(&d.arch, h)? {
+        ArchObject::Wall(_) => DragKind::Wall,
+        ArchObject::Opening(_) => DragKind::Opening,
+        ArchObject::Cabinet(_) => DragKind::Cabinet,
+        ArchObject::Fixture(_) => DragKind::Fixture,
+        ArchObject::Furnishing(_) => DragKind::Furnishing,
+    };
+    Some((kind, object_label(&d.arch, h)?))
+}
+
+/// Handles for a single selected arch object (none for several selected objects or a non-arch handle), plus the
+/// active saved camera's whenever one is set, selected or not (decision 129). Empty with a non-finite `unit_per_px`.
+/// The UI (and MCP/CLI through `preview`) reads the grips it shows, and a press the handle it lands on, from here.
 pub fn handles(d: &Drawing, selection: &[Handle], unit_per_px: f64) -> HandleSet {
-    if selection.len() != 1 || !unit_per_px.is_finite() {
-        return HandleSet::default();
-    }
     let mut out = HandleSet::default();
-    if let Some((kind, id)) = target_of_handle(selection[0]) {
+    if !unit_per_px.is_finite() {
+        return out;
+    }
+    if let [one] = selection
+        && let Some((kind, id)) = selected_target(d, *one)
+    {
         match kind {
             DragKind::Wall => wall::handles(d, &id, unit_per_px, &mut out),
             DragKind::Opening => opening::handles(d, &id, unit_per_px, &mut out),
@@ -273,6 +290,45 @@ mod tests {
         let hs = handles(d, &[arch_handle(ArchId(0))], 1.0);
         assert_eq!(hs.handles.len(), 2, "no active camera: only the wall's own handles");
         assert!(hs.lines.is_empty(), "no camera line without an active camera");
+    }
+
+    /// The active saved camera's handles are there with nothing selected (decision 129: the camera's handles live
+    /// in the plan): guide section 07 and phase-28 check 04 drag the height handle right after `camera {use}`, and a
+    /// press finds its handle through `handles` too, so an empty selection must not hide them.
+    #[test]
+    fn arch_drag_handles_show_the_active_camera_with_nothing_selected() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
+        s.execute("camera", &json!({ "save": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] })).expect("camera");
+        {
+            let mut d = s.doc_mut().expect("doc");
+            d.arch.active_camera = Some("c".to_string());
+        }
+        let d = s.doc().expect("doc");
+        let hs = handles(d, &[], 1.0);
+        assert_eq!(hs.handles.len(), 3, "eye, target and height of the active camera: {:?}", hs.handles);
+        assert!(hs.handles.iter().any(|h| h.part == DragPart::Height && h.at.near(Vec2::new(0.0, -33.0), 1e-6)), "missing Height handle");
+        assert_eq!(hs.lines.len(), 1, "camera eye-to-target line");
+        let several = handles(d, &[arch_handle(ArchId(0)), arch_handle(ArchId(0))], 1.0);
+        assert_eq!(several.handles.len(), 3, "several selected: no object's grips, the camera's still");
+    }
+
+    /// A selected furnishing resolves to its kind and label and shows its rotate handle (phase-28 check 02 turns the
+    /// chair by it). Only walls and openings resolved before, and every other arch proxy read as a wall with an id
+    /// that does not exist.
+    #[test]
+    fn arch_drag_handles_show_a_selected_furnishings_rotate_handle() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        s.execute("library.place", &json!({ "item": "chair-dining-2", "at": [0.0, 0.0] })).expect("chair");
+        let d = s.doc().expect("doc");
+        let f = &d.arch.furnishings[0];
+        let hs = handles(d, &[cadcraft_doc::arch::furnishing_handle(f.id)], 0.01);
+        assert_eq!(hs.handles.len(), 1, "the chair's rotate handle: {:?}", hs.handles);
+        assert_eq!(hs.handles[0].part, DragPart::Rotate);
+        // The row names its object, as walls and cameras do (p28lib.inc contract 3): the canvas finds the kind a press
+        // drags from this id, and `f0.rotate` named no object (it read as a plant).
+        assert_eq!(hs.handles[0].id, cadcraft_arch::dimension::object_label(&d.arch, cadcraft_doc::arch::furnishing_handle(f.id)).unwrap());
     }
 
     /// Several selected objects are never resolved: the spec requires an empty
