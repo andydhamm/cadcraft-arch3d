@@ -24,6 +24,8 @@
     {"expect": {"at": "/reply/decks/0/joists", "minLen": 5}},
     {"expect": {"at": "/reply/decks/0/beams", "minLen": 1}},
     {"expect": {"at": "/reply/decks/0/posts", "minLen": 2}},
+    {"label": "Floor overview", "say": "At the 3D view, click **Floor overview** to look down on the deck from above."},
+    {"see": "r0"},
     {"shot": "deck-framed", "caption": "The deck in the plan and in 3D, with its frame under the boards."},
     {"label": "Foundation", "say": "In the Foundation and Deck group, click **Foundation** to give the house a foundation."},
     {"inspect": true},

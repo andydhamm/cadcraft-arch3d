@@ -656,7 +656,22 @@ fn see(h: &mut App, target: &Value, step: &Value) -> Value {
     let seen = see_3d(h, target);
     if seen["ok"] == true && step.get("click").and_then(Value::as_bool) == Some(true) {
         let at = &seen["reply"]["at"];
-        let clicked = point(Some(at)).and_then(|p| click(h, &json!({"click": [p.x, p.y], "settle": true})));
+        let clicked = point(Some(at)).and_then(|p| {
+            click(h, &json!({"click": [p.x, p.y], "settle": true}))?;
+            // Without a GPU the pane draws no picture, so the click never reaches it: hand it the
+            // pixel the click struck, as the drawn pane would.
+            let state = h.state();
+            if !state.pane3d.available
+                && let Some(rect) = state.pane3d.picture_rect()
+            {
+                let ppp = h.ctx.pixels_per_point();
+                let size = ((rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32);
+                let pixel = [(p.x - rect.min.x) * ppp, (p.y - rect.min.y) * ppp];
+                h.state_mut().pane3d.click_pixel(size, pixel);
+                h.run_steps(1);
+            }
+            Ok(json!({}))
+        });
         return match clicked {
             Ok(_) => seen,
             Err(e) => failed(format!("{name} cannot be clicked in the 3D view: {e}")),

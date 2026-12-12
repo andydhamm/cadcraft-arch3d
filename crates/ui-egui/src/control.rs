@@ -335,6 +335,7 @@ fn layout_json(app: &CadApp) -> Value {
 pub fn inspect(app: &CadApp, ctx: &egui::Context) -> Value {
     let r = ctx.content_rect();
     let view = app.session.state().map(|s| s.view()).ok();
+    let (drag, last_drag, handles) = crate::canvas::arch_drag_inspect(app, app.canvas.xf.as_ref());
     let popup = ctx.data(|data| data.get_temp::<String>(egui::Id::new("cadcraft-open-menu")));
     let menu_bar =
         ctx.data(|data| data.get_temp::<[f32; 4]>(egui::Id::new("cadcraft-menu-bar-rect"))).map(|rect| json!([rect[0], rect[1], rect[2], rect[3]]));
@@ -352,6 +353,9 @@ pub fn inspect(app: &CadApp, ctx: &egui::Context) -> Value {
         "canvasRect": app.canvas.rect.map(|c| json!([c.left(), c.top(), c.width(), c.height()])),
         "window": [r.width(), r.height()],
         "view": view.map(|v| json!({"center": [v.center.x, v.center.y], "height": v.height})),
+        "drag": drag,
+        "lastDrag": last_drag,
+        "handles": handles,
         "cursor": app.canvas.cursor.map(|c| [c.x, c.y]),
         "snap": app.canvas.snap.map(|s| json!({"point": [s.point.x, s.point.y], "mode": s.name})),
         "session": app.session.summary(),

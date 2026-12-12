@@ -9,6 +9,7 @@
     {"key": "Escape", "setup": true},
     {"key": "Escape", "setup": true},
     {"run": "wall", "params": {"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"run": "roomdetect", "params": {}, "setup": true},
     {"shot": "house", "caption": "The square house; the kitchen goes along its north wall."},
     {"label": "Cabinet", "say": "In the Kitchen and Bath group of the tool set, click **Cabinet**."},
     {"inspect": true},
@@ -18,9 +19,13 @@
     {"run": "arch.inspect", "params": {"cabinets": true}},
     {"expect": {"at": "/reply/cabinets", "len": 1}},
     {"expect": {"at": "/reply/cabinets/0/kind", "equals": "base"}},
-    {"shot": "first-cabinet", "caption": "The first base cabinet against the north wall."},
+    {"key": "Escape", "say": "Press **Escape** to finish placing cabinets."},
+    {"label": "Cutaway", "say": "At the 3D view, tick **Cutaway** so the walls that face you are cut away and the north wall's side can be seen."},
+    {"see": "cb0"},
+    {"shot": "first-cabinet", "caption": "The first base cabinet against the north wall, seen with the facing walls cut away."},
     {"run": "arch.inspect", "params": {"countertops": true}, "say": "List the countertops: the cabinet came with one already lying on it."},
     {"expect": {"at": "/reply/countertops", "len": 1}},
+    {"see": "cabinet/cb0/counter"},
     {"shot": "countertop", "caption": "The countertop lies on top of the base cabinet."},
     {"key": "Escape"},
     {"label": "Backsplash", "say": "In the Kitchen and Bath group, click **Backsplash**."},
@@ -28,6 +33,7 @@
     {"key": "Enter", "say": "Press **Enter** to make the backsplash behind the counter."},
     {"run": "arch.inspect", "params": {"backsplashes": true}},
     {"expect": {"at": "/reply/backsplashes", "len": 1}},
+    {"see": "bs0"},
     {"shot": "backsplash", "caption": "The backsplash rises behind the countertop on the north wall."}
   ]
 }
