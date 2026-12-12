@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-12 03:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 03:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 4 of 22 segments merged · 0 of 6 acceptance checks**
 
-16,244 workspace tests passing at the last merge · 1790 segments merged in all · 0 of 15 seats working
+16,244 workspace tests passing at the last merge · 1790 segments merged in all · 0 of 15 seats working · PAUSED
 
 ## Phases
 
@@ -37,8 +37,8 @@ Updated 2026-12-12 03:15 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 0 / 6 | 6.8 h so far · expected done Dec 13 13:59–Dec 20 18:13 UTC |
-| 28 | Drag to move | building | 0 / 6 | 4.7 h so far · expected done Dec 13 05:40–Dec 27 09:10 UTC |
+| 27 | The guide tells the truth | building | 0 / 6 | 7.0 h so far · expected done Dec 13 15:32–Dec 21 02:11 UTC |
+| 28 | Drag to move | building | 0 / 6 | 5.0 h so far · expected done Dec 13 07:20–Dec 28 04:56 UTC |
 
 ## Phase 27 segments
 
