@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-12 15:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 16:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 28 of 28: Drag to move — 12 of 15 segments merged · 3 of 6 acceptance checks**
 
-16,572 workspace tests passing at the last merge · 1837 segments merged in all · 0 of 15 seats working
+16,579 workspace tests passing at the last merge · 1838 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -38,21 +38,22 @@ Updated 2026-12-12 15:45 UTC. This page and the card in the README are regenerat
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
-| 28 | Drag to move | building | 3 / 6 | 17.2 h so far · expected done Dec 12 18:22–Dec 13 19:03 UTC |
+| 28 | Drag to move | building | 3 / 6 | 17.5 h so far · expected done Dec 12 18:37–Dec 13 19:18 UTC |
 
 ## Phase 28 segments
 
-12 merged, 1 working, 1 escalate, 1 queued
+12 merged, 2 working, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p28-guide-07-foundations` | Guide 07 sets the below-ground camera by dragging | working | mai-flash-esc |
-| `p28-guide-14-furniture` | Guide 14 moves the chair and turns it by dragging | escalate |  |
+| `p28-guide-14-furniture` | Guide 14 moves the chair and turns it by dragging | working | claude-sonnet-b |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 12 15:53 | `harden-p28-guide-03-doors` | merged | 16,579 pass | tturbo-mac2 |
 | Dec 12 15:40 | `harden-p28-engine-drag-core` | merged | 16,572 pass | bonsai-a |
 | Dec 12 15:04 | `p28-guide-03-doors` | merged | 16,568 pass | claude-sonnet-b |
 | Dec 12 14:42 | `harden-p28-guide-02-walls` | merged | 16,564 pass | bonsai-b |
@@ -64,7 +65,6 @@ Updated 2026-12-12 15:45 UTC. This page and the card in the README are regenerat
 | Dec 12 12:20 | `harden-p27-guide-18-21-26` | merged | 16,509 pass, 1 fail | tturbo-mac |
 | Dec 12 12:20 | `harden-p28-rule-opening-slide` | merged | 16,509 pass, 1 fail | tturbo-mac2 |
 | Dec 12 12:20 | `harden-p27-driver-label-visible` | merged | 16,509 pass, 1 fail | bonsai-b |
-| Dec 12 11:55 | `p27-guide-shot-rules` | refused | 16,500 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
@@ -75,13 +75,13 @@ Updated 2026-12-12 15:45 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 246 |
-| claude-sonnet-b | sonnet | idle | 249 |
+| claude-sonnet-b | sonnet | agent | 250 |
 | claude-sonnet-c | sonnet | idle | 172 |
 | claude-sonnet-d | sonnet | idle | 187 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1785 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1786 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 166 |
 | mai-flash-b | mai-code-1.1-flash | idle | 123 |
-| mai-flash-esc | mai-code-1.1-flash | agent | 201 |
+| mai-flash-esc | mai-code-1.1-flash | agent | 202 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1519 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 936 |
