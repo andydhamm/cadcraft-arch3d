@@ -935,4 +935,48 @@ mod tests {
             world.y
         );
     }
+
+    /// Moving the end wall of a U moves only it and its single neighbour; the far
+    /// end wall is not connected to it and stays put.
+    #[test]
+    fn wall_move_end_wall_moves_its_single_neighbour() {
+        let mut s = make_u(10.0);
+        // w0 = (0,10)-(0,0), w1 = (0,0)-(10,0), w2 = (10,0)-(10,10).
+        let r = s.execute("arch.wall.move", &json!({"wall": "w0", "distance": 1.0}));
+        let res = r.expect("move w0 should succeed: {:?}");
+        let moved: Vec<&str> = res["moved"].as_array().expect("moved should be an array").iter().filter_map(Value::as_str).collect();
+        assert_eq!(moved, vec!["w0", "w1"], "only w0 and its neighbour w1 move");
+
+        let d = s.doc().expect("doc");
+        let w0 = d.arch.wall(ArchId(0)).expect("w0");
+        let w1 = d.arch.wall(ArchId(1)).expect("w1");
+        let w2 = d.arch.wall(ArchId(2)).expect("w2");
+        assert!(!w0.start.near(Vec2::ZERO, 1e-9), "w0 must move: {:?}", w0.start);
+        assert!((w0.end - w1.start).len() < 1e-9, "w0 end still joins w1");
+        assert!(
+            (w2.start - Vec2::new(10.0, 0.0)).len() < 1e-9 && (w2.end - Vec2::new(10.0, 10.0)).len() < 1e-9,
+            "w2 must be untouched: ({:?}, {:?})",
+            w2.start,
+            w2.end
+        );
+    }
+
+    /// Moving a single, unconnected wall moves only itself (the reply's `moved` carries
+    /// just its own id) and preserves the wall length.
+    #[test]
+    fn wall_move_isolated_wall_names_only_itself() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
+        let res = s.execute("arch.wall.move", &json!({"wall": "w0", "distance": 1.0}));
+        assert!(matches!(res, Ok(_)), "moving an isolated wall should succeed: {:?}", res);
+        let res = res.expect("move should be Ok");
+        let moved: Vec<&str> = res["moved"].as_array().expect("moved should be an array").iter().filter_map(Value::as_str).collect();
+        assert_eq!(moved, vec!["w0"], "an isolated move names only itself: {:?}", moved);
+
+        let d = s.doc().expect("doc");
+        let w0 = d.arch.wall(ArchId(0)).expect("w0");
+        let len = (w0.end - w0.start).len();
+        assert!((len - 10.0).abs() < 1e-6, "wall length preserved: {}", len);
+        assert!(!w0.start.near(Vec2::ZERO, 1e-6), "the wall moved from its start: {:?}", w0.start);
+    }
 }
