@@ -793,3 +793,43 @@ fn section_17_deck_shot_is_not_first() {
     assert!(see < shot, "section 17 must see r0 before the deck shot");
     assert!(shot > 0, "section 17 deck shot must not be the first step");
 }
+
+/// Section 17 must see the foundation before its shot, and the shot must not be the first step.
+#[test]
+fn section_17_foundation_shot_is_not_first() {
+    let section = read_section(SECTION_17);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 17 steps missing").to_vec();
+
+    let see = see_index(&steps, "fd0").expect("section 17 must see fd0 (foundation)");
+    let shot = shot_index_with_caption(&steps, "foundation").expect("section 17 must have a shot with 'foundation' in caption");
+
+    assert!(see < shot, "section 17 must see fd0 before the foundation shot");
+    assert!(shot > 0, "section 17 foundation shot must not be the first step");
+}
+
+/// Section 12 must see the backsplash before its shot, and the shot must not be the first step.
+#[test]
+fn section_12_backsplash_shot_is_not_first() {
+    let section = read_section(SECTION_12);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 12 steps missing").to_vec();
+
+    let see = see_index(&steps, "bs0").expect("section 12 must see bs0");
+    let shot = shot_index_with_caption(&steps, "backsplash").expect("section 12 must have a shot with 'backsplash' in caption");
+
+    assert!(see < shot, "section 12 must see bs0 before the backsplash shot");
+    assert!(shot > 0, "section 12 backsplash shot must not be the first step");
+}
+
+/// Section 14 must see the chair against the wall before its shot, and the shot must not be the first step.
+#[test]
+fn section_14_chair_against_wall_shot_is_not_first() {
+    let section = read_section(SECTION_14);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 14 steps missing").to_vec();
+
+    let see = see_index(&steps, "f1").expect("section 14 must see f1");
+    let shot =
+        shot_index_with_caption(&steps, "against the north wall").expect("section 14 must have a shot with 'against the north wall' in caption");
+
+    assert!(see < shot, "section 14 must see f1 before the chair against wall shot");
+    assert!(shot > 0, "section 14 chair against wall shot must not be the first step");
+}
