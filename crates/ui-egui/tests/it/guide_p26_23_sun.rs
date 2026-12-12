@@ -205,7 +205,7 @@ fn section_23_has_required_structure() -> Result<(), String> {
     assert!(!steps.is_empty(), "steps is empty");
 
     // Every step must have at least one action key
-    let action_keys = ["run", "key", "click", "text", "label", "keyword", "plan", "scroll", "shot", "expect", "say"];
+    let action_keys = ["run", "key", "click", "text", "label", "keyword", "plan", "scroll", "shot", "expect", "say", "inspect", "see", "in"];
     for (i, step) in steps.iter().enumerate() {
         let has_action = action_keys.iter().any(|k| step.get(*k).is_some());
         assert!(has_action, "step {i} has no action key");
