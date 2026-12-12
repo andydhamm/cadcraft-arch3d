@@ -612,8 +612,12 @@ impl Pane3d {
     /// Take the view look, moon and environment from `m`.
     fn refresh_look(&mut self, m: &cadcraft_doc::ArchModel) {
         self.view = view_of(m);
-        let camera = m.active_camera.as_deref().and_then(|n| m.camera_by_name(n));
-        self.default_sky = m.backdrop.is_none() && camera.is_none_or(|c| c.look.is_none());
+        // The effective look decides: a saved camera always stores a look, which must not turn the
+        // default sky off.
+        // With a site the saved camera's look is the drawing's own (a named sun, a moonlit night),
+        // so only a drawing with no site keeps the default sky through it.
+        let own_look = m.site.is_some() && m.active_camera.as_deref().and_then(|n| m.camera_by_name(n)).is_some_and(|c| c.look.is_some());
+        self.default_sky = self.view.look.backdrop.is_none() && m.backdrop.is_none() && !own_look;
         self.sun_angles = m.sun_angles.iter().map(|a| a.name.clone()).collect();
         self.plan_level = m.plan_level;
         self.floor_z = m.level(m.plan_level.unwrap_or(0)).map_or(0.0, |l| l.elevation);
@@ -3750,6 +3754,80 @@ mod tests {
                 let i = ((y * w + x) * 4) as usize;
                 assert!(px[i..i + 3].iter().any(|c| *c >= 40), "black wall pixel at {x},{y}: {:?}", &px[i..i + 4]);
                 assert!(px[i..i + 3].iter().any(|c| *c < 255), "blown-out wall pixel at {x},{y}");
+            }
+        }
+    }
+
+    /// `house()` with a saved camera that stores a look, active.
+    fn house_with_saved_camera() -> cadcraft_doc::ArchModel {
+        let mut arch = house();
+        let cam = cadcraft_doc::arch::Camera3d { name: "inside".into(), look: Some(cadcraft_doc::arch::Look::default()), ..Default::default() };
+        assert!(arch.set_camera(cam).is_ok());
+        arch.active_camera = Some("inside".into());
+        arch
+    }
+
+    /// Whether the middle of a frame of the house seen from inside, looking at `target`, is lit.
+    fn inside_view_is_lit(arch: &cadcraft_doc::ArchModel, target: (f64, f64, f64), style: Style3d) -> Option<bool> {
+        test_device()?;
+        let mut pane = Pane3d::new();
+        pane.style = style;
+        assert!(pane.sync(1, Some(arch)));
+        let size = (96u32, 64u32);
+        let (device, queue) = test_device()?;
+        let mut rig = Rig::new(device, queue, size);
+        pane.full = Some(cadcraft_render3d::camera::FullCamera::new(
+            cadcraft_geom::Vec3::new(5.0, 4.0, 1.4),
+            cadcraft_geom::Vec3::new(target.0, target.1, target.2),
+            60.0,
+        ));
+        let mut cb = callback_for(&pane, size);
+        cb.lighting = pane.lighting();
+        rig.frame(&cb);
+        let px = rig.pixels();
+        let (w, h) = size;
+        let mut lit = true;
+        for y in h / 2 - 3..h / 2 + 3 {
+            for x in w / 2 - 3..w / 2 + 3 {
+                let i = ((y * w + x) * 4) as usize;
+                lit &= px[i..i + 3].iter().any(|c| *c > 40);
+            }
+        }
+        Some(lit)
+    }
+
+    #[test]
+    fn a_saved_camera_keeps_the_default_sky() {
+        let arch = house_with_saved_camera();
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&arch)));
+        assert!(pane.default_sky, "a stored look is not a backdrop");
+        assert!(pane.lighting().environment.is_some(), "the sky lights the room");
+    }
+
+    #[test]
+    fn inside_faces_are_lit_through_a_saved_camera() {
+        let arch = house_with_saved_camera();
+        for target in [(0.1, 4.0, 1.4), (5.0, 0.1, 1.4), (5.0, 4.0, 2.6)] {
+            if let Some(lit) = inside_view_is_lit(&arch, target, Style3d::Shaded) {
+                assert!(lit, "black face looking at {target:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn ceiling_from_below_is_lit_in_the_floor_overview() {
+        let mut arch = house_with_saved_camera();
+        if let Some(c) = arch.cameras.iter_mut().find(|c| c.name == "inside") {
+            c.kind = cadcraft_doc::arch::CameraKind::Overview;
+            c.level = Some(0);
+        }
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&arch)));
+        assert!(pane.default_sky);
+        for style in [Style3d::Shaded, Style3d::ShadedEdges] {
+            if let Some(lit) = inside_view_is_lit(&arch, (0.1, 4.0, 1.4), style) {
+                assert!(lit, "black wall in {style:?}");
             }
         }
     }
