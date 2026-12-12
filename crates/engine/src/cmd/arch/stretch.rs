@@ -59,7 +59,9 @@ pub(crate) fn neighbour_moves(arch: &cadcraft_doc::ArchModel, wall: ArchId, mv: 
             _ => m.end_is_start,
         };
         if !out.iter().any(|n| n.wall == m.wall && n.end_is_start == end_is_start) {
-            out.push(WallEndMove { wall: m.wall, end_is_start, to: m.to });
+            let mut fixed = m.clone();
+            fixed.end_is_start = end_is_start;
+            out.push(fixed);
         }
     }
     out
