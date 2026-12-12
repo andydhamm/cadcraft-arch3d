@@ -17,7 +17,7 @@ fn section_07_sets_the_camera_below_ground_by_dragging() {
     assert!(has_height_drag, "section must drag the camera height handle");
 
     let has_eyehight_expect =
-        steps.iter().any(|s| s.get("expect").and_then(|e| e.get("at")).and_then(|a| a.as_str()).map(|a| a.contains("eyeHeight")).unwrap_or(false));
+        steps.iter().any(|s| s.get("expect").and_then(|e| e.get("at")).and_then(|a| a.as_str()).is_some_and(|a| a.contains("eyeHeight")));
     assert!(has_eyehight_expect, "section must expect eyeHeight below 0");
 
     let has_below_ground_drag = steps.iter().any(|s| {
