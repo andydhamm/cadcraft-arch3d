@@ -197,7 +197,7 @@ fn label(h: &mut App, text: &str, index: Option<usize>, in_panel: Option<&str>, 
     let node_rects: Vec<egui::Rect> = nodes.iter().map(|n| n.rect()).collect();
     drop(nodes);
     if node_rects.is_empty() {
-        return Err(format!("no widget is labelled {text:?}"));
+        return Err(format!("{text:?} is not visible: no widget with that label exists"));
     }
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(size[0], size[1]));
     // A node counts only if its centre is inside the window and inside a visible panel.
@@ -210,8 +210,18 @@ fn label(h: &mut App, text: &str, index: Option<usize>, in_panel: Option<&str>, 
             None => hidden.push(i),
         }
     }
+    // "matches" is the full pre-filter snapshot (every node the window shows in some
+    // region), so an `"in"` pick still reports every visible twin, not just the panel's.
+    let all_visible: Vec<(usize, String)> = visible.clone();
     let wanted = match in_panel {
-        Some(panel) => Some((panel, panel_rect(h, panel, size)?)),
+        Some(panel) => {
+            match panel_rect(h, panel, size) {
+                Ok(rect) => Some((panel, rect)),
+                // A panel named by "in" that has no usable rect is a "not visible"
+                // refusal that names the panel the script asked for.
+                Err(_) => return Err(format!("{text:?} is not visible in {panel}")),
+            }
+        }
         None => None,
     };
     if let Some((_, rect)) = &wanted {
@@ -249,10 +259,12 @@ fn label(h: &mut App, text: &str, index: Option<usize>, in_panel: Option<&str>, 
     let center = rect.center();
     click(h, &json!({"click": [center.x, center.y]}))?;
     let in_name = panel_of(h, center, size)?;
-    let matches: Vec<String> = filtered
+    // Build "matches" from the raw pre-filter snapshot, not `visible` (which may have
+    // been `retain`-ed down to the named panel). Every visible twin must be reported.
+    let matches: Vec<String> = all_visible
         .iter()
-        .map(|&i| {
-            let c = node_rects[i].center();
+        .map(|(i, _)| {
+            let c = node_rects[*i].center();
             panel_of(h, c, size).unwrap_or_else(|_| "?".to_string())
         })
         .collect();

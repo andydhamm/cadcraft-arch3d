@@ -107,6 +107,8 @@ def section(title, middle, extra=None):
         {'run': 'arch.inspect', 'params': {'cabinets': True}},
         {'expect': {'at': '/reply/cabinets', 'minLen': 1}},
     ] + (extra or []) + [
+        # phase 27 (contract 9a): a shot after a model change needs a see of a changed object since the previous shot
+        {'see': 'cb0', 'in': 'plan'},
         {'shot': 'placed', 'caption': 'The base cabinet stands against the north wall.'},
         {'run': 'arch.inspect', 'params': {'walls': True}},
         {'expect': {'at': '/reply/walls', 'len': 4}},

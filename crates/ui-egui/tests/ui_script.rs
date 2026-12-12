@@ -769,3 +769,153 @@ fn a_keyword_step_by_number_clicks_that_keyword() {
     assert_eq!(step["reply"]["keyword"], "Wall", "{step}");
     assert_eq!(after["accept"]["point"], true, "{after}");
 }
+
+/// A label with no widget anywhere in the window is refused with "not visible"
+/// in the error, not the old "no widget is labelled" wording.
+#[test]
+fn a_label_with_no_matching_widget_says_not_visible() {
+    let script = json!({"steps": [{"label": "TotallyNonesuchWidget12345"}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    let error = step["error"].as_str().unwrap_or_default();
+    assert!(error.contains("not visible"), "the refusal says not visible: {error}");
+    assert!(error.contains("TotallyNonesuchWidget12345"), "the refusal names the label: {error}");
+}
+
+/// An empty label is hostile input: it must be refused, never click something.
+#[test]
+fn a_label_with_empty_text_is_refused() {
+    let script = json!({"steps": [{"label": ""}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    let error = step["error"].as_str().unwrap_or_default();
+    assert!(error.contains("not visible"), "an empty label is a refusal, not a click: {error}");
+}
+
+/// "Architecture" is labelled twice: in the menu bar and in the Tool Sets tab.
+/// A `"in": "Tool Sets"` picks the tab copy and reports that panel in "in".
+#[test]
+fn a_match_in_two_panels_with_in_selects_the_right_one() {
+    let script = json!({"steps": [{"label": "Architecture", "in": "Tool Sets"}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], true, "{step}");
+    assert_eq!(step["reply"]["in"], "Tool Sets", "clicked the Tool Sets copy: {step}");
+    assert!(step["reply"]["matches"].as_array().is_some_and(|m| m.len() >= 2), "both twins are visible: {step}");
+}
+
+/// `"in": "Properties"` names a panel that holds no "Architecture": the step is
+/// refused and neither twin is clicked.
+#[test]
+fn a_match_with_in_pointing_to_wrong_panel_is_refused() {
+    let script = json!({"steps": [{"label": "Architecture", "in": "Properties"}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    let error = step["error"].as_str().unwrap_or_default();
+    assert!(error.contains("not visible"), "the refusal says not visible: {error}");
+    assert!(error.contains("Properties"), "the refusal names the requested panel: {error}");
+}
+
+/// With "in" picking a panel, "matches" still reports every visible twin (menu and
+/// Tool Sets) and "in" names the clicked panel.
+#[test]
+fn a_match_with_in_names_the_clicked_panel_and_all_visible_twins() {
+    let script = json!({"steps": [{"label": "Architecture", "in": "Tool Sets"}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], true, "{step}");
+    assert_eq!(step["reply"]["in"], "Tool Sets", "clicked the Tool Sets copy: {step}");
+    assert!(step["reply"]["rect"].as_array().is_some_and(|r| r.len() == 4), "the clicked widget has a rect: {step}");
+    assert!(step["reply"]["matches"].as_array().is_some_and(|m| m.len() >= 2), "both twins are still reported: {step}");
+}
+
+/// "in" plus "index" picks among the named panel's visible matches only.
+#[test]
+fn a_match_with_in_and_index_selects_from_the_named_panel() {
+    let script = json!({"steps": [{"label": "Architecture", "in": "Tool Sets", "index": 0}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], true, "{step}");
+    assert_eq!(step["reply"]["in"], "Tool Sets", "clicked the Tool Sets copy: {step}");
+    assert!(step["reply"]["matches"].as_array().is_some_and(|m| m.len() >= 2), "all twins are reported: {step}");
+}
+
+/// "in" plus "index" still reports all visible twins in "matches".
+#[test]
+fn a_match_with_in_and_index_reports_all_visible_twins() {
+    let script = json!({"steps": [{"label": "Architecture", "in": "Tool Sets", "index": 0}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], true, "{step}");
+    assert_eq!(step["reply"]["in"], "Tool Sets", "clicked the Tool Sets copy: {step}");
+    assert!(step["reply"]["matches"].as_array().is_some_and(|m| m.len() >= 2), "all twins are reported: {step}");
+}
+
+/// Each twin's own panel name appears in "matches", not just the clicked one.
+#[test]
+fn a_match_with_in_reports_each_twin_panel_individually() {
+    let script = json!({"steps": [{"label": "Architecture", "in": "Tool Sets"}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], true, "{step}");
+    let matches: Vec<String> =
+        step["reply"]["matches"].as_array().expect("matches is an array").iter().filter_map(|s| s.as_str().map(str::to_owned)).collect();
+    assert!(matches.iter().any(|m| m == "Tool Sets"), "'Tool Sets' in matches: {matches:?}");
+    assert!(matches.iter().any(|m| m == "menu"), "'menu' in matches: {matches:?}");
+}
+
+/// A label that appears in only one panel, with "in" naming it, reports exactly one match.
+#[test]
+fn a_single_match_in_named_panel_reports_exactly_one() {
+    let script = json!({"steps": [{"label": "File", "in": "menu"}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], true, "{step}");
+    assert_eq!(step["reply"]["in"], "menu", "clicked the menu copy: {step}");
+    let matches: Vec<String> =
+        step["reply"]["matches"].as_array().expect("matches is an array").iter().filter_map(|s| s.as_str().map(str::to_owned)).collect();
+    assert_eq!(matches.len(), 1, "only one 'File' widget: {matches:?}");
+}
+
+/// `"index"` that is at or above the count of visible matches is refused, naming the count.
+#[test]
+fn a_label_with_index_out_of_range_is_refused() {
+    let script = json!({"steps": [{"label": "Architecture", "index": 99}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    let error = step["error"].as_str().unwrap_or_default();
+    assert!(error.contains("index"), "the refusal mentions index: {error}");
+    assert!(error.contains("must be under"), "the refusal names the bound: {error}");
+}
+
+/// `"in"` naming a panel that does not exist is refused before any match lookup.
+#[test]
+fn a_label_with_in_naming_a_nonexistent_panel_is_refused() {
+    let script = json!({"steps": [{"label": "File", "in": "NonesuchPanel"}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    let error = step["error"].as_str().unwrap_or_default();
+    assert!(error.contains("not visible in NonesuchPanel"), "the refusal names the requested panel: {error}");
+}
+
+/// A label that is scrolled out of a named panel is refused with "scrolled out of <panel>".
+#[test]
+fn a_scrolled_out_label_with_in_names_the_named_panel() {
+    let script = json!({"size": [1600, 500], "steps": [
+        {"run": "home.new"},
+        {"key": "Escape"},
+        {"key": "Escape"},
+        {"label": "Auto Exterior Dimensions", "in": "Tool Sets"}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][3];
+    assert_eq!(step["ok"], false, "{step}");
+    let error = step["error"].as_str().unwrap_or_default();
+    assert!(error.contains("not visible"), "the refusal says not visible: {error}");
+    assert!(error.contains("scrolled out of Tool Sets"), "the refusal names the specific panel: {error}");
+}

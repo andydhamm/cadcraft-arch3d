@@ -85,16 +85,17 @@ if n < 4:
 # As guide sections: each fault refused for its own reason; the same section done right replays clean.
 SEE = [{'see': 'cb0', 'in': 'plan'}]
 cases = {'01-done-right': (small_section('Done right', SEE), None),
-         '02-scrolled-out': (small_section('Scrolled out', SEE + [{'label': 'Auto Exterior Dimensions'}]), 'not visible'),
-         '03-twin-label': (small_section('A twin label', SEE + [{'label': 'Architecture'}]), '"in"'),
-         '04-twin-by-index': (small_section('A twin by index', SEE + [{'label': 'Architecture', 'index': 1}, {'key': 'Escape'}, {'key': 'Escape'}]), '"in"')}
+         '02-scrolled-out': (small_section('Scrolled out', SEE + [{'label': 'Auto Exterior Dimensions', 'say': 'Click **Auto Exterior Dimensions** in the Tool Sets.'}]), 'not visible'),
+         '03-twin-label': (small_section('A twin label', SEE + [{'label': 'Architecture', 'say': 'Click **Architecture** to open its tools.'}]), '"in"'),
+         '04-twin-by-index': (small_section('A twin by index', SEE + [{'label': 'Architecture', 'index': 1, 'say': 'Click the second **Architecture** to open its tools.'}, {'key': 'Escape'}, {'key': 'Escape'}]), '"in"')}
 passed, mine, text = guide_problems({f: s for f, (s, _) in cases.items()})
 if passed:
     fail('with CADCRAFT_GUIDE_SECTIONS set to a folder holding faulty sections the guide test must fail, it passed:' + chr(10) + text[-1200:])
 for folder, (_, word) in cases.items():
     if word is None and mine[folder]:
         fail('the section done right must replay clean, the guide test reports: ' + ' | '.join(mine[folder])[:900])
-    if word is not None and not any(word in l for l in mine[folder]):
+    # a refusal is quoted in the problem line as a JSON string (\"in\"); read it unquoted
+    if word is not None and not any(word in l.replace('\\"', '"') for l in mine[folder]):
         fail('the guide test must refuse ' + folder + ' with a problem that says ' + word + ', it reports: ' + (' | '.join(mine[folder])[:900] or 'nothing for that folder'))
 print('ok: a scrolled-out label and a twin label are refused; in picks the panel; scroll ... to brings the tool into view and its click makes '
       + str(n) + ' dimension strings; the guide test refuses both faults')
