@@ -208,7 +208,10 @@ fn section_14_has_no_typed_choices() {
     let j = section_json();
     assert!(!steps(&j).iter().any(|s| s.get("text").is_some()), "section 14 must not type a value (typed choice)");
     assert!(
-        steps(&j).iter().all(|s| s.get("key").is_none() || s.get("key").as_str() == Some("Escape")),
+        steps(&j).iter().all(|s| match s.get("key") {
+            None => true,
+            Some(k) => k.as_str() == Some("Escape"),
+        }),
         "section 14 must not type a key into a prompt (only Escape is allowed)"
     );
 }
@@ -301,4 +304,117 @@ fn body_drag_points_handles_huge_coordinates() {
     assert_eq!(fy, 1000000000.0);
     assert_eq!(tx, 1000000001.0);
     assert_eq!(ty, 1000000001.0);
+}
+
+// ---- Hostile / degenerate drag input: NaN, overflow, round trips and empty sections. ----
+
+/// A drag point whose component is not a number (hostile input) is carried as
+/// NaN; the Euclidean distance is then NaN and must be rejected as a move.
+#[test]
+fn body_drag_point_that_is_not_a_number_is_nan() {
+    let j = serde_json::json!({
+        "steps": [
+            { "drag": ["bad", 1.0], "to": [[2.0, 2.0]] },
+        ]
+    });
+    let pts = body_drag_points(&j);
+    assert_eq!(pts.len(), 1, "a body drag with a non-number component must still be reported");
+    let (fx, fy) = pts[0].0;
+    assert!(fx.is_nan(), "a non-number drag component must be carried as NaN, got fx={fx}");
+    assert_eq!(fy, 1.0, "the numeric component must be carried, got fy={fy}");
+    let (tx, ty) = pts[0].1;
+    let dist = ((tx - fx) * (tx - fx) + (ty - fy) * (ty - fy)).sqrt();
+    assert!(dist.is_nan(), "distance from a non-number component must be NaN, got {dist}");
+}
+
+/// A drag whose values push the Euclidean distance past `f64::MAX` overflows to
+/// +Inf. +Inf is non-finite, so the drag must be rejected the same way as a
+/// NaN point (f64 overflow does not panic, but the result must not be accepted
+/// as a valid move).
+#[test]
+fn body_drag_distance_that_overflows_to_inf_is_rejected() {
+    let j = serde_json::json!({
+        "steps": [
+            { "drag": [0.0, 0.0], "to": [[1e308, 1e308]] },
+        ]
+    });
+    let pts = body_drag_points(&j);
+    assert_eq!(pts.len(), 1, "a body drag with huge coordinates must still be reported");
+    let (fx, fy) = pts[0].0;
+    let (tx, ty) = pts[0].1;
+    assert_eq!(fx, 0.0);
+    assert_eq!(tx, 1e308, "a huge finite coordinate must be carried through, got tx={tx}");
+    assert_eq!(fy, 0.0);
+    let dist = ((tx - fx) * (tx - fx) + (ty - fy) * (ty - fy)).sqrt();
+    assert_eq!(dist, f64::INFINITY, "an overflowing drag distance must be +Inf, got {dist}");
+    assert!(!dist.is_finite(), "an overflowing drag distance must be non-finite");
+}
+
+/// A section that drags the chair out and back to its start (a round trip) must
+/// report both body drags, in step order, so the final landing is back at the
+/// original press point.
+#[test]
+fn body_drag_points_reports_each_drag_in_step_order() {
+    let j = serde_json::json!({
+        "steps": [
+            { "drag": [13.0, 10.0], "to": [[14.5, 11.0]] },
+            { "drag": [14.5, 11.0], "to": [[13.0, 10.0]] },
+        ]
+    });
+    let pts = body_drag_points(&j);
+    assert_eq!(pts.len(), 2, "a round trip of two drags must report both");
+    assert_eq!(pts[0], ((13.0, 10.0), (14.5, 11.0)), "first drag (out)");
+    assert_eq!(pts[1], ((14.5, 11.0), (13.0, 10.0)), "second drag (back to start)");
+}
+
+/// A straight (collinear) drag that moves along only one axis (purely
+/// horizontal or purely vertical) is still a genuine move and must pass the
+/// "actually moves" check rather than be read as a zero-length coincident press.
+#[test]
+fn body_drag_along_a_single_axis_still_counts_as_a_move() {
+    let j = serde_json::json!({
+        "steps": [
+            { "drag": [13.0, 10.0], "to": [[14.0, 10.0]] },
+            { "drag": [13.0, 10.0], "to": [[13.0, 11.0]] },
+        ]
+    });
+    let pts = body_drag_points(&j);
+    assert_eq!(pts.len(), 2, "a horizontal and a vertical drag must both be reported");
+    for (i, p) in pts.iter().enumerate() {
+        let dist = ((p.1.0 - p.0.0) * (p.1.0 - p.0.0) + (p.1.1 - p.0.1) * (p.1.1 - p.0.1)).sqrt();
+        assert!(dist >= DRAG_MIN_LENGTH, "a single-axis drag must be a real move (drag {i}, got {dist})");
+        assert!(dist.is_finite(), "a single-axis drag distance must be finite (drag {i}, got {dist})");
+    }
+}
+
+/// An empty (step-less) section must be handled gracefully: every helper
+/// returns an empty collection or `None` — no panic and no phantom drag.
+#[test]
+fn helpers_are_graceful_with_an_empty_section() {
+    let j = serde_json::json!({ "steps": [] });
+    assert!(body_drag_points(&j).is_empty(), "empty section must report no body drags");
+    assert!(rotate_drag_to(&j).is_none(), "empty section must report no rotate drag");
+    assert!(plan_click_points(&j).is_empty(), "empty section must report no plan clicks");
+}
+
+/// Plan clicks are reported in step order; a section that never clicks in the
+/// plan (only `label`/`run` steps) yields no plan-click points, while a `plan`
+/// click does.
+#[test]
+fn plan_click_points_is_step_order_and_ignores_non_plan_clicks() {
+    let j = serde_json::json!({
+        "steps": [
+            { "label": "Library", "in": "Library" },
+            { "plan": [9.2, 8.0] },
+            { "run": "home.new" },
+            { "plan": [13.0, 10.0] },
+        ]
+    });
+    let pts = plan_click_points(&j);
+    assert_eq!(pts.len(), 2, "only the two `plan` clicks must be reported");
+    assert_eq!(pts[0], (9.2, 8.0), "first plan click");
+    assert_eq!(pts[1], (13.0, 10.0), "second plan click");
+
+    let no_clicks = serde_json::json!({ "steps": [{ "label": "Library" }] });
+    assert!(plan_click_points(&no_clicks).is_empty(), "no plan click, no points");
 }
