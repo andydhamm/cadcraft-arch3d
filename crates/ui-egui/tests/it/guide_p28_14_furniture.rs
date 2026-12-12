@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 fn section_json() -> serde_json::Value {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("repo root").join("docs/arch3d/guide/sections/14-furniture/section.json");
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/arch3d/guide/sections/14-furniture/section.json");
     let s = fs::read_to_string(&p).expect("section 14 file");
     serde_json::from_str(&s).expect("section 14 json")
 }
