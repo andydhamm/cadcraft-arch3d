@@ -29,7 +29,6 @@ mod file_tab_titles;
 mod flatpak_updates;
 mod gpu_origin_stability;
 mod gpu_viewport_stencil;
-#[path = "../guide_p26_04_windows.rs"]
 mod guide_p26_04_windows;
 #[path = "../guide_p26_06_levels.rs"]
 mod guide_p26_06_levels;
