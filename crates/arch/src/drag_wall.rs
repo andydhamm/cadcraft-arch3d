@@ -340,4 +340,63 @@ mod tests {
         let id = model.walls[0].id;
         assert_eq!(move_wall_parallel(&model, id, 1.0), Err(WallMoveRefusal::Collapses));
     }
+
+    #[test]
+    fn move_wall_parallel_by_zero_is_a_noop() {
+        let model = house();
+        let id = wall_id(&model, Vec2::new(0.0, 3.0), Vec2::new(10.0, 3.0));
+        let r = move_wall_parallel(&model, id, 0.0).unwrap();
+        assert!((r.distance).abs() < 1e-9);
+        assert!((r.start - Vec2::new(0.0, 3.0)).len() < 1e-9);
+        assert!((r.end - Vec2::new(10.0, 3.0)).len() < 1e-9);
+        assert!(r.neighbours.is_empty());
+    }
+
+    #[test]
+    fn move_wall_parallel_with_huge_coordinates() {
+        let mut model = ArchModel::default();
+        model.push_wall(Wall::new(Vec2::new(-1e12, 0.0), Vec2::new(1e12, 0.0), 0.2));
+        let id = model.walls[0].id;
+        let r = move_wall_parallel(&model, id, 1.0).unwrap();
+        assert!(r.start.is_finite());
+        assert!(r.end.is_finite());
+        assert!((r.start - Vec2::new(-1e12, 1.0)).len() < 1e-3);
+        assert!((r.end - Vec2::new(1e12, 1.0)).len() < 1e-3);
+    }
+
+    #[test]
+    fn move_wall_parallel_single_wall_no_neighbours() {
+        let mut model = ArchModel::default();
+        model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(5.0, 0.0), 0.2));
+        let id = model.walls[0].id;
+        let r = move_wall_parallel(&model, id, 2.0).unwrap();
+        assert!((r.start - Vec2::new(0.0, 2.0)).len() < 1e-9);
+        assert!((r.end - Vec2::new(5.0, 2.0)).len() < 1e-9);
+        assert!(r.neighbours.is_empty());
+    }
+
+    #[test]
+    fn move_wall_parallel_collinear_continuation_moves_by_same_vector() {
+        let mut model = ArchModel::default();
+        model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(5.0, 0.0), 0.2));
+        model.push_wall(Wall::new(Vec2::new(5.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let id = model.walls[0].id;
+        let r = move_wall_parallel(&model, id, 1.0).unwrap();
+        assert!((r.start - Vec2::new(0.0, 1.0)).len() < 1e-9);
+        assert!((r.end - Vec2::new(5.0, 1.0)).len() < 1e-9);
+        let other = wall_id(&model, Vec2::new(5.0, 0.0), Vec2::new(10.0, 0.0));
+        let other_move = r.neighbours.iter().find(|m| m.wall == other).unwrap();
+        assert!((other_move.to - Vec2::new(5.0, 1.0)).len() < 1e-6);
+    }
+
+    #[test]
+    fn move_wall_parallel_diagonal_wall() {
+        let mut model = ArchModel::default();
+        model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(4.0, 3.0), 0.2));
+        let id = model.walls[0].id;
+        let r = move_wall_parallel(&model, id, 1.0).unwrap();
+        // Wall direction (0.8, 0.6), left normal (-0.6, 0.8).
+        assert!((r.start - Vec2::new(-0.6, 0.8)).len() < 1e-9);
+        assert!((r.end - Vec2::new(3.4, 3.8)).len() < 1e-9);
+    }
 }
