@@ -662,8 +662,7 @@ mod tests {
             assert!(s.input(Input::Point(Vec2::new(p[0], p[1]))).is_ok());
         }
         assert!(s.input(Input::Enter).is_ok());
-        let r = s.doc().unwrap().arch.rooms[0];
-        assert_eq!(r.level, 1);
+        assert_eq!(s.doc().unwrap().arch.rooms[0].level, 1);
     }
 
     #[test]
