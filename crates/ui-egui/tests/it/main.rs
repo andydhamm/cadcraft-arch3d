@@ -27,16 +27,21 @@ mod drawing_tab_keys;
 mod file_tab_close;
 mod file_tab_titles;
 mod flatpak_updates;
-mod guide_p26_04_windows;
-mod guide_p26_04_windows;
-mod guide_p26_06_levels;
-mod guide_p26_09_ceilings;
-mod guide_p26_12_13_kitchen;
-mod guide_p26_15_materials;
-mod guide_p26_23_sun;
-mod guide_p26_fold;
 mod gpu_origin_stability;
 mod gpu_viewport_stencil;
+#[path = "../guide_p26_04_windows.rs"]
+mod guide_p26_04_windows;
+#[path = "../guide_p26_06_levels.rs"]
+mod guide_p26_06_levels;
+#[path = "../guide_p26_09_ceilings.rs"]
+mod guide_p26_09_ceilings;
+#[path = "../guide_p26_12_13_kitchen.rs"]
+mod guide_p26_12_13_kitchen;
+#[path = "../guide_p26_15_materials.rs"]
+mod guide_p26_15_materials;
+#[path = "../guide_p26_23_sun.rs"]
+mod guide_p26_23_sun;
+mod guide_p26_fold;
 mod hidden_command_line;
 mod hidden_object_grips;
 mod insert_attrib_dialog;

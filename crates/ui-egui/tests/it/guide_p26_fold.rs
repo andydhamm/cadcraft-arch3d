@@ -14,10 +14,7 @@ fn guide_p26_modules_declared_in_main() {
         "guide_p26_23_sun",
     ];
     for m in modules {
-        assert!(
-            main.contains(&format!("mod {m};")),
-            "main.rs must declare `mod {m};`"
-        );
+        assert!(main.contains(&format!("mod {m};")), "main.rs must declare `mod {m};`");
     }
 }
 
@@ -35,13 +32,8 @@ fn guide_p26_modules_in_alphabetical_order() {
     ];
     let mut last_pos = 0;
     for m in modules {
-        let pos = main
-            .find(&format!("mod {m};"))
-            .unwrap_or_else(|| panic!("mod {m}; not found"));
-        assert!(
-            pos > last_pos,
-            "mod {m}; must appear after the previous guide_p26 mod line"
-        );
+        let pos = main.find(&format!("mod {m};")).unwrap_or_else(|| panic!("mod {m}; not found"));
+        assert!(pos > last_pos, "mod {m}; must appear after the previous guide_p26 mod line");
         last_pos = pos;
     }
 }
@@ -60,13 +52,9 @@ fn guide_p26_files_have_tests() {
     let dir = env!("CARGO_MANIFEST_DIR");
     for f in files {
         let path = format!("{dir}/tests/it/{f}");
-        let content = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
+        let content = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
         let test_count = content.matches("#[test]").count();
-        assert!(
-            test_count > 0,
-            "{f} must contain at least one #[test] function (found {test_count})"
-        );
+        assert!(test_count > 0, "{f} must contain at least one #[test] function (found {test_count})");
     }
 }
 
@@ -84,12 +72,8 @@ fn guide_p26_files_are_not_empty() {
     let dir = env!("CARGO_MANIFEST_DIR");
     for f in files {
         let path = format!("{dir}/tests/it/{f}");
-        let content = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
-        assert!(
-            !content.trim().is_empty(),
-            "{f} must not be empty"
-        );
+        let content = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
+        assert!(!content.trim().is_empty(), "{f} must not be empty");
     }
 }
 
@@ -107,10 +91,7 @@ fn guide_p26_source_files_exist() {
     let dir = env!("CARGO_MANIFEST_DIR");
     for f in files {
         let path = format!("{dir}/tests/it/{f}");
-        assert!(
-            std::path::Path::new(&path).exists(),
-            "guide test file missing: {path}"
-        );
+        assert!(std::path::Path::new(&path).exists(), "guide test file missing: {path}");
     }
 }
 
@@ -128,9 +109,6 @@ fn guide_p26_modules_declared_once_each() {
     ];
     for m in modules {
         let count = main.matches(&format!("mod {m};")).count();
-        assert_eq!(
-            count, 1,
-            "main.rs must declare `mod {m};` exactly once (found {count})"
-        );
+        assert_eq!(count, 1, "main.rs must declare `mod {m};` exactly once (found {count})");
     }
 }
