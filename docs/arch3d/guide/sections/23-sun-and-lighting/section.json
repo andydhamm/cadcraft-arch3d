@@ -54,7 +54,7 @@
     {"label": "Render Look", "say": "Click **Render Look**."},
     {"keyword": "Exposure","say": "In the command line, click **Exposure** to set how bright the picture is."},
     {"click": [500, 845], "say": "Click in the command line to type the value."},
-    {"text": "4", "say": "Type 4, the exposure value (EV100)."},
+    {"text": "-1", "say": "Type -1, the exposure value (EV100) that keeps the dusk sky from washing out the house."},
     {"key": "Enter", "say": "Press **Enter**."},
     {"keyword": "Sun","say": "Click **Sun** in the command line to choose the sun angle."},
     {"keyword": "dusk","say": "Click **dusk**, the angle you saved."},
@@ -66,11 +66,13 @@
     {"run": "arch.inspect", "params": {"look": true}},
     {"expect": {"at": "/reply/look/sun/angle", "equals": "dusk"}},
     {"expect": {"at": "/reply/look/lightSet", "equals": "Evening"}},
-    {"expect": {"at": "/reply/look/exposure/ev100", "equals": 4.0}},
+    {"expect": {"at": "/reply/look/exposure/ev100", "equals": -1.0}},
     {"expect": {"at": "/reply/look/backdrop/kind", "equals": "sky"}},
-    {"shot": "look", "caption": "The 3D view after the look change, lit by the dusk sun and the Evening light set."},
+    {"see": "wall/w0/right"},
+    {"shot": "look", "caption": "The 3D view after the look change, lit by the dusk sun and the Evening light set with a darker exposure."},
     {"run": "arch.inspect", "params": {"walls": true, "openings": true, "rooms": true}},
     {"expect": {"at": "/reply/walls", "len": 4}},
+    {"see": "wall/w0/right"},
     {"shot": "done", "caption": "The finished house with the sun, light set and look set for the view."}
   ]
 }
