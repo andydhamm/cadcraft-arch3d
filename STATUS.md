@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-12 07:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 08:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 27 of 28: The guide tells the truth — 17 of 23 segments merged · 3 of 6 acceptance checks**
+**Phase 27 of 28: The guide tells the truth — 18 of 23 segments merged · 3 of 6 acceptance checks**
 
-16,341 workspace tests passing at the last merge · 1813 segments merged in all · 0 of 15 seats working
+16,357 workspace tests passing at the last merge · 1815 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -37,23 +37,24 @@ Updated 2026-12-12 07:45 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 3 / 6 | 11.3 h so far · expected done Dec 12 11:21–Dec 13 05:20 UTC |
-| 28 | Drag to move | building | 2 / 6 | 9.2 h so far · expected done Dec 12 12:40–Dec 13 13:13 UTC |
+| 27 | The guide tells the truth | building | 3 / 6 | 11.5 h so far · expected done Dec 12 10:53–Dec 13 03:48 UTC |
+| 28 | Drag to move | building | 2 / 6 | 9.5 h so far · expected done Dec 12 13:03–Dec 13 14:17 UTC |
 
 ## Phase 27 segments
 
-17 merged, 3 queued, 2 merging, 1 working
+18 merged, 3 queued, 2 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p27-guide-15-materials` | Guide 15 shot again, and a wall face painted by a click in the 3D view | merging | claude-sonnet-b |
-| `p27-guide-22-23` | Guide 22 and 23 shot again: a camera that sees the house, an exposure that shows it | working | mai-flash-b |
+| `p27-guide-22-23` | Guide 22 and 23 shot again: a camera that sees the house, an exposure that shows it | merging | mai-flash-b |
 | `upstream-sync-54c2918b8` | merge upstream upstream/main up to 54c2918b8 (1 commits) | merging | claude-sonnet-a |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 12 07:57 | `harden-p28-rule-wall-move` | merged | 16,357 pass | tturbo-mac2 |
+| Dec 12 07:57 | `p27-guide-15-materials` | merged | 16,357 pass | claude-sonnet-b |
 | Dec 12 07:32 | `p28-ui-arch-drag` | merged | 16,341 pass | claude-sonnet-d |
 | Dec 12 07:32 | `p27-guide-12-14-17` | merged | 16,341 pass | claude-sonnet-c |
 | Dec 12 07:15 | `harden-p27-level-walls-and-snap` | merged | 16,333 pass | bonsai-b |
@@ -64,25 +65,23 @@ Updated 2026-12-12 07:45 UTC. This page and the card in the README are regenerat
 | Dec 12 06:29 | `p28-drag-kind-opening` | merged | 16,299 pass | claude-sonnet-b |
 | Dec 12 06:05 | `upstream-sync-47d9d01f9` | merged | 16,289 pass | bonsai-a |
 | Dec 12 05:47 | `p27-lit-from-inside` | refused | 16,293 pass | claude-sonnet-a |
-| Dec 12 05:28 | `p28-rule-wall-move` | merged | 16,289 pass | mai-flash-b |
-| Dec 12 05:28 | `p28-driver-drag` | merged | 16,289 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1717 |
-| bonsai-b | bonsai2-27b | gate | 1630 |
+| bonsai-a | bonsai2-27b | agent | 1718 |
+| bonsai-b | bonsai2-27b | agent | 1632 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 245 |
 | claude-sonnet-b | sonnet | idle | 245 |
 | claude-sonnet-c | sonnet | idle | 169 |
 | claude-sonnet-d | sonnet | idle | 186 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1738 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1740 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 163 |
-| mai-flash-b | mai-code-1.1-flash | agent | 122 |
+| mai-flash-b | mai-code-1.1-flash | idle | 123 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 198 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1498 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 913 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 914 |
