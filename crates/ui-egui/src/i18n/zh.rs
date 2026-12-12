@@ -31,5 +31,6 @@ pub static TRANSLATIONS: &[(&str, &str)] = &[
     ("Cut and Fill", "挖填方"),
     ("Terrain Modifier", "地形修改器"),
     ("Plant", "植物"),
+    ("Edit Plant", "编辑植物"),
     ("Site Location", "场地位置"),
 ];
