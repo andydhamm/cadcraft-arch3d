@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-12 07:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 07:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 16 of 23 segments merged · 3 of 6 acceptance checks**
 
-16,302 workspace tests passing at the last merge · 1809 segments merged in all · 0 of 15 seats working
+16,333 workspace tests passing at the last merge · 1811 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -37,24 +37,26 @@ Updated 2026-12-12 07:15 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 3 / 6 | 10.8 h so far · expected done Dec 12 11:33–Dec 13 06:19 UTC |
-| 28 | Drag to move | building | 1 / 6 | 8.7 h so far · expected done Dec 12 15:13–Dec 13 22:13 UTC |
+| 27 | The guide tells the truth | building | 3 / 6 | 11.0 h so far · expected done Dec 12 11:54–Dec 13 07:05 UTC |
+| 28 | Drag to move | building | 1 / 6 | 9.0 h so far · expected done Dec 12 13:46–Dec 13 17:08 UTC |
 
 ## Phase 27 segments
 
-16 merged, 3 queued, 2 working, 1 merging, 1 gate
+16 merged, 3 merging, 3 queued, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p27-guide-15-materials` | Guide 15 shot again, and a wall face painted by a click in the 3D view | working | claude-sonnet-b |
+| `p27-guide-15-materials` | Guide 15 shot again, and a wall face painted by a click in the 3D view | merging | claude-sonnet-b |
 | `p27-guide-12-14-17` | Guide 12, 14 and 17 shot again: objects seen from a view that shows them | merging | claude-sonnet-c |
 | `p27-guide-22-23` | Guide 22 and 23 shot again: a camera that sees the house, an exposure that shows it | working | mai-flash-b |
-| `upstream-sync-54c2918b8` | merge upstream upstream/main up to 54c2918b8 (1 commits) | gate | claude-sonnet-a |
+| `upstream-sync-54c2918b8` | merge upstream upstream/main up to 54c2918b8 (1 commits) | merging | claude-sonnet-a |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 12 07:15 | `harden-p27-level-walls-and-snap` | merged | 16,333 pass | bonsai-b |
+| Dec 12 07:15 | `p28-drag-kind-wall` | merged | 16,333 pass | claude-sonnet-d |
 | Dec 12 06:49 | `p27-lit-from-inside` | merged | 16,302 pass | claude-sonnet-c |
 | Dec 12 06:29 | `harden-p27-fold-guide-tests` | merged | 16,299 pass | tturbo-mac |
 | Dec 12 06:29 | `p28-drag-kind-camera` | merged | 16,299 pass | claude-sonnet-a |
@@ -65,25 +67,23 @@ Updated 2026-12-12 07:15 UTC. This page and the card in the README are regenerat
 | Dec 12 05:28 | `p28-driver-drag` | merged | 16,289 pass | claude-sonnet-b |
 | Dec 12 05:28 | `p27-guide-18-21-26` | merged | 16,289 pass | claude-sonnet-c |
 | Dec 12 05:28 | `p27-guide-01-07-28` | merged | 16,289 pass | claude-sonnet-a |
-| Dec 12 05:28 | `p27-guide-06-levels` | merged | 16,289 pass | claude-sonnet-d |
-| Dec 12 05:28 | `p28-engine-drag-core` | merged | 16,289 pass | mai-flash-esc |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1716 |
-| bonsai-b | bonsai2-27b | agent | 1629 |
+| bonsai-a | bonsai2-27b | gate | 1716 |
+| bonsai-b | bonsai2-27b | gate | 1629 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | gate | 244 |
-| claude-sonnet-b | sonnet | agent | 244 |
+| claude-sonnet-a | sonnet | idle | 245 |
+| claude-sonnet-b | sonnet | idle | 245 |
 | claude-sonnet-c | sonnet | idle | 169 |
 | claude-sonnet-d | sonnet | idle | 186 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1734 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1736 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | agent | 162 |
+| mai-flash | mai-code-1.1-flash | gate | 162 |
 | mai-flash-b | mai-code-1.1-flash | agent | 122 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 198 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1498 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 911 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 912 |
