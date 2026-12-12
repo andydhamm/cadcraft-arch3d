@@ -204,4 +204,65 @@ mod tests {
         assert_eq!(target_of_handle(wall), Some((DragKind::Wall, "w0".to_string())));
         assert_eq!(target_of_handle(opening), Some((DragKind::Opening, "o0".to_string())));
     }
+
+    /// A single selected wall exposes its Start and End handles at the centre-line
+    /// endpoints — the behaviour the spec (and the UI grip drag) depends on. The
+    /// pre-fix stub returned an empty set, so this fails until `handles` dispatches.
+    #[test]
+    fn arch_drag_handles_expose_wall_start_and_end_handles() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
+        let d = s.doc().expect("doc");
+        assert!(d.arch.wall(ArchId(0)).is_some(), "wall w0 should exist");
+        let hs = handles(d, &[arch_handle(ArchId(0))], 0.5);
+        assert_eq!(hs.handles.len(), 2, "a wall exposes Start and End handles");
+        assert!(hs.handles.iter().any(|h| h.part == DragPart::Start && h.at.near(Vec2::ZERO, 1e-6)), "missing Start handle");
+        assert!(hs.handles.iter().any(|h| h.part == DragPart::End && h.at.near(Vec2::new(10.0, 0.0), 1e-6)), "missing End handle");
+    }
+
+    /// The selected object's handles are joined to the active saved camera's handles.
+    /// With an active camera a wall selection shows 2 wall handles + 3 camera handles
+    /// (Eye, Target, Height); the camera's line is also present.
+    #[test]
+    fn arch_drag_handles_adds_active_camera_handles() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
+        s.execute("camera", &json!({ "save": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] })).expect("camera");
+        {
+            let mut d = s.doc_mut().expect("doc");
+            d.arch.active_camera = Some("c".to_string());
+        }
+        let d = s.doc().expect("doc");
+        let hs = handles(d, &[arch_handle(ArchId(0))], 1.0);
+        assert_eq!(hs.handles.len(), 5, "2 wall + 3 camera handles");
+        assert_eq!(hs.lines.len(), 1, "camera eye-to-target line");
+        assert!(hs.handles.iter().any(|h| h.part == DragPart::Eye && h.at.near(Vec2::new(0.0, -5.0), 1e-6)), "missing Eye handle");
+        assert!(hs.handles.iter().any(|h| h.part == DragPart::Target && h.at.near(Vec2::ZERO, 1e-6)), "missing Target handle");
+        assert!(hs.handles.iter().any(|h| h.part == DragPart::Height && h.at.near(Vec2::new(0.0, -28.0), 1e-6)), "missing Height handle");
+    }
+
+    /// With no active camera a single wall shows only its two own handles.
+    #[test]
+    fn arch_drag_handles_omits_camera_when_none_active() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
+        let d = s.doc().expect("doc");
+        assert!(d.arch.active_camera.is_none(), "no camera yet, so active should be empty");
+        let hs = handles(d, &[arch_handle(ArchId(0))], 1.0);
+        assert_eq!(hs.handles.len(), 2, "no active camera: only the wall's own handles");
+        assert!(hs.lines.is_empty(), "no camera line without an active camera");
+    }
+
+    /// Several selected objects are never resolved: the spec requires an empty
+    /// `HandleSet`, so a multi-object drag never paints a single object's grips.
+    #[test]
+    fn arch_drag_handles_empty_for_multiple_selection() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
+        s.execute("wall", &json!({"points": [[0.0, 10.0], [0.0, 0.0]]})).expect("wall 2");
+        let d = s.doc().expect("doc");
+        let hs = handles(d, &[arch_handle(ArchId(0)), arch_handle(ArchId(1))], 1.0);
+        assert!(hs.handles.is_empty(), "a multi-object selection shows no handles");
+        assert!(hs.lines.is_empty(), "a multi-object selection shows no lines");
+    }
 }
