@@ -114,7 +114,7 @@ fn rotate_drag_to(j: &serde_json::Value) -> Option<(f64, f64)> {
     for s in steps(j) {
         if let Some(d) = s.get("drag").as_ref() {
             if d.get("handle").is_some_and(|h| h.as_str() == Some("rotate")) {
-                if let Some(arr) = s.get("to").and_then(|t| t.as_array()).first().and_then(|p| p.as_array()) {
+                if let Some(arr) = s.get("to").and_then(|t| t.as_array()).and_then(|a| a.first()).and_then(|p| p.as_array()) {
                     if arr.len() >= 2 {
                         return Some((arr[0].as_f64().unwrap_or(f64::NAN), arr[1].as_f64().unwrap_or(f64::NAN)));
                     }
@@ -145,7 +145,9 @@ fn section_14_body_drag_actually_moves_the_chair() {
     let pts = body_drag_points(&section_json());
     assert!(!pts.is_empty(), "section 14 must contain a body drag");
     let ((fx, fy), (tx, ty)) = pts[0];
-    let dist = ((tx - fx).pow(2) + (ty - fy).pow(2)).sqrt();
+    let dx = tx - fx;
+    let dy = ty - fy;
+    let dist = (dx * dx + dy * dy).sqrt();
     assert!(dist >= DRAG_MIN_LENGTH, "the body drag must move the chair (length {dist}, min {DRAG_MIN_LENGTH})");
 }
 
@@ -192,7 +194,9 @@ fn section_14_rotate_handle_sweeps_a_real_arc() {
             (f64::NAN, f64::NAN)
         }
     };
-    let dist = ((rx - cx).pow(2) + (ry - cy).pow(2)).sqrt();
+    let rdx = rx - cx;
+    let rdy = ry - cy;
+    let dist = (rdx * rdx + rdy * rdy).sqrt();
     assert!(dist >= DRAG_MIN_LENGTH, "the rotate sweep must not be coincident with the chair centre (distance {dist}, min {DRAG_MIN_LENGTH})");
 }
 
@@ -204,7 +208,97 @@ fn section_14_has_no_typed_choices() {
     let j = section_json();
     assert!(!steps(&j).iter().any(|s| s.get("text").is_some()), "section 14 must not type a value (typed choice)");
     assert!(
-        steps(&j).all(|s| s.get("key").is_none() || s.get("key").as_str() == Some("Escape")),
+        steps(&j).iter().all(|s| s.get("key").is_none() || s.get("key").as_str() == Some("Escape")),
         "section 14 must not type a key into a prompt (only Escape is allowed)"
     );
+}
+
+// ---- Hostile-input and degenerate-input coverage for the extraction helpers. ----
+// The existing tests assert only against the real section.json; these craft
+// minimal sections to exercise the helpers' edge cases directly.
+
+#[test]
+fn body_drag_points_skips_rotate_handle() {
+    // A rotate-handle step has `"drag"` as an object, so it must be excluded
+    // from the body-drag points (only array-valued drags count).
+    let j = serde_json::json!({
+        "steps": [
+            { "drag": [1.0, 1.0], "to": [[2.0, 2.0]] },
+            { "drag": { "handle": "rotate" }, "to": [[3.0, 3.0]] },
+        ]
+    });
+    let pts = body_drag_points(&j);
+    assert_eq!(pts.len(), 1, "rotate-handle step should be skipped");
+    assert_eq!(pts[0], ((1.0, 1.0), (2.0, 2.0)));
+}
+
+#[test]
+fn rotate_drag_to_is_none_without_rotate() {
+    // With only a body drag and no rotate handle, there is no pointer to report.
+    let j = serde_json::json!({
+        "steps": [
+            { "drag": [1.0, 1.0], "to": [[2.0, 2.0]] },
+        ]
+    });
+    assert!(rotate_drag_to(&j).is_none());
+}
+
+#[test]
+fn rotate_drag_to_returns_pointer_for_rotate() {
+    // A rotate-handle drag reports the point in its `to` array.
+    let j = serde_json::json!({
+        "steps": [
+            { "drag": { "handle": "rotate" }, "to": [[4.0, 4.0]] },
+        ]
+    });
+    assert_eq!(rotate_drag_to(&j), Some((4.0, 4.0)));
+}
+
+#[test]
+fn body_drag_points_zero_length_reports_same_point() {
+    // A coincident (zero-length) press-and-release is returned as two identical
+    // points, so a downstream distance check (section_14_body_drag_actually_moves_the_chair)
+    // can reject it.
+    let j = serde_json::json!({
+        "steps": [
+            { "drag": [5.0, 5.0], "to": [[5.0, 5.0]] },
+        ]
+    });
+    let pts = body_drag_points(&j);
+    assert_eq!(pts.len(), 1);
+    assert_eq!(pts[0], ((5.0, 5.0), (5.0, 5.0)));
+    let dx = pts[0].1.0 - pts[0].0.0;
+    let dy = pts[0].1.1 - pts[0].0.1;
+    assert_eq!((dx * dx + dy * dy).sqrt(), 0.0, "zero-length drag must have zero distance");
+}
+
+#[test]
+fn body_drag_points_skips_drag_with_empty_to() {
+    // A drag with an empty `to` array has no destination, so it is not reported.
+    let j = serde_json::json!({
+        "steps": [
+            { "drag": [1.0, 1.0], "to": [] },
+        ]
+    });
+    let pts = body_drag_points(&j);
+    assert_eq!(pts.len(), 0, "drag with empty `to` must be skipped");
+}
+
+#[test]
+fn body_drag_points_handles_huge_coordinates() {
+    // Hostile input with very large values must be carried through the helper
+    // rather than overflow or be rejected.
+    let j = serde_json::json!({
+        "steps": [
+            { "drag": [1000000000.0, 1000000000.0], "to": [[1000000001.0, 1000000001.0]] },
+        ]
+    });
+    let pts = body_drag_points(&j);
+    assert_eq!(pts.len(), 1);
+    let (fx, fy) = pts[0].0;
+    let (tx, ty) = pts[0].1;
+    assert_eq!(fx, 1000000000.0);
+    assert_eq!(fy, 1000000000.0);
+    assert_eq!(tx, 1000000001.0);
+    assert_eq!(ty, 1000000001.0);
 }
