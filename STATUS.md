@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-12 22:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 22:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 29: Phase 29**
 
@@ -39,7 +39,7 @@ Updated 2026-12-12 22:30 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Phase 29 | pending | — |  · expected done Dec 13 01:59–Jan 27 18:58 UTC |
+| 29 | Phase 29 | pending | — |  · expected done Dec 13 02:14–Jan 27 19:13 UTC |
 
 ## Phase 29 segments
 
