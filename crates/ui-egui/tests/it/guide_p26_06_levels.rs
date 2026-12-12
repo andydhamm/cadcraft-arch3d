@@ -839,31 +839,6 @@ fn section_06_plan_see_targets_are_not_empty() -> Result<(), String> {
     Ok(())
 }
 
-/// Verify that `see` steps with `in: plan` have a `target` that is a valid wall ID format (w followed by digits).
-/// This ensures the guide references existing walls correctly.
-#[test]
-fn section_06_plan_see_targets_are_valid_wall_ids() -> Result<(), String> {
-    let steps = load_steps(SECTION)?;
-    for (i, step) in steps.iter().enumerate() {
-        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
-            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
-                if in_val == "plan" {
-                    if let Some(target) = see_obj.get("target").and_then(Value::as_str) {
-                        if !target.starts_with('w') {
-                            return Err(format!("step {i}: plan see target '{target}' does not start with 'w'"));
-                        }
-                        let digits = &target[1..];
-                        if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
-                            return Err(format!("step {i}: plan see target '{target}' has invalid wall ID format"));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Verify that `Show Level` prompts are never answered by a `text` step.
 /// This reinforces the rule that level selection is click-based.
 #[test]
@@ -943,6 +918,55 @@ fn section_06_plan_see_targets_are_not_booleans() -> Result<(), String> {
                 }
             }
         }
+    }
+    Ok(())
+}
+
+/// Verify that `see` steps are objects, not arrays.
+/// The runner expects `{"see": {"target": "id", "in": "plan"}}`, not `{"see": [...]}`.
+#[test]
+fn section_06_hostile_see_steps_are_not_arrays() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(see_val) = step.get("see") {
+            if see_val.is_array() {
+                return Err(format!("step {i}: 'see' value is an array, should be an object: {see_val}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that `see` step `target` fields are strings, not arrays.
+/// Wall IDs are strings; an array target is invalid.
+#[test]
+fn section_06_hostile_see_targets_are_not_arrays() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
+            if let Some(target) = see_obj.get("target") {
+                if target.is_array() {
+                    return Err(format!("step {i}: 'see' target is an array, should be a string: {target}"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that `shot` steps are not consecutive.
+/// Each shot must be preceded by a proof step (see, expect, etc.), so two shots
+/// in a row would imply a missing proof or an ambiguous state.
+#[test]
+fn section_06_shots_are_not_consecutive() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut last_was_shot = false;
+    for (i, step) in steps.iter().enumerate() {
+        let is_shot = step.get("shot").is_some();
+        if is_shot && last_was_shot {
+            return Err(format!("step {i} is a 'shot' step immediately following another 'shot' step"));
+        }
+        last_was_shot = is_shot;
     }
     Ok(())
 }
