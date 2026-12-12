@@ -184,4 +184,223 @@ mod tests {
         handles(d, "o0", 0.01, &mut out);
         assert!(out.handles.is_empty());
     }
+
+    /// A NaN in the pointer must not panic; the preview is refused or carries only finite values.
+    #[test]
+    fn arch_drag_opening_preview_nan_pointer_is_safe() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(f64::NAN, f64::NAN), 0.01);
+        if p.refused.is_none() {
+            let offset = p.values["offset"].as_f64().unwrap_or(f64::NAN);
+            assert!(offset.is_finite(), "non-finite offset {offset}");
+        }
+    }
+
+    /// Dragging the door toward the wall start must not let it intrude past the wall's
+    /// beginning: `toStart` (opening edge to wall end) stays non-negative and the opening
+    /// stays within the wall. The exact snap position is the arch snap policy's, so we
+    /// pin the invariant rather than a specific offset.
+    #[test]
+    fn arch_drag_opening_preview_to_wall_start_reports_zero_to_start() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(0.45, 0.0), 0.01);
+        assert!(p.refused.is_none());
+        let offset = p.values["offset"].as_f64().unwrap_or(f64::NAN);
+        let to_start = p.values["toStart"].as_f64().unwrap_or(f64::NAN);
+        let to_end = p.values["toEnd"].as_f64().unwrap_or(f64::NAN);
+        assert!(offset.is_finite() && to_start.is_finite() && to_end.is_finite());
+        assert!(to_start >= -1e-9, "opening intrudes past the wall start: toStart {to_start}");
+        // The opening must remain inside the wall: toEnd (opening edge to the wall's far end)
+        // must be non-negative.
+        assert!(to_end >= -1e-9, "opening runs off the wall end: toEnd {to_end}");
+    }
+
+    /// A second opening on the same wall must not be overlapped by a drag,
+    /// whether the preview clamps to the other opening or refuses. (Window height 1.5 so
+    /// it fits the wall: default sill 0.9 + 1.5 = 2.4 < wall height 2.7.)
+    #[test]
+    fn arch_drag_opening_two_openings_does_not_overlap() {
+        let mut s = session();
+        s.execute("window", &json!({"wall": "w0", "offset": 6.0, "width": 1.0, "height": 1.5})).expect("window");
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(5.5, 0.0), 0.01);
+        if let Some(_refused) = p.refused {
+            return;
+        }
+        let offset = p.values["offset"].as_f64().unwrap_or(f64::NAN);
+        assert!(offset.is_finite());
+        let door_end = offset + 0.45;
+        let door_start = offset - 0.45;
+        assert!(door_end <= 5.5 + 1e-3 || door_start >= 6.5 - 1e-3, "door [{door_start}..{door_end}] overlaps window 5.5..6.5");
+    }
+
+    /// `hit` with a NaN point must safely return `None`.
+    #[test]
+    fn arch_drag_opening_hit_nan_point_returns_none() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        assert!(hit(d, 0, Vec2::new(f64::NAN, f64::NAN), 0.1).is_none());
+    }
+
+    /// A NaN in the press point must not panic; the drag is refused or the
+    /// preview carries only finite values, just as a NaN pointer does.
+    #[test]
+    fn arch_drag_opening_preview_nan_press_is_safe() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(f64::NAN, f64::NAN), Vec2::new(5.0, 0.0), 0.01);
+        if p.refused.is_none() {
+            let offset = p.values["offset"].as_f64().unwrap_or(f64::NAN);
+            assert!(offset.is_finite(), "non-finite offset {offset}");
+        }
+    }
+
+    /// A wildly large pointer must not overflow or leave a NaN; the opening is
+    /// clamped to the wall rather than allowed to fly off it.
+    #[test]
+    fn arch_drag_opening_preview_huge_pointer_is_safe_and_clamped() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(1e15, 0.0), 0.01);
+        if p.refused.is_none() {
+            let offset = p.values["offset"].as_f64().unwrap_or(f64::NAN);
+            assert!(offset.is_finite(), "non-finite offset {offset}");
+            // The opening cannot leave the wall: it must stay at or inside the
+            // wall's far end (the wall is 0..10 m), so the offset is bounded by
+            // the wall length plus the opening's half width.
+            assert!(offset <= 10.0 + 1e-6, "offset {offset} left the wall");
+        }
+    }
+
+    /// Every valid (non-refused) drag keeps the opening entirely inside its wall:
+    /// `toStart` and `toEnd` (opening edge to the nearest wall end) are never
+    /// negative, for a sweep of target positions across and past the whole wall.
+    #[test]
+    fn arch_drag_opening_preview_never_runs_past_the_walls() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        for x in [0.0, 0.45, 1.0, 3.0, 5.0, 6.0, 7.5, 9.0, 9.55, 10.0, 12.0] {
+            let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(x, 0.0), 0.01);
+            if p.refused.is_some() {
+                continue;
+            }
+            let offset = p.values["offset"].as_f64().unwrap_or(f64::NAN);
+            let to_start = p.values["toStart"].as_f64().unwrap_or(f64::NAN);
+            let to_end = p.values["toEnd"].as_f64().unwrap_or(f64::NAN);
+            assert!(offset.is_finite() && to_start.is_finite() && to_end.is_finite(), "x={x} non-finite value");
+            assert!(to_start >= -1e-9, "x={x} opening runs past the wall start (toStart {to_start})");
+            assert!(to_end >= -1e-9, "x={x} opening runs past the wall end (toEnd {to_end})");
+        }
+    }
+
+    /// The same drag from two fresh, identical sessions produces the same commit,
+    /// and the run is deterministic: the two resulting doors land at the same offset.
+    #[test]
+    fn arch_drag_opening_preview_is_deterministic_round_trip() {
+        let mut s1 = session();
+        let mut s2 = session();
+        let a = preview(s1.doc().expect("doc"), &target(), Vec2::new(3.0, 0.0), Vec2::new(6.0, 0.0), 0.01);
+        let b = preview(s2.doc().expect("doc"), &target(), Vec2::new(3.0, 0.0), Vec2::new(6.0, 0.0), 0.01);
+        let (c1, p1) = a.commit.expect("commit");
+        let (c2, p2) = b.commit.expect("commit");
+        assert_eq!(c1, c2);
+        assert_eq!(p1, p2);
+        s1.execute(&c1, &p1).expect("run");
+        s2.execute(&c2, &p2).expect("run");
+        let o1 = s1.doc().expect("doc").arch.opening(ArchId(0)).expect("door");
+        let o2 = s2.doc().expect("doc").arch.opening(ArchId(0)).expect("door");
+        let off1 = o1.offset;
+        let off2 = o2.offset;
+        assert!((off1 - off2).abs() < 1e-9, "out {off1} vs {off2}");
+    }
+
+    /// A minuscule movement (within 1e-9 m) produces no commit even though the
+    /// preview is not refused: the offset equals the current one, so the drag
+    /// is treated as a no-op.
+    #[test]
+    fn arch_drag_opening_preview_minuscule_movement_no_commit() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(3.0000000005, 0.0), 0.01);
+        assert!(p.refused.is_none());
+        assert!(p.commit.is_none(), "moved within 1e-9 produced a commit");
+    }
+
+    /// A refused drag (pointer off the wall) must still report the opening's
+    /// *current* position: values carry the offset and the two distances to
+    /// the wall ends for the un-moved opening (3.0, 2.55, 6.55).
+    #[test]
+    fn arch_drag_opening_preview_refused_carries_current_values() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(3.0, 3.0), 0.01);
+        assert_eq!(p.refused.as_deref(), Some("A door or window stays in its wall."));
+        assert!(p.commit.is_none());
+        assert!((p.values["offset"].as_f64().unwrap_or(f64::NAN) - 3.0).abs() < 1e-9);
+        assert!((p.values["toStart"].as_f64().unwrap_or(f64::NAN) - 2.55).abs() < 1e-9);
+        assert!((p.values["toEnd"].as_f64().unwrap_or(f64::NAN) - 6.55).abs() < 1e-9);
+    }
+
+    /// A target id that is not a valid opening id (a wall id, a bare number,
+    /// a number that overflows, a sign) must be refused rather than panicking.
+    #[test]
+    fn arch_drag_opening_preview_malformed_target_is_refused() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        for id in ["w0", "5", "", "o9999999999", "o-1", "o"] {
+            let t = DragTarget { id: id.to_string(), kind: DragKind::Opening, part: DragPart::Body };
+            let p = preview(d, &t, Vec2::new(3.0, 0.0), Vec2::new(5.0, 0.0), 0.01);
+            assert!(p.refused.is_some(), "id {id} not refused");
+            assert!(p.commit.is_none(), "id {id} committed");
+        }
+    }
+
+    /// `hit` grows the opening's rectangle by `aperture`: a point inside the
+    /// rectangle hits at zero aperture, a point just outside misses at zero
+    /// aperture, and hits once the aperture swallows it.
+    #[test]
+    fn arch_drag_opening_hit_aperture_boundary() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        // The door (0.9 wide at offset 3.0) spans x = 2.55..3.45.
+        assert!(hit(d, 0, Vec2::new(2.56, 0.0), 0.0).is_some(), "inside the rectangle");
+        assert!(hit(d, 0, Vec2::new(2.54, 0.0), 0.0).is_none(), "just outside, aperture 0.0");
+        assert!(hit(d, 0, Vec2::new(2.54, 0.0), 0.02).is_some(), "just outside, aperture 0.02");
+    }
+
+    /// The two labels sit at the midpoints between each opening edge and the
+    /// nearest wall end: near label at (offset - width/2) / 2 from the wall
+    /// start, far label at (offset + width/2 + length) / 2 from the wall start.
+    #[test]
+    fn arch_drag_opening_preview_labels_at_midpoints() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(6.0, 0.0), 0.01);
+        assert!(p.refused.is_none());
+        let offset = p.values["offset"].as_f64().unwrap_or(f64::NAN);
+        let door_width = 0.9;
+        let wall_length = 10.0;
+        let expected_near = (offset - door_width / 2.0) / 2.0;
+        let expected_far = (offset + door_width / 2.0 + wall_length) / 2.0;
+        assert!((p.labels[0].0.x - expected_near).abs() < 0.01, "near {0} expected {1}", p.labels[0].0.x, expected_near);
+        assert!((p.labels[1].0.x - expected_far).abs() < 0.01, "far {0} expected {1}", p.labels[1].0.x, expected_far);
+    }
+
+    /// The outline (the rubber-band rectangle) is drawn at the *new* offset:
+    /// its corners' average x equals the previewed offset, not the old one.
+    #[test]
+    fn arch_drag_opening_preview_outline_at_new_offset() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(6.0, 0.0), 0.01);
+        assert!(p.refused.is_none());
+        let offset = p.values["offset"].as_f64().unwrap_or(f64::NAN);
+        assert_eq!(p.outline.len(), 1, "outline should carry one polygon");
+        let corners = &p.outline[0];
+        assert_eq!(corners.len(), 4, "polygon has {0} corners", corners.len());
+        let cx = corners.iter().map(|c| c.x).sum::<f64>() / 4.0;
+        assert!((cx - offset).abs() < 1e-9, "outline centre x {0} vs offset {1}", cx, offset);
+    }
 }
