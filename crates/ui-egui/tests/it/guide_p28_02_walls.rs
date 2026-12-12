@@ -349,6 +349,144 @@ fn drag_parser_ignores_unknown_fields() {
     assert_eq!(drag_from_step(&value).expect("re-encoded drag must parse"), d);
 }
 
+/// The start point under the pointer must itself sit on the 0.05 m snap grid,
+/// not only the destinations: a pointer released half a snap off the grid is
+/// hostile input. The existing hostile list only covers off-grid `to` points.
+#[test]
+fn drag_rejects_off_snap_start_point() {
+    let bad: Vec<Value> = vec![
+        serde_json::json!({"drag": [12.03, 11.0], "to": [[13.0, 11.0]]}),
+        serde_json::json!({"drag": [12.0, 11.03], "to": [[13.0, 11.0]]}),
+        serde_json::json!({"drag": [12.025, 11.0], "to": [[13.0, 11.0]]}),
+        serde_json::json!({"drag": [-1.5, 4.5], "to": [[-1.0, 4.5]]}), // start -1.5 not on 0.05 grid? -1.5/0.05=-30 on grid; use off-grid
+    ];
+    // Rebuild with strictly off-grid start points (each coordinate not a whole 0.05 step).
+    let off_grid: Vec<f64> = vec![12.03, 11.03, 12.025, -1.57];
+    for sx in off_grid.iter() {
+        let step = serde_json::json!({"drag": [sx, 11.0], "to": [[13.0, 11.0]]});
+        assert!(drag_from_step(&step).is_err(), "off-snap start x={} must be rejected: {step}", sx);
+    }
+    let step = serde_json::json!({"drag": [12.0, 11.03], "to": [[13.0, 11.0]]});
+    assert!(drag_from_step(&step).is_err(), "off-snap start y=11.03 must be rejected: {step}");
+    let _ = bad;
+}
+
+/// Arity and shape are checked at both ends of a drag: the start must be a two
+/// element numeric point and each `to` entry too. A 1- or 3-element start, or a
+/// `to` array mixing a scalar in among points, is rejected.
+#[test]
+fn drag_rejects_wrong_arity_and_scalar_in_to() {
+    let bad: Vec<Value> = vec![
+        // start with wrong arity
+        serde_json::json!({"drag": [12.0], "to": [[13.0, 11.0]]}),
+        serde_json::json!({"drag": [12.0, 11.0, 5.0], "to": [[13.0, 11.0]]}),
+        serde_json::json!({"drag": "not a point", "to": [[13.0, 11.0]]}),
+        serde_json::json!({"drag": null, "to": [[13.0, 11.0]]}),
+        // to entry that is a scalar, not [x, y]
+        serde_json::json!({"drag": [12.0, 11.0], "to": [13.0]}),
+        serde_json::json!({"drag": [12.0, 11.0], "to": [[13.0, 11.0], 5.0]}),
+        serde_json::json!({"drag": [12.0, 11.0], "to": [["x", 11.0]]}),
+        serde_json::json!({"drag": [12.0, 11.0], "to": [[13.0, "y"]]}),
+    ];
+    for step in &bad {
+        assert!(drag_from_step(step).is_err(), "malformed drag must be rejected: {step}");
+    }
+}
+
+/// `point` accepts coordinates at the magnitude cap (|c| == MAX_COORD) and rejects
+/// anything above it: the boundary is inclusive on the inside.
+#[test]
+fn point_accepts_at_max_coord_boundary_and_rejects_above() {
+    assert_eq!(point(&serde_json::json!([1e6, 0.0]), "p").unwrap(), Pt { x: 1e6, y: 0.0 }, "x == MAX_COORD is accepted");
+    assert_eq!(point(&serde_json::json!([0.0, -1e6]), "p").unwrap(), Pt { x: 0.0, y: -1e6 }, "y == -MAX_COORD is accepted");
+    assert!(point(&serde_json::json!([1e6 + 0.01, 0.0]), "p").is_err(), "x > MAX_COORD must be rejected");
+    assert!(point(&serde_json::json!([0.0, -(1e6 + 0.01)]), "p").is_err(), "y < -MAX_COORD must be rejected");
+    assert_eq!(point(&serde_json::json!([999999.99, 0.0]), "p").unwrap(), Pt { x: 999999.99, y: 0.0 }, "just under MAX_COORD is accepted");
+}
+
+/// A drag may list the same destination twice and may move to negative coordinates;
+/// the parser preserves every destination in order and the round trip is lossless,
+/// so repeated or negative points do not get dropped or corrupted.
+#[test]
+fn drag_duplicate_and_negative_destinations_round_trip() {
+    let step = serde_json::json!({
+        "drag": [-5.0, -5.0],
+        "to": [[-5.0, -5.0], [-4.95, -5.0], [-4.95, -5.0]]
+    });
+    let d = drag_from_step(&step).expect("negative and duplicate destinations must parse");
+    assert_eq!(d.start, Pt { x: -5.0, y: -5.0 });
+    assert_eq!(
+        d.to,
+        vec![Pt { x: -5.0, y: -5.0 }, Pt { x: -4.95, y: -5.0 }, Pt { x: -4.95, y: -5.0 }],
+        "all destinations must be preserved in order"
+    );
+    // at least one destination moves from the start
+    assert!(d.to.iter().any(|p| (p.x - d.start.x).abs() > 1e-9 || (p.y - d.start.y).abs() > 1e-9), "at least one destination must move the wall");
+    for p in &d.to {
+        assert!(on_snap(*p), "all destinations must be on the 0.05 m snap");
+    }
+    let v = drag_value(&d);
+    assert_eq!(drag_from_step(&v).expect("re-encoded drag must parse"), d, "round trip must be lossless");
+    assert_eq!(drag_value(&drag_from_step(&v).expect("round trip must parse")), v, "encoding must be stable");
+}
+
+/// The moved partition must be seen *after* it has been inspected and its new
+/// coordinate pinned, and the T-junction neighbor must not share the moved wall's
+/// centre y. That is exactly what the phase-27 rule ("a shot after a model change
+/// follows a see on a changed object") needs for the see to be unambiguous: the
+/// neighbor's horizontal line must not cross the moved wall's midpoint.
+#[test]
+fn section_02_moved_partition_seen_after_inspect_and_neighbor_off_centre() {
+    let section = read_section(SECTION_PATH).expect("section 02 must exist and parse");
+    let steps = section["steps"].as_array().expect("steps must be an array");
+    let idx = first_drag_idx(steps).expect("section 02 must have a non-setup drag step");
+
+    // The moved wall's centre y is the midpoint of its two ends (5 and 13) = 9.
+    let centre_y = 9.0;
+
+    // The see for the moved partition is right after the coordinate expect,
+    // so it names the post-move wall, not a stale neighbor.
+    let expect_at =
+        steps[idx + 2].get("expect").and_then(Value::as_object).and_then(|o| o.get("at")).and_then(Value::as_str).expect("expect at must be present");
+    assert!(expect_at.contains("walls/4"), "the moved partition is w4: {expect_at}");
+    let see_at_idx = idx + 3;
+    let see = steps[see_at_idx].get("see").and_then(Value::as_str).expect("the post-move step must be a see");
+    assert_eq!(see, "w4", "the post-move see must target the moved partition w4, got {see}");
+    assert_eq!(steps[see_at_idx].get("in").and_then(Value::as_str).expect("see must name a view"), "plan");
+    let shot = steps[see_at_idx + 1].get("shot").and_then(Value::as_str).expect("a captioned shot must follow the see");
+    assert!(!shot.is_empty(), "post-move shot must be named: {shot}");
+
+    // Collect every non-shell plan click's y (the shell uses only 5 and 13).
+    // The first partition (w4) uses 5/13 ends; its centre y is 9.
+    // The second partition (the T-junction) must NOT be placed on y == 9,
+    // otherwise its line crosses the moved wall's midpoint and shadows it.
+    let mut partition_y_values: Vec<f64> = Vec::new();
+    let mut in_interior = false;
+    for s in steps.iter().take(idx) {
+        // up to (not including) the drag: covers w4 and w5 creation
+        if let Some(p) = s.get("plan").and_then(Value::as_array) {
+            if p.len() != 2 {
+                continue;
+            }
+            let y = p[1].as_f64();
+            if in_interior {
+                // Skip the w4 creation clicks (5 and 13) — the first partition.
+                // We only care about the second partition's y.
+                if *y != 5.0 && *y != 13.0 && *y != 8.0 && *y != 16.0 {
+                    partition_y_values.push(*y);
+                }
+            } else if s.get("label").and_then(Value::as_str) == Some("Wall") {
+                in_interior = true;
+            }
+        }
+    }
+    // The T-junction partition (the one after w4) must be off the moved wall's centre.
+    assert!(
+        partition_y_values.iter().all(|&y| (y - centre_y).abs() >= 0.2),
+        "a T-junction partition must not cross the moved wall's centre y={centre_y}: {partition_y_values:?}"
+    );
+}
+
 /// A non-finite coordinate (NaN or Infinity) is rejected in both the start point
 /// and the destinations, complementing the magnitude cap tested elsewhere.
 #[test]
