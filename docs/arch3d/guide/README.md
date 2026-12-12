@@ -65,6 +65,8 @@ Each step is an object with exactly one kind.
 | `{"keyword": "Base"}` | Clicks that keyword of the running prompt in the command line; use it for a prompt keyword, and `label` for everything else; `{"keyword": 1}` clicks the second keyword. |
 | `{"see": "tr0"}` | Checks that the named object, or the surface for a key such as `wall/w0/right` or `room/r0/floor`, can be seen in the 3D view as it is now: a pick at its projected centre strikes it. Put one before the shot of anything the section made or changed, and choose a view that shows it: Cutaway, Floor overview, a saved camera inside the room, or the outer face. |
 | `{"plan": [x, y]}` | Clicks the plan at a drawing point, in drawing units. The point must be inside the plan panel at the current zoom. |
+| `{"drag": [x, y], "to": [[x, y], ..]}` | Presses at a drawing point, moves the pointer through the points (`"frames"`: 1 to 120 frames per leg, default 8) and lets go at the last. `"by": [[dx, dy], ..]` takes offsets in drawing units from the press point instead of `to`; `"screen": true` makes the points window points; `{"drag": {"handle": "rotate"}, ..}` presses the centre of that handle of the selected object. `"hold": true` keeps the button down. Example: `{"drag": [8, 5], "by": [[2, 0]], "say": "Drag the door two metres along the wall."}`. |
+| `{"release": true}` | Lets go of a held drag where the pointer is. Needs no `say`. Example: `{"release": true}` after `{"drag": [8, 5], "by": [[2, 0]], "hold": true, "say": "Drag the door and hold."}`. |
 | `{"click": [x, y]}` | Clicks a window point. Use it only for what `label` and `plan` cannot reach (the 3D view, a dialog). `"button": "secondary"` for the other button. |
 | `{"scroll": [x, y], "lines": -30}` | Turns the wheel over a window point; negative lines move further down a list. `{"scroll": [128, 600], "lines": -30}` brings the lower groups of the tool set into view. |
 | `{"key": "Escape"}` | Presses a key (egui key name: `Escape`, `Enter`, `Delete`, `F8`). |
@@ -91,13 +93,13 @@ with a JSON pointer in `"at"` and one or more tests: `equals`, `len`, `minLen`, 
 ## Rules the test enforces
 
 1. Every step the app is asked to do succeeds.
-2. Every interface step (`label`, `keyword`, `plan`, `click`, `text`) outside setup has a `say` of at least 12 characters. A `"see"` step only looks, so it needs none.
+2. Every interface step (`label`, `keyword`, `plan`, `drag`, `click`, `text`) outside setup has a `say` of at least 12 characters. A `"see"` step only looks, and a `"release"` step ends a drag already said, so they need none.
 3. A `run` or `control` step outside setup is a **gap**: a step the reader would have to type as a
    command. It needs a `say` and a `gap` of at least 20 characters. Read-only steps are exempt:
    `inspect`, any command whose id ends in `.inspect`, `workspace.catalog`, and `workspace` with no
    params. A `gap` note on any step is accepted only when it names a left-out reason (see
    [Left out](#left-out)): it contains `file dialog`, `final render` or `below ground`, in any case.
-4. A section has at least 3 interface steps (`label`, `keyword`, `plan`, `click`, `text`) outside setup; `"see"` is not one.
+4. A section has at least 3 interface steps (`label`, `keyword`, `plan`, `drag`, `release`, `click`, `text`) outside setup; `"see"` is not one.
 5. At least 3 shots, each with a caption of at least 12 characters and a name used once.
 6. At least 3 `expect` steps, each right after the step it checks (several may follow one step).
 7. `title`, `summary` and `reference` are filled in; the folder is `NN-words-with-dashes`.

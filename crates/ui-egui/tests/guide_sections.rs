@@ -20,11 +20,13 @@ use std::sync::OnceLock;
 const SECTIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections");
 
 /// The keys a step may carry besides its kind.
-const STEP_KEYS: [&str; 15] =
-    ["params", "button", "index", "lines", "profile", "say", "gap", "setup", "caption", "note", "in", "to", "click", "menu", "double"];
+const STEP_KEYS: [&str; 19] = [
+    "params", "button", "index", "lines", "profile", "say", "gap", "setup", "caption", "note", "in", "to", "click", "menu", "double", "by", "frames",
+    "screen", "hold",
+];
 /// The step kinds the runner replays.
-const RUNNER_KINDS: [&str; 13] =
-    ["run", "control", "inspect", "click", "plan", "scroll", "key", "text", "label", "keyword", "see", "shot", "restart"];
+const RUNNER_KINDS: [&str; 15] =
+    ["run", "control", "inspect", "click", "plan", "drag", "release", "scroll", "key", "text", "label", "keyword", "see", "shot", "restart"];
 /// The keys of a section file.
 const SECTION_KEYS: [&str; 8] = ["title", "summary", "reference", "start", "launch", "measurement", "steps", "notes"];
 
@@ -239,9 +241,9 @@ fn rule_breaks(section: &Value) -> Vec<String> {
                 shots.push(name.to_owned());
             }
             _ if setup || is_probe(step, kind) => {}
-            "label" | "keyword" | "plan" | "click" | "text" => {
+            "label" | "keyword" | "plan" | "drag" | "release" | "click" | "text" => {
                 actions += 1;
-                if say < 12 {
+                if say < 12 && kind != "release" {
                     out.push(format!("step {i}: tell the reader what to do in \"say\" (at least 12 characters): {step}"));
                 }
             }
@@ -261,7 +263,7 @@ fn rule_breaks(section: &Value) -> Vec<String> {
     }
     if actions < MIN_INTERFACE_ACTIONS {
         out.push(format!(
-            "{actions} interface actions (label, keyword, plan, click, text) outside setup; a section needs at least {MIN_INTERFACE_ACTIONS}"
+            "{actions} interface actions (label, keyword, plan, drag, release, click, text) outside setup; a section needs at least {MIN_INTERFACE_ACTIONS}"
         ));
     }
     if shots.len() < MIN_SHOTS {
