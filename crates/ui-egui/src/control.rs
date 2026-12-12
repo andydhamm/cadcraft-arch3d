@@ -341,12 +341,15 @@ pub fn inspect(app: &CadApp, ctx: &egui::Context) -> Value {
         ctx.data(|data| data.get_temp::<[f32; 4]>(egui::Id::new("cadcraft-menu-bar-rect"))).map(|rect| json!([rect[0], rect[1], rect[2], rect[3]]));
     let popup_rect =
         ctx.data(|data| data.get_temp::<[f32; 4]>(egui::Id::new("cadcraft-popup-rect"))).map(|rect| json!([rect[0], rect[1], rect[2], rect[3]]));
+    let plan_tabs_rect =
+        ctx.data(|data| data.get_temp::<[f32; 4]>(egui::Id::new("cadcraft-plan-tabs-rect"))).map(|rect| json!([rect[0], rect[1], rect[2], rect[3]]));
     json!({
         "ui": serde_json::to_value(&app.ui).unwrap_or_default(),
         "workspaceView": workspace_view(app),
         "popup": popup,
         "menuBar": menu_bar,
         "popupRect": popup_rect,
+        "planTabsRect": plan_tabs_rect,
         "theme": if app.shown_theme() == egui::Theme::Light { "light" } else { "dark" },
         "animations": app.shows_animations(),
         "focus": focus_json(ctx),
