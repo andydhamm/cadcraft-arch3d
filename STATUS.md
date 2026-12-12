@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-12 10:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 10:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 21 of 24 segments merged · 3 of 6 acceptance checks**
 
@@ -37,8 +37,8 @@ Updated 2026-12-12 10:00 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 3 / 6 | 13.5 h so far · expected done Dec 12 11:31–Dec 13 01:48 UTC |
-| 28 | Drag to move | building | 2 / 6 | 11.5 h so far · expected done Dec 12 16:06–Dec 13 22:39 UTC |
+| 27 | The guide tells the truth | building | 3 / 6 | 13.8 h so far · expected done Dec 12 11:46–Dec 13 02:03 UTC |
+| 28 | Drag to move | building | 2 / 6 | 11.7 h so far · expected done Dec 12 16:30–Dec 13 23:42 UTC |
 
 ## Phase 27 segments
 
@@ -70,7 +70,7 @@ Updated 2026-12-12 10:00 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1723 |
+| bonsai-a | bonsai2-27b | gate | 1724 |
 | bonsai-b | bonsai2-27b | gate | 1641 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
@@ -84,4 +84,4 @@ Updated 2026-12-12 10:00 UTC. This page and the card in the README are regenerat
 | mai-flash-b | mai-code-1.1-flash | idle | 123 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 198 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1503 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 920 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 921 |
