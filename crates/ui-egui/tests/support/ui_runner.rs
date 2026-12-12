@@ -481,6 +481,116 @@ fn plan_click(h: &mut App, step: &Value) -> Result<Value, String> {
     Ok(json!({"at": [at.x, at.y]}))
 }
 
+/// The window points per drawing unit of the plan, from `ui.inspect`.
+fn plan_scale(h: &mut App) -> Result<f64, String> {
+    let seen = control_call(h, "ui.inspect", json!({}));
+    let reply = &seen["reply"];
+    let rect_height = reply["canvasRect"].get(3).and_then(Value::as_f64).filter(|x| x.is_finite() && *x > 0.0);
+    let height = reply["view"]["height"].as_f64().filter(|x| x.is_finite() && *x > 0.0);
+    match (rect_height, height) {
+        (Some(r), Some(v)) => Ok(r / v),
+        _ => Err("drag needs an open drawing and a drawn plan panel".into()),
+    }
+}
+
+/// The centre of the shown handle of `part` (see `ui.inspect` `handles`), preferring a selected object's.
+fn handle_centre(h: &mut App, part: &str) -> Result<egui::Pos2, String> {
+    let seen = control_call(h, "ui.inspect", json!({}));
+    let reply = &seen["reply"];
+    let selected: Vec<&str> = reply["session"]["selection"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let shown = reply["handles"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let matching: Vec<&Value> = shown.iter().filter(|e| e["part"].as_str() == Some(part)).collect();
+    let chosen = matching.iter().find(|e| e["id"].as_str().is_some_and(|id| selected.contains(&id))).or(matching.first());
+    let rect: Vec<f32> = chosen
+        .and_then(|e| e["rect"].as_array())
+        .map(|a| a.iter().filter_map(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32).collect())
+        .unwrap_or_default();
+    match (chosen, rect.as_slice()) {
+        (Some(_), [x, y, w, h]) => Ok(pos2(x + w / 2.0, y + h / 2.0)),
+        _ => Err(format!("no handle \"{part}\" is shown")),
+    }
+}
+
+/// One finite `[x, y]` of a drag path.
+fn path_pair(v: &Value) -> Result<(f64, f64), String> {
+    let a = v.as_array().filter(|a| a.len() == 2);
+    match a.map(|a| (a[0].as_f64(), a[1].as_f64())) {
+        Some((Some(x), Some(y))) if x.is_finite() && y.is_finite() => Ok((x, y)),
+        _ => Err("each drag point needs [x, y] as two finite numbers".into()),
+    }
+}
+
+/// Presses the primary button, moves along a path and releases (the `drag` step), or with `hold`
+/// leaves the button down at the last point in `held`. Answers `{"from": [x, y], "to": [x, y]}`.
+fn drag(h: &mut App, step: &Value, held: &mut Option<egui::Pos2>) -> Result<Value, String> {
+    if held.is_some() {
+        return Err("a drag is already held; release it first".into());
+    }
+    let list = match (step.get("to"), step.get("by")) {
+        (Some(_), Some(_)) => return Err("drag takes either \"to\" or \"by\", not both".into()),
+        (None, None) => return Err("drag needs \"to\" or \"by\"".into()),
+        (Some(v), None) | (None, Some(v)) => v,
+    };
+    let by = step.get("by").is_some();
+    let list = list.as_array().filter(|a| !a.is_empty() && a.len() <= 64).ok_or("drag needs 1 to 64 points")?;
+    let pairs = list.iter().map(path_pair).collect::<Result<Vec<_>, _>>()?;
+    let frames = match step.get("frames") {
+        None => 8,
+        Some(v) => v.as_u64().filter(|n| (1..=120).contains(n)).ok_or("frames must be a whole number from 1 to 120")? as usize,
+    };
+    let screen = step.get("screen").and_then(Value::as_bool).unwrap_or(false);
+    let handle = step.get("drag").and_then(|d| d.get("handle"));
+    let from = match handle {
+        Some(part) => handle_centre(h, part.as_str().ok_or("a handle is named by its part")?)?,
+        None if screen => point(step.get("drag")).map_err(|e| e.replace("click", "drag"))?,
+        None => plan_point(h, step.get("drag")).map_err(|e| e.replace("plan", "drag"))?,
+    };
+    let mut path = Vec::with_capacity(pairs.len());
+    if by {
+        let scale = plan_scale(h)?;
+        for (dx, dy) in &pairs {
+            path.push(pos2(from.x + (dx * scale) as f32, from.y - (dy * scale) as f32));
+        }
+    } else {
+        for (x, y) in &pairs {
+            path.push(if screen && handle.is_none() {
+                pos2(*x as f32, *y as f32)
+            } else {
+                plan_point(h, Some(&json!([x, y]))).map_err(|e| e.replace("plan", "drag"))?
+            });
+        }
+    }
+    // Every frame advances the harness clock by its step-dt, which is what turns the press into a drag
+    // (canvas/press.rs: DRAG_DELAY outside TOLERANCE).
+    h.event(Event::PointerMoved(from));
+    h.event(Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.run_steps(1);
+    let mut at = from;
+    for next in &path {
+        for i in 1..=frames {
+            let t = i as f32 / frames as f32;
+            h.event(Event::PointerMoved(at + (*next - at) * t));
+            h.run_steps(1);
+        }
+        at = *next;
+    }
+    if step.get("hold").and_then(Value::as_bool).unwrap_or(false) {
+        *held = Some(at);
+    } else {
+        h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        h.run_steps(2);
+    }
+    Ok(json!({"from": [from.x, from.y], "to": [at.x, at.y]}))
+}
+
+/// Lets go of a held drag where the pointer is (the `release` step).
+fn release(h: &mut App, held: &mut Option<egui::Pos2>) -> Result<Value, String> {
+    let at = held.take().ok_or("no drag is held")?;
+    h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(2);
+    Ok(json!({"at": [at.x, at.y]}))
+}
+
 /// Clicks a keyword widget of the command line (the `keyword` step).
 fn keyword(h: &mut App, wanted: &Value, size: [f32; 2]) -> Result<Value, String> {
     let seen = control_call(h, "cmdline.state", json!({}));
@@ -581,6 +691,8 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
     let empty = Vec::new();
     let steps = script.get("steps").and_then(Value::as_array).unwrap_or(&empty);
     let mut results = Vec::with_capacity(steps.len());
+    // Where a `drag` with `hold` left the button down.
+    let mut held: Option<egui::Pos2> = None;
     for step in steps {
         let result = match step.as_object() {
             None => failed("a step must be an object"),
@@ -593,6 +705,10 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                     control_call(&mut h, &method, params())
                 } else if map.contains_key("inspect") {
                     control_call(&mut h, "ui.inspect", json!({}))
+                } else if map.contains_key("drag") {
+                    answer(drag(&mut h, step, &mut held))
+                } else if map.contains_key("release") {
+                    answer(release(&mut h, &mut held))
                 } else if map.contains_key("click") {
                     answer(click(&mut h, step))
                 } else if let Some(name) = text("key") {
