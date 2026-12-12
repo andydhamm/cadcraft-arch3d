@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-11 23:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 00:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 2 of 21 segments merged · 0 of 6 acceptance checks**
 
@@ -37,18 +37,18 @@ Updated 2026-12-11 23:45 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 0 / 6 | 3.3 h so far · expected done Dec 12 01:49–Jan 18 12:40 UTC |
-| 28 | Drag to move | building | 0 / 6 | 1.2 h so far · expected done Dec 12 01:23–Jan 14 08:37 UTC |
+| 27 | The guide tells the truth | building | 0 / 6 | 3.5 h so far · expected done Dec 12 02:03–Jan 18 12:55 UTC |
+| 28 | Drag to move | building | 0 / 6 | 1.5 h so far · expected done Dec 12 01:37–Jan 14 08:52 UTC |
 
 ## Phase 27 segments
 
-11 queued, 3 working, 3 gate, 2 merged, 2 merging
+11 queued, 4 working, 2 merged, 2 gate, 2 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p27-level-walls-and-snap` | The Wall tool draws on the level the plan shows, and snaps only to that level | working | mai-flash |
-| `p27-level-rooms-and-casework` | Rooms, cabinets, fixtures and furnishings go on the level the plan shows | gate | bonsai-ws5 |
-| `p27-lit-from-inside` | A face seen from inside is lit: a saved camera keeps the daylight look | gate | claude-sonnet-d |
+| `p27-level-walls-and-snap` | The Wall tool draws on the level the plan shows, and snaps only to that level | gate | mai-flash |
+| `p27-level-rooms-and-casework` | Rooms, cabinets, fixtures and furnishings go on the level the plan shows | working | bonsai-ws5 |
+| `p27-lit-from-inside` | A face seen from inside is lit: a saved camera keeps the daylight look | working | claude-sonnet-d |
 | `p27-drafting-docked-command-line` | Drafting's plan ends above the command line | gate | bonsai-a |
 | `p27-driver-in-and-scroll-to` | The driver names panels: label "in", scroll to a widget, double clicks, ui.inspect popup | working | tturbo-mac |
 | `p27-guide-step-keys` | Guide sections may use the new step keys | working | tturbo-mac2 |
@@ -76,18 +76,18 @@ Updated 2026-12-11 23:45 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | gate | 1701 |
+| bonsai-a | bonsai2-27b | gate | 1702 |
 | bonsai-b | bonsai2-27b | gate | 1616 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 238 |
 | claude-sonnet-b | sonnet | gate | 236 |
 | claude-sonnet-c | sonnet | idle | 166 |
-| claude-sonnet-d | sonnet | gate | 176 |
+| claude-sonnet-d | sonnet | agent | 177 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1715 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | agent | 159 |
+| mai-flash | mai-code-1.1-flash | gate | 159 |
 | mai-flash-b | mai-code-1.1-flash | gate | 117 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 196 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1487 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 905 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 906 |
