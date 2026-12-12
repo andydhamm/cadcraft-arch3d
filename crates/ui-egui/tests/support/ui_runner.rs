@@ -148,7 +148,7 @@ fn control_call(h: &mut App, method: &str, params: Value) -> Value {
 
 fn point(v: Option<&Value>) -> Result<egui::Pos2, String> {
     let a = v.and_then(Value::as_array).filter(|a| a.len() == 2).ok_or("click needs [x, y]")?;
-    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).ok_or("click needs two numbers");
+    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).ok_or("click needs two finite numbers");
     Ok(pos2(n(0)? as f32, n(1)? as f32))
 }
 
@@ -333,7 +333,8 @@ fn panel_rect(h: &mut App, panel: &str, size: [f32; 2]) -> Result<egui::Rect, St
                     return Ok(rect);
                 }
             }
-            Ok(egui::Rect::from_min_size(pos2(8.0, 42.0), vec2(size[0] - 16.0, 22.0)))
+            // Fallback if rects are missing (e.g. first frame), but usually menuBar is present.
+            Ok(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(size[0], 22.0)))
         }
         "command line" => {
             let seen = control_call(h, "cmdline.state", json!({}));
@@ -407,8 +408,7 @@ fn dock_rects(h: &mut App) -> Vec<(String, egui::Rect)> {
     out
 }
 
-/// The strips drawn outside any panel body: the 24-point tab row over a dock panel whose group has
-/// other open panels (named for the shown panel), and the plan-view tab strip.
+/// The strips drawn outside any panel body: the 24-point tab row over a dock panel (named for the shown panel), and the plan-view tab strip.
 fn tab_rows(h: &mut App) -> Vec<(String, egui::Rect)> {
     let seen = control_call(h, "ui.inspect", json!({}));
     let mut out = Vec::new();
@@ -422,10 +422,8 @@ fn tab_rows(h: &mut App) -> Vec<(String, egui::Rect)> {
         return out;
     };
     for p in panels.iter().filter(|p| p["open"] == true && p["floating"] != true) {
-        let Some(group) = p["group"].as_i64() else { continue };
-        let shared = panels.iter().filter(|q| q["open"] == true && q["floating"] != true && q["group"].as_i64() == Some(group)).count() > 1;
         let Some(a) = p["rect"].as_array() else { continue };
-        if let (true, Some(x), Some(y), Some(w)) = (shared, n(a, 0), n(a, 1), n(a, 2)) {
+        if let (Some(x), Some(y), Some(w)) = (n(a, 0), n(a, 1), n(a, 2)) {
             let id = p["id"].as_str().unwrap_or("?");
             let label = p["label"].as_str().map_or_else(|| panel_label_for_id(id).to_string(), str::to_string);
             out.push((label, egui::Rect::from_min_max(pos2(x, y - 24.0), pos2(x + w, y))));
@@ -474,17 +472,29 @@ fn scroll_to(h: &mut App, panel: &str, label: &str, size: [f32; 2]) -> Result<Va
         for node in h.query_all_by_label(label) {
             let rect = node.rect();
             let center = rect.center();
+            // Consider nodes whose X center is inside the panel's X range.
+            // This allows finding nodes that are scrolled out vertically (Y outside) but still
+            // horizontally aligned with the panel.
             if panel_rect.x_range().contains(center.x) {
                 candidates.push((center, rect));
             }
         }
-        let Some((_, node_rect)) = candidates.into_iter().min_by(|(c1, r1), (c2, r2)| {
-            let a = (r1.center().y - c1.y).abs();
-            let b = (r2.center().y - c2.y).abs();
-            a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
-        }) else {
+        // If no candidates found at all, the label is not in the panel (or not rendered).
+        if candidates.is_empty() {
             return Err(format!("no widget labelled {label:?} in {panel:?}"));
-        };
+        }
+
+        // Pick the candidate closest to the panel's vertical center to minimize scrolling distance
+        // if multiple match (e.g. duplicates).
+        let (_, node_rect) = candidates
+            .into_iter()
+            .min_by(|(_, r1), (_, r2)| {
+                let d1 = (r1.center().y - panel_center.y).abs();
+                let d2 = (r2.center().y - panel_center.y).abs();
+                d1.partial_cmp(&d2).unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .unwrap();
+
         if node_rect.left() >= panel_rect.left()
             && node_rect.right() <= panel_rect.right()
             && node_rect.top() >= panel_rect.top()
@@ -495,7 +505,12 @@ fn scroll_to(h: &mut App, panel: &str, label: &str, size: [f32; 2]) -> Result<Va
         if turns >= 200 {
             return Err(format!("{label:?} never came into view in {panel:?}"));
         }
-        let lines = if node_rect.center().y < panel_center.y { 3.0 } else { -3.0 };
+
+        // Scroll towards the node. If node is above panel center, scroll up (positive lines).
+        // If node is below panel center, scroll down (negative lines).
+        let node_y = node_rect.center().y;
+        let lines = if node_y < panel_center.y { 3.0 } else { -3.0 };
+
         let scroll_step = json!({"scroll": [panel_center.x, panel_center.y], "lines": lines});
         scroll(h, &scroll_step)?;
         turns += 1;
@@ -506,7 +521,11 @@ fn scroll_to(h: &mut App, panel: &str, label: &str, size: [f32; 2]) -> Result<Va
 /// lines scroll the content up (further down a list).
 fn scroll(h: &mut App, step: &Value) -> Result<Value, String> {
     let pos = point(step.get("scroll")).map_err(|e| e.replace("click", "scroll"))?;
-    let lines = step.get("lines").and_then(Value::as_f64).filter(|l| l.is_finite() && l.abs() <= 1000.0).ok_or("scroll needs \"lines\", a number")?;
+    if !pos.is_finite() {
+        return Err("scroll needs finite coordinates".into());
+    }
+    let lines =
+        step.get("lines").and_then(Value::as_f64).filter(|l| l.is_finite() && l.abs() <= 1000.0).ok_or("scroll needs \"lines\", a finite number")?;
     h.event(Event::PointerMoved(pos));
     h.run_steps(1);
     h.event(Event::MouseWheel {
@@ -542,6 +561,9 @@ fn plan_point(h: &mut App, v: Option<&Value>) -> Result<egui::Pos2, String> {
     let scale = rect[3] / height;
     let x = rect[0] + rect[2] / 2.0 + (f64::from(world.x) - centre[0]) * scale;
     let y = rect[1] + rect[3] / 2.0 - (f64::from(world.y) - centre[1]) * scale;
+    if !x.is_finite() || !y.is_finite() {
+        return Err(format!("the drawing point [{}, {}] maps to a non-finite screen point", world.x, world.y));
+    }
     if x < rect[0] || x > rect[0] + rect[2] || y < rect[1] || y > rect[1] + rect[3] {
         return Err(format!("the drawing point [{}, {}] is outside the plan panel at this zoom", world.x, world.y));
     }
