@@ -239,4 +239,35 @@ mod tests {
         assert!(r.commit.is_none());
         assert!(r.refused.is_some_and(|m| m.ends_with('.')));
     }
+
+    /// The Start handle drags the wall's start: the preview commits `arch.wall.stretch`
+    /// with `end: "start"`, and executing that commit moves the start while keeping the
+    /// end join with the next wall.
+    #[test]
+    fn arch_drag_wall_start_handle_commits_a_stretch() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]})).expect("wall");
+        let d = s.doc().expect("doc");
+        let mut hs = HandleSet::default();
+        handles(d, "w0", 1.0, &mut hs);
+        assert_eq!(hs.handles.len(), 2, "exactly Start and End handles");
+        assert!((hs.handles[0].at - Vec2::ZERO).len() < 1e-9, "Start handle sits on w0.start: {:?}", hs.handles[0].at);
+
+        let target = DragTarget { id: "w0".into(), kind: DragKind::Wall, part: DragPart::Start };
+        // Drag start to (-2.04, 0): rounds to (-2.05, 0.0).
+        let p = preview(d, &target, Vec2::new(0.0, 0.0), Vec2::new(-2.04, 0.0), 1.0);
+        let (cmd, params) = p.commit.expect("commit");
+        assert_eq!(cmd, "arch.wall.stretch");
+        assert_eq!(params["end"], "start");
+        assert_eq!(params["wall"], "w0");
+        let to = params["to"].as_array().expect("to");
+        assert!((to[0].as_f64().unwrap_or(f64::NAN) + 2.05).abs() < 1e-9, "to.x should round to -2.05: {}", to[0].as_f64().unwrap_or(f64::NAN));
+        assert!((to[1].as_f64().unwrap_or(f64::NAN)).abs() < 1e-9, "to.y should be 0");
+
+        s.execute(&cmd, &params).expect("commit runs");
+        let d = s.doc().expect("doc");
+        let w = |n: u32| d.arch.wall(ArchId(n)).expect("wall");
+        assert!((w(0).start - Vec2::new(-2.05, 0.0)).len() < 1e-9, "w0.start moved to (-2.05, 0): {:?}", w(0).start);
+        assert!((w(0).end - w(1).start).len() < 1e-9, "w0 end still joins w1");
+    }
 }
