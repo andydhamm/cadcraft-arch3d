@@ -311,6 +311,96 @@ mod tests {
         s2.execute(&c2, &p2).expect("run");
         let o1 = s1.doc().expect("doc").arch.opening(ArchId(0)).expect("door");
         let o2 = s2.doc().expect("doc").arch.opening(ArchId(0)).expect("door");
-        assert!((o1.offset - o2.offset).abs() < 1e-9, "out {o1.offset} vs {o2.offset}");
+        let off1 = o1.offset;
+        let off2 = o2.offset;
+        assert!((off1 - off2).abs() < 1e-9, "out {off1} vs {off2}");
+    }
+
+    /// A minuscule movement (within 1e-9 m) produces no commit even though the
+    /// preview is not refused: the offset equals the current one, so the drag
+    /// is treated as a no-op.
+    #[test]
+    fn arch_drag_opening_preview_minuscule_movement_no_commit() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(3.0000000005, 0.0), 0.01);
+        assert!(p.refused.is_none());
+        assert!(p.commit.is_none(), "moved within 1e-9 produced a commit");
+    }
+
+    /// A refused drag (pointer off the wall) must still report the opening's
+    /// *current* position: values carry the offset and the two distances to
+    /// the wall ends for the un-moved opening (3.0, 2.55, 6.55).
+    #[test]
+    fn arch_drag_opening_preview_refused_carries_current_values() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(3.0, 3.0), 0.01);
+        assert_eq!(p.refused.as_deref(), Some("A door or window stays in its wall."));
+        assert!(p.commit.is_none());
+        assert!((p.values["offset"].as_f64().unwrap_or(f64::NAN) - 3.0).abs() < 1e-9);
+        assert!((p.values["toStart"].as_f64().unwrap_or(f64::NAN) - 2.55).abs() < 1e-9);
+        assert!((p.values["toEnd"].as_f64().unwrap_or(f64::NAN) - 6.55).abs() < 1e-9);
+    }
+
+    /// A target id that is not a valid opening id (a wall id, a bare number,
+    /// a number that overflows, a sign) must be refused rather than panicking.
+    #[test]
+    fn arch_drag_opening_preview_malformed_target_is_refused() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        for id in ["w0", "5", "", "o9999999999", "o-1", "o"] {
+            let t = DragTarget { id: id.to_string(), kind: DragKind::Opening, part: DragPart::Body };
+            let p = preview(d, &t, Vec2::new(3.0, 0.0), Vec2::new(5.0, 0.0), 0.01);
+            assert!(p.refused.is_some(), "id {id} not refused");
+            assert!(p.commit.is_none(), "id {id} committed");
+        }
+    }
+
+    /// `hit` grows the opening's rectangle by `aperture`: a point inside the
+    /// rectangle hits at zero aperture, a point just outside misses at zero
+    /// aperture, and hits once the aperture swallows it.
+    #[test]
+    fn arch_drag_opening_hit_aperture_boundary() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        // The door (0.9 wide at offset 3.0) spans x = 2.55..3.45.
+        assert!(hit(d, 0, Vec2::new(2.56, 0.0), 0.0).is_some(), "inside the rectangle");
+        assert!(hit(d, 0, Vec2::new(2.54, 0.0), 0.0).is_none(), "just outside, aperture 0.0");
+        assert!(hit(d, 0, Vec2::new(2.54, 0.0), 0.02).is_some(), "just outside, aperture 0.02");
+    }
+
+    /// The two labels sit at the midpoints between each opening edge and the
+    /// nearest wall end: near label at (offset - width/2) / 2 from the wall
+    /// start, far label at (offset + width/2 + length) / 2 from the wall start.
+    #[test]
+    fn arch_drag_opening_preview_labels_at_midpoints() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(6.0, 0.0), 0.01);
+        assert!(p.refused.is_none());
+        let offset = p.values["offset"].as_f64().unwrap_or(f64::NAN);
+        let door_width = 0.9;
+        let wall_length = 10.0;
+        let expected_near = (offset - door_width / 2.0) / 2.0;
+        let expected_far = (offset + door_width / 2.0 + wall_length) / 2.0;
+        assert!((p.labels[0].0.x - expected_near).abs() < 0.01, "near {0} expected {1}", p.labels[0].0.x, expected_near);
+        assert!((p.labels[1].0.x - expected_far).abs() < 0.01, "far {0} expected {1}", p.labels[1].0.x, expected_far);
+    }
+
+    /// The outline (the rubber-band rectangle) is drawn at the *new* offset:
+    /// its corners' average x equals the previewed offset, not the old one.
+    #[test]
+    fn arch_drag_opening_preview_outline_at_new_offset() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(6.0, 0.0), 0.01);
+        assert!(p.refused.is_none());
+        let offset = p.values["offset"].as_f64().unwrap_or(f64::NAN);
+        assert_eq!(p.outline.len(), 1, "outline should carry one polygon");
+        let corners = &p.outline[0];
+        assert_eq!(corners.len(), 4, "polygon has {0} corners", corners.len());
+        let cx = corners.iter().map(|c| c.x).sum::<f64>() / 4.0;
+        assert!((cx - offset).abs() < 1e-9, "outline centre x {0} vs offset {1}", cx, offset);
     }
 }
