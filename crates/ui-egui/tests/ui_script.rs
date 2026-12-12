@@ -445,6 +445,45 @@ fn label_step_answers_at_rect_panel_and_matches() {
 }
 
 #[test]
+fn label_on_a_scrolled_out_widget_is_refused_as_not_visible() {
+    let script = json!({"size": [1600, 500], "steps": [
+        {"run": "home.new"},
+        {"key": "Escape"},
+        {"key": "Escape"},
+        {"label": "Auto Exterior Dimensions"},
+        {"scroll": "Tool Sets", "to": "Auto Exterior Dimensions"},
+        {"label": "Auto Exterior Dimensions", "in": "Tool Sets"}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    let refused = &result["steps"][3];
+    assert_eq!(refused["ok"], false, "{refused}");
+    let error = refused["error"].as_str().unwrap_or_default();
+    assert!(error.contains("not visible"), "{refused}");
+    assert!(error.contains("scrolled out of"), "{refused}");
+    assert_eq!(result["steps"][5]["ok"], true, "scrolled into view, the click works: {}", result["steps"][5]);
+}
+
+#[test]
+fn a_twin_label_without_in_is_refused_naming_both_panels() {
+    let script = json!({"steps": [{"label": "Architecture"}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    let error = step["error"].as_str().unwrap_or_default();
+    assert!(error.contains("\"in\""), "{step}");
+    assert!(error.contains("menu") && error.contains("Tool Sets"), "{step}");
+}
+
+#[test]
+fn a_bare_index_still_clicks_and_answers_its_matches() {
+    let script = json!({"steps": [{"label": "Architecture", "index": 1}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], true, "{step}");
+    assert!(step["reply"]["matches"].as_array().is_some_and(|m| m.len() >= 2), "{step}");
+}
+
+#[test]
 fn scroll_to_brings_a_tool_into_the_tool_sets_view() {
     let script = json!({"steps": [
         {"run": "home.new"},
