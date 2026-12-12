@@ -595,20 +595,28 @@ fn click_params(doc: &Drawing, fixture: bool, kind: &str, pt: Vec2) -> Value {
     } else {
         CABINET_KINDS.iter().find(|(n, _)| *n == kind).map(|(_, k)| cabinet_defaults(*k)).map(|c| (c.width, c.depth))
     };
-    if let Some((width, depth)) = size
+    let mut p = if let Some((width, depth)) = size
         && let Some((id, t, length)) = clicked_wall(doc, pt, depth)
         && length >= width
     {
         let offset = t.max(width / 2.0).min(length - width / 2.0);
-        return json!({ "kind": kind, "wall": wall_label(id), "offset": offset });
+        json!({ "kind": kind, "wall": wall_label(id), "offset": offset })
+    } else {
+        json!({ "kind": kind, "at": [pt.x, pt.y], "rotation": 0.0 })
+    };
+    // The casework goes on the level the plan shows (a wall it backs onto already carries it;
+    // sending it here keeps a free placement on the shown level).
+    if let Some(lv) = doc.arch.plan_level {
+        p["level"] = json!(lv);
     }
-    json!({ "kind": kind, "at": [pt.x, pt.y], "rotation": 0.0 })
+    p
 }
 
 /// The wall an item `depth` deep clicked at `pt` backs onto: the one whose left face is nearest
 /// among those with `pt` in front of them. Returns `(wall, distance along it, its length)`.
 fn clicked_wall(doc: &Drawing, pt: Vec2, depth: f64) -> Option<(ArchId, f64, f64)> {
-    let level = first_level(doc);
+    // Back onto a wall on the level the plan shows (fall back to the first level when none shown).
+    let level = doc.arch.plan_level.unwrap_or(first_level(doc));
     doc.arch
         .walls
         .iter()
@@ -1208,6 +1216,40 @@ mod tests {
 
     fn near(p: Vec2, x: f64, y: f64) -> bool {
         (p.x - x).abs() < 1e-6 && (p.y - y).abs() < 1e-6
+    }
+
+    /// A square house on level 0 and an identical square on level 1, with level 1 shown.
+    fn two_level_square() -> Session {
+        let mut s = Session::new();
+        run(&mut s, "level", json!({ "above": 0 }));
+        let ring = json!([[-0.1, -0.1], [4.1, -0.1], [4.1, 4.1], [-0.1, 4.1], [-0.1, -0.1]]);
+        run(&mut s, "wall", json!({ "points": ring, "thickness": 0.2, "exterior": true }));
+        run(&mut s, "wall", json!({ "points": ring, "thickness": 0.2, "exterior": true, "level": 1 }));
+        s.doc_mut().unwrap().arch.plan_level = Some(1);
+        s
+    }
+
+    /// A base cabinet clicked 0.4 m inside the level-1 north wall backs onto that wall and is on level 1.
+    #[test]
+    fn cabinet_click_on_level_two_backs_onto_a_level_two_wall() {
+        let mut s = two_level_square();
+        // The level-1 north wall's reference line is at y = 4.1, inside face at y = 4.0;
+        // click 0.4 m inside the room from that face: (1.0, 3.6).
+        click(&mut s, "cabinet", "Base", 1.0, 3.6);
+        let c = cabinets(&s).first().cloned().unwrap_or_default();
+        assert_eq!(c.level, 1);
+        assert!((c.position.y - 4.0).abs() < 1e-9, "backed onto the north wall: y {}", c.position.y);
+        assert!(c.position.x > 0.0 && c.position.x < 4.1, "along the north wall: x {}", c.position.x);
+    }
+
+    /// A fixture clicked in open floor on the shown level 1 is placed on level 1.
+    #[test]
+    fn fixture_click_on_level_two_is_on_level_two() {
+        let mut s = two_level_square();
+        // Click far from any wall so the fixture is placed free.
+        click(&mut s, "fixture", "sink", 2.0, 2.0);
+        let f = fixtures(&s).first().cloned().unwrap_or_default();
+        assert_eq!(f.level, 1);
     }
 
     #[test]
