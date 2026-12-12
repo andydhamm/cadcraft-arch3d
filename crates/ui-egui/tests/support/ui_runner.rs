@@ -333,7 +333,8 @@ fn panel_rect(h: &mut App, panel: &str, size: [f32; 2]) -> Result<egui::Rect, St
                     return Ok(rect);
                 }
             }
-            Ok(egui::Rect::from_min_size(pos2(8.0, 42.0), vec2(size[0] - 16.0, 22.0)))
+            // Fallback if rects are missing (e.g. first frame), but usually menuBar is present.
+            Ok(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(size[0], 22.0)))
         }
         "command line" => {
             let seen = control_call(h, "cmdline.state", json!({}));
@@ -474,17 +475,29 @@ fn scroll_to(h: &mut App, panel: &str, label: &str, size: [f32; 2]) -> Result<Va
         for node in h.query_all_by_label(label) {
             let rect = node.rect();
             let center = rect.center();
+            // Consider nodes whose X center is inside the panel's X range.
+            // This allows finding nodes that are scrolled out vertically (Y outside) but still
+            // horizontally aligned with the panel.
             if panel_rect.x_range().contains(center.x) {
                 candidates.push((center, rect));
             }
         }
-        let Some((_, node_rect)) = candidates.into_iter().min_by(|(c1, r1), (c2, r2)| {
-            let a = (r1.center().y - c1.y).abs();
-            let b = (r2.center().y - c2.y).abs();
-            a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
-        }) else {
+        // If no candidates found at all, the label is not in the panel (or not rendered).
+        if candidates.is_empty() {
             return Err(format!("no widget labelled {label:?} in {panel:?}"));
-        };
+        }
+
+        // Pick the candidate closest to the panel's vertical center to minimize scrolling distance
+        // if multiple match (e.g. duplicates).
+        let (_, node_rect) = candidates
+            .into_iter()
+            .min_by(|(_, r1), (_, r2)| {
+                let d1 = (r1.center().y - panel_center.y).abs();
+                let d2 = (r2.center().y - panel_center.y).abs();
+                d1.partial_cmp(&d2).unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .unwrap();
+
         if node_rect.left() >= panel_rect.left()
             && node_rect.right() <= panel_rect.right()
             && node_rect.top() >= panel_rect.top()
@@ -495,7 +508,12 @@ fn scroll_to(h: &mut App, panel: &str, label: &str, size: [f32; 2]) -> Result<Va
         if turns >= 200 {
             return Err(format!("{label:?} never came into view in {panel:?}"));
         }
-        let lines = if node_rect.center().y < panel_center.y { 3.0 } else { -3.0 };
+
+        // Scroll towards the node. If node is above panel center, scroll up (positive lines).
+        // If node is below panel center, scroll down (negative lines).
+        let node_y = node_rect.center().y;
+        let lines = if node_y < panel_center.y { 3.0 } else { -3.0 };
+
         let scroll_step = json!({"scroll": [panel_center.x, panel_center.y], "lines": lines});
         scroll(h, &scroll_step)?;
         turns += 1;
