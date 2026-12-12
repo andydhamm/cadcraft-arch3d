@@ -131,13 +131,29 @@ pub fn target_of_handle(h: Handle) -> Option<(DragKind, String)> {
     None
 }
 
-/// Handles for a single selected arch object, or an empty set when no single object is selected.
+/// Handles for a single selected arch object, plus the active saved camera's, when one is set.
+/// Empty for several selected objects, for a non-arch handle and with a non-finite `unit_per_px`.
+/// The UI (and MCP/CLI through `preview`) reads the grips it shows from here.
 pub fn handles(d: &Drawing, selection: &[Handle], unit_per_px: f64) -> HandleSet {
-    if selection.len() != 1 {
+    if selection.len() != 1 || !unit_per_px.is_finite() {
         return HandleSet::default();
     }
-    let _ = (d, unit_per_px, selection[0]);
-    HandleSet::default()
+    let mut out = HandleSet::default();
+    if let Some((kind, id)) = target_of_handle(selection[0]) {
+        match kind {
+            DragKind::Wall => wall::handles(d, &id, unit_per_px, &mut out),
+            DragKind::Opening => opening::handles(d, &id, unit_per_px, &mut out),
+            DragKind::Furnishing | DragKind::Cabinet | DragKind::Fixture | DragKind::Plant => object::handles(d, &id, unit_per_px, &mut out),
+            DragKind::Camera => camera::handles(d, &id, unit_per_px, &mut out),
+        }
+    }
+    // The active saved camera (the one the 3D pane is showing) always adds its eye, target and
+    // height handles and the eye-to-target line, so a plan drag can also move it. A selected
+    // entity handle is never a camera handle (those are synthetic), so this never double-draws.
+    if let Some(name) = d.arch.active_camera.as_deref() {
+        camera::handles(d, name, unit_per_px, &mut out);
+    }
+    out
 }
 
 /// Build the preview for a drag. Unsupported drags refuse with the standard message.
@@ -240,7 +256,8 @@ mod tests {
         assert_eq!(hs.lines.len(), 1, "camera eye-to-target line");
         assert!(hs.handles.iter().any(|h| h.part == DragPart::Eye && h.at.near(Vec2::new(0.0, -5.0), 1e-6)), "missing Eye handle");
         assert!(hs.handles.iter().any(|h| h.part == DragPart::Target && h.at.near(Vec2::ZERO, 1e-6)), "missing Target handle");
-        assert!(hs.handles.iter().any(|h| h.part == DragPart::Height && h.at.near(Vec2::new(0.0, -28.0), 1e-6)), "missing Height handle");
+        // Height handle = eye.y - HEIGHT_HANDLE_PX * unit_per_px = -5.0 - 28.0 = -33.0.
+        assert!(hs.handles.iter().any(|h| h.part == DragPart::Height && h.at.near(Vec2::new(0.0, -33.0), 1e-6)), "missing Height handle");
     }
 
     /// With no active camera a single wall shows only its two own handles.
