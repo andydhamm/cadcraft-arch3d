@@ -245,7 +245,7 @@ mod tests {
         let doc = s.doc_mut().unwrap();
         for cam in doc.arch.cameras.iter_mut() {
             if cam.name == "c" {
-                cam.eye = Some([f64::NAN, -5.0, 1.6]);
+                cam.eye = Some([f64::NAN, -5.0]);
             }
         }
         let mut out = HandleSet::default();
