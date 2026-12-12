@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-12 12:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 12:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 22 of 24 segments merged · 3 of 6 acceptance checks**
 
-16,492 workspace tests passing at the last merge · 1826 segments merged in all · 0 of 15 seats working
+16,492 workspace tests passing at the last merge · 1826 segments merged in all · 0 of 15 seats working · PAUSED
 
 ## Phases
 
@@ -37,16 +37,16 @@ Updated 2026-12-12 12:00 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 3 / 6 | 15.5 h so far · expected done Dec 12 12:58–Dec 13 02:16 UTC |
-| 28 | Drag to move | building | 2 / 6 | 13.5 h so far · expected done Dec 12 16:48–Dec 13 21:02 UTC |
+| 27 | The guide tells the truth | building | 3 / 6 | 15.8 h so far · expected done Dec 12 13:13–Dec 13 02:31 UTC |
+| 28 | Drag to move | building | 2 / 6 | 13.7 h so far · expected done Dec 12 17:03–Dec 13 21:17 UTC |
 
 ## Phase 27 segments
 
-22 merged, 1 gate, 1 queued
+22 merged, 1 merging, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p27-guide-shot-rules` | The guide test checks every picture: a see after a change, no open menu, no twin by index | gate | claude-sonnet-a |
+| `p27-guide-shot-rules` | The guide test checks every picture: a see after a change, no open menu, no twin by index | merging | claude-sonnet-a |
 
 ## Recent merges
 
@@ -69,15 +69,15 @@ Updated 2026-12-12 12:00 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | gate | 1729 |
+| bonsai-a | bonsai2-27b | gate | 1730 |
 | bonsai-b | bonsai2-27b | idle | 1646 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | gate | 245 |
+| claude-sonnet-a | sonnet | idle | 246 |
 | claude-sonnet-b | sonnet | idle | 247 |
 | claude-sonnet-c | sonnet | idle | 172 |
 | claude-sonnet-d | sonnet | idle | 187 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1762 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1764 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 165 |
 | mai-flash-b | mai-code-1.1-flash | idle | 123 |
