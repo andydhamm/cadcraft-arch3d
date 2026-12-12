@@ -228,8 +228,10 @@ fn handles_are_empty_when_nothing_is_selected() -> Result<(), String> {
     let handles = &r[n]["reply"]["handles"];
     assert!(handles.is_array(), "handles must be an array: {handles}");
     assert!(handles.as_array().unwrap().is_empty(), "no handles when nothing is selected: {handles}");
-    assert!(r[n]["reply"]["drag"].is_null(), "no drag armed: {r[n][\"reply\"][\"drag\"]}");
-    assert!(r[n]["reply"]["lastDrag"].is_null(), "no last drag yet: {r[n][\"reply\"][\"lastDrag\"]}");
+    let drag = &r[n]["reply"]["drag"];
+    assert!(drag.is_null(), "no drag armed: {drag}");
+    let last_drag = &r[n]["reply"]["lastDrag"];
+    assert!(last_drag.is_null(), "no last drag yet: {last_drag}");
     Ok(())
 }
 
@@ -253,7 +255,8 @@ fn escape_after_completed_drag_keeps_last_drag_record() -> Result<(), String> {
     assert_eq!(last["id"], "o0", "lastDrag must be the door: {last}");
     assert_eq!(last["committed"], true, "lastDrag must be committed: {last}");
     assert!(last["refused"].is_null(), "lastDrag must not carry a refusal: {last}");
-    assert!(after["drag"].is_null(), "no active drag after Escape: {after[\"drag\"]}");
+    let drag = &after["drag"];
+    assert!(drag.is_null(), "no active drag after Escape: {drag}");
     Ok(())
 }
 
@@ -268,9 +271,12 @@ fn a_press_on_empty_space_does_not_arm_a_drag() -> Result<(), String> {
     steps.push(inspect());
     let r = replay(steps)?;
     let after = &r[n + 1]["reply"];
-    assert!(after["drag"].is_null(), "no drag armed over empty space: {after[\"drag\"]}");
-    assert!(after["lastDrag"].is_null(), "no last drag: {after[\"lastDrag\"]}");
-    assert_eq!(selected(&r[n + 1]), 0, "no selection in empty space: {r[n + 1][\"reply\"][\"session\"][\"selection\"]}");
+    let drag = &after["drag"];
+    assert!(drag.is_null(), "no drag armed over empty space: {drag}");
+    let last_drag = &after["lastDrag"];
+    assert!(last_drag.is_null(), "no last drag: {last_drag}");
+    let selection = &r[n + 1]["reply"]["session"]["selection"];
+    assert_eq!(selected(&r[n + 1]), 0, "no selection in empty space: {selection}");
     Ok(())
 }
 
