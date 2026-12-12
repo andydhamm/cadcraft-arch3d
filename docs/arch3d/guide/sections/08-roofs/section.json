@@ -14,6 +14,7 @@
     {"label": "Roof Automatic", "say": "In the Roof and Ceilings group, click **Roof Automatic**. It builds a hip roof over the house at once."},
     {"run": "arch.inspect", "params": {"roofs": true}},
     {"expect": {"at": "/reply/roofs", "len": 1}},
+    {"see": "r0"},
     {"shot": "roof-auto", "caption": "The automatic hip roof appears in the 3D view."},
     {"label": "Roof Automatic", "say": "Click **Roof Automatic** again to change the roof it built."},
     {"inspect": true},
@@ -31,6 +32,7 @@
     {"expect": {"at": "/reply/session/running", "exists": false}},
     {"run": "arch.inspect", "params": {"roofs": true}},
     {"expect": {"at": "/reply/roofs", "len": 1}},
+    {"see": "r0"},
     {"shot": "roof-changed", "caption": "The roof with the new pitch and overhang."},
     {"label": "Roof Plane", "say": "In the Roof and Ceilings group, click **Roof Plane**."},
     {"inspect": true},
@@ -43,6 +45,7 @@
     {"expect": {"at": "/reply/session/running", "exists": false}},
     {"run": "arch.inspect", "params": {"roofs": true}},
     {"expect": {"at": "/reply/roofs", "len": 2}},
+    {"see": "r1"},
     {"shot": "roof-plane", "caption": "The house with the automatic roof and one hand-placed roof plane."}
   ]
 }

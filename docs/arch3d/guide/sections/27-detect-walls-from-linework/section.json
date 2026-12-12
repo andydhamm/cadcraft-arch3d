@@ -31,6 +31,7 @@
     {"expect": {"at": "/reply/openings", "minLen": 1}},
     {"plan": [12, 2.6], "say": "Click inside the outlined room in the plan to see the new walls around it."},
     {"plan": [12, 0.6], "say": "Click the door gap in the south wall to look at where the opening sits."},
+    {"see": "o0", "in": "plan"},
     {"shot": "detected-walls", "caption": "The room outline now holds walls beside the house."}
   ]
 }

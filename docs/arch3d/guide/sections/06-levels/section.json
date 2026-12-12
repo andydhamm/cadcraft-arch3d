@@ -22,6 +22,7 @@
     {"keyword": "Level 2", "say": "In the command line, click **Level 2** to show the second level."},
     {"run": "arch.inspect", "params": {"plan": true}},
     {"expect": {"at": "/reply/plan/level", "equals": 1}},
+    {"see": "w0"},
     {"shot": "level-one-empty", "caption": "The second level, empty, ready for its walls."},
     {"label": "Wall", "say": "Click the **Wall** tool to draw the second-floor walls."},
     {"inspect": true},

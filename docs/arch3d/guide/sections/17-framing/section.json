@@ -33,6 +33,7 @@
     {"key": "Enter", "say": "Press **Enter** to build the default stem foundation under the exterior walls."},
     {"run": "arch.inspect", "params": {"foundations": true}},
     {"expect": {"at": "/reply/foundations", "minLen": 1}},
+    {"see": "fd0"},
     {"shot": "foundation", "caption": "The stem foundation under the house walls in the 3D view."}
   ]
 }

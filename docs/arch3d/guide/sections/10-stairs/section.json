@@ -20,6 +20,7 @@
     {"plan": [9, 8], "say": "Click inside the house, near the west wall, where the bottom step goes. This is the start of the stair."},
     {"plan": [14, 8], "say": "Click again toward the east wall to show where the stair should run."},
     {"key": "Enter", "say": "Press **Enter** to build the stair with its default width, from the ground floor up to the second level."},
+    {"see": "s0", "in": "plan"},
     {"shot": "stair-drawn", "caption": "The stair drawn in the plan with its treads and the UP arrow."},
     {"run": "arch.inspect", "params": {"stairs": true}},
     {"expect": {"at": "/reply/stairs", "len": 1}},

@@ -11,7 +11,7 @@
     {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
     {"run": "roomdetect", "params": {}, "setup": true},
     {"shot": "empty-house", "caption": "The empty house, ready for furniture."},
-    {"label": "Library", "index": 0, "say": "On the right, click the **Library** tab."},
+    {"label": "Library", "in": "Library", "say": "On the right, click the **Library** tab."},
     {"label": "Furniture", "say": "Click the **Furniture** category tile."},
     {"shot": "library-furniture", "caption": "The Library showing the Furniture category."},
     {"label": "Bed 200x90", "say": "Click the **Bed 200x90** item tile to pick the bed up."},
@@ -39,6 +39,7 @@
     {"run": "arch.inspect", "params": {"furnishings": true}},
     {"expect": {"at": "/reply/furnishings", "len": 2}},
     {"expect": {"at": "/reply/furnishings/1/at/0", "min": 14}},
+    {"see": "f1"},
     {"shot": "chair-moved", "caption": "The chair after the move."}
   ],
   "notes": "Library tiles start library.place (session running equals library.place) and plan clicks place the item. A click selects a furnishing and the Move tool moves it. Rotation was not tried separately. After the bed is placed, the Chair and Dining chair tiles did not arm placement (session running stayed null) while Arm chair did, so the section uses Arm chair; the first pick after a placement needs an Escape."

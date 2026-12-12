@@ -19,6 +19,7 @@
     {"key": "Escape"},
     {"run": "arch.inspect", "params": {"walls": true}},
     {"expect": {"at": "/reply/walls", "len": 5}},
+    {"see": "w4", "in": "plan"},
     {"shot": "first-partition", "caption": "One interior wall divides the house into two rooms."},
     {"label": "Wall", "say": "Click **Wall** again to draw another partition."},
     {"inspect": true},
@@ -29,6 +30,7 @@
     {"key": "Escape"},
     {"run": "arch.inspect", "params": {"walls": true}},
     {"expect": {"at": "/reply/walls", "len": 6}},
+    {"see": "w5", "in": "plan"},
     {"shot": "t-junction", "caption": "A second partition meets the first in a T-junction."},
     {"label": "Split Wall", "say": "In the Walls group, click **Split Wall** to cut the first partition and make part of it a half-height pony wall."},
     {"label": "Height", "say": "Click **Height** in the command line to say how tall the pony wall will be."},
@@ -40,6 +42,7 @@
     {"run": "arch.inspect", "params": {"walls": true}},
     {"expect": {"at": "/reply/walls", "len": 7}},
     {"expect": {"at": "/reply/walls/6/split/height", "equals": 1.2}},
+    {"see": "w6", "in": "plan"},
     {"shot": "split-wall", "caption": "The partition is cut in two; its back part is now a half-height pony wall."}
   ],
   "notes": "Split Wall cuts the wall at the clicked point; the Height keyword makes the part toward the wall's end a pony wall."

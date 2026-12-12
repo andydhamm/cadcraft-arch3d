@@ -21,7 +21,7 @@
     {"plan": [17.5, 13], "say": "Click to the right of the house, where the table goes."},
     {"key": "Enter", "say": "Press Enter to place the door schedule."},
     {"label": "Schedule", "say": "Click **Schedule** again."},
-    {"label": "Window", "index": 1, "say": "Click **Window** in the command line to choose a window schedule."},
+    {"label": "Window", "in": "Drawing", "say": "Click **Window** in the command line to choose a window schedule."},
     {"plan": [17.5, 8], "say": "Click below the door schedule."},
     {"key": "Enter", "say": "Press Enter to place the window schedule."},
     {"run": "arch.inspect", "params": {"schedules": true}},
@@ -30,7 +30,7 @@
     {"expect": {"at": "/reply/schedules/1/rows", "len": 2}},
     {"shot": "schedules", "caption": "A door schedule and a window schedule placed beside the house."},
     {"scroll": [128, 300], "lines": 30, "say": "Scroll the tool set back up to the Doors and Windows group."},
-    {"label": "Window", "index": 1, "say": "In the Doors and Windows group, click **Window**."},
+    {"label": "Window", "in": "Tool Sets", "say": "In the Doors and Windows group, click **Window**."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "equals": "window"}},
     {"plan": [12, 13], "say": "Click the back wall to choose it."},
@@ -41,6 +41,7 @@
     {"expect": {"at": "/reply/openings", "len": 5}},
     {"expect": {"at": "/reply/schedules/1/rows", "len": 2}},
     {"expect": {"at": "/reply/schedules/1/rows/0/count", "equals": 3}},
+    {"see": "o4", "in": "plan"},
     {"shot": "window-added", "caption": "The new window is in the plan and its row is in the window schedule."}
   ],
   "notes": "The new window has the default size, so it joins the first window group (W01 count 2 to 3) instead of adding a row; a different-size window would add a row."

@@ -71,7 +71,7 @@
     {"run": "arch.inspect", "params": {"soffits": true}},
     {"expect": {"at": "/reply/soffits", "len": 1}},
     {"scroll": [128, 600], "lines": -30, "say": "The first camera looks away from the front wall, so place a second one. Scroll the tool set down to the Views and Sheets group again."},
-    {"label": "Camera", "index": 1, "say": "Click **Camera** in the Views and Sheets group (the second **Camera** in the window: the first is the 3D panel's camera picker)."},
+    {"label": "Camera", "in": "Tool Sets","say": "Click **Camera** in the Views and Sheets group (the second **Camera** in the window: the first is the 3D panel's camera picker)."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "equals": "camera"}},
     {"keyword": "Height", "say": "Click **Height** in the command line to set how high the camera's eye is."},

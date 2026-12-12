@@ -314,6 +314,180 @@ fn expect_break(expect: &Value, result: &Value) -> Option<String> {
     (tests == 0).then(|| "expect has no test".to_owned())
 }
 
+/// Every list `arch.inspect` can give, by the flag that asks for it (what the snapshots at the shots read).
+const INSPECT_FLAGS: [&str; 26] = [
+    "walls",
+    "openings",
+    "rooms",
+    "roofs",
+    "stairs",
+    "railings",
+    "views",
+    "levels",
+    "cameras",
+    "cabinets",
+    "fixtures",
+    "furnishings",
+    "surfaces",
+    "trays",
+    "soffits",
+    "countertops",
+    "backsplashes",
+    "autoDims",
+    "decks",
+    "dimensions",
+    "foundations",
+    "lights",
+    "moldingLines",
+    "planViews",
+    "moldings",
+    "plan",
+];
+/// Lists whose changes are settings, not placed objects: any see will do.
+const SOFT_LISTS: [&str; 4] = ["cameras", "levels", "planViews", "autoDims"];
+/// Lists of views and sheets: a change needs an expect on `/reply/layout`.
+const LAYOUT_LISTS: [&str; 2] = ["views", "sheets"];
+
+/// What the model and the screen held at one point: the `arch.inspect` rows that carry an `id`, the lists
+/// with rows that do not, the plan level, and the open menu.
+#[derive(Default, Clone)]
+struct Snapshot {
+    rows: std::collections::BTreeMap<(String, String), Value>,
+    loose: std::collections::BTreeMap<String, Value>,
+    plan_level: Value,
+    popup: Value,
+}
+
+/// The snapshot of an `arch.inspect` reply with every list and a `ui.inspect` reply.
+fn snapshot_of(arch: &Value, ui: &Value) -> Snapshot {
+    let mut snap = Snapshot {
+        plan_level: ui.pointer("/workspaceView/planLevel").cloned().unwrap_or_default(),
+        popup: ui["popup"].clone(),
+        ..Snapshot::default()
+    };
+    for (list, rows) in arch.as_object().into_iter().flatten() {
+        let Some(rows) = rows.as_array() else { continue };
+        let mut anonymous = false;
+        for row in rows {
+            match row.get("id").and_then(|id| id.as_str().map(str::to_owned).or_else(|| id.as_u64().map(|n| n.to_string()))) {
+                Some(id) => {
+                    snap.rows.insert((list.clone(), id), row.clone());
+                }
+                None => anonymous = true,
+            }
+        }
+        if anonymous {
+            snap.loose.insert(list.clone(), Value::Array(rows.clone()));
+        }
+    }
+    snap
+}
+
+/// What changed from `prev` to `cur`: placed object ids, view or sheet ids and names, and whether a setting changed.
+#[derive(Default)]
+struct Changes {
+    placed: Vec<String>,
+    layout: Vec<String>,
+    soft: bool,
+}
+
+fn changes_between(prev: &Snapshot, cur: &Snapshot) -> Changes {
+    let mut out = Changes::default();
+    // With no drawing open before, opening one is no edit to show.
+    if prev.rows.is_empty() && prev.loose.is_empty() && prev.plan_level.is_null() {
+        return out;
+    }
+    for ((list, id), row) in &cur.rows {
+        if prev.rows.get(&(list.clone(), id.clone())) == Some(row) {
+            continue;
+        }
+        if LAYOUT_LISTS.contains(&list.as_str()) {
+            out.layout.push(id.clone());
+            out.layout.extend(row.get("name").and_then(Value::as_str).map(str::to_owned));
+        } else if SOFT_LISTS.contains(&list.as_str()) {
+            out.soft = true;
+        } else {
+            out.placed.push(id.clone());
+        }
+    }
+    // A plan level that was not there yet (no drawing open) is not a change of level.
+    let level_moved = !prev.plan_level.is_null() && !cur.plan_level.is_null() && cur.plan_level != prev.plan_level;
+    out.soft |= cur.loose.iter().any(|(k, v)| prev.loose.get(k) != Some(v)) || level_moved;
+    out
+}
+
+/// Whether the step `i` reads `ui.inspect`.
+fn is_ui_inspect(step: &Value) -> bool {
+    step.get("inspect").is_some() || ["run", "control"].iter().any(|k| step.get(k).and_then(Value::as_str) == Some("ui.inspect"))
+}
+
+/// The problems of the shots of `steps`: `shots` holds each shot's step index and its snapshot; `baseline` is the
+/// state after the setup steps. Rule a (a see after a change) and rule b (no open menu).
+fn shot_breaks(steps: &[Value], baseline: &Snapshot, shots: &[(usize, Snapshot)]) -> Vec<String> {
+    let mut out = Vec::new();
+    let (mut prev, mut from) = (baseline, 0);
+    for (si, snap) in shots {
+        let name = text_of(&steps[*si], "shot");
+        let popup = snap.popup.as_str().map(str::to_owned).or_else(|| (!snap.popup.is_null()).then(|| snap.popup.to_string()));
+        if let Some(popup) = popup.filter(|_| matches!(steps[*si].get("menu"), None | Some(Value::Null | Value::Bool(false)))) {
+            out.push(format!("step {si}: the shot {name:?} is taken while the menu {popup:?} is open; close it, or say \"menu\": true on the shot"));
+        }
+        let between = &steps[from.min(*si)..*si];
+        let changed = changes_between(prev, snap);
+        let sees: Vec<&Value> = between.iter().filter(|s| s.get("see").is_some()).collect();
+        if !changed.placed.is_empty() {
+            let named = sees.iter().any(|s| {
+                let target = s["see"].as_str().unwrap_or_default();
+                target.split('/').any(|part| changed.placed.iter().any(|id| id == part))
+            });
+            if !named {
+                out.push(format!(
+                    "step {si}: the shot {name:?} follows a change to {} and no see step since the previous shot names one of them; add a see of it",
+                    changed.placed.join(", ")
+                ));
+            }
+        }
+        if !changed.layout.is_empty() {
+            let named = between.iter().enumerate().any(|(k, s)| {
+                let Some(expect) = s.get("expect").and_then(Value::as_object) else { return false };
+                let target = between[..k].iter().rev().find(|t| t.get("expect").is_none());
+                let wants = expect.iter().filter(|(key, _)| key.as_str() != "at").map(|(_, v)| v.to_string()).collect::<String>();
+                expect.get("at").and_then(Value::as_str).is_some_and(|at| at.starts_with("/reply/layout"))
+                    && target.is_some_and(is_ui_inspect)
+                    && changed.layout.iter().any(|x| wants.contains(&format!("{x:?}")))
+            });
+            if !named {
+                out.push(format!(
+                    "step {si}: the shot {name:?} follows a new or changed view or sheet ({}); add a see or an expect on /reply/layout (a ui.inspect reply) that names it",
+                    changed.layout.join(", ")
+                ));
+            }
+        }
+        if changed.placed.is_empty() && changed.layout.is_empty() && changed.soft && sees.is_empty() {
+            out.push(format!("step {si}: the shot {name:?} follows a change to the settings and no see step since the previous shot"));
+        }
+        (prev, from) = (snap, *si + 1);
+    }
+    out
+}
+
+/// Rule c: why the label step `i` with answer `result` needs an `in`, or None.
+fn twin_label_break(i: usize, step: &Value, result: &Value) -> Option<String> {
+    if step.get("label").is_none() || step.get("in").is_some() {
+        return None;
+    }
+    let mut panels: Vec<&str> = Vec::new();
+    for p in result["reply"]["matches"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        if !panels.contains(&p) {
+            panels.push(p);
+        }
+    }
+    (panels.len() > 1).then(|| {
+        let (last, rest) = panels.split_last().map_or(("", &[][..]), |(l, r)| (*l, r));
+        format!("step {i}: {:?} matches widgets in {} and {last}: name the panel with \"in\"", text_of(step, "label"), rest.join(", "))
+    })
+}
+
 /// Replays `section`; the breaks: a step the app refused, or an expectation that does not hold.
 /// With `out`, renders and writes the shots and `result.json` there.
 fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
@@ -322,6 +496,18 @@ fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
     // What the runner replays, each with its index in the section; a shot only when rendering.
     // Before each `text` step goes a hidden step, with no index, that reads the prompt it answers.
     let mut sent: Vec<(Option<usize>, Value)> = Vec::new();
+    // The places in `sent` of the hidden snapshot pairs (arch.inspect, ui.inspect) and the shot each precedes.
+    let mut snaps: Vec<(usize, Option<usize>)> = Vec::new();
+    let snap_pair = |sent: &mut Vec<(Option<usize>, Value)>, snaps: &mut Vec<(usize, Option<usize>)>, shot: Option<usize>| {
+        let flags: serde_json::Map<String, Value> = INSPECT_FLAGS.iter().map(|f| ((*f).to_owned(), json!(true))).collect();
+        snaps.push((sent.len(), shot));
+        sent.push((None, json!({"run": "arch.inspect", "params": flags})));
+        sent.push((None, json!({"inspect": true})));
+    };
+    let last_setup = steps.iter().rposition(|s| s.get("setup") == Some(&Value::Bool(true)));
+    if last_setup.is_none() {
+        snap_pair(&mut sent, &mut snaps, None);
+    }
     // Each expect with the place in `sent` of the step it checks.
     let mut expects: Vec<(usize, Option<usize>)> = Vec::new();
     let mut last = None;
@@ -329,6 +515,7 @@ fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
         match kind_of(step) {
             Ok("expect") => expects.push((i, last)),
             Ok("shot") => {
+                snap_pair(&mut sent, &mut snaps, Some(i));
                 if out.is_some() {
                     let mut shot = step.clone();
                     shot["shot"] = json!(format!("{}.png", text_of(step, "shot")));
@@ -343,6 +530,9 @@ fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
                 sent.push((Some(i), step.clone()));
             }
             Err(_) => {}
+        }
+        if last_setup == Some(i) {
+            snap_pair(&mut sent, &mut snaps, None);
         }
     }
     let mut script = json!({"size": [1600, 900], "render": out.is_some(), "steps": sent.iter().map(|(_, s)| s.clone()).collect::<Vec<_>>()});
@@ -367,7 +557,10 @@ fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
     let mut breaks = Vec::new();
     // The last hidden step's reply: the prompt the next `text` step answers.
     let mut prompt = None;
-    for ((i, step), res) in sent.iter().zip(&results) {
+    for (at, ((i, step), res)) in sent.iter().zip(&results).enumerate() {
+        if snaps.iter().any(|(p, _)| at == *p || at == *p + 1) {
+            continue;
+        }
         let Some(i) = i else {
             prompt = res.get("reply");
             continue;
@@ -378,7 +571,31 @@ fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
         if let Some(state) = prompt.take() {
             breaks.extend(typed_at_prompt(*i, text_of(step, "text"), state));
         }
+        breaks.extend(twin_label_break(*i, step, res));
     }
+    let mut baseline = Snapshot::default();
+    let mut shots = Vec::new();
+    for (at, shot) in snaps {
+        let (arch, ui) = (results.get(at), results.get(at + 1));
+        // With no drawing open there is no model to list: an empty one.
+        let no_drawing = arch.is_some_and(|r| r["error"].as_str().is_some_and(|e| e.contains("no drawing open")));
+        let arch = if no_drawing { Some(&Value::Null) } else { arch.filter(|r| r["ok"] == true).map(|r| &r["reply"]) };
+        let (Some(arch), Some(ui)) = (arch, ui.filter(|r| r["ok"] == true)) else {
+            breaks.push(format!(
+                "the snapshot before {} did not read the model and the screen: {} / {}",
+                shot.map_or("the first step".to_owned(), |i| format!("step {i}")),
+                results.get(at).map_or(Value::Null, |r| r["error"].clone()),
+                results.get(at + 1).map_or(Value::Null, |r| r["error"].clone())
+            ));
+            continue;
+        };
+        let snap = snapshot_of(arch, &ui["reply"]);
+        match shot {
+            Some(i) => shots.push((i, snap)),
+            None => baseline = snap,
+        }
+    }
+    breaks.extend(shot_breaks(steps, &baseline, &shots));
     for (i, target) in expects {
         let Some(res) = target.and_then(|t| results.get(t)) else {
             continue;
@@ -502,6 +719,127 @@ fn sound_with_see_keyword() -> Value {
 #[test]
 fn a_sound_section_breaks_no_rule() {
     assert_eq!(rule_breaks(&sound()), Vec::<String>::new());
+}
+
+/// A snapshot from an `arch.inspect` reply and the open menu (null for none).
+fn snap(arch: Value, popup: Value) -> Snapshot {
+    snapshot_of(&arch, &json!({"popup": popup, "workspaceView": {"planLevel": 0}}))
+}
+
+fn one_wall() -> Snapshot {
+    snap(json!({"walls": [{"id": "w0", "length": 8.0}]}), Value::Null)
+}
+
+fn two_walls() -> Snapshot {
+    snap(json!({"walls": [{"id": "w0", "length": 8.0}, {"id": "w1", "length": 5.0}]}), Value::Null)
+}
+
+fn shot_steps(before: Vec<Value>) -> Vec<Value> {
+    let mut steps = before;
+    steps.push(json!({"shot": "one", "caption": "The picture after the change."}));
+    steps
+}
+
+fn breaks_at_last_shot(steps: &[Value], baseline: &Snapshot, snap: Snapshot) -> Vec<String> {
+    shot_breaks(steps, baseline, &[(steps.len() - 1, snap)])
+}
+
+#[test]
+fn a_shot_after_a_change_needs_a_see() {
+    let steps = shot_steps(vec![json!({"key": "Escape"})]);
+    let problems = breaks_at_last_shot(&steps, &one_wall(), two_walls());
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("see"), "{problems:?}");
+    let steps = shot_steps(vec![json!({"key": "Escape"}), json!({"see": "w1"})]);
+    assert_eq!(breaks_at_last_shot(&steps, &one_wall(), two_walls()), Vec::<String>::new());
+    let steps = shot_steps(vec![json!({"see": "w1", "in": "plan"})]);
+    assert_eq!(breaks_at_last_shot(&steps, &one_wall(), two_walls()), Vec::<String>::new());
+}
+
+#[test]
+fn a_see_on_an_unchanged_object_does_not_count() {
+    let steps = shot_steps(vec![json!({"see": "w0"})]);
+    assert_eq!(breaks_at_last_shot(&steps, &one_wall(), two_walls()).len(), 1);
+    let steps = shot_steps(vec![json!({"see": "wall/w1/left"})]);
+    assert_eq!(breaks_at_last_shot(&steps, &one_wall(), two_walls()), Vec::<String>::new());
+    // A see before the previous shot does not count either.
+    let steps =
+        vec![json!({"see": "w1"}), json!({"shot": "one", "caption": "The first picture."}), json!({"shot": "two", "caption": "The second picture."})];
+    let shots = [(1, two_walls()), (2, snap(json!({"walls": [{"id": "w0", "length": 9.0}, {"id": "w1", "length": 5.0}]}), Value::Null))];
+    let problems = shot_breaks(&steps, &one_wall(), &shots);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].starts_with("step 2:"), "{problems:?}");
+}
+
+#[test]
+fn a_change_to_settings_needs_any_see() {
+    let before = snap(json!({"walls": [{"id": "w0"}], "cameras": [{"id": "c0", "height": 1.6}]}), Value::Null);
+    let after = snap(json!({"walls": [{"id": "w0"}], "cameras": [{"id": "c0", "height": 2.4}]}), Value::Null);
+    let steps = shot_steps(vec![json!({"key": "Escape"})]);
+    let problems = breaks_at_last_shot(&steps, &before, after.clone());
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("see"), "{problems:?}");
+    let steps = shot_steps(vec![json!({"see": "w0"})]);
+    assert_eq!(breaks_at_last_shot(&steps, &before, after), Vec::<String>::new());
+    // Rows without an id (automatic dimensions) are a setting change as well.
+    let dims = snap(json!({"autoDims": [{"text": "8.00"}]}), Value::Null);
+    let steps = shot_steps(vec![json!({"key": "Escape"})]);
+    assert_eq!(breaks_at_last_shot(&steps, &snap(json!({"autoDims": []}), Value::Null), dims).len(), 1);
+}
+
+#[test]
+fn a_new_view_needs_the_layout_expect() {
+    let before = snap(json!({"views": []}), Value::Null);
+    let after = snap(json!({"views": [{"id": "v0", "name": "North"}]}), Value::Null);
+    let steps = shot_steps(vec![json!({"see": "v0"})]);
+    let problems = breaks_at_last_shot(&steps, &before, after.clone());
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("see") && problems[0].contains("/reply/layout"), "{problems:?}");
+    let named = shot_steps(vec![json!({"inspect": true}), json!({"expect": {"at": "/reply/layout/views", "contains": "v0"}})]);
+    assert_eq!(breaks_at_last_shot(&named, &before, after.clone()), Vec::<String>::new());
+    // An expect on something else, or on a reply that is not ui.inspect, does not name the view.
+    let elsewhere = shot_steps(vec![json!({"inspect": true}), json!({"expect": {"at": "/reply/popup", "equals": "v0"}})]);
+    assert_eq!(breaks_at_last_shot(&elsewhere, &before, after.clone()).len(), 1);
+    let other = shot_steps(vec![json!({"run": "arch.inspect"}), json!({"expect": {"at": "/reply/layout/views", "contains": "v0"}})]);
+    assert_eq!(breaks_at_last_shot(&other, &before, after).len(), 1);
+}
+
+#[test]
+fn a_shot_with_a_menu_open_is_refused() {
+    let steps = shot_steps(vec![json!({"key": "Escape"})]);
+    let open = snap(json!({"walls": [{"id": "w0", "length": 8.0}]}), json!("File"));
+    let problems = breaks_at_last_shot(&steps, &one_wall(), open);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("menu") && problems[0].contains("is open"), "{problems:?}");
+}
+
+#[test]
+fn a_shot_that_shows_a_menu_may_say_so() {
+    let mut steps = shot_steps(vec![json!({"key": "Escape"})]);
+    let open = snap(json!({"walls": [{"id": "w0", "length": 8.0}]}), json!("File"));
+    steps[1]["menu"] = json!(true);
+    assert_eq!(breaks_at_last_shot(&steps, &one_wall(), open), Vec::<String>::new());
+}
+
+#[test]
+fn the_first_shot_after_setup_needs_no_see() {
+    let steps = vec![json!({"run": "wall", "setup": true}), json!({"shot": "start", "caption": "The house before the work."})];
+    assert_eq!(shot_breaks(&steps, &two_walls(), &[(1, two_walls())]), Vec::<String>::new());
+    // Compared with the state after setup, a change before the first shot still needs its see.
+    assert_eq!(shot_breaks(&steps, &one_wall(), &[(1, two_walls())]).len(), 1);
+}
+
+#[test]
+fn a_twin_label_by_index_across_panels_is_refused() {
+    let step = json!({"label": "Architecture", "index": 1, "say": "Click **Architecture**."});
+    let across = json!({"ok": true, "reply": {"matches": ["menu", "Tool Sets"]}});
+    let why = twin_label_break(3, &step, &across).unwrap_or_default();
+    assert!(why.contains("\"in\"") && why.contains("menu") && why.contains("Tool Sets"), "{why}");
+    let named = json!({"label": "Architecture", "in": "menu", "say": "Click **Architecture**."});
+    assert_eq!(twin_label_break(3, &named, &across), None);
+    let same = json!({"ok": true, "reply": {"matches": ["Tool Sets", "Tool Sets"]}});
+    assert_eq!(twin_label_break(3, &step, &same), None);
+    assert_eq!(twin_label_break(3, &step, &json!({"ok": false, "error": "not visible"})), None);
 }
 
 #[test]
