@@ -31,7 +31,7 @@
     {"key": "Enter", "say": "Press Enter to make the south elevation, the view of the front of the house."},
     {"run": "arch.inspect", "params": {"views": true}},
     {"expect": {"at": "/reply/views", "len": 1}},
-    {"run": "project.info", "say": "Run the **Project Information** command to set the project details for the title block."},
+    {"run": "project.info", "say": "Run the **Project Information** command to set the project details for the title block.", "gap": "Project Information is not a tool in the tool set; it is reached from the Architecture menu."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "equals": "project.info"}},
     {"text": "Square House", "say": "Type the name of the project."},
