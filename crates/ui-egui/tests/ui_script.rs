@@ -769,3 +769,65 @@ fn a_keyword_step_by_number_clicks_that_keyword() {
     assert_eq!(step["reply"]["keyword"], "Wall", "{step}");
     assert_eq!(after["accept"]["point"], true, "{after}");
 }
+
+/// A label with no widget anywhere in the window is refused with "not visible"
+/// in the error, not the old "no widget is labelled" wording.
+#[test]
+fn a_label_with_no_matching_widget_says_not_visible() {
+    let script = json!({"steps": [{"label": "TotallyNonesuchWidget12345"}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    let error = step["error"].as_str().unwrap_or_default();
+    assert!(error.contains("not visible"), "the refusal says not visible: {error}");
+    assert!(error.contains("TotallyNonesuchWidget12345"), "the refusal names the label: {error}");
+}
+
+/// An empty label is hostile input: it must be refused, never click something.
+#[test]
+fn a_label_with_empty_text_is_refused() {
+    let script = json!({"steps": [{"label": ""}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    let error = step["error"].as_str().unwrap_or_default();
+    assert!(error.contains("not visible"), "an empty label is a refusal, not a click: {error}");
+}
+
+/// "Architecture" is labelled twice: in the menu bar and in the Tool Sets tab.
+/// A `"in": "Tool Sets"` picks the tab copy and reports that panel in "in".
+#[test]
+fn a_match_in_two_panels_with_in_selects_the_right_one() {
+    let script = json!({"steps": [{"label": "Architecture", "in": "Tool Sets"}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], true, "{step}");
+    assert_eq!(step["reply"]["in"], "Tool Sets", "clicked the Tool Sets copy: {step}");
+    assert!(step["reply"]["matches"].as_array().is_some_and(|m| m.len() >= 2), "both twins are visible: {step}");
+}
+
+/// `"in": "Properties"` names a panel that holds no "Architecture": the step is
+/// refused and neither twin is clicked.
+#[test]
+fn a_match_with_in_pointing_to_wrong_panel_is_refused() {
+    let script = json!({"steps": [{"label": "Architecture", "in": "Properties"}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    let error = step["error"].as_str().unwrap_or_default();
+    assert!(error.contains("not visible"), "the refusal says not visible: {error}");
+    assert!(error.contains("Properties"), "the refusal names the requested panel: {error}");
+}
+
+/// A bare "index" beyond the visible matches is refused, naming the count, so
+/// it can never click a twin it wasn't asked to.
+#[test]
+fn an_index_out_of_range_among_visible_matches_is_refused() {
+    let script = json!({"steps": [{"label": "Architecture", "index": 99}]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    let error = step["error"].as_str().unwrap_or_default();
+    assert!(error.contains("index"), "the refusal mentions the index: {error}");
+    assert!(error.contains("visible"), "the refusal names the visible count: {error}");
+}

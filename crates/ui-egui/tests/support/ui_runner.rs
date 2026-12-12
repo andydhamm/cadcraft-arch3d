@@ -197,7 +197,7 @@ fn label(h: &mut App, text: &str, index: Option<usize>, in_panel: Option<&str>, 
     let node_rects: Vec<egui::Rect> = nodes.iter().map(|n| n.rect()).collect();
     drop(nodes);
     if node_rects.is_empty() {
-        return Err(format!("no widget is labelled {text:?}"));
+        return Err(format!("{text:?} is not visible: no widget with that label exists"));
     }
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(size[0], size[1]));
     // A node counts only if its centre is inside the window and inside a visible panel.
