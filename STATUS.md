@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-12 20:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 20:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 29: Phase 29**
 
@@ -68,17 +68,17 @@ none yet
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | idle | 1742 |
-| bonsai-b | bonsai2-27b | agent | 1655 |
+| bonsai-b | bonsai2-27b | idle | 1656 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 246 |
 | claude-sonnet-b | sonnet | idle | 251 |
 | claude-sonnet-c | sonnet | idle | 175 |
 | claude-sonnet-d | sonnet | idle | 188 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1815 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1818 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 166 |
 | mai-flash-b | mai-code-1.1-flash | idle | 123 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 205 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1519 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 940 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 941 |
