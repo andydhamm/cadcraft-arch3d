@@ -434,11 +434,15 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
     let wall_type = if wall_type.eq_ignore_ascii_case("glass") { "Glass".to_string() } else { wall_type };
     let wall_type_lower = wall_type.to_ascii_lowercase();
 
-    // Level: from param, or the first level in the model when absent
-    let level_idx = match &level_ref {
+    // Level: from param, or the first level in the model when absent.
+    // Keep the actual level index (`Level.index`), not the vector position in
+    // `levels`, because the list can include a default "ground" entry and a
+    // user-added level with the same 0-based slot index regime.
+    let level_pos = match &level_ref {
         Some(r) => resolve_level(&d_read.arch.levels, r).ok_or_else(|| bad("wall", format!("unknown level `{r}`")))?,
         None => 0,
     };
+    let base_level_idx = d_read.arch.levels.get(level_pos).map(|l| l.index).unwrap_or(0);
 
     // Height: `topLevel` derives it (and refuses a given height); otherwise
     // explicit, or the level's derived floor-to-floor (ceiling + structure)
@@ -449,7 +453,7 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad("wall", "`height` cannot be given with `topLevel`"));
         }
         let t = resolve_level(&d_read.arch.levels, r).ok_or_else(|| bad("wall", format!("unknown level `{r}`")))?;
-        let base_elev = d_read.arch.levels.get(level_idx).map(|l| l.elevation).ok_or_else(|| bad("wall", "no base level"))?;
+        let base_elev = d_read.arch.levels.get(level_pos).map(|l| l.elevation).ok_or_else(|| bad("wall", "no base level"))?;
         let top = d_read.arch.levels.get(t).ok_or_else(|| bad("wall", format!("unknown level `{r}`")))?;
         if !(top.elevation > base_elev) {
             return Err(bad("wall", "`topLevel` must be above the base level"));
@@ -461,7 +465,7 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
     } else if wall_type_lower == "glass" {
         cadcraft_doc::arch::GLASS_WALL_HEIGHT
     } else {
-        d_read.arch.levels.get(level_idx).map(|l| l.ceiling_height + l.structure).unwrap_or(super::DEFAULT_WALL_HEIGHT)
+        d_read.arch.levels.get(level_pos).map(|l| l.ceiling_height + l.structure).unwrap_or(super::DEFAULT_WALL_HEIGHT)
     };
     if top_level.is_some() {
         if !height.is_finite() || height <= 0.0 {
@@ -516,7 +520,6 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     // --- Build wall objects ---
-    let base_level_idx = level_idx as u32;
     let raw_layers = if wall_type.eq_ignore_ascii_case("Glass") { vec![("glass".to_string(), thickness)] } else { super::wall_layers(exterior) };
     let layers = if thickness == 0.0 {
         // Divider with zero thickness: no bands.
