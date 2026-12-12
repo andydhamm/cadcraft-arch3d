@@ -40,13 +40,13 @@
     {"expect": {"at": "/reply/walls/5/level", "equals": 1}},
     {"expect": {"at": "/reply/walls/6/level", "equals": 1}},
     {"expect": {"at": "/reply/walls/7/level", "equals": 1}},
-    {"see": {"see": "w4", "in": "plan"}},
+    {"see": {"target": "w4", "in": "plan"}},
     {"shot": "level-one-walls", "caption": "The second-floor walls, drawn over the ground floor's footprint."},
     {"label": "Show Level", "say": "Click **Show Level** to go back to the ground floor."},
     {"keyword": "Level 1", "say": "In the command line, click **Level 1** to show the ground floor."},
     {"run": "arch.inspect", "params": {"plan": true}},
     {"expect": {"at": "/reply/plan/level", "equals": 0}},
-    {"see": {"see": "w0", "in": "plan"}},
+    {"see": {"target": "w0", "in": "plan"}},
     {"shot": "back-to-ground", "caption": "Back on the ground floor; the second floor is above it."}
   ],
   "notes": "Level adds a level from a click and Enter; Show Level lists the levels as keywords in the command line; a click on a level's name shows it."

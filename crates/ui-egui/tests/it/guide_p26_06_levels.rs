@@ -585,24 +585,60 @@ fn section_06_ground_floor_see_uses_plan_form() -> Result<(), String> {
     Ok(())
 }
 
-/// Verify that the `see` steps are correctly structured as objects with `see` and `in` keys.
-/// The spec requires `{"see": "target", "in": "plan"}`.
+/// Verify that the `see` steps are correctly structured as objects with `target` and `in` keys.
+/// The runner expects `{"see": {"target": "id", "in": "plan"}}`.
 #[test]
 fn section_06_see_steps_are_objects() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     for (i, step) in steps.iter().enumerate() {
         if let Some(see_val) = step.get("see") {
-            // The see step itself is an object like {"see": "w4", "in": "plan"}
+            // The see step itself is an object like {"target": "w4", "in": "plan"}
             // So step["see"] is the object containing the target and the view.
             if let Some(obj) = see_val.as_object() {
-                if !obj.contains_key("see") {
-                    return Err(format!("step {i}: 'see' object missing 'see' key: {see_val}"));
+                if !obj.contains_key("target") {
+                    return Err(format!("step {i}: 'see' object missing 'target' key: {see_val}"));
                 }
                 if !obj.contains_key("in") {
                     return Err(format!("step {i}: 'see' object missing 'in' key: {see_val}"));
                 }
             } else {
                 return Err(format!("step {i}: 'see' value is not an object: {see_val}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that `see` steps with `in: plan` have a valid `target` string.
+#[test]
+fn section_06_plan_see_targets_are_strings() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
+            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    if let Some(target) = see_obj.get("target").and_then(Value::as_str) {
+                        if target.is_empty() {
+                            return Err(format!("step {i}: plan see target is empty"));
+                        }
+                    } else {
+                        return Err(format!("step {i}: plan see missing target string"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that no `see` step uses the old `see` key inside the object instead of `target`.
+#[test]
+fn section_06_see_steps_do_not_use_see_key_in_object() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
+            if see_obj.contains_key("see") {
+                return Err(format!("step {i}: 'see' object should use 'target', not 'see': {see_obj}"));
             }
         }
     }
@@ -646,7 +682,7 @@ fn section_06_exactly_two_plan_see_steps() -> Result<(), String> {
         if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
             if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
                 if in_val == "plan" {
-                    if let Some(target) = see_obj.get("see").and_then(Value::as_str) {
+                    if let Some(target) = see_obj.get("target").and_then(Value::as_str) {
                         if target.starts_with("w") {
                             plan_see_count += 1;
                             if let Ok(num) = target[1..].parse::<u32>() {
@@ -665,5 +701,64 @@ fn section_06_exactly_two_plan_see_steps() -> Result<(), String> {
     assert_eq!(plan_see_count, 2, "expected exactly two 'see' steps with 'in': 'plan' targeting walls");
     assert!(second_floor_seen, "expected a 'see' step for a second floor wall");
     assert!(ground_floor_seen, "expected a 'see' step for a ground floor wall");
+    Ok(())
+}
+
+/// Verify that `see` steps with `in: plan` do not contain any keys other than `target` and `in`.
+#[test]
+fn section_06_plan_see_steps_have_only_target_and_in() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
+            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    for key in see_obj.keys() {
+                        if key != "target" && key != "in" {
+                            return Err(format!("step {i}: plan see object has unexpected key '{key}'"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that `see` steps with `in: plan` have a `target` that is a valid wall ID (starts with 'w' followed by digits).
+#[test]
+fn section_06_plan_see_targets_are_valid_wall_ids() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
+            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    if let Some(target) = see_obj.get("target").and_then(Value::as_str) {
+                        if !target.starts_with('w') {
+                            return Err(format!("step {i}: plan see target '{target}' does not start with 'w'"));
+                        }
+                        let digits = &target[1..];
+                        if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+                            return Err(format!("step {i}: plan see target '{target}' has invalid wall ID format"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that `see` steps are not followed immediately by another `see` step (they should be separated by other steps or shots).
+#[test]
+fn section_06_see_steps_are_not_consecutive() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut last_was_see = false;
+    for (i, step) in steps.iter().enumerate() {
+        let is_see = step.get("see").is_some();
+        if is_see && last_was_see {
+            return Err(format!("step {i} is a 'see' step immediately following another 'see' step"));
+        }
+        last_was_see = is_see;
+    }
     Ok(())
 }
