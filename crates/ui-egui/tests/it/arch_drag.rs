@@ -301,7 +301,9 @@ fn a_new_drag_replaces_a_previous_last_drag_record() -> Result<(), String> {
     let r = replay(steps)?;
     assert_ne!(offset(&r[n + 3])?, offset(&r[n])?, "first drag moved the door");
     assert_ne!(offset(&r[n + 6])?, offset(&r[n])?, "second drag moved it further");
-    assert_eq!(offset(&r[n + 6])?, offset(&r[n + 3])? + 0.3, "two 0.5/0.3 steps: 0.8 total");
+    let final_offset = offset(&r[n + 6])?;
+    let expected = offset(&r[n + 3])? + 0.3;
+    assert!((final_offset - expected).abs() < 1e-9, "two 0.5/0.3 steps: 0.8 total (got {final_offset}, expected {expected})");
     let last = &r[n + 7]["reply"]["lastDrag"];
     assert_eq!(last["id"], "o0", "lastDrag is the door: {last}");
     assert_eq!(last["committed"], true, "lastDrag is committed: {last}");
