@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-12 04:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 04:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 27 of 28: The guide tells the truth — 7 of 22 segments merged · 0 of 6 acceptance checks**
+**Phase 27 of 28: The guide tells the truth — 11 of 22 segments merged · 2 of 6 acceptance checks**
 
-16,256 workspace tests passing at the last merge · 1793 segments merged in all · 0 of 15 seats working
+16,273 workspace tests passing at the last merge · 1798 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -37,55 +37,54 @@ Updated 2026-12-12 04:30 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 0 / 6 | 8.0 h so far · expected done Dec 12 22:59–Dec 14 23:10 UTC |
-| 28 | Drag to move | building | 0 / 6 | 6.0 h so far · expected done Dec 13 13:57–Dec 31 11:40 UTC |
+| 27 | The guide tells the truth | building | 2 / 6 | 8.3 h so far · expected done Dec 12 12:49–Dec 13 12:52 UTC |
+| 28 | Drag to move | building | 0 / 6 | 6.2 h so far · expected done Dec 13 03:51–Dec 19 00:06 UTC |
 
 ## Phase 27 segments
 
-9 queued, 7 merged, 6 merging
+11 merged, 6 queued, 3 working, 2 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p27-level-walls-and-snap` | The Wall tool draws on the level the plan shows, and snaps only to that level | merging | claude-sonnet-b |
 | `p27-lit-from-inside` | A face seen from inside is lit: a saved camera keeps the daylight look | merging | claude-sonnet-d |
-| `p27-drafting-docked-command-line` | Drafting's plan ends above the command line | merging | claude-sonnet-a |
-| `p27-see-plan-form` | see in the plan, see-and-click in 3D | merging | claude-sonnet-a |
-| `p27-inspect-layout` | ui.inspect says which layout tab is open and which views it shows | merging | claude-sonnet-b |
+| `p27-guide-01-07-28` | Guide 01, 07 and 28 shot again: dimensions made, the 3D panel kept, the Library tab | working | claude-sonnet-a |
+| `p27-guide-06-levels` | Guide 06 shot again: Level 2 walls on Level 2 | working | claude-sonnet-d |
+| `p27-guide-18-21-26` | Guide 18, 21 and 26 shot again: contours shown, new views and the sheet in their tab | working | claude-sonnet-c |
 | `upstream-sync-47d9d01f9` | merge upstream upstream/main up to 47d9d01f9 (2 commits) | merging | bonsai-a |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 12 04:36 | `p28-driver-drag` | refused | 0 pass | claude-sonnet-d |
+| Dec 12 04:36 | `p28-rule-wall-move` | refused | 0 pass | claude-sonnet-b |
+| Dec 12 04:36 | `p27-drafting-docked-command-line` | merged | 16,273 pass | claude-sonnet-a |
+| Dec 12 04:36 | `p28-rule-back-to-wall` | merged | 16,273 pass | darwin-ws3 |
+| Dec 12 04:36 | `p27-inspect-layout` | merged | 16,273 pass | claude-sonnet-b |
+| Dec 12 04:36 | `p27-level-walls-and-snap` | merged | 16,273 pass | claude-sonnet-b |
+| Dec 12 04:36 | `p27-see-plan-form` | merged | 16,273 pass | claude-sonnet-a |
 | Dec 12 04:08 | `p27-guide-step-keys` | merged | 16,256 pass | tturbo-mac2 |
 | Dec 12 03:56 | `p27-level-rooms-and-casework` | merged | 16,255 pass | bonsai-ws5 |
 | Dec 12 03:32 | `p28-rule-wall-move` | refused | 0 pass | mai-flash-b |
 | Dec 12 03:32 | `p27-driver-in-and-scroll-to` | merged | 16,251 pass | mai-flash-esc |
 | Dec 12 02:27 | `p28-rule-opening-slide` | merged | 16,244 pass | claude-sonnet-b |
-| Dec 12 02:27 | `p27-fold-guide-tests` | merged | 16,244 pass | claude-sonnet-c |
-| Dec 12 00:36 | `upstream-sync-db5d8474e` | merged | 16,237 pass | claude-sonnet-a |
-| Dec 11 21:41 | `harden-p26-guide-see-and-keyword-steps` | merged | 16,237 pass | bonsai-a |
-| Dec 11 20:42 | `harden-p26-guide-text-rule` | merged | 16,229 pass | tturbo-mac |
-| Dec 11 20:29 | `upstream-sync-629fd1041` | merged | 16,219 pass | bonsai-ws5 |
-| Dec 11 20:11 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
-| Dec 11 19:43 | `harden-p26-guide-text-rule` | refused | 16,229 pass | tturbo-mac |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1707 |
-| bonsai-b | bonsai2-27b | idle | 1619 |
+| bonsai-a | bonsai2-27b | gate | 1708 |
+| bonsai-b | bonsai2-27b | agent | 1619 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | idle | 241 |
-| claude-sonnet-b | sonnet | idle | 241 |
-| claude-sonnet-c | sonnet | idle | 166 |
-| claude-sonnet-d | sonnet | gate | 179 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1719 |
+| claude-sonnet-a | sonnet | agent | 241 |
+| claude-sonnet-b | sonnet | gate | 241 |
+| claude-sonnet-c | sonnet | agent | 166 |
+| claude-sonnet-d | sonnet | agent | 181 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1719 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 162 |
-| mai-flash-b | mai-code-1.1-flash | idle | 120 |
+| mai-flash-b | mai-code-1.1-flash | gate | 120 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 198 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1491 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 907 |
