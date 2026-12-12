@@ -4,10 +4,7 @@ use std::fs;
 use std::path::Path;
 
 fn section_json() -> serde_json::Value {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("repo root")
-        .join("docs/arch3d/guide/sections/14-furniture/section.json");
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("repo root").join("docs/arch3d/guide/sections/14-furniture/section.json");
     let s = fs::read_to_string(&p).expect("section 14 file");
     serde_json::from_str(&s).expect("section 14 json")
 }
@@ -21,16 +18,11 @@ fn has_drag(j: &serde_json::Value) -> bool {
 }
 
 fn has_rotate_drag(j: &serde_json::Value) -> bool {
-    steps(j).iter().any(|s| {
-        s.get("drag").and_then(|d| d.get("handle")).and_then(serde_json::Value::as_str)
-            == Some("rotate")
-    })
+    steps(j).iter().any(|s| s.get("drag").and_then(|d| d.get("handle")).and_then(serde_json::Value::as_str) == Some("rotate"))
 }
 
 fn has_move_tool(j: &serde_json::Value) -> bool {
-    steps(j).iter().any(|s| {
-        s.get("label").and_then(serde_json::Value::as_str) == Some("Move")
-    })
+    steps(j).iter().any(|s| s.get("label").and_then(serde_json::Value::as_str) == Some("Move"))
 }
 
 fn has_gap(j: &serde_json::Value) -> bool {
@@ -38,9 +30,7 @@ fn has_gap(j: &serde_json::Value) -> bool {
 }
 
 fn interface_steps(j: &serde_json::Value) -> usize {
-    steps(j).iter().filter(|s| {
-        s.get("label").is_some() || s.get("plan").is_some() || s.get("drag").is_some() || s.get("key").is_some()
-    }).count()
+    steps(j).iter().filter(|s| s.get("label").is_some() || s.get("plan").is_some() || s.get("drag").is_some() || s.get("key").is_some()).count()
 }
 
 fn shots(j: &serde_json::Value) -> usize {
