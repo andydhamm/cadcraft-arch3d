@@ -397,7 +397,9 @@ fn section_06_level_selection_uses_keywords() -> Result<(), String> {
                     return Err(format!("step {j} uses `text` to answer Show Level, should use `keyword`"));
                 }
                 if ends_answer(next) {
-                    if next.get("keyword").is_none() && !next.get("label").is_some_and(|l| l.starts_with("Level ")) {
+                    let is_keyword = next.get("keyword").is_some();
+                    let is_level_label = next.get("label").and_then(Value::as_str).is_some_and(|l| l.starts_with("Level "));
+                    if !is_keyword && !is_level_label {
                         return Err(format!("step {j} answers Show Level but is not a keyword or level label: {next}"));
                     }
                     break;
@@ -412,6 +414,78 @@ fn section_06_level_selection_uses_keywords() -> Result<(), String> {
 /// This test verifies the specific expectations for the second floor walls.
 #[test]
 fn section_06_level_two_walls_have_level_one() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut found_level_1_expect = false;
+    for step in &steps {
+        if let Some(expect) = step.get("expect") {
+            if let Some(at) = expect.get("at").and_then(Value::as_str) {
+                if at.starts_with("/reply/walls/") && at.ends_with("/level") {
+                    if let Some(equals) = expect.get("equals").and_then(Value::as_u64) {
+                        if equals == 1 {
+                            found_level_1_expect = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_level_1_expect, "expected an expect step for walls on level 1");
+    Ok(())
+}
+
+/// Phase 27 spec: verify that `see` steps immediately precede `shot` steps where required.
+/// This ensures the guide proves the state before capturing the picture.
+#[test]
+fn section_06_shots_are_preceded_by_proofs() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut last_proof_idx = None;
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("shot").is_some() {
+            let proof_idx = last_proof_idx.ok_or(format!("shot at {i} has no preceding proof step"))?;
+            for j in (proof_idx + 1)..i {
+                let s = &steps[j];
+                let is_allowed = s.get("see").is_some() || s.get("expect").is_some() || s.get("inspect").is_some() || s.get("scroll").is_some();
+                if !is_allowed {
+                    return Err(format!("step {j} between proof {proof_idx} and shot {i} is not a proof step: {s}"));
+                }
+            }
+        }
+        if step.get("see").is_some() || step.get("expect").is_some() {
+            last_proof_idx = Some(i);
+        }
+    }
+    Ok(())
+}
+
+/// Phase 27 spec: verify that level selection uses keywords, not text input.
+/// This ensures the guide demonstrates the click-based interaction.
+#[test]
+fn section_06_level_selection_uses_keywords_not_text() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if label(step) == Some("Show Level") {
+            for (j, next) in steps.iter().enumerate().skip(i + 1) {
+                if next.get("text").is_some() {
+                    return Err(format!("step {j} uses `text` to answer Show Level, should use `keyword`"));
+                }
+                if ends_answer(next) {
+                    let is_keyword = next.get("keyword").is_some();
+                    let is_level_label = next.get("label").and_then(Value::as_str).is_some_and(|l| l.starts_with("Level "));
+                    if !is_keyword && !is_level_label {
+                        return Err(format!("step {j} answers Show Level but is not a keyword or level label: {next}"));
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Phase 27 spec: verify that walls drawn on Level 2 are expected to have level 1.
+/// This ensures the guide correctly reflects the level indexing (0-based).
+#[test]
+fn section_06_level_two_walls_expect_level_one() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     let mut found_level_1_expect = false;
     for step in &steps {
