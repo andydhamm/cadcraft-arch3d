@@ -307,9 +307,17 @@ fn workspace_view(app: &CadApp) -> Value {
 pub fn inspect(app: &CadApp, ctx: &egui::Context) -> Value {
     let r = ctx.content_rect();
     let view = app.session.state().map(|s| s.view()).ok();
+    let popup = ctx.data(|data| data.get_temp::<String>(egui::Id::new("cadcraft-open-menu")));
+    let menu_bar =
+        ctx.data(|data| data.get_temp::<[f32; 4]>(egui::Id::new("cadcraft-menu-bar-rect"))).map(|rect| json!([rect[0], rect[1], rect[2], rect[3]]));
+    let popup_rect =
+        ctx.data(|data| data.get_temp::<[f32; 4]>(egui::Id::new("cadcraft-popup-rect"))).map(|rect| json!([rect[0], rect[1], rect[2], rect[3]]));
     json!({
         "ui": serde_json::to_value(&app.ui).unwrap_or_default(),
         "workspaceView": workspace_view(app),
+        "popup": popup,
+        "menuBar": menu_bar,
+        "popupRect": popup_rect,
         "theme": if app.shown_theme() == egui::Theme::Light { "light" } else { "dark" },
         "animations": app.shows_animations(),
         "focus": focus_json(ctx),
