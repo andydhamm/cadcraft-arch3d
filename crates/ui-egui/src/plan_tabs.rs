@@ -109,6 +109,7 @@ enum Pick {
 /// false.
 pub fn plan_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
     if !strip_visible(app) {
+        ui.ctx().data_mut(|data| data.remove::<[f32; 4]>(egui::Id::new("cadcraft-plan-tabs-rect")));
         app.ui.plan_rename = None;
         return;
     }
@@ -125,6 +126,8 @@ pub fn plan_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
     let mut picks: Vec<Pick> = Vec::new();
     egui::Panel::top("cc_plan_tabs").exact_size(STRIP_HEIGHT).frame(egui::Frame::NONE.fill(t.chrome_dark)).show(ui, |ui| {
         let r = ui.max_rect();
+        // Keep the strip's rect for `ui.inspect`, so the test driver knows its widgets are shown.
+        ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("cadcraft-plan-tabs-rect"), [r.left(), r.top(), r.width(), r.height()]));
         let room = (r.width() - 40.0).max(0.0);
         let width = (room / open.len().max(1) as f32).clamp(TAB_MIN_WIDTH, TAB_WIDTH);
         let mut x = r.left() + 4.0;
