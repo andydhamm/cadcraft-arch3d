@@ -863,8 +863,8 @@ fn a_match_with_in_reports_each_twin_panel_individually() {
     assert_eq!(step["ok"], true, "{step}");
     let matches: Vec<String> =
         step["reply"]["matches"].as_array().expect("matches is an array").iter().filter_map(|s| s.as_str().map(str::to_owned)).collect();
-    assert!(matches.iter().any(|m| m == "Tool Sets"), "'Tool Sets' in matches: {matches}");
-    assert!(matches.iter().any(|m| m == "menu"), "'menu' in matches: {matches}");
+    assert!(matches.iter().any(|m| m == "Tool Sets"), "'Tool Sets' in matches: {matches:?}");
+    assert!(matches.iter().any(|m| m == "menu"), "'menu' in matches: {matches:?}");
 }
 
 /// A label that appears in only one panel, with "in" naming it, reports exactly one match.
