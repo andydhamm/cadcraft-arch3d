@@ -167,6 +167,7 @@ pub const NO_FILES: &[&str] = &[
     "paint.pick",
     "pick3d",
     "plant",
+    "plant.edit",
     "planview",
     "planview.close",
     "planview.delete",

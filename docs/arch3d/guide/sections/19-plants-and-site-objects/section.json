@@ -15,6 +15,7 @@
     {"shot": "house-on-terrain","caption": "The house on its lot, before any plants."},
     {"label": "Plants", "say": "In the Library, click the **Plants** category."},
     {"shot": "library-plants", "caption": "The Library filtered to the Plants category."},
+    {"scroll": "Library", "to": "Red Oak", "say": "Scroll the Library down to the **Red Oak** tile."},
     {"label": "Red Oak", "say": "Click the **Red Oak** tile to pick the species."},
     {"inspect": true},
     {"expect": {"at": "/reply/session", "exists": true}},

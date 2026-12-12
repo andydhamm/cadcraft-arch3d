@@ -217,3 +217,96 @@ fn drafting_grip_presses_are_unchanged() -> Result<(), String> {
     assert_eq!(r[n + 4]["reply"]["session"]["running"], "grip", "a click on a grip still starts its edit");
     Ok(())
 }
+
+/// When nothing is selected, `ui.inspect` reports no handles for the empty selection.
+#[test]
+fn handles_are_empty_when_nothing_is_selected() -> Result<(), String> {
+    let mut steps = house_with_door();
+    let n = steps.len();
+    steps.push(inspect());
+    let r = replay(steps)?;
+    let handles = &r[n]["reply"]["handles"];
+    assert!(handles.is_array(), "handles must be an array: {handles}");
+    assert!(handles.as_array().unwrap().is_empty(), "no handles when nothing is selected: {handles}");
+    let drag = &r[n]["reply"]["drag"];
+    assert!(drag.is_null(), "no drag armed: {drag}");
+    let last_drag = &r[n]["reply"]["lastDrag"];
+    assert!(last_drag.is_null(), "no last drag yet: {last_drag}");
+    Ok(())
+}
+
+/// A completed drag leaves `lastDrag` set immediately after release. Escape with no active
+/// drag must not move the door and must leave no active drag.
+#[test]
+fn escape_after_completed_drag_keeps_last_drag_record() -> Result<(), String> {
+    let mut steps = house_with_door();
+    let n = steps.len();
+    steps.push(openings());
+    steps.push(json!({"drag": [11, 5], "to": [[11.5, 5.0]], "hold": true}));
+    steps.push(json!({"release": true}));
+    steps.push(openings());
+    steps.push(inspect());
+    steps.push(json!({"key": "Escape"}));
+    steps.push(openings());
+    steps.push(inspect());
+    let r = replay(steps)?;
+    assert_ne!(offset(&r[n + 3])?, offset(&r[n])?, "the drag moved the door");
+    let after_drag = &r[n + 4]["reply"]["lastDrag"];
+    assert!(after_drag.is_object(), "lastDrag must be set after a completed drag: {after_drag}");
+    assert_eq!(after_drag["id"], "o0", "lastDrag must be the door: {after_drag}");
+    assert_eq!(after_drag["committed"], true, "lastDrag must be committed: {after_drag}");
+    assert!(after_drag["refused"].is_null(), "lastDrag must not carry a refusal: {after_drag}");
+    let after_escape = &r[n + 7]["reply"];
+    let drag = &after_escape["drag"];
+    assert!(drag.is_null(), "no active drag after Escape: {drag}");
+    assert_eq!(offset(&r[n + 6])?, offset(&r[n + 3])?, "door position unchanged by Escape");
+    Ok(())
+}
+
+/// Pressing in empty space (no arch objects near the cursor) arms no drag: the release is an
+/// ordinary click that selects nothing. The existing door-drag tests all press over an object;
+/// this pins the no-object path so a regression in `begin` (e.g. a too-wide aperture) fails.
+#[test]
+fn a_press_on_empty_space_does_not_arm_a_drag() -> Result<(), String> {
+    let mut steps = house_with_door();
+    let n = steps.len();
+    steps.push(json!({"plan": [12.0, 9.0]}));
+    steps.push(inspect());
+    let r = replay(steps)?;
+    let after = &r[n + 1]["reply"];
+    let drag = &after["drag"];
+    assert!(drag.is_null(), "no drag armed over empty space: {drag}");
+    let last_drag = &after["lastDrag"];
+    assert!(last_drag.is_null(), "no last drag: {last_drag}");
+    let selection = &r[n + 1]["reply"]["session"]["selection"];
+    assert_eq!(selected(&r[n + 1]), 0, "no selection in empty space: {selection}");
+    Ok(())
+}
+
+/// A second completed drag replaces `lastDrag` (single `Option<LastDrag>`, not a list).
+#[test]
+fn a_new_drag_replaces_a_previous_last_drag_record() -> Result<(), String> {
+    let mut steps = house_with_door();
+    let n = steps.len();
+    // First drag: door 0.5 m east
+    steps.push(openings());
+    steps.push(json!({"drag": [11, 5], "to": [[11.5, 5.0]], "hold": true}));
+    steps.push(json!({"release": true}));
+    steps.push(openings());
+    // Second drag: same door another 0.3 m east
+    steps.push(json!({"drag": [11.5, 5], "to": [[11.8, 5.0]], "hold": true}));
+    steps.push(json!({"release": true}));
+    steps.push(openings());
+    steps.push(inspect());
+    let r = replay(steps)?;
+    assert_ne!(offset(&r[n + 3])?, offset(&r[n])?, "first drag moved the door");
+    assert_ne!(offset(&r[n + 6])?, offset(&r[n])?, "second drag moved it further");
+    let final_offset = offset(&r[n + 6])?;
+    let expected = offset(&r[n + 3])? + 0.3;
+    assert!((final_offset - expected).abs() < 1e-9, "two 0.5/0.3 steps: 0.8 total (got {final_offset}, expected {expected})");
+    let last = &r[n + 7]["reply"]["lastDrag"];
+    assert_eq!(last["id"], "o0", "lastDrag is the door: {last}");
+    assert_eq!(last["committed"], true, "lastDrag is committed: {last}");
+    assert!(last["refused"].is_null(), "lastDrag carries no refusal: {last}");
+    Ok(())
+}

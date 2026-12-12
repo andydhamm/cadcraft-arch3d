@@ -1,6 +1,7 @@
 //! Guide section 23 (sun and lighting) clicks the Save, Lights and Backdrop keywords.
 
 use serde_json::Value;
+use std::collections::HashSet;
 
 const SECTION: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/23-sun-and-lighting/section.json");
 
@@ -34,6 +35,81 @@ fn section_23_clicks_save_lights_and_backdrop() -> Result<(), String> {
     }
     let reads_light_set = steps.iter().any(|s| s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/lightSet"));
     assert!(reads_light_set, "no expect reads /reply/look/lightSet");
+    Ok(())
+}
+
+#[test]
+fn section_22_shots_have_unique_names() -> Result<(), String> {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/22-cameras-and-3d-views/section.json"))
+        .map_err(|e| format!("read section 22: {e}"))?;
+    let section: Value = serde_json::from_str(&text).map_err(|e| format!("parse section 22: {e}"))?;
+    let steps = steps_of(&section)?;
+
+    let mut names = HashSet::new();
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(shot) = field(step, "shot") {
+            let inserted = names.insert(shot.clone());
+            assert!(inserted, "duplicate shot name `{shot}` at step {i}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn section_23_shots_have_unique_names() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    let mut names = HashSet::new();
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(shot) = field(step, "shot") {
+            let inserted = names.insert(shot.clone());
+            assert!(inserted, "duplicate shot name `{shot}` at step {i}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn section_22_view_mode_sequence() -> Result<(), String> {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/22-cameras-and-3d-views/section.json"))
+        .map_err(|e| format!("read section 22: {e}"))?;
+    let section: Value = serde_json::from_str(&text).map_err(|e| format!("parse section 22: {e}"))?;
+    let steps = steps_of(&section)?;
+
+    // The view modes must appear in this order: Shaded Edges, Hidden Line, Glass House, Technical, Shaded
+    let expected = ["Shaded Edges", "Hidden Line", "Glass House", "Technical", "Shaded"];
+    let mut idx = 0;
+    for step in steps.iter() {
+        if let Some(label) = field(step, "label") {
+            if idx < expected.len() && label == expected[idx] {
+                idx += 1;
+            }
+        }
+    }
+    assert_eq!(idx, expected.len(), "view mode sequence incomplete; found {idx} of {}", expected.len());
+    Ok(())
+}
+
+#[test]
+fn section_23_render_look_keyword_sequence() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // After clicking Render Look, the keywords must appear in this order: Exposure, Sun, Lights, Backdrop
+    let expected = ["Exposure", "Sun", "Lights", "Backdrop"];
+    let render_look_idx = steps.iter().position(|s| field(s, "label").as_deref() == Some("Render Look"));
+    assert!(render_look_idx.is_some(), "no Render Look label step");
+
+    let mut idx = 0;
+    for step in steps.iter().skip(render_look_idx.unwrap()) {
+        if let Some(keyword) = field(step, "keyword") {
+            if idx < expected.len() && keyword == expected[idx] {
+                idx += 1;
+            }
+        }
+    }
+    assert_eq!(idx, expected.len(), "Render Look keyword sequence incomplete; found {idx} of {}", expected.len());
     Ok(())
 }
 
@@ -189,6 +265,158 @@ fn section_23_values_still_typed() -> Result<(), String> {
     assert!(typed_values.iter().any(|t| t.trim() == "dusk"), "name dusk not typed");
     assert!(typed_values.iter().any(|t| t.trim() == "Evening"), "name Evening not typed");
     assert!(typed_values.iter().any(|t| t.trim() == "-1"), "exposure -1 not typed");
+    Ok(())
+}
+
+#[test]
+fn section_23_every_shot_has_see_before_it() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    for (i, step) in steps.iter().enumerate() {
+        if field(step, "shot").is_none() {
+            continue;
+        }
+        let mut found = false;
+        for j in (0..i).rev() {
+            let s = &steps[j];
+            if field(s, "see").is_some() {
+                found = true;
+                break;
+            }
+            if field(s, "expect").is_some() || field(s, "inspect").is_some() || field(s, "scroll").is_some() {
+                continue;
+            }
+            break;
+        }
+        assert!(found, "shot at step {i} has no see step before it");
+    }
+    Ok(())
+}
+
+#[test]
+fn section_22_camera_placed_far_enough_south() -> Result<(), String> {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/22-cameras-and-3d-views/section.json"))
+        .map_err(|e| format!("read section 22: {e}"))?;
+    let section: Value = serde_json::from_str(&text).map_err(|e| format!("parse section 22: {e}"))?;
+    let steps = steps_of(&section)?;
+
+    // The front camera must stand far enough south that the whole house fits the picture.
+    // The house spans y=5..13 (8 m tall). A camera at y=-2 (10 m south of the south wall)
+    // with a default lens sees the whole house; y=4 (only 1 m south) shows a blank wall.
+    let camera_plan = steps.iter().find_map(|s| {
+        if s.get("plan").is_none() {
+            return None;
+        }
+        let say = field(s, "say")?;
+        if !say.contains("camera stands") && !say.contains("where the camera stands") {
+            return None;
+        }
+        s.get("plan").and_then(Value::as_array)
+    });
+    let plan = camera_plan.ok_or("no plan step for camera position")?;
+    let y = plan.get(1).and_then(Value::as_f64).ok_or("camera plan has no y")?;
+    // House south wall is at y=5; camera must be at least 4 m south (y <= 1) to see the whole house.
+    assert!(y <= 1.0, "camera at y={y} is too close to the south wall (y=5); whole house will not fit");
+    Ok(())
+}
+
+#[test]
+fn section_23_exposure_reasonable_for_dusk() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // EV100 of 4 is about six stops too bright for a dusk sky (the phase-27 bug).
+    // The guide must pick an exposure that shows the house, not washes it out white.
+    // Check that the typed exposure value is not 4 (the known-bad value).
+    let typed_values: Vec<String> = steps.iter().filter_map(|s| field(s, "text")).collect();
+    let has_exposure_4 = typed_values.iter().any(|t| t.trim() == "4");
+    assert!(!has_exposure_4, "exposure 4 (EV100) is too bright for a dusk sky; the 3D view will be white");
+
+    // The expect on /reply/look/exposure/ev100 must not be 4.0 either.
+    let expects_ev100_4 = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure/ev100")
+            && s.pointer("/expect/equals").and_then(Value::as_f64) == Some(4.0)
+    });
+    assert!(!expects_ev100_4, "expect says ev100 is 4.0 but that is too bright for dusk");
+    Ok(())
+}
+
+#[test]
+fn section_22_every_shot_has_see_before_it() -> Result<(), String> {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/22-cameras-and-3d-views/section.json"))
+        .map_err(|e| format!("read section 22: {e}"))?;
+    let section: Value = serde_json::from_str(&text).map_err(|e| format!("parse section 22: {e}"))?;
+    let steps = steps_of(&section)?;
+
+    for (i, step) in steps.iter().enumerate() {
+        if field(step, "shot").is_none() {
+            continue;
+        }
+        let mut found = false;
+        for j in (0..i).rev() {
+            let s = &steps[j];
+            if field(s, "see").is_some() {
+                found = true;
+                break;
+            }
+            if field(s, "expect").is_some() || field(s, "inspect").is_some() || field(s, "scroll").is_some() {
+                continue;
+            }
+            break;
+        }
+        assert!(found, "shot at step {i} has no see step before it");
+    }
+    Ok(())
+}
+
+#[test]
+fn section_22_all_shots_have_captions() -> Result<(), String> {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/22-cameras-and-3d-views/section.json"))
+        .map_err(|e| format!("read section 22: {e}"))?;
+    let section: Value = serde_json::from_str(&text).map_err(|e| format!("parse section 22: {e}"))?;
+    let steps = steps_of(&section)?;
+
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(shot) = field(step, "shot") {
+            let caption = field(step, "caption");
+            assert!(caption.is_some(), "shot `{shot}` at step {i} has no caption");
+            assert!(!caption.unwrap().trim().is_empty(), "shot `{shot}` at step {i} has empty caption");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn section_23_all_shots_have_captions() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(shot) = field(step, "shot") {
+            let caption = field(step, "caption");
+            assert!(caption.is_some(), "shot `{shot}` at step {i} has no caption");
+            assert!(!caption.unwrap().trim().is_empty(), "shot `{shot}` at step {i} has empty caption");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn section_22_floor_overview_creates_second_camera() -> Result<(), String> {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/22-cameras-and-3d-views/section.json"))
+        .map_err(|e| format!("read section 22: {e}"))?;
+    let section: Value = serde_json::from_str(&text).map_err(|e| format!("parse section 22: {e}"))?;
+    let steps = steps_of(&section)?;
+
+    // After the Floor overview label click, there should be an expect that cameras has length 2
+    let floor_overview_idx = steps.iter().position(|s| field(s, "label").as_deref() == Some("Floor overview"));
+    assert!(floor_overview_idx.is_some(), "no Floor overview label step");
+
+    let found = steps.iter().skip(floor_overview_idx.unwrap()).any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/cameras") && s.pointer("/expect/len").and_then(Value::as_u64) == Some(2)
+    });
+    assert!(found, "no expect that cameras has length 2 after Floor overview");
     Ok(())
 }
 
