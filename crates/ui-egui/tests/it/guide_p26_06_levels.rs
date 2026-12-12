@@ -504,3 +504,83 @@ fn section_06_level_two_walls_expect_level_one() -> Result<(), String> {
     assert!(found_level_1_expect, "expected an expect step for walls on level 1");
     Ok(())
 }
+
+/// Verify that the first shot is preceded by an expect step confirming the wall count.
+/// This ensures the guide proves the initial state before capturing the picture.
+#[test]
+fn section_06_first_shot_has_wall_count_expect() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let shot_idx = steps.iter().position(|s| s.get("shot").is_some()).ok_or("no shot step found")?;
+
+    // The step immediately before the shot should be an expect step
+    let prev_idx = shot_idx.checked_sub(1).ok_or("shot is first step")?;
+    let prev_step = &steps[prev_idx];
+
+    let expect = prev_step.get("expect").ok_or("step before shot is not an expect")?;
+    let at = expect.get("at").and_then(Value::as_str).ok_or("expect has no 'at'")?;
+    let len = expect.get("len").and_then(Value::as_u64).ok_or("expect has no 'len'")?;
+
+    assert_eq!(at, "/reply/walls", "expect should check /reply/walls");
+    assert_eq!(len, 4, "expect should check for 4 walls");
+    Ok(())
+}
+
+/// Verify that the `see` steps for the second floor walls use the plan form.
+/// This ensures the guide proves visibility in the correct view context.
+#[test]
+fn section_06_second_floor_see_uses_plan_form() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut found_plan_see = false;
+
+    for step in &steps {
+        if let Some(see) = step.get("see") {
+            if let Some(in_val) = see.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    // Check if it's one of the second floor walls (w4-w7)
+                    if let Some(target) = see.get("see").and_then(Value::as_str) {
+                        if target.starts_with("w") {
+                            let num: u32 = target[1..].parse().unwrap_or(0);
+                            if num >= 4 && num <= 7 {
+                                found_plan_see = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_plan_see, "expected a 'see' step with 'in': 'plan' for a second floor wall");
+    Ok(())
+}
+
+/// Verify that the `see` step for the ground floor wall after switching back uses the plan form.
+/// This ensures the guide proves visibility in the correct view context after level switch.
+#[test]
+fn section_06_ground_floor_see_uses_plan_form() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut found_plan_see = false;
+
+    // Find the last shot step
+    let last_shot_idx = steps.iter().rposition(|s| s.get("shot").is_some()).ok_or("no shot step found")?;
+
+    // Look for a see step before the last shot
+    for step in steps.iter().take(last_shot_idx) {
+        if let Some(see) = step.get("see") {
+            if let Some(in_val) = see.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    // Check if it's a ground floor wall (w0-w3)
+                    if let Some(target) = see.get("see").and_then(Value::as_str) {
+                        if target.starts_with("w") {
+                            let num: u32 = target[1..].parse().unwrap_or(0);
+                            if num < 4 {
+                                found_plan_see = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_plan_see, "expected a 'see' step with 'in': 'plan' for a ground floor wall before the last shot");
+    Ok(())
+}
