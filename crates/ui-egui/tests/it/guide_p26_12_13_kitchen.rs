@@ -961,3 +961,39 @@ fn section_12_sees_backsplash_immediately_before_shot() {
         "section 12: the step immediately before the backsplash shot must be a see step for bs0"
     );
 }
+
+/// Section 14 must have a `see` step for the chair immediately before the shot showing it moved.
+/// This pins the requirement that the proof (see) is adjacent to the evidence (shot).
+#[test]
+fn section_14_sees_moved_chair_immediately_before_shot() {
+    let section = read_section(SECTION_14);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 14 steps missing").to_vec();
+
+    let shot = shot_index_with_caption(&steps, "after the drag").expect("section 14 must have a shot with 'after the drag' in caption");
+    assert!(shot > 0, "shot must not be first step");
+
+    // Check that the step immediately preceding the shot is a see step for f1
+    let prev_step = &steps[shot - 1];
+    assert!(
+        prev_step.get("see").and_then(Value::as_str) == Some("f1"),
+        "section 14: the step immediately before the moved chair shot must be a see step for f1"
+    );
+}
+
+/// Section 17 must have a `see` step for the foundation immediately before its shot.
+/// This ensures the foundation is proven visible right before it is captured.
+#[test]
+fn section_17_sees_foundation_immediately_before_shot() {
+    let section = read_section(SECTION_17);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 17 steps missing").to_vec();
+
+    let shot = shot_index_with_caption(&steps, "foundation").expect("section 17 must have a shot with 'foundation' in caption");
+    assert!(shot > 0, "shot must not be first step");
+
+    // Check that the step immediately preceding the shot is a see step for fd0
+    let prev_step = &steps[shot - 1];
+    assert!(
+        prev_step.get("see").and_then(Value::as_str) == Some("fd0"),
+        "section 17: the step immediately before the foundation shot must be a see step for fd0"
+    );
+}
