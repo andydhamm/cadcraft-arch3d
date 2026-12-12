@@ -296,5 +296,69 @@ step and read the reply in the failure message):
 | Views and Sheets | Elevation (`elevation`), Section (`section`), Camera (`camera`), 3D View (`view3d`), Walkthrough (`walkthrough`), Sheet (`sheet`) |
 | Render | Render 3D (`render`), Render Look (`look`), Sun (`sun`), Sun Study (`sunstudy`), Realism Ladder (`render.ladder`), Material Painter (`paint.material`) |
 
-Some labels appear twice (a tool and a menu entry, for example **Window**): give `"index"`. A group
+Some labels appear twice (a tool and a menu entry, for example **Window**): give `"in"`. A group
 below the fold of the tool set needs a scroll before its label can be reached.
+
+## Finding widgets and checking pictures (phase 27)
+
+**The label rule.** A `label` step counts only widgets that are visible: drawn this frame, with the centre of
+their rect inside the window and inside the visible (clipped) area of the panel that holds them. A label with no
+visible widget is refused, and the error says "not visible". A label that matches visible widgets in more than
+one panel is refused unless the step has `"in"` (the error says `"in"` and names the panel of each match). `"in"`
+names a panel: a dock panel by the label on its tab (`Tool Sets`, `3D View`, `Library`, `Properties`, `Drawing`),
+`menu` (the menu bar and any open menu), `command line` or `status bar`. A panel's own tab is not inside it.
+`"index"` then picks among the visible matches inside `"in"`. The step answers the click point, the rect, the
+panel clicked (`in`) and the panel of every match (`matches`).
+
+```json
+{"label": "Window", "in": "Tool Sets", "say": "In the Doors and Windows group, click **Window**."}
+{"label": "Window", "in": "menu", "say": "Open **Architecture** and click **Window**."}
+```
+
+**Scrolling to a widget.** `{"scroll": "<panel>", "to": "<label>"}` scrolls that panel until the widget is wholly
+inside its visible area, and answers `{"rect": [x, y, w, h]}`. It is refused when no widget of the panel has that
+label. The form with a point and `"lines"` stays.
+
+```json
+{"scroll": "Tool Sets", "to": "Light Fixture", "say": "Scroll the tool set down to the Electrical and Lighting group."}
+```
+
+**The plan form of see.** `{"see": "cb0", "in": "plan"}` passes when the plan draws the object inside the canvas
+and the plan's own pick at its centre finds it (the selection does not change). It answers `{"at": [x, y],
+"picked": "cb0"}`; its error says "not visible in the plan".
+
+```json
+{"see": "cb0", "in": "plan"}
+```
+
+**See that clicks, and double clicks.** `{"see": "w0/left", "click": true}` (the 3D form) clicks the 3D view at the
+pick point once the target is visible. A `plan` step and a `click` step take `"double": true`, a double click.
+
+```json
+{"see": "r0/floor", "click": true, "say": "Click the floor of the room in the 3D view."}
+{"plan": [12, 9], "double": true, "say": "Double-click the room to open its settings."}
+```
+
+**Reading the screen.** `ui.inspect` also answers `"popup"`, the title of the menu or popup open this frame (a
+menu by its menu-bar label) or null, and `"layout"`, `{"name": <layout tab or null>, "sheet": <sheet name or
+null>, "views": [<view ids>]}`.
+
+```json
+{"inspect": true}
+{"expect": {"at": "/reply/popup", "equals": "Architecture"}}
+{"expect": {"at": "/reply/layout/sheet", "equals": "A-101"}}
+```
+
+**The two picture rules.**
+
+- A shot after a model change needs a see. The test compares the objects `arch.inspect` lists at each shot with
+  those at the previous shot. When objects were added or changed, a `see` since the previous shot (3D or plan
+  form) must name one of them (a surface key such as `wall/w0/left` names `w0`). A change only to cameras,
+  levels, the sun, the look or plan views needs any `see`. A new or changed view or sheet needs instead an
+  `expect` on a `ui.inspect` reply whose `layout` names it. The problem says "see".
+- A shot taken while `popup` is not null fails and the problem says "menu", unless the shot says
+  `"menu": true`.
+
+```json
+{"shot": "architecture-menu", "menu": true, "caption": "The Architecture menu lists every tool."}
+```

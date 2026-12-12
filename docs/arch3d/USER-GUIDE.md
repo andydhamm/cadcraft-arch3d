@@ -930,6 +930,14 @@ python3 tools/showcase/render_all.py --out target/showcase
 `--size WxH` and `--spp N` set the 3D renders' size and samples; `tools/showcase/README.md` lists every file it
 writes.
 
+The run above is the quick one. `--full` adds the slow output (decision 69): the look cameras, the plan views, the
+interior elevations, the sheet images and `drawing-set.pdf`, and the photoreal pictures: one ladder folder per photoreal
+camera (`ladder-kitchen`, `ladder-living`, `ladder-dusk`, each holding one PNG per realism rung and a labelled contact
+sheet) and three 1920 x 1080 finals (`photoreal-kitchen.png`, `photoreal-living.png`, `photoreal-dusk.png`). All of
+them go into the folder given by `--out`; the committed gallery is refreshed with
+`python3 tools/showcase/render_all.py --full --out docs/arch3d/showcase/renders`. `--no-photo` leaves the ladders and
+finals out of a full run. The photoreal finals take much longer than everything else.
+
 ## Schedules and labels
 
 A schedule is a live TABLE in the drawing, linked to a `Schedule` record by id (`sc0`, `sc1`, …). The four kinds are
