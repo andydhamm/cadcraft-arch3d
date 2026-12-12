@@ -73,3 +73,138 @@ fn section_14_replays_clean() {
     assert!(expects(&j) >= 3, "section 14 must have at least 3 expects");
     assert!(has_drag(&j), "section 14 must move by drag");
 }
+
+// ---- Hardening: pin down the drag invariants the spec requires. ----
+// The two existing tests only assert the *presence* of drag / rotate steps and
+// structural counts. These add the geometric and type invariants: the body
+// drag must actually move (not be a zero-length coincident press-and-release),
+// it must press where the chair was placed, the final drop lands on the north
+// wall inside the building, the rotate sweep is a real pointer move, and the
+// section carries no typed choice.
+
+/// The (from, to) points of every body-drag step — a step whose `drag` is a
+/// two-number press point. The rotate-handle step (`"drag": {"handle": "rotate"}`)
+/// is skipped because its drag field is an object, not an array.
+fn body_drag_points(j: &serde_json::Value) -> Vec<((f64, f64), (f64, f64))> {
+    let mut out = Vec::new();
+    for s in steps(j) {
+        let (drag, to) = match (s.get("drag").as_ref(), s.get("to").as_ref()) {
+            (Some(d), Some(t)) if d.as_array().is_some() && t.as_array().is_some() => (d.as_array().unwrap(), t.as_array().unwrap()),
+            _ => continue,
+        };
+        if drag.len() != 2 {
+            continue;
+        }
+        if let Some(dest) = to.first() {
+            if let Some(dp) = dest.as_array() {
+                if dp.len() >= 2 {
+                    out.push((
+                        (drag[0].as_f64().unwrap_or(f64::NAN), drag[1].as_f64().unwrap_or(f64::NAN)),
+                        (dp[0].as_f64().unwrap_or(f64::NAN), dp[1].as_f64().unwrap_or(f64::NAN)),
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The pointer point of the rotate-handle drag, if there is one.
+fn rotate_drag_to(j: &serde_json::Value) -> Option<(f64, f64)> {
+    for s in steps(j) {
+        if let Some(d) = s.get("drag").as_ref() {
+            if d.get("handle").is_some_and(|h| h.as_str() == Some("rotate")) {
+                if let Some(arr) = s.get("to").and_then(|t| t.as_array()).first().and_then(|p| p.as_array()) {
+                    if arr.len() >= 2 {
+                        return Some((arr[0].as_f64().unwrap_or(f64::NAN), arr[1].as_f64().unwrap_or(f64::NAN)));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Every `plan` click point in the section, in step order.
+fn plan_click_points(j: &serde_json::Value) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    for s in steps(j) {
+        if let Some(p) = s.get("plan").and_then(|p| p.as_array()) {
+            if p.len() == 2 {
+                out.push((p[0].as_f64().unwrap_or(f64::NAN), p[1].as_f64().unwrap_or(f64::NAN)));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn section_14_body_drag_actually_moves_the_chair() {
+    // The first body drag must be a genuine move, not a zero-length
+    // coincident press-and-release at the same point.
+    let pts = body_drag_points(&section_json());
+    assert!(!pts.is_empty(), "section 14 must contain a body drag");
+    let ((fx, fy), (tx, ty)) = pts[0];
+    let dist = ((tx - fx).pow(2) + (ty - fy).pow(2)).sqrt();
+    assert!(dist >= DRAG_MIN_LENGTH, "the body drag must move the chair (length {dist}, min {DRAG_MIN_LENGTH})");
+}
+
+#[test]
+fn section_14_body_drag_presses_where_the_chair_was_placed() {
+    // The drag presses on the chair, so its press point coincides with the
+    // plan click that placed the chair.
+    let pts = body_drag_points(&section_json());
+    assert!(!pts.is_empty(), "section 14 must contain a body drag");
+    let (fx, fy) = pts[0].0;
+    let placed = plan_click_points(&section_json()).iter().any(|&(px, py)| (px - fx).abs() <= 0.01 && (py - fy).abs() <= 0.01);
+    assert!(placed, "the body drag must start at a plan click where the chair was placed (press ({fx}, {fy}))");
+}
+
+#[test]
+fn section_14_final_drop_is_against_the_north_wall_inside_the_house() {
+    // The last body drag carries the chair to the north wall (y >= 12), but
+    // the pointer stays within the building footprint (x 8.1..=15.9, y <= 13)
+    // so the chair is dropped inside, not through or past the wall.
+    let pts = body_drag_points(&section_json());
+    assert!(!pts.is_empty(), "section 14 must contain a body drag");
+    let (fx, fy) = pts.last().unwrap().1;
+    assert!((fy - 12.0).abs() < f64::INFINITY && fy >= 12.0, "final drag must aim at the north wall (y >= 12, got y={fy})");
+    assert!(
+        (fx - 8.1).abs() < f64::INFINITY && (fx - 15.9).abs() < f64::INFINITY && fx >= 8.1 && fx <= 15.9,
+        "final drag x must stay in the building footprint (x={fx})"
+    );
+    assert!(fy <= 13.0, "final drag must not fly past the north wall (y={fy})");
+}
+
+#[test]
+fn section_14_rotate_handle_sweeps_a_real_arc() {
+    // The rotate-handle pointer must be a real move away from the chair centre
+    // (the first drag's landing point), not a coincident zero-radius sweep.
+    let pts = body_drag_points(&section_json());
+    assert!(!pts.is_empty(), "section 14 must contain a body drag");
+    let (cx, cy) = pts[0].1; // chair centre before the turn
+    let (rx, ry) = match rotate_drag_to(&section_json()) {
+        Some(p) => p,
+        None => {
+            // `has_rotate_drag` (existing test) already guarantees the step
+            // exists; a missing or non-numeric point is treated as a degenerate
+            // sweep and must fail.
+            (f64::NAN, f64::NAN)
+        }
+    };
+    let dist = ((rx - cx).pow(2) + (ry - cy).pow(2)).sqrt();
+    assert!(dist >= DRAG_MIN_LENGTH, "the rotate sweep must not be coincident with the chair centre (distance {dist}, min {DRAG_MIN_LENGTH})");
+}
+
+#[test]
+fn section_14_has_no_typed_choices() {
+    // No `text` step (typing a value) and no typed key: the only key present
+    // is `Escape`, so the chair is moved and turned solely by drag, plan and
+    // label clicks.
+    let j = section_json();
+    assert!(!steps(&j).iter().any(|s| s.get("text").is_some()), "section 14 must not type a value (typed choice)");
+    assert!(
+        steps(&j).all(|s| s.get("key").is_none() || s.get("key").as_str() == Some("Escape")),
+        "section 14 must not type a key into a prompt (only Escape is allowed)"
+    );
+}
