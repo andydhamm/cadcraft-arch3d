@@ -221,7 +221,7 @@ fn drafting_grip_presses_are_unchanged() -> Result<(), String> {
 /// When nothing is selected, `ui.inspect` reports no handles for the empty selection.
 #[test]
 fn handles_are_empty_when_nothing_is_selected() -> Result<(), String> {
-    let steps = house_with_door();
+    let mut steps = house_with_door();
     let n = steps.len();
     steps.push(inspect());
     let r = replay(steps)?;
@@ -265,7 +265,7 @@ fn escape_after_completed_drag_keeps_last_drag_record() -> Result<(), String> {
 /// this pins the no-object path so a regression in `begin` (e.g. a too-wide aperture) fails.
 #[test]
 fn a_press_on_empty_space_does_not_arm_a_drag() -> Result<(), String> {
-    let steps = house_with_door();
+    let mut steps = house_with_door();
     let n = steps.len();
     steps.push(json!({"plan": [0.0, 0.0]}));
     steps.push(inspect());
