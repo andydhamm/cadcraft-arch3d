@@ -408,8 +408,7 @@ fn dock_rects(h: &mut App) -> Vec<(String, egui::Rect)> {
     out
 }
 
-/// The strips drawn outside any panel body: the 24-point tab row over a dock panel whose group has
-/// other open panels (named for the shown panel), and the plan-view tab strip.
+/// The strips drawn outside any panel body: the 24-point tab row over a dock panel (named for the shown panel), and the plan-view tab strip.
 fn tab_rows(h: &mut App) -> Vec<(String, egui::Rect)> {
     let seen = control_call(h, "ui.inspect", json!({}));
     let mut out = Vec::new();
@@ -423,10 +422,8 @@ fn tab_rows(h: &mut App) -> Vec<(String, egui::Rect)> {
         return out;
     };
     for p in panels.iter().filter(|p| p["open"] == true && p["floating"] != true) {
-        let Some(group) = p["group"].as_i64() else { continue };
-        let shared = panels.iter().filter(|q| q["open"] == true && q["floating"] != true && q["group"].as_i64() == Some(group)).count() > 1;
         let Some(a) = p["rect"].as_array() else { continue };
-        if let (true, Some(x), Some(y), Some(w)) = (shared, n(a, 0), n(a, 1), n(a, 2)) {
+        if let (Some(x), Some(y), Some(w)) = (n(a, 0), n(a, 1), n(a, 2)) {
             let id = p["id"].as_str().unwrap_or("?");
             let label = p["label"].as_str().map_or_else(|| panel_label_for_id(id).to_string(), str::to_string);
             out.push((label, egui::Rect::from_min_max(pos2(x, y - 24.0), pos2(x + w, y))));
