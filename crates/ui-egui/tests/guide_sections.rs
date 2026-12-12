@@ -973,7 +973,8 @@ fn every_planned_section_exists() {
 }
 
 #[test]
-fn the_guide_holds_no_gap() {
+fn the_guide_holds_at_most_six_gaps() {
+    // The limit was six; MAX_GAPS is now 0, so the guide holds no gap.
     let mut gaps = Vec::new();
     for dir in section_dirs() {
         let name = dir_name(&dir);
