@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-12 05:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 05:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 14 of 22 segments merged · 2 of 6 acceptance checks**
 
@@ -37,8 +37,8 @@ Updated 2026-12-12 05:30 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 2 / 6 | 9.0 h so far · expected done Dec 12 10:18–Dec 13 04:57 UTC |
-| 28 | Drag to move | building | 1 / 6 | 7.0 h so far · expected done Dec 12 16:13–Dec 14 06:26 UTC |
+| 27 | The guide tells the truth | building | 2 / 6 | 9.3 h so far · expected done Dec 12 10:41–Dec 13 05:53 UTC |
+| 28 | Drag to move | building | 1 / 6 | 7.2 h so far · expected done Dec 12 16:52–Dec 14 08:29 UTC |
 
 ## Phase 27 segments
 
@@ -70,18 +70,18 @@ Updated 2026-12-12 05:30 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1711 |
-| bonsai-b | bonsai2-27b | agent | 1622 |
+| bonsai-a | bonsai2-27b | agent | 1712 |
+| bonsai-b | bonsai2-27b | gate | 1622 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | agent | 243 |
-| claude-sonnet-b | sonnet | agent | 242 |
+| claude-sonnet-a | sonnet | gate | 243 |
+| claude-sonnet-b | sonnet | gate | 242 |
 | claude-sonnet-c | sonnet | idle | 167 |
 | claude-sonnet-d | sonnet | agent | 182 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1724 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1725 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 162 |
 | mai-flash-b | mai-code-1.1-flash | idle | 121 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 198 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1493 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 907 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 908 |
