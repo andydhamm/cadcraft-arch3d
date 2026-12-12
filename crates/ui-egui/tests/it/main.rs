@@ -37,6 +37,7 @@ mod guide_p26_09_ceilings;
 mod guide_p26_12_13_kitchen;
 mod guide_p26_15_materials;
 mod guide_p26_23_sun;
+mod guide_p28_02_walls;
 mod hidden_command_line;
 mod hidden_object_grips;
 mod insert_attrib_dialog;
