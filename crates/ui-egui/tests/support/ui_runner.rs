@@ -196,18 +196,54 @@ fn label(h: &mut App, text: &str, index: Option<usize>, in_panel: Option<&str>, 
     let nodes: Vec<_> = h.query_all_by_label(text).collect();
     let node_rects: Vec<egui::Rect> = nodes.iter().map(|n| n.rect()).collect();
     drop(nodes);
-    let filtered: Vec<usize> = if let Some(panel) = in_panel {
-        let panel_rect = panel_rect(h, panel, size)?;
-        node_rects.iter().enumerate().filter(|(_, rect)| panel_rect.contains(rect.center())).map(|(i, _)| i).collect()
-    } else {
-        (0..node_rects.len()).collect()
+    if node_rects.is_empty() {
+        return Err(format!("no widget is labelled {text:?}"));
+    }
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(size[0], size[1]));
+    // A node counts only if its centre is inside the window and inside a visible panel.
+    let mut visible: Vec<(usize, String)> = Vec::new();
+    let mut hidden: Vec<usize> = Vec::new();
+    for (i, rect) in node_rects.iter().enumerate() {
+        let c = rect.center();
+        match region_of(h, c, size).filter(|_| window.contains(c)) {
+            Some(region) => visible.push((i, region)),
+            None => hidden.push(i),
+        }
+    }
+    let wanted = match in_panel {
+        Some(panel) => Some((panel, panel_rect(h, panel, size)?)),
+        None => None,
     };
+    if let Some((_, rect)) = &wanted {
+        visible.retain(|(i, _)| rect.contains(node_rects[*i].center()));
+    }
+    if visible.is_empty() {
+        let docks = dock_rects(h);
+        let column = |c: egui::Pos2| match &wanted {
+            Some((name, rect)) => rect.x_range().contains(c.x).then(|| (*name).to_string()),
+            None => docks.iter().find(|(_, r)| r.x_range().contains(c.x)).map(|(n, _)| n.clone()),
+        };
+        let clipped = hidden.iter().find_map(|&i| column(node_rects[i].center()));
+        return Err(match clipped {
+            Some(panel) => format!("{text:?} is not visible: it is scrolled out of {panel}"),
+            None if !hidden.is_empty() => format!("{text:?} is not visible: it is outside the window or every panel"),
+            None => format!("{text:?} is not visible: no widget with that label is shown in {}", in_panel.unwrap_or("any panel")),
+        });
+    }
+    let filtered: Vec<usize> = visible.iter().map(|(i, _)| *i).collect();
     let chosen_idx = match (filtered.len(), index) {
-        (0, _) => return Err(format!("no widget is labelled {text:?}")),
-        (n, Some(i)) if i >= n => return Err(format!("{n} widgets are labelled {text:?}, so \"index\" must be under {n}")),
+        (n, Some(i)) if i >= n => return Err(format!("{n} visible widgets are labelled {text:?}, so \"index\" must be under {n}")),
         (_, Some(i)) => filtered[i],
         (1, None) => filtered[0],
-        (n, None) => return Err(format!("{n} widgets are labelled {text:?}")),
+        (n, None) => {
+            let panels: Vec<&str> = visible.iter().map(|(_, r)| r.as_str()).collect();
+            let all_same = panels.iter().all(|p| *p == panels[0]);
+            return Err(if all_same {
+                format!("{n} visible widgets are labelled {text:?} (all in {}): pick one with \"index\"", panels[0])
+            } else {
+                format!("{n} visible widgets are labelled {text:?} ({}): name the panel with \"in\"", panels.join(", "))
+            });
+        }
     };
     let rect = node_rects[chosen_idx];
     let center = rect.center();
@@ -337,60 +373,82 @@ fn panel_rect(h: &mut App, panel: &str, size: [f32; 2]) -> Result<egui::Rect, St
 
 /// The name of the panel that contains `point` (dock panel label, "menu", "command line", "status bar" or "drawing").
 fn panel_of(h: &mut App, point: egui::Pos2, size: [f32; 2]) -> Result<String, String> {
-    // Dock panels first.
+    Ok(region_of(h, point, size).unwrap_or_else(|| "drawing".to_string()))
+}
+
+/// The open dock panels with a drawn rect, by label.
+fn dock_rects(h: &mut App) -> Vec<(String, egui::Rect)> {
     let seen = control_call(h, "ui.inspect", json!({}));
-    if seen["ok"] == true {
-        let panels = &seen["reply"]["workspaceView"]["panels"];
-        if let Some(panels) = panels.as_array() {
-            for p in panels {
-                if p["open"] != true {
-                    continue;
-                }
-                let rect = &p["rect"];
-                if rect.is_null() {
-                    continue;
-                }
-                if let Some(a) = rect.as_array() {
-                    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
-                    if let (Some(x), Some(y), Some(w), Some(h)) = (n(0), n(1), n(2), n(3)) {
-                        let r = egui::Rect::from_min_size(pos2(x, y), vec2(w, h));
-                        if r.contains(point) {
-                            let label = p["label"].as_str().map(str::to_string);
-                            let id = p["id"].as_str().unwrap_or("?");
-                            return Ok(label.unwrap_or_else(|| panel_label_for_id(id).to_string()));
-                        }
-                    }
-                }
-            }
+    let mut out = Vec::new();
+    let Some(panels) = seen["reply"]["workspaceView"]["panels"].as_array() else {
+        return out;
+    };
+    for p in panels.iter().filter(|p| p["open"] == true) {
+        let Some(a) = p["rect"].as_array() else { continue };
+        let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
+        if let (Some(x), Some(y), Some(w), Some(hh)) = (n(0), n(1), n(2), n(3)) {
+            let id = p["id"].as_str().unwrap_or("?");
+            let label = p["label"].as_str().map_or_else(|| panel_label_for_id(id).to_string(), str::to_string);
+            out.push((label, egui::Rect::from_min_size(pos2(x, y), vec2(w, hh))));
         }
+    }
+    out
+}
+
+/// The strips drawn outside any panel body: the 24-point tab row over a dock panel whose group has
+/// other open panels (named for the shown panel), and the plan-view tab strip.
+fn tab_rows(h: &mut App) -> Vec<(String, egui::Rect)> {
+    let seen = control_call(h, "ui.inspect", json!({}));
+    let mut out = Vec::new();
+    let n = |a: &[Value], i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
+    if let Some(a) = seen["reply"]["planTabsRect"].as_array() {
+        if let (Some(x), Some(y), Some(w), Some(hh)) = (n(a, 0), n(a, 1), n(a, 2), n(a, 3)) {
+            out.push(("plan tabs".to_string(), egui::Rect::from_min_size(pos2(x, y), vec2(w, hh))));
+        }
+    }
+    let Some(panels) = seen["reply"]["workspaceView"]["panels"].as_array() else {
+        return out;
+    };
+    for p in panels.iter().filter(|p| p["open"] == true && p["floating"] != true) {
+        let Some(group) = p["group"].as_i64() else { continue };
+        let shared = panels.iter().filter(|q| q["open"] == true && q["floating"] != true && q["group"].as_i64() == Some(group)).count() > 1;
+        let Some(a) = p["rect"].as_array() else { continue };
+        if let (true, Some(x), Some(y), Some(w)) = (shared, n(a, 0), n(a, 1), n(a, 2)) {
+            let id = p["id"].as_str().unwrap_or("?");
+            let label = p["label"].as_str().map_or_else(|| panel_label_for_id(id).to_string(), str::to_string);
+            out.push((label, egui::Rect::from_min_max(pos2(x, y - 24.0), pos2(x + w, y))));
+        }
+    }
+    out
+}
+
+/// The region that holds `point`, or `None` when no panel, menu, command line or status bar does.
+fn region_of(h: &mut App, point: egui::Pos2, size: [f32; 2]) -> Option<String> {
+    region_of_inner(h, point, size)
+}
+
+fn region_of_inner(h: &mut App, point: egui::Pos2, size: [f32; 2]) -> Option<String> {
+    // Dock panels first.
+    if let Some((name, _)) = dock_rects(h).into_iter().find(|(_, r)| r.contains(point)) {
+        return Some(name);
+    }
+    // The tab row above a dock group that holds several panels, and the plan-view tab strip.
+    if let Some(name) = tab_rows(h).into_iter().find_map(|(n, r)| r.contains(point).then_some(n)) {
+        return Some(name);
     }
     // Menu bar + popup.
-    if let Ok(menu_rect) = panel_rect(h, "menu", size) {
-        if menu_rect.contains(point) {
-            return Ok("menu".to_string());
-        }
+    if panel_rect(h, "menu", size).is_ok_and(|r| r.contains(point)) {
+        return Some("menu".to_string());
     }
     // Command line.
-    let seen = control_call(h, "cmdline.state", json!({}));
-    if seen["ok"] == true {
-        let rect = &seen["reply"]["rect"];
-        if !rect.is_null() {
-            if let Some(a) = rect.as_array() {
-                let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
-                if let (Some(x), Some(y), Some(w), Some(h)) = (n(0), n(1), n(2), n(3)) {
-                    let r = egui::Rect::from_min_size(pos2(x, y), vec2(w, h));
-                    if r.contains(point) {
-                        return Ok("command line".to_string());
-                    }
-                }
-            }
-        }
+    if panel_rect(h, "command line", size).is_ok_and(|r| r.contains(point)) {
+        return Some("command line".to_string());
     }
     // Status bar.
     if egui::Rect::from_min_size(pos2(0.0, size[1] - 22.0), vec2(size[0], 22.0)).contains(point) {
-        return Ok("status bar".to_string());
+        return Some("status bar".to_string());
     }
-    Ok("drawing".to_string())
+    None
 }
 
 /// `{"scroll": "<panel>", "to": "<label>"}`: scroll a panel until a labelled widget is wholly
