@@ -140,7 +140,13 @@ pub fn move_wall_parallel(model: &ArchModel, wall: ArchId, across: f64) -> Resul
             let hit = if is_parallel(base, other) {
                 other.start + delta
             } else {
-                line_intersection(other.start, other.end, new_start, new_end).unwrap_or(other.start + delta)
+                let Some(hit) = line_intersection(other.start, other.end, new_start, new_end) else {
+                    return Err(WallMoveRefusal::Collapses);
+                };
+                if !point_on_segment(hit, other.start, other.end, ENDPOINT_TOL) {
+                    return Err(WallMoveRefusal::Collapses);
+                }
+                hit
             };
             updates.push((true, hit));
         }
@@ -148,7 +154,13 @@ pub fn move_wall_parallel(model: &ArchModel, wall: ArchId, across: f64) -> Resul
             let hit = if is_parallel(base, other) {
                 other.end + delta
             } else {
-                line_intersection(other.start, other.end, new_start, new_end).unwrap_or(other.end + delta)
+                let Some(hit) = line_intersection(other.start, other.end, new_start, new_end) else {
+                    return Err(WallMoveRefusal::Collapses);
+                };
+                if !point_on_segment(hit, other.start, other.end, ENDPOINT_TOL) {
+                    return Err(WallMoveRefusal::Collapses);
+                }
+                hit
             };
             updates.push((false, hit));
         }
@@ -161,11 +173,17 @@ pub fn move_wall_parallel(model: &ArchModel, wall: ArchId, across: f64) -> Resul
             if start_on_body {
                 let t = (other.start - base.start).dot(dir);
                 let proj = new_start + dir * t.clamp(0.0, (new_end - new_start).len());
+                if !point_on_segment(proj, other.start, other.end, ENDPOINT_TOL) {
+                    return Err(WallMoveRefusal::Collapses);
+                }
                 updates.push((true, proj));
             }
             if end_on_body {
                 let t = (other.end - base.start).dot(dir);
                 let proj = new_start + dir * t.clamp(0.0, (new_end - new_start).len());
+                if !point_on_segment(proj, other.start, other.end, ENDPOINT_TOL) {
+                    return Err(WallMoveRefusal::Collapses);
+                }
                 updates.push((false, proj));
             }
         }
