@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-12 13:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 14:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 28 of 28: Drag to move — 11 of 15 segments merged · 2 of 6 acceptance checks**
 
@@ -38,7 +38,7 @@ Updated 2026-12-12 13:45 UTC. This page and the card in the README are regenerat
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
-| 28 | Drag to move | building | 2 / 6 | 15.2 h so far · expected done Dec 12 17:14–Dec 13 18:25 UTC |
+| 28 | Drag to move | building | 2 / 6 | 15.5 h so far · expected done Dec 12 17:29–Dec 13 18:39 UTC |
 
 ## Phase 28 segments
 
@@ -46,8 +46,8 @@ Updated 2026-12-12 13:45 UTC. This page and the card in the README are regenerat
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p28-guide-03-doors` | Guide 03 moves the interior door by dragging | gate | bonsai-ws5 |
-| `p28-guide-07-foundations` | Guide 07 sets the below-ground camera by dragging | working | tturbo-mac2 |
+| `p28-guide-03-doors` | Guide 03 moves the interior door by dragging | working | bonsai-ws5 |
+| `p28-guide-07-foundations` | Guide 07 sets the below-ground camera by dragging | gate | tturbo-mac2 |
 | `p28-guide-14-furniture` | Guide 14 moves the chair and turns it by dragging | working | tturbo-mac |
 
 ## Recent merges
@@ -71,18 +71,18 @@ Updated 2026-12-12 13:45 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1733 |
-| bonsai-b | bonsai2-27b | agent | 1648 |
+| bonsai-a | bonsai2-27b | idle | 1734 |
+| bonsai-b | bonsai2-27b | gate | 1649 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 246 |
 | claude-sonnet-b | sonnet | idle | 248 |
 | claude-sonnet-c | sonnet | idle | 172 |
 | claude-sonnet-d | sonnet | idle | 187 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1771 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1773 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 166 |
 | mai-flash-b | mai-code-1.1-flash | idle | 123 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 198 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1509 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 932 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1511 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 933 |
