@@ -2,7 +2,7 @@
 //! Opening tool. The section carries exactly one non-setup `drag` step that presses on the door and drags
 //! it along the wall, and no longer clicks **Move Opening** or carries a gap. Reads only the section's
 //! JSON; the replay itself is `guide_sections`.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const SECTION: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/03-doors/section.json");
 
@@ -82,10 +82,7 @@ fn section_03_moves_the_door_with_a_drag_step() {
         !steps.iter().any(|s| s.get("label").and_then(Value::as_str) == Some("Move Opening")),
         "section 03 must not click **Move Opening** any more"
     );
-    assert!(
-        !steps.iter().any(|s| s.get("gap").is_some()),
-        "section 03 must not carry a gap step"
-    );
+    assert!(!steps.iter().any(|s| s.get("gap").is_some()), "section 03 must not carry a gap step");
 }
 
 /// The section replays clean against the guide rules: at least 3 shots, 3 expects and 3 interface steps; no
@@ -112,10 +109,7 @@ fn section_03_replays_clean() {
 
     for s in steps.iter().filter(|s| s.get("shot").is_some()) {
         let shot = s.get("shot").and_then(Value::as_str).expect("shot step names its shot");
-        assert!(
-            nearest_step_before(&steps, shot).is_some(),
-            "the shot `{shot}` must be preceded by a step that changes the model"
-        );
+        assert!(nearest_step_before(&steps, shot).is_some(), "the shot `{shot}` must be preceded by a step that changes the model");
     }
 }
 
