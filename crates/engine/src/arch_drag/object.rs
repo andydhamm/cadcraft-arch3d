@@ -50,7 +50,7 @@ fn object_outline(d: &Drawing, target: &DragTarget, at: Vec2, rotation: f64) -> 
                 let mut item = (*f).clone();
                 item.at = [at.x, at.y];
                 item.rotation = rotation;
-                plan_outline(&d.arch, &item)
+                vec![plan_outline(&d.arch, &item)]
             })
             .unwrap_or_default(),
         super::DragKind::Cabinet => d
@@ -62,7 +62,7 @@ fn object_outline(d: &Drawing, target: &DragTarget, at: Vec2, rotation: f64) -> 
                 let mut item = (*c).clone();
                 item.position = at;
                 item.rotation = rotation;
-                cabinet_symbol_in(&d.arch, &item).into_iter().flatten().collect()
+                cabinet_symbol_in(&d.arch, &item).collect()
             })
             .unwrap_or_default(),
         super::DragKind::Fixture => d
@@ -74,7 +74,7 @@ fn object_outline(d: &Drawing, target: &DragTarget, at: Vec2, rotation: f64) -> 
                 let mut item = (*f).clone();
                 item.position = at;
                 item.rotation = rotation;
-                fixture_symbol(&item).into_iter().flatten().collect()
+                fixture_symbol(&item).collect()
             })
             .unwrap_or_default(),
         super::DragKind::Plant => d
@@ -85,12 +85,12 @@ fn object_outline(d: &Drawing, target: &DragTarget, at: Vec2, rotation: f64) -> 
             .map(|p| {
                 let species = cadcraft_arch::plant::find_species(&d.arch, &p.species).unwrap_or_default();
                 let (_, spread) = plant_size(&species, p);
-                plan_symbol(&species, at, spread).into_iter().flatten().collect()
+                plan_symbol(&species, at, spread).collect()
             })
             .unwrap_or_default(),
         _ => Vec::new(),
     };
-    if outline.is_empty() { Vec::new() } else { vec![outline] }
+    outline
 }
 
 fn object_centre(d: &Drawing, id: &str) -> Option<Vec2> {
@@ -209,6 +209,9 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
             let Some(item) = d.arch.furnishings.iter().find(|f| furnishing_label(f.id) == *id) else { return refused_preview() };
             let centre = Vec2::new(item.at[0], item.at[1]);
             if target.part == super::DragPart::Rotate {
+                if !centre.is_finite() || !item.rotation.is_finite() {
+                    return refused_preview();
+                }
                 let dir = Vec2::from_angle(item.rotation.to_radians());
                 let handle = centre + dir * (item.size[1] / 2.0 + 24.0 * unit_per_px);
                 let turn = (pointer - centre).angle() - (handle - centre).angle();
@@ -226,6 +229,9 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
                 };
             }
             let at = centre + (pointer - press);
+            if !at.is_finite() {
+                return refused_preview();
+            }
             if item.placement == Placement::Floor {
                 match drop_object(&d.arch, item.level as usize, [item.size[0], item.size[1]], at, item.rotation) {
                     Ok(result) => {
@@ -272,6 +278,9 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
             let Some(item) = d.arch.cabinets.iter().find(|c| cabinet_label(c.id) == *id) else { return refused_preview() };
             if target.part == super::DragPart::Rotate {
                 let centre = item.position;
+                if !centre.is_finite() || !item.rotation.is_finite() {
+                    return refused_preview();
+                }
                 let dir = Vec2::from_angle(item.rotation.to_radians());
                 let handle = centre + dir * (item.depth / 2.0 + 24.0 * unit_per_px);
                 let turn = (pointer - centre).angle() - (handle - centre).angle();
@@ -289,6 +298,9 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
                 };
             }
             let at = item.position + (pointer - press);
+            if !at.is_finite() || !item.rotation.is_finite() {
+                return refused_preview();
+            }
             match drop_object(&d.arch, item.level as usize, [item.width, item.depth], at, item.rotation) {
                 Ok(result) => {
                     let mut payload = Map::new();
@@ -333,6 +345,9 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
             let Some(item) = d.arch.fixtures.iter().find(|f| fixture_label(f.id) == *id) else { return refused_preview() };
             if target.part == super::DragPart::Rotate {
                 let centre = item.position;
+                if !centre.is_finite() || !item.rotation.is_finite() {
+                    return refused_preview();
+                }
                 let dir = Vec2::from_angle(item.rotation.to_radians());
                 let handle = centre + dir * (item.depth / 2.0 + 24.0 * unit_per_px);
                 let turn = (pointer - centre).angle() - (handle - centre).angle();
@@ -350,6 +365,9 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
                 };
             }
             let at = item.position + (pointer - press);
+            if !at.is_finite() || !item.rotation.is_finite() {
+                return refused_preview();
+            }
             match drop_object(&d.arch, item.level as usize, [item.width, item.depth], at, item.rotation) {
                 Ok(result) => {
                     let mut payload = Map::new();
@@ -395,6 +413,9 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
             let species = cadcraft_arch::plant::find_species(&d.arch, &item.species).unwrap_or_default();
             let (_, spread) = plant_size(&species, item);
             let at = item.position + (pointer - press);
+            if !at.is_finite() {
+                return refused_preview();
+            }
             let mut payload = Map::new();
             payload.insert("id".to_string(), Value::String(target.id.clone()));
             payload.insert("at".to_string(), json!([at.x, at.y]));
@@ -516,5 +537,80 @@ mod tests {
         let p = preview(d, &DragTarget { id: id.clone(), kind: DragKind::Plant, part: DragPart::Body }, Vec2::ZERO, Vec2::new(1.0, 0.0), 0.01);
         assert!(p.commit.is_some());
         assert_eq!(p.commit.as_ref().unwrap().0, "plant.edit");
+    }
+
+    #[test]
+    fn arch_drag_plant_has_no_rotate_handle() {
+        let mut s = Session::new();
+        s.execute("plant", &json!({"species": "Colorado Blue Spruce", "at": [0.0, 0.0]})).expect("plant");
+        let d = s.doc().unwrap();
+        let id = plant_label(d.arch.plants[0].id);
+        let mut hs = super::HandleSet { handles: vec![] };
+        handles(d, id.as_str(), 0.01, &mut hs);
+        assert_eq!(hs.handles.len(), 0, "plants get no rotate handle");
+    }
+
+    #[test]
+    fn arch_drag_furnishing_rotate_handle_at_facing_offset() {
+        let s = sample_session();
+        let d = s.doc().unwrap();
+        let f = &d.arch.furnishings[0];
+        let id = furnishing_label(f.id);
+        let centre = Vec2::new(f.at[0], f.at[1]);
+        let dir = Vec2::from_angle(f.rotation.to_radians());
+        let expected = centre + dir * (f.size[1] / 2.0 + 24.0 * 0.01);
+        let mut hs = super::HandleSet { handles: vec![] };
+        handles(d, id.as_str(), 0.01, &mut hs);
+        assert_eq!(hs.handles.len(), 1, "one rotate handle on a furnished item");
+        assert_eq!(hs.handles[0].id, format!("{id}.rotate"));
+        assert_eq!(hs.handles[0].at.x, expected.x);
+        assert_eq!(hs.handles[0].at.y, expected.y);
+    }
+
+    #[test]
+    fn arch_drag_plant_preview_at_matches_offset_and_has_no_rotation_key() {
+        let mut s = Session::new();
+        s.execute("plant", &json!({"species": "Colorado Blue Spruce", "at": [1.0, 2.0]})).expect("plant");
+        let d = s.doc().unwrap();
+        let id = plant_label(d.arch.plants[0].id);
+        let p = preview(d, &DragTarget { id: id.clone(), kind: DragKind::Plant, part: DragPart::Body }, Vec2::ZERO, Vec2::new(1.5, 0.5), 0.01);
+        assert!(p.commit.is_some());
+        assert_eq!(p.commit.as_ref().unwrap().0, "plant.edit");
+        assert_eq!(&p.values["at"], &json![2.5, 2.5], "at = item.position + (pointer - press)");
+        let payload = p.commit.as_ref().unwrap().1.as_object().unwrap();
+        assert!(payload.contains_key("id"));
+        assert!(payload.contains_key("at"));
+        assert!(!payload.contains_key("rotation"), "plants have no rotation, so plant.edit must not receive one");
+    }
+
+    #[test]
+    fn arch_drag_plant_preview_refuses_non_finite_target_position() {
+        let mut s = Session::new();
+        s.execute("plant", &json!({"species": "Colorado Blue Spruce", "at": [1.0, 2.0]})).expect("plant");
+        let mut d = s.doc_mut().unwrap();
+        d.arch.plants[0].position = Vec2::new(f64::NAN, f64::NAN);
+        let id = plant_label(d.arch.plants[0].id);
+        let p = preview(&d, &DragTarget { id: id.clone(), kind: DragKind::Plant, part: DragPart::Body }, Vec2::ZERO, Vec2::new(1.0, 0.0), 0.01);
+        assert!(p.commit.is_none(), "a non-finite plant position must be refused, not committed");
+        assert!(p.refused.is_some());
+    }
+
+    #[test]
+    fn arch_drag_hit_none_for_a_huge_pointer() {
+        let s = sample_session();
+        let d = s.doc().unwrap();
+        assert!(hit(&d, 0, Vec2::new(f64::MAX, 0.0), 0.01).is_none(), "a huge pointer hits nothing");
+        assert!(hit(&d, 0, Vec2::new(f64::NAN, 0.0), 0.01).is_none(), "a NaN pointer hits nothing");
+    }
+
+    #[test]
+    fn outline_contains_zero_length_segment_uses_vertex_distance() {
+        // A quadrilateral that is really the triangle (0,0)-(10,0)-(0,10) with a
+        // repeated (10,0) vertex: its last edge has zero length, forcing the
+        // `len2 <= 1e-12` (coincident-segment) branch.
+        let poly = vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(0.0, 10.0), Vec2::new(10.0, 0.0)];
+        assert!(outline_contains(&poly, Vec2::new(2.0, 2.0), 0.1), "a point inside the body is a hit");
+        assert!(outline_contains(&poly, Vec2::new(10.0, 0.05), 0.1), "near the coincident vertex, inside its aperture");
+        assert!(!outline_contains(&poly, Vec2::new(10.2, 0.0), 0.1), "beyond the aperture of the coincident vertex, no hit");
     }
 }
