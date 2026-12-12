@@ -440,7 +440,10 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
     // user-added level with the same 0-based slot index regime.
     let level_pos = match &level_ref {
         Some(r) => resolve_level(&d_read.arch.levels, r).ok_or_else(|| bad("wall", format!("unknown level `{r}`")))?,
-        None => 0,
+        None => match d_read.arch.plan_level {
+            Some(level_index) => d_read.arch.levels.iter().position(|l| l.index == level_index).unwrap_or(0),
+            None => 0,
+        },
     };
     let base_level_idx = d_read.arch.levels.get(level_pos).map(|l| l.index).unwrap_or(0);
 
