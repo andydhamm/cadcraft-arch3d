@@ -241,7 +241,13 @@ mod tests {
 
     #[test]
     fn arch_drag_camera_nan_values_refused() {
-        let s = session(json!({ "save": "c", "kind": "full", "eye": [f64::NAN, -5.0, 1.6], "target": [0.0, 0.0, 1.6] }));
+        let mut s = session(json!({ "save": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] }));
+        let doc = s.doc_mut().unwrap();
+        for cam in doc.arch.cameras.iter_mut() {
+            if cam.name == "c" {
+                cam.eye = Some([f64::NAN, -5.0, 1.6]);
+            }
+        }
         let mut out = HandleSet::default();
         handles(s.doc().unwrap(), "c", 0.5, &mut out);
         assert!(out.handles.is_empty());
@@ -262,5 +268,35 @@ mod tests {
         let (cmd, params) = p.commit.unwrap();
         assert_eq!(cmd, "camera.update");
         assert_eq!(params["target"], json!([2.0, 1.0, 1.0]));
+    }
+
+    #[test]
+    fn arch_drag_camera_orbit_nan_azimuth_pushes_no_handles() {
+        let s = session(json!({ "save": "c", "azimuth": f64::NAN, "elevation": 30.0, "distance": 10.0, "target": [0.0, 0.0, 1.0] }));
+        let mut out = HandleSet::default();
+        handles(s.doc().unwrap(), "c", 0.5, &mut out);
+        assert!(out.handles.is_empty());
+    }
+
+    #[test]
+    fn arch_drag_camera_nan_target_pushes_no_handles() {
+        let mut s = session(json!({ "save": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] }));
+        let doc = s.doc_mut().unwrap();
+        for cam in doc.arch.cameras.iter_mut() {
+            if cam.name == "c" {
+                cam.target = Some([f64::NAN, 0.0, 1.6]);
+            }
+        }
+        let mut out = HandleSet::default();
+        handles(s.doc().unwrap(), "c", 0.5, &mut out);
+        assert!(out.handles.is_empty());
+    }
+
+    #[test]
+    fn arch_drag_camera_zero_delta_eye_drag_is_noop() {
+        let s = full();
+        let p = preview(s.doc().unwrap(), &tgt(DragPart::Eye), Vec2::ZERO, Vec2::ZERO, 1.0);
+        assert_eq!(p.values["eye"], json!([0.0, -5.0]));
+        assert!(p.refused.is_none());
     }
 }
