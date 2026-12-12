@@ -1095,7 +1095,8 @@ fn a_see_with_click_modifier_still_binds_as_see() {
     }
     // A bare modifier with no RUNNER kind other than `click` still resolves to the
     // RUNNER kind `click` (pre-existing behaviour), not "no step kind".
-    assert_eq!(kind_of(&json!({"click": true})), Ok("click"), "{step:?}");
+    let bare = json!({"click": true});
+    assert_eq!(kind_of(&bare), Ok("click"), "{bare:?}");
 }
 
 /// A new-key section round-trips through JSON text with no loss, keeps every added
