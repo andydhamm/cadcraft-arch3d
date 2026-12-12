@@ -161,6 +161,10 @@ pub fn click(h: &mut App, step: &Value) -> Result<Value, String> {
     };
     let double = step.get("double").and_then(Value::as_bool).unwrap_or(false);
     h.event(Event::PointerMoved(pos));
+    if step.get("settle").and_then(Value::as_bool).unwrap_or(false) {
+        // A widget takes the press only once a frame has seen the pointer over it.
+        h.run_steps(1);
+    }
     h.event(Event::PointerButton { pos, button, pressed: true, modifiers: Modifiers::NONE });
     h.run_steps(1);
     h.event(Event::PointerButton { pos, button, pressed: false, modifiers: Modifiers::NONE });
@@ -518,8 +522,39 @@ fn keyword(h: &mut App, wanted: &Value, size: [f32; 2]) -> Result<Value, String>
     Ok(json!({"at": [at.x, at.y], "keyword": k}))
 }
 
-/// Whether the 3D view shows `target` (the `see` step).
-fn see(h: &mut App, target: &Value) -> Value {
+/// Whether the plan or the 3D view shows `target` (the `see` step). `"in": "plan"` asks the plan;
+/// `"click": true` (3D form) clicks the 3D view at the point the reply gives, once the target is
+/// visible.
+fn see(h: &mut App, target: &Value, step: &Value) -> Value {
+    let name = target.as_str().map_or_else(|| target.to_string(), str::to_owned);
+    if step.get("in").and_then(Value::as_str) == Some("plan") {
+        let hidden = |why: &str| failed(format!("{name} is not visible in the plan: {why}"));
+        let seen = control_call(h, "plan.see", json!({"target": target}));
+        if seen["ok"] != true {
+            return hidden(seen["error"].as_str().unwrap_or("the control method failed"));
+        }
+        let reply = &seen["reply"];
+        if reply["visible"] == true {
+            return seen;
+        }
+        let at = reply["at"].as_array().and_then(|a| Some(format!("[{}, {}]", a.first()?, a.get(1)?)));
+        let picked = reply["picked"].as_str().unwrap_or("nothing");
+        return hidden(&format!("the click at {} takes {picked}", at.as_deref().unwrap_or("[no point]")));
+    }
+    let seen = see_3d(h, target);
+    if seen["ok"] == true && step.get("click").and_then(Value::as_bool) == Some(true) {
+        let at = &seen["reply"]["at"];
+        let clicked = point(Some(at)).and_then(|p| click(h, &json!({"click": [p.x, p.y], "settle": true})));
+        return match clicked {
+            Ok(_) => seen,
+            Err(e) => failed(format!("{name} cannot be clicked in the 3D view: {e}")),
+        };
+    }
+    seen
+}
+
+/// Whether the 3D view shows `target`.
+fn see_3d(h: &mut App, target: &Value) -> Value {
     let name = target.as_str().map_or_else(|| target.to_string(), str::to_owned);
     let hidden = |why: &str| failed(format!("{name} is not visible in the 3D view: {why}"));
     let seen = control_call(h, "view3d.see", json!({"target": target}));
@@ -593,6 +628,8 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                     control_call(&mut h, &method, params())
                 } else if map.contains_key("inspect") {
                     control_call(&mut h, "ui.inspect", json!({}))
+                } else if let Some(target) = map.get("see") {
+                    see(&mut h, target, step)
                 } else if map.contains_key("click") {
                     answer(click(&mut h, step))
                 } else if let Some(name) = text("key") {
@@ -603,8 +640,6 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                     answer(label(&mut h, &name, index, in_panel.as_deref(), size))
                 } else if let Some(wanted) = map.get("keyword") {
                     answer(keyword(&mut h, wanted, size))
-                } else if let Some(target) = map.get("see") {
-                    see(&mut h, target)
                 } else if map.contains_key("plan") {
                     answer(plan_click(&mut h, step))
                 } else if map.contains_key("scroll") {
