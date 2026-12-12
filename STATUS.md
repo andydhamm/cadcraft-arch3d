@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-12 18:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 19:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 28 of 28: Drag to move — 13 of 15 segments merged · 5 of 6 acceptance checks**
 
@@ -38,15 +38,15 @@ Updated 2026-12-12 18:45 UTC. This page and the card in the README are regenerat
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
-| 28 | Drag to move | building | 5 / 6 | 20.2 h so far · expected done Dec 12 21:57–Dec 14 18:18 UTC |
+| 28 | Drag to move | building | 5 / 6 | 20.5 h so far · expected done Dec 12 22:12–Dec 14 18:33 UTC |
 
 ## Phase 28 segments
 
-13 merged, 1 working, 1 queued
+13 merged, 1 merging, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p28-guide-07-foundations` | Guide 07 sets the below-ground camera by dragging | working | mai-flash-esc |
+| `p28-guide-07-foundations` | Guide 07 sets the below-ground camera by dragging | merging | mai-flash-esc |
 
 ## Recent merges
 
@@ -81,6 +81,6 @@ Updated 2026-12-12 18:45 UTC. This page and the card in the README are regenerat
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 166 |
 | mai-flash-b | mai-code-1.1-flash | idle | 123 |
-| mai-flash-esc | mai-code-1.1-flash | agent | 204 |
+| mai-flash-esc | mai-code-1.1-flash | idle | 205 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1519 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 936 |
