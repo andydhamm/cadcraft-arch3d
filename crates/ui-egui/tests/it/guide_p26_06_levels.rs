@@ -537,7 +537,7 @@ fn section_06_second_floor_see_uses_plan_form() -> Result<(), String> {
             if let Some(in_val) = see.get("in").and_then(Value::as_str) {
                 if in_val == "plan" {
                     // Check if it's one of the second floor walls (w4-w7)
-                    if let Some(target) = see.get("see").and_then(Value::as_str) {
+                    if let Some(target) = see.get("target").and_then(Value::as_str) {
                         if target.starts_with("w") {
                             let num: u32 = target[1..].parse().unwrap_or(0);
                             if num >= 4 && num <= 7 {
@@ -569,7 +569,7 @@ fn section_06_ground_floor_see_uses_plan_form() -> Result<(), String> {
             if let Some(in_val) = see.get("in").and_then(Value::as_str) {
                 if in_val == "plan" {
                     // Check if it's a ground floor wall (w0-w3)
-                    if let Some(target) = see.get("see").and_then(Value::as_str) {
+                    if let Some(target) = see.get("target").and_then(Value::as_str) {
                         if target.starts_with("w") {
                             let num: u32 = target[1..].parse().unwrap_or(0);
                             if num < 4 {
@@ -812,6 +812,137 @@ fn section_06_see_steps_are_not_consecutive() -> Result<(), String> {
             return Err(format!("step {i} is a 'see' step immediately following another 'see' step"));
         }
         last_was_see = is_see;
+    }
+    Ok(())
+}
+
+/// Verify that `see` steps with `in: plan` have a non-empty `target`.
+/// An empty target is invalid and should be caught.
+#[test]
+fn section_06_plan_see_targets_are_not_empty() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
+            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    if let Some(target) = see_obj.get("target").and_then(Value::as_str) {
+                        if target.is_empty() {
+                            return Err(format!("step {i}: plan see target is empty"));
+                        }
+                    } else {
+                        return Err(format!("step {i}: plan see missing target string"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that `see` steps with `in: plan` have a `target` that is a valid wall ID format (w followed by digits).
+/// This ensures the guide references existing walls correctly.
+#[test]
+fn section_06_plan_see_targets_are_valid_wall_ids() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
+            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    if let Some(target) = see_obj.get("target").and_then(Value::as_str) {
+                        if !target.starts_with('w') {
+                            return Err(format!("step {i}: plan see target '{target}' does not start with 'w'"));
+                        }
+                        let digits = &target[1..];
+                        if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+                            return Err(format!("step {i}: plan see target '{target}' has invalid wall ID format"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that `Show Level` prompts are never answered by a `text` step.
+/// This reinforces the rule that level selection is click-based.
+#[test]
+fn section_06_show_level_never_answered_by_text() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if label(step) == Some("Show Level") {
+            for (j, next) in steps.iter().enumerate().skip(i + 1) {
+                if next.get("text").is_some() {
+                    return Err(format!("step {j} uses `text` to answer Show Level, should use `keyword` or `label`"));
+                }
+                if ends_answer(next) {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that `see` steps with `in: plan` have a `target` that is not null.
+#[test]
+fn section_06_plan_see_targets_are_not_null() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
+            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    if let Some(target) = see_obj.get("target") {
+                        if target.is_null() {
+                            return Err(format!("step {i}: plan see target is null"));
+                        }
+                    } else {
+                        return Err(format!("step {i}: plan see missing target key"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that `see` steps with `in: plan` do not have a `target` that is a number.
+/// Wall IDs are strings.
+#[test]
+fn section_06_plan_see_targets_are_not_numbers() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
+            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    if let Some(target) = see_obj.get("target") {
+                        if target.is_number() {
+                            return Err(format!("step {i}: plan see target is a number, should be a string"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that `see` steps with `in: plan` do not have a `target` that is a boolean.
+#[test]
+fn section_06_plan_see_targets_are_not_booleans() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(see_obj) = step.get("see").and_then(Value::as_object) {
+            if let Some(in_val) = see_obj.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    if let Some(target) = see_obj.get("target") {
+                        if target.is_boolean() {
+                            return Err(format!("step {i}: plan see target is a boolean, should be a string"));
+                        }
+                    }
+                }
+            }
+        }
     }
     Ok(())
 }
