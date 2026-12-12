@@ -12,6 +12,7 @@ use egui::{Color32, Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
 use crate::CadApp;
 use crate::theme::Tokens;
 
+mod arch_drag;
 mod area_fill;
 mod cursor;
 mod cycle;
@@ -25,6 +26,7 @@ mod press;
 mod viewport;
 mod widgets;
 
+pub(crate) use arch_drag::inspect as arch_drag_inspect;
 use area_fill::{AreaPreviewCache, area_preview_fill};
 use cursor::{draw_crosshair, draw_snap_marker, draw_tracking, effective_point, override_cursor};
 use cycle::{CycleList, cycle_badge, cycle_click, cycle_list, over_canvas_menu, shift_space_cycle};
@@ -201,6 +203,12 @@ pub struct CanvasState {
     pub param: crate::parametric::Cache,
     /// The primary-button press being held, when it was acted on (see [`press`]).
     press: Option<press::Press>,
+    /// An arch object drag whose press may still turn out to be a click (see [`arch_drag`]).
+    pub(crate) arch_armed: Option<arch_drag::ArchDrag>,
+    /// The arch object drag in progress: the press has become a drag.
+    pub(crate) arch_drag: Option<arch_drag::ArchDrag>,
+    /// The arch object drag that ended last.
+    pub(crate) last_drag: Option<arch_drag::LastDrag>,
     /// The right-click that opened the shortcut menu held Shift or Ctrl: it is the object snap
     /// menu ([`crate::context_menu`]).
     pub snap_menu: bool,
@@ -1084,10 +1092,17 @@ fn handle_presses(app: &mut CadApp, ui: &egui::Ui, context: &PressContext) -> bo
     let PressContext { rect, xf, inside, middle_down, mods, grip_clicks } = *context;
     let (steps, now, primary_down) = ui.input(|i| (press::steps(&i.events), i.time, i.pointer.primary_down()));
     let mut click_used = false;
+    // Escape drops an arch drag before anything else reads it; the release then does nothing.
+    let dragging = app.canvas.arch_drag.is_some() || app.canvas.arch_armed.is_some();
+    if dragging && !crate::keys::recording(ui.ctx()) && crate::framework::escape_pressed(ui.ctx()) {
+        arch_drag::cancel(app);
+        app.canvas.esc_used = true;
+    }
+    let unit_per_px = 1.0 / xf.scale.max(1e-12);
     for step in steps {
         match step {
             press::Step::Down(pos, m) => {
-                app.canvas.press = None;
+                arch_drag::cancel(app);
                 if !inside || !rect.contains(pos) || middle_down {
                     continue;
                 }
@@ -1106,6 +1121,12 @@ fn handle_presses(app: &mut CadApp, ui: &egui::Ui, context: &PressContext) -> bo
                     continue;
                 }
                 if press_takes(app, &xf, pos) {
+                    // An arch handle takes the press whole; an arch body is picked as ever and
+                    // may then be dragged.
+                    if arch_drag::begin(app, xf.to_world(pos), pos, &xf) && arch_drag::armed_handle(app) {
+                        app.canvas.press = Some(press::Press::new(pos, false));
+                        continue;
+                    }
                     let opened = press_at(app, &xf, ui.ctx(), pos, m);
                     app.canvas.press = Some(press::Press::new(pos, opened));
                 } else if !app.session.realtime_zoom_active() && !app.session.realtime_pan_active() {
@@ -1123,6 +1144,18 @@ fn handle_presses(app: &mut CadApp, ui: &egui::Ui, context: &PressContext) -> bo
             press::Step::Up(pos) => {
                 let Some(mut p) = app.canvas.press.take() else { continue };
                 click_used = true;
+                if app.canvas.arch_drag.is_some() || app.canvas.arch_armed.is_some() {
+                    // A press that became a drag ends in a drop; one that stayed a click was
+                    // already picked when it went down.
+                    if p.released_as_drag(pos, now) {
+                        arch_drag::go_live(app);
+                        arch_drag::update(app, xf.to_world(pos), unit_per_px);
+                        arch_drag::finish(app);
+                    } else {
+                        arch_drag::cancel(app);
+                    }
+                    continue;
+                }
                 if p.is_on_grip() {
                     if grip_clicks && let Some((at, m)) = p.grip_click(pos) {
                         if let Some(g) = crate::dyngrips::at(app, &xf, Some(at)) {
@@ -1147,6 +1180,14 @@ fn handle_presses(app: &mut CadApp, ui: &egui::Ui, context: &PressContext) -> bo
     if !primary_down {
         // The button came up where we didn't see it (outside the window, say).
         app.canvas.press = None;
+        arch_drag::cancel(app);
+    } else if app.canvas.arch_armed.is_some() && app.canvas.press.is_some_and(|p| p.is_drag(now)) {
+        arch_drag::go_live(app);
+    }
+    if app.canvas.arch_drag.is_some()
+        && let Some(pos) = ui.input(|i| i.pointer.latest_pos())
+    {
+        arch_drag::update(app, xf.to_world(pos), unit_per_px);
     }
     click_used
 }
@@ -1710,6 +1751,8 @@ fn paint_canvas(frame: CanvasPaint<'_>) {
         crate::parametric::dismiss_inline(app, ui.ctx());
     }
     draw_selection_grips(app, painter, &xf, rect, hover_pos, t);
+    arch_drag::paint(app, painter, &xf, t);
+    arch_drag::widgets(app, ui, &xf);
     // Do not retain AREA validation across separate commands. The exact
     // coordinates in the cache key also cover Undo and changed selections.
     if app.session.active_command_id() != Some("area") {

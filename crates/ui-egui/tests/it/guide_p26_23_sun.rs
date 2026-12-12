@@ -140,9 +140,9 @@ fn section_23_expects_look_fields() -> Result<(), String> {
 
     let expects_exposure = steps.iter().any(|s| {
         s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure/ev100")
-            && s.pointer("/expect/equals").and_then(Value::as_f64) == Some(4.0)
+            && s.pointer("/expect/equals").and_then(Value::as_f64) == Some(-1.0)
     });
-    assert!(expects_exposure, "no expect that /reply/look/exposure/ev100 equals 4.0");
+    assert!(expects_exposure, "no expect that /reply/look/exposure/ev100 equals -1.0");
 
     let expects_backdrop = steps.iter().any(|s| {
         s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/backdrop/kind")
@@ -188,7 +188,7 @@ fn section_23_values_still_typed() -> Result<(), String> {
     assert!(typed_values.iter().any(|t| t.trim() == "16:15"), "time 16:15 not typed");
     assert!(typed_values.iter().any(|t| t.trim() == "dusk"), "name dusk not typed");
     assert!(typed_values.iter().any(|t| t.trim() == "Evening"), "name Evening not typed");
-    assert!(typed_values.iter().any(|t| t.trim() == "4"), "exposure 4 not typed");
+    assert!(typed_values.iter().any(|t| t.trim() == "-1"), "exposure -1 not typed");
     Ok(())
 }
 
@@ -205,7 +205,7 @@ fn section_23_has_required_structure() -> Result<(), String> {
     assert!(!steps.is_empty(), "steps is empty");
 
     // Every step must have at least one action key
-    let action_keys = ["run", "key", "click", "text", "label", "keyword", "plan", "scroll", "shot", "expect", "say"];
+    let action_keys = ["run", "key", "click", "text", "label", "keyword", "plan", "scroll", "shot", "expect", "say", "inspect", "see", "in"];
     for (i, step) in steps.iter().enumerate() {
         let has_action = action_keys.iter().any(|k| step.get(*k).is_some());
         assert!(has_action, "step {i} has no action key");
