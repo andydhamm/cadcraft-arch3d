@@ -665,6 +665,44 @@ fn at_the_cabinet_prompt(step: Value) -> (Value, Value) {
 }
 
 #[test]
+fn see_with_click_clicks_the_pick_point() {
+    let script = json!({"render": true, "steps": [
+        {"run": "home.new"},
+        {"run": "wall", "params": {"points": [[0, 0], [8, 0], [8, 8], [0, 8], [0, 0]]}},
+        {"run": "roomdetect"},
+        {"run": "camera", "params": {"save": "Inside", "kind": "full", "eye": [4, 0.5, 1.6], "target": [4, 8, 1.6]}},
+        {"key": "Escape"},
+        {"key": "Escape"},
+        {"control": "cmdline.input", "params": {"text": "paint.material"}},
+        {"control": "cmdline.input", "params": {"text": "wood"}},
+        {"inspect": true},
+        {"inspect": true},
+        {"inspect": true},
+        {"run": "arch.inspect", "params": {"surfaces": true}},
+        {"see": "wall/w2/left", "click": true},
+        {"inspect": true},
+        {"inspect": true},
+        {"control": "cmdline.state"},
+        {"run": "arch.inspect", "params": {"surfaces": true}},
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps[12]["ok"], true, "{}", steps[12]);
+    assert!(steps[12]["reply"]["at"].is_array(), "the click point is the see reply's: {}", steps[12]);
+    // The painter is still running and the pick painted the face it was clicked on, and no other.
+    assert_eq!(steps[15]["reply"]["running"], "paint.material", "{}", steps[15]);
+    let material = |step: &Value, face: &str| {
+        step["reply"]["surfaces"].as_array().and_then(|l| l.iter().find(|s| s["surface"] == face)).map(|s| s["material"].clone())
+    };
+    let (before, after) = (&steps[11], &steps[16]);
+    assert_ne!(material(before, "wall/w2/left"), material(after, "wall/w2/left"), "the clicked face changed: {}", steps[15]["reply"]["history"]);
+    assert_eq!(material(before, "wall/w0/left"), material(after, "wall/w0/left"), "another face did not: {after}");
+    // A face that is not in view is not clicked.
+    let hidden = run_script(&json!({"steps": [{"run": "home.new"}, {"see": "wall/w9/left", "click": true}]}), None).expect("the script runs");
+    assert_eq!(hidden["steps"][1]["ok"], false, "{hidden}");
+}
+
+#[test]
 fn a_keyword_step_clicks_the_keyword_widget() {
     let (step, after) = at_the_cabinet_prompt(json!({"keyword": "wall"}));
     assert_eq!(step["ok"], true, "{step}");
