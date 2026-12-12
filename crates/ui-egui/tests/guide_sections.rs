@@ -457,7 +457,7 @@ fn shot_breaks(steps: &[Value], baseline: &Snapshot, shots: &[(usize, Snapshot)]
     for (si, snap) in shots {
         let name = text_of(&steps[*si], "shot");
         let popup = snap.popup.as_str().map(str::to_owned).or_else(|| (!snap.popup.is_null()).then(|| snap.popup.to_string()));
-        if let Some(popup) = popup.filter(|_| matches!(steps[*si].get("menu"), None | Some(Value::Null | Value::Bool(false)))) {
+        if let Some(popup) = popup.filter(|_| !matches!(steps[*si].get("menu"), Some(Value::Bool(true)))) {
             out.push(format!("step {si}: the shot {name:?} is taken while the menu {popup:?} is open; close it, or say \"menu\": true on the shot"));
         }
         let between = &steps[from.min(*si)..*si];
@@ -482,7 +482,7 @@ fn shot_breaks(steps: &[Value], baseline: &Snapshot, shots: &[(usize, Snapshot)]
                 let wants = expect.iter().filter(|(key, _)| key.as_str() != "at").map(|(_, v)| v.to_string()).collect::<String>();
                 expect.get("at").and_then(Value::as_str).is_some_and(|at| at.starts_with("/reply/layout"))
                     && target.is_some_and(is_ui_inspect)
-                    && changed.layout.iter().any(|x| wants.contains(&format!("{x:?}")))
+                    && changed.layout.iter().any(|x| wants.contains(x.as_str()))
             });
             if !named {
                 out.push(format!(
@@ -849,6 +849,71 @@ fn a_shot_that_shows_a_menu_may_say_so() {
     let open = snap(json!({"walls": [{"id": "w0", "length": 8.0}]}), json!("File"));
     steps[1]["menu"] = json!(true);
     assert_eq!(breaks_at_last_shot(&steps, &one_wall(), open), Vec::<String>::new());
+}
+
+/// A popup on a shot is exempt only when the shot says `menu: true`. Any other value —
+/// a number, a string, `false`, even `null` — still opens the "menu ... is open" problem.
+/// This pins the hostile-input path the spec reserves the exemption for, so a section that
+/// writes `menu: 7` or `menu: "yes"` cannot hide an open menu.
+#[test]
+fn a_menu_value_other_than_true_still_flags_an_open_popup() {
+    let steps = shot_steps(vec![json!({"key": "Escape"})]);
+    let open = snap(json!({"walls": [{"id": "w0", "length": 8.0}]}), json!("File"));
+    for (menu_value, should_flag) in [(json!(7), true), (json!("yes"), true), (json!(false), true), (json!(null), true), (json!(true), false)] {
+        let mut s = steps.clone();
+        s[1]["menu"] = menu_value;
+        let problems = breaks_at_last_shot(&s, &one_wall(), open.clone());
+        assert_eq!(problems.len(), if should_flag { 1 } else { 0 }, "a shot with menu {menu_value:?} should {flag} an open-menu problem",);
+        if should_flag {
+            assert!(problems[0].contains("is open"), "{problems:?}");
+        }
+    }
+}
+
+/// Rule a: a see names a changed object through its slash-separated key (`wall/w1/right`
+/// names `w1`), and a bare id names itself. Only naming an object that actually changed
+/// since the previous shot excuses the shot; naming an unchanged object does not.
+#[test]
+fn a_see_names_a_changed_object_by_surface_key() {
+    // w1 is added (changed); naming it through a surface key excuses the change.
+    let steps = shot_steps(vec![json!({"see": "wall/w1/right"})]);
+    assert_eq!(breaks_at_last_shot(&steps, &one_wall(), two_walls()), Vec::<String>::new());
+    // Naming the unchanged w0 does not excuse the change to w1.
+    let steps_unchanged = shot_steps(vec![json!({"see": "wall/w0/left"})]);
+    assert_eq!(breaks_at_last_shot(&steps_unchanged, &one_wall(), two_walls()).len(), 1);
+    // A bare id naming works the same way.
+    let steps_bare = shot_steps(vec![json!({"see": "w1"})]);
+    assert_eq!(breaks_at_last_shot(&steps_bare, &one_wall(), two_walls()), Vec::<String>::new());
+}
+
+/// The shot-rule breaks must be stable under a JSON text round trip: serialising the steps,
+/// re-parsing them, and re-running the rules gives the identical problem list. This pins
+/// that the rules depend only on the semantic JSON, not on borrow layout or parse order.
+#[test]
+fn shot_breaks_survive_a_json_round_trip() {
+    let steps =
+        vec![json!({"key": "Escape"}), json!({"run": "view.new", "params": {}}), json!({"shot": "new-view", "caption": "The newly opened view."})];
+    let baseline = snap(json!({"views": []}), Value::Null);
+    let cur = snap(json!({"views": [{"id": "v0", "name": "North"}]}), Value::Null);
+    let before = breaks_at_last_shot(&steps, &baseline, cur);
+    let text = serde_json::to_string(&steps).expect("serialize steps");
+    let again: Vec<Value> = serde_json::from_str(&text).expect("parse steps back");
+    let after = breaks_at_last_shot(&again, &baseline, cur);
+    assert_eq!(before, after, "a JSON round trip changed the shot breaks");
+    assert!(!before.is_empty(), "the round-tripped case must still need a layout expect");
+}
+
+/// Rule c: a label matched in more than two panels still names every panel, and the
+/// message still demands `in`. This pins the multi-panel message construction beyond the
+/// two-panel case the existing tests cover.
+#[test]
+fn a_twin_label_with_many_panels_names_them_all_and_demands_in() {
+    let step = json!({"label": "Window", "index": 2, "say": "Click **Window** in the Tool Set."});
+    let across = json!({"ok": true, "reply": {"matches": ["menu", "Tool Sets", "status bar"]}});
+    let why = twin_label_break(4, &step, &across).unwrap_or_default();
+    assert!(why.contains("\"in\""), "{why}");
+    assert!(why.contains("menu") && why.contains("Tool Sets") && why.contains("status bar"), "{why}");
+    assert!(why.contains("\"Window\""), "{why}");
 }
 
 #[test]
