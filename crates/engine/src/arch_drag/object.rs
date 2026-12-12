@@ -62,7 +62,7 @@ fn object_outline(d: &Drawing, target: &DragTarget, at: Vec2, rotation: f64) -> 
                 let mut item = (*c).clone();
                 item.position = at;
                 item.rotation = rotation;
-                cabinet_symbol_in(&d.arch, &item).collect()
+                cabinet_symbol_in(&d.arch, &item)
             })
             .unwrap_or_default(),
         super::DragKind::Fixture => d
@@ -74,7 +74,7 @@ fn object_outline(d: &Drawing, target: &DragTarget, at: Vec2, rotation: f64) -> 
                 let mut item = (*f).clone();
                 item.position = at;
                 item.rotation = rotation;
-                fixture_symbol(&item).collect()
+                fixture_symbol(&item)
             })
             .unwrap_or_default(),
         super::DragKind::Plant => d
@@ -85,7 +85,7 @@ fn object_outline(d: &Drawing, target: &DragTarget, at: Vec2, rotation: f64) -> 
             .map(|p| {
                 let species = cadcraft_arch::plant::find_species(&d.arch, &p.species).unwrap_or_default();
                 let (_, spread) = plant_size(&species, p);
-                plan_symbol(&species, at, spread).collect()
+                plan_symbol(&species, at, spread)
             })
             .unwrap_or_default(),
         _ => Vec::new(),
@@ -576,7 +576,8 @@ mod tests {
         let p = preview(d, &DragTarget { id: id.clone(), kind: DragKind::Plant, part: DragPart::Body }, Vec2::ZERO, Vec2::new(1.5, 0.5), 0.01);
         assert!(p.commit.is_some());
         assert_eq!(p.commit.as_ref().unwrap().0, "plant.edit");
-        assert_eq!(&p.values["at"], &json![2.5, 2.5], "at = item.position + (pointer - press)");
+        let expected_at = json!([2.5, 2.5]);
+        assert_eq!(&p.values["at"], &expected_at, "at = item.position + (pointer - press)");
         let payload = p.commit.as_ref().unwrap().1.as_object().unwrap();
         assert!(payload.contains_key("id"));
         assert!(payload.contains_key("at"));
@@ -612,5 +613,43 @@ mod tests {
         assert!(outline_contains(&poly, Vec2::new(2.0, 2.0), 0.1), "a point inside the body is a hit");
         assert!(outline_contains(&poly, Vec2::new(10.0, 0.05), 0.1), "near the coincident vertex, inside its aperture");
         assert!(!outline_contains(&poly, Vec2::new(10.2, 0.0), 0.1), "beyond the aperture of the coincident vertex, no hit");
+    }
+
+    #[test]
+    fn arch_drag_cabinet_rotate_handle_at_facing_offset() {
+        let mut s = Session::new();
+        s.execute("cabinet", &json!({"kind": "base", "at": [0.0, 0.0], "rotation": 90.0, "width": 0.6, "depth": 0.6})).expect("cabinet");
+        let d = s.doc().unwrap();
+        let centre = d.arch.cabinets[0].position;
+        let dir = Vec2::from_angle(d.arch.cabinets[0].rotation.to_radians());
+        let expected = centre + dir * (d.arch.cabinets[0].depth / 2.0 + 24.0 * 0.01);
+        let id = cabinet_label(d.arch.cabinets[0].id);
+        let mut hs = super::HandleSet { handles: vec![] };
+        handles(d, id.as_str(), 0.01, &mut hs);
+        assert_eq!(hs.handles.len(), 1, "one rotate handle on a cabinet");
+        assert_eq!(hs.handles[0].at.x, expected.x);
+        assert_eq!(hs.handles[0].at.y, expected.y);
+    }
+
+    #[test]
+    fn arch_drag_cabinet_rotate_snaps_to_fifteen_degrees() {
+        let mut s = Session::new();
+        s.execute("cabinet", &json!({"kind": "base", "at": [0.0, 0.0], "rotation": 0.0, "width": 0.6, "depth": 0.6})).expect("cabinet");
+        let d = s.doc().unwrap();
+        let id = cabinet_label(d.arch.cabinets[0].id);
+        let p = preview(d, &DragTarget { id: id.clone(), kind: DragKind::Cabinet, part: DragPart::Rotate }, Vec2::ZERO, Vec2::new(1.0, 0.1), 0.01);
+        assert_eq!(p.snap.as_deref(), Some("angle"));
+        assert!(p.commit.is_some());
+    }
+
+    #[test]
+    fn arch_drag_preview_non_finite_pointer_is_refused() {
+        let mut s = Session::new();
+        s.execute("cabinet", &json!({"kind": "base", "at": [0.0, 0.0], "rotation": 0.0, "width": 0.6, "depth": 0.6})).expect("cabinet");
+        let d = s.doc().unwrap();
+        let id = cabinet_label(d.arch.cabinets[0].id);
+        let p = preview(d, &DragTarget { id: id.clone(), kind: DragKind::Cabinet, part: DragPart::Body }, Vec2::new(f64::NAN, 0.0), Vec2::ZERO, 0.01);
+        assert!(p.refused.is_some(), "a non-finite press must refuse the preview");
+        assert!(p.commit.is_none());
     }
 }
