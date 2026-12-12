@@ -266,9 +266,11 @@ fn nearest_step_before_handles_degenerate_input() {
     assert_eq!(nearest_step_before(&[], "s"), None, "empty array yields None");
     assert_eq!(nearest_step_before(&[json!({"shot": "s"})], "s"), None, "shot as first step yields None");
     assert_eq!(nearest_step_before(&[json!({"expect": {}}), json!({"shot": "s"})], "s"), None, "only read steps before shot yields None");
-    let found = nearest_step_before(&[json!({"click": [1, 2]}), json!({"shot": "s"})], "s");
+    let steps1 = [json!({"click": [1, 2]}), json!({"shot": "s"})];
+    let found = nearest_step_before(&steps1, "s");
     assert!(found.is_some() && found.unwrap().get("click").is_some(), "a click before the shot is found");
-    let found = nearest_step_before(&[json!({"click": [1, 2]}), json!({"expect": {}}), json!({"shot": "s"})], "s");
+    let steps2 = [json!({"click": [1, 2]}), json!({"expect": {}}), json!({"shot": "s"})];
+    let found = nearest_step_before(&steps2, "s");
     assert!(found.is_some() && found.unwrap().get("click").is_some(), "a click before read steps is found");
     assert_eq!(nearest_step_before(&[json!({"shot": "a"})], "b"), None, "a missing shot yields None");
 }
