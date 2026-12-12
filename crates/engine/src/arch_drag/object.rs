@@ -1,14 +1,412 @@
+use cadcraft_arch::casework_symbol::{cabinet_symbol_in, fixture_symbol};
+use cadcraft_arch::drag_place::{drop_object, snap_angle};
+use cadcraft_arch::furnishing::plan_outline;
+use cadcraft_arch::plant::{plan_symbol, plant_size};
 use cadcraft_doc::Drawing;
-use cadcraft_geom::Vec2;
+use cadcraft_doc::arch::{Placement, cabinet_label, fixture_label, furnishing_label, plant_label};
+use cadcraft_geom::{Vec2, point_in_polygon};
+use serde_json::{Map, Value, json};
 
-use super::{DragPreview, DragTarget, HandleSet, refused_preview};
+use super::{DragHandle, DragPart, DragPreview, DragTarget, HandleSet, refused_preview};
 
-pub(super) fn hit(_d: &Drawing, _level: usize, _p: Vec2, _aperture: f64) -> Option<DragTarget> {
+fn finite_json(v: f64) -> Value {
+    if v.is_finite() { Value::from(v) } else { Value::Null }
+}
+
+fn outline_contains(poly: &[Vec2], p: Vec2, aperture: f64) -> bool {
+    if poly.is_empty() {
+        return false;
+    }
+    if point_in_polygon(poly, p) {
+        return true;
+    }
+    if !(aperture > 0.0) {
+        return false;
+    }
+    poly.windows(2).any(|w| {
+        let a = w[0];
+        let b = w[1];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let len2 = dx * dx + dy * dy;
+        if len2 <= 1e-12 {
+            return (p - a).len() <= aperture;
+        }
+        let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
+        let t = t.clamp(0.0, 1.0);
+        let q = Vec2::new(a.x + dx * t, a.y + dy * t);
+        (p - q).len() <= aperture
+    })
+}
+
+fn object_outline(d: &Drawing, target: &DragTarget, at: Vec2, rotation: f64) -> Vec<Vec<Vec2>> {
+    let outline = match target.kind {
+        super::DragKind::Furnishing => d
+            .arch
+            .furnishings
+            .iter()
+            .find(|f| furnishing_label(f.id) == target.id)
+            .map(|f| {
+                let mut item = (*f).clone();
+                item.at = [at.x, at.y];
+                item.rotation = rotation;
+                plan_outline(&d.arch, &item)
+            })
+            .unwrap_or_default(),
+        super::DragKind::Cabinet => d
+            .arch
+            .cabinets
+            .iter()
+            .find(|c| cabinet_label(c.id) == target.id)
+            .map(|c| {
+                let mut item = (*c).clone();
+                item.position = at;
+                item.rotation = rotation;
+                cabinet_symbol_in(&d.arch, &item).into_iter().flatten().collect()
+            })
+            .unwrap_or_default(),
+        super::DragKind::Fixture => d
+            .arch
+            .fixtures
+            .iter()
+            .find(|f| fixture_label(f.id) == target.id)
+            .map(|f| {
+                let mut item = (*f).clone();
+                item.position = at;
+                item.rotation = rotation;
+                fixture_symbol(&item).into_iter().flatten().collect()
+            })
+            .unwrap_or_default(),
+        super::DragKind::Plant => d
+            .arch
+            .plants
+            .iter()
+            .find(|p| plant_label(p.id) == target.id)
+            .map(|p| {
+                let species = cadcraft_arch::plant::find_species(&d.arch, &p.species).unwrap_or_default();
+                let (_, spread) = plant_size(&species, p);
+                plan_symbol(&species, at, spread).into_iter().flatten().collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    if outline.is_empty() { Vec::new() } else { vec![outline] }
+}
+
+fn object_centre(d: &Drawing, id: &str) -> Option<Vec2> {
+    if let Some(f) = d.arch.furnishings.iter().find(|f| furnishing_label(f.id) == id) {
+        return Some(Vec2::new(f.at[0], f.at[1]));
+    }
+    if let Some(c) = d.arch.cabinets.iter().find(|c| cabinet_label(c.id) == id) {
+        return Some(c.position);
+    }
+    if let Some(f) = d.arch.fixtures.iter().find(|f| fixture_label(f.id) == id) {
+        return Some(f.position);
+    }
+    if let Some(p) = d.arch.plants.iter().find(|p| plant_label(p.id) == id) {
+        return Some(p.position);
+    }
     None
 }
 
-pub(super) fn handles(_d: &Drawing, _id: &str, _unit_per_px: f64, _out: &mut HandleSet) {}
+fn object_dir(d: &Drawing, id: &str) -> Option<Vec2> {
+    if let Some(f) = d.arch.furnishings.iter().find(|f| furnishing_label(f.id) == id) {
+        return Some(Vec2::from_angle(f.rotation.to_radians()));
+    }
+    if let Some(c) = d.arch.cabinets.iter().find(|c| cabinet_label(c.id) == id) {
+        return Some(Vec2::from_angle(c.rotation.to_radians()));
+    }
+    if let Some(f) = d.arch.fixtures.iter().find(|f| fixture_label(f.id) == id) {
+        return Some(Vec2::from_angle(f.rotation.to_radians()));
+    }
+    None
+}
 
-pub(super) fn preview(_d: &Drawing, _target: &DragTarget, _press: Vec2, _pointer: Vec2, _unit_per_px: f64) -> DragPreview {
-    refused_preview()
+fn object_depth(d: &Drawing, id: &str) -> Option<f64> {
+    if let Some(f) = d.arch.furnishings.iter().find(|f| furnishing_label(f.id) == id) {
+        return Some(f.size[1]);
+    }
+    if let Some(c) = d.arch.cabinets.iter().find(|c| cabinet_label(c.id) == id) {
+        return Some(c.depth);
+    }
+    if let Some(f) = d.arch.fixtures.iter().find(|f| fixture_label(f.id) == id) {
+        return Some(f.depth);
+    }
+    None
+}
+
+pub(super) fn hit(d: &Drawing, level: usize, p: Vec2, aperture: f64) -> Option<DragTarget> {
+    let mut best: Option<(f64, DragTarget)> = None;
+    for f in &d.arch.furnishings {
+        if f.level as usize != level {
+            continue;
+        }
+        let outline = plan_outline(&d.arch, f);
+        if outline_contains(&outline, p, aperture) {
+            let target = DragTarget { id: furnishing_label(f.id), kind: super::DragKind::Furnishing, part: super::DragPart::Body };
+            let score = (Vec2::new(f.at[0], f.at[1]) - p).len();
+            best = Some((score, target)).filter(|(s, _)| best.as_ref().map_or(true, |(b, _)| *s < *b));
+        }
+    }
+    for c in &d.arch.cabinets {
+        if c.level as usize != level {
+            continue;
+        }
+        let outline = cabinet_symbol_in(&d.arch, c).into_iter().flatten().collect::<Vec<_>>();
+        if outline_contains(&outline, p, aperture) {
+            let target = DragTarget { id: cabinet_label(c.id), kind: super::DragKind::Cabinet, part: super::DragPart::Body };
+            let score = (c.position - p).len();
+            best = Some((score, target)).filter(|(s, _)| best.as_ref().map_or(true, |(b, _)| *s < *b));
+        }
+    }
+    for f in &d.arch.fixtures {
+        if f.level as usize != level {
+            continue;
+        }
+        let outline = fixture_symbol(f).into_iter().flatten().collect::<Vec<_>>();
+        if outline_contains(&outline, p, aperture) {
+            let target = DragTarget { id: fixture_label(f.id), kind: super::DragKind::Fixture, part: super::DragPart::Body };
+            let score = (f.position - p).len();
+            best = Some((score, target)).filter(|(s, _)| best.as_ref().map_or(true, |(b, _)| *s < *b));
+        }
+    }
+    for pnt in &d.arch.plants {
+        let species = cadcraft_arch::plant::find_species(&d.arch, &pnt.species).unwrap_or_default();
+        let (_, spread) = plant_size(&species, pnt);
+        if (p - pnt.position).len() <= spread / 2.0 + aperture {
+            let target = DragTarget { id: plant_label(pnt.id), kind: super::DragKind::Plant, part: super::DragPart::Body };
+            let score = (pnt.position - p).len();
+            best = Some((score, target)).filter(|(s, _)| best.as_ref().map_or(true, |(b, _)| *s < *b));
+        }
+    }
+    best.map(|(_, target)| target)
+}
+
+pub(super) fn handles(d: &Drawing, id: &str, unit_per_px: f64, out: &mut HandleSet) {
+    let Some(centre) = object_centre(d, id) else {
+        return;
+    };
+    if id.starts_with("pl") {
+        return;
+    }
+    let Some(dir) = object_dir(d, id) else {
+        return;
+    };
+    let Some(depth) = object_depth(d, id) else {
+        return;
+    };
+    let offset = depth / 2.0 + 24.0 * unit_per_px;
+    out.handles.push(DragHandle { id: format!("{id}.rotate"), part: DragPart::Rotate, at: centre + dir * offset });
+}
+
+pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Vec2, unit_per_px: f64) -> DragPreview {
+    if !press.is_finite() || !pointer.is_finite() || !unit_per_px.is_finite() {
+        return refused_preview();
+    }
+    let id = &target.id;
+    match target.kind {
+        super::DragKind::Furnishing => {
+            let Some(item) = d.arch.furnishings.iter().find(|f| furnishing_label(f.id) == *id) else { return refused_preview() };
+            let centre = Vec2::new(item.at[0], item.at[1]);
+            if target.part == super::DragPart::Rotate {
+                let dir = Vec2::from_angle(item.rotation.to_radians());
+                let handle = centre + dir * (item.size[1] / 2.0 + 24.0 * unit_per_px);
+                let turn = (pointer - centre).angle() - (handle - centre).angle();
+                let rotation = snap_angle(item.rotation + turn.to_degrees(), 15.0);
+                let mut payload = Map::new();
+                payload.insert("id".to_string(), Value::String(target.id.clone()));
+                payload.insert("rotation".to_string(), finite_json(rotation));
+                return DragPreview {
+                    values: json!({ "id": target.id, "at": [centre.x, centre.y], "rotation": rotation }),
+                    snap: Some("angle"),
+                    refused: None,
+                    commit: Some(("furnishing.edit".to_string(), Value::Object(payload))),
+                    outline: object_outline(d, target, centre, rotation),
+                    labels: Vec::new(),
+                };
+            }
+            let at = centre + (pointer - press);
+            if item.placement == Placement::Floor {
+                match drop_object(&d.arch, item.level as usize, [item.size[0], item.size[1]], at, item.rotation) {
+                    Ok(result) => {
+                        let mut payload = Map::new();
+                        payload.insert("id".to_string(), Value::String(target.id.clone()));
+                        payload.insert("at".to_string(), json!([result.at.x, result.at.y]));
+                        payload.insert("rotation".to_string(), finite_json(result.rotation));
+                        return DragPreview {
+                            values: json!({ "id": target.id, "at": [result.at.x, result.at.y], "rotation": result.rotation }),
+                            snap: result.against.map(|_| "wall"),
+                            refused: None,
+                            commit: Some(("furnishing.edit".to_string(), Value::Object(payload))),
+                            outline: object_outline(d, target, result.at, result.rotation),
+                            labels: Vec::new(),
+                        };
+                    }
+                    Err(cadcraft_arch::drag_place::DropRefusal::InsideWall(_)) => {
+                        return DragPreview {
+                            values: Value::Null,
+                            snap: None,
+                            refused: Some("It cannot stand inside a wall.".to_string()),
+                            commit: None,
+                            outline: vec![],
+                            labels: Vec::new(),
+                        };
+                    }
+                    Err(_) => {}
+                }
+            }
+            let mut payload = Map::new();
+            payload.insert("id".to_string(), Value::String(target.id.clone()));
+            payload.insert("at".to_string(), json!([at.x, at.y]));
+            payload.insert("rotation".to_string(), finite_json(item.rotation));
+            return DragPreview {
+                values: json!({ "id": target.id, "at": [at.x, at.y], "rotation": item.rotation }),
+                snap: None,
+                refused: None,
+                commit: Some(("furnishing.edit".to_string(), Value::Object(payload))),
+                outline: object_outline(d, target, at, item.rotation),
+                labels: Vec::new(),
+            };
+        }
+        super::DragKind::Cabinet => {
+            let Some(item) = d.arch.cabinets.iter().find(|c| cabinet_label(c.id) == *id) else { return refused_preview() };
+            if target.part == super::DragPart::Rotate {
+                let centre = item.position;
+                let dir = Vec2::from_angle(item.rotation.to_radians());
+                let handle = centre + dir * (item.depth / 2.0 + 24.0 * unit_per_px);
+                let turn = (pointer - centre).angle() - (handle - centre).angle();
+                let rotation = snap_angle(item.rotation + turn.to_degrees(), 15.0);
+                let mut payload = Map::new();
+                payload.insert("id".to_string(), Value::String(target.id.clone()));
+                payload.insert("rotation".to_string(), finite_json(rotation));
+                return DragPreview {
+                    values: json!({ "id": target.id, "at": [centre.x, centre.y], "rotation": rotation }),
+                    snap: Some("angle"),
+                    refused: None,
+                    commit: Some(("cabinet.edit".to_string(), Value::Object(payload))),
+                    outline: object_outline(d, target, centre, rotation),
+                    labels: Vec::new(),
+                };
+            }
+            let at = item.position + (pointer - press);
+            match drop_object(&d.arch, item.level as usize, [item.width, item.depth], at, item.rotation) {
+                Ok(result) => {
+                    let mut payload = Map::new();
+                    payload.insert("id", Value::String(target.id.clone()));
+                    payload.insert("at", json!([result.at.x, result.at.y]));
+                    payload.insert("rotation", finite_json(result.rotation));
+                    return DragPreview {
+                        values: json!({ "id": target.id, "at": [result.at.x, result.at.y], "rotation": result.rotation }),
+                        snap: result.against.map(|_| "wall"),
+                        refused: None,
+                        commit: Some(("cabinet.edit".to_string(), Value::Object(payload))),
+                        outline: object_outline(d, target, result.at, result.rotation),
+                        labels: Vec::new(),
+                    };
+                }
+                Err(cadcraft_arch::drag_place::DropRefusal::InsideWall(_)) => {
+                    return DragPreview {
+                        values: Value::Null,
+                        snap: None,
+                        refused: Some("It cannot stand inside a wall.".to_string()),
+                        commit: None,
+                        outline: vec![],
+                        labels: Vec::new(),
+                    };
+                }
+                Err(_) => {}
+            }
+            let mut payload = Map::new();
+            payload.insert("id", Value::String(target.id.clone()));
+            payload.insert("at", json!([at.x, at.y]));
+            payload.insert("rotation", finite_json(item.rotation));
+            return DragPreview {
+                values: json!({ "id": target.id, "at": [at.x, at.y], "rotation": item.rotation }),
+                snap: None,
+                refused: None,
+                commit: Some(("cabinet.edit".to_string(), Value::Object(payload))),
+                outline: object_outline(d, target, at, item.rotation),
+                labels: Vec::new(),
+            };
+        }
+        super::DragKind::Fixture => {
+            let Some(item) = d.arch.fixtures.iter().find(|f| fixture_label(f.id) == *id) else { return refused_preview() };
+            if target.part == super::DragPart::Rotate {
+                let centre = item.position;
+                let dir = Vec2::from_angle(item.rotation.to_radians());
+                let handle = centre + dir * (item.depth / 2.0 + 24.0 * unit_per_px);
+                let turn = (pointer - centre).angle() - (handle - centre).angle();
+                let rotation = snap_angle(item.rotation + turn.to_degrees(), 15.0);
+                let mut payload = Map::new();
+                payload.insert("id", Value::String(target.id.clone()));
+                payload.insert("rotation", finite_json(rotation));
+                return DragPreview {
+                    values: json!({ "id": target.id, "at": [centre.x, centre.y], "rotation": rotation }),
+                    snap: Some("angle"),
+                    refused: None,
+                    commit: Some(("fixture.edit".to_string(), Value::Object(payload))),
+                    outline: object_outline(d, target, centre, rotation),
+                    labels: Vec::new(),
+                };
+            }
+            let at = item.position + (pointer - press);
+            match drop_object(&d.arch, item.level as usize, [item.width, item.depth], at, item.rotation) {
+                Ok(result) => {
+                    let mut payload = Map::new();
+                    payload.insert("id", Value::String(target.id.clone()));
+                    payload.insert("at", json!([result.at.x, result.at.y]));
+                    payload.insert("rotation", finite_json(result.rotation));
+                    return DragPreview {
+                        values: json!({ "id": target.id, "at": [result.at.x, result.at.y], "rotation": result.rotation }),
+                        snap: result.against.map(|_| "wall"),
+                        refused: None,
+                        commit: Some(("fixture.edit".to_string(), Value::Object(payload))),
+                        outline: object_outline(d, target, result.at, result.rotation),
+                        labels: Vec::new(),
+                    };
+                }
+                Err(cadcraft_arch::drag_place::DropRefusal::InsideWall(_)) => {
+                    return DragPreview {
+                        values: Value::Null,
+                        snap: None,
+                        refused: Some("It cannot stand inside a wall.".to_string()),
+                        commit: None,
+                        outline: vec![],
+                        labels: Vec::new(),
+                    };
+                }
+                Err(_) => {}
+            }
+            let mut payload = Map::new();
+            payload.insert("id", Value::String(target.id.clone()));
+            payload.insert("at", json!([at.x, at.y]));
+            payload.insert("rotation", finite_json(item.rotation));
+            return DragPreview {
+                values: json!({ "id": target.id, "at": [at.x, at.y], "rotation": item.rotation }),
+                snap: None,
+                refused: None,
+                commit: Some(("fixture.edit".to_string(), Value::Object(payload))),
+                outline: object_outline(d, target, at, item.rotation),
+                labels: Vec::new(),
+            };
+        }
+        super::DragKind::Plant => {
+            let Some(item) = d.arch.plants.iter().find(|p| plant_label(p.id) == *id) else { return refused_preview() };
+            let species = cadcraft_arch::plant::find_species(&d.arch, &item.species).unwrap_or_default();
+            let (_, spread) = plant_size(&species, item);
+            let at = item.position + (pointer - press);
+            let mut payload = Map::new();
+            payload.insert("id", Value::String(target.id.clone()));
+            payload.insert("at", json!([at.x, at.y]));
+            return DragPreview {
+                values: json!({ "id": target.id, "at": [at.x, at.y] }),
+                snap: None,
+                refused: None,
+                commit: Some(("plant.edit".to_string(), Value::Object(payload))),
+                outline: plan_symbol(&species, at, spread),
+                labels: Vec::new(),
+            };
+        }
+        _ => refused_preview(),
+    }
 }
