@@ -161,7 +161,7 @@ pub fn click(h: &mut App, step: &Value) -> Result<Value, String> {
     };
     let double = step.get("double").and_then(Value::as_bool).unwrap_or(false);
     h.event(Event::PointerMoved(pos));
-    if step.get("settle").and_then(Value::as_bool).unwrap_or(false) {
+    if double || step.get("settle").and_then(Value::as_bool).unwrap_or(false) {
         // A widget takes the press only once a frame has seen the pointer over it.
         h.run_steps(1);
     }
@@ -170,6 +170,8 @@ pub fn click(h: &mut App, step: &Value) -> Result<Value, String> {
     h.event(Event::PointerButton { pos, button, pressed: false, modifiers: Modifiers::NONE });
     h.run_steps(1);
     if double {
+        // A step is 0.25 s here, longer than egui's default double-click delay.
+        h.ctx.options_mut(|o| o.input_options.max_double_click_delay = 1.0);
         h.event(Event::PointerButton { pos, button, pressed: true, modifiers: Modifiers::NONE });
         h.run_steps(1);
         h.event(Event::PointerButton { pos, button, pressed: false, modifiers: Modifiers::NONE });
