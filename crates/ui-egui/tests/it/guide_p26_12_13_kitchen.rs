@@ -755,6 +755,116 @@ fn section_14_sees_chair_against_wall_before_shot() {
     assert!(see < shot, "section 14 must see f1 before the chair against wall shot");
 }
 
+/// Section 17 must not have a `see` step for `r0` before the first shot if that shot is not the deck shot.
+/// This ensures the `see` step is associated with the correct shot in the sequence.
+#[test]
+fn section_17_deck_see_is_after_setup_shot() {
+    let section = read_section(SECTION_17);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 17 steps missing").to_vec();
+
+    // Find the first shot (setup)
+    let first_shot = shot_index(&steps).expect("section 17 must have a shot");
+    // Find the see step for r0
+    let see_r0 = see_index(&steps, "r0").expect("section 17 must see r0");
+
+    // The see step for the deck should come after the initial setup shot
+    assert!(see_r0 > first_shot, "section 17: see r0 must come after the initial setup shot");
+}
+
+/// Section 17 must not have a `see` step for `fd0` before the first shot.
+#[test]
+fn section_17_foundation_see_is_after_setup_shot() {
+    let section = read_section(SECTION_17);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 17 steps missing").to_vec();
+
+    // Find the first shot (setup)
+    let first_shot = shot_index(&steps).expect("section 17 must have a shot");
+    // Find the see step for fd0
+    let see_fd0 = see_index(&steps, "fd0").expect("section 17 must see fd0");
+
+    // The see step for the foundation should come after the initial setup shot
+    assert!(see_fd0 > first_shot, "section 17: see fd0 must come after the initial setup shot");
+}
+
+/// Section 12 must have a `see` step for `cb0` before its shot, and the shot must not be the first step.
+#[test]
+fn section_12_cabinet_shot_is_not_first() {
+    let section = read_section(SECTION_12);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 12 steps missing").to_vec();
+
+    let see = see_index(&steps, "cb0").expect("section 12 must see cb0");
+    let shot = shot_index_with_caption(&steps, "cabinet").expect("section 12 must have a shot with 'cabinet' in caption");
+
+    assert!(see < shot, "section 12 must see cb0 before the cabinet shot");
+    assert!(shot > 0, "section 12 cabinet shot must not be the first step");
+}
+
+/// Section 14 must see the bed before its shot, and the shot must not be the first step.
+#[test]
+fn section_14_bed_shot_is_not_first() {
+    let section = read_section(SECTION_14);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 14 steps missing").to_vec();
+
+    let see = see_index(&steps, "f0").expect("section 14 must see f0 (bed)");
+    let shot = shot_index_with_caption(&steps, "bed").expect("section 14 must have a shot with 'bed' in caption");
+
+    assert!(see < shot, "section 14 must see f0 before the bed shot");
+    assert!(shot > 0, "section 14 bed shot must not be the first step");
+}
+
+/// Section 17 must see the deck before its shot, and the shot must not be the first step.
+#[test]
+fn section_17_deck_shot_is_not_first() {
+    let section = read_section(SECTION_17);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 17 steps missing").to_vec();
+
+    let see = see_index(&steps, "r0").expect("section 17 must see r0 (deck)");
+    let shot = shot_index_with_caption(&steps, "deck").expect("section 17 must have a shot with 'deck' in caption");
+
+    assert!(see < shot, "section 17 must see r0 before the deck shot");
+    assert!(shot > 0, "section 17 deck shot must not be the first step");
+}
+
+/// Section 17 must see the foundation before its shot, and the shot must not be the first step.
+#[test]
+fn section_17_foundation_shot_is_not_first() {
+    let section = read_section(SECTION_17);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 17 steps missing").to_vec();
+
+    let see = see_index(&steps, "fd0").expect("section 17 must see fd0 (foundation)");
+    let shot = shot_index_with_caption(&steps, "foundation").expect("section 17 must have a shot with 'foundation' in caption");
+
+    assert!(see < shot, "section 17 must see fd0 before the foundation shot");
+    assert!(shot > 0, "section 17 foundation shot must not be the first step");
+}
+
+/// Section 12 must see the backsplash before its shot, and the shot must not be the first step.
+#[test]
+fn section_12_backsplash_shot_is_not_first() {
+    let section = read_section(SECTION_12);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 12 steps missing").to_vec();
+
+    let see = see_index(&steps, "bs0").expect("section 12 must see bs0");
+    let shot = shot_index_with_caption(&steps, "backsplash").expect("section 12 must have a shot with 'backsplash' in caption");
+
+    assert!(see < shot, "section 12 must see bs0 before the backsplash shot");
+    assert!(shot > 0, "section 12 backsplash shot must not be the first step");
+}
+
+/// Section 14 must see the chair against the wall before its shot, and the shot must not be the first step.
+#[test]
+fn section_14_chair_against_wall_shot_is_not_first() {
+    let section = read_section(SECTION_14);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 14 steps missing").to_vec();
+
+    let see = see_index(&steps, "f1").expect("section 14 must see f1");
+    let shot =
+        shot_index_with_caption(&steps, "against the north wall").expect("section 14 must have a shot with 'against the north wall' in caption");
+
+    assert!(see < shot, "section 14 must see f1 before the chair against wall shot");
+    assert!(shot > 0, "section 14 chair against wall shot must not be the first step");
+}
+
 /// Section 12 must see the cabinet before its shot, and the shot must not be the first step.
 #[test]
 fn section_12_cabinet_shot_is_not_first() {

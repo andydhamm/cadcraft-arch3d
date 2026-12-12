@@ -10,7 +10,7 @@
     {"key": "Escape", "setup": true},
     {"key": "Escape", "setup": true},
     {"run": "wall", "params": {"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
-    {"shot": "house", "caption": "The square house, with no deck and no foundation yet."},
+    {"shot": "house", "caption": "The square house, empty and ready for framing."},
     {"label": "Deck", "say": "In the Foundation and Deck group of the tool set, click **Deck**. The command line asks for the corners of the deck outline."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "equals": "deck"}},
