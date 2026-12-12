@@ -272,7 +272,13 @@ mod tests {
 
     #[test]
     fn arch_drag_camera_orbit_nan_azimuth_pushes_no_handles() {
-        let s = session(json!({ "save": "c", "azimuth": f64::NAN, "elevation": 30.0, "distance": 10.0, "target": [0.0, 0.0, 1.0] }));
+        let mut s = session(json!({ "save": "c", "azimuth": 0.0, "elevation": 30.0, "distance": 10.0, "target": [0.0, 0.0, 1.0] }));
+        let doc = s.doc_mut().unwrap();
+        for cam in doc.arch.cameras.iter_mut() {
+            if cam.name == "c" {
+                cam.azimuth_deg = Some(f64::NAN);
+            }
+        }
         let mut out = HandleSet::default();
         handles(s.doc().unwrap(), "c", 0.5, &mut out);
         assert!(out.handles.is_empty());
