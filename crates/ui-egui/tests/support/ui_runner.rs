@@ -395,6 +395,33 @@ fn dock_rects(h: &mut App) -> Vec<(String, egui::Rect)> {
     out
 }
 
+/// The strips drawn outside any panel body: the 24-point tab row over a dock panel whose group has
+/// other open panels (named for the shown panel), and the plan-view tab strip.
+fn tab_rows(h: &mut App) -> Vec<(String, egui::Rect)> {
+    let seen = control_call(h, "ui.inspect", json!({}));
+    let mut out = Vec::new();
+    let n = |a: &[Value], i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
+    if let Some(a) = seen["reply"]["planTabsRect"].as_array() {
+        if let (Some(x), Some(y), Some(w), Some(hh)) = (n(a, 0), n(a, 1), n(a, 2), n(a, 3)) {
+            out.push(("plan tabs".to_string(), egui::Rect::from_min_size(pos2(x, y), vec2(w, hh))));
+        }
+    }
+    let Some(panels) = seen["reply"]["workspaceView"]["panels"].as_array() else {
+        return out;
+    };
+    for p in panels.iter().filter(|p| p["open"] == true && p["floating"] != true) {
+        let Some(group) = p["group"].as_i64() else { continue };
+        let shared = panels.iter().filter(|q| q["open"] == true && q["floating"] != true && q["group"].as_i64() == Some(group)).count() > 1;
+        let Some(a) = p["rect"].as_array() else { continue };
+        if let (true, Some(x), Some(y), Some(w)) = (shared, n(a, 0), n(a, 1), n(a, 2)) {
+            let id = p["id"].as_str().unwrap_or("?");
+            let label = p["label"].as_str().map_or_else(|| panel_label_for_id(id).to_string(), str::to_string);
+            out.push((label, egui::Rect::from_min_max(pos2(x, y - 24.0), pos2(x + w, y))));
+        }
+    }
+    out
+}
+
 /// The region that holds `point`, or `None` when no panel, menu, command line or status bar does.
 fn region_of(h: &mut App, point: egui::Pos2, size: [f32; 2]) -> Option<String> {
     region_of_inner(h, point, size)
@@ -403,6 +430,10 @@ fn region_of(h: &mut App, point: egui::Pos2, size: [f32; 2]) -> Option<String> {
 fn region_of_inner(h: &mut App, point: egui::Pos2, size: [f32; 2]) -> Option<String> {
     // Dock panels first.
     if let Some((name, _)) = dock_rects(h).into_iter().find(|(_, r)| r.contains(point)) {
+        return Some(name);
+    }
+    // The tab row above a dock group that holds several panels, and the plan-view tab strip.
+    if let Some(name) = tab_rows(h).into_iter().find_map(|(n, r)| r.contains(point).then_some(n)) {
         return Some(name);
     }
     // Menu bar + popup.
