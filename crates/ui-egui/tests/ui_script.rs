@@ -1241,9 +1241,47 @@ fn plan_step_with_double_double_clicks() {
         {"run": "home.new"},
         {"key": "Escape"},
         {"key": "Escape"},
+        {"run": "zoom", "params": {"extents": true}},
         {"plan": [0, 0], "double": true}
     ]});
     let result = run_script(&script, None).expect("the script runs");
-    let step = &result["steps"][3];
+    let step = &result["steps"][4];
     assert_eq!(step["ok"], true, "{step}");
+}
+
+/// `scroll` with NaN coordinates is refused.
+#[test]
+fn scroll_with_nan_is_refused() {
+    let script = json!({"steps": [
+        {"scroll": [100.0, f64::NAN], "lines": 3}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    assert!(step["error"].as_str().unwrap_or_default().contains("finite"), "{step}");
+}
+
+/// A label in a closed panel is refused.
+#[test]
+fn label_in_closed_panel_is_refused() {
+    let script = json!({"steps": [
+        {"run": "ui.dock", "params": {"operation": "close", "panel": "library"}},
+        {"label": "Library", "in": "Library"}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][1];
+    assert_eq!(step["ok"], false, "{step}");
+    assert!(step["error"].as_str().unwrap_or_default().contains("not visible"), "{step}");
+}
+
+/// A label with an index out of range is refused.
+#[test]
+fn label_with_index_out_of_range_is_refused() {
+    let script = json!({"steps": [
+        {"label": "Architecture", "in": "Tool Sets", "index": 99}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    assert!(step["error"].as_str().unwrap_or_default().contains("index"), "{step}");
 }

@@ -557,6 +557,9 @@ fn plan_point(h: &mut App, v: Option<&Value>) -> Result<egui::Pos2, String> {
     let scale = rect[3] / height;
     let x = rect[0] + rect[2] / 2.0 + (f64::from(world.x) - centre[0]) * scale;
     let y = rect[1] + rect[3] / 2.0 - (f64::from(world.y) - centre[1]) * scale;
+    if !x.is_finite() || !y.is_finite() {
+        return Err(format!("the drawing point [{}, {}] maps to a non-finite screen point", world.x, world.y));
+    }
     if x < rect[0] || x > rect[0] + rect[2] || y < rect[1] || y > rect[1] + rect[3] {
         return Err(format!("the drawing point [{}, {}] is outside the plan panel at this zoom", world.x, world.y));
     }
