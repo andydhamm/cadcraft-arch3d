@@ -184,4 +184,55 @@ mod tests {
         handles(d, "o0", 0.01, &mut out);
         assert!(out.handles.is_empty());
     }
+
+    /// A NaN in the pointer must not panic; the preview is refused or carries only finite values.
+    #[test]
+    fn arch_drag_opening_preview_nan_pointer_is_safe() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(f64::NAN, f64::NAN), 0.01);
+        if p.refused.is_none() {
+            let offset = p.values["offset"].as_f64().unwrap_or(f64::NAN);
+            assert!(offset.is_finite(), "non-finite offset {offset}");
+        }
+    }
+
+    /// Dragging the door to the wall start puts it at offset 0.45 (width/2) with toStart 0.
+    #[test]
+    fn arch_drag_opening_preview_to_wall_start_reports_zero_to_start() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(0.45, 0.0), 0.01);
+        assert!(p.refused.is_none());
+        let offset = p.values["offset"].as_f64().unwrap_or(f64::NAN);
+        assert!((offset - 0.45).abs() < 0.06, "offset {offset}");
+        let to_start = p.values["toStart"].as_f64().unwrap_or(f64::NAN);
+        assert!(to_start.is_finite() && to_start >= -0.01 && to_start <= 0.01, "toStart {to_start}");
+    }
+
+    /// A second opening on the same wall must not be overlapped by a drag,
+    /// whether the preview clamps to the other opening or refuses.
+    #[test]
+    fn arch_drag_opening_two_openings_does_not_overlap() {
+        let mut s = session();
+        s.execute("window", &json!({"wall": "w0", "offset": 6.0, "width": 1.0, "height": 2.0})).expect("window");
+        let d = s.doc().expect("doc");
+        let p = preview(d, &target(), Vec2::new(3.0, 0.0), Vec2::new(5.5, 0.0), 0.01);
+        if let Some(_refused) = p.refused {
+            return;
+        }
+        let offset = p.values["offset"].as_f64().unwrap_or(f64::NAN);
+        assert!(offset.is_finite());
+        let door_end = offset + 0.45;
+        let door_start = offset - 0.45;
+        assert!(door_end <= 5.5 + 1e-3 || door_start >= 6.5 - 1e-3, "door [{door_start}..{door_end}] overlaps window 5.5..6.5");
+    }
+
+    /// `hit` with a NaN point must safely return `None`.
+    #[test]
+    fn arch_drag_opening_hit_nan_point_returns_none() {
+        let s = session();
+        let d = s.doc().expect("doc");
+        assert!(hit(d, 0, Vec2::new(f64::NAN, f64::NAN), 0.1).is_none());
+    }
 }
