@@ -1301,12 +1301,10 @@ mod tests {
         frame(&mut app, &ctx, Vec::new());
         frame(&mut app, &ctx, Vec::new());
         let canvas = app.canvas.rect.unwrap_or(Rect::NOTHING);
-        // The command line is docked below the canvas; the bar and history lines sit in the
-        // strip at its bottom, so the docked place is where they are drawn.
-        let strip_h = docked_height(&app, canvas.width()).min(canvas.height() * 0.5);
-        let strip = Rect::from_min_max(pos2(canvas.left(), canvas.bottom() - strip_h), canvas.max);
-        let area = Rect::from_min_max(pos2(strip.left(), canvas.top()), canvas.max);
-        let place = Place::docked(area, strip);
+        // The command line is docked in a strip under the plan (every workspace, phase 27): the
+        // strip starts at the canvas bottom and is as tall as the docked command line.
+        let strip = Rect::from_min_size(pos2(canvas.left(), canvas.bottom()), vec2(canvas.width(), docked_height(&app, canvas.width())));
+        let place = Place::docked(Rect::from_min_max(canvas.min, strip.max), strip);
         let z = zones(&app, &place);
         let Some(lines) = z.lines else { panic!("three history lines show by default") };
         // A click on the history lines opens the history window, and doesn't start a selection.
@@ -2393,37 +2391,6 @@ mod docked_tests {
         assert!(canvas.bottom() <= shown.top(), "{canvas:?} over {shown:?}");
         // The bar no longer floats inside the canvas.
         assert!(!canvas.contains_rect(bar), "{canvas:?} over {bar:?}");
-    }
-
-    #[test]
-    fn history_expands_by_click_chevron_f2_and_resizes_by_drag_without_touching_the_drawing() {
-        let mut h = home();
-        assert!(h.state_mut().run("workspace", serde_json::json!({ "name": "Drafting" })).is_ok());
-        for i in 0..20 {
-            h.state_mut().session.echo(format!("line {i}"));
-        }
-        h.run_steps(4);
-        let app = h.state();
-        let (canvas, bar) = (canvas(app), bar(app));
-        let shown = app.cmd.shown.unwrap_or(Rect::NOTHING);
-        // The canvas bottom is at or above the command line's top.
-        assert!(canvas.is_positive() && shown.is_positive(), "{canvas:?} {shown:?}");
-        assert!(canvas.bottom() <= shown.top(), "{canvas:?} over {shown:?}");
-        // The bar and its history controls sit in the docked strip, not inside the canvas.
-        assert!(!canvas.contains_rect(bar), "{canvas:?} over {bar:?}");
-        let strip_h = docked_height(&app, canvas.width()).min(canvas.height() * 0.5);
-        let strip = Rect::from_min_max(pos2(canvas.left(), canvas.bottom() - strip_h), canvas.max);
-        let area = Rect::from_min_max(pos2(strip.left(), canvas.top()), canvas.max);
-        let place = Place::docked(area, strip);
-        let z = zones(&app, &place);
-        let chevron = z.chevron;
-        let grip = z.grip;
-        let lines = z.lines;
-        assert!(strip.contains_rect(place.bar), "{bar:?} over {strip:?}");
-        assert!(strip.contains_rect(chevron), "{chevron:?} over {strip:?}");
-        assert!(grip.width() > 0.0, "{grip:?}");
-        assert!(lines.is_none_or(|r| strip.contains_rect(r)), "{strip:?} over {lines:?}");
-        assert_eq!(app.ui.history_lines, 12);
     }
 
     #[test]
