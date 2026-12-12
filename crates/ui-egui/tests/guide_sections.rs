@@ -295,6 +295,10 @@ fn drag_breaks(name: &str, section: &Value) -> Vec<String> {
         return Vec::new();
     }
     let steps = section.get("steps").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    // A section that only shows a menu (a `menu: true` shot) has no object to move.
+    if steps.iter().any(|s| s.get("menu") == Some(&Value::Bool(true))) {
+        return Vec::new();
+    }
     let drags = steps.iter().any(|s| s.get("drag").is_some_and(|d| !d.is_boolean()) && s.get("setup") != Some(&Value::Bool(true)));
     if drags { Vec::new() } else { vec!["this section must move its object with at least one non-setup drag step".to_owned()] }
 }
