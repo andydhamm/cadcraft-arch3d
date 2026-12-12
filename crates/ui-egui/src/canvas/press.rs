@@ -70,6 +70,11 @@ impl Press {
         }
     }
 
+    /// Whether the button, still down at time `now`, has made this press a drag.
+    pub(crate) fn is_drag(&self, now: f64) -> bool {
+        self.left_at.is_some_and(|t| now - t >= DRAG_DELAY)
+    }
+
     /// Whether the button coming up at `pos` at time `now` ends a drag rather than a click.
     pub(crate) fn released_as_drag(&mut self, pos: Pos2, now: f64) -> bool {
         self.moved(pos, now);
