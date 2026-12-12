@@ -31,16 +31,23 @@
     {"see": "f1"},
     {"shot": "bed-and-chair", "caption": "The bed and the chair stand in the room, in the plan and in the 3D view."},
     {"key": "Escape"},
-    {"plan": [13, 10], "say": "Click the chair in the plan to select it."},
-    {"label": "Modify", "say": "Open the **Modify** menu."},
-    {"label": "Move", "say": "Click **Move**."},
-    {"plan": [13, 10], "say": "Click the chair again as the point to move it from."},
-    {"plan": [14.5, 11], "say": "Click 1.5 m east and 1 m north of it to put the chair down."},
+    {"drag": [13, 10], "to": [[14.5, 11]], "say": "Press on the chair and drag it. It follows the pointer and drops when you let go."},
     {"run": "arch.inspect", "params": {"furnishings": true}},
     {"expect": {"at": "/reply/furnishings", "len": 2}},
     {"expect": {"at": "/reply/furnishings/1/at/0", "min": 14}},
     {"see": "f1"},
-    {"shot": "chair-moved", "caption": "The chair after the move."}
+    {"shot": "chair-moved", "caption": "The chair after the drag."},
+    {"plan": [14.5, 11], "say": "Click the chair to select it. A round handle appears in front of it."},
+    {"drag": {"handle": "rotate"}, "to": [[14.5, 12]], "say": "Drag the round handle in front of the chair to turn it. It turns in steps of 15 degrees."},
+    {"run": "arch.inspect", "params": {"furnishings": true}},
+    {"expect": {"at": "/reply/furnishings/1/rotation", "min": 0}},
+    {"see": "f1"},
+    {"shot": "chair-rotated", "caption": "The chair after turning it by dragging its handle."},
+    {"drag": [14.5, 11], "to": [[14.5, 12.5]], "say": "Drag the chair up to the north wall. It turns its back to the wall when it gets close."},
+    {"run": "arch.inspect", "params": {"furnishings": true}},
+    {"expect": {"at": "/reply/furnishings/1/at/1", "min": 12}},
+    {"see": "f1"},
+    {"shot": "chair-against-wall", "caption": "The chair against the north wall, turned to face the room."}
   ],
-  "notes": "Library tiles start library.place (session running equals library.place) and plan clicks place the item. A click selects a furnishing and the Move tool moves it. Rotation was not tried separately. After the bed is placed, the Chair and Dining chair tiles did not arm placement (session running stayed null) while Arm chair did, so the section uses Arm chair; the first pick after a placement needs an Escape."
+  "notes": "Library tiles start library.place (session running equals library.place) and plan clicks place the item. A drag moves a furnishing and the rotate handle turns it in 15 degree steps. After the bed is placed, the Chair and Dining chair tiles did not arm placement (session running stayed null) while Arm chair did, so the section uses Arm chair; the first pick after a placement needs an Escape."
 }
