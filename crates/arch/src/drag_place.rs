@@ -340,15 +340,30 @@ pub fn drop_object(model: &ArchModel, level: usize, size: [f64; 2], at: Vec2, ro
                 final_rot += 360.0;
             }
 
-            // 2. Position: Move along face normal so Front lies on the face.
-            //    The Front is the local +Y edge.
-            //    With the rotation above, local +Y aligns with -face_normal (into wall).
-            //    So the vector from center to front center is -face_normal * (depth/2).
-            //    front_center = final_at - face_normal * (size[1] / 2.0).
-            //    We want front_center to lie on the face.
-            //    final_at = face_point + face_normal * (size[1] / 2.0).
+            // 2. Position: Move along face normal so Back lies on the face.
+            //    The Back is the local -Y edge.
+            //    With the rotation above, local -Y aligns with face_normal (away from wall).
+            //    So the vector from center to back center is face_normal * (depth/2).
+            //    back_center = final_at - face_normal * (size[1] / 2.0).
+            //    We want back_center to lie on the face.
+            //    The face is at distance wall.thickness/2 from the centerline.
+            //    So final_at should be at distance wall.thickness/2 + size[1]/2 from centerline.
+            //    We keep the position along the wall by projecting 'at' onto the wall segment.
 
-            final_at = face_point + face_normal * (size[1] / 2.0);
+            let wall = model.wall(wall_id).ok_or(DropRefusal::NotFinite)?;
+            let start = wall.start;
+            let end = wall.end;
+            let dir = end - start;
+            let len_sq = dir.len_sq();
+
+            // Project 'at' onto the wall segment to keep position along the wall
+            let t = if len_sq > 1e-12 { ((at - start).dot(dir) / len_sq).clamp(0.0, 1.0) } else { 0.0 };
+            let projected_center = start + dir * t;
+
+            // Offset from centerline: half wall thickness + half object depth
+            let offset_dist = wall.thickness / 2.0 + size[1] / 2.0;
+
+            final_at = projected_center + face_normal * offset_dist;
             against = Some(wall_id);
         }
     }
