@@ -193,6 +193,32 @@ fn section_23_values_still_typed() -> Result<(), String> {
 }
 
 #[test]
+fn section_23_every_shot_has_see_before_it() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    for (i, step) in steps.iter().enumerate() {
+        if field(step, "shot").is_none() {
+            continue;
+        }
+        let mut found = false;
+        for j in (0..i).rev() {
+            let s = &steps[j];
+            if field(s, "see").is_some() {
+                found = true;
+                break;
+            }
+            if field(s, "expect").is_some() || field(s, "inspect").is_some() || field(s, "scroll").is_some() {
+                continue;
+            }
+            break;
+        }
+        assert!(found, "shot at step {i} has no see step before it");
+    }
+    Ok(())
+}
+
+#[test]
 fn section_23_has_required_structure() -> Result<(), String> {
     let section = load_section()?;
 

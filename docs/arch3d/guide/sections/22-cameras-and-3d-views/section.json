@@ -27,7 +27,7 @@
     {"click": [500, 845], "say": "Click in the command line, so that you can type the name."},
     {"text": "front", "say": "Type front as the name."},
     {"key": "Enter", "say": "Press Enter to keep the name."},
-    {"plan": [12, 2], "say": "Click south of the house, far enough away to fit the whole house in the picture. This is where the camera stands."},
+    {"plan": [12, -2], "say": "Click south of the house, far enough away to fit the whole house in the picture. This is where the camera stands."},
     {"plan": [12, 9], "say": "Click the middle of the house. This is what the camera looks at."},
     {"key": "Enter", "say": "Press Enter to save the camera. It becomes the current one."},
     {"run": "arch.inspect", "params": {"cameras": true}},
