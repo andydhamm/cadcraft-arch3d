@@ -44,7 +44,7 @@
     {"expect": {"at": "/reply/surfaces/6/material", "contains": "material-oak"}},
     {"key": "Enter", "say": "Press **Enter** to finish painting."},
     {"see": "wall/w3/left"},
-    {"shot": "wall-inside-painted", "caption": "The inside of the south wall carries the oak, painted by a click in the 3D view."},
+    {"shot": "wall-inside-painted", "caption": "The inside of the west wall carries the oak, painted from the 3D view."},
     {"scroll": "Tool Sets", "to": "Room Moldings", "say": "Scroll the tool set to the Rooms and Levels group."},
     {"label": "Room Moldings", "in": "Tool Sets", "say": "In the Rooms and Levels group, click **Room Moldings**."},
     {"plan": [12, 9], "say": "Click inside the room."},
