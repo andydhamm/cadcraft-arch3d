@@ -5,14 +5,14 @@ use std::path::Path;
 const SECTION_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/02-walls/section.json");
 
 /// A point on the drawing plane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Pt {
     x: f64,
     y: f64,
 }
 /// A wall drag as a guide drag step: the point under the pointer (drag) and
 /// at least one destination point (to).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Drag {
     start: Pt,
     to: Vec<Pt>,
@@ -55,7 +55,7 @@ fn point(v: &Value, where_: &str) -> Result<Pt, String> {
 /// destination list, every point on the snap grid, and at least one destination
 /// that actually moves the wall (no coincident-only drag).
 fn drag_from_step(step: &Value) -> Result<Drag, String> {
-    let start = point(step.get("drag").ok_or_else(|| "drag".into()), "drag")?;
+    let start = point(step.get("drag").ok_or_else(|| "drag".into())?, "drag")?;
     let to_list = step.get("to").ok_or_else(|| "to".into())?.as_array().ok_or_else(|| "to must be an array of points".into())?;
     if to_list.is_empty() {
         return Err("to must list at least one point".into());
@@ -71,7 +71,7 @@ fn drag_from_step(step: &Value) -> Result<Drag, String> {
     pts.extend_from_slice(&to);
     for p in &pts {
         if !on_snap(*p) {
-            return Err(format!("{} is not on a 0.05 m snap", p));
+            return Err(format!("{:?} is not on a 0.05 m snap", p));
         }
     }
     Ok(Drag { start, to })
@@ -247,10 +247,7 @@ fn drag_parser_rejects_hostile_input() {
         serde_json::json!({"drag": "x", "to": [13.0, 11.0]}),
         serde_json::json!({"drag": [12.0], "to": [13.0, 11.0]}),
         serde_json::json!({"drag": ["12", 11.0], "to": [13.0, 11.0]}),
-        Value::Object(serde_json::Map::from_iter([
-            ("drag".to_string(), Value::Array(vec![Value::Number(serde_json::Number::from_f64(f64::NAN)), Value::Number(11.0)])),
-            ("to".to_string(), Value::Array(vec![Value::Number(13.0), Value::Number(11.0)])),
-        ])),
+        serde_json::json!({"drag": [f64::NAN, 11.0], "to": [[13.0, 11.0]]}),
         serde_json::json!({"drag": [1e300, 11.0], "to": [13.0, 11.0]}),
         serde_json::json!({"drag": [12.0, 11.0]}),
         serde_json::json!({"drag": [12.0, 11.0], "to": []}),
@@ -258,10 +255,7 @@ fn drag_parser_rejects_hostile_input() {
         serde_json::json!({"drag": [12.0, 11.0], "to": [[12.03, 11.0]]}),
         serde_json::json!({"drag": [12.0, 11.0], "to": [[12.0, 11.0]]}),
         serde_json::json!({"drag": [12.0, 11.0], "to": [[1e300, 11.0]]}),
-        Value::Object(serde_json::Map::from_iter([
-            ("drag".to_string(), Value::Array(vec![Value::Number(12.0), Value::Number(serde_json::Number::from_f64(f64::NAN))])),
-            ("to".to_string(), Value::Array(vec![Value::Number(13.0), Value::Number(11.0)])),
-        ])),
+        serde_json::json!({"drag": [12.0, f64::NAN], "to": [[13.0, 11.0]]}),
         serde_json::json!({"drag": [12.0, 11.0], "to": [[12.0, 11.0, 5.0]]}),
     ];
     for step in &bad {
@@ -320,4 +314,52 @@ fn section_02_has_no_gap_and_no_typed_choice_and_min_steps() {
     assert!(interface >= 3, "section 02 must have at least 3 interface steps (got {interface})");
     assert!(shots >= 3, "section 02 must have at least 3 shots (got {shots})");
     assert!(expects >= 3, "section 02 must have at least 3 expects (got {expects})");
+}
+
+/// A legal drag moves each destination by a whole number of snap steps from the
+/// start point: the spec pins the travel to a multiple of the 0.05 m snap.
+#[test]
+fn drag_travel_is_a_whole_number_of_snaps() {
+    let good = serde_json::json!({"drag": [12.0, 11.0], "to": [[13.0, 11.0], [13.05, 11.0], [12.95, 11.1]]});
+    let d = drag_from_step(&good).expect("valid drag must parse");
+    for p in &d.to {
+        let dx = (p.x - d.start.x) / SNAP;
+        let dy = (p.y - d.start.y) / SNAP;
+        assert!(((dx - dx.round()).abs() < 1e-6), "drag dx {dx} is not a whole number of 0.05 m snaps");
+        assert!(((dy - dy.round()).abs() < 1e-6), "drag dy {dy} is not a whole number of 0.05 m snaps");
+    }
+}
+
+/// Unknown fields (say, setup, ...) do not block parsing: guide steps carry many
+/// keys and only `drag` and `to` matter to the drag parser; the round-trip
+/// keeps exactly those two.
+#[test]
+fn drag_parser_ignores_unknown_fields() {
+    let step = serde_json::json!({
+        "drag": [12.0, 11.0],
+        "to": [[13.0, 11.0], [13.1, 11.05]],
+        "say": "Press on the partition and drag it to the right.",
+        "setup": false,
+    });
+    let d = drag_from_step(&step).expect("drag with extra keys must parse");
+    assert_eq!(d.start, Pt { x: 12.0, y: 11.0 });
+    assert_eq!(d.to, vec![Pt { x: 13.0, y: 11.0 }, Pt { x: 13.1, y: 11.05 }], "parsed drag must keep only the drag and to points",);
+    let value = drag_value(&d);
+    assert_eq!(value, serde_json::json!({"drag": [12.0, 11.0], "to": [[13.0, 11.0], [13.1, 11.05]]}));
+    assert_eq!(drag_from_step(&value).expect("re-encoded drag must parse"), d);
+}
+
+/// A non-finite coordinate (NaN or Infinity) is rejected in both the start point
+/// and the destinations, complementing the magnitude cap tested elsewhere.
+#[test]
+fn drag_parser_rejects_nonfinite_points() {
+    let bad = vec![
+        serde_json::json!({"drag": [f64::NAN, 11.0], "to": [[13.0, 11.0]]}),
+        serde_json::json!({"drag": [12.0, f64::INFINITY], "to": [[13.0, 11.0]]}),
+        serde_json::json!({"drag": [12.0, 11.0], "to": [[f64::NAN, 11.0]]}),
+        serde_json::json!({"drag": [12.0, 11.0], "to": [[13.0, f64::INFINITY]]}),
+    ];
+    for step in &bad {
+        assert!(drag_from_step(step).is_err(), "non-finite drag point must be rejected: {step:?}");
+    }
 }
