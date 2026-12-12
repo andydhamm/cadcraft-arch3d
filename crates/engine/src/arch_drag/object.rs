@@ -233,6 +233,9 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
                 return refused_preview();
             }
             if item.placement == Placement::Floor {
+                if !item.rotation.is_finite() {
+                    return refused_preview();
+                }
                 match drop_object(&d.arch, item.level as usize, [item.size[0], item.size[1]], at, item.rotation) {
                     Ok(result) => {
                         let mut payload = Map::new();
@@ -545,7 +548,7 @@ mod tests {
         s.execute("plant", &json!({"species": "Colorado Blue Spruce", "at": [0.0, 0.0]})).expect("plant");
         let d = s.doc().unwrap();
         let id = plant_label(d.arch.plants[0].id);
-        let mut hs = super::HandleSet { handles: vec![] };
+        let mut hs = super::HandleSet { handles: vec![], lines: vec![] };
         handles(d, id.as_str(), 0.01, &mut hs);
         assert_eq!(hs.handles.len(), 0, "plants get no rotate handle");
     }
@@ -559,7 +562,7 @@ mod tests {
         let centre = Vec2::new(f.at[0], f.at[1]);
         let dir = Vec2::from_angle(f.rotation.to_radians());
         let expected = centre + dir * (f.size[1] / 2.0 + 24.0 * 0.01);
-        let mut hs = super::HandleSet { handles: vec![] };
+        let mut hs = super::HandleSet { handles: vec![], lines: vec![] };
         handles(d, id.as_str(), 0.01, &mut hs);
         assert_eq!(hs.handles.len(), 1, "one rotate handle on a furnished item");
         assert_eq!(hs.handles[0].id, format!("{id}.rotate"));
@@ -624,7 +627,7 @@ mod tests {
         let dir = Vec2::from_angle(d.arch.cabinets[0].rotation.to_radians());
         let expected = centre + dir * (d.arch.cabinets[0].depth / 2.0 + 24.0 * 0.01);
         let id = cabinet_label(d.arch.cabinets[0].id);
-        let mut hs = super::HandleSet { handles: vec![] };
+        let mut hs = super::HandleSet { handles: vec![], lines: vec![] };
         handles(d, id.as_str(), 0.01, &mut hs);
         assert_eq!(hs.handles.len(), 1, "one rotate handle on a cabinet");
         assert_eq!(hs.handles[0].at.x, expected.x);
@@ -651,5 +654,49 @@ mod tests {
         let p = preview(d, &DragTarget { id: id.clone(), kind: DragKind::Cabinet, part: DragPart::Body }, Vec2::new(f64::NAN, 0.0), Vec2::ZERO, 0.01);
         assert!(p.refused.is_some(), "a non-finite press must refuse the preview");
         assert!(p.commit.is_none());
+    }
+
+    #[test]
+    fn arch_drag_furnishing_floor_placement_refuses_non_finite_rotation() {
+        let mut s = Session::new();
+        crate::library::testing::install_io();
+        s.execute("library.place", &json!({ "item": "chair-dining-2", "at": [0.0, 0.0] })).expect("chair");
+        let mut d = s.doc_mut().unwrap();
+        d.arch.furnishings[0].rotation = f64::NAN;
+        let d = s.doc().unwrap();
+        let id = furnishing_label(d.arch.furnishings[0].id);
+        let p = preview(d, &DragTarget { id: id.clone(), kind: DragKind::Furnishing, part: DragPart::Body }, Vec2::ZERO, Vec2::new(1.0, 0.0), 0.01);
+        assert!(p.refused.is_some(), "a non-finite rotation on a floor-placed furnishing must refuse the preview");
+        assert!(p.commit.is_none());
+    }
+
+    #[test]
+    fn arch_drag_plant_hit_at_spread_boundary() {
+        let mut s = Session::new();
+        s.execute("plant", &json!({"species": "Colorado Blue Spruce", "at": [0.0, 0.0]})).expect("plant");
+        let d = s.doc().unwrap();
+        let plant = &d.arch.plants[0];
+        let species = cadcraft_arch::plant::find_species(&d.arch, &plant.species).unwrap_or_default();
+        let (_, spread) = cadcraft_arch::plant::plant_size(&species, plant);
+        let aperture = 0.1;
+        let inside = hit(&d, 0, Vec2::new(spread / 2.0, 0.0), aperture);
+        assert!(inside.is_some(), "a point on the spread edge (within aperture) should be a hit");
+        let outside = hit(&d, 0, Vec2::new(spread / 2.0 + aperture + 0.01, 0.0), aperture);
+        assert!(outside.is_none(), "a point beyond the spread edge plus aperture should not be a hit");
+    }
+
+    #[test]
+    fn arch_drag_hit_filters_furnishings_by_level() {
+        let mut s = Session::new();
+        crate::library::testing::install_io();
+        s.execute("library.place", &json!({ "item": "chair-dining-2", "at": [0.0, 0.0] })).expect("chair");
+        let d = s.doc().unwrap();
+        let d = hit(&d, 0, Vec2::new(0.0, 0.0), 0.1);
+        assert!(d.is_some(), "a level-0 chair should be hit on level 0");
+        let mut d = s.doc_mut().unwrap();
+        d.arch.furnishings[0].level = 1;
+        let d = s.doc().unwrap();
+        let gone = hit(&d, 0, Vec2::new(0.0, 0.0), 0.1);
+        assert!(gone.is_none(), "a level-1 chair should not be hit on level 0");
     }
 }
