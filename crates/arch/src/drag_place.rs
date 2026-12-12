@@ -354,7 +354,7 @@ pub fn drop_object(model: &ArchModel, level: usize, size: [f64; 2], at: Vec2, ro
             let start = wall.start;
             let end = wall.end;
             let dir = end - start;
-            let len_sq = dir.len_sq();
+            let len_sq = dir.dot(dir);
 
             // Project 'at' onto the wall segment to keep position along the wall
             let t = if len_sq > 1e-12 { ((at - start).dot(dir) / len_sq).clamp(0.0, 1.0) } else { 0.0 };
