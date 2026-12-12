@@ -679,7 +679,7 @@ fn section_06_see_steps_have_target_and_in() -> Result<(), String> {
             if see_val.is_object() {
                 return Err(format!("step {i}: 'see' value is an object, should be a string (target)"));
             }
-            if !step.contains_key("in") {
+            if step.get("in").is_none() {
                 return Err(format!("step {i}: 'see' step missing 'in' key"));
             }
         }
@@ -756,7 +756,7 @@ fn section_06_plan_see_steps_have_only_target_and_in() -> Result<(), String> {
                 if in_val == "plan" {
                     // The step itself should only have see and in (and maybe say/caption)
                     // We check that no *other* keys like "target" or "see" (nested) exist.
-                    if step.contains_key("target") {
+                    if step.get("target").is_some() {
                         return Err(format!("step {i}: plan see step has unexpected key 'target'"));
                     }
                     // We already checked see is a string, so no nested see object.
@@ -810,7 +810,7 @@ fn section_06_see_steps_have_in_key() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     for (i, step) in steps.iter().enumerate() {
         if step.get("see").is_some() {
-            if !step.contains_key("in") {
+            if step.get("in").is_none() {
                 return Err(format!("step {i} is a 'see' step but has no 'in' key"));
             }
         }
@@ -991,6 +991,59 @@ fn section_06_shots_are_not_consecutive() -> Result<(), String> {
             return Err(format!("step {i} is a 'shot' step immediately following another 'shot' step"));
         }
         last_was_shot = is_shot;
+    }
+    Ok(())
+}
+
+/// Verify that `see` steps with `in: plan` have a non-empty target string.
+/// An empty target is invalid and should be caught.
+#[test]
+fn section_06_plan_see_targets_are_not_empty_strings() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(target) = step.get("see").and_then(Value::as_str) {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" && target.is_empty() {
+                    return Err(format!("step {i}: plan see target is empty"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that `see` steps with `in: plan` have a target that is a string, not a number or boolean.
+#[test]
+fn section_06_plan_see_targets_are_strings_not_numbers() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(target) = step.get("see") {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    if !target.is_string() {
+                        return Err(format!("step {i}: plan see target is not a string: {target}"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify that `see` steps with `in: plan` have a target that is not null.
+#[test]
+fn section_06_plan_see_targets_are_not_null_values() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(target) = step.get("see") {
+            if let Some(in_val) = step.get("in").and_then(Value::as_str) {
+                if in_val == "plan" {
+                    if target.is_null() {
+                        return Err(format!("step {i}: plan see target is null"));
+                    }
+                }
+            }
+        }
     }
     Ok(())
 }
