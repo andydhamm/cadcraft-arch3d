@@ -20,7 +20,8 @@ use std::sync::OnceLock;
 const SECTIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections");
 
 /// The keys a step may carry besides its kind.
-const STEP_KEYS: [&str; 10] = ["params", "button", "index", "lines", "profile", "say", "gap", "setup", "caption", "note"];
+const STEP_KEYS: [&str; 15] =
+    ["params", "button", "index", "lines", "profile", "say", "gap", "setup", "caption", "note", "in", "to", "click", "menu", "double"];
 /// The step kinds the runner replays.
 const RUNNER_KINDS: [&str; 13] =
     ["run", "control", "inspect", "click", "plan", "scroll", "key", "text", "label", "keyword", "see", "shot", "restart"];
@@ -71,12 +72,18 @@ const PLANNED_SECTIONS: [&str; 28] = [
 /// A step's kind: the one runner kind or `expect` among its keys.
 fn kind_of(step: &Value) -> Result<&'static str, String> {
     let map = step.as_object().ok_or("a step must be an object")?;
-    let mut kinds = RUNNER_KINDS.iter().chain(["expect"].iter()).filter(|k| map.contains_key(**k));
-    let kind = kinds.next().ok_or_else(|| format!("no step kind in {step}"))?;
-    if let Some(other) = kinds.next() {
+    let all: Vec<&str> = RUNNER_KINDS.iter().chain(["expect"].iter()).filter(|k| map.contains_key(**k)).copied().collect();
+    if all.is_empty() {
+        return Err(format!("no step kind in {step}"));
+    }
+    // A boolean value is a modifier (e.g. `click: true` on a `see` step), not a step kind.
+    // Prefer a non-boolean value as the kind; if all are boolean, take the first.
+    let kind = all.iter().copied().find(|k| !map.get(*k).map_or(false, Value::is_boolean)).unwrap_or(all[0]);
+    let others: Vec<&str> = all.iter().copied().filter(|k| *k != kind && !map.get(*k).map_or(false, Value::is_boolean)).collect();
+    if let Some(other) = others.first() {
         return Err(format!("a step has one kind, this has {kind:?} and {other:?}: {step}"));
     }
-    if let Some(key) = map.keys().find(|k| k.as_str() != *kind && !STEP_KEYS.contains(&k.as_str())) {
+    if let Some(key) = map.keys().find(|k| k.as_str() != kind && !STEP_KEYS.contains(&k.as_str())) {
         return Err(format!("unknown key {key:?} in {step}"));
     }
     Ok(kind)
@@ -493,6 +500,19 @@ fn sound_with_see_keyword() -> Value {
 #[test]
 fn a_sound_section_breaks_no_rule() {
     assert_eq!(rule_breaks(&sound()), Vec::<String>::new());
+}
+
+#[test]
+fn a_section_may_use_in_to_click_menu_and_double() {
+    let mut s = sound();
+    if let Some(steps) = s["steps"].as_array_mut() {
+        steps.push(json!({"label": "Door", "in": "Tool Set", "say": "Click **Door** in the Tool Set."}));
+        steps.push(json!({"scroll": [128, 600], "to": "bottom", "say": "Scroll to the bottom of the list."}));
+        steps.push(json!({"see": "w0", "click": true, "say": "Click the wall to see it."}));
+        steps.push(json!({"shot": "menu-open", "menu": "File", "caption": "The File menu is open."}));
+        steps.push(json!({"plan": [12, 9], "double": true, "say": "Double-click the centre of the room."}));
+    }
+    assert_eq!(rule_breaks(&s), Vec::<String>::new());
 }
 
 #[test]

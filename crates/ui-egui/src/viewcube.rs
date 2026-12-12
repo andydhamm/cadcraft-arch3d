@@ -322,6 +322,12 @@ mod tests {
         let mut app = CadApp::new(Session::empty(), crate::Services::default());
         app.ui.in_window_menu = true;
         app.start("ui.sample");
+        // A full command history from the start: the docked command strip (every workspace since
+        // phase 27) grows with the history up to its line count, and a strip that grows moves the
+        // plan's centre, so the fitted view would no longer be the extents fit.
+        for i in 0..3 {
+            app.session.echo(format!("line {i}"));
+        }
         let ctx = egui::Context::default();
         crate::framework::install_headless(&ctx);
         frame(&mut app, &ctx, Vec::new());

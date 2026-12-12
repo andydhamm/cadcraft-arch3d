@@ -54,6 +54,7 @@ field. `engine.commands` returns a separate command catalog, not a list of addit
 | `cmdline.script` | `{text}` | Run a multi-line script (like `.scr` files). |
 | `cmdline.key` | `{key: "enter"\|"escape"}` | Press Enter or Escape. Replies like `cmdline.input`: the state, `output`, and `error` when Enter was refused. |
 | `cmdline.state` | | Current prompt, keywords, accepted input kinds, history tail, command line rect and keyword widget rects. |
+| `plan.see` | `{target}` | Whether the object with that arch id (`w0`, `cb0`, `r0`, ...) is visible in the plan as drawn: its centre lies inside the canvas and the plan's own hit test there finds it. Answers `{visible, at, picked}`; never changes the selection. |
 | `view3d.see` | `{target}` | Whether a click at a surface's or object's projected centre strikes it in the 3D panel's current view (see [3D visibility](#3d-visibility)). Reads only. Desktop app only. |
 | `engine.execute` | `{command, params}` | Run any command with JSON parameters. Never opens a dialog. `command` is an alias of this method, with the same parameters and result. |
 | `engine.commands` | | Every command: id, label, menu path, shortcut, aliases, params doc, enabled. |

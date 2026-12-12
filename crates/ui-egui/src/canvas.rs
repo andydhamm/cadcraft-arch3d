@@ -40,6 +40,7 @@ use list::{AnnoOthers, OnlyList, PrimIndex, draw_anno_others, ensure_list, rebui
 #[cfg(test)]
 use list::{preview_options, prims_of};
 use pick::{edit_text_at, hatch_at, wheel_zoom_points};
+pub(crate) use press::arch_pick;
 #[cfg(test)]
 use viewport::viewport_highlight_tolerance;
 use viewport::{HoverPart, VpContent, VpHighlight, draw_vp_content, ensure_vp_content};
@@ -1193,7 +1194,7 @@ pub(crate) fn focus_opened(app: &mut CadApp, ctx: &egui::Context) {
 
 /// Whether the command line takes a strip under the plan instead of floating over it.
 fn docks_command_line(app: &CadApp) -> bool {
-    app.ui.show_command_line && app.ui.workspace == crate::workspaces::WorkspaceKind::HomeDesign
+    app.ui.show_command_line
 }
 
 /// The command strip's height in the drawing area `panel`: what the command line needs, at most

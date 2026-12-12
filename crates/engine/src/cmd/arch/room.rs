@@ -576,7 +576,7 @@ impl Interactive for RoomM {
             if self.pts.len() < 3 {
                 return Ok(Step::Continue);
             }
-            let params = self.build_params();
+            let params = self.build_params(s);
             return s.execute("room", &params).map(|_| Step::Done);
         }
         match i {
@@ -597,9 +597,14 @@ impl Interactive for RoomM {
 impl RoomM {
     /// Build the JSON parameter object the JSON `room` command accepts. Only the fields the
     /// interactive form set (points) are emitted.
-    fn build_params(&self) -> Value {
+    fn build_params(&self, s: &Session) -> Value {
         let points: Vec<Value> = self.pts.iter().map(|p| json!([p.x, p.y])).collect();
-        json!({ "points": points })
+        let mut p = json!({ "points": points });
+        // The room goes on the level the plan shows (`plan_level`), when one is shown.
+        if let Some(lv) = s.doc().ok().and_then(|d| d.arch.plan_level) {
+            p["level"] = json!(lv);
+        }
+        p
     }
 }
 
@@ -634,6 +639,30 @@ mod tests {
         assert_eq!(d.arch.room(d.arch.rooms.last().unwrap().id).unwrap().polygon.len(), 4);
         assert_eq!(d.arch.room(d.arch.rooms.last().unwrap().id).unwrap().level, 0);
         assert_eq!(d.arch.room(d.arch.rooms.last().unwrap().id).unwrap().room_type, RoomType::Other);
+    }
+
+    /// A square house on level 0 and an identical square on level 1, with level 1 shown.
+    fn two_level_square() -> Session {
+        let mut s = new_session();
+        s.execute("level", &json!({ "above": 0 })).unwrap();
+        let ring = json!([[-0.1, -0.1], [4.1, -0.1], [4.1, 4.1], [-0.1, 4.1], [-0.1, -0.1]]);
+        s.execute("wall", &json!({ "points": ring, "thickness": 0.2, "exterior": true })).unwrap();
+        s.execute("wall", &json!({ "points": ring, "thickness": 0.2, "exterior": true, "level": 1 })).unwrap();
+        s.doc_mut().unwrap().arch.plan_level = Some(1);
+        s
+    }
+
+    /// The room tool places the room on the level the plan shows (`plan_level`), not always level 0.
+    #[test]
+    fn room_tool_draws_on_the_shown_level() {
+        let mut s = two_level_square();
+        // Click a closed square and close the room.
+        assert!(s.start("room").is_ok());
+        for p in [[0.0, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0], [0.0, 0.0]] {
+            assert!(s.input(Input::Point(Vec2::new(p[0], p[1]))).is_ok());
+        }
+        assert!(s.input(Input::Enter).is_ok());
+        assert_eq!(s.doc().unwrap().arch.rooms[0].level, 1);
     }
 
     #[test]
