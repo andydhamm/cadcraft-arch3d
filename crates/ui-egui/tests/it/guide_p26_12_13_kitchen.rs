@@ -602,9 +602,6 @@ fn running_tool_is_verified_before_the_first_placement() {
     }
 }
 
-const SECTION_14: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/14-furniture/section.json");
-const SECTION_17: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/17-framing/section.json");
-
 /// Index of the first step that is a `see` step for `target`.
 fn see_index(steps: &[Value], target: &str) -> Option<usize> {
     steps.iter().enumerate().position(|(_, step)| step.get("see").and_then(Value::as_str) == Some(target))
@@ -756,4 +753,43 @@ fn section_14_sees_chair_against_wall_before_shot() {
     // Find the see step for f1 before that shot
     let see = see_index(&steps, "f1").expect("section 14 must see f1");
     assert!(see < shot, "section 14 must see f1 before the chair against wall shot");
+}
+
+/// Section 12 must see the cabinet before its shot, and the shot must not be the first step.
+#[test]
+fn section_12_cabinet_shot_is_not_first() {
+    let section = read_section(SECTION_12);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 12 steps missing").to_vec();
+
+    let see = see_index(&steps, "cb0").expect("section 12 must see cb0");
+    let shot = shot_index_with_caption(&steps, "cabinet").expect("section 12 must have a shot with 'cabinet' in caption");
+
+    assert!(see < shot, "section 12 must see cb0 before the cabinet shot");
+    assert!(shot > 0, "section 12 cabinet shot must not be the first step");
+}
+
+/// Section 14 must see the bed before its shot, and the shot must not be the first step.
+#[test]
+fn section_14_bed_shot_is_not_first() {
+    let section = read_section(SECTION_14);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 14 steps missing").to_vec();
+
+    let see = see_index(&steps, "f0").expect("section 14 must see f0 (bed)");
+    let shot = shot_index_with_caption(&steps, "bed").expect("section 14 must have a shot with 'bed' in caption");
+
+    assert!(see < shot, "section 14 must see f0 before the bed shot");
+    assert!(shot > 0, "section 14 bed shot must not be the first step");
+}
+
+/// Section 17 must see the deck before its shot, and the shot must not be the first step.
+#[test]
+fn section_17_deck_shot_is_not_first() {
+    let section = read_section(SECTION_17);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 17 steps missing").to_vec();
+
+    let see = see_index(&steps, "r0").expect("section 17 must see r0 (deck)");
+    let shot = shot_index_with_caption(&steps, "deck").expect("section 17 must have a shot with 'deck' in caption");
+
+    assert!(see < shot, "section 17 must see r0 before the deck shot");
+    assert!(shot > 0, "section 17 deck shot must not be the first step");
 }
