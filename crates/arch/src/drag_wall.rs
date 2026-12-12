@@ -119,6 +119,11 @@ pub fn move_wall_parallel(model: &ArchModel, wall: ArchId, across: f64) -> Resul
         return Err(WallMoveRefusal::Collapses);
     }
 
+    // A zero-distance move is a no-op: no neighbours are affected.
+    if distance == 0.0 {
+        return Ok(WallMove { distance: 0.0, start: new_start, end: new_end, neighbours: Vec::new() });
+    }
+
     let mut neighbours = Vec::new();
     let graph = WallGraph::build(model);
     let start_cluster = graph.ends_at(base.start);
@@ -129,14 +134,15 @@ pub fn move_wall_parallel(model: &ArchModel, wall: ArchId, across: f64) -> Resul
             continue;
         }
 
-        let mut updates = Vec::new();
-        let touches_start = start_cluster.iter().any(|(id, end)| *id == other.id)
-            || other.start.near(base.start, ENDPOINT_TOL)
-            || other.end.near(base.start, ENDPOINT_TOL);
-        let touches_end =
-            end_cluster.iter().any(|(id, end)| *id == other.id) || other.start.near(base.end, ENDPOINT_TOL) || other.end.near(base.end, ENDPOINT_TOL);
+        let mut updates: Vec<(bool, Vec2, bool)> = Vec::new();
 
-        if touches_start {
+        // Determine which endpoints of `other` touch which endpoints of `base`.
+        let other_start_at_base_start = start_cluster.iter().any(|(id, _)| *id == other.id) || other.start.near(base.start, ENDPOINT_TOL);
+        let other_start_at_base_end = end_cluster.iter().any(|(id, _)| *id == other.id) || other.start.near(base.end, ENDPOINT_TOL);
+        let other_end_at_base_start = start_cluster.iter().any(|(id, _)| *id == other.id) || other.end.near(base.start, ENDPOINT_TOL);
+        let other_end_at_base_end = end_cluster.iter().any(|(id, _)| *id == other.id) || other.end.near(base.end, ENDPOINT_TOL);
+
+        if other_start_at_base_start {
             let hit = if is_parallel(base, other) {
                 other.start + delta
             } else {
@@ -148,9 +154,23 @@ pub fn move_wall_parallel(model: &ArchModel, wall: ArchId, across: f64) -> Resul
                 }
                 hit
             };
-            updates.push((true, hit));
+            updates.push((true, hit, false));
         }
-        if touches_end {
+        if other_start_at_base_end {
+            let hit = if is_parallel(base, other) {
+                other.start + delta
+            } else {
+                let Some(hit) = line_intersection(other.start, other.end, new_start, new_end) else {
+                    return Err(WallMoveRefusal::Collapses);
+                };
+                if !point_on_segment(hit, other.start, other.end, ENDPOINT_TOL) {
+                    return Err(WallMoveRefusal::Collapses);
+                }
+                hit
+            };
+            updates.push((true, hit, false));
+        }
+        if other_end_at_base_start {
             let hit = if is_parallel(base, other) {
                 other.end + delta
             } else {
@@ -162,10 +182,25 @@ pub fn move_wall_parallel(model: &ArchModel, wall: ArchId, across: f64) -> Resul
                 }
                 hit
             };
-            updates.push((false, hit));
+            updates.push((false, hit, false));
+        }
+        if other_end_at_base_end {
+            let hit = if is_parallel(base, other) {
+                other.end + delta
+            } else {
+                let Some(hit) = line_intersection(other.start, other.end, new_start, new_end) else {
+                    return Err(WallMoveRefusal::Collapses);
+                };
+                if !point_on_segment(hit, other.start, other.end, ENDPOINT_TOL) {
+                    return Err(WallMoveRefusal::Collapses);
+                }
+                hit
+            };
+            updates.push((false, hit, false));
         }
 
-        if !touches_start && !touches_end {
+        // T-junctions: the other wall's endpoint rests on the moved wall's body.
+        if !other_start_at_base_start && !other_start_at_base_end && !other_end_at_base_start && !other_end_at_base_end {
             let start_on_body = point_on_segment(other.start, base.start, base.end, ENDPOINT_TOL)
                 || point_to_line_distance(other.start, base.start, base.end) <= ENDPOINT_TOL;
             let end_on_body = point_on_segment(other.end, base.start, base.end, ENDPOINT_TOL)
@@ -173,22 +208,16 @@ pub fn move_wall_parallel(model: &ArchModel, wall: ArchId, across: f64) -> Resul
             if start_on_body {
                 let t = (other.start - base.start).dot(dir);
                 let proj = new_start + dir * t.clamp(0.0, (new_end - new_start).len());
-                if !point_on_segment(proj, other.start, other.end, ENDPOINT_TOL) {
-                    return Err(WallMoveRefusal::Collapses);
-                }
-                updates.push((true, proj));
+                updates.push((true, proj, true));
             }
             if end_on_body {
                 let t = (other.end - base.start).dot(dir);
                 let proj = new_start + dir * t.clamp(0.0, (new_end - new_start).len());
-                if !point_on_segment(proj, other.start, other.end, ENDPOINT_TOL) {
-                    return Err(WallMoveRefusal::Collapses);
-                }
-                updates.push((false, proj));
+                updates.push((false, proj, true));
             }
         }
 
-        for (end_is_start, to) in updates {
+        for (end_is_start, to, is_t) in updates {
             let mut next = other.clone();
             if end_is_start {
                 next.start = to;
@@ -198,10 +227,12 @@ pub fn move_wall_parallel(model: &ArchModel, wall: ArchId, across: f64) -> Resul
             if !next.start.is_finite() || !next.end.is_finite() || (next.end - next.start).len() < MIN_LENGTH {
                 return Err(WallMoveRefusal::Collapses);
             }
-            let before = (other.end - other.start).normalized();
-            let after = (next.end - next.start).normalized();
-            if before.is_finite() && after.is_finite() && before.dot(after) < -1e-9 {
-                return Err(WallMoveRefusal::Collapses);
+            if !is_t {
+                let before = (other.end - other.start).normalized();
+                let after = (next.end - next.start).normalized();
+                if before.is_finite() && after.is_finite() && before.dot(after) < -1e-9 {
+                    return Err(WallMoveRefusal::Collapses);
+                }
             }
             neighbours.push(WallEndMove { wall: other.id, end_is_start, to });
         }
@@ -303,5 +334,186 @@ mod tests {
         let id = wall_id(&model, Vec2::new(0.0, 3.0), Vec2::new(10.0, 3.0));
         assert_eq!(move_wall_parallel(&model, id, f64::NAN), Err(WallMoveRefusal::Collapses));
         assert_eq!(move_wall_parallel(&model, id, f64::INFINITY), Err(WallMoveRefusal::Collapses));
+    }
+
+    #[test]
+    fn move_wall_parallel_refuses_nonexistent_wall() {
+        let model = house();
+        assert_eq!(move_wall_parallel(&model, ArchId(999), 1.0), Err(WallMoveRefusal::NoSuchWall));
+    }
+
+    #[test]
+    fn move_wall_parallel_refuses_zero_length_wall() {
+        let mut model = ArchModel::default();
+        model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0), 0.2));
+        let id = model.walls[0].id;
+        assert_eq!(move_wall_parallel(&model, id, 1.0), Err(WallMoveRefusal::NotStraight));
+    }
+
+    #[test]
+    fn move_wall_parallel_with_negative_travel() {
+        let model = house();
+        let id = wall_id(&model, Vec2::new(0.0, 3.0), Vec2::new(10.0, 3.0));
+        let r = move_wall_parallel(&model, id, -1.0).unwrap();
+        assert!((r.start - Vec2::new(0.0, 2.0)).len() < 1e-9);
+        assert!((r.end - Vec2::new(10.0, 2.0)).len() < 1e-9);
+        // The T-junction wall should follow down as well.
+        let tee = wall_id(&model, Vec2::new(6.0, 3.0), Vec2::new(6.0, 8.0));
+        let tee_move = r.neighbours.iter().find(|m| m.wall == tee).unwrap();
+        assert!((tee_move.to - Vec2::new(6.0, 2.0)).len() < 1e-6);
+    }
+
+    #[test]
+    fn move_wall_parallel_on_empty_model() {
+        let model = ArchModel::default();
+        assert_eq!(move_wall_parallel(&model, ArchId(0), 1.0), Err(WallMoveRefusal::NoSuchWall));
+    }
+
+    #[test]
+    fn move_wall_parallel_with_nan_wall_coordinates() {
+        let mut model = ArchModel::default();
+        let w = Wall { start: Vec2::new(f64::NAN, 0.0), end: Vec2::new(1.0, 0.0), thickness: 0.2, ..Wall::default() };
+        model.push_wall(w);
+        let id = model.walls[0].id;
+        assert_eq!(move_wall_parallel(&model, id, 1.0), Err(WallMoveRefusal::Collapses));
+    }
+
+    #[test]
+    fn move_wall_parallel_by_zero_is_a_noop() {
+        let model = house();
+        let id = wall_id(&model, Vec2::new(0.0, 3.0), Vec2::new(10.0, 3.0));
+        let r = move_wall_parallel(&model, id, 0.0).unwrap();
+        assert!((r.distance).abs() < 1e-9);
+        assert!((r.start - Vec2::new(0.0, 3.0)).len() < 1e-9);
+        assert!((r.end - Vec2::new(10.0, 3.0)).len() < 1e-9);
+        assert!(r.neighbours.is_empty());
+    }
+
+    #[test]
+    fn move_wall_parallel_with_huge_coordinates() {
+        let mut model = ArchModel::default();
+        model.push_wall(Wall::new(Vec2::new(-1e12, 0.0), Vec2::new(1e12, 0.0), 0.2));
+        let id = model.walls[0].id;
+        let r = move_wall_parallel(&model, id, 1.0).unwrap();
+        assert!(r.start.is_finite());
+        assert!(r.end.is_finite());
+        assert!((r.start - Vec2::new(-1e12, 1.0)).len() < 1e-3);
+        assert!((r.end - Vec2::new(1e12, 1.0)).len() < 1e-3);
+    }
+
+    #[test]
+    fn move_wall_parallel_single_wall_no_neighbours() {
+        let mut model = ArchModel::default();
+        model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(5.0, 0.0), 0.2));
+        let id = model.walls[0].id;
+        let r = move_wall_parallel(&model, id, 2.0).unwrap();
+        assert!((r.start - Vec2::new(0.0, 2.0)).len() < 1e-9);
+        assert!((r.end - Vec2::new(5.0, 2.0)).len() < 1e-9);
+        assert!(r.neighbours.is_empty());
+    }
+
+    #[test]
+    fn move_wall_parallel_collinear_continuation_moves_by_same_vector() {
+        let mut model = ArchModel::default();
+        model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(5.0, 0.0), 0.2));
+        model.push_wall(Wall::new(Vec2::new(5.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let id = model.walls[0].id;
+        let r = move_wall_parallel(&model, id, 1.0).unwrap();
+        assert!((r.start - Vec2::new(0.0, 1.0)).len() < 1e-9);
+        assert!((r.end - Vec2::new(5.0, 1.0)).len() < 1e-9);
+        let other = wall_id(&model, Vec2::new(5.0, 0.0), Vec2::new(10.0, 0.0));
+        let other_move = r.neighbours.iter().find(|m| m.wall == other).unwrap();
+        assert!((other_move.to - Vec2::new(5.0, 1.0)).len() < 1e-6);
+    }
+
+    #[test]
+    fn move_wall_parallel_multiple_t_junctions_follow() {
+        let mut model = ArchModel::default();
+        model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        model.push_wall(Wall::new(Vec2::new(2.0, 0.0), Vec2::new(2.0, 3.0), 0.1));
+        model.push_wall(Wall::new(Vec2::new(5.0, 0.0), Vec2::new(5.0, 3.0), 0.1));
+        model.push_wall(Wall::new(Vec2::new(8.0, 0.0), Vec2::new(8.0, 3.0), 0.1));
+        let id = model.walls[0].id;
+        let r = move_wall_parallel(&model, id, 1.0).unwrap();
+        // All three T-junction walls should follow up by 1.
+        for i in 1..4 {
+            let move_ = r.neighbours.iter().find(|m| m.wall == model.walls[i].id).unwrap();
+            assert!((move_.to.y - 1.0).abs() < 1e-6, "wall {} y: {}", i, move_.to.y);
+        }
+    }
+
+    #[test]
+    fn move_wall_parallel_t_junction_clamps_to_end() {
+        let mut model = ArchModel::default();
+        model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        // T-junction just past the wall's end (within line distance tolerance).
+        model.push_wall(Wall::new(Vec2::new(10.0001, 0.0), Vec2::new(10.0001, 3.0), 0.1));
+        let id = model.walls[0].id;
+        let r = move_wall_parallel(&model, id, 1.0).unwrap();
+        // The T-junction should clamp to the end of the new wall.
+        let move_ = r.neighbours.iter().find(|m| m.wall == model.walls[1].id).unwrap();
+        assert!((move_.to - Vec2::new(10.0, 1.0)).len() < 1e-3, "to: {:?}", move_.to);
+    }
+
+    #[test]
+    fn move_wall_parallel_large_distance() {
+        let mut model = ArchModel::default();
+        model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        model.push_wall(Wall::new(Vec2::new(5.0, 0.0), Vec2::new(5.0, 3.0), 0.1));
+        let id = model.walls[0].id;
+        let r = move_wall_parallel(&model, id, 100.0).unwrap();
+        assert!((r.start - Vec2::new(0.0, 100.0)).len() < 1e-9);
+        assert!((r.end - Vec2::new(10.0, 100.0)).len() < 1e-9);
+        let move_ = r.neighbours.iter().find(|m| m.wall == model.walls[1].id).unwrap();
+        assert!((move_.to - Vec2::new(5.0, 100.0)).len() < 1e-6);
+    }
+
+    #[test]
+    fn move_wall_parallel_diagonal_wall() {
+        let mut model = ArchModel::default();
+        model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(4.0, 3.0), 0.2));
+        let id = model.walls[0].id;
+        let r = move_wall_parallel(&model, id, 1.0).unwrap();
+        // Wall direction (0.8, 0.6), left normal (-0.6, 0.8).
+        assert!((r.start - Vec2::new(-0.6, 0.8)).len() < 1e-9);
+        assert!((r.end - Vec2::new(3.4, 3.8)).len() < 1e-9);
+    }
+
+    #[test]
+    fn move_wall_parallel_coincident_walls() {
+        let mut model = ArchModel::default();
+        model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.1));
+        let id = model.walls[0].id;
+        let r = move_wall_parallel(&model, id, 1.0).unwrap();
+        // The coincident wall should have both endpoints moved.
+        let start_move = r.neighbours.iter().find(|m| m.wall == model.walls[1].id && m.end_is_start).unwrap();
+        let end_move = r.neighbours.iter().find(|m| m.wall == model.walls[1].id && !m.end_is_start).unwrap();
+        assert!((start_move.to - Vec2::new(0.0, 1.0)).len() < 1e-6);
+        assert!((end_move.to - Vec2::new(10.0, 1.0)).len() < 1e-6);
+    }
+
+    #[test]
+    fn move_wall_parallel_t_junction_on_other_side() {
+        let mut model = ArchModel::default();
+        model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        // T-junction on the other side of the moved wall (below it).
+        model.push_wall(Wall::new(Vec2::new(5.0, 0.0), Vec2::new(5.0, -3.0), 0.1));
+        let id = model.walls[0].id;
+        let r = move_wall_parallel(&model, id, 1.0).unwrap();
+        // The T-junction wall's start should move to (5, 1).
+        let move_ = r.neighbours.iter().find(|m| m.wall == model.walls[1].id).unwrap();
+        assert!((move_.to - Vec2::new(5.0, 1.0)).len() < 1e-6);
+    }
+
+    #[test]
+    fn move_wall_parallel_t_junction_at_midpoint() {
+        let mut model = ArchModel::default();
+        model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        model.push_wall(Wall::new(Vec2::new(5.0, 0.0), Vec2::new(5.0, 3.0), 0.1));
+        let id = model.walls[0].id;
+        let r = move_wall_parallel(&model, id, 2.0).unwrap();
+        let move_ = r.neighbours.iter().find(|m| m.wall == model.walls[1].id).unwrap();
+        assert!((move_.to - Vec2::new(5.0, 2.0)).len() < 1e-6);
     }
 }
