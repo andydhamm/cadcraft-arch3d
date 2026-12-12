@@ -1285,3 +1285,77 @@ fn label_with_index_out_of_range_is_refused() {
     assert_eq!(step["ok"], false, "{step}");
     assert!(step["error"].as_str().unwrap_or_default().contains("index"), "{step}");
 }
+
+/// A scroll step with NaN coordinates is refused with a "finite" error.
+#[test]
+fn scroll_step_with_nan_is_refused() {
+    let script = json!({"steps": [
+        {"scroll": [100.0, f64::NAN], "lines": 3}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    assert!(step["error"].as_str().unwrap_or_default().contains("finite"), "{step}");
+}
+
+/// A scroll step with non-finite lines is refused.
+#[test]
+fn scroll_step_with_nan_lines_is_refused() {
+    let script = json!({"steps": [
+        {"scroll": [100.0, 100.0], "lines": f64::NAN}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    assert!(step["error"].as_str().unwrap_or_default().contains("finite"), "{step}");
+}
+
+/// A label step with "in" naming a panel that is closed is refused.
+#[test]
+fn label_in_closed_panel_is_refused_new() {
+    let script = json!({"steps": [
+        {"run": "ui.dock", "params": {"operation": "close", "panel": "library"}},
+        {"label": "Library", "in": "Library"}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][1];
+    assert_eq!(step["ok"], false, "{step}");
+    assert!(step["error"].as_str().unwrap_or_default().contains("not visible"), "{step}");
+}
+
+/// A scroll step with NaN coordinates is refused with a "finite" error.
+#[test]
+fn scroll_step_with_nan_is_refused() {
+    let script = json!({"steps": [
+        {"scroll": [100.0, f64::NAN], "lines": 3}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    assert!(step["error"].as_str().unwrap_or_default().contains("finite"), "{step}");
+}
+
+/// A scroll step with non-finite lines is refused.
+#[test]
+fn scroll_step_with_nan_lines_is_refused() {
+    let script = json!({"steps": [
+        {"scroll": [100.0, 100.0], "lines": f64::NAN}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][0];
+    assert_eq!(step["ok"], false, "{step}");
+    assert!(step["error"].as_str().unwrap_or_default().contains("finite"), "{step}");
+}
+
+/// A label step with "in" naming a panel that is closed is refused.
+#[test]
+fn label_in_closed_panel_is_refused_new() {
+    let script = json!({"steps": [
+        {"run": "ui.dock", "params": {"operation": "close", "panel": "library"}},
+        {"label": "Library", "in": "Library"}
+    ]});
+    let result = run_script(&script, None).expect("the script runs");
+    let step = &result["steps"][1];
+    assert_eq!(step["ok"], false, "{step}");
+    assert!(step["error"].as_str().unwrap_or_default().contains("not visible"), "{step}");
+}

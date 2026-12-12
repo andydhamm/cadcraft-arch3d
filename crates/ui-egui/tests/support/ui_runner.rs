@@ -148,7 +148,7 @@ fn control_call(h: &mut App, method: &str, params: Value) -> Value {
 
 fn point(v: Option<&Value>) -> Result<egui::Pos2, String> {
     let a = v.and_then(Value::as_array).filter(|a| a.len() == 2).ok_or("click needs [x, y]")?;
-    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).ok_or("click needs two numbers");
+    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).ok_or("click needs two finite numbers");
     Ok(pos2(n(0)? as f32, n(1)? as f32))
 }
 
@@ -521,7 +521,11 @@ fn scroll_to(h: &mut App, panel: &str, label: &str, size: [f32; 2]) -> Result<Va
 /// lines scroll the content up (further down a list).
 fn scroll(h: &mut App, step: &Value) -> Result<Value, String> {
     let pos = point(step.get("scroll")).map_err(|e| e.replace("click", "scroll"))?;
-    let lines = step.get("lines").and_then(Value::as_f64).filter(|l| l.is_finite() && l.abs() <= 1000.0).ok_or("scroll needs \"lines\", a number")?;
+    if !pos.is_finite() {
+        return Err("scroll needs finite coordinates".into());
+    }
+    let lines =
+        step.get("lines").and_then(Value::as_f64).filter(|l| l.is_finite() && l.abs() <= 1000.0).ok_or("scroll needs \"lines\", a finite number")?;
     h.event(Event::PointerMoved(pos));
     h.run_steps(1);
     h.event(Event::MouseWheel {
