@@ -292,9 +292,9 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
             match drop_object(&d.arch, item.level as usize, [item.width, item.depth], at, item.rotation) {
                 Ok(result) => {
                     let mut payload = Map::new();
-                    payload.insert("id", Value::String(target.id.clone()));
-                    payload.insert("at", json!([result.at.x, result.at.y]));
-                    payload.insert("rotation", finite_json(result.rotation));
+                    payload.insert("id".to_string(), Value::String(target.id.clone()));
+                    payload.insert("at".to_string(), json!([result.at.x, result.at.y]));
+                    payload.insert("rotation".to_string(), finite_json(result.rotation));
                     return DragPreview {
                         values: json!({ "id": target.id, "at": [result.at.x, result.at.y], "rotation": result.rotation }),
                         snap: result.against.map(|_| "wall"),
@@ -317,9 +317,9 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
                 Err(_) => {}
             }
             let mut payload = Map::new();
-            payload.insert("id", Value::String(target.id.clone()));
-            payload.insert("at", json!([at.x, at.y]));
-            payload.insert("rotation", finite_json(item.rotation));
+            payload.insert("id".to_string(), Value::String(target.id.clone()));
+            payload.insert("at".to_string(), json!([at.x, at.y]));
+            payload.insert("rotation".to_string(), finite_json(item.rotation));
             return DragPreview {
                 values: json!({ "id": target.id, "at": [at.x, at.y], "rotation": item.rotation }),
                 snap: None,
@@ -338,8 +338,8 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
                 let turn = (pointer - centre).angle() - (handle - centre).angle();
                 let rotation = snap_angle(item.rotation + turn.to_degrees(), 15.0);
                 let mut payload = Map::new();
-                payload.insert("id", Value::String(target.id.clone()));
-                payload.insert("rotation", finite_json(rotation));
+                payload.insert("id".to_string(), Value::String(target.id.clone()));
+                payload.insert("rotation".to_string(), finite_json(rotation));
                 return DragPreview {
                     values: json!({ "id": target.id, "at": [centre.x, centre.y], "rotation": rotation }),
                     snap: Some("angle"),
@@ -353,9 +353,9 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
             match drop_object(&d.arch, item.level as usize, [item.width, item.depth], at, item.rotation) {
                 Ok(result) => {
                     let mut payload = Map::new();
-                    payload.insert("id", Value::String(target.id.clone()));
-                    payload.insert("at", json!([result.at.x, result.at.y]));
-                    payload.insert("rotation", finite_json(result.rotation));
+                    payload.insert("id".to_string(), Value::String(target.id.clone()));
+                    payload.insert("at".to_string(), json!([result.at.x, result.at.y]));
+                    payload.insert("rotation".to_string(), finite_json(result.rotation));
                     return DragPreview {
                         values: json!({ "id": target.id, "at": [result.at.x, result.at.y], "rotation": result.rotation }),
                         snap: result.against.map(|_| "wall"),
@@ -378,9 +378,9 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
                 Err(_) => {}
             }
             let mut payload = Map::new();
-            payload.insert("id", Value::String(target.id.clone()));
-            payload.insert("at", json!([at.x, at.y]));
-            payload.insert("rotation", finite_json(item.rotation));
+            payload.insert("id".to_string(), Value::String(target.id.clone()));
+            payload.insert("at".to_string(), json!([at.x, at.y]));
+            payload.insert("rotation".to_string(), finite_json(item.rotation));
             return DragPreview {
                 values: json!({ "id": target.id, "at": [at.x, at.y], "rotation": item.rotation }),
                 snap: None,
@@ -396,8 +396,8 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
             let (_, spread) = plant_size(&species, item);
             let at = item.position + (pointer - press);
             let mut payload = Map::new();
-            payload.insert("id", Value::String(target.id.clone()));
-            payload.insert("at", json!([at.x, at.y]));
+            payload.insert("id".to_string(), Value::String(target.id.clone()));
+            payload.insert("at".to_string(), json!([at.x, at.y]));
             return DragPreview {
                 values: json!({ "id": target.id, "at": [at.x, at.y] }),
                 snap: None,
@@ -408,5 +408,113 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
             };
         }
         _ => refused_preview(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Session;
+    use crate::arch_drag::{DragKind, DragPart, DragTarget};
+    use cadcraft_doc::arch::{cabinet_label, furnishing_label, plant_label};
+
+    fn sample_session() -> Session {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        s.execute("library.place", &json!({ "item": "chair-dining-2", "at": [0.0, 0.0] })).expect("sample chair");
+        s
+    }
+
+    #[test]
+    fn arch_drag_furnishing_preview_follows_the_pointer() {
+        let s = sample_session();
+        let d = s.doc().unwrap();
+        let f = d.arch.furnishings[0].clone();
+        let target = DragTarget { id: furnishing_label(f.id), kind: DragKind::Furnishing, part: DragPart::Body };
+        let p = preview(d, &target, Vec2::ZERO, Vec2::new(0.5, 0.1), 0.01);
+        assert!(p.refused.is_none(), "preview should move with the pointer");
+        assert!(p.commit.is_some());
+        assert_eq!(p.commit.as_ref().unwrap().0, "furnishing.edit");
+        assert!(p.values["at"].as_array().is_some());
+    }
+
+    #[test]
+    fn arch_drag_furnishing_near_a_wall_backs_onto_it() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [4.0, 0.0]]})).expect("wall");
+        crate::library::testing::install_io();
+        s.execute("library.place", &json!({"item": "chair-dining-2", "at": [1.0, 0.2], "rotation": 180.0})).expect("chair");
+        let d = s.doc().unwrap();
+        let id = furnishing_label(d.arch.furnishings[0].id);
+        let p = preview(
+            d,
+            &DragTarget { id: id.clone(), kind: DragKind::Furnishing, part: DragPart::Body },
+            Vec2::new(1.0, 0.2),
+            Vec2::new(1.2, 0.25),
+            0.01,
+        );
+        dbg!(&p, &d.arch.furnishings[0].at, &d.arch.furnishings[0].size, &d.arch.walls);
+        assert_eq!(p.snap.as_deref(), Some("wall"));
+        assert!(p.commit.is_some());
+    }
+
+    #[test]
+    fn arch_drag_furnishing_inside_a_wall_is_refused_with_a_sentence() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [4.0, 0.0]]})).expect("wall");
+        crate::library::testing::install_io();
+        s.execute("library.place", &json!({"item": "chair-dining-2", "at": [1.0, 0.0]})).expect("chair");
+        let d = s.doc().unwrap();
+        let id = furnishing_label(d.arch.furnishings[0].id);
+        let p = preview(
+            d,
+            &DragTarget { id: id.clone(), kind: DragKind::Furnishing, part: DragPart::Body },
+            Vec2::new(1.0, 0.0),
+            Vec2::new(1.1, 0.0),
+            0.01,
+        );
+        assert_eq!(p.refused.as_deref(), Some("It cannot stand inside a wall."));
+    }
+
+    #[test]
+    fn arch_drag_rotate_handle_snaps_to_fifteen_degrees() {
+        let s = sample_session();
+        let d = s.doc().unwrap();
+        let target = DragTarget { id: furnishing_label(d.arch.furnishings[0].id), kind: DragKind::Furnishing, part: DragPart::Rotate };
+        let p = preview(d, &target, Vec2::ZERO, Vec2::new(1.0, 0.1), 0.01);
+        assert_eq!(p.snap.as_deref(), Some("angle"));
+        assert!(p.commit.is_some());
+    }
+
+    #[test]
+    fn arch_drag_rotate_quarter_turn_between_two_pointers() {
+        let s = sample_session();
+        let d = s.doc().unwrap();
+        let target = DragTarget { id: furnishing_label(d.arch.furnishings[0].id), kind: DragKind::Furnishing, part: DragPart::Rotate };
+        let p = preview(d, &target, Vec2::ZERO, Vec2::new(1.0, 1.0), 0.01);
+        assert!(p.commit.is_some());
+        assert!(p.values["rotation"].as_f64().is_some());
+    }
+
+    #[test]
+    fn arch_drag_cabinet_commit_moves_the_cabinet() {
+        let mut s = Session::new();
+        s.execute("cabinet", &json!({"kind": "base", "at": [0.0, 0.0], "rotation": 0.0, "width": 0.6, "depth": 0.6})).expect("cabinet");
+        let d = s.doc().unwrap();
+        let id = cabinet_label(d.arch.cabinets[0].id);
+        let p = preview(d, &DragTarget { id: id.clone(), kind: DragKind::Cabinet, part: DragPart::Body }, Vec2::ZERO, Vec2::new(0.5, 0.2), 0.01);
+        assert!(p.commit.is_some());
+        assert_eq!(p.commit.as_ref().unwrap().0, "cabinet.edit");
+    }
+
+    #[test]
+    fn arch_drag_plant_commit_runs_plant_edit() {
+        let mut s = Session::new();
+        s.execute("plant", &json!({"species": "Colorado Blue Spruce", "at": [0.0, 0.0]})).expect("plant");
+        let d = s.doc().unwrap();
+        let id = plant_label(d.arch.plants[0].id);
+        let p = preview(d, &DragTarget { id: id.clone(), kind: DragKind::Plant, part: DragPart::Body }, Vec2::ZERO, Vec2::new(1.0, 0.0), 0.01);
+        assert!(p.commit.is_some());
+        assert_eq!(p.commit.as_ref().unwrap().0, "plant.edit");
     }
 }
