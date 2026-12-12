@@ -21,6 +21,7 @@
     {"key": "Enter", "say": "Press Enter to make the room."},
     {"run": "arch.inspect", "params": {"rooms": true}},
     {"expect": {"at": "/reply/rooms", "len": 1}},
+    {"see": "r0"},
     {"shot": "room-made", "caption": "The room inside the four walls."},
     {"label": "3D View", "index": 0, "say": "In the status bar, click **3D View** to hide the 3D panel, so that the whole command line is visible."},
     {"scroll": [128, 600], "lines": -30, "say": "Scroll down in the tool set to find the Views and Sheets group."},
@@ -54,8 +55,12 @@
     {"key": "Enter", "say": "Press Enter to make the sheet."},
     {"run": "arch.inspect", "params": {"sheets": true}},
     {"expect": {"at": "/reply/sheets", "len": 1}},
+    {"plan": [12, 3], "double": true, "say": "Double-click the callout of the elevation in the plan to open the sheet."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/layout/sheet", "equals": "Plan and front elevation"}},
     {"shot": "sheet-made", "caption": "The new sheet in the drawing, with the plan, the elevation and the title block."},
     {"inspect": true},
+    {"expect": {"at": "/reply/layout/sheet", "equals": "Plan and front elevation"}},
     {"shot": "sheet-after", "caption": "The window once the sheet is made; printing or PDF export would come next."}
   ]
 }
