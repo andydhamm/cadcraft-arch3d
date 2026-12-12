@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-12 05:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 06:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 14 of 22 segments merged · 2 of 6 acceptance checks**
 
@@ -37,22 +37,23 @@ Updated 2026-12-12 05:45 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 2 / 6 | 9.3 h so far · expected done Dec 12 10:41–Dec 13 05:53 UTC |
-| 28 | Drag to move | building | 1 / 6 | 7.2 h so far · expected done Dec 12 16:52–Dec 14 08:29 UTC |
+| 27 | The guide tells the truth | building | 2 / 6 | 9.5 h so far · expected done Dec 12 11:04–Dec 13 06:46 UTC |
+| 28 | Drag to move | building | 1 / 6 | 7.5 h so far · expected done Dec 12 17:29–Dec 14 10:28 UTC |
 
 ## Phase 27 segments
 
-14 merged, 6 queued, 2 merging
+14 merged, 6 queued, 1 gate, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p27-lit-from-inside` | A face seen from inside is lit: a saved camera keeps the daylight look | merging | claude-sonnet-a |
+| `p27-lit-from-inside` | A face seen from inside is lit: a saved camera keeps the daylight look | gate | claude-sonnet-c |
 | `upstream-sync-47d9d01f9` | merge upstream upstream/main up to 47d9d01f9 (2 commits) | merging | bonsai-a |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 12 05:47 | `p27-lit-from-inside` | refused | 16,293 pass | claude-sonnet-a |
 | Dec 12 05:28 | `p28-rule-wall-move` | merged | 16,289 pass | mai-flash-b |
 | Dec 12 05:28 | `p28-driver-drag` | merged | 16,289 pass | claude-sonnet-b |
 | Dec 12 05:28 | `p27-guide-18-21-26` | merged | 16,289 pass | claude-sonnet-c |
@@ -64,24 +65,23 @@ Updated 2026-12-12 05:45 UTC. This page and the card in the README are regenerat
 | Dec 12 04:36 | `p28-rule-wall-move` | refused | 0 pass | claude-sonnet-b |
 | Dec 12 04:36 | `p27-drafting-docked-command-line` | merged | 16,273 pass | claude-sonnet-a |
 | Dec 12 04:36 | `p28-rule-back-to-wall` | merged | 16,273 pass | darwin-ws3 |
-| Dec 12 04:36 | `p27-inspect-layout` | merged | 16,273 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | agent | 1712 |
-| bonsai-b | bonsai2-27b | gate | 1622 |
+| bonsai-b | bonsai2-27b | agent | 1624 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | gate | 243 |
+| claude-sonnet-a | sonnet | idle | 244 |
 | claude-sonnet-b | sonnet | gate | 242 |
-| claude-sonnet-c | sonnet | idle | 167 |
-| claude-sonnet-d | sonnet | agent | 182 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1725 |
+| claude-sonnet-c | sonnet | gate | 167 |
+| claude-sonnet-d | sonnet | gate | 182 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1726 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 162 |
 | mai-flash-b | mai-code-1.1-flash | idle | 121 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 198 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1493 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 908 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1494 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 908 |
