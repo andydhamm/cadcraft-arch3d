@@ -29,7 +29,7 @@
     {"inspect": true},
     {"expect": {"at": "/reply/workspaceView/startPage", "equals": false}},
     {"label": "Workspace", "say": "In the status bar, open the **Workspace** switcher."},
-    {"label": "Drafting", "in": "Library", "say": "Choose **Drafting**."},
+    {"label": "Drafting", "in": "Properties", "say": "Choose **Drafting**."},
     {"inspect": true},
     {"expect": {"at": "/reply/workspaceView/name", "equals": "Drafting"}},
     {"shot": "drafting-workspace", "caption": "The Drafting workspace."},
