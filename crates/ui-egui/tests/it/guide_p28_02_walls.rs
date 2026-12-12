@@ -55,7 +55,7 @@ fn point(v: &Value, where_: &str) -> Result<Pt, String> {
 /// destination list, every point on the snap grid, and at least one destination
 /// that actually moves the wall (no coincident-only drag).
 fn drag_from_step(step: &Value) -> Result<Drag, String> {
-    let start = point(step.get("drag").ok_or_else(|| "drag".to_string()), "drag")?;
+    let start = point(step.get("drag").ok_or_else(|| "drag".to_string())?, "drag")?;
     let to_list = step.get("to").ok_or_else(|| "to".to_string())?.as_array().ok_or_else(|| "to must be an array of points".to_string())?;
     if to_list.is_empty() {
         return Err("to must list at least one point".into());
