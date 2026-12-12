@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-12 11:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 11:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 21 of 24 segments merged · 3 of 6 acceptance checks**
 
@@ -37,22 +37,23 @@ Updated 2026-12-12 11:00 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 3 / 6 | 14.5 h so far · expected done Dec 12 12:31–Dec 13 02:48 UTC |
-| 28 | Drag to move | building | 2 / 6 | 12.5 h so far · expected done Dec 12 15:48–Dec 13 20:02 UTC |
+| 27 | The guide tells the truth | building | 3 / 6 | 14.8 h so far · expected done Dec 12 12:46–Dec 13 03:03 UTC |
+| 28 | Drag to move | building | 2 / 6 | 12.7 h so far · expected done Dec 12 16:03–Dec 13 20:17 UTC |
 
 ## Phase 27 segments
 
-21 merged, 2 merging, 1 queued
+21 merged, 1 gate, 1 queued, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p27-guide-shot-rules` | The guide test checks every picture: a see after a change, no open menu, no twin by index | merging | claude-sonnet-b |
+| `p27-guide-shot-rules` | The guide test checks every picture: a see after a change, no open menu, no twin by index | gate | claude-sonnet-b |
 | `upstream-sync-8273ef22d` | merge upstream upstream/main up to 8273ef22d (10 commits) | merging | claude-sonnet-c |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 12 11:06 | `p27-guide-shot-rules` | refused | 16,459 pass, 2 fail | claude-sonnet-b |
 | Dec 12 10:49 | `harden-p27-guide-06-levels` | merged | 16,453 pass | darwin-ws3 |
 | Dec 12 10:49 | `harden-p27-guide-22-23` | merged | 16,453 pass | tturbo-mac2 |
 | Dec 12 10:49 | `harden-p27-guide-15-materials` | merged | 16,453 pass | bonsai-b |
@@ -64,24 +65,23 @@ Updated 2026-12-12 11:00 UTC. This page and the card in the README are regenerat
 | Dec 12 08:41 | `upstream-sync-54c2918b8` | merged | 16,387 pass | claude-sonnet-a |
 | Dec 12 08:17 | `harden-p28-drag-kind-opening` | merged | 16,371 pass | bonsai-b |
 | Dec 12 08:17 | `p27-guide-22-23` | merged | 16,371 pass | mai-flash-b |
-| Dec 12 07:57 | `harden-p28-rule-wall-move` | merged | 16,357 pass | tturbo-mac2 |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | agent | 1725 |
-| bonsai-b | bonsai2-27b | gate | 1643 |
+| bonsai-b | bonsai2-27b | agent | 1644 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 245 |
-| claude-sonnet-b | sonnet | idle | 246 |
+| claude-sonnet-b | sonnet | gate | 246 |
 | claude-sonnet-c | sonnet | idle | 172 |
 | claude-sonnet-d | sonnet | idle | 187 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1755 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1757 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 165 |
 | mai-flash-b | mai-code-1.1-flash | idle | 123 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 198 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1503 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 923 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 924 |
