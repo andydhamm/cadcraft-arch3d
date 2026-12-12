@@ -614,7 +614,10 @@ impl Pane3d {
         self.view = view_of(m);
         // The effective look decides: a saved camera always stores a look, which must not turn the
         // default sky off.
-        self.default_sky = self.view.look.backdrop.is_none() && m.backdrop.is_none();
+        // With a site the saved camera's look is the drawing's own (a named sun, a moonlit night),
+        // so only a drawing with no site keeps the default sky through it.
+        let own_look = m.site.is_some() && m.active_camera.as_deref().and_then(|n| m.camera_by_name(n)).is_some_and(|c| c.look.is_some());
+        self.default_sky = self.view.look.backdrop.is_none() && m.backdrop.is_none() && !own_look;
         self.sun_angles = m.sun_angles.iter().map(|a| a.name.clone()).collect();
         self.plan_level = m.plan_level;
         self.floor_z = m.level(m.plan_level.unwrap_or(0)).map_or(0.0, |l| l.elevation);
