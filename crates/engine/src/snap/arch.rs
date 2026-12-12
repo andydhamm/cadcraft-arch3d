@@ -588,16 +588,16 @@ mod tests {
         let mut d = Drawing::new_imperial();
         d.arch.levels.push(Level { index: 0, name: "Lower".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
         d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
-        let w_low = cadraft_doc::Wall {
-            id: cadraft_arch::ArchId(1),
+        let w_low = cadcraft_doc::Wall {
+            id: cadcraft_arch::ArchId(1),
             start: Vec2::new(8.0, 5.0),
             end: Vec2::new(16.0, 5.0),
             thickness: 0.2,
             base_level: 0,
             ..Default::default()
         };
-        let w_up = cadraft_doc::Wall {
-            id: cadraft_arch::ArchId(2),
+        let w_up = cadcraft_doc::Wall {
+            id: cadcraft_arch::ArchId(2),
             start: Vec2::new(8.0, 15.0),
             end: Vec2::new(16.0, 15.0),
             thickness: 0.2,
@@ -608,16 +608,16 @@ mod tests {
         d.arch.walls.push(w_up);
         // Opening on the level-0 wall: top-face left edge at (10.0, 5.1).
         d.arch.openings.push(Opening {
-            id: cadraft_arch::ArchId(1000),
-            host: cadraft_arch::ArchId(1),
+            id: cadcraft_arch::ArchId(1000),
+            host: cadcraft_arch::ArchId(1),
             offset: 2.0,
             width: 1.0,
             ..Default::default()
         });
         // Opening on the level-1 wall: top-face left edge at (10.0, 15.1).
         d.arch.openings.push(Opening {
-            id: cadraft_arch::ArchId(2000),
-            host: cadraft_arch::ArchId(2),
+            id: cadcraft_arch::ArchId(2000),
+            host: cadcraft_arch::ArchId(2),
             offset: 2.0,
             width: 1.0,
             ..Default::default()
@@ -638,8 +638,8 @@ mod tests {
         let mut d = Drawing::new_imperial();
         d.arch.levels.push(Level { index: 0, name: "Lower".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
         d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
-        let w = cadraft_doc::Wall {
-            id: cadraft_arch::ArchId(1),
+        let w = cadcraft_doc::Wall {
+            id: cadcraft_arch::ArchId(1),
             start: Vec2::new(8.0, 5.0),
             end: Vec2::new(16.0, 5.0),
             thickness: 0.2,
@@ -647,7 +647,7 @@ mod tests {
             ..Default::default()
         };
         for (id, offset) in [(1000u32, 1.0f64), (2000u32, 4.0f64), (3000u32, 7.0f64)] {
-            d.arch.openings.push(Opening { id: cadraft_arch::ArchId(id), host: cadraft_arch::ArchId(1), offset, width: 1.0, ..Default::default() });
+            d.arch.openings.push(Opening { id: cadcraft_arch::ArchId(id), host: cadcraft_arch::ArchId(1), offset, width: 1.0, ..Default::default() });
         }
         d.arch.walls.push(w);
         d.arch.plan_level = Some(1);
@@ -663,5 +663,78 @@ mod tests {
             assert_eq!(hit.name, "opening edge");
             assert!((hit.point - Vec2::new(x, 4.9)).len() < 0.01);
         }
+    }
+
+    /// When `plan_level` names a missing level, arch_snap keeps nothing: the
+    /// openings drop out with their walls (fail closed), not just the wall
+    /// face-line candidates.
+    #[test]
+    fn arch_snap_fails_closed_excludes_openings_when_shown_level_missing() {
+        let mut d = Drawing::new_imperial();
+        d.arch.levels.push(Level { index: 0, name: "Lower".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.walls.push(cadcraft_doc::Wall {
+            id: cadcraft_arch::ArchId(1),
+            start: Vec2::new(8.0, 5.0),
+            end: Vec2::new(16.0, 5.0),
+            thickness: 0.2,
+            base_level: 0,
+            ..Default::default()
+        });
+        // Opening at offset 2: top-face left edge at (10.0, 5.1).
+        d.arch.openings.push(Opening {
+            id: cadcraft_arch::ArchId(100),
+            host: cadcraft_arch::ArchId(1),
+            offset: 2.0,
+            width: 1.0,
+            ..Default::default()
+        });
+        d.arch.plan_level = Some(99);
+        // No snap from the wall endpoints or the opening edge.
+        assert!(arch_snap(&d, Vec2::new(8.0, 5.1), 0.1, mode::END).is_none());
+        assert!(arch_snap(&d, Vec2::new(16.0, 5.1), 0.1, mode::END).is_none());
+        assert!(arch_snap(&d, Vec2::new(10.0, 5.1), 0.1, mode::END).is_none());
+        // A nearest-face snap is out too.
+        assert!(arch_snap(&d, Vec2::new(9.0, 5.0), 0.5, mode::NEA).is_none());
+        // With no level shown, the same point snaps again (as before the filter).
+        d.arch.plan_level = None;
+        let hit = arch_snap(&d, Vec2::new(10.0, 5.1), 0.1, mode::END).unwrap();
+        assert_eq!(hit.name, "opening edge");
+        assert!((hit.point - Vec2::new(10.0, 5.1)).len() < 0.01);
+    }
+
+    /// An opening on a wall that spans the shown level (base 0, top 1) still
+    /// snaps when level 1 is shown, and drops out when a level the wall does
+    /// not span is shown.
+    #[test]
+    fn arch_snap_opening_on_multilevel_shown_wall() {
+        let mut d = Drawing::new_imperial();
+        d.arch.levels.push(Level { index: 0, name: "Lower".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 2, name: "Roof".into(), elevation: 5.4, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.walls.push(cadcraft_doc::Wall {
+            id: cadcraft_arch::ArchId(1),
+            start: Vec2::new(8.0, 5.0),
+            end: Vec2::new(16.0, 5.0),
+            thickness: 0.2,
+            base_level: 0,
+            top_level: Some(1),
+            ..Default::default()
+        });
+        d.arch.openings.push(Opening {
+            id: cadcraft_arch::ArchId(100),
+            host: cadcraft_arch::ArchId(1),
+            offset: 2.0,
+            width: 1.0,
+            ..Default::default()
+        });
+
+        // Level 1 shown (the wall's top level): the opening edge at (10.0, 5.1) snaps.
+        d.arch.plan_level = Some(1);
+        let hit = arch_snap(&d, Vec2::new(10.0, 5.1), 0.1, mode::END).unwrap();
+        assert_eq!(hit.name, "opening edge");
+        // Level 2 shown (not spanned): nothing snaps.
+        d.arch.plan_level = Some(2);
+        assert!(arch_snap(&d, Vec2::new(10.0, 5.1), 0.1, mode::END).is_none());
+        assert!(arch_snap(&d, Vec2::new(8.0, 5.1), 0.1, mode::END).is_none());
     }
 }

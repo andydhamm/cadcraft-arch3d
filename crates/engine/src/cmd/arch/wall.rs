@@ -3135,6 +3135,101 @@ mod tests {
         assert_eq!(d.arch.walls.len(), walls_before);
         assert_eq!(d.arch_revision, rev_before, "arch_revision must be restored to its pre-tool value after undoing all tool walls");
     }
+
+    /// The Close keyword closes a run on the shown level, not the first level:
+    /// the closing wall's endpoints are the run's start and its last point, and
+    /// every wall it produces carries the shown level.
+    #[test]
+    fn wall_tool_shown_level_close_keyword_creates_closing_wall_on_that_level() {
+        let mut s = two_level_session(2.7);
+        let d = s.doc_mut().unwrap();
+        d.arch.plan_level = Some(1);
+        d.touch_arch();
+
+        s.start("wall").unwrap();
+        for p in [Vec2::new(8.0, 5.0), Vec2::new(16.0, 5.0), Vec2::new(16.0, 13.0), Vec2::new(8.0, 13.0)] {
+            s.input(Input::Point(p)).unwrap();
+        }
+        s.input(Input::Text("close".to_string()).into()).unwrap();
+
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.walls.len(), 4);
+        for w in &d.arch.walls {
+            assert_eq!(w.base_level, 1, "every wall must be on the shown level");
+        }
+        // The closing segment runs from the last point back to the run start.
+        assert_eq!(d.arch.walls[3].start, Vec2::new(8.0, 13.0));
+        assert_eq!(d.arch.walls[3].end, Vec2::new(8.0, 5.0));
+        assert!(s.running.is_none());
+    }
+
+    /// A point sent while a number prompt (Height) is running is not a number:
+    /// it is ignored (no wall is made), the prompt stays up, and only a
+    /// finite positive value commits to a wall on the shown level.
+    #[test]
+    fn wall_machine_shown_level_point_during_height_prompt_is_ignored() {
+        let mut s = two_level_session(2.7);
+        let d = s.doc_mut().unwrap();
+        d.arch.plan_level = Some(1);
+        d.touch_arch();
+
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(8.0, 5.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 5.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+
+        // Ask for a height, then send a point: it must be ignored, not a wall.
+        s.input(Input::Text("Height".to_string()).into()).unwrap();
+        s.input(Input::Point(Vec2::new(12.0, 5.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1, "a point in the Height prompt must not make a wall");
+        assert!(s.running.is_some(), "the run must still be alive while the Height prompt runs");
+
+        // A valid value commits the prompt; the next point makes a wall on the
+        // shown level at that explicit height.
+        s.input(Input::Text("3.0".to_string()).into()).unwrap();
+        s.input(Input::Point(Vec2::new(12.0, 5.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 2);
+        let w = &s.doc().unwrap().arch.walls[1];
+        assert_eq!(w.base_level, 1);
+        assert!((w.height - 3.0).abs() < 1e-9);
+        assert_eq!(w.start, Vec2::new(10.0, 5.0));
+        assert_eq!(w.end, Vec2::new(12.0, 5.0));
+        s.input(Input::Text("".to_string()).into()).unwrap();
+        assert!(s.running.is_none());
+    }
+
+    /// A too-short segment on the shown level is refused without committing a
+    /// wall or an undo step, and leaves the machine at its last point, as
+    /// with no shown level.
+    #[test]
+    fn wall_tool_shown_level_refused_short_wall_stays_alive_at_last_point() {
+        let mut s = two_level_session(2.7);
+        let d = s.doc_mut().unwrap();
+        d.arch.plan_level = Some(1);
+        d.touch_arch();
+        let ml = super::super::MIN_WALL_LENGTH;
+
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(8.0, 5.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 5.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 1);
+
+        // A point only half a minimum away: refused, machine stays at (10.0, 5.0).
+        s.input(Input::Point(Vec2::new(10.0 + 0.5 * ml, 5.0))).unwrap();
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.walls.len(), 1, "a too-short segment must not be committed");
+        assert!(s.running.is_some(), "a refused segment must keep the run alive");
+
+        // The next wall starts from the last point (10.0, 5.0), on the shown level.
+        s.input(Input::Point(Vec2::new(12.0, 5.0))).unwrap();
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.walls.len(), 2);
+        assert_eq!(d.arch.walls[1].start, Vec2::new(10.0, 5.0));
+        assert_eq!(d.arch.walls[1].end, Vec2::new(12.0, 5.0));
+        assert_eq!(d.arch.walls[1].base_level, 1);
+        s.input(Input::Text("".to_string()).into()).unwrap();
+        assert!(s.running.is_none());
+    }
 }
 
 #[cfg(test)]
