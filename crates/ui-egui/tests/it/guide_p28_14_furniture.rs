@@ -3,6 +3,10 @@
 use std::fs;
 use std::path::Path;
 
+/// A small tolerance for "the drag moved" — a body drag must actually move the
+/// chair a visible distance, not be a zero-length (coincident) press-and-release.
+const DRAG_MIN_LENGTH: f64 = 0.1;
+
 fn section_json() -> serde_json::Value {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/arch3d/guide/sections/14-furniture/section.json");
     let s = fs::read_to_string(&p).expect("section 14 file");
