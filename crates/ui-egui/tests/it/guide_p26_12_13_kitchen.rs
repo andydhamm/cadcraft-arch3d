@@ -4,6 +4,8 @@ use std::path::Path;
 
 const SECTION_12: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/12-cabinets-and-countertops/section.json");
 const SECTION_13: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/13-fixtures-and-appliances/section.json");
+const SECTION_14: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/14-furniture/section.json");
+const SECTION_17: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/17-framing/section.json");
 
 fn read_section(path: &str) -> Value {
     let text = fs::read_to_string(path).unwrap_or_else(|err| {
@@ -598,4 +600,160 @@ fn running_tool_is_verified_before_the_first_placement() {
 
         assert!(running < first_plan, "section {path}: verify running == {tool} before the first plan click",);
     }
+}
+
+const SECTION_14: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/14-furniture/section.json");
+const SECTION_17: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/17-framing/section.json");
+
+/// Index of the first step that is a `see` step for `target`.
+fn see_index(steps: &[Value], target: &str) -> Option<usize> {
+    steps.iter().enumerate().position(|(_, step)| step.get("see").and_then(Value::as_str) == Some(target))
+}
+
+/// Index of the first step that is a `shot` step.
+fn shot_index(steps: &[Value]) -> Option<usize> {
+    steps.iter().enumerate().position(|(_, step)| step.get("shot").is_some())
+}
+
+/// Index of the first step that is a `shot` step with `caption` containing `text`.
+fn shot_index_with_caption(steps: &[Value], text: &str) -> Option<usize> {
+    steps.iter().enumerate().position(|(_, step)| step.get("caption").and_then(Value::as_str).map_or(false, |c| c.contains(text)))
+}
+
+/// Section 14 must have a `see` step for the bed before its shot.
+#[test]
+fn section_14_sees_bed_before_shot() {
+    let section = read_section(SECTION_14);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 14 steps missing").to_vec();
+
+    let see = see_index(&steps, "f0").expect("section 14 must see f0 (bed)");
+    let shot = shot_index_with_caption(&steps, "bed").expect("section 14 must have a shot with 'bed' in caption");
+    assert!(see < shot, "section 14 must see f0 before the bed shot");
+}
+
+/// Section 14 must have a `see` step for the chair before its shot.
+#[test]
+fn section_14_sees_chair_before_shot() {
+    let section = read_section(SECTION_14);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 14 steps missing").to_vec();
+
+    let see = see_index(&steps, "f1").expect("section 14 must see f1 (chair)");
+    let shot = shot_index_with_caption(&steps, "chair").expect("section 14 must have a shot with 'chair' in caption");
+    assert!(see < shot, "section 14 must see f1 before the chair shot");
+}
+
+/// Section 17 must have a `see` step for the deck before its shot.
+#[test]
+fn section_17_sees_deck_before_shot() {
+    let section = read_section(SECTION_17);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 17 steps missing").to_vec();
+
+    let see = see_index(&steps, "r0").expect("section 17 must see r0 (deck)");
+    let shot = shot_index_with_caption(&steps, "deck").expect("section 17 must have a shot with 'deck' in caption");
+    assert!(see < shot, "section 17 must see r0 before the deck shot");
+}
+
+/// Section 17 must have a `see` step for the foundation before its shot.
+#[test]
+fn section_17_sees_foundation_before_shot() {
+    let section = read_section(SECTION_17);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 17 steps missing").to_vec();
+
+    let see = see_index(&steps, "fd0").expect("section 17 must see fd0 (foundation)");
+    let shot = shot_index_with_caption(&steps, "foundation").expect("section 17 must have a shot with 'foundation' in caption");
+    assert!(see < shot, "section 17 must see fd0 before the foundation shot");
+}
+
+/// Section 14 must contain drag steps.
+#[test]
+fn section_14_has_drag_steps() {
+    let section = read_section(SECTION_14);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 14 steps missing").to_vec();
+
+    let has_drag = steps.iter().any(|step| step.get("drag").is_some());
+    assert!(has_drag, "section 14 must have drag steps");
+}
+
+/// Section 14 must contain rotate handle drag steps.
+#[test]
+fn section_14_has_rotate_drag() {
+    let section = read_section(SECTION_14);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 14 steps missing").to_vec();
+
+    let has_rotate = steps.iter().any(|step| step.get("drag").and_then(|d| d.get("handle")).and_then(Value::as_str) == Some("rotate"));
+    assert!(has_rotate, "section 14 must have a drag step with handle 'rotate'");
+}
+
+/// Section 12 must have a `see` step for the cabinet before its shot.
+#[test]
+fn section_12_sees_cabinet_before_shot() {
+    let section = read_section(SECTION_12);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 12 steps missing").to_vec();
+
+    let see = see_index(&steps, "cb0").expect("section 12 must see cb0");
+    let shot = shot_index_with_caption(&steps, "cabinet").expect("section 12 must have a shot with 'cabinet' in caption");
+    assert!(see < shot, "section 12 must see cb0 before the cabinet shot");
+}
+
+/// Section 12 must have a `see` step for the countertop before its shot.
+#[test]
+fn section_12_sees_countertop_before_shot() {
+    let section = read_section(SECTION_12);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 12 steps missing").to_vec();
+
+    let see = see_index(&steps, "cabinet/cb0/counter").expect("section 12 must see cabinet/cb0/counter");
+    let shot = shot_index_with_caption(&steps, "countertop").expect("section 12 must have a shot with 'countertop' in caption");
+    assert!(see < shot, "section 12 must see cabinet/cb0/counter before the countertop shot");
+}
+
+/// Section 12 must have a `see` step for the backsplash before its shot.
+#[test]
+fn section_12_sees_backsplash_before_shot() {
+    let section = read_section(SECTION_12);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 12 steps missing").to_vec();
+
+    let see = see_index(&steps, "bs0").expect("section 12 must see bs0");
+    let shot = shot_index_with_caption(&steps, "backsplash").expect("section 12 must have a shot with 'backsplash' in caption");
+    assert!(see < shot, "section 12 must see bs0 before the backsplash shot");
+}
+
+/// Section 14 must have a `see` step for the moved chair before its shot.
+#[test]
+fn section_14_sees_moved_chair_before_shot() {
+    let section = read_section(SECTION_14);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 14 steps missing").to_vec();
+
+    // Find the shot with "chair-moved" or "after the drag"
+    let shot = shot_index_with_caption(&steps, "after the drag").expect("section 14 must have a shot with 'after the drag' in caption");
+
+    // Find the see step for f1 before that shot
+    let see = see_index(&steps, "f1").expect("section 14 must see f1");
+    assert!(see < shot, "section 14 must see f1 before the moved chair shot");
+}
+
+/// Section 14 must have a `see` step for the rotated chair before its shot.
+#[test]
+fn section_14_sees_rotated_chair_before_shot() {
+    let section = read_section(SECTION_14);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 14 steps missing").to_vec();
+
+    let shot = shot_index_with_caption(&steps, "after turning").expect("section 14 must have a shot with 'after turning' in caption");
+
+    // Find the see step for f1 before that shot (the last one before the shot)
+    let see = see_index(&steps, "f1").expect("section 14 must see f1");
+    assert!(see < shot, "section 14 must see f1 before the rotated chair shot");
+}
+
+/// Section 14 must have a `see` step for the chair against the wall before its shot.
+#[test]
+fn section_14_sees_chair_against_wall_before_shot() {
+    let section = read_section(SECTION_14);
+    let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 14 steps missing").to_vec();
+
+    let shot =
+        shot_index_with_caption(&steps, "against the north wall").expect("section 14 must have a shot with 'against the north wall' in caption");
+
+    // Find the see step for f1 before that shot
+    let see = see_index(&steps, "f1").expect("section 14 must see f1");
+    assert!(see < shot, "section 14 must see f1 before the chair against wall shot");
 }
