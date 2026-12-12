@@ -51,6 +51,27 @@ The command-line form is always the same:
 
 Lengths are metres. Arch objects are referred to by id (`w0` is the first wall, `v0` the first view).
 
+### Dragging in the plan
+
+In the plan you move things by dragging them, with no command typed:
+
+- **Openings** (doors and windows) slide along their wall. While you drag, the plan shows the two
+  distances, from each end of the wall to the opening's edges.
+- **Furniture, cabinets, fixtures and plants** move across the plan. Each has a rotate handle that turns
+  it. A piece that belongs against a wall keeps its back to the wall: it snaps to the nearest wall and
+  turns to face the room (the back-to-wall rule).
+- **Walls** move by their body, and a wall's end handles stretch it. The walls joined to it follow.
+- **The active camera** shows handles for its eye, its target and its height; drag one to move that part
+  of the camera, including down below ground level.
+
+Press Escape during a drag to cancel it: everything returns to where it was. A finished drag is one
+undo step, however far you dragged. When a drag cannot be done, for example an opening that would not
+fit on its wall, the command line says why in a sentence and the object stays where it was.
+
+Every drag is also a command, so scripts and MCP agents do the same jobs without a pointer:
+`arch.opening.move`, `arch.wall.move`, `arch.wall.stretch`, `furnishing.edit`, `cabinet.edit`,
+`fixture.edit`, `plant.edit` and `camera.update`.
+
 ## The house
 
 The examples use a 10 × 8 m house: one exterior wall loop 0.2 m thick and 2.4 m high, a hinged door in the

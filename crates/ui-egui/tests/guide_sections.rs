@@ -36,9 +36,11 @@ const MIN_SHOTS: usize = 3;
 const MIN_EXPECTS: usize = 3;
 
 /// The only reasons a step may carry a `gap` note; the note names one of them, in any case.
-const LEFT_OUT: [&str; 3] = ["file dialog", "final render", "below ground"];
-/// The most `gap` notes the whole guide may hold.
-const MAX_GAPS: usize = 6;
+const LEFT_OUT: [&str; 2] = ["file dialog", "final render"];
+/// The most `gap` notes the whole guide may hold: none.
+const MAX_GAPS: usize = 0;
+/// Sections whose folder starts with one of these hold at least one non-setup `drag` step.
+const DRAG_PREFIXES: [&str; 4] = ["02-", "03-", "07-", "14-"];
 /// Every section of the guide, so that one which was never written fails a test.
 const PLANNED_SECTIONS: [&str; 28] = [
     "01-first-floor-plan",
@@ -212,9 +214,7 @@ fn rule_breaks(section: &Value) -> Vec<String> {
         let say = text_of(step, "say").chars().count();
         let gap = text_of(step, "gap").chars().count();
         if step.get("gap").is_some() && !names_left_out(text_of(step, "gap")) {
-            out.push(format!(
-                "step {i}: this step can be done in the interface now; a gap is allowed only for a file dialog, a final render or a camera below ground"
-            ));
+            out.push(format!("step {i}: this step can be done in the interface now; a gap is allowed only for a file dialog or a final render"));
         }
         if kind == "text" {
             out.extend(typed_choice(i, text_of(step, "text")));
@@ -273,6 +273,34 @@ fn rule_breaks(section: &Value) -> Vec<String> {
         out.push(format!("{expects} expect steps; a section needs at least {MIN_EXPECTS}"));
     }
     out
+}
+
+/// One problem per step of `section` that carries a `gap` note: the guide allows no gap.
+fn gap_breaks(section: &Value) -> Vec<String> {
+    let steps = section.get("steps").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    steps
+        .iter()
+        .enumerate()
+        .filter_map(|(i, step)| {
+            let gap = step.get("gap")?;
+            let note = gap.as_str().map_or_else(|| gap.to_string(), str::to_owned);
+            Some(format!("step {i}: gap \"{}\"; the guide allows no gap, do this step in the interface", note.chars().take(120).collect::<String>()))
+        })
+        .collect()
+}
+
+/// Why the section in folder `name` lacks a drag: a section in `DRAG_PREFIXES` holds a non-setup `drag` step.
+fn drag_breaks(name: &str, section: &Value) -> Vec<String> {
+    if !DRAG_PREFIXES.iter().any(|p| name.starts_with(p)) {
+        return Vec::new();
+    }
+    let steps = section.get("steps").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    // A section that only shows a menu (a `menu: true` shot) has no object to move.
+    if steps.iter().any(|s| s.get("menu") == Some(&Value::Bool(true))) {
+        return Vec::new();
+    }
+    let drags = steps.iter().any(|s| s.get("drag").is_some_and(|d| !d.is_boolean()) && s.get("setup") != Some(&Value::Bool(true)));
+    if drags { Vec::new() } else { vec!["this section must move its object with at least one non-setup drag step".to_owned()] }
 }
 
 /// Why `expect` does not hold for `result` (one step's result), or None when it holds.
@@ -665,6 +693,8 @@ fn every_guide_section_follows_the_rules_and_replays_clean() {
                 }
                 titles.push((name.clone(), title));
                 breaks.extend(rule_breaks(&section));
+                breaks.extend(gap_breaks(&section));
+                breaks.extend(drag_breaks(&name, &section));
                 let shots = out.as_ref().map(|o| o.join(&name));
                 if let Some(dir) = &shots {
                     std::fs::create_dir_all(dir).expect("the output directory can be made");
@@ -880,9 +910,7 @@ fn with_gap(gap: Value) -> Value {
 fn a_gap_outside_the_left_out_list_is_refused() {
     let s = with_gap(json!("The Roof group has no gable choice."));
     let step = section_steps(&s).len() - 1;
-    let refusal = format!(
-        "step {step}: this step can be done in the interface now; a gap is allowed only for a file dialog, a final render or a camera below ground"
-    );
+    let refusal = format!("step {step}: this step can be done in the interface now; a gap is allowed only for a file dialog or a final render");
     assert_eq!(rule_breaks(&s), vec![refusal.clone()]);
     // A note that is not text names no reason.
     assert!(rule_breaks(&with_gap(json!(7))).contains(&refusal));
@@ -894,10 +922,51 @@ fn a_gap_outside_the_left_out_list_is_refused() {
 
 #[test]
 fn a_left_out_gap_is_allowed() {
-    for gap in
-        ["Left out: this command opens a File Dialog.", "Left out: this command starts a FINAL RENDER.", "Left out: setting a camera below ground."]
-    {
+    for gap in ["Left out: this command opens a File Dialog.", "Left out: this command starts a FINAL RENDER."] {
         assert_eq!(rule_breaks(&with_gap(json!(gap))), Vec::<String>::new(), "{gap}");
+    }
+}
+
+#[test]
+fn below_ground_is_no_longer_left_out() {
+    assert!(!names_left_out("Left out: setting a camera below ground."));
+    let s = with_gap(json!("Left out: setting a camera below ground."));
+    assert!(rule_breaks(&s).iter().any(|b| b.contains("can be done in the interface")), "{:?}", rule_breaks(&s));
+    assert_eq!(MAX_GAPS, 0);
+}
+
+#[test]
+fn a_gap_step_is_always_a_problem() {
+    assert_eq!(gap_breaks(&sound()), Vec::<String>::new());
+    for gap in ["Left out: this command opens a File Dialog.", "Left out: setting a camera below ground.", "anything"] {
+        let breaks = gap_breaks(&with_gap(json!(gap)));
+        assert_eq!(breaks.len(), 1, "{gap}: {breaks:?}");
+        assert!(breaks[0].contains("gap") && breaks[0].contains(gap), "{breaks:?}");
+    }
+    assert_eq!(gap_breaks(&with_gap(json!(7))).len(), 1);
+    for hostile in [json!(null), json!([]), json!({"steps": 7}), json!({"steps": [null, 1, {"gap": null}]})] {
+        let _ = gap_breaks(&hostile);
+    }
+}
+
+#[test]
+fn drag_sections_need_a_drag_step() {
+    let mut s = sound();
+    for folder in ["02-walls", "03-doors", "07-foundations", "14-furniture"] {
+        let breaks = drag_breaks(folder, &s);
+        assert_eq!(breaks.len(), 1, "{folder}: {breaks:?}");
+        assert!(breaks[0].contains("drag"), "{breaks:?}");
+    }
+    assert!(drag_breaks("04-windows", &s).is_empty());
+    let steps = s["steps"].as_array_mut().unwrap();
+    steps.push(json!({"drag": [1, 2], "setup": true}));
+    assert_eq!(drag_breaks("02-walls", &s).len(), 1, "a setup drag does not count");
+    s["steps"].as_array_mut().unwrap().push(json!({"drag": {"handle": "height"}, "say": "Drag the height handle."}));
+    for folder in ["02-walls", "03-doors", "07-foundations", "14-furniture"] {
+        assert!(drag_breaks(folder, &s).is_empty(), "{folder}");
+    }
+    for hostile in [json!(null), json!({"steps": 7}), json!({"steps": [null, {"drag": null}]})] {
+        let _ = drag_breaks("02-walls", &hostile);
     }
 }
 
@@ -909,6 +978,7 @@ fn every_planned_section_exists() {
 
 #[test]
 fn the_guide_holds_at_most_six_gaps() {
+    // The limit was six; MAX_GAPS is now 0, so the guide holds no gap.
     let mut gaps = Vec::new();
     for dir in section_dirs() {
         let name = dir_name(&dir);
@@ -917,7 +987,7 @@ fn the_guide_holds_at_most_six_gaps() {
         let steps = section_steps(&section.unwrap_or_default());
         gaps.extend(steps.iter().enumerate().filter(|(_, s)| s.get("gap").is_some()).map(|(i, _)| format!("{name}: step {i}")));
     }
-    assert!(gaps.len() <= MAX_GAPS, "{} gaps, the guide holds at most {MAX_GAPS}:\n{}", gaps.len(), gaps.join("\n"));
+    assert!(gaps.len() == MAX_GAPS, "{} gaps, the guide holds {MAX_GAPS}:\n{}", gaps.len(), gaps.join("\n"));
 }
 
 #[test]
