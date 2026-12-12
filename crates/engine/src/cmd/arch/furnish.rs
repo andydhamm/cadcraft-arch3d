@@ -728,7 +728,14 @@ impl Interactive for PlaceM {
                 self.item = Some(t.to_string());
                 Ok(Step::Continue)
             }
-            (Some(item), Input::Point(pt)) if pt.is_finite() => s.execute(PLACE, &json!({ "item": item, "at": [pt.x, pt.y] })).map(|_| Step::Done),
+            (Some(item), Input::Point(pt)) if pt.is_finite() => {
+                // The furnishing goes on the level the plan shows.
+                let mut p = json!({ "item": item, "at": [pt.x, pt.y] });
+                if let Some(lv) = s.doc().ok().and_then(|d| d.arch.plan_level) {
+                    p["level"] = json!(lv);
+                }
+                s.execute(PLACE, &p).map(|_| Step::Done)
+            }
             _ => Ok(Step::Continue),
         }
     }
@@ -790,6 +797,19 @@ mod tests {
         let mut s = room();
         run(&mut s, "cabinet", json!({ "kind": "base", "wall": "w0", "offset": 1.0, "width": 0.9, "fronts": "drawerOverDoor" }));
         s
+    }
+
+    /// `library.place` by a click puts the furnishing on the level the plan shows.
+    #[test]
+    fn place_on_level_two_is_on_level_two() {
+        let mut s = session();
+        run(&mut s, "level", json!({ "above": 0 }));
+        s.doc_mut().unwrap().arch.plan_level = Some(1);
+        assert!(s.start(PLACE).is_ok());
+        assert!(s.input(Input::Text("armchair".into())).is_ok());
+        assert!(s.input(Input::Point(Vec2::new(2.0, 2.0))).is_ok());
+        let f = model(&s).furnishings.first().cloned().unwrap_or_default();
+        assert_eq!(f.level, 1);
     }
 
     #[test]
