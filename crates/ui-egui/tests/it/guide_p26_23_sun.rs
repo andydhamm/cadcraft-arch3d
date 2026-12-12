@@ -1,6 +1,7 @@
 //! Guide section 23 (sun and lighting) clicks the Save, Lights and Backdrop keywords.
 
 use serde_json::Value;
+use std::collections::HashSet;
 
 const SECTION: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/23-sun-and-lighting/section.json");
 
@@ -34,6 +35,81 @@ fn section_23_clicks_save_lights_and_backdrop() -> Result<(), String> {
     }
     let reads_light_set = steps.iter().any(|s| s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/lightSet"));
     assert!(reads_light_set, "no expect reads /reply/look/lightSet");
+    Ok(())
+}
+
+#[test]
+fn section_22_shots_have_unique_names() -> Result<(), String> {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/22-cameras-and-3d-views/section.json"))
+        .map_err(|e| format!("read section 22: {e}"))?;
+    let section: Value = serde_json::from_str(&text).map_err(|e| format!("parse section 22: {e}"))?;
+    let steps = steps_of(&section)?;
+
+    let mut names = HashSet::new();
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(shot) = field(step, "shot") {
+            let inserted = names.insert(shot.clone());
+            assert!(inserted, "duplicate shot name `{shot}` at step {i}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn section_23_shots_have_unique_names() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    let mut names = HashSet::new();
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(shot) = field(step, "shot") {
+            let inserted = names.insert(shot.clone());
+            assert!(inserted, "duplicate shot name `{shot}` at step {i}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn section_22_view_mode_sequence() -> Result<(), String> {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/22-cameras-and-3d-views/section.json"))
+        .map_err(|e| format!("read section 22: {e}"))?;
+    let section: Value = serde_json::from_str(&text).map_err(|e| format!("parse section 22: {e}"))?;
+    let steps = steps_of(&section)?;
+
+    // The view modes must appear in this order: Shaded Edges, Hidden Line, Glass House, Technical, Shaded
+    let expected = ["Shaded Edges", "Hidden Line", "Glass House", "Technical", "Shaded"];
+    let mut idx = 0;
+    for step in steps.iter() {
+        if let Some(label) = field(step, "label") {
+            if idx < expected.len() && label == expected[idx] {
+                idx += 1;
+            }
+        }
+    }
+    assert_eq!(idx, expected.len(), "view mode sequence incomplete; found {idx} of {}", expected.len());
+    Ok(())
+}
+
+#[test]
+fn section_23_render_look_keyword_sequence() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // After clicking Render Look, the keywords must appear in this order: Exposure, Sun, Lights, Backdrop
+    let expected = ["Exposure", "Sun", "Lights", "Backdrop"];
+    let render_look_idx = steps.iter().position(|s| field(s, "label").as_deref() == Some("Render Look"));
+    assert!(render_look_idx.is_some(), "no Render Look label step");
+
+    let mut idx = 0;
+    for step in steps.iter().skip(render_look_idx.unwrap()) {
+        if let Some(keyword) = field(step, "keyword") {
+            if idx < expected.len() && keyword == expected[idx] {
+                idx += 1;
+            }
+        }
+    }
+    assert_eq!(idx, expected.len(), "Render Look keyword sequence incomplete; found {idx} of {}", expected.len());
     Ok(())
 }
 

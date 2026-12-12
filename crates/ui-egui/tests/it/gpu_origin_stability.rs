@@ -263,6 +263,10 @@ fn model_space_far_from_origin_reuses_mesh_recenters_and_keeps_highlight_aligned
         let st = h.state_mut().session.state_mut().unwrap();
         st.set_view_quiet(cadcraft_engine::View { center: TARGET1 + Vec2::new(0.12, -0.08), height: h_zoom, twist: 0.0 });
     }
+    while h.state().canvas.building() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let _ = step_and_render(&mut h, &rs, 0);
+    }
     let r1 = step_and_render(&mut h, &rs, 0);
     let s1 = h.state().canvas.gpu_mesh_state();
     assert_eq!(s1.drawing_key, s0.drawing_key);
