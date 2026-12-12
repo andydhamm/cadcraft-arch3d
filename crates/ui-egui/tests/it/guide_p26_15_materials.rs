@@ -58,7 +58,7 @@ fn seen_before<'a>(steps: &'a [Value], name: &str) -> Option<&'a str> {
 /// A step must carry both a string `see` target and `"click": true` to be a
 /// 3D click; a bare `click: true` with no `see` is not one.
 fn first_3d_click_idx(steps: &[Value]) -> Option<usize> {
-    steps.iter().position(|s| s.pointer("/see").and_then(Value::as_str).is_some() && s.pointer("/click").as_bool() == Some(true))
+    steps.iter().position(|s| s.pointer("/see").and_then(Value::as_str).is_some() && s.pointer("/click").and_then(|v| v.as_bool()) == Some(true))
 }
 
 /// For a shot named `name`, whether every step between the nearest preceding proof
@@ -209,7 +209,9 @@ fn section_15_3d_click_pattern() {
 
     let inspect_idx = steps
         .iter()
-        .position(|s| s.pointer("/run").and_then(Value::as_str) == Some("arch.inspect") && s.pointer("/params/surfaces").as_bool() == Some(true))
+        .position(|s| {
+            s.pointer("/run").and_then(Value::as_str) == Some("arch.inspect") && s.pointer("/params/surfaces").and_then(|v| v.as_bool()) == Some(true)
+        })
         .expect("arch.inspect {surfaces: true} must follow the 3D click");
     assert!(inspect_idx > click_idx, "the surfaces inspect must come after the click");
 
@@ -240,7 +242,7 @@ fn section_15_all_result_shots_proved_by_see() {
         if name == "start-house" {
             continue;
         }
-        assert!(seen_before(&steps, name).is_some(), "shot {name} has no see before it");
+        assert!(seen_before(&steps, &name).is_some(), "shot {name} has no see before it");
     }
 }
 
@@ -258,7 +260,7 @@ fn section_15_proof_to_shot_only_allowed_steps() {
         if name == "start-house" {
             continue;
         }
-        let clean = proof_to_shot_clean(&steps, name);
+        let clean = proof_to_shot_clean(&steps, &name);
         assert!(clean == Some(true), "steps between the proof and shot {name} include a forbidden kind");
     }
 }
