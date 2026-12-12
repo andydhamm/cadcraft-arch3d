@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-12 18:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 18:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 28 of 28: Drag to move — 13 of 15 segments merged · 5 of 6 acceptance checks**
 
-16,637 workspace tests passing at the last merge · 1842 segments merged in all · 0 of 15 seats working
+16,663 workspace tests passing at the last merge · 1843 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -38,7 +38,7 @@ Updated 2026-12-12 18:30 UTC. This page and the card in the README are regenerat
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
-| 28 | Drag to move | building | 5 / 6 | 20.0 h so far · expected done Dec 12 21:42–Dec 14 18:03 UTC |
+| 28 | Drag to move | building | 5 / 6 | 20.2 h so far · expected done Dec 12 21:57–Dec 14 18:18 UTC |
 
 ## Phase 28 segments
 
@@ -52,6 +52,7 @@ Updated 2026-12-12 18:30 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 12 18:39 | `harden-p27-guide-12-14-17` | merged | 16,663 pass | darwin-ws3 |
 | Dec 12 17:38 | `harden-p28-guide-14-furniture` | merged | 16,637 pass | bonsai-a |
 | Dec 12 17:25 | `harden-p27-driver-in-and-scroll-to` | merged | 16,620 pass | darwin-ws3 |
 | Dec 12 16:30 | `p28-guide-14-furniture` | merged | 16,587 pass | claude-sonnet-b |
@@ -63,7 +64,6 @@ Updated 2026-12-12 18:30 UTC. This page and the card in the README are regenerat
 | Dec 12 14:26 | `harden-p28-drag-kind-wall` | merged | 16,548 pass | bonsai-a |
 | Dec 12 13:31 | `harden-p28-drag-kind-objects` | merged | 16,545 pass | bonsai-a |
 | Dec 12 13:11 | `p28-guide-02-walls` | merged | 16,520 pass | mai-flash |
-| Dec 12 12:57 | `p27-docs-full-render` | merged | 16,518 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
@@ -81,6 +81,6 @@ Updated 2026-12-12 18:30 UTC. This page and the card in the README are regenerat
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 166 |
 | mai-flash-b | mai-code-1.1-flash | idle | 123 |
-| mai-flash-esc | mai-code-1.1-flash | agent | 203 |
+| mai-flash-esc | mai-code-1.1-flash | agent | 204 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1519 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 936 |
