@@ -15,6 +15,7 @@
     {"label": "Room Detect", "say": "In the Rooms and Levels group of the tool set, click **Room Detect** to find the rooms from the walls."},
     {"run": "arch.inspect", "params": {"rooms": true}},
     {"expect": {"at": "/reply/rooms", "len": 2}},
+    {"see": "r0"},
     {"shot": "detected", "say": "Two rooms were detected from the walls; their ids and areas are now in the model.",
      "caption": "Two rooms were detected from the walls; their ids and areas are in the model."},
     {"label": "Room Label", "say": "In the Rooms and Levels group of the tool set, click **Room Label** to name the west room."},
@@ -31,6 +32,7 @@
     {"expect": {"at": "/reply/rooms", "len": 2}},
     {"expect": {"at": "/reply/rooms/0/name", "equals": "East"}},
     {"expect": {"at": "/reply/rooms/1/name", "equals": "West"}},
+    {"see": "r0"},
     {"shot": "named", "say": "Both rooms now show their names in the plan; the areas read from the model are about 30 square metres each.",
      "caption": "The two detected rooms are now named West and East with their areas read from the model."}
   ],

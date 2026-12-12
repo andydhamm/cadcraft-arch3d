@@ -17,6 +17,7 @@
     {"key": "Enter", "say": "Press Enter to accept the default name and elevation."},
     {"run": "arch.inspect", "params": {"levels": true}},
     {"expect": {"at": "/reply/levels", "len": 2}},
+    {"see": "w0", "in": "3d"},
     {"label": "Show Level", "say": "Click **Show Level** to switch to the second level."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "equals": "level.show"}},

@@ -18,6 +18,7 @@
     {"key": "Escape"},
     {"run": "arch.inspect", "params": {"openings": true}},
     {"expect": {"at": "/reply/openings", "len": 1}},
+    {"see": "o0", "in": "plan"},
     {"shot": "front-door", "caption": "The front door placed on the south wall, with its swing drawn in the plan."},
     {"label": "Door", "say": "Click **Door** again to place another door."},
     {"inspect": true},
@@ -27,6 +28,7 @@
     {"key": "Escape"},
     {"run": "arch.inspect", "params": {"openings": true}},
     {"expect": {"at": "/reply/openings", "len": 2}},
+    {"see": "o1", "in": "plan"},
     {"shot": "two-doors", "caption": "Both doors placed: the front door on the south wall and the interior door on the interior wall."},
     {"label": "Edit Opening", "say": "Click **Edit Opening** in the Doors and Windows group."},
     {"plan": [12, 5], "say": "Click the front door in the plan to choose it."},
@@ -43,6 +45,7 @@
     {"key": "Enter"},
     {"run": "arch.inspect", "params": {"openings": true}},
     {"expect": {"at": "/reply/openings/1/offset", "min": 5.9, "max": 6.1}},
+    {"see": "o0", "in": "plan"},
     {"shot": "door-edited", "caption": "The front door is now 1.0 m wide and the interior door has moved along its wall."}
   ],
   "notes": "A garage door was not added: the 8 m south wall already has a door and the job focuses on the four door commands."

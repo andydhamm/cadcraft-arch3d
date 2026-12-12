@@ -29,6 +29,7 @@
     {"label": "Light Fixture", "say": "Click **Light Fixture**."},
     {"plan": [12.0, 9.0], "say": "Click the middle of the room to place a ceiling light."},
     {"key": "Enter", "say": "Press **Enter** to end the Light Fixture tool."},
+    {"see": "lf0", "in": "plan"},
     {"shot": "devices-placed", "caption": "The two outlets and the switch on the walls and the ceiling light in the room."},
     {"run": "arch.inspect", "params": {"electrical": true, "lights": true}},
     {"expect": {"at": "/reply/electrical", "len": 3}},

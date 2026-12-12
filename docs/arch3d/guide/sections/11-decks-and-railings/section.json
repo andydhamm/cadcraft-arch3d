@@ -20,6 +20,7 @@
     {"plan": [10, 2], "say": "Click the first corner again to close the outline. The deck is built."},
     {"run": "arch.inspect", "params": {"decks": true}},
     {"expect": {"at": "/reply/decks", "len": 1}},
+    {"see": "ra0"},
     {"shot": "deck-created", "caption": "The deck sits outside the south wall, with its boards and ledger around the house."},
     {"label": "Railing", "say": "In the Stairs and Railings group, click **Railing** to start the railing tool."},
     {"inspect": true},
@@ -29,6 +30,7 @@
     {"key": "Enter", "say": "Press **Enter** to build the railing along the path you clicked."},
     {"run": "arch.inspect", "params": {"railings": true}},
     {"expect": {"at": "/reply/railings", "minLen": 1}},
+    {"see": "ra1"},
     {"shot": "railing-added", "caption": "The railing sits along the outer edge of the south deck and matches the deck footprint."}
   ],
   "notes": "The deck closes when its first corner is clicked again; the railing ends on Enter. Both use their default height and style."
