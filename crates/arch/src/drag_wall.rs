@@ -1,6 +1,8 @@
 use cadcraft_doc::{ArchId, ArchModel, Wall};
 use cadcraft_geom::{Vec2, line_line_infinite};
 
+use crate::graph::WallGraph;
+
 /// Travel in metres is quantised to 5 cm steps when moving a wall parallel to itself.
 pub const STEP: f64 = 0.05;
 const ENDPOINT_TOL: f64 = 1e-6;
@@ -41,7 +43,7 @@ fn wall_dir(w: &Wall) -> Option<Vec2> {
 
 fn round_step(across: f64) -> f64 {
     let quant = across / STEP;
-    (quant.round()) * STEP
+    quant.round() * STEP
 }
 
 fn point_to_line_distance(p: Vec2, a: Vec2, b: Vec2) -> f64 {
@@ -58,9 +60,9 @@ fn point_on_segment(p: Vec2, a: Vec2, b: Vec2, tol: f64) -> bool {
     if d.len() <= 1e-12 {
         return (p - a).len() <= tol;
     }
-    let u = (p - a) / d.len();
-    let proj = (p - a).dot(d.normalized());
-    proj >= -tol && proj <= d.len() + tol && (p - (a + d.normalized() * proj)).len() <= tol * 4.0
+    let dir = d.normalized();
+    let proj = (p - a).dot(dir);
+    proj >= -tol && proj <= d.len() + tol && (p - (a + dir * proj)).len() <= tol * 4.0
 }
 
 fn line_intersection(a1: Vec2, a2: Vec2, b1: Vec2, b2: Vec2) -> Option<Vec2> {
@@ -81,21 +83,20 @@ fn is_parallel(a: &Wall, b: &Wall) -> bool {
     cross.abs() <= 1e-9 || (ad - bd).len() <= 1e-9 || (ad + bd).len() <= 1e-9
 }
 
-fn candidate_end_point(w: &Wall, end_is_start: bool) -> Vec2 {
-    if end_is_start { w.start } else { w.end }
-}
-
-fn nice_move(w: &Wall, end_is_start: bool, to: Vec2) -> Option<WallEndMove> {
-    let mut next = w.clone();
-    if end_is_start {
-        next.start = to;
-    } else {
-        next.end = to;
+fn validate_length(a: &Wall, b: &Wall) -> Result<(), WallMoveRefusal> {
+    if !a.start.is_finite() || !a.end.is_finite() || !b.start.is_finite() || !b.end.is_finite() {
+        return Err(WallMoveRefusal::Collapses);
     }
-    if !next.start.is_finite() || !next.end.is_finite() || (next.end - next.start).len() < MIN_LENGTH {
-        return None;
+    let length = (b.end - b.start).len();
+    if length < MIN_LENGTH {
+        return Err(WallMoveRefusal::Collapses);
     }
-    Some(WallEndMove { wall: w.id, end_is_start, to })
+    let before = (a.end - a.start).normalized();
+    let after = (b.end - b.start).normalized();
+    if before.is_finite() && after.is_finite() && before.dot(after) < -1e-9 {
+        return Err(WallMoveRefusal::Collapses);
+    }
+    Ok(())
 }
 
 /// Move a wall parallel to itself by the requested travel across the left normal.
@@ -109,6 +110,7 @@ pub fn move_wall_parallel(model: &ArchModel, wall: ArchId, across: f64) -> Resul
     let Some(dir) = wall_dir(base) else {
         return Err(WallMoveRefusal::NotStraight);
     };
+
     let distance = round_step(across);
     let delta = dir.perp() * distance;
     let new_start = base.start + delta;
@@ -118,15 +120,23 @@ pub fn move_wall_parallel(model: &ArchModel, wall: ArchId, across: f64) -> Resul
     }
 
     let mut neighbours = Vec::new();
+    let graph = WallGraph::build(model);
+    let start_cluster = graph.ends_at(base.start);
+    let end_cluster = graph.ends_at(base.end);
+
     for other in &model.walls {
-        if other.id == wall {
+        if other.id == wall || other.base_level != base.base_level {
             continue;
         }
-        let mut updates = Vec::new();
 
-        let start_on_end = other.start.near(base.start, ENDPOINT_TOL) || other.start.near(base.end, ENDPOINT_TOL);
-        let end_on_end = other.end.near(base.start, ENDPOINT_TOL) || other.end.near(base.end, ENDPOINT_TOL);
-        if start_on_end {
+        let mut updates = Vec::new();
+        let touches_start = start_cluster.iter().any(|(id, end)| *id == other.id)
+            || other.start.near(base.start, ENDPOINT_TOL)
+            || other.end.near(base.start, ENDPOINT_TOL);
+        let touches_end =
+            end_cluster.iter().any(|(id, end)| *id == other.id) || other.start.near(base.end, ENDPOINT_TOL) || other.end.near(base.end, ENDPOINT_TOL);
+
+        if touches_start {
             let hit = if is_parallel(base, other) {
                 other.start + delta
             } else {
@@ -134,7 +144,7 @@ pub fn move_wall_parallel(model: &ArchModel, wall: ArchId, across: f64) -> Resul
             };
             updates.push((true, hit));
         }
-        if end_on_end {
+        if touches_end {
             let hit = if is_parallel(base, other) {
                 other.end + delta
             } else {
@@ -143,15 +153,21 @@ pub fn move_wall_parallel(model: &ArchModel, wall: ArchId, across: f64) -> Resul
             updates.push((false, hit));
         }
 
-        let start_on_body = point_to_line_distance(other.start, base.start, base.end) <= ENDPOINT_TOL;
-        let end_on_body = point_to_line_distance(other.end, base.start, base.end) <= ENDPOINT_TOL;
-        if start_on_body && !start_on_end {
-            let proj = new_start + dir * (other.start - new_start).dot(dir);
-            updates.push((true, proj));
-        }
-        if end_on_body && !end_on_end {
-            let proj = new_start + dir * (other.end - new_start).dot(dir);
-            updates.push((false, proj));
+        if !touches_start && !touches_end {
+            let start_on_body = point_on_segment(other.start, base.start, base.end, ENDPOINT_TOL)
+                || point_to_line_distance(other.start, base.start, base.end) <= ENDPOINT_TOL;
+            let end_on_body = point_on_segment(other.end, base.start, base.end, ENDPOINT_TOL)
+                || point_to_line_distance(other.end, base.start, base.end) <= ENDPOINT_TOL;
+            if start_on_body {
+                let t = (other.start - base.start).dot(dir);
+                let proj = new_start + dir * t.clamp(0.0, (new_end - new_start).len());
+                updates.push((true, proj));
+            }
+            if end_on_body {
+                let t = (other.end - base.start).dot(dir);
+                let proj = new_start + dir * t.clamp(0.0, (new_end - new_start).len());
+                updates.push((false, proj));
+            }
         }
 
         for (end_is_start, to) in updates {
@@ -164,18 +180,26 @@ pub fn move_wall_parallel(model: &ArchModel, wall: ArchId, across: f64) -> Resul
             if !next.start.is_finite() || !next.end.is_finite() || (next.end - next.start).len() < MIN_LENGTH {
                 return Err(WallMoveRefusal::Collapses);
             }
-            if (next.end - next.start).normalized().dot((other.end - other.start).normalized()) < -1e-9 {
+            let before = (other.end - other.start).normalized();
+            let after = (next.end - next.start).normalized();
+            if before.is_finite() && after.is_finite() && before.dot(after) < -1e-9 {
                 return Err(WallMoveRefusal::Collapses);
             }
             neighbours.push(WallEndMove { wall: other.id, end_is_start, to });
         }
     }
 
-    if neighbours.len() > model.walls.len() {
-        neighbours.truncate(model.walls.len());
+    let mut unique = Vec::new();
+    for m in neighbours {
+        if !unique.iter().any(|n: &WallEndMove| n.wall == m.wall && n.end_is_start == m.end_is_start) {
+            unique.push(m);
+        }
+    }
+    if unique.len() > model.walls.len() {
+        unique.truncate(model.walls.len());
     }
 
-    Ok(WallMove { distance, start: new_start, end: new_end, neighbours })
+    Ok(WallMove { distance, start: new_start, end: new_end, neighbours: unique })
 }
 
 #[cfg(test)]
