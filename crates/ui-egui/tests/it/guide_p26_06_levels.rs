@@ -602,14 +602,14 @@ fn section_06_see_steps_are_flat() -> Result<(), String> {
     Ok(())
 }
 
-/// Verify that every `see` step targeting a wall on level 1 (w4-w7) appears after
-/// the walls are drawn and before the `level-one-walls` shot, proving the walls
-/// are visible on Level 2 before the picture is taken.
+/// Verify that the `see` step for the second floor walls appears after the walls
+/// are drawn and before the `level-one-walls` shot.
 #[test]
-fn section_06_level_one_wall_see_precedes_level_one_walls_shot() -> Result<(), String> {
+fn section_06_second_floor_see_is_correctly_placed() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     let shot_idx =
         steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("level-one-walls")).ok_or("no level-one-walls shot found")?;
+
     let mut found_see = false;
     for step in steps.iter().take(shot_idx) {
         if let Some(target) = step.get("see").and_then(Value::as_str) {
@@ -628,14 +628,14 @@ fn section_06_level_one_wall_see_precedes_level_one_walls_shot() -> Result<(), S
     Ok(())
 }
 
-/// Verify that the ground-floor wall see step appears after switching back to
-/// Level 1 and before the `back-to-ground` shot, proving the ground floor is
-/// visible after the level switch.
+/// Verify that the `see` step for the ground floor walls appears after switching
+/// back to Level 1 and before the `back-to-ground` shot.
 #[test]
-fn section_06_ground_floor_see_precedes_back_to_ground_shot() -> Result<(), String> {
+fn section_06_ground_floor_see_is_correctly_placed() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     let shot_idx =
         steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("back-to-ground")).ok_or("no back-to-ground shot found")?;
+
     let mut found_see = false;
     for step in steps.iter().take(shot_idx) {
         if let Some(target) = step.get("see").and_then(Value::as_str) {
@@ -654,13 +654,14 @@ fn section_06_ground_floor_see_precedes_back_to_ground_shot() -> Result<(), Stri
     Ok(())
 }
 
-/// Verify that the section expects exactly 8 walls after drawing the second floor
-/// (4 ground + 4 second floor), and that walls at indices 4-7 all have level 1.
+/// Verify that the section expects exactly 8 walls after drawing the second floor,
+/// and that walls at indices 4-7 all have level 1.
 #[test]
-fn section_06_expects_eight_walls_with_four_on_level_one() -> Result<(), String> {
+fn section_06_wall_expectations_are_correct() -> Result<(), String> {
     let steps = load_steps(SECTION)?;
     let mut found_len_8 = false;
     let mut level_1_count = 0;
+
     for step in &steps {
         if let Some(expect) = step.get("expect") {
             if let Some(at) = expect.get("at").and_then(Value::as_str) {
