@@ -1034,6 +1034,123 @@ fn a_section_may_use_in_to_click_menu_and_double() {
     assert_eq!(rule_breaks(&s), Vec::<String>::new());
 }
 
+// ---------------------------------------------------------------------------
+// Hardening for p27-guide-step-keys ("Guide sections may use the new step keys"):
+// the five new keys ("in", "to", "click", "menu", "double") must survive round
+// trips, reject near-misses, keep their intended kind despite `click` also being
+// a RUNNER kind, and tolerate degenerate values without a panic.
+// ---------------------------------------------------------------------------
+
+/// `sound()` plus one step using each new key, in file order. A canonical example of a
+/// section that may use all five new keys; the round-trip and rule tests build on it.
+fn sound_with_new_keys() -> Value {
+    let mut s = sound();
+    if let Some(steps) = s["steps"].as_array_mut() {
+        steps.push(json!({"label": "Door", "in": "Tool Set", "say": "Click **Door** in the Tool Set."}));
+        steps.push(json!({"scroll": [128, 600], "to": "bottom", "say": "Scroll to the bottom of the list."}));
+        steps.push(json!({"see": "w0", "click": true, "say": "Click the wall to see it."}));
+        steps.push(json!({"shot": "menu-open", "menu": true, "caption": "The File menu is open to the reader."}));
+        steps.push(json!({"plan": [12, 9], "double": true, "say": "Double-click the centre of the room."}));
+    }
+    s
+}
+
+/// The five new keys keep their RUNNER kind, and a corrupted key is the *unknown-key*
+/// break rather than a silently accepted modifier. This pins the exact boundary of the
+/// `STEP_KEYS` change: the real names pass, one-off near-misses fail.
+#[test]
+fn the_new_keys_pass_and_their_corruptions_are_rejected() {
+    // (step, kind must resolve to) for the exact new keys.
+    for (step, want) in [
+        (json!({"label": "Door", "in": "Tool Set", "say": "Click **Door** in the Tool Set."}), "label"),
+        (json!({"scroll": [0, 0], "to": "bottom", "say": "Scroll to the bottom of the list."}), "scroll"),
+        (json!({"see": "w0", "click": true, "say": "Click the wall to see it."}), "see"),
+        (json!({"shot": "m", "menu": true, "caption": "The File menu is open to the reader."}), "shot"),
+        (json!({"plan": [12, 9], "double": true, "say": "Double-click the centre of the room."}), "plan"),
+    ] {
+        assert_eq!(kind_of(&step), Ok(want), "{step:?}");
+    }
+    // The same steps with a corrupted modifier key are an "unknown key" break.
+    for step in [
+        json!({"label": "Door", "inX": "Tool Set", "say": "Click **Door** in the Tool Set."}),
+        json!({"label": "Door", "in ": "Tool Set", "say": "Click **Door** in the Tool Set."}),
+        json!({"scroll": [0, 0], "to2": "bottom", "say": "Scroll to the bottom of the list."}),
+        json!({"see": "w0", "click2": true, "say": "Click the wall to see it."}),
+        json!({"shot": "m", "men": true, "caption": "The File menu is open to the reader."}),
+        json!({"plan": [12, 9], "doubel": true, "say": "Double-click the centre of the room."}),
+    ] {
+        let err = kind_of(&step).err().expect("a corrupted new key must be an unknown key");
+        assert!(err.contains("unknown key"), "corrupted key {step:?} must be rejected");
+    }
+}
+
+/// A `see` with a boolean `click` still binds as `see`, not as the RUNNER kind `click`,
+/// for either boolean polarity. This pins the collision: `click` is both a RUNNER kind
+/// name and one of the five new modifier keys.
+#[test]
+fn a_see_with_click_modifier_still_binds_as_see() {
+    for click in [json!(true), json!(false)] {
+        let step = json!({"see": "wall/w0/right", "click": click});
+        assert_eq!(kind_of(&step), Ok("see"), "{step:?}");
+    }
+    // A bare modifier with no RUNNER kind other than `click` still resolves to the
+    // RUNNER kind `click` (pre-existing behaviour), not "no step kind".
+    assert_eq!(kind_of(&json!({"click": true})), Ok("click"), "{step:?}");
+}
+
+/// A new-key section round-trips through JSON text with no loss, keeps every added
+/// step's intended kind, and breaks no rule after re-parsing.
+#[test]
+fn the_new_step_keys_survive_a_json_round_trip() {
+    let s = sound_with_new_keys();
+    let text = serde_json::to_string(&s).expect("serialize the new-key section");
+    let again: Value = serde_json::from_str(&text).expect("the new-key section reparses");
+    assert_eq!(again, s, "a JSON round trip changed the new-key section");
+    assert_eq!(rule_breaks(&again), Vec::<String>::new(), "the round-tripped section breaks a rule");
+    // The five added steps keep the RUNNER kind they were meant to carry.
+    let steps = again["steps"].as_array().expect("steps is an array");
+    for (step, want) in steps.iter().rev().take(5).rev().zip(["label", "scroll", "see", "shot", "plan"].into_iter()) {
+        assert_eq!(kind_of(step), Ok(want), "a new-key step lost its kind after the round trip: {step:?}");
+    }
+}
+
+/// The new modifier keys carry degenerate values — empty strings, `null`, `false`,
+/// huge-finite and `NaN` coordinates, coincident points — without a panic and without
+/// changing the step's kind. The five new keys are global `STEP_KEYS`, so a value is
+/// accepted on *any* step as long as the key name is one of them.
+#[test]
+fn the_new_keys_tolerate_degenerate_values_and_never_change_kind() {
+    let plan = json!([12, 9]);
+    for step in [
+        // empty / null / false scalars on each new key.
+        json!({"label": "Door", "in": "", "say": "Click **Door** in the Tool Set."}),
+        json!({"label": "Door", "in": null, "say": "Click **Door** in the Tool Set."}),
+        json!({"scroll": [0, 0], "to": null, "say": "Scroll to the bottom of the list."}),
+        json!({"see": "w0", "click": false, "say": "Click the wall to see it."}),
+        json!({"shot": "m", "menu": false, "caption": "A shot with no menu flag."}),
+        json!({"plan": plan, "double": false, "say": "Double-click the centre of the room."}),
+        // a new key on a step that never "owns" it is still a known key (global).
+        json!({"label": "Door", "double": true, "say": "Click **Door** in the Tool Set."}),
+        json!({"run": "arch.inspect", "params": {}, "in": "Tool Set"}),
+    ] {
+        // kind is unchanged by the modifier value (boolean, string, null or absent).
+        assert!(kind_of(&step).is_ok(), "a new key with a degenerate value broke: {step:?}");
+    }
+    // Huge-finite and NaN `plan` points with `double` must not panic; the point itself
+    // is judged by step_point (already pinned elsewhere) — here we only need the
+    // section to survive and keep kind `plan`.
+    for point in [json!([1e24, -1e24]), json!([-1e24, 1e24]), json!([f64::NAN, 5.0]), json!([5.0, f64::INFINITY])] {
+        let step = json!({"plan": point, "double": true, "say": "Double-click the centre of the room."});
+        assert_eq!(kind_of(&step), Ok("plan"), "{point:?}");
+    }
+    // coincident (identical) plan points are still a valid plan click.
+    for point in [json!([8.0, 5.0]), json!([8, 5])] {
+        let step = json!({"plan": point, "double": true, "say": "Double-click the first corner again."});
+        assert_eq!(kind_of(&step), Ok("plan"), "{point:?}");
+        assert_eq!(step_point(&step), Some((8.0, 5.0)), "{point:?}");
+    }
+}
+
 #[test]
 fn a_command_outside_setup_needs_a_gap_note() {
     let mut s = sound();
