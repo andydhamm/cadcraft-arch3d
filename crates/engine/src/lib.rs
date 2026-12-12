@@ -11,6 +11,7 @@
 pub mod agent_settings;
 pub mod array_live;
 
+pub mod arch_drag;
 pub mod assoc;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod atomic_write;
