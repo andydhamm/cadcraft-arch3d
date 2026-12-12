@@ -17,13 +17,23 @@ fn outline_contains(poly: &[Vec2], p: Vec2, aperture: f64) -> bool {
     if poly.is_empty() {
         return false;
     }
-    if point_in_polygon(poly, p) {
+    // Collapse consecutive duplicate vertices so degenerate zero-length edges
+    // don't self-intersect and fool the even-odd test.
+    let mut collapsed: Vec<Vec2> = Vec::with_capacity(poly.len());
+    for &v in poly {
+        if collapsed.is_empty() || v != collapsed[collapsed.len() - 1] {
+            collapsed.push(v);
+        }
+    }
+    if collapsed.len() < 3 {
+        collapsed.iter().any(|&v| (p - v).len() <= aperture)
+    } else if point_in_polygon(&collapsed, p) {
         return true;
     }
-    if !(aperture > 0.0) {
+    if aperture <= 0.0 {
         return false;
     }
-    poly.windows(2).any(|w| {
+    collapsed.windows(2).any(|w| {
         let a = w[0];
         let b = w[1];
         let dx = b.x - a.x;
