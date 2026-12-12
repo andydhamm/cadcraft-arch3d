@@ -209,15 +209,19 @@ fn section_15_3d_click_pattern() {
 
     let inspect_idx = steps
         .iter()
+        .skip(click_idx + 1)
         .position(|s| {
             s.pointer("/run").and_then(Value::as_str) == Some("arch.inspect") && s.pointer("/params/surfaces").and_then(|v| v.as_bool()) == Some(true)
         })
+        .map(|i| i + click_idx + 1)
         .expect("arch.inspect {surfaces: true} must follow the 3D click");
     assert!(inspect_idx > click_idx, "the surfaces inspect must come after the click");
 
     let material_idx = steps
         .iter()
+        .skip(inspect_idx + 1)
         .position(|s| s.get("expect").is_some() && s.pointer("/at").and_then(Value::as_str).is_some_and(|p| p.contains("material")))
+        .map(|i| i + inspect_idx + 1)
         .expect("a material expect must follow");
     assert!(material_idx > inspect_idx, "the material expect must follow the surfaces inspect");
 
@@ -305,4 +309,116 @@ fn section_15_all_labels_name_their_panel() {
     let steps = steps_of(&json);
     let missing: Vec<&Value> = steps.iter().filter(|s| s.get("label").is_some() && s.get("in").is_none()).collect();
     assert!(missing.is_empty(), "label steps missing an in field: {:?} ({}) labels", missing, missing.len());
+}
+
+/// A synthetic section with the 3D click pattern in the middle of other steps
+/// that also match the inspect/material predicates has its full sequence
+/// (click → inspect → material → see → shot) detected correctly by the skip-based
+/// search. This pins the ordering logic when earlier steps would match the same
+/// predicates.
+#[test]
+fn section_15_synthetic_3d_click_full_order() {
+    let steps = vec![
+        json!({"run": "arch.inspect", "params": {"surfaces": true}}),
+        json!({"expect": {"at": "/reply/surfaces/1/material", "equals": "item:material-oak"}}),
+        json!({"label": "Material Painter", "in": "Tool Sets"}),
+        json!({"scroll": "Tool Sets", "to": "Room Moldings"}),
+        json!({"see": "wall/w3/left", "click": true}),
+        json!({"run": "arch.inspect", "params": {"surfaces": true}}),
+        json!({"expect": {"at": "/reply/surfaces/6/material", "contains": "material-oak"}}),
+        json!({"key": "Enter"}),
+        json!({"see": "wall/w3/left"}),
+        json!({"shot": "wall-inside-painted"}),
+    ];
+
+    let click_idx = first_3d_click_idx(&steps).expect("3D click step");
+    assert_eq!(click_idx, 4, "3D click at index 4");
+
+    let inspect_idx = steps
+        .iter()
+        .skip(click_idx + 1)
+        .position(|s| {
+            s.pointer("/run").and_then(Value::as_str) == Some("arch.inspect") && s.pointer("/params/surfaces").and_then(|v| v.as_bool()) == Some(true)
+        })
+        .map(|i| i + click_idx + 1)
+        .expect("inspect after click");
+    assert_eq!(inspect_idx, 5, "inspect at index 5, not the earlier one at 0");
+    assert!(inspect_idx > click_idx);
+
+    let material_idx = steps
+        .iter()
+        .skip(inspect_idx + 1)
+        .position(|s| s.get("expect").is_some() && s.pointer("/at").and_then(Value::as_str).is_some_and(|p| p.contains("material")))
+        .map(|i| i + inspect_idx + 1)
+        .expect("material after inspect");
+    assert_eq!(material_idx, 6, "material expect at index 6, not the earlier one at 1");
+    assert!(material_idx > inspect_idx);
+
+    let e = steps[material_idx].get("expect").unwrap();
+    let val = e.pointer("/equals").and_then(Value::as_str).or_else(|| e.pointer("/contains").and_then(Value::as_str)).unwrap_or_default();
+    assert!(val.contains("material-oak"), "material value {val}");
+
+    assert!(seen_before(&steps, "wall-inside-painted").is_some(), "see precedes shot");
+}
+
+/// The material expect value is extracted correctly whether the expect uses
+/// `equals` (full string) or `contains` (substring), and a non-material expect
+/// does not accidentally match.
+#[test]
+fn section_15_material_value_extraction_both_styles() {
+    let equals_step = json!({"expect": {"at": "/reply/surfaces/1/material", "equals": "item:material-oak"}});
+    let contains_step = json!({"expect": {"at": "/reply/surfaces/6/material", "contains": "material-oak"}});
+    let surface_step = json!({"expect": {"at": "/reply/surfaces/1/surface", "equals": "wall/w0/right"}});
+
+    let v = equals_step
+        .get("expect")
+        .unwrap()
+        .pointer("/equals")
+        .and_then(Value::as_str)
+        .or_else(|| equals_step.get("expect").unwrap().pointer("/contains").and_then(Value::as_str))
+        .unwrap_or_default();
+    assert!(v.contains("material-oak"), "equals style value {v}");
+
+    let v2 = contains_step
+        .get("expect")
+        .unwrap()
+        .pointer("/equals")
+        .and_then(Value::as_str)
+        .or_else(|| contains_step.get("expect").unwrap().pointer("/contains").and_then(Value::as_str))
+        .unwrap_or_default();
+    assert!(v2.contains("material-oak"), "contains style value {v2}");
+
+    let v3 = surface_step
+        .get("expect")
+        .unwrap()
+        .pointer("/equals")
+        .and_then(Value::as_str)
+        .or_else(|| surface_step.get("expect").unwrap().pointer("/contains").and_then(Value::as_str))
+        .unwrap_or_default();
+    assert!(!v3.contains("material-oak"), "non-material expect {v3} should not match");
+}
+
+/// A section whose steps contain no 3D click (no step with both `see` as a
+/// string and `click: true`) is correctly identified as missing it. Degenerate
+/// cases (empty steps, all `see` without `click`, all `click: true` without a
+/// string `see`) yield `None` without panicking, and a valid click among
+/// noise is still found at the correct index.
+#[test]
+fn section_15_no_3d_click_is_none_and_safe() {
+    let no_click = vec![json!({"run": "home.new"}), json!({"see": "wall/w0/right"}), json!({"run": "arch.inspect"})];
+    assert!(first_3d_click_idx(&no_click).is_none(), "no 3D click in steps");
+
+    let no_click_flag = vec![json!({"see": "wall/w0/right"}), json!({"see": "wall/w1/left"})];
+    assert!(first_3d_click_idx(&no_click_flag).is_none(), "no click flag");
+
+    let no_see = vec![json!({"click": true}), json!({"see": 42, "click": true})];
+    assert!(first_3d_click_idx(&no_see).is_none(), "no string see with click:true");
+
+    let mixed = vec![
+        json!({"click": true}),
+        json!({"see": "wall/w0/right"}),
+        json!({"see": "wall/w3/left", "click": true}),
+        json!({"see": "wall/w2/right", "click": true}),
+    ];
+    assert_eq!(first_3d_click_idx(&mixed), Some(2), "first valid 3D click at index 2");
 }
