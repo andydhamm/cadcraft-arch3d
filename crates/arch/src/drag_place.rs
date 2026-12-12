@@ -208,11 +208,12 @@ fn rect_overlaps_wall(corners: &[Vec2; 4], wall: &Wall) -> bool {
     rects_intersect(corners, &wall_rect)
 }
 
-/// Find the nearest wall face to a point `at`, considering only walls on `level`.
+/// Find the nearest wall face to a rotated rectangle, considering only walls on `level`.
 ///
 /// Returns `(wall_id, face_normal, face_point, distance)`.
 /// `face_normal` points away from the wall body.
-fn nearest_wall_face(model: &ArchModel, level: usize, at: Vec2) -> Option<(ArchId, Vec2, Vec2, f64)> {
+/// `distance` is the minimum distance from the rectangle to the wall face.
+fn nearest_wall_face_rect(model: &ArchModel, level: usize, rect_corners: &[Vec2; 4], at: Vec2) -> Option<(ArchId, Vec2, Vec2, f64)> {
     let mut best: Option<(ArchId, Vec2, Vec2, f64)> = None;
     let mut best_dist = f64::MAX;
 
@@ -237,41 +238,60 @@ fn nearest_wall_face(model: &ArchModel, level: usize, at: Vec2) -> Option<(ArchI
         let unit_dir = dir / len;
         let normal = Vec2::new(-unit_dir.y, unit_dir.x); // Left normal
 
-        // Project at onto the line
-        let t = (at - start).dot(unit_dir);
-        // Clamp to segment
-        let clamped_t = t.clamp(0.0, len);
-        let closest_on_line = start + unit_dir * clamped_t;
+        // Determine which side of the wall the center 'at' is on
+        // to pick the relevant face.
+        let v_center = at - start;
+        let dot_normal_center = v_center.dot(normal);
 
-        // Distance from at to the centerline
-        let dist_to_center = (at - closest_on_line).len();
+        // We evaluate distance to both faces, but primarily care about the one
+        // facing the object.
 
-        // Distance to the nearest face
         let half_thick = wall.thickness / 2.0;
-        let dist_to_face = (dist_to_center - half_thick).max(0.0);
 
-        // Determine which face is closer to 'at'
-        // Vector from centerline to at
-        let v = at - closest_on_line;
-        let dot_normal = v.dot(normal);
+        // Calculate distance from rectangle to wall centerline
+        // We can approximate by checking distance from each corner to the segment
+        let mut min_dist_to_center = f64::MAX;
+        let mut closest_point_on_segment = Vec2::ZERO;
 
-        // If dot_normal > 0, at is on the left side (positive normal side)
-        // If dot_normal < 0, at is on the right side (negative normal side)
+        for &p in rect_corners {
+            let t = (p - start).dot(unit_dir);
+            let clamped_t = t.clamp(0.0, len);
+            let closest = start + unit_dir * clamped_t;
+            let d = (p - closest).len();
+            if d < min_dist_to_center {
+                min_dist_to_center = d;
+                closest_point_on_segment = closest;
+            }
+        }
+
+        // Distance to face is distance to centerline minus half thickness
+        let dist_to_face = (min_dist_to_center - half_thick).max(0.0);
+
+        // Determine which face is closer to the rectangle's center
+        // If the center is on the left side, the left face is the primary candidate.
+        // If the center is on the right side, the right face is the primary candidate.
 
         let face_normal;
         let face_point;
 
-        if dot_normal >= 0.0 {
+        if dot_normal_center >= 0.0 {
             face_normal = normal;
-            face_point = closest_on_line + normal * half_thick;
+            face_point = closest_point_on_segment + normal * half_thick;
         } else {
             face_normal = -normal;
-            face_point = closest_on_line - normal * half_thick;
+            face_point = closest_point_on_segment - normal * half_thick;
         }
 
-        if dist_to_face < best_dist {
-            best_dist = dist_to_face;
-            best = Some((wall.id, face_normal, face_point, dist_to_face));
+        // If the rectangle overlaps the wall, distance is 0.
+        // We use the SAT check later for exact overlap, but for snapping distance,
+        // if it overlaps, dist is 0.
+        let wall_rect = wall_corners(wall);
+        let overlaps = rects_intersect(rect_corners, &wall_rect);
+        let effective_dist = if overlaps { 0.0 } else { dist_to_face };
+
+        if effective_dist < best_dist {
+            best_dist = effective_dist;
+            best = Some((wall.id, face_normal, face_point, effective_dist));
         }
     }
 
@@ -293,13 +313,14 @@ pub fn drop_object(model: &ArchModel, level: usize, size: [f64; 2], at: Vec2, ro
     let mut final_rot = rotation;
     let mut against = None;
 
-    // Find nearest wall face
-    if let Some((wall_id, face_normal, face_point, dist)) = nearest_wall_face(model, level, at) {
+    let corners = rect_corners(at, size, rotation);
+
+    // Find nearest wall face to the rectangle
+    if let Some((wall_id, face_normal, face_point, dist)) = nearest_wall_face_rect(model, level, &corners, at) {
         let wall = model.wall(wall_id).ok_or(DropRefusal::NotFinite)?; // Should exist
 
         // Check if we should snap
         // Condition 1: Overlap with wall body
-        let corners = rect_corners(at, size, rotation);
         let overlaps = rect_overlaps_wall(&corners, wall);
 
         // Condition 2: Within BACK_SNAP of the face on the side of 'at'
