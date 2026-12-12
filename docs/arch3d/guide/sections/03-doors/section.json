@@ -1,6 +1,6 @@
 {
   "title": "Doors",
-  "summary": "Place a front door on the south wall and an interior door on an interior wall, change a door's width with Edit Opening, and move a door with Move Opening.",
+  "summary": "Place a front door on the south wall and an interior door on an interior wall, change a door's width with Edit Opening, and move a door by dragging it along its wall.",
   "reference": "Chief Architect X18 Reference Manual: Doors (CHIEF-REFERENCE.md section 3, phase 2)",
   "start": "An 8 m square house with an interior wall across the middle, with no openings.",
   "measurement": "metric",
@@ -39,12 +39,10 @@
     {"key": "Enter"},
     {"run": "arch.inspect", "params": {"openings": true}},
     {"expect": {"at": "/reply/openings/0/width", "equals": 1.0}},
-    {"label": "Move Opening", "say": "Click **Move Opening** to slide the interior door along its wall."},
-    {"plan": [12, 9], "say": "Click the interior door in the plan to choose it."},
-    {"plan": [14, 9], "say": "Click the interior wall 2 m further right, where the middle of the door is to go."},
-    {"key": "Enter"},
+    {"drag": [12, 9], "to": [[14, 9]], "in": "plan", "say": "Press on the door and drag it along the wall. The two numbers beside it are the distances to the wall's ends; it snaps to the middle of the wall and stops at the ends. Escape during the drag puts the door back."},
     {"run": "arch.inspect", "params": {"openings": true}},
-    {"expect": {"at": "/reply/openings/1/offset", "min": 5.9, "max": 6.1}},
+    {"expect": {"at": "/reply/openings/1/offset", "equals": 6.0}},
+    {"see": "o1", "in": "plan"},
     {"see": "o0", "in": "plan"},
     {"shot": "door-edited", "caption": "The front door is now 1.0 m wide and the interior door has moved along its wall."}
   ],
