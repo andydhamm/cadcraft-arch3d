@@ -757,6 +757,58 @@ mod tests {
     }
 
     // ---- new regression tests (p28 hardening) ----
+    /// A self-intersecting (bow-tie) polygon: the even-odd rule puts the two tips
+    /// inside and the central lens outside.  The hit test must agree with even-odd
+    /// winding, not "first edge wins".
+    #[test]
+    fn outline_contains_bowtie_self_intersecting_polygon() {
+        let poly = vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 2.0), Vec2::new(2.0, 0.0), Vec2::new(0.0, 2.0)];
+        // Left tip (triangle (0,0)-(0,2)-(1,1)): even-odd says inside.
+        assert!(outline_contains(&poly, Vec2::new(0.3, 1.0), 0.1), "left tip of a bow-tie is inside");
+        // Right tip (triangle (2,2)-(2,0)-(1,1)): even-odd says inside.
+        assert!(outline_contains(&poly, Vec2::new(1.7, 1.0), 0.1), "right tip of a bow-tie is inside");
+        // Bottom lens gap: even-odd says outside; the aperture must not leak in.
+        assert!(!outline_contains(&poly, Vec2::new(1.0, 0.5), 0.1), "bottom lens gap is outside");
+        // Top lens gap: even-odd says outside.
+        assert!(!outline_contains(&poly, Vec2::new(1.0, 1.5), 0.1), "top lens gap is outside");
+    }
+
+    /// A collinear "polygon" (all vertices on one line) has zero area, so only
+    /// points within the aperture of the vertices/edges are hits; nothing off the
+    /// line is.
+    #[test]
+    fn outline_contains_collinear_degenerate_polygon() {
+        let poly = vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(3.0, 0.0)];
+        // Off the line: no hit (it is 0.05 above the line, beyond the 0.01 aperture).
+        assert!(!outline_contains(&poly, Vec2::new(1.5, 0.05), 0.01), "a point 0.05 off a collinear polyline is outside");
+        // On a vertex: hit, within the aperture.
+        assert!(outline_contains(&poly, Vec2::new(1.0, 0.0), 0.01), "a point on a vertex is inside its aperture");
+    }
+
+    /// A NaN point can never be inside an outline (hostile input); the test must
+    /// return `false` (never panic and never claim a hit).
+    #[test]
+    fn outline_contains_nan_point_is_never_a_hit() {
+        let poly = vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(0.0, 10.0)];
+        assert!(!outline_contains(&poly, Vec2::new(f64::NAN, f64::NAN), 0.1), "a NaN point is never inside");
+        assert!(!outline_contains(&poly, Vec2::new(f64::MAX, 0.0), 0.1), "a huge point is never inside");
+    }
+
+    /// A cabinet living on level 1 must not be picked by `hit` when the current
+    /// level is 0 (mirrors the existing level filter for furnishing/cabinet/fixture).
+    #[test]
+    fn arch_drag_cabinet_hit_filters_by_level() {
+        let mut s = Session::new();
+        s.execute("cabinet", &json!({"kind": "base", "at": [0.0, 0.0], "rotation": 0.0, "width": 0.6, "depth": 0.6})).expect("cabinet");
+        let d = s.doc().unwrap();
+        let hit_on_0 = hit(&d, 0, Vec2::new(0.0, 0.0), 0.1);
+        assert!(hit_on_0.is_some(), "a level-0 cabinet should be hit on level 0");
+        let mut d = s.doc_mut().unwrap();
+        d.arch.cabinets[0].level = 1;
+        let d = s.doc().unwrap();
+        let gone = hit(&d, 0, Vec2::new(0.0, 0.0), 0.1);
+        assert!(gone.is_none(), "a level-1 cabinet should not be hit on level 0");
+    }
 
     /// A closed outline (last vertex repeats the first) must still hit a point in
     /// its body; global de-dup keeps the triangle intact for the even-odd test.
@@ -813,7 +865,7 @@ mod tests {
     #[test]
     fn arch_drag_furnishing_preview_refuses_a_stale_item_id() {
         let mut s = Session::new();
-        let d = s.doc();
+        let d = s.doc().unwrap();
         let p = preview(
             &d,
             &DragTarget { id: "f999".to_string(), kind: DragKind::Furnishing, part: DragPart::Body },
