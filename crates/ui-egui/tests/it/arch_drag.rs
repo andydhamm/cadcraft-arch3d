@@ -217,3 +217,83 @@ fn drafting_grip_presses_are_unchanged() -> Result<(), String> {
     assert_eq!(r[n + 4]["reply"]["session"]["running"], "grip", "a click on a grip still starts its edit");
     Ok(())
 }
+
+/// When nothing is selected, `ui.inspect` reports no handles for the empty selection.
+#[test]
+fn handles_are_empty_when_nothing_is_selected() -> Result<(), String> {
+    let steps = house_with_door();
+    let n = steps.len();
+    steps.push(inspect());
+    let r = replay(steps)?;
+    let handles = &r[n]["reply"]["handles"];
+    assert!(handles.is_array(), "handles must be an array: {handles}");
+    assert!(handles.as_array().unwrap().is_empty(), "no handles when nothing is selected: {handles}");
+    assert!(r[n]["reply"]["drag"].is_null(), "no drag armed: {r[n][\"reply\"][\"drag\"]}");
+    assert!(r[n]["reply"]["lastDrag"].is_null(), "no last drag yet: {r[n][\"reply\"][\"lastDrag\"]}");
+    Ok(())
+}
+
+/// A completed drag leaves `lastDrag` set; a subsequent Escape (with no active drag) must not
+/// clear it. The spec says Escape cancels an active drag with `last_drag` unchanged, and this
+/// extends that to the case where `lastDrag` was set by a prior completed drag.
+#[test]
+fn escape_after_completed_drag_keeps_last_drag_record() -> Result<(), String> {
+    let mut steps = house_with_door();
+    let n = steps.len();
+    steps.push(openings());
+    steps.push(json!({"drag": [11, 5], "to": [[11.5, 5.0]]}));
+    steps.push(openings());
+    steps.push(json!({"key": "Escape"}));
+    steps.push(inspect());
+    let r = replay(steps)?;
+    assert_ne!(offset(&r[n + 2])?, offset(&r[n])?, "the drag moved the door");
+    let after = &r[n + 3]["reply"];
+    let last = &after["lastDrag"];
+    assert!(last.is_object(), "lastDrag must still be set after Escape: {last}");
+    assert_eq!(last["id"], "o0", "lastDrag must be the door: {last}");
+    assert_eq!(last["committed"], true, "lastDrag must be committed: {last}");
+    assert!(last["refused"].is_null(), "lastDrag must not carry a refusal: {last}");
+    assert!(after["drag"].is_null(), "no active drag after Escape: {after[\"drag\"]}");
+    Ok(())
+}
+
+/// Pressing in empty space (no arch objects near the cursor) arms no drag: the release is an
+/// ordinary click that selects nothing. The existing door-drag tests all press over an object;
+/// this pins the no-object path so a regression in `begin` (e.g. a too-wide aperture) fails.
+#[test]
+fn a_press_on_empty_space_does_not_arm_a_drag() -> Result<(), String> {
+    let steps = house_with_door();
+    let n = steps.len();
+    steps.push(json!({"plan": [0.0, 0.0]}));
+    steps.push(inspect());
+    let r = replay(steps)?;
+    let after = &r[n + 1]["reply"];
+    assert!(after["drag"].is_null(), "no drag armed over empty space: {after[\"drag\"]}");
+    assert!(after["lastDrag"].is_null(), "no last drag: {after[\"lastDrag\"]}");
+    assert_eq!(selected(&r[n + 1]), 0, "no selection in empty space: {r[n + 1][\"reply\"][\"session\"][\"selection\"]}");
+    Ok(())
+}
+
+/// A second completed drag replaces `lastDrag` (single `Option<LastDrag>`, not a list).
+#[test]
+fn a_new_drag_replaces_a_previous_last_drag_record() -> Result<(), String> {
+    let mut steps = house_with_door();
+    let n = steps.len();
+    // First drag: door 0.5 m east
+    steps.push(openings());
+    steps.push(json!({"drag": [11, 5], "to": [[11.5, 5.0]]}));
+    steps.push(openings());
+    // Second drag: same door another 0.3 m east
+    steps.push(json!({"drag": [11.5, 5], "to": [[11.8, 5.0]]}));
+    steps.push(openings());
+    steps.push(inspect());
+    let r = replay(steps)?;
+    assert_ne!(offset(&r[n + 1])?, offset(&r[n])?, "first drag moved the door");
+    assert_ne!(offset(&r[n + 3])?, offset(&r[n])?, "second drag moved it further");
+    assert_eq!(offset(&r[n + 3])?, offset(&r[n + 1])? + 0.3, "two 0.3/0.5 steps: 0.8 total");
+    let last = &r[n + 4]["reply"]["lastDrag"];
+    assert_eq!(last["id"], "o0", "lastDrag is the door: {last}");
+    assert_eq!(last["committed"], true, "lastDrag is committed: {last}");
+    assert!(last["refused"].is_null(), "lastDrag carries no refusal: {last}");
+    Ok(())
+}
