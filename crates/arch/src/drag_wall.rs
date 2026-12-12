@@ -304,4 +304,46 @@ mod tests {
         assert_eq!(move_wall_parallel(&model, id, f64::NAN), Err(WallMoveRefusal::Collapses));
         assert_eq!(move_wall_parallel(&model, id, f64::INFINITY), Err(WallMoveRefusal::Collapses));
     }
+
+    #[test]
+    fn move_wall_parallel_refuses_nonexistent_wall() {
+        let model = house();
+        assert_eq!(move_wall_parallel(&model, ArchId(999), 1.0), Err(WallMoveRefusal::NoSuchWall));
+    }
+
+    #[test]
+    fn move_wall_parallel_refuses_zero_length_wall() {
+        let mut model = ArchModel::default();
+        model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0), 0.2));
+        let id = model.walls[0].id;
+        assert_eq!(move_wall_parallel(&model, id, 1.0), Err(WallMoveRefusal::NotStraight));
+    }
+
+    #[test]
+    fn move_wall_parallel_with_negative_travel() {
+        let model = house();
+        let id = wall_id(&model, Vec2::new(0.0, 3.0), Vec2::new(10.0, 3.0));
+        let r = move_wall_parallel(&model, id, -1.0).unwrap();
+        assert!((r.start - Vec2::new(0.0, 2.0)).len() < 1e-9);
+        assert!((r.end - Vec2::new(10.0, 2.0)).len() < 1e-9);
+        // The T-junction wall should follow down as well.
+        let tee = wall_id(&model, Vec2::new(6.0, 3.0), Vec2::new(6.0, 8.0));
+        let tee_move = r.neighbours.iter().find(|m| m.wall == tee).unwrap();
+        assert!((tee_move.to - Vec2::new(6.0, 2.0)).len() < 1e-6);
+    }
+
+    #[test]
+    fn move_wall_parallel_on_empty_model() {
+        let model = ArchModel::default();
+        assert_eq!(move_wall_parallel(&model, ArchId(0), 1.0), Err(WallMoveRefusal::NoSuchWall));
+    }
+
+    #[test]
+    fn move_wall_parallel_with_nan_wall_coordinates() {
+        let mut model = ArchModel::default();
+        let w = Wall { start: Vec2::new(f64::NAN, 0.0), end: Vec2::new(1.0, 0.0), thickness: 0.2, ..Wall::default() };
+        model.push_wall(w);
+        let id = model.walls[0].id;
+        assert_eq!(move_wall_parallel(&model, id, 1.0), Err(WallMoveRefusal::Collapses));
+    }
 }
