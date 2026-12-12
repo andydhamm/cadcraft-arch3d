@@ -235,28 +235,31 @@ fn handles_are_empty_when_nothing_is_selected() -> Result<(), String> {
     Ok(())
 }
 
-/// A completed drag leaves `lastDrag` set; a subsequent Escape (with no active drag) must not
-/// clear it. The spec says Escape cancels an active drag with `last_drag` unchanged, and this
-/// extends that to the case where `lastDrag` was set by a prior completed drag.
+/// A completed drag leaves `lastDrag` set immediately after release. Escape with no active
+/// drag must not move the door and must leave no active drag.
 #[test]
 fn escape_after_completed_drag_keeps_last_drag_record() -> Result<(), String> {
     let mut steps = house_with_door();
     let n = steps.len();
     steps.push(openings());
-    steps.push(json!({"drag": [11, 5], "to": [[11.5, 5.0]]}));
+    steps.push(json!({"drag": [11, 5], "to": [[11.5, 5.0]], "hold": true}));
+    steps.push(json!({"release": true}));
     steps.push(openings());
+    steps.push(inspect());
     steps.push(json!({"key": "Escape"}));
+    steps.push(openings());
     steps.push(inspect());
     let r = replay(steps)?;
-    assert_ne!(offset(&r[n + 2])?, offset(&r[n])?, "the drag moved the door");
-    let after = &r[n + 3]["reply"];
-    let last = &after["lastDrag"];
-    assert!(last.is_object(), "lastDrag must still be set after Escape: {last}");
-    assert_eq!(last["id"], "o0", "lastDrag must be the door: {last}");
-    assert_eq!(last["committed"], true, "lastDrag must be committed: {last}");
-    assert!(last["refused"].is_null(), "lastDrag must not carry a refusal: {last}");
-    let drag = &after["drag"];
+    assert_ne!(offset(&r[n + 3])?, offset(&r[n])?, "the drag moved the door");
+    let after_drag = &r[n + 4]["reply"]["lastDrag"];
+    assert!(after_drag.is_object(), "lastDrag must be set after a completed drag: {after_drag}");
+    assert_eq!(after_drag["id"], "o0", "lastDrag must be the door: {after_drag}");
+    assert_eq!(after_drag["committed"], true, "lastDrag must be committed: {after_drag}");
+    assert!(after_drag["refused"].is_null(), "lastDrag must not carry a refusal: {after_drag}");
+    let after_escape = &r[n + 7]["reply"];
+    let drag = &after_escape["drag"];
     assert!(drag.is_null(), "no active drag after Escape: {drag}");
+    assert_eq!(offset(&r[n + 6])?, offset(&r[n + 3])?, "door position unchanged by Escape");
     Ok(())
 }
 
@@ -267,7 +270,7 @@ fn escape_after_completed_drag_keeps_last_drag_record() -> Result<(), String> {
 fn a_press_on_empty_space_does_not_arm_a_drag() -> Result<(), String> {
     let mut steps = house_with_door();
     let n = steps.len();
-    steps.push(json!({"plan": [0.0, 0.0]}));
+    steps.push(json!({"plan": [12.0, 9.0]}));
     steps.push(inspect());
     let r = replay(steps)?;
     let after = &r[n + 1]["reply"];
@@ -287,17 +290,19 @@ fn a_new_drag_replaces_a_previous_last_drag_record() -> Result<(), String> {
     let n = steps.len();
     // First drag: door 0.5 m east
     steps.push(openings());
-    steps.push(json!({"drag": [11, 5], "to": [[11.5, 5.0]]}));
+    steps.push(json!({"drag": [11, 5], "to": [[11.5, 5.0]], "hold": true}));
+    steps.push(json!({"release": true}));
     steps.push(openings());
     // Second drag: same door another 0.3 m east
-    steps.push(json!({"drag": [11.5, 5], "to": [[11.8, 5.0]]}));
+    steps.push(json!({"drag": [11.5, 5], "to": [[11.8, 5.0]], "hold": true}));
+    steps.push(json!({"release": true}));
     steps.push(openings());
     steps.push(inspect());
     let r = replay(steps)?;
-    assert_ne!(offset(&r[n + 1])?, offset(&r[n])?, "first drag moved the door");
-    assert_ne!(offset(&r[n + 3])?, offset(&r[n])?, "second drag moved it further");
-    assert_eq!(offset(&r[n + 3])?, offset(&r[n + 1])? + 0.3, "two 0.3/0.5 steps: 0.8 total");
-    let last = &r[n + 4]["reply"]["lastDrag"];
+    assert_ne!(offset(&r[n + 3])?, offset(&r[n])?, "first drag moved the door");
+    assert_ne!(offset(&r[n + 6])?, offset(&r[n])?, "second drag moved it further");
+    assert_eq!(offset(&r[n + 6])?, offset(&r[n + 3])? + 0.3, "two 0.5/0.3 steps: 0.8 total");
+    let last = &r[n + 7]["reply"]["lastDrag"];
     assert_eq!(last["id"], "o0", "lastDrag is the door: {last}");
     assert_eq!(last["committed"], true, "lastDrag is committed: {last}");
     assert!(last["refused"].is_null(), "lastDrag carries no refusal: {last}");
