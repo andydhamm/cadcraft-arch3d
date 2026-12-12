@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-12 08:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 08:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 27 of 28: The guide tells the truth — 19 of 23 segments merged · 3 of 6 acceptance checks**
+**Phase 27 of 28: The guide tells the truth — 20 of 24 segments merged · 3 of 6 acceptance checks**
 
-16,371 workspace tests passing at the last merge · 1817 segments merged in all · 0 of 15 seats working
+16,387 workspace tests passing at the last merge · 1818 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -37,23 +37,24 @@ Updated 2026-12-12 08:30 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 3 / 6 | 12.0 h so far · expected done Dec 12 10:45–Dec 13 03:03 UTC |
-| 28 | Drag to move | building | 2 / 6 | 10.0 h so far · expected done Dec 12 13:49–Dec 13 16:22 UTC |
+| 27 | The guide tells the truth | building | 3 / 6 | 12.3 h so far · expected done Dec 12 10:53–Dec 13 02:16 UTC |
+| 28 | Drag to move | building | 2 / 6 | 10.2 h so far · expected done Dec 12 14:11–Dec 13 17:24 UTC |
 
 ## Phase 27 segments
 
-19 merged, 1 gate, 1 working, 1 queued, 1 merging
+20 merged, 2 gate, 1 merging, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p27-driver-label-visible` | The driver refuses a label click on a widget that is not visible, and a twin label without "in" | gate | claude-sonnet-c |
-| `p27-guide-shot-rules` | The guide test checks every picture: a see after a change, no open menu, no twin by index | working | claude-sonnet-d |
-| `upstream-sync-54c2918b8` | merge upstream upstream/main up to 54c2918b8 (1 commits) | merging | claude-sonnet-a |
+| `p27-driver-label-visible` | The driver refuses a label click on a widget that is not visible, and a twin label without "in" | merging | claude-sonnet-c |
+| `p27-guide-shot-rules` | The guide test checks every picture: a see after a change, no open menu, no twin by index | gate | claude-sonnet-d |
+| `upstream-sync-8273ef22d` | merge upstream upstream/main up to 8273ef22d (10 commits) | gate | claude-sonnet-c |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 12 08:41 | `upstream-sync-54c2918b8` | merged | 16,387 pass | claude-sonnet-a |
 | Dec 12 08:17 | `harden-p28-drag-kind-opening` | merged | 16,371 pass | bonsai-b |
 | Dec 12 08:17 | `p27-guide-22-23` | merged | 16,371 pass | mai-flash-b |
 | Dec 12 07:57 | `harden-p28-rule-wall-move` | merged | 16,357 pass | tturbo-mac2 |
@@ -65,24 +66,23 @@ Updated 2026-12-12 08:30 UTC. This page and the card in the README are regenerat
 | Dec 12 06:49 | `p27-lit-from-inside` | merged | 16,302 pass | claude-sonnet-c |
 | Dec 12 06:29 | `harden-p27-fold-guide-tests` | merged | 16,299 pass | tturbo-mac |
 | Dec 12 06:29 | `p28-drag-kind-camera` | merged | 16,299 pass | claude-sonnet-a |
-| Dec 12 06:29 | `p28-drag-kind-opening` | merged | 16,299 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | agent | 1719 |
-| bonsai-b | bonsai2-27b | gate | 1634 |
+| bonsai-a | bonsai2-27b | gate | 1720 |
+| bonsai-b | bonsai2-27b | agent | 1636 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 245 |
 | claude-sonnet-b | sonnet | idle | 245 |
-| claude-sonnet-c | sonnet | gate | 170 |
-| claude-sonnet-d | sonnet | agent | 186 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1744 |
+| claude-sonnet-c | sonnet | gate | 171 |
+| claude-sonnet-d | sonnet | gate | 186 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1746 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | agent | 164 |
+| mai-flash | mai-code-1.1-flash | gate | 164 |
 | mai-flash-b | mai-code-1.1-flash | idle | 123 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 198 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1499 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 916 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1501 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 917 |
