@@ -40,6 +40,7 @@ use list::{AnnoOthers, OnlyList, PrimIndex, draw_anno_others, ensure_list, rebui
 #[cfg(test)]
 use list::{preview_options, prims_of};
 use pick::{edit_text_at, hatch_at, wheel_zoom_points};
+pub(crate) use press::arch_pick;
 #[cfg(test)]
 use viewport::viewport_highlight_tolerance;
 use viewport::{HoverPart, VpContent, VpHighlight, draw_vp_content, ensure_vp_content};
