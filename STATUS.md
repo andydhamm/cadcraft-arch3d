@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-12 04:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 05:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 11 of 22 segments merged · 2 of 6 acceptance checks**
 
@@ -37,19 +37,19 @@ Updated 2026-12-12 04:45 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 2 / 6 | 8.3 h so far · expected done Dec 12 12:49–Dec 13 12:52 UTC |
-| 28 | Drag to move | building | 0 / 6 | 6.2 h so far · expected done Dec 13 03:51–Dec 19 00:06 UTC |
+| 27 | The guide tells the truth | building | 2 / 6 | 8.5 h so far · expected done Dec 12 13:19–Dec 13 14:07 UTC |
+| 28 | Drag to move | building | 0 / 6 | 6.5 h so far · expected done Dec 13 05:03–Dec 19 07:02 UTC |
 
 ## Phase 27 segments
 
-11 merged, 6 queued, 3 working, 2 merging
+11 merged, 6 queued, 5 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p27-lit-from-inside` | A face seen from inside is lit: a saved camera keeps the daylight look | merging | claude-sonnet-d |
-| `p27-guide-01-07-28` | Guide 01, 07 and 28 shot again: dimensions made, the 3D panel kept, the Library tab | working | claude-sonnet-a |
-| `p27-guide-06-levels` | Guide 06 shot again: Level 2 walls on Level 2 | working | claude-sonnet-d |
-| `p27-guide-18-21-26` | Guide 18, 21 and 26 shot again: contours shown, new views and the sheet in their tab | working | claude-sonnet-c |
+| `p27-guide-01-07-28` | Guide 01, 07 and 28 shot again: dimensions made, the 3D panel kept, the Library tab | merging | claude-sonnet-a |
+| `p27-guide-06-levels` | Guide 06 shot again: Level 2 walls on Level 2 | merging | claude-sonnet-d |
+| `p27-guide-18-21-26` | Guide 18, 21 and 26 shot again: contours shown, new views and the sheet in their tab | merging | claude-sonnet-c |
 | `upstream-sync-47d9d01f9` | merge upstream upstream/main up to 47d9d01f9 (2 commits) | merging | bonsai-a |
 
 ## Recent merges
@@ -73,15 +73,15 @@ Updated 2026-12-12 04:45 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | gate | 1708 |
-| bonsai-b | bonsai2-27b | agent | 1619 |
+| bonsai-a | bonsai2-27b | agent | 1709 |
+| bonsai-b | bonsai2-27b | agent | 1621 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | agent | 241 |
-| claude-sonnet-b | sonnet | gate | 241 |
-| claude-sonnet-c | sonnet | agent | 166 |
-| claude-sonnet-d | sonnet | agent | 181 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1719 |
+| claude-sonnet-a | sonnet | idle | 242 |
+| claude-sonnet-b | sonnet | idle | 242 |
+| claude-sonnet-c | sonnet | idle | 167 |
+| claude-sonnet-d | sonnet | idle | 182 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1721 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 162 |
 | mai-flash-b | mai-code-1.1-flash | gate | 120 |
