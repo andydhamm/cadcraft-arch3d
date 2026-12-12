@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-12 02:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 02:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 27 of 28: The guide tells the truth — 4 of 22 segments merged · 0 of 6 acceptance checks**
 
@@ -37,16 +37,16 @@ Updated 2026-12-12 02:30 UTC. This page and the card in the README are regenerat
 | 24 | The first plan, fixed, and a scripted user guide | done | 5 / 5 | 10.6 h |
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
-| 27 | The guide tells the truth | building | 0 / 6 | 6.0 h so far · expected done Dec 13 09:23–Dec 19 18:34 UTC |
-| 28 | Drag to move | building | 0 / 6 | 4.0 h so far · expected done Dec 13 00:44–Dec 24 22:26 UTC |
+| 27 | The guide tells the truth | building | 0 / 6 | 6.3 h so far · expected done Dec 13 10:54–Dec 20 02:19 UTC |
+| 28 | Drag to move | building | 0 / 6 | 4.2 h so far · expected done Dec 13 02:21–Dec 25 17:41 UTC |
 
 ## Phase 27 segments
 
-11 queued, 6 merging, 4 merged, 1 gate
+11 queued, 7 merging, 4 merged
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p27-level-walls-and-snap` | The Wall tool draws on the level the plan shows, and snaps only to that level | gate | claude-sonnet-b |
+| `p27-level-walls-and-snap` | The Wall tool draws on the level the plan shows, and snaps only to that level | merging | claude-sonnet-b |
 | `p27-level-rooms-and-casework` | Rooms, cabinets, fixtures and furnishings go on the level the plan shows | merging | bonsai-ws5 |
 | `p27-lit-from-inside` | A face seen from inside is lit: a saved camera keeps the daylight look | merging | claude-sonnet-d |
 | `p27-drafting-docked-command-line` | Drafting's plan ends above the command line | merging | claude-sonnet-a |
@@ -80,7 +80,7 @@ Updated 2026-12-12 02:30 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 239 |
-| claude-sonnet-b | sonnet | gate | 237 |
+| claude-sonnet-b | sonnet | idle | 238 |
 | claude-sonnet-c | sonnet | idle | 166 |
 | claude-sonnet-d | sonnet | idle | 179 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1717 |
@@ -88,5 +88,5 @@ Updated 2026-12-12 02:30 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 162 |
 | mai-flash-b | mai-code-1.1-flash | gate | 119 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 198 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1489 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1489 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 907 |
