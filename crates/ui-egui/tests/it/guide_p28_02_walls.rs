@@ -55,8 +55,8 @@ fn point(v: &Value, where_: &str) -> Result<Pt, String> {
 /// destination list, every point on the snap grid, and at least one destination
 /// that actually moves the wall (no coincident-only drag).
 fn drag_from_step(step: &Value) -> Result<Drag, String> {
-    let start = point(step.get("drag").ok_or_else(|| "drag".into())?, "drag")?;
-    let to_list = step.get("to").ok_or_else(|| "to".into())?.as_array().ok_or_else(|| "to must be an array of points".into())?;
+    let start = point(step.get("drag").ok_or_else(|| "drag".to_string()), "drag")?;
+    let to_list = step.get("to").ok_or_else(|| "to".to_string())?.as_array().ok_or_else(|| "to must be an array of points".to_string())?;
     if to_list.is_empty() {
         return Err("to must list at least one point".into());
     }
@@ -362,4 +362,78 @@ fn drag_parser_rejects_nonfinite_points() {
     for step in &bad {
         assert!(drag_from_step(step).is_err(), "non-finite drag point must be rejected: {step:?}");
     }
+}
+
+/// `on_snap` accepts points whose coordinates are whole 0.05 m steps (the origin,
+/// integral values and negatives) and rejects any coordinate off the grid, a
+/// non-finite one, or a value whose rounding drifts outside the tolerance.
+#[test]
+fn on_snap_classifies_grid_and_off_grid_points() {
+    assert!(on_snap(Pt { x: 0.0, y: 0.0 }), "the origin is on the snap grid");
+    assert!(on_snap(Pt { x: 12.0, y: 5.0 }), "integral coordinates are on the snap grid");
+    assert!(on_snap(Pt { x: -3.0, y: -4.0 }), "negative coordinates can sit on the snap grid");
+    assert!(on_snap(Pt { x: 12.05, y: 5.05 }), "a whole-step drift in each axis is on the grid");
+    assert!(!on_snap(Pt { x: 12.0, y: 5.03 }), "an off-grid y coordinate is rejected");
+    assert!(!on_snap(Pt { x: 0.01, y: 0.0 }), "a tiny off-grid x coordinate is rejected");
+    assert!(!on_snap(Pt { x: f64::NAN, y: 0.0 }), "NaN is off the snap grid");
+    assert!(!on_snap(Pt { x: 12.0, y: f64::INFINITY }), "infinity is off the snap grid");
+}
+
+/// `point` accepts `[x, y]` with finite, in-range numbers and rejects scalars,
+/// null, empty arrays, the wrong arity, non-numeric components, NaN, infinity
+/// and magnitudes beyond the cap.
+#[test]
+fn point_accepts_valid_and_rejects_malformed_points() {
+    assert_eq!(point(&serde_json::json!([1.0, 2.0]), "p").unwrap(), Pt { x: 1.0, y: 2.0 }, "positive coordinates parse");
+    assert_eq!(point(&serde_json::json!([-3.0, 0.5]), "p").unwrap(), Pt { x: -3.0, y: 0.5 }, "negative coordinates parse");
+    assert_eq!(point(&serde_json::json!([0.05, 0.0]), "p").unwrap(), Pt { x: 0.05, y: 0.0 }, "tiny valid coordinates parse");
+    assert!(point(&serde_json::json!(1.0), "p").is_err(), "a scalar is not [x, y]");
+    assert!(point(&serde_json::json!(null), "p").is_err(), "null is not [x, y]");
+    assert!(point(&serde_json::json!([]), "p").is_err(), "an empty array is not [x, y]");
+    assert!(point(&serde_json::json!([1.0]), "p").is_err(), "a one-element array is rejected");
+    assert!(point(&serde_json::json!([1.0, 2.0, 3.0]), "p").is_err(), "a three-element array is rejected");
+    assert!(point(&serde_json::json!([1.0, "a"]), "p").is_err(), "a non-numeric component is rejected");
+    assert!(point(&serde_json::json!([true, 1.0]), "p").is_err(), "a boolean component is rejected");
+    assert!(point(&serde_json::json!([f64::NAN, 1.0]), "p").is_err(), "NaN is rejected");
+    assert!(point(&serde_json::json!([1.0, f64::INFINITY]), "p").is_err(), "infinity is rejected");
+    assert!(point(&serde_json::json!([1e300, 1.0]), "p").is_err(), "a huge magnitude is rejected");
+}
+
+/// A drag with more than one destination, tracing an L-shape (a move along x then
+/// along y), parses with every destination preserved and round-trips losslessly
+/// through the guide encoding.
+#[test]
+fn drag_l_shaped_multi_destination_parses_and_round_trips() {
+    let step = serde_json::json!({
+        "drag": [12.0, 11.0],
+        "to": [
+            [13.0, 11.0],
+            [13.0, 11.5],
+            [13.5, 11.5],
+        ]
+    });
+    let d = drag_from_step(&step).expect("an L-shaped multi-destination drag must parse");
+    assert_eq!(d.to.len(), 3, "all destinations must be kept");
+    assert_eq!(d.to, vec![Pt { x: 13.0, y: 11.0 }, Pt { x: 13.0, y: 11.5 }, Pt { x: 13.5, y: 11.5 },], "destinations must be preserved in order");
+    let v = drag_value(&d);
+    assert_eq!(drag_from_step(&v).expect("the encoded drag must parse"), d, "the round trip must be lossless");
+}
+
+/// Encoding a drag is idempotent: round-tripping through `drag_value` and
+/// `drag_from_step` must be stable, so a drag can be encoded and re-encoded
+/// without accumulating drift.
+#[test]
+fn drag_value_round_trip_is_idempotent() {
+    let step = serde_json::json!({
+        "drag": [12.0, 11.0],
+        "to": [
+            [13.0, 11.0],
+            [13.5, 11.5],
+        ]
+    });
+    let d = drag_from_step(&step).expect("the drag must parse");
+    let d1 = drag_from_step(&drag_value(&d)).expect("the first round trip must parse");
+    assert_eq!(d1, d, "round-tripping must be lossless");
+    let v1 = drag_value(&d1);
+    assert_eq!(v1, drag_value(&d), "encoding a round-tripped drag must be stable");
 }
