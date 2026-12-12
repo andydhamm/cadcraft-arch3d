@@ -651,14 +651,15 @@ mod tests {
         }
         d.arch.walls.push(w);
         d.arch.plan_level = Some(1);
-        // Top-face edges (y = 5.1) at x = 9, 10, 12, 13, 15, 16.
-        for x in [9.0f64, 10.0f64, 12.0f64, 13.0f64, 15.0f64, 16.0f64] {
+        // Top-face edges (y = 5.1) at x = 9, 10, 12, 13, 15 (x = 16 coincides
+        // with the wall's end-face endpoint, which has higher snap priority).
+        for x in [9.0f64, 10.0f64, 12.0f64, 13.0f64, 15.0f64] {
             let hit = arch_snap(&d, Vec2::new(x, 5.1), 0.1, mode::END).unwrap();
             assert_eq!(hit.name, "opening edge");
             assert!((hit.point - Vec2::new(x, 5.1)).len() < 0.01);
         }
         // Bottom-face edges (y = 4.9) at the same x values.
-        for x in [9.0f64, 10.0f64, 12.0f64, 13.0f64, 15.0f64, 16.0f64] {
+        for x in [9.0f64, 10.0f64, 12.0f64, 13.0f64, 15.0f64] {
             let hit = arch_snap(&d, Vec2::new(x, 4.9), 0.1, mode::END).unwrap();
             assert_eq!(hit.name, "opening edge");
             assert!((hit.point - Vec2::new(x, 4.9)).len() < 0.01);
@@ -707,6 +708,94 @@ mod tests {
     /// not span is shown.
     #[test]
     fn arch_snap_opening_on_multilevel_shown_wall() {
+        let mut d = Drawing::new_imperial();
+        d.arch.levels.push(Level { index: 0, name: "L0".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 1, name: "L1".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 2, name: "L2".into(), elevation: 5.4, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.walls.push(cadcraft_doc::Wall {
+            id: cadcraft_arch::ArchId(1),
+            start: Vec2::new(8.0, 5.0),
+            end: Vec2::new(16.0, 5.0),
+            thickness: 0.2,
+            base_level: 0,
+            top_level: Some(1),
+            ..Default::default()
+        });
+        d.arch.openings.push(Opening {
+            id: cadcraft_arch::ArchId(100),
+            host: cadcraft_arch::ArchId(1),
+            offset: 2.0,
+            width: 1.0,
+            ..Default::default()
+        });
+        d.arch.plan_level = Some(1);
+        let hit = arch_snap(&d, Vec2::new(10.0, 5.1), 0.1, mode::END).unwrap();
+        assert_eq!(hit.name, "opening edge");
+        d.arch.plan_level = Some(2);
+        assert!(arch_snap(&d, Vec2::new(10.0, 5.1), 0.1, mode::END).is_none());
+        assert!(arch_snap(&d, Vec2::new(8.0, 5.1), 0.1, mode::END).is_none());
+    }
+
+    /// An opening at offset 0: its left edge coincides with the wall start
+    /// endpoint, so a snap at that point returns "wall end" (priority 0),
+    /// not "opening edge" (priority 2). The opening edge is still a valid
+    /// candidate but the higher-priority wall end wins.
+    #[test]
+    fn arch_snap_opening_at_wall_start_coincides_with_wall_end() {
+        let mut d = Drawing::new_imperial();
+        d.arch.levels.push(Level { index: 0, name: "L0".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.walls.push(cadcraft_doc::Wall {
+            id: cadcraft_arch::ArchId(1),
+            start: Vec2::new(8.0, 5.0),
+            end: Vec2::new(16.0, 5.0),
+            thickness: 0.2,
+            base_level: 0,
+            ..Default::default()
+        });
+        d.arch.openings.push(Opening {
+            id: cadcraft_arch::ArchId(100),
+            host: cadcraft_arch::ArchId(1),
+            offset: 0.0,
+            width: 1.0,
+            ..Default::default()
+        });
+        d.arch.plan_level = Some(0);
+        // The wall start top-face endpoint (8.0, 5.1) is both a wall end and
+        // the left opening edge; the wall end (priority 0) must win.
+        let hit = arch_snap(&d, Vec2::new(8.0, 5.1), 0.1, mode::END).unwrap();
+        assert_eq!(hit.name, "wall end");
+        assert!((hit.point - Vec2::new(8.0, 5.1)).len() < 0.01);
+    }
+
+    /// With the shown level being a level that no wall spans, arch_snap returns
+    /// None even though openings exist on other levels. Fail-closed behaviour.
+    #[test]
+    fn arch_snap_no_walls_on_shown_level_returns_none() {
+        let mut d = Drawing::new_imperial();
+        d.arch.levels.push(Level { index: 0, name: "L0".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 1, name: "L1".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        // All walls are on level 0.
+        d.arch.walls.push(cadcraft_doc::Wall {
+            id: cadcraft_arch::ArchId(1),
+            start: Vec2::new(8.0, 5.0),
+            end: Vec2::new(16.0, 5.0),
+            thickness: 0.2,
+            base_level: 0,
+            ..Default::default()
+        });
+        d.arch.openings.push(Opening {
+            id: cadcraft_arch::ArchId(100),
+            host: cadcraft_arch::ArchId(1),
+            offset: 2.0,
+            width: 1.0,
+            ..Default::default()
+        });
+        // Show level 1: no wall spans it.
+        d.arch.plan_level = Some(1);
+        assert!(arch_snap(&d, Vec2::new(10.0, 5.1), 0.1, mode::END).is_none());
+        assert!(arch_snap(&d, Vec2::new(10.0, 5.0), 0.5, mode::NEA).is_none());
+        assert!(arch_snap(&d, Vec2::new(12.0, 5.1), 0.1, mode::MID).is_none());
+    }
         let mut d = Drawing::new_imperial();
         d.arch.levels.push(Level { index: 0, name: "Lower".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
         d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });

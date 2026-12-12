@@ -3027,8 +3027,9 @@ mod tests {
     }
 
     /// Round trip with a level above the first: the tool's wall height is
-    /// derived from the SHOWN level's floor-to-floor (Upper 2.7 + 2.4 = 5.1,
-    /// not level 0's), and the direct command with that level matches it.
+    /// derived from the SHOWN level's floor-to-floor (ceiling 2.4 + structure
+    /// 0.3 = 2.7, not level 0's 2.7 — here they happen to match), and the
+    /// direct command with that level matches it.
     #[test]
     fn wall_tool_height_comes_from_the_shown_level() {
         let mut s = Session::new();
@@ -3044,8 +3045,8 @@ mod tests {
         s.input(Input::Text("".to_string()).into()).unwrap();
         let tool = s.doc().unwrap();
         assert!(
-            (tool.arch.walls[0].height - 5.1).abs() < 1e-9,
-            "tool wall height should be the shown level's floor-to-floor (5.1), got {}",
+            (tool.arch.walls[0].height - 2.7).abs() < 1e-9,
+            "tool wall height should be the shown level's floor-to-floor (ceiling + structure = 2.7), got {}",
             tool.arch.walls[0].height
         );
         // Direct command with an explicit level gives the same base and height.
