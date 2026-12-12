@@ -3060,6 +3060,81 @@ mod tests {
         assert_eq!(d2.arch.walls[0].base_level, tool.arch.walls[0].base_level);
         assert!((d2.arch.walls[0].height - tool.arch.walls[0].height).abs() < 1e-9);
     }
+
+    /// Hostile: `plan_level` names an index that no level in the model has;
+    /// the tool sends that index to `run_wall`, which refuses it, and every
+    /// `commit_segment` fails. The tool creates no walls and stays alive.
+    #[test]
+    fn wall_tool_with_shown_level_missing_stays_alive() {
+        let mut s = Session::new();
+        {
+            let d = s.doc_mut().unwrap();
+            // Only level 0 exists (Session::new() creates one); the tool sends "level": 1.
+            d.arch.plan_level = Some(1);
+            d.touch_arch();
+        }
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        // Second point triggers commit; run_wall refuses the unknown level.
+        s.input(Input::Point(Vec2::new(10.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 0);
+        assert!(s.running.is_some(), "the tool must stay alive after a refused segment");
+        s.input(Input::Point(Vec2::new(20.0, 0.0))).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 0);
+        s.input(Input::Cancel).unwrap();
+        assert_eq!(s.doc().unwrap().arch.walls.len(), 0);
+        assert!(s.running.is_none());
+    }
+
+    /// `plan_level = Some(0)` explicitly: the tool sends `"level": 0` to
+    /// `run_wall`, which resolves it to position 0. The wall height is derived
+    /// from level 0 (ceiling 2.4 + structure 0.3 = 2.7), not level 1
+    /// (ceiling 3.0 + structure 0.4 = 3.4).
+    #[test]
+    fn wall_tool_with_shown_level_zero_explicit_draws_on_first() {
+        let mut s = Session::new();
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 3.0, structure: 0.4, ..Default::default() });
+            d.arch.plan_level = Some(0);
+            d.touch_arch();
+        }
+        s.start("wall").unwrap();
+        s.input(Input::Point(Vec2::new(8.0, 5.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 5.0))).unwrap();
+        s.input(Input::Text("".to_string()).into()).unwrap();
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.walls.len(), 1);
+        assert_eq!(d.arch.walls[0].base_level, 0, "shown level 0 must draw on position 0");
+        assert!((d.arch.walls[0].height - 2.7).abs() < 1e-9, "tool height must come from shown level 0 (2.7), got {}", d.arch.walls[0].height);
+        assert!(s.running.is_none());
+    }
+
+    /// Undoing every wall the tool committed on the shown level restores both the
+    /// arch revision and the wall count to their pre-tool values.
+    #[test]
+    fn wall_tool_undo_restores_shown_level_state() {
+        let mut s = Session::new();
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+            d.arch.plan_level = Some(1);
+            d.touch_arch();
+        }
+        let rev_before = s.doc().unwrap().arch_revision;
+        let walls_before = s.doc().unwrap().arch.walls.len();
+        s.start("wall").unwrap();
+        for p in [Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(4.0, 3.0)] {
+            s.input(Input::Point(p)).unwrap();
+        }
+        assert_eq!(s.doc().unwrap().arch.walls.len(), walls_before + 2, "three point inputs produce two walls");
+        for _ in 0..2 {
+            s.undo().unwrap();
+        }
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.walls.len(), walls_before);
+        assert_eq!(d.arch_revision, rev_before, "arch_revision must be restored to its pre-tool value after undoing all tool walls");
+    }
 }
 
 #[cfg(test)]
