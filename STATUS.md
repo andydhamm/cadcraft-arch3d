@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-12 13:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-12 13:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 28 of 28: Drag to move — 11 of 15 segments merged · 2 of 6 acceptance checks**
 
@@ -38,7 +38,7 @@ Updated 2026-12-12 13:15 UTC. This page and the card in the README are regenerat
 | 25 | Every tool works with the mouse | done | 7 / 7 | 24.0 h |
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
-| 28 | Drag to move | building | 2 / 6 | 14.7 h so far · expected done Dec 12 16:44–Dec 13 17:55 UTC |
+| 28 | Drag to move | building | 2 / 6 | 15.0 h so far · expected done Dec 12 16:59–Dec 13 18:10 UTC |
 
 ## Phase 28 segments
 
@@ -84,5 +84,5 @@ Updated 2026-12-12 13:15 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 166 |
 | mai-flash-b | mai-code-1.1-flash | idle | 123 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 198 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1506 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 928 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1507 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 930 |
