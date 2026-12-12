@@ -1,6 +1,7 @@
 //! The `arch.wall.stretch` command: stretch one end of a wall and transitively
 //! move every neighbour end that shared that point (one undo step).
 
+use cadcraft_arch::drag_wall::{WallEndMove, WallMove, WallMoveRefusal};
 use cadcraft_arch::join;
 use cadcraft_arch::opening::{project_to_wall, validate_placement};
 use cadcraft_doc::ArchId;
@@ -8,7 +9,7 @@ use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
 use crate::cmd::arch::MIN_WALL_LENGTH;
-use crate::cmd::{CommandSpec, bad, point_req, str_param};
+use crate::cmd::{CommandSpec, bad, f64_req, point_req, str_param};
 use crate::{EngineError, Result, Session};
 
 /// Command specs for the arch wall stretch module.
@@ -17,7 +18,161 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("arch.wall.stretch", "Stretch Wall", run_stretch)
             .menu(&["Architecture", "Walls", "Stretch Wall"])
             .params("{wall: \"w1\", end: \"start\"|\"end\", to: [x,y]}"),
+        CommandSpec::new("arch.wall.move", "Move Wall", run_move)
+            .menu(&["Architecture", "Walls", "Move Wall"])
+            .params("{wall: \"w1\", distance: metres along the wall's left normal}"),
     ]
+}
+
+/// The refusal sentence for a wall move the rule refused.
+pub(crate) fn move_refusal_sentence(r: WallMoveRefusal) -> &'static str {
+    match r {
+        WallMoveRefusal::NoSuchWall => "That wall no longer exists.",
+        WallMoveRefusal::Collapses => "The wall next to it would become too short.",
+        WallMoveRefusal::NotStraight => "The wall has no length to move.",
+    }
+}
+
+/// The neighbour end moves of `mv` with the end that really touches the moved wall.
+///
+/// `move_wall_parallel` names a neighbour's start for every update; a neighbour whose *end* meets
+/// the moved wall (a loop of walls drawn head to tail) must move that end instead. The end that
+/// lies on the wall's old centre line (a joined end or a tee) is the one that follows.
+pub(crate) fn neighbour_moves(arch: &cadcraft_doc::ArchModel, wall: ArchId, mv: &WallMove) -> Vec<WallEndMove> {
+    let Some(base) = arch.wall(wall) else { return Vec::new() };
+    let on_base = |p: Vec2| {
+        let d = base.end - base.start;
+        let len = d.len();
+        if len <= 1e-12 {
+            return p.near(base.start, 1e-6);
+        }
+        let dir = d.normalized();
+        let along = (p - base.start).dot(dir);
+        along >= -1e-6 && along <= len + 1e-6 && (p - base.start).dot(dir.perp()).abs() <= 1e-6
+    };
+    let mut out: Vec<WallEndMove> = Vec::new();
+    for m in &mv.neighbours {
+        let Some(o) = arch.wall(m.wall) else { continue };
+        let end_is_start = match (on_base(o.start), on_base(o.end)) {
+            (true, false) => true,
+            (false, true) => false,
+            _ => m.end_is_start,
+        };
+        if !out.iter().any(|n| n.wall == m.wall && n.end_is_start == end_is_start) {
+            out.push(WallEndMove { wall: m.wall, end_is_start, to: m.to });
+        }
+    }
+    out
+}
+
+/// Whether `distance` is a whole number of rule steps (the rule rounds to its step; the
+/// command applies exactly what it is given, so it refuses anything the rule would round).
+pub(crate) fn on_move_step(distance: f64) -> bool {
+    let q = distance / move_step();
+    q.is_finite() && (q - q.round()).abs() < 1e-9
+}
+
+fn move_step() -> f64 {
+    cadcraft_arch::drag_wall::STEP
+}
+
+/// Re-project every opening hosted by a wall whose start changed so its world start stays put,
+/// then check each adjusted opening still fits its wall. A failure refuses the whole edit.
+/// `old_walls` holds every wall's `(id, start, end)` from before the edit.
+fn keep_openings(arch: &mut cadcraft_doc::ArchModel, old_walls: &[(ArchId, Vec2, Vec2)], cmd: &str, verb: &str) -> Result<()> {
+    // The loop holds an immutable borrow of `arch.openings`, so the new offsets are
+    // collected first and applied once that borrow has ended.
+    let mut reoffsets: Vec<(usize, f64)> = Vec::new();
+    for (oi, o) in arch.openings.iter().enumerate() {
+        let Some((_, old_start, old_end)) = old_walls.iter().find(|(wid, _, _)| *wid == o.host) else {
+            continue;
+        };
+        let new_start = match arch.wall(o.host) {
+            Some(w) => w.start,
+            None => *old_start,
+        };
+        if new_start == *old_start {
+            continue;
+        }
+        let old_dir = (*old_end - *old_start).normalized();
+        let old_world = *old_start + old_dir * o.offset;
+        let new_offset = project_to_wall(arch, o.host, old_world)
+            .ok_or_else(|| bad(cmd, format!("cannot project opening o{} onto wall w{}", o.id.0, o.host.0)))?;
+        reoffsets.push((oi, new_offset));
+    }
+    for (oi, new_offset) in &reoffsets {
+        if let Some(o) = arch.openings.get_mut(*oi) {
+            o.offset = *new_offset;
+        }
+    }
+    for (oi, _) in &reoffsets {
+        let Some(o) = arch.openings.get(*oi) else { continue };
+        let check_h = cadcraft_arch::opening::check_height(arch, o);
+        if validate_placement(arch, o.host, o.offset, o.width, o.sill, check_h, o.kind, &o.style, Some(o.id)).is_err() {
+            return Err(bad(cmd, format!("the {verb} would push o{} off w{}", o.id.0, o.host.0)));
+        }
+    }
+    Ok(())
+}
+
+/// Run the `arch.wall.move` command: move a wall parallel to itself, its joined neighbours
+/// following, in one undo step.
+pub(crate) fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "arch.wall.move";
+    let wall_str = str_param(p, "wall").or_else(|| str_param(p, "id")).ok_or_else(|| bad(CMD, "`wall` (e.g. \"w1\") is required"))?;
+    let id: ArchId = wall_str.parse().map_err(|_| bad(CMD, format!("invalid wall id `{wall_str}`")))?;
+    let distance = f64_req(CMD, p, "distance")?;
+    if !on_move_step(distance) {
+        return Err(bad(CMD, "Walls move in steps of 5 cm."));
+    }
+
+    // Work on a clone so a refused move never changes the document Arc.
+    let (arch_after, moved) = {
+        let doc = s.doc()?;
+        if doc.layer("A-WALL").is_some_and(|l| l.locked) {
+            return Err(bad(CMD, "The wall layer is locked."));
+        }
+        if doc.arch.wall(id).is_none() {
+            return Err(bad(CMD, format!("no wall {id}")));
+        }
+        let result = cadcraft_arch::drag_wall::move_wall_parallel(&doc.arch, id, distance).map_err(|r| bad(CMD, move_refusal_sentence(r)))?;
+
+        let mut arch = doc.arch.clone();
+        let old_walls: Vec<(ArchId, Vec2, Vec2)> = arch.walls.iter().map(|w| (w.id, w.start, w.end)).collect();
+        let mut moved = vec![id];
+        if let Some(w) = arch.walls.iter_mut().find(|w| w.id == id) {
+            w.start = result.start;
+            w.end = result.end;
+        }
+        for n in &neighbour_moves(&doc.arch, id, &result) {
+            if let Some(w) = arch.walls.iter_mut().find(|w| w.id == n.wall) {
+                if n.end_is_start {
+                    w.start = n.to;
+                } else {
+                    w.end = n.to;
+                }
+                if w.start.near(w.end, MIN_WALL_LENGTH) {
+                    return Err(bad(CMD, move_refusal_sentence(WallMoveRefusal::Collapses)));
+                }
+            }
+            if !moved.contains(&n.wall) {
+                moved.push(n.wall);
+            }
+        }
+        keep_openings(&mut arch, &old_walls, CMD, "move")?;
+        (arch, moved)
+    };
+
+    let d = s.doc_mut()?;
+    d.arch = arch_after;
+    d.touch_arch();
+    let (start, end) = d.arch.wall(id).map(|w| (w.start, w.end)).unwrap_or((Vec2::ZERO, Vec2::ZERO));
+    Ok(json!({
+        "wall": id.to_string(),
+        "start": [start.x, start.y],
+        "end": [end.x, end.y],
+        "moved": moved.iter().map(|m| format!("w{}", m.0)).collect::<Vec<String>>(),
+    }))
 }
 
 /// Run the `arch.wall.stretch` command from JSON parameters.
@@ -73,50 +228,7 @@ pub(crate) fn run_stretch(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
 
-        // First pass: for every wall whose start point changed (the stretched
-        // wall when `start` was moved, plus any neighbour in `moved`), re-project
-        // each opening it hosts onto the new wall axis so the opening's world
-        // start point stays put. The loop holds an immutable borrow of
-        // `arch.openings`, so the new offsets are collected first and applied
-        // once that borrow has ended.
-        let adjustments: Vec<usize> = {
-            let mut reoffsets: Vec<(usize, f64)> = Vec::new();
-            for (oi, o) in arch.openings.iter().enumerate() {
-                let Some((_, old_start, old_end)) = old_walls.iter().find(|(wid, _, _)| *wid == o.host) else {
-                    continue;
-                };
-                let new_start = match arch.wall(o.host) {
-                    Some(w) => w.start,
-                    None => *old_start,
-                };
-                if new_start == *old_start {
-                    continue;
-                }
-                let old_dir = (*old_end - *old_start).normalized();
-                let old_world = *old_start + old_dir * o.offset;
-                let new_offset = project_to_wall(&arch, o.host, old_world)
-                    .ok_or_else(|| bad("arch.wall.stretch", format!("cannot project opening o{} onto wall w{}", o.id.0, o.host.0)))?;
-                reoffsets.push((oi, new_offset));
-            }
-            for (oi, new_offset) in &reoffsets {
-                arch.openings[*oi].offset = *new_offset;
-            }
-            reoffsets.iter().map(|(oi, _)| *oi).collect()
-        };
-
-        // Second pass: validate every adjusted opening against the fully
-        // adjusted clone (ignoring itself). Any failure refuses the whole
-        // stretch, so a partial state is never committed.
-        for oi in &adjustments {
-            let o = &arch.openings[*oi];
-            let check_h = cadcraft_arch::opening::check_height(&arch, o);
-            match validate_placement(&arch, o.host, o.offset, o.width, o.sill, check_h, o.kind, &o.style, Some(o.id)) {
-                Ok(_) => (),
-                Err(e) => {
-                    return Err(bad("arch.wall.stretch", format!("the stretch would push o{} off w{}", o.id.0, o.host.0)));
-                }
-            }
-        }
+        keep_openings(&mut arch, &old_walls, "arch.wall.stretch", "stretch")?;
 
         (arch, moved)
     };
@@ -511,6 +623,99 @@ mod tests {
         let door_world = w1.start + (w1.end - w1.start).normalized() * door.offset;
         assert!((door_world - Vec2::new(10.0, 5.0)).len() < 1e-6, "door world start should be (10, 5): ({}, {})", door_world.x, door_world.y);
         assert!((door.offset - 3.0).abs() < 1e-6, "door offset should be 3.0: {}", door.offset);
+    }
+
+    /// A U of three walls: w0 (0,10)-(0,0), w1 (0,0)-(10,0), w2 (10,0)-(10,10).
+    fn make_u(rise: f64) -> Session {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, rise], [0.0, 0.0], [10.0, 0.0], [10.0, rise]]})).expect("wall command");
+        s
+    }
+
+    fn pt(s: &Session, wall: u32, start: bool) -> Vec2 {
+        let w = s.doc().expect("doc").arch.wall(ArchId(wall)).expect("wall").clone();
+        if start { w.start } else { w.end }
+    }
+
+    #[test]
+    fn wall_move_stretches_both_neighbours_in_one_undo_step() {
+        let mut s = make_u(10.0);
+        let undo_before = s.state().expect("state").undo.len();
+        let r = s.execute("arch.wall.move", &json!({"wall": "w1", "distance": 1.0})).expect("move");
+        assert_eq!(s.state().expect("state").undo.len(), undo_before + 1, "one undo step");
+        let moved: Vec<&str> = r["moved"].as_array().expect("moved").iter().filter_map(Value::as_str).collect();
+        for id in ["w0", "w1", "w2"] {
+            assert!(moved.contains(&id), "{id} in {moved:?}");
+        }
+        assert_eq!(r["wall"], "w1");
+        assert!((pt(&s, 1, true) - Vec2::new(0.0, 1.0)).len() < 1e-9);
+        assert!((pt(&s, 1, false) - Vec2::new(10.0, 1.0)).len() < 1e-9);
+        assert!((pt(&s, 0, false) - Vec2::new(0.0, 1.0)).len() < 1e-9, "w0 end follows");
+        assert!((pt(&s, 2, true) - Vec2::new(10.0, 1.0)).len() < 1e-9, "w2 start follows");
+
+        s.execute("undo", &json!({})).expect("undo");
+        assert!((pt(&s, 1, true) - Vec2::ZERO).len() < 1e-9, "one undo restores the lot");
+        assert!((pt(&s, 0, false) - Vec2::ZERO).len() < 1e-9);
+        assert!((pt(&s, 2, true) - Vec2::new(10.0, 0.0)).len() < 1e-9);
+    }
+
+    #[test]
+    fn wall_move_keeps_openings_on_their_walls() {
+        let mut s = make_u(10.0);
+        s.execute("door", &json!({"wall": "w2", "offset": 5.0, "width": 1.0, "height": 2.1})).expect("door on w2");
+        s.execute("window", &json!({"wall": "w1", "offset": 5.0, "width": 1.0, "height": 1.5, "sill": 0.9})).expect("window on w1");
+        s.execute("arch.wall.move", &json!({"wall": "w1", "distance": 1.0})).expect("move");
+
+        let d = s.doc().expect("doc");
+        let w1 = d.arch.wall(ArchId(1)).expect("w1");
+        let window = d.arch.opening(ArchId(1)).expect("window");
+        assert_eq!(window.host, ArchId(1));
+        assert!((window.offset - 5.0).abs() < 1e-9, "window slides with its wall");
+        assert!((w1.start + (w1.end - w1.start).normalized() * window.offset - Vec2::new(5.0, 1.0)).len() < 1e-9);
+
+        // The door's world point (10, 5) stays put; w2 now starts at (10, 1).
+        let w2 = d.arch.wall(ArchId(2)).expect("w2");
+        let door = d.arch.opening(ArchId(0)).expect("door");
+        assert!((w2.start + (w2.end - w2.start).normalized() * door.offset - Vec2::new(10.0, 5.0)).len() < 1e-9);
+        assert!((door.offset - 4.0).abs() < 1e-9, "offset shortened by the neighbour's new start: {}", door.offset);
+    }
+
+    #[test]
+    fn wall_move_refuses_a_collapse_with_a_sentence() {
+        let mut s = make_u(0.5);
+        let undo_before = s.state().expect("state").undo.len();
+        let rev = s.doc().expect("doc").arch_revision;
+        let err = s.execute("arch.wall.move", &json!({"wall": "w1", "distance": 0.5})).expect_err("collapse refused");
+        assert!(err.to_string().contains("The wall next to it would become too short."), "{err}");
+        assert_eq!(s.state().expect("state").undo.len(), undo_before, "no undo step");
+        assert_eq!(s.doc().expect("doc").arch_revision, rev);
+        assert!((pt(&s, 1, true) - Vec2::ZERO).len() < 1e-9, "wall untouched");
+    }
+
+    #[test]
+    fn wall_move_rejects_hostile_params() {
+        let mut s = make_u(10.0);
+        let undo_before = s.state().expect("state").undo.len();
+        let cases = [
+            json!({}),
+            json!({"wall": "w1"}),
+            json!({"distance": 1.0}),
+            json!({"wall": "w1", "distance": null}),
+            json!({"wall": "w1", "distance": "1"}),
+            json!({"wall": "w1", "distance": [1.0]}),
+            json!({"wall": "w1", "distance": 0.03}),
+            json!({"wall": "w99", "distance": 1.0}),
+            json!({"wall": "", "distance": 1.0}),
+            json!({"wall": 7, "distance": 1.0}),
+            json!({"wall": "w1", "distance": 1e300}),
+            json!({"wall": "w1", "distance": -1e308}),
+        ];
+        for c in cases {
+            let r = s.execute("arch.wall.move", &c);
+            assert!(matches!(r, Err(EngineError::BadParams { .. })), "{c} should be refused: {r:?}");
+        }
+        assert_eq!(s.state().expect("state").undo.len(), undo_before, "refusals push no undo step");
+        assert!((pt(&s, 1, true) - Vec2::ZERO).len() < 1e-9);
     }
 
     /// The `id` parameter is an accepted alias for `wall` and must name the same wall.
