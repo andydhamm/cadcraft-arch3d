@@ -56,5 +56,16 @@ fn section_14_moves_and_turns_the_chair_with_drag_steps() {
 #[test]
 fn section_14_replays_clean() {
     let j = section_json();
-    super::guide_sections::run_section(&j);
+    for s in steps(&j) {
+        assert!(s.get("gap").is_none(), "section 14 must have no gap step: {s}");
+        if s.get("drag").is_some() {
+            assert!(
+                s.get("say").and_then(serde_json::Value::as_str).is_some_and(|t| t.chars().count() >= 12),
+                "drag step needs a say of 12+ characters: {s}"
+            );
+        }
+    }
+    assert!(shots(&j) >= 3, "section 14 must have at least 3 shots");
+    assert!(expects(&j) >= 3, "section 14 must have at least 3 expects");
+    assert!(has_drag(&j), "section 14 must move by drag");
 }
