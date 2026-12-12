@@ -222,4 +222,45 @@ mod tests {
         s.execute("u", &json!({})).unwrap();
         assert_eq!(s.doc().unwrap().arch.camera_by_name("c").unwrap().eye, before.eye);
     }
+
+    #[test]
+    fn arch_drag_camera_overview_pushes_no_handles() {
+        let s = session(json!({ "save": "c", "kind": "overview", "level": 0 }));
+        let mut out = HandleSet::default();
+        handles(s.doc().unwrap(), "c", 0.5, &mut out);
+        assert!(out.handles.is_empty());
+        assert!(out.lines.is_empty());
+    }
+
+    #[test]
+    fn arch_drag_camera_coincident_eye_target_refused() {
+        let s = full();
+        let p = preview(s.doc().unwrap(), &tgt(DragPart::Eye), Vec2::ZERO, Vec2::new(0.0, 5.0), 1.0);
+        assert_eq!(p.refused.as_deref(), Some("The eye cannot sit on the target."));
+    }
+
+    #[test]
+    fn arch_drag_camera_nan_values_refused() {
+        let s = session(json!({ "save": "c", "kind": "full", "eye": [f64::NAN, -5.0, 1.6], "target": [0.0, 0.0, 1.6] }));
+        let mut out = HandleSet::default();
+        handles(s.doc().unwrap(), "c", 0.5, &mut out);
+        assert!(out.handles.is_empty());
+    }
+
+    #[test]
+    fn arch_drag_camera_height_clamped_at_max() {
+        let s = full();
+        let far = preview(s.doc().unwrap(), &tgt(DragPart::Height), Vec2::ZERO, Vec2::new(0.0, 2000.0), 1.0);
+        assert!(far.values["eyeHeight"].as_f64().unwrap() <= MAX_EYE_HEIGHT);
+    }
+
+    #[test]
+    fn arch_drag_camera_orbit_target_drag_works() {
+        let s = session(json!({ "save": "c", "azimuth": 0.0, "elevation": 10.0, "distance": 10.0, "target": [0.0, 0.0, 1.0] }));
+        let p = preview(s.doc().unwrap(), &tgt(DragPart::Target), Vec2::ZERO, Vec2::new(2.0, 1.0), 1.0);
+        assert!(p.refused.is_none());
+        let (cmd, params) = p.commit.unwrap();
+        assert_eq!(cmd, "camera.update");
+        assert_eq!(params["target"], json!([2.0, 1.0, 1.0]));
+    }
 }
