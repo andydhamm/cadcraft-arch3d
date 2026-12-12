@@ -358,3 +358,75 @@ fn section_06_show_level_clicks_are_exact() -> Result<(), String> {
     assert!(show_level_text_answers(&steps).is_empty());
     Ok(())
 }
+
+/// Phase 27 spec: every picture follows its proof directly. A `see` step (or expect on layout)
+/// must come immediately before a `shot` step, with only `see`, `expect`, `inspect` or `scroll`
+/// steps in between. This test verifies that structure for section 06.
+#[test]
+fn section_06_shots_follow_proofs() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut last_proof_idx = None;
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("shot").is_some() {
+            let proof_idx = last_proof_idx.ok_or(format!("shot at {i} has no preceding proof step"))?;
+            // Check that only allowed steps are between proof and shot
+            for j in (proof_idx + 1)..i {
+                let s = &steps[j];
+                let is_allowed = s.get("see").is_some() || s.get("expect").is_some() || s.get("inspect").is_some() || s.get("scroll").is_some();
+                if !is_allowed {
+                    return Err(format!("step {j} between proof {proof_idx} and shot {i} is not a proof step: {s}"));
+                }
+            }
+        }
+        if step.get("see").is_some() || step.get("expect").is_some() {
+            last_proof_idx = Some(i);
+        }
+    }
+    Ok(())
+}
+
+/// Phase 27 spec: level selection must use `keyword` steps, not `text` steps.
+/// This test verifies that no `text` step is used to select a level after a `Show Level` command.
+#[test]
+fn section_06_level_selection_uses_keywords() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    for (i, step) in steps.iter().enumerate() {
+        if label(step) == Some("Show Level") {
+            for (j, next) in steps.iter().enumerate().skip(i + 1) {
+                if next.get("text").is_some() {
+                    return Err(format!("step {j} uses `text` to answer Show Level, should use `keyword`"));
+                }
+                if ends_answer(next) {
+                    if next.get("keyword").is_none() && !next.get("label").is_some_and(|l| l.starts_with("Level ")) {
+                        return Err(format!("step {j} answers Show Level but is not a keyword or level label: {next}"));
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Phase 27 spec: the walls drawn on Level 2 must have `level: 1` in the inspection.
+/// This test verifies the specific expectations for the second floor walls.
+#[test]
+fn section_06_level_two_walls_have_level_one() -> Result<(), String> {
+    let steps = load_steps(SECTION)?;
+    let mut found_level_1_expect = false;
+    for step in &steps {
+        if let Some(expect) = step.get("expect") {
+            if let Some(at) = expect.get("at").and_then(Value::as_str) {
+                if at.starts_with("/reply/walls/") && at.ends_with("/level") {
+                    if let Some(equals) = expect.get("equals").and_then(Value::as_u64) {
+                        if equals == 1 {
+                            found_level_1_expect = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(found_level_1_expect, "expected an expect step for walls on level 1");
+    Ok(())
+}
