@@ -85,3 +85,46 @@ fn section_07_replays_clean() {
     }
     assert!(saw_visible_action, "section should contain visible actions");
 }
+
+#[test]
+fn section_07_activates_camera_before_drag() {
+    let section = load_section();
+    let steps = section["steps"].as_array().unwrap();
+
+    let drag_idx = steps.iter().position(|s| s.get("drag").is_some()).expect("section must have a drag step");
+
+    let has_camera_label = steps[..drag_idx]
+        .iter()
+        .any(|s| s.get("label").and_then(|l| l.as_str()) == Some("Camera") && s.get("in").and_then(|i| i.as_str()) == Some("3D View"));
+    assert!(has_camera_label, "section must click Camera in 3D View before dragging");
+
+    let has_under_label = steps[..drag_idx]
+        .iter()
+        .any(|s| s.get("label").and_then(|l| l.as_str()) == Some("under") && s.get("in").and_then(|i| i.as_str()) == Some("3D View"));
+    assert!(has_under_label, "section must click 'under' in 3D View before dragging");
+}
+
+#[test]
+fn section_07_drag_has_say() {
+    let section = load_section();
+    let steps = section["steps"].as_array().unwrap();
+
+    let drag_step = steps.iter().find(|s| s.get("drag").is_some()).expect("section must have a drag step");
+    let has_say = drag_step.get("say").and_then(|s| s.as_str()).is_some();
+    assert!(has_say, "drag step must have a 'say' field");
+}
+
+#[test]
+fn section_07_no_non_setup_camera_run() {
+    let section = load_section();
+    let steps = section["steps"].as_array().unwrap();
+
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(run) = step.get("run").and_then(|r| r.as_str()) {
+            if run == "camera" {
+                let is_setup = step.get("setup").and_then(|s| s.as_bool()).unwrap_or(false);
+                assert!(is_setup, "step {} has a non-setup camera run", i);
+            }
+        }
+    }
+}
