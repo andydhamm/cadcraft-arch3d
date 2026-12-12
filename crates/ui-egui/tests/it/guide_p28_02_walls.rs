@@ -4,6 +4,103 @@ use std::path::Path;
 
 const SECTION_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/02-walls/section.json");
 
+/// A point on the drawing plane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Pt {
+    x: f64,
+    y: f64,
+}
+/// A wall drag as a guide drag step: the point under the pointer (drag) and
+/// at least one destination point (to).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Drag {
+    start: Pt,
+    to: Vec<Pt>,
+}
+/// Largest coordinate magnitude a house plan could reasonably use; the guide
+/// never needs more, so bigger magnitudes are treated as hostile input.
+const MAX_COORD: f64 = 1e6;
+/// The snap walls land on (the spec's 0.05 m step).
+const SNAP: f64 = 0.05;
+/// Tolerance when testing membership on the snap grid.
+const SNAP_EPS: f64 = 1e-9;
+
+/// Whether a point lies on the snap grid.
+fn on_snap(p: Pt) -> bool {
+    let sx = ((p.x / SNAP).round() * SNAP - p.x).abs() < SNAP_EPS;
+    let sy = ((p.y / SNAP).round() * SNAP - p.y).abs() < SNAP_EPS;
+    sx && sy
+}
+
+/// Parse [x, y] into a Pt. Every coordinate must be a finite number of sane
+/// magnitude. Returns an error on empty, short, non-numeric, non-finite or
+/// absurdly large input.
+fn point(v: &Value, where_: &str) -> Result<Pt, String> {
+    let a = v.as_array().ok_or_else(|| format!("{} must be [x, y]", where_))?;
+    if a.len() != 2 {
+        return Err(format!("{} must have exactly two numbers: {v}", where_));
+    }
+    let x = a[0].as_f64().ok_or_else(|| format!("{} x must be a number: {v}", where_))?;
+    let y = a[1].as_f64().ok_or_else(|| format!("{} y must be a number: {v}", where_))?;
+    if !x.is_finite() || !y.is_finite() {
+        return Err(format!("{} has a non-finite coordinate: {v}", where_));
+    }
+    if x.abs() > MAX_COORD || y.abs() > MAX_COORD {
+        return Err(format!("{} is out of range: {v}", where_));
+    }
+    Ok(Pt { x, y })
+}
+
+/// Parse and validate a drag step: a finite, bounded start point, a non-empty
+/// destination list, every point on the snap grid, and at least one destination
+/// that actually moves the wall (no coincident-only drag).
+fn drag_from_step(step: &Value) -> Result<Drag, String> {
+    let start = point(step.get("drag").ok_or_else(|| "drag".into()), "drag")?;
+    let to_list = step.get("to").ok_or_else(|| "to".into())?.as_array().ok_or_else(|| "to must be an array of points".into())?;
+    if to_list.is_empty() {
+        return Err("to must list at least one point".into());
+    }
+    let mut to = Vec::new();
+    for (i, p) in to_list.iter().enumerate() {
+        to.push(point(p, &format!("to[{}]", i))?);
+    }
+    if to.iter().all(|p| p.x == start.x && p.y == start.y) {
+        return Err(format!("drag is a no-op: every destination coincides with start {start:?}, no wall moves"));
+    }
+    let mut pts = vec![start];
+    pts.extend_from_slice(&to);
+    for p in &pts {
+        if !on_snap(*p) {
+            return Err(format!("{} is not on a 0.05 m snap", p));
+        }
+    }
+    Ok(Drag { start, to })
+}
+
+/// Euclidean distance in metres.
+fn dist(a: Pt, b: Pt) -> f64 {
+    let dx = a.x - b.x;
+    let dy = a.y - b.y;
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Encode a parsed drag back into the guide drag / to shape, for round-trip.
+fn drag_value(d: &Drag) -> Value {
+    serde_json::json!({
+        "drag": [d.start.x, d.start.y],
+        "to": d
+            .to
+            .iter()
+            .map(|p| serde_json::json!([p.x, p.y]))
+            .collect::<Vec<Value>>(),
+    })
+}
+
+/// Index of the first non-setup drag step, if any.
+fn first_drag_idx(steps: &[Value]) -> Option<usize> {
+    steps.iter().enumerate().find(|(_, s)| s.get("drag").is_some() && s.get("setup").is_none()).map(|(i, _)| i)
+}
+
 fn read_section(path: &str) -> Result<Value, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let section: Value = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
@@ -103,4 +200,124 @@ fn section_02_replays_clean() {
     assert!(saw_shots >= 3, "section 02 must have at least 3 shots");
     assert!(saw_expects >= 3, "section 02 must have at least 3 expects");
     assert!(steps.iter().any(|step| step.get("drag").is_some() && !step.get("setup").is_some()), "section 02 must move by drag");
+}
+
+/// The drag moves the first partition (~1 m on the 0.05 m snap) and the plan
+/// see after the move must be on the *moved* partition (w4), not the T-junction
+/// partition (w5); a captioned shot follows that see.
+#[test]
+fn section_02_drag_moves_partition_and_sees_the_moved_wall() {
+    let section = read_section(SECTION_PATH).expect("section 02 must exist and parse");
+    let steps = section["steps"].as_array().expect("steps must be an array");
+
+    let idx = first_drag_idx(steps).expect("section 02 must have a non-setup drag step");
+    let drag = drag_from_step(&steps[idx]).expect("section 02 drag step must parse");
+
+    assert!(!drag.to.is_empty(), "drag must list a destination point");
+    for p in &drag.to {
+        assert!((dist(drag.start, *p) - 1.0).abs() <= 0.1, "drag travel must be about 1 m (got {} m)", dist(drag.start, *p));
+    }
+    assert!(drag.to.iter().all(|p| on_snap(*p)), "all drag points must sit on the 0.05 m snap");
+
+    let at = steps[idx + 2]
+        .get("expect")
+        .and_then(Value::as_object)
+        .and_then(|o| o.get("at"))
+        .and_then(Value::as_str)
+        .expect("step after the drag must expect a wall coordinate");
+    assert!(at.contains("walls/4"), "the expect must read the moved partition's wall (w4): `{at}`");
+    let wall_idx = at.split('/').nth(3).expect("expect at must be of the form /reply/walls/<n>/...");
+    assert_eq!(wall_idx, "4", "the moved partition is w4, not w{wall_idx}");
+
+    let see = steps[idx + 3].get("see").and_then(Value::as_str).expect("step after the expect must be a plan see");
+    assert_eq!(see, "w4", "the see after the move must be on the moved partition (w4), got `{see}`");
+    assert_eq!(steps[idx + 3].get("in").and_then(Value::as_str).expect("see must name a view"), "plan");
+
+    let shot = steps[idx + 4].get("shot").and_then(Value::as_str).expect("step after the see must be a shot");
+    assert!(!shot.is_empty(), "the post-move shot must be named: `{shot}`");
+}
+
+/// Hostile drag input must be rejected: empty/short/non-numeric coordinates,
+/// NaN, huge magnitudes, a missing or empty to, an off-snap destination and a
+/// coincident (no-travel) drag.
+#[test]
+fn drag_parser_rejects_hostile_input() {
+    let bad: Vec<Value> = vec![
+        serde_json::json!({}),
+        serde_json::json!({"drag": "x", "to": [13.0, 11.0]}),
+        serde_json::json!({"drag": [12.0], "to": [13.0, 11.0]}),
+        serde_json::json!({"drag": ["12", 11.0], "to": [13.0, 11.0]}),
+        Value::Object(serde_json::Map::from_iter([
+            ("drag".to_string(), Value::Array(vec![Value::Number(serde_json::Number::from_f64(f64::NAN)), Value::Number(11.0)])),
+            ("to".to_string(), Value::Array(vec![Value::Number(13.0), Value::Number(11.0)])),
+        ])),
+        serde_json::json!({"drag": [1e300, 11.0], "to": [13.0, 11.0]}),
+        serde_json::json!({"drag": [12.0, 11.0]}),
+        serde_json::json!({"drag": [12.0, 11.0], "to": []}),
+        serde_json::json!({"drag": [12.0, 11.0], "to": "nope"}),
+        serde_json::json!({"drag": [12.0, 11.0], "to": [[12.03, 11.0]]}),
+        serde_json::json!({"drag": [12.0, 11.0], "to": [[12.0, 11.0]]}),
+        serde_json::json!({"drag": [12.0, 11.0], "to": [[1e300, 11.0]]}),
+        Value::Object(serde_json::Map::from_iter([
+            ("drag".to_string(), Value::Array(vec![Value::Number(12.0), Value::Number(serde_json::Number::from_f64(f64::NAN))])),
+            ("to".to_string(), Value::Array(vec![Value::Number(13.0), Value::Number(11.0)])),
+        ])),
+        serde_json::json!({"drag": [12.0, 11.0], "to": [[12.0, 11.0, 5.0]]}),
+    ];
+    for step in &bad {
+        assert!(drag_from_step(step).is_err(), "hostile drag must be rejected: {step}");
+    }
+}
+
+/// A legal drag parses, moves the wall, and round-trips losslessly through the
+/// guide JSON encoding.
+#[test]
+fn drag_parser_accepts_valid_and_round_trips() {
+    let good = serde_json::json!({"drag": [12.0, 11.0], "to": [[13.0, 11.0], [13.05, 11.0]]});
+    let d = drag_from_step(&good).expect("valid drag must parse");
+    assert_eq!(d.start, Pt { x: 12.0, y: 11.0 });
+    assert_eq!(d.to, vec![Pt { x: 13.0, y: 11.0 }, Pt { x: 13.05, y: 11.0 }]);
+    for p in &d.to {
+        assert!(dist(d.start, *p) > 0.0, "a parsed drag must move the wall");
+        assert!(on_snap(*p), "all destinations must be on the 0.05 m snap");
+    }
+
+    let value = drag_value(&d);
+    assert!(value.get("drag").is_some() && value.get("to").is_some(), "encoded drag must have drag and to");
+    let d2 = drag_from_step(&value).expect("re-encoded drag must parse");
+    assert_eq!(d, d2, "round trip through the guide JSON must preserve the drag");
+}
+
+/// The section carries no gap step and no typed choice: any text step types only
+/// a numeric measurement (a value), never a keyword. It keeps the minimum of
+/// three interface steps, three shots and three expects.
+#[test]
+fn section_02_has_no_gap_and_no_typed_choice_and_min_steps() {
+    let section = read_section(SECTION_PATH).expect("section 02 must exist and parse");
+    let steps = section["steps"].as_array().expect("steps must be an array");
+
+    for (i, s) in steps.iter().enumerate() {
+        assert!(s.get("gap").is_none(), "section 02 must have no gap steps (step {i})");
+        if let Some(t) = s.get("text").and_then(Value::as_str) {
+            assert!(t.parse::<f64>().is_ok(), "any text step must type a numeric value, not a keyword choice (step {i}): `{t}`");
+        }
+    }
+
+    let mut interface = 0;
+    let mut shots = 0;
+    let mut expects = 0;
+    for s in steps {
+        if s.get("label").is_some() || s.get("plan").is_some() || s.get("click").is_some() || s.get("run").is_some() || s.get("drag").is_some() {
+            interface += 1;
+        }
+        if s.get("shot").is_some() {
+            shots += 1;
+        }
+        if s.get("expect").is_some() {
+            expects += 1;
+        }
+    }
+    assert!(interface >= 3, "section 02 must have at least 3 interface steps (got {interface})");
+    assert!(shots >= 3, "section 02 must have at least 3 shots (got {shots})");
+    assert!(expects >= 3, "section 02 must have at least 3 expects (got {expects})");
 }
