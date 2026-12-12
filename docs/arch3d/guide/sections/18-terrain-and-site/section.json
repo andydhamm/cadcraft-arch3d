@@ -9,6 +9,7 @@
     {"key": "Escape", "setup": true},
     {"key": "Escape", "setup": true},
     {"run": "wall", "params": {"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"expect": {"at": "/reply/session/running", "exists": false}},
     {"shot": "house", "caption": "The 8 m square house before adding site and terrain."},
     {"scroll": "Tool Sets", "to": "Site Location", "say": "Scroll down the tool set to reach the Site and Terrain group."},
     {"label": "Site Location", "in": "Tool Sets", "say": "In the Site and Terrain group, click **Site Location**."},
