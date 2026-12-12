@@ -156,7 +156,9 @@ pub fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Vec2, uni
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Session;
     use cadcraft_doc::arch::{arch_handle, opening_handle};
+    use serde_json::json;
 
     #[test]
     fn arch_drag_names_cover_every_kind_and_part() {
