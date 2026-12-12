@@ -39,6 +39,7 @@ mod guide_p26_15_materials;
 mod guide_p26_23_sun;
 mod guide_p28_02_walls;
 mod guide_p28_03_doors;
+mod guide_p28_14_furniture;
 mod hidden_command_line;
 mod hidden_object_grips;
 mod insert_attrib_dialog;

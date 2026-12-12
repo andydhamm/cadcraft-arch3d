@@ -120,6 +120,9 @@ pub fn target_at(d: &Drawing, level: usize, p: Vec2, aperture: f64) -> Option<Dr
 
 /// Resolve a synthetic arch handle back to its drag kind and object id.
 pub fn target_of_handle(h: Handle) -> Option<(DragKind, String)> {
+    if let Some(id) = cadcraft_doc::arch::furnishing_id_of_handle(h) {
+        return Some((DragKind::Furnishing, cadcraft_doc::arch::furnishing_label(id)));
+    }
     if cadcraft_doc::arch::is_opening_handle(h) {
         let id = (h.0 - cadcraft_doc::arch::ARCH_HANDLE_BASE - cadcraft_doc::arch::OPENING_HANDLE_OFFSET) as u32;
         return Some((DragKind::Opening, format!("o{}", id)));
