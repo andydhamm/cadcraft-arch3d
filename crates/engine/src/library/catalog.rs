@@ -263,7 +263,8 @@ pub fn builtin_items() -> Vec<ItemRecord> {
             | FixtureKind::AirHandler
             | FixtureKind::HeatPump
             | FixtureKind::WaterSoftener
-            | FixtureKind::SumpPump => "Mechanical",
+            | FixtureKind::SumpPump
+            | FixtureKind::ElectricalPanel => "Mechanical",
             FixtureKind::UtilitySink
             | FixtureKind::LaundrySink
             | FixtureKind::FaucetBath
@@ -1000,12 +1001,9 @@ mod tests {
                 .all(|r| r.category == "Cabinet parts" && r.kind == ItemKind::Cabinet && r.folder == "Cabinets")
         );
         assert_eq!(ids(items, "fixture:"), FIXTURE_KINDS.map(|(k, _, _)| format!("fixture:{k}")));
-        assert!(
-            items
-                .iter()
-                .filter(|r| r.id.starts_with("fixture:"))
-                .all(|r| r.category == "Appliances and plumbing fixtures" && r.kind == ItemKind::Fixture && r.folder == "Parametric")
-        );
+        assert!(items.iter().filter(|r| r.id.starts_with("fixture:")).all(|r| r.category == "Appliances and plumbing fixtures"
+            && r.kind == ItemKind::Fixture
+            && matches!(r.folder.as_str(), "Parametric" | "Plumbing" | "Mechanical")));
         for (kind, _, _) in CABINET_KINDS {
             let mut s = Session::new();
             assert!(s.execute("cabinet", &json!({"kind": kind, "at": [0.0, 0.0]})).is_ok(), "cabinet {kind}");

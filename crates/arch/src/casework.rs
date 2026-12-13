@@ -173,8 +173,8 @@ pub fn validate_fixture(f: &Fixture) -> Result<(), ArchError> {
     if !f.rotation.is_finite() {
         return bad("rotation must be finite");
     }
-    if !in_range(f.width, 0.2, 2.5) || !in_range(f.depth, 0.2, 2.5) {
-        return bad("fixture width and depth must be 0.2..=2.5 m");
+    if !in_range(f.width, 0.05, 2.5) || !in_range(f.depth, 0.05, 2.5) {
+        return bad("fixture width and depth must be 0.05..=2.5 m");
     }
     if !in_range(f.height, 0.01, 2.5) {
         return bad("fixture height must be 0.01..=2.5 m");
