@@ -35,6 +35,49 @@ pub fn shows(app: &CadApp) -> bool {
     app.ui.workspace == WorkspaceKind::HomeDesign && app.session.docs.is_empty()
 }
 
+/// What the desktop launch line asks to open.
+pub struct StartArgs<'a> {
+    /// `--sample`: open the sample drawing.
+    pub sample: bool,
+    /// The files named on the launch line.
+    pub files: &'a [std::path::PathBuf],
+}
+
+/// Open what the launch line names, then, when nothing was opened and the workspace is not Home
+/// Design, the first empty drawing. Home Design with nothing to open keeps its start page.
+///
+/// The first drawing is from the default template when the profile names one (QNEWTEMPLATE,
+/// restored before this), and a template that cannot be read leaves a blank drawing and says why.
+/// While a file named on the launch line is still being read, no template is read first: a slow
+/// template (a network path) would keep the window from appearing, and the file is the drawing the
+/// launch asked for. The blank drawing in the units the profile asks for (MEASUREINIT) stands in
+/// until it arrives. Returns the messages of what failed to open.
+pub fn open_at_start(app: &mut CadApp, args: &StartArgs) -> Vec<String> {
+    let mut failed = Vec::new();
+    if args.sample
+        && let Err(e) = app.run("ui.sample", json!({}))
+    {
+        failed.push(e);
+    }
+    for f in args.files {
+        app.open_path(f);
+    }
+    if app.ui.workspace == WorkspaceKind::HomeDesign {
+        return failed;
+    }
+    if app.session.docs.is_empty()
+        && !app.opening.busy()
+        && let Err(e) = app.session.execute("new", &json!({}))
+    {
+        app.set_status(e.to_string());
+    }
+    if app.session.docs.is_empty() {
+        let metric = app.session.settings.measureinit;
+        app.session.new_drawing(metric);
+    }
+    failed
+}
+
 /// The measurement setting new drawings follow, the one File > New reads.
 fn metric(app: &CadApp) -> bool {
     app.session.settings.measureinit
@@ -193,6 +236,28 @@ mod tests {
 
     fn view(app: &CadApp) -> Value {
         crate::workspaces::view(app)
+    }
+
+    const NO_ARGS: StartArgs = StartArgs { sample: false, files: &[] };
+
+    #[test]
+    fn desktop_first_run_shows_the_start_page() {
+        let mut app = app();
+        assert_eq!(app.ui.workspace, WorkspaceKind::HomeDesign);
+        let failed = open_at_start(&mut app, &NO_ARGS);
+        assert!(failed.is_empty(), "{failed:?}");
+        assert!(app.session.docs.is_empty(), "no document opened");
+        assert!(shows(&app));
+    }
+
+    #[test]
+    fn desktop_drafting_profile_gets_a_first_drawing() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.ui.workspace = WorkspaceKind::Drafting;
+        let failed = open_at_start(&mut app, &NO_ARGS);
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!(app.session.docs.len(), 1);
+        assert!(!shows(&app));
     }
 
     #[test]

@@ -38,6 +38,8 @@ pub enum Launch {
     Drawing,
     /// As `--sample`.
     Sample,
+    /// As the desktop app starts with no arguments: the first drawing only outside Home Design.
+    Desktop,
 }
 
 impl Launch {
@@ -46,6 +48,7 @@ impl Launch {
             None | Some("none") => Ok(Self::None),
             Some("drawing") => Ok(Self::Drawing),
             Some("sample") => Ok(Self::Sample),
+            Some("desktop") => Ok(Self::Desktop),
             Some(other) => Err(format!("unknown launch {other:?}")),
         }
     }
@@ -70,6 +73,9 @@ pub fn build(ui: Option<UiState>, launch: Launch, metric: bool, size: [f32; 2], 
     if launch == Launch::Sample {
         // A failed sample shows in the first inspect; the script's own steps report it.
         let _ = app.run("ui.sample", json!({}));
+    }
+    if launch == Launch::Desktop {
+        let _ = cadcraft_ui_egui::start_page::open_at_start(&mut app, &cadcraft_ui_egui::start_page::StartArgs { sample: false, files: &[] });
     }
     let mut builder = Harness::builder()
         .with_context_setup(cadcraft_ui_egui::framework::install_headless)
