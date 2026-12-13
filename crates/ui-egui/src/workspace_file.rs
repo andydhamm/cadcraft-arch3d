@@ -358,6 +358,29 @@ mod tests {
         assert_eq!(back.workspace, WorkspaceKind::HomeDesign);
     }
 
+    /// A hand-edited or older `inactiveWorkspace` is read but not trusted: its tab, history length
+    /// and layout give way to the other workspace's default, and the state loads saveable.
+    #[test]
+    fn workspace_file_drops_an_inactive_arrangement_outside_the_saved_limits() {
+        let mut ui = UiState::default();
+        crate::workspaces::enter_home_design(&mut ui, Some(Arrangement::default_for(WorkspaceKind::Drafting)));
+        let mut file = to_file_value(&ui).expect("Home Design saves");
+        let parked = serde_json::to_value(ui.inactive.as_ref().expect("the Drafting arrangement is kept")).expect("it serializes");
+        file["workspace"]["inactiveWorkspace"] = json!({
+            "docking": parked["docking"],
+            "dockingVersion": 1,
+            "toolsetTab": "Ribbon",
+            "historyLines": 40,
+        });
+        let back = from_file_value(&file).expect("the file loads");
+        assert_eq!(back.workspace, WorkspaceKind::HomeDesign);
+        let inactive = back.inactive.as_ref().expect("a Drafting arrangement is kept").clone();
+        assert!(crate::workspaces::valid_arrangement(&inactive), "{inactive:?}");
+        assert_eq!(inactive.toolset_tab, "Drafting");
+        assert_eq!(inactive.history_lines, 3);
+        assert!(to_file_value(&back).is_ok(), "the loaded state can be saved again");
+    }
+
     #[test]
     fn workspace_file_preserves_inactive_workspace_on_round_trip() {
         let mut ui = UiState::default();

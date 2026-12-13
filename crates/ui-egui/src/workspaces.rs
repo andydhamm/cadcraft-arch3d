@@ -142,6 +142,14 @@ pub fn valid_toolset_tab(tab: &str) -> bool {
     matches!(tab, "Architecture" | "Drafting" | "Modeling")
 }
 
+/// Whether an arrangement may be kept as one workspace's arrangement: its dock layout validates, its
+/// Tool Sets tab exists and its history length is within the saved limits. The same three limits
+/// [`crate::workspace_file::to_file_value`] holds a saved state to, so an arrangement that passes
+/// this can always be written to the workspace file.
+pub fn valid_arrangement(arrangement: &Arrangement) -> bool {
+    docking::validate(&arrangement.docking).is_ok() && valid_toolset_tab(&arrangement.toolset_tab) && arrangement.history_lines <= 12
+}
+
 /// Home Design's dock layout: Tool Sets on the left, the plan and the 3D view side by side in the centre (equal
 /// widths), and Library tabbed with Properties on the right. The side columns are capped (15 % and 20 % of a
 /// 1600-point window) so the plan and the 3D view keep at least 30 % each.
@@ -187,7 +195,7 @@ pub fn switch(app: &mut CadApp, kind: WorkspaceKind) -> Result<Value, String> {
         // The dock's record follows the app's switches before it is stored.
         let _ = docking::sync_now(app);
         let leaving = Arrangement::of(&app.ui);
-        let next = app.ui.inactive.take().filter(|saved| docking::validate(&saved.docking).is_ok()).unwrap_or_else(|| Arrangement::default_for(kind));
+        let next = app.ui.inactive.take().filter(|saved| valid_arrangement(saved)).unwrap_or_else(|| Arrangement::default_for(kind));
         app.ui.inactive = Some(leaving);
         app.ui.workspace = kind;
         next.apply(&mut app.ui);
@@ -764,5 +772,123 @@ mod tests {
         let rects = [rect_centre_y(f32::MAX / 8.0), rect_centre_y(f32::MAX / 4.0)];
         let rows = control_rows_from_rects(&rects);
         assert!(rows >= 1 && rows <= 2, "two well‑separated huge rows: {rows}");
+    }
+
+    /// A workspace name is read however the user spells it, and anything else is refused without
+    /// the reader being handed hostile input it could trip on.
+    #[test]
+    fn workspace_names_round_trip_and_hostile_names_are_refused() {
+        for kind in WorkspaceKind::ALL {
+            assert_eq!(WorkspaceKind::from_name(kind.name()).map(WorkspaceKind::as_str), Some(kind.as_str()));
+            assert_eq!(WorkspaceKind::from_name(&kind.name().to_ascii_uppercase()), Some(kind));
+            assert_eq!(WorkspaceKind::from_name(&format!("  {}  ", kind.name())), Some(kind));
+            assert_eq!(WorkspaceKind::from_name(kind.as_str()), Some(kind));
+            assert_eq!(kind.other().other(), kind, "the other workspace is an involution");
+        }
+        let long = "X".repeat(4096);
+        for hostile in ["", "   ", "Ribbon", "\"", "\"homeDesign\"", "{\"name\":\"Home Design\"}", long.as_str()] {
+            assert_eq!(WorkspaceKind::from_name(hostile), None, "{hostile} is not a workspace");
+        }
+    }
+
+    /// Both workspaces' defaults pass the saved limits, and no JSON value can put an arrangement
+    /// outside them: an unknown tab, an out-of-range or non-integer history length, an old or
+    /// unreadable layout and a non-object all give way to the workspace's own default.
+    #[test]
+    fn arrangement_from_json_refuses_hostile_fields_and_falls_back_to_the_default() {
+        for kind in WorkspaceKind::ALL {
+            let default = Arrangement::default_for(kind);
+            assert!(valid_arrangement(&default), "{}'s own default is within the saved limits", kind.name());
+            for value in [
+                json!({}),
+                json!({"docking": default.docking.clone(), "dockingVersion": 42}),
+                json!({"docking": 42, "dockingVersion": docking::LAYOUT_VERSION}),
+                json!({"docking": default.docking.clone(), "dockingVersion": "3"}),
+                json!({"docking": default.docking.clone(), "toolsetTab": "Ribbon"}),
+                json!({"docking": default.docking.clone(), "toolsetTab": 7}),
+                json!({"docking": default.docking.clone(), "historyLines": 13}),
+                json!({"docking": default.docking.clone(), "historyLines": 2.5}),
+                json!({"docking": default.docking.clone(), "historyLines": u64::MAX}),
+            ] {
+                let loaded = Arrangement::from_json(&value, kind).expect("a value is read, not refused");
+                assert!(valid_arrangement(&loaded), "{value} gave an arrangement that cannot be saved");
+                assert!(valid_toolset_tab(&loaded.toolset_tab), "{value}");
+                assert!(loaded.history_lines <= 12, "{value}");
+                assert_eq!(loaded.toolset_tab, default.toolset_tab, "{value}");
+                assert_eq!(loaded.history_lines, default.history_lines, "{value}");
+            }
+            // An unreadable layout gives way to the default; a valid one of the wrong shape is kept.
+            let broken = Arrangement::from_json(&json!({"docking": 42, "dockingVersion": docking::LAYOUT_VERSION}), kind).expect("loads");
+            assert_eq!(broken.docking, default.docking, "a layout that does not load gives way to the default");
+        }
+        // A value that is no object is refused, not read: `null`, a bool, an array and a string.
+        for kind in WorkspaceKind::ALL {
+            for value in [Value::Null, json!(true), json!(false), json!([]), json!("not an object")] {
+                assert_eq!(Arrangement::from_json(&value, kind), None, "{value} is no object");
+            }
+        }
+        assert_eq!(Arrangement::from_json(&json!("not an object"), WorkspaceKind::Drafting), None);
+    }
+
+    /// The saved form round-trips every field for both workspaces, so a switch survives a restart.
+    #[test]
+    fn arrangement_round_trips_through_its_saved_form() {
+        for kind in WorkspaceKind::ALL {
+            let mut original = Arrangement::default_for(kind);
+            original.toolset_tab = "Modeling".into();
+            original.history_lines = 7;
+            let saved = original.to_json();
+            assert_eq!(saved["dockingVersion"], json!(docking::LAYOUT_VERSION));
+            assert_eq!(saved["toolsetTab"], "Modeling");
+            assert_eq!(saved["historyLines"], 7);
+            let back = Arrangement::from_json(&saved, kind).expect("its own form loads");
+            assert_eq!(back, original, "{}'s arrangement round-trips", kind.name());
+        }
+    }
+
+    /// An arrangement parked outside the saved limits is never loaded: the workspace's own default
+    /// applies, and the app is left able to save its state again.
+    #[test]
+    fn switch_refuses_a_parked_arrangement_outside_the_saved_limits() {
+        let mut app = app();
+        let mut parked = Arrangement::default_for(WorkspaceKind::Drafting);
+        parked.toolset_tab = "Ribbon".into();
+        parked.history_lines = 40;
+        app.ui.workspace = WorkspaceKind::HomeDesign;
+        app.ui.inactive = Some(parked);
+        switch(&mut app, WorkspaceKind::Drafting).expect("switches");
+        assert_eq!(app.ui.workspace, WorkspaceKind::Drafting);
+        assert_eq!(app.ui.docking, docking::default_workspace(), "the parked layout is dropped");
+        assert_eq!(app.ui.toolset_tab, "Drafting");
+        assert_eq!(app.ui.history_lines, 3);
+        assert!(crate::workspace_file::to_file_value(&app.ui).is_ok(), "the state can be saved again");
+    }
+
+    /// Home Design's default layout: the five panels it shows, the five it leaves closed, and the
+    /// right-hand group with Library in front of Properties.
+    #[test]
+    fn home_design_default_layout_holds_only_the_panels_home_design_shows() {
+        let workspace = home_design_workspace();
+        assert!(docking::validate(&workspace).is_ok());
+        let layout = workspace.layout();
+        for panel in [Panel::Canvas, Panel::ToolSets, Panel::View3d, Panel::Library, Panel::Properties] {
+            assert!(layout.contains(&panel), "{panel:?} is open in Home Design");
+        }
+        for panel in [Panel::Layers, Panel::ExternalRefs, Panel::QuickCalc, Panel::Blocks, Panel::DetectionReview] {
+            assert!(!layout.contains(&panel), "{panel:?} stays closed in Home Design");
+        }
+        assert!(layout.floating.is_empty(), "nothing floats in the default arrangement");
+        let placements = docking::placements(layout);
+        let group = |id: &str| placements.iter().find(|place| place.panel.id() == id).map(|place| place.group);
+        assert_eq!(group("library"), group("properties"), "Library and Properties are one tabbed group");
+        // Groups are numbered in layout order, so the front tab of a group is the panel of the
+        // lower group number.
+        let ids: Vec<&str> = placements.iter().map(|place| place.panel.id()).collect();
+        let library = ids.iter().position(|id| *id == "library").expect("Library is in the layout");
+        let properties = ids.iter().position(|id| *id == "properties").expect("Properties is in the layout");
+        assert!(library < properties, "Library is in front of Properties: {ids:?}");
+        for id in ["toolSets", "canvas", "view3d"] {
+            assert_ne!(group(id), group("library"), "{id} has a group of its own");
+        }
     }
 }
