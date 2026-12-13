@@ -96,7 +96,7 @@ fn backsplash_band(seg: &cadcraft_arch::backsplash::BacksplashSegment) -> Vec<ca
     use cadcraft_geom::Vec2;
     let depth = 0.05;
     let dir = seg.b - seg.a;
-    let normal = Vec2::new(-dir.y, dir.x).normalize();
+    let normal = Vec2::new(-dir.y, dir.x).normalized();
     vec![seg.a, seg.b, seg.b + normal * depth, seg.a + normal * depth]
 }
 
@@ -106,7 +106,7 @@ fn backsplash_hatch(seg: &cadcraft_arch::backsplash::BacksplashSegment) -> Vec<V
     let spacing = 0.05;
     let dir = seg.b - seg.a;
     let length = dir.len();
-    let unit = dir.normalize();
+    let unit = dir.normalized();
     let normal = Vec2::new(-unit.y, unit.x);
     let mut lines = Vec::new();
     let count = (length / spacing).ceil() as i32;
