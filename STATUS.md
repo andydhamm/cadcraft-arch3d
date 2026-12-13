@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-13 12:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 12:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 0 of 34 segments merged · 0 of 13 acceptance checks**
 
@@ -39,25 +39,28 @@ Updated 2026-12-13 12:00 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 0 / 13 | 6.6 h so far · expected done Dec 13 15:35–Feb 04 16:05 UTC |
+| 29 | Every picture shows its subject | building | 0 / 13 | 6.8 h so far · expected done Dec 13 15:50–Feb 04 16:19 UTC |
 | 30 | The catalogs: real pictures, real choices, your own items | planned | — | — |
 
 ## Phase 29 segments
 
-24 queued, 7 gate, 3 working
+21 queued, 7 gate, 3 merging, 3 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p29-join-per-level` | Walls join only with walls of a level they share | gate | claude-sonnet-a |
-| `p29-level-show-follows-view` | Show Level activates the plan view of the shown level | gate | claude-sonnet-d |
+| `p29-level-show-follows-view` | Show Level activates the plan view of the shown level | merging | claude-sonnet-d |
 | `p29-inspect-level-tab` | ui.inspect reports the plan level and the level tab | gate | claude-sonnet-b |
 | `p29-paint-texture-once` | A painted surface is not darkened twice; the backsplash has its own colour | gate | claude-sonnet-c |
-| `p29-default-sun-angle` | The default sun is off the house diagonal | gate | mai-flash |
+| `p29-default-sun-angle` | The default sun is off the house diagonal | merging | mai-flash |
 | `p29-camera-height-keeps-level` | Dragging a camera's height moves its target with it | gate | bonsai-ws5 |
-| `p29-plan-without-viewcube` | The Home Design plan has no ViewCube over it | working | mai-flash-b |
-| `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | working | tturbo-mac2 |
-| `p29-contours-report` | The Contours tool says how many lines the plan draws | gate | darwin-ws3 |
-| `p29-backsplash-in-plan` | The plan draws backsplashes | working | tturbo-mac |
+| `p29-plan-without-viewcube` | The Home Design plan has no ViewCube over it | merging | mai-flash-b |
+| `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | gate | tturbo-mac2 |
+| `p29-contours-report` | The Contours tool says how many lines the plan draws | working | darwin-ws3 |
+| `p29-backsplash-in-plan` | The plan draws backsplashes | gate | tturbo-mac |
+| `p29-railing-on-deck` | A railing drawn over a deck stands on the deck | working | mai-flash |
+| `p29-railing-plan-symbol` | The plan draws a railing as two lines with posts | gate | claude-sonnet-d |
+| `p29-look-exposure-auto` | Render Look tool: Exposure offers Auto and says which way the scale runs | working | mai-flash-b |
 
 ## Recent merges
 
@@ -87,11 +90,11 @@ Updated 2026-12-13 12:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-a | sonnet | gate | 246 |
 | claude-sonnet-b | sonnet | gate | 251 |
 | claude-sonnet-c | sonnet | gate | 175 |
-| claude-sonnet-d | sonnet | gate | 188 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1825 |
+| claude-sonnet-d | sonnet | gate | 189 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1828 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | gate | 166 |
-| mai-flash-b | mai-code-1.1-flash | agent | 123 |
+| mai-flash | mai-code-1.1-flash | agent | 167 |
+| mai-flash-b | mai-code-1.1-flash | agent | 124 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 205 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1519 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 966 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1521 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 967 |
