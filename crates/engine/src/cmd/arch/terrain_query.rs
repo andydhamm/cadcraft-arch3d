@@ -206,8 +206,17 @@ impl Interactive for ContoursM {
         }
         let reply = s.execute("terrain.contours", &json!({})).map_err(retry)?;
         let every = metres(reply["major"]["interval"].as_f64().unwrap_or(current));
-        let any = ["minor", "major"].iter().any(|k| reply[*k]["lines"].as_array().is_some_and(|l| !l.is_empty()));
-        s.echo(if any { format!("Contours drawn every {every}.") } else { format!("No contours: the terrain crosses no level at every {every}.") });
+
+        let minor_count = reply["minor"]["lines"].as_array().map_or(0, |l| l.len());
+        let major_count = reply["major"]["lines"].as_array().map_or(0, |l| l.len());
+        let total = minor_count + major_count;
+
+        if total == 0 {
+            s.echo("No contour lines: the ground is flat (set corner heights with Terrain, Elevation).".to_string());
+        } else {
+            let noun = if total == 1 { "line" } else { "lines" };
+            s.echo(format!("{total} contour {noun} drawn every {every}."));
+        }
         Ok(Step::Done)
     }
 }
@@ -499,5 +508,36 @@ mod tests {
         points.push(json!([0.0, 0.0]));
         let err = s.execute("terrain.query", &json!({"points": points})).unwrap_err();
         assert!(err.to_string().contains("must hold 1 to"));
+    }
+
+    #[test]
+    fn contours_tool_counts_the_lines() {
+        let mut s = session([0.0, 2.0, 2.0, 0.0]);
+        s.start("terrain.contours").unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let mark = s.log_mark();
+        let logs = s.log_since(mark);
+        let msg = logs.iter().find(|l| l.contains("contour")).cloned().unwrap_or_default();
+
+        let inspect = s.execute("arch.inspect", &json!({"terrain": true})).unwrap();
+        let count = inspect["terrain"]["contourLines"].as_u64().unwrap_or(0);
+
+        assert!(count > 0, "Expected contour lines on sloped terrain");
+        assert!(msg.starts_with(&count.to_string()), "Message '{msg}' should start with count {count}");
+    }
+
+    #[test]
+    fn contours_tool_says_flat_ground_has_none() {
+        let mut s = session([1.0; 4]);
+        s.start("terrain.contours").unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let mark = s.log_mark();
+        let logs = s.log_since(mark);
+        let msg = logs.iter().find(|l| l.contains("contour")).cloned().unwrap_or_default();
+
+        assert!(msg.contains("No contour lines"), "Expected flat ground message, got: {msg}");
+        assert!(msg.contains("flat"), "Expected flat ground message, got: {msg}");
     }
 }
