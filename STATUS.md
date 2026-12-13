@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-13 23:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 23:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 12 of 34 segments merged · 2 of 13 acceptance checks**
 
@@ -39,20 +39,23 @@ Updated 2026-12-13 23:30 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 2 / 13 | 18.1 h so far · expected done Dec 14 22:58–Dec 16 16:32 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 11.1 h so far · expected done Dec 18 22:15–Dec 29 01:26 UTC |
+| 29 | Every picture shows its subject | building | 2 / 13 | 18.3 h so far · expected done Dec 14 17:21–Dec 16 00:32 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 11.4 h so far · expected done Dec 17 11:49–Dec 22 00:13 UTC |
 
 ## Phase 29 segments
 
-17 queued, 12 merged, 5 merging
+14 queued, 12 merged, 5 merging, 2 gate, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p29-join-per-level` | Walls join only with walls of a level they share | merging | claude-sonnet-a |
 | `p29-inspect-level-tab` | ui.inspect reports the plan level and the level tab | merging | mai-flash |
+| `p29-raster-opening-materials` | Window glass, frame and grille take their own materials in the raster view | gate | claude-sonnet-c |
 | `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | merging | tturbo-mac2 |
 | `p29-look-exposure-auto` | Render Look tool: Exposure offers Auto and says which way the scale runs | merging | mai-flash-b |
 | `p29-webgl2-shadow-compare` | Shadow lookups use a comparison sampler so the lit pipelines run on WebGL2 | merging | claude-sonnet-d |
+| `p29-camera-reset-leaves-overview` | Reset camera after the Floor overview returns to the camera before it | gate | claude-sonnet-b |
+| `p29-driver-pictures` | UI driver: pointer off before a shot, what the shot holds, the pixel a see lands on, quiet runs | working | claude-sonnet-a |
 
 ## Recent merges
 
@@ -79,14 +82,14 @@ Updated 2026-12-13 23:30 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | idle | 248 |
-| claude-sonnet-b | sonnet | idle | 255 |
-| claude-sonnet-c | sonnet | idle | 180 |
-| claude-sonnet-d | sonnet | idle | 197 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1837 |
+| claude-sonnet-a | sonnet | agent | 249 |
+| claude-sonnet-b | sonnet | gate | 255 |
+| claude-sonnet-c | sonnet | gate | 180 |
+| claude-sonnet-d | sonnet | gate | 197 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1837 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | idle | 177 |
-| mai-flash-b | mai-code-1.1-flash | idle | 125 |
+| mai-flash | mai-code-1.1-flash | agent | 177 |
+| mai-flash-b | mai-code-1.1-flash | agent | 125 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 207 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1535 |
-| tturbo-mac2 | tturbo-ultraheretic | idle | 971 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1535 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 971 |
