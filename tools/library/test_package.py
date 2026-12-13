@@ -62,7 +62,7 @@ class PackageToolTests(unittest.TestCase):
         path.write_bytes(content)
         return name
 
-    def run(self, name="test", version=None):
+    def run_tool(self, name="test", version=None):
         argv = ["--from", str(self.dir), "--name", name, "--out", str(self.out)]
         if version is not None:
             argv += ["--version", version]
@@ -84,7 +84,7 @@ class PackageToolTests(unittest.TestCase):
             licence="MIT",
             source="https://example.com",
         )
-        self.assertEqual(self.run(), 0)
+        self.assertEqual(self.run_tool(), 0)
 
         cc = self.read_json(self.out / "test-cc" / "catalog.json")
         self.assertEqual(cc["name"], "test cc")
@@ -114,13 +114,13 @@ class PackageToolTests(unittest.TestCase):
             [{"id": "a", "file": "a.glb", "licence": "CC0-1.0"}],
             licence="CC0-1.0",
         )
-        self.assertEqual(self.run(version="1.2.3"), 0)
+        self.assertEqual(self.run_tool(version="1.2.3"), 0)
         cc = self.read_json(self.out / "test-cc" / "catalog.json")
         self.assertEqual(cc["version"], "1.2.3")
 
         # Without --version and without a top-level version, no version key.
         self.out.mkdir(parents=True, exist_ok=True)
-        self.assertEqual(self.run(version=None), 0)
+        self.assertEqual(self.run_tool(version=None), 0)
         cc = self.read_json(self.out / "test-cc" / "catalog.json")
         self.assertNotIn("version", cc)
 
@@ -133,7 +133,7 @@ class PackageToolTests(unittest.TestCase):
                 {"id": "c", "file": "a.glb", "licence": "GPL-3.0"},  # not redistributable
             ]
         )
-        self.assertEqual(self.run(), 0)
+        self.assertEqual(self.run_tool(), 0)
         refused = self.read_json(self.out / "refused.json")
         self.assertEqual(
             [(r["id"], r["reason"]) for r in refused],
@@ -150,7 +150,7 @@ class PackageToolTests(unittest.TestCase):
                 {"id": "a", "file": "a.glb", "licence": "GPL-3.0"},
             ]
         )
-        self.assertEqual(self.run(), 0)
+        self.assertEqual(self.run_tool(), 0)
         self.assertEqual(self.read_json(self.out / "refused.json")[0]["id"], "a")
         # No package folder at all for the single family with nothing good.
         self.assertFalse((self.out / "test-cc").is_dir())
@@ -163,7 +163,7 @@ class PackageToolTests(unittest.TestCase):
                 {"id": "a", "file": "/etc/passwd", "licence": "CC-BY-4.0"},
             ]
         )
-        self.assertEqual(self.run(), 0)
+        self.assertEqual(self.run_tool(), 0)
         refused = self.read_json(self.out / "refused.json")
         self.assertEqual(refused[0]["reason"], "file is an absolute path")
         self.assertFalse((self.out / "test-cc").is_dir())
@@ -174,7 +174,7 @@ class PackageToolTests(unittest.TestCase):
                 {"id": "a", "file": "../evil.glb", "licence": "CC-BY-4.0"},
             ]
         )
-        self.assertEqual(self.run(), 0)
+        self.assertEqual(self.run_tool(), 0)
         refused = self.read_json(self.out / "refused.json")
         self.assertEqual(refused[0]["reason"], "file leaves the catalog directory")
         self.assertFalse((self.out / "test-cc").is_dir())
@@ -185,7 +185,7 @@ class PackageToolTests(unittest.TestCase):
                 {"id": "a", "file": "nope.glb", "licence": "CC-BY-4.0"},
             ]
         )
-        self.assertEqual(self.run(), 0)
+        self.assertEqual(self.run_tool(), 0)
         refused = self.read_json(self.out / "refused.json")
         self.assertEqual(refused[0]["reason"], "file is missing")
 
@@ -197,7 +197,7 @@ class PackageToolTests(unittest.TestCase):
                 {"id": "a", "file": "a.glb", "normalMap": "maps/a.png", "licence": "CC-BY-4.0"},
             ]
         )
-        self.assertEqual(self.run(), 0)
+        self.assertEqual(self.run_tool(), 0)
         self.assertEqual((self.out / "test-cc" / "a.glb").read_bytes(), b"glb-bytes")
         self.assertEqual((self.out / "test-cc" / "maps" / "a.png").read_bytes(), b"png-bytes")
 
@@ -210,12 +210,12 @@ class PackageToolTests(unittest.TestCase):
                 {"id": "b", "file": "b.glb", "licence": "CC-BY-4.0"},
             ]
         )
-        self.assertEqual(self.run(name="first"), 0)
+        self.assertEqual(self.run_tool(name="first"), 0)
         first_zip = self.tmp / "first.zip"
         first_zip.write_bytes((self.out / "first-cc.zip").read_bytes())
 
         self.out = self.tmp / "out2"
-        self.assertEqual(self.run(name="first"), 0)
+        self.assertEqual(self.run_tool(name="first"), 0)
         self.assertEqual(
             (self.out / "first-cc.zip").read_bytes(),
             first_zip.read_bytes(),
@@ -245,7 +245,7 @@ class PackageToolTests(unittest.TestCase):
             ],
             licence="CC-BY-4.0",
         )
-        self.assertEqual(self.run(), 0)
+        self.assertEqual(self.run_tool(), 0)
         text = (self.out / "ATTRIBUTION-rows.md").read_text(encoding="utf-8")
         self.assertIn("| A | Ada |", text)
         self.assertIn("| B |", text)
@@ -259,7 +259,7 @@ class PackageToolTests(unittest.TestCase):
                  "source": "https://example.com"},
             ]
         )
-        self.assertEqual(self.run(), 0)
+        self.assertEqual(self.run_tool(), 0)
         text = (self.out / "test-cc" / "LICENCES.md").read_text(encoding="utf-8")
         self.assertIn("| A | Ada | https://example.com | CC-BY-4.0 |", text)
 
