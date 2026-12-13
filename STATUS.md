@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-13 16:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 16:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 4 of 34 segments merged · 1 of 13 acceptance checks**
 
@@ -39,17 +39,18 @@ Updated 2026-12-13 16:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 1 / 13 | 10.8 h so far · expected done Dec 16 03:10–Dec 20 22:52 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 3.9 h so far · expected done Dec 13 21:50–Feb 24 15:32 UTC |
+| 29 | Every picture shows its subject | building | 1 / 13 | 11.1 h so far · expected done Dec 16 04:48–Dec 21 03:11 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 4.1 h so far · expected done Dec 13 22:06–Feb 24 15:47 UTC |
 
 ## Phase 29 segments
 
-20 queued, 6 merging, 4 gate, 4 merged
+19 queued, 6 merging, 4 gate, 4 merged, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p29-join-per-level` | Walls join only with walls of a level they share | gate | claude-sonnet-a |
 | `p29-inspect-level-tab` | ui.inspect reports the plan level and the level tab | merging | mai-flash |
+| `p29-paint-texture-once` | A painted surface is not darkened twice; the backsplash has its own colour | working | tturbo-mac |
 | `p29-camera-height-keeps-level` | Dragging a camera's height moves its target with it | merging | bonsai-ws5 |
 | `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | gate | tturbo-mac2 |
 | `p29-contours-report` | The Contours tool says how many lines the plan draws | merging | claude-sonnet-b |
@@ -90,8 +91,8 @@ Updated 2026-12-13 16:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-d | sonnet | down | 192 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1833 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | agent | 175 |
+| mai-flash | mai-code-1.1-flash | agent | 176 |
 | mai-flash-b | mai-code-1.1-flash | gate | 124 |
-| mai-flash-esc | mai-code-1.1-flash | idle | 206 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1533 |
+| mai-flash-esc | mai-code-1.1-flash | agent | 206 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1534 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 969 |
