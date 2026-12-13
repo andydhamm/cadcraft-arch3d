@@ -521,10 +521,10 @@ mod tests {
     #[test]
     fn contours_tool_counts_the_lines() {
         let mut s = session([0.0, 2.0, 2.0, 0.0]);
+        let mark = s.log_mark();
         s.start("terrain.contours").unwrap();
         s.input(Input::Enter).unwrap();
 
-        let mark = s.log_mark();
         let logs = s.log_since(mark);
         let msg = logs.iter().find(|l| l.contains("contour")).cloned().unwrap_or_default();
 
@@ -538,10 +538,10 @@ mod tests {
     #[test]
     fn contours_tool_says_flat_ground_has_none() {
         let mut s = session([1.0; 4]);
+        let mark = s.log_mark();
         s.start("terrain.contours").unwrap();
         s.input(Input::Enter).unwrap();
 
-        let mark = s.log_mark();
         let logs = s.log_since(mark);
         let msg = logs.iter().find(|l| l.contains("contour")).cloned().unwrap_or_default();
 
