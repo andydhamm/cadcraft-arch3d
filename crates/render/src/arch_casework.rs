@@ -166,14 +166,33 @@ mod tests {
 
     #[test]
     fn backsplash_draws_in_plan() {
-        use cadcraft_doc::arch::Backsplash;
+        use cadcraft_doc::arch::{Backsplash, CabinetKind, Wall};
+        use cadcraft_geom::Vec2;
+
         let mut d = Drawing::default();
-        let bs = Backsplash { id: ArchId(1), level: 0, ..Default::default() };
+
+        // Wall along y=8
+        let wall = Wall { start: Vec2::new(0.0, 8.0), end: Vec2::new(10.0, 8.0), thickness: 0.15, ..Default::default() };
+        let wall_id = d.arch.push_wall(wall);
+
+        // Base cabinet on the wall
+        let mut c = cabinet_defaults(CabinetKind::Base);
+        let cid = ArchId(1);
+        c.id = cid;
+        c.wall = Some(wall_id);
+        c.offset = 2.0;
+        d.arch.cabinets.push(c);
+
+        // Backsplash for that cabinet
+        let bs = Backsplash { id: ArchId(2), level: 0, cabinets: vec![cid], ..Default::default() };
         let bsid = d.arch.push_backsplash(bs);
+
         let mut list = DisplayList::default();
         push_casework(&d, &mut list, false);
         let bs_prims: Vec<_> = list.prims.iter().filter(|p| p.handle == backsplash_handle(bsid)).collect();
         assert!(!bs_prims.is_empty(), "backsplash should produce plan primitives");
+
+        // Model without backsplash produces none
         let mut d2 = Drawing::default();
         let mut list2 = DisplayList::default();
         push_casework(&d2, &mut list2, false);
