@@ -205,12 +205,14 @@ impl Interactive for ContoursM {
             }
         }
 
-        // Execute the command to generate contours (side effect)
-        let _ = s.execute("terrain.contours", &json!({})).map_err(retry)?;
-
-        // Get the count from arch.inspect to ensure consistency with the plan drawing
-        let inspect = s.execute("arch.inspect", &json!({"terrain": true})).map_err(retry)?;
-        let count = inspect["terrain"]["contourLines"].as_u64().unwrap_or(0) as usize;
+        // Calculate the contour lines count directly to ensure consistency with the plan drawing
+        let arch = &s.doc()?.arch;
+        let (minor, major) =
+            arch.terrain.as_ref().map(|t| (t.contour_minor, t.contour_major)).ok_or_else(|| EngineError::Other(NO_TERRAIN.into()))?;
+        let surf = SiteSurface::new(arch).map_err(|e| EngineError::Other(e.0))?;
+        let mesh = site_mesh(&surf).map_err(|e| EngineError::Other(e.0))?;
+        let set = site_contours(&mesh, minor, major);
+        let count = set.minor.len() + set.major.len();
 
         // Get the interval used for the message
         let interval = labelled_interval(s).unwrap_or(current);
