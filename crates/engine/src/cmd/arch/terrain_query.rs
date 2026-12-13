@@ -204,18 +204,23 @@ impl Interactive for ContoursM {
                 set_interval(s, interval)?;
             }
         }
-        let reply = s.execute("terrain.contours", &json!({})).map_err(retry)?;
-        let every = metres(reply["major"]["interval"].as_f64().unwrap_or(current));
 
-        let minor_count = reply["minor"]["lines"].as_array().map_or(0, |l| l.len());
-        let major_count = reply["major"]["lines"].as_array().map_or(0, |l| l.len());
-        let total = minor_count + major_count;
+        // Execute the command to generate contours (side effect)
+        let _ = s.execute("terrain.contours", &json!({})).map_err(retry)?;
 
-        if total == 0 {
+        // Get the count from arch.inspect to ensure consistency with the plan drawing
+        let inspect = s.execute("arch.inspect", &json!({"terrain": true})).map_err(retry)?;
+        let count = inspect["terrain"]["contourLines"].as_u64().unwrap_or(0) as usize;
+
+        // Get the interval used for the message
+        let interval = labelled_interval(s).unwrap_or(current);
+        let every = metres(interval);
+
+        if count == 0 {
             s.echo("No contour lines: the ground is flat (set corner heights with Terrain, Elevation).".to_string());
         } else {
-            let noun = if total == 1 { "line" } else { "lines" };
-            s.echo(format!("{total} contour {noun} drawn every {every}."));
+            let noun = if count == 1 { "line" } else { "lines" };
+            s.echo(format!("{count} contour {noun} drawn every {every}."));
         }
         Ok(Step::Done)
     }
