@@ -213,7 +213,8 @@ mod tests {
         let dir = Light::DEFAULT.normalized().dir;
         let hip = |x: f64, y: f64| {
             let len = (x * x + y * y + 0.5 * 0.5).sqrt();
-            dir[0] * (x / len) + dir[1] * (y / len) + dir[2] * (0.5 / len)
+            let n = [x / len, y / len, 0.5 / len];
+            dir[0] as f64 * n[0] + dir[1] as f64 * n[1] + dir[2] as f64 * n[2]
         };
         let a = hip(-0.6, -0.4);
         let b = hip(-0.4, -0.6);
@@ -227,7 +228,10 @@ mod tests {
     fn light_normalized_round_trips_and_survives_hostile_directions() {
         let once = Light { dir: [0.3, -0.5, 0.8], ambient: 0.0 }.normalized();
         let twice = Light { dir: once.dir, ambient: 0.0 }.normalized();
-        assert_eq!(once.dir, twice.dir);
+        // Normalising a unit vector again must not move it; `f32` rounding allows one ulp.
+        for i in 0..3 {
+            assert!((twice.dir[i] - once.dir[i]).abs() <= 1e-6, "{i}: {} {}", once.dir[i], twice.dir[i]);
+        }
         assert!(once.dir.iter().all(|c| c.is_finite()));
 
         let huge = Light { dir: [f32::MAX, -f32::MAX, f32::MAX], ambient: 0.0 }.normalized();
