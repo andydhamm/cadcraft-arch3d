@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-13 20:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 20:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 29 of 30: Every picture shows its subject — 4 of 34 segments merged · 1 of 13 acceptance checks**
+**Phase 29 of 30: Every picture shows its subject — 5 of 34 segments merged · 1 of 13 acceptance checks**
 
-16,706 workspace tests passing at the last merge · 1855 segments merged in all · 0 of 15 seats working
+16,708 workspace tests passing at the last merge · 1856 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -39,12 +39,12 @@ Updated 2026-12-13 20:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 1 / 13 | 14.8 h so far · expected done Dec 16 13:42–Dec 21 22:12 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 7.9 h so far · expected done Dec 20 16:08–Feb 08 11:52 UTC |
+| 29 | Every picture shows its subject | building | 1 / 13 | 15.0 h so far · expected done Dec 16 02:02–Dec 19 20:05 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 8.1 h so far · expected done Dec 20 21:35–Feb 10 07:17 UTC |
 
 ## Phase 29 segments
 
-19 queued, 10 merging, 4 merged, 1 gate
+19 queued, 9 merging, 5 merged, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -53,7 +53,6 @@ Updated 2026-12-13 20:15 UTC. This page and the card in the README are regenerat
 | `p29-paint-texture-once` | A painted surface is not darkened twice; the backsplash has its own colour | gate | tturbo-mac |
 | `p29-camera-height-keeps-level` | Dragging a camera's height moves its target with it | merging | bonsai-ws5 |
 | `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | merging | tturbo-mac2 |
-| `p29-contours-report` | The Contours tool says how many lines the plan draws | merging | claude-sonnet-b |
 | `p29-backsplash-in-plan` | The plan draws backsplashes | merging | mai-flash-esc |
 | `p29-railing-on-deck` | A railing drawn over a deck stands on the deck | merging | mai-flash |
 | `p29-look-exposure-auto` | Render Look tool: Exposure offers Auto and says which way the scale runs | merging | mai-flash-b |
@@ -64,6 +63,7 @@ Updated 2026-12-13 20:15 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 13 20:17 | `p29-contours-report` | merged | 16,708 pass | claude-sonnet-b |
 | Dec 13 19:55 | `harden-p23-workspaces` | merged | 16,706 pass | qwen4-ws1 |
 | Dec 13 19:09 | `p30-doc-material-spec` | merged | 16,699 pass | bonsai-ws5 |
 | Dec 13 15:37 | `p29-inspect-level-tab` | refused | 16,696 pass | claude-sonnet-b |
@@ -75,7 +75,6 @@ Updated 2026-12-13 20:15 UTC. This page and the card in the README are regenerat
 | Dec 13 02:27 | `harden-p28-guide-no-gaps` | merged | 16,690 pass | darwin-ws3 |
 | Dec 12 21:10 | `harden-p27-guide-step-keys` | merged | 16,683 pass | bonsai-a |
 | Dec 12 20:46 | `harden-p27-guide-shot-rules` | merged | 16,679 pass | bonsai-b |
-| Dec 12 19:43 | `p28-guide-no-gaps` | merged | 16,672 pass | claude-sonnet-d |
 
 ## Seats active in the last hour
 
@@ -89,7 +88,7 @@ Updated 2026-12-13 20:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 254 |
 | claude-sonnet-c | sonnet | idle | 179 |
 | claude-sonnet-d | sonnet | idle | 196 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1835 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1836 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 176 |
 | mai-flash-b | mai-code-1.1-flash | idle | 125 |
