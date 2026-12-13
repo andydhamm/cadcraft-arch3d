@@ -30,7 +30,7 @@ fn library_package_tool_tests_pass() {
             return;
         }
     };
-    let out = Command::new("python3").args(["-m", "unittest", "tools/library/test_package.py"]).current_dir(&root).output();
+    let out = Command::new("python3").arg("tools/library/test_package.py").current_dir(&root).output();
     let out = match out {
         Ok(o) => o,
         Err(e) => panic!("running python3 failed: {e}"),
