@@ -112,6 +112,42 @@ pub(crate) fn apply_plan_view(d: &mut Drawing, v: &PlanView) -> ApplyReport {
     r
 }
 
+/// Make active the open plan view pinned to `level`, opening a saved one pinned there when none
+/// is open, or creating one named after the level (made unique when the name is taken). Returns
+/// the name of the active view. Pure on the drawing, so the caller's command is one undo step.
+pub(crate) fn activate_view_for_level(doc: &mut Drawing, level: u32) -> Result<String> {
+    let Some(level_name) = doc.arch.levels.get(level as usize).map(|l| l.name.clone()) else {
+        return Err(bad("level.show", format!("no level index {level}")));
+    };
+    let pinned = |v: &PlanView| v.level == Some(level) && v.kind == PlanKind::Floor;
+    let open = doc.arch.open_plan_views.iter().find_map(|n| doc.arch.plan_view(n).filter(|v| pinned(v)).cloned());
+    let existing = open.or_else(|| doc.arch.plan_views.iter().find(|v| pinned(v)).cloned());
+    let view = match existing {
+        Some(v) => v,
+        None => {
+            if doc.arch.plan_views.len() >= MAX_PLAN_VIEWS {
+                return Err(bad("level.show", format!("a drawing holds at most {MAX_PLAN_VIEWS} plan views")));
+            }
+            let mut view = doc.arch.plan_view("Working").cloned().unwrap_or_default();
+            let base = level_name.trim().to_string();
+            let mut name = base.clone();
+            let mut n = 2usize;
+            while doc.arch.plan_views.iter().any(|v| same_name(&v.name, &name)) {
+                name = format!("{base} ({n})");
+                n += 1;
+            }
+            view.name = name;
+            view.level = Some(level);
+            view.kind = PlanKind::Floor;
+            check("level.show", &view, doc)?;
+            doc.arch.plan_views.push(view.clone());
+            view
+        }
+    };
+    apply_plan_view(doc, &view);
+    Ok(view.name)
+}
+
 /// Show `v`'s zoom, when it has one, as a named view's model branch restores its area.
 fn apply_zoom(s: &mut Session, v: &PlanView) -> Result<()> {
     let Some(z) = v.zoom else { return Ok(()) };
@@ -856,10 +892,47 @@ mod tests {
         s.execute("planview.open", &json!({ "name": "Upper View" })).unwrap();
         let d = s.doc().unwrap();
         assert_eq!(d.arch.plan_level, Some(1));
-        s.execute("level.show", &json!({ "level": 0 })).unwrap();
+        s.execute("level.show", &json!({ "level": 0, "keepView": true })).unwrap();
         let d = s.doc().unwrap();
         assert_eq!(d.arch.plan_level, Some(0));
         assert_eq!(d.arch.active_plan_view.as_deref(), Some("Upper View"), "the view must stay active");
+    }
+
+    fn two_level_session() -> Session {
+        let mut s = session_with_house();
+        s.execute("level", &json!({ "name": "Level 2", "elevation": 2.7 })).unwrap();
+        s.execute("planview", &json!({ "name": "Level 1", "level": 0 })).unwrap();
+        s
+    }
+
+    #[test]
+    fn level_show_activates_the_shown_levels_plan_view() {
+        let mut s = two_level_session();
+        let undo_before = s.state().unwrap().undo.len();
+        let r = s.execute("level.show", &json!({ "level": 1 })).unwrap();
+        assert_eq!(s.state().unwrap().undo.len(), undo_before + 1);
+        assert_eq!(r["planView"], "Level 2");
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.active_plan_view.as_deref(), Some("Level 2"));
+        assert_eq!(d.arch.plan_view("Level 2").unwrap().level, Some(1));
+        let count = d.arch.plan_views.len();
+        let r = s.execute("level.show", &json!({ "level": 0 })).unwrap();
+        assert_eq!(r["planView"], "Level 1");
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.active_plan_view.as_deref(), Some("Level 1"));
+        assert_eq!(d.arch.plan_views.len(), count, "no third view is created");
+    }
+
+    #[test]
+    fn level_show_keep_view_leaves_the_active_view() {
+        let mut s = two_level_session();
+        let count = s.doc().unwrap().arch.plan_views.len();
+        let r = s.execute("level.show", &json!({ "level": 1, "keepView": true })).unwrap();
+        assert_eq!(r["planView"], "Level 1");
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.plan_level, Some(1));
+        assert_eq!(d.arch.active_plan_view.as_deref(), Some("Level 1"));
+        assert_eq!(d.arch.plan_views.len(), count);
     }
 
     #[test]
