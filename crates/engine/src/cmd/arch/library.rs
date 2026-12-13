@@ -337,6 +337,16 @@ mod tests {
     }
 
     #[test]
+    fn library_place_still_places_a_chair() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        let r = s.execute("library.place", &json!({"item": "chair-dining-2", "at": [0.0, 0.0]}));
+        assert!(r.is_ok(), "{r:?}");
+        let item = run(&mut s, "library.item", json!({"id": "chair-dining-2"}));
+        assert!(item.to_string().contains("\"redistributable\":true"), "{item}");
+    }
+
+    #[test]
     fn library_lists_nine_categories_with_icons() {
         let dir = TempDir::new("library-cats");
         let mut s = session(&dir);
