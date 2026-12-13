@@ -1,6 +1,6 @@
 //! Fixture shadow maps (phase 10): one `Depth32Float` 2D-array texture, one layer per spot light
 //! and six per point light (a cube, faces in `lights::cube_face` order), each layer
-//! `size`² texels. Read with `textureLoad` like the sun map (WebGL2-safe).
+//! `size`² texels. Read with a comparison sampler like the sun map (WebGL2-safe).
 //!
 //! A light's maps are cached under its fixture id with [`light_key`] and the scene's
 //! [`occluder_key`]: [`ShadowAtlas::update`] renders a light's maps again only when one of the
@@ -8,7 +8,7 @@
 //! fixture shadows ([`casts_fixture_shadow`], `Draw::casts_shadow`), so moving one fixture
 //! re-renders that fixture's maps only, and a camera move renders none.
 //!
-//! Filled here: [`ShadowAtlas::new`] (a 1×1×1 placeholder), the accessors. Stubs filled by
+//! Filled here: [`ShadowAtlas::new`] (a 1×1×2 placeholder), the accessors. Stubs filled by
 //! `p10-r3d-shadow-atlas`: [`ShadowAtlas::update`], [`light_key`], [`occluder_key`].
 
 use crate::lights::{MAX_SHADOW_LAYERS, SHADOW_NEAR, ShadowSlot, cube_face_view_proj, spot_view_proj};
@@ -45,7 +45,7 @@ pub struct ShadowAtlas {
 
 impl ShadowAtlas {
     /// An empty atlas whose layers will be `size`² texels (clamped to 1..=the device's 2D limit).
-    /// It holds a 1×1×1 placeholder until [`ShadowAtlas::update`] needs layers.
+    /// It holds a 1×1×2 placeholder until [`ShadowAtlas::update`] needs layers.
     pub fn new(device: &wgpu::Device, size: u32) -> Self {
         let size = size.clamp(1, device.limits().max_texture_dimension_2d.max(1));
         let (texture, view) = Self::create(device, 1, 1);
@@ -59,11 +59,19 @@ impl ShadowAtlas {
         self.clip = clip;
     }
 
-    /// A `side`² × `layers` depth array and its `D2Array` view.
+    /// The layer count of a texture that holds `layers` layers: at least 2 and never a multiple of 6,
+    /// because wgpu-hal's GLES backend takes a 2D array whose count is 1 or a multiple of 6 for a
+    /// cube or a plain 2D texture, which a comparison sampler cannot read as an array on WebGL2.
+    pub(crate) fn texture_layers(layers: u32) -> u32 {
+        let n = layers.max(2);
+        if n % 6 == 0 { n + 1 } else { n }
+    }
+
+    /// A `side`² depth array of [`ShadowAtlas::texture_layers`]`(layers)` layers and its `D2Array` view.
     pub(crate) fn create(device: &wgpu::Device, side: u32, layers: u32) -> (wgpu::Texture, wgpu::TextureView) {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("render3d fixture shadow atlas"),
-            size: wgpu::Extent3d { width: side.max(1), height: side.max(1), depth_or_array_layers: layers.max(1) },
+            size: wgpu::Extent3d { width: side.max(1), height: side.max(1), depth_or_array_layers: Self::texture_layers(layers) },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -146,7 +154,7 @@ impl ShadowAtlas {
             let (texture, view) = Self::create(device, self.size, total);
             self.texture = texture;
             self.view = view;
-            self.capacity = total;
+            self.capacity = Self::texture_layers(total);
             full = true;
         }
         self.occluders = occluders;
