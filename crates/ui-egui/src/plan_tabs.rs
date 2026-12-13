@@ -98,6 +98,38 @@ pub(crate) fn commit_rename(app: &mut CadApp) {
     }
 }
 
+/// One tab as drawn this frame, kept for `ui.inspect`.
+#[derive(Clone, Debug)]
+struct DrawnTab {
+    /// The view's full name (never the elided text).
+    name: String,
+    active: bool,
+    /// The level the view is pinned to.
+    level: Option<u32>,
+    /// `[x, y, w, h]` of the tab.
+    rect: [f32; 4],
+}
+
+/// Where the tabs drawn this frame are kept in the context.
+fn tabs_key() -> egui::Id {
+    egui::Id::new("cadcraft-plan-tabs-drawn")
+}
+
+/// The plan strip's part of `ui.inspect`'s `workspaceView`: `planLevel` (the level the plan shows),
+/// `planTabs` (one entry per tab drawn this frame) and `levelTab` (the active entry, null when no
+/// strip is drawn).
+pub fn inspect(app: &CadApp, ctx: &egui::Context) -> Value {
+    let tabs: Vec<DrawnTab> = ctx.data(|data| data.get_temp(tabs_key())).unwrap_or_default();
+    let plan_level = app.session.doc().ok().map(|d| d.arch.plan_level.unwrap_or(0));
+    let entry = |t: &DrawnTab| json!({ "name": t.name, "active": t.active, "level": t.level, "rect": t.rect });
+    let level_tab = tabs.iter().find(|t| t.active).map(|t| json!({ "text": t.name, "level": t.level, "rect": t.rect }));
+    json!({
+        "planLevel": plan_level,
+        "planTabs": tabs.iter().map(entry).collect::<Vec<_>>(),
+        "levelTab": level_tab,
+    })
+}
+
 /// What the strip's widgets asked for this frame.
 enum Pick {
     Open(String),
@@ -109,7 +141,10 @@ enum Pick {
 /// false.
 pub fn plan_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
     if !strip_visible(app) {
-        ui.ctx().data_mut(|data| data.remove::<[f32; 4]>(egui::Id::new("cadcraft-plan-tabs-rect")));
+        ui.ctx().data_mut(|data| {
+            data.remove::<[f32; 4]>(egui::Id::new("cadcraft-plan-tabs-rect"));
+            data.remove::<Vec<DrawnTab>>(tabs_key());
+        });
         app.ui.plan_rename = None;
         return;
     }
@@ -123,6 +158,9 @@ pub fn plan_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
         .doc()
         .map(|d| d.arch.plan_views.iter().filter(|v| !open.iter().any(|o| o.eq_ignore_ascii_case(&v.name))).map(|v| v.name.clone()).collect())
         .unwrap_or_default();
+    let levels: Vec<Option<u32>> =
+        app.session.doc().map(|d| open.iter().map(|n| d.arch.plan_view(n).and_then(|v| v.level)).collect()).unwrap_or_default();
+    let mut drawn: Vec<DrawnTab> = Vec::new();
     let mut picks: Vec<Pick> = Vec::new();
     egui::Panel::top("cc_plan_tabs").exact_size(STRIP_HEIGHT).frame(egui::Frame::NONE.fill(t.chrome_dark)).show(ui, |ui| {
         let r = ui.max_rect();
@@ -136,6 +174,12 @@ pub fn plan_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
             let id = ui.scope_id().with(("plan_tab", i));
             let tr = Rect::from_min_size(pos2(x, r.top()), vec2(width, r.height()));
             let resp = ui.interact(tr, id, Sense::click());
+            drawn.push(DrawnTab {
+                name: name.clone(),
+                active: is_active,
+                level: levels.get(i).copied().flatten(),
+                rect: [tr.left(), tr.top(), tr.width(), tr.height()],
+            });
             let hovered = ui.rect_contains_pointer(tr);
             let fill = if is_active {
                 t.tab_active
@@ -189,6 +233,7 @@ pub fn plan_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
         });
         presp.on_hover_text(crate::tl!("Plan View Tabs"));
     });
+    ui.ctx().data_mut(|data| data.insert_temp(tabs_key(), drawn));
     for pick in picks {
         match pick {
             Pick::Open(name) => plan_action(app, "open", &name),
