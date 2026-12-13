@@ -308,6 +308,10 @@ pub struct MaterialDef {
     pub ext: MaterialExt,
     /// Emitted light in nits (white); 0 = not emissive.
     pub emission: f32,
+    /// The texture's mean colour (linear RGBA) for consumers that need one flat colour; `[1; 4]`
+    /// when untextured. A textured material keeps `base_color` white so the texture is not
+    /// applied twice.
+    pub mean_color: [f32; 4],
 }
 
 impl Default for MaterialDef {
@@ -324,6 +328,7 @@ impl Default for MaterialDef {
             tint: None,
             ext: MaterialExt::default(),
             emission: 0.0,
+            mean_color: [1.0; 4],
         }
     }
 }

@@ -421,7 +421,11 @@ fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
                     "baseColorFactor": if is_roof {
                         [ROOF_ALBEDO[0], ROOF_ALBEDO[1], ROOF_ALBEDO[2], 1.0]
                     } else if let Some(d) = def {
-                        [d.base_color[0] as f64, d.base_color[1] as f64, d.base_color[2] as f64, d.base_color[3] as f64]
+                        // A textured material's image may not be written below; its flat mean
+                        // colour then stands in (a textured one overwrites this with the white
+                        // base factor and the image).
+                        let m = if d.texture.is_some() { d.mean_color } else { [1.0; 4] };
+                        [(d.base_color[0] * m[0]) as f64, (d.base_color[1] * m[1]) as f64, (d.base_color[2] * m[2]) as f64, d.base_color[3] as f64]
                     } else {
                         [
                             rgb.0 as f64 / 255.0,
