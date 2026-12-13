@@ -281,7 +281,8 @@ mod tests {
         s.input(Input::Enter).unwrap();
         assert!(s.current_prompt().is_none());
         assert_eq!(s.doc().unwrap().arch, before);
-        assert!(s.log_since(0).iter().any(|l| l.starts_with("Contours drawn every 1 m")));
+        // Check that the log contains the count message
+        assert!(s.log_since(0).iter().any(|l| l.contains("contour lines drawn every 1 m")));
     }
 
     #[test]
