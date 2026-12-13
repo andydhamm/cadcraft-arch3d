@@ -244,9 +244,9 @@ enum Ask {
 /// the `terrain` command.
 #[derive(Default)]
 struct TerrainM {
-    points: Vec<Vec2>,
+    points: Vec<Vec3>,
     margin: Option<f64>,
-    elevation: Option<f64>,
+    elevation: f64,
     asking: Option<Ask>,
 }
 
@@ -277,11 +277,18 @@ impl TerrainM {
         } else if self.points.len() < 3 {
             return Err(EngineError::Other("A perimeter needs at least three points.".into()));
         } else {
-            self.points.clone()
+            self.points.iter().map(|p| p.xy()).collect()
         };
         let mut params = json!({"boundary": ring.iter().map(|p| json!([p.x, p.y])).collect::<Vec<_>>()});
-        if let Some(z) = self.elevation {
-            params["elevation"] = json!(z);
+        if self.points.is_empty() {
+            params["elevation"] = json!(self.elevation);
+        } else {
+            let all_same = self.points.iter().all(|p| (p.z - self.points[0].z).abs() < 1e-12);
+            if all_same {
+                params["elevation"] = json!(self.points[0].z);
+            } else {
+                params["points"] = json!(self.points.iter().map(|p| json!([p.x, p.y, p.z])).collect::<Vec<_>>());
+            }
         }
         s.execute("terrain", &params).map_err(retry)?;
         Ok(Step::Done)
@@ -292,16 +299,16 @@ impl TerrainM {
             return Ok(Step::Continue);
         }
         let reach = s.pixel_size() * s.settings.pickbox.max(1.0) * 1.5;
-        if self.points.len() >= 3 && self.points.first().is_some_and(|first| first.dist(p) <= reach) {
+        if self.points.len() >= 3 && self.points.first().is_some_and(|first| first.xy().dist(p) <= reach) {
             return self.finish(s);
         }
-        if self.points.last().is_some_and(|last| last.dist(p) <= 1e-9) {
+        if self.points.last().is_some_and(|last| last.xy().dist(p) <= 1e-9) {
             return Ok(Step::Continue);
         }
         if self.points.len() >= cadcraft_doc::arch::MAX_RING_POINTS {
             return Err(EngineError::Other("The perimeter can take no more points: press Enter to finish.".into()));
         }
-        self.points.push(p);
+        self.points.push(Vec3::new(p.x, p.y, self.elevation));
         Ok(Step::Continue)
     }
 
@@ -313,7 +320,7 @@ impl TerrainM {
                 None => return Err(EngineError::Other(format!("Enter a margin from 0 to {MAX_MARGIN} metres."))),
             },
             Ask::Elevation => match v {
-                Some(z) => self.elevation = Some(z),
+                Some(z) => self.elevation = z,
                 None => return Err(EngineError::Other("Enter an elevation in metres.".into())),
             },
         }
@@ -334,17 +341,17 @@ impl Interactive for TerrainM {
                     .default(format!("{}", self.margin.unwrap_or(DEFAULT_MARGIN)));
             }
             Some(Ask::Elevation) => {
-                let current = self.elevation.or_else(|| s.doc().ok()?.arch.terrain.as_ref().map(|t| t.default_elevation));
-                return Prompt::new("Specify terrain elevation in metres", Accept::NUMBER).default(format!("{}", current.unwrap_or(0.0)));
+                return Prompt::new("Elevation of the next corners", Accept::NUMBER).default(format!("{}", self.elevation));
             }
             None => {}
         }
         match self.points.last() {
             None => Prompt::new("Specify first perimeter point, or press Enter for flat terrain around the building", Accept::POINT)
-                .kw(&["Margin", "Elevation"]),
+                .kw(&["Margin", "Elevation"])
+                .default(format!("{}", self.elevation)),
             Some(last) => {
                 let keywords: &[&str] = if self.points.len() >= 3 { &["Close", "Undo", "Elevation"] } else { &["Undo", "Elevation"] };
-                Prompt::new("Specify next perimeter point", Accept::POINT).kw(keywords).base(*last)
+                Prompt::new("Specify next perimeter point", Accept::POINT).kw(keywords).base(*last).default(format!("{}", self.elevation))
             }
         }
     }
@@ -389,7 +396,7 @@ impl Interactive for TerrainM {
             let Some(ring) = building_perimeter(s, self.margin.unwrap_or(DEFAULT_MARGIN)) else { return Vec::new() };
             ring
         } else {
-            let mut ring = self.points.clone();
+            let mut ring: Vec<Vec2> = self.points.iter().map(|p| p.xy()).collect();
             ring.push(cursor);
             ring
         };
@@ -852,6 +859,47 @@ mod tests {
         assert_eq!(r["terrain"], "t0");
         let t = s.doc().unwrap().arch.terrain.as_ref().unwrap();
         assert_eq!(t.boundary.len(), n);
+    }
+
+    #[test]
+    fn terrain_tool_elevation_applies_to_later_corners() {
+        let mut s = Session::new();
+        s.start("terrain").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Elevation".into())).unwrap();
+        s.input(Input::Text("3".into())).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 10.0))).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 10.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        let t = s.doc().unwrap().arch.terrain.as_ref().unwrap();
+        assert_eq!(t.boundary.len(), 4);
+        assert_eq!(t.points.len(), 4);
+        assert!((t.points[0].z - 0.0).abs() < 1e-9);
+        assert!((t.points[1].z - 0.0).abs() < 1e-9);
+        assert!((t.points[2].z - 3.0).abs() < 1e-9);
+        assert!((t.points[3].z - 3.0).abs() < 1e-9);
+        let tin = cadcraft_arch::terrain::original_tin(t).unwrap();
+        let range = tin.elevation_range().unwrap();
+        assert!((range.0 - 0.0).abs() < 1e-9);
+        assert!((range.1 - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn terrain_tool_flat_ground_is_unchanged() {
+        let mut s = Session::new();
+        s.start("terrain").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 10.0))).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 10.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        let t = s.doc().unwrap().arch.terrain.as_ref().unwrap();
+        assert_eq!(t.boundary.len(), 4);
+        assert!(t.points.is_empty());
+        assert!((t.default_elevation - 0.0).abs() < 1e-9);
     }
 
     #[test]
