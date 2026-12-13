@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-13 20:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 21:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 29 of 30: Every picture shows its subject — 5 of 34 segments merged · 1 of 13 acceptance checks**
+**Phase 29 of 30: Every picture shows its subject — 6 of 34 segments merged · 1 of 13 acceptance checks**
 
-16,708 workspace tests passing at the last merge · 1856 segments merged in all · 0 of 15 seats working
+16,709 workspace tests passing at the last merge · 1857 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -39,19 +39,18 @@ Updated 2026-12-13 20:45 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 1 / 13 | 15.3 h so far · expected done Dec 16 02:17–Dec 19 20:20 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 8.4 h so far · expected done Dec 21 03:09–Feb 12 03:30 UTC |
+| 29 | Every picture shows its subject | building | 1 / 13 | 15.6 h so far · expected done Dec 15 17:48–Dec 18 13:33 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 8.6 h so far · expected done Dec 21 08:33–Feb 13 22:32 UTC |
 
 ## Phase 29 segments
 
-19 queued, 10 merging, 5 merged
+19 queued, 9 merging, 6 merged
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p29-join-per-level` | Walls join only with walls of a level they share | merging | claude-sonnet-a |
 | `p29-inspect-level-tab` | ui.inspect reports the plan level and the level tab | merging | mai-flash |
 | `p29-paint-texture-once` | A painted surface is not darkened twice; the backsplash has its own colour | merging | tturbo-mac |
-| `p29-camera-height-keeps-level` | Dragging a camera's height moves its target with it | merging | bonsai-ws5 |
 | `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | merging | tturbo-mac2 |
 | `p29-backsplash-in-plan` | The plan draws backsplashes | merging | mai-flash-esc |
 | `p29-railing-on-deck` | A railing drawn over a deck stands on the deck | merging | mai-flash |
@@ -63,6 +62,7 @@ Updated 2026-12-13 20:45 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 13 20:51 | `p29-camera-height-keeps-level` | merged | 16,709 pass | bonsai-ws5 |
 | Dec 13 20:17 | `p29-contours-report` | merged | 16,708 pass | claude-sonnet-b |
 | Dec 13 19:55 | `harden-p23-workspaces` | merged | 16,706 pass | qwen4-ws1 |
 | Dec 13 19:09 | `p30-doc-material-spec` | merged | 16,699 pass | bonsai-ws5 |
@@ -74,7 +74,6 @@ Updated 2026-12-13 20:45 UTC. This page and the card in the README are regenerat
 | Dec 13 12:22 | `p29-default-sun-angle` | merged | 16,691 pass | mai-flash |
 | Dec 13 02:27 | `harden-p28-guide-no-gaps` | merged | 16,690 pass | darwin-ws3 |
 | Dec 12 21:10 | `harden-p27-guide-step-keys` | merged | 16,683 pass | bonsai-a |
-| Dec 12 20:46 | `harden-p27-guide-shot-rules` | merged | 16,679 pass | bonsai-b |
 
 ## Seats active in the last hour
 
@@ -94,4 +93,4 @@ Updated 2026-12-13 20:45 UTC. This page and the card in the README are regenerat
 | mai-flash-b | mai-code-1.1-flash | idle | 125 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 207 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1535 |
-| tturbo-mac2 | tturbo-ultraheretic | idle | 970 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 970 |
