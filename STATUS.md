@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-13 22:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 22:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 29 of 30: Every picture shows its subject — 7 of 34 segments merged · 1 of 13 acceptance checks**
+**Phase 29 of 30: Every picture shows its subject — 8 of 34 segments merged · 1 of 13 acceptance checks**
 
-16,743 workspace tests passing at the last merge · 1863 segments merged in all · 0 of 15 seats working · PAUSED
+16,747 workspace tests passing at the last merge · 1864 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -39,12 +39,12 @@ Updated 2026-12-13 22:00 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 1 / 13 | 16.6 h so far · expected done Dec 15 11:02–Dec 17 20:20 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 9.6 h so far · expected done Dec 19 18:23–Jan 06 19:25 UTC |
+| 29 | Every picture shows its subject | building | 1 / 13 | 16.8 h so far · expected done Dec 15 05:27–Dec 17 06:55 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 9.9 h so far · expected done Dec 19 22:15–Jan 07 10:28 UTC |
 
 ## Phase 29 segments
 
-17 queued, 8 merging, 7 merged, 1 working, 1 gate
+17 queued, 8 merging, 8 merged, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -53,16 +53,16 @@ Updated 2026-12-13 22:00 UTC. This page and the card in the README are regenerat
 | `p29-paint-texture-once` | A painted surface is not darkened twice; the backsplash has its own colour | merging | tturbo-mac |
 | `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | merging | tturbo-mac2 |
 | `p29-backsplash-in-plan` | The plan draws backsplashes | merging | mai-flash-esc |
-| `p29-railing-on-deck` | A railing drawn over a deck stands on the deck | merging | mai-flash |
 | `p29-look-exposure-auto` | Render Look tool: Exposure offers Auto and says which way the scale runs | merging | mai-flash-b |
-| `p29-webgl2-shadow-compare` | Shadow lookups use a comparison sampler so the lit pipelines run on WebGL2 | working | claude-sonnet-d |
+| `p29-webgl2-shadow-compare` | Shadow lookups use a comparison sampler so the lit pipelines run on WebGL2 | gate | claude-sonnet-d |
 | `p29-desktop-start` | The desktop app opens Home Design on its start page | merging | bonsai-ws5 |
-| `p29-view3d-blank` | Control view3d.blank: draw the 3D frame without the scene's meshes | gate | claude-sonnet-b |
+| `p29-view3d-blank` | Control view3d.blank: draw the 3D frame without the scene's meshes | merging | claude-sonnet-b |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 13 22:05 | `p29-railing-on-deck` | merged | 16,747 pass | mai-flash |
 | Dec 13 21:23 | `p29-shader-registry` | merged | 16,743 pass, 1 fail | darwin-ws3 |
 | Dec 13 21:23 | `p30-doc-electrical-plates` | merged | 16,743 pass, 1 fail | mai-flash |
 | Dec 13 21:23 | `harden-p29-plan-without-viewcube` | merged | 16,743 pass, 1 fail | darwin-ws3 |
@@ -74,7 +74,6 @@ Updated 2026-12-13 22:00 UTC. This page and the card in the README are regenerat
 | Dec 13 19:55 | `harden-p23-workspaces` | merged | 16,706 pass | qwen4-ws1 |
 | Dec 13 19:09 | `p30-doc-material-spec` | merged | 16,699 pass | bonsai-ws5 |
 | Dec 13 15:37 | `p29-inspect-level-tab` | refused | 16,696 pass | claude-sonnet-b |
-| Dec 13 14:29 | `p29-desktop-start` | refused | 16,697 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
@@ -84,14 +83,14 @@ Updated 2026-12-13 22:00 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | agent | 247 |
-| claude-sonnet-b | sonnet | gate | 254 |
+| claude-sonnet-a | sonnet | gate | 247 |
+| claude-sonnet-b | sonnet | idle | 255 |
 | claude-sonnet-c | sonnet | idle | 180 |
-| claude-sonnet-d | sonnet | agent | 196 |
+| claude-sonnet-d | sonnet | gate | 196 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1837 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 177 |
 | mai-flash-b | mai-code-1.1-flash | idle | 125 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 207 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1535 |
-| tturbo-mac2 | tturbo-ultraheretic | down | 971 |
+| tturbo-mac2 | tturbo-ultraheretic | idle | 971 |
