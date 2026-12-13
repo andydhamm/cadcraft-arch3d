@@ -305,7 +305,7 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
             if r.path.len() < 2 || !on_shown_level(d, r.level) || !r.path.iter().all(|p| p.is_finite()) {
                 continue;
             }
-            push_polyline_with_transparency(&mut list, railing_handle(r.id), &rail_ink, &r.path, transparency);
+            push_railing_symbol(&mut list, railing_handle(r.id), &rail_ink, &r.path, r.post_spacing, transparency);
         }
     }
 
@@ -458,6 +458,79 @@ pub(crate) fn push_polyline_with_transparency(list: &mut DisplayList, handle: Ha
         start,
         len: u32::try_from(pts.len()).unwrap_or(u32::MAX),
     });
+}
+
+/// Half the distance between the two plan lines of a railing, in metres.
+const RAIL_HALF_WIDTH: f64 = 0.05;
+/// Side of the square plan post, in metres.
+const RAIL_POST_SIDE: f64 = 0.1;
+/// Largest spacing between plan posts along a segment, in metres.
+const RAIL_MAX_POST_SPACING: f64 = 1.8;
+
+/// Draw a railing in plan: two parallel lines `RAIL_HALF_WIDTH` either side of `path` and a
+/// filled square post at every path vertex and at most every `post_spacing` (capped at
+/// [`RAIL_MAX_POST_SPACING`]) along each segment. Coincident points are skipped. Everything
+/// carries `handle`.
+fn push_railing_symbol(list: &mut DisplayList, handle: Handle, ink: &crate::Ink, path: &[Vec2], post_spacing: f64, transparency: u8) {
+    let mut pts: Vec<Vec2> = Vec::with_capacity(path.len());
+    for &p in path {
+        if pts.last().is_none_or(|q| (p - *q).len() > 1e-9) {
+            pts.push(p);
+        }
+    }
+    if pts.len() < 2 {
+        return;
+    }
+    // Unit left normal of each segment.
+    let normals: Vec<Vec2> = pts
+        .windows(2)
+        .map(|w| {
+            let d = w[1] - w[0];
+            let l = d.len();
+            Vec2::new(-d.y / l, d.x / l)
+        })
+        .collect();
+    let mut left = Vec::with_capacity(pts.len());
+    let mut right = Vec::with_capacity(pts.len());
+    for (i, &p) in pts.iter().enumerate() {
+        let off = match (i.checked_sub(1).and_then(|j| normals.get(j)), normals.get(i)) {
+            (Some(a), Some(b)) => {
+                let denom = 1.0 + a.x * b.x + a.y * b.y;
+                if denom > 0.2 { Vec2::new((a.x + b.x) / denom, (a.y + b.y) / denom) } else { *b }
+            }
+            (Some(n), None) | (None, Some(n)) => *n,
+            (None, None) => continue,
+        };
+        left.push(Vec2::new(p.x + off.x * RAIL_HALF_WIDTH, p.y + off.y * RAIL_HALF_WIDTH));
+        right.push(Vec2::new(p.x - off.x * RAIL_HALF_WIDTH, p.y - off.y * RAIL_HALF_WIDTH));
+    }
+    push_polyline_with_transparency(list, handle, ink, &left, transparency);
+    push_polyline_with_transparency(list, handle, ink, &right, transparency);
+
+    let spacing = if post_spacing.is_finite() && post_spacing > 0.0 { post_spacing.min(RAIL_MAX_POST_SPACING) } else { RAIL_MAX_POST_SPACING };
+    let mut posts: Vec<Vec2> = Vec::new();
+    for w in pts.windows(2) {
+        let len = (w[1] - w[0]).len();
+        // Capped so a huge segment cannot allocate without bound.
+        let n = ((len / spacing).ceil().max(1.0) as usize).min(10_000);
+        for k in 0..n {
+            let t = k as f64 / n as f64;
+            posts.push(Vec2::new(w[0].x + (w[1].x - w[0].x) * t, w[0].y + (w[1].y - w[0].y) * t));
+        }
+    }
+    if let Some(&last) = pts.last() {
+        posts.push(last);
+    }
+    let h = RAIL_POST_SIDE / 2.0;
+    for c in posts {
+        let q = [Vec2::new(c.x - h, c.y - h), Vec2::new(c.x + h, c.y - h), Vec2::new(c.x + h, c.y + h), Vec2::new(c.x - h, c.y + h)];
+        let start = u32::try_from(list.tris.len()).unwrap_or(u32::MAX);
+        for i in [0, 1, 2, 0, 2, 3] {
+            list.bounds.add(q[i]);
+            list.tris.push(q[i]);
+        }
+        list.prims.push(DPrim { handle, color: ink.rgb, aci7: ink.aci7, lw: 0.0, transparency, kind: Kind::Tris, start, len: 6 });
+    }
 }
 
 /// The transparency (percent, 0 = opaque) of `layer` in `d`. A missing layer contributes 0.
@@ -1177,8 +1250,7 @@ mod tests {
         let h = railing_handle(rid);
         let list = build_arch(&d, &Options::default(), false);
         let prims: Vec<&DPrim> = list.prims.iter().filter(|p| p.handle == h).collect();
-        assert_eq!(prims.len(), 1);
-        assert_eq!(prims[0].len, 3);
+        assert_eq!(prims.iter().filter(|p| p.kind == Kind::Polyline).count(), 2);
 
         d.ensure_layer("A-RAIL");
         if let Some(l) = d.layer_mut("A-RAIL") {
@@ -1753,8 +1825,28 @@ mod tests {
         let list = build_arch(&d, &Options::default(), false);
         let h = railing_handle(rid);
         let prims: Vec<&DPrim> = list.prims.iter().filter(|p| p.handle == h).collect();
-        assert_eq!(prims.len(), 1, "expected 1 railing prim");
-        assert_eq!(prims[0].len, 3, "railing should have 3 vertices (no dedup)");
+        let lines: Vec<&&DPrim> = prims.iter().filter(|p| p.kind == Kind::Polyline).collect();
+        assert_eq!(lines.len(), 2, "expected two railing lines");
+        assert!(lines.iter().all(|p| p.len == 2), "coincident point is skipped");
+        assert!(prims.iter().any(|p| p.kind == Kind::Tris), "posts are drawn");
+    }
+
+    /// A 4 m railing is two lines 0.1 m apart plus at least three post squares, all tagged.
+    #[test]
+    fn railing_plan_symbol_shows_posts() {
+        use cadcraft_doc::arch::Railing;
+        let mut d = Drawing::new_metric();
+        let rid = d.arch.push_railing(Railing { path: vec![Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0)], ..Railing::default() });
+        d.touch_arch();
+        let list = build_arch(&d, &Options::default(), false);
+        let h = railing_handle(rid);
+        let prims: Vec<&DPrim> = list.prims.iter().filter(|p| p.handle == h).collect();
+        let lines: Vec<&&DPrim> = prims.iter().filter(|p| p.kind == Kind::Polyline).collect();
+        assert_eq!(lines.len(), 2);
+        let ys: Vec<f64> = lines.iter().map(|p| list.verts[p.start as usize].y).collect();
+        assert!(((ys[0] - ys[1]).abs() - 0.1).abs() < 1e-9, "{ys:?}");
+        let posts = prims.iter().filter(|p| p.kind == Kind::Tris).count();
+        assert!(posts >= 3, "{posts} posts");
     }
 
     /// Opening symbols (doors, windows) carry their layer's transparency.
