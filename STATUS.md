@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-13 17:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 17:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 4 of 34 segments merged · 1 of 13 acceptance checks**
 
@@ -39,16 +39,16 @@ Updated 2026-12-13 17:00 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 1 / 13 | 11.6 h so far · expected done Dec 16 08:00–Dec 21 11:42 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 4.6 h so far · expected done Dec 13 22:35–Feb 24 16:16 UTC |
+| 29 | Every picture shows its subject | building | 1 / 13 | 11.8 h so far · expected done Dec 16 09:37–Dec 21 16:01 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 4.9 h so far · expected done Dec 13 22:50–Feb 24 16:32 UTC |
 
 ## Phase 29 segments
 
-19 queued, 8 merging, 4 merged, 3 gate
+19 queued, 9 merging, 4 merged, 2 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p29-join-per-level` | Walls join only with walls of a level they share | gate | claude-sonnet-a |
+| `p29-join-per-level` | Walls join only with walls of a level they share | merging | claude-sonnet-a |
 | `p29-inspect-level-tab` | ui.inspect reports the plan level and the level tab | merging | mai-flash |
 | `p29-paint-texture-once` | A painted surface is not darkened twice; the backsplash has its own colour | gate | tturbo-mac |
 | `p29-camera-height-keeps-level` | Dragging a camera's height moves its target with it | merging | bonsai-ws5 |
@@ -85,7 +85,7 @@ Updated 2026-12-13 17:00 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | gate | 246 |
+| claude-sonnet-a | sonnet | idle | 247 |
 | claude-sonnet-b | sonnet | idle | 254 |
 | claude-sonnet-c | sonnet | gate | 177 |
 | claude-sonnet-d | sonnet | idle | 194 |
