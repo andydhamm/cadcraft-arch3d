@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-13 02:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 02:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 29: Phase 29**
 
-16,683 workspace tests passing at the last merge · 1848 segments merged in all · 0 of 15 seats working
+16,690 workspace tests passing at the last merge · 1849 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -39,7 +39,7 @@ Updated 2026-12-13 02:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Phase 29 | pending | — |  · expected done Dec 13 05:44–Jan 27 22:43 UTC |
+| 29 | Phase 29 | pending | — |  · expected done Dec 13 05:59–Jan 27 22:58 UTC |
 
 ## Phase 29 segments
 
@@ -50,6 +50,7 @@ none yet
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 13 02:27 | `harden-p28-guide-no-gaps` | merged | 16,690 pass | darwin-ws3 |
 | Dec 12 21:10 | `harden-p27-guide-step-keys` | merged | 16,683 pass | bonsai-a |
 | Dec 12 20:46 | `harden-p27-guide-shot-rules` | merged | 16,679 pass | bonsai-b |
 | Dec 12 19:43 | `p28-guide-no-gaps` | merged | 16,672 pass | claude-sonnet-d |
@@ -61,14 +62,13 @@ none yet
 | Dec 12 17:25 | `harden-p27-driver-in-and-scroll-to` | merged | 16,620 pass | darwin-ws3 |
 | Dec 12 16:30 | `p28-guide-14-furniture` | merged | 16,587 pass | claude-sonnet-b |
 | Dec 12 16:10 | `harden-p27-see-plan-form` | merged | 16,585 pass | darwin-ws3 |
-| Dec 12 15:53 | `harden-p28-guide-03-doors` | merged | 16,579 pass | tturbo-mac2 |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | idle | 1744 |
-| bonsai-b | bonsai2-27b | idle | 1656 |
+| bonsai-b | bonsai2-27b | agent | 1656 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 246 |
