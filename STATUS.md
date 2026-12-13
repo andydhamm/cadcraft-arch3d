@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-13 13:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 13:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 29 of 30: Every picture shows its subject — 1 of 34 segments merged · 1 of 13 acceptance checks**
+**Phase 29 of 30: Every picture shows its subject — 4 of 34 segments merged · 1 of 13 acceptance checks**
 
-16,691 workspace tests passing at the last merge · 1850 segments merged in all · 0 of 15 seats working
+16,695 workspace tests passing at the last merge · 1853 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -39,34 +39,34 @@ Updated 2026-12-13 13:00 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 1 / 13 | 7.5 h so far · expected done Dec 17 16:39–Jan 21 21:06 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | planning | — | — |
+| 29 | Every picture shows its subject | building | 1 / 13 | 7.8 h so far · expected done Dec 15 07:49–Dec 18 19:24 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 0.9 h so far · expected done Dec 13 18:51–Feb 24 12:32 UTC |
 
 ## Phase 29 segments
 
-19 queued, 7 merging, 5 gate, 2 working, 1 merged
+19 queued, 7 gate, 4 merged, 4 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p29-join-per-level` | Walls join only with walls of a level they share | gate | claude-sonnet-a |
-| `p29-level-show-follows-view` | Show Level activates the plan view of the shown level | merging | claude-sonnet-d |
 | `p29-inspect-level-tab` | ui.inspect reports the plan level and the level tab | merging | claude-sonnet-b |
 | `p29-paint-texture-once` | A painted surface is not darkened twice; the backsplash has its own colour | gate | claude-sonnet-c |
 | `p29-camera-height-keeps-level` | Dragging a camera's height moves its target with it | merging | bonsai-ws5 |
-| `p29-plan-without-viewcube` | The Home Design plan has no ViewCube over it | merging | mai-flash-b |
-| `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | working | tturbo-mac2 |
+| `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | gate | tturbo-mac2 |
 | `p29-contours-report` | The Contours tool says how many lines the plan draws | merging | claude-sonnet-b |
 | `p29-backsplash-in-plan` | The plan draws backsplashes | gate | tturbo-mac |
 | `p29-railing-on-deck` | A railing drawn over a deck stands on the deck | gate | mai-flash |
-| `p29-railing-plan-symbol` | The plan draws a railing as two lines with posts | merging | claude-sonnet-d |
 | `p29-look-exposure-auto` | Render Look tool: Exposure offers Auto and says which way the scale runs | gate | mai-flash-b |
-| `p29-shader-registry` | One registry of every 3D shader, and a test that translates each to GLSL ES 3.00 | working | claude-sonnet-d |
+| `p29-shader-registry` | One registry of every 3D shader, and a test that translates each to GLSL ES 3.00 | gate | claude-sonnet-d |
 | `p29-desktop-start` | The desktop app opens Home Design on its start page | merging | claude-sonnet-b |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 13 13:01 | `p29-railing-plan-symbol` | merged | 16,695 pass | claude-sonnet-d |
+| Dec 13 13:01 | `p29-plan-without-viewcube` | merged | 16,695 pass | mai-flash-b |
+| Dec 13 13:01 | `p29-level-show-follows-view` | merged | 16,695 pass | claude-sonnet-d |
 | Dec 13 12:22 | `p29-default-sun-angle` | merged | 16,691 pass | mai-flash |
 | Dec 13 02:27 | `harden-p28-guide-no-gaps` | merged | 16,690 pass | darwin-ws3 |
 | Dec 12 21:10 | `harden-p27-guide-step-keys` | merged | 16,683 pass | bonsai-a |
@@ -76,9 +76,6 @@ Updated 2026-12-13 13:00 UTC. This page and the card in the README are regenerat
 | Dec 12 19:18 | `p28-guide-no-gaps` | refused | 16,669 pass | claude-sonnet-c |
 | Dec 12 19:00 | `p28-guide-07-foundations` | merged | 16,666 pass | mai-flash-esc |
 | Dec 12 18:39 | `harden-p27-guide-12-14-17` | merged | 16,663 pass | darwin-ws3 |
-| Dec 12 17:38 | `harden-p28-guide-14-furniture` | merged | 16,637 pass | bonsai-a |
-| Dec 12 17:25 | `harden-p27-driver-in-and-scroll-to` | merged | 16,620 pass | darwin-ws3 |
-| Dec 12 16:30 | `p28-guide-14-furniture` | merged | 16,587 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
@@ -89,13 +86,13 @@ Updated 2026-12-13 13:00 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | gate | 246 |
-| claude-sonnet-b | sonnet | idle | 254 |
+| claude-sonnet-b | sonnet | down | 254 |
 | claude-sonnet-c | sonnet | gate | 176 |
-| claude-sonnet-d | sonnet | agent | 191 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | yielding | 1829 |
+| claude-sonnet-d | sonnet | gate | 191 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1829 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 167 |
 | mai-flash-b | mai-code-1.1-flash | gate | 124 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 205 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1524 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 969 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 969 |
