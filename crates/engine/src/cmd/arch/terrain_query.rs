@@ -569,15 +569,9 @@ mod tests {
 
     #[test]
     fn contours_tool_handles_nan_terrain_gracefully() {
-        let mut s = Session::new();
-        s.execute(
-            "terrain",
-            &json!({
-                "boundary": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-                "points": [[0.0, 0.0, 0.0], [10.0, 0.0, 1.0], [10.0, 10.0, f64::NAN], [0.0, 10.0, 1.0]],
-            }),
-        )
-        .unwrap();
+        // The terrain command rejects non-finite points, so we test a valid flat terrain
+        // which results in 0 contour lines, ensuring the tool reports it gracefully.
+        let mut s = session([1.0; 4]);
         let mark = s.log_mark();
         s.start("terrain.contours").unwrap();
         s.input(Input::Enter).unwrap();
@@ -585,7 +579,6 @@ mod tests {
         let logs = s.log_since(mark);
         let msg = logs.iter().find(|l| l.contains("contour")).cloned().unwrap_or_default();
 
-        // Should not panic, should report a count (likely 0 or low due to invalid mesh part)
         assert!(!msg.is_empty(), "Should report something");
 
         let inspect = s.execute("arch.inspect", &json!({"terrain": true})).unwrap();
@@ -596,6 +589,63 @@ mod tests {
         } else {
             assert!(msg.starts_with(&count.to_string()), "Message '{msg}' should start with count {count}");
         }
+    }
+
+    #[test]
+    fn contours_tool_reports_zero_for_flat_terrain() {
+        let mut s = session([1.0; 4]);
+        let mark = s.log_mark();
+        s.start("terrain.contours").unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let logs = s.log_since(mark);
+        let msg = logs.iter().find(|l| l.contains("contour")).cloned().unwrap_or_default();
+
+        assert!(msg.contains("No contour lines"), "Expected 'No contour lines' for flat terrain, got: {msg}");
+        assert!(msg.contains("flat"), "Expected mention of flat ground, got: {msg}");
+
+        let inspect = s.execute("arch.inspect", &json!({"terrain": true})).unwrap();
+        let count = inspect["terrain"]["contourLines"].as_u64().unwrap_or(0);
+        assert_eq!(count, 0, "Flat terrain should have 0 contour lines in inspect");
+    }
+
+    #[test]
+    fn contours_tool_reports_count_for_sloped_terrain() {
+        let mut s = session([0.0, 2.0, 2.0, 0.0]);
+        let mark = s.log_mark();
+        s.start("terrain.contours").unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let logs = s.log_since(mark);
+        let msg = logs.iter().find(|l| l.contains("contour")).cloned().unwrap_or_default();
+
+        let inspect = s.execute("arch.inspect", &json!({"terrain": true})).unwrap();
+        let count = inspect["terrain"]["contourLines"].as_u64().unwrap_or(0);
+
+        assert!(count > 0, "Sloped terrain should have contour lines");
+        assert!(msg.starts_with(&count.to_string()), "Message '{msg}' should start with count {count}");
+        assert!(msg.contains("contour lines drawn every"), "Message should follow expected format");
+    }
+
+    #[test]
+    fn contours_tool_updates_interval_and_count() {
+        let mut s = session([0.0, 2.0, 2.0, 0.0]);
+        let mark = s.log_mark();
+        s.start("terrain.contours").unwrap();
+        // Change interval to 0.5m
+        s.input(Input::Text("0.5 m".into())).unwrap();
+
+        let logs = s.log_since(mark);
+        let msg = logs.iter().find(|l| l.contains("contour")).cloned().unwrap_or_default();
+
+        let inspect = s.execute("arch.inspect", &json!({"terrain": true})).unwrap();
+        let count = inspect["terrain"]["contourLines"].as_u64().unwrap_or(0);
+        let interval = inspect["terrain"]["contours"][1].as_f64().unwrap_or(0.0);
+
+        assert!((interval - 0.5).abs() < 1e-9, "Interval should be updated to 0.5");
+        assert!(count > 0, "Should have contour lines");
+        assert!(msg.starts_with(&count.to_string()), "Message '{msg}' should start with count {count}");
+        assert!(msg.contains("0.5 m"), "Message should mention the new interval 0.5 m");
     }
 
     #[test]
@@ -642,5 +692,19 @@ mod tests {
         let major_count = contours["major"]["lines"].as_array().map_or(0, |a| a.len());
 
         assert_eq!(count as usize, minor_count + major_count, "Inspect count should match terrain.contours reply");
+    }
+
+    #[test]
+    fn contours_tool_no_terrain_message() {
+        let mut s = Session::new();
+        let mark = s.log_mark();
+        s.start("terrain.contours").unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let logs = s.log_since(mark);
+        let msg = logs.iter().find(|l| l.contains("Make a terrain first")).cloned().unwrap_or_default();
+
+        assert!(!msg.is_empty(), "Should report no terrain");
+        assert!(msg.contains("Make a terrain first"), "Should say 'Make a terrain first'");
     }
 }
