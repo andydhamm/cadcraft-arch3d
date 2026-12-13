@@ -889,3 +889,56 @@ Camera height drag: target z follows within 0.06 m. Shading: south and west wall
 - The legibility targets of the re-shot sections (dimension text at least 10 px, schedule inside the plan, views filling the sheet picture) are instructions to the section authors and the operator's review, not machine rules.
 - The Library-filter leftover of section 28 is fixed in the section; there is no general rule for panel state other than the command line.
 - The guide test now renders every section; its wall time on lavapipe should be measured and recorded here after the phase.
+
+## Phase 30 plan
+
+## Phase 30 plan: the catalogs
+
+NOT RUN: planned by reading the code; nothing was built and no check was run against HEAD (decisions 42 and 118 ask for it). The operator should run each check once on today's tree and expect it to stop at a phase-30 feature (an unknown param, a missing reply key), not earlier. Set-ups use only: `wall`, `roomdetect`, `door`, `cabinet`, `fixture`, `outlet`, `switch`, `schedule`, `library*`, `paint.*`, `export`, `build3d {probe}`, `illuminance`, and the row keys named in `tests/acceptance/phase-30/p30lib.inc`, whose header is the contract.
+
+### What was surveyed
+- The nine categories and the nine `finish` items are pinned by phase-14 check 01, so nothing is added to either. New things are filed inside the nine: devices under Lighting and electrical, door hardware under Doors and windows, cabinet hardware under Cabinet parts, mechanical equipment under Appliances and plumbing fixtures (folder Mechanical). Material variants are items of kind `material`, not `finish`.
+- Icons: `library_icon.rs` falls back to `render_sphere(None, hash colour)` for every kind but symbols, materials, finishes, backdrops and moldings. That is the placeholder.
+- A library material is only an image in `ArchModel.images`; there is no roughness, metalness or transparency anywhere, and the painter's words stone, glass and metal parse as unknown item ids.
+- A user copy is a `Group` record with a `source_item`; `library.edit` knows name, keywords, notes, size.
+- Devices are not library items; plates are one fixed box (0.07 x 0.006 x 0.115). Doors have no hardware data. `FixtureKind` has eight kinds. `ScheduleKind` has door, window, cabinet, room.
+- The swarm has no web access and the supplied catalogs are not in the tree.
+
+### Decisions
+145. **A material is settings stored in the drawing.** `ArchModel.materials` (id -> `MaterialSpec`: class, colour, texture key, real-world size, roughness, metalness, transparency, optional `TilePattern`). Painting with a library material copies its spec (and image) into the drawing in the same undo step, so a drawing opens and exports the same with no catalog. The library record carries the same spec; the editor and `library.edit` change the record, never a drawing.
+146. **Tile and stone are parameters, not pictures.** `TilePattern` (shape, layout, tile size, 1 to 4 colours, grout) generates one seamless repeat; the repeat is the material's size. The built-in variants (tile, stone, wood, laminate, siding, brick) are patterns of our own, so the web build has them and nothing is fetched.
+147. **Every icon is a picture of the item.** `engine::library::preview` builds a tiny model holding the item and runs the real 3D build, then keeps that item's meshes; a new placeable kind gets its icon by adding a preview arm. Materials and finishes are a sphere on a checker tile. The placeholder is detectable (a bare disc 90 % of the square) and check 01 refuses it for every built-in item. The reply says how an icon was drawn.
+148. **Settings travel with the item.** `ItemRecord` gains `material`, `device`, `hardware`, `light`, `of` and `redistributable`. Copy to User Catalog keeps them, `library.edit` changes them with the commands' own ranges, and placing a copy applies them. A copy says what it copies (`of`); its record kind stays `Group` so phase 14's checks hold.
+149. **Plates: style, gangs, ports.** One device is one plate of 1 to 4 gangs (0.07 m + 0.046 m per further gang), style toggle or decorator, with ports on a combination plate. Low-voltage kinds are outlets on `E-COMM`. One toggle gang builds exactly what phase 15 built.
+150. **Hardware is asked for, never invented.** A door has hardware only when the command, Edit Opening, Properties, a library item or Set as Default gives it one (decision 50); every earlier number holds. Points reported by `arch.inspect` are inside the built parts, so a probe proves them (decision 15). Handle 0.914 m, 0.06 m backset; deadbolt 1.067 m. Cabinets: 2 hinges per door leaf (3 above 1.0 m) and 1 latch, one mesh each.
+151. **A lamp emits only when its item says so.** A symbol record with `light` puts a light on the furnishing; one without emits nothing, so phase 10's and the showcase's light counts hold. A furnishing's own mesh does not shadow its light.
+152. **Mechanical equipment is a fixture kind.** Fifteen kinds join `FixtureKind` (seven plumbing, eight mechanical) with sizes, layers (`M-EQPM`, `E-POWR-PANL`) and plan codes as data in `arch`. IFC maps them to the two classes fixtures already use (proper classes are an open item).
+153. **Schedules for what was added.** `electrical` (E01..) and `fixture` (F01..) schedule kinds; the door schedule gains a `hardware` column, and hardware joins the door grouping key only when a door has some.
+154. **Licences decide where an item may go.** `redistributable(licence)` is one table (Rust and `tools/library/licences.py`). The repository takes CC0, CC BY and our own; Free Art License items install as their own package; anything else installs or loads locally and is marked not redistributable. SimHome is only ever a local catalog: `simhome.py` refuses to write inside a git work tree and `attribution.py --check` fails on the name in assets or crates.
+155. **Content arrives outside the swarm; code and tools are the swarm's.** The swarm builds the package format, `library.install` / `library.local`, the converters' drivers (`textures.py`, `simready.py`, `simhome.py`, `package.py`, `attribution.py`) and their tests on synthetic inputs. Running them on the supplied catalogs, committing the small core, publishing the packages as release assets on the fork and indexing SimHome on NAS02 are the operator's (AGENTS rule 4: publishing).
+156. **Family files against merge conflicts.** Built-in items live in one file per family (`builtin_materials.rs`, `builtin_devices.rs`, `builtin_hardware.rs`), previews in one file per family, `library.place` arms in `library_place/{device,hardware,light}.rs`, new fixture meshes in two files; the segment that adds an enum variant adds the arms everywhere and the stubs, later segments fill one file each. Guide sections replace their own anchor line in `tests/it/main.rs`.
+157. **What a section teaches is not done in its setup.** Check 10 and the last guide segment refuse a phase-30 section whose setup runs the feature's commands; the checks read the model after replaying the section's own steps.
+
+### Numbers locked by the checks
+- Icons: 128 x 128; outline overlap with the bare disc at most 0.9; mesh kinds answer `drawn: mesh`.
+- Classes: tile, carpet, siding, wood, concrete, stone at least 3; laminate, glass, metal at least 2.
+- Sea glass #3fa7a0, transparency 0.6: GLB alpha 0.4 +- 0.02, roughness 0.1; survives save and reopen with an empty user catalog.
+- Checker 0.3 m, two colours, 6 mm joint: repeat 0.6 x 0.6; joint about 4 % of the image; 0.2 x 0.1 brick bond: repeat 0.2 x 0.2.
+- Plates: width 0.07 + 0.046 (g - 1), height 0.115 (1e-3 built).
+- Door: handle z 0.914, deadbolt z 1.067 (1e-3); handle to hinge line 0.78 to 0.90 m on a 0.9 m leaf.
+- Lights: 1600 lm over 0.8418 sr under the fixture, 2 %; a 1200 lm point lamp, inverse square, 5 %.
+- Mechanical sizes: the table in `p30lib.inc` (`MECH`), 2 mm built; the tank is round (a probe at its box corner finds nothing).
+
+### Order
+Wave 1 (no deps): the four data segments, the four tools, the attribution table. Then records -> built-in families, commands and 3D per family in parallel -> icons, UI -> the six guide sections -> the 34-section rule last, so no merge breaks the guide test. Live phase-29 segments this phase builds on: `p29-paint-texture-once`, `p29-raster-opening-materials`, `p29-driver-pictures`, `p29-guide-rules-for-all`.
+
+### Risks the lead knows of
+- The checks were not run. The likeliest defects are in set-ups: the `schedule` reply's `kind` / `rows` keys, `wall-w<n>-left` node names for painted faces, `cabinet-cb0-pull` for a generated pull, the `illuminance` reply's `lights`, and the `library.install` entry fields (the test package copies sample entries).
+- Adding variants to `ElectricalKind`, `FixtureKind`, `ScheduleKind`, `ItemKind` and `Surface` touches exhaustive matches in several crates; those five segments are large and each must leave the workspace compiling.
+- Material and finish icons change (a sphere on a tile): any pinned icon hash other than `render_sphere`'s own test moves; segments report tests they had to update.
+- The UI segments (edit form, material editor, Properties) have no acceptance check of their own; the guide sections are their judge (decision 67 names the functions their tests must call).
+- Phase-13 check 09 runs the new `sh` blocks of USER-GUIDE.md.
+
+### Open after this phase
+- Owed by the operator: the supplied catalogs run through the tools (Sweet Home 3D models and its 397 textures, the about 200 SimReady home assets), the core picks committed, packages published on the fork, SimHome indexed on NAS02, and the icon grid reviewed by eye. Until then the variants are our parametric ones and the lamp models are the sample set's.
+- Default hardware on new doors (today: Set as Default); proper IFC classes for mechanical equipment and devices; IES files chosen in the edit form; a zip reader for `library.install`; local folders in the guide (file dialog).
