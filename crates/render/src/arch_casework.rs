@@ -170,6 +170,7 @@ mod tests {
         use cadcraft_geom::Vec2;
 
         let mut d = Drawing::default();
+        d.ensure_layer("A-FLOR-CASE");
 
         // Wall along y=8
         let wall = Wall { start: Vec2::new(0.0, 8.0), end: Vec2::new(10.0, 8.0), thickness: 0.15, ..Default::default() };
@@ -193,6 +194,7 @@ mod tests {
 
         // Model without backsplash produces none
         let mut d2 = Drawing::default();
+        d2.ensure_layer("A-FLOR-CASE");
         let mut list2 = DisplayList::default();
         push_casework(&d2, &mut list2, false);
         assert!(list2.prims.iter().filter(|p| p.handle == backsplash_handle(bsid)).count() == 0);
