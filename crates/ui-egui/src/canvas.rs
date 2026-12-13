@@ -656,7 +656,8 @@ fn paint_pointer_overlay(frame: &mut CanvasPaint<'_>, paper_rect: Option<Rect>, 
             crate::viewcube::ucs_icon(app, ui, rect, &place);
         }
     }
-    if app.ui.show_viewcube && sheet.is_none() {
+    let show_viewcube = app.ui.show_viewcube && sheet.is_none() && app.ui.workspace != crate::workspaces::WorkspaceKind::HomeDesign;
+    if show_viewcube {
         draw_viewcube(app, ui, rect);
     }
     viewport_label(painter, rect);
