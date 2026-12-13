@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-13 12:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 12:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 1 of 34 segments merged · 1 of 13 acceptance checks**
 
@@ -39,27 +39,29 @@ Updated 2026-12-13 12:30 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 1 / 13 | 7.1 h so far · expected done Dec 17 09:35–Jan 19 06:21 UTC |
+| 29 | Every picture shows its subject | building | 1 / 13 | 7.3 h so far · expected done Dec 17 13:06–Jan 20 13:37 UTC |
 | 30 | The catalogs: real pictures, real choices, your own items | planning | — | — |
 
 ## Phase 29 segments
 
-21 queued, 5 gate, 4 working, 3 merging, 1 merged
+19 queued, 8 gate, 5 merging, 1 merged, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p29-join-per-level` | Walls join only with walls of a level they share | gate | claude-sonnet-a |
 | `p29-level-show-follows-view` | Show Level activates the plan view of the shown level | merging | claude-sonnet-d |
-| `p29-inspect-level-tab` | ui.inspect reports the plan level and the level tab | gate | claude-sonnet-b |
+| `p29-inspect-level-tab` | ui.inspect reports the plan level and the level tab | merging | claude-sonnet-b |
 | `p29-paint-texture-once` | A painted surface is not darkened twice; the backsplash has its own colour | gate | claude-sonnet-c |
 | `p29-camera-height-keeps-level` | Dragging a camera's height moves its target with it | gate | bonsai-ws5 |
 | `p29-plan-without-viewcube` | The Home Design plan has no ViewCube over it | merging | mai-flash-b |
-| `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | working | tturbo-mac2 |
-| `p29-backsplash-in-plan` | The plan draws backsplashes | working | tturbo-mac |
-| `p29-railing-on-deck` | A railing drawn over a deck stands on the deck | working | mai-flash |
+| `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | gate | tturbo-mac2 |
+| `p29-contours-report` | The Contours tool says how many lines the plan draws | merging | claude-sonnet-b |
+| `p29-backsplash-in-plan` | The plan draws backsplashes | gate | tturbo-mac |
+| `p29-railing-on-deck` | A railing drawn over a deck stands on the deck | gate | mai-flash |
 | `p29-railing-plan-symbol` | The plan draws a railing as two lines with posts | merging | claude-sonnet-d |
 | `p29-look-exposure-auto` | Render Look tool: Exposure offers Auto and says which way the scale runs | gate | mai-flash-b |
-| `p29-shader-registry` | One registry of every 3D shader, and a test that translates each to GLSL ES 3.00 | working | claude-sonnet-d |
+| `p29-shader-registry` | One registry of every 3D shader, and a test that translates each to GLSL ES 3.00 | gate | claude-sonnet-d |
+| `p29-desktop-start` | The desktop app opens Home Design on its start page | working | claude-sonnet-b |
 
 ## Recent merges
 
@@ -87,13 +89,13 @@ Updated 2026-12-13 12:30 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | gate | 246 |
-| claude-sonnet-b | sonnet | gate | 251 |
-| claude-sonnet-c | sonnet | gate | 175 |
-| claude-sonnet-d | sonnet | agent | 190 |
+| claude-sonnet-b | sonnet | agent | 253 |
+| claude-sonnet-c | sonnet | gate | 176 |
+| claude-sonnet-d | sonnet | gate | 190 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | yielding | 1829 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | agent | 167 |
+| mai-flash | mai-code-1.1-flash | gate | 167 |
 | mai-flash-b | mai-code-1.1-flash | gate | 124 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 205 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1523 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 968 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1524 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 968 |
