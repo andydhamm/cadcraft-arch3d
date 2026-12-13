@@ -252,7 +252,7 @@ pub struct ElectricalDevice {
     #[serde(default, skip_serializing_if = "is_default_style")]
     pub style: PlateStyle,
     /// The number of gangs on the plate, defaulting to one.
-    #[serde(default, deserialize_with = "deserialize_gangs", skip_serializing_if = "is_default_gangs")]
+    #[serde(default = "default_gangs", deserialize_with = "deserialize_gangs", skip_serializing_if = "is_default_gangs")]
     pub gangs: u8,
     /// Ports on a combination plate; empty for all other kinds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

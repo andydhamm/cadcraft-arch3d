@@ -372,22 +372,22 @@ mod tests {
         let base = ElectricalDevice { wall: w, side: WallSide::Left, offset: 1.5, ..Default::default() };
         assert_eq!(device_symbol(&model, &base).len(), 4, "base (duplex by default): circle + line + 2 parallel lines");
 
-        let duplex = ElectricalDevice { kind: ElectricalKind::Duplex, ..base };
+        let duplex = ElectricalDevice { kind: ElectricalKind::Duplex, ..base.clone() };
         assert_eq!(device_symbol(&model, &duplex).len(), 4, "duplex: + 2 parallel lines");
 
-        let gfci = ElectricalDevice { kind: ElectricalKind::Gfci, ..base };
+        let gfci = ElectricalDevice { kind: ElectricalKind::Gfci, ..base.clone() };
         assert_eq!(device_symbol(&model, &gfci).len(), 5, "gfci: + 2 lines + square");
 
-        let outlet240 = ElectricalDevice { kind: ElectricalKind::Outlet240, ..base };
+        let outlet240 = ElectricalDevice { kind: ElectricalKind::Outlet240, ..base.clone() };
         assert_eq!(device_symbol(&model, &outlet240).len(), 3, "240v: + triangle");
 
-        let single = ElectricalDevice { kind: ElectricalKind::SinglePole, ..base };
+        let single = ElectricalDevice { kind: ElectricalKind::SinglePole, ..base.clone() };
         assert_eq!(device_symbol(&model, &single).len(), 3, "single pole: + S shape");
 
-        let three = ElectricalDevice { kind: ElectricalKind::ThreeWay, ..base };
+        let three = ElectricalDevice { kind: ElectricalKind::ThreeWay, ..base.clone() };
         assert_eq!(device_symbol(&model, &three).len(), 5, "three way: + S + 3 tick");
 
-        let dimmer = ElectricalDevice { kind: ElectricalKind::Dimmer, ..base };
+        let dimmer = ElectricalDevice { kind: ElectricalKind::Dimmer, ..base.clone() };
         assert_eq!(device_symbol(&model, &dimmer).len(), 4, "dimmer: + S + arrow");
     }
 
