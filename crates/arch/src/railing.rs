@@ -637,4 +637,23 @@ mod tests {
         assert_eq!(p.len(), 3);
         assert!((p[0].x - 0.0).abs() < 1e-9 && (p[1].x - 1.8).abs() < 1e-9 && (p[2].x - 3.6).abs() < 1e-9);
     }
+
+    #[test]
+    fn deck_under_path_counts_points_on_the_outline() {
+        let m = model();
+        assert_eq!(deck_under_path(&m, 0, &[v(2.0, 8.1), v(6.0, 8.1)]), Some(ArchId(0)));
+    }
+
+    #[test]
+    fn deck_under_path_ignores_a_deck_on_another_level() {
+        let m = model();
+        assert_eq!(deck_under_path(&m, 1, &[v(3.0, 9.0), v(4.0, 10.0)]), None);
+    }
+
+    #[test]
+    fn deck_under_path_refuses_hostile_paths() {
+        let m = model();
+        assert_eq!(deck_under_path(&m, 0, &[]), None);
+        assert_eq!(deck_under_path(&m, 0, &[v(f64::NAN, 9.0), v(4.0, 10.0)]), None);
+    }
 }

@@ -14,9 +14,11 @@
 //!
 //! - `postSpacing`: optional, number in `[0.3, 3.0]`, default 1.8 m.
 //! - `inset`: optional, number with `|inset| <= 0.5`, default 0; positive is left of travel.
+//! - `host`: optional, `well`, `deck`, `stairLeft` or `stairRight` (case-insensitive); absent
+//!   infers `deck` when every path point lies on a deck of the shown level.
 //!
 //! Returns `{"id":"ra0","handle":"...","height":h,"style":s,"balusterGap":g,"postSpacing":sp,
-//! "inset":i,"posts":[[x,y],...]}`.
+//! "inset":i,"posts":[[x,y],...],"host":...,"baseElevation":z}`.
 
 use cadcraft_arch::railing::{GUARD_HEIGHT, baluster_spacing, deck_under_path, path_length};
 use cadcraft_doc::arch::{MAX_RAILINGS, Railing, RailingHost, RailingStyle};
@@ -50,7 +52,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("railing", "Railing", run_railing)
             .menu(&["Architecture", "Stairs and Railings", "Railing"])
             .alias(&["rl"])
-            .params("{path:[[x,y],...], level?, height?, style?: panel|balusters, thickness?, postSpacing?, inset?}")
+            .params("{path:[[x,y],...], level?, height?, style?: panel|balusters, thickness?, postSpacing?, inset?, host?: well|deck|stairLeft|stairRight}")
             .interactive(|_| Ok(Box::new(RailingM::default()))),
     ]
 }
@@ -104,14 +106,11 @@ fn run_railing(s: &mut Session, p: &Value) -> Result<Value> {
         None => 0,
         Some(Value::Null) => 0,
         Some(Value::String(n)) => find_level(arch, n)?,
-        Some(Value::Number(n)) => {
-            let i = n.as_u64().unwrap_or(0);
-            if i < arch.levels.len() as u64 {
-                i as usize
-            } else {
-                return Err(bad("railing", format!("`level` index {} out of range", i)));
-            }
-        }
+        Some(Value::Number(n)) => match n.as_u64() {
+            Some(i) if i < arch.levels.len() as u64 => i as usize,
+            Some(i) => return Err(bad("railing", format!("`level` index {i} out of range"))),
+            None => return Err(bad("railing", "`level` index must be a non-negative integer")),
+        },
         Some(other) => return Err(bad("railing", format!("`level` must be a string or number, got `{other}`"))),
     };
 
@@ -682,5 +681,75 @@ mod tests {
         s.input(Input::Enter).unwrap();
         assert!(s.running.is_none(), "Enter should finish the railing run");
         assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
+    }
+
+    #[test]
+    fn railing_refuses_negative_or_fractional_level() {
+        let mut s = new_session();
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.levels = vec![Level { index: 0, elevation: 0.0, ..Level::default() }, Level { index: 1, elevation: 2.7, ..Level::default() }];
+        }
+        assert!(s.execute("railing", &json!({ "path": simple_path(), "level": -1 })).is_err());
+        assert!(s.execute("railing", &json!({ "path": simple_path(), "level": 1.5 })).is_err());
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 0);
+        let r = s.execute("railing", &json!({ "path": simple_path(), "level": 1 })).unwrap();
+        assert_eq!(r["id"].as_str().unwrap(), "ra0");
+        assert_eq!(s.doc().unwrap().arch.railings[0].level, 1);
+    }
+
+    #[test]
+    fn railing_partial_path_along_existing_deck_edge_is_allowed() {
+        let mut s = new_session();
+        let deck_id;
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.levels = vec![Level { index: 0, elevation: 0.0, ..Level::default() }];
+            deck_id = d.arch.push_room(cadcraft_doc::arch::Room {
+                id: ArchId(0),
+                level: 0,
+                room_type: RoomType::Deck,
+                polygon: vec![Vec2::new(10.0, 2.0), Vec2::new(14.0, 2.0), Vec2::new(14.0, 4.9), Vec2::new(10.0, 4.9)],
+                deck_height: Some(0.9),
+                ..cadcraft_doc::arch::Room::default()
+            });
+            d.arch.push_railing(Railing {
+                id: ArchId(0),
+                path: vec![Vec2::new(10.0, 2.0), Vec2::new(14.0, 2.0)],
+                level: 0,
+                host: RailingHost::Deck,
+                follows: Some(deck_id),
+                auto: true,
+                ..Railing::default()
+            });
+        }
+        let r = s.execute("railing", &json!({ "path": [[10.0, 2.0], [12.0, 2.0], [12.0, 4.0]] })).unwrap();
+        assert_eq!(r["host"], json!("deck"));
+        assert_eq!(r["baseElevation"], json!(0.9));
+        let rail = &s.doc().unwrap().arch.railings[1];
+        assert_eq!(rail.follows, Some(deck_id));
+    }
+
+    #[test]
+    fn railing_explicit_well_host_over_deck_stays_on_floor() {
+        let mut s = new_session();
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.levels = vec![Level { index: 0, elevation: 0.0, ..Level::default() }];
+            d.arch.push_room(cadcraft_doc::arch::Room {
+                id: ArchId(0),
+                level: 0,
+                room_type: RoomType::Deck,
+                polygon: vec![Vec2::new(10.0, 2.0), Vec2::new(14.0, 2.0), Vec2::new(14.0, 4.9), Vec2::new(10.0, 4.9)],
+                deck_height: Some(0.9),
+                ..cadcraft_doc::arch::Room::default()
+            });
+        }
+        let r = s.execute("railing", &json!({ "path": [[12.0, 3.5], [13.0, 3.5]], "host": "well" })).unwrap();
+        assert_eq!(r["host"], json!("well"));
+        assert_eq!(r["baseElevation"], json!(0.0));
+        let rail = &s.doc().unwrap().arch.railings[0];
+        assert_eq!(rail.host, RailingHost::Well);
+        assert_eq!(rail.follows, None);
     }
 }
