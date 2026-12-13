@@ -20,6 +20,7 @@ pub mod foundation;
 pub mod furnishing;
 pub mod light;
 pub mod look;
+pub mod material_spec;
 pub mod molding;
 pub mod paint;
 pub mod photo;
@@ -38,6 +39,7 @@ pub use foundation::*;
 pub use furnishing::*;
 pub use light::*;
 pub use look::*;
+pub use material_spec::*;
 pub use molding::*;
 pub use paint::*;
 pub use photo::*;
@@ -2023,6 +2025,9 @@ pub struct ArchModel {
     /// Paint by surface key.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub paints: std::collections::BTreeMap<String, Paint>,
+    /// Material specs by name (phase 30), skipped when empty so older drawings stay byte-identical.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub materials: std::collections::BTreeMap<String, MaterialSpec>,
     /// The 3D backdrop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backdrop: Option<Backdrop>,
@@ -2120,6 +2125,7 @@ impl Default for ArchModel {
             hdr_images: Default::default(),
             sheet_images: Default::default(),
             paints: Default::default(),
+            materials: Default::default(),
             backdrop: None,
             look: Look::default(),
             sun_angles: Vec::new(),
