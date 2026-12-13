@@ -250,7 +250,7 @@ mod tests {
         assert!(m.validate().is_err(), "121-char name must be refused");
 
         // Class must be one of MATERIAL_CLASSES.
-        m.name = "Mat";
+        m.name = "Mat".into();
         m.class = "bogus".into();
         assert!(m.validate().is_err(), "unknown class must be refused");
         m.class = "tile".into();
