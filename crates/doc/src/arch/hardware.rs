@@ -105,7 +105,7 @@ pub const HARDWARE_FINISHES: [(&str, [u8; 3]); 5] =
 
 /// The display colour of a known hardware finish, or `None` for an unknown name.
 pub fn finish_colour(name: &str) -> Option<[u8; 3]> {
-    HARDWARE_FINISHES.iter().find(|(n, _)| n == name).map(|(_, c)| *c)
+    HARDWARE_FINISHES.iter().find(|(n, _)| *n == name).map(|(_, c)| *c)
 }
 
 impl DoorHardware {
