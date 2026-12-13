@@ -187,4 +187,76 @@ mod tests {
         let one = Light { dir: [0.0, 0.0, 1.0], ambient: 1.0 };
         assert_eq!(one.normalized().ambient, 1.0);
     }
+
+    /// The phase-29 fault: the old default lay on the diagonal of an axis-aligned house, so a
+    /// south face and a west face took the same `n.l`. The written-out constants must be off the
+    /// diagonal, unit as written, and unchanged by normalising them.
+    #[test]
+    fn default_sun_is_off_the_house_diagonal() {
+        let dir = Light::DEFAULT.dir;
+        let across = (dir[0].abs() - dir[1].abs()).abs();
+        assert!(across > 0.4, "{} {}", dir[0], dir[1]);
+        assert!(dir[2] > 0.5);
+        assert!(dir[0] < 0.0 && dir[1] < 0.0 && dir[2] > 0.0);
+
+        let n = Light::DEFAULT.normalized();
+        for i in 0..3 {
+            assert!((n.dir[i] - dir[i]).abs() < 1e-6, "{i}: {} {}", n.dir[i], dir[i]);
+        }
+        assert_eq!(n.ambient, Light::DEFAULT.ambient);
+    }
+
+    /// Two hip planes mirrored about the south-west diagonal took the same `n.l` under the old
+    /// diagonal default (0.856 each); they must differ now.
+    #[test]
+    fn default_sun_separates_hip_planes_about_the_diagonal() {
+        let dir = Light::DEFAULT.normalized().dir;
+        let hip = |x: f64, y: f64| {
+            let len = (x * x + y * y + 0.5 * 0.5).sqrt();
+            dir[0] * (x / len) + dir[1] * (y / len) + dir[2] * (0.5 / len)
+        };
+        let a = hip(-0.6, -0.4);
+        let b = hip(-0.4, -0.6);
+        assert!(a > 0.0 && b > 0.0);
+        assert!((a - b).abs() >= 0.08, "{a} {b}");
+    }
+
+    /// `normalized` is idempotent on finite input and survives huge, subnormal and negative-zero
+    /// components without overflowing, underflowing or returning a non-finite vector.
+    #[test]
+    fn light_normalized_round_trips_and_survives_hostile_directions() {
+        let once = Light { dir: [0.3, -0.5, 0.8], ambient: 0.0 }.normalized();
+        let twice = Light { dir: once.dir, ambient: 0.0 }.normalized();
+        assert_eq!(once.dir, twice.dir);
+        assert!(once.dir.iter().all(|c| c.is_finite()));
+
+        let huge = Light { dir: [f32::MAX, -f32::MAX, f32::MAX], ambient: 0.0 }.normalized();
+        let len =
+            (huge.dir[0] as f64 * huge.dir[0] as f64 + huge.dir[1] as f64 * huge.dir[1] as f64 + huge.dir[2] as f64 * huge.dir[2] as f64).sqrt();
+        assert!((len - 1.0).abs() < 1e-6);
+        assert!((huge.dir[0] - huge.dir[2]).abs() < 1e-6);
+        assert!(huge.dir[0] > 0.5 && huge.dir[1] < -0.5);
+
+        let tiny = Light { dir: [1e-38, 0.0, 0.0], ambient: 0.0 }.normalized();
+        assert!((tiny.dir[0] - 1.0).abs() < 1e-6);
+
+        let neg_zero = Light { dir: [-0.0, -0.0, 2.0], ambient: 0.0 }.normalized();
+        assert_eq!(neg_zero.dir, [0.0, 0.0, 1.0]);
+    }
+
+    /// `from_sun` carries the direction and the ambient level, never the sun's intensity (which the
+    /// PBR block carries), and falls back to straight up for a zero-length direction.
+    #[test]
+    fn from_sun_carries_direction_and_not_intensity() {
+        let weak = Light::from_sun(&Sun { dir: [-2.0, -0.5, 0.25], intensity: 0.0 }, 0.5);
+        let strong = Light::from_sun(&Sun { dir: [-2.0, -0.5, 0.25], intensity: 1000.0 }, 0.5);
+        assert_eq!(weak, strong);
+
+        let up = Light::from_sun(&Sun::default(), 0.25);
+        assert_eq!(up.dir, [0.0, 0.0, 1.0]);
+        assert_eq!(up.ambient, 0.25);
+
+        let zero = Light::from_sun(&Sun { dir: [0.0; 3], intensity: 1.0 }, 0.25);
+        assert_eq!(zero.dir, [0.0, 0.0, 1.0]);
+    }
 }
