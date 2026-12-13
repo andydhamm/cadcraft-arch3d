@@ -121,7 +121,7 @@ const HARDWARE_KEYS: &[&str] = &["finish", "size"];
 const LIGHT_KEYS: &[&str] = &["kind", "lumens", "kelvin", "cone", "falloff", "ies"];
 
 /// Apply a partial settings object to the item's current one: the named keys replace, the others stay.
-fn merge_settings(current: Option<&Value>, patch: &Value, keys: &[&str]) -> Result<Value, String> {
+fn merge_settings(current: Option<&Value>, patch: &Value, keys: &[&str]) -> std::result::Result<Value, String> {
     let Some(patch) = patch.as_object() else {
         return Err("settings must be an object of named keys".to_string());
     };
@@ -139,7 +139,7 @@ fn merge_settings(current: Option<&Value>, patch: &Value, keys: &[&str]) -> Resu
 }
 
 /// A number key, when present, is finite and inside `[lo, hi]`.
-fn number_in(v: &Value, key: &str, lo: f64, hi: f64, integer: bool) -> Result<(), String> {
+fn number_in(v: &Value, key: &str, lo: f64, hi: f64, integer: bool) -> std::result::Result<(), String> {
     match v.get(key) {
         None | Some(Value::Null) => Ok(()),
         Some(n) => {
@@ -156,7 +156,7 @@ fn number_in(v: &Value, key: &str, lo: f64, hi: f64, integer: bool) -> Result<()
 }
 
 /// A text key, when present, is a non-empty string.
-fn text_key(v: &Value, key: &str) -> Result<(), String> {
+fn text_key(v: &Value, key: &str) -> std::result::Result<(), String> {
     match v.get(key) {
         None | Some(Value::Null) => Ok(()),
         Some(t) => t.as_str().filter(|s| !s.trim().is_empty()).map(|_| ()).ok_or_else(|| format!("`{key}` must be a non-empty string")),
@@ -191,7 +191,7 @@ fn is_combo(style: Option<&str>) -> bool {
 
 fn device_checks(v: &Value) -> Option<String> {
     let style = v.get("style").and_then(Value::as_str);
-    let res = (|| -> Result<(), String> {
+    let res = (|| -> std::result::Result<(), String> {
         text_key(v, "style")?;
         number_in(v, "gangs", 1.0, 4.0, true)?;
         if v.get("ports").is_some_and(|p| !p.is_null()) && !is_combo(style) {
@@ -203,7 +203,7 @@ fn device_checks(v: &Value) -> Option<String> {
 }
 
 fn hardware_checks(v: &Value) -> Option<String> {
-    let res = (|| -> Result<(), String> {
+    let res = (|| -> std::result::Result<(), String> {
         text_key(v, "finish")?;
         if let Some(size) = v.get("size").filter(|s| !s.is_null()) {
             let Some(a) = size.as_array() else { return Err("`size` must be [x, y, z]".to_string()) };
@@ -217,7 +217,7 @@ fn hardware_checks(v: &Value) -> Option<String> {
 }
 
 fn light_checks(v: &Value) -> Option<String> {
-    let res = (|| -> Result<(), String> {
+    let res = (|| -> std::result::Result<(), String> {
         text_key(v, "kind")?;
         text_key(v, "ies")?;
         number_in(v, "lumens", 0.0, 1.0e6, false)?;
