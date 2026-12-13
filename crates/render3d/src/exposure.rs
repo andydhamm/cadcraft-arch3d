@@ -275,12 +275,12 @@ mod tests {
     #[test]
     fn daylight_follows_only_the_environment_flag() {
         let dark = Lighting { sun: None, ..Lighting::default() };
-        for daylight in [true, false] {
+        for flag in [true, false] {
             let mut e = crate::environment::Environment::uniform([1.0; 3], 4, 2);
-            e.daylight = daylight;
+            e.daylight = flag;
             let mut l = dark.clone();
             l.environment = Some(std::sync::Arc::new(e));
-            assert_eq!(daylight(&l), daylight, "the map's own flag decides: {daylight}");
+            assert_eq!(daylight(&l), flag, "the map's own flag decides: {flag}");
         }
         // A sun in the frame outranks a night map.
         let mut e = crate::environment::Environment::uniform([1.0; 3], 4, 2);
