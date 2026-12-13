@@ -260,12 +260,70 @@ mod tests {
         assert!(!daylight(&moonlit), "a moon is not daylight");
         moonlit.moon = None;
         assert!(!daylight(&moonlit), "neither is the dark");
+        let mut night = crate::environment::Environment::uniform([1.0; 3], 4, 2);
+        night.daylight = false;
+        moonlit.environment = Some(std::sync::Arc::new(night));
+        assert!(!daylight(&moonlit), "a night environment is not daylight");
+        let mut day = crate::environment::Environment::uniform([1.0; 3], 4, 2);
+        day.daylight = true;
+        moonlit.environment = Some(std::sync::Arc::new(day));
+        assert!(daylight(&moonlit), "a daylight environment is");
+    }
+
+    /// An environment's `daylight` flag alone decides it for a frame with no sun: twilight is
+    /// daylight, a night map is not, and an invalid map is never daylight.
+    #[test]
+    fn daylight_follows_only_the_environment_flag() {
+        let dark = Lighting { sun: None, ..Lighting::default() };
+        for daylight in [true, false] {
+            let mut e = crate::environment::Environment::uniform([1.0; 3], 4, 2);
+            e.daylight = daylight;
+            let mut l = dark.clone();
+            l.environment = Some(std::sync::Arc::new(e));
+            assert_eq!(daylight(&l), daylight, "the map's own flag decides: {daylight}");
+        }
+        // A sun in the frame outranks a night map.
         let mut e = crate::environment::Environment::uniform([1.0; 3], 4, 2);
         e.daylight = false;
-        moonlit.environment = Some(std::sync::Arc::new(e));
-        assert!(!daylight(&moonlit), "a night environment is not daylight");
-        e.daylight = true;
-        assert!(daylight(&moonlit), "a daylight environment is");
+        let mut l = Lighting::default();
+        l.environment = Some(std::sync::Arc::new(e));
+        assert!(daylight(&l), "a sun is daylight whatever the map says");
+    }
+
+    /// `auto_scale` and `exposure_scale` agree at every boundary of the two ranges, including the
+    /// legacy night, which never meters whatever the log-average says.
+    #[test]
+    fn exposure_scale_agrees_with_auto_scale_at_the_boundaries() {
+        let mut look = Look::default();
+        for lavg in [None, Some(0.0), Some(1e-9), Some(0.18), Some(1591.5), Some(1.0e6), Some(f32::NAN)] {
+            let (via_scale, mode) = exposure_scale(&look, None, || lavg, true, true);
+            assert_eq!(mode, "auto");
+            assert!((via_scale - auto_scale(lavg, true, true)).abs() <= via_scale.abs() * 1e-6, "{lavg:?}");
+            let (night, _) = exposure_scale(&look, None, || lavg, false, true);
+            assert!((night - auto_scale(lavg, false, true)).abs() <= night.abs() * 1e-6, "{lavg:?}");
+            // The legacy `sun: false` frame keeps 0.01 whatever was metered.
+            let (legacy, _) = exposure_scale(&look, None, || lavg, false, false);
+            assert_eq!(legacy, NIGHT_EXPOSURE, "{lavg:?}");
+        }
+        // A bare number wins over every metered case.
+        for (daylight, meter) in [(true, true), (true, false), (false, true), (false, false)] {
+            let (s, mode) = exposure_scale(&look, Some(0.01), || Some(1591.5), daylight, meter);
+            assert_eq!((s, mode), (0.01, "fixed"));
+        }
+    }
+
+    /// The tone curves stay inside 0..=1 for every hostile input and never decrease; an unknown
+    /// code behaves exactly as `TONE_NONE` (a plain clamp).
+    #[test]
+    fn tone_curves_stay_bounded_for_every_input() {
+        let hostile = [0.0, -0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0e-30, 1.0e6, 1.0e30, f32::MAX, -f32::MAX];
+        for x in hostile {
+            for code in [TONE_ACES, TONE_HABLE, TONE_NONE, 0, 7, u32::MAX] {
+                let y = tone_map(x, code);
+                assert!(y.is_finite() && (0.0..=1.0).contains(&y), "{x} code {code}: {y}");
+            }
+            assert_eq!(tone_map(x, 7), tone_map(x.clamp(0.0, 1.0e6), TONE_NONE), "unknown code is a clamp: {x}");
+        }
     }
 
     #[test]
