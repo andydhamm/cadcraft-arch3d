@@ -1019,6 +1019,26 @@ mod tests {
         assert!(v > 0.0, "huge atlas size is positive: {v}");
     }
 
+    /// A moonlit night frames the moon: its lux, no sky ambient, and it is not daylight.
+    #[test]
+    fn moonlit_frame_lights_with_the_moon_alone() {
+        let scene = plane();
+        let camera = down_at([0.0, 0.0, 0.0]);
+        let mut meter = Meter::default();
+        let mut look = cadcraft_doc::arch::Look::default();
+        look.sky.on = true;
+        look.sun.intensity = 100_000.0;
+        let lighting = Lighting { sun: None, moon: Some(([0.0, 0.0, 1.0], 0.25)), look, ..Lighting::default() };
+        let f = frame_look(&scene, &camera, (64, 48), &lighting, false, &mut meter);
+        assert_eq!(f.sun_lux, 0.25, "the moon's lux, never the look's 100 000: {}", f.sun_lux);
+        assert_eq!(f.ambient_lux, 0.0, "a moonlit sky adds no stand-in ambient");
+        assert!(!daylight(&lighting), "a moonlit night is not daylight");
+        assert_eq!(f.exposure_mode, "auto");
+        let mut p = PbrUniform::new(&Light::DEFAULT, 1.0, &Draw::default(), STYLE_SHADED, [0.0; 3]);
+        fill_exposure(&mut p, &f);
+        assert_eq!(p.sun_intensity, 0.25, "the draw lights with the moon");
+    }
+
     /// fill_draw with a FrameLook that has tone_map = 0 but a clip box: the clip is applied even
     /// though exposure is not (the clip is a view property).
     #[test]

@@ -252,6 +252,22 @@ mod tests {
         assert!(!daylight(&Lighting { sun: None, ..Lighting::default() }));
     }
 
+    /// daylight() counts a sun, not a moon, and does count a daylight environment.
+    #[test]
+    fn daylight_counts_the_sun_not_the_moon() {
+        assert!(daylight(&Lighting::default()), "the default frame has a sun");
+        let mut moonlit = Lighting { sun: None, moon: Some(([0.0, 0.0, 1.0], 0.25)), ..Lighting::default() };
+        assert!(!daylight(&moonlit), "a moon is not daylight");
+        moonlit.moon = None;
+        assert!(!daylight(&moonlit), "neither is the dark");
+        let mut e = crate::environment::Environment::uniform([1.0; 3], 4, 2);
+        e.daylight = false;
+        moonlit.environment = Some(std::sync::Arc::new(e));
+        assert!(!daylight(&moonlit), "a night environment is not daylight");
+        e.daylight = true;
+        assert!(daylight(&moonlit), "a daylight environment is");
+    }
+
     #[test]
     fn night_keeps_the_night_exposure() {
         let lum = [1.0, 2.0, 5.0];

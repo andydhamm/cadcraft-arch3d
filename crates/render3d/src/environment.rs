@@ -467,6 +467,28 @@ mod tests {
         assert!(duration < std::time::Duration::from_secs(5), "Night sky bake took {duration:?}");
     }
 
+    /// The daylight flag is the brief's -6 degree rule: twilight is still daylight, night is not.
+    #[test]
+    fn bake_sky_daylight_follows_the_elevation_rule() {
+        let sun = |el_deg: f64| {
+            let e = el_deg.to_radians();
+            [0.0, e.cos(), e.sin()]
+        };
+        assert!(bake_sky(sun(10.0), 3.0, false, true).daylight, "daylight");
+        assert!(bake_sky(sun(-5.0), 3.0, false, true).daylight, "twilight is still daylight");
+        assert!(!bake_sky(sun(-8.0), 3.0, false, true).daylight, "past -6 degrees is night");
+        assert!(!bake_sky(sun(-30.0), 3.0, false, true).daylight, "night");
+    }
+
+    /// A NaN turbidity must still give a map that passes `is_valid`: every non-finite texel is zeroed.
+    #[test]
+    fn bake_sky_survives_a_nan_turbidity() {
+        let env = bake_sky([0.0, 0.0, 1.0], f64::NAN, false, true);
+        assert!(env.is_valid(), "a NaN turbidity must give a valid map");
+        assert!(env.rgb.iter().all(|c| c.iter().all(|v| v.is_finite())), "no NaN texel survives");
+        assert_eq!(env.key, bake_sky([0.0, 0.0, 1.0], f64::NAN, false, true).key, "the bake is deterministic");
+    }
+
     #[test]
     fn bake_sky_is_deterministic() {
         let _guard = TEST_LOCK.lock().unwrap();

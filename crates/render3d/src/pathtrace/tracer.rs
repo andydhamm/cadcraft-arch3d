@@ -839,7 +839,9 @@ fn frame_sun(frame: &mut GpuFrame, lighting: &Lighting) {
             if !lighting.look.sun.shadows {
                 frame.flags |= FRAME_SUN_NO_SHADOW;
             }
-            let lux = lighting.look.sun.intensity as f32;
+            // A hostile intensity is written as 0: a NaN would reach every pixel's light sum.
+            let lux = lighting.look.sun.intensity;
+            let lux = if lux.is_finite() { lux.max(0.0) as f32 } else { 0.0 };
             frame.sun_dir = [d[0] as f32, d[1] as f32, d[2] as f32, 0.0];
             frame.sun_rgb = [lux, lux, lux, 0.0];
             let disc = lighting.sun_disc_deg;
@@ -885,8 +887,12 @@ pub(super) fn frame_environment(frame: &mut GpuFrame, aux: &mut Vec<f32>, lighti
 }
 
 /// Moon: set the directional moon light fields when the moon is the active directional light.
+/// A moon that is not up, not lit, or not finite sets nothing, so no NaN reaches the kernel.
 fn frame_moon(frame: &mut GpuFrame, lighting: &Lighting) {
     if let Some((dir, lux)) = lighting.moon {
+        if !dir.iter().all(|v| v.is_finite()) || !lux.is_finite() || lux <= 0.0 {
+            return;
+        }
         frame.flags |= FRAME_MOON;
         let dir = [dir[0] as f32, dir[1] as f32, dir[2] as f32, 0.0];
         let rgb = [lux, lux, lux, 0.0];
@@ -3008,5 +3014,42 @@ mod tests {
         // After one step, preview should be Some
         t.step(&gpu);
         assert!(t.preview(&gpu).is_some(), "preview after samples should be Some");
+    }
+
+    /// A hostile sun intensity is written as 0 lux; the flags still say the sun is there.
+    #[test]
+    fn frame_sun_ignores_a_non_finite_intensity() {
+        let mut look = cadcraft_doc::arch::Look::default();
+        look.sun.intensity = f64::NAN;
+        let mut f = GpuFrame { look: [1, 0, 0, 0], ..Default::default() };
+        frame_sun(&mut f, &Lighting { look, ..Lighting::default() });
+        assert_ne!(f.flags & FRAME_SUN, 0, "a NaN intensity is still a sun");
+        assert_eq!(f.sun_rgb, [0.0; 4], "a NaN intensity must never reach the kernel");
+        let mut neg = cadcraft_doc::arch::Look::default();
+        neg.sun.intensity = -50_000.0;
+        let mut g = GpuFrame { look: [1, 0, 0, 0], ..Default::default() };
+        frame_sun(&mut g, &Lighting { look: neg, ..Lighting::default() });
+        assert_eq!(g.sun_rgb, [0.0; 4], "a negative intensity is written as 0");
+    }
+
+    /// A moon that is not lit, not finite, or points at nothing sets no moon fields.
+    #[test]
+    fn frame_moon_ignores_a_non_positive_or_non_finite_lux() {
+        let mut look = cadcraft_doc::arch::Look::default();
+        look.sun.on = false;
+        for moon in [
+            Some(([0.0, 0.0, 1.0], 0.0)),
+            Some(([0.0, 0.0, 1.0], f32::NAN)),
+            Some(([f64::NAN, 0.0, 1.0], 0.25)),
+            Some(([0.0, f64::INFINITY, 1.0], 0.25)),
+            Some(([0.0, 0.0, 1.0], -0.25)),
+        ] {
+            let mut f = GpuFrame { look: [1, 0, 0, 0], ..Default::default() };
+            let mut aux = vec![1.0f32, 2.0];
+            frame_lighting(&mut f, &mut aux, &Lighting { sun: None, moon, look: look.clone(), ..Lighting::default() }, None, &PathOptions::default());
+            assert_eq!(f.flags & FRAME_MOON, 0, "{moon:?} must set no moon flag");
+            assert_eq!(f.moon_rgb, [0.0; 4], "{moon:?}");
+            assert_eq!(aux, [1.0, 2.0], "aux is untouched");
+        }
     }
 }
