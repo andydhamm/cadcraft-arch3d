@@ -84,6 +84,15 @@ pub enum ItemKind {
     FaceAppliance,
     /// A molding profile (`profile` holds the closed outline).
     Molding,
+    /// An electrical device (outlet, switch).
+    Device,
+    /// Hardware (knob, hinge, latch).
+    Hardware,
+}
+
+/// Whether a licence lets the item ship with the app (the named licences, exact strings).
+pub fn redistributable(licence: &str) -> bool {
+    matches!(licence, "CC0-1.0" | "CC-BY-3.0" | "CC-BY-3.0-US" | "CC-BY-4.0" | "LAL-1.3" | "MIT" | "Apache-2.0" | "MIT OR Apache-2.0")
 }
 
 /// A single item in the library.
@@ -116,6 +125,23 @@ pub struct ItemRecord {
     /// The closed 2D outline of a molding item (metres, x out, y up).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<Vec<[f64; 2]>>,
+    /// The material a material item defines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub material: Option<cadcraft_doc::arch::MaterialSpec>,
+    /// The settings of a device item.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<super::settings::DeviceSettings>,
+    /// The settings of a hardware item.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hardware: Option<super::settings::HardwareSettings>,
+    /// The settings of a light item.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub light: Option<super::settings::LightSettings>,
+    /// The kind a user copy copies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
+    /// Whether the licence lets the item ship with the app ([`redistributable`]).
+    pub redistributable: bool,
 }
 
 /// Determine the folder for a given category and symbol type.
@@ -136,6 +162,12 @@ pub fn folder_for(category: &str, symbol_type: &str) -> &'static str {
         "dishwasher" | "washer" => "Laundry and dishwashers",
         "light" => "Lights",
         "pull" => "Pulls",
+        "device" => "Outlets and switches",
+        "mechanical" => "Mechanical",
+        "knob" => "Knobs",
+        "hinge" => "Hinges",
+        "latch" => "Latches",
+        "door-hardware" => "Door hardware",
         "plant" => "Plants",
         "material" => "Images",
         "backdrop" => "Backdrops",
@@ -145,6 +177,11 @@ pub fn folder_for(category: &str, symbol_type: &str) -> &'static str {
 
 /// Determine the layer for a given category and symbol type.
 pub fn layer_for(category: &str, symbol_type: &str) -> &'static str {
+    match symbol_type {
+        "mechanical" => return "M-EQPM",
+        "device" => return "E-POWR",
+        _ => {}
+    }
     match category {
         "Furniture" => "I-FURN",
         "Appliances and plumbing fixtures" => match symbol_type {
@@ -299,6 +336,46 @@ mod tests {
         assert_eq!(rec.profile.as_ref().unwrap().len(), 3);
         let out = serde_json::to_value(&rec).unwrap();
         assert_eq!(out["profile"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn item_kind_device_and_hardware_round_trip() {
+        for (kind, name) in [(ItemKind::Device, "device"), (ItemKind::Hardware, "hardware")] {
+            let json = serde_json::to_value(kind).unwrap();
+            assert_eq!(json, serde_json::json!(name));
+            assert_eq!(serde_json::from_value::<ItemKind>(json).unwrap(), kind);
+        }
+        assert_eq!(folder_for("Lighting and electrical", "device"), "Outlets and switches");
+        assert_eq!(folder_for("Cabinet parts", "knob"), "Knobs");
+        assert_eq!(layer_for("Lighting and electrical", "device"), "E-POWR");
+        assert_eq!(layer_for("Furniture", "mechanical"), "M-EQPM");
+    }
+
+    #[test]
+    fn redistributable_licences_are_the_named_ones() {
+        for l in ["CC0-1.0", "CC-BY-3.0", "CC-BY-3.0-US", "CC-BY-4.0", "LAL-1.3", "MIT", "Apache-2.0", "MIT OR Apache-2.0"] {
+            assert!(redistributable(l), "{l}");
+        }
+        for l in ["", "CC0", "cc0-1.0", "CC-BY-NC-4.0", "GPL-3.0", "MIT OR Apache-2.0 "] {
+            assert!(!redistributable(l), "{l}");
+        }
+    }
+
+    #[test]
+    fn records_without_settings_serialise_as_before() {
+        let rec = ItemRecord { id: "t".into(), name: "T".into(), ..Default::default() };
+        let out = serde_json::to_value(&rec).unwrap();
+        for k in ["material", "device", "hardware", "light", "of"] {
+            assert!(out.get(k).is_none(), "{k} should be skipped when None");
+        }
+        let mut with = rec.clone();
+        with.device = Some(Default::default());
+        with.light = Some(Default::default());
+        let out = serde_json::to_value(&with).unwrap();
+        assert_eq!(out["device"]["gangs"], 1);
+        assert_eq!(out["light"]["kind"], "point");
+        let back: ItemRecord = serde_json::from_value(out).unwrap();
+        assert_eq!(back, with);
     }
 
     #[test]

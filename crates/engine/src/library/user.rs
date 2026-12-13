@@ -227,6 +227,7 @@ pub fn save_group_item(
         author: "CADCraft".into(),
         attribution: String::new(),
         licence: "CC0-1.0".into(),
+        redistributable: true,
         ..Default::default()
     };
     rec.file = None;
