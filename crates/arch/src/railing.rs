@@ -723,8 +723,8 @@ mod tests {
     #[test]
     fn deck_under_path_refuses_huge_coordinates() {
         let m = model();
-        // Finite but far beyond the deck: 1e308 + 1 is still 1e308, so both points are out.
-        assert_eq!(deck_under_path(&m, 0, &[v(1e308, 9.0), v(2e308, 9.0)]), None);
+        // Both finite but far beyond the deck (1e308 and f64::MAX), so both points are out.
+        assert_eq!(deck_under_path(&m, 0, &[v(1e308, 9.0), v(f64::MAX, 9.0)]), None);
         // A path that overflows to infinity when its points are far apart.
         assert_eq!(deck_under_path(&m, 0, &[v(f64::MAX, 9.0), v(f64::MAX, 9.0)]), None);
     }
