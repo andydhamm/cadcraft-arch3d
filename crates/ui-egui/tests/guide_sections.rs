@@ -295,10 +295,6 @@ fn drag_breaks(name: &str, section: &Value) -> Vec<String> {
         return Vec::new();
     }
     let steps = section.get("steps").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-    // A section that only shows a menu (a `menu: true` shot) has no object to move.
-    if steps.iter().any(|s| s.get("menu") == Some(&Value::Bool(true))) {
-        return Vec::new();
-    }
     let drags = steps.iter().any(|s| s.get("drag").is_some_and(|d| !d.is_boolean()) && s.get("setup") != Some(&Value::Bool(true)));
     if drags { Vec::new() } else { vec!["this section must move its object with at least one non-setup drag step".to_owned()] }
 }
@@ -1225,6 +1221,10 @@ fn drag_sections_need_a_drag_step() {
         assert!(breaks[0].contains("drag"), "{breaks:?}");
     }
     assert!(drag_breaks("04-windows", &s).is_empty());
+    // A menu shot does not excuse a drag section (12-12: an exemption for it had let a check's sample section pass).
+    let mut menu = s.clone();
+    menu["steps"].as_array_mut().unwrap().push(json!({"shot": "menu-shown", "caption": "The menu lists its tools.", "menu": true}));
+    assert_eq!(drag_breaks("07-foundations", &menu).len(), 1, "a menu shot is not a drag");
     let steps = s["steps"].as_array_mut().unwrap();
     steps.push(json!({"drag": [1, 2], "setup": true}));
     assert_eq!(drag_breaks("02-walls", &s).len(), 1, "a setup drag does not count");

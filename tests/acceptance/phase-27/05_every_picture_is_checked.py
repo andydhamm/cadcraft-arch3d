@@ -81,7 +81,7 @@ cases = {'01-done-right': (small_section('Done right', SEE), None),
          '04-no-see': (small_section('No see', []), 'see'),
          '05-see-on-an-unchanged-wall': (small_section('An unchanged wall', [{'see': 'w0', 'in': 'plan'}]), 'see'),
          '06-menu-open': (small_section('A menu open', SEE, MENU + [{'shot': 'menu-open', 'caption': 'The Architecture menu is open.'}, {'key': 'Escape'}]), 'menu'),
-         '07-menu-shown': (small_section('A menu shown', SEE, MENU + [{'shot': 'menu-shown', 'caption': 'The Architecture menu lists its tools.', 'menu': True},
+         '08-menu-shown': (small_section('A menu shown', SEE, MENU + [{'shot': 'menu-shown', 'caption': 'The Architecture menu lists its tools.', 'menu': True},
                                                                       {'key': 'Escape'}]), None)}
 passed, mine, text = guide_problems({f: s for f, (s, _) in cases.items()})
 if passed:
