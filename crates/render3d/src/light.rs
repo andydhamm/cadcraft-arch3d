@@ -9,8 +9,8 @@ pub struct Light {
 }
 
 impl Light {
-    /// Sun south-west, 45 deg up, ambient 0.25.
-    pub const DEFAULT: Light = Light { dir: [-0.5, -0.5, 0.70710678], ambient: 0.25 };
+    /// Sun from the south-west, with a stronger southern emphasis and a modest elevation, ambient 0.25.
+    pub const DEFAULT: Light = Light { dir: [-0.20006001, -0.75022507, 0.63018906], ambient: 0.25 };
 
     /// A light shining from `dir` (toward the light, any length) with `ambient` (see [`Light::normalized`]).
     pub const fn new(dir: [f32; 3], ambient: f32) -> Self {
@@ -91,6 +91,20 @@ mod tests {
         assert!((n.dir[0] - Light::DEFAULT.dir[0]).abs() < 1e-6);
         assert!((n.dir[1] - Light::DEFAULT.dir[1]).abs() < 1e-6);
         assert!((n.dir[2] - Light::DEFAULT.dir[2]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn default_sun_separates_south_and_west_faces() {
+        let dir = Light::DEFAULT.normalized().dir;
+        let south = dir[0] * 0.0 + dir[1] * (-1.0) + dir[2] * 0.0;
+        let west = dir[0] * (-1.0) + dir[1] * 0.0 + dir[2] * 0.0;
+        let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+
+        assert!(south > 0.0);
+        assert!(west > 0.0);
+        assert!(south - west >= 0.3);
+        assert!(dir[2] > 0.5);
+        assert!((len - 1.0).abs() < 1e-4);
     }
 
     #[test]
