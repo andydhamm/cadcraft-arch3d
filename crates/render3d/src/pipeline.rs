@@ -247,7 +247,8 @@ pub fn clay_pbr() -> ([f32; 3], f32, f32, f32) {
 /// emission. A key of [`Scene3d::materials`] takes [`material_def_pbr`], its texture's layer in
 /// `layers` and its tile (face-aligned UVs are divided by it; [1, 1] uses them as given); a valid
 /// texture without a layer (past [`crate::textures::MAX_SCENE_LAYERS`]) multiplies its mean colour
-/// into the albedo and draws white, and a missing one draws the base colour alone. Every other name
+/// into the albedo and draws white, and a missing one draws the base colour times the material's
+/// `mean_color`. Every other name
 /// is [`material_pbr`] with [`crate::textures::layer_for`] and tile [1, 1].
 pub fn material_draw(scene: &Scene3d, layers: &SceneLayers, material: &str) -> Draw {
     let Some(def) = scene.materials.get(material) else {
@@ -261,6 +262,11 @@ pub fn material_draw(scene: &Scene3d, layers: &SceneLayers, material: &str) -> D
             layer = l;
         } else if let Some(mean) = scene.textures.get(key).and_then(crate::textures::mean_linear) {
             albedo = [albedo[0] * mean[0], albedo[1] * mean[1], albedo[2] * mean[2]];
+        } else {
+            // No texture to sample: the material's flat mean colour stands in for it.
+            let m = def.mean_color;
+            let finite = |v: f32| if v.is_finite() { v } else { 1.0 };
+            albedo = [albedo[0] * finite(m[0]), albedo[1] * finite(m[1]), albedo[2] * finite(m[2])];
         }
     }
     Draw { albedo, metallic, roughness, alpha, layer, tile: def.tile, ..Default::default() }

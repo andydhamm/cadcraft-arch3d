@@ -124,7 +124,9 @@ fn defined_rgba(scene: &Scene3d, def: &MaterialDef) -> [f64; 4] {
         let c = |k: usize| f64::from(mean[k]) / 255.0 * (f64::from(tint[k]) / 255.0);
         return [c(0), c(1), c(2), alpha];
     }
-    let c = |k: usize| linear_to_srgb(f64::from(def.base_color[k]));
+    // A textured material whose image is missing shows its mean colour (base colour is white).
+    let mean = if def.texture.is_some() { def.mean_color } else { [1.0; 4] };
+    let c = |k: usize| linear_to_srgb(f64::from(def.base_color[k]) * f64::from(mean[k]));
     [c(0), c(1), c(2), alpha]
 }
 
