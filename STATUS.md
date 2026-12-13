@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-13 15:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 15:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 4 of 34 segments merged · 1 of 13 acceptance checks**
 
@@ -39,12 +39,12 @@ Updated 2026-12-13 15:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 1 / 13 | 9.8 h so far · expected done Dec 15 20:44–Dec 20 05:45 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 2.9 h so far · expected done Dec 13 20:51–Feb 24 14:32 UTC |
+| 29 | Every picture shows its subject | building | 1 / 13 | 10.1 h so far · expected done Dec 15 22:20–Dec 20 10:00 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 3.1 h so far · expected done Dec 13 21:06–Feb 24 14:47 UTC |
 
 ## Phase 29 segments
 
-19 queued, 5 gate, 5 merging, 4 merged, 1 working
+19 queued, 6 gate, 5 merging, 4 merged
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -54,7 +54,7 @@ Updated 2026-12-13 15:15 UTC. This page and the card in the README are regenerat
 | `p29-camera-height-keeps-level` | Dragging a camera's height moves its target with it | merging | bonsai-ws5 |
 | `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | gate | tturbo-mac2 |
 | `p29-contours-report` | The Contours tool says how many lines the plan draws | merging | claude-sonnet-b |
-| `p29-backsplash-in-plan` | The plan draws backsplashes | working | mai-flash-esc |
+| `p29-backsplash-in-plan` | The plan draws backsplashes | gate | mai-flash-esc |
 | `p29-railing-on-deck` | A railing drawn over a deck stands on the deck | merging | mai-flash |
 | `p29-look-exposure-auto` | Render Look tool: Exposure offers Auto and says which way the scale runs | gate | mai-flash-b |
 | `p29-shader-registry` | One registry of every 3D shader, and a test that translates each to GLSL ES 3.00 | gate | darwin-ws3 |
@@ -93,6 +93,6 @@ Updated 2026-12-13 15:15 UTC. This page and the card in the README are regenerat
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 172 |
 | mai-flash-b | mai-code-1.1-flash | gate | 124 |
-| mai-flash-esc | mai-code-1.1-flash | agent | 205 |
+| mai-flash-esc | mai-code-1.1-flash | gate | 205 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1531 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 969 |
