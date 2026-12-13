@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-13 21:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 21:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 7 of 34 segments merged · 1 of 13 acceptance checks**
 
@@ -39,12 +39,12 @@ Updated 2026-12-13 21:30 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 1 / 13 | 16.1 h so far · expected done Dec 15 10:32–Dec 17 19:50 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 9.1 h so far · expected done Dec 19 10:36–Jan 05 13:11 UTC |
+| 29 | Every picture shows its subject | building | 1 / 13 | 16.3 h so far · expected done Dec 15 10:46–Dec 17 20:05 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 9.4 h so far · expected done Dec 19 14:25–Jan 06 04:01 UTC |
 
 ## Phase 29 segments
 
-17 queued, 8 merging, 7 merged, 2 working
+17 queued, 8 merging, 7 merged, 1 working, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -57,7 +57,7 @@ Updated 2026-12-13 21:30 UTC. This page and the card in the README are regenerat
 | `p29-look-exposure-auto` | Render Look tool: Exposure offers Auto and says which way the scale runs | merging | mai-flash-b |
 | `p29-webgl2-shadow-compare` | Shadow lookups use a comparison sampler so the lit pipelines run on WebGL2 | working | claude-sonnet-d |
 | `p29-desktop-start` | The desktop app opens Home Design on its start page | merging | bonsai-ws5 |
-| `p29-view3d-blank` | Control view3d.blank: draw the 3D frame without the scene's meshes | working | claude-sonnet-b |
+| `p29-view3d-blank` | Control view3d.blank: draw the 3D frame without the scene's meshes | gate | claude-sonnet-b |
 
 ## Recent merges
 
@@ -85,8 +85,8 @@ Updated 2026-12-13 21:30 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | agent | 247 |
-| claude-sonnet-b | sonnet | agent | 254 |
-| claude-sonnet-c | sonnet | gate | 179 |
+| claude-sonnet-b | sonnet | gate | 254 |
+| claude-sonnet-c | sonnet | idle | 180 |
 | claude-sonnet-d | sonnet | agent | 196 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1837 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
@@ -94,4 +94,4 @@ Updated 2026-12-13 21:30 UTC. This page and the card in the README are regenerat
 | mai-flash-b | mai-code-1.1-flash | idle | 125 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 207 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1535 |
-| tturbo-mac2 | tturbo-ultraheretic | idle | 971 |
+| tturbo-mac2 | tturbo-ultraheretic | down | 971 |
