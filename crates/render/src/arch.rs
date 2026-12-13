@@ -1831,6 +1831,61 @@ mod tests {
         assert!(prims.iter().any(|p| p.kind == Kind::Tris), "posts are drawn");
     }
 
+    /// An empty railing path draws nothing.
+    #[test]
+    fn railing_plan_symbol_empty_path() {
+        use cadcraft_doc::arch::Railing;
+        let mut d = Drawing::new_metric();
+        let rid = d.arch.push_railing(Railing { path: vec![], ..Railing::default() });
+        d.touch_arch();
+        let list = build_arch(&d, &Options::default(), false);
+        let h = railing_handle(rid);
+        assert!(list.prims.iter().all(|p| p.handle != h), "empty path should draw nothing");
+    }
+
+    /// A railing with a single point draws nothing (needs at least 2 distinct points).
+    #[test]
+    fn railing_plan_symbol_single_point() {
+        use cadcraft_doc::arch::Railing;
+        let mut d = Drawing::new_metric();
+        let rid = d.arch.push_railing(Railing { path: vec![Vec2::new(1.0, 1.0)], ..Railing::default() });
+        d.touch_arch();
+        let list = build_arch(&d, &Options::default(), false);
+        let h = railing_handle(rid);
+        assert!(list.prims.iter().all(|p| p.handle != h), "single point should draw nothing");
+    }
+
+    /// A railing path with NaN coordinates is skipped (filtered by the caller or inside).
+    #[test]
+    fn railing_plan_symbol_nan_path() {
+        use cadcraft_doc::arch::Railing;
+        let mut d = Drawing::new_metric();
+        let rid = d.arch.push_railing(Railing { path: vec![Vec2::new(0.0, 0.0), Vec2::new(f64::NAN, 1.0)], ..Railing::default() });
+        d.touch_arch();
+        let list = build_arch(&d, &Options::default(), false);
+        let h = railing_handle(rid);
+        // The caller checks `r.path.iter().all(|p| p.is_finite())` before calling push_railing_symbol.
+        assert!(list.prims.iter().all(|p| p.handle != h), "path with NaN should draw nothing");
+    }
+
+    /// A railing with infinite post spacing falls back to the max spacing (1.8 m).
+    #[test]
+    fn railing_plan_symbol_infinite_spacing() {
+        use cadcraft_doc::arch::Railing;
+        let mut d = Drawing::new_metric();
+        // 4 m railing, infinite spacing -> should use RAIL_MAX_POST_SPACING (1.8 m)
+        // Posts at 0, 1.8, 3.6, 4.0 (end) -> 4 posts
+        let rid =
+            d.arch.push_railing(Railing { path: vec![Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0)], post_spacing: f64::INFINITY, ..Railing::default() });
+        d.touch_arch();
+        let list = build_arch(&d, &Options::default(), false);
+        let h = railing_handle(rid);
+        let prims: Vec<&DPrim> = list.prims.iter().filter(|p| p.handle == h).collect();
+        let posts = prims.iter().filter(|p| p.kind == Kind::Tris).count();
+        // Expecting posts at 0, 1.8, 3.6, 4.0.
+        assert!(posts >= 3, "expected at least 3 posts with infinite spacing, got {}", posts);
+    }
+
     /// A 4 m railing is two lines 0.1 m apart plus at least three post squares, all tagged.
     #[test]
     fn railing_plan_symbol_shows_posts() {
