@@ -1085,6 +1085,71 @@ mod tests {
     }
 
     #[test]
+    fn activate_view_for_level_creates_if_missing() {
+        let mut s = session_with_house();
+        s.execute("level", &json!({ "name": "Upper", "elevation": 2.7 })).unwrap();
+        // No view for level 1 exists yet.
+        let d = s.doc().unwrap();
+        assert!(d.arch.plan_views.iter().all(|v| v.level != Some(1)));
+
+        let mut d = s.doc_mut().unwrap();
+        let name = activate_view_for_level(&mut d, 1).unwrap();
+
+        assert_eq!(name, "Upper");
+        assert_eq!(d.arch.active_plan_view.as_deref(), Some("Upper"));
+        assert!(d.arch.open_plan_views.iter().any(|n| n == "Upper"));
+        let view = d.arch.plan_view("Upper").unwrap();
+        assert_eq!(view.level, Some(1));
+        assert_eq!(view.kind, PlanKind::Floor);
+    }
+
+    #[test]
+    fn activate_view_for_level_reuses_existing_closed_view() {
+        let mut s = session_with_house();
+        s.execute("level", &json!({ "name": "Upper", "elevation": 2.7 })).unwrap();
+        s.execute("planview", &json!({ "name": "Upper View", "level": 1, "open": false })).unwrap();
+
+        let mut d = s.doc_mut().unwrap();
+        let name = activate_view_for_level(&mut d, 1).unwrap();
+
+        assert_eq!(name, "Upper View");
+        assert_eq!(d.arch.active_plan_view.as_deref(), Some("Upper View"));
+        assert!(d.arch.open_plan_views.iter().any(|n| n == "Upper View"));
+    }
+
+    #[test]
+    fn activate_view_for_level_prefers_open_view() {
+        let mut s = session_with_house();
+        s.execute("level", &json!({ "name": "Upper", "elevation": 2.7 })).unwrap();
+        s.execute("planview", &json!({ "name": "Closed View", "level": 1, "open": false })).unwrap();
+        s.execute("planview", &json!({ "name": "Open View", "level": 1, "open": true })).unwrap();
+
+        let mut d = s.doc_mut().unwrap();
+        let name = activate_view_for_level(&mut d, 1).unwrap();
+
+        assert_eq!(name, "Open View");
+        assert_eq!(d.arch.active_plan_view.as_deref(), Some("Open View"));
+    }
+
+    #[test]
+    fn activate_view_for_level_handles_name_collision() {
+        let mut s = session_with_house();
+        s.execute("level", &json!({ "name": "Level 2", "elevation": 2.7 })).unwrap();
+        // Create a view named "Level 2" pinned to level 0 to cause a collision when creating for level 1
+        s.execute("planview", &json!({ "name": "Level 2", "level": 0 })).unwrap();
+
+        let mut d = s.doc_mut().unwrap();
+        let name = activate_view_for_level(&mut d, 1).unwrap();
+
+        // Should create "Level 2 (2)" or similar
+        assert!(name.starts_with("Level 2"));
+        assert_ne!(name, "Level 2");
+        assert_eq!(d.arch.active_plan_view.as_deref(), Some(name.as_str()));
+        let view = d.arch.plan_view(&name).unwrap();
+        assert_eq!(view.level, Some(1));
+    }
+
+    #[test]
     fn planview_open_already_open_view() {
         let mut s = session_with_house();
         s.execute("planview", &json!({ "name": "V1" })).unwrap();

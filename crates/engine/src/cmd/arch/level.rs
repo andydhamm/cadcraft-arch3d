@@ -1581,4 +1581,54 @@ mod tests {
         s.execute("level.edit", &json!({"level": 0, "ceiling": 3.0})).unwrap();
         assert!((ground_ceiling(&s) - 3.0).abs() < 1e-12);
     }
+
+    #[test]
+    fn level_show_activates_view_by_name() {
+        let mut s = session_with_house();
+        s.execute("level", &json!({ "name": "Upper", "elevation": 2.7 })).unwrap();
+        s.execute("planview", &json!({ "name": "Upper Plan", "level": 1, "open": false })).unwrap();
+
+        let r = s.execute("level.show", &json!({ "level": "Upper" })).unwrap();
+        assert_eq!(r["planView"], "Upper Plan");
+        assert_eq!(s.doc().unwrap().arch.active_plan_view.as_deref(), Some("Upper Plan"));
+    }
+
+    #[test]
+    fn level_show_creates_view_if_none_exists() {
+        let mut s = session_with_house();
+        s.execute("level", &json!({ "name": "Attic", "elevation": 5.4 })).unwrap();
+
+        let r = s.execute("level.show", &json!({ "level": "Attic" })).unwrap();
+        assert_eq!(r["planView"], "Attic");
+        assert_eq!(s.doc().unwrap().arch.active_plan_view.as_deref(), Some("Attic"));
+        assert!(s.doc().unwrap().arch.plan_view("Attic").is_some());
+    }
+
+    #[test]
+    fn level_show_keep_view_true_does_not_change_active_view() {
+        let mut s = session_with_house();
+        s.execute("level", &json!({ "name": "Upper", "elevation": 2.7 })).unwrap();
+        s.execute("planview", &json!({ "name": "Main View", "level": 0 })).unwrap();
+        s.execute("planview", &json!({ "name": "Upper View", "level": 1 })).unwrap();
+
+        // Main View is active
+        assert_eq!(s.doc().unwrap().arch.active_plan_view.as_deref(), Some("Upper View"));
+
+        s.execute("level.show", &json!({ "level": 0, "keepView": true })).unwrap();
+
+        // Active view should remain Upper View
+        assert_eq!(s.doc().unwrap().arch.active_plan_view.as_deref(), Some("Upper View"));
+        // But plan_level should change
+        assert_eq!(s.doc().unwrap().arch.plan_level, Some(0));
+    }
+
+    #[test]
+    fn level_show_invalid_level_errors() {
+        let mut s = session_with_house();
+        let err = s.execute("level.show", &json!({ "level": "NonExistent" })).unwrap_err();
+        assert!(err.to_string().contains("no level named"));
+
+        let err = s.execute("level.show", &json!({ "level": 99 })).unwrap_err();
+        assert!(err.to_string().contains("no level index"));
+    }
 }
