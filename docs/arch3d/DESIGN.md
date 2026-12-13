@@ -858,3 +858,34 @@ Every phase from 0 to 28 is now checkpointed. Phase 29, every picture shows its 
 - The operator fixed `engine::arch_drag::handles` (320a1f7f6) after checks 02 and 04 still failed with every segment
   they needed merged, and check 04's own set-up; guide 07 had been refused "no handle \"height\" is shown" for 14
   rounds behind the same fault.
+
+## Phase 29 plan
+
+## Phase 29: every picture shows its subject
+
+NOT RUN: this plan was made by reading the code; nothing was built. The checks have not been run against HEAD by the planner. Mechanisms marked (suspected) below are read from the code and must be confirmed by the segment's own test.
+
+### What was wrong, and why (the mechanism of each fault)
+- 23 look, white panel: over-exposure, not a failed draw. Exposure is EV100 (pixel = nits / (1.2 * 2^EV)); the section set a low EV under a sun 24 degrees up (Site Location with Enter stores latitude 0). The Look tool had no way back to automatic exposure. Decision 130: the Exposure prompt has the keyword Auto and says which way the scale runs; `look {}` reports the look.
+- 15 painted face black: paint set the base colour to the texture's mean AND bound the texture; the shader multiplies the two. Decision 131: a textured material has base colour white; `MaterialDef.mean_color` carries the flat colour for exporters and icons.
+- 07 below ground: the height drag changed only the eye height; the target stayed at 1.6 m, so the camera pitched up. Decision 132: the height handle of a full camera moves eye and target together. The slab's numbers (phase 16) are unchanged: the slab ignores the Depth answer by design, and the guide no longer claims otherwise.
+- 18 terrain triangle: one of four clicks was taken by the ViewCube in the plan's corner (suspected). Decision 133: the Home Design plan has no ViewCube. Contours: the tool reported lines on flat ground. Decision 134: the Terrain tool's Elevation applies to the corners clicked after it (a slope by mouse); the Contours tool states the count the plan draws; arch.inspect terrain has `contourLines`. Ruling: contour lines are plan linework, the 3D view shows the ground's shape.
+- 12 casework: the section never ran the Countertop tool (the picture repeated by construction); the plan drew no backsplash; the backsplash's colour was the wall's. Decision 135: the plan draws backsplashes (hatched band, pickable); default backsplash colour is distinct.
+- 11 railing: a drawn railing had no host and stood at z 0 under the deck, on an edge that already had the deck's own railing. Decision 136: a railing drawn over a deck is hosted by it; a path on an edge that has a railing is refused; the plan symbol is two lines with posts; railing rows carry `host` and `baseElevation`.
+- 06/10 levels: the tab strip is the plan-view strip and Show Level did not change the active view; the join solver joined walls of different levels at the same point. Decision 137: walls join only within a shared level. Decision 138: Show Level activates (creating when absent) the plan view of the shown level; `keepView: true` keeps the old behaviour. ui.inspect gains `planLevel`, `levelTab`, `planTabs`.
+- 04 window edit: the section typed the default width; grille, glass and frame all fell on one grey material row (prefix match on the whole name). Decision 139: opening parts match the table by their part name; glass is dark and transparent.
+- 22 cameras: Reset camera after Floor overview reset the overview itself. Decision 140 (ruling): Reset camera on an unmoved Floor overview returns to the camera shown before it; `camera.reset` the command is unchanged.
+- Shading: the default sun lay on the house diagonal, so the two faces toward the camera had the same tone. Decision 141: default sun direction is the unit vector of [-0.20,-0.75,0.63]. Older image numbers that depended on the old sun may move; segments report any test they had to update.
+- WebGL2: the lit and shadow pipelines call textureLoad on a depth texture. Decision 142: every 3D shader is created through `render3d::shader_registry` and a native test translates each registry entry to GLSL ES 3.00 with the options wgpu-hal uses; shadows are read with a comparison sampler; the shadow atlas never has 1 layer or a multiple of 6. naga's exact behaviour was recalled, not read: the test is the arbiter.
+- Desktop start: main.rs always created Drawing1. Decision 143: `start_page::open_at_start` creates a first drawing only outside Home Design; the driver's `launch: desktop` calls the same function, so the test and the app cannot differ again.
+
+### The guide test looks at the picture (decision 144)
+Driver: the pointer leaves the window before a shot; a shot answers pointer, prompt, history and FNV-1a digests of the whole picture, the plan and the 3D picture; a 3D see answers the pixel at its point and what lies behind it (control `view3d.blank`); `quiet` runs leave no history line (the test's hidden inspect steps use it). Rules: looks the same / black / not drawn / pointer / level tab / prefix / prompt; shot keys `same` and `prompt` opt out in words the caption must carry. There is deliberately no rule in the guide test that consecutive pictures differ: locked fixtures of phases 26 and 27 hold a legitimate repeat; acceptance check 12 holds the real guide to it through the shot digests. Roll-out: the rules first apply to sections marked `"rules": 29`; each section group sets the marker and proves itself; the last segment applies the rules to all and the marker becomes inert.
+
+### Numbers locked by the checks
+Camera height drag: target z follows within 0.06 m. Shading: south and west wall faces at least 12 levels apart, glass at least 40 levels from wall. Subject drawn: pixel differs from behind by more than 8 levels; lit: brightest channel above 40. Backsplash: at least 15 plan pixels and 40 3D pixels change round it. Deck railing: baseElevation 0.9 for the default deck. Shader labels: mesh, mesh-shadow, lit-mesh, shadow-depth, shadow-depth-clip, backdrop, line, warp, blit.
+
+### Open after this phase
+- The legibility targets of the re-shot sections (dimension text at least 10 px, schedule inside the plan, views filling the sheet picture) are instructions to the section authors and the operator's review, not machine rules.
+- The Library-filter leftover of section 28 is fixed in the section; there is no general rule for panel state other than the command line.
+- The guide test now renders every section; its wall time on lavapipe should be measured and recorded here after the phase.
