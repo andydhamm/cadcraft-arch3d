@@ -157,6 +157,25 @@ mod tests {
         assert!(l.sun.is_none() && !l.sun_shadow, "sun off");
     }
 
+    /// `lighting_for` carries the sky and the moon settings of the look into the frame, and the
+    /// moon lights only where the rules say: the sky on, no sun up.
+    #[test]
+    fn lighting_for_keeps_the_sky_and_moon_settings_of_the_look() {
+        let mut look = Look::default();
+        look.sky.on = true;
+        look.sky.moon.lux = 0.5;
+        let l = lighting_for(&look, None, 4);
+        assert!(l.look.sky.on, "the sky travels with the look");
+        assert!((f64::from(l.look.sky.moon.lux) - 0.5).abs() < 1e-9);
+        let night = l.clone().with_moon(Some([0.0, 0.0, 1.0]));
+        assert_eq!(night.moon.map(|(_, lux)| lux), Some(0.5), "the look's moon lux");
+        // With the sun up the moon never lights, whatever direction is resolved for it.
+        let day = l.with_moon(Some([0.0, 0.0, 1.0]));
+        assert!(day.sun.is_some(), "the default light stands in without a direction");
+        let sun_up = lighting_for(&look, Some([0.0, 0.0, 1.0]), 4);
+        assert!(sun_up.moon.is_none(), "a sun above the horizon outranks the moon");
+    }
+
     /// A NaN sun direction is treated as night (no sun).
     #[test]
     fn lighting_for_nan_sun_direction_is_night() {

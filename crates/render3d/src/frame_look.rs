@@ -1039,6 +1039,25 @@ mod tests {
         assert_eq!(p.sun_intensity, 0.25, "the draw lights with the moon");
     }
 
+    /// A moonlit frame's draw lights with the moon's lux alone: the look's sun intensity never
+    /// reaches the draw, and the ambient the frame writes stays finite.
+    #[test]
+    fn the_moon_lights_the_draw_and_nothing_else() {
+        let scene = Scene3d::default();
+        let camera = Camera::Orbit(Orbit::at_origin(0.0, 0.0, 5.0, 45.0));
+        let mut meter = Meter::default();
+        let mut look = cadcraft_doc::arch::Look::default();
+        look.sky.on = true;
+        look.sun.intensity = 100_000.0;
+        let lighting = Lighting { sun: None, moon: Some(([0.0, 0.0, 1.0], 0.25)), look, ..Lighting::default() };
+        let f = frame_look(&scene, &camera, (32, 24), &lighting, false, &mut meter);
+        assert!((f.sun_lux - 0.25).abs() < 1e-6, "the moon's lux, not the look's: {}", f.sun_lux);
+        let mut p = PbrUniform::new(&Light::DEFAULT, 1.0, &Draw::default(), STYLE_SHADED, [0.0; 3]);
+        fill_exposure(&mut p, &f);
+        assert!((p.sun_intensity - 0.25).abs() < 1e-6, "{}", p.sun_intensity);
+        assert!(p.ambient_lux.is_finite() && p.exposure.is_finite() && (p.ambient_lux * p.exposure).is_finite());
+    }
+
     /// fill_draw with a FrameLook that has tone_map = 0 but a clip box: the clip is applied even
     /// though exposure is not (the clip is a view property).
     #[test]

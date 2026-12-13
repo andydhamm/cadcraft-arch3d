@@ -480,6 +480,23 @@ mod tests {
         assert!(!bake_sky(sun(-30.0), 3.0, false, true).daylight, "night");
     }
 
+    /// A baked sky's fingerprint and daylight flag follow its own inputs, and the same inputs bake
+    /// the same map twice.
+    #[test]
+    fn bake_sky_key_and_daylight_follow_its_inputs() {
+        let sun = [0.0, 0.6, 0.8];
+        let a = bake_sky(sun, 3.0, false, true);
+        let b = bake_sky(sun, 3.0, false, true);
+        assert_eq!(a.key, b.key, "the same inputs bake the same map");
+        assert!(a.is_valid(), "the bake is a valid map");
+        assert!(a.daylight, "a sun 53 degrees up is daylight");
+        let night = bake_sky([0.0, 0.0, -1.0], 3.0, false, true);
+        assert!(!night.daylight, "a sun well below the horizon is night");
+        assert_ne!(night.key, a.key, "a different sun is a different map");
+        assert_ne!(bake_sky(sun, 3.0, true, true).key, a.key, "the stars change the map");
+        assert_ne!(bake_sky(sun, 4.5, false, true).key, a.key, "the turbidity changes the map");
+    }
+
     /// A NaN turbidity must still give a map that passes `is_valid`: every non-finite texel is zeroed.
     #[test]
     fn bake_sky_survives_a_nan_turbidity() {

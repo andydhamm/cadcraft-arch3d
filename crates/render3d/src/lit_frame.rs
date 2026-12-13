@@ -575,6 +575,33 @@ mod tests {
         assert!((both.directional_lux() - 0.1).abs() < 1e-9, "{}", both.directional_lux());
     }
 
+    /// The moon is the directional light only from a direction above the horizon, and it carries
+    /// the look's own lux, never the look's sun intensity.
+    #[test]
+    fn with_moon_keeps_the_moons_own_lux_and_drops_it_below_the_horizon() {
+        let mut look = cadcraft_doc::arch::Look::default();
+        look.sky.on = true;
+        look.sun.on = false;
+        look.sky.moon.lux = 0.5;
+        let up = Lighting { look: look.clone(), sun: None, ..Default::default() }.with_moon(Some([0.0, 0.0, 1.0]));
+        assert_eq!(up.moon.map(|(_, lux)| lux), Some(0.5), "the look's own moon lux");
+        assert!((up.directional_lux() - 0.5).abs() < 1e-6, "{}", up.directional_lux());
+        let below = Lighting { look, sun: None, ..Default::default() }.with_moon(Some([0.0, 1.0, -1.0]));
+        assert!(below.moon.is_none(), "a moon below the horizon does not light");
+        assert_eq!(below.directional_lux(), 0.0, "no sun and no moon: nothing lights");
+    }
+
+    /// A hostile exposure never reaches the directional lux: the frame's lux is finite and comes
+    /// from the look's sun, not from the exposure scale.
+    #[test]
+    fn directional_lux_is_finite_for_a_hostile_exposure() {
+        let l = Lighting { exposure: f32::NAN, ..Lighting::default() };
+        assert!(l.directional_lux().is_finite(), "{}", l.directional_lux());
+        assert!(l.directional_lux() > 0.0, "the default frame has a sun: {}", l.directional_lux());
+        let night = Lighting { exposure: f32::INFINITY, sun: None, ..Lighting::default() };
+        assert_eq!(night.directional_lux(), 0.0, "no sun, no lux");
+    }
+
     /// A moon lux that is not positive, not finite or absurd is either no moon or a finite lux.
     #[test]
     fn moon_lux_is_clamped_and_non_finite_gives_no_moon() {

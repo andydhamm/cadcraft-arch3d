@@ -368,6 +368,22 @@ mod tests {
         assert_eq!(backdrop_scale(0.0), DAY_EXPOSURE);
     }
 
+    /// The night bounds of the automatic exposure: a legacy night keeps 0.01 whatever it meters,
+    /// and a metered night stops at EV100 -6.
+    #[test]
+    fn night_auto_bounds_at_minus_six_ev100() {
+        for l in [0.0, f32::NEG_INFINITY, -1.0, 1.0e-30] {
+            assert_eq!(auto_scale(Some(l), false, false), NIGHT_EXPOSURE, "a legacy night never meters: {l}");
+        }
+        assert!((NIGHT_AUTO_MAX - ev100_scale(-6.0)).abs() < 1e-3, "{} vs {}", NIGHT_AUTO_MAX, ev100_scale(-6.0));
+        for l in [1.0e-30, 1.0e9, f32::NAN] {
+            let s = auto_scale(Some(l), false, true);
+            assert!(s.is_finite() && s <= NIGHT_AUTO_MAX + 1e-3, "metered night at {l}: {s}");
+            assert!(s >= NIGHT_EXPOSURE - 1e-6, "metered night at {l} is not dimmer than the legacy one");
+        }
+        assert!(daylight(&Lighting::default()), "the default frame is daylight");
+    }
+
     /// backdrop_scale(0.18) is exactly 1.0: middle grey meters to a unity scale.
     #[test]
     fn backdrop_scale_identity_at_middle_grey() {
