@@ -179,12 +179,11 @@ mod tests {
         let mut c = cabinet_defaults(CabinetKind::Base);
         let cid = ArchId(1);
         c.id = cid;
-        c.wall = Some(wall_id);
-        c.offset = 2.0;
+        c.position = Vec2::new(2.0, 8.0);
         d.arch.cabinets.push(c);
 
-        // Backsplash for that cabinet
-        let bs = Backsplash { id: ArchId(2), level: 0, cabinets: vec![cid], ..Default::default() };
+        // Backsplash for that wall
+        let bs = Backsplash { id: ArchId(2), level: 0, wall: Some(wall_id), ..Default::default() };
         let bsid = d.arch.push_backsplash(bs);
 
         let mut list = DisplayList::default();
