@@ -181,7 +181,6 @@ mod tests {
         let cid = ArchId(1);
         c.id = cid;
         c.position = Vec2::new(2.0, 8.0);
-        c.wall = Some(wall_id);
         d.arch.cabinets.push(c);
 
         // Backsplash for that wall
