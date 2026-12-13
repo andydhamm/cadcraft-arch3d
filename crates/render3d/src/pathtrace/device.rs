@@ -139,7 +139,17 @@ pub async fn request_compute_with(instance: &wgpu::Instance, choice: AdapterChoi
         experimental_features: cadcraft_gpu_optin::experimental_features(rq, offered),
         ..Default::default()
     };
-    let (device, queue) = adapter.request_device(&desc).await.map_err(|e| Render3dError::Wgpu(e.to_string()))?;
+    let (device, queue) = adapter.request_device(&desc).await.map_err(|e| {
+        let msg = e.to_string();
+        if msg.to_ascii_lowercase().contains("not enough memory left")
+            || msg.to_ascii_lowercase().contains("out of memory")
+            || msg.to_ascii_lowercase().contains("no adapter")
+        {
+            Render3dError::NoAdapter
+        } else {
+            Render3dError::Wgpu(msg)
+        }
+    })?;
     drop(turn);
     let a = adapter.get_info();
     let adapter_key =
