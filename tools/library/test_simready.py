@@ -267,7 +267,7 @@ class TestSimhome(unittest.TestCase):
         report = json.loads(proc.stdout)
         self.assertEqual(report["summary"]["converted"], 0)
         self.assertEqual([i["reason"] for i in report["skipped"]],
-                         ["already converted"] * 3)
+                         ["already converted"] * 3 + ["no home label"])
         self.assertEqual(self.converter.calls(), 3)
         # the same content under another path is deduped by the SHA-256
         os.makedirs(os.path.join(self.src, "furniture", "sofa"))
