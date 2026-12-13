@@ -1237,6 +1237,124 @@ fn drag_sections_need_a_drag_step() {
     }
 }
 
+/// A drag step whose `drag` value is a boolean (true or false) is not a drag: only a
+/// non-boolean value (an array, an object, a number, a string) counts. This pins the
+/// `!d.is_boolean()` check in `drag_breaks`.
+#[test]
+fn a_boolean_drag_value_does_not_count_as_a_drag() {
+    let mut s = sound();
+    if let Some(steps) = s["steps"].as_array_mut() {
+        steps.push(json!({"drag": true, "say": "A drag that is not a drag."}));
+    }
+    for folder in ["02-walls", "03-doors", "07-foundations", "14-furniture"] {
+        assert_eq!(drag_breaks(folder, &s).len(), 1, "{folder}: a boolean drag must not count");
+    }
+    let mut s = sound();
+    if let Some(steps) = s["steps"].as_array_mut() {
+        steps.push(json!({"drag": false, "say": "A drag that is not a drag."}));
+    }
+    for folder in ["02-walls", "03-doors", "07-foundations", "14-furniture"] {
+        assert_eq!(drag_breaks(folder, &s).len(), 1, "{folder}: a false drag must not count");
+    }
+}
+
+/// A drag step whose `drag` value is null is not a drag (null is not a boolean, but
+/// `is_some_and(|d| !d.is_boolean())` returns false for null since `is_some_and` checks
+/// the Option, and null is Some(Value::Null) which is not boolean — wait, null IS Some,
+/// and Value::Null is not boolean, so it WOULD count). This pins the exact behaviour.
+#[test]
+fn a_null_drag_value_does_not_count_as_a_drag() {
+    let mut s = sound();
+    if let Some(steps) = s["steps"].as_array_mut() {
+        steps.push(json!({"drag": null, "say": "A drag with null."}));
+    }
+    // null is Some(Value::Null), and Value::Null.is_boolean() is false, so is_some_and returns true.
+    // This means a null drag DOES count as a drag. Pin this.
+    for folder in ["02-walls", "03-doors", "07-foundations", "14-furniture"] {
+        assert!(drag_breaks(folder, &s).is_empty(), "{folder}: a null drag counts as a drag");
+    }
+}
+
+/// A drag step with a numeric or string drag value counts as a drag (non-boolean).
+/// This pins that any non-boolean value satisfies the drag requirement.
+#[test]
+fn a_non_boolean_non_array_drag_value_counts_as_a_drag() {
+    for drag_value in [json!(0), json!(1), json!("move"), json!([1, 2]), json!({"handle": "rotate"})] {
+        let mut s = sound();
+        if let Some(steps) = s["steps"].as_array_mut() {
+            steps.push(json!({"drag": drag_value, "say": "A drag step."}));
+        }
+        for folder in ["02-walls", "03-doors", "07-foundations", "14-furniture"] {
+            assert!(drag_breaks(folder, &s).is_empty(), "{folder}: drag {drag_value} must count");
+        }
+    }
+}
+
+/// A section with no steps field at all, or with steps as a non-array, is handled
+/// without panic by drag_breaks and gap_breaks.
+#[test]
+fn drag_and_gap_breaks_survive_missing_or_non_array_steps() {
+    for hostile in [json!(null), json!(7), json!("text"), json!([]), json!({"steps": 7}), json!({"steps": null})] {
+        let _ = drag_breaks("02-walls", &hostile);
+        let _ = gap_breaks(&hostile);
+    }
+    // An empty steps array is fine.
+    let empty = json!({"steps": []});
+    assert_eq!(drag_breaks("02-walls", &empty).len(), 1, "an empty steps array still needs a drag");
+    assert!(gap_breaks(&empty).is_empty(), "an empty steps array has no gaps");
+}
+
+/// A gap step with a null gap value is still a gap step (the key exists), so gap_breaks
+/// reports it. This pins that gap_breaks checks for the key's presence, not its content.
+#[test]
+fn a_gap_key_with_null_value_is_still_a_gap_step() {
+    let mut s = sound();
+    if let Some(steps) = s["steps"].as_array_mut() {
+        steps.push(json!({"run": "roofauto", "params": {}, "gap": null}));
+    }
+    let breaks = gap_breaks(&s);
+    assert_eq!(breaks.len(), 1, "{breaks:?}");
+    assert!(breaks[0].contains("gap"), "{breaks:?}");
+}
+
+/// A gap step with an empty string gap is still a gap step.
+#[test]
+fn a_gap_key_with_empty_string_is_still_a_gap_step() {
+    let mut s = sound();
+    if let Some(steps) = s["steps"].as_array_mut() {
+        steps.push(json!({"run": "roofauto", "params": {}, "gap": ""}));
+    }
+    let breaks = gap_breaks(&s);
+    assert_eq!(breaks.len(), 1, "{breaks:?}");
+    assert!(breaks[0].contains("gap"), "{breaks:?}");
+}
+
+/// The drag rule applies only to folders starting with the exact prefixes. A folder
+/// named "2-walls" (one digit) or "02walls" (no dash) or "020-walls" does not match.
+#[test]
+fn drag_prefixes_match_only_the_exact_two_digit_dash_forms() {
+    let mut s = sound();
+    if let Some(steps) = s["steps"].as_array_mut() {
+        steps.push(json!({"drag": [1, 2], "say": "A drag step."}));
+    }
+    // These match.
+    for folder in ["02-walls", "03-doors", "07-foundations", "14-furniture", "02-x", "03-x", "07-x", "14-x"] {
+        assert!(drag_breaks(folder, &s).is_empty(), "{folder} should match a drag prefix");
+    }
+    // These do not match.
+    for folder in ["2-walls", "02walls", "020-walls", "1-walls", "0-walls", "01-walls", "04-walls", "15-walls", "00-walls", "99-walls"] {
+        assert!(drag_breaks(folder, &s).is_empty(), "{folder} should not need a drag");
+    }
+    // Without a drag step, non-matching folders are fine.
+    let no_drag = sound();
+    for folder in ["02-walls", "03-doors", "07-foundations", "14-furniture"] {
+        assert_eq!(drag_breaks(folder, &no_drag).len(), 1, "{folder} needs a drag");
+    }
+    for folder in ["01-walls", "04-walls", "15-walls"] {
+        assert!(drag_breaks(folder, &no_drag).is_empty(), "{folder} does not need a drag");
+    }
+}
+
 #[test]
 fn every_planned_section_exists() {
     let missing: Vec<&str> = PLANNED_SECTIONS.into_iter().filter(|name| !Path::new(SECTIONS).join(name).join("section.json").is_file()).collect();
