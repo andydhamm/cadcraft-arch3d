@@ -373,6 +373,10 @@ pub struct Pane3d {
     ppp: f32,
     /// Where a click landed while a library item was armed (panel point), until [`apply_pick`] takes it.
     drop: Option<egui::Pos2>,
+    /// `view3d.blank`: draw the frame without the scene's meshes. Not saved; off at start.
+    pub blank: bool,
+    /// The scene with its meshes left out, for the blank frame, and the scene it was made from.
+    blank_scene: Option<(usize, Arc<cadcraft_render3d::Scene3d>)>,
 }
 
 /// The state of the 3D view the drop helpers read.
@@ -525,7 +529,28 @@ impl Pane3d {
             floor_z: 0.0,
             ppp: 1.0,
             drop: None,
+            blank: false,
+            blank_scene: None,
         }
+    }
+
+    /// The scene a frame draws: `scene` itself, or while [`Pane3d::blank`] the same scene with
+    /// every mesh left out (the horizon, a backdrop part, stays).
+    fn frame_scene(&mut self, scene: Arc<cadcraft_render3d::Scene3d>) -> Arc<cadcraft_render3d::Scene3d> {
+        if !self.blank {
+            self.blank_scene = None;
+            return scene;
+        }
+        let from = Arc::as_ptr(&scene) as usize;
+        if let Some((held, blank)) = &self.blank_scene
+            && *held == from
+        {
+            return blank.clone();
+        }
+        let blank =
+            Arc::new(cadcraft_render3d::Scene3d { meshes: Vec::new(), horizon: scene.horizon.clone(), bounds: scene.bounds, ..Default::default() });
+        self.blank_scene = Some((from, blank.clone()));
+        blank
     }
 
     /// The look the pane lights with (the Night switch turns its sun off) and the toward-sun
@@ -1827,9 +1852,12 @@ fn draw_picture(
     if response.has_focus() {
         walk_keys(ui, pane);
     }
+    let blank = pane.blank;
+    let scene = pane.frame_scene(scene);
     let callback = Pane3dCallback {
         scene,
-        key: pane.scene_key(),
+        blank,
+        key: pane.scene_key() ^ if blank { BLANK_KEY } else { 0 },
         camera: pane.camera(),
         size,
         style: pane.style,
@@ -1895,6 +1923,8 @@ struct Resources {
     drawn: Option<ViewState>,
     /// How many times the scene was drawn into the offscreen target.
     draws: u64,
+    /// The exposure scale of the last normal frame, which a blank frame keeps.
+    held_exposure: Option<f32>,
     /// The Finalize Render in progress.
     final_render: Option<cadcraft_render3d::FinalRender>,
     /// The finished still on the GPU, with the view it was made for; while a path Finalize
@@ -1976,6 +2006,7 @@ impl Resources {
             bound: None,
             drawn: None,
             draws: 0,
+            held_exposure: None,
             final_render: None,
             final_image: None,
             compute: None,
@@ -1983,9 +2014,14 @@ impl Resources {
     }
 }
 
+/// Mixed into the scene key of a blank frame, so its draw never reuses a normal frame's caches.
+const BLANK_KEY: u64 = 0x9E37_79B9_7F4A_7C15;
+
 /// One frame's request: draw `scene` from `camera` at `size` device pixels.
 struct Pane3dCallback {
     scene: Arc<cadcraft_render3d::Scene3d>,
+    /// A blank frame (`view3d.blank`): `scene` holds no meshes and the exposure stays as it was.
+    blank: bool,
     key: u64,
     camera: cadcraft_render3d::Camera,
     size: (u32, u32),
@@ -2056,9 +2092,16 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         // The shadow maps and the light selection live in `off` and are remade only when the
         // scene or the lights change, so a camera move builds none.
         let eye = self.camera.eye();
-        let frame = off.lit_frame(&self.scene, self.key, [eye.x, eye.y, eye.z], &self.lighting, false);
+        // A blank frame holds the exposure of the last normal frame: no re-metering on no meshes.
+        let mut lighting = self.lighting.clone();
+        if self.blank
+            && let Some(held) = res.held_exposure
+        {
+            lighting.exposure = held;
+        }
+        let frame = off.lit_frame(&self.scene, self.key, [eye.x, eye.y, eye.z], &lighting, false);
         // Redraw only when something visible changed; an idle pane costs one textured triangle.
-        let state: ViewState = (self.key, (w, h), vp, self.style, self.lighting.clone(), frame.as_ref().map_or(0, |f| f.lights));
+        let state: ViewState = (self.key, (w, h), vp, self.style, lighting, frame.as_ref().map_or(0, |f| f.lights));
         if res.drawn != Some(state.clone()) {
             let opts = cadcraft_render3d::RenderOptions {
                 lit: frame.as_ref(),
@@ -2068,6 +2111,12 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
             };
             let sun = self.lighting.sun.unwrap_or(cadcraft_render3d::Light::DEFAULT);
             off.encode_with(encoder, &self.scene, self.key, &self.camera, &sun, &opts);
+            if !self.blank {
+                let scale = off.last_frame_look().exposure;
+                if scale.is_finite() && scale > 0.0 {
+                    res.held_exposure = Some(scale);
+                }
+            }
             res.drawn = Some(state.clone());
             res.draws += 1;
         }
@@ -3604,6 +3653,7 @@ mod tests {
     fn callback_for(pane: &Pane3d, size: (u32, u32)) -> Pane3dCallback {
         Pane3dCallback {
             scene: pane.scene.clone().expect("scene"),
+            blank: false,
             key: pane.scene_key(),
             camera: pane.camera(),
             size,
@@ -3745,6 +3795,41 @@ mod tests {
                 assert!(px[i..i + 3].iter().any(|c| *c < 255), "blown-out wall pixel at {x},{y}");
             }
         }
+    }
+
+    #[test]
+    fn blank_frame_leaves_out_the_meshes() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (96u32, 64u32);
+        let mut rig = Rig::new(device, queue, size);
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&house())));
+        pane.full = Some(cadcraft_render3d::camera::FullCamera::new(
+            cadcraft_geom::Vec3::new(24.0, 4.0, 2.0),
+            cadcraft_geom::Vec3::new(10.0, 4.0, 1.4),
+            60.0,
+        ));
+        let (w, h) = size;
+        let wall = (((h / 2) * w + w / 2) * 4) as usize;
+        let sky = ((w / 2 + 1) * 4) as usize;
+        let mut frame = |pane: &mut Pane3d, rig: &mut Rig, on: bool| {
+            pane.blank = on;
+            let scene = pane.scene.clone().expect("scene");
+            let mut cb = callback_for(pane, size);
+            cb.scene = pane.frame_scene(scene);
+            cb.blank = on;
+            cb.key = pane.scene_key() ^ if on { BLANK_KEY } else { 0 };
+            cb.lighting = pane.lighting();
+            rig.frame(&cb);
+            rig.pixels()
+        };
+        let differs = |a: &[u8], b: &[u8], at: usize| (0..3).map(|c| i32::from(a[at + c]).abs_diff(i32::from(b[at + c]))).max().unwrap_or(0);
+        let normal = frame(&mut pane, &mut rig, false);
+        let blank = frame(&mut pane, &mut rig, true);
+        assert!(differs(&normal, &blank, wall) > 8, "the wall still shows in the blank frame");
+        assert!(differs(&normal, &blank, sky) <= 2, "the sky changed in the blank frame");
+        let back = frame(&mut pane, &mut rig, false);
+        assert!(differs(&normal, &back, wall) <= 2, "the wall did not come back");
     }
 
     /// `house()` with a saved camera that stores a look, active.

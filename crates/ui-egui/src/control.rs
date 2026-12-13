@@ -8,6 +8,7 @@
 //! - `cmdline.state`: current prompt, keywords, history tail
 //! - `plan.see {target}`: whether an arch object is drawn in the plan where a click takes it
 //! - `view3d.see {target}`: whether a click at the target's projected centre strikes it in the 3D panel
+//! - `view3d.blank {on}`: draw the 3D panel's frame without the scene's meshes
 //! - `engine.commands`: every command with menu path, aliases, params and enablement
 //! - `drawing.inspect {entities?, limit?}`: drawing summary and entities (verifies agent work)
 //! - `ui.inspect`: UI state, canvas rect, view, performance
@@ -230,6 +231,11 @@ const METHODS: &[(&str, &str, &str)] = &[
         "Whether an arch object (w0, cb0, ...) is drawn in the plan where a click at its centre takes it: {visible, at, picked}; reads only.",
     ),
     ("view3d.see", "{target}", "Whether a click at a surface's or object's projected centre strikes it in the 3D panel; reads only."),
+    (
+        "view3d.blank",
+        "{on}",
+        "While on, the 3D panel draws its frame without the scene's meshes (backdrop, horizon and tone mapping stay; exposure held). Not saved.",
+    ),
     ("engine.execute", "{command, params}", "Run any command with JSON parameters. Never opens a dialog."),
     ("engine.commands", "", "Every command: id, label, menu path, shortcut, aliases, params doc, enabled."),
     ("drawing.inspect", "{entities?, limit?}", "Drawing summary and entities with handles and geometry."),
@@ -468,6 +474,12 @@ fn handle_request(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -
         "view3d.see" => {
             let Some(target) = s("target") else { return err("missing `target`") };
             wrap(crate::view3d_see::see(app, target))
+        }
+        "view3d.blank" => {
+            let Some(on) = p.get("on").and_then(Value::as_bool) else { return err("missing boolean `on`") };
+            app.pane3d.blank = on;
+            ctx.request_repaint();
+            ok(json!({"on": on}))
         }
         "plan.see" => {
             let Some(target) = s("target") else { return err("missing `target`") };
