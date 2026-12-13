@@ -591,6 +591,18 @@ mod tests {
         assert_eq!(below.directional_lux(), 0.0, "no sun and no moon: nothing lights");
     }
 
+    /// With no sun and no moon there is no directional lux; with a moon it is the moon's, and the
+    /// moon outranks a sun the caller left in place by hand.
+    #[test]
+    fn directional_lux_is_the_moons_alone_when_both_may_be_absent() {
+        let dark = Lighting { sun: None, moon: None, ..Lighting::default() };
+        assert_eq!(dark.directional_lux(), 0.0, "nothing lights: no lux");
+        let moonlit = Lighting { sun: None, moon: Some(([0.0, 0.0, 1.0], 0.5)), ..Lighting::default() };
+        assert!((moonlit.directional_lux() - 0.5).abs() < 1e-6, "{}", moonlit.directional_lux());
+        let both = Lighting { sun: Some(Light::DEFAULT), moon: Some(([0.0, 0.0, 1.0], 0.5)), ..Lighting::default() };
+        assert!((both.directional_lux() - 0.5).abs() < 1e-6, "the moon's lux, not the look's: {}", both.directional_lux());
+    }
+
     /// A hostile exposure never reaches the directional lux: the frame's lux is finite and comes
     /// from the look's sun, not from the exposure scale.
     #[test]

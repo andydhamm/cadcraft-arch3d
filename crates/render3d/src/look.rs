@@ -167,11 +167,17 @@ mod tests {
         let l = lighting_for(&look, None, 4);
         assert!(l.look.sky.on, "the sky travels with the look");
         assert!((f64::from(l.look.sky.moon.lux) - 0.5).abs() < 1e-9);
-        let night = l.clone().with_moon(Some([0.0, 0.0, 1.0]));
+        // `lighting_for` never resolves the moon: only `with_moon` sets it.
+        assert!(l.moon.is_none(), "no moon until a direction is resolved");
+        // With the sun off the resolved moon lights at the look's own lux.
+        let mut night_look = look.clone();
+        night_look.sun.on = false;
+        let night = lighting_for(&night_look, None, 4).with_moon(Some([0.0, 0.0, 1.0]));
         assert_eq!(night.moon.map(|(_, lux)| lux), Some(0.5), "the look's moon lux");
         // With the sun up the moon never lights, whatever direction is resolved for it.
         let day = l.with_moon(Some([0.0, 0.0, 1.0]));
         assert!(day.sun.is_some(), "the default light stands in without a direction");
+        assert!(day.moon.is_none(), "the sun up outranks the moon");
         let sun_up = lighting_for(&look, Some([0.0, 0.0, 1.0]), 4);
         assert!(sun_up.moon.is_none(), "a sun above the horizon outranks the moon");
     }

@@ -376,12 +376,30 @@ mod tests {
             assert_eq!(auto_scale(Some(l), false, false), NIGHT_EXPOSURE, "a legacy night never meters: {l}");
         }
         assert!((NIGHT_AUTO_MAX - ev100_scale(-6.0)).abs() < 1e-3, "{} vs {}", NIGHT_AUTO_MAX, ev100_scale(-6.0));
-        for l in [1.0e-30, 1.0e9, f32::NAN] {
+        // A log-average at or below middle grey meters to a scale at least the legacy one's.
+        for l in [1.0e-30, 0.2, f32::NAN] {
             let s = auto_scale(Some(l), false, true);
             assert!(s.is_finite() && s <= NIGHT_AUTO_MAX + 1e-3, "metered night at {l}: {s}");
             assert!(s >= NIGHT_EXPOSURE - 1e-6, "metered night at {l} is not dimmer than the legacy one");
         }
+        // A brighter night meters down (a smaller scale is the brighter image) and stops at the
+        // day scale, which is below the legacy 0.01.
+        let bright = auto_scale(Some(1.0e9), false, true);
+        assert!(bright.is_finite() && bright > 0.0, "metered night at 1e9: {bright}");
+        assert!((bright - DAY_EXPOSURE).abs() < 1e-9, "metered night at 1e9 stops at the day scale: {bright}");
         assert!(daylight(&Lighting::default()), "the default frame is daylight");
+    }
+
+    /// A metered night's scale is always a finite positive number between the day scale and
+    /// EV100 -6, whatever log-average it meters, including the hostile ones.
+    #[test]
+    fn metered_night_stays_between_the_day_and_ev_minus_six() {
+        for l in [f32::MIN_POSITIVE, 1.0e-30, 0.18, 1.0, 18.0, 1.0e9, f32::MAX, f32::NAN, -1.0, f32::NEG_INFINITY] {
+            let s = auto_scale(Some(l), false, true);
+            assert!(s.is_finite() && s > 0.0, "lavg {l}: {s}");
+            assert!(s <= NIGHT_AUTO_MAX + 1e-3, "lavg {l}: {s} above EV100 -6");
+            assert!(s >= DAY_EXPOSURE - 1e-9, "lavg {l}: {s} below the day scale");
+        }
     }
 
     /// backdrop_scale(0.18) is exactly 1.0: middle grey meters to a unity scale.

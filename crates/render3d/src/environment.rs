@@ -493,8 +493,47 @@ mod tests {
         let night = bake_sky([0.0, 0.0, -1.0], 3.0, false, true);
         assert!(!night.daylight, "a sun well below the horizon is night");
         assert_ne!(night.key, a.key, "a different sun is a different map");
-        assert_ne!(bake_sky(sun, 3.0, true, true).key, a.key, "the stars change the map");
         assert_ne!(bake_sky(sun, 4.5, false, true).key, a.key, "the turbidity changes the map");
+        // The stars change the map where they are visible: at 53 degrees up the day is at full
+        // brightness, the stars are scaled by 1 - twilight_factor = 0 and the map is unchanged.
+        let dusk = [0.0, 0.0, -0.5];
+        assert_ne!(bake_sky(dusk, 3.0, true, true).key, bake_sky(dusk, 3.0, false, true).key, "the stars change the map");
+    }
+
+    /// Stars are scaled by what is left of the day: in full daylight the sky with stars on is
+    /// identical to the one without (texels and fingerprint), and at night their texels are there.
+    #[test]
+    fn bake_sky_stars_show_only_when_the_twilight_has_faded() {
+        let day = [0.0, 0.6, 0.8];
+        let plain_day = bake_sky(day, 3.0, false, true);
+        let star_day = bake_sky(day, 3.0, true, true);
+        assert_eq!(plain_day.rgb, star_day.rgb, "no star survives full daylight");
+        assert_eq!(plain_day.key, star_day.key, "an unchanged map keeps its fingerprint");
+
+        let night = [0.0, 0.0, -0.5];
+        let plain = bake_sky(night, 3.0, false, true);
+        let stars = bake_sky(night, 3.0, true, true);
+        assert_ne!(plain.rgb, stars.rgb, "stars add texels at night");
+        assert_ne!(plain.key, stars.key, "a different map has a different fingerprint");
+        assert!(stars.is_valid() && stars.rgb.iter().all(|c| c.iter().all(|v| v.is_finite())), "the starry map is valid");
+    }
+
+    /// The sky environment is off with the look's sky off, whatever the backdrop is, and nothing is
+    /// baked for it.
+    #[test]
+    fn sky_environment_is_none_when_the_looks_sky_is_off() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        reset_sky_cache_for_test();
+
+        let mut model = ArchModel::default();
+        model.backdrop = Some(Backdrop::Sky);
+        let mut look = Look::default();
+        look.sky.on = false;
+        look.backdrop = Some(Backdrop::Sky);
+        let sun = Some([0.0, -0.6, 0.8]);
+        assert!(sky_environment(&model, &look, sun).is_none(), "sky off: no environment");
+        assert!(environment_for(&model, &look, sun).is_none(), "sky off: nothing to light with");
+        assert_eq!(sky_bake_count(), 0, "the sky off never bakes");
     }
 
     /// A NaN turbidity must still give a map that passes `is_valid`: every non-finite texel is zeroed.
