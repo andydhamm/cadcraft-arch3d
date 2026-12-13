@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-13 23:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 23:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 29 of 30: Every picture shows its subject — 9 of 34 segments merged · 2 of 13 acceptance checks**
+**Phase 29 of 30: Every picture shows its subject — 12 of 34 segments merged · 2 of 13 acceptance checks**
 
-16,749 workspace tests passing at the last merge · 1865 segments merged in all · 0 of 15 seats working
+16,769 workspace tests passing at the last merge · 1871 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -39,40 +39,37 @@ Updated 2026-12-13 23:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 2 / 13 | 17.8 h so far · expected done Dec 15 01:55–Dec 16 21:17 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 10.9 h so far · expected done Dec 20 13:47–Jan 09 22:48 UTC |
+| 29 | Every picture shows its subject | building | 2 / 13 | 18.1 h so far · expected done Dec 14 22:58–Dec 16 16:32 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 11.1 h so far · expected done Dec 18 22:15–Dec 29 01:26 UTC |
 
 ## Phase 29 segments
 
-17 queued, 9 merged, 8 merging
+17 queued, 12 merged, 5 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p29-join-per-level` | Walls join only with walls of a level they share | merging | claude-sonnet-a |
 | `p29-inspect-level-tab` | ui.inspect reports the plan level and the level tab | merging | mai-flash |
-| `p29-paint-texture-once` | A painted surface is not darkened twice; the backsplash has its own colour | merging | tturbo-mac |
 | `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | merging | tturbo-mac2 |
-| `p29-backsplash-in-plan` | The plan draws backsplashes | merging | mai-flash-esc |
 | `p29-look-exposure-auto` | Render Look tool: Exposure offers Auto and says which way the scale runs | merging | mai-flash-b |
 | `p29-webgl2-shadow-compare` | Shadow lookups use a comparison sampler so the lit pipelines run on WebGL2 | merging | claude-sonnet-d |
-| `p29-view3d-blank` | Control view3d.blank: draw the 3D frame without the scene's meshes | merging | claude-sonnet-b |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 13 23:30 | `p29-backsplash-in-plan` | merged | 16,769 pass | mai-flash-esc |
+| Dec 13 23:30 | `p30-arch-device-plates` | merged | 16,769 pass | claude-sonnet-c |
+| Dec 13 23:30 | `p30-arch3d-tile-pattern` | merged | 16,769 pass | claude-sonnet-d |
+| Dec 13 23:30 | `p29-paint-texture-once` | merged | 16,769 pass | tturbo-mac |
+| Dec 13 23:30 | `p29-view3d-blank` | merged | 16,769 pass | claude-sonnet-b |
+| Dec 13 23:30 | `p30-item-records` | merged | 16,769 pass | claude-sonnet-a |
 | Dec 13 22:43 | `p29-desktop-start` | merged | 16,749 pass | bonsai-ws5 |
 | Dec 13 22:05 | `p29-railing-on-deck` | merged | 16,747 pass | mai-flash |
 | Dec 13 21:23 | `p29-shader-registry` | merged | 16,743 pass, 1 fail | darwin-ws3 |
 | Dec 13 21:23 | `p30-doc-electrical-plates` | merged | 16,743 pass, 1 fail | mai-flash |
 | Dec 13 21:23 | `harden-p29-plan-without-viewcube` | merged | 16,743 pass, 1 fail | darwin-ws3 |
 | Dec 13 21:23 | `harden-p29-railing-plan-symbol` | merged | 16,743 pass, 1 fail | darwin-ws3 |
-| Dec 13 21:23 | `harden-p29-level-show-follows-view` | merged | 16,743 pass, 1 fail | darwin-ws3 |
-| Dec 13 21:23 | `harden-p29-default-sun-angle` | merged | 16,743 pass, 1 fail | qwen4-ws1 |
-| Dec 13 20:51 | `p29-camera-height-keeps-level` | merged | 16,709 pass | bonsai-ws5 |
-| Dec 13 20:17 | `p29-contours-report` | merged | 16,708 pass | claude-sonnet-b |
-| Dec 13 19:55 | `harden-p23-workspaces` | merged | 16,706 pass | qwen4-ws1 |
-| Dec 13 19:09 | `p30-doc-material-spec` | merged | 16,699 pass | bonsai-ws5 |
 
 ## Seats active in the last hour
 
