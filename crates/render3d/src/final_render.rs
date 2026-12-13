@@ -127,7 +127,9 @@ impl FinalRender {
             _ => 512,
         };
         let target_size = (size.0 * scale, size.1 * scale);
-        let mut target = Offscreen::with_device(off.device.clone(), off.queue.clone(), target_size);
+        let Some(mut target) = Offscreen::try_with_device(off.device.clone(), off.queue.clone(), target_size) else {
+            return failed(size, "the render target could not be created");
+        };
         if target.size() != target_size {
             return failed(size, "the render target could not be created");
         }

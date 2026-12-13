@@ -1877,36 +1877,11 @@ fn walk_keys(ui: &egui::Ui, pane: &mut Pane3d) {
 /// Set the pane up to render on the window's device. Call once with the app's render state;
 /// `stencil` is the format of the window pass's stencil buffer, if it has one.
 pub fn install(pane: &mut Pane3d, rs: &egui_wgpu::RenderState, stencil: Option<wgpu::TextureFormat>) {
-    let res = Resources::new(&rs.device, rs.target_format, stencil.filter(|s| s.has_stencil_aspect()));
+    // A pane whose blit shader cannot be made stays unavailable, like one with no GPU.
+    let Some(res) = Resources::new(&rs.device, rs.target_format, stencil.filter(|s| s.has_stencil_aspect())) else { return };
     rs.renderer.write().callback_resources.insert(res);
     pane.available = true;
 }
-
-/// Samples the offscreen colour target into the pane's rectangle.
-const BLIT: &str = r#"
-@group(0) @binding(0) var image: texture_2d<f32>;
-@group(0) @binding(1) var image_sampler: sampler;
-struct V { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
-@vertex fn vs(@builtin(vertex_index) i: u32) -> V {
-    let x = f32((i << 1u) & 2u);
-    let y = f32(i & 2u);
-    var o: V;
-    o.pos = vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-    o.uv = vec2<f32>(x, y);
-    return o;
-}
-@fragment fn fs_linear(v: V) -> @location(0) vec4<f32> {
-    return vec4<f32>(textureSample(image, image_sampler, v.uv).rgb, 1.0);
-}
-fn encode(c: f32) -> f32 {
-    if (c <= 0.0031308) { return 12.92 * c; }
-    return 1.055 * pow(c, 1.0 / 2.4) - 0.055;
-}
-@fragment fn fs_encode(v: V) -> @location(0) vec4<f32> {
-    let c = textureSample(image, image_sampler, v.uv).rgb;
-    return vec4<f32>(encode(c.r), encode(c.g), encode(c.b), 1.0);
-}
-"#;
 
 /// The pane's GPU state, kept in the renderer's callback resources.
 struct Resources {
@@ -1931,9 +1906,8 @@ struct Resources {
 }
 
 impl Resources {
-    fn new(device: &wgpu::Device, target: wgpu::TextureFormat, stencil: Option<wgpu::TextureFormat>) -> Self {
-        let module =
-            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("pane3d blit"), source: wgpu::ShaderSource::Wgsl(BLIT.into()) });
+    fn new(device: &wgpu::Device, target: wgpu::TextureFormat, stencil: Option<wgpu::TextureFormat>) -> Option<Self> {
+        let module = cadcraft_render3d::shader_registry::module(device, "blit")?;
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("pane3d blit"),
             entries: &[
@@ -1994,7 +1968,18 @@ impl Resources {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        Resources { blit, layout, sampler, offscreen: None, bound: None, drawn: None, draws: 0, final_render: None, final_image: None, compute: None }
+        Some(Resources {
+            blit,
+            layout,
+            sampler,
+            offscreen: None,
+            bound: None,
+            drawn: None,
+            draws: 0,
+            final_render: None,
+            final_image: None,
+            compute: None,
+        })
     }
 }
 
@@ -2060,7 +2045,11 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         let Some(res) = resources.get_mut::<Resources>() else { return Vec::new() };
-        let off = res.offscreen.get_or_insert_with(|| cadcraft_render3d::Offscreen::with_device(device.clone(), queue.clone(), self.size));
+        if res.offscreen.is_none() {
+            res.offscreen = cadcraft_render3d::Offscreen::try_with_device(device.clone(), queue.clone(), self.size);
+        }
+        // A renderer that cannot be made leaves the pane empty (the blit has nothing bound).
+        let Some(off) = res.offscreen.as_mut() else { return Vec::new() };
         off.resize(self.size);
         let (w, h) = off.size();
         let vp = cadcraft_render3d::camera::view_proj(&self.camera, f64::from(w) / f64::from(h));
@@ -3641,7 +3630,7 @@ mod tests {
         fn new(device: wgpu::Device, queue: wgpu::Queue, size: (u32, u32)) -> Self {
             let format = wgpu::TextureFormat::Rgba8Unorm;
             let mut resources = egui_wgpu::CallbackResources::default();
-            resources.insert(Resources::new(&device, format, None));
+            resources.insert(Resources::new(&device, format, None).expect("blit resources"));
             let target = device.create_texture(&wgpu::TextureDescriptor {
                 label: None,
                 size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
@@ -4527,7 +4516,7 @@ mod tests {
         assert_eq!(pane.scene_key(), key, "camera moves must not change the mesh cache key");
         assert!(!pane.sync(1, Some(&house())), "and must not rebuild the scene");
         let Some((device, queue)) = test_device() else { return };
-        let mut off = cadcraft_render3d::Offscreen::with_device(device, queue, (32, 24));
+        let mut off = cadcraft_render3d::Offscreen::try_with_device(device, queue, (32, 24)).expect("renderer");
         let scene = pane.scene.clone().expect("scene");
         off.render(&scene, key, &pane.camera(), &cadcraft_render3d::Light::DEFAULT);
         pane.walk(2.0, 0.0, WALK_STEP);

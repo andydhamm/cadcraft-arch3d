@@ -219,7 +219,7 @@ impl Offscreen {
     /// downlevel WebGL2 limits.
     pub async fn new_with(instance: &wgpu::Instance, choice: AdapterChoice, size: (u32, u32)) -> Result<Self, Render3dError> {
         let (device, queue, info) = request_device(instance, choice).await?;
-        let mut me = Self::with_device(device, queue, size);
+        let mut me = Self::try_with_device(device, queue, size).ok_or_else(|| Render3dError::Wgpu("the mesh shader cannot be made".into()))?;
         me.info = info;
         Ok(me)
     }
@@ -243,14 +243,21 @@ impl Offscreen {
         &self.info
     }
 
-    /// A renderer on an existing device, e.g. the window's (eframe's render state).
+    /// [`Offscreen::try_with_device`] for tests, where the mesh shader always builds.
+    #[cfg(test)]
     pub fn with_device(device: wgpu::Device, queue: wgpu::Queue, size: (u32, u32)) -> Self {
+        Self::try_with_device(device, queue, size).unwrap()
+    }
+
+    /// A renderer on an existing device, e.g. the window's (eframe's render state); `None` when
+    /// the mesh shader cannot be made.
+    pub fn try_with_device(device: wgpu::Device, queue: wgpu::Queue, size: (u32, u32)) -> Option<Self> {
         let size = clamp_size(&device, size);
         let targets = Targets::new(&device, size);
-        let gpu = GpuPipeline::new(&device, &queue, 1);
+        let gpu = GpuPipeline::new(&device, &queue, 1)?;
         let stride = uniform_stride(&device);
         let info = DeviceInfo::unknown(device.limits() == wgpu::Limits::downlevel_webgl2_defaults());
-        Offscreen {
+        Some(Offscreen {
             device,
             queue,
             targets,
@@ -273,7 +280,7 @@ impl Offscreen {
             shadow_clip: None,
             warp: None,
             warp_src: None,
-        }
+        })
     }
 
     /// Current target size in pixels.
@@ -422,9 +429,13 @@ impl Offscreen {
         std::mem::swap(&mut self.targets, &mut src);
         self.encode_scene(encoder, scene, scene_key, &src_camera, light, opts);
         std::mem::swap(&mut self.targets, &mut src);
-        let warp = match &mut self.warp {
-            Some(p) => p,
-            slot => slot.insert(crate::warp::WarpPass::new(&self.device)),
+        if self.warp.is_none() {
+            self.warp = crate::warp::WarpPass::new(&self.device);
+        }
+        // Without the warp shader the lens view cannot be drawn: the frame keeps its clear colour.
+        let Some(warp) = self.warp.as_mut() else {
+            self.warp_src = Some(src);
+            return;
         };
         warp.encode(&self.device, encoder, &src.color_view, &self.targets.color_view, lens, (tan_h, tan_v, tan_vs), (w, h), CLEAR);
         self.warp_src = Some(src);
@@ -546,8 +557,10 @@ impl Offscreen {
             }
         }
         let with_edges = matches!(opts.style, Style::ShadedEdges | Style::HiddenLine | Style::Technical);
-        if with_edges {
-            let edges = self.edges.get_or_insert_with(|| EdgePass::new(&self.device, 1));
+        if with_edges && self.edges.is_none() {
+            self.edges = EdgePass::new(&self.device, 1);
+        }
+        if let (true, Some(edges)) = (with_edges, self.edges.as_mut()) {
             let edge_color = if matches!(opts.style, Style::Technical) { TECHNICAL_EDGE_COLOR } else { EDGE_COLOR };
             // Unit vector from the eye to the target; zero (no silhouettes) when the camera is degenerate.
             let view_dir = {
@@ -568,22 +581,25 @@ impl Offscreen {
             .filter(|e| e.visible && e.is_valid() && self.last_look.tone_map != 0 && opts.style != Style::HiddenLine);
         let with_backdrop = match (&scene.backdrop, opts.style) {
             (_, style) if opts.sky_and_ground && style != Style::HiddenLine => {
-                let pass = match &mut self.backdrop {
-                    Some(p) => p,
-                    slot => slot.insert(BackdropPass::new(&self.device, &self.queue)),
-                };
-                let pitch = crate::camera::forward(camera).z.clamp(-1.0, 1.0).asin().to_degrees();
-                let horizon = crate::backdrop::sky_horizon(pitch, camera.fov_deg());
-                pass.prepare_sky_and_ground(&self.device, &self.queue, (self.targets.width, self.targets.height), horizon);
-                true
+                if self.backdrop.is_none() {
+                    self.backdrop = BackdropPass::new(&self.device, &self.queue);
+                }
+                match self.backdrop.as_mut() {
+                    Some(pass) => {
+                        let pitch = crate::camera::forward(camera).z.clamp(-1.0, 1.0).asin().to_degrees();
+                        let horizon = crate::backdrop::sky_horizon(pitch, camera.fov_deg());
+                        pass.prepare_sky_and_ground(&self.device, &self.queue, (self.targets.width, self.targets.height), horizon);
+                        true
+                    }
+                    None => false,
+                }
             }
             _ if visible_env.is_some() => {
-                let pass = match &mut self.backdrop {
-                    Some(p) => p,
-                    slot => slot.insert(BackdropPass::new(&self.device, &self.queue)),
-                };
-                match &visible_env {
-                    Some(env) => pass.prepare_environment(
+                if self.backdrop.is_none() {
+                    self.backdrop = BackdropPass::new(&self.device, &self.queue);
+                }
+                match (self.backdrop.as_mut(), &visible_env) {
+                    (Some(pass), Some(env)) => pass.prepare_environment(
                         &self.device,
                         &self.queue,
                         env,
@@ -592,15 +608,17 @@ impl Offscreen {
                         (self.targets.width, self.targets.height),
                         &vp,
                     ),
-                    None => false,
+                    _ => false,
                 }
             }
             (Some(b), style) if style != Style::HiddenLine => {
-                let pass = match &mut self.backdrop {
-                    Some(p) => p,
-                    slot => slot.insert(BackdropPass::new(&self.device, &self.queue)),
-                };
-                pass.prepare(&self.device, &self.queue, b, &scene.textures, (self.targets.width, self.targets.height), &vp)
+                if self.backdrop.is_none() {
+                    self.backdrop = BackdropPass::new(&self.device, &self.queue);
+                }
+                match self.backdrop.as_mut() {
+                    Some(pass) => pass.prepare(&self.device, &self.queue, b, &scene.textures, (self.targets.width, self.targets.height), &vp),
+                    None => false,
+                }
             }
             _ => false,
         };

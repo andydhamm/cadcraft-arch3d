@@ -151,12 +151,10 @@ impl PtPipelines {
         let kernel_layout = layout(device, "pt kernel", &[UNIFORM, READ, READ, READ, READ, READ, WRITE, WRITE, READ]);
         let resolve_layout = layout(device, "pt resolve", &[UNIFORM, READ, WRITE]);
         let denoise_layout = layout(device, "pt denoise", &[UNIFORM, READ, READ, WRITE]);
-        let module = |label: &str, src: String| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) })
-        };
-        let kernel = module("pt kernel", kernel_source());
-        let resolve = module("pt resolve", RESOLVE_WGSL.to_string());
-        let denoise = module("pt denoise", DENOISE_WGSL.to_string());
+        let module = |label: &str| crate::shader_registry::module(device, label).ok_or_else(|| format!("the {label} shader cannot be made"));
+        let kernel = module("pt-kernel")?;
+        let resolve = module("pt-resolve")?;
+        let denoise = module("pt-denoise")?;
         let pipeline = |label: &str, bgl: &wgpu::BindGroupLayout, m: &wgpu::ShaderModule, entry_point: &str| {
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
@@ -218,10 +216,7 @@ pub fn build_rq_pipelines(gpu: &ComputeGpu, cache: Option<&wgpu::PipelineCache>)
         bind_group_layouts: &[Some(&kernel_layout), Some(&acc_layout)],
         immediate_size: 0,
     });
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("pt rq kernel"),
-        source: wgpu::ShaderSource::Wgsl(rq_kernel_source().into()),
-    });
+    let module = crate::shader_registry::module(device, "pt-rq-kernel").ok_or("the pt-rq-kernel shader cannot be made")?;
     let rq_pipeline = |label: &str, entry_point: &str| {
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some(label),
