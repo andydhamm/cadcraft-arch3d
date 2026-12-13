@@ -87,6 +87,10 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
         }
         DragPart::Height => {
             eye.z = step(old.eye.z + delta.y).clamp(MIN_EYE_HEIGHT, MAX_EYE_HEIGHT);
+            // Keep a full camera level: its target drops with the eye.
+            if matches!(cam.kind, CameraKind::Full) {
+                tgt.z = old.target.z + (eye.z - old.eye.z);
+            }
         }
         _ => return refused_preview(),
     }
@@ -107,6 +111,7 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
             let params = match target.part {
                 DragPart::Eye => json!({ "name": name, "eye": [eye.x, eye.y] }),
                 DragPart::Target => json!({ "name": name, "target": [tgt.x, tgt.y, tgt.z] }),
+                DragPart::Height => json!({ "name": name, "eyeHeight": eye.z, "target": [tgt.x, tgt.y, tgt.z] }),
                 _ => json!({ "name": name, "eyeHeight": eye.z }),
             };
             out.commit = Some(("camera.update".to_string(), params));
@@ -181,6 +186,28 @@ mod tests {
         assert!(s.doc().unwrap().arch.camera_by_name("c").unwrap().eye_height.unwrap() < 0.0);
         let far = preview(s.doc().unwrap(), &tgt(DragPart::Height), Vec2::ZERO, Vec2::new(0.0, -5000.0), 1.0);
         assert!(far.values["eyeHeight"].as_f64().unwrap() >= MIN_EYE_HEIGHT);
+    }
+
+    #[test]
+    fn height_drag_keeps_a_full_camera_level() {
+        let s = full();
+        let p = preview(s.doc().unwrap(), &tgt(DragPart::Height), Vec2::ZERO, Vec2::new(0.0, -3.0), 1.0);
+        assert!(p.refused.is_none());
+        assert_eq!(p.values["eyeHeight"].as_f64().unwrap(), -1.4);
+        assert_eq!(p.values["target"], json!([0.0, 0.0, -1.4]));
+        assert_eq!(p.values["eye"], json!([0.0, -5.0]));
+        let (cmd, params) = p.commit.unwrap();
+        assert_eq!(cmd, "camera.update");
+        let mut s = s;
+        s.execute(&cmd, &params).unwrap();
+        let c = s.doc().unwrap().arch.camera_by_name("c").unwrap().clone();
+        assert_eq!(c.eye_height.unwrap(), -1.4);
+        assert_eq!(c.target, Some([0.0, 0.0, -1.4]));
+        // One undo step restores both.
+        s.execute("u", &json!({})).unwrap();
+        let c = s.doc().unwrap().arch.camera_by_name("c").unwrap().clone();
+        assert_eq!(c.eye_height.unwrap(), 1.6);
+        assert_eq!(c.target, Some([0.0, 0.0, 1.6]));
     }
 
     #[test]
