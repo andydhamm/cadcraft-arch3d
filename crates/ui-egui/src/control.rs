@@ -305,8 +305,12 @@ pub fn cmdline_state(app: &CadApp) -> Value {
 }
 
 /// The active workspace and panel layout state in the phase-23 structure.
-fn workspace_view(app: &CadApp) -> Value {
-    crate::workspaces::view(app)
+fn workspace_view(app: &CadApp, ctx: &egui::Context) -> Value {
+    let mut view = crate::workspaces::view(app);
+    if let (Some(map), Value::Object(extra)) = (view.as_object_mut(), crate::plan_tabs::inspect(app, ctx)) {
+        map.extend(extra);
+    }
+    view
 }
 
 /// The layout tab on show for `ui.inspect`: `name` (the tab, null in model space), `sheet` (the
@@ -345,7 +349,7 @@ pub fn inspect(app: &CadApp, ctx: &egui::Context) -> Value {
         ctx.data(|data| data.get_temp::<[f32; 4]>(egui::Id::new("cadcraft-plan-tabs-rect"))).map(|rect| json!([rect[0], rect[1], rect[2], rect[3]]));
     json!({
         "ui": serde_json::to_value(&app.ui).unwrap_or_default(),
-        "workspaceView": workspace_view(app),
+        "workspaceView": workspace_view(app, ctx),
         "popup": popup,
         "menuBar": menu_bar,
         "popupRect": popup_rect,
