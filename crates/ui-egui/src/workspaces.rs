@@ -779,7 +779,7 @@ mod tests {
     #[test]
     fn workspace_names_round_trip_and_hostile_names_are_refused() {
         for kind in WorkspaceKind::ALL {
-            assert_eq!(WorkspaceKind::from_name(kind.name()).as_str(), Some(kind.as_str()));
+            assert_eq!(WorkspaceKind::from_name(kind.name()).map(WorkspaceKind::as_str), Some(kind.as_str()));
             assert_eq!(WorkspaceKind::from_name(&kind.name().to_ascii_uppercase()), Some(kind));
             assert_eq!(WorkspaceKind::from_name(&format!("  {}  ", kind.name())), Some(kind));
             assert_eq!(WorkspaceKind::from_name(kind.as_str()), Some(kind));
@@ -878,14 +878,12 @@ mod tests {
         let placements = docking::placements(layout);
         let group = |id: &str| placements.iter().find(|place| place.panel.id() == id).map(|place| place.group);
         assert_eq!(group("library"), group("properties"), "Library and Properties are one tabbed group");
-        let front = workspace
-            .layout()
-            .root
-            .to_string()
-            .find("\"Library\"")
-            .zip(workspace.layout().root.to_string().find("\"Properties\""))
-            .expect("both panels are in the layout");
-        assert!(front.0 < front.1, "Library is in front of Properties: {front:?}");
+        // Groups are numbered in layout order, so the front tab of a group is the panel of the
+        // lower group number.
+        let ids: Vec<&str> = placements.iter().map(|place| place.panel.id()).collect();
+        let library = ids.iter().position(|id| *id == "library").expect("Library is in the layout");
+        let properties = ids.iter().position(|id| *id == "properties").expect("Properties is in the layout");
+        assert!(library < properties, "Library is in front of Properties: {ids:?}");
         for id in ["toolSets", "canvas", "view3d"] {
             assert_ne!(group(id), group("library"), "{id} has a group of its own");
         }

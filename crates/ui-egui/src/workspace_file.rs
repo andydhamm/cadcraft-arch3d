@@ -374,7 +374,7 @@ mod tests {
         });
         let back = from_file_value(&file).expect("the file loads");
         assert_eq!(back.workspace, WorkspaceKind::HomeDesign);
-        let inactive = back.inactive.expect("a Drafting arrangement is kept");
+        let inactive = back.inactive.as_ref().expect("a Drafting arrangement is kept").clone();
         assert!(crate::workspaces::valid_arrangement(&inactive), "{inactive:?}");
         assert_eq!(inactive.toolset_tab, "Drafting");
         assert_eq!(inactive.history_lines, 3);
