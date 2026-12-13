@@ -1,10 +1,37 @@
 # arch3d — from floor plan to furnished 3D, built in hybrid by open-weight on-prem LLMs and closed cloud AI providers
 
-**arch3d** adds Sweet Home 3D/Chief Architect–style building design to [CADCraft](https://github.com/storytold/cadcraft). You draw walls, doors, windows and rooms in plan, and arch3d builds the house in 3D from them: walls with their openings cut, floors and ceilings for every room, automatic roofs. Next come stairs, railings and decks, a proper 3D view, generated elevations and sections, recognition of plain DXF plans, terrain, lighting, rendering and export. The work lives on this fork's [`arch3d`](https://github.com/andydhamm/cadcraft-arch3d/tree/arch3d) branch, mainly in the `arch`, `arch3d` and `render3d` crates.
+**arch3d** adds Chief Architect / Sweet Home 3D–style building design to [CADCraft](https://github.com/storytold/cadcraft).
+You draw a house in plan, and arch3d builds it in 3D:
+- walls with their openings cut;
+- floors and ceilings for every room;
+- roofs from the walls, and stairs, railings and decks;
+- foundations, cabinets with countertops and backsplashes, fixtures, and furniture from a library;
+- electrical devices, terrain and plants.
 
-![CADCraft's sample apartment plan, and the same plan in 3D, furnished](docs/readme/apartment-plan-to-3d.png)
+Elevations, sections, plan views, schedules and sheets come from the same model and plot to one PDF. The house exports to
+glTF and IFC. A raster 3D view and a path tracer render it, up to photoreal stills with a lens and film response.
+arch3d also recognises walls and openings in ordinary DXF floor plans (`ARCHDETECT`).
 
-*Left: `examples/apartment.dxf` from CADCraft, as CADCraft draws it. Right: where arch3d is going. The walls, doors and windows are arch3d's own model of that plan, placed with its commands and built in 3D; the furniture and finishes are an AI image edit (Qwen-Image 2.1) of arch3d's render. arch3d does not place furniture yet.*
+The app opens in a Home Design workspace: house tools on the left, plan and 3D side by side, the library on the right.
+The tools are driven with the mouse (objects drag in the plan), and everything can also be driven from MCP and the CLI.
+
+![The showcase house at dusk, a photoreal still rendered by arch3d](docs/arch3d/showcase/renders/photoreal-dusk.png)
+
+![The showcase house from above, furnished, in arch3d's 3D overview](docs/arch3d/showcase/renders/camera-overview.png)
+
+*The showcase house: a furnished split-entry bi-level with over 4,000 sq ft above grade plus its basement, on a
+landscaped site. These renders are by arch3d itself (`tools/showcase/render_all.py --full`, rendered at 60e413712). The
+full gallery, the realism ladders and the 14-sheet drawing set are in
+[docs/arch3d/showcase/renders](docs/arch3d/showcase/renders).*
+
+## Status
+
+All 28 phases of the brief are built and checkpointed (2026-12-12), and the 321 acceptance checks pass.
+
+A review of the built [scripted user guide](docs/arch3d/guide) found 58 of its 113 pictures that need work (21 do not
+show their subject). That review became **phase 29, every picture shows its subject**. The remaining gaps compared with
+Chief Architect are listed in [DESIGN.md](docs/arch3d/DESIGN.md#open-items-vs-chief-architect): framing, plumbing and
+HVAC, winders and curved stairs, dormers, and georeferencing.
 
 ## Who(What) builds it
 
@@ -23,14 +50,6 @@ People set the plan and review the results. The models write the code and its te
 [![arch3d build status](https://raw.githubusercontent.com/andydhamm/cadcraft-arch3d/dashboard/dashboard.svg)](https://github.com/andydhamm/cadcraft-arch3d/blob/dashboard/STATUS.md)
 
 This card is regenerated every 15 minutes from the swarm's own dashboard. **[Full status: phases, the current phase's segments, recent merges and active seats](https://github.com/andydhamm/cadcraft-arch3d/blob/dashboard/STATUS.md)**
-
-<details>
-<summary>What arch3d renders from this plan today</summary>
-
-![arch3d's 3D model of the sample apartment, without ceilings](docs/readme/arch3d-render-today.png)
-
-arch3d's own model of the sample plan: walls, doors, windows and room floors from its commands and its 3D build, exported to glTF and shown without ceilings. No furniture, materials or lighting yet; those are later phases.
-</details>
 
 ---
 
