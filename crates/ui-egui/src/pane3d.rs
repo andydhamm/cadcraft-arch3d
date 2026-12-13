@@ -16,6 +16,9 @@ use std::sync::Arc;
 use egui_wgpu::wgpu;
 use serde_json::json;
 
+/// The name the Floor overview button saves its camera under.
+const OVERVIEW_NAME: &str = "Floor overview";
+
 /// Orbit-camera parameters for the 3D pane.
 #[derive(Clone, Copy, Debug)]
 pub struct Orbit {
@@ -261,6 +264,9 @@ pub struct Pane3d {
     orbit_fov: Option<f64>,
     /// The saved camera last loaded from the drawing.
     loaded_camera: Option<cadcraft_doc::arch::Camera3d>,
+    /// While the Floor overview is the loaded camera: the saved camera that was loaded before it
+    /// (`None` inside = the automatic fit) and the orbit pose it loaded with.
+    before_overview: Option<(Option<String>, [f64; 3])>,
     /// The saved cameras available in the current drawing, in the order they are stored.
     saved_cameras: Vec<String>,
     /// The proxy handle of the last 3D click that hit something, until the app takes it.
@@ -474,6 +480,7 @@ impl Pane3d {
             orbit_target: None,
             orbit_fov: None,
             loaded_camera: None,
+            before_overview: None,
             saved_cameras: Vec::new(),
             picked: None,
             missed: false,
@@ -857,9 +864,48 @@ impl Pane3d {
                 }
             }
         }
+        let previous = self.loaded_camera.as_ref().map(|c| c.name.clone());
+        let was_overview = self.before_overview.is_some();
         self.loaded_camera = Some(cam.clone());
         self.set_auto_fit(false);
+        let pose = [self.orbit.azimuth, self.orbit.elevation, self.orbit.distance];
+        self.before_overview = if cam.kind == CameraKind::Overview && cam.name == OVERVIEW_NAME {
+            let before = if was_overview { self.before_overview.take().and_then(|(p, _)| p) } else { previous };
+            Some((before, pose))
+        } else {
+            None
+        };
         true
+    }
+
+    /// What Reset camera queues. After the Floor overview, with the view not moved since, it returns
+    /// to the camera loaded before the overview (or to the automatic fit when there was none);
+    /// otherwise it is `camera.reset` on the loaded camera.
+    fn reset_camera_command(&mut self) -> Option<(&'static str, serde_json::Value)> {
+        let name = self.loaded_camera.as_ref().map(|cam| cam.name.clone())?;
+        let pose = [self.orbit.azimuth, self.orbit.elevation, self.orbit.distance];
+        if name == OVERVIEW_NAME {
+            if let Some((before, at)) = self.before_overview.clone() {
+                if at == pose && self.full.is_none() {
+                    return match before {
+                        Some(prev) => Some(("camera", serde_json::json!({ "use": prev }))),
+                        None => {
+                            self.loaded_camera = None;
+                            self.before_overview = None;
+                            self.orbit_target = None;
+                            self.orbit_fov = None;
+                            self.framed = false;
+                            self.set_auto_fit(true);
+                            if let Some(bounds) = self.base.as_ref().map(|b| b.bounds) {
+                                self.auto_fit_scene(bounds);
+                            }
+                            Some(("camera", serde_json::json!({ "delete": OVERVIEW_NAME })))
+                        }
+                    };
+                }
+            }
+        }
+        Some(("camera.reset", serde_json::json!({ "name": name })))
     }
 
     /// Back to the orbit camera from the walk-through camera.
@@ -1393,7 +1439,7 @@ fn camera_picker(ui: &mut egui::Ui, pane: &mut Pane3d) {
     let caption = crate::i18n::t("Camera");
     let font = egui::TextStyle::Body.resolve(ui.style());
     let caption_width = ui.painter().layout_no_wrap(caption.to_owned(), font, ui.visuals().text_color()).size().x;
-    let width = (ui.available_width() - caption_width - ui.spacing().item_spacing.x).clamp(40.0, 150.0);
+    let width = (ui.available_width() - caption_width - ui.spacing().item_spacing.x).clamp(110.0, 150.0);
     // egui cuts the name off at the space available, not at the combo's width, so bound the space.
     let combo = ui
         .scope(|ui| {
@@ -1421,8 +1467,8 @@ fn quick_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
     pane.note_control(crate::i18n::t("Reset camera"), &reset);
     if reset.clicked() {
         pane.set_auto_fit(false);
-        if let Some(name) = pane.loaded_camera.as_ref().map(|cam| cam.name.clone()) {
-            pane.look_cmds.push(("camera.reset", serde_json::json!({ "name": name })));
+        if let Some(cmd) = pane.reset_camera_command() {
+            pane.look_cmds.push(cmd);
         }
     }
 
@@ -5310,6 +5356,54 @@ mod tests {
         let overview =
             ("camera", serde_json::json!({"save": "Floor overview", "kind": "overview", "level": 0, "lowerLevels": true, "cutaway": true}));
         assert_eq!(overview.1["save"], "Floor overview");
+    }
+
+    /// Sync the pane to the session's drawing.
+    fn sync_to(pane: &mut Pane3d, session: &Session) {
+        let st = session.state().expect("state");
+        pane.sync_doc(st.uid, st.doc.arch_revision, Some(&st.doc.arch));
+    }
+
+    /// Queue Floor overview as the button does, run it and let the pane load it.
+    fn click_floor_overview(pane: &mut Pane3d, session: &mut Session) {
+        pane.look_cmds
+            .push(("camera", serde_json::json!({ "save": "Floor overview", "kind": "overview", "level": 0, "lowerLevels": true, "cutaway": true })));
+        assert_eq!(apply_look(pane, session), 1);
+        sync_to(pane, session);
+    }
+
+    #[test]
+    fn reset_after_floor_overview_returns_to_the_previous_camera() {
+        let mut session = house_session();
+        session.execute("camera", &serde_json::json!({"save": "front", "azimuth": 20, "elevation": 15, "distance": 12})).expect("save");
+        let mut pane = Pane3d::new();
+        sync_to(&mut pane, &session);
+        assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("front"));
+        click_floor_overview(&mut pane, &mut session);
+        assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("Floor overview"));
+        let cmd = pane.reset_camera_command().expect("reset queues a command");
+        pane.look_cmds.push(cmd);
+        assert_eq!(apply_look(&mut pane, &mut session), 1);
+        sync_to(&mut pane, &session);
+        let cams = session.execute("arch.inspect", &serde_json::json!({"what": "cameras"})).expect("inspect");
+        assert_eq!(cams["activeCamera"], "front");
+        assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("front"));
+    }
+
+    #[test]
+    fn reset_after_floor_overview_without_a_camera_refits() {
+        let mut session = house_session();
+        let mut pane = Pane3d::new();
+        sync_to(&mut pane, &session);
+        assert!(pane.loaded_camera.is_none());
+        click_floor_overview(&mut pane, &mut session);
+        assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("Floor overview"));
+        let cmd = pane.reset_camera_command().expect("reset queues a command");
+        pane.look_cmds.push(cmd);
+        assert_eq!(apply_look(&mut pane, &mut session), 1);
+        sync_to(&mut pane, &session);
+        assert!(pane.loaded_camera.is_none());
+        assert!(pane.auto_fit());
     }
 
     #[test]
