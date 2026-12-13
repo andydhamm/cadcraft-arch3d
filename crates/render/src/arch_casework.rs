@@ -172,18 +172,16 @@ mod tests {
         let mut d = Drawing::default();
         d.ensure_layer("A-FLOR-CASE");
 
-        // Wall along y=8
+        // Wall along y = 8 m: the cabinet sits against the inside face at y = 8 + thickness/2.
         let wall = Wall { start: Vec2::new(0.0, 8.0), end: Vec2::new(10.0, 8.0), thickness: 0.15, ..Default::default() };
         let wall_id = d.arch.push_wall(wall);
 
-        // Base cabinet on the wall
         let mut c = cabinet_defaults(CabinetKind::Base);
         let cid = ArchId(1);
         c.id = cid;
-        c.position = Vec2::new(2.0, 8.0);
+        c.position = Vec2::new(2.0, 8.0 + 0.15 / 2.0);
         d.arch.cabinets.push(c);
 
-        // Backsplash for that wall
         let bs = Backsplash { id: ArchId(2), level: 0, wall: Some(wall_id), ..Default::default() };
         let bsid = d.arch.push_backsplash(bs);
 
@@ -192,7 +190,13 @@ mod tests {
         let bs_prims: Vec<_> = list.prims.iter().filter(|p| p.handle == backsplash_handle(bsid)).collect();
         assert!(!bs_prims.is_empty(), "backsplash should produce plan primitives");
 
-        // Model without backsplash produces none
+        let wall_face = 8.0 + 0.15 / 2.0;
+        let points: Vec<Vec2> = bs_prims.iter().flat_map(|p| list.points(p).iter().copied()).collect();
+        let min_y = points.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+        let max_y = points.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
+        assert!(max_y - wall_face <= 0.06, "backsplash bounds should stay within 0.06 m of the wall face: max_y={max_y} wall_face={wall_face}");
+        assert!(min_y >= wall_face - 1e-6, "backsplash should sit on or beyond the wall face");
+
         let mut d2 = Drawing::default();
         d2.ensure_layer("A-FLOR-CASE");
         let mut list2 = DisplayList::default();
