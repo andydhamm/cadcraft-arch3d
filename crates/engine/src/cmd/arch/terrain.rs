@@ -351,7 +351,7 @@ impl Interactive for TerrainM {
                 .default(format!("{}", self.elevation)),
             Some(last) => {
                 let keywords: &[&str] = if self.points.len() >= 3 { &["Close", "Undo", "Elevation"] } else { &["Undo", "Elevation"] };
-                Prompt::new("Specify next perimeter point", Accept::POINT).kw(keywords).base(*last).default(format!("{}", self.elevation))
+                Prompt::new("Specify next perimeter point", Accept::POINT).kw(keywords).base(last.xy()).default(format!("{}", self.elevation))
             }
         }
     }
