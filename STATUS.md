@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-13 03:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 04:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 29: Phase 29**
 
@@ -39,7 +39,7 @@ Updated 2026-12-13 03:45 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Phase 29 | pending | — |  · expected done Dec 13 07:14–Jan 28 00:13 UTC |
+| 29 | Phase 29 | pending | — |  · expected done Dec 13 07:29–Jan 28 00:28 UTC |
 
 ## Phase 29 segments
 
@@ -68,7 +68,7 @@ none yet
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | idle | 1744 |
-| bonsai-b | bonsai2-27b | agent | 1667 |
+| bonsai-b | bonsai2-27b | agent | 1670 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 246 |
