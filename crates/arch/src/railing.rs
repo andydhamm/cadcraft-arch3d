@@ -732,7 +732,7 @@ mod tests {
     #[test]
     fn deck_under_path_refuses_a_path_over_the_point_cap() {
         let m = model();
-        let pts: Vec<Vec2> = (0..=512).map(|i| v(2.0 + (i as f64) * 0.004, 9.0)).collect();
+        let pts: Vec<Vec2> = (0..=512).map(|i| v(2.001 + (i as f64) * 0.004, 9.0)).collect();
         assert_eq!(pts.len(), 513);
         assert!(pts.iter().all(|p| p.x < 6.0 && p.x > 2.0));
         // 513 points is over the cap, so nothing is found even though every point is on the deck.
