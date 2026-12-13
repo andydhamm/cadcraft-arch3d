@@ -1622,6 +1622,16 @@ mod tests {
         assert_eq!(s.doc().unwrap().arch.plan_level, Some(0));
     }
 
+    fn session_with_house() -> Session {
+        let mut s = Session::new();
+        s.execute("wall", &json!({ "points": [[0, 0], [10, 0]], "thickness": 0.2 })).unwrap();
+        s.execute("wall", &json!({ "points": [[10, 0], [10, 8]], "thickness": 0.2 })).unwrap();
+        s.execute("wall", &json!({ "points": [[10, 8], [0, 8]], "thickness": 0.2 })).unwrap();
+        s.execute("wall", &json!({ "points": [[0, 8], [0, 0]], "thickness": 0.2 })).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s
+    }
+
     #[test]
     fn level_show_invalid_level_errors() {
         let mut s = session_with_house();
@@ -1630,5 +1640,63 @@ mod tests {
 
         let err = s.execute("level.show", &json!({ "level": 99 })).unwrap_err();
         assert!(err.to_string().contains("no level index"));
+    }
+
+    #[test]
+    fn level_show_activates_view_for_level_with_no_existing_views() {
+        let mut s = session_with_house();
+        s.execute("level", &json!({ "name": "Attic", "elevation": 5.4 })).unwrap();
+
+        // No views exist for Attic yet.
+        let r = s.execute("level.show", &json!({ "level": "Attic" })).unwrap();
+
+        assert_eq!(r["planView"], "Attic");
+        assert_eq!(s.doc().unwrap().arch.active_plan_view.as_deref(), Some("Attic"));
+        assert!(s.doc().unwrap().arch.plan_view("Attic").is_some());
+        assert!(s.doc().unwrap().arch.open_plan_views.iter().any(|n| n == "Attic"));
+    }
+
+    #[test]
+    fn level_show_keep_view_true_preserves_active_view_when_switching_levels() {
+        let mut s = session_with_house();
+        s.execute("level", &json!({ "name": "Upper", "elevation": 2.7 })).unwrap();
+
+        // Create views for both levels
+        s.execute("planview", &json!({ "name": "Main View", "level": 0 })).unwrap();
+        s.execute("planview", &json!({ "name": "Upper View", "level": 1 })).unwrap();
+
+        // Main View is active initially (created last with open=true default)
+        assert_eq!(s.doc().unwrap().arch.active_plan_view.as_deref(), Some("Upper View"));
+
+        // Show Level 0 but keep view
+        s.execute("level.show", &json!({ "level": 0, "keepView": true })).unwrap();
+
+        // Active view should remain Upper View
+        assert_eq!(s.doc().unwrap().arch.active_plan_view.as_deref(), Some("Upper View"));
+        // But plan_level should change to 0
+        assert_eq!(s.doc().unwrap().arch.plan_level, Some(0));
+    }
+
+    #[test]
+    fn level_show_activates_view_for_level_with_multiple_views() {
+        let mut s = session_with_house();
+        s.execute("level", &json!({ "name": "Upper", "elevation": 2.7 })).unwrap();
+
+        // Create two views for level 1
+        s.execute("planview", &json!({ "name": "Upper A", "level": 1, "open": false })).unwrap();
+        s.execute("planview", &json!({ "name": "Upper B", "level": 1, "open": true })).unwrap();
+
+        // Upper B is active
+        assert_eq!(s.doc().unwrap().arch.active_plan_view.as_deref(), Some("Upper B"));
+
+        // Switch to level 0
+        s.execute("level.show", &json!({ "level": 0 })).unwrap();
+
+        // Switch back to level 1. Should activate Upper B (the open one) or create a new one if none open?
+        // The logic in activate_view_for_level prefers open views.
+        let r = s.execute("level.show", &json!({ "level": 1 })).unwrap();
+
+        assert_eq!(r["planView"], "Upper B");
+        assert_eq!(s.doc().unwrap().arch.active_plan_view.as_deref(), Some("Upper B"));
     }
 }
