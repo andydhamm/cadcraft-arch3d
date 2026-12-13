@@ -186,7 +186,13 @@ pub fn device_symbol(model: &ArchModel, d: &ElectricalDevice) -> Vec<Vec<Vec2>> 
     polys.push(line(place.at + place.normal * 0.05, center - place.normal * 0.05));
 
     match d.kind {
-        ElectricalKind::Duplex => {
+        ElectricalKind::Duplex
+        | ElectricalKind::Data
+        | ElectricalKind::Phone
+        | ElectricalKind::Coax
+        | ElectricalKind::Hdmi
+        | ElectricalKind::Usb
+        | ElectricalKind::Combo => {
             let offset = place.normal * 0.035;
             polys.push(line(center - place.along * 0.12 + offset, center + place.along * 0.12 + offset));
             polys.push(line(center - place.along * 0.12 - offset, center + place.along * 0.12 - offset));
