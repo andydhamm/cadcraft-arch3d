@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-13 19:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 19:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 4 of 34 segments merged · 1 of 13 acceptance checks**
 
@@ -39,8 +39,8 @@ Updated 2026-12-13 19:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 1 / 13 | 13.8 h so far · expected done Dec 16 12:42–Dec 21 21:13 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 6.9 h so far · expected done Dec 19 18:24–Feb 01 06:47 UTC |
+| 29 | Every picture shows its subject | building | 1 / 13 | 14.1 h so far · expected done Dec 16 12:57–Dec 21 21:28 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 7.1 h so far · expected done Dec 19 23:55–Feb 03 02:46 UTC |
 
 ## Phase 29 segments
 
@@ -88,7 +88,7 @@ Updated 2026-12-13 19:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-a | sonnet | idle | 247 |
 | claude-sonnet-b | sonnet | idle | 254 |
 | claude-sonnet-c | sonnet | gate | 178 |
-| claude-sonnet-d | sonnet | gate | 195 |
+| claude-sonnet-d | sonnet | idle | 196 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1834 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 176 |
