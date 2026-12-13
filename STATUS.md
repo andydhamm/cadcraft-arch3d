@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-13 19:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 19:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 4 of 34 segments merged · 1 of 13 acceptance checks**
 
-16,695 workspace tests passing at the last merge · 1853 segments merged in all · 0 of 15 seats working
+16,699 workspace tests passing at the last merge · 1854 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -39,8 +39,8 @@ Updated 2026-12-13 19:00 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 1 / 13 | 13.6 h so far · expected done Dec 16 12:27–Dec 21 20:58 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 6.6 h so far · expected done Dec 14 00:36–Feb 24 18:17 UTC |
+| 29 | Every picture shows its subject | building | 1 / 13 | 13.8 h so far · expected done Dec 16 12:42–Dec 21 21:13 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 6.9 h so far · expected done Dec 19 18:24–Feb 01 06:47 UTC |
 
 ## Phase 29 segments
 
@@ -64,6 +64,7 @@ Updated 2026-12-13 19:00 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 13 19:09 | `p30-doc-material-spec` | merged | 16,699 pass | bonsai-ws5 |
 | Dec 13 15:37 | `p29-inspect-level-tab` | refused | 16,696 pass | claude-sonnet-b |
 | Dec 13 14:29 | `p29-desktop-start` | refused | 16,697 pass | claude-sonnet-b |
 | Dec 13 13:01 | `p29-railing-plan-symbol` | merged | 16,695 pass | claude-sonnet-d |
@@ -75,7 +76,6 @@ Updated 2026-12-13 19:00 UTC. This page and the card in the README are regenerat
 | Dec 12 20:46 | `harden-p27-guide-shot-rules` | merged | 16,679 pass | bonsai-b |
 | Dec 12 19:43 | `p28-guide-no-gaps` | merged | 16,672 pass | claude-sonnet-d |
 | Dec 12 19:30 | `harden-p28-guide-07-foundations` | merged | 16,669 pass | darwin-ws3 |
-| Dec 12 19:18 | `p28-guide-no-gaps` | refused | 16,669 pass | claude-sonnet-c |
 
 ## Seats active in the last hour
 
@@ -88,7 +88,7 @@ Updated 2026-12-13 19:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-a | sonnet | idle | 247 |
 | claude-sonnet-b | sonnet | idle | 254 |
 | claude-sonnet-c | sonnet | gate | 178 |
-| claude-sonnet-d | sonnet | idle | 194 |
+| claude-sonnet-d | sonnet | gate | 195 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1834 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 176 |
