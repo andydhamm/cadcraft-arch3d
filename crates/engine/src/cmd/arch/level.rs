@@ -524,7 +524,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{level: name|index, elevation?, ceiling?, structure?, name?, kind?}"),
         CommandSpec::new("level.show", "Show Level", run_level_show)
             .menu(&["Architecture", "Rooms and Levels", "Show Level"])
-            .params("{level: name|index|\"all\"}")
+            .params("{level: name|index|\"all\", keepView?: bool (default false: the plan view of that level becomes active)}")
             .interactive(|_| Ok(Box::new(ShowLevelM))),
     ]
 }
@@ -627,8 +627,15 @@ pub fn run_level_show(s: &mut Session, p: &Value) -> Result<Value, crate::Engine
     let level = p.get("level").ok_or_else(|| crate::EngineError::Other("level.show: `level` is required".to_string()))?;
     let doc = s.doc_mut()?;
     let index = resolve_level_show(&doc.arch, level)?;
+    let keep_view = match p.get("keepView") {
+        None | Some(Value::Null) => false,
+        Some(v) => v.as_bool().ok_or_else(|| crate::EngineError::Other("level.show: `keepView` must be true or false".to_string()))?,
+    };
     doc.arch.plan_level = index.map(|i| i as u32);
-    Ok(serde_json::json!({ "shown": index.map(|i| i as u64) }))
+    if let (Some(i), false) = (index, keep_view) {
+        super::planview::activate_view_for_level(doc, i as u32)?;
+    }
+    Ok(serde_json::json!({ "shown": index.map(|i| i as u64), "planView": doc.arch.active_plan_view }))
 }
 
 #[cfg(test)]
