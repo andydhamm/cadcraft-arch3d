@@ -78,7 +78,11 @@ pub fn pattern_image(p: &TilePattern) -> ImageRgba {
             rgba.extend_from_slice(&[colour[0], colour[1], colour[2], 255]);
         }
     }
-    ImageRgba { width: w, height: h, rgba }
+    let mut image = ImageRgba::default();
+    image.width = w;
+    image.height = h;
+    image.rgba = rgba;
+    image
 }
 
 /// The brightness factor for a plank: 1 +- 6 % from a hash of its index.
