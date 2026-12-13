@@ -800,9 +800,6 @@ mod tests {
             let default = Arrangement::default_for(kind);
             assert!(valid_arrangement(&default), "{}'s own default is within the saved limits", kind.name());
             for value in [
-                Value::Null,
-                json!(true),
-                json!([]),
                 json!({}),
                 json!({"docking": default.docking.clone(), "dockingVersion": 42}),
                 json!({"docking": 42, "dockingVersion": docking::LAYOUT_VERSION}),
@@ -823,6 +820,12 @@ mod tests {
             // An unreadable layout gives way to the default; a valid one of the wrong shape is kept.
             let broken = Arrangement::from_json(&json!({"docking": 42, "dockingVersion": docking::LAYOUT_VERSION}), kind).expect("loads");
             assert_eq!(broken.docking, default.docking, "a layout that does not load gives way to the default");
+        }
+        // A value that is no object is refused, not read: `null`, a bool, an array and a string.
+        for kind in WorkspaceKind::ALL {
+            for value in [Value::Null, json!(true), json!(false), json!([]), json!("not an object")] {
+                assert_eq!(Arrangement::from_json(&value, kind), None, "{value} is no object");
+            }
         }
         assert_eq!(Arrangement::from_json(&json!("not an object"), WorkspaceKind::Drafting), None);
     }
