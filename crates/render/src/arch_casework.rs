@@ -4,7 +4,7 @@
 use cadcraft_arch::casework::{cabinet_layer, fixture_layer, fixture_symbol};
 use cadcraft_color::Color;
 use cadcraft_doc::Drawing;
-use cadcraft_doc::arch::{cabinet_handle, fixture_handle};
+use cadcraft_doc::arch::{backsplash_handle, cabinet_handle, fixture_handle};
 
 use crate::DisplayList;
 use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency};
@@ -66,6 +66,60 @@ pub(crate) fn push_casework(d: &Drawing, list: &mut DisplayList, plotting: bool)
             }
         }
     }
+    push_backsplashes(d, list, plotting);
+}
+
+/// Append every backsplash's plan symbol to `list`: a 0.05 m band from the wall face into the room,
+/// outlined and hatched at 45 degrees, tagged with the backsplash's handle so the plan picks it.
+pub(crate) fn push_backsplashes(d: &Drawing, list: &mut DisplayList, plotting: bool) {
+    for bs in &d.arch.backsplashes {
+        if !on_shown_level(d, bs.level) {
+            continue;
+        }
+        let layer = "A-FLOR-CASE";
+        if arch_layer_skipped(d, layer, plotting) {
+            continue;
+        }
+        let ink = ink_for(d, layer);
+        let transparency = layer_transparency(d, layer);
+        for seg in cadcraft_arch::backsplash::segments(&d.arch, bs) {
+            let band = backsplash_band(&seg);
+            push_polyline_with_transparency(list, backsplash_handle(bs.id), &ink, &band, transparency);
+            for line in backsplash_hatch(&seg) {
+                push_polyline_with_transparency(list, backsplash_handle(bs.id), &ink, &line, transparency);
+            }
+        }
+    }
+}
+
+fn backsplash_band(seg: &cadcraft_arch::backsplash::BacksplashSegment) -> Vec<cadcraft_geom::Vec2> {
+    use cadcraft_geom::Vec2;
+    let depth = 0.05;
+    let dir = seg.b - seg.a;
+    let normal = Vec2::new(-dir.y, dir.x).normalized();
+    vec![seg.a, seg.b, seg.b + normal * depth, seg.a + normal * depth]
+}
+
+fn backsplash_hatch(seg: &cadcraft_arch::backsplash::BacksplashSegment) -> Vec<Vec<cadcraft_geom::Vec2>> {
+    use cadcraft_geom::Vec2;
+    let depth = 0.05;
+    let spacing = 0.05;
+    let dir = seg.b - seg.a;
+    let length = dir.len();
+    let unit = dir.normalized();
+    let normal = Vec2::new(-unit.y, unit.x);
+    let mut lines = Vec::new();
+    let count = (length / spacing).ceil() as i32;
+    for i in 0..=count {
+        let t = i as f64 * spacing;
+        if t > length + spacing {
+            break;
+        }
+        let base = seg.a + unit * t.min(length);
+        let end = base + normal * depth + unit * depth;
+        lines.push(vec![base, end]);
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -108,6 +162,46 @@ mod tests {
         assert_eq!(list.prims.iter().filter(|p| p.handle == countertop_handle(tid)).count(), 1, "one closed ring for the countertop");
         let n_after = list.prims.iter().filter(|p| p.handle == cabinet_handle(cid)).count();
         assert!(n_after < n_before, "the claimed cabinet drops its counter rectangle ({n_before} -> {n_after})");
+    }
+
+    #[test]
+    fn backsplash_draws_in_plan() {
+        use cadcraft_doc::arch::{Backsplash, CabinetKind, Wall};
+        use cadcraft_geom::Vec2;
+
+        let mut d = Drawing::default();
+        d.ensure_layer("A-FLOR-CASE");
+
+        // Wall along y = 8 m: the cabinet sits against the inside face at y = 8 + thickness/2.
+        let wall = Wall { start: Vec2::new(0.0, 8.0), end: Vec2::new(10.0, 8.0), thickness: 0.15, ..Default::default() };
+        let wall_id = d.arch.push_wall(wall);
+
+        let mut c = cabinet_defaults(CabinetKind::Base);
+        let cid = ArchId(1);
+        c.id = cid;
+        c.position = Vec2::new(2.0, 8.0 + 0.15 / 2.0);
+        d.arch.cabinets.push(c);
+
+        let bs = Backsplash { id: ArchId(2), level: 0, wall: Some(wall_id), ..Default::default() };
+        let bsid = d.arch.push_backsplash(bs);
+
+        let mut list = DisplayList::default();
+        push_casework(&d, &mut list, false);
+        let bs_prims: Vec<_> = list.prims.iter().filter(|p| p.handle == backsplash_handle(bsid)).collect();
+        assert!(!bs_prims.is_empty(), "backsplash should produce plan primitives");
+
+        let wall_face = 8.0 + 0.15 / 2.0;
+        let points: Vec<Vec2> = bs_prims.iter().flat_map(|p| list.points(p).iter().copied()).collect();
+        let min_y = points.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+        let max_y = points.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
+        assert!(max_y - wall_face <= 0.06, "backsplash bounds should stay within 0.06 m of the wall face: max_y={max_y} wall_face={wall_face}");
+        assert!(min_y >= wall_face - 1e-6, "backsplash should sit on or beyond the wall face");
+
+        let mut d2 = Drawing::default();
+        d2.ensure_layer("A-FLOR-CASE");
+        let mut list2 = DisplayList::default();
+        push_casework(&d2, &mut list2, false);
+        assert!(list2.prims.iter().filter(|p| p.handle == backsplash_handle(bsid)).count() == 0);
     }
 
     #[test]
