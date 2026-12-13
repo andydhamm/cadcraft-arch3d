@@ -22,7 +22,7 @@ const BIAS_METRES: f64 = 0.05;
 pub const GROUND_OBJECT: ArchId = ArchId(u32::MAX);
 
 /// WGSL of the depth-only pass.
-const DEPTH_SHADER: &str = "
+pub(crate) const DEPTH_SHADER: &str = "
 struct Light { vp: mat4x4<f32> };
 @group(0) @binding(0) var<uniform> light: Light;
 @vertex fn vs(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
@@ -82,8 +82,8 @@ pub(crate) struct DepthPass {
     pub uniform_size: u64,
 }
 
-/// Build the depth pass `label` (clipped or not).
-pub(crate) fn depth_pass(device: &wgpu::Device, label: &str, clipped: bool) -> DepthPass {
+/// Build the depth pass `label` (clipped or not); `None` when its shader cannot be made.
+pub(crate) fn depth_pass(device: &wgpu::Device, label: &str, clipped: bool) -> Option<DepthPass> {
     let uniform_size: u64 = if clipped { 96 } else { 64 };
     let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(label),
@@ -98,10 +98,7 @@ pub(crate) fn depth_pass(device: &wgpu::Device, label: &str, clipped: bool) -> D
             count: None,
         }],
     });
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(if clipped { DEPTH_CLIP_SHADER } else { DEPTH_SHADER }.into()),
-    });
+    let module = crate::shader_registry::module(device, if clipped { "shadow-depth-clip" } else { "shadow-depth" })?;
     let layout =
         device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &[Some(&bgl)], immediate_size: 0 });
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -132,13 +129,13 @@ pub(crate) fn depth_pass(device: &wgpu::Device, label: &str, clipped: bool) -> D
         multiview_mask: None,
         cache: None,
     });
-    DepthPass { bgl, pipeline, uniform_size }
+    Some(DepthPass { bgl, pipeline, uniform_size })
 }
 
 /// Shadow lookup appended to the mesh shader, cut before the mesh `fs` (so `shade_parts` and the
 /// hook functions are in scope). The new `fs` returns the lit colour, or ambient only when the
 /// fragment is behind the stored depth.
-const LOOKUP_WGSL: &str = "
+pub(crate) const LOOKUP_WGSL: &str = "
 struct ShadowU { vp: mat4x4<f32>, params: vec4<f32> };
 @group(2) @binding(0) var<uniform> sh: ShadowU;
 @group(2) @binding(1) var shadow_tex: texture_depth_2d;
@@ -216,6 +213,13 @@ pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
+/// The shadowed mesh shader: `mesh.wgsl` cut before its `fs`, then [`LOOKUP_WGSL`]; `None` when the
+/// mesh shader has no such `fs`.
+pub(crate) fn mesh_shadow_source() -> Option<String> {
+    let (before, _) = crate::pipeline::SHADER.split_once(crate::lit::MESH_FRAGMENT)?;
+    Some(format!("{before}\n{LOOKUP_WGSL}"))
+}
+
 /// The shadowed variants of the main-pass pipelines (opaque and glass).
 pub(crate) struct ShadowPipelines {
     pub opaque: wgpu::RenderPipeline,
@@ -225,17 +229,7 @@ pub(crate) struct ShadowPipelines {
 impl ShadowPipelines {
     /// Build the pipelines over `gpu`'s group 0/1 layouts plus the shadow layout.
     pub fn new(device: &wgpu::Device, gpu: &GpuPipeline) -> Option<Self> {
-        const SRC: &str = include_str!("shaders/mesh.wgsl");
-        const FS: &str = "@fragment fn fs(v: VOut) -> @location(0) vec4<f32> {";
-        if !SRC.contains(FS) {
-            return None;
-        }
-        let (before, _) = SRC.split_once(FS)?;
-        let source = format!("{before}\n{LOOKUP_WGSL}");
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("render3d mesh+shadow"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
+        let module = crate::shader_registry::module(device, "mesh-shadow")?;
         let shadow_bgl = bind_group_layout(device);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("render3d shadowed pipeline layout"),
@@ -411,7 +405,7 @@ pub fn build_clipped(
     });
 
     // The depth pass has its own group so the map is never bound while it is the attachment.
-    let depth = depth_pass(device, "render3d shadow depth", clip.is_some());
+    let depth = depth_pass(device, "render3d shadow depth", clip.is_some())?;
     let pass_buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("render3d shadow pass uniform"),
         size: depth.uniform_size,

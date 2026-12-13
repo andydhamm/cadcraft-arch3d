@@ -190,11 +190,7 @@ pub(crate) struct LitPipelines {
 impl LitPipelines {
     /// Build the pipelines; `None` when the shader cannot be assembled.
     pub fn new(device: &wgpu::Device, gpu: &GpuPipeline) -> Option<Self> {
-        let source = lit_shader_source()?;
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("render3d lit mesh shader"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
+        let shader = crate::shader_registry::module(device, "lit-mesh")?;
         let layout = bind_group_layout(device);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("render3d lit pipeline layout"),
@@ -212,7 +208,7 @@ pub(crate) const MESH_FRAGMENT: &str = "@fragment fn fs(v: VOut) -> @location(0)
 /// Compose the lit shader without changing the phase-6 mesh shader used by the unlit pipelines:
 /// everything in `mesh.wgsl` before its fragment function (so `shade_parts` and the hook functions
 /// are in scope), then the light maths and `lit.wgsl`, whose `fs` replaces the mesh one.
-fn lit_shader_source() -> Option<String> {
+pub(crate) fn lit_shader_source() -> Option<String> {
     let mesh = include_str!("shaders/mesh.wgsl");
     let (before, _) = mesh.split_once(MESH_FRAGMENT)?;
     Some(format!("{before}\n{}\n{}", crate::lights::LIGHT_MATH_WGSL, include_str!("shaders/lit.wgsl")))
@@ -382,7 +378,7 @@ mod tests {
     #[test]
     fn lit_pipelines_build_on_the_test_device() {
         let Some((device, queue)) = skip_without_device() else { return };
-        let gpu = GpuPipeline::new(&device, &queue, 1);
+        let gpu = GpuPipeline::new(&device, &queue, 1).unwrap();
         assert!(LitPipelines::new(&device, &gpu).is_some(), "the composed lit shader must build both pipelines");
     }
 
@@ -448,7 +444,7 @@ mod tests {
     fn lit_frame_night_ambient_is_finite() {
         let Some((device, queue)) = skip_without_device() else { return };
         let params = LitParams { sun_on: false, ambient: f32::NAN, ..Default::default() };
-        let gpu = GpuPipeline::new(&device, &queue, 1);
+        let gpu = GpuPipeline::new(&device, &queue, 1).unwrap();
         let pipelines = LitPipelines::new(&device, &gpu).unwrap();
         let (frame, _atlas) = test_frame(&device, &pipelines.layout, &params);
         assert!(frame.ambient.is_finite(), "night ambient must be finite even with NaN input: {}", frame.ambient);

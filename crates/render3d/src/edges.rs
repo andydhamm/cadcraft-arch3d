@@ -8,7 +8,7 @@ use wgpu::util::DeviceExt;
 use crate::pipeline::{COLOR_FORMAT, DEPTH_FORMAT, valid_sample_count};
 
 /// WGSL source of the line pipeline.
-const SHADER: &str = include_str!("shaders/line.wgsl");
+pub(crate) const SHADER: &str = include_str!("shaders/line.wgsl");
 
 /// Edge colour of the shaded-edges and hidden-line styles (linear RGBA).
 pub const EDGE_COLOR: [f32; 4] = [0.08, 0.08, 0.08, 1.0];
@@ -68,10 +68,10 @@ pub struct EdgePass {
 }
 
 impl EdgePass {
-    /// Build the pipeline for a target of `sample_count` samples (1 or 4; anything else is 1).
-    pub fn new(device: &wgpu::Device, sample_count: u32) -> Self {
-        let module = device
-            .create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("render3d line"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+    /// Build the pipeline for a target of `sample_count` samples (1 or 4; anything else is 1);
+    /// `None` when the line shader cannot be made.
+    pub fn new(device: &wgpu::Device, sample_count: u32) -> Option<Self> {
+        let module = crate::shader_registry::module(device, "line")?;
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("render3d line bind group layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -129,7 +129,7 @@ impl EdgePass {
             layout: &bgl,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
         });
-        EdgePass { pipeline, uniform, bind_group, vertices: None, set: None, uploaded_dir: None }
+        Some(EdgePass { pipeline, uniform, bind_group, vertices: None, set: None, uploaded_dir: None })
     }
 
     /// Upload the edge lines of `scene` unless `scene_key` (and, with `silhouettes`, the view direction) is

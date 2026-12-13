@@ -67,10 +67,7 @@ fn build_pipeline(gpu: &ComputeGpu) -> Result<AtrousPipeline, String> {
         label: Some("pt denoise"),
         entries: &[layout_entry(0, wgpu::BufferBindingType::Uniform), layout_entry(1, read), layout_entry(2, read), layout_entry(3, write)],
     });
-    let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("pt denoise"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/pt/denoise.wgsl").into()),
-    });
+    let module = crate::shader_registry::module(d, "pt-denoise").ok_or("the pt-denoise shader cannot be made")?;
     let pipeline_layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("pt denoise"),
         bind_group_layouts: &[Some(&layout)],
