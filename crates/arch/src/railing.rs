@@ -352,7 +352,7 @@ mod surface_tests {
     use super::*;
     use cadcraft_doc::{Level, Room, Stair};
 
-    fn model() -> ArchModel {
+    pub(super) fn model() -> ArchModel {
         let mut m = ArchModel::default();
         m.levels = vec![Level { index: 0, elevation: 0.0, ..Level::default() }, Level { index: 1, elevation: 2.7, ..Level::default() }];
         let id = m.push_stair(Stair {
@@ -428,6 +428,7 @@ mod surface_tests {
 
 #[cfg(test)]
 mod tests {
+    use super::surface_tests::model;
     use super::*;
 
     fn v(x: f64, y: f64) -> Vec2 {
