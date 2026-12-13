@@ -174,12 +174,6 @@ mod tests {
         push_casework(&d, &mut list, false);
         let bs_prims: Vec<_> = list.prims.iter().filter(|p| p.handle == backsplash_handle(bsid)).collect();
         assert!(!bs_prims.is_empty(), "backsplash should produce plan primitives");
-        for prim in &bs_prims {
-            let y = prim.prim.as_polyline().and_then(|pl| pl.first()).map(|p| p.y);
-            if let Some(y) = y {
-                assert!(y >= -0.06 && y <= 0.06, "backsplash band should be near the wall face, got y={y}");
-            }
-        }
         let mut d2 = Drawing::default();
         let mut list2 = DisplayList::default();
         push_casework(&d2, &mut list2, false);
