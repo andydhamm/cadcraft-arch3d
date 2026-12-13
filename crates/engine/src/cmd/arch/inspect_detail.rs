@@ -26,9 +26,17 @@ pub(crate) fn inspect_details(model: &ArchModel, out: &mut JsonMap<String, Value
             let Value::Object(obj) = row else { continue };
             let posts: Vec<Value> = post_points(&built_path(&r.path, r.inset), r.post_spacing).iter().map(|p| json!([p.x, p.y])).collect();
             let follows = r.follows.map(|id| if r.host == RailingHost::Deck { room_label(id) } else { stair_label(id) });
+            let base_elevation = match r.host {
+                RailingHost::Deck => r.follows.and_then(|id| model.room(id)).and_then(|room| {
+                    let level_z = model.level(room.level).map_or(0.0, |lvl| lvl.elevation);
+                    room.deck_height.map(|d| level_z + d)
+                }),
+                _ => model.level(r.level).map(|lvl| lvl.elevation),
+            };
             obj.insert("postSpacing".to_string(), json!(r.post_spacing));
             obj.insert("inset".to_string(), json!(r.inset));
-            obj.insert("host".to_string(), json!(r.follows.map(|_| r.host.name())));
+            obj.insert("host".to_string(), json!(r.host.name()));
+            obj.insert("baseElevation".to_string(), json!(base_elevation));
             obj.insert("auto".to_string(), json!(r.auto));
             obj.insert("posts".to_string(), Value::Array(posts));
             obj.insert("follows".to_string(), json!(follows));

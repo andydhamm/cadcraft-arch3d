@@ -7,8 +7,8 @@ use crate::deck::{DECK_BOARD, DECK_JOIST_DEPTH};
 use crate::stair_geom::FlightLine;
 use crate::{ArchId, ArchModel};
 use cadcraft_doc::Railing;
-use cadcraft_doc::arch::RailingHost;
-use cadcraft_geom::Vec2;
+use cadcraft_doc::arch::{RailingHost, RoomType};
+use cadcraft_geom::{Line, Vec2};
 
 /// Lowest stair handrail height (864 mm).
 pub const MIN_HANDRAIL: f64 = 0.864;
@@ -244,6 +244,52 @@ pub enum RailSurface {
         /// The flight the railing climbs.
         line: FlightLine,
     },
+}
+
+fn point_on_polygon_outline(poly: &[Vec2], p: Vec2, tol: f64) -> bool {
+    if poly.len() < 2 {
+        return false;
+    }
+    poly.windows(2).any(|pair| {
+        let [a, b] = pair else { return false };
+        Line::new(*a, *b).dist(p) <= tol
+    }) || poly.first().zip(poly.last()).is_some_and(|(a, b)| Line::new(*a, *b).dist(p) <= tol)
+}
+
+/// The deck whose outline contains every `path` point, for a path on a level.
+pub fn deck_under_path(model: &ArchModel, level: u32, path: &[Vec2]) -> Option<ArchId> {
+    if path.is_empty() || path.iter().any(|p| !p.is_finite()) || path.len() > MAX_POINTS {
+        return None;
+    }
+    let mut best: Option<ArchId> = None;
+    let mut best_area = 0.0;
+    for room in &model.rooms {
+        if room.level != level || room.room_type != RoomType::Deck || room.polygon.len() < 3 || room.polygon.iter().any(|p| !p.is_finite()) {
+            continue;
+        }
+        let contains = path.iter().all(|&p| cadcraft_geom::point_in_polygon(&room.polygon, p) || point_on_polygon_outline(&room.polygon, p, 1e-6));
+        if contains {
+            let area = abs_area(&room.polygon);
+            if area > best_area {
+                best = Some(room.id);
+                best_area = area;
+            }
+        }
+    }
+    best
+}
+
+fn abs_area(poly: &[Vec2]) -> f64 {
+    if poly.len() < 3 {
+        return 0.0;
+    }
+    let mut area2 = 0.0;
+    for i in 0..poly.len() {
+        let a = poly[i];
+        let b = poly[(i + 1) % poly.len()];
+        area2 += a.x * b.y - b.x * a.y;
+    }
+    area2.abs() / 2.0
 }
 
 /// The surface `r` stands on, from its host: a deck room, a side of a stair's flight, else the floor
