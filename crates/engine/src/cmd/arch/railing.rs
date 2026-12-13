@@ -18,8 +18,8 @@
 //! Returns `{"id":"ra0","handle":"...","height":h,"style":s,"balusterGap":g,"postSpacing":sp,
 //! "inset":i,"posts":[[x,y],...]}`.
 
-use cadcraft_arch::railing::{GUARD_HEIGHT, baluster_spacing, path_length};
-use cadcraft_doc::arch::{MAX_RAILINGS, Railing, RailingStyle};
+use cadcraft_arch::railing::{GUARD_HEIGHT, baluster_spacing, deck_under_path, path_length};
+use cadcraft_doc::arch::{MAX_RAILINGS, Railing, RailingHost, RailingStyle};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
@@ -85,7 +85,6 @@ fn run_railing(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.doc_mut()?;
     let arch = &d.arch;
 
-    // --- Path: required, 2..=512 finite points ---
     let pts = points_param(p, "path").ok_or_else(|| bad("railing", "`path` [[x,y],...] (2 to 512 points) is required"))?;
     if pts.len() < 2 || pts.len() > MAX_POINTS {
         return Err(bad("railing", format!("`path` must have 2 to {} points, got {}", MAX_POINTS, pts.len())));
@@ -95,14 +94,12 @@ fn run_railing(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad("railing", "non-finite coordinate in `path`"));
         }
     }
-    // Reject coincident consecutive points (zero-length segments).
     for i in 1..pts.len() {
         if pts[i].near(pts[i - 1], 1e-9) {
             return Err(bad("railing", "consecutive points in `path` are coincident"));
         }
     }
 
-    // --- Level: name or index (string or number), else 0; unknown is an error ---
     let level = match p.get("level") {
         None => 0,
         Some(Value::Null) => 0,
@@ -118,7 +115,6 @@ fn run_railing(s: &mut Session, p: &Value) -> Result<Value> {
         Some(other) => return Err(bad("railing", format!("`level` must be a string or number, got `{other}`"))),
     };
 
-    // --- Height: optional, must pass the guard-band check (never clamped) ---
     let height = match p.get("height") {
         None | Some(Value::Null) => GUARD_HEIGHT,
         Some(v) => {
@@ -133,7 +129,6 @@ fn run_railing(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
 
-    // --- Style: panel or balusters, default panel; unknown refused ---
     let style = match p.get("style") {
         None | Some(Value::Null) => RailingStyle::default(),
         Some(Value::String(t)) => match parse_railing_style(t) {
@@ -143,10 +138,8 @@ fn run_railing(s: &mut Session, p: &Value) -> Result<Value> {
         Some(_) => return Err(bad("railing", "`style` must be a string")),
     };
 
-    // --- Thickness: optional, default 0.05 m ---
     let thickness = size_param("railing", p, "thickness", false)?.unwrap_or(DEFAULT_THICKNESS);
 
-    // --- Post spacing in [0.3, 3.0] (default 1.8) and inset |i| <= 0.5 (default 0); never clamped ---
     let post_spacing = match p.get("postSpacing") {
         None => Railing::default().post_spacing,
         Some(v) => match v.as_f64().filter(|x| x.is_finite() && (MIN_POST_SPACING..=MAX_POST_SPACING).contains(x)) {
@@ -162,20 +155,93 @@ fn run_railing(s: &mut Session, p: &Value) -> Result<Value> {
         },
     };
 
-    // --- Baluster gap from path length and thickness; 0.0 when degenerate ---
     let gap = baluster_spacing(path_length(&pts), thickness).map(|(g, _)| g).unwrap_or(0.0);
 
-    // --- Cap, then build and push (one mutation + one revision bump) ---
+    let inferred_deck = deck_under_path(&d.arch, level as u32, &pts);
+    let host = match p.get("host") {
+        None | Some(Value::Null) => inferred_deck.map_or(RailingHost::Well, |_| RailingHost::Deck),
+        Some(Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
+            "well" => RailingHost::Well,
+            "deck" => RailingHost::Deck,
+            "stairleft" => RailingHost::StairLeft,
+            "stairright" => RailingHost::StairRight,
+            _ => return Err(bad("railing", format!("`host` `{}` must be `well`, `deck`, `stairLeft` or `stairRight`", s))),
+        },
+        Some(_) => return Err(bad("railing", "`host` must be a string")),
+    };
+    let follows = if host == RailingHost::Deck { inferred_deck } else { None };
+
+    if host == RailingHost::Deck {
+        if let Some(deck) = follows {
+            let existing_edges: Vec<[Vec2; 2]> = d
+                .arch
+                .railings
+                .iter()
+                .filter(|r| r.host == RailingHost::Deck && r.follows == Some(deck))
+                .flat_map(|r| r.path.windows(2).map(|seg| [seg[0], seg[1]]))
+                .collect();
+            if !existing_edges.is_empty()
+                && pts.windows(2).all(|seg| {
+                    existing_edges.iter().any(|edge| {
+                        let dir = edge[1] - edge[0];
+                        let seg_dir = seg[1] - seg[0];
+                        let len = dir.len();
+                        let seg_len = seg_dir.len();
+                        if len <= 1e-9 || seg_len <= 1e-9 || !dir.is_finite() || !seg_dir.is_finite() {
+                            return false;
+                        }
+                        let edge_unit = dir / len;
+                        let seg_unit = seg_dir / seg_len;
+                        if seg_unit.dot(edge_unit).abs() < 0.999 {
+                            return false;
+                        }
+                        let a = (seg[0] - edge[0]).cross(edge_unit).abs();
+                        let b = (seg[1] - edge[0]).cross(edge_unit).abs();
+                        if a > 0.02 || b > 0.02 {
+                            return false;
+                        }
+                        let pa = (seg[0] - edge[0]).dot(edge_unit);
+                        let pb = (seg[1] - edge[0]).dot(edge_unit);
+                        pa.min(pb) <= len + 0.02 && pa.max(pb) >= -0.02
+                    })
+                })
+            {
+                return Err(EngineError::Other("That deck edge already has a railing.".to_string()));
+            }
+        }
+    }
+
     if d.arch.railings.len() >= MAX_RAILINGS {
         return Err(bad("railing", "railing limit reached"));
     }
-    let railing = Railing { path: pts, level: level as u32, height, style, thickness, baluster_gap: gap, post_spacing, inset, ..Railing::default() };
+
+    let railing = Railing {
+        path: pts,
+        level: level as u32,
+        height,
+        style,
+        thickness,
+        baluster_gap: gap,
+        post_spacing,
+        inset,
+        follows,
+        host,
+        ..Railing::default()
+    };
     let posts: Vec<[f64; 2]> = cadcraft_arch::railing::post_points(&cadcraft_arch::railing::built_path(&railing.path, inset), post_spacing)
         .iter()
         .map(|v| [v.x, v.y])
         .collect();
     let id = d.arch.push_railing(railing);
     d.touch_arch();
+
+    let base_elevation = match host {
+        RailingHost::Deck => follows.and_then(|deck| d.arch.room(deck)).and_then(|room| {
+            let level_z = d.arch.level(room.level).map_or(0.0, |l| l.elevation);
+            room.deck_height.map(|h| level_z + h)
+        }),
+        _ => d.arch.level(level as u32).map(|l| l.elevation),
+    };
 
     Ok(json!({
         "postSpacing": post_spacing,
@@ -189,6 +255,13 @@ fn run_railing(s: &mut Session, p: &Value) -> Result<Value> {
             RailingStyle::Balusters => "balusters",
         },
         "balusterGap": gap,
+        "host": match host {
+            RailingHost::Well => "well",
+            RailingHost::StairLeft => "stairLeft",
+            RailingHost::StairRight => "stairRight",
+            RailingHost::Deck => "deck",
+        },
+        "baseElevation": base_elevation,
     }))
 }
 
@@ -302,7 +375,8 @@ impl RailingM {
 mod tests {
     use super::*;
     use crate::Session;
-    use cadcraft_doc::arch::RailingStyle;
+    use cadcraft_doc::arch::{RailingStyle, RoomType};
+    use cadcraft_doc::{ArchId, Level};
     use serde_json::json;
 
     fn new_session() -> Session {
@@ -420,6 +494,79 @@ mod tests {
             .unwrap();
         assert_eq!(r["id"].as_str().unwrap(), "ra0");
         assert_eq!(s.doc().unwrap().arch.railings[0].level, 0);
+    }
+
+    #[test]
+    fn railing_over_a_deck_stands_on_the_deck() {
+        let mut s = new_session();
+        let d = s.doc_mut().unwrap();
+        d.arch.levels = vec![Level { index: 0, elevation: 0.0, ..Level::default() }];
+        let deck_id = d.arch.push_room(cadcraft_doc::arch::Room {
+            id: ArchId(0),
+            level: 0,
+            room_type: RoomType::Deck,
+            polygon: vec![Vec2::new(10.0, 2.0), Vec2::new(14.0, 2.0), Vec2::new(14.0, 4.9), Vec2::new(10.0, 4.9)],
+            deck_height: Some(0.9),
+            ..cadcraft_doc::arch::Room::default()
+        });
+        let r = s.execute("railing", &json!({"path": [[10.0, 3.5], [14.0, 3.5]]})).unwrap();
+        assert_eq!(r["host"], json!("deck"));
+        assert_eq!(r["baseElevation"], json!(0.9));
+        let rail = &s.doc().unwrap().arch.railings[0];
+        assert_eq!(rail.host, RailingHost::Deck);
+        assert_eq!(rail.follows, Some(deck_id));
+        assert!(rail.path.iter().all(|p| p.y >= 2.0 - 1e-6 && p.y <= 4.9 + 1e-6));
+        assert!(matches!(cadcraft_arch::railing::rail_surface(&s.doc().unwrap().arch, rail), cadcraft_arch::railing::RailSurface::Deck { .. }));
+    }
+
+    #[test]
+    fn railing_on_an_edge_with_a_railing_is_refused() {
+        let mut s = new_session();
+        let d = s.doc_mut().unwrap();
+        d.arch.levels = vec![Level { index: 0, elevation: 0.0, ..Level::default() }];
+        let deck_id = d.arch.push_room(cadcraft_doc::arch::Room {
+            id: ArchId(0),
+            level: 0,
+            room_type: RoomType::Deck,
+            polygon: vec![Vec2::new(10.0, 2.0), Vec2::new(14.0, 2.0), Vec2::new(14.0, 4.9), Vec2::new(10.0, 4.9)],
+            deck_height: Some(0.9),
+            ..cadcraft_doc::arch::Room::default()
+        });
+        d.arch.push_railing(Railing {
+            id: ArchId(0),
+            path: vec![Vec2::new(10.0, 2.0), Vec2::new(14.0, 2.0)],
+            level: 0,
+            host: RailingHost::Deck,
+            follows: Some(deck_id),
+            auto: true,
+            ..Railing::default()
+        });
+        let err = s.execute("railing", &json!({ "path": [[10.0, 2.01], [14.0, 2.01]] })).err().unwrap();
+        assert!(matches!(err, EngineError::Other(_)));
+        let msg = match err {
+            EngineError::Other(msg) => msg,
+            _ => unreachable!(),
+        };
+        assert_eq!(msg, "That deck edge already has a railing.");
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
+    }
+
+    #[test]
+    fn railing_off_any_deck_is_unchanged() {
+        let mut s = new_session();
+        let d = s.doc_mut().unwrap();
+        d.arch.levels = vec![Level { index: 0, elevation: 0.0, ..Level::default() }];
+        d.arch.push_room(cadcraft_doc::arch::Room {
+            id: ArchId(0),
+            level: 0,
+            room_type: RoomType::Deck,
+            polygon: vec![Vec2::new(10.0, 2.0), Vec2::new(14.0, 2.0), Vec2::new(14.0, 4.9), Vec2::new(10.0, 4.9)],
+            deck_height: Some(0.9),
+            ..cadcraft_doc::arch::Room::default()
+        });
+        let r = s.execute("railing", &json!({ "path": [[14.5, 1.0], [18.0, 1.0]] })).unwrap();
+        assert_eq!(r["host"], json!("well"));
+        assert_eq!(s.doc().unwrap().arch.railings[0].host, RailingHost::Well);
     }
 
     #[test]
