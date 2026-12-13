@@ -256,7 +256,9 @@ fn point_on_polygon_outline(poly: &[Vec2], p: Vec2, tol: f64) -> bool {
     }) || poly.first().zip(poly.last()).is_some_and(|(a, b)| Line::new(*a, *b).dist(p) <= tol)
 }
 
-/// The deck whose outline contains every `path` point, for a path on a level.
+/// The deck whose outline contains every `path` point, for a path on a level. A deck is a room of
+/// type `Deck` or any room carrying a positive finite `deck_height` (the same reading
+/// [`rail_surface`] takes); points on the outline count. The largest matching deck wins.
 pub fn deck_under_path(model: &ArchModel, level: u32, path: &[Vec2]) -> Option<ArchId> {
     if path.is_empty() || path.iter().any(|p| !p.is_finite()) || path.len() > MAX_POINTS {
         return None;
@@ -264,7 +266,11 @@ pub fn deck_under_path(model: &ArchModel, level: u32, path: &[Vec2]) -> Option<A
     let mut best: Option<ArchId> = None;
     let mut best_area = 0.0;
     for room in &model.rooms {
-        if room.level != level || room.room_type != RoomType::Deck || room.polygon.len() < 3 || room.polygon.iter().any(|p| !p.is_finite()) {
+        if room.level != level || room.polygon.len() < 3 || room.polygon.iter().any(|p| !p.is_finite()) {
+            continue;
+        }
+        let is_deck = room.room_type == RoomType::Deck || room.deck_height.is_some_and(|h| h.is_finite() && h > 0.0);
+        if !is_deck {
             continue;
         }
         let contains = path.iter().all(|&p| cadcraft_geom::point_in_polygon(&room.polygon, p) || point_on_polygon_outline(&room.polygon, p, 1e-6));
@@ -656,5 +662,82 @@ mod tests {
         let m = model();
         assert_eq!(deck_under_path(&m, 0, &[]), None);
         assert_eq!(deck_under_path(&m, 0, &[v(f64::NAN, 9.0), v(4.0, 10.0)]), None);
+    }
+
+    /// One level, and one room with the given polygon.
+    fn model_with_deck(polygon: Vec<Vec2>, deck_height: Option<f64>, deck_type: bool) -> ArchModel {
+        let mut m = ArchModel::default();
+        m.levels = vec![cadcraft_doc::Level { index: 0, elevation: 0.0, ..cadcraft_doc::Level::default() }];
+        m.push_room(cadcraft_doc::Room {
+            polygon,
+            deck_height,
+            room_type: if deck_type { RoomType::Deck } else { RoomType::default() },
+            ..cadcraft_doc::Room::default()
+        });
+        m
+    }
+
+    const SQUARE: [Vec2; 4] = [Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(4.0, 4.0), Vec2::new(0.0, 4.0)];
+
+    #[test]
+    fn deck_under_path_takes_a_room_with_a_deck_height_and_no_deck_type() {
+        // A deck is a deck because of its height, whatever the room type says.
+        let m = model_with_deck(SQUARE.to_vec(), Some(0.9), false);
+        assert_eq!(deck_under_path(&m, 0, &[v(0.0, 0.0), v(4.0, 0.0)]), Some(ArchId(0)));
+        assert_eq!(deck_under_path(&m, 0, &[v(2.0, 2.0), v(3.0, 3.0)]), Some(ArchId(0)));
+        // A plain room with no deck height is never a deck.
+        let plain = model_with_deck(SQUARE.to_vec(), None, false);
+        assert_eq!(deck_under_path(&plain, 0, &[v(2.0, 2.0), v(3.0, 3.0)]), None);
+        // A zero or negative deck height is not a deck either.
+        for h in [0.0, -0.9, f64::NAN] {
+            let m = model_with_deck(SQUARE.to_vec(), Some(h), false);
+            assert_eq!(deck_under_path(&m, 0, &[v(2.0, 2.0), v(3.0, 3.0)]), None, "{h}");
+        }
+    }
+
+    #[test]
+    fn deck_under_path_prefers_the_largest_deck_containing_the_path() {
+        let mut m = model_with_deck(vec![v(0.0, 0.0), v(2.0, 0.0), v(2.0, 2.0), v(0.0, 2.0)], Some(0.9), true);
+        let big = m.push_room(cadcraft_doc::Room {
+            polygon: vec![v(-4.0, -4.0), v(4.0, -4.0), v(4.0, 4.0), v(-4.0, 4.0)],
+            deck_height: Some(0.9),
+            room_type: RoomType::Deck,
+            ..cadcraft_doc::Room::default()
+        });
+        assert_ne!(big, ArchId(0));
+        // Both decks hold the path; the larger one is the deck the railing stands on.
+        assert_eq!(deck_under_path(&m, 0, &[v(0.5, 0.5), v(1.5, 1.5)]), Some(big));
+    }
+
+    #[test]
+    fn deck_under_path_refuses_points_off_the_outline_beyond_the_tolerance() {
+        let m = model();
+        // On the outline, and inside the deck: both count.
+        assert_eq!(deck_under_path(&m, 0, &[v(2.0, 11.1), v(4.0, 9.0)]), Some(ArchId(0)));
+        // 1 mm outside the west face is off the deck (the tolerance is 1e-6).
+        assert_eq!(deck_under_path(&m, 0, &[v(2.0 - 1e-3, 9.0), v(4.0, 9.0)]), None);
+        // 1e-9 outside is inside the tolerance and counts as on the outline.
+        assert_eq!(deck_under_path(&m, 0, &[v(2.0 - 1e-9, 9.0), v(4.0, 9.0)]), Some(ArchId(0)));
+    }
+
+    #[test]
+    fn deck_under_path_refuses_huge_coordinates() {
+        let m = model();
+        // Finite but far beyond the deck: 1e308 + 1 is still 1e308, so both points are out.
+        assert_eq!(deck_under_path(&m, 0, &[v(1e308, 9.0), v(2e308, 9.0)]), None);
+        // A path that overflows to infinity when its points are far apart.
+        assert_eq!(deck_under_path(&m, 0, &[v(f64::MAX, 9.0), v(f64::MAX, 9.0)]), None);
+    }
+
+    #[test]
+    fn deck_under_path_refuses_a_path_over_the_point_cap() {
+        let m = model();
+        let pts: Vec<Vec2> = (0..=512).map(|i| v(2.0 + (i as f64) * 0.004, 9.0)).collect();
+        assert_eq!(pts.len(), 513);
+        assert!(pts.iter().all(|p| p.x < 6.0 && p.x > 2.0));
+        // 513 points is over the cap, so nothing is found even though every point is on the deck.
+        assert_eq!(deck_under_path(&m, 0, &pts), None);
+        // 512 points is within the cap and inside the deck.
+        assert_eq!(deck_under_path(&m, 0, &pts[..512]), Some(ArchId(0)));
     }
 }

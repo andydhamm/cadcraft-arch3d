@@ -730,6 +730,54 @@ mod tests {
         assert_eq!(rail.follows, Some(deck_id));
     }
 
+    /// The deck of `railing_over_a_deck_stands_on_the_deck` (10,2 .. 14,4.9, 0.9 up).
+    fn deck_session() -> (Session, cadcraft_doc::ArchId) {
+        let mut s = new_session();
+        let deck_id;
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.levels = vec![Level { index: 0, elevation: 0.0, ..Level::default() }];
+            deck_id = d.arch.push_room(cadcraft_doc::arch::Room {
+                id: ArchId(0),
+                level: 0,
+                room_type: RoomType::Deck,
+                polygon: vec![Vec2::new(10.0, 2.0), Vec2::new(14.0, 2.0), Vec2::new(14.0, 4.9), Vec2::new(10.0, 4.9)],
+                deck_height: Some(0.9),
+                ..cadcraft_doc::arch::Room::default()
+            });
+        }
+        (s, deck_id)
+    }
+
+    #[test]
+    fn railing_over_a_deck_with_an_inset_stays_on_the_deck() {
+        let (mut s, deck_id) = deck_session();
+        let r = s.execute("railing", &json!({ "path": [[10.0, 3.5], [14.0, 3.5]], "inset": 0.2 })).unwrap();
+        assert_eq!(r["host"], json!("deck"));
+        assert_eq!(r["baseElevation"], json!(0.9));
+        let rail = &s.doc().unwrap().arch.railings[0];
+        assert_eq!(rail.follows, Some(deck_id));
+        // The posts are the path moved 0.2 m left of travel, and the railing still stands on the deck.
+        let posts = r["posts"].as_array().unwrap();
+        assert!(!posts.is_empty());
+        for p in posts {
+            assert!((p[1].as_f64().unwrap() - 3.7).abs() < 1e-6, "{p}");
+        }
+        assert!(matches!(cadcraft_arch::railing::rail_surface(&s.doc().unwrap().arch, rail), cadcraft_arch::railing::RailSurface::Deck { .. }));
+    }
+
+    #[test]
+    fn railing_partly_off_a_deck_stands_on_the_floor() {
+        let (mut s, _deck_id) = deck_session();
+        // Only the first point is on the deck, so no deck hosts the whole path.
+        let r = s.execute("railing", &json!({ "path": [[10.0, 3.5], [15.0, 3.5]] })).unwrap();
+        assert_eq!(r["host"], json!("well"));
+        assert_eq!(r["baseElevation"], json!(0.0));
+        let rail = &s.doc().unwrap().arch.railings[0];
+        assert_eq!(rail.host, RailingHost::Well);
+        assert_eq!(rail.follows, None);
+    }
+
     #[test]
     fn railing_explicit_well_host_over_deck_stays_on_floor() {
         let mut s = new_session();
