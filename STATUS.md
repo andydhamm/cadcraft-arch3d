@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-13 05:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 05:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject**
 
-16,690 workspace tests passing at the last merge · 1849 segments merged in all · 0 of 15 seats working
+16,690 workspace tests passing at the last merge · 1849 segments merged in all · 0 of 15 seats working · PAUSED
 
 ## Phases
 
@@ -39,7 +39,7 @@ Updated 2026-12-13 05:30 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | planning | — | 0.1 h so far · expected done Dec 13 13:39–Jan 17 09:00 UTC |
+| 29 | Every picture shows its subject | planning | — | 0.3 h so far · expected done Dec 13 13:39–Jan 17 09:00 UTC |
 | 30 | The catalogs: real pictures, real choices, your own items | planned | — | — |
 
 ## Phase 29 segments
@@ -69,14 +69,14 @@ none yet
 | Seat | Model | State | Rounds |
 |---|---|---|---|
 | bonsai-a | bonsai2-27b | idle | 1744 |
-| bonsai-b | bonsai2-27b | agent | 1684 |
+| bonsai-b | bonsai2-27b | gate | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 246 |
 | claude-sonnet-b | sonnet | idle | 251 |
 | claude-sonnet-c | sonnet | idle | 175 |
 | claude-sonnet-d | sonnet | idle | 188 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | yielding | 1824 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1824 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 166 |
 | mai-flash-b | mai-code-1.1-flash | idle | 123 |
