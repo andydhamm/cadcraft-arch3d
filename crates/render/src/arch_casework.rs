@@ -83,9 +83,9 @@ pub(crate) fn push_backsplashes(d: &Drawing, list: &mut DisplayList, plotting: b
         let ink = ink_for(d, layer);
         let transparency = layer_transparency(d, layer);
         for seg in cadcraft_arch::backsplash::segments(&d.arch, bs) {
-            let band = backsplash_band(seg);
+            let band = backsplash_band(&seg);
             push_polyline_with_transparency(list, backsplash_handle(bs.id), &ink, &band, transparency);
-            for line in backsplash_hatch(seg) {
+            for line in backsplash_hatch(&seg) {
                 push_polyline_with_transparency(list, backsplash_handle(bs.id), &ink, &line, transparency);
             }
         }
@@ -93,16 +93,21 @@ pub(crate) fn push_backsplashes(d: &Drawing, list: &mut DisplayList, plotting: b
 }
 
 fn backsplash_band(seg: &cadcraft_arch::backsplash::BacksplashSegment) -> Vec<cadcraft_geom::Vec2> {
+    use cadcraft_geom::Vec2;
     let depth = 0.05;
-    vec![seg.start, seg.end, seg.end + seg.normal * depth, seg.start + seg.normal * depth]
+    let dir = seg.b - seg.a;
+    let normal = Vec2::new(-dir.y, dir.x).normalize();
+    vec![seg.a, seg.b, seg.b + normal * depth, seg.a + normal * depth]
 }
 
 fn backsplash_hatch(seg: &cadcraft_arch::backsplash::BacksplashSegment) -> Vec<Vec<cadcraft_geom::Vec2>> {
+    use cadcraft_geom::Vec2;
     let depth = 0.05;
     let spacing = 0.05;
-    let length = (seg.end - seg.start).len();
-    let dir = (seg.end - seg.start).normalize();
-    let n = seg.normal;
+    let dir = seg.b - seg.a;
+    let length = dir.len();
+    let unit = dir.normalize();
+    let normal = Vec2::new(-unit.y, unit.x);
     let mut lines = Vec::new();
     let count = (length / spacing).ceil() as i32;
     for i in 0..=count {
@@ -110,8 +115,8 @@ fn backsplash_hatch(seg: &cadcraft_arch::backsplash::BacksplashSegment) -> Vec<V
         if t > length + spacing {
             break;
         }
-        let base = seg.start + dir * t.min(length);
-        let end = base + n * depth + dir * depth;
+        let base = seg.a + unit * t.min(length);
+        let end = base + normal * depth + unit * depth;
         lines.push(vec![base, end]);
     }
     lines
