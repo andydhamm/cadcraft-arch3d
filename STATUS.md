@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-13 19:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-13 20:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 4 of 34 segments merged · 1 of 13 acceptance checks**
 
-16,699 workspace tests passing at the last merge · 1854 segments merged in all · 0 of 15 seats working
+16,706 workspace tests passing at the last merge · 1855 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -39,12 +39,12 @@ Updated 2026-12-13 19:45 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 1 / 13 | 14.3 h so far · expected done Dec 16 13:12–Dec 21 21:43 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 7.4 h so far · expected done Dec 20 05:21–Feb 04 22:02 UTC |
+| 29 | Every picture shows its subject | building | 1 / 13 | 14.5 h so far · expected done Dec 16 13:27–Dec 21 21:57 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 7.6 h so far · expected done Dec 20 10:41–Feb 06 16:27 UTC |
 
 ## Phase 29 segments
 
-19 queued, 9 merging, 4 merged, 2 gate
+19 queued, 10 merging, 4 merged, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -57,13 +57,14 @@ Updated 2026-12-13 19:45 UTC. This page and the card in the README are regenerat
 | `p29-backsplash-in-plan` | The plan draws backsplashes | merging | mai-flash-esc |
 | `p29-railing-on-deck` | A railing drawn over a deck stands on the deck | merging | mai-flash |
 | `p29-look-exposure-auto` | Render Look tool: Exposure offers Auto and says which way the scale runs | merging | mai-flash-b |
-| `p29-shader-registry` | One registry of every 3D shader, and a test that translates each to GLSL ES 3.00 | gate | darwin-ws3 |
+| `p29-shader-registry` | One registry of every 3D shader, and a test that translates each to GLSL ES 3.00 | merging | darwin-ws3 |
 | `p29-desktop-start` | The desktop app opens Home Design on its start page | merging | bonsai-ws5 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 13 19:55 | `harden-p23-workspaces` | merged | 16,706 pass | qwen4-ws1 |
 | Dec 13 19:09 | `p30-doc-material-spec` | merged | 16,699 pass | bonsai-ws5 |
 | Dec 13 15:37 | `p29-inspect-level-tab` | refused | 16,696 pass | claude-sonnet-b |
 | Dec 13 14:29 | `p29-desktop-start` | refused | 16,697 pass | claude-sonnet-b |
@@ -75,7 +76,6 @@ Updated 2026-12-13 19:45 UTC. This page and the card in the README are regenerat
 | Dec 12 21:10 | `harden-p27-guide-step-keys` | merged | 16,683 pass | bonsai-a |
 | Dec 12 20:46 | `harden-p27-guide-shot-rules` | merged | 16,679 pass | bonsai-b |
 | Dec 12 19:43 | `p28-guide-no-gaps` | merged | 16,672 pass | claude-sonnet-d |
-| Dec 12 19:30 | `harden-p28-guide-07-foundations` | merged | 16,669 pass | darwin-ws3 |
 
 ## Seats active in the last hour
 
@@ -89,7 +89,7 @@ Updated 2026-12-13 19:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 254 |
 | claude-sonnet-c | sonnet | gate | 178 |
 | claude-sonnet-d | sonnet | idle | 196 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1834 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1835 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 176 |
 | mai-flash-b | mai-code-1.1-flash | idle | 125 |
