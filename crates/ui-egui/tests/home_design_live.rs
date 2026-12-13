@@ -288,6 +288,35 @@ fn two_walls_both_exist_and_3d_advances() {
 }
 
 #[test]
+fn home_design_plan_takes_a_click_in_its_top_right_corner() {
+    let mut h = app();
+    h.state_mut().run("home.new", json!({})).expect("home.new");
+    for _ in 0..3 {
+        h.run_steps(1);
+    }
+    h.state_mut().start("terrain");
+
+    let view = h.state().session.state().unwrap().view();
+    let inspect = workspaces::view(h.state());
+    let panels = inspect["panels"].as_array().expect("panels");
+    let canvas = panels.iter().find(|p| p["id"] == "canvas").expect("canvas panel");
+    let (x, y, w, hgt) = panel_rect(canvas).expect("canvas rect");
+    let screen = |world_x: f64, world_y: f64| {
+        let scale = hgt / view.height;
+        [x + w / 2.0 + (world_x - view.center.x) * scale, y + hgt / 2.0 - (world_y - view.center.y) * scale]
+    };
+
+    for (world_x, world_y) in [(6.0, 2.0), (18.0, 2.0), (18.0, 16.0), (6.0, 16.0)] {
+        ui_runner::click(&mut h, &json!({"click": screen(world_x, world_y)})).expect("terrain click");
+    }
+    let _ = ui_runner::key(&mut h, "Enter");
+
+    let inspect = h.state_mut().run("arch.inspect", json!({ "terrain": true })).expect("arch.inspect terrain");
+    let boundary = inspect["terrain"]["boundary"].as_array().expect("terrain boundary");
+    assert_eq!(boundary.len(), 4, "terrain boundary should have four corners, got {inspect}");
+}
+
+#[test]
 fn home_new_opens_the_3d_panel_with_a_rect() {
     let mut h = app();
     h.state_mut().run("home.new", json!({})).expect("home.new");
