@@ -22,8 +22,8 @@ pub const WINDOW_STYLES: [&str; 10] = ["single-hung", "double-hung", "slider", "
 pub const CABINET_KINDS: [(&str, &str, CabinetKind); 3] =
     [("base", "Base cabinet", CabinetKind::Base), ("wall", "Wall cabinet", CabinetKind::Wall), ("tall", "Tall cabinet", CabinetKind::Tall)];
 
-/// The phase-13 fixture kinds the `fixture` command accepts, with their item names.
-pub const FIXTURE_KINDS: [(&str, &str, FixtureKind); 8] = [
+/// The fixture kinds the `fixture` command accepts, with their item names.
+pub const FIXTURE_KINDS: [(&str, &str, FixtureKind); 23] = [
     ("sink", "Sink", FixtureKind::Sink),
     ("lavatory", "Lavatory", FixtureKind::Lavatory),
     ("toilet", "Toilet", FixtureKind::Toilet),
@@ -32,6 +32,21 @@ pub const FIXTURE_KINDS: [(&str, &str, FixtureKind); 8] = [
     ("range", "Range", FixtureKind::Range),
     ("refrigerator", "Refrigerator", FixtureKind::Refrigerator),
     ("dishwasher", "Dishwasher", FixtureKind::Dishwasher),
+    ("utility-sink", "Utility sink", FixtureKind::UtilitySink),
+    ("laundry-sink", "Laundry sink", FixtureKind::LaundrySink),
+    ("faucet-bath", "Bath faucet", FixtureKind::FaucetBath),
+    ("faucet-kitchen", "Kitchen faucet", FixtureKind::FaucetKitchen),
+    ("faucet-bar", "Bar faucet", FixtureKind::FaucetBar),
+    ("shower-valve", "Shower valve", FixtureKind::ShowerValve),
+    ("tub-filler", "Tub filler", FixtureKind::TubFiller),
+    ("water-heater", "Water heater", FixtureKind::WaterHeater),
+    ("water-heater-tankless", "Tankless water heater", FixtureKind::WaterHeaterTankless),
+    ("furnace", "Furnace", FixtureKind::Furnace),
+    ("air-handler", "Air handler", FixtureKind::AirHandler),
+    ("heat-pump", "Heat pump", FixtureKind::HeatPump),
+    ("water-softener", "Water softener", FixtureKind::WaterSoftener),
+    ("sump-pump", "Sump pump", FixtureKind::SumpPump),
+    ("electrical-panel", "Electrical panel", FixtureKind::ElectricalPanel),
 ];
 
 /// Most entries one catalog.json may hold.
@@ -241,11 +256,28 @@ pub fn builtin_items() -> Vec<ItemRecord> {
     }
     for (kind, name, k) in FIXTURE_KINDS {
         let f = cadcraft_arch::casework::fixture_defaults(k);
+        let folder = match k {
+            FixtureKind::WaterHeater
+            | FixtureKind::WaterHeaterTankless
+            | FixtureKind::Furnace
+            | FixtureKind::AirHandler
+            | FixtureKind::HeatPump
+            | FixtureKind::WaterSoftener
+            | FixtureKind::SumpPump => "Mechanical",
+            FixtureKind::UtilitySink
+            | FixtureKind::LaundrySink
+            | FixtureKind::FaucetBath
+            | FixtureKind::FaucetKitchen
+            | FixtureKind::FaucetBar
+            | FixtureKind::ShowerValve
+            | FixtureKind::TubFiller => "Plumbing",
+            _ => "Parametric",
+        };
         let mut r = builtin(
             format!("fixture:{kind}"),
             name.to_string(),
             Category::AppliancesAndPlumbing,
-            "Parametric",
+            folder,
             ItemKind::Fixture,
             kind,
             &["fixture", kind],
