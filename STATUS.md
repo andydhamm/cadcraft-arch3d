@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 03:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 03:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 18 of 34 segments merged · 4 of 13 acceptance checks**
 
@@ -39,8 +39,8 @@ Updated 2026-12-14 03:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 4 / 13 | 21.8 h so far · expected done Dec 14 14:13–Dec 15 14:38 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 14.9 h so far · expected done Dec 16 18:20–Dec 19 18:18 UTC |
+| 29 | Every picture shows its subject | building | 4 / 13 | 22.1 h so far · expected done Dec 14 14:28–Dec 15 14:53 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 15.1 h so far · expected done Dec 16 18:35–Dec 19 18:33 UTC |
 
 ## Phase 29 segments
 
@@ -86,4 +86,4 @@ Updated 2026-12-14 03:15 UTC. This page and the card in the README are regenerat
 | mai-flash-b | mai-code-1.1-flash | gate | 125 |
 | mai-flash-esc | mai-code-1.1-flash | gate | 207 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1542 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 976 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 977 |
