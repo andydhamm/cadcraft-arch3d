@@ -390,7 +390,7 @@ fn keyword_step_precedes_its_placement_click() {
     // Section 13: each kind before the click that places that fixture.
     let section = read_section(SECTION_13);
     let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 13 steps missing").to_vec();
-    for (name, x, y) in [("Sink", 9.0, 6.0), ("Toilet", 9.0, 10.0), ("Range", 14.0, 6.0)] {
+    for (name, x, y) in [("Sink", 10.0, 12.6), ("Toilet", 8.5, 11.0), ("Range", 12.0, 12.6)] {
         let kind = keyword_index(&steps, name).expect("section 13 must choose {name}");
         let plan = plan_index(&steps, x, y).expect("section 13 must click for {name}");
         assert!(kind < plan, "section 13 must choose {name} before clicking to place it");
@@ -888,7 +888,10 @@ fn section_14_sees_chair_before_rotated_shot() {
     let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 14 steps missing").to_vec();
 
     let see = see_index(&steps, "f1").expect("section 14 must see f1");
-    let shot = shot_index_with_caption(&steps, "chair-rotated").expect("section 14 must have a shot with 'chair-rotated' in caption");
+    let shot = steps
+        .iter()
+        .position(|step| step.get("shot").and_then(Value::as_str) == Some("chair-rotated"))
+        .expect("section 14 must have a shot named chair-rotated");
 
     assert!(see < shot, "section 14 must see f1 before the chair-rotated shot");
     assert!(shot > 0, "section 14 chair-rotated shot must not be the first step");
