@@ -93,11 +93,13 @@ fn p29_l_shot_steps_are_well_formed_and_uniquely_named() {
             let same = bool_field(step, "same");
             let prompt = bool_field(step, "prompt");
             assert!(same != Some(true) || prompt != Some(true), "{folder}: shot {name} marks itself same and prompt at once");
-            for (key, val) in step.as_object().map(|m| m.iter()).unwrap_or_default() {
-                if key == "shot" || key == "caption" || matches!(key, "same" | "prompt" | "menu") {
-                    continue;
+            if let Some(map) = step.as_object() {
+                for (key, val) in map {
+                    if key == "shot" || key == "caption" || matches!(key.as_str(), "same" | "prompt" | "menu") {
+                        continue;
+                    }
+                    assert!(!val.is_boolean(), "{folder}: shot {name} carries the flag {key}, which no picture rule reads");
                 }
-                assert!(!val.is_boolean(), "{folder}: shot {name} carries the flag {key}, which no picture rule reads");
             }
         }
     }
