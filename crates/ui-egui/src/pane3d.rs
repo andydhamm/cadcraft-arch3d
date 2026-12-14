@@ -5489,8 +5489,12 @@ mod tests {
         let mut session = house_session();
         session.execute("camera", &serde_json::json!({ "save": "front", "azimuth": 20, "distance": 12 })).expect("save front");
         session.execute("camera", &serde_json::json!({ "save": "side", "azimuth": 200, "distance": 14 })).expect("save side");
+        // Saving makes a camera active, so "side" is what the pane loads last; make "front" the
+        // camera the picture shows before the overview is clicked.
+        session.execute("camera", &serde_json::json!({ "use": "front" })).expect("front shown");
         let mut pane = Pane3d::new();
         sync_to(&mut pane, &session);
+        assert_eq!(pane.loaded_camera.as_ref().and_then(|c| c.name.as_str()), Some("front"), "the camera shown before the overview");
         click_floor_overview(&mut pane, &mut session);
         assert_eq!(pane.before_overview.as_ref().and_then(|(n, _)| n.clone()), Some("front".to_owned()));
 
@@ -5507,6 +5511,55 @@ mod tests {
         assert_eq!(apply_look(&mut pane, &mut session), 1);
         sync_to(&mut pane, &session);
         assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("side"));
+    }
+
+    /// The camera the overview remembered was deleted from the drawing in the meantime: the second
+    /// overview must not queue `camera {"use": <gone>}` (which the engine refuses, leaving the
+    /// picture on the overview); Reset camera goes back to the automatic fit instead.
+    #[test]
+    fn floor_overview_after_the_remembered_camera_was_deleted_refits() {
+        let mut session = house_session();
+        session.execute("camera", &serde_json::json!({ "save": "front", "azimuth": 20, "distance": 12 })).expect("save front");
+        let mut pane = Pane3d::new();
+        sync_to(&mut pane, &session);
+        click_floor_overview(&mut pane, &mut session);
+        assert_eq!(pane.before_overview.as_ref().and_then(|(n, _)| n.clone()), Some("front".to_owned()));
+
+        session.execute("camera", &serde_json::json!({ "delete": "front" })).expect("delete the remembered camera");
+        sync_to(&mut pane, &session);
+        assert!(!pane.saved_cameras.iter().any(|s| s == "front"), "the pane no longer lists it");
+
+        click_floor_overview(&mut pane, &mut session);
+        let cmd = pane.reset_camera_command().expect("reset queues a command");
+        assert_eq!(cmd.1.get("use"), None, "a deleted camera is never asked for: {cmd:?}");
+        pane.look_cmds.push(cmd);
+        assert_eq!(apply_look(&mut pane, &mut session), 1);
+        sync_to(&mut pane, &session);
+        assert!(pane.loaded_camera.is_none(), "the pane is back on the automatic fit");
+        assert!(pane.auto_fit());
+    }
+
+    /// Returning from the overview to the remembered camera restores that camera's own saved pose,
+    /// not the overview's, and not the fit the pane had taken in between.
+    #[test]
+    fn reset_after_floor_overview_restores_the_remembered_cameras_pose() {
+        let mut session = house_session();
+        session.execute("camera", &serde_json::json!({ "save": "front", "azimuth": 20, "elevation": 15, "distance": 12 })).expect("save front");
+        let mut pane = Pane3d::new();
+        sync_to(&mut pane, &session);
+        click_floor_overview(&mut pane, &mut session);
+        let cmd = pane.reset_camera_command().expect("reset queues a command");
+        pane.look_cmds.push(cmd);
+        assert_eq!(apply_look(&mut pane, &mut session), 1);
+        sync_to(&mut pane, &session);
+        assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("front"));
+        let orbit = match pane.camera() {
+            cadcraft_render3d::Camera::Orbit(o) => o,
+            other => panic!("the remembered camera is an orbit, got {other:?}"),
+        };
+        assert!((orbit.azimuth - 20.0).abs() < 1e-9, "azimuth {} vs 20", orbit.azimuth);
+        assert!((orbit.elevation - 15.0).abs() < 1e-9, "elevation {} vs 15", orbit.elevation);
+        assert!((orbit.distance - 12.0).abs() < 1e-9, "distance {} vs 12", orbit.distance);
     }
 
     #[test]
