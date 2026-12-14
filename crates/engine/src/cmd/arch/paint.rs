@@ -775,6 +775,17 @@ mod tests {
     }
 
     #[test]
+    fn paint_takes_a_built_in_material_and_stores_its_image() {
+        let dir = TempDir::new("paint-builtin");
+        let mut s = setup(&dir);
+        let id = "material:wood-oak";
+        assert!(s.library.material_spec(id).is_some());
+        paint(&mut s, id, "room/r0/floor", "component");
+        assert_eq!(material(&s, "room/r0/floor"), Some(MaterialRef::Item(id.into())));
+        assert!(s.doc().unwrap().arch.images.contains_key(id));
+    }
+
+    #[test]
     fn paint_refuses_unfit_finishes_and_unknown_targets() {
         let dir = TempDir::new("paint-refuse");
         let mut s = setup(&dir);

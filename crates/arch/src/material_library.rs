@@ -127,7 +127,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
         "material:wood-oak",
         material_spec(
             "wood",
-            "Oak",
+            "Oak boards",
             [179, 140, 102],
             Some(tile_pattern(TileShape::Plank, TileLayout::Grid, [0.18, 2.4], vec![[179, 140, 102]], 0.005, [120, 92, 70])),
             0.7,
