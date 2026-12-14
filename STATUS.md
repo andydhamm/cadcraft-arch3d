@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 18:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 18:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 22 of 36 segments merged · 6 of 13 acceptance checks**
 
@@ -39,8 +39,8 @@ Updated 2026-12-14 18:00 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 6 / 13 | 36.6 h so far · expected done Dec 16 07:20–Dec 22 12:08 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 29.6 h so far · expected done Dec 17 05:12–Dec 20 09:03 UTC |
+| 29 | Every picture shows its subject | building | 6 / 13 | 36.8 h so far · expected done Dec 16 07:35–Dec 22 12:22 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 29.9 h so far · expected done Dec 17 05:27–Dec 20 09:18 UTC |
 
 ## Phase 29 segments
 
@@ -90,11 +90,11 @@ Updated 2026-12-14 18:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-a | sonnet | gate | 262 |
 | claude-sonnet-b | sonnet | gate | 270 |
 | claude-sonnet-c | sonnet | gate | 185 |
-| claude-sonnet-d | sonnet | gate | 209 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1849 |
+| claude-sonnet-d | sonnet | idle | 210 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1851 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 183 |
 | mai-flash-b | mai-code-1.1-flash | agent | 136 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 214 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1569 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 997 |
+| tturbo-mac | tturbo-ultraheretic | idle | 1571 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 999 |
