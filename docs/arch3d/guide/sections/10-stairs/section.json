@@ -16,7 +16,7 @@
     {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
     {"run": "arch.inspect", "params": {"levels": true}},
     {"expect": {"at": "/reply/levels", "minLen": 2}},
-    {"see": "w4", "in": "3d"},
+    {"see": "w5", "in": "3d"},
     {"label": "Show Level", "say": "Click **Show Level** to go back to the ground floor."},
     {"keyword": "Level 1", "say": "In the command line, click **Level 1** to show the ground floor."},
     {"shot": "house-two-levels", "caption": "The square house in 3D with two storeys: the second level's walls stand on the ground floor's."},

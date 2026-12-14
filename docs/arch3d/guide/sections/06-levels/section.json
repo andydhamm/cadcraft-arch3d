@@ -53,7 +53,7 @@
     {"inspect": true},
     {"expect": {"at": "/reply/workspaceView/levelTab/text", "equals": "Level 1"}},
     {"see": "w0", "in": "plan"},
-    {"shot": "back-to-ground", "caption": "Back on Level 1 the plan shows the ground floor walls again."}
+    {"shot": "back-to-ground", "same": true, "caption": "Back on Level 1 the plan shows the ground floor walls again; the tab above the plan reads Level 1."}
   ],
   "notes": "Level adds a level from a click and Enter; Show Level lists the levels as keywords in the command line; a click on a level's name shows it."
 }
