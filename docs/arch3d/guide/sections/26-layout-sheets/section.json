@@ -4,6 +4,7 @@
   "reference": "Chief Architect X18 Reference Manual: Layout; Printing and Plotting (CHIEF-REFERENCE.md section 7.4)",
   "start": "A new home plan with an 8 m square exterior house, four walls with its inside from 8.1 to 15.9 m and 5.1 to 12.9 m.",
   "measurement": "metric",
+  "rules": 29,
   "notes": "Printing and PDF export are not run by the test. The sheet's name is also the title in its title block.",
   "steps": [
     {"run": "home.new", "setup": true},
@@ -59,11 +60,13 @@
     {"plan": [12, 3], "double": true, "say": "Double-click the callout of the elevation in the plan to open the sheet."},
     {"inspect": true},
     {"expect": {"at": "/reply/layout/sheet", "equals": "Plan and front elevation"}},
+    {"scroll": [700, 400], "lines": 6, "say": "Scroll over the sheet to zoom in until its border and title block fill the window."},
     {"inspect": true},
     {"expect": {"at": "/reply/layout/views", "contains": "v0"}},
-    {"shot": "sheet-made", "caption": "The new sheet in the drawing, with the plan, the elevation and the title block."},
+    {"shot": "sheet-made", "caption": "The new sheet filling the window: its border, the title block and the views placed inside."},
+    {"scroll": [700, 400], "lines": 8, "say": "Scroll further to zoom in on the elevation placed on the sheet."},
     {"inspect": true},
-    {"expect": {"at": "/reply/layout/sheet", "equals": "Plan and front elevation"}},
-    {"shot": "sheet-after", "caption": "The window once the sheet is made; printing or PDF export would come next."}
+    {"expect": {"at": "/reply/layout/views", "contains": "v0"}},
+    {"shot": "sheet-view", "caption": "The front elevation placed on the sheet, close up."}
   ]
 }
