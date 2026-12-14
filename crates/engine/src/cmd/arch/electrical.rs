@@ -5,7 +5,8 @@ use std::str::FromStr;
 use cadcraft_arch::electrical::{device_room, device_symbol, place_device};
 use cadcraft_color::Color;
 use cadcraft_doc::arch::{
-    ArchId, ElectricalDevice, ElectricalKind, WallSide, electrical_handle, electrical_label, parse_electrical_label, room_label, wall_label,
+    ArchId, ElectricalDevice, ElectricalKind, ElectricalPort, PlateStyle, WallSide, electrical_handle, electrical_label, parse_electrical_label,
+    room_label, wall_label,
 };
 use cadcraft_doc::{ArchModel, Handle};
 use cadcraft_geom::Vec2;
@@ -121,6 +122,51 @@ fn parse_kind(raw: Option<&Value>, cmd: &str, allowed: &[ElectricalKind]) -> Res
     Ok(kind)
 }
 
+fn parse_style(raw: Option<&Value>, cmd: &str) -> Result<PlateStyle> {
+    let Some(raw) = raw.filter(|v| !v.is_null()) else {
+        return Ok(PlateStyle::Toggle);
+    };
+    let text =
+        raw.as_str().map(str::trim).map(str::to_ascii_lowercase).as_deref().ok_or_else(|| bad(cmd, "`style` must be `toggle` or `decorator`"))?;
+    match text {
+        "toggle" => Ok(PlateStyle::Toggle),
+        "decorator" => Ok(PlateStyle::Decorator),
+        _ => Err(bad(cmd, "`style` must be `toggle` or `decorator`")),
+    }
+}
+
+fn parse_gangs(raw: Option<&Value>, cmd: &str) -> Result<u32> {
+    let Some(raw) = raw.filter(|v| !v.is_null()) else {
+        return Ok(1);
+    };
+    let n = raw.as_u64().filter(|n| *n >= 1 && *n <= 4).ok_or_else(|| bad(cmd, "`gangs` must be an integer 1..=4"))?;
+    Ok(n as u32)
+}
+
+fn parse_ports(raw: Option<&Value>, kind: ElectricalKind, cmd: &str) -> Result<Vec<ElectricalPort>> {
+    let Some(raw) = raw.filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    if !kind.is_combo() {
+        return Err(bad(cmd, "`ports` is only valid for the `combo` kind"));
+    }
+    let arr = raw.as_array().ok_or_else(|| bad(cmd, "`ports` must be an array"))?;
+    if arr.is_empty() || arr.len() > 6 {
+        return Err(bad(cmd, "`ports` must have 1..=6 entries"));
+    }
+    let mut ports = Vec::new();
+    for p in arr {
+        let text =
+            p.as_str().map(str::trim).map(str::to_ascii_lowercase).as_deref().ok_or_else(|| bad(cmd, "each `ports` entry must be a string"))?;
+        let port = ElectricalPort::parse(text).ok_or_else(|| bad(cmd, format!("unknown port `{text}`")))?;
+        if ports.contains(&port) {
+            return Err(bad(cmd, format!("duplicate port `{text}` in `ports`")));
+        }
+        ports.push(port);
+    }
+    Ok(ports)
+}
+
 fn build_device(
     doc: &cadcraft_doc::Drawing,
     cmd: &str,
@@ -167,6 +213,15 @@ fn run_device(s: &mut Session, cmd: &str, kind_allowed: &[ElectricalKind], allow
     let kind = parse_kind(params.get("kind"), cmd, kind_allowed)?;
     let level = parse_level(&d, params.get("level"), wall, cmd)?;
     let height = parse_height(params.get("height"), cmd, kind.default_height())?;
+    let style = parse_style(params.get("style"), cmd)?;
+    let gangs = parse_gangs(params.get("gangs"), cmd)?;
+    let ports = parse_ports(params.get("ports"), kind, cmd)?;
+    if kind.is_combo() && !allow_counter && false {
+        // no-op: combo is always an outlet; the kind/allow_counter check below covers it
+    }
+    if kind.is_combo() && !allow_counter {
+        return Err(bad(cmd, "`combo` is only valid for outlets"));
+    }
     let mut off = None;
     if let Some(value) = params.get("offset") {
         off = Some(parse_offset(value, cmd)?);
@@ -192,7 +247,9 @@ fn run_device(s: &mut Session, cmd: &str, kind_allowed: &[ElectricalKind], allow
     if !allow_counter && kind.is_switch() {
         // no-op
     }
-    let device = ElectricalDevice { id: ArchId(0), kind, wall: wall, side, offset, height, counter, level, ..Default::default() };
+    let device =
+        ElectricalDevice { id: ArchId(0), kind, wall: wall, side, offset, height, counter, level, style, gangs, ports, ..Default::default() };
+    device.validate_plate().map_err(|e| bad(cmd, e))?;
     let place = place_device(&d.arch, &device).map_err(|e| bad(cmd, e))?;
     let mut doc = s.doc_mut()?;
     ensure_electrical_layers(&mut doc);
@@ -208,6 +265,11 @@ fn run_device(s: &mut Session, cmd: &str, kind_allowed: &[ElectricalKind], allow
         "wall": wall_label(device.wall),
         "side": match device.side { WallSide::Left => "left", WallSide::Right => "right" },
         "offset": device.offset,
+        "style": device.style.key(),
+        "gangs": device.gangs,
+        "ports": device.ports.iter().map(|p| p.key()).collect::<Vec<_>>(),
+        "plate": [device.plate_size().0, device.plate_size().1],
+        "symbol": device.symbol_code(),
         "room": room,
     }))
 }
@@ -269,12 +331,29 @@ struct DeviceM {
     kind: ElectricalKind,
     height: Option<f64>,
     asking_height: bool,
+    style: PlateStyle,
+    gangs: u32,
+    ports: Vec<ElectricalPort>,
+    asking_ports: bool,
+    asking_style: bool,
+    asking_gangs: bool,
 }
 
 impl DeviceM {
     fn new(switch: bool) -> Self {
         let kind = if switch { ElectricalKind::SinglePole } else { ElectricalKind::Duplex };
-        Self { switch, kind, height: None, asking_height: false }
+        Self {
+            switch,
+            kind,
+            height: None,
+            asking_height: false,
+            style: PlateStyle::Toggle,
+            gangs: 1,
+            ports: Vec::new(),
+            asking_ports: false,
+            asking_style: false,
+            asking_gangs: false,
+        }
     }
 
     fn command(&self) -> &'static str {
@@ -282,7 +361,7 @@ impl DeviceM {
     }
 
     fn keywords(&self) -> Vec<&'static str> {
-        kind_keywords(self.switch).iter().map(|(k, _)| *k).chain(["Height"]).collect()
+        kind_keywords(self.switch).iter().map(|(k, _)| *k).chain(["Height", "Style", "Gangs"]).collect()
     }
 
     fn height(&self) -> f64 {
@@ -303,6 +382,9 @@ impl DeviceM {
             if let Some(l) = model.plan_level {
                 m.insert("level".into(), json!(l));
             }
+            m.insert("style".into(), json!(self.style.key()));
+            m.insert("gangs".into(), json!(self.gangs));
+            m.insert("ports".into(), json!(self.ports.iter().map(|p| p.key()).collect::<Vec<_>>()));
         }
         p
     }
@@ -324,9 +406,15 @@ impl DeviceM {
         let keywords = self.keywords();
         match Prompt::new("", Accept::TEXT).kw(&keywords).match_keyword(text).as_deref() {
             Some("Height") => self.asking_height = true,
+            Some("Style") => self.asking_style = true,
+            Some("Gangs") => self.asking_gangs = true,
             Some(w) => {
                 if let Some((_, kind)) = kind_keywords(self.switch).iter().find(|(k, _)| *k == w) {
                     self.kind = *kind;
+                    // Entering combo mode asks for ports.
+                    if kind.is_combo() {
+                        self.asking_ports = true;
+                    }
                 }
             }
             None if text.trim().is_empty() => return Ok(Step::Done),
@@ -341,6 +429,46 @@ impl DeviceM {
         self.asking_height = false;
         Ok(Step::Continue)
     }
+
+    fn set_style(&mut self, text: &str) -> Result<Step> {
+        let style = match text.trim().to_ascii_lowercase().as_str() {
+            "toggle" => PlateStyle::Toggle,
+            "decorator" => PlateStyle::Decorator,
+            _ => return Err(EngineError::Other("Enter `Toggle` or `Decorator`.".into())),
+        };
+        self.style = style;
+        self.asking_style = false;
+        Ok(Step::Continue)
+    }
+
+    fn set_gangs(&mut self, text: &str) -> Result<Step> {
+        let n = text.trim().parse::<u32>().ok().filter(|n| (1..=4).contains(n));
+        self.gangs = n.ok_or_else(|| EngineError::Other("Enter 1, 2, 3 or 4.".into()))?;
+        self.asking_gangs = false;
+        Ok(Step::Continue)
+    }
+
+    fn set_port(&mut self, text: &str) -> Result<Step> {
+        let t = text.trim();
+        if t == "Done" {
+            self.asking_ports = false;
+            return Ok(Step::Continue);
+        }
+        let port = match t.to_ascii_lowercase().as_str() {
+            "data" => ElectricalPort::Data,
+            "phone" => ElectricalPort::Phone,
+            "coax" => ElectricalPort::Coax,
+            "hdmi" => ElectricalPort::HDMI,
+            "usb" => ElectricalPort::USB,
+            _ => return Err(EngineError::Other(format!("Unknown port `{t}`; choose Data, Phone, Coax, HDMI or USB."))),
+        };
+        if self.ports.contains(&port) {
+            self.ports.retain(|p| p != &port);
+        } else {
+            self.ports.push(port);
+        }
+        Ok(Step::Continue)
+    }
 }
 
 impl Interactive for DeviceM {
@@ -351,6 +479,17 @@ impl Interactive for DeviceM {
     fn prompt(&self, _s: &Session) -> Prompt {
         if self.asking_height {
             return Prompt::new("Specify device height", Accept::NUMBER).default(format!("{}", self.height()));
+        }
+        if self.asking_ports {
+            return Prompt::new("Specify the ports for the combo device", Accept::TEXT)
+                .kw(&["Data", "Phone", "Coax", "HDMI", "USB", "Done"])
+                .default(format!("{} selected", self.ports.len()));
+        }
+        if self.asking_style {
+            return Prompt::new("Specify the plate style", Accept::TEXT).kw(&["Toggle", "Decorator"]).default(self.style.key());
+        }
+        if self.asking_gangs {
+            return Prompt::new("Specify the number of gangs", Accept::TEXT).kw(&["1", "2", "3", "4"]).default(format!("{}", self.gangs));
         }
         let message = if self.switch { "Specify a point on a wall for the switch" } else { "Specify a point on a wall for the outlet" };
         let current = kind_keywords(self.switch).iter().find(|(_, k)| *k == self.kind).map(|(w, _)| *w).unwrap_or_default();
@@ -366,6 +505,39 @@ impl Interactive for DeviceM {
                     Ok(Step::Continue)
                 }
                 Input::Text(t) | Input::Keyword(t) => self.set_height(&t),
+                _ => Ok(Step::Continue),
+            };
+        }
+        if self.asking_style {
+            return match i {
+                Input::Cancel => Ok(Step::Cancel),
+                Input::Enter => {
+                    self.asking_style = false;
+                    Ok(Step::Continue)
+                }
+                Input::Text(t) | Input::Keyword(t) => self.set_style(&t),
+                _ => Ok(Step::Continue),
+            };
+        }
+        if self.asking_gangs {
+            return match i {
+                Input::Cancel => Ok(Step::Cancel),
+                Input::Enter => {
+                    self.asking_gangs = false;
+                    Ok(Step::Continue)
+                }
+                Input::Text(t) | Input::Keyword(t) => self.set_gangs(&t),
+                _ => Ok(Step::Continue),
+            };
+        }
+        if self.asking_ports {
+            return match i {
+                Input::Cancel => Ok(Step::Cancel),
+                Input::Enter => {
+                    self.asking_ports = false;
+                    Ok(Step::Continue)
+                }
+                Input::Keyword(t) | Input::Text(t) => self.set_port(&t),
                 _ => Ok(Step::Continue),
             };
         }
@@ -402,11 +574,11 @@ impl Interactive for DeviceM {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("outlet", "Outlet", run_outlet).menu(&["Architecture", "Electrical and Lighting", "Electrical", "Outlet"]).params(
-            "{kind: duplex|gfci|240v, wall: \"w0\", offset?: m | point?: [x,y], side: left|right, height?: m, counter?: bool, level?: name|index}",
+            "{kind: duplex|gfci|240v|data|phone|coax|hdmi|usb|combo, wall: \"w0\", offset?: m | point?: [x,y], side: left|right, height?: m, counter?: bool, level?: name|index, style?: toggle|decorator, gangs?: 1..=4, ports?: [data|phone|coax|hdmi|usb]}",
         )
         .interactive(|_| Ok(Box::new(DeviceM::new(false)))),
         CommandSpec::new("switch", "Switch", run_switch).menu(&["Architecture", "Electrical and Lighting", "Electrical", "Switch"]).params(
-            "{kind: single-pole|three-way|dimmer, wall: \"w0\", offset?: m | point?: [x,y], side: left|right, height?: m, level?: name|index}",
+            "{kind: single-pole|three-way|dimmer, wall: \"w0\", offset?: m | point?: [x,y], side: left|right, height?: m, level?: name|index, style?: toggle|decorator, gangs?: 1..=4}",
         )
         .interactive(|_| Ok(Box::new(DeviceM::new(true)))),
         CommandSpec::new("electrical.edit", "Edit Electrical", run_electrical_edit)
@@ -452,6 +624,16 @@ fn run_electrical_edit(s: &mut Session, params: &Value) -> Result<Value> {
         }
         device.kind = kind;
     }
+    if let Some(v) = params.get("style") {
+        device.style = parse_style(Some(v), cmd)?;
+    }
+    if let Some(v) = params.get("gangs") {
+        device.gangs = parse_gangs(Some(v), cmd)?;
+    }
+    if let Some(v) = params.get("ports") {
+        device.ports = parse_ports(Some(v), device.kind, cmd)?;
+    }
+    device.validate_plate().map_err(|e| bad(cmd, e))?;
     let place = place_device(&doc.arch, &device).map_err(|e| bad(cmd, e))?;
     doc.arch.electrical[idx] = device.clone();
     let room = device_room(&doc.arch, &device).map(room_label).map(|label| Value::String(label)).unwrap_or(Value::Null);
@@ -465,6 +647,11 @@ fn run_electrical_edit(s: &mut Session, params: &Value) -> Result<Value> {
         "wall": wall_label(device.wall),
         "side": match device.side { WallSide::Left => "left", WallSide::Right => "right" },
         "offset": device.offset,
+        "style": device.style.key(),
+        "gangs": device.gangs,
+        "ports": device.ports.iter().map(|p| p.key()).collect::<Vec<_>>(),
+        "plate": [device.plate_size().0, device.plate_size().1],
+        "symbol": device.symbol_code(),
         "room": room,
     }))
 }
@@ -824,5 +1011,99 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].kind, ElectricalKind::ThreeWay);
         assert_eq!(found[1].kind, ElectricalKind::Dimmer);
+    }
+
+    fn inspect_elec(s: &mut Session) -> Value {
+        s.execute("arch.inspect", &json!({ "electrical": true })).unwrap()
+    }
+
+    #[test]
+    fn outlet_takes_low_voltage_kinds_on_e_comm() {
+        let mut s = walled();
+        s.execute("outlet", &json!({ "kind": "data", "wall": "w0", "offset": 1.0, "side": "left" })).unwrap();
+        s.execute("outlet", &json!({ "kind": "phone", "wall": "w0", "offset": 2.0, "side": "left" })).unwrap();
+        let r = inspect_elec(&mut s);
+        let devs = r["electrical"].as_array().unwrap();
+        assert_eq!(devs.len(), 2);
+        assert_eq!(devs[0]["kind"], "data");
+        assert_eq!(devs[0]["layer"], "E-COMM");
+        assert_eq!(devs[1]["kind"], "phone");
+        assert_eq!(devs[1]["layer"], "E-COMM");
+    }
+
+    #[test]
+    fn style_and_gangs_reach_the_device_and_inspect() {
+        let mut s = walled();
+        s.execute("outlet", &json!({ "kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left", "style": "decorator", "gangs": 3 })).unwrap();
+        let dev = s.doc().unwrap().arch.electrical[0].clone();
+        assert_eq!(dev.style, PlateStyle::Decorator);
+        assert_eq!(dev.gangs, 3);
+        let r = inspect_elec(&mut s);
+        let d = &r["electrical"][0];
+        assert_eq!(d["style"], "decorator");
+        assert_eq!(d["gangs"], 3);
+    }
+
+    #[test]
+    fn combo_needs_ports_and_others_refuse_them() {
+        let mut s = walled();
+        // combo without ports is refused and adds nothing.
+        assert!(s.execute("outlet", &json!({ "kind": "combo", "wall": "w0", "offset": 1.0, "side": "left" })).is_err());
+        assert!(s.doc().unwrap().arch.electrical.is_empty());
+        // combo with ports succeeds.
+        s.execute("outlet", &json!({ "kind": "combo", "wall": "w0", "offset": 1.0, "side": "left", "ports": ["data", "phone", "hdmi"] })).unwrap();
+        assert_eq!(s.doc().unwrap().arch.electrical.len(), 1);
+        let r = inspect_elec(&mut s);
+        let d = &r["electrical"][0];
+        assert_eq!(d["kind"], "combo");
+        assert_eq!(d["ports"], json!(["data", "phone", "hdmi"]));
+        // non-combo with ports is refused.
+        assert!(s.execute("outlet", &json!({ "kind": "duplex", "wall": "w0", "offset": 2.0, "side": "left", "ports": ["data"] })).is_err());
+        assert_eq!(s.doc().unwrap().arch.electrical.len(), 1, "duplex with ports adds nothing");
+    }
+
+    #[test]
+    fn out_of_range_plate_is_refused_and_adds_nothing() {
+        let mut s = walled();
+        assert!(s.execute("outlet", &json!({ "kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left", "gangs": 5 })).is_err());
+        assert!(s.doc().unwrap().arch.electrical.is_empty(), "out-of-range gangs adds nothing");
+        // gangs 0 also refused.
+        assert!(s.execute("outlet", &json!({ "kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left", "gangs": 0 })).is_err());
+        assert!(s.doc().unwrap().arch.electrical.is_empty());
+    }
+
+    #[test]
+    fn device_tool_keywords_set_style_gangs_and_ports() {
+        let mut s = walled();
+        s.start("outlet").unwrap();
+        s.input(Input::Keyword("Style".into())).unwrap();
+        s.input(Input::Keyword("Decorator".into())).unwrap();
+        s.input(Input::Keyword("Gangs".into())).unwrap();
+        s.input(Input::Keyword("3".into())).unwrap();
+        s.input(Input::Keyword("Combo".into())).unwrap();
+        s.input(Input::Keyword("Data".into())).unwrap();
+        s.input(Input::Keyword("Phone".into())).unwrap();
+        s.input(Input::Keyword("HDMI".into())).unwrap();
+        click(&mut s, 10.5, 5.15);
+        s.input(Input::Enter).unwrap();
+        let found = s.doc().unwrap().arch.electrical.clone();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, ElectricalKind::Combo);
+        assert_eq!(found[0].style, PlateStyle::Decorator);
+        assert_eq!(found[0].gangs, 3);
+        assert_eq!(found[0].ports, vec![ElectricalPort::Data, ElectricalPort::Phone, ElectricalPort::HDMI]);
+    }
+
+    #[test]
+    fn electrical_edit_changes_style_and_gangs() {
+        let mut s = walled();
+        s.execute("outlet", &json!({ "kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left" })).unwrap();
+        s.execute("electrical.edit", &json!({ "id": "el0", "style": "decorator", "gangs": 3 })).unwrap();
+        let dev = s.doc().unwrap().arch.electrical[0].clone();
+        assert_eq!(dev.style, PlateStyle::Decorator);
+        assert_eq!(dev.gangs, 3);
+        let r = inspect_elec(&mut s);
+        assert_eq!(r["electrical"][0]["style"], "decorator");
+        assert_eq!(r["electrical"][0]["gangs"], 3);
     }
 }

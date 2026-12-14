@@ -4,6 +4,7 @@
 
 use cadcraft_arch::{connections, electrical, outlets};
 use cadcraft_doc::ArchModel;
+use cadcraft_doc::arch::PlateStyle;
 use cadcraft_doc::arch::{
     WallSide, connection_handle, connection_label, electrical_handle, electrical_label, handle_json, light_label, room_label, wall_label,
 };
@@ -37,6 +38,14 @@ pub(crate) fn inspect_electrical(model: &ArchModel, p: &Value, out: &mut Map<Str
                     "z": place.as_ref().map_or(Value::Null, |pl| json!(pl.z)),
                     "level": d.level,
                     "room": electrical::device_room(model, d).map_or(Value::Null, |r| Value::String(room_label(r))),
+                    "style": match d.style {
+                        PlateStyle::Toggle => "toggle",
+                        PlateStyle::Decorator => "decorator",
+                    },
+                    "gangs": d.gangs,
+                    "ports": d.ports.iter().map(|p| p.key()).collect::<Vec<_>>(),
+                    "plate": [d.plate_size().0, d.plate_size().1],
+                    "symbol": d.symbol_code(),
                 })
             })
             .collect();
