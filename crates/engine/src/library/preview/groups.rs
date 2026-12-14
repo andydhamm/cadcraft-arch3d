@@ -20,12 +20,12 @@ mod tests {
     #[test]
     fn every_light_fixture_item_has_a_mesh_icon() {
         let mut s = Session::new();
-        let items: Vec<_> = s.library.items().iter().filter(|i| i.kind == ItemKind::LightFixture).collect();
+        let ids: Vec<String> = s.library.items().iter().filter(|i| i.kind == ItemKind::LightFixture).map(|i| i.id.clone()).collect();
         let mut found = 0;
-        for item in items {
+        for id in ids {
             found += 1;
-            let resp = s.execute("library.icon", &json!({"id": item.id.clone()})).expect("library.icon should run for light fixture");
-            assert_eq!(resp["drawn"], "mesh", "light fixture {} should have a mesh icon", item.id);
+            let resp = s.execute("library.icon", &json!({"id": id.clone()})).expect("library.icon should run for light fixture");
+            assert_eq!(resp["drawn"], "mesh", "light fixture {} should have a mesh icon", id);
         }
         assert!(found > 0, "sample set should have at least one light fixture item");
     }
@@ -51,13 +51,18 @@ mod tests {
     #[test]
     fn lights_and_groups_icons_are_not_the_placeholder() {
         let mut s = Session::new();
-        let items: Vec<_> = s.library.items().iter().filter(|i| i.kind == ItemKind::LightFixture || i.kind == ItemKind::Group).collect();
+        let ids: Vec<(String, ItemKind)> = s
+            .library
+            .items()
+            .iter()
+            .filter(|i| i.kind == ItemKind::LightFixture || i.kind == ItemKind::Group)
+            .map(|i| (i.id.clone(), i.kind))
+            .collect();
         let mut checked = 0;
-        for item in items {
+        for (id, kind) in ids {
             checked += 1;
-            let item_id = item.id.clone();
-            let resp = s.execute("library.icon", &json!({"id": item_id})).expect("library.icon should run");
-            assert_eq!(resp["drawn"], "mesh", "{:?} should not use the placeholder disc", item.kind);
+            let resp = s.execute("library.icon", &json!({"id": id.clone()})).expect("library.icon should run");
+            assert_eq!(resp["drawn"], "mesh", "{:?} should not use the placeholder disc", kind);
         }
         assert!(checked > 0, "sample set should have light fixtures or groups");
     }

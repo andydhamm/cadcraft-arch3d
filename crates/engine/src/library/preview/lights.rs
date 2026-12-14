@@ -12,7 +12,7 @@ use crate::library::Library;
 /// The housing of the fixture, shown as it hangs (ceiling) or as a short run (strip).
 pub fn preview(_lib: &mut Library, item: &ItemRecord) -> Result<Option<Preview>, String> {
     let name = item.id.strip_prefix("lightfixture:").ok_or("not a light fixture item")?;
-    let fixture = LightFixture::new(ArchId::new(0), name, Vec2::ZERO);
+    let fixture = LightFixture::new(ArchId::wall(0), name, Vec2::ZERO);
     let meshes = fixture_housing(&fixture, None);
     if meshes.is_empty() {
         return Ok(None);
