@@ -8,7 +8,8 @@ use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{backsplash_handle, cabinet_handle, fixture_handle};
 
 use crate::DisplayList;
-use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency, push_text};
+use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency};
+use crate::push_text;
 
 fn ink_for(d: &Drawing, layer: &str) -> crate::Ink {
     crate::ink(Color::ByLayer, d.layer(layer).map(|l| l.color).unwrap_or(Color::Index(7)), Color::Index(7))
