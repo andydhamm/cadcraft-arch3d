@@ -6,6 +6,16 @@ use cadcraft_doc::arch::{ElectricalDevice, ElectricalKind};
 use cadcraft_doc::{ArchId, ArchModel};
 use cadcraft_geom::{Vec2, Vec3};
 
+/// A low-voltage port kind on a combination plate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PortKind {
+    Data,
+    Phone,
+    Coax,
+    Hdmi,
+    Usb,
+}
+
 use crate::{MaterialDef, Mesh, Scene3d};
 
 /// The plate's standard size: width along the wall, depth proud of the face, height.
@@ -246,8 +256,8 @@ fn build_port_features(
         let pc = center + place.along * center_u;
         let pz = center_z + (port_idx as f64 - (ports_per_row as f64 - 1.0) / 2.0) * row_height;
 
-        match port {
-            cadcraft_doc::arch::PortKind::Data => {
+        match *port {
+            PortKind::Data => {
                 let w = 0.012;
                 let h = 0.010;
                 let proud = 0.001;
@@ -259,7 +269,7 @@ fn build_port_features(
                 ];
                 mesh.push_prism(&ring, pz - h / 2.0, pz + h / 2.0);
             }
-            cadcraft_doc::arch::PortKind::Phone => {
+            PortKind::Phone => {
                 let w = 0.010;
                 let h = 0.008;
                 let proud = 0.001;
@@ -271,7 +281,7 @@ fn build_port_features(
                 ];
                 mesh.push_prism(&ring, pz - h / 2.0, pz + h / 2.0);
             }
-            cadcraft_doc::arch::PortKind::Coax => {
+            PortKind::Coax => {
                 let r = 0.0045;
                 let proud = 0.008;
                 let ring = [
@@ -282,7 +292,7 @@ fn build_port_features(
                 ];
                 mesh.push_prism(&ring, pz - r, pz + r);
             }
-            cadcraft_doc::arch::PortKind::Hdmi => {
+            PortKind::Hdmi => {
                 let w = 0.015;
                 let h = 0.006;
                 let proud = 0.001;
@@ -294,7 +304,7 @@ fn build_port_features(
                 ];
                 mesh.push_prism(&ring, pz - h / 2.0, pz + h / 2.0);
             }
-            cadcraft_doc::arch::PortKind::Usb => {
+            PortKind::Usb => {
                 let w = 0.013;
                 let h = 0.006;
                 let proud = 0.001;
@@ -767,7 +777,7 @@ mod tests {
             offset: 1.5,
             height: 0.3,
             gangs: 2,
-            ports: vec![cadcraft_doc::arch::PortKind::Data, cadcraft_doc::arch::PortKind::Phone, cadcraft_doc::arch::PortKind::Coax],
+            ports: vec![PortKind::Data, PortKind::Phone, PortKind::Coax],
             ..Default::default()
         };
 
