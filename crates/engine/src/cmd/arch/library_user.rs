@@ -232,10 +232,20 @@ fn device_checks(v: &Value) -> Option<String> {
     let res = (|| -> std::result::Result<(), String> {
         text_key(v, "style")?;
         number_in(v, "gangs", 1.0, 4.0, true)?;
-        if v.get("ports").is_some_and(|p| !p.is_null()) && !is_combo(style) {
+        // A saved device always carries `ports` (empty off a combination plate), so only ports that are set count.
+        if v.get("ports").is_some_and(|p| !p.is_null() && p.as_array().is_none_or(|a| !a.is_empty())) && !is_combo(style) {
             return Err("`ports` are only on a combination plate".to_string());
         }
-        number_in(v, "ports", 1.0, 6.0, true)
+        // `ports` is a list of at most six port names.
+        match v.get("ports") {
+            None | Some(Value::Null) => Ok(()),
+            Some(Value::Array(a))
+                if a.len() <= 6 && a.iter().all(|p| p.as_str().is_some_and(|p| ["data", "phone", "coax", "hdmi", "usb"].contains(&p))) =>
+            {
+                Ok(())
+            }
+            Some(_) => Err("`ports` must be up to six of data, phone, coax, hdmi, usb".to_string()),
+        }
     })();
     res.err()
 }

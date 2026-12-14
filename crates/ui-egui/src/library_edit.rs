@@ -1,0 +1,415 @@
+//! The Edit Item form of the Library panel: the fields of a user catalog item and, by the kind its
+//! copy copies, that kind's settings. It sits under the details (no modal window) and Save runs
+//! ONE `library.edit` with the fields that changed.
+
+use cadcraft_arch::library::ItemRecord;
+use egui::RichText;
+use serde_json::{Value, json};
+
+use crate::CadApp as App;
+
+/// The finishes a hardware item offers: the button label and the name `library.edit` takes.
+const FINISHES: [(&str, &str); 5] =
+    [("Satin nickel", "satin-nickel"), ("Chrome", "chrome"), ("Brass", "brass"), ("Bronze", "bronze"), ("Black", "black")];
+/// The low-voltage ports of a combination plate, as the check box label and the name stored.
+const PORTS: [(&str, &str); 5] = [("Data", "data"), ("Phone", "phone"), ("Coax", "coax"), ("HDMI", "hdmi"), ("USB", "usb")];
+
+/// What the form edits: which settings the item has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum Kind {
+    #[default]
+    Plain,
+    Device,
+    Hardware,
+    Light,
+    Material,
+}
+
+/// The form's values, filled from the item when it opens.
+#[derive(Clone, Debug, Default)]
+pub struct EditState {
+    /// The item being edited.
+    pub item: String,
+    /// The form is shown; Save and Cancel clear it.
+    pub open: bool,
+    /// The last Save changed the item (the panel reloads its details).
+    pub saved: bool,
+    /// The refusal of the last Save, shown under the form.
+    pub note: String,
+    kind: Kind,
+    name: String,
+    keywords: String,
+    notes: String,
+    size: Option<[f64; 3]>,
+    style: String,
+    gangs: u8,
+    ports: [bool; 5],
+    finish: String,
+    length: f64,
+    lumens: f64,
+    kelvin: f64,
+    cone: f64,
+    spot: bool,
+    ies: String,
+    colour: String,
+    roughness: f64,
+    metalness: f64,
+    transparency: f64,
+}
+
+fn kind_of(item: &ItemRecord) -> Kind {
+    match item.of.as_deref() {
+        Some("device") => Kind::Device,
+        Some("hardware") => Kind::Hardware,
+        Some("lightFixture") => Kind::Light,
+        Some("material") => Kind::Material,
+        _ if item.symbol_type == "light" && item.light.is_some() => Kind::Light,
+        _ => Kind::Plain,
+    }
+}
+
+impl EditState {
+    /// A form open on `item`, filled with its values.
+    pub fn new(item: &ItemRecord) -> Self {
+        let kind = kind_of(item);
+        let dev = item.device.clone().unwrap_or_default();
+        let hw = item.hardware.clone().unwrap_or_default();
+        let light = item.light.clone().unwrap_or_default();
+        let mat = item.material.clone().unwrap_or_default();
+        let mut ports = [false; 5];
+        for (i, (_, name)) in PORTS.iter().enumerate() {
+            ports[i] = dev.ports.iter().any(|p| p == name);
+        }
+        EditState {
+            item: item.id.clone(),
+            open: true,
+            kind,
+            name: item.name.clone(),
+            keywords: item.keywords.join(", "),
+            notes: item.notes.clone(),
+            size: item.size,
+            style: dev.style,
+            gangs: dev.gangs,
+            ports,
+            finish: hw.finish,
+            length: hw.size.or(item.size).map_or(0.0, |s| s[0]),
+            lumens: light.lumens,
+            kelvin: light.kelvin,
+            cone: light.cone.unwrap_or(60.0),
+            spot: light.kind == "spot",
+            ies: light.ies.unwrap_or_default(),
+            colour: format!("#{:02x}{:02x}{:02x}", mat.colour[0], mat.colour[1], mat.colour[2]),
+            roughness: mat.roughness,
+            metalness: mat.metalness,
+            transparency: mat.transparency,
+            ..EditState::default()
+        }
+    }
+}
+
+fn differs(a: f64, b: f64) -> bool {
+    (a - b).abs() > 1e-9
+}
+
+/// A labelled row: the label, then the control, which carries the label as its accessible name.
+fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> egui::Response) {
+    ui.horizontal(|ui| {
+        let l = ui.label(label);
+        let r = add(ui);
+        let _ = r.labelled_by(l.id);
+    });
+}
+
+fn number(ui: &mut egui::Ui, label: &str, v: &mut f64, speed: f64) {
+    row(ui, label, |ui| ui.add(egui::DragValue::new(v).speed(speed)));
+}
+
+/// The `library.edit` parameters for the fields that changed, or `None` when nothing did.
+fn changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
+    let mut p = json!({"item": item.id});
+    let mut any = false;
+    let mut put = |p: &mut Value, key: &str, v: Value| {
+        p[key] = v;
+        any = true;
+    };
+    if st.name != item.name {
+        put(&mut p, "name", json!(st.name));
+    }
+    let words: Vec<String> = st.keywords.split(',').map(|k| k.trim().to_owned()).filter(|k| !k.is_empty()).collect();
+    if words != item.keywords {
+        put(&mut p, "keywords", json!(words));
+    }
+    if st.notes != item.notes {
+        put(&mut p, "notes", json!(st.notes));
+    }
+    if let (Some(new), Some(old)) = (st.size, item.size) {
+        if new.iter().zip(old).any(|(a, b)| differs(*a, b)) {
+            put(&mut p, "size", json!(new));
+        }
+    }
+    match st.kind {
+        Kind::Plain => {}
+        Kind::Device => {
+            let old = item.device.clone().unwrap_or_default();
+            let mut d = json!({});
+            if st.style != old.style {
+                d["style"] = json!(st.style);
+            }
+            if st.gangs != old.gangs {
+                d["gangs"] = json!(st.gangs);
+            }
+            let ports: Vec<&str> = PORTS.iter().zip(st.ports).filter(|(_, on)| *on).map(|((_, n), _)| *n).collect();
+            if ports != old.ports.iter().map(String::as_str).collect::<Vec<_>>() {
+                d["ports"] = json!(ports);
+            }
+            if d.as_object().is_some_and(|o| !o.is_empty()) {
+                put(&mut p, "device", d);
+            }
+        }
+        Kind::Hardware => {
+            let old = item.hardware.clone().unwrap_or_default();
+            let mut h = json!({});
+            if st.finish != old.finish {
+                h["finish"] = json!(st.finish);
+            }
+            let cur = old.size.or(item.size);
+            if differs(st.length, cur.map_or(0.0, |s| s[0])) {
+                let [_, y, z] = cur.unwrap_or([st.length, 0.05, 0.05]);
+                h["size"] = json!([st.length, y, z]);
+            }
+            if h.as_object().is_some_and(|o| !o.is_empty()) {
+                put(&mut p, "hardware", h);
+            }
+        }
+        Kind::Light => {
+            let old = item.light.clone().unwrap_or_default();
+            let mut l = json!({});
+            if differs(st.lumens, old.lumens) {
+                l["lumens"] = json!(st.lumens);
+            }
+            if differs(st.kelvin, old.kelvin) {
+                l["kelvin"] = json!(st.kelvin);
+            }
+            if st.spot && differs(st.cone, old.cone.unwrap_or(60.0)) {
+                l["cone"] = json!(st.cone);
+            }
+            if st.ies != old.ies.clone().unwrap_or_default() && !st.ies.trim().is_empty() {
+                l["ies"] = json!(st.ies.trim());
+            }
+            if l.as_object().is_some_and(|o| !o.is_empty()) {
+                put(&mut p, "light", l);
+            }
+        }
+        Kind::Material => {
+            let old = item.material.clone().unwrap_or_default();
+            let mut m = json!({});
+            if !st.colour.eq_ignore_ascii_case(&format!("#{:02x}{:02x}{:02x}", old.colour[0], old.colour[1], old.colour[2])) {
+                m["colour"] = json!(st.colour.trim());
+            }
+            for (key, new, was) in [
+                ("roughness", st.roughness, old.roughness),
+                ("metalness", st.metalness, old.metalness),
+                ("transparency", st.transparency, old.transparency),
+            ] {
+                if differs(new, was) {
+                    m[key] = json!(new);
+                }
+            }
+            if m.as_object().is_some_and(|o| !o.is_empty()) {
+                put(&mut p, "material", m);
+            }
+        }
+    }
+    any.then_some(p)
+}
+
+/// Show the edit form of `item` under the details. Save runs one `library.edit` with the fields
+/// that changed and closes the form; a refusal shows its sentence and keeps the form open.
+pub fn edit_form(ui: &mut egui::Ui, app: &mut App, item: &ItemRecord, state: &mut EditState) {
+    let t = crate::theme::Tokens::get();
+    ui.separator();
+    ui.label(RichText::new(crate::tl!("Edit Item")).strong());
+    row(ui, crate::tl!("Name"), |ui| ui.text_edit_singleline(&mut state.name));
+    row(ui, crate::tl!("Keywords"), |ui| ui.text_edit_singleline(&mut state.keywords));
+    row(ui, crate::tl!("Notes"), |ui| ui.text_edit_singleline(&mut state.notes));
+    if let Some(size) = state.size.as_mut() {
+        for (label, v) in [crate::tl!("Width"), crate::tl!("Depth"), crate::tl!("Height")].into_iter().zip(size.iter_mut()) {
+            number(ui, label, v, 0.01);
+        }
+    }
+    match state.kind {
+        Kind::Plain => {}
+        Kind::Device => {
+            ui.label(RichText::new(crate::tl!("Style")).color(t.text_dim));
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut state.style, "toggle".to_owned(), crate::tl!("Toggle"));
+                ui.radio_value(&mut state.style, "decorator".to_owned(), crate::tl!("Decorator"));
+            });
+            ui.label(RichText::new(crate::tl!("Gangs")).color(t.text_dim));
+            ui.horizontal(|ui| {
+                for n in 1..=4u8 {
+                    ui.selectable_value(&mut state.gangs, n, n.to_string());
+                }
+            });
+            if state.style.contains("combo") || state.style.contains("combination") {
+                ui.horizontal_wrapped(|ui| {
+                    for (label, on) in [crate::tl!("Data"), crate::tl!("Phone"), crate::tl!("Coax"), crate::tl!("HDMI"), crate::tl!("USB")]
+                        .into_iter()
+                        .zip(state.ports.iter_mut())
+                    {
+                        ui.checkbox(on, label);
+                    }
+                });
+            }
+        }
+        Kind::Hardware => {
+            ui.label(RichText::new(crate::tl!("Finish")).color(t.text_dim));
+            ui.horizontal_wrapped(|ui| {
+                for (label, name) in [
+                    (crate::tl!("Satin nickel"), FINISHES[0].1),
+                    (crate::tl!("Chrome"), FINISHES[1].1),
+                    (crate::tl!("Brass"), FINISHES[2].1),
+                    (crate::tl!("Bronze"), FINISHES[3].1),
+                    (crate::tl!("Black"), FINISHES[4].1),
+                ] {
+                    ui.selectable_value(&mut state.finish, name.to_owned(), label);
+                }
+            });
+            number(ui, crate::tl!("Length"), &mut state.length, 0.005);
+        }
+        Kind::Light => {
+            number(ui, crate::tl!("Lumens"), &mut state.lumens, 10.0);
+            number(ui, crate::tl!("Colour temperature (K)"), &mut state.kelvin, 50.0);
+            if state.spot {
+                number(ui, crate::tl!("Beam angle"), &mut state.cone, 1.0);
+            }
+            row(ui, crate::tl!("IES profile name"), |ui| ui.text_edit_singleline(&mut state.ies));
+        }
+        Kind::Material => {
+            if crate::menus::is_ui_command("material.editor") {
+                if ui.button(crate::tl!("Edit Material")).clicked() {
+                    if let Err(e) = app.run("material.editor", json!({})) {
+                        state.note = e;
+                    }
+                }
+            } else {
+                row(ui, crate::tl!("Colour"), |ui| ui.text_edit_singleline(&mut state.colour));
+                number(ui, crate::tl!("Roughness"), &mut state.roughness, 0.01);
+                number(ui, crate::tl!("Metalness"), &mut state.metalness, 0.01);
+                number(ui, crate::tl!("Transparency"), &mut state.transparency, 0.01);
+            }
+        }
+    }
+    ui.horizontal(|ui| {
+        if ui.button(crate::tl!("Save")).clicked() {
+            match changes(item, state) {
+                None => {
+                    state.open = false;
+                    state.note.clear();
+                }
+                Some(params) => match app.run("library.edit", params) {
+                    Ok(_) => {
+                        state.open = false;
+                        state.saved = true;
+                        state.note.clear();
+                    }
+                    Err(e) => state.note = e,
+                },
+            }
+        }
+        if ui.button(crate::tl!("Cancel")).clicked() {
+            state.open = false;
+            state.note.clear();
+        }
+    });
+    if !state.note.is_empty() {
+        ui.label(RichText::new(state.note.as_str()).color(t.warn));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library_panel::tests::{copied, user_app};
+    use egui::accesskit::Role;
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    type Fixture = (App, EditState, ItemRecord);
+
+    /// The form over the user copy of a test item with `key` settings.
+    fn form(id: &str, symbol_type: &str, key: &str, settings: Value) -> Harness<'static, Fixture> {
+        let mut app = user_app();
+        let rec = copied(&mut app, id, symbol_type, key, settings);
+        let es = EditState::new(&rec);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(420.0, 900.0))
+            .build_ui_state(|ui, (app, es, rec): &mut Fixture| edit_form(ui, app, rec, es), (app, es, rec));
+        h.run_steps(3);
+        h
+    }
+
+    #[test]
+    fn edit_form_shows_fields_for_the_kind() {
+        let h = form("device:t", "device", "device", json!({"style": "toggle", "gangs": 1}));
+        for l in ["Name", "Keywords", "Notes", "Width", "Depth", "Height", "Toggle", "Decorator", "1", "2", "3", "4", "Save", "Cancel"] {
+            assert!(h.query_by_label(l).is_some(), "device form: no {l}");
+        }
+        assert!(h.query_by_label("Finish").is_some() == false && h.query_by_label("Lumens").is_none());
+        let h = form("device:combo", "device", "device", json!({"style": "combination", "gangs": 1, "ports": ["data"]}));
+        for l in ["Data", "Phone", "Coax", "HDMI", "USB"] {
+            assert!(h.query_by_label(l).is_some(), "combo form: no {l}");
+        }
+        let h = form("hardware:t", "knob", "hardware", json!({"finish": "chrome"}));
+        for l in ["Satin nickel", "Chrome", "Brass", "Bronze", "Black", "Length"] {
+            assert!(h.query_by_label(l).is_some(), "hardware form: no {l}");
+        }
+        assert!(h.query_by_label("Decorator").is_none());
+        let h = form("light:spot", "light", "light", json!({"kind": "spot", "lumens": 800.0, "kelvin": 3000.0, "cone": 40.0}));
+        for l in ["Lumens", "Colour temperature (K)", "Beam angle", "IES profile name"] {
+            assert!(h.query_by_label(l).is_some(), "light form: no {l}");
+        }
+        let h = form("light:point", "light", "light", json!({"kind": "point", "lumens": 800.0, "kelvin": 3000.0}));
+        assert!(h.query_by_label("Beam angle").is_none(), "a point light has no beam angle");
+        let h = form("material:t", "material", "material", json!({"name": "T", "colour": [10, 20, 30], "roughness": 0.5}));
+        let editor = crate::menus::is_ui_command("material.editor");
+        assert_eq!(h.query_by_label("Edit Material").is_some(), editor);
+        assert_eq!(h.query_by_label("Roughness").is_some(), !editor);
+    }
+
+    #[test]
+    fn a_refused_edit_stays_open_with_its_sentence() {
+        let mut h = form("light:l", "light", "light", json!({"kind": "point", "lumens": 800.0, "kelvin": 3000.0}));
+        h.state_mut().1.kelvin = 500.0;
+        h.get_by_label("Save").click();
+        h.run_steps(3);
+        let (app, es, rec) = h.state();
+        assert!(es.open, "the form stays open");
+        assert!(!es.note.is_empty(), "the refusal is kept");
+        let kept = app.session.library.item(&rec.id).and_then(|r| r.light.clone()).map(|l| l.kelvin);
+        assert_eq!(kept, Some(3000.0), "a refusal changes nothing");
+        let note = es.note.clone();
+        assert!(h.query_by_label(&note).is_some(), "the sentence is shown: {note}");
+        h.get_by_label("Cancel").click();
+        h.run_steps(2);
+        assert!(!h.state().1.open);
+    }
+
+    #[test]
+    fn edit_form_controls_have_accessible_labels() {
+        let h = form("light:s", "light", "light", json!({"kind": "spot", "lumens": 800.0, "kelvin": 3000.0, "cone": 40.0}));
+        for l in ["Name", "Keywords", "Notes", "IES profile name"] {
+            assert!(h.query_by_role_and_label(Role::TextInput, l).is_some(), "text field {l} has no label");
+        }
+        for l in ["Width", "Depth", "Height", "Lumens", "Colour temperature (K)", "Beam angle"] {
+            assert!(h.query_by_role_and_label(Role::SpinButton, l).is_some(), "number field {l} has no label");
+        }
+        for l in ["Save", "Cancel"] {
+            assert!(h.query_by_role_and_label(Role::Button, l).is_some(), "button {l} has no label");
+        }
+        let h = form("device:c", "device", "device", json!({"style": "combination", "gangs": 1}));
+        for l in ["Toggle", "Decorator"] {
+            assert!(h.query_by_role_and_label(Role::RadioButton, l).is_some(), "radio {l} has no label");
+        }
+        assert!(h.query_by_role_and_label(Role::CheckBox, "USB").is_some());
+    }
+}
