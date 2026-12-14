@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-14 03:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 03:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 29 of 30: Every picture shows its subject — 13 of 34 segments merged · 3 of 13 acceptance checks**
+**Phase 29 of 30: Every picture shows its subject — 18 of 34 segments merged · 4 of 13 acceptance checks**
 
-16,774 workspace tests passing at the last merge · 1873 segments merged in all · 0 of 15 seats working
+16,801 workspace tests passing at the last merge · 1879 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -39,39 +39,34 @@ Updated 2026-12-14 03:00 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 3 / 13 | 21.6 h so far · expected done Dec 15 01:24–Dec 16 18:22 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 14.6 h so far · expected done Dec 17 06:12–Dec 20 19:03 UTC |
+| 29 | Every picture shows its subject | building | 4 / 13 | 21.8 h so far · expected done Dec 14 14:13–Dec 15 14:38 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 14.9 h so far · expected done Dec 16 18:20–Dec 19 18:18 UTC |
 
 ## Phase 29 segments
 
-14 queued, 13 merged, 6 merging, 1 gate
+18 merged, 14 queued, 1 gate, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p29-join-per-level` | Walls join only with walls of a level they share | merging | claude-sonnet-a |
 | `p29-raster-opening-materials` | Window glass, frame and grille take their own materials in the raster view | gate | claude-sonnet-c |
-| `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | merging | tturbo-mac2 |
-| `p29-look-exposure-auto` | Render Look tool: Exposure offers Auto and says which way the scale runs | merging | mai-flash-b |
 | `p29-webgl2-shadow-compare` | Shadow lookups use a comparison sampler so the lit pipelines run on WebGL2 | merging | claude-sonnet-d |
-| `p29-camera-reset-leaves-overview` | Reset camera after the Floor overview returns to the camera before it | merging | claude-sonnet-b |
-| `p29-driver-pictures` | UI driver: pointer off before a shot, what the shot holds, the pixel a see lands on, quiet runs | merging | claude-sonnet-a |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 14 03:13 | `p30-tools-package` | merged | 16,801 pass | mai-flash-esc |
+| Dec 14 03:13 | `p29-camera-reset-leaves-overview` | merged | 16,801 pass | claude-sonnet-b |
+| Dec 14 03:13 | `p29-join-per-level` | merged | 16,801 pass | claude-sonnet-a |
+| Dec 14 03:13 | `p29-look-exposure-auto` | merged | 16,801 pass | mai-flash-b |
+| Dec 14 03:13 | `p29-terrain-point-elevations` | merged | 16,801 pass | tturbo-mac2 |
+| Dec 14 03:13 | `p29-driver-pictures` | merged | 16,801 pass | claude-sonnet-a |
 | Dec 14 01:37 | `p30-doc-fixture-kinds` | refused | 0 pass | claude-sonnet-c |
 | Dec 14 01:37 | `p30-doc-hardware` | merged | 16,774 pass | bonsai-ws5 |
 | Dec 14 00:00 | `p29-inspect-level-tab` | merged | 16,770 pass | mai-flash |
 | Dec 13 23:30 | `p29-backsplash-in-plan` | merged | 16,769 pass | mai-flash-esc |
 | Dec 13 23:30 | `p30-arch-device-plates` | merged | 16,769 pass | claude-sonnet-c |
 | Dec 13 23:30 | `p30-arch3d-tile-pattern` | merged | 16,769 pass | claude-sonnet-d |
-| Dec 13 23:30 | `p29-paint-texture-once` | merged | 16,769 pass | tturbo-mac |
-| Dec 13 23:30 | `p29-view3d-blank` | merged | 16,769 pass | claude-sonnet-b |
-| Dec 13 23:30 | `p30-item-records` | merged | 16,769 pass | claude-sonnet-a |
-| Dec 13 22:43 | `p29-desktop-start` | merged | 16,749 pass | bonsai-ws5 |
-| Dec 13 22:05 | `p29-railing-on-deck` | merged | 16,747 pass | mai-flash |
-| Dec 13 21:23 | `p29-shader-registry` | merged | 16,743 pass, 1 fail | darwin-ws3 |
 
 ## Seats active in the last hour
 
@@ -90,5 +85,5 @@ Updated 2026-12-14 03:00 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | gate | 178 |
 | mai-flash-b | mai-code-1.1-flash | gate | 125 |
 | mai-flash-esc | mai-code-1.1-flash | gate | 207 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1542 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1542 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 976 |
