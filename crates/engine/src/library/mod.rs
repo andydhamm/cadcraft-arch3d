@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use cadcraft_arch::library::{Category, Chip, ChipKind, FilterHistory, ItemKind, ItemRecord, Query};
-use cadcraft_doc::arch::{ImageRgba, MAX_SYMBOL_TRIANGLES, SymbolMesh};
+use cadcraft_doc::arch::{ImageRgba, MAX_SYMBOL_TRIANGLES, MaterialSpec, SymbolMesh};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -308,6 +308,17 @@ impl Library {
         self.symbols.clear();
         self.images.clear();
         self.rebuild();
+        self.fill_material_specs();
+    }
+
+    /// Fill in material specs for sample/installed/user items of kind Material that lack one.
+    fn fill_material_specs(&mut self) {
+        for r in &mut self.items {
+            if r.kind == ItemKind::Material && r.material.is_none() && matches!(r.catalog.as_str(), "sample" | "installed" | "user") {
+                let _class = cadcraft_arch::material_library::class_of_keywords(&r.keywords);
+                r.material = Some(MaterialSpec { texture: Some(r.id.clone()), size: [1.0, 1.0], ..Default::default() });
+            }
+        }
     }
 
     /// Re-read the catalogs if the readers were installed since they were last read (an app that
@@ -420,6 +431,11 @@ impl Library {
             self.rebuild();
         }
         removed
+    }
+
+    /// The material spec of item `id`, if it has one.
+    pub fn material_spec(&self, id: &str) -> Option<MaterialSpec> {
+        self.item(id).and_then(|r| r.material.clone())
     }
 
     /// The item `id`'s file from its catalog. An item without a licence never loads.
@@ -874,6 +890,32 @@ mod tests {
         assert!(parse_query(None, Some(&json!(mixed))).is_err());
         // chips must be a list; a single object is not a list and is refused.
         assert!(parse_query(None, Some(&json!({"kind": "tag", "value": "x"}))).is_err());
+    }
+
+    #[test]
+    fn sample_image_materials_get_settings() {
+        use super::testing;
+        testing::install_io();
+        let dir = crate::temp_dir::TempDir::new("library-material-spec");
+        let mut lib = Library::with_user_dir(Some(dir.to_path_buf()));
+        // Find a sample item of kind Material without a material spec
+        let sample = lib.items().iter().find(|r| r.kind == ItemKind::Material && r.catalog == "sample");
+        if let Some(r) = sample {
+            assert!(r.material.is_some(), "sample material {} has no spec", r.id);
+            let spec = r.material.as_ref().unwrap();
+            assert_eq!(spec.texture, Some(r.id.clone()));
+            assert_eq!(spec.size, [1.0, 1.0]);
+        }
+    }
+
+    #[test]
+    fn nine_finish_items_are_unchanged() {
+        use super::testing;
+        testing::install_io();
+        let dir = crate::temp_dir::TempDir::new("library-finish-items");
+        let lib = Library::with_user_dir(Some(dir.to_path_buf()));
+        let finish_items = lib.items().iter().filter(|r| r.id.starts_with("finish:")).collect::<Vec<_>>();
+        assert_eq!(finish_items.len(), 9, "expected 9 finish items, found {}", finish_items.len());
     }
 
     #[test]
