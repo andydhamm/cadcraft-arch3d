@@ -3,6 +3,7 @@
   "summary": "Switch the 3D panel between its drawing styles, save a camera with two clicks, look down into the house with Floor overview, and return to the saved camera.",
   "reference": "Chief Architect X18 Reference Manual: 3D Views (CHIEF-REFERENCE.md sections 3 phase 6 and 7.3)",
   "start": "An 8 m square house with four exterior walls and a roof, shown in the plan and in the 3D view.",
+  "rules": 29,
   "measurement": "metric",
   "steps": [
     {"run": "home.new", "setup": true},
@@ -45,9 +46,9 @@
     {"shot": "floor-overview", "caption": "Floor overview looks down into the room with the walls cut away."},
     {"label": "Camera", "in": "3D View", "say": "Open the **Camera** list at the top of the 3D panel."},
     {"label": "Reset camera", "say": "If you have turned the view since, click **Reset camera** to return to the saved camera."},
-    {"inspect": true},
-    {"expect": {"at": "/reply/workspaceView/startPage", "equals": false}},
+    {"run": "arch.inspect", "params": {"cameras": true}},
+    {"expect": {"at": "/reply/activeCamera", "equals": "front"}},
     {"see": "wall/w0/right"},
-    {"shot": "camera-reset", "caption": "The 3D view is back at the saved front camera and the house fits the picture."}
+    {"shot": "camera-reset", "caption": "The view is the front camera again, with the house in frame and the wall to the right in view."}
   ]
 }

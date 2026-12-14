@@ -507,6 +507,9 @@ impl Library {
 
     /// The symbol mesh of item `id` (kind symbol), read once and cached by id.
     pub fn symbol(&mut self, id: &str) -> Result<SymbolMesh, String> {
+        if let Some(mesh) = self.hardware_symbol(id) {
+            return mesh;
+        }
         self.sync_io();
         if let Some(m) = self.symbols.get(id) {
             return Ok(m.clone());
@@ -523,6 +526,23 @@ impl Library {
         }
         self.symbols.insert(id.to_string(), mesh.clone());
         Ok(mesh)
+    }
+
+    /// The generated mesh of a hardware item: a `hardware:` id, or a user copy whose `of` (or
+    /// `source`) names one, with the record's finish and size. `None` when `id` is neither.
+    fn hardware_symbol(&self, id: &str) -> Option<Result<SymbolMesh, String>> {
+        use cadcraft_arch::cabinet_hardware as hw;
+        let rec = self.item(id);
+        let settings = rec.and_then(|r| r.hardware.as_ref());
+        let finish = settings.map_or("satin-nickel", |h| h.finish.as_str());
+        let size = settings.and_then(|h| h.size);
+        let of = rec
+            .filter(|r| r.catalog == "user")
+            .and_then(|r| [r.of.as_deref(), Some(r.source.as_str())].into_iter().flatten().find(|s| s.starts_with("hardware:")));
+        let base = if id.starts_with("hardware:") { id } else { of? };
+        // A door set has no size of its own to change: its icon mesh is fixed.
+        let mesh = if hw::DOOR_SETS.iter().any(|(d, _)| *d == base) { hw::door_set_mesh(base, finish) } else { hw::mesh(base, finish, size) };
+        Some(mesh.ok_or_else(|| format!("`{id}` has no hardware mesh for finish `{finish}` and this size")))
     }
 
     /// The image of item `id` (materials at most 256 px, backdrops 1024 px), read once and cached.
@@ -809,6 +829,50 @@ mod tests {
         assert_eq!(lib.normal_map_bytes("armchair").unwrap(), None);
         // A non-existent item.
         assert!(lib.normal_map_bytes("nothing").is_err());
+    }
+
+    #[test]
+    fn library_symbol_returns_generated_hardware() {
+        let mut lib = Library::with_user_dir(None);
+        let pull = lib.symbol("hardware:pull-bar-128").expect("a pull");
+        assert_eq!(pull.parts.len(), 1);
+        assert_eq!(pull.parts[0].name, "hardware:pull-bar-128");
+        assert!(!pull.parts[0].indices.is_empty());
+        let knob = lib.symbol("hardware:knob-round").expect("a knob");
+        assert_ne!(knob.extents(), pull.extents());
+        let set = lib.symbol("hardware:door-handleset").expect("a door set");
+        assert_eq!(set.parts[0].name, "hardware:door-handleset");
+        // An id that looks like hardware but is not listed has no mesh.
+        assert!(lib.symbol("hardware:nothing").is_err());
+        // A built-in non-symbol is still not a 3D symbol.
+        assert!(lib.symbol("door:hinged").is_err());
+    }
+
+    #[test]
+    fn user_copy_of_a_pull_uses_its_finish_and_size() {
+        use cadcraft_arch::library::{HardwareSettings, ItemKind};
+        let mut lib = Library::with_user_dir(None);
+        let original = lib.symbol("hardware:pull-bar-128").expect("source");
+        let mut settings = HardwareSettings { finish: "brass".into(), ..Default::default() };
+        settings.size = Some([0.3, 0.05, 0.02]);
+        lib.add_user_item(ItemRecord {
+            id: "user:my-pull".into(),
+            name: "My pull".into(),
+            category: Category::CabinetParts.name().into(),
+            kind: ItemKind::Hardware,
+            symbol_type: "pull".into(),
+            of: Some("hardware:pull-bar-128".into()),
+            licence: "CC0-1.0".into(),
+            hardware: Some(settings),
+            ..Default::default()
+        });
+        let copy = lib.symbol("user:my-pull").expect("copy");
+        assert_ne!(copy.parts[0].base_color, original.parts[0].base_color, "the copy's finish");
+        let (e, o) = (copy.extents(), original.extents());
+        assert!(e[0] > o[0] && e[1] > o[1] && e[2] > o[2], "the copy's size: {e:?} vs {o:?}");
+        // A copy of something that is not hardware gets no generated mesh.
+        lib.add_user_item(ItemRecord { id: "user:plain".into(), kind: ItemKind::Hardware, ..Default::default() });
+        assert!(lib.symbol("user:plain").is_err());
     }
 
     #[test]
