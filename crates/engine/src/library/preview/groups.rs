@@ -39,7 +39,7 @@ mod tests {
             Some(g) => g.id.clone(),
             None => {
                 // Create a simple group with one furnishing.
-                let furn = s.library.items().iter().find(|i| i.kind == ItemKind::Furniture).expect("sample set should have a furniture item");
+                let furn = s.library.items().iter().find(|i| i.kind == ItemKind::Furnishing).expect("sample set should have a furnishing item");
                 let furn_id = furn.id.clone();
                 let resp = s
                     .execute(
@@ -67,7 +67,7 @@ mod tests {
             Some(c) => c.id.clone(),
             None => {
                 // Create a copy of a furniture item.
-                let furn = s.library.items().iter().find(|i| i.kind == ItemKind::Furniture).expect("sample set should have a furniture item");
+                let furn = s.library.items().iter().find(|i| i.kind == ItemKind::Furnishing).expect("sample set should have a furnishing item");
                 let furn_id = furn.id.clone();
                 let resp = s.execute("library.copy", &json!({"item": furn_id, "name": "test copy"})).expect("library.copy should work");
                 resp["id"].as_str().expect("copy should have an id").to_string()
@@ -88,7 +88,7 @@ mod tests {
             .map(|i| (i.id.clone(), i.kind))
             .collect();
         let mut checked = 0;
-        for (id, kind) in ids {
+        for (id, kind) in &ids {
             checked += 1;
             let resp = s.execute("library.icon", &json!({"item": id.clone()})).expect("library.icon should run");
             assert_eq!(resp["drawn"], "mesh", "{:?} should not use the placeholder disc", kind);
