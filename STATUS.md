@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-14 06:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 06:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 29 of 30: Every picture shows its subject — 19 of 35 segments merged · 4 of 13 acceptance checks**
+**Phase 29 of 30: Every picture shows its subject — 19 of 35 segments merged · 5 of 13 acceptance checks**
 
-16,838 workspace tests passing at the last merge · 1885 segments merged in all · 0 of 15 seats working
+16,859 workspace tests passing at the last merge · 1888 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -39,8 +39,8 @@ Updated 2026-12-14 06:30 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 4 / 13 | 25.1 h so far · expected done Dec 14 16:44–Dec 15 15:31 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 18.1 h so far · expected done Dec 15 23:47–Dec 18 00:32 UTC |
+| 29 | Every picture shows its subject | building | 5 / 13 | 25.3 h so far · expected done Dec 14 16:59–Dec 15 15:46 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 18.4 h so far · expected done Dec 16 00:02–Dec 18 00:47 UTC |
 
 ## Phase 29 segments
 
@@ -55,6 +55,9 @@ Updated 2026-12-14 06:30 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 14 06:40 | `harden-p29-inspect-level-tab` | merged | 16,859 pass | tturbo-mac |
+| Dec 14 06:40 | `harden-p29-railing-on-deck` | merged | 16,859 pass | qwen4-ws1 |
+| Dec 14 06:40 | `harden-p29-camera-height-keeps-level` | merged | 16,859 pass | tturbo-mac2 |
 | Dec 14 04:37 | `harden-p29-contours-report` | merged | 16,838 pass | darwin-ws3 |
 | Dec 14 04:37 | `harden-p19-sky-2` | merged | 16,838 pass | qwen4-ws1 |
 | Dec 14 04:37 | `p29-webgl2-shadow-compare` | merged | 16,838 pass | claude-sonnet-d |
@@ -64,9 +67,6 @@ Updated 2026-12-14 06:30 UTC. This page and the card in the README are regenerat
 | Dec 14 03:13 | `p30-tools-package` | merged | 16,801 pass | mai-flash-esc |
 | Dec 14 03:13 | `p29-camera-reset-leaves-overview` | merged | 16,801 pass | claude-sonnet-b |
 | Dec 14 03:13 | `p29-join-per-level` | merged | 16,801 pass | claude-sonnet-a |
-| Dec 14 03:13 | `p29-look-exposure-auto` | merged | 16,801 pass | mai-flash-b |
-| Dec 14 03:13 | `p29-terrain-point-elevations` | merged | 16,801 pass | tturbo-mac2 |
-| Dec 14 03:13 | `p29-driver-pictures` | merged | 16,801 pass | claude-sonnet-a |
 
 ## Seats active in the last hour
 
@@ -85,5 +85,5 @@ Updated 2026-12-14 06:30 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | gate | 179 |
 | mai-flash-b | mai-code-1.1-flash | agent | 127 |
 | mai-flash-esc | mai-code-1.1-flash | gate | 207 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1542 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 979 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1543 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 979 |
