@@ -20,6 +20,7 @@ pub use cadcraft_doc::{
 pub mod area;
 pub mod autodim;
 pub mod backsplash;
+pub mod cabinet_hardware;
 pub mod casework;
 pub mod casework_corner;
 pub mod casework_face;
