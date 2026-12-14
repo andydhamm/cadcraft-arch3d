@@ -161,23 +161,25 @@ impl EnvTable {
         self.width > 0 && self.height > 0 && self.total > 0.0 && self.total.is_finite()
     }
 
-    /// The direction for the unit square sample `u` and its density per steradian.
+    /// The direction for the unit square sample `u` and its density per steradian. `u` is the
+    /// module's equirect pair: `u[0]` is the azimuth share (the conditional CDF, the column) and
+    /// `u[1]` the elevation share (the marginal CDF, the row), the order [`uv_of_dir`] answers in.
     pub fn sample(&self, u: [f32; 2]) -> ([f32; 3], f32) {
         if !self.is_usable() {
             return ([0.0, 0.0, 1.0], 0.0);
         }
         let (w, h) = (self.width as usize, self.height as usize);
-        let u0 = u[0].clamp(0.0, 1.0);
-        let u1 = u[1].clamp(0.0, 1.0);
-        let row = search(&self.marginal, 0, h, u0);
+        let fu_in = u[0].clamp(0.0, 1.0);
+        let fv_in = u[1].clamp(0.0, 1.0);
+        let row = search(&self.marginal, 0, h, fv_in);
         let m0 = self.marginal.get(row).copied().unwrap_or(0.0);
         let m1 = self.marginal.get(row + 1).copied().unwrap_or(1.0);
-        let fv = if m1 > m0 { ((u0 - m0) / (m1 - m0)).clamp(0.0, 1.0) } else { 0.5 };
+        let fv = if m1 > m0 { ((fv_in - m0) / (m1 - m0)).clamp(0.0, 1.0) } else { 0.5 };
         let base = row * (w + 1);
-        let col = search(&self.conditional, base, w, u1);
+        let col = search(&self.conditional, base, w, fu_in);
         let c0 = self.conditional.get(base + col).copied().unwrap_or(0.0);
         let c1 = self.conditional.get(base + col + 1).copied().unwrap_or(1.0);
-        let fu = if c1 > c0 { ((u1 - c0) / (c1 - c0)).clamp(0.0, 1.0) } else { 0.5 };
+        let fu = if c1 > c0 { ((fu_in - c0) / (c1 - c0)).clamp(0.0, 1.0) } else { 0.5 };
         let uu = (col as f32 + fu) / w as f32;
         let vv = (row as f32 + fv) / h as f32;
         let dir = dir_of_uv(uu, vv);
