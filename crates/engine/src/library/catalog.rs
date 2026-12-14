@@ -231,7 +231,7 @@ pub fn builtin_items() -> Vec<ItemRecord> {
             &["light", "fixture"],
         );
         r.placement = Some(mount_name(t.mount).to_string());
-        r.light = Some(light_settings(t));
+        r.light = Some(light_settings(&t));
         v.push(r);
     }
     for f in Finish::ALL {
