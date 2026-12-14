@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-14 01:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 01:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 13 of 34 segments merged · 3 of 13 acceptance checks**
 
-16,770 workspace tests passing at the last merge · 1872 segments merged in all · 0 of 15 seats working
+16,774 workspace tests passing at the last merge · 1873 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -39,12 +39,12 @@ Updated 2026-12-14 01:30 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 3 / 13 | 20.0 h so far · expected done Dec 14 23:54–Dec 16 16:52 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 13.1 h so far · expected done Dec 17 18:06–Dec 22 12:22 UTC |
+| 29 | Every picture shows its subject | building | 3 / 13 | 20.3 h so far · expected done Dec 15 00:09–Dec 16 17:07 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 13.4 h so far · expected done Dec 17 04:57–Dec 20 17:48 UTC |
 
 ## Phase 29 segments
 
-14 queued, 13 merged, 5 merging, 2 gate
+14 queued, 13 merged, 6 merging, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -53,13 +53,15 @@ Updated 2026-12-14 01:30 UTC. This page and the card in the README are regenerat
 | `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | merging | tturbo-mac2 |
 | `p29-look-exposure-auto` | Render Look tool: Exposure offers Auto and says which way the scale runs | merging | mai-flash-b |
 | `p29-webgl2-shadow-compare` | Shadow lookups use a comparison sampler so the lit pipelines run on WebGL2 | merging | claude-sonnet-d |
-| `p29-camera-reset-leaves-overview` | Reset camera after the Floor overview returns to the camera before it | gate | claude-sonnet-b |
+| `p29-camera-reset-leaves-overview` | Reset camera after the Floor overview returns to the camera before it | merging | claude-sonnet-b |
 | `p29-driver-pictures` | UI driver: pointer off before a shot, what the shot holds, the pixel a see lands on, quiet runs | merging | claude-sonnet-a |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 14 01:37 | `p30-doc-fixture-kinds` | refused | 0 pass | claude-sonnet-c |
+| Dec 14 01:37 | `p30-doc-hardware` | merged | 16,774 pass | bonsai-ws5 |
 | Dec 14 00:00 | `p29-inspect-level-tab` | merged | 16,770 pass | mai-flash |
 | Dec 13 23:30 | `p29-backsplash-in-plan` | merged | 16,769 pass | mai-flash-esc |
 | Dec 13 23:30 | `p30-arch-device-plates` | merged | 16,769 pass | claude-sonnet-c |
@@ -70,8 +72,6 @@ Updated 2026-12-14 01:30 UTC. This page and the card in the README are regenerat
 | Dec 13 22:43 | `p29-desktop-start` | merged | 16,749 pass | bonsai-ws5 |
 | Dec 13 22:05 | `p29-railing-on-deck` | merged | 16,747 pass | mai-flash |
 | Dec 13 21:23 | `p29-shader-registry` | merged | 16,743 pass, 1 fail | darwin-ws3 |
-| Dec 13 21:23 | `p30-doc-electrical-plates` | merged | 16,743 pass, 1 fail | mai-flash |
-| Dec 13 21:23 | `harden-p29-plan-without-viewcube` | merged | 16,743 pass, 1 fail | darwin-ws3 |
 
 ## Seats active in the last hour
 
@@ -82,7 +82,7 @@ Updated 2026-12-14 01:30 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | gate | 250 |
-| claude-sonnet-b | sonnet | gate | 256 |
+| claude-sonnet-b | sonnet | gate | 257 |
 | claude-sonnet-c | sonnet | gate | 180 |
 | claude-sonnet-d | sonnet | gate | 198 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1837 |
@@ -90,5 +90,5 @@ Updated 2026-12-14 01:30 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | gate | 178 |
 | mai-flash-b | mai-code-1.1-flash | gate | 125 |
 | mai-flash-esc | mai-code-1.1-flash | gate | 207 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1540 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 974 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1540 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 974 |
