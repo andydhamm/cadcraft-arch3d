@@ -648,7 +648,12 @@ impl Library {
     /// `library.local`: read the .glb files under `path` as the local catalog, remember it in
     /// state.json; the number of items it added and the files it skipped.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn add_local(&mut self, path: &std::path::Path, licence: &str, category: Category) -> Result<(usize, Vec<Skipped>), String> {
+    pub fn add_local_with_options(
+        &mut self,
+        path: &std::path::Path,
+        licence: &str,
+        opts: catalog::LocalOptions,
+    ) -> Result<(usize, Vec<Skipped>), String> {
         let io = library_io().ok_or(NO_READERS)?;
         let meta = std::fs::metadata(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         if !meta.is_dir() {
@@ -656,16 +661,32 @@ impl Library {
         }
         let root = std::fs::canonicalize(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         let key = root.to_str().ok_or("the folder's path is not UTF-8")?.to_string();
-        let (found, mut skipped) = catalog::local_items(io, &root, licence, category)?;
-        // Ids other catalogs (and other local folders) hold are skipped.
-        let mut items = Vec::new();
-        for r in found {
-            let other_local = self.locals.iter().any(|(p, list)| *p != key && list.iter().any(|x| x.id == r.id));
-            if other_local || self.item(&r.id).is_some_and(|x| x.catalog != "local") {
-                skipped.push(Skipped::new(r.file.clone().unwrap_or_default(), format!("the id `{}` is already in the library", r.id)));
-            } else {
-                items.push(r);
+        let category = opts.category;
+        let (found, mut skipped) = catalog::local_items_with_options(io, &root, licence, opts.clone())?;
+        self.locals.retain(|(p, _)| *p != key);
+        let mut used = BTreeSet::new();
+        for r in self.items.iter().filter(|r| r.catalog != "local") {
+            used.insert(r.id.clone());
+        }
+        for (_, list) in &self.locals {
+            for r in list {
+                used.insert(r.id.clone());
             }
+        }
+        let mut items = Vec::new();
+        for mut r in found {
+            let mut base = r.id.clone();
+            let mut i = 2usize;
+            loop {
+                if !used.contains(&base) {
+                    break;
+                }
+                base = format!("{}-{i}", r.id);
+                i += 1;
+            }
+            used.insert(base.clone());
+            r.id = base;
+            items.push(r);
         }
         let mut st = self.state.clone();
         let entry = LocalCatalog { path: key.clone(), licence: licence.to_string(), category: category.name().to_string() };
@@ -678,13 +699,15 @@ impl Library {
         }
         self.write_state(st)?;
         let n = items.len();
-        match self.locals.iter_mut().find(|(p, _)| *p == key) {
-            Some((_, list)) => *list = items,
-            None => self.locals.push((key, items)),
-        }
+        self.locals.push((key, items));
         self.symbols.retain(|id, _| !id.starts_with("local:"));
         self.rebuild();
         Ok((n, skipped))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn add_local(&mut self, path: &std::path::Path, licence: &str, category: Category) -> Result<(usize, Vec<Skipped>), String> {
+        self.add_local_with_options(path, licence, catalog::LocalOptions { category, ..Default::default() })
     }
 
     #[cfg(target_arch = "wasm32")]

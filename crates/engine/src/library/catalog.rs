@@ -91,6 +91,27 @@ pub struct Installed {
     pub skipped: Vec<Skipped>,
 }
 
+/// Options for a local folder catalog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalOptions {
+    pub category: Category,
+    pub folder: Option<String>,
+    pub symbol_type: Option<String>,
+    pub placement: Option<String>,
+    pub dedupe: bool,
+    pub redistributable: bool,
+}
+
+impl Default for LocalOptions {
+    fn default() -> Self {
+        Self { category: Category::Furniture, folder: None, symbol_type: None, placement: None, dedupe: false, redistributable: true }
+    }
+}
+
+pub(crate) fn local_categories_list() -> String {
+    Category::ALL.iter().filter(|c| **c != Category::User).map(|c| c.name()).collect::<Vec<_>>().join(", ")
+}
+
 /// `folder_for`, and for a compound symbol type such as `chair/stool` the folder of its first
 /// part that has one.
 pub fn default_folder(category: &str, symbol_type: &str) -> String {
@@ -101,6 +122,20 @@ pub fn default_folder(category: &str, symbol_type: &str) -> String {
         return f.to_string();
     }
     folder.to_string()
+}
+
+fn content_key(bytes: &[u8]) -> (u64, usize) {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x100_0000_01b3);
+    }
+    let len = bytes.len();
+    for b in len.to_le_bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100_0000_01b3);
+    }
+    (hash, len)
 }
 
 fn capitalised(s: &str) -> String {
@@ -567,8 +602,9 @@ pub use native::*;
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::{
-        Category, Installed, ItemKind, ItemRecord, MAX_CATALOG_BYTES, MAX_INSTALLED, MAX_ITEM_FILE_BYTES, MAX_LOCAL_DEPTH, MAX_LOCAL_FILES,
-        MAX_USER_FILES, Placement, Skipped, Value, catalog_entries, entry_label, entry_record, extension, sanitised_name, user_record,
+        Category, Installed, ItemKind, ItemRecord, LocalOptions, MAX_CATALOG_BYTES, MAX_INSTALLED, MAX_ITEM_FILE_BYTES, MAX_LOCAL_DEPTH,
+        MAX_LOCAL_FILES, MAX_SHORT, MAX_USER_FILES, Placement, Skipped, Value, catalog_entries, content_key, default_folder, entry_label,
+        entry_record, extension, sanitised_name, user_record,
     };
     use crate::capped_read::read_capped;
     use crate::library::LibraryIo;
@@ -784,49 +820,98 @@ mod native {
     /// The .glb files under `root` as items of catalog `local` (see `library.local`): a sorted walk
     /// that never follows a symlink and refuses a folder of more than [`MAX_LOCAL_FILES`] files.
     /// Each file goes through `read_glb`; the ones it refuses are skipped with its reason.
-    pub fn local_items(io: &LibraryIo, root: &Path, licence: &str, category: Category) -> Result<(Vec<ItemRecord>, Vec<Skipped>), String> {
+    pub fn local_items_with_options(
+        io: &LibraryIo,
+        root: &Path,
+        licence: &str,
+        opts: LocalOptions,
+    ) -> Result<(Vec<ItemRecord>, Vec<Skipped>), String> {
+        if licence.trim().is_empty() {
+            return Err("empty licence refused".into());
+        }
+        if let Some(p) = opts.placement.as_deref() {
+            if Placement::parse(p).is_none() {
+                return Err(format!(
+                    "unknown placement `{}`; use floor, wall, ceiling, counter or in-cabinet",
+                    p.chars().take(MAX_SHORT).collect::<String>()
+                ));
+            }
+        }
         let mut files = Vec::new();
         let mut skipped = Vec::new();
         let mut visited = 0usize;
         walk(root, &mut Vec::new(), &mut visited, &mut files, &mut skipped)?;
+        files.sort();
+        let mut seen = std::collections::BTreeMap::<(u64, usize), String>::new();
         let mut items = Vec::new();
         for rel in files {
             let parts: Vec<&str> = rel.split('/').collect();
             let path = join_relative(root, &rel);
-            let mesh = match read_item_file(&path).and_then(|b| (io.read_glb)(&b)) {
+            let bytes = match read_item_file(&path) {
+                Ok(b) => b,
+                Err(e) => {
+                    skipped.push(Skipped::new(rel.clone(), e));
+                    continue;
+                }
+            };
+            let mesh = match (io.read_glb)(&bytes) {
                 Ok(m) => m,
                 Err(e) => {
                     skipped.push(Skipped::new(rel.clone(), e));
                     continue;
                 }
             };
+            let key = content_key(&bytes);
+            if opts.dedupe {
+                if let Some(first) = seen.get(&key) {
+                    skipped.push(Skipped::new(rel.clone(), format!("duplicate of {first}")));
+                    continue;
+                }
+                seen.insert(key, rel.clone());
+            }
             let file_name = parts.last().copied().unwrap_or_default();
             let stem = file_name.get(..file_name.len().saturating_sub(4)).unwrap_or(file_name).to_string();
             let id_path = rel.get(..rel.len().saturating_sub(4)).unwrap_or(&rel).to_string();
             let folders = parts.get(..parts.len().saturating_sub(1)).unwrap_or(&[]);
-            let first = folders.first().and_then(|f| Category::parse(f)).filter(|c| *c != Category::User);
-            let extents = mesh.extents();
+            let category =
+                folders.first().and_then(|f| Category::parse(f)).filter(|c| *c != Category::User).unwrap_or(opts.category).name().to_string();
+            let symbol_type = opts.symbol_type.clone().unwrap_or_default();
+            let folder = opts
+                .folder
+                .clone()
+                .or_else(|| folders.last().filter(|f| !f.is_empty()).map(|f| (*f).to_string()))
+                .unwrap_or_else(|| if symbol_type.is_empty() { String::new() } else { default_folder(&category, &symbol_type) });
+            let placement = opts.placement.clone().unwrap_or_else(|| Placement::Floor.name().to_string());
             let mut r = ItemRecord {
                 id: format!("local:{id_path}"),
                 name: stem,
-                category: first.unwrap_or(category).name().to_string(),
-                folder: folders.last().map(|f| (*f).to_string()).unwrap_or_default(),
+                category,
+                folder,
                 kind: ItemKind::Symbol,
-                placement: Some(Placement::Floor.name().to_string()),
+                symbol_type: symbol_type.clone(),
+                placement: Some(placement),
                 licence: licence.to_string(),
-                redistributable: cadcraft_arch::library::redistributable(licence),
+                redistributable: opts.redistributable && cadcraft_arch::library::redistributable(licence),
                 source: path.to_string_lossy().into_owned(),
                 catalog: "local".to_string(),
                 read_only: true,
                 file: Some(rel.clone()),
                 ..Default::default()
             };
+            let extents = mesh.extents();
             if extents.iter().all(|v| v.is_finite() && *v >= 0.0) {
                 r.size = Some(extents);
             }
             items.push(r);
         }
         Ok((items, skipped))
+    }
+
+    /// The .glb files under `root` as items of catalog `local` (see `library.local`): a sorted walk
+    /// that never follows a symlink and refuses a folder of more than [`MAX_LOCAL_FILES`] files.
+    /// Each file goes through `read_glb`; the ones it refuses are skipped with its reason.
+    pub fn local_items(io: &LibraryIo, root: &Path, licence: &str, category: Category) -> Result<(Vec<ItemRecord>, Vec<Skipped>), String> {
+        local_items_with_options(io, root, licence, LocalOptions { category, ..Default::default() })
     }
 
     fn walk(dir: &Path, rel: &mut Vec<String>, visited: &mut usize, files: &mut Vec<String>, skipped: &mut Vec<Skipped>) -> Result<(), String> {

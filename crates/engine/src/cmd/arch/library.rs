@@ -292,8 +292,8 @@ fn run_install(s: &mut Session, p: &Value) -> Result<Value> {
     }))
 }
 
-/// `library.local {path, licence, category?}`: a folder of .glb files as the local catalog
-/// (native only).
+/// `library.local {path, licence, category?, folder?, symbolType?, placement?, dedupe?, noRedistribution?}`:
+/// a folder of .glb files as the local catalog (native only).
 fn run_local(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "library.local";
     let m = object(CMD, p)?;
@@ -308,14 +308,45 @@ fn run_local(s: &mut Session, p: &Value) -> Result<Value> {
     let category = match get(m, "category") {
         None => Category::Furniture,
         Some(Value::String(c)) => match Category::parse(c) {
-            Some(Category::User) => return Err(bad(CMD, "local items cannot go in the User catalog")),
+            Some(Category::User) => {
+                return Err(bad(
+                    CMD,
+                    format!("local items cannot go in the User catalog; choose one of: {}", crate::library::catalog::local_categories_list()),
+                ));
+            }
             Some(c) => c,
-            None => return Err(bad(CMD, format!("unknown category `{}`", c.chars().take(64).collect::<String>()))),
+            None => {
+                return Err(bad(
+                    CMD,
+                    format!(
+                        "unknown category `{}`; choose one of: {}",
+                        c.chars().take(64).collect::<String>(),
+                        crate::library::catalog::local_categories_list()
+                    ),
+                ));
+            }
         },
         Some(_) => return Err(bad(CMD, "`category` must be a category name")),
     };
+    let folder = get(m, "folder").and_then(Value::as_str).map(str::to_string).filter(|s| !s.trim().is_empty());
+    let symbol_type = get(m, "symbolType").and_then(Value::as_str).map(str::to_string).filter(|s| !s.trim().is_empty());
+    let placement = get(m, "placement").and_then(Value::as_str).map(str::to_string).filter(|s| !s.trim().is_empty());
+    if let Some(p) = placement.as_deref() {
+        if cadcraft_doc::arch::Placement::parse(p).is_none() {
+            return Err(bad(CMD, format!("`placement` must be one of floor, wall, ceiling, counter, in-cabinet; got `{}`", p)));
+        }
+    }
+    let dedupe = flag(CMD, m, "dedupe")?;
+    let no_redistribution = flag(CMD, m, "noRedistribution")?;
     s.library.sync_io();
-    let (n, skipped) = s.library.add_local(Path::new(path), licence, category).map_err(|e| bad(CMD, e))?;
+    let (n, skipped) = s
+        .library
+        .add_local_with_options(
+            Path::new(path),
+            licence,
+            crate::library::catalog::LocalOptions { category, folder, symbol_type, placement, dedupe, redistributable: !no_redistribution },
+        )
+        .map_err(|e| bad(CMD, e))?;
     Ok(json!({ "catalog": "local", "items": n, "skipped": skipped.iter().map(|k| k.json()).collect::<Vec<_>>() }))
 }
 
@@ -936,6 +967,101 @@ mod tests {
         ] {
             assert!(s.execute("library.local", &bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn local_folder_files_into_the_given_category_and_folder() {
+        let dir = TempDir::new("library-local-folder");
+        let user = dir.join("user-dir");
+        let root = dir.join("models");
+        let path = root.join("Furniture").join("Chairs").join("chair.glb");
+        let _ = std::fs::create_dir_all(path.parent().unwrap());
+        let _ = std::fs::write(&path, glb([0.5, 0.5, 0.9]));
+        let mut s = session(&user);
+        let r =
+            run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "category": "Plants", "folder": "Kitchen"}));
+        assert_eq!(r["items"], json!(1));
+        let item = s.library.item("local:Furniture/Chairs/chair").unwrap();
+        assert_eq!(item.category, "Furniture");
+        assert_eq!(item.folder, "Kitchen");
+        assert_eq!(item.symbol_type, "");
+    }
+
+    #[test]
+    fn local_dedupe_keeps_one_of_identical_files() {
+        let dir = TempDir::new("library-local-dedupe");
+        let user = dir.join("user-dir");
+        let root = dir.join("models");
+        let _ = std::fs::create_dir_all(&root);
+        let bytes = glb([0.5, 0.5, 0.9]);
+        std::fs::write(root.join("a.glb"), &bytes).unwrap();
+        std::fs::write(root.join("b.glb"), &bytes).unwrap();
+        let mut s = session(&user);
+        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "dedupe": true}));
+        assert_eq!(r["items"], json!(1));
+        assert_eq!(r["skipped"][0]["reason"], json!("duplicate of a.glb"));
+        assert!(s.library.item("local:a").is_some());
+        assert!(s.library.item("local:b").is_none());
+    }
+
+    #[test]
+    fn local_no_redistribution_marks_its_items() {
+        let dir = TempDir::new("library-local-noredist");
+        let user = dir.join("user-dir");
+        let root = dir.join("models");
+        let _ = std::fs::create_dir_all(&root);
+        std::fs::write(root.join("chair.glb"), glb([0.5, 0.5, 0.9])).unwrap();
+        let mut s = session(&user);
+        let _ = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "noRedistribution": true}));
+        let item = s.library.item("local:chair").unwrap();
+        assert!(!item.redistributable);
+    }
+
+    #[test]
+    fn local_user_category_is_refused() {
+        let dir = TempDir::new("library-local-user");
+        let user = dir.join("user-dir");
+        let root = dir.join("models");
+        let _ = std::fs::create_dir_all(&root);
+        std::fs::write(root.join("chair.glb"), glb([0.5, 0.5, 0.9])).unwrap();
+        let mut s = session(&user);
+        let e = s.execute("library.local", &json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "category": "User catalog"}));
+        assert!(e.is_err());
+        let msg = e.unwrap_err().to_string();
+        assert!(msg.contains("User catalog"));
+    }
+
+    #[test]
+    fn two_local_folders_are_both_listed() {
+        let dir = TempDir::new("library-local-two");
+        let user = dir.join("user-dir");
+        let root1 = dir.join("one");
+        let root2 = dir.join("two");
+        let _ = std::fs::create_dir_all(&root1);
+        let _ = std::fs::create_dir_all(&root2);
+        std::fs::write(root1.join("chair.glb"), glb([0.5, 0.5, 0.9])).unwrap();
+        std::fs::write(root2.join("chair.glb"), glb([0.6, 0.6, 0.9])).unwrap();
+        let mut s = session(&user);
+        run(&mut s, "library.local", json!({"path": root1.to_string_lossy(), "licence": "CC0-1.0"}));
+        run(&mut s, "library.local", json!({"path": root2.to_string_lossy(), "licence": "CC0-1.0"}));
+        assert_eq!(s.library.local_catalogs().len(), 2);
+        assert!(s.library.item("local:chair").is_some());
+        assert!(s.library.item("local:chair-2").is_some());
+    }
+
+    #[test]
+    fn local_pull_is_a_cabinet_pull() {
+        let dir = TempDir::new("library-local-pull");
+        let user = dir.join("user-dir");
+        let root = dir.join("models");
+        let _ = std::fs::create_dir_all(&root);
+        std::fs::write(root.join("pull.glb"), glb([0.1, 0.02, 0.02])).unwrap();
+        let mut s = session(&user);
+        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "symbolType": "pull"}));
+        assert_eq!(r["items"], json!(1));
+        let item = s.library.item("local:pull").unwrap();
+        assert_eq!(item.symbol_type, "pull");
+        assert_eq!(item.folder, "Pulls");
     }
 
     #[test]
