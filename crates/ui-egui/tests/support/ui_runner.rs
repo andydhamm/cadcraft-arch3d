@@ -1289,6 +1289,12 @@ mod tests {
         r["steps"][0]["reply"]["items"][0]["id"].as_str().expect("the library lists a stock item").to_owned()
     }
 
+    /// The id of the `n`th stock item, so a test can copy two different items.
+    fn stock_item_at(n: usize) -> String {
+        let r = run_script(&json!({"launch": "drawing", "size": [400, 300], "steps": [{"run": "library", "params": {}}]}), None).expect("run");
+        r["steps"][0]["reply"]["items"][n]["id"].as_str().expect("the library lists a stock item").to_owned()
+    }
+
     #[test]
     fn driver_gives_each_run_an_empty_user_library() {
         let item = stock_item();
@@ -1592,6 +1598,69 @@ mod tests {
         }
         // A size the driver can use is taken as it is.
         assert_eq!(script_header(&json!({"size": [400, 300]})).expect("size").size, [400.0, 300.0]);
+    }
+
+    /// Two items copied by two runs side by side: each run reads exactly its own two, and the two
+    /// folders hold the same names, so `user:<slug>` ids do not depend on the replay.
+    #[test]
+    fn a_run_sees_both_of_its_copies_and_nothing_of_another_runs() {
+        let first = stock_item_at(0);
+        let second = stock_item_at(1);
+        assert_ne!(first, second, "two stock items are two different items");
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": first}},
+            {"run": "library.copy", "params": {"item": second}},
+            {"run": "library", "params": {}},
+        ]});
+        let a = UserLibrary::new().expect("a run's folder is made");
+        let b = UserLibrary::new().expect("a run's folder is made");
+        assert_ne!(a.path(), b.path(), "the two runs are handed different folders");
+        let ra = run_script_in(&script, None, &a).expect("run a");
+        let rb = run_script_in(&script, None, &b).expect("run b");
+        assert_eq!(user_items(&ra["steps"][2]), Ok(2), "run a reads both of its copies: {}", ra["steps"][2]);
+        assert_eq!(user_items(&rb["steps"][2]), Ok(2), "run b reads both of its copies: {}", rb["steps"][2]);
+        assert_eq!(a.entries(), b.entries(), "the same item names on every replay: {:?}", a.entries());
+        assert_eq!(a.entries().len(), 2, "two copies, two files: {:?}", a.entries());
+        drop((a, b));
+    }
+
+    /// A restart with nothing copied still starts from an empty catalog, and the folder stays empty.
+    #[test]
+    fn a_restart_before_any_copy_sees_no_user_items() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"restart": true},
+            {"run": "library", "params": {}},
+        ]});
+        let r = run_script_in(&script, None, &lib).expect("run");
+        assert_eq!(user_items(&r["steps"][0]), Ok(0), "the run starts with no user items");
+        assert_eq!(r["steps"][1]["ok"], true, "the restart runs: {}", r["steps"][1]);
+        assert_eq!(user_items(&r["steps"][1]), Ok(0), "the restart still reads an empty catalog");
+        assert_eq!(lib.entries(), Vec::<String>::new(), "nothing was written: {:?}", lib.entries());
+        drop(lib);
+    }
+
+    /// Hostile parameters at the library commands are answered as failures and write nothing into
+    /// the run's folder, so the run ends as it began.
+    #[test]
+    fn a_run_of_hostile_steps_leaves_its_folder_empty() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": "not-an-item"}},
+            {"run": "library.copy", "params": {}},
+            {"run": "library.item", "params": {"item": json!(null)}},
+            {"run": "no-such-command", "params": {}},
+            {"run": "library", "params": {}},
+        ]});
+        let r = run_script_in(&script, None, &lib).expect("run");
+        let steps = r["steps"].as_array().expect("every step answers").to_vec();
+        assert_eq!(steps.len(), 5, "every hostile step answered");
+        for (i, step) in steps.iter().enumerate().take(4) {
+            assert_eq!(step["ok"], false, "step {i} is refused, not quietly applied: {step}");
+        }
+        assert_eq!(user_items(&steps[4]), Ok(0), "and the run still reads an empty catalog");
+        assert_eq!(lib.entries(), Vec::<String>::new(), "no hostile step wrote a file: {:?}", lib.entries());
+        drop(lib);
     }
 
     #[test]
