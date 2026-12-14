@@ -252,6 +252,80 @@ mod tests {
         assert!(!daylight(&Lighting { sun: None, ..Lighting::default() }));
     }
 
+    /// daylight() counts a sun, not a moon, and does count a daylight environment.
+    #[test]
+    fn daylight_counts_the_sun_not_the_moon() {
+        assert!(daylight(&Lighting::default()), "the default frame has a sun");
+        let mut moonlit = Lighting { sun: None, moon: Some(([0.0, 0.0, 1.0], 0.25)), ..Lighting::default() };
+        assert!(!daylight(&moonlit), "a moon is not daylight");
+        moonlit.moon = None;
+        assert!(!daylight(&moonlit), "neither is the dark");
+        let mut night = crate::environment::Environment::uniform([1.0; 3], 4, 2);
+        night.daylight = false;
+        moonlit.environment = Some(std::sync::Arc::new(night));
+        assert!(!daylight(&moonlit), "a night environment is not daylight");
+        let mut day = crate::environment::Environment::uniform([1.0; 3], 4, 2);
+        day.daylight = true;
+        moonlit.environment = Some(std::sync::Arc::new(day));
+        assert!(daylight(&moonlit), "a daylight environment is");
+    }
+
+    /// An environment's `daylight` flag alone decides it for a frame with no sun: twilight is
+    /// daylight, a night map is not, and an invalid map is never daylight.
+    #[test]
+    fn daylight_follows_only_the_environment_flag() {
+        let dark = Lighting { sun: None, ..Lighting::default() };
+        for flag in [true, false] {
+            let mut e = crate::environment::Environment::uniform([1.0; 3], 4, 2);
+            e.daylight = flag;
+            let mut l = dark.clone();
+            l.environment = Some(std::sync::Arc::new(e));
+            assert_eq!(daylight(&l), flag, "the map's own flag decides: {flag}");
+        }
+        // A sun in the frame outranks a night map.
+        let mut e = crate::environment::Environment::uniform([1.0; 3], 4, 2);
+        e.daylight = false;
+        let mut l = Lighting::default();
+        l.environment = Some(std::sync::Arc::new(e));
+        assert!(daylight(&l), "a sun is daylight whatever the map says");
+    }
+
+    /// `auto_scale` and `exposure_scale` agree at every boundary of the two ranges, including the
+    /// legacy night, which never meters whatever the log-average says.
+    #[test]
+    fn exposure_scale_agrees_with_auto_scale_at_the_boundaries() {
+        let mut look = Look::default();
+        for lavg in [None, Some(0.0), Some(1e-9), Some(0.18), Some(1591.5), Some(1.0e6), Some(f32::NAN)] {
+            let (via_scale, mode) = exposure_scale(&look, None, || lavg, true, true);
+            assert_eq!(mode, "auto");
+            assert!((via_scale - auto_scale(lavg, true, true)).abs() <= via_scale.abs() * 1e-6, "{lavg:?}");
+            let (night, _) = exposure_scale(&look, None, || lavg, false, true);
+            assert!((night - auto_scale(lavg, false, true)).abs() <= night.abs() * 1e-6, "{lavg:?}");
+            // The legacy `sun: false` frame keeps 0.01 whatever was metered.
+            let (legacy, _) = exposure_scale(&look, None, || lavg, false, false);
+            assert_eq!(legacy, NIGHT_EXPOSURE, "{lavg:?}");
+        }
+        // A bare number wins over every metered case.
+        for (daylight, meter) in [(true, true), (true, false), (false, true), (false, false)] {
+            let (s, mode) = exposure_scale(&look, Some(0.01), || Some(1591.5), daylight, meter);
+            assert_eq!((s, mode), (0.01, "fixed"));
+        }
+    }
+
+    /// The tone curves stay inside 0..=1 for every hostile input and never decrease; an unknown
+    /// code behaves exactly as `TONE_NONE` (a plain clamp).
+    #[test]
+    fn tone_curves_stay_bounded_for_every_input() {
+        let hostile = [0.0, -0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0e-30, 1.0e6, 1.0e30, f32::MAX, -f32::MAX];
+        for x in hostile {
+            for code in [TONE_ACES, TONE_HABLE, TONE_NONE, 0, 7, u32::MAX] {
+                let y = tone_map(x, code);
+                assert!(y.is_finite() && (0.0..=1.0).contains(&y), "{x} code {code}: {y}");
+            }
+            assert_eq!(tone_map(x, 7), tone_map(x.clamp(0.0, 1.0e6), TONE_NONE), "unknown code is a clamp: {x}");
+        }
+    }
+
     #[test]
     fn night_keeps_the_night_exposure() {
         let lum = [1.0, 2.0, 5.0];
@@ -292,6 +366,40 @@ mod tests {
         assert_eq!(backdrop_scale(1e9), DAY_EXPOSURE);
         assert_eq!(backdrop_scale(f32::NAN), DAY_EXPOSURE);
         assert_eq!(backdrop_scale(0.0), DAY_EXPOSURE);
+    }
+
+    /// The night bounds of the automatic exposure: a legacy night keeps 0.01 whatever it meters,
+    /// and a metered night stops at EV100 -6.
+    #[test]
+    fn night_auto_bounds_at_minus_six_ev100() {
+        for l in [0.0, f32::NEG_INFINITY, -1.0, 1.0e-30] {
+            assert_eq!(auto_scale(Some(l), false, false), NIGHT_EXPOSURE, "a legacy night never meters: {l}");
+        }
+        assert!((NIGHT_AUTO_MAX - ev100_scale(-6.0)).abs() < 1e-3, "{} vs {}", NIGHT_AUTO_MAX, ev100_scale(-6.0));
+        // A log-average at or below middle grey meters to a scale at least the legacy one's.
+        for l in [1.0e-30, 0.2, f32::NAN] {
+            let s = auto_scale(Some(l), false, true);
+            assert!(s.is_finite() && s <= NIGHT_AUTO_MAX + 1e-3, "metered night at {l}: {s}");
+            assert!(s >= NIGHT_EXPOSURE - 1e-6, "metered night at {l} is not dimmer than the legacy one");
+        }
+        // A brighter night meters down (a smaller scale is the brighter image) and stops at the
+        // day scale, which is below the legacy 0.01.
+        let bright = auto_scale(Some(1.0e9), false, true);
+        assert!(bright.is_finite() && bright > 0.0, "metered night at 1e9: {bright}");
+        assert!((bright - DAY_EXPOSURE).abs() < 1e-9, "metered night at 1e9 stops at the day scale: {bright}");
+        assert!(daylight(&Lighting::default()), "the default frame is daylight");
+    }
+
+    /// A metered night's scale is always a finite positive number between the day scale and
+    /// EV100 -6, whatever log-average it meters, including the hostile ones.
+    #[test]
+    fn metered_night_stays_between_the_day_and_ev_minus_six() {
+        for l in [f32::MIN_POSITIVE, 1.0e-30, 0.18, 1.0, 18.0, 1.0e9, f32::MAX, f32::NAN, -1.0, f32::NEG_INFINITY] {
+            let s = auto_scale(Some(l), false, true);
+            assert!(s.is_finite() && s > 0.0, "lavg {l}: {s}");
+            assert!(s <= NIGHT_AUTO_MAX + 1e-3, "lavg {l}: {s} above EV100 -6");
+            assert!(s >= DAY_EXPOSURE - 1e-9, "lavg {l}: {s} below the day scale");
+        }
     }
 
     /// backdrop_scale(0.18) is exactly 1.0: middle grey meters to a unity scale.

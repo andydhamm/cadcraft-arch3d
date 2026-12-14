@@ -150,6 +150,19 @@ unmodified. The items made for the set are original. Regenerate rather than edit
 | `assets/library/sample/washing-machine.glb` | Scopia | Scopia (https://sourceforge.net/projects/sweethome3d/files/SweetHome3D-models/3DModels-1.9.3/3DModels-Scopia-1.9.3.zip/download), entry Scopia#clothes_washing_machine | [CC-BY-3.0](https://creativecommons.org/licenses/by/3.0/) | "Clothes washing machine" by Scopia, Space Mushrooms <info@sweethome3d.com> and Scopia Visual Interfaces Systems, s.l. (http://www.scopia.es) |
 <!-- library-sample:end -->
 
+## Library catalogs
+
+Counts of the library catalog items, by source, in the repository and in the built packages. Regenerate with `tools/library/attribution.py`; `--check` fails when this section is stale or the repository holds an item it may not. The per-file rows are in the library sample set above.
+
+| Source | Licence | In the repository | In the packages | Notes |
+|---|---|---|---|---|
+| Sweet Home 3D models | CC-BY-3.0, CC-BY-3.0-US, CC0-1.0 | 40 | not built yet | converted to glTF binary by `tools/library/curate.py` |
+| Sweet Home 3D textures | CC0-1.0 | 3 | not built yet | texture images copied unmodified |
+| NVIDIA SimReady | CC-BY-4.0 | 0 | not built yet | fetched on demand, not committed |
+| sunvage SimHome | non-commercial research only | 0 | 0 | never redistributed: a local catalog on the operator's storage only |
+| Poly Haven | CC0-1.0 | 1 | not built yet | HDR images, unmodified |
+| Own work | CC0-1.0 | 6 | not built yet | made for the sample set by `tools/library/own.py` |
+
 ## Showcase renders
 
 The committed views of the arch3d showcase house; `docs/arch3d/showcase/renders/manifest.json` lists them.

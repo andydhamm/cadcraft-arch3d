@@ -543,4 +543,91 @@ mod tests {
         let l = Lighting { look, sun: Some(Light::DEFAULT), ..Default::default() };
         assert_eq!(l.directional_lux(), 0.0, "NaN sun intensity must give zero lux");
     }
+
+    /// A zero-length, non-finite or degenerate moon direction never becomes the light.
+    #[test]
+    fn moon_rejects_degenerate_and_non_finite_directions() {
+        let mut look = cadcraft_doc::arch::Look::default();
+        look.sky.on = true;
+        look.sun.on = false;
+        let zero = [0.0_f64; 3];
+        for dir in [zero, [-0.0, -0.0, -0.0], [f64::NAN, 0.0, 1.0], [0.0, f64::INFINITY, 1.0], [1.0, f64::NAN, 0.0], [1.0e-320, 0.0, 0.0]] {
+            let l = Lighting { look: look.clone(), sun: None, ..Default::default() }.with_moon(Some(dir));
+            assert!(l.moon.is_none(), "direction {dir:?} must not light the scene");
+            assert_eq!(l.directional_lux(), 0.0, "direction {dir:?}");
+        }
+    }
+
+    /// With the moon up it is the directional light: its lux, not the look's sun, and no shadow map.
+    #[test]
+    fn moon_is_the_directional_lights_lux_and_outranks_the_sun() {
+        let mut look = cadcraft_doc::arch::Look::default();
+        look.sky.on = true;
+        look.sun.on = false;
+        look.sun.intensity = 50_000.0;
+        let el = 30.0_f64.to_radians();
+        let l = Lighting { look, sun: None, ..Default::default() }.with_moon(Some([0.0, el.cos(), el.sin()]));
+        assert!(l.moon.is_some(), "the moon is up");
+        assert!(l.sun.is_some() && !l.sun_shadow, "the moon is a directional light with no shadow map");
+        assert!((l.directional_lux() - 0.25).abs() < 1e-6, "the moon's lux, not the look's: {}", l.directional_lux());
+        // A hand-built lighting with both: the moon's lux is what the frame draws.
+        let both = Lighting { sun: Some(Light::DEFAULT), moon: Some(([0.0, 0.0, 1.0], 0.1)), ..Default::default() };
+        assert!((both.directional_lux() - 0.1).abs() < 1e-9, "{}", both.directional_lux());
+    }
+
+    /// The moon is the directional light only from a direction above the horizon, and it carries
+    /// the look's own lux, never the look's sun intensity.
+    #[test]
+    fn with_moon_keeps_the_moons_own_lux_and_drops_it_below_the_horizon() {
+        let mut look = cadcraft_doc::arch::Look::default();
+        look.sky.on = true;
+        look.sun.on = false;
+        look.sky.moon.lux = 0.5;
+        let up = Lighting { look: look.clone(), sun: None, ..Default::default() }.with_moon(Some([0.0, 0.0, 1.0]));
+        assert_eq!(up.moon.map(|(_, lux)| lux), Some(0.5), "the look's own moon lux");
+        assert!((up.directional_lux() - 0.5).abs() < 1e-6, "{}", up.directional_lux());
+        let below = Lighting { look, sun: None, ..Default::default() }.with_moon(Some([0.0, 1.0, -1.0]));
+        assert!(below.moon.is_none(), "a moon below the horizon does not light");
+        assert_eq!(below.directional_lux(), 0.0, "no sun and no moon: nothing lights");
+    }
+
+    /// With no sun and no moon there is no directional lux; with a moon it is the moon's, and the
+    /// moon outranks a sun the caller left in place by hand.
+    #[test]
+    fn directional_lux_is_the_moons_alone_when_both_may_be_absent() {
+        let dark = Lighting { sun: None, moon: None, ..Lighting::default() };
+        assert_eq!(dark.directional_lux(), 0.0, "nothing lights: no lux");
+        let moonlit = Lighting { sun: None, moon: Some(([0.0, 0.0, 1.0], 0.5)), ..Lighting::default() };
+        assert!((moonlit.directional_lux() - 0.5).abs() < 1e-6, "{}", moonlit.directional_lux());
+        let both = Lighting { sun: Some(Light::DEFAULT), moon: Some(([0.0, 0.0, 1.0], 0.5)), ..Lighting::default() };
+        assert!((both.directional_lux() - 0.5).abs() < 1e-6, "the moon's lux, not the look's: {}", both.directional_lux());
+    }
+
+    /// A hostile exposure never reaches the directional lux: the frame's lux is finite and comes
+    /// from the look's sun, not from the exposure scale.
+    #[test]
+    fn directional_lux_is_finite_for_a_hostile_exposure() {
+        let l = Lighting { exposure: f32::NAN, ..Lighting::default() };
+        assert!(l.directional_lux().is_finite(), "{}", l.directional_lux());
+        assert!(l.directional_lux() > 0.0, "the default frame has a sun: {}", l.directional_lux());
+        let night = Lighting { exposure: f32::INFINITY, sun: None, ..Lighting::default() };
+        assert_eq!(night.directional_lux(), 0.0, "no sun, no lux");
+    }
+
+    /// A moon lux that is not positive, not finite or absurd is either no moon or a finite lux.
+    #[test]
+    fn moon_lux_is_clamped_and_non_finite_gives_no_moon() {
+        let mut look = cadcraft_doc::arch::Look::default();
+        look.sky.on = true;
+        look.sun.on = false;
+        for lux in [f64::NAN, f64::NEG_INFINITY, -1.0, -0.0] {
+            look.sky.moon.lux = lux;
+            let l = Lighting { look: look.clone(), sun: None, ..Default::default() }.with_moon(Some([0.0, 0.0, 1.0]));
+            assert!(l.moon.is_none(), "moon lux {lux} must not light the scene");
+        }
+        look.sky.moon.lux = 1.0e9;
+        let l = Lighting { look, sun: None, ..Default::default() }.with_moon(Some([0.0, 0.0, 1.0]));
+        assert!(l.moon.is_some());
+        assert!(l.directional_lux().is_finite(), "{}", l.directional_lux());
+    }
 }
