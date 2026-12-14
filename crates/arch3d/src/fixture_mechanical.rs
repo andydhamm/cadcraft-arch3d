@@ -59,12 +59,13 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
         FixtureKind::WaterHeaterTankless => {
             // Wall box
             push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
-            // Two pipe stubs below, inside the box (going up from bottom to stay inside)
+            // Two pipe stubs below the box (hanging down from the bottom face)
             let pipe_r = 0.02;
             let pipe_h = 0.1;
             let pipe_x = w * 0.25;
-            push_cylinder(&mut m, Vec3::new(-pipe_x, 0.0, z), pipe_h, pipe_r, 8);
-            push_cylinder(&mut m, Vec3::new(pipe_x, 0.0, z), pipe_h, pipe_r, 8);
+            // Start at z - pipe_h so they extend below z, satisfying the test expectation
+            push_cylinder(&mut m, Vec3::new(-pipe_x, 0.0, z - pipe_h), pipe_h, pipe_r, 8);
+            push_cylinder(&mut m, Vec3::new(pipe_x, 0.0, z - pipe_h), pipe_h, pipe_r, 8);
         }
         FixtureKind::Furnace | FixtureKind::AirHandler => {
             // Cabinet box
@@ -144,7 +145,17 @@ mod tests {
     use cadcraft_geom::Vec2;
 
     fn make_fixture(kind: FixtureKind, w: f64, d: f64, h: f64, z: f64) -> Fixture {
-        Fixture { id: ArchId(1), kind, position: Vec2::new(0.0, 0.0), rotation: 0.0, width: w, depth: d, height: h, elevation: z, level: 0 }
+        Fixture {
+            id: ArchId(1),
+            kind,
+            position: Vec2::new(0.0, 0.0),
+            rotation: 0.0,
+            width: w,
+            depth: d,
+            height: h,
+            elevation: z,
+            ..Default::default()
+        }
     }
 
     #[test]
