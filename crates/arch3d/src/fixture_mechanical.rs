@@ -20,23 +20,23 @@ fn push_box(m: &mut Mesh, min: Vec3, size: Vec3) {
 
     // 6 faces, 2 triangles each. CCW winding for outward normals.
     // Bottom (z=min)
-    m.push_triangle(v0, v3, v2);
-    m.push_triangle(v0, v2, v1);
+    m.push_tri(v0, v3, v2);
+    m.push_tri(v0, v2, v1);
     // Top (z=max)
-    m.push_triangle(v4, v5, v6);
-    m.push_triangle(v4, v6, v7);
+    m.push_tri(v4, v5, v6);
+    m.push_tri(v4, v6, v7);
     // Front (y=min)
-    m.push_triangle(v0, v1, v5);
-    m.push_triangle(v0, v5, v4);
+    m.push_tri(v0, v1, v5);
+    m.push_tri(v0, v5, v4);
     // Back (y=max)
-    m.push_triangle(v2, v3, v7);
-    m.push_triangle(v2, v7, v6);
+    m.push_tri(v2, v3, v7);
+    m.push_tri(v2, v7, v6);
     // Left (x=min)
-    m.push_triangle(v3, v0, v4);
-    m.push_triangle(v3, v4, v7);
+    m.push_tri(v3, v0, v4);
+    m.push_tri(v3, v4, v7);
     // Right (x=max)
-    m.push_triangle(v1, v2, v6);
-    m.push_triangle(v1, v6, v5);
+    m.push_tri(v1, v2, v6);
+    m.push_tri(v1, v6, v5);
 }
 
 /// Helper to push a cylinder mesh into `m`.
@@ -44,8 +44,8 @@ fn push_cylinder(m: &mut Mesh, center: Vec3, height: f64, radius: f64, segments:
     if segments < 3 {
         return;
     }
-    let z_min = center.z;
-    let z_max = center.z + height;
+    let z_min = center.z.min(center.z + height);
+    let z_max = center.z.max(center.z + height);
 
     // Top and bottom center vertices
     let c_bot = Vec3::new(center.x, center.y, z_min);
@@ -70,10 +70,10 @@ fn push_cylinder(m: &mut Mesh, center: Vec3, height: f64, radius: f64, segments:
         let next = (i + 1) % segments;
 
         // Bottom cap
-        m.push_triangle(c_bot, bot_verts[next], bot_verts[i]);
+        m.push_tri(c_bot, bot_verts[next], bot_verts[i]);
 
         // Top cap
-        m.push_triangle(c_top, top_verts[i], top_verts[next]);
+        m.push_tri(c_top, top_verts[i], top_verts[next]);
 
         // Side quads (2 triangles)
         let b0 = bot_verts[i];
@@ -81,8 +81,8 @@ fn push_cylinder(m: &mut Mesh, center: Vec3, height: f64, radius: f64, segments:
         let t0 = top_verts[i];
         let t1 = top_verts[next];
 
-        m.push_triangle(b0, b1, t1);
-        m.push_triangle(b0, t1, t0);
+        m.push_tri(b0, b1, t1);
+        m.push_tri(b0, t1, t0);
     }
 }
 
