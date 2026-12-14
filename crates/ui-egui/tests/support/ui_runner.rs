@@ -735,7 +735,7 @@ fn keyword(h: &mut App, wanted: &Value, size: [f32; 2]) -> Result<Value, String>
 /// Whether the plan or the 3D view shows `target` (the `see` step). `"in": "plan"` asks the plan;
 /// `"click": true` (3D form) clicks the 3D view at the point the reply gives, once the target is
 /// visible.
-fn see(h: &mut App, target: &Value, step: &Value) -> Value {
+fn see(h: &mut App, target: &Value, step: &Value, render: bool) -> Value {
     let name = target.as_str().map_or_else(|| target.to_string(), str::to_owned);
     if step.get("in").and_then(Value::as_str) == Some("plan") {
         let hidden = |why: &str| failed(format!("{name} is not visible in the plan: {why}"));
@@ -751,7 +751,28 @@ fn see(h: &mut App, target: &Value, step: &Value) -> Value {
         let picked = reply["picked"].as_str().unwrap_or("nothing");
         return hidden(&format!("the click at {} takes {picked}", at.as_deref().unwrap_or("[no point]")));
     }
-    let seen = see_3d(h, target);
+    let mut seen = see_3d(h, target);
+    if seen["ok"] == true && render {
+        // What the pick lands on: the pixel with the scene, and with its meshes not drawn.
+        let ppp = h.ctx.pixels_per_point();
+        let at = point(Some(&seen["reply"]["at"]));
+        let pictures = at.and_then(|at| {
+            let pixel = median_at(&h.render()?, at, ppp);
+            control_call(h, "view3d.blank", json!({"on": true}));
+            h.run_steps(3);
+            let behind = h.render().map(|img| median_at(&img, at, ppp));
+            control_call(h, "view3d.blank", json!({"on": false}));
+            h.run_steps(3);
+            Ok::<_, String>((pixel, behind?))
+        });
+        match pictures {
+            Ok((pixel, behind)) => {
+                seen["reply"]["pixel"] = json!(pixel);
+                seen["reply"]["behind"] = json!(behind);
+            }
+            Err(e) => return failed(format!("{name} cannot be photographed: {e}")),
+        }
+    }
     if seen["ok"] == true && step.get("click").and_then(Value::as_bool) == Some(true) {
         let at = &seen["reply"]["at"];
         let clicked = point(Some(at)).and_then(|p| {
@@ -795,7 +816,64 @@ fn see_3d(h: &mut App, target: &Value) -> Value {
     hidden(&format!("the pick at {} strikes {struck}", at.as_deref().unwrap_or("[no point]")))
 }
 
-fn shot(h: &mut App, name: &str, out: Option<&std::path::Path>, render: bool) -> Result<Value, String> {
+/// 64-bit FNV-1a over the RGB bytes (no alpha) of the block `rect` = `[x0, y0, x1, y1]` (end
+/// exclusive) of `pixels`, RGBA rows `width` pixels wide, row by row. Pixels outside the buffer are
+/// skipped.
+pub fn fnv1a_rgb(pixels: &[u8], width: usize, rect: [usize; 4]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for y in rect[1]..rect[3] {
+        for x in rect[0]..rect[2].min(width) {
+            let at = (y * width + x) * 4;
+            if let Some(rgb) = pixels.get(at..at + 3) {
+                for b in rgb {
+                    hash = (hash ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+                }
+            }
+        }
+    }
+    hash
+}
+
+/// Lets the pointer leave the window and settles three frames, so no hover highlight, tooltip or
+/// cursor is in the picture. Not done while a button is held or when `keep` is set. Answers the
+/// pointer position egui holds afterwards.
+fn prepare_shot(h: &mut App, held: bool, keep: bool) -> Option<[f32; 2]> {
+    if !held && !keep {
+        h.event(Event::PointerGone);
+        h.run_steps(3);
+    }
+    h.ctx.input(|i| i.pointer.latest_pos()).map(|p| [p.x, p.y])
+}
+
+/// The pixel block of a rect `[x, y, w, h]` in points, clipped to the picture and rounded inward.
+fn pixel_rect(v: &Value, ppp: f32, width: usize, height: usize) -> Option<[usize; 4]> {
+    let a = v.as_array()?;
+    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32 * ppp);
+    let (x, y) = (n(0)?, n(1)?);
+    let (x1, y1) = (x + n(2)?, y + n(3)?);
+    let lo = |v: f32, max: usize| (v.ceil().max(0.0) as usize).min(max);
+    let hi = |v: f32, max: usize| (v.floor().max(0.0) as usize).min(max);
+    let r = [lo(x, width), lo(y, height), hi(x1, width), hi(y1, height)];
+    (r[0] < r[2] && r[1] < r[3]).then_some(r)
+}
+
+/// The median (by r+g+b) of the 7x7 pixels round the point `at` (in points) of a picture.
+fn median_at(img: &image::RgbaImage, at: egui::Pos2, ppp: f32) -> [u8; 3] {
+    let (cx, cy) = ((at.x * ppp).round() as i64, (at.y * ppp).round() as i64);
+    let mut px = Vec::with_capacity(49);
+    for y in cy - 3..=cy + 3 {
+        for x in cx - 3..=cx + 3 {
+            if x >= 0 && y >= 0 && (x as u32) < img.width() && (y as u32) < img.height() {
+                let p = img.get_pixel(x as u32, y as u32).0;
+                px.push([p[0], p[1], p[2]]);
+            }
+        }
+    }
+    px.sort_by_key(|p| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]));
+    px.get(px.len() / 2).copied().unwrap_or([0, 0, 0])
+}
+
+fn shot(h: &mut App, step: &Value, name: &str, out: Option<&std::path::Path>, render: bool, held: bool) -> Result<Value, String> {
     if !render {
         return Err("shot needs \"render\": true".into());
     }
@@ -803,9 +881,38 @@ fn shot(h: &mut App, name: &str, out: Option<&std::path::Path>, render: bool) ->
     if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
         return Err(format!("{name:?} is not a plain file name"));
     }
+    let keep = step.get("keepPointer").and_then(Value::as_bool).unwrap_or(false);
+    let pointer = prepare_shot(h, held, keep);
     let img = h.render()?;
     img.save(out.join(name)).map_err(|e| e.to_string())?;
-    Ok(json!({"width": img.width(), "height": img.height()}))
+    let (w, ht) = (img.width() as usize, img.height() as usize);
+    let ppp = h.ctx.pixels_per_point();
+    let inspect = control_call(h, "ui.inspect", json!({}));
+    let seen = &inspect["reply"];
+    let state = control_call(h, "cmdline.state", json!({}));
+    let panel = |v: &Value| pixel_rect(v, ppp, w, ht).map(|r| json!({"rect": r, "digest": format!("{:016x}", fnv1a_rgb(img.as_raw(), w, r))}));
+    Ok(json!({
+        "width": img.width(),
+        "height": img.height(),
+        "pointer": pointer,
+        "prompt": state["reply"]["running"],
+        "history": state["reply"]["history"],
+        "digest": format!("{:016x}", fnv1a_rgb(img.as_raw(), w, [0, 0, w, ht])),
+        "panels": {
+            "canvas": panel(&seen["canvasRect"]),
+            "view3d": panel(&seen["workspaceView"]["view3d"]["pictureRect"]),
+        },
+    }))
+}
+
+/// A `run` step: with `"quiet": true` the command adds no line to the session log, pass or fail.
+fn run_step(h: &mut App, id: &str, params: Value, quiet: bool) -> Value {
+    let before = h.state().session.log.len();
+    let reply = h.state_mut().run(id, params);
+    if quiet {
+        h.state_mut().session.log.truncate(before);
+    }
+    answer(reply)
 }
 
 /// Runs `script`; the `result.json` content: `{"steps": [..], "profile": ..}`. An unreadable
@@ -849,13 +956,13 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                 let params = || map.get("params").cloned().unwrap_or_else(|| json!({}));
                 let text = |k: &str| map.get(k).and_then(Value::as_str).map(str::to_owned);
                 if let Some(id) = text("run") {
-                    answer(h.state_mut().run(&id, params()))
+                    run_step(&mut h, &id, params(), map.get("quiet").and_then(Value::as_bool).unwrap_or(false))
                 } else if let Some(method) = text("control") {
                     control_call(&mut h, &method, params())
                 } else if map.contains_key("inspect") {
                     control_call(&mut h, "ui.inspect", json!({}))
                 } else if let Some(target) = map.get("see") {
-                    see(&mut h, target, step)
+                    see(&mut h, target, step, render)
                 } else if map.contains_key("drag") {
                     answer(drag(&mut h, step, &mut held))
                 } else if map.contains_key("release") {
@@ -884,7 +991,7 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                 } else if let Some(typed) = text("text") {
                     answer(type_text(&mut h, &typed))
                 } else if let Some(name) = text("shot") {
-                    answer(shot(&mut h, &name, out, render))
+                    answer(shot(&mut h, step, &name, out, render, held.is_some()))
                 } else if map.contains_key("restart") {
                     if host == "web" {
                         let stored = if let Some(profile) = map.get("profile") {
@@ -968,4 +1075,45 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
     }
     let profile = workspace_file::to_file_value(&h.state().ui).unwrap_or(Value::Null);
     Ok(json!({"steps": results, "profile": profile}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fnv1a_rgb_of_a_known_block() {
+        // A 3x2 picture; the block is the right two pixels of the second row, alpha ignored.
+        let mut px = vec![0u8; 3 * 2 * 4];
+        for (i, v) in [(4usize, [1u8, 2, 3]), (5, [4, 5, 6])] {
+            px[i * 4..i * 4 + 3].copy_from_slice(&v);
+            px[i * 4 + 3] = 200;
+        }
+        let mut want: u64 = 0xcbf29ce484222325;
+        for b in [1u8, 2, 3, 4, 5, 6] {
+            want = (want ^ u64::from(b)).wrapping_mul(0x100000001b3);
+        }
+        assert_eq!(fnv1a_rgb(&px, 3, [1, 1, 3, 2]), want);
+        px[4 * 4 + 3] = 7;
+        assert_eq!(fnv1a_rgb(&px, 3, [1, 1, 3, 2]), want, "alpha is not hashed");
+        assert_ne!(fnv1a_rgb(&px, 3, [0, 1, 3, 2]), want);
+    }
+
+    #[test]
+    fn shot_reports_no_pointer_after_a_click() {
+        let mut h = build(None, Launch::Drawing, true, [800.0, 600.0], None);
+        click(&mut h, &json!({"click": [400.0, 300.0]})).expect("click");
+        assert!(prepare_shot(&mut h, false, true).is_some(), "keepPointer leaves the pointer where it is");
+        assert!(prepare_shot(&mut h, false, false).is_none(), "the pointer is gone before the picture");
+    }
+
+    #[test]
+    fn quiet_run_adds_no_history_line() {
+        let mut h = build(None, Launch::Drawing, true, [800.0, 600.0], None);
+        let before = h.state().session.log.len();
+        let ok = run_step(&mut h, "line", json!({"points": [[0, 0], [10, 10]]}), true);
+        let bad = run_step(&mut h, "no-such-command", json!({}), true);
+        assert_eq!(h.state().session.log.len(), before);
+        assert_eq!(bad["ok"], false, "a failure is still reported: {ok}");
+    }
 }
