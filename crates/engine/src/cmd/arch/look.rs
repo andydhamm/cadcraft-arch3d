@@ -262,20 +262,28 @@ impl Interactive for LookM {
             }
             Input::Text(t) => {
                 let result = match self.state {
+                    // A refusal at a prompt leaves the tool running (decision 103): the state moves
+                    // to Main only when the look command accepted the answer.
                     LookState::Exposure => {
                         let trimmed = t.trim();
                         if trimmed.eq_ignore_ascii_case("auto") {
-                            let params = json!({"exposure": "auto"});
-                            self.state = LookState::Main;
-                            s.execute("look", &params)
+                            let got = s.execute("look", &json!({"exposure": "auto"}));
+                            if got.is_ok() {
+                                self.state = LookState::Main;
+                            }
+                            got
                         } else {
-                            let ev: f64 = match trimmed.parse() {
-                                Ok(v) => v,
-                                Err(_) => return Ok(Step::Continue),
-                            };
-                            let params = json!({"exposure": {"ev100": ev}});
-                            self.state = LookState::Main;
-                            s.execute("look", &params)
+                            match trimmed.parse::<f64>() {
+                                Ok(ev) if ev.is_finite() => {
+                                    let got = s.execute("look", &json!({"exposure": {"ev100": ev}}));
+                                    if got.is_ok() {
+                                        self.state = LookState::Main;
+                                    }
+                                    got
+                                }
+                                // Empty, text, `inf` or `NaN` is not an EV100: stay at the prompt.
+                                _ => return Ok(Step::Continue),
+                            }
                         }
                     }
                     LookState::NearClip => {
@@ -1505,6 +1513,183 @@ mod tests {
         // Enter valid text
         s.input(Input::Text("0.5".to_string())).unwrap();
         assert_eq!(s.doc().unwrap().arch.look.lens.compression, 0.5);
+    }
+
+    /// The Exposure prompt says which way the EV100 scale runs and offers Auto (the phase-29 fix
+    /// for guide 23's white picture).
+    #[test]
+    fn look_tool_exposure_prompt_names_the_direction_and_the_scale() {
+        let mut s = Session::new();
+        s.start("look").unwrap();
+        assert!(s.current_prompt().unwrap().keywords.iter().any(|k| k.eq_ignore_ascii_case("Exposure")));
+
+        s.input(Input::Keyword("Exposure".to_string())).unwrap();
+        let prompt = s.current_prompt().unwrap();
+        assert!(prompt.message.starts_with("Exposure EV100"), "{}", prompt.message);
+        assert!(prompt.message.contains("higher is darker"), "{}", prompt.message);
+        for hint in ["sun 15", "overcast 12", "dusk 5", "interior 7"] {
+            assert!(prompt.message.contains(hint), "{} lacks {hint}: {}", prompt.message, hint);
+        }
+        assert!(prompt.keywords.iter().any(|k| k.eq_ignore_ascii_case("Auto")), "{:?}", prompt.keywords);
+    }
+
+    /// Auto is the way back from a manual EV100, by keyword or typed, in any case.
+    #[test]
+    fn look_tool_exposure_auto_returns_from_a_manual_value() {
+        let mut s = Session::new();
+        s.start("look").unwrap();
+        s.input(Input::Keyword("Exposure".to_string())).unwrap();
+        s.input(Input::Text("3".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.exposure, ExposureSetting::Manual { ev100: 3.0 });
+
+        s.input(Input::Keyword("Exposure".to_string())).unwrap();
+        s.input(Input::Keyword("Auto".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.exposure, ExposureSetting::Auto);
+
+        s.input(Input::Keyword("Exposure".to_string())).unwrap();
+        s.input(Input::Text(" 4.5 ".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.exposure, ExposureSetting::Manual { ev100: 4.5 });
+
+        s.input(Input::Keyword("Exposure".to_string())).unwrap();
+        s.input(Input::Text("AUTO".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.exposure, ExposureSetting::Auto);
+
+        s.input(Input::Keyword("Exposure".to_string())).unwrap();
+        s.input(Input::Keyword("auto".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.exposure, ExposureSetting::Auto);
+        s.input(Input::Enter).unwrap();
+    }
+
+    /// Hostile, empty, degenerate and out-of-range answers leave the tool at its prompt (decision
+    /// 103) and change nothing.
+    #[test]
+    fn look_tool_exposure_keeps_running_on_a_refusal() {
+        let mut s = Session::new();
+        s.start("look").unwrap();
+        s.input(Input::Keyword("Exposure".to_string())).unwrap();
+        for t in [
+            "",
+            "   ",
+            "\t",
+            "abc",
+            "1,2",
+            "{\"ev100\": 3}",
+            "inf",
+            "-inf",
+            "Infinity",
+            "NaN",
+            "-nan",
+            // `0` is legal inside the EV100 range; a zero-like malformed number must be refused.
+            "0.0.0",
+            "1e30",
+            "1e308",
+            "-11",
+            "25",
+            "24.0001",
+            "-10.0001",
+        ] {
+            s.input(Input::Text(t.to_string())).unwrap();
+            assert_eq!(s.doc().unwrap().arch.look.exposure, ExposureSetting::Auto, "refused {t:?}");
+            // Still at the Exposure prompt, so the legal answer below must apply.
+            assert!(s.current_prompt().unwrap().message.contains("EV100"), "{t:?} left the prompt: {}", s.current_prompt().unwrap().message);
+        }
+        // The edges of the range are legal, and a refusal before them changed nothing.
+        s.input(Input::Text("-10".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.exposure, ExposureSetting::Manual { ev100: -10.0 });
+        s.input(Input::Keyword("Exposure".to_string())).unwrap();
+        s.input(Input::Text("24".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.exposure, ExposureSetting::Manual { ev100: 24.0 });
+        s.input(Input::Enter).unwrap();
+    }
+
+    /// `look {}` answers the look it has, the answer can be fed back through the same keys, and a
+    /// report records no undo of its own.
+    #[test]
+    fn look_report_round_trips_and_records_no_undo() {
+        let mut s = Session::new();
+        s.execute("look", &json!({"technique": "photoreal", "exposure": {"ev100": 7}, "toneMap": "hable", "cutaway": true, "nearClip": 0.5}))
+            .unwrap();
+        let undo_before = s.undo().unwrap();
+
+        let first = s.execute("look", &json!({})).unwrap()["look"].clone();
+        // `undo` answers a `Result`; an `Err` adds no undo either, so both collapse to `None`.
+        let after_report = s.undo().ok().flatten();
+        assert!(
+            after_report.is_none() || after_report.as_deref() == undo_before.as_deref(),
+            "a report must not record undo: before {undo_before:?}, after {after_report:?}"
+        );
+        assert_eq!(first, describe_look(&global_look(&s.doc().unwrap().arch)));
+
+        let replay = json!({
+            "technique": first["technique"],
+            "exposure": first["exposure"],
+            "toneMap": first["toneMap"],
+            "cutaway": first["cutaway"],
+            "nearClip": first["nearClip"],
+            "projection": first["lens"]["projection"],
+            "compression": first["lens"]["compression"],
+            "shift": first["lens"]["shift"],
+            "aperture": first["lens"]["aperture"],
+            "focus": first["lens"]["focus"],
+            "film": first["film"],
+        });
+        let second = s.execute("look", &replay).unwrap()["look"].clone();
+        assert_eq!(second, first);
+
+        for p in [json!({"exposure": {"ev100": 1e308}}), json!({"compression": 1.5}), json!({"technique": "photo"})] {
+            assert!(s.execute("look", &p).is_err(), "should refuse {p}");
+        }
+        assert_eq!(s.execute("look", &json!({})).unwrap()["look"], first);
+    }
+
+    /// Zero is inside the legal EV100 range, so the tool accepts it by typing.
+    #[test]
+    fn look_tool_exposure_accepts_zero_ev100() {
+        let mut s = Session::new();
+        s.start("look").unwrap();
+        s.input(Input::Keyword("Exposure".to_string())).unwrap();
+        s.input(Input::Text("0".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.exposure, ExposureSetting::Manual { ev100: 0.0 });
+        s.input(Input::Enter).unwrap();
+    }
+
+    /// The neutral look answers itself and can be fed back through the same keys.
+    #[test]
+    fn look_report_round_trips_neutral_look() {
+        let mut s = Session::new();
+        let first = s.execute("look", &json!({})).unwrap()["look"].clone();
+        let replay = json!({
+            "technique": first["technique"],
+            "exposure": first["exposure"],
+            "toneMap": first["toneMap"],
+            "sun": first["sun"],
+            "sky": first["sky"],
+            "lightSet": first["lightSet"],
+            "cutaway": first["cutaway"],
+            "clip": first["clip"],
+            "nearClip": first["nearClip"],
+            "projection": first["lens"]["projection"],
+            "compression": first["lens"]["compression"],
+            "shift": first["lens"]["shift"],
+            "aperture": first["lens"]["aperture"],
+            "focus": first["lens"]["focus"],
+            "film": first["film"],
+        });
+        let second = s.execute("look", &replay).unwrap()["look"].clone();
+        assert_eq!(second, first);
+    }
+
+    /// Choosing Auto returns the tool to the Main prompt, so the next choice is another look key.
+    #[test]
+    fn look_tool_exposure_prompt_returns_to_main_after_auto_keyword() {
+        let mut s = Session::new();
+        s.start("look").unwrap();
+        s.input(Input::Keyword("Exposure".to_string())).unwrap();
+        s.input(Input::Keyword("Auto".to_string())).unwrap();
+        let prompt = s.current_prompt().unwrap();
+        assert!(prompt.keywords.iter().any(|k| k.eq_ignore_ascii_case("Technique")));
+        assert!(prompt.keywords.iter().any(|k| k.eq_ignore_ascii_case("Exposure")));
+        s.input(Input::Enter).unwrap();
     }
 }
 
