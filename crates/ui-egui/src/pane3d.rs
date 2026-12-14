@@ -886,9 +886,13 @@ impl Pane3d {
         let pose = [self.orbit.azimuth, self.orbit.elevation, self.orbit.distance];
         if name == OVERVIEW_NAME {
             if let Some((before, at)) = self.before_overview.clone() {
+                // The remembered camera is only worth asking for while the drawing still holds it: a
+                // `camera {"use": ..}` for a deleted camera is refused and would leave the pane on
+                // the overview, so a camera that is gone takes the automatic-fit path instead.
+                let remembered = before.filter(|n| self.saved_cameras.iter().any(|s| s == n));
                 if at == pose && self.full.is_none() {
-                    return match before {
-                        Some(prev) => Some(("camera", serde_json::json!({ "use": prev }))),
+                    match remembered {
+                        Some(prev) => return Some(("camera", serde_json::json!({ "use": prev }))),
                         None => {
                             self.loaded_camera = None;
                             self.before_overview = None;
@@ -899,9 +903,13 @@ impl Pane3d {
                             if let Some(bounds) = self.base.as_ref().map(|b| b.bounds) {
                                 self.auto_fit_scene(bounds);
                             }
-                            Some(("camera", serde_json::json!({ "delete": OVERVIEW_NAME })))
+                            return self
+                                .saved_cameras
+                                .iter()
+                                .any(|s| s == OVERVIEW_NAME)
+                                .then(|| ("camera", serde_json::json!({ "delete": OVERVIEW_NAME })));
                         }
-                    };
+                    }
                 }
             }
         }
@@ -5404,6 +5412,101 @@ mod tests {
         sync_to(&mut pane, &session);
         assert!(pane.loaded_camera.is_none());
         assert!(pane.auto_fit());
+    }
+
+    /// The remembered camera was deleted from the drawing after the overview was loaded: the reset
+    /// must not queue `camera {"use": <gone>}` (which the engine refuses, leaving the picture on the
+    /// overview), it refits instead.
+    #[test]
+    fn reset_after_floor_overview_refits_when_the_previous_camera_was_deleted() {
+        let mut session = house_session();
+        session.execute("camera", &serde_json::json!({ "save": "front", "azimuth": 20, "elevation": 15, "distance": 12 })).expect("save front");
+        let mut pane = Pane3d::new();
+        sync_to(&mut pane, &session);
+        click_floor_overview(&mut pane, &mut session);
+        assert_eq!(pane.before_overview.as_ref().and_then(|(n, _)| n.clone()), Some("front".to_owned()));
+
+        session.execute("camera", &serde_json::json!({ "delete": "front" })).expect("delete the remembered camera");
+        sync_to(&mut pane, &session);
+        assert!(!pane.saved_cameras.iter().any(|s| s == "front"), "the pane no longer lists it");
+
+        let cmd = pane.reset_camera_command().expect("reset queues a command");
+        pane.look_cmds.push(cmd);
+        assert_eq!(apply_look(&mut pane, &mut session), 1, "the queued command runs");
+        sync_to(&mut pane, &session);
+        assert!(pane.loaded_camera.is_none(), "the pane is back on the automatic fit");
+        assert!(pane.auto_fit(), "and auto-fit is on again");
+        assert_eq!(
+            session.execute("arch.inspect", &serde_json::json!({ "what": "cameras" })).expect("inspect")["activeCamera"],
+            serde_json::Value::Null
+        );
+    }
+
+    /// A wheel zoom moves the view, so the view *has* been moved since the overview was loaded and
+    /// the reset is the ordinary `camera.reset` on the overview, whatever the pose it recorded.
+    #[test]
+    fn reset_after_floor_overview_with_a_zoomed_view_resets_the_overview_itself() {
+        let mut session = house_session();
+        session.execute("camera", &serde_json::json!({ "save": "front", "azimuth": 20, "distance": 12 })).expect("save front");
+        let mut pane = Pane3d::new();
+        sync_to(&mut pane, &session);
+        click_floor_overview(&mut pane, &mut session);
+
+        zoom_by_wheel(&mut pane, 1.0);
+        let cmd = pane.reset_camera_command().expect("reset queues a command");
+        assert_eq!(cmd, ("camera.reset", serde_json::json!({ "name": "Floor overview" })), "a moved view resets the overview");
+        pane.look_cmds.push(cmd);
+        assert_eq!(apply_look(&mut pane, &mut session), 1);
+        sync_to(&mut pane, &session);
+        assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("Floor overview"));
+        assert_eq!(session.execute("arch.inspect", &serde_json::json!({ "what": "cameras" })).expect("inspect")["activeCamera"], "Floor overview");
+    }
+
+    /// Walking into the walk-through camera leaves the orbit pose untouched, so the pose check alone
+    /// would return to the remembered camera; the full camera is what decides, not the pose.
+    #[test]
+    fn reset_after_floor_overview_from_a_walkthrough_resets_the_overview_itself() {
+        let mut session = house_session();
+        session.execute("camera", &serde_json::json!({ "save": "front", "azimuth": 20, "distance": 12 })).expect("save front");
+        let mut pane = Pane3d::new();
+        sync_to(&mut pane, &session);
+        click_floor_overview(&mut pane, &mut session);
+
+        pane.walk(1.0, 0.0, WALK_STEP);
+        assert!(pane.full.is_some(), "the pane left the orbit camera");
+        let cmd = pane.reset_camera_command().expect("reset queues a command");
+        assert_eq!(cmd, ("camera.reset", serde_json::json!({ "name": "Floor overview" })), "a walk-through view resets the overview");
+        pane.look_cmds.push(cmd);
+        assert_eq!(apply_look(&mut pane, &mut session), 1);
+        sync_to(&mut pane, &session);
+        assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("Floor overview"));
+    }
+
+    /// The overview clicked twice remembers the camera shown *before* it each time: after visiting
+    /// another saved camera in between, the second overview returns to that one, not to the first.
+    #[test]
+    fn a_second_floor_overview_returns_to_the_camera_shown_before_it() {
+        let mut session = house_session();
+        session.execute("camera", &serde_json::json!({ "save": "front", "azimuth": 20, "distance": 12 })).expect("save front");
+        session.execute("camera", &serde_json::json!({ "save": "side", "azimuth": 200, "distance": 14 })).expect("save side");
+        let mut pane = Pane3d::new();
+        sync_to(&mut pane, &session);
+        click_floor_overview(&mut pane, &mut session);
+        assert_eq!(pane.before_overview.as_ref().and_then(|(n, _)| n.clone()), Some("front".to_owned()));
+
+        session.execute("camera", &serde_json::json!({ "use": "side" })).expect("visit side");
+        sync_to(&mut pane, &session);
+        assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("side"));
+        assert!(pane.before_overview.is_none(), "a camera of its own leaves no overview memory");
+
+        click_floor_overview(&mut pane, &mut session);
+        assert_eq!(pane.before_overview.as_ref().and_then(|(n, _)| n.clone()), Some("side".to_owned()));
+        let cmd = pane.reset_camera_command().expect("reset queues a command");
+        assert_eq!(cmd, ("camera", serde_json::json!({ "use": "side" })));
+        pane.look_cmds.push(cmd);
+        assert_eq!(apply_look(&mut pane, &mut session), 1);
+        sync_to(&mut pane, &session);
+        assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("side"));
     }
 
     #[test]
