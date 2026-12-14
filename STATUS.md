@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 05:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 05:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 19 of 34 segments merged · 4 of 13 acceptance checks**
 
@@ -39,17 +39,17 @@ Updated 2026-12-14 05:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 4 / 13 | 23.8 h so far · expected done Dec 14 14:51–Dec 15 13:16 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 16.9 h so far · expected done Dec 15 22:31–Dec 17 23:16 UTC |
+| 29 | Every picture shows its subject | building | 4 / 13 | 24.0 h so far · expected done Dec 14 15:06–Dec 15 13:31 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 17.1 h so far · expected done Dec 15 22:46–Dec 17 23:32 UTC |
 
 ## Phase 29 segments
 
-19 merged, 13 queued, 1 escalate, 1 working
+19 merged, 13 queued, 2 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p29-raster-opening-materials` | Window glass, frame and grille take their own materials in the raster view | escalate |  |
-| `p29-guide-picture-rules` | Guide test: rules that look at the picture | working | claude-sonnet-b |
+| `p29-raster-opening-materials` | Window glass, frame and grille take their own materials in the raster view | gate | claude-sonnet-a |
+| `p29-guide-picture-rules` | Guide test: rules that look at the picture | gate | claude-sonnet-b |
 
 ## Recent merges
 
@@ -76,14 +76,14 @@ Updated 2026-12-14 05:15 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | idle | 252 |
-| claude-sonnet-b | sonnet | agent | 258 |
-| claude-sonnet-c | sonnet | agent | 181 |
-| claude-sonnet-d | sonnet | idle | 199 |
+| claude-sonnet-a | sonnet | gate | 252 |
+| claude-sonnet-b | sonnet | gate | 258 |
+| claude-sonnet-c | sonnet | gate | 182 |
+| claude-sonnet-d | sonnet | gate | 199 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1837 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | idle | 179 |
-| mai-flash-b | mai-code-1.1-flash | idle | 126 |
+| mai-flash | mai-code-1.1-flash | agent | 179 |
+| mai-flash-b | mai-code-1.1-flash | agent | 126 |
 | mai-flash-esc | mai-code-1.1-flash | gate | 207 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1542 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 978 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 978 |
