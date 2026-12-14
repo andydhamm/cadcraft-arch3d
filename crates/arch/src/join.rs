@@ -2721,4 +2721,71 @@ mod tests {
         assert!(seen.iter().all(|n| !matches!(n, Neighbour::EndToEnd { id, .. } if *id == ArchId(3))), "{seen:?}");
         assert!(seen.iter().any(|n| matches!(n, Neighbour::EndToEnd { id, .. } if *id == ArchId(1))), "{seen:?}");
     }
+
+    #[test]
+    fn classify_fan_ignores_walls_on_other_levels() {
+        let mut model = cadcraft_doc::ArchModel::default();
+        two_levels(&mut model);
+        for i in 0..8 {
+            let angle = (i as f64) * (std::f64::consts::PI / 4.0);
+            let far = Vec2::new(10.0 * angle.cos(), 10.0 * angle.sin());
+            wall(&mut model, i, Vec2::new(0.0, 0.0), far, 1.0);
+        }
+        // A ninth wall shares the point but sits on level 1. It must not push the
+        // same-level fan over MAX_JOIN_FAN.
+        wall(&mut model, 8, Vec2::new(0.0, 0.0), Vec2::new(-10.0, 10.0), 1.0);
+        model.walls[8].base_level = 1;
+
+        let g = WallGraph::build(&model);
+        let nbrs = classify(&model, &g, ArchId(0), End::Start);
+        assert!(!nbrs.iter().any(|n| matches!(n, Neighbour::Fan { .. })), "{nbrs:?}");
+        let ends: Vec<ArchId> = nbrs
+            .iter()
+            .filter_map(|n| match n {
+                Neighbour::EndToEnd { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ends.len(), 7);
+        assert!(ends.contains(&ArchId(1)));
+        assert!(!ends.contains(&ArchId(8)));
+    }
+
+    #[test]
+    fn tee_join_ignores_coincident_walls_on_other_levels() {
+        let mut model = cadcraft_doc::ArchModel::default();
+        two_levels(&mut model);
+        wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(5.0, 0.0), 1.0);
+        wall(&mut model, 1, Vec2::new(5.0, 0.0), Vec2::new(10.0, 0.0), 1.0);
+        wall(&mut model, 2, Vec2::new(5.0, 0.0), Vec2::new(5.0, 5.0), 0.5);
+        wall(&mut model, 3, Vec2::new(0.0, 0.0), Vec2::new(5.0, 0.0), 1.0);
+        wall(&mut model, 4, Vec2::new(5.0, 0.0), Vec2::new(10.0, 0.0), 1.0);
+        model.walls[3].base_level = 1;
+        model.walls[4].base_level = 1;
+
+        let shapes = solve_joins(&model);
+        assert_eq!(shapes.len(), 5);
+        let stem = &shapes[2];
+        assert_eq!(stem.id, ArchId(2));
+        assert!(stem.joins.iter().any(|j| matches!(j, Join::T(End::Start))), "{:?}", stem.joins);
+
+        let b = stem.bounds();
+        assert!((b.min.y - 0.5).abs() < 1e-9, "stem min.y: {}", b.min.y);
+        assert!((b.min.x - 4.75).abs() < 1e-9, "stem min.x: {}", b.min.x);
+        assert!((b.max.x - 5.25).abs() < 1e-9, "stem max.x: {}", b.max.x);
+    }
+
+    #[test]
+    fn share_level_uses_base_level_when_no_levels_are_listed() {
+        let mut model = cadcraft_doc::ArchModel::default();
+        wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), 1.0);
+        wall(&mut model, 1, Vec2::new(2.0, 0.0), Vec2::new(3.0, 0.0), 1.0);
+
+        model.walls[0].base_level = 7;
+        model.walls[1].base_level = 7;
+        assert!(share_level(&model, &model.walls[0], &model.walls[1]));
+
+        model.walls[1].base_level = 8;
+        assert!(!share_level(&model, &model.walls[0], &model.walls[1]));
+    }
 }
