@@ -20,14 +20,12 @@ mod tests {
     #[test]
     fn every_light_fixture_item_has_a_mesh_icon() {
         let mut s = Session::new();
-        let lib = &s.library;
+        let items: Vec<_> = s.library.items().iter().filter(|i| i.kind == ItemKind::LightFixture).collect();
         let mut found = 0;
-        for item in lib.items() {
-            if item.kind == ItemKind::LightFixture {
-                found += 1;
-                let resp = s.execute("library.icon", &json!({"id": item.id.clone()})).expect("library.icon should run for light fixture");
-                assert_eq!(resp["drawn"], "mesh", "light fixture {} should have a mesh icon", item.id);
-            }
+        for item in items {
+            found += 1;
+            let resp = s.execute("library.icon", &json!({"id": item.id.clone()})).expect("library.icon should run for light fixture");
+            assert_eq!(resp["drawn"], "mesh", "light fixture {} should have a mesh icon", item.id);
         }
         assert!(found > 0, "sample set should have at least one light fixture item");
     }
@@ -35,32 +33,31 @@ mod tests {
     #[test]
     fn group_icon_shows_its_objects() {
         let mut s = Session::new();
-        let lib = &s.library;
-        let group = lib.items().iter().find(|i| i.kind == ItemKind::Group).expect("sample set should have a group item");
-        let resp = s.execute("library.icon", &json!({"id": group.id.clone()})).expect("library.icon should run for group");
-        assert_eq!(resp["drawn"], "mesh", "group {} should have a mesh icon showing its objects", group.id);
+        let group = s.library.items().iter().find(|i| i.kind == ItemKind::Group).expect("sample set should have a group item");
+        let group_id = group.id.clone();
+        let resp = s.execute("library.icon", &json!({"id": group_id})).expect("library.icon should run for group");
+        assert_eq!(resp["drawn"], "mesh", "group should have a mesh icon showing its objects");
     }
 
     #[test]
     fn copy_icon_follows_its_source() {
         let mut s = Session::new();
-        let lib = &s.library;
-        let copy = lib.items().iter().find(|i| i.of.is_some()).expect("sample set should have a copy item");
-        let resp = s.execute("library.icon", &json!({"id": copy.id.clone()})).expect("library.icon should run for copy");
-        assert_eq!(resp["drawn"], "mesh", "copy {} should have a mesh icon following its source", copy.id);
+        let copy = s.library.items().iter().find(|i| i.of.is_some()).expect("sample set should have a copy item");
+        let copy_id = copy.id.clone();
+        let resp = s.execute("library.icon", &json!({"id": copy_id})).expect("library.icon should run for copy");
+        assert_eq!(resp["drawn"], "mesh", "copy should have a mesh icon following its source");
     }
 
     #[test]
     fn lights_and_groups_icons_are_not_the_placeholder() {
         let mut s = Session::new();
-        let lib = &s.library;
+        let items: Vec<_> = s.library.items().iter().filter(|i| i.kind == ItemKind::LightFixture || i.kind == ItemKind::Group).collect();
         let mut checked = 0;
-        for item in lib.items() {
-            if item.kind == ItemKind::LightFixture || item.kind == ItemKind::Group {
-                checked += 1;
-                let resp = s.execute("library.icon", &json!({"id": item.id.clone()})).expect("library.icon should run");
-                assert_eq!(resp["drawn"], "mesh", "{} {} should not use the placeholder disc", item.kind, item.id);
-            }
+        for item in items {
+            checked += 1;
+            let item_id = item.id.clone();
+            let resp = s.execute("library.icon", &json!({"id": item_id})).expect("library.icon should run");
+            assert_eq!(resp["drawn"], "mesh", "{:?} should not use the placeholder disc", item.kind);
         }
         assert!(checked > 0, "sample set should have light fixtures or groups");
     }
