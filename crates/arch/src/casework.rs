@@ -623,6 +623,39 @@ mod tests {
     }
 
     #[test]
+    fn every_fixture_kind_has_key_defaults_layer_and_code() {
+        assert_eq!(FixtureKind::ALL.len(), 23);
+        let mut codes = std::collections::HashSet::new();
+        for k in FixtureKind::ALL {
+            assert_eq!(FixtureKind::parse(k.key()), Some(k));
+            let d = fixture_defaults(k);
+            assert!(d.width > 0.0 && d.depth > 0.0 && d.height > 0.0, "{} has a size", k.key());
+            assert!(!k.layer().is_empty());
+            assert!(!k.symbol_code().is_empty());
+            assert!(codes.insert(k.symbol_code()), "{} code is distinct", k.key());
+        }
+    }
+
+    #[test]
+    fn old_fixture_kinds_keep_their_sizes_and_layers() {
+        let want = [
+            (FixtureKind::Sink, 0.8, 0.55, 0.02, 0.914, "P-FLOR-FIXT"),
+            (FixtureKind::Lavatory, 0.5, 0.45, 0.85, 0.0, "P-FLOR-FIXT"),
+            (FixtureKind::Toilet, 0.45, 0.7, 0.76, 0.0, "P-FLOR-FIXT"),
+            (FixtureKind::Bathtub, 1.52, 0.76, 0.51, 0.0, "P-FLOR-FIXT"),
+            (FixtureKind::Shower, 0.9, 0.9, 0.05, 0.0, "P-FLOR-FIXT"),
+            (FixtureKind::Range, 0.76, 0.65, 0.914, 0.0, "A-FLOR-APPL"),
+            (FixtureKind::Refrigerator, 0.76, 0.76, 1.78, 0.0, "A-FLOR-APPL"),
+            (FixtureKind::Dishwasher, 0.6, 0.6, 0.876, 0.0, "A-FLOR-APPL"),
+        ];
+        for (k, w, d, h, e, layer) in want {
+            let f = fixture_defaults(k);
+            assert!((f.width - w).abs() < 1e-9 && (f.depth - d).abs() < 1e-9 && (f.height - h).abs() < 1e-9 && (f.elevation - e).abs() < 1e-9);
+            assert_eq!(k.layer(), layer);
+        }
+    }
+
+    #[test]
     fn mechanical_defaults_match_the_table() {
         let wh = fixture_defaults(FixtureKind::WaterHeater);
         assert!((wh.width - 0.56).abs() < 1e-9 && (wh.depth - 0.56).abs() < 1e-9 && (wh.height - 1.50).abs() < 1e-9 && wh.elevation.abs() < 1e-9);
