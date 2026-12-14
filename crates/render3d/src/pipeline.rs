@@ -1684,17 +1684,20 @@ mod tests {
             assert_eq!(material_albedo(name), [0.10, 0.16, 0.22], "{name}");
             assert_eq!(material_pbr(name), material_pbr("window-glass"), "{name}");
         }
-        for name in ["window-frame", "door-frame", "WINDOW-FRAME", "door-FRAME"] {
+        for name in ["window-frame", "WINDOW-FRAME", "window-FRAME"] {
             assert_eq!(material_albedo(name), [0.93, 0.93, 0.91], "{name}");
         }
         // A part with a suffix is still that part.
         assert_eq!(material_albedo("window-grille-top"), material_albedo("window-grille"));
-        assert_eq!(material_albedo("door-sill-left"), material_albedo("window-sill"));
-        assert_eq!(material_albedo("door-casing"), material_albedo("window-casing"));
-        // The window and the door share one set of part rows.
-        for part in ["glass", "frame", "casing", "grille", "sill"] {
-            assert_eq!(material_albedo(&format!("window-{part}")), material_albedo(&format!("door-{part}")), "{part}");
+        // The whole name is matched first, so `door` — a row of the main table — answers for every
+        // `door-…` name while `window-…` has no whole-name row and falls to the part table.
+        for name in ["door-frame", "door-casing", "door-grille", "door-sill", "door-glass", "door-grille-top"] {
+            assert_eq!(material_albedo(name), material_albedo("door"), "{name}");
         }
+        for part in ["frame", "casing", "grille", "sill"] {
+            assert_eq!(material_albedo(&format!("window-{part}")), [0.93, 0.93, 0.91], "{part}");
+        }
+        assert_eq!(material_albedo("window-glass"), [0.10, 0.16, 0.22]);
         // Degenerate names: a bare prefix is no part at all, so the neutral fallback answers.
         assert_eq!(material_albedo(""), [0.75, 0.75, 0.75]);
         assert_eq!(material_albedo("window-"), [0.75, 0.75, 0.75]);
@@ -1806,5 +1809,99 @@ mod tests {
         let d = material_draw(&scene, &layers, "window-glass");
         assert_eq!((d.albedo, d.metallic, d.roughness, d.alpha), ([0.2, 0.9, 0.4], 0.0, 0.2, 1.0));
         assert_eq!(material_draw(&scene, &layers, "window-grille").albedo, material_albedo("window-grille"));
+    }
+
+    /// The spec's lookup order, pinned: the whole lower-cased name is matched first, so a name that
+    /// already carries a row of the main table keeps it, and only then does the rest of an opening's
+    /// name fall to the part table. `door` is a main row, `window` is not.
+    #[test]
+    fn opening_part_precedence_keeps_the_whole_name_row() {
+        for part in ["glass", "frame", "casing", "grille", "sill", "leaf", "anything"] {
+            assert_eq!(material_albedo(&format!("door-{part}")), [0.50, 0.35, 0.22], "door-{part}");
+        }
+        // `window-…` matches no main row, so the part answers.
+        assert_eq!(material_albedo("window-glass"), [0.10, 0.16, 0.22]);
+        for part in ["frame", "casing", "grille", "sill", "leaf", "anything"] {
+            assert_eq!(material_albedo(&format!("window-{part}")), [0.75, 0.75, 0.75], "window-{part}");
+        }
+        // A part named like a main row is a different answer inside the opening: the opening's own
+        // glass is dark, while the whole name `glass` keeps its own row.
+        assert_ne!(material_albedo("window-glass"), material_albedo("glass"));
+        // No prefix is stripped from a name that does not start with `window-` or `door-`, so a
+        // painted material of a window is never read as one of its parts.
+        assert_eq!(material_albedo("paint:window-glass"), [0.75, 0.75, 0.75]);
+        assert_eq!(material_albedo("paint:door-sill"), [0.75, 0.75, 0.75]);
+    }
+
+    /// The two lookups round-trip: [`material_pbr`] takes its albedo from [`material_albedo`] for
+    /// every opening part name, and every answer is finite and inside the uniform's own ranges.
+    #[test]
+    fn opening_part_materials_agree_between_albedo_and_pbr() {
+        let names = [
+            "window-glass",
+            "window-frame",
+            "window-casing",
+            "window-grille",
+            "window-sill",
+            "door-glass",
+            "door-frame",
+            "door-casing",
+            "door-grille",
+            "door-sill",
+        ];
+        for name in names {
+            let (albedo, metallic, roughness, alpha) = material_pbr(name);
+            assert_eq!(albedo, material_albedo(name), "{name}");
+            assert_eq!(metallic, 0.0, "{name}");
+            for c in albedo {
+                assert!(c.is_finite() && (0.0..=1.0).contains(&c), "{name}: albedo {albedo:?}");
+            }
+            assert!(roughness.is_finite() && (0.0..=1.0).contains(&roughness), "{name}: roughness {roughness}");
+            assert!(alpha.is_finite() && (0.0..=1.0).contains(&alpha), "{name}: alpha {alpha}");
+            assert_eq!(Draw { alpha, ..Default::default() }.is_blended(), alpha < 1.0, "{name}");
+        }
+        // Only the glass parts blend, and the trim parts keep their own roughness rows.
+        for name in ["window-glass", "door-glass"] {
+            assert_eq!(material_pbr(name).2, 0.05, "{name}");
+            assert_eq!(material_pbr(name).3, OPENING_GLASS_ALPHA, "{name}");
+        }
+        for name in ["window-frame", "window-sill", "door-frame", "door-sill"] {
+            assert_eq!(material_pbr(name).2, 0.6, "{name}");
+            assert_eq!(material_pbr(name).3, 1.0, "{name}");
+        }
+        // Every window part is a distinct look from the wall it is set in.
+        assert_ne!(material_albedo("window-frame"), material_albedo("wall"));
+        assert_ne!(material_albedo("window-grille"), material_albedo("window-frame"));
+    }
+
+    /// The path `render` takes for a door: one draw per part, in scene order, each with the table's
+    /// answer for its material; only the glass one routes to the blended pipeline.
+    #[test]
+    fn upload_gives_door_parts_their_table_answer() {
+        let mut scene = Scene3d::default();
+        for material in ["door-glass", "door-frame", "door-grille", "door-leaf"] {
+            let mut mesh = Mesh::new(material, ArchId(1));
+            mesh.positions = vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
+            mesh.normals = vec![[0.0, 0.0, 1.0]; 3];
+            mesh.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+            mesh.indices = vec![0, 1, 2];
+            scene.meshes.push(mesh);
+        }
+        let Some((device, _queue)) = crate::gputest::shared_device() else { return };
+
+        let meshes = upload(&device, &scene);
+        assert_eq!(meshes.draws.len(), 4, "one draw per mesh, in scene order");
+        for (i, name) in ["door-glass", "door-frame", "door-grille", "door-leaf"].iter().enumerate() {
+            assert_eq!(meshes.draws[i].albedo, material_albedo(name), "{name}");
+        }
+        // The glass part takes the part table's glass; the other three keep the whole name's row.
+        assert_eq!(meshes.draws[0].albedo, [0.10, 0.16, 0.22], "the door glass is the glass part row");
+        assert_eq!(meshes.draws[1].albedo, material_albedo("door"), "the whole name keeps the door row");
+        assert_eq!(meshes.draws[2].albedo, material_albedo("door"), "the whole name keeps the door row");
+        assert_eq!(meshes.draws[3].albedo, material_albedo("door"), "the whole name keeps the door row");
+        assert!(meshes.draws[0].is_blended(), "the glass draws in the blended pipeline");
+        for (i, draw) in meshes.draws[1..].iter().enumerate() {
+            assert!(!draw.is_blended(), "draw {}", i + 1);
+        }
     }
 }
