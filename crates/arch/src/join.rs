@@ -263,6 +263,16 @@ fn t_join(w: &Wall, end: End, raw: (Vec2, Vec2), host: &Wall) -> EndPlan {
     EndPlan { left, right, join: Some(Join::T(end)) }
 }
 
+/// Do two walls share a level (some level of the model is spanned by both)? Walls
+/// on different levels never join. Walls with the same base level always share it,
+/// even when the model lists no such level.
+pub fn share_level(model: &cadcraft_doc::ArchModel, a: &Wall, b: &Wall) -> bool {
+    if a.base_level == b.base_level {
+        return true;
+    }
+    model.levels.iter().any(|l| a.spans_level(l, &model.levels) && b.spans_level(l, &model.levels))
+}
+
 /// A neighbour wall relevant to a join at one end.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Neighbour {
@@ -301,11 +311,17 @@ fn classify(model: &cadcraft_doc::ArchModel, g: &WallGraph, id: ArchId, end: End
 
     // Check cluster for EndToEnd, Collinear, and Fan
     if let Some(cluster_idx) = g.cluster_of(id, end) {
-        let cluster = g.cluster(cluster_idx);
+        // Only ends of walls that share a level with this wall take part (a wall
+        // spanning two levels bridges clusters of walls that never meet).
+        let cluster: Vec<&(ArchId, End)> = g
+            .cluster(cluster_idx)
+            .iter()
+            .filter(|(nid, _)| *nid == id || model.walls.iter().find(|x| x.id == *nid).is_some_and(|nw| share_level(model, w, nw)))
+            .collect();
         if cluster.len() > MAX_JOIN_FAN {
             return vec![Neighbour::Fan { count: cluster.len() }];
         }
-        for (nid, nend) in cluster {
+        for (nid, nend) in cluster.into_iter() {
             if *nid == id {
                 continue;
             }
@@ -345,6 +361,7 @@ fn classify(model: &cadcraft_doc::ArchModel, g: &WallGraph, id: ArchId, end: End
         .walls
         .iter()
         .filter(|nw| nw.id != id)
+        .filter(|nw| share_level(model, w, nw))
         .filter(|nw| centreline_box_overlaps(w, nw, w.thickness.max(0.0) + nw.thickness.max(0.0) + ENDPOINT_TOL))
         .collect();
 
@@ -2640,5 +2657,68 @@ mod tests {
         // Wall 1 start and Wall 0 end should be unchanged.
         assert_eq!(model.walls[1].start, Vec2::new(10.0, 0.0));
         assert_eq!(model.walls[0].end, Vec2::new(10.0, 0.0));
+    }
+
+    fn two_levels(model: &mut cadcraft_doc::ArchModel) {
+        model.levels = vec![
+            cadcraft_doc::Level { index: 0, elevation: 0.0, ceiling_height: 3.0, ..Default::default() },
+            cadcraft_doc::Level { index: 1, elevation: 3.0, ceiling_height: 3.0, ..Default::default() },
+        ];
+    }
+
+    /// Four walls round a 10 x 10 square on `level`, ids from `first`.
+    fn square_on(model: &mut cadcraft_doc::ArchModel, first: u32, level: u32) {
+        let c = [Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0), Vec2::new(0.0, 10.0)];
+        for i in 0..4 {
+            make_wall(model, first + i as u32, c[i], c[(i + 1) % 4]);
+            if let Some(w) = model.walls.last_mut() {
+                w.base_level = level;
+            }
+        }
+    }
+
+    fn joins_of(shapes: &[WallShape], id: u32) -> Vec<Join> {
+        shapes.iter().find(|s| s.id == ArchId(id)).map(|s| s.joins.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn walls_on_other_levels_do_not_join() {
+        let mut model = cadcraft_doc::ArchModel::default();
+        two_levels(&mut model);
+        square_on(&mut model, 1, 0);
+        let before = solve_joins(&model);
+        let ground: Vec<Vec<Join>> = (1..=4).map(|i| joins_of(&before, i)).collect();
+        assert!(ground.iter().all(|j| j.iter().all(|j| matches!(j, Join::L(_)))), "{ground:?}");
+
+        square_on(&mut model, 5, 1);
+        let after = solve_joins(&model);
+        for i in 1..=4u32 {
+            assert_eq!(joins_of(&after, i), ground[(i - 1) as usize], "level 0 wall {i}");
+            assert_eq!(joins_of(&after, i + 4), ground[(i - 1) as usize], "level 1 wall {}", i + 4);
+        }
+        let g = WallGraph::build(&model);
+        assert_eq!(g.neighbours(ArchId(1), End::Start).len(), 1);
+    }
+
+    #[test]
+    fn a_two_storey_wall_joins_walls_of_both_levels() {
+        let mut model = cadcraft_doc::ArchModel::default();
+        two_levels(&mut model);
+        // Wall 1 spans both levels; wall 2 is on level 0, wall 3 on level 1, all meeting at (10,0).
+        make_wall(&mut model, 1, Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0));
+        model.walls[0].top_level = Some(1);
+        make_wall(&mut model, 2, Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0));
+        make_wall(&mut model, 3, Vec2::new(10.0, 0.0), Vec2::new(10.0, -10.0));
+        model.walls[2].base_level = 1;
+        assert!(share_level(&model, &model.walls[0], &model.walls[1]));
+        assert!(share_level(&model, &model.walls[0], &model.walls[2]));
+        assert!(!share_level(&model, &model.walls[1], &model.walls[2]));
+        let g = WallGraph::build(&model);
+        let n: Vec<ArchId> = g.neighbours(ArchId(1), End::End).into_iter().map(|(i, _)| i).collect();
+        assert_eq!(n, vec![ArchId(2), ArchId(3)]);
+        // A wall on only one level does not see the other level's wall through the spanning wall.
+        let seen = classify(&model, &g, ArchId(2), End::Start);
+        assert!(seen.iter().all(|n| !matches!(n, Neighbour::EndToEnd { id, .. } if *id == ArchId(3))), "{seen:?}");
+        assert!(seen.iter().any(|n| matches!(n, Neighbour::EndToEnd { id, .. } if *id == ArchId(1))), "{seen:?}");
     }
 }
