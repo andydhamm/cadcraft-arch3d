@@ -5400,7 +5400,7 @@ mod tests {
         let mut pane = Pane3d::new();
         assert!(pane.sync(1, Some(&arch)));
         assert!(pane.saved_cameras.iter().any(|s| s == OVERVIEW_NAME));
-        let h = egui_kittest::Harness::builder()
+        let mut h = egui_kittest::Harness::builder()
             .with_size(egui::vec2(510.0, 900.0))
             .with_accessibility_check(false)
             .build_ui_state(|ui, pane: &mut Pane3d| draw(ui, pane), pane);
@@ -5421,7 +5421,7 @@ mod tests {
         let mut pane = Pane3d::new();
         assert!(pane.sync(1, Some(&house())));
         assert!(!pane.saved_cameras.iter().any(|s| s == OVERVIEW_NAME));
-        let h = egui_kittest::Harness::builder()
+        let mut h = egui_kittest::Harness::builder()
             .with_size(egui::vec2(510.0, 900.0))
             .with_accessibility_check(false)
             .build_ui_state(|ui, pane: &mut Pane3d| draw(ui, pane), pane);
