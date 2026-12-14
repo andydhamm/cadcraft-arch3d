@@ -160,8 +160,7 @@ impl UserLibrary {
     /// The file names in the folder, sorted, so a test can read what a run left there.
     fn entries(&self) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(&self.0)
-            .map(|d| d.filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()))
-            .transpose()
+            .map(|d| d.filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
             .unwrap_or_default();
         names.sort();
         names
@@ -1385,6 +1384,65 @@ mod tests {
             assert_eq!(r["steps"][1]["ok"], true, "the copy works: {}", r["steps"][1]);
             assert_eq!(user_items(&r["steps"][2]), Ok(1), "and sees exactly its own copy");
         }
+    }
+
+    #[test]
+    fn a_refused_script_header_never_touches_the_runs_folder() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let refused = run_script_in(&json!({"launch": "nonesuch", "steps": []}), None, &lib);
+        assert!(refused.is_err(), "a launch the driver cannot use is refused");
+        assert_eq!(lib.entries(), Vec::<String>::new(), "the refused run left the folder as it found it");
+        drop(lib);
+    }
+
+    #[test]
+    fn a_copy_lands_in_the_runs_own_folder_and_nowhere_else() {
+        let item = stock_item();
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let before = lib.entries();
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": item}},
+            {"run": "library", "params": {}},
+        ]});
+        let r = run_script_in(&script, None, &lib).expect("run");
+        assert_eq!(r["steps"][0]["ok"], true, "the copy works: {}", r["steps"][0]);
+        assert_eq!(user_items(&r["steps"][1]), Ok(1), "the run sees exactly its own copy");
+        let entries = lib.entries();
+        assert_eq!(entries.len(), before.len() + 1, "one file in the run's folder: {entries:?}");
+        for name in &entries {
+            assert!(lib.path().join(name).exists(), "{name} is a file of the run's own folder");
+        }
+        drop(lib);
+    }
+
+    #[test]
+    fn the_runs_folder_is_the_same_across_restarts_and_gone_at_the_end() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        let item = stock_item();
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": item}},
+            {"restart": true},
+            {"run": "library", "params": {}},
+        ]});
+        let r = run_script_in(&script, None, &lib).expect("run");
+        assert_eq!(r["steps"][1]["ok"], true, "the restart runs: {}", r["steps"][1]);
+        assert_eq!(user_items(&r["steps"][2]), Ok(1), "the restart reads the same folder");
+        assert_eq!(lib.path(), path.as_path(), "every launch of the run is handed the same folder");
+        drop(lib);
+        assert!(!path.exists(), "the folder is gone when the run ends");
+    }
+
+    #[test]
+    fn a_runs_folder_entries_are_listed_sorted_and_without_duplicates() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        for name in ["z.json", "a.json", "m.json"] {
+            std::fs::write(lib.path().join(name), b"{}").expect("write");
+        }
+        assert_eq!(lib.entries(), vec!["a.json".to_string(), "m.json".to_string(), "z.json".to_string()]);
+        std::fs::create_dir(lib.path().join("sub")).expect("a subfolder");
+        assert_eq!(lib.entries().len(), 4, "a subfolder is listed once, beside the files");
+        drop(lib);
     }
 
     #[test]
