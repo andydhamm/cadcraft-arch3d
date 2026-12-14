@@ -5376,10 +5376,16 @@ mod tests {
         pane.sync_doc(st.uid, st.doc.arch_revision, Some(&st.doc.arch));
     }
 
-    /// Queue Floor overview as the button does, run it and let the pane load it.
+    /// Queue Floor overview as the button does, run it and let the pane load it. The button saves
+    /// the camera the first time and switches to it afterwards: `camera {save: ..}` is refused for
+    /// a name the drawing already holds, so a repeated click queues `camera {use: ..}`.
     fn click_floor_overview(pane: &mut Pane3d, session: &mut Session) {
-        pane.look_cmds
-            .push(("camera", serde_json::json!({ "save": "Floor overview", "kind": "overview", "level": 0, "lowerLevels": true, "cutaway": true })));
+        let cmd = if pane.saved_cameras.iter().any(|s| s == OVERVIEW_NAME) {
+            ("camera", serde_json::json!({ "use": OVERVIEW_NAME }))
+        } else {
+            ("camera", serde_json::json!({ "save": OVERVIEW_NAME, "kind": "overview", "level": 0, "lowerLevels": true, "cutaway": true }))
+        };
+        pane.look_cmds.push(cmd);
         assert_eq!(apply_look(pane, session), 1);
         sync_to(pane, session);
     }
@@ -7535,5 +7541,78 @@ mod tests {
         h.get_by_label("Beta").click();
         h.run();
         assert_eq!(h.state().look_cmds, before_cmds, "selecting the active (last-saved) camera queues no command");
+    }
+
+    /// Repeated Floor overview clicks add no cameras: the drawing holds exactly one camera of that
+    /// name and it stays the active one, so the second click is the switch the button queues.
+    #[test]
+    fn repeated_floor_overview_clicks_keep_one_overview_camera() {
+        let mut session = house_session();
+        let mut pane = Pane3d::new();
+        sync_to(&mut pane, &session);
+        click_floor_overview(&mut pane, &mut session);
+        click_floor_overview(&mut pane, &mut session);
+        let doc = session.doc().expect("doc");
+        let overviews = doc.arch.cameras.iter().filter(|c| c.name == OVERVIEW_NAME).count();
+        assert_eq!(overviews, 1, "one Floor overview camera: {:?}", doc.arch.cameras.iter().map(|c| &c.name).collect::<Vec<_>>());
+        assert_eq!(doc.arch.active_camera.as_deref(), Some(OVERVIEW_NAME));
+        assert!(pane.saved_cameras.iter().filter(|s| *s == OVERVIEW_NAME).count() <= 1, "{:?}", pane.saved_cameras);
+    }
+
+    /// Reset camera returns to the remembered camera *whole*: its own target and field of view come
+    /// back with its pose, not the overview's.
+    #[test]
+    fn reset_after_floor_overview_restores_the_remembered_cameras_target_and_fov() {
+        let mut session = house_session();
+        session.execute("camera", &serde_json::json!({ "save": "front", "azimuth": 20, "elevation": 15, "distance": 12 })).expect("save front");
+        {
+            let doc = session.doc_mut().expect("doc");
+            let cam = doc.arch.camera_by_name_mut("front").expect("front");
+            cam.target = Some([5.0, 4.0, 1.0]);
+            cam.fov_deg = Some(70.0);
+        }
+        let mut pane = Pane3d::new();
+        sync_to(&mut pane, &session);
+        assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("front"));
+        click_floor_overview(&mut pane, &mut session);
+        assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some(OVERVIEW_NAME));
+        let cmd = pane.reset_camera_command().expect("reset queues a command");
+        assert_eq!(cmd, ("camera", serde_json::json!({ "use": "front" })));
+        pane.look_cmds.push(cmd);
+        assert_eq!(apply_look(&mut pane, &mut session), 1);
+        sync_to(&mut pane, &session);
+        assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("front"));
+        let orbit = match pane.camera() {
+            cadcraft_render3d::Camera::Orbit(o) => o,
+            other => panic!("the remembered camera is an orbit, got {other:?}"),
+        };
+        assert!(
+            (orbit.target.x - 5.0).abs() < 1e-9 && (orbit.target.y - 4.0).abs() < 1e-9 && (orbit.target.z - 1.0).abs() < 1e-9,
+            "{:?}",
+            orbit.target
+        );
+        assert!((orbit.fov_deg - 70.0).abs() < 1e-9, "fov {} vs 70", orbit.fov_deg);
+    }
+
+    /// Degenerate case: a drawing with no model at all. The overview still loads, and the reset
+    /// goes back to the automatic fit over an empty scene without overflowing.
+    #[test]
+    fn reset_after_floor_overview_on_an_empty_model_refits_finite() {
+        let mut session = Session::new();
+        let mut pane = Pane3d::new();
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        sync_to(&mut pane, &session);
+        assert!(!pane.has_content, "an empty drawing builds no content");
+        click_floor_overview(&mut pane, &mut session);
+        assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some(OVERVIEW_NAME));
+        let cmd = pane.reset_camera_command().expect("reset queues a command");
+        pane.look_cmds.push(cmd);
+        assert_eq!(apply_look(&mut pane, &mut session), 1);
+        sync_to(&mut pane, &session);
+        assert!(pane.loaded_camera.is_none(), "the pane is back on the automatic fit");
+        assert!(pane.auto_fit());
+        assert!(pane.orbit.distance.is_finite(), "distance {:?} over an empty scene", pane.orbit.distance);
+        assert!(pane.orbit.distance >= cadcraft_render3d::camera::MIN_DISTANCE);
+        assert!(pane.orbit.target.is_finite(), "{:?}", pane.orbit_target);
     }
 }
