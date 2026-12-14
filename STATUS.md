@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 07:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 07:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 19 of 35 segments merged · 5 of 13 acceptance checks**
 
@@ -39,8 +39,8 @@ Updated 2026-12-14 07:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 5 / 13 | 25.8 h so far · expected done Dec 14 17:29–Dec 15 16:16 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 18.9 h so far · expected done Dec 16 05:07–Dec 18 11:17 UTC |
+| 29 | Every picture shows its subject | building | 5 / 13 | 26.1 h so far · expected done Dec 14 17:44–Dec 15 16:31 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 19.1 h so far · expected done Dec 16 05:22–Dec 18 11:32 UTC |
 
 ## Phase 29 segments
 
@@ -83,7 +83,7 @@ Updated 2026-12-14 07:15 UTC. This page and the card in the README are regenerat
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1837 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 179 |
-| mai-flash-b | mai-code-1.1-flash | gate | 127 |
+| mai-flash-b | mai-code-1.1-flash | agent | 128 |
 | mai-flash-esc | mai-code-1.1-flash | gate | 207 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1543 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 980 |
