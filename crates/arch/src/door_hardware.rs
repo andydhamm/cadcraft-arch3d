@@ -4,8 +4,8 @@
 //! from the opening and wall data. The geometry matches what `arch3d::openings` uses to build
 //! the leaf, so the hardware sits on the leaf surface.
 
-use cadcraft_doc::arch::OpeningKind;
-use cadcraft_doc::arch::hardware::{DoorFunction, DoorHandle, Hardware, HingeSide};
+use cadcraft_doc::arch::hardware::{DoorFunction, DoorHandle};
+use cadcraft_doc::arch::{Hardware, HingeSide, OpeningKind};
 use cadcraft_doc::{Opening, Wall};
 use cadcraft_geom::{Vec2, Vec3};
 
@@ -134,8 +134,8 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
     let handle_kind = hw.handle;
     let has_handle = !matches!(handle_kind, DoorHandle::None);
 
-    // Rose: r 0.03, 0.006 across, on each face.
-    if matches!(handle_kind, DoorHandle::Rose | DoorHandle::Grip | DoorHandle::Handleset) {
+    // Rose: r 0.03, 0.006 across, on each face (for any handle kind).
+    if has_handle {
         let half_rose = [0.03, 0.006, 0.03];
         for &face in &faces {
             boxes.push(HardwareBox {
@@ -147,21 +147,46 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
         }
     }
 
-    // Grip: knob (0.05 cube) or lever (0.11 x 0.02 x 0.02).
+    // Grip: knob = a 0.05 cube on each face; lever = a bar 0.11 along x 0.02 x 0.02 on each
+    // face; handleset = a plate on the outside face plus a lever on the inside face.
     if has_handle {
-        let (half_grip, grip_off) = match handle_kind {
-            DoorHandle::Grip => ([0.025, 0.025, 0.025], 0.05),
-            DoorHandle::Handleset => ([0.055, 0.01, 0.01], 0.04),
-            _ => ([0.025, 0.025, 0.025], 0.05),
-        };
-        let _ = grip_off;
-        for &face in &faces {
-            boxes.push(HardwareBox {
-                centre: Vec3::new(handle_pos_x + across.x * face, handle_pos_y + across.y * face, handle_z),
-                half: half_grip,
-                along: dir,
-                kind: HardwarePart::Grip,
-            });
+        match handle_kind {
+            DoorHandle::Knob => {
+                for &face in &faces {
+                    boxes.push(HardwareBox {
+                        centre: Vec3::new(handle_pos_x + across.x * face, handle_pos_y + across.y * face, handle_z),
+                        half: [0.025, 0.025, 0.025],
+                        along: dir,
+                        kind: HardwarePart::Grip,
+                    });
+                }
+            }
+            DoorHandle::Lever => {
+                for &face in &faces {
+                    boxes.push(HardwareBox {
+                        centre: Vec3::new(handle_pos_x + across.x * face, handle_pos_y + across.y * face, handle_z),
+                        half: [0.055, 0.01, 0.01],
+                        along: dir,
+                        kind: HardwarePart::Grip,
+                    });
+                }
+            }
+            DoorHandle::Handleset => {
+                // Plate on the outside face (first face), lever inside (second face).
+                boxes.push(HardwareBox {
+                    centre: Vec3::new(handle_pos_x + across.x * faces[0], handle_pos_y + across.y * faces[0], handle_z),
+                    half: [0.035, 0.01, 0.15],
+                    along: dir,
+                    kind: HardwarePart::Plate,
+                });
+                boxes.push(HardwareBox {
+                    centre: Vec3::new(handle_pos_x + across.x * faces[1], handle_pos_y + across.y * faces[1], handle_z),
+                    half: [0.055, 0.01, 0.01],
+                    along: dir,
+                    kind: HardwarePart::Grip,
+                });
+            }
+            _ => {}
         }
     }
 
@@ -178,7 +203,7 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
     }
 
     // Function Privacy adds a small turn button on the inside rose.
-    if matches!(hw.function, DoorFunction::Privacy) && matches!(handle_kind, DoorHandle::Rose | DoorHandle::Grip | DoorHandle::Handleset) {
+    if matches!(hw.function, DoorFunction::Privacy) && has_handle {
         boxes.push(HardwareBox {
             centre: Vec3::new(handle_pos_x + across.x * (LEAF_THICKNESS / 2.0), handle_pos_y + across.y * (LEAF_THICKNESS / 2.0), handle_z),
             half: [0.012, 0.006, 0.012],
@@ -210,7 +235,7 @@ mod tests {
     }
 
     fn hw() -> Hardware {
-        Hardware { handle: DoorHandle::Rose, deadbolt: true, hinges: 3, function: DoorFunction::Entry, ..Hardware::default() }
+        Hardware { handle: DoorHandle::Knob, deadbolt: true, hinges: 3, function: DoorFunction::Entry, ..Hardware::default() }
     }
 
     #[test]
