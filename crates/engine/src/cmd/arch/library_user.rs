@@ -471,7 +471,7 @@ fn default_copy_settings(copy: &mut ItemRecord, rec: &ItemRecord) {
     let Some(dev) = fresh_v.get("device").filter(|d| !d.is_null()) else {
         return;
     };
-    let mut copy_v = serde_json::to_value(copy).unwrap_or(Value::Null);
+    let mut copy_v = serde_json::to_value(&*copy).unwrap_or(Value::Null);
     if let Some(obj) = copy_v.as_object_mut() {
         obj.insert("device".to_string(), dev.clone());
     }
