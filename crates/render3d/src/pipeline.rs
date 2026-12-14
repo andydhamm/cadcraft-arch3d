@@ -1676,4 +1676,135 @@ mod tests {
         // Non-finite camera components should be zeroed out
         assert_eq!(p.camera_pos, [0.0, 0.0, 0.0]);
     }
+
+    /// The part rule is matched on the lower-cased name, and a part may carry a suffix.
+    #[test]
+    fn opening_parts_are_case_insensitive_and_degenerate_names_fall_back() {
+        for name in ["window-glass", "WINDOW-GLASS", "Window-Glass", "window-GlAsS"] {
+            assert_eq!(material_albedo(name), [0.10, 0.16, 0.22], "{name}");
+            assert_eq!(material_pbr(name), material_pbr("window-glass"), "{name}");
+        }
+        for name in ["window-frame", "door-frame", "WINDOW-FRAME", "door-FRAME"] {
+            assert_eq!(material_albedo(name), [0.93, 0.93, 0.91], "{name}");
+        }
+        // A part with a suffix is still that part.
+        assert_eq!(material_albedo("window-grille-top"), material_albedo("window-grille"));
+        assert_eq!(material_albedo("door-sill-left"), material_albedo("window-sill"));
+        assert_eq!(material_albedo("door-casing"), material_albedo("window-casing"));
+        // The window and the door share one set of part rows.
+        for part in ["glass", "frame", "casing", "grille", "sill"] {
+            assert_eq!(material_albedo(&format!("window-{part}")), material_albedo(&format!("door-{part}")), "{part}");
+        }
+        // Degenerate names: a bare prefix is no part at all, so the neutral fallback answers.
+        assert_eq!(material_albedo(""), [0.75, 0.75, 0.75]);
+        assert_eq!(material_albedo("window-"), [0.75, 0.75, 0.75]);
+        assert_eq!(material_albedo("door-"), [0.75, 0.75, 0.75]);
+        assert_eq!(material_pbr(""), material_pbr("window-"), "an empty or bare prefix is unknown");
+        // The whole name still wins, so `door-leaf` and the painted names keep their rows.
+        assert_eq!(material_albedo("door-leaf"), material_albedo("door"));
+        assert_eq!(material_albedo("window-glass"), material_albedo("window-glass"));
+    }
+
+    /// An alpha below 1 is what routes a mesh to the blended (no depth write) pipeline; only the
+    /// glass parts of an opening take one.
+    #[test]
+    fn opening_glass_parts_draw_through_the_glass_pipeline() {
+        assert_eq!(OPENING_GLASS_ALPHA, 0.75);
+        for name in ["window-glass", "door-glass", "window-glass-panel"] {
+            let (_, metallic, roughness, alpha) = material_pbr(name);
+            assert_eq!(alpha, OPENING_GLASS_ALPHA, "{name}");
+            assert!(alpha < 1.0, "{name} is transparent");
+            assert_eq!((metallic, roughness), (0.0, 0.05), "{name}");
+            assert!(Draw { alpha, ..Default::default() }.is_blended(), "{name} is routed to the glass pipeline");
+        }
+        for name in ["window-frame", "window-casing", "window-grille", "window-sill", "door-frame", "door-sill"] {
+            let alpha = material_pbr(name).3;
+            assert_eq!(alpha, 1.0, "{name} is opaque");
+            assert!(!Draw { alpha, ..Default::default() }.is_blended(), "{name} writes depth");
+        }
+    }
+
+    /// Hostile mesh names: nothing panics, and every answer is a finite linear albedo with a PBR
+    /// tuple the uniform sanitizer would accept unchanged.
+    #[test]
+    fn opening_materials_hold_up_against_hostile_names() {
+        let long = "w".repeat(4096);
+        let repeated = format!("window-{}", "glass".repeat(1000));
+        for name in [
+            "",
+            "-",
+            "window-",
+            "door-",
+            "window--glass",
+            "window-\u{0}",
+            "window-\n",
+            "window-\u{7f}",
+            "WİNDOW-GLASS",
+            "window-ünïcode",
+            long.as_str(),
+            repeated.as_str(),
+            "window-GlAsS",
+        ] {
+            let albedo = material_albedo(name);
+            for c in albedo {
+                assert!(c.is_finite(), "{name}: albedo {albedo:?}");
+                assert!((0.0..=1.0).contains(&c), "{name}: albedo {albedo:?}");
+            }
+            let (a, metallic, roughness, alpha) = material_pbr(name);
+            assert_eq!(a, albedo, "{name}");
+            assert_eq!(metallic, 0.0, "{name}");
+            assert!(roughness.is_finite() && (0.0..=1.0).contains(&roughness), "{name}: roughness {roughness}");
+            assert!(alpha.is_finite() && (0.0..=1.0).contains(&alpha), "{name}: alpha {alpha}");
+        }
+    }
+
+    /// The path `render` actually takes: `upload` gives every opening part its own draw, and only
+    /// the glass one blends.
+    #[test]
+    fn upload_gives_each_opening_part_its_own_draw() {
+        let mut scene = Scene3d::default();
+        for material in ["window-glass", "window-frame", "window-grille", "window-sill", "wall"] {
+            let mut mesh = Mesh::new(material, ArchId(1));
+            mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+            mesh.normals = vec![[0.0, 0.0, 1.0]; 3];
+            mesh.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+            mesh.indices = vec![0, 1, 2];
+            scene.meshes.push(mesh);
+        }
+        let Some((device, _queue)) = crate::gputest::shared_device() else { return };
+
+        let meshes = upload(&device, &scene);
+        assert_eq!(meshes.draws.len(), 5, "one draw per mesh, in scene order");
+        let albedo = |i: usize| meshes.draws[i].albedo;
+        assert_ne!(albedo(0), albedo(1), "the glass is not the frame");
+        assert_ne!(albedo(1), albedo(2), "the frame is not the grille");
+        assert_ne!(albedo(2), albedo(3), "the grille is not the sill");
+        assert_eq!(albedo(1), albedo(3), "the frame and the sill are one trim tone");
+        assert_ne!(albedo(0), albedo(4), "the glass is not the wall");
+        assert_eq!(albedo(0), material_albedo("window-glass"));
+        assert_eq!(albedo(2), material_albedo("window-grille"));
+        assert!(meshes.draws[0].is_blended(), "the glass draws in the blended pipeline");
+        for (i, draw) in meshes.draws[1..].iter().enumerate() {
+            assert!(!draw.is_blended(), "draw {}", i + 1);
+        }
+    }
+
+    /// An exact key of `Scene3d::materials` is the mesh's definition and outranks the part table.
+    #[test]
+    fn a_material_def_key_wins_over_the_opening_part_table() {
+        let mut scene = Scene3d::default();
+        scene
+            .materials
+            .insert("window-glass".into(), MaterialDef { base_color: [0.2, 0.9, 0.4, 1.0], metallic: 0.0, roughness: 0.2, ..Default::default() });
+        assert_eq!(scene_material_pbr(&scene, "window-glass"), ([0.2, 0.9, 0.4], 0.0, 0.2, 1.0));
+        // A name the definition does not hold keeps the phase-29 part answer.
+        assert_eq!(scene_material_pbr(&scene, "window-frame"), material_pbr("window-frame"));
+        assert_eq!(scene_material_pbr(&scene, "window-"), material_pbr("window-"));
+        // Keys match exactly: an upper-case spelling is not a definition.
+        assert_eq!(scene_material_pbr(&scene, "WINDOW-GLASS"), material_pbr("WINDOW-GLASS"));
+        let layers = SceneLayers::of(&scene);
+        let d = material_draw(&scene, &layers, "window-glass");
+        assert_eq!((d.albedo, d.metallic, d.roughness, d.alpha), ([0.2, 0.9, 0.4], 0.0, 0.2, 1.0));
+        assert_eq!(material_draw(&scene, &layers, "window-grille").albedo, material_albedo("window-grille"));
+    }
 }
