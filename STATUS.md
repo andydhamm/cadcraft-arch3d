@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-14 13:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 14:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 20 of 35 segments merged · 5 of 13 acceptance checks**
 
-16,861 workspace tests passing at the last merge · 1889 segments merged in all · 0 of 15 seats working
+16,866 workspace tests passing at the last merge · 1890 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -39,12 +39,12 @@ Updated 2026-12-14 13:45 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 5 / 13 | 32.3 h so far · expected done Dec 15 10:19–Dec 17 10:22 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 25.4 h so far · expected done Dec 18 11:34–Dec 24 21:20 UTC |
+| 29 | Every picture shows its subject | building | 5 / 13 | 32.5 h so far · expected done Dec 15 10:34–Dec 17 10:37 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 25.6 h so far · expected done Dec 17 19:32–Dec 22 06:08 UTC |
 
 ## Phase 29 segments
 
-20 merged, 10 merging, 2 queued, 2 working, 1 escalate
+20 merged, 11 merging, 2 queued, 2 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -54,7 +54,7 @@ Updated 2026-12-14 13:45 UTC. This page and the card in the README are regenerat
 | `p29-guide-sections-d` | Guide 08 and 22: the roof plane is where it can be seen; the cameras frame the house | merging | mai-flash-b |
 | `p29-guide-sections-e` | Guide 11 and 12: the railing stands on the deck; the countertop and backsplash are made and seen | working | tturbo-mac |
 | `p29-guide-sections-f` | Guide 13 and 14: fixtures and furniture stand where they belong | working | bonsai-ws5 |
-| `p29-guide-sections-g` | Guide 15 and 23: the painted wall is lit; dusk is a picture, not a white panel | escalate |  |
+| `p29-guide-sections-g` | Guide 15 and 23: the painted wall is lit; dusk is a picture, not a white panel | merging | claude-sonnet-b |
 | `p29-guide-sections-h` | Guide 18 and 19: a four-cornered sloping site with contour lines | merging | claude-sonnet-b |
 | `p29-guide-sections-i` | Guide 20 and 24: dimensions and schedules that can be read | merging | claude-sonnet-d |
 | `p29-guide-sections-j` | Guide 21 and 26: elevations and sheets are framed on their subject | merging | claude-sonnet-b |
@@ -66,6 +66,7 @@ Updated 2026-12-14 13:45 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 14 13:46 | `p30-library-copy-edit` | merged | 16,866 pass | claude-sonnet-a |
 | Dec 14 10:21 | `p29-guide-picture-rules` | merged | 16,861 pass | claude-sonnet-b |
 | Dec 14 06:40 | `harden-p29-inspect-level-tab` | merged | 16,859 pass | tturbo-mac |
 | Dec 14 06:40 | `harden-p29-railing-on-deck` | merged | 16,859 pass | qwen4-ws1 |
@@ -77,7 +78,6 @@ Updated 2026-12-14 13:45 UTC. This page and the card in the README are regenerat
 | Dec 14 04:37 | `p30-tools-simready` | merged | 16,838 pass | bonsai-ws5 |
 | Dec 14 04:37 | `p30-tools-attribution` | merged | 16,838 pass | claude-sonnet-d |
 | Dec 14 03:13 | `p30-tools-package` | merged | 16,801 pass | mai-flash-esc |
-| Dec 14 03:13 | `p29-camera-reset-leaves-overview` | merged | 16,801 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
@@ -87,8 +87,8 @@ Updated 2026-12-14 13:45 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | idle | 257 |
-| claude-sonnet-b | sonnet | idle | 267 |
+| claude-sonnet-a | sonnet | agent | 257 |
+| claude-sonnet-b | sonnet | idle | 268 |
 | claude-sonnet-c | sonnet | idle | 184 |
 | claude-sonnet-d | sonnet | idle | 207 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1838 |
