@@ -176,11 +176,13 @@ fn the_shadow_readers_read_by_comparison() {
 /// 3.00, and a depth texture with a plain (non-comparison) sampler must not.
 #[test]
 fn a_layered_depth_texture_is_sampled_by_comparison_in_glsl_es_300() {
+    // A layered depth texture takes five arguments: uv, array layer and the reference depth
+    // (what `lit.wgsl` does).
     let ok = "
 @group(0) @binding(0) var atlas: texture_depth_2d_array;
 @group(0) @binding(1) var atlas_cmp: sampler_comparison;
 @fragment fn fs() -> @location(0) vec4<f32> {
-    let d = textureSampleCompareLevel(atlas, atlas_cmp, vec2<f32>(0.5), 0);
+    let d = textureSampleCompareLevel(atlas, atlas_cmp, vec2<f32>(0.5), 0, 0.5);
     return vec4<f32>(d, d, d, 1.0);
 }
 ";

@@ -1109,10 +1109,7 @@ mod tests {
         for (clip, len) in [(None, 64usize), (Some([[f32::NAN, -f32::MAX, 0.0], [1.0, f32::MAX, -0.0]]), 96)] {
             let bytes = pass_bytes(&m, clip);
             assert_eq!(bytes.len(), len);
-            for (got, want) in bytes[..64].iter().zip(m.iter().flatten()) {
-                assert_eq!(f32::from_le_bytes([*got, 0, 0, 0]).to_bits(), 0, "the copy is byte-exact");
-                let _ = want;
-            }
+            // The first 64 bytes are the light matrix, copied with no arithmetic: compare bits.
             let back: [[f32; 4]; 4] = *bytemuck::from_bytes(&bytes[0..64]);
             for (got, want) in back.iter().flatten().zip(m.iter().flatten()) {
                 assert_eq!(got.to_bits(), want.to_bits(), "every matrix entry survives the copy");
