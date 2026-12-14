@@ -78,7 +78,13 @@ fn run_default(s: &mut Session, p: &Value) -> Result<Value> {
     } else if let Some(id) = parse_id(raw, "o") {
         let o = doc.arch.openings.iter().find(|o| o.id == id).ok_or_else(|| bad(CMD, format!("unknown opening `{raw}`")))?;
         match o.kind {
-            OpeningKind::Door => ("door".to_string(), json!({ "width": o.width, "height": o.height, "style": o.style })),
+            OpeningKind::Door => {
+                let mut m = json!({ "width": o.width, "height": o.height, "style": o.style });
+                if let (Some(h), Some(obj)) = (&o.hardware, m.as_object_mut()) {
+                    obj.insert("hardware".into(), super::hardware_param::hardware_json(h));
+                }
+                ("door".to_string(), m)
+            }
             OpeningKind::Window => ("window".to_string(), json!({ "width": o.width, "height": o.height, "style": o.style, "sill": o.sill })),
             _ => return Err(bad(CMD, REFUSED)),
         }
@@ -182,6 +188,22 @@ mod tests {
         let o: Option<Opening> =
             s.doc().ok().and_then(|d| d.arch.openings.iter().find(|o| o.kind == OpeningKind::Door && o.offset > 2.0 && o.offset < 3.0).cloned());
         assert_eq!(o.map(|o| o.width), Some(1.1));
+    }
+
+    #[test]
+    fn set_as_default_carries_hardware_to_the_next_door() {
+        let mut s = session();
+        let _ = s.execute("wall", json!({ "points": [[0.0, 0.0], [6.0, 0.0]] }));
+        let _ = s.execute("door", json!({ "wall": "w0", "offset": 1.0, "hardware": { "handle": "knob", "finish": "bronze", "hinges": 4 } }));
+        let r = s.execute("arch.default", json!({ "id": "o0" })).unwrap_or_default();
+        assert_eq!(r["default"]["hardware"]["finish"], "bronze");
+        let _ = s.execute("door", json!({ "wall": "w0", "offset": 3.0 }));
+        let _ = s.execute("door", json!({ "wall": "w0", "offset": 5.0, "style": "sliding" }));
+        let ds = s.doc().map(|d| d.arch.openings.clone()).unwrap_or_default();
+        let h = ds.get(1).and_then(|o| o.hardware.clone());
+        assert_eq!(h.as_ref().map(|h| (h.hinges, h.finish.as_str())), Some((4, "bronze")));
+        assert_eq!(ds.len(), 3, "the sliding door is still added");
+        assert!(ds[2].hardware.is_none(), "a default's hardware never reaches a sliding door");
     }
 
     #[test]
