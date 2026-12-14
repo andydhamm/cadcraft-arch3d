@@ -199,6 +199,9 @@ pub fn material_pbr(material: &str) -> ([f32; 3], f32, f32, f32) {
     }
     let albedo = material_albedo(material);
     let part = opening_part(&m);
+    if is_bare_opening_prefix(&m) {
+        return (albedo, 0.0, 0.5, 1.0);
+    }
     let starts = |names: &[&str]| names.iter().any(|n| m.starts_with(n) || part.is_some_and(|p| p.starts_with(n)));
     if let Some(p) = part
         && p.starts_with("glass")
@@ -207,6 +210,18 @@ pub fn material_pbr(material: &str) -> ([f32; 3], f32, f32, f32) {
     }
     if starts(&["glass"]) {
         return (albedo, 0.0, 0.05, 0.35);
+    }
+    // A recognised part answers on its own, so the host's whole name never changes a part's look:
+    // the grille, the trim and the casing are one tone in a window and in a door.
+    if let Some(p) = part.filter(|p| PART_TABLE.iter().any(|(name, _)| p.starts_with(name))) {
+        let rough = if p.starts_with("frame") || p.starts_with("sill") {
+            0.6
+        } else if p.starts_with("casing") {
+            0.9
+        } else {
+            0.5
+        };
+        return (albedo, 0.0, rough, 1.0);
     }
     let rough = if starts(&["frame", "sill"]) {
         0.6
@@ -305,6 +320,10 @@ pub fn material_albedo(material: &str) -> [f32; 3] {
     if let Some(c) = site_or_light_albedo(&m) {
         return c;
     }
+    // A degenerate host prefix names no part and no row, so it answers as an unknown name.
+    if is_bare_opening_prefix(&m) {
+        return [0.75, 0.75, 0.75];
+    }
     // An opening's part is read before the whole name, so `door-glass` is glass and not the door's
     // brown; a rest that names no part (a leaf, an unknown word) falls to the whole name.
     if let Some(part) = opening_part(&m)
@@ -335,6 +354,13 @@ const PART_TABLE: [(&str, [f32; 3]); 5] = [
 /// The part of a lower-case opening material name after a leading `window-` or `door-`, if any.
 fn opening_part(m: &str) -> Option<&str> {
     m.strip_prefix("window-").or_else(|| m.strip_prefix("door-")).filter(|p| !p.is_empty())
+}
+
+/// Whether a lower-case opening name is a bare host prefix with nothing after it (`window-`,
+/// `door-`). Such a name carries no part and matches no row of the table, so it is an unknown
+/// name rather than the host's own colour; the host itself (`door`, `window`) is not one.
+fn is_bare_opening_prefix(m: &str) -> bool {
+    matches!(m, "window-" | "door-")
 }
 
 /// Phase 9/10 materials (lower case): the terrain, paths by their surface (`path-{kind}-{surface}`,
@@ -1990,6 +2016,92 @@ mod tests {
                 assert_eq!(alpha, 1.0, "{part} writes depth");
             }
             assert_ne!(material_albedo(part), albedo, "{part} is not a whole-name row");
+        }
+    }
+
+    /// A bare `window-` or `door-` prefix names no part and no row, so both lookups answer it as an
+    /// unknown name whatever its spelling, while the host itself and a named part keep their rows.
+    #[test]
+    fn a_bare_opening_prefix_is_an_unknown_name() {
+        for name in ["window-", "door-", "WINDOW-", "Door-"] {
+            assert_eq!(material_albedo(name), [0.75, 0.75, 0.75], "{name}");
+            assert_eq!(material_pbr(name), ([0.75, 0.75, 0.75], 0.0, 0.5, 1.0), "{name}");
+            assert_eq!(material_pbr(name), material_pbr(""), "{name}");
+            assert_eq!(material_pbr(name), material_pbr("window-"), "{name}");
+        }
+        // The host itself and a named part are not degenerate.
+        assert_eq!(material_albedo("door"), [0.50, 0.35, 0.22]);
+        assert_eq!(material_albedo("window-glass"), [0.10, 0.16, 0.22]);
+        assert_eq!(material_albedo("door-frame"), [0.93, 0.93, 0.91]);
+        assert_eq!(material_albedo("door-leaf"), material_albedo("door"));
+    }
+
+    /// Every part answers the same in a window and in a door — albedo, roughness, alpha, the
+    /// pipeline it routes to, and its look with a suffix on the part name.
+    #[test]
+    fn every_opening_part_answers_alike_in_a_window_and_a_door() {
+        const PARTS: [(&str, [f32; 3], f32, f32); 5] = [
+            ("glass", [0.10, 0.16, 0.22], 0.05, OPENING_GLASS_ALPHA),
+            ("frame", [0.93, 0.93, 0.91], 0.6, 1.0),
+            ("casing", [0.93, 0.93, 0.91], 0.9, 1.0),
+            ("grille", [0.86, 0.86, 0.84], 0.5, 1.0),
+            ("sill", [0.93, 0.93, 0.91], 0.6, 1.0),
+        ];
+        for (part, albedo, roughness, alpha) in PARTS {
+            for host in ["window", "door"] {
+                let name = format!("{host}-{part}");
+                assert_eq!(material_albedo(&name), albedo, "{name}");
+                assert_eq!(material_pbr(&name), (albedo, 0.0, roughness, alpha), "{name}");
+                assert!(material_pbr(&name).2.is_finite() && (0.0..=1.0).contains(&material_pbr(&name).2), "{name}");
+                let draw = Draw { alpha, ..Default::default() };
+                assert_eq!(draw.is_blended(), alpha < 1.0, "{name}");
+                // A part that carries a suffix is still that part, in either host.
+                assert_eq!(material_albedo(&format!("{name}-top")), albedo, "{name}-top");
+                assert_eq!(material_pbr(&format!("{name}-top")), (albedo, 0.0, roughness, alpha), "{name}-top");
+            }
+        }
+    }
+
+    /// The PBR tuple of every opening part reaches the shader unchanged, and the draw routes to the
+    /// blended pipeline exactly when its alpha is below one.
+    #[test]
+    fn every_opening_part_survives_the_uniform_unchanged() {
+        for host in ["window", "door"] {
+            for part in ["glass", "frame", "casing", "grille", "sill"] {
+                let name = format!("{host}-{part}");
+                let (albedo, metallic, roughness, alpha) = material_pbr(&name);
+                let draw = Draw { first_index: 0, index_count: 3, albedo, metallic, roughness, alpha, ..Default::default() };
+                assert_eq!(draw.is_blended(), alpha < 1.0, "{name}");
+                let p = PbrUniform::new(&crate::light::Light::DEFAULT, 1.0, &draw, STYLE_SHADED, [0.0; 3]);
+                assert_eq!((p.metallic, p.roughness, p.alpha), (metallic, roughness, alpha), "{name}");
+                assert_eq!(p.style, STYLE_SHADED, "{name}");
+                assert_eq!(p._p2, [0.0, 0.0, 1.0, 1.0], "{name} carries no emissive and no texture");
+            }
+        }
+    }
+
+    /// The path `render` takes for both hosts at once: one draw per mesh in scene order, the window's
+    /// and the door's parts one identical look each, and only the glass ones blending.
+    #[test]
+    fn upload_draws_the_parts_of_a_window_and_a_door_alike() {
+        let mut scene = Scene3d::default();
+        for name in ["window-glass", "window-frame", "window-grille", "door-glass", "door-frame", "door-grille"] {
+            let mut mesh = Mesh::new(name, ArchId(1));
+            mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+            mesh.normals = vec![[0.0, 0.0, 1.0]; 3];
+            mesh.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+            mesh.indices = vec![0, 1, 2];
+            scene.meshes.push(mesh);
+        }
+        let Some((device, _queue)) = crate::gputest::shared_device() else { return };
+
+        let meshes = upload(&device, &scene);
+        assert_eq!(meshes.draws.len(), 6, "one draw per mesh, in scene order");
+        assert_eq!(meshes.draws[0].albedo, meshes.draws[3].albedo, "the window's and the door's glass");
+        assert_eq!(meshes.draws[1].albedo, meshes.draws[4].albedo, "the window's and the door's frame");
+        assert_eq!(meshes.draws[2].albedo, meshes.draws[5].albedo, "the window's and the door's grille");
+        for (i, blended) in [(0, true), (1, false), (2, false), (3, true), (4, false), (5, false)] {
+            assert_eq!(meshes.draws[i].is_blended(), blended, "draw {i}");
         }
     }
 }
