@@ -1,11 +1,20 @@
-//! Previews of light fixtures (a later segment fills this in).
+//! Previews of light fixtures: the housing mesh at the origin.
 
 use cadcraft_arch::library::ItemRecord;
+use cadcraft_arch::light::LightFixture;
+use cadcraft_arch3d::fixture::fixture_housing;
 
 use super::Preview;
 use crate::library::Library;
 
-/// No preview scene yet.
-pub fn preview(_lib: &mut Library, _item: &ItemRecord) -> Result<Option<Preview>, String> {
-    Ok(None)
+/// The housing of the fixture, shown as it hangs (ceiling) or as a short run (strip).
+pub fn preview(_lib: &mut Library, item: &ItemRecord) -> Result<Option<Preview>, String> {
+    let name = item.id.strip_prefix("lightfixture:").ok_or("not a light fixture item")?;
+    let mut fixture = LightFixture::default();
+    fixture.name = name.to_string();
+    let meshes = fixture_housing(&fixture);
+    if meshes.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Preview { meshes, ..Preview::default() }))
 }

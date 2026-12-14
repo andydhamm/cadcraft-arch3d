@@ -13,7 +13,7 @@ pub fn preview(_lib: &mut Library, _item: &ItemRecord) -> Result<Option<Preview>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::Session;
+    use crate::Session;
     use cadcraft_arch::library::ItemKind;
     use serde_json::json;
 
