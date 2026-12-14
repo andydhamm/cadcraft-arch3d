@@ -257,7 +257,7 @@ fn build_port_features(
         let pz = center_z + (port_idx as f64 - (ports_per_row as f64 - 1.0) / 2.0) * row_height;
 
         match *port {
-            PortKind::Data => {
+            Port::Data => {
                 let w = 0.012;
                 let h = 0.010;
                 let proud = 0.001;
@@ -269,7 +269,7 @@ fn build_port_features(
                 ];
                 mesh.push_prism(&ring, pz - h / 2.0, pz + h / 2.0);
             }
-            PortKind::Phone => {
+            Port::Phone => {
                 let w = 0.010;
                 let h = 0.008;
                 let proud = 0.001;
@@ -281,7 +281,7 @@ fn build_port_features(
                 ];
                 mesh.push_prism(&ring, pz - h / 2.0, pz + h / 2.0);
             }
-            PortKind::Coax => {
+            Port::Coax => {
                 let r = 0.0045;
                 let proud = 0.008;
                 let ring = [
@@ -292,7 +292,7 @@ fn build_port_features(
                 ];
                 mesh.push_prism(&ring, pz - r, pz + r);
             }
-            PortKind::Hdmi => {
+            Port::Hdmi => {
                 let w = 0.015;
                 let h = 0.006;
                 let proud = 0.001;
@@ -304,7 +304,7 @@ fn build_port_features(
                 ];
                 mesh.push_prism(&ring, pz - h / 2.0, pz + h / 2.0);
             }
-            PortKind::Usb => {
+            Port::Usb => {
                 let w = 0.013;
                 let h = 0.006;
                 let proud = 0.001;
