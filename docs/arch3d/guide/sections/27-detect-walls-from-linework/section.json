@@ -4,6 +4,7 @@
   "reference": "Chief Architect X18 Reference Manual: Importing and Exporting (CHIEF-REFERENCE.md section 3, phase 8)",
   "start": "An 8 m square house, and south of it the outline of a 6 m by 4 m room drawn as plain lines, with a 0.9 m gap for a door.",
   "measurement": "metric",
+  "rules": 29,
   "steps": [
     {"run": "home.new", "setup": true},
     {"key": "Escape", "setup": true},
