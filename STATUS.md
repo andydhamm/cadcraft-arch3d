@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 11:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 11:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 20 of 35 segments merged · 5 of 13 acceptance checks**
 
@@ -39,12 +39,12 @@ Updated 2026-12-14 11:00 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 5 / 13 | 29.6 h so far · expected done Dec 15 00:05–Dec 16 06:40 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 22.6 h so far · expected done Dec 16 14:36–Dec 19 03:32 UTC |
+| 29 | Every picture shows its subject | building | 5 / 13 | 29.8 h so far · expected done Dec 15 00:20–Dec 16 06:55 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 22.9 h so far · expected done Dec 16 14:51–Dec 19 03:47 UTC |
 
 ## Phase 29 segments
 
-20 merged, 7 queued, 3 merging, 3 working, 2 gate
+20 merged, 6 queued, 4 working, 3 merging, 2 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -55,6 +55,7 @@ Updated 2026-12-14 11:00 UTC. This page and the card in the README are regenerat
 | `p29-guide-sections-e` | Guide 11 and 12: the railing stands on the deck; the countertop and backsplash are made and seen | gate | tturbo-mac |
 | `p29-guide-sections-f` | Guide 13 and 14: fixtures and furniture stand where they belong | gate | bonsai-ws5 |
 | `p29-guide-sections-g` | Guide 15 and 23: the painted wall is lit; dusk is a picture, not a white panel | working | mai-flash-b |
+| `p29-guide-sections-h` | Guide 18 and 19: a four-cornered sloping site with contour lines | working | claude-sonnet-b |
 | `upstream-sync-f4a745033` | merge upstream upstream/main up to f4a745033 (11 commits) | merging | claude-sonnet-d |
 
 ## Recent merges
@@ -82,14 +83,14 @@ Updated 2026-12-14 11:00 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | agent | 255 |
-| claude-sonnet-b | sonnet | gate | 263 |
+| claude-sonnet-a | sonnet | gate | 255 |
+| claude-sonnet-b | sonnet | agent | 264 |
 | claude-sonnet-c | sonnet | gate | 183 |
 | claude-sonnet-d | sonnet | agent | 204 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1837 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 180 |
-| mai-flash-b | mai-code-1.1-flash | agent | 132 |
+| mai-flash-b | mai-code-1.1-flash | agent | 133 |
 | mai-flash-esc | mai-code-1.1-flash | gate | 207 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1548 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 986 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 986 |
