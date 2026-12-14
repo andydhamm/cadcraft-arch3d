@@ -16,15 +16,21 @@ pub fn items() -> Vec<ItemRecord> {
                 class.chars().next().map(|c| c.to_uppercase().chain(class[1..].chars()).collect::<String>()).unwrap_or_else(|| class.clone());
             let mut item = ItemRecord {
                 id,
-                kind: ItemKind::Material,
+                name: name.replace('-', " "),
                 category: "Materials".to_string(),
                 folder,
+                kind: ItemKind::Material,
                 symbol_type: "material".to_string(),
                 keywords: vec![class.clone(), name.clone()],
+                source: "built in".to_string(),
+                licence: "CC0-1.0".to_string(),
+                author: "CADCraft".to_string(),
+                catalog: "builtin".to_string(),
+                read_only: true,
+                redistributable: cadcraft_arch::library::redistributable("CC0-1.0"),
                 material: Some(spec),
                 ..Default::default()
             };
-            item.name = name.replace('-', " ");
             item
         })
         .collect()
