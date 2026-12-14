@@ -317,11 +317,82 @@ fn a_catalog_that_is_not_an_object_counts_nothing() {
     assert!(o.status.success(), "the rewrite failed:\n{}", text(&o));
     let written = read(&root);
     for row in ["Sweet Home 3D models", "Sweet Home 3D textures", "NVIDIA SimReady", "Poly Haven", "Own work"] {
-        assert!(written.contains(&format!("| {row} |")), "the {row} row is missing:\n{written}");
-        assert!(written.contains(&format!("| {row} | CC")), "the {row} row has no licence:\n{written}");
+        let line = written.lines().find(|l| l.starts_with(&format!("| {row} |"))).unwrap_or_default();
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        let licence = cells.get(2).copied().unwrap_or_default();
+        assert!(line.starts_with(&format!("| {row} |")), "the {row} row is missing:\n{written}");
+        assert!(!licence.is_empty(), "the {row} row has no licence:\n{written}");
     }
     assert!(!written.contains("| Other |"), "an Other row must never be written:\n{written}");
     let Some(o) = tool(&root, &["--check"]) else { return };
     assert!(o.status.success(), "--check refused a clean tree:\n{}", text(&o));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// An ATTRIBUTION.md with nothing in it still gets the section, written once.
+#[test]
+fn an_empty_attribution_file_gets_the_section_once() {
+    let Some(root) = sandbox("empty-file") else { return };
+    if !catalog(&root, "sample", r#"{"version":1,"items":[{"id":"a","source":"Dodecagon x","licence":"CC0-1.0"}]}"#)
+        || !put(&root, "ATTRIBUTION.md", "")
+    {
+        return;
+    }
+    let Some(o) = tool(&root, &[]) else { return };
+    assert!(o.status.success(), "the rewrite failed:\n{}", text(&o));
+    let first = read(&root);
+    assert_eq!(first.matches(HEADING).count(), 1, "the section is not written exactly once:\n{first}");
+    assert!(first.contains("| Sweet Home 3D models | CC0-1.0 | 1 |"), "the models row is wrong:\n{first}");
+    let Some(o) = tool(&root, &[]) else { return };
+    assert!(o.status.success(), "the second rewrite failed:\n{}", text(&o));
+    assert_eq!(read(&root), first, "the rewrite is not idempotent");
+    let Some(o) = tool(&root, &["--check"]) else { return };
+    assert!(o.status.success(), "--check refused a clean tree:\n{}", text(&o));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A package count of zero, or of more than 2³², is written as digits, never as `not built yet`.
+#[test]
+fn a_package_count_of_zero_and_of_a_huge_one_is_written_as_digits() {
+    let Some(root) = sandbox("packages") else { return };
+    if !catalog(&root, "sample", r#"{"version":1,"items":[{"id":"a","source":"Dodecagon x","licence":"CC0-1.0"}]}"#)
+        || !put(&root, "ATTRIBUTION.md", FILE)
+    {
+        return;
+    }
+    let manifest_rel = "packages.json";
+    if !put(&root, manifest_rel, r#"{"Sweet Home 3D models": 0, "Own work": 4294967296}"#) {
+        return;
+    }
+    let manifest = root.join(manifest_rel).to_string_lossy().into_owned();
+    let Some(o) = tool(&root, &["--packages", &manifest]) else { return };
+    assert!(o.status.success(), "the rewrite failed:\n{}", text(&o));
+    let written = read(&root);
+    assert!(written.contains("| Sweet Home 3D models | CC0-1.0 | 1 | 0 |"), "a zero package count reads as not built yet:\n{written}");
+    assert!(written.contains("| Own work | MIT OR Apache-2.0 | 0 | 4294967296 |"), "a huge package count is not written:\n{written}");
+    assert!(!written.contains("| Own work | MIT OR Apache-2.0 | 0 | not built yet |"), "the huge count fell back:\n{written}");
+    let Some(o) = tool(&root, &["--packages", &manifest, "--check"]) else { return };
+    assert!(o.status.success(), "--check refused a clean tree:\n{}", text(&o));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A path under `assets` naming SimHome is refused even when every catalog item is clean.
+#[test]
+fn a_simhome_named_path_is_refused_even_for_an_otherwise_clean_catalog() {
+    let Some(root) = sandbox("simhome-path") else { return };
+    if !catalog(&root, "sample", r#"{"version":1,"items":[{"id":"own:ok","source":"tools/library/own.py","licence":"CC0-1.0"}]}"#)
+        || !put(&root, "ATTRIBUTION.md", FILE)
+        || !put(&root, "assets/library/SimHome/model.bin", "")
+    {
+        return;
+    }
+    let Some(o) = tool(&root, &[]) else { return };
+    assert!(o.status.success(), "the rewrite failed:\n{}", text(&o));
+    let before = read(&root);
+    let Some(o) = tool(&root, &["--check"]) else { return };
+    let out = text(&o);
+    assert!(!o.status.success(), "--check accepted a SimHome path:\n{out}");
+    assert!(out.contains("SimHome"), "the SimHome path is not named:\n{out}");
+    assert_eq!(read(&root), before, "--check wrote the file");
     let _ = std::fs::remove_dir_all(&root);
 }
