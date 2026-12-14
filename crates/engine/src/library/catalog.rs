@@ -8,8 +8,8 @@
 //! repaired. The native file system code is behind `#[cfg(not(target_arch = "wasm32"))]`: the web
 //! build has the built-in and sample items only.
 
-use cadcraft_arch::library::{Category, ItemKind, ItemRecord, folder_for};
-use cadcraft_doc::arch::{CabinetKind, Finish, FixtureKind, FrontStyle, LightMount, Placement, PlantForm};
+use cadcraft_arch::library::{Category, ItemKind, ItemRecord, LightSettings, folder_for};
+use cadcraft_doc::arch::{CabinetKind, Finish, FixtureKind, FrontStyle, LightKind, LightMount, Placement, PlantForm};
 use serde_json::Value;
 
 /// The door styles the `door` command accepts (`crates/engine/src/cmd/arch/opening.rs`).
@@ -159,6 +159,19 @@ fn positive(v: f64) -> Option<f64> {
     (v.is_finite() && v > 0.0).then_some(v)
 }
 
+/// The light settings a built-in light fixture carries in the library.
+fn light_settings(t: &cadcraft_arch::light::FixtureType) -> LightSettings {
+    let spot = matches!(t.kind, LightKind::Spot);
+    LightSettings {
+        kind: if spot { "spot".to_string() } else { "point".to_string() },
+        lumens: t.lumens,
+        kelvin: t.kelvin,
+        cone: spot.then_some(t.cone),
+        falloff: spot.then_some(t.falloff),
+        ies: None,
+    }
+}
+
 /// Every built-in item: the doors and windows, plants, light fixtures, finishes, cabinets,
 /// fixtures, front styles and backdrops the existing commands already offer.
 pub fn builtin_items() -> Vec<ItemRecord> {
@@ -218,6 +231,7 @@ pub fn builtin_items() -> Vec<ItemRecord> {
             &["light", "fixture"],
         );
         r.placement = Some(mount_name(t.mount).to_string());
+        r.light = Some(light_settings(t));
         v.push(r);
     }
     for f in Finish::ALL {
@@ -878,6 +892,27 @@ mod tests {
         finishes(&items);
         casework(&items);
         fronts_and_backdrops(&items);
+    }
+
+    #[test]
+    fn builtin_light_items_carry_light_settings() {
+        let items = builtin_items();
+        let lights: Vec<&ItemRecord> = items.iter().filter(|r| r.id.starts_with("lightfixture:")).collect();
+        assert_eq!(lights.len(), 7);
+        let settings = |id: &str| lights.iter().find(|r| r.id == id).and_then(|r| r.light.as_ref()).expect("light settings");
+        let pot = settings("lightfixture:Recessed pot light");
+        assert_eq!(pot.kind, "spot");
+        assert_eq!((pot.lumens, pot.kelvin, pot.cone, pot.falloff), (800.0, 3000.0, Some(60.0), Some(60.0)));
+        let pendant = settings("lightfixture:Pendant");
+        assert_eq!(pendant.kind, "point");
+        assert_eq!(pendant.cone, None);
+        let panel = settings("lightfixture:LED panel 600");
+        assert_eq!(panel.kind, "point");
+        assert_eq!(panel.lumens, 3600.0);
+        assert_eq!(panel.cone, None);
+        let strip = settings("lightfixture:LED strip");
+        assert_eq!(strip.kind, "point");
+        assert_eq!(strip.lumens, 0.0);
     }
 
     /// Unique ids, all built in, read-only and licensed.

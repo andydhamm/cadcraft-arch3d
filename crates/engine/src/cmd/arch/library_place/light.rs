@@ -6,19 +6,29 @@ use serde_json::{Value, json};
 
 use crate::{Result, Session};
 
+const DEFAULT_STOCK_LIGHT: &str = "Recessed pot light";
+
 fn stock_light_name(item: &ItemRecord) -> Option<&str> {
-    if item.catalog == "user" {
-        let source = item.source_item.as_deref()?;
-        let name = source.strip_prefix("lightfixture:").or_else(|| source.strip_prefix("light:"))?;
-        if !name.trim().is_empty() {
+    if item.catalog == "user"
+        && let Some(source) = item.of.as_deref()
+    {
+        if let Some(name) = stock_light_name_from_source(source) {
             return Some(name);
+        }
+        if is_light_family(source) {
+            return Some(DEFAULT_STOCK_LIGHT);
         }
     }
     item.id.strip_prefix("lightfixture:").filter(|name| !name.trim().is_empty())
 }
 
-fn is_stock_reply(reply: &Value) -> bool {
-    reply.get("via").and_then(Value::as_str) == Some("lightfixture")
+fn is_light_family(value: &str) -> bool {
+    value.eq_ignore_ascii_case("lightfixture") || value.eq_ignore_ascii_case("light")
+}
+
+fn stock_light_name_from_source(value: &str) -> Option<&str> {
+    let name = value.strip_prefix("lightfixture:").or_else(|| value.strip_prefix("light:"))?;
+    (!name.trim().is_empty()).then_some(name)
 }
 
 fn edit_params(id: &str, item: &ItemRecord) -> Value {
@@ -36,6 +46,11 @@ fn edit_params(id: &str, item: &ItemRecord) -> Value {
     {
         obj.insert("falloff".to_string(), json!(falloff));
     }
+    if let Some(ies) = &light.ies
+        && let Some(obj) = params.as_object_mut()
+    {
+        obj.insert("ies".to_string(), json!(ies));
+    }
     params
 }
 
@@ -49,19 +64,12 @@ fn with_via(reply: Value) -> Value {
     }
 }
 
-fn stock_reply(session: &mut Session, item: &ItemRecord, p: &Value) -> Result<Option<Value>> {
-    let mut params = p.as_object().cloned().unwrap_or_default();
-    params.insert("type".to_string(), json!(stock_light_name(item)?));
-    let reply = session.execute("lightfixture", &Value::Object(params))?;
-    Ok(Some(with_via(reply)))
-}
-
 /// The reply for placing `item` when it is a light, else `None`.
 pub(crate) fn place(session: &mut Session, item: &ItemRecord, p: &Value) -> Result<Option<Value>> {
     let Some(name) = stock_light_name(item) else {
         return Ok(None);
     };
-    if item.catalog != "user" || item.source_item.is_none() {
+    if item.catalog != "user" {
         return Ok(None);
     }
 
@@ -73,10 +81,9 @@ pub(crate) fn place(session: &mut Session, item: &ItemRecord, p: &Value) -> Resu
         .and_then(Value::as_array)
         .and_then(|lights| lights.first())
         .and_then(Value::as_str)
-        .ok_or_else(|| crate::bad("library.place", "`lightfixture` placed no light for the copy"))?
+        .ok_or_else(|| crate::cmd::bad("library.place", "`lightfixture` placed no light for the copy"))?
         .to_string();
     session.execute("lightfixture.edit", &edit_params(&id, item))?;
-    let _ = (stock_reply, is_stock_reply);
     Ok(Some(with_via(reply)))
 }
 
@@ -85,7 +92,6 @@ mod tests {
     use super::*;
     use crate::Session;
     use cadcraft_arch::library::{Category, ItemKind, LightSettings};
-    use cadcraft_doc::arch::LightKind;
 
     fn copy() -> ItemRecord {
         ItemRecord {
@@ -101,9 +107,8 @@ mod tests {
             catalog: "user".into(),
             read_only: false,
             redistributable: true,
-            source_item: Some("lightfixture:Pendant".into()),
             of: Some("lightFixture".into()),
-            light: Some(LightSettings { kind: LightKind::Point, lumens: 1234.0, kelvin: 2700.0, cone: None, falloff: None, ies: None }),
+            light: Some(LightSettings { kind: "point".to_string(), lumens: 1234.0, kelvin: 2700.0, cone: None, falloff: None, ies: None }),
             ..Default::default()
         }
     }
@@ -125,7 +130,6 @@ mod tests {
         let mut item = copy();
         item.id = "lightfixture:Pendant".into();
         item.catalog = "builtin".into();
-        item.source_item = None;
         item.of = None;
         item.light = None;
         assert!(place(&mut session, &item, &json!({"at": [1.0, 2.0]})).expect("stock").is_none());
