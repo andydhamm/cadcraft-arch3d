@@ -770,4 +770,36 @@ mod tests {
         // Not a closed loop because wall 1 has 3 distinct neighbours (4, 2, diag).
         assert!(!graph.is_closed_loop());
     }
+
+    #[test]
+    fn graph_coincident_walls_on_other_levels_stay_separate() {
+        let mut model = ArchModel::default();
+        model.levels = vec![
+            cadcraft_doc::Level { index: 0, elevation: 0.0, ceiling_height: 3.0, ..Default::default() },
+            cadcraft_doc::Level { index: 1, elevation: 3.0, ceiling_height: 3.0, ..Default::default() },
+        ];
+        let add = |model: &mut ArchModel, start: Vec2, end: Vec2, level: u32| {
+            model.add_wall(Wall::new(start, end, 2.0));
+            if let Some(w) = model.walls.last_mut() {
+                w.base_level = level;
+            }
+        };
+        add(&mut model, Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0);
+        add(&mut model, Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 1);
+        add(&mut model, Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0), 0);
+        add(&mut model, Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0), 1);
+
+        let graph = WallGraph::build(&model);
+        assert_eq!(graph.len(), 4);
+
+        let level0_corner = graph.cluster_of(ArchId(0), End::End).unwrap();
+        let level1_corner = graph.cluster_of(ArchId(1), End::End).unwrap();
+        assert_ne!(level0_corner, level1_corner);
+        assert_eq!(graph.cluster_of(ArchId(2), End::Start), Some(level0_corner));
+        assert_eq!(graph.cluster_of(ArchId(3), End::Start), Some(level1_corner));
+
+        assert_eq!(graph.neighbours(ArchId(0), End::End), vec![(ArchId(2), End::Start)]);
+        assert_eq!(graph.neighbours(ArchId(1), End::End), vec![(ArchId(3), End::Start)]);
+        assert_eq!(graph.components().len(), 2);
+    }
 }

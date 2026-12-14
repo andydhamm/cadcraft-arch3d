@@ -370,7 +370,7 @@ mod tests {
             assert!(c["items"].as_u64().unwrap_or(0) > 0 && c["icon"] != json!(""), "{c}");
         }
         assert_eq!(cats[8], json!({"name": "User catalog", "items": 0, "icon": ""}));
-        assert_eq!(cats[5]["icon"], json!("door:bifold"), "Doors and windows: Doors, Bifold door first");
+        assert_eq!(cats[5]["icon"], json!("hardware:door-deadbolt"), "Doors and windows: Door hardware, Deadbolt first");
         // A user item counts in the User catalog.
         s.library.add_user_item(cadcraft_arch::library::ItemRecord {
             id: "user:my-kitchen".into(),
@@ -405,7 +405,7 @@ mod tests {
         assert_eq!(ids(&r), ["sofa-chaise", "sofa-futon"]);
         assert_eq!(r["folders"], json!([{"name": "Sofas", "items": 2}]));
         let r = run(&mut s, "library", json!({"chips": [{"kind": "category", "value": "Doors and windows"}]}));
-        assert_eq!(r["folders"], json!([{"name": "Doors", "items": 5}, {"name": "Windows", "items": 10}]));
+        assert_eq!(r["folders"], json!([{"name": "Door hardware", "items": 7}, {"name": "Doors", "items": 5}, {"name": "Windows", "items": 10}]));
         // Results sorted by category order, folder, name, id.
         let r = run(&mut s, "library", json!({"chips": [{"kind": "style", "value": "shaker"}]}));
         assert_eq!(ids(&r), ["frontstyle:door-shaker", "frontstyle:drawer-shaker"]);
@@ -468,7 +468,10 @@ mod tests {
         run(&mut s, "wall", json!({"points": [[0.0, 0.0], [5.0, 0.0]]}));
         run(&mut s, "cabinet", json!({"kind": "base", "at": [1.0, 1.0]}));
         let r = run(&mut s, "library", json!({"for": "cabinet/cb0/pull"}));
-        assert_eq!(ids(&r), ["own:pull-bar-128", "own:pull-knob-32"]);
+        let found = ids(&r);
+        assert_eq!(found.len(), 9, "{found:?}");
+        assert!(found.contains(&"own:pull-bar-128".to_string()) && found.contains(&"own:pull-knob-32".to_string()), "{found:?}");
+        assert!(found.contains(&"hardware:pull-cup".to_string()), "{found:?}");
         assert_eq!(r["query"], json!({"text": "", "chips": [{"kind": "symbolType", "value": "pull"}]}));
         let r = run(&mut s, "library", json!({"for": "cabinet/cb0/front"}));
         assert_eq!(r["total"], json!(6));
@@ -479,7 +482,7 @@ mod tests {
         assert!(r["items"].as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|i| i["category"] == json!("Materials"))));
         // With text, the text narrows what fits.
         let r = run(&mut s, "library", json!({"for": "cabinet/cb0/pull", "text": "knob"}));
-        assert_eq!(ids(&r), ["own:pull-knob-32"]);
+        assert_eq!(ids(&r), ["hardware:knob-round", "hardware:knob-square", "hardware:knob-t", "own:pull-knob-32"]);
         // A surface the drawing lacks, a malformed key, one nothing fits: refused.
         for bad in [json!("cabinet/cb9/pull"), json!("wall/w4/left"), json!("cabinet/cb0/handle"), json!("nonsense"), json!(5)] {
             assert!(s.execute("library", &json!({"for": bad})).is_err(), "{bad}");

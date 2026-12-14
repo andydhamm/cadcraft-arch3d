@@ -6,6 +6,7 @@ PNG/JPEG files without any network access in the conversion path.
 """
 import argparse
 import json
+import math
 import os
 import posixpath
 import re
@@ -27,15 +28,15 @@ def slugify(name):
 
 
 def license_spdx(value, fallback=None):
+    """Map a human licence string to the SPDX ids this catalog accepts."""
     text = (value or fallback or "").strip()
     if not text:
         return None
     low = text.lower().replace("_", "-")
     if "cc0" in low or "public domain" in low or "creative commons zero" in low:
         return "CC0-1.0"
-    if "cc-by" in low or "by 4.0" in low or "attribution" in low:
-        return "CC-BY-4.0"
-    if "cc-by-4.0" in low or "cc by 4.0" in low:
+    restricted = any(word in low for word in ("sa", "nc", "nd", "sharealike", "share-alike", "noderivatives", "no-derivatives", "noncommercial", "non-commercial"))
+    if not restricted and ("cc-by" in low or "attribution" in low) and "4.0" in low:
         return "CC-BY-4.0"
     return None
 
@@ -190,7 +191,7 @@ def read_entry_archive(archive_path, out_dir, override_licence=None):
                 except (TypeError, ValueError):
                     skipped['other'] += 1
                     continue
-                if width_m <= 0 or height_m <= 0:
+                if not math.isfinite(width_m) or not math.isfinite(height_m) or width_m <= 0 or height_m <= 0:
                     skipped['other'] += 1
                     continue
                 title = (entry.get('name') or os.path.splitext(os.path.basename(member))[0]).strip() or file_name
