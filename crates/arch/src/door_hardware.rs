@@ -4,8 +4,8 @@
 //! from the opening and wall data. The geometry matches what `arch3d::openings` uses to build
 //! the leaf, so the hardware sits on the leaf surface.
 
-use crate::{Opening, Wall};
-use cadcraft_doc::OpeningKind;
+use cadcraft_doc::arch::{Hardware, HingeSide, OpeningKind};
+use cadcraft_doc::{Opening, Wall};
 use cadcraft_geom::{Vec2, Vec3};
 
 /// A single piece of door hardware with its centre and half-extents.
@@ -66,13 +66,13 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
     const LEAF_THICKNESS: f64 = 0.05;
 
     // Wall direction (unit).
-    let dir = (wall.end - wall.start).normalize();
+    let dir = (wall.end - wall.start).normalized();
     if !dir.is_finite() {
         return None;
     }
 
-    // Hinge side: "left" or "right" relative to the wall direction.
-    let hinge_left = o.hinge_side == "left";
+    // Hinge side: left or right relative to the wall direction.
+    let hinge_left = matches!(o.hinge, HingeSide::Left);
 
     // Handle position: 0.914 above the bottom, 0.06 from the latch edge.
     let bottom = floor_z + sill;
@@ -179,16 +179,8 @@ mod tests {
     }
 
     fn opening(hinge_side: &str) -> Opening {
-        Opening {
-            width: 0.9,
-            height: 2.1,
-            sill: 0.0,
-            offset: 5.0,
-            hinge_side: hinge_side.to_string(),
-            swing: "in".to_string(),
-            style: "hinged".to_string(),
-            ..Opening::default()
-        }
+        let hinge = if hinge_side == "left" { HingeSide::Left } else { HingeSide::Right };
+        Opening { width: 0.9, height: 2.1, sill: 0.0, offset: 5.0, hinge, style: "hinged".to_string(), ..Opening::default() }
     }
 
     fn hw() -> Hardware {
@@ -228,7 +220,7 @@ mod tests {
         assert!((layout.hinges_at[0].z - 0.25).abs() < 1e-9);
         assert!((layout.hinges_at[2].z - top).abs() < 1e-9);
         for z in &layout.hinges_at {
-            assert!(*z >= 0.25 - 1e-9 && *z <= top + 1e-9);
+            assert!(z.z >= 0.25 - 1e-9 && z.z <= top + 1e-9);
         }
     }
 
