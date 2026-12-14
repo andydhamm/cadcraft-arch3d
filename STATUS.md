@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 14:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 14:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 20 of 35 segments merged · 5 of 13 acceptance checks**
 
@@ -39,8 +39,8 @@ Updated 2026-12-14 14:00 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 5 / 13 | 32.5 h so far · expected done Dec 15 10:34–Dec 17 10:37 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 25.6 h so far · expected done Dec 17 19:32–Dec 22 06:08 UTC |
+| 29 | Every picture shows its subject | building | 5 / 13 | 32.8 h so far · expected done Dec 15 10:49–Dec 17 10:52 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 25.9 h so far · expected done Dec 17 19:47–Dec 22 06:23 UTC |
 
 ## Phase 29 segments
 
@@ -87,7 +87,7 @@ Updated 2026-12-14 14:00 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | agent | 257 |
+| claude-sonnet-a | sonnet | gate | 258 |
 | claude-sonnet-b | sonnet | idle | 268 |
 | claude-sonnet-c | sonnet | idle | 184 |
 | claude-sonnet-d | sonnet | idle | 207 |
@@ -96,5 +96,5 @@ Updated 2026-12-14 14:00 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 182 |
 | mai-flash-b | mai-code-1.1-flash | idle | 135 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 213 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1553 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1554 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 989 |
