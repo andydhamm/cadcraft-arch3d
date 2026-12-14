@@ -373,6 +373,27 @@ mod tests {
         assert!((lux - lux_unit).abs() < lux_unit * 0.01, "non-unit normal lux={lux} vs unit lux={lux_unit}");
     }
 
+    /// The CPU direct answer reports the moon: only with the sky on and the sun below the horizon,
+    /// never above its own lux, and never a negative contribution.
+    #[test]
+    fn illuminance_moon_lights_the_night_not_the_day() {
+        let mut s = column_session();
+        let at =
+            |s: &mut Session, sun: Value, sky: Value| s.execute("illuminance", &json!({ "point": [5.0, 5.0, 0.0], "sun": sun, "sky": sky })).unwrap();
+        let night = at(&mut s, json!({ "azimuth": 0, "elevation": -20, "shadows": false }), json!(true));
+        let moon = night["moon"].as_f64().unwrap_or(f64::NAN);
+        assert!(moon.is_finite() && moon >= 0.0, "the moon is never negative: {night}");
+        assert!(moon <= 0.25 + 1e-9, "the moon is never brighter than its lux: {night}");
+        assert!(moon > 0.0, "with the sky on and the sun down the moon lights: {night}");
+        let day = at(&mut s, json!({ "azimuth": 0, "elevation": 60, "shadows": false }), json!(true));
+        assert_eq!(day["moon"].as_f64(), Some(0.0), "at noon the moon does not light: {day}");
+        let no_sky = at(&mut s, json!({ "azimuth": 0, "elevation": -20, "shadows": false }), json!(false));
+        assert_eq!(no_sky["moon"].as_f64(), Some(0.0), "with the sky off the moon does not light: {no_sky}");
+        // The total is the fixtures plus the sun plus the moon.
+        let lux = night["lux"].as_f64().unwrap();
+        assert!(lux >= moon && lux >= night["sun"].as_f64().unwrap(), "{night}");
+    }
+
     #[test]
     fn illuminance_path_needs_the_renderer() {
         let mut s = fresh_session();
