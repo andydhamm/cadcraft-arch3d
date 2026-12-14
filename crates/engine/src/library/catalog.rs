@@ -900,7 +900,7 @@ mod tests {
         assert_eq!(lights.len(), 7);
         let settings = |id: &str| lights.iter().find(|r| r.id == id).and_then(|r| r.light.as_ref()).expect("light settings");
         for t in cadcraft_arch::light::catalogue() {
-            let item = settings(&format!("lightfixture:{}", t.name)).unwrap_or_else(|| panic!("no settings for {}", t.name));
+            let item = settings(&format!("lightfixture:{}", t.name));
             assert_eq!(item.lumens, t.lumens, "{}", t.name);
             assert_eq!(item.kelvin, t.kelvin, "{}", t.name);
             let spot = matches!(t.kind, LightKind::Spot);
@@ -912,9 +912,9 @@ mod tests {
                 assert_eq!(item.cone, None, "{}", t.name);
             }
         }
-        assert_eq!(settings("lightfixture:Recessed pot light").and_then(|s| s.cone), Some(60.0));
-        assert_eq!(settings("lightfixture:Recessed pot light").and_then(|s| s.falloff), Some(60.0));
-        assert_eq!(settings("lightfixture:Pendant").and_then(|s| s.cone), None);
+        assert_eq!(settings("lightfixture:Recessed pot light").cone, Some(60.0));
+        assert_eq!(settings("lightfixture:Recessed pot light").falloff, Some(60.0));
+        assert_eq!(settings("lightfixture:Pendant").cone, None);
     }
 
     /// Unique ids, all built in, read-only and licensed.
