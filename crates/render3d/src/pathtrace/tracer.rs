@@ -3049,4 +3049,69 @@ mod tests {
             assert_eq!(aux, [1.0, 2.0], "aux is untouched");
         }
     }
+
+    /// `frame_environment` appends the baked table to the aux buffer and records the three offsets
+    /// the kernel binary-searches (`env`, `env_aux`, `env_params.x`), the visible bit, and it clears
+    /// the gradient sky the map replaces.
+    #[test]
+    fn frame_environment_offsets_point_at_the_packed_table() {
+        use super::super::scene_gpu::{FRAME_ENV, FRAME_SKY};
+        let e = crate::environment::Environment::uniform([0.25, 0.5, 1.0], 16, 8);
+        let table = super::super::env::env_table(&e);
+        let packed = table.packed();
+        let lighting = Lighting {
+            sun: None,
+            look: cadcraft_doc::arch::Look::default(),
+            environment: Some(std::sync::Arc::new(e.clone())),
+            ..Lighting::default()
+        };
+        let mut f = GpuFrame { flags: FRAME_SKY, look: [1, 0, 0, 0], ..Default::default() };
+        let mut aux = vec![7.0f32, 8.0];
+        super::frame_environment(&mut f, &mut aux, &lighting);
+        assert_ne!(f.flags & FRAME_ENV, 0, "FRAME_ENV must be set");
+        assert_eq!(f.flags & FRAME_SKY, 0, "the map replaces the gradient sky");
+        assert_eq!(f.env[0], 2, "the table starts after the floats already in aux");
+        assert_eq!((f.env[1], f.env[2]), (table.width, table.height));
+        assert_eq!(f.env[3], 3, "present and visible");
+        let rad = table.radiance.len() as u32;
+        assert_eq!(f.env_aux[0], 2 + rad);
+        assert_eq!(f.env_aux[1], 2 + rad + table.marginal.len() as u32);
+        assert_eq!((f.env_aux[2], f.env_aux[3]), (0, 0));
+        assert_eq!(f.env_params[0], table.total);
+        assert_eq!(&aux[..2], [7.0, 8.0], "the IES tables stay first");
+        let base = f.env[0] as usize;
+        assert_eq!(&aux[base..base + packed.len()], packed.as_slice(), "aux holds the packed table");
+
+        // A light-only environment keeps the present bit and drops the visible one.
+        let light_only = crate::environment::Environment { visible: false, ..e };
+        let lighting = Lighting {
+            sun: None,
+            look: cadcraft_doc::arch::Look::default(),
+            environment: Some(std::sync::Arc::new(light_only)),
+            ..Lighting::default()
+        };
+        let mut g = GpuFrame { look: [1, 0, 0, 0], ..Default::default() };
+        let mut aux2 = vec![];
+        super::frame_environment(&mut g, &mut aux2, &lighting);
+        assert_ne!(g.flags & FRAME_ENV, 0);
+        assert_eq!(g.env[3] & 2u32, 0, "a light-only environment is not the picture background");
+    }
+
+    /// An environment with nothing in it (no weight anywhere) sets no frame fields and leaves the
+    /// gradient sky and the aux buffer alone.
+    #[test]
+    fn frame_environment_ignores_an_unusable_environment() {
+        use super::super::scene_gpu::FRAME_SKY;
+        let dark = crate::environment::Environment::uniform([0.0; 3], 8, 4);
+        assert!(super::super::env::env_table(&dark).total == 0.0, "a dark map has nothing to sample");
+        let lighting = Lighting { sun: None, environment: Some(std::sync::Arc::new(dark)), ..Lighting::default() };
+        let mut f = GpuFrame { flags: FRAME_SKY, look: [1, 0, 0, 0], ..Default::default() };
+        let mut aux = vec![1.0f32];
+        super::frame_environment(&mut f, &mut aux, &lighting);
+        assert_eq!(f.flags, FRAME_SKY, "nothing is added");
+        assert_eq!(f.env, [0; 4]);
+        assert_eq!(f.env_aux, [0; 4]);
+        assert_eq!(f.env_params, [0.0; 4]);
+        assert_eq!(aux, [1.0], "the aux buffer is untouched");
+    }
 }

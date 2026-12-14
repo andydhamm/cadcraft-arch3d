@@ -428,4 +428,65 @@ mod tests {
         let _t4 = env_table(&e);
         assert_eq!(env_table_bake_count(), before + 2, "Original content must hit cache again");
     }
+
+    /// A map with nothing in it: no weight anywhere, so nothing is sampled and the table is
+    /// defined but unusable. Its CDFs are still the shape the kernel indexes.
+    #[test]
+    fn env_table_of_a_dark_map_is_unusable_and_its_sample_defined() {
+        let e = Environment::uniform([0.0; 3], 8, 4);
+        let t = env_table(&e);
+        assert_eq!(t.total, 0.0);
+        assert!(!t.is_usable());
+        assert_eq!(t.sample([0.5, 0.5]), ([0.0, 0.0, 1.0], 0.0));
+        assert_eq!(t.pdf([0.3, 0.2, 0.9]), 0.0);
+        assert_eq!(t.lookup([0.0, 0.0, 1.0]), [0.0; 3]);
+        // radiance (3 per texel), then the marginal (h + 1), then the conditional (h rows of w + 1).
+        assert_eq!(t.radiance.len(), 8 * 4 * 3);
+        assert_eq!(t.marginal.len(), 5);
+        assert_eq!(t.conditional.len(), 4 * 9);
+        assert_eq!(t.packed().len(), t.radiance.len() + t.marginal.len() + t.conditional.len());
+        // An empty row still gets a finite ramp, and every CDF ends at 1.
+        assert_eq!(t.marginal.first(), Some(&0.0));
+        assert_eq!(t.marginal.last(), Some(&1.0));
+        assert!(t.conditional.iter().all(|c| c.is_finite() && (0.0..=1.0).contains(c)));
+    }
+
+    /// Radiance at the top of the f32 range still bakes a finite, usable table: the weights are
+    /// accumulated in f64 and the pdf does not depend on the radiance.
+    #[test]
+    fn env_table_of_huge_radiance_stays_finite() {
+        let mut e = Environment::uniform([1.0e30, 2.0e30, 3.0e30], 16, 8);
+        e.rgb[3 * 16 + 4] = [f32::MAX; 3];
+        let t = env_table(&e);
+        assert!(t.is_usable());
+        assert!(t.total.is_finite() && t.total > 0.0, "{}", t.total);
+        for i in 0..64 {
+            let u = [(i as f32 + 0.5) / 64.0, ((i * 7 % 64) as f32 + 0.5) / 64.0];
+            let (dir, pdf) = t.sample(u);
+            assert!(dir.iter().all(|v| v.is_finite()), "{u:?}: {dir:?}");
+            assert!(pdf.is_finite() && pdf > 0.0, "{u:?}: {pdf}");
+        }
+    }
+
+    /// Sampling the centre of a texel returns a unit direction that lands back in that texel, and
+    /// its density is the density the kernel reads for that texel (the pdf the CDF search answers).
+    #[test]
+    fn env_table_sample_at_a_texel_centre_lands_in_that_texel() {
+        let mut e = Environment::uniform([1.0; 3], 16, 8);
+        e.rgb[2 * 16 + 5] = [40.0; 3];
+        let t = env_table(&e);
+        assert!(t.is_usable());
+        for (row, col) in [(0usize, 0usize), (2, 5), (3, 0), (7, 15)] {
+            let u = [(col as f32 + 0.5) / 16.0, (row as f32 + 0.5) / 8.0];
+            let (dir, pdf) = t.sample(u);
+            assert!(dir.iter().all(|v| v.is_finite()), "{u:?}: {dir:?}");
+            let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+            assert!((len - 1.0).abs() < 1.0e-5, "{u:?}: length {len}");
+            let (uu, vv) = uv_of_dir(dir);
+            assert_eq!((vv * 8.0) as usize, row, "row of {u:?}: dir {dir:?}");
+            assert_eq!(((uu * 16.0) as usize).min(15), col, "col of {u:?}: dir {dir:?}");
+            assert!(pdf.is_finite() && pdf > 0.0, "{u:?}: {pdf}");
+            assert_eq!(pdf, t.pdf(dir), "{u:?}");
+        }
+    }
 }
