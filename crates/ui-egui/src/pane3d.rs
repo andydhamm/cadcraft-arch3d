@@ -1439,7 +1439,7 @@ fn camera_picker(ui: &mut egui::Ui, pane: &mut Pane3d) {
     let caption = crate::i18n::t("Camera");
     let font = egui::TextStyle::Body.resolve(ui.style());
     let caption_width = ui.painter().layout_no_wrap(caption.to_owned(), font, ui.visuals().text_color()).size().x;
-    let width = (ui.available_width() - caption_width - ui.spacing().item_spacing.x).clamp(110.0, 150.0);
+    let width = (ui.available_width() - caption_width - ui.spacing().item_spacing.x).clamp(40.0, 150.0);
     // egui cuts the name off at the space available, not at the combo's width, so bound the space.
     let combo = ui
         .scope(|ui| {
