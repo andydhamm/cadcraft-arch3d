@@ -12,7 +12,7 @@
     {"key": "Escape", "setup": true},
     {"run": "wall", "params": {"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
     {"run": "roomdetect", "setup": true},
-    {"run": "roofauto", "params": {"pitchRise": 6, "pitchRun": 12, "overhang": 0.5, "walls": [{"wall": "w0", "directive": "gable"}, {"wall": "w2", "directive": "gable"}]}, "setup": true},
+    {"run": "roofauto", "params": {"pitchRise": 6, "pitchRun": 12, "overhang": 0.5, "walls": [{"wall": "w0", "directive": "gable"}, {"wall": "w2", "directive": "gable"}]}},
     {"see": "w0", "in": "plan"},
     {"shot": "square-house", "caption": "The 8 m square house with a gable roof: the plan on the left and the live 3D view on the right."},
     {"plan": [12, 5], "say": "Click the front wall in the plan to select it, then press Escape to let go of it."},
