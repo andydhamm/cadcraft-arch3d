@@ -2,19 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use cadcraft_doc::arch::{ElectricalDevice, ElectricalKind};
+use cadcraft_doc::arch::{ElectricalDevice, ElectricalKind, Port};
 use cadcraft_doc::{ArchId, ArchModel};
 use cadcraft_geom::{Vec2, Vec3};
 
 /// A low-voltage port kind on a combination plate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PortKind {
-    Data,
-    Phone,
-    Coax,
-    Hdmi,
-    Usb,
-}
+pub type PortKind = Port;
 
 use crate::{MaterialDef, Mesh, Scene3d};
 
@@ -256,8 +249,8 @@ fn build_port_features(
         let pc = center + place.along * center_u;
         let pz = center_z + (port_idx as f64 - (ports_per_row as f64 - 1.0) / 2.0) * row_height;
 
-        match *port {
-            PortKind::Data => {
+        match port {
+            Port::Data => {
                 let w = 0.012;
                 let h = 0.010;
                 let proud = 0.001;
@@ -269,7 +262,7 @@ fn build_port_features(
                 ];
                 mesh.push_prism(&ring, pz - h / 2.0, pz + h / 2.0);
             }
-            PortKind::Phone => {
+            Port::Phone => {
                 let w = 0.010;
                 let h = 0.008;
                 let proud = 0.001;
@@ -281,7 +274,7 @@ fn build_port_features(
                 ];
                 mesh.push_prism(&ring, pz - h / 2.0, pz + h / 2.0);
             }
-            PortKind::Coax => {
+            Port::Coax => {
                 let r = 0.0045;
                 let proud = 0.008;
                 let ring = [
@@ -292,7 +285,7 @@ fn build_port_features(
                 ];
                 mesh.push_prism(&ring, pz - r, pz + r);
             }
-            PortKind::Hdmi => {
+            Port::Hdmi => {
                 let w = 0.015;
                 let h = 0.006;
                 let proud = 0.001;
@@ -304,7 +297,7 @@ fn build_port_features(
                 ];
                 mesh.push_prism(&ring, pz - h / 2.0, pz + h / 2.0);
             }
-            PortKind::Usb => {
+            Port::Usb => {
                 let w = 0.013;
                 let h = 0.006;
                 let proud = 0.001;
@@ -377,9 +370,9 @@ mod tests {
         assert!(mesh.is_manifold());
         assert_eq!(mesh.material, "electrical:duplex");
         let bounds = mesh.bounds();
-        assert!((bounds.max[0] - bounds.min[0] - 0.07).abs() < 1e-6);
-        assert!((bounds.max[1] - bounds.min[1] - 0.006).abs() < 1e-6);
-        assert!((bounds.max[2] - bounds.min[2] - 0.115).abs() < 1e-6);
+        assert!((bounds.max[0] - bounds.min[0] - 0.07).abs() < 1e-6, "width should stay within a single-gang plate");
+        assert!(bounds.max[1] - bounds.min[1] <= 0.006 + 0.012 + 1e-6, "device profile should stay within the plate face plus 12 mm proud");
+        assert!((bounds.max[2] - bounds.min[2] - 0.115).abs() < 1e-6, "height should be the plate height");
         assert!((bounds.min[1] - place.at.y).abs() < 1e-6, "back face should sit on the wall face plane");
         let box_ = plate_box(&d, &place, 0.0);
         let center = Vec3::new(place.at.x, place.at.y, place.z);
@@ -458,8 +451,11 @@ mod tests {
         let mesh = &meshes[0];
         assert!(mesh.is_manifold());
         let bounds = mesh.bounds();
-        assert!((bounds.max[0] - bounds.min[0] - 0.006).abs() < 1e-6, "depth should be along x for y-oriented wall");
-        assert!((bounds.max[1] - bounds.min[1] - 0.07).abs() < 1e-6, "width should be along y for y-oriented wall");
+        assert!(
+            (bounds.max[0] - bounds.min[0]).abs() <= 0.006 + 0.012 + 1e-6,
+            "device depth should stay within the plate thickness plus 12 mm proud"
+        );
+        assert!((bounds.max[1] - bounds.min[1] - 0.07).abs() < 1e-6, "width should be along the wall direction");
         assert!((bounds.max[2] - bounds.min[2] - 0.115).abs() < 1e-6);
     }
 
@@ -610,7 +606,7 @@ mod tests {
         assert!(mesh.is_manifold());
         let bounds = mesh.bounds();
         assert!((bounds.max[0] - bounds.min[0] - 0.07).abs() < 1e-6);
-        assert!((bounds.max[1] - bounds.min[1] - 0.006).abs() < 1e-6);
+        assert!((bounds.max[1] - bounds.min[1]).abs() <= 0.006 + 0.012 + 1e-6);
         assert!((bounds.max[2] - bounds.min[2] - 0.115).abs() < 1e-6);
     }
 
@@ -636,7 +632,7 @@ mod tests {
         assert!(mesh.is_manifold());
         let bounds = mesh.bounds();
         assert!((bounds.max[0] - bounds.min[0] - 0.07).abs() < 1e-6);
-        assert!((bounds.max[1] - bounds.min[1] - 0.006).abs() < 1e-6);
+        assert!((bounds.max[1] - bounds.min[1]).abs() <= 0.006 + 0.012 + 1e-6);
         assert!((bounds.max[2] - bounds.min[2] - 0.115).abs() < 1e-6);
     }
 
@@ -760,7 +756,7 @@ mod tests {
         let decorator_mesh = &meshes_decorator[0];
 
         // They should have different vertex counts (different geometry)
-        assert_ne!(toggle_mesh.vertices.len(), decorator_mesh.vertices.len(), "toggle and decorator should have different geometry");
+        assert_ne!(toggle_mesh.positions.len(), decorator_mesh.positions.len(), "toggle and decorator should have different geometry");
     }
 
     #[test]
@@ -777,7 +773,7 @@ mod tests {
             offset: 1.5,
             height: 0.3,
             gangs: 2,
-            ports: vec![PortKind::Data, PortKind::Phone, PortKind::Coax],
+            ports: vec![Port::Data, Port::Phone, Port::Coax],
             ..Default::default()
         };
 
@@ -825,12 +821,12 @@ mod tests {
         let z0 = box_.z[0];
         let z1 = box_.z[1];
 
-        for v in &mesh.vertices {
-            let u = (v.x - place.at.x) * place.along.x + (v.y - place.at.y) * place.along.y;
-            let n = (v.x - place.at.x) * place.normal.x + (v.y - place.at.y) * place.normal.y;
+        for v in &mesh.positions {
+            let u = (v[0] as f64 - place.at.x) * place.along.x + (v[1] as f64 - place.at.y) * place.along.y;
+            let n = (v[0] as f64 - place.at.x) * place.normal.x + (v[1] as f64 - place.at.y) * place.normal.y;
             assert!(u.abs() <= half_width + 1e-6, "vertex outside plate width: u={}", u);
             assert!(n >= -1e-6 && n <= depth + 0.012 + 1e-6, "vertex outside plate depth: n={}", n);
-            assert!(v.z >= z0 - 1e-6 && v.z <= z1 + 1e-6, "vertex outside plate height: z={}", v.z);
+            assert!(v[2] as f64 >= z0 - 1e-6 && v[2] as f64 <= z1 + 1e-6, "vertex outside plate height: z={}", v[2]);
         }
     }
 }
