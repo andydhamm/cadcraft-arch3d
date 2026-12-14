@@ -35,6 +35,7 @@ pub mod countertop_edit;
 pub mod deck;
 pub mod detect;
 pub mod dimension;
+pub mod door_hardware;
 pub mod drag_opening;
 pub mod drag_place;
 pub mod drag_wall;
