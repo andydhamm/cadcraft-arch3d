@@ -2,9 +2,9 @@
 //!
 //! [`build`] renders the scene's depth from the sun into a 1024² `Depth32Float` map with an
 //! orthographic camera fitted to the scene bounds. The main pass binds the map in group 2
-//! (uniform in binding 0, depth texture in binding 1) and shades fragments that lie behind the
-//! stored depth with ambient light only. The map is read with `textureLoad`, so no sampler or
-//! comparison filtering is needed (WebGL2-safe).
+//! (uniform in binding 0, depth texture in binding 1, comparison sampler in binding 2) and shades
+//! fragments that lie behind the stored depth with ambient light only. The map is read with
+//! `textureSampleCompareLevel`, because GLSL ES 3.00 (WebGL2) cannot load a depth texture.
 
 use crate::pipeline::{DEPTH_FORMAT, GpuMeshes, GpuPipeline, vertex_layout};
 use crate::types::{ArchId, Bounds3, Mesh};
@@ -139,6 +139,7 @@ pub(crate) const LOOKUP_WGSL: &str = "
 struct ShadowU { vp: mat4x4<f32>, params: vec4<f32> };
 @group(2) @binding(0) var<uniform> sh: ShadowU;
 @group(2) @binding(1) var shadow_tex: texture_depth_2d;
+@group(2) @binding(2) var shadow_cmp: sampler_comparison;
 
 @fragment fn fs(v: VOut) -> @location(0) vec4<f32> {
     let s = shade_parts(v);
@@ -150,9 +151,8 @@ struct ShadowU { vp: mat4x4<f32>, params: vec4<f32> };
     let ndc = lc.xyz / lc.w;
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     if (uv.x >= 0.0 && uv.x < 1.0 && uv.y >= 0.0 && uv.y < 1.0 && ndc.z >= 0.0 && ndc.z <= 1.0) {
-        let dims = vec2<f32>(textureDimensions(shadow_tex));
-        let stored = textureLoad(shadow_tex, vec2<i32>(uv * dims), 0);
-        if (ndc.z > stored + sh.params.x) {
+        // Lit when ndc.z - bias <= stored; the Nearest, ClampToEdge sampler picks the texel.
+        if (textureSampleCompareLevel(shadow_tex, shadow_cmp, uv, ndc.z - sh.params.x) < 0.5) {
             direct = vec3<f32>(0.0);
         }
     }
@@ -209,7 +209,30 @@ pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 },
                 count: None,
             },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                count: None,
+            },
         ],
+    })
+}
+
+/// The comparison sampler every shadow lookup uses: compare `LessEqual` (the reference is lit when
+/// it is at most the stored depth), Nearest, ClampToEdge. Depth textures cannot be loaded on WebGL2,
+/// so the lit shaders read them through it.
+pub(crate) fn comparison_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("render3d shadow comparison sampler"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Nearest,
+        min_filter: wgpu::FilterMode::Nearest,
+        mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+        compare: Some(wgpu::CompareFunction::LessEqual),
+        ..Default::default()
     })
 }
 
@@ -395,12 +418,14 @@ pub fn build_clipped(
         mapped_at_creation: false,
     });
     queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&uniform));
+    let sampler = comparison_sampler(device);
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("render3d shadow bind group"),
         layout: &bind_group_layout(device),
         entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
         ],
     });
 
