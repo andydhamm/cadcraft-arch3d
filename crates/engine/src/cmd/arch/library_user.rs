@@ -115,14 +115,15 @@ fn source_kind_word(rec: &ItemRecord) -> &'static str {
     match rec.kind {
         ItemKind::Fixture => "fixture",
         ItemKind::LightFixture => "lightFixture",
-        _ => {}
-    }
-    if rec.id.starts_with("device:") {
-        "device"
-    } else if rec.id.starts_with("hardware:") {
-        "hardware"
-    } else {
-        "symbol"
+        _ => {
+            if rec.id.starts_with("device:") {
+                "device"
+            } else if rec.id.starts_with("hardware:") {
+                "hardware"
+            } else {
+                "symbol"
+            }
+        }
     }
 }
 
@@ -671,7 +672,9 @@ mod tests {
             "source": "test fixture",
             "author": "CADCraft"
         });
-        v.insert(settings_key, settings);
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert(settings_key.to_string(), settings);
+        }
         v
     }
 
