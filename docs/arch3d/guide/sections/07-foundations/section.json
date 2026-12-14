@@ -1,6 +1,6 @@
 {
   "title": "Foundations",
-  "summary": "Give a square house a stem foundation, look at it in the 3D view from below ground level, then change its kind to a slab and its footing depth.",
+  "summary": "Give a square house a stem foundation, look at it in the 3D view from below ground level, then change it to a slab with a thickened edge.",
   "reference": "Chief Architect X18 Reference Manual: Foundations (CHIEF-REFERENCE.md section 7.1)",
   "start": "A new home plan with one level and an 8 m square house of four exterior walls, from (8, 5) to (16, 13), 0.2 m thick.",
   "measurement": "metric",
@@ -46,7 +46,7 @@
     {"expect": {"at": "/reply/cameras/0/eyeHeight", "equals": -0.6}},
     {"expect": {"at": "/reply/cameras/0/target/2", "equals": -0.6}},
     {"see": "fd0"},
-    {"shot": "from-below", "caption": "The 3D view from below ground: the stem walls and footing under the house."},
+    {"shot": "from-below", "caption": "The from-below view looks under the house at the stem walls and footing."},
     {"scroll": "Tool Sets", "to": "Foundation"},
     {"label": "Foundation", "in": "Tool Sets", "say": "Click **Foundation** again. Running the tool a second time changes the foundation you already have."},
     {"inspect": true},

@@ -1,6 +1,6 @@
 {
   "title": "Framing: decks and floors",
-  "summary": "Draw a deck against the back of a square house, read its joists, beam and posts from the inspector, then add the house's stem foundation and see what framing the program draws and what it does not.",
+  "summary": "Draw a deck against the back of a square house, read its joists and beam from the inspector, then add the house's stem foundation and see what framing the program draws and what it does not.",
   "reference": "Chief Architect X18 Reference Manual: Framing (CHIEF-REFERENCE.md section 7.1)",
   "start": "A new home plan with an 8 m square house of four exterior walls (inside from 8.1 to 15.9 m across and 5.1 to 12.9 m deep). No deck or foundation yet.",
   "measurement": "metric",
@@ -40,9 +40,18 @@
     {"expect": {"at": "/reply/cameras/0/eyeHeight", "equals": -0.6}},
     {"expect": {"at": "/reply/cameras/0/target/2", "equals": -0.6}},
     {"see": "r0"},
-    {"shot": "deck-framed", "caption": "The deck framing in 3D, with its joists and beam visible under the boards."},
-    {"see": "r0"},
-    {"shot": "deck-underside", "caption": "The deck framing is visible from below, with its joists and beam in the view."}
+    {"shot": "deck-framed", "caption": "The deck-framed joists and beam are visible from below, with the camera aimed up through the framing."},
+    {"scroll": "Tool Sets", "to": "Foundation"},
+    {"label": "Foundation", "in": "Tool Sets", "say": "In the Foundation and Deck group, click **Foundation** to add the house's stem foundation beneath the walls."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/session/running", "equals": "foundation"}},
+    {"label": "Stem", "say": "Click **Stem** in the command line to choose a stem foundation under the exterior walls."},
+    {"key": "Enter", "say": "Press **Enter** to build the stem foundation under the house."},
+    {"run": "arch.inspect", "params": {"foundations": true}},
+    {"expect": {"at": "/reply/foundations", "len": 1}},
+    {"label": "Floor overview", "say": "Click **Floor overview** so the house is drawn with the foundation visible under the walls and the deck framing stays easy to read in 3D."},
+    {"see": "fd0"},
+    {"shot": "foundation", "caption": "The foundation under the walls is visible in the 3D view, while the deck-framed joists stay separate from the structure below."}
   ],
   "notes": "The framing steps are shown with the members just created, not hidden under the roof or deck. A saved camera under the deck looks up at its joists; the roof and walls remain separate from the deck framing in 3D.",
   "rules": 29
