@@ -111,8 +111,15 @@ pub(crate) fn cabinet_meshes_in(model: &ArchModel, c: &Cabinet, runs: &[CounterR
 
     // A blind corner's doors use the reduced layout, so its pulls do too.
     match corner.as_ref().and_then(|i| crate::cabinet_parts::corner::blind_view(c, i)) {
-        Some(reduced) => meshes.extend(pull_meshes(model, &reduced, &fronts(model, &reduced))),
-        None => meshes.extend(pull_meshes(model, c, &layout)),
+        Some(reduced) => {
+            let reduced_layout = fronts(model, &reduced);
+            meshes.extend(pull_meshes(model, &reduced, &reduced_layout));
+            meshes.extend(crate::cabinet_parts::hardware::hardware_meshes(model, &reduced, &reduced_layout));
+        }
+        None => {
+            meshes.extend(pull_meshes(model, c, &layout));
+            meshes.extend(crate::cabinet_parts::hardware::hardware_meshes(model, c, &layout));
+        }
     }
     meshes.extend(crate::cabinet_parts::appliance::appliance_meshes(model, c, &layout));
     meshes.extend(crate::cabinet_parts::shelves::shelf_meshes(model, c));
