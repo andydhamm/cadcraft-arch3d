@@ -793,8 +793,8 @@ fn is_section_name(name: &str) -> bool {
 }
 
 /// Reads `section.json` from the section folder `dir` (a directory, never a file path).
-fn read_section(dir: &Path) -> Result<Value, String> {
-    let path = dir.join("section.json");
+fn read_section(dir: impl AsRef<Path>) -> Result<Value, String> {
+    let path = dir.as_ref().join("section.json");
     let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read section.json: {e}"))?;
     serde_json::from_str(&text).map_err(|e| format!("section.json is not JSON: {e}"))
 }
@@ -1622,7 +1622,7 @@ fn id_prefix(id: &str) -> &str {
 /// driver answers *unknown target* for anything else, so a section aimed at it is refused.
 fn plan_see_break(target: &str) -> Option<String> {
     let walked = target.split('/').filter(|part| is_object_id(part)).any(|part| PLAN_SEE_PREFIXES.contains(&id_prefix(part)));
-    walked.is_none().then(|| {
+    (!walked).then(|| {
         format!(
             "a plan see cannot walk {target:?}; it names no object of {} (walls, openings, cabinets, fixtures, furnishings, stairs, light fixtures)",
             PLAN_SEE_PREFIXES.join(", ")
