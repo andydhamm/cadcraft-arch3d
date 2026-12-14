@@ -902,6 +902,97 @@ mod tests {
         assert!((t.default_elevation - 0.0).abs() < 1e-9);
     }
 
+    /// The elevation answer is a number: anything else is refused with a sentence, the tool keeps
+    /// running and the value stays what it was (decision 12: never clamp, and the tool contract).
+    #[test]
+    fn terrain_tool_elevation_refuses_a_non_number_and_keeps_running() {
+        let mut s = Session::new();
+        s.start("terrain").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Elevation".into())).unwrap();
+        let asking = s.current_prompt().unwrap().message;
+        for text in ["up", "1e400"] {
+            s.input(Input::Text(text.into())).unwrap();
+            assert_eq!(s.current_prompt().unwrap().message, asking, "`{text}` is refused");
+        }
+        // The refused answers changed nothing: the next corner still takes the value from before.
+        s.input(Input::Point(Vec2::new(10.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Elevation".into())).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, asking);
+        s.input(Input::Text("2".into())).unwrap();
+        assert_ne!(s.current_prompt().unwrap().message, asking, "a number answers the question");
+        s.input(Input::Point(Vec2::new(10.0, 10.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        let t = s.doc().unwrap().arch.terrain.as_ref().unwrap();
+        let z: Vec<f64> = t.points.iter().map(|p| p.z).collect();
+        assert_eq!(z, vec![0.0, 0.0, 2.0], "the refused answers left the elevation at 0");
+    }
+
+    /// `Undo` removes a corner and nothing else: the elevation answered before it still applies to
+    /// the corners clicked after it.
+    #[test]
+    fn terrain_tool_elevation_survives_undo() {
+        let mut s = Session::new();
+        s.start("terrain").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Elevation".into())).unwrap();
+        s.input(Input::Text("3".into())).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 10.0))).unwrap();
+        s.input(Input::Keyword("Undo".into())).unwrap();
+        assert!(s.doc().unwrap().arch.terrain.is_none());
+        s.input(Input::Keyword("Elevation".into())).unwrap();
+        s.input(Input::Text("4".into())).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 10.0))).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 10.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        let t = s.doc().unwrap().arch.terrain.as_ref().unwrap();
+        let z: Vec<f64> = t.points.iter().map(|p| p.z).collect();
+        assert_eq!(z, vec![0.0, 0.0, 4.0, 4.0]);
+    }
+
+    /// The perimeter is oriented by the command, the recorded corners are not: a clockwise run
+    /// still gives a counter-clockwise `boundary` and the clicked corners keep their coordinates
+    /// and their own height.
+    #[test]
+    fn terrain_tool_clockwise_corners_give_a_counter_clockwise_boundary() {
+        let mut s = Session::new();
+        s.start("terrain").unwrap();
+        for p in [Vec2::new(0.0, 0.0), Vec2::new(0.0, 10.0), Vec2::new(10.0, 10.0)] {
+            s.input(Input::Point(p)).unwrap();
+        }
+        s.input(Input::Keyword("Elevation".into())).unwrap();
+        s.input(Input::Text("1.5".into())).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        let t = s.doc().unwrap().arch.terrain.as_ref().unwrap();
+        assert!(signed_area(&t.boundary) > 0.0, "the boundary is counter-clockwise");
+        let clicked = [(0.0, 0.0, 0.0), (0.0, 10.0, 0.0), (10.0, 10.0, 1.5), (10.0, 0.0, 1.5)];
+        assert_eq!(t.points.len(), clicked.len());
+        for (p, (x, y, z)) in t.points.iter().zip(clicked) {
+            assert!((p.x - x).abs() < 1e-12 && (p.y - y).abs() < 1e-12 && (p.z - z).abs() < 1e-12);
+        }
+        assert!((t.default_elevation).abs() < 1e-12, "corners carry their own heights");
+    }
+
+    /// A point that carries a non-finite number is not recorded and does not end the tool; with no
+    /// building there is still no perimeter to draw, and nothing is written.
+    #[test]
+    fn terrain_tool_ignores_a_non_finite_click() {
+        let mut s = Session::new();
+        s.start("terrain").unwrap();
+        for p in [Vec2::new(f64::NAN, 0.0), Vec2::new(0.0, f64::INFINITY), Vec2::new(f64::NEG_INFINITY, f64::NAN)] {
+            s.input(Input::Point(p)).unwrap();
+            assert!(s.current_prompt().is_some(), "a non-finite click leaves the tool running");
+        }
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_some());
+        assert!(s.doc().unwrap().arch.terrain.is_none());
+    }
+
     #[test]
     fn terrain_command_rejects_empty_boundary() {
         let mut s = Session::new();
