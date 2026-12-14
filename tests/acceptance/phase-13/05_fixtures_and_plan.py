@@ -44,8 +44,15 @@ if max(abs(num(rng['at'][k], 'range at') - [2.6, 4.0][k]) for k in range(2)) > 1
         abs(((num(rng.get('rotation'), 'range rotation') - 180) + 180) % 360 - 180) > 1e-6:
     fail(f"the range on w2 backs onto its inner face at (2.6, 4.0), facing into the room (rotation 180): {rng}")
 types = [r for r in rr if isinstance(r, dict) and isinstance(r.get('types'), list)]
-if not types or sorted(t.get('kind') for t in types[-1]['types']) != sorted(size):
-    fail(f"fixture.types lists the eight kinds: {types[-1] if types else rr[-3:]}")
+# Operator 12-14: phase 30 adds plumbing and mechanical kinds on purpose, so the catalogue must include these
+# eight at their sizes, not be exactly them.
+listed = {t.get('kind'): t for t in types[-1]['types']} if types else {}
+missing = sorted(set(size) - set(listed))
+if not types or missing:
+    fail(f"fixture.types lists the eight kinds (missing {missing}): {types[-1] if types else rr[-3:]}")
+for k, (w, d, h, e) in size.items():
+    for key, v in (('width', w), ('depth', d), ('height', h), ('elevation', e)):
+        near(listed[k].get(key), v, 1e-9, f"fixture.types {k} {key}")
 print("ok: eight fixtures at their catalogue sizes, on their layers")
 
 hits = probes(rr)['probe']
