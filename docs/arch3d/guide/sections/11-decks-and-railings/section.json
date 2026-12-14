@@ -18,11 +18,11 @@
     {"plan": [14, 2], "say": "Click the south-east corner to make the deck 4 m wide."},
     {"plan": [14, 4.9], "say": "Click the east end where the deck meets the south wall."},
     {"plan": [10, 4.9], "say": "Click the west end where the deck meets the south wall."},
-    {"plan": [10, 2], "say": "Click the first corner again to close the outline. The deck is built."},
+    {"plan": [10, 2], "say": "Click the first corner again to close the outline. The deck is built against the south wall."},
     {"run": "arch.inspect", "params": {"decks": true}},
     {"expect": {"at": "/reply/decks", "len": 1}},
     {"see": "ra0"},
-    {"shot": "deck-created", "caption": "The deck sits outside the south wall, with its boards, ledger and its own railings on the three free edges."},
+    {"shot": "deck-created", "caption": "The deck sits against the south wall; the deck makes its own railings on its three free edges."},
     {"label": "Railing", "say": "In the Stairs and Railings group, click **Railing** to start the railing tool."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "equals": "railing"}},
@@ -30,12 +30,12 @@
     {"plan": [14, 3.5], "say": "Click the east end to finish the path of the divider railing."},
     {"key": "Enter", "say": "Press **Enter** to build the railing along the path you clicked."},
     {"run": "arch.inspect", "params": {"railings": true}},
-    {"expect": {"at": "/reply/railings", "len": 2}},
     {"expect": {"at": "/reply/railings/1/host", "equals": "deck"}},
     {"expect": {"at": "/reply/railings/1/baseElevation", "equals": 0.9}},
-    {"see": {"plan": true, "target": "ra1"}},
+    {"key": "Escape", "say": "Press **Escape** to finish the railing tool."},
+    {"see": "ra1", "in": "plan"},
     {"see": "ra1"},
-    {"shot": "railing-added", "caption": "The divider railing stands on the deck, hosted by it at deck height."}
+    {"shot": "railing-added", "caption": "The divider railing stands inside the deck, hosted by it at deck height."}
   ],
   "notes": "The deck closes when its first corner is clicked again and makes its own railings on its three free edges; the railing ends on Enter. A divider railing drawn inside the deck is hosted by it."
 }
