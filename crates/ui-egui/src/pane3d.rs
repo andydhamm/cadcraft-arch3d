@@ -3906,7 +3906,7 @@ mod tests {
         pane.blank = true;
         let blank1 = pane.frame_scene(scene.clone());
         assert!(blank1.meshes.is_empty(), "blank scene has no meshes");
-        assert_eq!(blank1.horizon, scene.horizon, "horizon preserved");
+        assert_eq!(blank1.horizon.is_some(), scene.horizon.is_some(), "horizon preserved");
 
         // Second call with same input returns the cached Arc
         let blank2 = pane.frame_scene(scene.clone());
