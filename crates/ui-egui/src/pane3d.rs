@@ -1484,10 +1484,14 @@ fn quick_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
     pane.note_control(crate::i18n::t("Floor overview"), &overview);
     if overview.clicked() {
         let level = pane.plan_level.unwrap_or(0) as i64;
-        pane.look_cmds.push((
-            "camera",
-            serde_json::json!({ "save": "Floor overview", "kind": "overview", "level": level, "lowerLevels": true, "cutaway": true }),
-        ));
+        // An earlier click already made the camera: `camera {save}` refuses a name the drawing
+        // holds, so the button switches to the overview it made instead of failing on a second click.
+        let cmd = if pane.saved_cameras.iter().any(|s| s == OVERVIEW_NAME) {
+            ("camera", serde_json::json!({ "use": OVERVIEW_NAME }))
+        } else {
+            ("camera", serde_json::json!({ "save": OVERVIEW_NAME, "kind": "overview", "level": level, "lowerLevels": true, "cutaway": true }))
+        };
+        pane.look_cmds.push(cmd);
     }
 
     let mut cutaway = pane.view.look.cutaway;
@@ -5378,6 +5382,59 @@ mod tests {
             .push(("camera", serde_json::json!({ "save": "Floor overview", "kind": "overview", "level": 0, "lowerLevels": true, "cutaway": true })));
         assert_eq!(apply_look(pane, session), 1);
         sync_to(pane, session);
+    }
+
+    /// A second click on the button, with the overview camera already in the drawing, switches to it
+    /// (`camera {"use": …}`) rather than trying to save a name the drawing already holds.
+    #[test]
+    fn floor_overview_button_reuses_the_camera_it_already_made() {
+        let mut arch = house();
+        arch.set_camera(cadcraft_doc::arch::Camera3d {
+            name: "Floor overview".into(),
+            kind: cadcraft_doc::arch::CameraKind::Overview,
+            level: Some(0),
+            lower_levels: Some(true),
+            ..Default::default()
+        })
+        .expect("the overview camera");
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&arch)));
+        assert!(pane.saved_cameras.iter().any(|s| s == OVERVIEW_NAME));
+        let h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(510.0, 900.0))
+            .with_accessibility_check(false)
+            .build_ui_state(|ui, pane: &mut Pane3d| draw(ui, pane), pane);
+        h.run();
+        h.get_by_label("Floor overview").click();
+        h.run();
+        assert_eq!(
+            h.state().look_cmds.last().map(|(id, params)| (*id, params.clone())),
+            Some(("camera", serde_json::json!({ "use": "Floor overview" }))),
+            "the second click switches to the overview: {:?}",
+            h.state().look_cmds
+        );
+    }
+
+    /// The button's first click, with no overview camera in the drawing, still saves it whole.
+    #[test]
+    fn floor_overview_button_saves_the_camera_the_first_time() {
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&house())));
+        assert!(!pane.saved_cameras.iter().any(|s| s == OVERVIEW_NAME));
+        let h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(510.0, 900.0))
+            .with_accessibility_check(false)
+            .build_ui_state(|ui, pane: &mut Pane3d| draw(ui, pane), pane);
+        h.run();
+        h.get_by_label("Floor overview").click();
+        h.run();
+        let (id, params) = h.state().look_cmds.last().expect("the click queues one command");
+        assert_eq!(*id, "camera");
+        assert_eq!(params["save"], "Floor overview");
+        assert_eq!(params["kind"], "overview");
+        assert_eq!(params["level"], 0, "no plan level, so level 0");
+        assert_eq!(params["lowerLevels"], true);
+        assert_eq!(params["cutaway"], true);
     }
 
     #[test]
