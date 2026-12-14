@@ -15,7 +15,7 @@ fn ink_for(d: &Drawing, layer: &str) -> crate::Ink {
 }
 
 /// Append every cabinet's and fixture's plan symbol to `list`.
-pub(crate) fn push_casework(d: &mut Drawing, list: &mut DisplayList, plotting: bool) {
+pub(crate) fn push_casework(d: &Drawing, list: &mut DisplayList, plotting: bool) {
     for c in &d.arch.cabinets {
         if !on_shown_level(d, c.level) {
             continue;
@@ -51,8 +51,6 @@ pub(crate) fn push_casework(d: &mut Drawing, list: &mut DisplayList, plotting: b
             );
         }
     }
-    d.ensure_layer("M-EQPM");
-    d.ensure_layer("E-POWR-PANL");
     for f in &d.arch.fixtures {
         if !on_shown_level(d, f.level) {
             continue;
