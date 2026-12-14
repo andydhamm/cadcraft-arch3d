@@ -68,6 +68,21 @@ pub fn fixture_defaults(kind: FixtureKind) -> Fixture {
         FixtureKind::Range => (0.76, 0.65, 0.914, 0.0),
         FixtureKind::Refrigerator => (0.76, 0.76, 1.78, 0.0),
         FixtureKind::Dishwasher => (0.6, 0.6, 0.876, 0.0),
+        FixtureKind::UtilitySink => (0.60, 0.55, 0.85, 0.0),
+        FixtureKind::LaundrySink => (0.56, 0.50, 0.85, 0.0),
+        FixtureKind::FaucetBath => (0.15, 0.14, 0.15, 0.85),
+        FixtureKind::FaucetKitchen => (0.20, 0.22, 0.40, 0.90),
+        FixtureKind::FaucetBar => (0.12, 0.16, 0.30, 0.90),
+        FixtureKind::ShowerValve => (0.15, 0.08, 0.15, 1.10),
+        FixtureKind::TubFiller => (0.20, 0.25, 0.90, 0.0),
+        FixtureKind::WaterHeater => (0.56, 0.56, 1.50, 0.0),
+        FixtureKind::WaterHeaterTankless => (0.36, 0.23, 0.70, 1.20),
+        FixtureKind::Furnace => (0.45, 0.72, 1.20, 0.0),
+        FixtureKind::AirHandler => (0.55, 0.55, 1.30, 0.0),
+        FixtureKind::HeatPump => (0.90, 0.90, 0.90, 0.0),
+        FixtureKind::WaterSoftener => (0.35, 0.50, 1.10, 0.0),
+        FixtureKind::SumpPump => (0.45, 0.45, 0.15, 0.0),
+        FixtureKind::ElectricalPanel => (0.37, 0.10, 0.76, 1.10),
     };
     Fixture { kind, width, depth, height, elevation, ..Fixture::default() }
 }
@@ -158,8 +173,8 @@ pub fn validate_fixture(f: &Fixture) -> Result<(), ArchError> {
     if !f.rotation.is_finite() {
         return bad("rotation must be finite");
     }
-    if !in_range(f.width, 0.2, 2.5) || !in_range(f.depth, 0.2, 2.5) {
-        return bad("fixture width and depth must be 0.2..=2.5 m");
+    if !in_range(f.width, 0.05, 2.5) || !in_range(f.depth, 0.05, 2.5) {
+        return bad("fixture width and depth must be 0.05..=2.5 m");
     }
     if !in_range(f.height, 0.01, 2.5) {
         return bad("fixture height must be 0.01..=2.5 m");
@@ -244,10 +259,7 @@ pub fn cabinet_layer(kind: CabinetKind) -> &'static str {
 
 /// The layer a fixture draws on.
 pub fn fixture_layer(kind: FixtureKind) -> &'static str {
-    match kind {
-        FixtureKind::Sink | FixtureKind::Lavatory | FixtureKind::Toilet | FixtureKind::Bathtub | FixtureKind::Shower => "P-FLOR-FIXT",
-        FixtureKind::Range | FixtureKind::Refrigerator | FixtureKind::Dishwasher => "A-FLOR-APPL",
-    }
+    kind.layer()
 }
 
 #[cfg(test)]
@@ -608,5 +620,87 @@ mod tests {
         let id = m.push_wall(w);
         let (p, rot, level) = on_wall(&m, id, 1.0, 0.6, 0.6).unwrap();
         assert_eq!(level, 1, "on_wall returns the wall's base level");
+    }
+
+    #[test]
+    fn every_fixture_kind_has_key_defaults_layer_and_code() {
+        assert_eq!(FixtureKind::ALL.len(), 23);
+        let mut codes = std::collections::HashSet::new();
+        for k in FixtureKind::ALL {
+            assert_eq!(FixtureKind::parse(k.key()), Some(k));
+            let d = fixture_defaults(k);
+            assert!(d.width > 0.0 && d.depth > 0.0 && d.height > 0.0, "{} has a size", k.key());
+            assert!(!k.layer().is_empty());
+            assert!(!k.symbol_code().is_empty());
+            assert!(codes.insert(k.symbol_code()), "{} code is distinct", k.key());
+        }
+    }
+
+    #[test]
+    fn old_fixture_kinds_keep_their_sizes_and_layers() {
+        let want = [
+            (FixtureKind::Sink, 0.8, 0.55, 0.02, 0.914, "P-FLOR-FIXT"),
+            (FixtureKind::Lavatory, 0.5, 0.45, 0.85, 0.0, "P-FLOR-FIXT"),
+            (FixtureKind::Toilet, 0.45, 0.7, 0.76, 0.0, "P-FLOR-FIXT"),
+            (FixtureKind::Bathtub, 1.52, 0.76, 0.51, 0.0, "P-FLOR-FIXT"),
+            (FixtureKind::Shower, 0.9, 0.9, 0.05, 0.0, "P-FLOR-FIXT"),
+            (FixtureKind::Range, 0.76, 0.65, 0.914, 0.0, "A-FLOR-APPL"),
+            (FixtureKind::Refrigerator, 0.76, 0.76, 1.78, 0.0, "A-FLOR-APPL"),
+            (FixtureKind::Dishwasher, 0.6, 0.6, 0.876, 0.0, "A-FLOR-APPL"),
+        ];
+        for (k, w, d, h, e, layer) in want {
+            let f = fixture_defaults(k);
+            assert!((f.width - w).abs() < 1e-9 && (f.depth - d).abs() < 1e-9 && (f.height - h).abs() < 1e-9 && (f.elevation - e).abs() < 1e-9);
+            assert_eq!(k.layer(), layer);
+        }
+    }
+
+    #[test]
+    fn mechanical_defaults_match_the_table() {
+        let wh = fixture_defaults(FixtureKind::WaterHeater);
+        assert!((wh.width - 0.56).abs() < 1e-9 && (wh.depth - 0.56).abs() < 1e-9 && (wh.height - 1.50).abs() < 1e-9 && wh.elevation.abs() < 1e-9);
+        let twh = fixture_defaults(FixtureKind::WaterHeaterTankless);
+        assert!(
+            (twh.width - 0.36).abs() < 1e-9
+                && (twh.depth - 0.23).abs() < 1e-9
+                && (twh.height - 0.70).abs() < 1e-9
+                && (twh.elevation - 1.20).abs() < 1e-9
+        );
+        let f = fixture_defaults(FixtureKind::Furnace);
+        assert!((f.width - 0.45).abs() < 1e-9 && (f.depth - 0.72).abs() < 1e-9 && (f.height - 1.20).abs() < 1e-9);
+        let ah = fixture_defaults(FixtureKind::AirHandler);
+        assert!((ah.width - 0.55).abs() < 1e-9 && (ah.depth - 0.55).abs() < 1e-9 && (ah.height - 1.30).abs() < 1e-9);
+        let hp = fixture_defaults(FixtureKind::HeatPump);
+        assert!((hp.width - 0.90).abs() < 1e-9 && (hp.depth - 0.90).abs() < 1e-9 && (hp.height - 0.90).abs() < 1e-9);
+        let ws = fixture_defaults(FixtureKind::WaterSoftener);
+        assert!((ws.width - 0.35).abs() < 1e-9 && (ws.depth - 0.50).abs() < 1e-9 && (ws.height - 1.10).abs() < 1e-9);
+        let sp = fixture_defaults(FixtureKind::SumpPump);
+        assert!((sp.width - 0.45).abs() < 1e-9 && (sp.depth - 0.45).abs() < 1e-9 && (sp.height - 0.15).abs() < 1e-9);
+        let ep = fixture_defaults(FixtureKind::ElectricalPanel);
+        assert!(
+            (ep.width - 0.37).abs() < 1e-9 && (ep.depth - 0.10).abs() < 1e-9 && (ep.height - 0.76).abs() < 1e-9 && (ep.elevation - 1.10).abs() < 1e-9
+        );
+        let us = fixture_defaults(FixtureKind::UtilitySink);
+        assert!((us.width - 0.60).abs() < 1e-9 && (us.depth - 0.55).abs() < 1e-9 && (us.height - 0.85).abs() < 1e-9);
+        let ls = fixture_defaults(FixtureKind::LaundrySink);
+        assert!((ls.width - 0.56).abs() < 1e-9 && (ls.depth - 0.50).abs() < 1e-9 && (ls.height - 0.85).abs() < 1e-9);
+        let fb = fixture_defaults(FixtureKind::FaucetBath);
+        assert!(
+            (fb.width - 0.15).abs() < 1e-9 && (fb.depth - 0.14).abs() < 1e-9 && (fb.height - 0.15).abs() < 1e-9 && (fb.elevation - 0.85).abs() < 1e-9
+        );
+        let fk = fixture_defaults(FixtureKind::FaucetKitchen);
+        assert!(
+            (fk.width - 0.20).abs() < 1e-9 && (fk.depth - 0.22).abs() < 1e-9 && (fk.height - 0.40).abs() < 1e-9 && (fk.elevation - 0.90).abs() < 1e-9
+        );
+        let fr = fixture_defaults(FixtureKind::FaucetBar);
+        assert!(
+            (fr.width - 0.12).abs() < 1e-9 && (fr.depth - 0.16).abs() < 1e-9 && (fr.height - 0.30).abs() < 1e-9 && (fr.elevation - 0.90).abs() < 1e-9
+        );
+        let sv = fixture_defaults(FixtureKind::ShowerValve);
+        assert!(
+            (sv.width - 0.15).abs() < 1e-9 && (sv.depth - 0.08).abs() < 1e-9 && (sv.height - 0.15).abs() < 1e-9 && (sv.elevation - 1.10).abs() < 1e-9
+        );
+        let tf = fixture_defaults(FixtureKind::TubFiller);
+        assert!((tf.width - 0.20).abs() < 1e-9 && (tf.depth - 0.25).abs() < 1e-9 && (tf.height - 0.90).abs() < 1e-9);
     }
 }

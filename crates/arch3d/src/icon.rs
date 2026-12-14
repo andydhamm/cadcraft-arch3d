@@ -150,6 +150,63 @@ pub fn render_sphere(texture: Option<&ImageRgba>, colour: [f32; 3], view: &IconV
     render(&[draw], view)
 }
 
+/// Render a material as [`render_sphere`] does (a sphere of radius 0.5, textured or coloured the
+/// same way) resting on a 1.3 x 1.3 x 0.06 tile centred under it. The tile is a two-tone grey
+/// checker of 4 x 4 squares drawn as mesh colours, so the picture's outline is not a disc.
+pub fn render_material(texture: Option<&ImageRgba>, colour: [f32; 3], view: &IconView) -> ImageRgba {
+    const TILE: f32 = 1.3;
+    const THICK: f32 = 0.06;
+    const SQUARES: u32 = 4;
+    let sphere = UvSphere::new();
+    let positions: Vec<[f32; 3]> = sphere.positions.iter().map(|p| [p[0] * 0.5, p[1] * 0.5, p[2] * 0.5 + THICK + 0.5]).collect();
+    let mut tones: [(Vec<[f32; 3]>, Vec<u32>); 2] = [(Vec::new(), Vec::new()), (Vec::new(), Vec::new())];
+    let step = TILE / SQUARES as f32;
+    for i in 0..SQUARES {
+        for j in 0..SQUARES {
+            let (x0, y0) = (-TILE / 2.0 + step * i as f32, -TILE / 2.0 + step * j as f32);
+            let (x1, y1) = (x0 + step, y0 + step);
+            let (z0, z1) = (0.0, THICK);
+            let faces = [
+                [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+                [[x1, y1, z0], [x0, y1, z0], [x0, y1, z1], [x1, y1, z1]],
+                [[x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1]],
+                [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]],
+                [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+                [[x0, y1, z0], [x1, y1, z0], [x1, y0, z0], [x0, y0, z0]],
+            ];
+            let (pos, idx) = &mut tones[((i + j) % 2) as usize];
+            for face in faces {
+                let base = pos.len() as u32;
+                pos.extend_from_slice(&face);
+                idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+            }
+        }
+    }
+    let mut draws = vec![Draw { positions: &positions, uvs: &sphere.uvs, indices: &sphere.indices, colour: widen(colour), texture }];
+    for ((pos, idx), grey) in tones.iter().zip([0.62, 0.30]) {
+        draws.push(Draw { positions: pos, uvs: &[], indices: idx, colour: [grey; 3], texture: None });
+    }
+    render(&draws, view)
+}
+
+/// The intersection over union of the opaque pixels (alpha above 127) of `img` with the disc of
+/// radius 0.45 x width about its centre: 1 for a perfect disc, less for any other outline.
+pub fn disc_overlap(img: &ImageRgba) -> f64 {
+    let (w, h) = (img.width as usize, img.height as usize);
+    let (cx, cy, r) = (w as f64 / 2.0, h as f64 / 2.0, 0.45 * w as f64);
+    let (mut both, mut either) = (0u64, 0u64);
+    for y in 0..h {
+        for x in 0..w {
+            let opaque = img.rgba.get((y * w + x) * 4 + 3).is_some_and(|a| *a > 127);
+            let (dx, dy) = (x as f64 + 0.5 - cx, y as f64 + 0.5 - cy);
+            let inside = dx * dx + dy * dy <= r * r;
+            both += u64::from(opaque && inside);
+            either += u64::from(opaque || inside);
+        }
+    }
+    if either == 0 { 0.0 } else { both as f64 / either as f64 }
+}
+
 /// `image` scaled to fit a `size` x `size` square, centred, with transparent margins (letterboxed
 /// or pillarboxed); every output pixel is the exact area average of the source pixels it covers,
 /// alpha-weighted, in sRGB bytes. An invalid image gives a transparent square, and a `size`
@@ -972,6 +1029,22 @@ mod tests {
         let red = |p: [u8; 4]| p[1] == 0 && p[0] > 100 && p[3] == 255;
         assert!(green(pixel(&front, 64, 64)) && red(pixel(&back, 64, 64)), "{:?} {:?}", pixel(&front, 64, 64), pixel(&back, 64, 64));
         assert!(red(pixel(&side, 40, 64)) && green(pixel(&side, 88, 64)), "{:?} {:?}", pixel(&side, 40, 64), pixel(&side, 88, 64));
+    }
+
+    #[test]
+    fn material_icon_is_a_sphere_on_a_tile_not_a_disc() {
+        let view = IconView::default();
+        let tex = checker();
+        let img = render_material(Some(&tex), [1.0; 3], &view);
+        assert_eq!((img.width, img.height), (128, 128));
+        assert!(opaque(&img).len() > 3000);
+        assert!(disc_overlap(&img) <= 0.9, "overlap {}", disc_overlap(&img));
+        // The plain sphere is the near-perfect disc the measure calls 1.
+        assert!(disc_overlap(&render_sphere(None, [0.5; 3], &view)) > 0.9);
+        // The picture is repeatable.
+        assert_eq!(img, render_material(Some(&tex), [1.0; 3], &view));
+        let plain = render_material(None, [0.8, 0.2, 0.2], &view);
+        assert_ne!(plain, img);
     }
 
     #[test]

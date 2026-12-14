@@ -9,10 +9,11 @@
 
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::paint::{CabinetPart, MaterialRef, Paint, Side, Surface};
-use cadcraft_doc::arch::{Finish, ImageRgba};
+use cadcraft_doc::arch::{Finish, ImageRgba, MaterialSpec};
 
 use crate::furnishing::{pull_material, symbol_material};
 use crate::texture::{mean_linear, texture};
+use crate::texture_pattern::{pattern_image, pattern_key};
 use crate::uv::face_uvs;
 use crate::{MaterialDef, Mesh, Scene3d, finish};
 
@@ -74,27 +75,62 @@ pub(crate) fn finish_def(f: Finish) -> MaterialDef {
     }
 }
 
+/// The definition of the image item `id` tiled `tile`; grey when the image is missing or invalid.
+fn item_def(model: &ArchModel, id: &str, tile: [f32; 2]) -> MaterialDef {
+    let normal_key = format!("{id}:normal");
+    match model.images.get(id).filter(|i| i.is_valid()) {
+        Some(img) => {
+            let c = srgb_to_linear(img.mean_srgb());
+            MaterialDef {
+                base_color: [1.0; 4],
+                mean_color: [c[0], c[1], c[2], 1.0],
+                texture: Some(format!("item:{id}")),
+                normal_texture: model.images.get(&normal_key).filter(|i| i.is_valid()).map(|_| normal_key.clone()),
+                tile,
+                ..Default::default()
+            }
+        }
+        None => MaterialDef { base_color: [0.5, 0.5, 0.5, 1.0], ..Default::default() },
+    }
+}
+
+/// The definition of a drawing material spec: its surface settings, with the pattern, else the
+/// texture image, else the plain colour.
+fn spec_def(model: &ArchModel, spec: &MaterialSpec) -> MaterialDef {
+    let alpha = (1.0 - spec.transparency).clamp(0.0, 1.0) as f32;
+    let mut def = if let Some(p) = spec.pattern.as_ref().filter(|p| p.validate().is_ok()) {
+        let img = pattern_image(p);
+        let mean = if img.is_valid() { img.mean_srgb() } else { p.colours.first().copied().unwrap_or(spec.colour) };
+        let c = srgb_to_linear(mean);
+        let [rx, ry] = p.repeat();
+        MaterialDef {
+            base_color: [1.0; 4],
+            mean_color: [c[0], c[1], c[2], 1.0],
+            texture: Some(format!("pattern:{}", pattern_key(p))),
+            tile: [rx as f32, ry as f32],
+            ..Default::default()
+        }
+    } else if let Some(id) = spec.texture.as_deref().filter(|id| model.images.get(*id).is_some_and(|i| i.is_valid())) {
+        item_def(model, id, [spec.size[0] as f32, spec.size[1] as f32])
+    } else {
+        let l = srgb_to_linear(spec.colour);
+        MaterialDef { base_color: [l[0], l[1], l[2], 1.0], ..Default::default() }
+    };
+    def.roughness = spec.roughness as f32;
+    def.metallic = spec.metalness as f32;
+    def.base_color[3] = alpha;
+    def.mean_color[3] = alpha;
+    def
+}
+
 /// The definition of a [`MaterialRef`].
 pub(crate) fn ref_def(model: &ArchModel, m: &MaterialRef) -> MaterialDef {
     match m {
         MaterialRef::Finish(f) => finish_def(*f),
-        MaterialRef::Item(id) => {
-            let normal_key = format!("{id}:normal");
-            match model.images.get(id).filter(|i| i.is_valid()) {
-                Some(img) => {
-                    let c = srgb_to_linear(img.mean_srgb());
-                    MaterialDef {
-                        base_color: [1.0; 4],
-                        mean_color: [c[0], c[1], c[2], 1.0],
-                        texture: Some(format!("item:{id}")),
-                        normal_texture: model.images.get(&normal_key).filter(|i| i.is_valid()).map(|_| normal_key.clone()),
-                        tile: TILE_DEFAULT,
-                        ..Default::default()
-                    }
-                }
-                None => MaterialDef { base_color: [0.5, 0.5, 0.5, 1.0], ..Default::default() },
-            }
-        }
+        MaterialRef::Item(id) => match model.materials.get(id) {
+            Some(spec) => spec_def(model, spec),
+            None => item_def(model, id, TILE_DEFAULT),
+        },
         MaterialRef::Colour(c) => {
             let l = srgb_to_linear(*c);
             MaterialDef { base_color: [l[0], l[1], l[2], 1.0], ..Default::default() }
@@ -252,6 +288,10 @@ pub fn materials(model: &ArchModel, scene: &mut Scene3d) {
                 scene.textures.insert(key, img);
             } else if let Some(img) = key.strip_prefix("item:").and_then(|id| model.images.get(id)) {
                 scene.textures.insert(key, img.clone());
+            } else if let Some(hash) = key.strip_prefix("pattern:")
+                && let Some(p) = model.materials.values().filter_map(|s| s.pattern.as_ref()).find(|p| pattern_key(p) == hash)
+            {
+                scene.textures.insert(key, pattern_image(p));
             }
         }
         if let Some(key) = def.normal_texture.clone()
@@ -276,6 +316,7 @@ pub fn materials(model: &ArchModel, scene: &mut Scene3d) {
 mod tests {
     use super::*;
     use cadcraft_doc::ArchId;
+    use cadcraft_doc::arch::TilePattern;
     use cadcraft_doc::arch::{Cabinet, Fixture, Furnishing, Roof, RoofPlane, Room, SymbolMesh, SymbolPart, Wall};
     use cadcraft_geom::Vec2;
 
@@ -598,6 +639,72 @@ mod tests {
             assert_eq!(def.normal_texture.as_deref(), Some(expected.as_str()), "{f:?}");
             assert_eq!(def.normal_scale, 1.0);
         }
+    }
+
+    fn red_image() -> ImageRgba {
+        let mut img = ImageRgba::default();
+        img.width = 4;
+        img.height = 4;
+        img.rgba = std::iter::repeat([255u8, 0, 0, 255]).take(16).flatten().collect();
+        img
+    }
+
+    #[test]
+    fn spec_material_sets_roughness_metalness_and_alpha() {
+        let mut model = ArchModel::default();
+        let spec = MaterialSpec { colour: [200, 50, 50], roughness: 0.2, metalness: 0.9, transparency: 0.4, ..Default::default() };
+        model.materials.insert("glass".to_string(), spec);
+        let def = ref_def(&model, &MaterialRef::Item("glass".to_string()));
+        assert!((def.roughness - 0.2).abs() < 1e-6);
+        assert!((def.metallic - 0.9).abs() < 1e-6);
+        assert!((def.base_color[3] - 0.6).abs() < 1e-6);
+        let l = srgb_to_linear([200, 50, 50]);
+        assert!((def.base_color[0] - l[0]).abs() < 1e-6);
+        assert!(def.texture.is_none());
+    }
+
+    #[test]
+    fn spec_with_pattern_uses_the_generated_texture_and_repeat() {
+        let mut model = ring(None);
+        let pattern = TilePattern { tile: [0.3, 0.3], colours: vec![[200, 30, 30], [30, 30, 200]], ..Default::default() };
+        let key = format!("pattern:{}", pattern_key(&pattern));
+        let repeat = pattern.repeat();
+        model.materials.insert("tiles".to_string(), MaterialSpec { pattern: Some(pattern), ..Default::default() });
+        let def = ref_def(&model, &MaterialRef::Item("tiles".to_string()));
+        assert_eq!(def.texture.as_deref(), Some(key.as_str()));
+        assert_eq!(def.base_color[..3], [1.0; 3]);
+        assert!((f64::from(def.tile[0]) - repeat[0]).abs() < 1e-5 && (f64::from(def.tile[1]) - repeat[1]).abs() < 1e-5);
+        paint(&mut model, "wall/w0/right", Some(MaterialRef::Item("tiles".to_string())), None);
+        let scene = Scene3d::build(&model);
+        assert_eq!(scene.materials.get("paint:wall/w0/right").and_then(|d| d.texture.as_deref()), Some(key.as_str()));
+        assert!(scene.textures.get(&key).is_some_and(|i| i.is_valid()));
+    }
+
+    #[test]
+    fn spec_texture_uses_its_real_world_size() {
+        let mut model = ArchModel::default();
+        model.images.insert("oak".to_string(), red_image());
+        let spec = MaterialSpec { texture: Some("oak".to_string()), size: [0.5, 2.0], ..Default::default() };
+        model.materials.insert("wood".to_string(), spec);
+        let def = ref_def(&model, &MaterialRef::Item("wood".to_string()));
+        assert_eq!(def.texture.as_deref(), Some("item:oak"));
+        assert_eq!(def.tile, [0.5, 2.0]);
+        assert_eq!(def.base_color[..3], [1.0; 3]);
+        let c = srgb_to_linear([255, 0, 0]);
+        assert_eq!(def.mean_color[..3], c);
+    }
+
+    #[test]
+    fn item_without_spec_builds_as_before() {
+        let mut model = ArchModel::default();
+        model.images.insert("oak".to_string(), red_image());
+        let def = ref_def(&model, &MaterialRef::Item("oak".to_string()));
+        assert_eq!(def.texture.as_deref(), Some("item:oak"));
+        assert_eq!(def.tile, TILE_DEFAULT);
+        assert_eq!(def.base_color, [1.0; 4]);
+        assert_eq!(def.roughness, MaterialDef::default().roughness);
+        let missing = ref_def(&model, &MaterialRef::Item("none".to_string()));
+        assert_eq!(missing.base_color, [0.5, 0.5, 0.5, 1.0]);
     }
 
     #[test]

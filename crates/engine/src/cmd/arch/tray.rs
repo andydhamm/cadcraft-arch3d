@@ -625,9 +625,7 @@ mod tests {
         .unwrap();
         assert!((center - 2.4).abs() < 1e-6);
 
-        let mut room_mut = s.doc_mut().unwrap();
-        room_mut.arch.rooms.iter_mut().find(|r| room_label(r.id) == room).unwrap().flat_ceiling = false;
-        let _ = room_mut;
+        s.doc_mut().unwrap().arch.rooms.iter_mut().find(|r| room_label(r.id) == room).unwrap().flat_ceiling = false;
 
         let err2 = s.execute("tray", &json!({"room": room, "inset": 0.6, "depth": 0.3}));
         assert!(err2.is_err());

@@ -123,6 +123,22 @@ pub fn fixture_symbol(x: &Fixture) -> Vec<Vec<Vec2>> {
         }
         FixtureKind::Refrigerator => out.push(f.line((-hw, 0.0), (hw, d))),
         FixtureKind::Dishwasher => out.push(f.line((-hw, d - 0.05), (hw, d - 0.05))),
+        FixtureKind::UtilitySink | FixtureKind::LaundrySink => {
+            out.push(f.rect(-hw + 0.05, 0.05, hw - 0.05, d - 0.05));
+        }
+        FixtureKind::FaucetBath | FixtureKind::FaucetKitchen | FixtureKind::FaucetBar | FixtureKind::ShowerValve | FixtureKind::TubFiller => {
+            let r = (w.min(d) * 0.3).max(0.0);
+            out.push(f.ellipse(0.0, d / 2.0, r, r, 16));
+        }
+        // Mechanical equipment: the footprint as a box with a diagonal; the code labels it.
+        FixtureKind::WaterHeater
+        | FixtureKind::WaterHeaterTankless
+        | FixtureKind::Furnace
+        | FixtureKind::AirHandler
+        | FixtureKind::HeatPump
+        | FixtureKind::WaterSoftener
+        | FixtureKind::SumpPump
+        | FixtureKind::ElectricalPanel => out.push(f.line((-hw, 0.0), (hw, d))),
     }
     finite(out)
 }
