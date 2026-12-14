@@ -39,17 +39,17 @@
     {"expect": {"at": "/reply/cameras", "len": 1}},
     {"expect": {"at": "/reply/cameras/0/name", "equals": "front"}},
     {"see": "wall/w0/right"},
-    {"shot": "front-camera", "caption": "The saved camera named front shows the whole house from the south."},
+    {"shot": "front-camera", "prompt": true, "caption": "The saved camera named front shows the whole house from the south."},
     {"label": "Floor overview", "say": "Click **Floor overview** to look at the floor from above with the walls cut away. The program saves it as a camera."},
     {"run": "arch.inspect", "params": {"cameras": true}},
     {"expect": {"at": "/reply/cameras", "len": 2}},
     {"see": "wall/w0/left"},
-    {"shot": "floor-overview", "caption": "Floor overview looks down into the room with the walls cut away."},
+    {"shot": "floor-overview", "prompt": true, "caption": "Floor overview looks down into the room with the walls cut away."},
     {"label": "Camera", "in": "3D View", "say": "Open the **Camera** list at the top of the 3D panel."},
     {"label": "Reset camera", "say": "If you have turned the view since, click **Reset camera** to return to the saved camera."},
     {"run": "arch.inspect", "params": {"cameras": true}},
     {"expect": {"at": "/reply/activeCamera", "equals": "front"}},
     {"see": "wall/w0/right"},
-    {"shot": "camera-reset", "caption": "The view is the front camera again, with the house in frame and the wall to the right in view."}
+    {"shot": "camera-reset", "prompt": true, "caption": "The view is the front camera again, with the house in frame and the wall to the right in view."}
   ]
 }
