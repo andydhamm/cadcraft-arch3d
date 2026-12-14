@@ -39,7 +39,7 @@ mod tests {
             Some(g) => g.id.clone(),
             None => {
                 // Create a simple group with one furnishing.
-                let furn = s.library.items().iter().find(|i| i.kind == ItemKind::Furnishing).expect("sample set should have a furnishing item");
+                let furn = s.library.items().iter().find(|i| i.kind == ItemKind::Symbol).expect("sample set should have a furnishing item");
                 let furn_id = furn.id.clone();
                 let resp = s
                     .execute(
@@ -67,7 +67,7 @@ mod tests {
             Some(c) => c.id.clone(),
             None => {
                 // Create a copy of a furniture item.
-                let furn = s.library.items().iter().find(|i| i.kind == ItemKind::Furnishing).expect("sample set should have a furnishing item");
+                let furn = s.library.items().iter().find(|i| i.kind == ItemKind::Symbol).expect("sample set should have a furnishing item");
                 let furn_id = furn.id.clone();
                 let resp = s.execute("library.copy", &json!({"item": furn_id, "name": "test copy"})).expect("library.copy should work");
                 resp["id"].as_str().expect("copy should have an id").to_string()
