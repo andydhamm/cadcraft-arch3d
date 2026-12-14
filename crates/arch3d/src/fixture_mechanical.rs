@@ -18,25 +18,59 @@ fn push_box(m: &mut Mesh, min: Vec3, size: Vec3) {
     let v6 = max;
     let v7 = Vec3::new(min.x, max.y, max.z);
 
+    let start = m.positions.len() as u32;
+    m.push_vertex(v0);
+    m.push_vertex(v1);
+    m.push_vertex(v2);
+    m.push_vertex(v3);
+    m.push_vertex(v4);
+    m.push_vertex(v5);
+    m.push_vertex(v6);
+    m.push_vertex(v7);
+
     // 6 faces, 2 triangles each. CCW winding for outward normals.
     // Bottom (z=min)
-    m.push_triangle(v0, v3, v2);
-    m.push_triangle(v0, v2, v1);
+    m.push_index(start);
+    m.push_index(start + 3);
+    m.push_index(start + 2);
+    m.push_index(start);
+    m.push_index(start + 2);
+    m.push_index(start + 1);
     // Top (z=max)
-    m.push_triangle(v4, v5, v6);
-    m.push_triangle(v4, v6, v7);
+    m.push_index(start + 4);
+    m.push_index(start + 5);
+    m.push_index(start + 6);
+    m.push_index(start + 4);
+    m.push_index(start + 6);
+    m.push_index(start + 7);
     // Front (y=min)
-    m.push_triangle(v0, v1, v5);
-    m.push_triangle(v0, v5, v4);
+    m.push_index(start);
+    m.push_index(start + 1);
+    m.push_index(start + 5);
+    m.push_index(start);
+    m.push_index(start + 5);
+    m.push_index(start + 4);
     // Back (y=max)
-    m.push_triangle(v2, v3, v7);
-    m.push_triangle(v2, v7, v6);
+    m.push_index(start + 2);
+    m.push_index(start + 3);
+    m.push_index(start + 7);
+    m.push_index(start + 2);
+    m.push_index(start + 7);
+    m.push_index(start + 6);
     // Left (x=min)
-    m.push_triangle(v3, v0, v4);
-    m.push_triangle(v3, v4, v7);
+    m.push_index(start + 3);
+    m.push_index(start);
+    m.push_index(start + 4);
+    m.push_index(start + 3);
+    m.push_index(start + 4);
+    m.push_index(start + 7);
     // Right (x=max)
-    m.push_triangle(v1, v2, v6);
-    m.push_triangle(v1, v6, v5);
+    m.push_index(start + 1);
+    m.push_index(start + 2);
+    m.push_index(start + 6);
+    m.push_index(start + 1);
+    m.push_index(start + 6);
+    m.push_index(start + 5);
 }
 
 /// Helper to push a cylinder mesh into `m`.
@@ -51,8 +85,12 @@ fn push_cylinder(m: &mut Mesh, center: Vec3, height: f64, radius: f64, segments:
     let c_bot = Vec3::new(center.x, center.y, z_min);
     let c_top = Vec3::new(center.x, center.y, z_max);
 
-    let mut bot_verts = Vec::with_capacity(segments);
-    let mut top_verts = Vec::with_capacity(segments);
+    let start = m.positions.len() as u32;
+    m.push_vertex(c_bot);
+    m.push_vertex(c_top);
+
+    let mut bot_indices = Vec::with_capacity(segments);
+    let mut top_indices = Vec::with_capacity(segments);
 
     for i in 0..segments {
         let angle = (i as f64) * std::f64::consts::TAU / (segments as f64);
@@ -62,27 +100,43 @@ fn push_cylinder(m: &mut Mesh, center: Vec3, height: f64, radius: f64, segments:
         let vb = Vec3::new(x, y, z_min);
         let vt = Vec3::new(x, y, z_max);
 
-        bot_verts.push(vb);
-        top_verts.push(vt);
+        let bi = m.positions.len() as u32;
+        m.push_vertex(vb);
+        bot_indices.push(bi);
+
+        let ti = m.positions.len() as u32;
+        m.push_vertex(vt);
+        top_indices.push(ti);
     }
+
+    let c_bot_idx = start;
+    let c_top_idx = start + 1;
 
     for i in 0..segments {
         let next = (i + 1) % segments;
 
         // Bottom cap
-        m.push_triangle(c_bot, bot_verts[next], bot_verts[i]);
+        m.push_index(c_bot_idx);
+        m.push_index(bot_indices[next]);
+        m.push_index(bot_indices[i]);
 
         // Top cap
-        m.push_triangle(c_top, top_verts[i], top_verts[next]);
+        m.push_index(c_top_idx);
+        m.push_index(top_indices[i]);
+        m.push_index(top_indices[next]);
 
         // Side quads (2 triangles)
-        let b0 = bot_verts[i];
-        let b1 = bot_verts[next];
-        let t0 = top_verts[i];
-        let t1 = top_verts[next];
+        let b0 = bot_indices[i];
+        let b1 = bot_indices[next];
+        let t0 = top_indices[i];
+        let t1 = top_indices[next];
 
-        m.push_triangle(b0, b1, t1);
-        m.push_triangle(b0, t1, t0);
+        m.push_index(b0);
+        m.push_index(b1);
+        m.push_index(t1);
+        m.push_index(b0);
+        m.push_index(t1);
+        m.push_index(t0);
     }
 }
 
