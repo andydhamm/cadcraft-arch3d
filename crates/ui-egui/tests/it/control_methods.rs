@@ -106,6 +106,101 @@ fn workspace_view_reports_plan_level_and_level_tab() {
     assert_eq!(tabs.iter().filter(|t| t["active"] == true).count(), 1, "{view}");
 }
 
+/// Multiple open plan views: planTabs lists all of them and levelTab is the active one.
+#[test]
+fn workspace_view_reports_multiple_plan_tabs() {
+    let mut h = egui_kittest::Harness::builder()
+        .with_context_setup(cadcraft_ui_egui::framework::install_headless)
+        .with_size(egui::vec2(1400.0, 900.0))
+        .build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            },
+            app(),
+        );
+    h.run_steps(2);
+    assert!(h.state_mut().run("home.new", json!({})).is_ok());
+    assert!(h.state_mut().run("planview", json!({"name": "View 1"})).is_ok());
+    assert!(h.state_mut().run("planview", json!({"name": "View 2"})).is_ok());
+    h.run_steps(3);
+    let ctx = h.ctx.clone();
+    let (req, _reply) = ControlRequest::new("ui.inspect", json!({}));
+    let reply = match handle(h.state_mut(), &ctx, &req) {
+        Outcome::Done(v) => v,
+        Outcome::Screenshot { .. } => Value::Null,
+    };
+    let view = &reply["result"]["workspaceView"];
+    let tabs = view["planTabs"].as_array().cloned().unwrap_or_default();
+    assert_eq!(tabs.len(), 3, "three tabs drawn");
+    assert_eq!(tabs.iter().filter(|t| t["active"] == true).count(), 1, "exactly one active");
+    assert_eq!(view["levelTab"]["text"], "View 2", "last opened is active");
+}
+
+/// A plan view pinned to a specific level reports that level in levelTab.
+#[test]
+fn workspace_view_reports_pinned_plan_level() {
+    let mut h = egui_kittest::Harness::builder()
+        .with_context_setup(cadcraft_ui_egui::framework::install_headless)
+        .with_size(egui::vec2(1400.0, 900.0))
+        .build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            },
+            app(),
+        );
+    h.run_steps(2);
+    assert!(h.state_mut().run("home.new", json!({})).is_ok());
+    assert!(h.state_mut().run("level", json!({"name": "Upper", "elevation": 3.0})).is_ok());
+    assert!(h.state_mut().run("planview", json!({"name": "Upper Plan", "level": 1})).is_ok());
+    h.run_steps(3);
+    let ctx = h.ctx.clone();
+    let (req, _reply) = ControlRequest::new("ui.inspect", json!({}));
+    let reply = match handle(h.state_mut(), &ctx, &req) {
+        Outcome::Done(v) => v,
+        Outcome::Screenshot { .. } => Value::Null,
+    };
+    let view = &reply["result"]["workspaceView"];
+    assert_eq!(view["levelTab"]["text"], "Upper Plan");
+    assert_eq!(view["levelTab"]["level"], 1, "pinned to level 1");
+}
+
+/// Switching the active plan view updates levelTab.
+#[test]
+fn workspace_view_switches_active_tab() {
+    let mut h = egui_kittest::Harness::builder()
+        .with_context_setup(cadcraft_ui_egui::framework::install_headless)
+        .with_size(egui::vec2(1400.0, 900.0))
+        .build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            },
+            app(),
+        );
+    h.run_steps(2);
+    assert!(h.state_mut().run("home.new", json!({})).is_ok());
+    assert!(h.state_mut().run("planview", json!({"name": "View 1"})).is_ok());
+    assert!(h.state_mut().run("planview", json!({"name": "View 2"})).is_ok());
+    h.run_steps(3);
+    let ctx = h.ctx.clone();
+    let (req, _reply) = ControlRequest::new("ui.inspect", json!({}));
+    let reply = match handle(h.state_mut(), &ctx, &req) {
+        Outcome::Done(v) => v,
+        Outcome::Screenshot { .. } => Value::Null,
+    };
+    assert_eq!(reply["result"]["workspaceView"]["levelTab"]["text"], "View 2");
+    assert!(h.state_mut().run("planview.open", json!({"name": "View 1"})).is_ok());
+    h.run_steps(3);
+    let (req, _reply) = ControlRequest::new("ui.inspect", json!({}));
+    let reply = match handle(h.state_mut(), &ctx, &req) {
+        Outcome::Done(v) => v,
+        Outcome::Screenshot { .. } => Value::Null,
+    };
+    assert_eq!(reply["result"]["workspaceView"]["levelTab"]["text"], "View 1", "active tab switched");
+}
+
 /// An agent in the window (its requests run inside the agent folders) can't have `ui.render` or
 /// `ui.screenshot` write a file outside them; inside them `ui.render` writes, and without roots
 /// (`--control`) nothing is checked.
