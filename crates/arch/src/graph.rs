@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadcraft_doc::{ArchId, ArchModel};
 use cadcraft_geom::Vec2;
 
-use crate::join::{ENDPOINT_TOL, End, MAX_WALLS};
+use crate::join::{ENDPOINT_TOL, End, MAX_WALLS, share_level};
 use crate::wall::wall_polygon;
 
 /// Graph of wall endpoints. Walls are nodes; ends that coincide (within
@@ -84,6 +84,7 @@ impl WallGraph {
 
         // Collect valid walls and their endpoints.
         let mut ends: Vec<(ArchId, End, Vec2)> = Vec::new();
+        let mut end_walls: Vec<&cadcraft_doc::Wall> = Vec::new();
         for entry in &model.walls {
             if graph.nodes.len() >= MAX_WALLS {
                 break;
@@ -98,6 +99,8 @@ impl WallGraph {
             graph.end_points.insert(id, (start, end));
             ends.push((id, End::Start, start));
             ends.push((id, End::End, end));
+            end_walls.push(entry);
+            end_walls.push(entry);
         }
 
         let n = ends.len();
@@ -139,7 +142,7 @@ impl WallGraph {
                             if i >= j {
                                 continue;
                             }
-                            if dist_sq(&ends[i].2, &ends[j].2) <= ENDPOINT_TOL * ENDPOINT_TOL {
+                            if dist_sq(&ends[i].2, &ends[j].2) <= ENDPOINT_TOL * ENDPOINT_TOL && share_level(model, end_walls[i], end_walls[j]) {
                                 uf.union(i, j);
                             }
                         }

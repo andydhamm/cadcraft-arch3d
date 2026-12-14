@@ -46,8 +46,8 @@ impl Default for LitParams {
     }
 }
 
-/// Group 2 of the lit pipelines: the frame uniform, the sun map, the lights uniform and the
-/// fixture shadow atlas (see `crate::lights`).
+/// Group 2 of the lit pipelines: the frame uniform, the sun map, the lights uniform, the
+/// fixture shadow atlas and the comparison sampler that reads both maps (see `crate::lights`).
 pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let uniform = |binding: u32, size: u64| wgpu::BindGroupLayoutEntry {
         binding,
@@ -72,6 +72,12 @@ pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             depth(1, wgpu::TextureViewDimension::D2),
             uniform(2, LIGHTS_UNIFORM_SIZE),
             depth(3, wgpu::TextureViewDimension::D2Array),
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                count: None,
+            },
         ],
     })
 }
@@ -143,6 +149,7 @@ impl LitFrame {
         let lights_buf = buf("render3d lit lights", lights, LIGHTS_UNIFORM_SIZE);
         let placeholder = sun.is_none().then(|| placeholder_depth(device));
         let sun_view = sun.or(placeholder.as_ref()).unwrap_or(atlas);
+        let sampler = crate::shadow::comparison_sampler(device);
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render3d lit group 2"),
             layout,
@@ -151,6 +158,7 @@ impl LitFrame {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(sun_view) },
                 wgpu::BindGroupEntry { binding: 2, resource: lights_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(atlas) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&sampler) },
             ],
         });
         let finite = |v: f32, d: f32| if v.is_finite() { v } else { d };
@@ -528,6 +536,47 @@ mod tests {
         match (first, second) {
             (Some(first), Some(second)) => assert_eq!(first, second, "the lit: None path must retain the phase-6 pixels"),
             _ => assert!(false, "the unlit reference renders failed"),
+        }
+    }
+
+    /// The comparison the shaders now make (reference `depth_from_linear(z - bias)` against the
+    /// stored depth, LessEqual) gives what the old load did (`z <= linear_depth(stored) + bias`).
+    #[test]
+    fn shadow_compare_matches_the_texel_load() {
+        use crate::lights::{depth_from_linear, linear_depth};
+        let (near, far, bias) = (0.05f32, 20.0f32, 0.02f32);
+        let stored = [0.0f32, 0.3, 0.9, 0.99, 0.999, 1.0];
+        // Up to the far plane: beyond it a reference clamped to 1 (GL clamps it too) is lit by a
+        // cleared texel, where the load compared against `far` itself.
+        let distances = [0.01f32, 0.04, 0.5, 1.0, 3.0, 7.5, 12.0, 19.0, 20.0];
+        for &d in &stored {
+            let occluder = linear_depth(d, near, far);
+            for &z in &distances {
+                // Skip the knife edge, where rounding may decide either way.
+                if (z - (occluder + bias)).abs() < 1e-3 * z.max(1.0) {
+                    continue;
+                }
+                let old = z <= occluder + bias;
+                let new = depth_from_linear(z - bias, near, far) <= d;
+                assert_eq!(old, new, "stored {d}, distance {z}");
+            }
+        }
+        // Sun: lit when ndc.z <= stored + bias, i.e. ndc.z - bias <= stored.
+        for &(ndc, s) in &[(0.2f32, 0.5f32), (0.5, 0.2), (0.7, 0.69), (0.9, 1.0)] {
+            assert_eq!(ndc <= s + 0.01, ndc - 0.01 <= s, "ndc {ndc}, stored {s}");
+        }
+    }
+
+    #[test]
+    fn depth_from_linear_inverts_linear_depth() {
+        use crate::lights::{depth_from_linear, linear_depth};
+        for &(near, far) in &[(0.05f32, 20.0f32), (0.1, 100.0)] {
+            for &d in &[0.0f32, 0.25, 0.5, 0.9, 0.99] {
+                let back = depth_from_linear(linear_depth(d, near, far), near, far);
+                assert!((back - d).abs() < 1e-3, "near {near} far {far}: {d} came back as {back}");
+            }
+            assert_eq!(depth_from_linear(near * 0.5, near, far), 0.0);
+            assert_eq!(depth_from_linear(far * 10.0, near, far), 1.0);
         }
     }
 
