@@ -144,19 +144,7 @@ mod tests {
     use cadcraft_geom::Vec2;
 
     fn make_fixture(kind: FixtureKind, w: f64, d: f64, h: f64, z: f64) -> Fixture {
-        Fixture {
-            id: ArchId(1),
-            kind,
-            at: Vec2::new(0.0, 0.0),
-            rotation: 0.0,
-            width: w,
-            depth: d,
-            height: h,
-            elevation: z,
-            level: 0,
-            wall: None,
-            offset: 0.0,
-        }
+        Fixture { id: ArchId(1), kind, position: Vec3::new(0.0, 0.0, z), rotation: 0.0, width: w, depth: d, height: h, level: 0 }
     }
 
     #[test]
@@ -176,12 +164,12 @@ mod tests {
         let mut max_z = f64::MIN;
 
         for v in &m.positions {
-            min_x = min_x.min(v.x);
-            max_x = max_x.max(v.x);
-            min_y = min_y.min(v.y);
-            max_y = max_y.max(v.y);
-            min_z = min_z.min(v.z);
-            max_z = max_z.max(v.z);
+            min_x = min_x.min(v[0] as f64);
+            max_x = max_x.max(v[0] as f64);
+            min_y = min_y.min(v[1] as f64);
+            max_y = max_y.max(v[1] as f64);
+            min_z = min_z.min(v[2] as f64);
+            max_z = max_z.max(v[2] as f64);
         }
 
         assert!((max_x - min_x - w).abs() < 0.002, "Width mismatch");
@@ -201,7 +189,7 @@ mod tests {
 
         let mut min_z = f64::MAX;
         for v in &m.positions {
-            min_z = min_z.min(v.z);
+            min_z = min_z.min(v[2] as f64);
         }
 
         // Box starts at z, pipes go below. Min Z should be z - pipe_h (approx 0.9)
@@ -246,12 +234,12 @@ mod tests {
         let mut max_z = f64::MIN;
 
         for v in &m.positions {
-            min_x = min_x.min(v.x);
-            max_x = max_x.max(v.x);
-            min_y = min_y.min(v.y);
-            max_y = max_y.max(v.y);
-            min_z = min_z.min(v.z);
-            max_z = max_z.max(v.z);
+            min_x = min_x.min(v[0] as f64);
+            max_x = max_x.max(v[0] as f64);
+            min_y = min_y.min(v[1] as f64);
+            max_y = max_y.max(v[1] as f64);
+            min_z = min_z.min(v[2] as f64);
+            max_z = max_z.max(v[2] as f64);
         }
 
         assert!((max_x - min_x - w).abs() < 0.002);
@@ -267,7 +255,7 @@ mod tests {
 
         // Basic check: no NaN, finite vertices
         for v in &m.positions {
-            assert!(v.x.is_finite() && v.y.is_finite() && v.z.is_finite());
+            assert!(v[0].is_finite() && v[1].is_finite() && v[2].is_finite());
         }
     }
 }
