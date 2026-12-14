@@ -7,10 +7,10 @@ use cadcraft_doc::arch::Fixture;
 /// Mesh for a plumbing fixture. Returns `None` for kinds without a dedicated mesh.
 pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
     let _ = model;
-    let w = f.width;
-    let d = f.depth;
-    let h = f.height;
-    let z = f.elevation;
+    let w: f32 = f.width as f32;
+    let d: f32 = f.depth as f32;
+    let h: f32 = f.height as f32;
+    let z: f32 = f.elevation as f32;
 
     // Clamp feature sizes to the box so tiny or huge fixtures don't break.
     let min_dim = w.min(d).min(h);
