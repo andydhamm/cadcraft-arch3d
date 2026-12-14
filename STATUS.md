@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 14:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 14:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 20 of 35 segments merged · 5 of 13 acceptance checks**
 
@@ -39,8 +39,8 @@ Updated 2026-12-14 14:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 5 / 13 | 32.8 h so far · expected done Dec 15 10:49–Dec 17 10:52 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 25.9 h so far · expected done Dec 17 19:47–Dec 22 06:23 UTC |
+| 29 | Every picture shows its subject | building | 5 / 13 | 33.1 h so far · expected done Dec 15 11:04–Dec 17 11:07 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 26.1 h so far · expected done Dec 17 20:02–Dec 22 06:39 UTC |
 
 ## Phase 29 segments
 
@@ -52,7 +52,7 @@ Updated 2026-12-14 14:15 UTC. This page and the card in the README are regenerat
 | `p29-guide-sections-b` | Guide 06 and 10: the shown level is named and drawn; the second storey and the stair show | merging | claude-sonnet-d |
 | `p29-guide-sections-c` | Guide 07 and 17: the foundation and the framing are seen from where they show | merging | mai-flash |
 | `p29-guide-sections-d` | Guide 08 and 22: the roof plane is where it can be seen; the cameras frame the house | merging | mai-flash-b |
-| `p29-guide-sections-e` | Guide 11 and 12: the railing stands on the deck; the countertop and backsplash are made and seen | working | tturbo-mac |
+| `p29-guide-sections-e` | Guide 11 and 12: the railing stands on the deck; the countertop and backsplash are made and seen | working | mai-flash-esc |
 | `p29-guide-sections-f` | Guide 13 and 14: fixtures and furniture stand where they belong | working | bonsai-ws5 |
 | `p29-guide-sections-g` | Guide 15 and 23: the painted wall is lit; dusk is a picture, not a white panel | merging | claude-sonnet-b |
 | `p29-guide-sections-h` | Guide 18 and 19: a four-cornered sloping site with contour lines | merging | claude-sonnet-b |
@@ -87,7 +87,7 @@ Updated 2026-12-14 14:15 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | gate | 258 |
+| claude-sonnet-a | sonnet | idle | 259 |
 | claude-sonnet-b | sonnet | idle | 268 |
 | claude-sonnet-c | sonnet | idle | 184 |
 | claude-sonnet-d | sonnet | idle | 207 |
@@ -95,6 +95,6 @@ Updated 2026-12-14 14:15 UTC. This page and the card in the README are regenerat
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 182 |
 | mai-flash-b | mai-code-1.1-flash | idle | 135 |
-| mai-flash-esc | mai-code-1.1-flash | idle | 213 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1554 |
+| mai-flash-esc | mai-code-1.1-flash | agent | 213 |
+| tturbo-mac | tturbo-ultraheretic | idle | 1555 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 989 |
