@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-14 17:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 17:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 29 of 30: Every picture shows its subject — 21 of 35 segments merged · 6 of 13 acceptance checks**
+**Phase 29 of 30: Every picture shows its subject — 22 of 36 segments merged · 6 of 13 acceptance checks**
 
-16,960 workspace tests passing at the last merge · 1903 segments merged in all · 0 of 15 seats working
+16,975 workspace tests passing at the last merge · 1904 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -39,12 +39,12 @@ Updated 2026-12-14 17:30 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 6 / 13 | 36.1 h so far · expected done Dec 16 17:30–Dec 28 07:13 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 29.1 h so far · expected done Dec 17 04:42–Dec 20 08:33 UTC |
+| 29 | Every picture shows its subject | building | 6 / 13 | 36.3 h so far · expected done Dec 16 07:05–Dec 22 11:53 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 29.4 h so far · expected done Dec 17 04:57–Dec 20 08:48 UTC |
 
 ## Phase 29 segments
 
-21 merged, 11 merging, 2 working, 1 queued
+22 merged, 10 merging, 3 working, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -60,12 +60,13 @@ Updated 2026-12-14 17:30 UTC. This page and the card in the README are regenerat
 | `p29-guide-sections-j` | Guide 21 and 26: elevations and sheets are framed on their subject | merging | claude-sonnet-b |
 | `p29-guide-sections-k` | Guide 28, 02, 03, 05: no leftover state in a picture | merging | claude-sonnet-b |
 | `p29-guide-sections-l` | Guide 09, 16, 25, 27: brought under the picture rules | merging | claude-sonnet-d |
-| `upstream-sync-f4a745033` | merge upstream upstream/main up to f4a745033 (11 commits) | merging | claude-sonnet-d |
+| `upstream-sync-878e47f17` | merge upstream upstream/main up to 878e47f17 (4 commits) | working | qwen4-ws1 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 14 17:37 | `upstream-sync-f4a745033` | merged | 16,975 pass | claude-sonnet-d |
 | Dec 14 16:48 | `harden-p29-camera-reset-leaves-overview` | merged | 16,960 pass | qwen4-ws1 |
 | Dec 14 16:48 | `harden-p29-look-exposure-auto` | merged | 16,960 pass | qwen4-ws1 |
 | Dec 14 16:48 | `p30-cmd-device-options` | merged | 16,960 pass | claude-sonnet-b |
@@ -77,7 +78,6 @@ Updated 2026-12-14 17:30 UTC. This page and the card in the README are regenerat
 | Dec 14 16:13 | `harden-p29-webgl2-shadow-compare` | merged | 16,928 pass | qwen4-ws1 |
 | Dec 14 16:13 | `harden-p30-tools-textures` | merged | 16,928 pass | qwen4-ws1 |
 | Dec 14 16:13 | `harden-p30-tools-attribution` | merged | 16,928 pass | qwen4-ws1 |
-| Dec 14 16:13 | `p30-arch3d-material-spec` | merged | 16,928 pass | claude-sonnet-c |
 
 ## Seats active in the last hour
 
@@ -91,10 +91,10 @@ Updated 2026-12-14 17:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | gate | 270 |
 | claude-sonnet-c | sonnet | gate | 185 |
 | claude-sonnet-d | sonnet | gate | 208 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1848 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1849 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 183 |
 | mai-flash-b | mai-code-1.1-flash | agent | 136 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 214 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1568 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 994 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1569 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 995 |
