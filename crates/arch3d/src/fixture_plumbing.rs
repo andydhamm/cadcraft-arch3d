@@ -159,9 +159,11 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
     }
 
     // Build the Mesh from the accumulated vertices and triangles
-    let material = format!("fixture-{}", f.kind);
-    let owner = crate::incremental::object_kind_of(&material);
-    Some(crate::mesh_from(verts, tris, material, owner, "fixture"))
+    let material = format!("fixture-{:?}", f.kind);
+    let mesh = Mesh { vertices: verts, triangles: tris, material, owner: crate::incremental::ObjectKind::Fixture, part: "fixture".to_string() };
+    let owner = crate::incremental::object_kind_of(&mesh);
+    let mesh = Mesh { vertices: mesh.vertices, triangles: mesh.triangles, material: mesh.material, owner, part: mesh.part };
+    Some(mesh)
 }
 
 #[cfg(test)]
