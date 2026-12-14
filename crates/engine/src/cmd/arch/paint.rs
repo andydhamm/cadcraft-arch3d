@@ -747,6 +747,15 @@ mod tests {
     }
 
     #[test]
+    fn paint_takes_a_built_in_material() {
+        let dir = TempDir::new("paint-builtin");
+        let mut s = setup(&dir);
+        paint(&mut s, "material:wood-oak", "room/r0/floor", "component");
+        assert_eq!(material(&s, "room/r0/floor"), Some(MaterialRef::Item("material:wood-oak".into())));
+        assert!(s.doc().unwrap().arch.images.contains_key("material:wood-oak"));
+    }
+
+    #[test]
     fn paint_blend_keeps_the_material_and_tints() {
         let dir = TempDir::new("paint-blend");
         let mut s = setup(&dir);
@@ -772,6 +781,17 @@ mod tests {
         assert_eq!(m.paints.get("room/r0/ceiling").and_then(|p| p.tint), Some(marble));
         assert!(!m.images.contains_key("material-marble"));
         assert!(m.images.contains_key("material-oak"));
+    }
+
+    #[test]
+    fn paint_takes_a_built_in_material_and_stores_its_image() {
+        let dir = TempDir::new("paint-builtin");
+        let mut s = setup(&dir);
+        let id = "material:wood-oak";
+        assert!(s.library.material_spec(id).is_some());
+        paint(&mut s, id, "room/r0/floor", "component");
+        assert_eq!(material(&s, "room/r0/floor"), Some(MaterialRef::Item(id.into())));
+        assert!(s.doc().unwrap().arch.images.contains_key(id));
     }
 
     #[test]

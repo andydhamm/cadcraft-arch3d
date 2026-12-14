@@ -1,6 +1,6 @@
 //! Library search and filtering.
 
-use super::record::ItemRecord;
+use super::record::{ItemKind, ItemRecord};
 use serde::{Deserialize, Serialize};
 
 /// The kind of filter chip.
@@ -93,7 +93,14 @@ pub fn search<'a>(items: &'a [ItemRecord], q: &Query) -> Vec<&'a ItemRecord> {
     matches.sort_by(|a, b| {
         let cat_a = Category::parse(&a.category).unwrap_or(Category::User);
         let cat_b = Category::parse(&b.category).unwrap_or(Category::User);
-        cat_a.cmp(&cat_b).then_with(|| a.folder.cmp(&b.folder)).then_with(|| a.name.cmp(&b.name)).then_with(|| a.id.cmp(&b.id))
+        // The parametric built-in materials list after the rest of their category.
+        let param = |i: &ItemRecord| i.kind == ItemKind::Material && i.catalog == "builtin";
+        cat_a
+            .cmp(&cat_b)
+            .then_with(|| param(a).cmp(&param(b)))
+            .then_with(|| a.folder.cmp(&b.folder))
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.id.cmp(&b.id))
     });
     matches
 }
