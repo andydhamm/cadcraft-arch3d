@@ -1606,6 +1606,160 @@ fn drag_prefixes_match_only_the_exact_two_digit_dash_forms() {
     }
 }
 
+/// The object-id prefixes a plan `see` walks: walls, openings, cabinets, fixtures,
+/// furnishings, stairs and light fixtures (the list section 16's own notes state).
+const PLAN_SEE_PREFIXES: [&str; 8] = ["w", "o", "cb", "fx", "f", "st", "rl", "lf"];
+
+/// The sections this segment brought under the picture rules.
+const PICTURE_RULE_SECTIONS: [&str; 4] = ["09-ceilings", "16-electrical", "25-plan-views", "27-detect-walls-from-linework"];
+
+/// An object id without its digits: the id's kind prefix.
+fn id_prefix(id: &str) -> &str {
+    id.trim_end_matches(|c: char| c.is_ascii_digit())
+}
+
+/// Why the `see` target is not something a plan see can walk, or None when it can. The
+/// driver answers *unknown target* for anything else, so a section aimed at it is refused.
+fn plan_see_break(target: &str) -> Option<String> {
+    let walked = target.split('/').filter(|part| is_object_id(part)).any(|part| PLAN_SEE_PREFIXES.contains(&id_prefix(part)));
+    walked.is_none().then(|| {
+        format!(
+            "a plan see cannot walk {target:?}; it names no object of {} (walls, openings, cabinets, fixtures, furnishings, stairs, light fixtures)",
+            PLAN_SEE_PREFIXES.join(", ")
+        )
+    })
+}
+
+/// Every plan `see` of the picture-rule sections names a kind the plan walk covers.
+#[test]
+fn a_plan_see_target_must_name_a_kind_the_plan_walks() {
+    for name in PICTURE_RULE_SECTIONS {
+        let section = read_section(Path::new(SECTIONS).join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for (i, step) in section_steps(&section).iter().enumerate() {
+            if step.get("in").and_then(Value::as_str) != Some("plan") || step.get("see").is_none() {
+                continue;
+            }
+            let target = step["see"].as_str().unwrap_or_default();
+            assert_eq!(plan_see_break(target), None, "{name}: step {i} sees {target:?} in the plan");
+        }
+    }
+}
+
+/// The picture-rule sections carry `"rules": 29`, hold no gap, keep their captions prose,
+/// and survive a JSON text round trip with every rule still clean.
+#[test]
+fn the_picture_rule_sections_hold_rules_29_and_no_gaps() {
+    for name in PICTURE_RULE_SECTIONS {
+        let dir = Path::new(SECTIONS).join(name);
+        let section = read_section(&dir).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(section.get("rules"), Some(&json!(29)), "{name}: not marked \"rules\": 29");
+        let text = serde_json::to_string(&section).expect("serialize the section");
+        let again: Value = serde_json::from_str(&text).expect("the section reparses");
+        assert_eq!(again, section, "{name}: a JSON round trip changed the section");
+        for (i, step) in section_steps(&again).iter().enumerate() {
+            assert!(step.get("gap").is_none(), "{name}: step {i} carries a gap; the guide holds none");
+            if step.get("shot").is_some() {
+                assert!(!caption_has_prefix(text_of(step, "caption")), "{name}: step {i} caption starts with a name and a colon");
+            }
+        }
+        assert_eq!(rule_breaks(&again), Vec::<String>::new(), "{name}: breaks a rule");
+    }
+}
+
+/// A plan see target of any shape — empty, a slash, a bare prefix, an upper-case or
+/// non-ASCII id, a surface key, a 100 000-digit object — is judged without a panic.
+#[test]
+fn plan_see_targets_survive_hostile_shapes() {
+    for target in ["", " ", "/", "w", "12", "r0", "x1", "wall/w0/right", "room/r0/floor", "wall//right", "W0", "w١", "💥1"] {
+        let _ = plan_see_break(target);
+    }
+    assert!(plan_see_break("").is_some(), "an empty target names no object");
+    assert!(plan_see_break("r0").is_some(), "a room is not one of the walked kinds");
+    assert!(plan_see_break("w").is_some(), "an id with no digits is not an object id");
+    assert_eq!(plan_see_break("wall/w0/right"), None);
+    assert_eq!(plan_see_break("lf0"), None);
+    let huge = format!("w{}", "9".repeat(100_000));
+    assert_eq!(plan_see_break(&huge), None, "a huge object id is still walkable");
+}
+
+/// The fault this round hit: `{"in": "plan", "see": "r0"}` is refused by the driver as an
+/// unknown target, so no picture-rule section may aim a plan see at a room or its floor.
+#[test]
+fn a_plan_see_on_a_room_is_not_walked() {
+    assert!(!PLAN_SEE_PREFIXES.contains(&"r"), "rooms are not one of the kinds a plan see walks");
+    assert!(plan_see_break("r0").is_some());
+    assert!(plan_see_break("room/r0/floor").is_some(), "a room's floor is not walkable in the plan either");
+    for name in PICTURE_RULE_SECTIONS {
+        let section = read_section(Path::new(SECTIONS).join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for (i, step) in section_steps(&section).iter().enumerate() {
+            if step.get("in").and_then(Value::as_str) != Some("plan") || step.get("see").is_none() {
+                continue;
+            }
+            let target = step["see"].as_str().unwrap_or_default();
+            assert!(!target.split('/').any(|part| id_prefix(part) == "r"), "{name}: step {i} sees the room {target:?} in the plan");
+        }
+    }
+}
+
+/// A plan see target's verdict survives a JSON text round trip: the target that reaches a
+/// section file is the same text that reaches `plan_see_break`, whatever its shape.
+#[test]
+fn plan_see_break_survives_a_json_round_trip() {
+    for target in ["w0", "o12", "cb0", "lf0", "r0", "room/r0/floor", "", "w", "st1", "x1"] {
+        let section = json!({"steps": [{"in": "plan", "see": target}]});
+        let text = serde_json::to_string(&section).expect("serialize the section");
+        let again: Value = serde_json::from_str(&text).expect("the section reparses");
+        let back = again["steps"][0]["see"].as_str().expect("the target survives the round trip as text");
+        assert_eq!(back, target, "{target:?} did not survive the round trip");
+        assert_eq!(plan_see_break(back), plan_see_break(target), "the verdict of {target:?} changed over a round trip");
+    }
+    // The walked kinds are walkable, in bare form and through a surface key.
+    for walked in ["w0", "o3", "cb2", "fx1", "f5", "st0", "rl0", "lf9", "wall/w7/left"] {
+        assert_eq!(plan_see_break(walked), None, "{walked} must be walkable in the plan");
+    }
+    // A room and its floor are not, bare or through a surface key.
+    for not_walked in ["r0", "r7", "room/r7/floor", "room/r0/floor"] {
+        assert!(plan_see_break(not_walked).is_some(), "{not_walked} must not be walkable");
+    }
+}
+
+/// Rule c of the picture rules: no picture-rule section keeps the pointer over its picture
+/// (the driver takes it off), and no shot of one says `"prompt": true`. A shot of a running
+/// prompt is a section fault, not an exemption.
+#[test]
+fn no_picture_rule_section_keeps_the_pointer_or_shows_a_prompt() {
+    for name in PICTURE_RULE_SECTIONS {
+        let section = read_section(Path::new(SECTIONS).join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for (i, step) in section_steps(&section).iter().enumerate() {
+            if step.get("keepPointer") == Some(&Value::Bool(true)) {
+                panic!("{name}: step {i} keeps the pointer over its picture");
+            }
+            if step.get("shot").is_some() && step.get("prompt") == Some(&Value::Bool(true)) {
+                panic!("{name}: step {i} shows a running prompt in its picture");
+            }
+        }
+    }
+}
+
+/// Every picture-rule section proves its subject somewhere: at least one non-setup `see` of a
+/// target the plan walk or the 3D pick can reach, so no picture of one is taken blind.
+#[test]
+fn the_picture_rule_sections_each_prove_a_subject() {
+    for name in PICTURE_RULE_SECTIONS {
+        let section = read_section(Path::new(SECTIONS).join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let sees: Vec<&str> =
+            section_steps(&section).iter().filter(|s| s.get("setup") != Some(&Value::Bool(true))).filter_map(|s| s["see"].as_str()).collect();
+        assert!(!sees.is_empty(), "{name}: no see step outside setup, so no picture is proved");
+        for target in &sees {
+            // A plan see must name a walked kind; a 3D see may name any object id, so only the
+            // plan form is held to the walk.
+            if section_steps(&section).iter().any(|s| s["see"].as_str() == Some(target) && s.get("in").and_then(Value::as_str) == Some("plan")) {
+                assert_eq!(plan_see_break(target), None, "{name}: step sees {target:?} in the plan");
+            }
+        }
+    }
+}
+
 #[test]
 fn every_planned_section_exists() {
     let missing: Vec<&str> = PLANNED_SECTIONS.into_iter().filter(|name| !Path::new(SECTIONS).join(name).join("section.json").is_file()).collect();
