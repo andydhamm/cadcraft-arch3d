@@ -389,6 +389,131 @@ class PackageToolTests(unittest.TestCase):
         self.assertEqual(self.read_json(self.out / "refused.json"), [])
         self.assertFalse((self.out / "test-cc").is_dir())
 
+    def test_item_not_dict_refused(self):
+        """An item that is not a JSON object is refused."""
+        self.write_catalog(
+            [
+                {"id": "a", "file": "a.glb", "licence": "CC-BY-4.0"},
+                "not-an-object",
+                42,
+                None,
+            ]
+        )
+        self.make_file("a.glb")
+        self.assertEqual(self.run_tool(), 0)
+        refused = self.read_json(self.out / "refused.json")
+        self.assertEqual(len(refused), 3)
+        for r in refused:
+            self.assertEqual(r["reason"], "item is not an object")
+
+    def test_file_not_string_refused(self):
+        """An item whose 'file' is not a string is refused."""
+        self.write_catalog(
+            [
+                {"id": "a", "file": 123, "licence": "CC-BY-4.0"},
+                {"id": "b", "file": None, "licence": "CC-BY-4.0"},
+            ]
+        )
+        self.assertEqual(self.run_tool(), 0)
+        refused = self.read_json(self.out / "refused.json")
+        self.assertEqual(len(refused), 1)
+        self.assertEqual(refused[0]["id"], "a")
+        self.assertIn("not a relative path", refused[0]["reason"])
+        # Item b has no file key (None is treated as missing), so it packages.
+        cc = self.read_json(self.out / "test-cc" / "catalog.json")
+        self.assertEqual([i["id"] for i in cc["items"]], ["b"])
+
+    def test_extra_item_keys_preserved(self):
+        """Extra keys on items are preserved in the package catalog."""
+        self.make_file("a.glb")
+        self.write_catalog(
+            [
+                {
+                    "id": "a",
+                    "name": "A",
+                    "file": "a.glb",
+                    "licence": "CC-BY-4.0",
+                    "keywords": ["chair", "wood"],
+                    "width": 0.5,
+                    "depth": 0.5,
+                    "height": 0.9,
+                }
+            ]
+        )
+        self.assertEqual(self.run_tool(), 0)
+        cc = self.read_json(self.out / "test-cc" / "catalog.json")
+        item = cc["items"][0]
+        self.assertEqual(item["keywords"], ["chair", "wood"])
+        self.assertEqual(item["width"], 0.5)
+        self.assertEqual(item["depth"], 0.5)
+        self.assertEqual(item["height"], 0.9)
+
+    def test_path_with_dot_components(self):
+        """A file path with '.' or 'subdir/..' components works if it stays inside DIR."""
+        self.make_file("a.glb")
+        self.make_file("subdir/b.glb")
+        self.write_catalog(
+            [
+                {"id": "a", "file": "./a.glb", "licence": "CC-BY-4.0"},
+                {"id": "b", "file": "subdir/../a.glb", "licence": "CC-BY-4.0"},
+            ]
+        )
+        self.assertEqual(self.run_tool(), 0)
+        cc = self.read_json(self.out / "test-cc" / "catalog.json")
+        self.assertEqual([i["id"] for i in cc["items"]], ["a", "b"])
+        # Both should have been copied (to their resolved paths).
+        self.assertTrue((self.out / "test-cc" / "a.glb").is_file())
+
+    def test_multiple_families_get_version(self):
+        """When --version is given, every family package gets it."""
+        self.make_file("a.glb")
+        self.make_file("b.glb")
+        self.write_catalog(
+            [
+                {"id": "a", "file": "a.glb", "licence": "CC-BY-4.0"},
+                {"id": "b", "file": "b.glb", "licence": "MIT"},
+            ]
+        )
+        self.assertEqual(self.run_tool(version="2.0.0"), 0)
+        cc = self.read_json(self.out / "test-cc" / "catalog.json")
+        own = self.read_json(self.out / "test-own" / "catalog.json")
+        self.assertEqual(cc["version"], "2.0.0")
+        self.assertEqual(own["version"], "2.0.0")
+
+    def test_top_level_source_inherited(self):
+        """Items without a source inherit the top-level source."""
+        self.make_file("a.glb")
+        self.write_catalog(
+            [
+                {"id": "a", "name": "A", "file": "a.glb", "licence": "CC-BY-4.0"},
+                {"id": "b", "name": "B", "file": "a.glb", "licence": "CC-BY-4.0"},
+            ],
+            source="https://example.com/catalog",
+        )
+        self.assertEqual(self.run_tool(), 0)
+        cc = self.read_json(self.out / "test-cc" / "catalog.json")
+        for item in cc["items"]:
+            self.assertEqual(item["source"], "https://example.com/catalog")
+
+    def test_item_source_overrides_top_level(self):
+        """An item's own source overrides the top-level source."""
+        self.make_file("a.glb")
+        self.write_catalog(
+            [
+                {
+                    "id": "a",
+                    "name": "A",
+                    "file": "a.glb",
+                    "licence": "CC-BY-4.0",
+                    "source": "https://item-source.com",
+                }
+            ],
+            source="https://top-level.com",
+        )
+        self.assertEqual(self.run_tool(), 0)
+        cc = self.read_json(self.out / "test-cc" / "catalog.json")
+        self.assertEqual(cc["items"][0]["source"], "https://item-source.com")
+
 
 if __name__ == "__main__":
     unittest.main()
