@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 17:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 18:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 22 of 36 segments merged · 6 of 13 acceptance checks**
 
@@ -39,16 +39,16 @@ Updated 2026-12-14 17:45 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 6 / 13 | 36.3 h so far · expected done Dec 16 07:05–Dec 22 11:53 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 29.4 h so far · expected done Dec 17 04:57–Dec 20 08:48 UTC |
+| 29 | Every picture shows its subject | building | 6 / 13 | 36.6 h so far · expected done Dec 16 07:20–Dec 22 12:08 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 29.6 h so far · expected done Dec 17 05:12–Dec 20 09:03 UTC |
 
 ## Phase 29 segments
 
-22 merged, 10 merging, 3 working, 1 queued
+22 merged, 10 merging, 2 gate, 1 working, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p29-guide-sections-a` | Guide 01 and 04: the window is seen, the dimensions read, the edit shows | working | claude-sonnet-a |
+| `p29-guide-sections-a` | Guide 01 and 04: the window is seen, the dimensions read, the edit shows | gate | claude-sonnet-a |
 | `p29-guide-sections-b` | Guide 06 and 10: the shown level is named and drawn; the second storey and the stair show | merging | claude-sonnet-d |
 | `p29-guide-sections-c` | Guide 07 and 17: the foundation and the framing are seen from where they show | merging | mai-flash |
 | `p29-guide-sections-d` | Guide 08 and 22: the roof plane is where it can be seen; the cameras frame the house | merging | mai-flash-b |
@@ -60,7 +60,7 @@ Updated 2026-12-14 17:45 UTC. This page and the card in the README are regenerat
 | `p29-guide-sections-j` | Guide 21 and 26: elevations and sheets are framed on their subject | merging | claude-sonnet-b |
 | `p29-guide-sections-k` | Guide 28, 02, 03, 05: no leftover state in a picture | merging | claude-sonnet-b |
 | `p29-guide-sections-l` | Guide 09, 16, 25, 27: brought under the picture rules | merging | claude-sonnet-d |
-| `upstream-sync-878e47f17` | merge upstream upstream/main up to 878e47f17 (4 commits) | working | qwen4-ws1 |
+| `upstream-sync-878e47f17` | merge upstream upstream/main up to 878e47f17 (4 commits) | gate | qwen4-ws1 |
 
 ## Recent merges
 
@@ -87,14 +87,14 @@ Updated 2026-12-14 17:45 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | agent | 261 |
+| claude-sonnet-a | sonnet | gate | 262 |
 | claude-sonnet-b | sonnet | gate | 270 |
 | claude-sonnet-c | sonnet | gate | 185 |
-| claude-sonnet-d | sonnet | gate | 208 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1849 |
+| claude-sonnet-d | sonnet | gate | 209 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1849 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 183 |
 | mai-flash-b | mai-code-1.1-flash | agent | 136 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 214 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1569 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 995 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1569 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 997 |
