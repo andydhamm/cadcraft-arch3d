@@ -1,5 +1,5 @@
-//! Placing a user copy of a stock light fixture: run the stock `lightfixture` command, then edit
-//! the placed light with the copy's light settings.
+//! Placing a user copy of a stock light fixture: run the stock `lightfixture` command once with
+//! the copy's light settings in its parameters, so the placement is one undo step.
 
 use cadcraft_arch::library::ItemRecord;
 use serde_json::{Value, json};
@@ -31,27 +31,23 @@ fn stock_light_name_from_source(value: &str) -> Option<&str> {
     (!name.trim().is_empty()).then_some(name)
 }
 
-fn edit_params(id: &str, item: &ItemRecord) -> Value {
+/// Put the copy's light settings into the `lightfixture` parameters. The stock type supplies the
+/// geometry; the settings replace its lumens, colour temperature and photometry.
+fn apply_light_settings(obj: &mut serde_json::Map<String, Value>, item: &ItemRecord) {
     let Some(light) = item.light.as_ref() else {
-        return json!({ "id": id });
+        return;
     };
-    let mut params = json!({ "id": id, "lumens": light.lumens, "kelvin": light.kelvin });
-    if let Some(cone) = light.cone
-        && let Some(obj) = params.as_object_mut()
-    {
+    obj.insert("lumens".to_string(), json!(light.lumens));
+    obj.insert("kelvin".to_string(), json!(light.kelvin));
+    if let Some(cone) = light.cone {
         obj.insert("cone".to_string(), json!(cone));
     }
-    if let Some(falloff) = light.falloff
-        && let Some(obj) = params.as_object_mut()
-    {
+    if let Some(falloff) = light.falloff {
         obj.insert("falloff".to_string(), json!(falloff));
     }
-    if let Some(ies) = &light.ies
-        && let Some(obj) = params.as_object_mut()
-    {
+    if let Some(ies) = &light.ies {
         obj.insert("ies".to_string(), json!(ies));
     }
-    params
 }
 
 fn with_via(reply: Value) -> Value {
@@ -75,15 +71,8 @@ pub(crate) fn place(session: &mut Session, item: &ItemRecord, p: &Value) -> Resu
 
     let mut params = p.as_object().cloned().unwrap_or_default();
     params.insert("type".to_string(), json!(name));
+    apply_light_settings(&mut params, item);
     let reply = session.execute("lightfixture", &Value::Object(params))?;
-    let id = reply
-        .get("lights")
-        .and_then(Value::as_array)
-        .and_then(|lights| lights.first())
-        .and_then(Value::as_str)
-        .ok_or_else(|| crate::cmd::bad("library.place", "`lightfixture` placed no light for the copy"))?
-        .to_string();
-    session.execute("lightfixture.edit", &edit_params(&id, item))?;
     Ok(Some(with_via(reply)))
 }
 

@@ -162,7 +162,8 @@ fn positive(v: f64) -> Option<f64> {
 /// The light settings a built-in light fixture carries in the library.
 fn light_settings(t: &cadcraft_arch::light::FixtureType) -> LightSettings {
     let spot = matches!(t.kind, LightKind::Spot);
-    let mut settings = LightSettings { kind: if spot { "spot".to_string() } else { "point".to_string() }, lumens: t.lumens, ..Default::default() };
+    let mut settings =
+        LightSettings { kind: if spot { "spot".to_string() } else { "point".to_string() }, lumens: t.lumens, kelvin: t.kelvin, ..Default::default() };
     if spot {
         settings.cone = Some(t.cone);
         settings.falloff = Some(t.falloff);
@@ -898,19 +899,22 @@ mod tests {
         let lights: Vec<&ItemRecord> = items.iter().filter(|r| r.id.starts_with("lightfixture:")).collect();
         assert_eq!(lights.len(), 7);
         let settings = |id: &str| lights.iter().find(|r| r.id == id).and_then(|r| r.light.as_ref()).expect("light settings");
-        let pot = settings("lightfixture:Recessed pot light");
-        assert_eq!(pot.kind, "spot");
-        assert_eq!((pot.lumens, pot.kelvin, pot.cone, pot.falloff), (800.0, 3000.0, Some(60.0), Some(60.0)));
-        let pendant = settings("lightfixture:Pendant");
-        assert_eq!(pendant.kind, "point");
-        assert_eq!(pendant.cone, None);
-        let panel = settings("lightfixture:LED panel 600");
-        assert_eq!(panel.kind, "point");
-        assert_eq!(panel.lumens, 3600.0);
-        assert_eq!(panel.cone, None);
-        let strip = settings("lightfixture:LED strip");
-        assert_eq!(strip.kind, "point");
-        assert_eq!(strip.lumens, 0.0);
+        for t in cadcraft_arch::light::catalogue() {
+            let item = settings(&format!("lightfixture:{}", t.name)).unwrap_or_else(|| panic!("no settings for {}", t.name));
+            assert_eq!(item.lumens, t.lumens, "{}", t.name);
+            assert_eq!(item.kelvin, t.kelvin, "{}", t.name);
+            let spot = matches!(t.kind, LightKind::Spot);
+            assert_eq!(item.kind, if spot { "spot" } else { "point" }, "{}", t.name);
+            if spot {
+                assert_eq!(item.cone, Some(t.cone), "{}", t.name);
+                assert_eq!(item.falloff, Some(t.falloff), "{}", t.name);
+            } else {
+                assert_eq!(item.cone, None, "{}", t.name);
+            }
+        }
+        assert_eq!(settings("lightfixture:Recessed pot light").and_then(|s| s.cone), Some(60.0));
+        assert_eq!(settings("lightfixture:Recessed pot light").and_then(|s| s.falloff), Some(60.0));
+        assert_eq!(settings("lightfixture:Pendant").and_then(|s| s.cone), None);
     }
 
     /// Unique ids, all built in, read-only and licensed.
