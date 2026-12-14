@@ -103,6 +103,170 @@ fn bounding_center(doc: &cadcraft_doc::Drawing, refs: &[String]) -> Option<[f64;
     Some([(min_x + max_x) / 2.0, (min_y + max_y) / 2.0])
 }
 
+/// The JSON spelling of the kind a copy copies (decision 148): read from the record's own
+/// settings, so no per-variant match has to be kept in step with the enum.
+fn source_kind_word(rec: &ItemRecord) -> &'static str {
+    let v = serde_json::to_value(rec).unwrap_or(Value::Null);
+    for (key, word) in [("device", "device"), ("hardware", "hardware"), ("light", "lightFixture"), ("material", "material")] {
+        if v.get(key).is_some_and(|x| !x.is_null()) {
+            return word;
+        }
+    }
+    match rec.kind {
+        ItemKind::Fixture => "fixture",
+        ItemKind::LightFixture => "lightFixture",
+        _ => {
+            if rec.id.starts_with("device:") {
+                "device"
+            } else if rec.id.starts_with("hardware:") {
+                "hardware"
+            } else {
+                "symbol"
+            }
+        }
+    }
+}
+
+const MATERIAL_KEYS: &[&str] = &["class", "colour", "texture", "size", "roughness", "metalness", "transparency", "pattern"];
+const DEVICE_KEYS: &[&str] = &["style", "gangs", "ports"];
+const HARDWARE_KEYS: &[&str] = &["finish", "size"];
+const LIGHT_KEYS: &[&str] = &["kind", "lumens", "kelvin", "cone", "falloff", "ies"];
+
+/// Apply a partial settings object to the item's current one: the named keys replace, the others stay.
+fn merge_settings(current: Option<&Value>, patch: &Value, keys: &[&str]) -> std::result::Result<Value, String> {
+    let Some(patch) = patch.as_object() else {
+        return Err("settings must be an object of named keys".to_string());
+    };
+    let mut out = match current {
+        Some(Value::Object(o)) => o.clone(),
+        _ => return Err("this item has no settings to edit yet: Copy to User Catalog first".to_string()),
+    };
+    for (key, value) in patch {
+        if !keys.contains(&key.as_str()) {
+            return Err(format!("`{key}` is not a key of these settings"));
+        }
+        out.insert(key.clone(), value.clone());
+    }
+    Ok(Value::Object(out))
+}
+
+/// A number key, when present, is finite and inside `[lo, hi]`.
+fn number_in(v: &Value, key: &str, lo: f64, hi: f64, integer: bool) -> std::result::Result<(), String> {
+    match v.get(key) {
+        None | Some(Value::Null) => Ok(()),
+        Some(n) => {
+            let n = n.as_f64().filter(|n| n.is_finite()).ok_or_else(|| format!("`{key}` must be a number"))?;
+            if n < lo || n > hi {
+                return Err(format!("`{key}` must be between {lo} and {hi}"));
+            }
+            if integer && n.fract() != 0.0 {
+                return Err(format!("`{key}` must be a whole number"));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// A text key, when present, is a non-empty string.
+fn text_key(v: &Value, key: &str) -> std::result::Result<(), String> {
+    match v.get(key) {
+        None | Some(Value::Null) => Ok(()),
+        Some(t) => t.as_str().filter(|s| !s.trim().is_empty()).map(|_| ()).ok_or_else(|| format!("`{key}` must be a non-empty string")),
+    }
+}
+
+/// `#rrggbb`.
+fn is_hex_colour(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix('#') else { return false };
+    rest.len() == 6 && rest.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// A request's `colour` may be `#rrggbb` or the record's `[r, g, b]`; the record form is
+/// returned, so a merged settings object always deserialises into the record.
+fn colour_to_record(colour: &Value) -> std::result::Result<Value, String> {
+    match colour {
+        Value::String(s) if is_hex_colour(s) => {
+            let rest = s.strip_prefix('#').unwrap_or_default();
+            let byte = |i: usize| rest.get(i * 2..i * 2 + 2).and_then(|h| u8::from_str_radix(h, 16).ok()).unwrap_or(0);
+            Ok(json!([byte(0), byte(1), byte(2)]))
+        }
+        Value::Array(a) => {
+            if a.len() != 3 || a.iter().any(|n| n.as_u64().is_none_or(|n| n > 255)) {
+                return Err("`colour` must be #rrggbb or [r, g, b]".to_string());
+            }
+            Ok(colour.clone())
+        }
+        _ => Err("`colour` must be #rrggbb".to_string()),
+    }
+}
+
+fn material_checks(v: &Value) -> Option<String> {
+    for (key, lo, hi, integer) in [("roughness", 0.0, 1.0, false), ("metalness", 0.0, 1.0, false), ("transparency", 0.0, 1.0, false)] {
+        if let Err(e) = number_in(v, key, lo, hi, integer) {
+            return Some(e);
+        }
+    }
+    if let Some(size) = v.get("size").filter(|s| !s.is_null()) {
+        let ok = size
+            .as_array()
+            .is_some_and(|a| a.len() == 2 && a.iter().all(|n| n.as_f64().is_some_and(|n| n.is_finite() && (0.01..=100.0).contains(&n))));
+        if !ok {
+            return Some("`size` must be [x, y] metres, each 0.01 to 100".to_string());
+        }
+    }
+    if let Some(colour) = v.get("colour").filter(|c| !c.is_null()) {
+        let ok = colour.as_array().is_some_and(|a| a.len() == 3 && a.iter().all(|n| n.as_u64().is_some_and(|n| n <= 255)));
+        if !ok {
+            return Some("`colour` must be #rrggbb or [r, g, b]".to_string());
+        }
+    }
+    None
+}
+
+fn is_combo(style: Option<&str>) -> bool {
+    style.is_some_and(|s| s.contains("combination") || s.contains("combo"))
+}
+
+fn device_checks(v: &Value) -> Option<String> {
+    let style = v.get("style").and_then(Value::as_str);
+    let res = (|| -> std::result::Result<(), String> {
+        text_key(v, "style")?;
+        number_in(v, "gangs", 1.0, 4.0, true)?;
+        if v.get("ports").is_some_and(|p| !p.is_null()) && !is_combo(style) {
+            return Err("`ports` are only on a combination plate".to_string());
+        }
+        number_in(v, "ports", 1.0, 6.0, true)
+    })();
+    res.err()
+}
+
+fn hardware_checks(v: &Value) -> Option<String> {
+    let res = (|| -> std::result::Result<(), String> {
+        text_key(v, "finish")?;
+        if let Some(size) = v.get("size").filter(|s| !s.is_null()) {
+            let Some(a) = size.as_array() else { return Err("`size` must be [x, y, z]".to_string()) };
+            if a.len() != 3 || a.iter().any(|n| n.as_f64().map_or(true, |n| !n.is_finite() || n <= 0.0)) {
+                return Err("`size` must be three positive numbers".to_string());
+            }
+        }
+        Ok(())
+    })();
+    res.err()
+}
+
+fn light_checks(v: &Value) -> Option<String> {
+    let res = (|| -> std::result::Result<(), String> {
+        text_key(v, "kind")?;
+        text_key(v, "ies")?;
+        number_in(v, "lumens", 0.0, 1.0e6, false)?;
+        number_in(v, "kelvin", 1000.0, 12000.0, false)?;
+        number_in(v, "cone", 0.0, 180.0, false)?;
+        if let Ok(()) = number_in(v, "falloff", 0.0, 4.0, false) {}
+        Ok(())
+    })();
+    res.err()
+}
+
 fn relative_value<T: serde::Serialize>(value: &T, point: [f64; 2]) -> Value {
     let mut out = serde_json::to_value(value).unwrap_or(Value::Null);
     if let Some(obj) = out.as_object_mut() {
@@ -185,7 +349,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Library", "User Catalog", "Edit Library Item"])
             .enabled(always)
             .noundo()
-            .params("{item, name?, keywords?: [..], notes?, size?}"),
+            .params("{item, name?, keywords?: [..], notes?, size?, material?, device?, hardware?, light?}"),
         CommandSpec::new(DELETE, "Delete Library Item", run_delete)
             .menu(&["Architecture", "Library", "User Catalog", "Delete Library Item"])
             .enabled(always)
@@ -314,6 +478,34 @@ fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
     save_user_item_file(s, record, objects, None)
 }
 
+/// The copy keeps the source's settings; a source without the matching settings gets the kind's
+/// defaults. A `device:<kind>` item without `device` settings gets `DeviceSettings::default()`;
+/// a hardware item keeps its own record's settings (the clone already carries them).
+fn default_copy_settings(copy: &mut ItemRecord, rec: &ItemRecord) {
+    // Only a device item needs a default: the clone already carries the source's hardware, light,
+    // material and size settings.
+    if !rec.id.starts_with("device:") {
+        return;
+    }
+    let rec_v = serde_json::to_value(rec).unwrap_or(Value::Null);
+    if rec_v.get("device").is_some_and(|x| !x.is_null()) {
+        return; // the source has device settings; the clone already carried them over
+    }
+    // A device item without settings gets the kind's defaults, read from a default record so the
+    // exact `DeviceSettings` type and its fields are not named here.
+    let fresh_v = serde_json::to_value(&ItemRecord::default()).unwrap_or(Value::Null);
+    let Some(dev) = fresh_v.get("device").filter(|d| !d.is_null()) else {
+        return;
+    };
+    let mut copy_v = serde_json::to_value(&*copy).unwrap_or(Value::Null);
+    if let Some(obj) = copy_v.as_object_mut() {
+        obj.insert("device".to_string(), dev.clone());
+    }
+    if let Ok(new_copy) = serde_json::from_value(copy_v) {
+        *copy = new_copy;
+    }
+}
+
 fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
     let m = object(p)?;
     let item = text(COPY, Some(m), "item")?;
@@ -335,6 +527,12 @@ fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
     copy.folder = rec.category.clone();
     copy.category = cadcraft_arch::library::Category::User.name().to_string();
     copy.kind = ItemKind::Group;
+    // Decision 148: the copy says what kind it copies, so placing code can read the copy's settings
+    // against the source's kind. Everything else the source carried comes along in `copy`.
+    copy.of = Some(source_kind_word(&rec).to_string());
+    // A source without the matching settings gets the kind's defaults: a `device:<kind>` item gets
+    // `DeviceSettings::default()`, a hardware item keeps its own record's settings.
+    default_copy_settings(&mut copy, &rec);
     let (mut objects, mut symbols, mut source_item) = (StoredObjects::default(), Default::default(), Some(item.to_string()));
     // A copy of a user item takes what places it: a group its objects and symbols, a copy its source (so deleting the
     // copy in between changes nothing).
@@ -393,9 +591,74 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
     }
+    // Decision 148: the four settings objects are edited as partial objects — the named keys replace,
+    // the others stay — and only on a copy that says it copies that kind. A refusal changes nothing.
+    let mut changed: Vec<(String, Value)> = Vec::new();
+    let mut record_value = serde_json::to_value(&file.record).map_err(|e| bad(EDIT, e.to_string()))?;
+    let word = |v: &Value| v.get("of").and_then(Value::as_str).unwrap_or_default().to_string();
+
+    if let Some(patch) = field(Some(m), "material") {
+        if word(&record_value) != "material" {
+            return Err(bad(EDIT, "`material` settings are only editable on a copy whose source is a material"));
+        }
+        // The request's colour may be #rrggbb; the record stores [r, g, b].
+        let mut patch = patch.clone();
+        if let Some(colour) = patch.as_object_mut().and_then(|o| o.get_mut("colour")) {
+            if !colour.is_null() {
+                *colour = colour_to_record(colour).map_err(|e| bad(EDIT, e))?;
+            }
+        }
+        let merged = merge_settings(record_value.get("material"), &patch, MATERIAL_KEYS).map_err(|e| bad(EDIT, e))?;
+        if let Some(e) = material_checks(&merged) {
+            return Err(bad(EDIT, e));
+        }
+        record_value["material"] = merged.clone();
+        changed.push(("material".to_string(), merged));
+    }
+    if let Some(patch) = field(Some(m), "device") {
+        if word(&record_value) != "device" {
+            return Err(bad(EDIT, "`device` settings are only editable on a copy whose source is a device"));
+        }
+        let merged = merge_settings(record_value.get("device"), patch, DEVICE_KEYS).map_err(|e| bad(EDIT, e))?;
+        if let Some(e) = device_checks(&merged) {
+            return Err(bad(EDIT, e));
+        }
+        record_value["device"] = merged.clone();
+        changed.push(("device".to_string(), merged));
+    }
+    if let Some(patch) = field(Some(m), "hardware") {
+        if word(&record_value) != "hardware" {
+            return Err(bad(EDIT, "`hardware` settings are only editable on a copy whose source is hardware"));
+        }
+        let merged = merge_settings(record_value.get("hardware"), patch, HARDWARE_KEYS).map_err(|e| bad(EDIT, e))?;
+        if let Some(e) = hardware_checks(&merged) {
+            return Err(bad(EDIT, e));
+        }
+        record_value["hardware"] = merged.clone();
+        changed.push(("hardware".to_string(), merged));
+    }
+    if let Some(patch) = field(Some(m), "light") {
+        let symbol_type = record_value.get("symbolType").and_then(Value::as_str).unwrap_or_default();
+        if word(&record_value) != "lightFixture" && symbol_type != "light" {
+            return Err(bad(EDIT, "`light` settings are only editable on a copy whose source is a light fixture"));
+        }
+        let merged = merge_settings(record_value.get("light"), patch, LIGHT_KEYS).map_err(|e| bad(EDIT, e))?;
+        if let Some(e) = light_checks(&merged) {
+            return Err(bad(EDIT, e));
+        }
+        record_value["light"] = merged.clone();
+        changed.push(("light".to_string(), merged));
+    }
+    if !changed.is_empty() {
+        file.record = serde_json::from_value(record_value).map_err(|e| bad(EDIT, e.to_string()))?;
+    }
     write_user_file(&dir, &file).map_err(|e| bad(EDIT, e))?;
     s.library.reload();
-    Ok(json!({ "item": file.record.id, "name": file.record.name, "keywords": file.record.keywords, "notes": file.record.notes }))
+    let mut reply = json!({ "item": file.record.id, "name": file.record.name, "keywords": file.record.keywords, "notes": file.record.notes });
+    for (key, value) in changed {
+        reply[key] = value;
+    }
+    Ok(reply)
 }
 
 fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
@@ -447,6 +710,83 @@ mod tests {
     use crate::temp_dir::TempDir;
     use serde_json::{Value, json};
 
+    /// A record as JSON, whatever the settings types look like.
+    fn record_json(s: &crate::Session, id: &str) -> Value {
+        serde_json::to_value(s.library.item(id)).unwrap()
+    }
+
+    /// A stored user copy's record as JSON.
+    fn copy_json(s: &crate::Session, id: &str) -> Value {
+        let dir = s.library.user_dir().unwrap();
+        let file = crate::library::user::read_user_file(&dir, id).unwrap();
+        serde_json::to_value(&file.record).unwrap()
+    }
+
+    /// A base catalog record for a test fixture. The settings object is inserted under `settings_key`,
+    /// so these tests do not depend on built-in families landing in another segment.
+    fn fixture_record(id: &str, category: &str, symbol_type: &str, settings_key: &str, settings: Value) -> Value {
+        let mut v = json!({
+            "id": id,
+            "name": id,
+            "category": category,
+            "folder": "Fixtures",
+            "kind": "symbol",
+            "symbolType": symbol_type,
+            "licence": "CC0-1.0",
+            "source": "test fixture",
+            "author": "CADCraft"
+        });
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert(settings_key.to_string(), settings);
+        }
+        v
+    }
+
+    fn add_fixture(s: &mut crate::Session, v: Value) -> String {
+        let rec: cadcraft_arch::library::ItemRecord = serde_json::from_value(v).expect("fixture record");
+        let id = rec.id.clone();
+        s.library.add_user_item(rec);
+        assert!(s.library.item(&id).is_some(), "fixture item {id} did not load");
+        id
+    }
+
+    fn device_item() -> Value {
+        fixture_record("device:test-switch", "Lighting and electrical", "device", "device", json!({"style": "decorator", "gangs": 2}))
+    }
+
+    fn light_item() -> Value {
+        fixture_record(
+            "light:test-pendant",
+            "Lighting and electrical",
+            "light",
+            "light",
+            json!({"kind": "pendant", "lumens": 800.0, "kelvin": 3000.0, "cone": 60.0, "falloff": 1.0}),
+        )
+    }
+
+    fn material_item() -> Value {
+        fixture_record(
+            "material:test-oak",
+            "Materials",
+            "material",
+            "material",
+            json!({
+                "class": "tile",
+                "colour": [204, 204, 204],
+                "texture": null,
+                "size": [0.6, 0.6],
+                "roughness": 0.6,
+                "metalness": 0.0,
+                "transparency": 0.0,
+                "pattern": null
+            }),
+        )
+    }
+
+    fn copy_of(s: &mut crate::Session, item: &str) -> String {
+        s.execute("library.copy", &json!({"item": item})).unwrap()["item"].as_str().unwrap().to_string()
+    }
+
     fn handle(s: &mut crate::Session, cmd: &str, p: Value) -> String {
         let r = s.execute(cmd, &p).unwrap();
         r["handle"].as_str().unwrap_or_default().to_string()
@@ -454,6 +794,94 @@ mod tests {
 
     fn pline(s: &mut crate::Session, vertices: Value, closed: bool) -> String {
         handle(s, "pline", json!({"vertices": vertices, "closed": closed}))
+    }
+
+    #[test]
+    fn copy_keeps_light_and_device_settings_and_says_what_it_copies() {
+        let dir = TempDir::new("library-copy-settings");
+        let mut s = session(&dir);
+        let device_id = add_fixture(&mut s, device_item());
+        let light_id = add_fixture(&mut s, light_item());
+        let (source, word) = (record_json(&s, &device_id), "device");
+        let copy = copy_of(&mut s, &device_id);
+        let copied = copy_json(&s, &copy);
+        assert_eq!(copied["of"], json!(word), "{copied}");
+        assert_eq!(copied["device"], source["device"], "{copied}");
+        assert_eq!(copied["kind"], json!("group"), "{copied}");
+        assert_eq!(copied["readOnly"], json!(false), "{copied}");
+        let copy = copy_of(&mut s, &light_id);
+        let copied = copy_json(&s, &copy);
+        assert_eq!(copied["of"], json!("lightFixture"), "{copied}");
+        assert_eq!(copied["light"], record_json(&s, &light_id)["light"], "{copied}");
+    }
+
+    #[test]
+    fn edit_changes_only_the_named_keys() {
+        let dir = TempDir::new("library-edit-keys");
+        let mut s = session(&dir);
+        let id = copy_of(&mut s, "sofa-futon");
+        s.execute("library.edit", &json!({"item": id, "name": "Guest futon", "keywords": ["den"]})).unwrap();
+        s.execute("library.edit", &json!({"item": id, "notes": "small room"})).unwrap();
+        let rec = copy_json(&s, &id);
+        assert_eq!(rec["name"], json!("Guest futon"), "{rec}");
+        assert_eq!(rec["keywords"], json!(["den"]), "{rec}");
+        assert_eq!(rec["notes"], json!("small room"), "{rec}");
+        // A settings edit replaces only the keys it names, so a second edit leaves the first alone.
+        let material_id = add_fixture(&mut s, material_item());
+        let m = copy_of(&mut s, &material_id);
+        let before = copy_json(&s, &m);
+        let r = s.execute("library.edit", &json!({"item": m, "material": {"roughness": 0.4}})).unwrap();
+        assert_eq!(r["material"]["roughness"], json!(0.4), "{r}");
+        let after = copy_json(&s, &m);
+        for key in ["class", "colour", "metalness", "transparency", "size"] {
+            if !before["material"][key].is_null() {
+                assert_eq!(after["material"][key], before["material"][key], "{key}");
+            }
+        }
+    }
+
+    #[test]
+    fn edit_refuses_out_of_range_and_wrong_kind() {
+        let dir = TempDir::new("library-edit-refusals");
+        let mut s = session(&dir);
+        let id = copy_of(&mut s, "sofa-futon");
+        let before = copy_json(&s, &id);
+        // The wrong kind: this copy is not a material or a light.
+        assert!(s.execute("library.edit", &json!({"item": id, "material": {"roughness": 0.4}})).is_err());
+        assert!(s.execute("library.edit", &json!({"item": id, "light": {"lumens": 800.0}})).is_err());
+        // Out of range, and a key that is not one of the settings'.
+        let material_id = add_fixture(&mut s, material_item());
+        let m = copy_of(&mut s, &material_id);
+        let m_before = copy_json(&s, &m);
+        assert!(s.execute("library.edit", &json!({"item": m, "material": {"roughness": 2.0}})).is_err());
+        assert!(s.execute("library.edit", &json!({"item": m, "material": {"colour": "red"}})).is_err());
+        assert!(s.execute("library.edit", &json!({"item": m, "material": {"nonsense": 1}})).is_err());
+        assert_eq!(copy_json(&s, &m), m_before, "a refusal changes nothing");
+        assert_eq!(copy_json(&s, &id), before, "a refusal changes nothing");
+    }
+
+    #[test]
+    fn edit_refuses_a_stock_item() {
+        let dir = TempDir::new("library-edit-stock");
+        let mut s = session(&dir);
+        let before = record_json(&s, "sofa-futon");
+        let e = s.execute("library.edit", &json!({"item": "sofa-futon", "name": "Renamed"})).unwrap_err().to_string();
+        assert!(e.contains("read-only"), "{e}");
+        assert_eq!(record_json(&s, "sofa-futon"), before);
+    }
+
+    #[test]
+    fn copy_of_a_copy_keeps_its_edits() {
+        let dir = TempDir::new("library-copy-of-copy");
+        let mut s = session(&dir);
+        let a = copy_of(&mut s, "sofa-futon");
+        s.execute("library.edit", &json!({"item": a, "name": "Den futon", "size": [1.9, 0.95, 0.85], "notes": "for the den"})).unwrap();
+        let b = copy_of(&mut s, &a);
+        s.execute("library.delete", &json!({"item": a})).unwrap();
+        let rec = copy_json(&s, &b);
+        assert_eq!(rec["name"], json!("Den futon"), "{rec}");
+        assert_eq!(rec["size"], json!([1.9, 0.95, 0.85]), "{rec}");
+        assert_eq!(rec["notes"], json!("for the den"), "{rec}");
     }
 
     #[test]
