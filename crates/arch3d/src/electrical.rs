@@ -49,7 +49,8 @@ pub fn plate_material(kind: ElectricalKind) -> String {
 
 /// The placed plate box on a level, exact and symbol-free for probing.
 pub fn plate_box(d: &ElectricalDevice, place: &cadcraft_arch::electrical::DevicePlace, level: f64) -> PlateBox {
-    let half_width = cadcraft_arch::electrical::plate_size(d) / 2.0;
+    let size = cadcraft_arch::electrical::plate_size(d);
+    let half_width = size[0] / 2.0;
     PlateBox {
         id: d.id,
         at: [place.at.x, place.at.y],
@@ -67,7 +68,8 @@ pub fn plate_meshes(d: &ElectricalDevice, place: Option<&cadcraft_arch::electric
     let Some(place) = place else {
         return Vec::new();
     };
-    let half_width = cadcraft_arch::electrical::plate_size(d) / 2.0;
+    let size = cadcraft_arch::electrical::plate_size(d);
+    let half_width = size[0] / 2.0;
     let depth = PLATE[1];
     let half_height = PLATE[2] / 2.0;
     let base = Vec2::new(place.at.x, place.at.y);
@@ -109,33 +111,7 @@ fn build_gang_feature(
     let center_z = (z0 + z1) / 2.0;
 
     match d.kind {
-        ElectricalKind::Toggle | ElectricalKind::Switch => {
-            // Toggle switch: small lever box 10 x 24 mm standing 10 mm proud
-            let w = 0.010;
-            let h = 0.024;
-            let proud = 0.010;
-            let ring = [
-                center + place.along * -w / 2.0 + place.normal * depth,
-                center + place.along * w / 2.0 + place.normal * depth,
-                center + place.along * w / 2.0 + place.normal * (depth + proud),
-                center + place.along * -w / 2.0 + place.normal * (depth + proud),
-            ];
-            mesh.push_prism(&ring, center_z - h / 2.0, center_z + h / 2.0);
-        }
-        ElectricalKind::Decorator => {
-            // Decorator switch: rocker 33 x 67 mm standing 3 mm proud
-            let w = 0.033;
-            let h = 0.067;
-            let proud = 0.003;
-            let ring = [
-                center + place.along * -w / 2.0 + place.normal * depth,
-                center + place.along * w / 2.0 + place.normal * depth,
-                center + place.along * w / 2.0 + place.normal * (depth + proud),
-                center + place.along * -w / 2.0 + place.normal * (depth + proud),
-            ];
-            mesh.push_prism(&ring, center_z - h / 2.0, center_z + h / 2.0);
-        }
-        ElectricalKind::Duplex | ElectricalKind::Outlet => {
+        ElectricalKind::Duplex => {
             if d.style == cadcraft_doc::arch::PlateStyle::Decorator {
                 // Decorator outlet: rectangular insert 33 x 67 mm with two receptacles
                 let w = 0.033;
@@ -225,21 +201,15 @@ fn build_gang_feature(
                 }
             }
         }
-        ElectricalKind::TwentyFourty => {
-            // 240V: one large round face
-            let r = 0.020;
-            let proud = 0.002;
-            let ring = [
-                center + place.along * -r + place.normal * depth,
-                center + place.along * r + place.normal * depth,
-                center + place.along * r + place.normal * (depth + proud),
-                center + place.along * -r + place.normal * (depth + proud),
-            ];
-            mesh.push_prism(&ring, center_z - r, center_z + r);
-        }
-        _ => {
+        ElectricalKind::Combo => {
             // Low-voltage ports: one jack face per port
             build_port_features(mesh, d, center, place, depth, z0, z1, half_height);
+        }
+        _ => {
+            // Default: build port features if ports exist, otherwise nothing
+            if !d.ports.is_empty() {
+                build_port_features(mesh, d, center, place, depth, z0, z1, half_height);
+            }
         }
     }
 }
@@ -268,7 +238,7 @@ fn build_port_features(
 
     for (i, port) in ports.iter().enumerate() {
         let gang_idx = i / ports_per_row;
-        if gang_idx >= gangs {
+        if gang_idx >= gangs as usize {
             break;
         }
         let port_idx = i % ports_per_row;
