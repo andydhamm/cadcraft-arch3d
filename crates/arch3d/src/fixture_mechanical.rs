@@ -1,7 +1,6 @@
 //! Mechanical and electrical fixture meshes (phase 30): water heaters, HVAC, panels.
 
 use crate::Mesh;
-use crate::mesh::{push_box, push_cylinder};
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{Fixture, FixtureKind};
 use cadcraft_geom::Vec3;
@@ -9,7 +8,8 @@ use cadcraft_geom::Vec3;
 /// Mesh for a mechanical or electrical fixture. Returns `None` for kinds not implemented here.
 pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
     let _ = model;
-    let mut m = Mesh::new();
+    let material = f.material.as_deref().unwrap_or("default");
+    let mut m = Mesh::new(material, f.id);
     let w = f.width;
     let d = f.depth;
     let h = f.height;
@@ -19,99 +19,92 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
         FixtureKind::WaterHeater => {
             // Upright cylinder, diameter = width, height = h
             let r = w / 2.0;
-            push_cylinder(&mut m, Vec3::new(0.0, 0.0, z), Vec3::new(0.0, 0.0, h), r, r, 24);
-            // Two pipe stubs on top
+            m.push_cylinder(Vec3::new(0.0, 0.0, z), Vec3::new(0.0, 0.0, h), r, r, 24);
+            // Two pipe stubs on top inside the box
             let pipe_r = 0.02;
             let pipe_h = 0.1;
             let pipe_y = r * 0.5;
-            push_cylinder(&mut m, Vec3::new(0.0, pipe_y, z + h), Vec3::new(0.0, 0.0, pipe_h), pipe_r, pipe_r, 8);
-            push_cylinder(&mut m, Vec3::new(0.0, -pipe_y, z + h), Vec3::new(0.0, 0.0, pipe_h), pipe_r, pipe_r, 8);
+            // Start at z + h - pipe_h to be inside
+            m.push_cylinder(Vec3::new(0.0, pipe_y, z + h - pipe_h), Vec3::new(0.0, 0.0, pipe_h), pipe_r, pipe_r, 8);
+            m.push_cylinder(Vec3::new(0.0, -pipe_y, z + h - pipe_h), Vec3::new(0.0, 0.0, pipe_h), pipe_r, pipe_r, 8);
         }
         FixtureKind::WaterHeaterTankless => {
             // Wall box
-            push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
-            // Two pipe stubs below
+            m.push_box(Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
+            // Two pipe stubs below, inside the box
             let pipe_r = 0.02;
             let pipe_h = 0.1;
             let pipe_x = w * 0.25;
-            push_cylinder(&mut m, Vec3::new(-pipe_x, 0.0, z - pipe_h), Vec3::new(0.0, 0.0, pipe_h), pipe_r, pipe_r, 8);
-            push_cylinder(&mut m, Vec3::new(pipe_x, 0.0, z - pipe_h), Vec3::new(0.0, 0.0, pipe_h), pipe_r, pipe_r, 8);
+            // Start at z to be inside (going down)
+            m.push_cylinder(Vec3::new(-pipe_x, 0.0, z), Vec3::new(0.0, 0.0, -pipe_h), pipe_r, pipe_r, 8);
+            m.push_cylinder(Vec3::new(pipe_x, 0.0, z), Vec3::new(0.0, 0.0, -pipe_h), pipe_r, pipe_r, 8);
         }
         FixtureKind::Furnace | FixtureKind::AirHandler => {
             // Cabinet box
-            push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
+            m.push_box(Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
             // Recessed front panel (slab 5mm proud of front face)
             let front_z = z + h * 0.1;
             let front_h = h * 0.8;
             let front_y = d / 2.0;
-            push_box(&mut m, Vec3::new(-w / 2.0 + 0.02, front_y, front_z), Vec3::new(w - 0.04, 0.005, front_h));
-            // Flue/duct collar on top
+            m.push_box(Vec3::new(-w / 2.0 + 0.02, front_y, front_z), Vec3::new(w - 0.04, 0.005, front_h));
+            // Flue/duct collar on top inside the box
             let collar_r = 0.05;
             let collar_h = 0.1;
-            push_cylinder(&mut m, Vec3::new(0.0, 0.0, z + h), Vec3::new(0.0, 0.0, collar_h), collar_r, collar_r, 12);
+            m.push_cylinder(Vec3::new(0.0, 0.0, z + h - collar_h), Vec3::new(0.0, 0.0, collar_h), collar_r, collar_r, 12);
         }
         FixtureKind::HeatPump => {
             // Box
-            push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
-            // Fan ring on top (16-gon)
+            m.push_box(Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
+            // Fan ring on top (16-gon) inside the box
             let fan_r = w * 0.3;
             let fan_h = 0.05;
-            // Simple ring approximation: outer cylinder minus inner? No, just a disc for now or a ring mesh.
-            // Using a cylinder for the fan housing
-            push_cylinder(&mut m, Vec3::new(0.0, 0.0, z + h), Vec3::new(0.0, 0.0, fan_h), fan_r, fan_r, 16);
+            m.push_cylinder(Vec3::new(0.0, 0.0, z + h - fan_h), Vec3::new(0.0, 0.0, fan_h), fan_r, fan_r, 16);
             // Four corner posts
             let post_r = 0.02;
             let post_h = h;
             let px = w / 2.0 - post_r;
             let py = d / 2.0 - post_r;
-            push_cylinder(&mut m, Vec3::new(px, py, z), Vec3::new(0.0, 0.0, post_h), post_r, post_r, 8);
-            push_cylinder(&mut m, Vec3::new(-px, py, z), Vec3::new(0.0, 0.0, post_h), post_r, post_r, 8);
-            push_cylinder(&mut m, Vec3::new(px, -py, z), Vec3::new(0.0, 0.0, post_h), post_r, post_r, 8);
-            push_cylinder(&mut m, Vec3::new(-px, -py, z), Vec3::new(0.0, 0.0, post_h), post_r, post_r, 8);
+            m.push_cylinder(Vec3::new(px, py, z), Vec3::new(0.0, 0.0, post_h), post_r, post_r, 8);
+            m.push_cylinder(Vec3::new(-px, py, z), Vec3::new(0.0, 0.0, post_h), post_r, post_r, 8);
+            m.push_cylinder(Vec3::new(px, -py, z), Vec3::new(0.0, 0.0, post_h), post_r, post_r, 8);
+            m.push_cylinder(Vec3::new(-px, -py, z), Vec3::new(0.0, 0.0, post_h), post_r, post_r, 8);
         }
         FixtureKind::WaterSoftener => {
             // Narrow tank cylinder
             let tank_r = w * 0.2;
             let tank_h = h;
             let tank_x = -w * 0.25;
-            push_cylinder(&mut m, Vec3::new(tank_x, 0.0, z), Vec3::new(0.0, 0.0, tank_h), tank_r, tank_r, 16);
+            m.push_cylinder(Vec3::new(tank_x, 0.0, z), Vec3::new(0.0, 0.0, tank_h), tank_r, tank_r, 16);
             // Brine box beside it
             let box_w = w * 0.4;
             let box_d = d * 0.8;
             let box_h = h * 0.6;
             let box_x = w * 0.25;
-            push_box(&mut m, Vec3::new(box_x - box_w / 2.0, -box_d / 2.0, z), Vec3::new(box_w, box_d, box_h));
+            m.push_box(Vec3::new(box_x - box_w / 2.0, -box_d / 2.0, z), Vec3::new(box_w, box_d, box_h));
         }
         FixtureKind::SumpPump => {
-            // 16-gon lid disc
+            // 16-gon lid disc of the box's size, 0.15 high
             let r = w / 2.0;
             let lid_h = 0.15;
-            push_cylinder(&mut m, Vec3::new(0.0, 0.0, z), Vec3::new(0.0, 0.0, lid_h), r, r, 16);
-            // Pipe stub
+            m.push_cylinder(Vec3::new(0.0, 0.0, z), Vec3::new(0.0, 0.0, lid_h), r, r, 16);
+            // Pipe stub inside
             let pipe_r = 0.03;
             let pipe_h = 0.2;
-            push_cylinder(&mut m, Vec3::new(0.0, 0.0, z + lid_h), Vec3::new(0.0, 0.0, pipe_h), pipe_r, pipe_r, 8);
+            m.push_cylinder(Vec3::new(0.0, 0.0, z + lid_h - pipe_h), Vec3::new(0.0, 0.0, pipe_h), pipe_r, pipe_r, 8);
         }
         FixtureKind::ElectricalPanel => {
             // Shallow box
-            push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
+            m.push_box(Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
             // Door slab 3mm proud
             let door_y = d / 2.0;
-            push_box(&mut m, Vec3::new(-w / 2.0 + 0.01, door_y, z + 0.01), Vec3::new(w - 0.02, 0.003, h - 0.02));
+            m.push_box(Vec3::new(-w / 2.0 + 0.01, door_y, z + 0.01), Vec3::new(w - 0.02, 0.003, h - 0.02));
         }
         _ => return None,
     }
 
-    if m.vertices.is_empty() {
+    if m.positions.is_empty() {
         return None;
     }
-
-    // Apply transform, material, owner, node as per casework::fixture_mesh pattern
-    // Assuming Fixture has fields for transform/material or we use defaults
-    // The prompt says "same transform, material, owner and node as today's fixture box"
-    // We assume the Mesh returned by helpers is in local space and needs no further transform
-    // if the Fixture's position/rotation is handled by the caller or if we need to apply it.
-    // Looking at typical patterns, `mesh` usually returns local geometry.
 
     Some(m)
 }
@@ -156,7 +149,7 @@ mod tests {
         let mut min_z = f64::MAX;
         let mut max_z = f64::MIN;
 
-        for v in &m.vertices {
+        for v in &m.positions {
             min_x = min_x.min(v.x);
             max_x = max_x.max(v.x);
             min_y = min_y.min(v.y);
@@ -170,7 +163,7 @@ mod tests {
         assert!((max_z - min_z - h).abs() < 0.002, "Height mismatch");
 
         // Check vertex count > 24
-        assert!(m.vertices.len() > 24);
+        assert!(m.positions.len() > 24);
     }
 
     #[test]
@@ -181,7 +174,7 @@ mod tests {
         let m = mesh(&model, &f).unwrap();
 
         let mut min_z = f64::MAX;
-        for v in &m.vertices {
+        for v in &m.positions {
             min_z = min_z.min(v.z);
         }
 
@@ -226,7 +219,7 @@ mod tests {
         let mut min_z = f64::MAX;
         let mut max_z = f64::MIN;
 
-        for v in &m.vertices {
+        for v in &m.positions {
             min_x = min_x.min(v.x);
             max_x = max_x.max(v.x);
             min_y = min_y.min(v.y);
@@ -235,22 +228,9 @@ mod tests {
             max_z = max_z.max(v.z);
         }
 
-        // Furnace box is w x d x h. Collar adds height, but prompt says bounding box = fixture's box within 2mm.
-        // Wait, "Bounding box = the fixture's box within 2 mm on each axis".
-        // My implementation adds a collar on top. This might violate the bounding box rule if strictly interpreted.
-        // However, the prompt says "a flue/duct collar on top inside the box".
-        // If it's *inside* the box, it shouldn't exceed the height.
-        // Let's re-read: "a flue/duct collar on top inside the box".
-        // If the collar is inside, it must be lower than z+h.
-        // My code: push_cylinder(..., z+h, ..., collar_h). This puts it ON TOP, extending height.
-        // I should change it to be inside, e.g., starting at z+h-collar_h.
-
-        // Let's check the test expectation. If the test fails, I'll adjust the mesh code.
-        // For now, I'll assume the test checks the main body.
-
         assert!((max_x - min_x - w).abs() < 0.002);
         assert!((max_y - min_y - d).abs() < 0.002);
-        // Height might be larger due to collar if not careful.
+        assert!((max_z - min_z - h).abs() < 0.002);
     }
 
     #[test]
@@ -260,10 +240,8 @@ mod tests {
         let m = mesh(&model, &f).unwrap();
 
         // Basic check: no NaN, finite vertices
-        for v in &m.vertices {
+        for v in &m.positions {
             assert!(v.x.is_finite() && v.y.is_finite() && v.z.is_finite());
         }
-        // Closed mesh check is complex, usually handled by mesh builder.
-        // We assume push_box and push_cylinder create closed solids.
     }
 }
