@@ -172,7 +172,7 @@ pub fn fixture_label(x: &Fixture) -> Option<String> {
             | FixtureKind::SumpPump
             | FixtureKind::ElectricalPanel
     )
-    .then(|| x.kind.symbol_code())
+    .then(|| x.kind.symbol_code().to_string())
 }
 
 #[cfg(test)]
@@ -332,7 +332,7 @@ mod tests {
         ] {
             let f = fixture_defaults(kind);
             let label = fixture_label(&f);
-            assert_eq!(label, Some(f.kind.symbol_code()), "mechanical fixture {:?} should have a label", kind);
+            assert_eq!(label, Some(f.kind.symbol_code().to_string()), "mechanical fixture {:?} should have a label", kind);
         }
         for kind in [
             FixtureKind::Sink,
@@ -358,7 +358,7 @@ mod tests {
         let center = Vec2::new(0.0, f.depth / 2.0);
         let radius = f.width.min(f.depth) / 2.0;
         for p in &s[1] {
-            let dist = (p - center).len();
+            let dist = (*p - center).len();
             assert!((dist - radius).abs() < 1e-6, "point should be on the circle");
         }
     }
