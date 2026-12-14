@@ -1,8 +1,8 @@
 # arch3d build status
 
-Updated 2026-12-14 06:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 06:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 29 of 30: Every picture shows its subject — 19 of 34 segments merged · 4 of 13 acceptance checks**
+**Phase 29 of 30: Every picture shows its subject — 19 of 35 segments merged · 4 of 13 acceptance checks**
 
 16,838 workspace tests passing at the last merge · 1885 segments merged in all · 0 of 15 seats working
 
@@ -39,12 +39,12 @@ Updated 2026-12-14 06:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 4 / 13 | 24.8 h so far · expected done Dec 14 15:51–Dec 15 14:16 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 17.9 h so far · expected done Dec 15 23:31–Dec 18 00:16 UTC |
+| 29 | Every picture shows its subject | building | 4 / 13 | 25.1 h so far · expected done Dec 14 16:44–Dec 15 15:31 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 18.1 h so far · expected done Dec 15 23:47–Dec 18 00:32 UTC |
 
 ## Phase 29 segments
 
-19 merged, 13 queued, 1 gate, 1 merging
+19 merged, 14 queued, 1 gate, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -77,8 +77,8 @@ Updated 2026-12-14 06:15 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | gate | 252 |
-| claude-sonnet-b | sonnet | gate | 260 |
-| claude-sonnet-c | sonnet | agent | 183 |
+| claude-sonnet-b | sonnet | gate | 261 |
+| claude-sonnet-c | sonnet | gate | 183 |
 | claude-sonnet-d | sonnet | gate | 199 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1837 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
@@ -86,4 +86,4 @@ Updated 2026-12-14 06:15 UTC. This page and the card in the README are regenerat
 | mai-flash-b | mai-code-1.1-flash | agent | 127 |
 | mai-flash-esc | mai-code-1.1-flash | gate | 207 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1542 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 978 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 979 |
