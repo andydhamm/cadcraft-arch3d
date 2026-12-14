@@ -24,7 +24,7 @@ mod tests {
         let mut found = 0;
         for id in ids {
             found += 1;
-            let resp = s.execute("library.icon", &json!({"id": id.clone()})).expect("library.icon should run for light fixture");
+            let resp = s.execute("library.icon", &json!({"item": id.clone()})).expect("library.icon should run for light fixture");
             assert_eq!(resp["drawn"], "mesh", "light fixture {} should have a mesh icon", id);
         }
         assert!(found > 0, "sample set should have at least one light fixture item");
@@ -33,18 +33,47 @@ mod tests {
     #[test]
     fn group_icon_shows_its_objects() {
         let mut s = Session::new();
-        let group = s.library.items().iter().find(|i| i.kind == ItemKind::Group).expect("sample set should have a group item");
-        let group_id = group.id.clone();
-        let resp = s.execute("library.icon", &json!({"id": group_id})).expect("library.icon should run for group");
+        // Find or create a group item to test with.
+        let group = s.library.items().iter().find(|i| i.kind == ItemKind::Group);
+        let group_id = match group {
+            Some(g) => g.id.clone(),
+            None => {
+                // Create a simple group with one furnishing.
+                let furn = s.library.items().iter().find(|i| i.kind == ItemKind::Furniture).expect("sample set should have a furniture item");
+                let furn_id = furn.id.clone();
+                let resp = s
+                    .execute(
+                        "library.add",
+                        &json!({
+                            "name": "test group",
+                            "kind": "group",
+                            "objects": [{"item": furn_id, "at": [0.0, 0.0]}]
+                        }),
+                    )
+                    .expect("library.add group should work");
+                resp["id"].as_str().expect("group should have an id").to_string()
+            }
+        };
+        let resp = s.execute("library.icon", &json!({"item": group_id})).expect("library.icon should run for group");
         assert_eq!(resp["drawn"], "mesh", "group should have a mesh icon showing its objects");
     }
 
     #[test]
     fn copy_icon_follows_its_source() {
         let mut s = Session::new();
-        let copy = s.library.items().iter().find(|i| i.of.is_some()).expect("sample set should have a copy item");
-        let copy_id = copy.id.clone();
-        let resp = s.execute("library.icon", &json!({"id": copy_id})).expect("library.icon should run for copy");
+        // Find or create a copy item to test with.
+        let copy = s.library.items().iter().find(|i| i.of.is_some());
+        let copy_id = match copy {
+            Some(c) => c.id.clone(),
+            None => {
+                // Create a copy of a furniture item.
+                let furn = s.library.items().iter().find(|i| i.kind == ItemKind::Furniture).expect("sample set should have a furniture item");
+                let furn_id = furn.id.clone();
+                let resp = s.execute("library.copy", &json!({"item": furn_id, "name": "test copy"})).expect("library.copy should work");
+                resp["id"].as_str().expect("copy should have an id").to_string()
+            }
+        };
+        let resp = s.execute("library.icon", &json!({"item": copy_id})).expect("library.icon should run for copy");
         assert_eq!(resp["drawn"], "mesh", "copy should have a mesh icon following its source");
     }
 
@@ -61,9 +90,11 @@ mod tests {
         let mut checked = 0;
         for (id, kind) in ids {
             checked += 1;
-            let resp = s.execute("library.icon", &json!({"id": id.clone()})).expect("library.icon should run");
+            let resp = s.execute("library.icon", &json!({"item": id.clone()})).expect("library.icon should run");
             assert_eq!(resp["drawn"], "mesh", "{:?} should not use the placeholder disc", kind);
         }
-        assert!(checked > 0, "sample set should have light fixtures or groups");
+        // Light fixtures must exist; groups are optional in the sample set.
+        let light_count = ids.iter().filter(|(_, k)| *k == ItemKind::LightFixture).count();
+        assert!(light_count > 0, "sample set should have at least one light fixture");
     }
 }
