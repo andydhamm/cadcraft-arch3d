@@ -134,8 +134,8 @@ fn parse_style(raw: Option<&Value>, cmd: &str) -> Result<PlateStyle> {
     let Some(raw) = raw.filter(|v| !v.is_null()) else {
         return Ok(PlateStyle::Toggle);
     };
-    let text =
-        raw.as_str().map(str::trim).map(str::to_ascii_lowercase).as_deref().ok_or_else(|| bad(cmd, "`style` must be `toggle` or `decorator`"))?;
+    let lowered = raw.as_str().map(|s| s.trim().to_ascii_lowercase());
+    let text = lowered.as_deref().ok_or_else(|| bad(cmd, "`style` must be `toggle` or `decorator`"))?;
     match text {
         "toggle" => Ok(PlateStyle::Toggle),
         "decorator" => Ok(PlateStyle::Decorator),
@@ -164,8 +164,8 @@ fn parse_ports(raw: Option<&Value>, kind: ElectricalKind, cmd: &str) -> Result<V
     }
     let mut ports = Vec::new();
     for p in arr {
-        let text =
-            p.as_str().map(str::trim).map(str::to_ascii_lowercase).as_deref().ok_or_else(|| bad(cmd, "each `ports` entry must be a string"))?;
+        let lowered = p.as_str().map(|s| s.trim().to_ascii_lowercase());
+        let text = lowered.as_deref().ok_or_else(|| bad(cmd, "each `ports` entry must be a string"))?;
         let port = Port::parse(text).ok_or_else(|| bad(cmd, format!("unknown port `{text}`")))?;
         if ports.contains(&port) {
             return Err(bad(cmd, format!("duplicate port `{text}` in `ports`")));
