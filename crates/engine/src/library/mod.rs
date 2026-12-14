@@ -297,6 +297,24 @@ impl Library {
         self.user_dir.clone()
     }
 
+    /// A user copy and the record of the item it copies, when it copies one: the copy carries its own
+    /// settings (decision 148) while placing code reads the source's kind from the source record.
+    /// `None` for any item that is not a user item.
+    pub fn resolved(&self, id: &str) -> Option<(ItemRecord, Option<ItemRecord>)> {
+        let record = self.item(id)?.clone();
+        if !record.id.starts_with("user:") {
+            return None;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let source = match self.user_dir.as_deref() {
+            Some(dir) => user::read_user_file(dir, &record.id).ok().and_then(|file| file.source_item).and_then(|source| self.item(&source).cloned()),
+            None => None,
+        };
+        #[cfg(target_arch = "wasm32")]
+        let source = None;
+        Some((record, source))
+    }
+
     /// Re-read state.json and the sample, installed, local and user catalogs (the symbol and image
     /// caches are emptied: their files may have changed).
     pub fn reload(&mut self) {
