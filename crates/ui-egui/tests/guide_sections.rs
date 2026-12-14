@@ -1747,13 +1747,13 @@ fn no_picture_rule_section_keeps_the_pointer_or_shows_a_prompt() {
 fn the_picture_rule_sections_each_prove_a_subject() {
     for name in PICTURE_RULE_SECTIONS {
         let section = read_section(Path::new(SECTIONS).join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let sees: Vec<&str> =
-            section_steps(&section).iter().filter(|s| s.get("setup") != Some(&Value::Bool(true))).filter_map(|s| s["see"].as_str()).collect();
+        let steps = section_steps(&section);
+        let sees: Vec<&str> = steps.iter().filter(|s| s.get("setup") != Some(&Value::Bool(true))).filter_map(|s| s["see"].as_str()).collect();
         assert!(!sees.is_empty(), "{name}: no see step outside setup, so no picture is proved");
         for target in &sees {
             // A plan see must name a walked kind; a 3D see may name any object id, so only the
             // plan form is held to the walk.
-            if section_steps(&section).iter().any(|s| s["see"].as_str() == Some(target) && s.get("in").and_then(Value::as_str) == Some("plan")) {
+            if steps.iter().any(|s| s["see"].as_str() == Some(target) && s.get("in").and_then(Value::as_str) == Some("plan")) {
                 assert_eq!(plan_see_break(target), None, "{name}: step sees {target:?} in the plan");
             }
         }
