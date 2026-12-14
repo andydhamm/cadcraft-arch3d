@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 05:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 06:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 19 of 34 segments merged · 4 of 13 acceptance checks**
 
@@ -39,8 +39,8 @@ Updated 2026-12-14 05:45 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 4 / 13 | 24.3 h so far · expected done Dec 14 15:21–Dec 15 13:46 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 17.4 h so far · expected done Dec 15 23:02–Dec 17 23:47 UTC |
+| 29 | Every picture shows its subject | building | 4 / 13 | 24.5 h so far · expected done Dec 14 15:36–Dec 15 14:01 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 17.6 h so far · expected done Dec 15 23:16–Dec 18 00:01 UTC |
 
 ## Phase 29 segments
 
@@ -78,12 +78,12 @@ Updated 2026-12-14 05:45 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | gate | 252 |
 | claude-sonnet-b | sonnet | agent | 259 |
-| claude-sonnet-c | sonnet | gate | 182 |
+| claude-sonnet-c | sonnet | agent | 183 |
 | claude-sonnet-d | sonnet | gate | 199 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1837 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | agent | 179 |
-| mai-flash-b | mai-code-1.1-flash | gate | 126 |
+| mai-flash | mai-code-1.1-flash | gate | 179 |
+| mai-flash-b | mai-code-1.1-flash | agent | 127 |
 | mai-flash-esc | mai-code-1.1-flash | gate | 207 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1542 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 978 |
