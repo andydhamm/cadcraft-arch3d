@@ -44,8 +44,8 @@ pub(crate) fn inspect_electrical(model: &ArchModel, p: &Value, out: &mut Map<Str
                     },
                     "gangs": d.gangs,
                     "ports": d.ports.iter().map(|p| p.key()).collect::<Vec<_>>(),
-                    "plate": [d.plate_size().0, d.plate_size().1],
-                    "symbol": d.symbol_code(),
+                    "plate": electrical::plate_size(d),
+                    "symbol": electrical::symbol_code(d.kind),
                 })
             })
             .collect();
