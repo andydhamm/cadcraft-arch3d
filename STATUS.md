@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 15:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 16:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 20 of 35 segments merged · 5 of 13 acceptance checks**
 
@@ -39,8 +39,8 @@ Updated 2026-12-14 15:45 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 5 / 13 | 34.3 h so far · expected done Dec 16 19:10–Dec 28 15:58 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 27.4 h so far · expected done Dec 17 07:45–Dec 20 14:18 UTC |
+| 29 | Every picture shows its subject | building | 5 / 13 | 34.5 h so far · expected done Dec 16 19:25–Dec 28 16:13 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 27.6 h so far · expected done Dec 17 08:00–Dec 20 14:33 UTC |
 
 ## Phase 29 segments
 
@@ -88,13 +88,13 @@ Updated 2026-12-14 15:45 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 259 |
-| claude-sonnet-b | sonnet | idle | 268 |
+| claude-sonnet-b | sonnet | gate | 269 |
 | claude-sonnet-c | sonnet | idle | 185 |
 | claude-sonnet-d | sonnet | idle | 207 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1838 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 182 |
-| mai-flash-b | mai-code-1.1-flash | gate | 135 |
+| mai-flash-b | mai-code-1.1-flash | idle | 136 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 213 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1564 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 989 |
