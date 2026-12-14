@@ -24,6 +24,7 @@ const MAX_ELECTRICAL_PROXIES: usize = 100_000;
 pub(crate) fn proxy_electrical_entities(m: &ArchModel) -> Vec<(String, String, Vec<Tag>)> {
     let mut out: Vec<(String, String, Vec<Tag>)> = Vec::new();
     for d in m.electrical.iter().take(MAX_ELECTRICAL) {
+        let layer = d.kind.layer();
         for ring in electrical::device_symbol(m, d) {
             if out.len() >= MAX_ELECTRICAL_PROXIES {
                 return out;
@@ -31,7 +32,7 @@ pub(crate) fn proxy_electrical_entities(m: &ArchModel) -> Vec<(String, String, V
             let Some(tags) = ring_polyline(&ring) else {
                 continue;
             };
-            out.push(("LWPOLYLINE".into(), d.kind.layer().into(), tags));
+            out.push(("LWPOLYLINE".into(), layer.into(), tags));
         }
     }
     for c in m.connections.iter().take(MAX_CONNECTIONS) {
@@ -113,6 +114,20 @@ mod tests {
         m.lights.push(LightFixture::new(ArchId(0), "Pot", Vec2::new(1.0, 2.0)));
         m.connections.push(Connection { id: ArchId(4), from: sw, to: vec![ArchId(0)], bulge: 0.3, ..Default::default() });
         m
+    }
+
+    #[test]
+    fn dxf_proxy_carries_the_new_symbol_and_layer() {
+        let mut m = ArchModel::default();
+        m.levels.push(Level { index: 0, ..Default::default() });
+        m.push_wall(Wall::new(Vec2::new(0., 0.), Vec2::new(6., 0.), 0.2));
+        let device = m.push_electrical(ElectricalDevice { kind: ElectricalKind::Data, offset: 1.5, side: WallSide::Left, ..Default::default() });
+        assert_eq!(device, ArchId(0));
+        let all = proxy_electrical_entities(&m);
+        assert!(
+            all.iter().any(|(kind, layer, tags)| kind == "LWPOLYLINE" && layer == "E-COMM" && is_electrical_proxy(tags)),
+            "low-voltage DXF proxies should keep the E-COMM layer and CADCRAFT marker"
+        );
     }
 
     #[test]
@@ -208,6 +223,13 @@ mod tests {
         assert!(!is_electrical_proxy(&tags), "different marker");
         let tags = vec![Tag::i(90, 2), Tag::i(70, 0), Tag::s(1001, crate::dxf_ext::APP), Tag::s(1000, ELECTRICAL_PROXY_MARKER)];
         assert!(is_electrical_proxy(&tags), "correct marker");
+    }
+
+    #[test]
+    fn electrical_view_shows_e_comm() {
+        let views = cadcraft_doc::arch::template_plan_views();
+        let electrical = views.iter().find(|v| v.name == "Electrical").unwrap();
+        assert!(electrical.layers.rules.iter().any(|r| r.pattern == "E-COMM"), "Electrical plan view should include E-COMM explicitly");
     }
 
     #[test]
