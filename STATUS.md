@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 00:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 00:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 13 of 34 segments merged · 3 of 13 acceptance checks**
 
@@ -39,12 +39,12 @@ Updated 2026-12-14 00:30 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 3 / 13 | 19.1 h so far · expected done Dec 14 17:18–Dec 16 00:01 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 12.1 h so far · expected done Dec 17 17:07–Dec 22 11:22 UTC |
+| 29 | Every picture shows its subject | building | 3 / 13 | 19.3 h so far · expected done Dec 14 17:33–Dec 16 00:16 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 12.4 h so far · expected done Dec 17 17:22–Dec 22 11:37 UTC |
 
 ## Phase 29 segments
 
-14 queued, 13 merged, 4 merging, 2 gate, 1 working
+14 queued, 13 merged, 4 merging, 3 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -53,7 +53,7 @@ Updated 2026-12-14 00:30 UTC. This page and the card in the README are regenerat
 | `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | merging | tturbo-mac2 |
 | `p29-look-exposure-auto` | Render Look tool: Exposure offers Auto and says which way the scale runs | merging | mai-flash-b |
 | `p29-webgl2-shadow-compare` | Shadow lookups use a comparison sampler so the lit pipelines run on WebGL2 | merging | claude-sonnet-d |
-| `p29-camera-reset-leaves-overview` | Reset camera after the Floor overview returns to the camera before it | working | claude-sonnet-b |
+| `p29-camera-reset-leaves-overview` | Reset camera after the Floor overview returns to the camera before it | gate | claude-sonnet-b |
 | `p29-driver-pictures` | UI driver: pointer off before a shot, what the shot holds, the pixel a see lands on, quiet runs | gate | claude-sonnet-a |
 
 ## Recent merges
@@ -82,13 +82,13 @@ Updated 2026-12-14 00:30 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | gate | 249 |
-| claude-sonnet-b | sonnet | agent | 256 |
+| claude-sonnet-b | sonnet | gate | 256 |
 | claude-sonnet-c | sonnet | gate | 180 |
 | claude-sonnet-d | sonnet | gate | 197 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1837 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | agent | 177 |
+| mai-flash | mai-code-1.1-flash | gate | 177 |
 | mai-flash-b | mai-code-1.1-flash | agent | 125 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 207 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1538 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 971 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1538 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 972 |
