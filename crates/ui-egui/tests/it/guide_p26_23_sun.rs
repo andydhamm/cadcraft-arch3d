@@ -215,10 +215,10 @@ fn section_23_expects_look_fields() -> Result<(), String> {
     assert!(expects_light_set, "no expect that /reply/look/lightSet equals Evening");
 
     let expects_exposure = steps.iter().any(|s| {
-        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure/ev100")
-            && s.pointer("/expect/equals").and_then(Value::as_f64) == Some(-1.0)
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("auto")
     });
-    assert!(expects_exposure, "no expect that /reply/look/exposure/ev100 equals -1.0");
+    assert!(expects_exposure, "no expect that /reply/look/exposure equals auto");
 
     let expects_backdrop = steps.iter().any(|s| {
         s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/backdrop/kind")
@@ -260,11 +260,11 @@ fn section_23_values_still_typed() -> Result<(), String> {
     // The actual values must still be typed (not clicked)
     let typed_values: Vec<String> = steps.iter().filter_map(|s| field(s, "text")).collect();
 
-    assert!(typed_values.iter().any(|t| t.trim() == "2026-12-21"), "date 2026-12-21 not typed");
-    assert!(typed_values.iter().any(|t| t.trim() == "16:15"), "time 16:15 not typed");
+    assert!(typed_values.iter().any(|t| t.trim() == "2026-06-21"), "date 2026-06-21 not typed");
+    assert!(typed_values.iter().any(|t| t.trim() == "21:30"), "time 21:30 not typed");
     assert!(typed_values.iter().any(|t| t.trim() == "dusk"), "name dusk not typed");
     assert!(typed_values.iter().any(|t| t.trim() == "Evening"), "name Evening not typed");
-    assert!(typed_values.iter().any(|t| t.trim() == "-1"), "exposure -1 not typed");
+    assert!(typed_values.iter().any(|t| t.trim() == "51.05,-114.07"), "site location not typed");
     Ok(())
 }
 
