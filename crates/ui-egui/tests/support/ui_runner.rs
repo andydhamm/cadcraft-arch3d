@@ -58,8 +58,50 @@ impl Launch {
 /// workspace file) or, with none, a first run. `Launch::Drawing` opens Drawing1 first and
 /// `Launch::Sample` the sample.
 pub fn build(ui: Option<UiState>, launch: Launch, metric: bool, size: [f32; 2], rs: Option<&egui_wgpu::RenderState>) -> App {
+    build_in(ui, launch, metric, size, rs, None)
+}
+
+/// A user library folder of one script run: new and empty, shared by its restarts, removed when
+/// the run ends.
+struct UserLibrary(std::path::PathBuf);
+
+impl UserLibrary {
+    fn new() -> Result<Self, String> {
+        static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("cadcraft-ui-library-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("the run's library folder cannot be made: {e}"))?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for UserLibrary {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Installs the library file readers once (the first installer wins, as in the app), and gives
+/// `session` the user folder `dir` names (none keeps the environment's).
+fn prepare_library(session: &mut Session, dir: Option<&std::path::Path>) {
     cadcraft_ui_egui::start_page::install_library_readers();
-    let session = if launch == Launch::Drawing { Session::new() } else { Session::empty() };
+    if let Some(dir) = dir {
+        session.library = cadcraft_engine::library::Library::with_user_dir(Some(dir.to_path_buf()));
+    }
+}
+
+/// As [`build`], with the session's user library folder `user_dir`.
+pub fn build_in(
+    ui: Option<UiState>,
+    launch: Launch,
+    metric: bool,
+    size: [f32; 2],
+    rs: Option<&egui_wgpu::RenderState>,
+    user_dir: Option<&std::path::Path>,
+) -> App {
+    let mut session = if launch == Launch::Drawing { Session::new() } else { Session::empty() };
+    prepare_library(&mut session, user_dir);
     let mut app = CadApp::new(session, Services::default());
     // The setting File > New reads for metric or feet and inches.
     app.session.settings.measureinit = metric;
@@ -97,9 +139,17 @@ pub fn build(ui: Option<UiState>, launch: Launch, metric: bool, size: [f32; 2], 
 
 /// The app for a web-host script: from a stored layout string (or `None` for a first run), as
 /// apps/cadcraft-web starts it. `Launch::Drawing` always opens Drawing1.
-pub fn build_web(stored_layout: Option<&str>, launch: Launch, metric: bool, size: [f32; 2], rs: Option<&egui_wgpu::RenderState>) -> App {
-    cadcraft_ui_egui::start_page::install_library_readers();
-    let session = if launch == Launch::Drawing { Session::new() } else { CadApp::web_start_session(stored_layout, false) };
+/// The user library folder of the session is `user_dir` (none keeps the environment's).
+pub fn build_web_in(
+    stored_layout: Option<&str>,
+    launch: Launch,
+    metric: bool,
+    size: [f32; 2],
+    rs: Option<&egui_wgpu::RenderState>,
+    user_dir: Option<&std::path::Path>,
+) -> App {
+    let mut session = if launch == Launch::Drawing { Session::new() } else { CadApp::web_start_session(stored_layout, false) };
+    prepare_library(&mut session, user_dir);
     let mut app = CadApp::for_web(session, Services::default(), stored_layout);
     // The setting File > New reads for metric or feet and inches.
     app.session.settings.measureinit = metric;
@@ -939,11 +989,14 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
     let launch = Launch::from_script(script)?;
     // Once per run: the render state outlives a restart.
     let rs = render.then(render_state);
+    // The user library of this run, empty at the start and kept across restarts; removed on return.
+    let library = UserLibrary::new()?;
+    let user_dir = Some(library.0.as_path());
     let mut h = if host == "web" {
         let stored = profile_value.and_then(|v| if v.is_null() { None } else { Some(serde_json::to_string(v).unwrap_or_default()) });
-        build_web(stored.as_deref(), launch, metric, size, rs.as_ref())
+        build_web_in(stored.as_deref(), launch, metric, size, rs.as_ref(), user_dir)
     } else {
-        build(profile, launch, metric, size, rs.as_ref())
+        build_in(profile, launch, metric, size, rs.as_ref(), user_dir)
     };
     let empty = Vec::new();
     let steps = script.get("steps").and_then(Value::as_array).unwrap_or(&empty);
@@ -1031,7 +1084,7 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                         };
                         drop(h);
                         let text = stored.to_string();
-                        h = build_web(Some(&text), Launch::None, metric, size, rs.as_ref());
+                        h = build_web_in(Some(&text), Launch::None, metric, size, rs.as_ref(), user_dir);
                         json!({"ok": true, "reply": {}})
                     } else {
                         if let Some(profile) = map.get("profile") {
@@ -1039,7 +1092,7 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                                 match workspace_file::from_file_value(profile) {
                                     Ok(ui) => {
                                         drop(h);
-                                        h = build(Some(ui), Launch::None, metric, size, rs.as_ref());
+                                        h = build_in(Some(ui), Launch::None, metric, size, rs.as_ref(), user_dir);
                                         json!({"ok": true, "reply": {}})
                                     }
                                     Err(e) => failed(format!("the profile does not load: {e}")),
@@ -1048,7 +1101,7 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                                 match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
                                     Ok(ui) => {
                                         drop(h);
-                                        h = build(Some(ui), Launch::None, metric, size, rs.as_ref());
+                                        h = build_in(Some(ui), Launch::None, metric, size, rs.as_ref(), user_dir);
                                         json!({"ok": true, "reply": {}})
                                     }
                                     Err(e) => failed(format!("the workspace file could not be written: {e}")),
@@ -1058,7 +1111,7 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                             match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
                                 Ok(ui) => {
                                     drop(h);
-                                    h = build(Some(ui), Launch::None, metric, size, rs.as_ref());
+                                    h = build_in(Some(ui), Launch::None, metric, size, rs.as_ref(), user_dir);
                                     json!({"ok": true, "reply": {}})
                                 }
                                 Err(e) => failed(format!("the workspace file could not be written: {e}")),
@@ -1105,6 +1158,53 @@ mod tests {
         click(&mut h, &json!({"click": [400.0, 300.0]})).expect("click");
         assert!(prepare_shot(&mut h, false, true).is_some(), "keepPointer leaves the pointer where it is");
         assert!(prepare_shot(&mut h, false, false).is_none(), "the pointer is gone before the picture");
+    }
+
+    /// The number of user items a `library {}` step answered, or the failure.
+    fn user_items(step: &Value) -> Result<u64, String> {
+        step["reply"]["categories"].get(8).and_then(|c| c["items"].as_u64()).ok_or_else(|| format!("library did not answer: {step}"))
+    }
+
+    /// The id of a stock item, asked of a first run.
+    fn stock_item() -> String {
+        let r = run_script(&json!({"launch": "drawing", "size": [400, 300], "steps": [{"run": "library", "params": {}}]}), None).expect("run");
+        r["steps"][0]["reply"]["items"][0]["id"].as_str().expect("the library lists a stock item").to_owned()
+    }
+
+    #[test]
+    fn driver_gives_each_run_an_empty_user_library() {
+        let item = stock_item();
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library", "params": {}},
+            {"run": "library.copy", "params": {"item": item}},
+            {"run": "library", "params": {}},
+        ]});
+        let mut slugs = Vec::new();
+        for _ in 0..2 {
+            let r = run_script(&script, None).expect("run");
+            let steps = &r["steps"];
+            assert_eq!(user_items(&steps[0]), Ok(0), "a run starts with no user items");
+            assert_eq!(steps[1]["ok"], true, "the copy works in a script: {}", steps[1]);
+            assert_eq!(user_items(&steps[2]), Ok(1), "exactly the copy is in the user catalog");
+            slugs.push(steps[1]["reply"]["item"].clone());
+        }
+        assert_eq!(slugs[0], slugs[1], "user ids are the same on every replay");
+    }
+
+    #[test]
+    fn user_catalog_survives_a_restart_within_one_run() {
+        let item = stock_item();
+        let r = run_script(
+            &json!({"launch": "drawing", "size": [400, 300], "steps": [
+                {"run": "library.copy", "params": {"item": item}},
+                {"restart": true},
+                {"run": "library", "params": {}},
+            ]}),
+            None,
+        )
+        .expect("run");
+        assert_eq!(r["steps"][1]["ok"], true, "{}", r["steps"][1]);
+        assert_eq!(user_items(&r["steps"][2]), Ok(1), "the restart keeps the run's user items");
     }
 
     #[test]
