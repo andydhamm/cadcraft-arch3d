@@ -37,7 +37,7 @@
     {"run": "arch.inspect", "params": {"fixtures": true}},
     {"expect": {"at": "/reply/fixtures/2/at/1", "min": 12.4}},
     {"see": "fx2", "in": "plan"},
-    {"shot": "range-placed", "caption": "All three fixtures: sink, toilet and range."},
+    {"shot": "range-placed", "caption": "All three fixtures, sink, toilet and range, in the room."},
     {"run": "arch.inspect", "params": {"fixtures": true}},
     {"expect": {"at": "/reply/fixtures", "len": 3}},
     {"expect": {"at": "/reply/fixtures/0/kind", "equals": "sink"}},
