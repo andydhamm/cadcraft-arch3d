@@ -256,6 +256,16 @@ impl Default for Library {
 }
 
 impl Library {
+    fn material_image(spec: &MaterialSpec) -> ImageRgba {
+        if let Some(pattern) = &spec.pattern {
+            let img = cadcraft_arch3d::texture_pattern::pattern_image(pattern);
+            if img.is_valid() {
+                return cadcraft_arch3d::icon::thumbnail(&img, 256);
+            }
+        }
+        cadcraft_arch3d::icon::solid(spec.colour, 256)
+    }
+
     /// The library with the [`default_user_dir`].
     pub fn new() -> Library {
         Library::with_user_dir(default_user_dir())
@@ -534,13 +544,18 @@ impl Library {
             ItemKind::Backdrop if r.file.is_some() => 1024,
             _ => return Err(format!("`{id}` is not an image")),
         };
-        let io = library_io().ok_or(NO_READERS)?;
-        let bytes = self.file_bytes(id)?;
-        let img = if r.kind == ItemKind::Backdrop && r.file.as_deref().is_some_and(|f| f.to_ascii_lowercase().ends_with(".hdr")) {
-            let hdr = cadcraft_arch::hdr::read_hdr(&bytes).map_err(|e| format!("`{id}` is not a valid HDR image: {e}"))?;
-            cadcraft_arch::hdr::display_image(&hdr, side)
+        let img = if r.kind == ItemKind::Material && r.file.is_none() {
+            let spec = r.material.as_ref().ok_or_else(|| format!("`{id}` has no material spec"))?;
+            Self::material_image(spec)
         } else {
-            (io.read_image)(&bytes, side)?
+            let io = library_io().ok_or(NO_READERS)?;
+            let bytes = self.file_bytes(id)?;
+            if r.kind == ItemKind::Backdrop && r.file.as_deref().is_some_and(|f| f.to_ascii_lowercase().ends_with(".hdr")) {
+                let hdr = cadcraft_arch::hdr::read_hdr(&bytes).map_err(|e| format!("`{id}` is not a valid HDR image: {e}"))?;
+                cadcraft_arch::hdr::display_image(&hdr, side)
+            } else {
+                (io.read_image)(&bytes, side)?
+            }
         };
         if !img.is_valid() {
             return Err(format!("`{id}`'s image is not valid"));
