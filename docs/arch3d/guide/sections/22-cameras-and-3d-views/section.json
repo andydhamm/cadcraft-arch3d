@@ -47,7 +47,7 @@
     {"label": "Reset camera", "say": "If you have turned the view since, click **Reset camera** to return to the saved camera."},
     {"inspect": true},
     {"expect": {"at": "/reply/workspaceView/startPage", "equals": false}},
-    {"see": "wall/w0/left"},
+    {"see": "wall/w0/right"},
     {"shot": "camera-reset", "caption": "The 3D view is back at the saved front camera and the house fits the picture."}
   ]
 }
