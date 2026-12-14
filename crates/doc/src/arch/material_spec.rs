@@ -409,6 +409,64 @@ mod tests {
     }
 
     #[test]
+    fn tile_pattern_repeat_third_and_herringbone() {
+        // Third layout: [n*w, 3*h]
+        let third =
+            TilePattern { layout: TileLayout::Third, tile: [0.2, 0.1], colours: vec![[200, 200, 200], [150, 150, 150]], ..TilePattern::default() };
+        assert_eq!(third.repeat(), [0.4, 0.3]);
+
+        // Herringbone layout: [2*(w+h), 2*(w+h)]
+        let hb = TilePattern { layout: TileLayout::Herringbone, tile: [0.3, 0.1], colours: vec![[200, 200, 200]], ..TilePattern::default() };
+        assert_eq!(hb.repeat(), [0.8, 0.8]);
+    }
+
+    #[test]
+    fn tile_pattern_repeat_hexagon_in_all_layouts() {
+        // Hexagon shape uses the same repeat formula regardless of layout
+        let w = 0.2;
+        let h = 0.3;
+        let colours = vec![[200, 200, 200], [150, 150, 150]];
+        let expected_x = 3.0 * w * 2.0; // 3*w*n
+        let expected_y = 3.0f64.sqrt() * w;
+
+        for layout in [TileLayout::Grid, TileLayout::Brick, TileLayout::Third, TileLayout::Herringbone] {
+            let hex = TilePattern { shape: TileShape::Hexagon, layout, tile: [w, h], colours: colours.clone(), ..TilePattern::default() };
+            let repeat = hex.repeat();
+            assert!((repeat[0] - expected_x).abs() < 1e-12, "hexagon {layout:?} x");
+            assert!((repeat[1] - expected_y).abs() < 1e-12, "hexagon {layout:?} y");
+        }
+    }
+
+    #[test]
+    fn material_spec_validate_boundary_values() {
+        // Exactly at the boundaries should be accepted
+        let mut m = MaterialSpec::default();
+        m.name = "x".repeat(120); // exactly 120 chars
+        m.roughness = 0.0;
+        m.metalness = 1.0;
+        m.transparency = 0.95;
+        m.size = [0.01, 100.0];
+        assert!(m.validate().is_ok(), "boundary values must be accepted");
+
+        // Tile pattern boundaries
+        let p = TilePattern { tile: [0.01, 10.0], grout_width: 0.05, ..TilePattern::default() };
+        assert!(p.validate().is_ok(), "tile pattern boundary values must be accepted");
+
+        // Just outside the boundaries should be rejected
+        let mut m2 = MaterialSpec::default();
+        m2.size = [0.009, 1.0];
+        assert!(m2.validate().is_err(), "size < 0.01 must be rejected");
+
+        let mut m3 = MaterialSpec::default();
+        m3.size = [1.0, 100.1];
+        assert!(m3.validate().is_err(), "size > 100 must be rejected");
+
+        let mut m4 = MaterialSpec::default();
+        m4.transparency = 0.951;
+        assert!(m4.validate().is_err(), "transparency > 0.95 must be rejected");
+    }
+
+    #[test]
     fn arch_model_with_materials_round_trips() {
         let mut m = ArchModel::default();
         m.materials.insert(
