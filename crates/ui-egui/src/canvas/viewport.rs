@@ -117,7 +117,10 @@ pub(super) fn ensure_vp_content(app: &mut CadApp, xf_paper: &Xf, ctx: &egui::Con
             if zoomed && still < VP_SETTLE_MS {
                 ctx.request_repaint_after(std::time::Duration::from_millis((VP_SETTLE_MS - still).max(1.0) as u64));
             }
-            !(0.5..2.0).contains(&k) || !c.area.contains_box(&visible) || (zoomed && still >= VP_SETTLE_MS)
+            // A rebuild at rest is only needed while the current view differs from the one the
+            // list was built for; once the exact view is built, re-queuing the same settle rebuild
+            // would spin extra rebuilds on near-matching zoom values.
+            !(0.5..2.0).contains(&k) || !c.area.contains_box(&visible) || (zoomed && still >= VP_SETTLE_MS && c.view != view)
         }
         None => true,
     };

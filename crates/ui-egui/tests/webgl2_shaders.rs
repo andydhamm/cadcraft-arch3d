@@ -7,9 +7,8 @@
 use cadcraft_render3d::shader_registry::{self, PipelineShader};
 use naga::back::glsl;
 
-/// Entries that do not translate yet; each must fail here (else take it off the list). The segment
-/// p29-webgl2-shadow-compare empties it.
-const KNOWN_BROKEN: &[&str] = &["mesh-shadow", "lit-mesh"];
+/// Entries that do not translate yet; each must fail here (else take it off the list).
+const KNOWN_BROKEN: &[&str] = &[];
 
 /// A failure: the entry point (or stage of parsing) and naga's message.
 type Failure = (String, String);
