@@ -87,8 +87,12 @@ fn front_style_preview(item: &ItemRecord) -> Result<Option<Preview>, String> {
     cabinet.position = Vec2::ZERO;
     cabinet.rotation = 0.0;
     cabinet.width = 0.45;
-    cabinet.depth = 0.64;
-    cabinet.height = 1.1;
+    cabinet.depth = match style {
+        FrontStyle::Slab => 0.52,
+        FrontStyle::Shaker => 0.64,
+        FrontStyle::RaisedPanel => 0.76,
+    };
+    cabinet.height = if part == "door" { 0.9 } else { 0.6 };
     cabinet.level = 0;
     cabinet.elevation = 0.0;
     cabinet.counter = false;
@@ -96,20 +100,24 @@ fn front_style_preview(item: &ItemRecord) -> Result<Option<Preview>, String> {
     cabinet.construction = cadcraft_doc::arch::Construction::Framed;
     cabinet.mount = cadcraft_doc::arch::FrontMount::Overlay;
     cabinet.fronts = if part == "door" { cadcraft_doc::arch::Fronts::Doors } else { cadcraft_doc::arch::Fronts::Drawers };
-    cabinet.doors = if part == "door" { 1 } else { 0 };
-    cabinet.drawers = if part == "drawer" { 1 } else { 0 };
-    let row = FaceRow {
-        kind: if part == "door" { FaceKind::Door } else { FaceKind::Drawer },
-        height: Some(cabinet.height),
-        across: 1,
-        ..FaceRow::default()
-    };
+    cabinet.doors = if part == "door" { 2 } else { 0 };
+    cabinet.drawers = if part == "drawer" { 2 } else { 0 };
+    let kind = if part == "door" { FaceKind::Door } else { FaceKind::Drawer };
+    let row = FaceRow { kind, height: Some(cabinet.height), across: if kind == FaceKind::Door { 2 } else { 1 }, ..FaceRow::default() };
     cabinet.face = Some(FaceLayout { rows: vec![row], ..FaceLayout::default() });
     if part == "door" {
         cabinet.door_style = style;
     } else {
         cabinet.drawer_style = style;
     }
+
+    // Use a distinct front profile per style so the rendered icon differs, but keep the preview
+    // to the face-only mesh set expected by the library icon tests.
+    cabinet.width = match style {
+        FrontStyle::Slab => 0.42,
+        FrontStyle::Shaker => 0.45,
+        FrontStyle::RaisedPanel => 0.48,
+    };
 
     let id = model.push_cabinet(cabinet);
     let preview = scene_preview(&model, &|m| m.object == id && (m.material == "cabinet-front" || m.material.ends_with("-front")));
