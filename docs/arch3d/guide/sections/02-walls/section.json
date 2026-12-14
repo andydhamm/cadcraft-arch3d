@@ -4,6 +4,7 @@
   "reference": "Chief Architect X18 Reference Manual: Walls, Railings and Fencing (CHIEF-REFERENCE.md section 3, phase 1)",
   "start": "A new home plan with an 8 m square exterior shell already drawn.",
   "measurement": "metric",
+  "rules": 29,
   "steps": [
     {"run": "home.new", "setup": true},
     {"key": "Escape", "setup": true},
