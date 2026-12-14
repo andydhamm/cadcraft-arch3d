@@ -2278,6 +2278,7 @@ impl ArchModel {
             && self.countertops.is_empty()
             && self.backsplashes.is_empty()
             && self.molding_lines.is_empty()
+            && self.materials.is_empty()
     }
 
     /// Ensure there is always a ground level at index 0 for plan operations.
