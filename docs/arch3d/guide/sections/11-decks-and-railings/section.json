@@ -33,7 +33,7 @@
     {"expect": {"at": "/reply/railings", "len": 2}},
     {"expect": {"at": "/reply/railings/1/host", "equals": "deck"}},
     {"expect": {"at": "/reply/railings/1/baseElevation", "equals": 0.9}},
-    {"see": {"plan": "ra1"}},
+    {"see": {"plan": true, "target": "ra1"}},
     {"see": "ra1"},
     {"shot": "railing-added", "caption": "The divider railing stands on the deck, hosted by it at deck height."}
   ],
