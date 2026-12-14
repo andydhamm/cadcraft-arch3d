@@ -744,6 +744,17 @@ impl Library {
         Err("installing a catalog needs a file system: not available in the web build".into())
     }
 
+    /// `library.local` with options: not available in the web build.
+    #[cfg(target_arch = "wasm32")]
+    pub fn add_local_with_options(
+        &mut self,
+        _path: &std::path::Path,
+        _licence: &str,
+        _opts: catalog::LocalOptions,
+    ) -> Result<(usize, Vec<Skipped>), String> {
+        Err("a local catalog needs a file system: not available in the web build".into())
+    }
+
     #[cfg(target_arch = "wasm32")]
     pub fn add_local(&mut self, _path: &std::path::Path, _licence: &str, _category: Category) -> Result<(usize, Vec<Skipped>), String> {
         Err("a local catalog needs a file system: not available in the web build".into())
