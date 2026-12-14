@@ -3,7 +3,7 @@
 //! All points are in world-space metres. The device sits on the wall face rather than on the
 //! wall centre-line, and the room detection follows the same face-probe approach as `arch::paint`.
 
-use cadcraft_doc::arch::{ElectricalDevice, ElectricalKind, OpeningKind, Side, WallSide};
+use cadcraft_doc::arch::{ElectricalDevice, ElectricalKind, OpeningKind, PlateStyle, Side, WallSide};
 use cadcraft_doc::{ArchId, ArchModel, Level, Opening, Wall};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
@@ -175,6 +175,42 @@ fn arrow(center: Vec2, along: Vec2, normal: Vec2, size: f64) -> Vec<Vec2> {
     vec![center - along * size * 0.15, tip, left, tip, right]
 }
 
+/// Extra plate width per gang beyond the first (m).
+pub const GANG_STEP: f64 = 0.046;
+
+/// Plate width along the wall and height for `d`; the width grows by [`GANG_STEP`] per extra gang.
+pub fn plate_size(d: &ElectricalDevice) -> [f64; 2] {
+    let extra = f64::from(d.gangs.clamp(1, 4) - 1);
+    [PLATE[0] + GANG_STEP * extra, PLATE[2]]
+}
+
+/// The short plan-symbol code of a device kind; distinct for each of the twelve kinds.
+pub fn symbol_code(kind: ElectricalKind) -> &'static str {
+    match kind {
+        ElectricalKind::Duplex => "DX",
+        ElectricalKind::Gfci => "GFI",
+        ElectricalKind::Outlet240 => "240",
+        ElectricalKind::SinglePole => "S",
+        ElectricalKind::ThreeWay => "S3",
+        ElectricalKind::Dimmer => "SD",
+        ElectricalKind::Data => "D",
+        ElectricalKind::Phone => "T",
+        ElectricalKind::Coax => "TV",
+        ElectricalKind::Hdmi => "H",
+        ElectricalKind::Usb => "U",
+        ElectricalKind::Combo => "C",
+    }
+}
+
+/// The plan-symbol label of `d`: its code, followed by ` x<gangs>` when it has more than one gang.
+pub fn symbol_label(d: &ElectricalDevice) -> String {
+    let code = symbol_code(d.kind);
+    match d.gangs.clamp(1, 4) {
+        1 => code.to_string(),
+        n => format!("{code} x{n}"),
+    }
+}
+
 /// Plan symbol polyline set for `d`, or an empty set when the device cannot be placed.
 pub fn device_symbol(model: &ArchModel, d: &ElectricalDevice) -> Vec<Vec<Vec2>> {
     let Ok(place) = place_device(model, d) else {
@@ -182,11 +218,35 @@ pub fn device_symbol(model: &ArchModel, d: &ElectricalDevice) -> Vec<Vec<Vec2>> 
     };
 
     let center = place.at + place.normal * 0.15;
-    let mut polys: Vec<Vec<Vec2>> = vec![circle(center, 0.1)];
+    let mut polys: Vec<Vec<Vec2>> = Vec::new();
+
+    if d.kind.is_low_voltage() {
+        polys.push(line(place.at + place.normal * 0.05, center - place.normal * 0.05));
+        if d.kind == ElectricalKind::Combo {
+            polys.push(square(center, 0.07));
+        } else {
+            polys.push(triangle(center, 0.08, place.normal, place.along));
+        }
+        if d.style == PlateStyle::Decorator {
+            polys.push(line(center - place.along * 0.08, center + place.along * 0.08));
+        }
+        return polys;
+    }
+
+    polys.push(circle(center, 0.1));
     polys.push(line(place.at + place.normal * 0.05, center - place.normal * 0.05));
+    if d.style == PlateStyle::Decorator {
+        polys.push(line(center - place.along * 0.08, center + place.along * 0.08));
+    }
 
     match d.kind {
-        ElectricalKind::Duplex => {
+        ElectricalKind::Duplex
+        | ElectricalKind::Data
+        | ElectricalKind::Phone
+        | ElectricalKind::Coax
+        | ElectricalKind::Hdmi
+        | ElectricalKind::Usb
+        | ElectricalKind::Combo => {
             let offset = place.normal * 0.035;
             polys.push(line(center - place.along * 0.12 + offset, center + place.along * 0.12 + offset));
             polys.push(line(center - place.along * 0.12 - offset, center + place.along * 0.12 - offset));
@@ -288,6 +348,81 @@ mod tests {
         assert!(place_device(&model, &d).is_err());
     }
 
+    fn symbol_model() -> (ArchModel, ArchId) {
+        let mut model = ArchModel::default();
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+        (model, w)
+    }
+
+    #[test]
+    fn plate_size_grows_by_gang() {
+        let one = plate_size(&ElectricalDevice::default());
+        let three = plate_size(&ElectricalDevice { gangs: 3, ..Default::default() });
+        let many = plate_size(&ElectricalDevice { gangs: 200, ..Default::default() });
+        assert!(three[0] > one[0] && (three[1] - one[1]).abs() < 1e-12);
+        assert!((three[0] - one[0] - 2.0 * GANG_STEP).abs() < 1e-9);
+        assert!((many[0] - one[0] - 3.0 * GANG_STEP).abs() < 1e-9, "gangs clamp at four");
+    }
+
+    #[test]
+    fn symbol_codes_are_distinct_for_all_twelve_kinds() {
+        let mut codes: Vec<&str> = ElectricalKind::ALL.iter().map(|k| symbol_code(*k)).collect();
+        assert_eq!(codes.len(), 12);
+        codes.sort_unstable();
+        codes.dedup();
+        assert_eq!(codes.len(), 12);
+    }
+
+    #[test]
+    fn old_kinds_with_one_toggle_gang_draw_as_before() {
+        let (model, w) = symbol_model();
+        let counts = [
+            (ElectricalKind::Duplex, 4),
+            (ElectricalKind::Gfci, 5),
+            (ElectricalKind::Outlet240, 3),
+            (ElectricalKind::SinglePole, 3),
+            (ElectricalKind::ThreeWay, 5),
+            (ElectricalKind::Dimmer, 4),
+        ];
+        for (kind, n) in counts {
+            let d = ElectricalDevice { wall: w, kind, offset: 1.5, ..Default::default() };
+            assert_eq!(device_symbol(&model, &d).len(), n, "{kind:?}");
+            assert_eq!(symbol_label(&d), symbol_code(kind));
+        }
+    }
+
+    #[test]
+    fn low_voltage_and_combo_symbols_have_their_code() {
+        let (model, w) = symbol_model();
+        for kind in ElectricalKind::ALL.into_iter().filter(|k| k.is_low_voltage()) {
+            let ports = if kind == ElectricalKind::Combo { vec![cadcraft_doc::arch::Port::Data] } else { Vec::new() };
+            let d = ElectricalDevice { wall: w, kind, offset: 1.5, ports, ..Default::default() };
+            assert_eq!(symbol_label(&d), symbol_code(kind));
+            let polys = device_symbol(&model, &d);
+            assert_eq!(polys.len(), 2, "stem and one shape");
+            let at = place_device(&model, &d).unwrap().at;
+            assert!(polys.iter().flatten().all(|p| p.dist(at) <= 0.25 + 1e-9));
+            let shape = &polys[1];
+            // The triangle's apex points away from the wall (+y for a left-side device on this wall).
+            if kind != ElectricalKind::Combo {
+                assert_eq!(shape.len(), 4);
+                assert!(shape[0].y > shape[1].y);
+            } else {
+                assert_eq!(shape.len(), 5);
+            }
+        }
+        let dec = ElectricalDevice { wall: w, kind: ElectricalKind::Data, offset: 1.5, style: PlateStyle::Decorator, ..Default::default() };
+        assert_eq!(device_symbol(&model, &dec).len(), 3, "decorator adds a bar");
+    }
+
+    #[test]
+    fn gangs_show_in_the_symbol_label() {
+        let d = ElectricalDevice { kind: ElectricalKind::SinglePole, gangs: 2, ..Default::default() };
+        assert_eq!(symbol_label(&d), "S x2");
+        let gone = ElectricalDevice { wall: ArchId(99), ..d };
+        assert!(device_symbol(&ArchModel::default(), &gone).is_empty());
+    }
+
     #[test]
     fn device_symbols_are_deterministic() {
         let mut model = ArchModel::default();
@@ -366,22 +501,22 @@ mod tests {
         let base = ElectricalDevice { wall: w, side: WallSide::Left, offset: 1.5, ..Default::default() };
         assert_eq!(device_symbol(&model, &base).len(), 4, "base (duplex by default): circle + line + 2 parallel lines");
 
-        let duplex = ElectricalDevice { kind: ElectricalKind::Duplex, ..base };
+        let duplex = ElectricalDevice { kind: ElectricalKind::Duplex, ..base.clone() };
         assert_eq!(device_symbol(&model, &duplex).len(), 4, "duplex: + 2 parallel lines");
 
-        let gfci = ElectricalDevice { kind: ElectricalKind::Gfci, ..base };
+        let gfci = ElectricalDevice { kind: ElectricalKind::Gfci, ..base.clone() };
         assert_eq!(device_symbol(&model, &gfci).len(), 5, "gfci: + 2 lines + square");
 
-        let outlet240 = ElectricalDevice { kind: ElectricalKind::Outlet240, ..base };
+        let outlet240 = ElectricalDevice { kind: ElectricalKind::Outlet240, ..base.clone() };
         assert_eq!(device_symbol(&model, &outlet240).len(), 3, "240v: + triangle");
 
-        let single = ElectricalDevice { kind: ElectricalKind::SinglePole, ..base };
+        let single = ElectricalDevice { kind: ElectricalKind::SinglePole, ..base.clone() };
         assert_eq!(device_symbol(&model, &single).len(), 3, "single pole: + S shape");
 
-        let three = ElectricalDevice { kind: ElectricalKind::ThreeWay, ..base };
+        let three = ElectricalDevice { kind: ElectricalKind::ThreeWay, ..base.clone() };
         assert_eq!(device_symbol(&model, &three).len(), 5, "three way: + S + 3 tick");
 
-        let dimmer = ElectricalDevice { kind: ElectricalKind::Dimmer, ..base };
+        let dimmer = ElectricalDevice { kind: ElectricalKind::Dimmer, ..base.clone() };
         assert_eq!(device_symbol(&model, &dimmer).len(), 4, "dimmer: + S + arrow");
     }
 

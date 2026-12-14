@@ -126,7 +126,15 @@ fn capitalised(s: &str) -> String {
     }
 }
 
-fn builtin(id: String, name: String, category: Category, folder: &str, kind: ItemKind, symbol_type: &str, keywords: &[&str]) -> ItemRecord {
+pub(crate) fn builtin(
+    id: String,
+    name: String,
+    category: Category,
+    folder: &str,
+    kind: ItemKind,
+    symbol_type: &str,
+    keywords: &[&str],
+) -> ItemRecord {
     ItemRecord {
         id,
         name,
@@ -140,6 +148,7 @@ fn builtin(id: String, name: String, category: Category, folder: &str, kind: Ite
         author: BUILTIN_AUTHOR.to_string(),
         catalog: "builtin".to_string(),
         read_only: true,
+        redistributable: cadcraft_arch::library::redistributable(BUILTIN_LICENCE),
         ..Default::default()
     }
 }
@@ -347,6 +356,9 @@ pub fn builtin_items() -> Vec<ItemRecord> {
         r.profile = Some(profile.points);
         v.push(r);
     }
+    v.extend(super::builtin_materials::items());
+    v.extend(super::builtin_devices::items());
+    v.extend(super::builtin_hardware::items());
     v
 }
 
@@ -524,6 +536,7 @@ pub fn entry_record(v: &Value, catalog: &str) -> Result<ItemRecord, String> {
     r.tags.clear();
     r.catalog = catalog.to_string();
     r.read_only = true;
+    r.redistributable = cadcraft_arch::library::redistributable(&r.licence);
     Ok(r)
 }
 
@@ -563,6 +576,7 @@ pub fn user_record(v: &Value) -> Result<ItemRecord, String> {
     r.tags.clear();
     r.catalog = "user".to_string();
     r.read_only = false;
+    r.redistributable = cadcraft_arch::library::redistributable(&r.licence);
     Ok(r)
 }
 
@@ -833,6 +847,7 @@ mod native {
                 kind: ItemKind::Symbol,
                 placement: Some(Placement::Floor.name().to_string()),
                 licence: licence.to_string(),
+                redistributable: cadcraft_arch::library::redistributable(licence),
                 source: path.to_string_lossy().into_owned(),
                 catalog: "local".to_string(),
                 read_only: true,

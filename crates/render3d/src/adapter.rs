@@ -58,6 +58,11 @@ impl DeviceInfo {
     }
 }
 
+fn no_adapter_like(msg: &str) -> bool {
+    let msg = msg.to_ascii_lowercase();
+    msg.contains("not enough memory left") || msg.contains("out of memory") || msg.contains("no suitable adapter") || msg.contains("no adapter")
+}
+
 /// Request an adapter per `choice` and a device on it with the downlevel WebGL2 limits
 /// (weakened to the adapter's own limits where it is weaker).
 /// [`Render3dError::NoAdapter`] when there is no adapter.
@@ -85,10 +90,11 @@ pub async fn request_device(instance: &wgpu::Instance, choice: AdapterChoice) ->
     let wanted = wgpu::Limits::downlevel_webgl2_defaults();
     let required_limits = wanted.clone().or_worse_values_from(&adapter.limits());
     let downlevel = required_limits == wanted;
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor { label: Some("render3d"), required_limits, ..Default::default() })
-        .await
-        .map_err(|e| Render3dError::Wgpu(e.to_string()))?;
+    let (device, queue) =
+        adapter.request_device(&wgpu::DeviceDescriptor { label: Some("render3d"), required_limits, ..Default::default() }).await.map_err(|e| {
+            let msg = e.to_string();
+            if no_adapter_like(&msg) { Render3dError::NoAdapter } else { Render3dError::Wgpu(msg) }
+        })?;
     drop(turn);
     let info = adapter.get_info();
     let info = DeviceInfo { name: info.name, backend: format!("{:?}", info.backend), adapter_type: format!("{:?}", info.device_type), downlevel };

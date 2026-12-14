@@ -1,0 +1,329 @@
+//! Material settings and tile patterns, stored on [`ArchModel::materials`].
+//!
+//! A material is drawing data (L1): a named spec with a class, colour, optional
+//! texture key and tile pattern, so that undo, autosave, AUDIT and DXF save all
+//! see it. Older drawings have no `materials` key and load with an empty map,
+//! keeping their payload byte-identical.
+
+use serde::{Deserialize, Serialize};
+
+/// The 13 material classes a spec's `class` may take.
+pub const MATERIAL_CLASSES: [&str; 13] =
+    ["tile", "carpet", "siding", "wood", "laminate", "concrete", "stone", "glass", "metal", "brick", "plaster", "fabric", "other"];
+
+/// A material spec: a class, colour, optional texture key, and an optional tile pattern.
+///
+/// `size` is the texture repeat in metres per axis; `texture` is a key into
+/// [`ArchModel::images`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MaterialSpec {
+    /// Display name, 1..=120 characters.
+    pub name: String,
+    /// One of [`MATERIAL_CLASSES`].
+    pub class: String,
+    /// RGB colour.
+    pub colour: [u8; 3],
+    /// Key into [`ArchModel::images`]; `None` is no texture.
+    pub texture: Option<String>,
+    /// Texture repeat size in metres per axis.
+    pub size: [f64; 2],
+    /// Roughness, 0..=1.
+    pub roughness: f64,
+    /// Metalness, 0..=1.
+    pub metalness: f64,
+    /// Transparency, 0..=0.95.
+    pub transparency: f64,
+    /// Optional tile pattern.
+    pub pattern: Option<TilePattern>,
+}
+
+impl Default for MaterialSpec {
+    fn default() -> Self {
+        Self {
+            name: "Material".into(),
+            class: "other".into(),
+            colour: [200, 200, 200],
+            texture: None,
+            size: [1.0, 1.0],
+            roughness: 0.8,
+            metalness: 0.0,
+            transparency: 0.0,
+            pattern: None,
+        }
+    }
+}
+
+impl MaterialSpec {
+    /// Validate the spec, returning the first violation as a message.
+    pub fn validate(&self) -> Result<(), String> {
+        let name_len = self.name.chars().count();
+        if name_len < 1 || name_len > 120 {
+            return Err(format!("material: name must be 1..=120 characters, got {}", name_len));
+        }
+        if !MATERIAL_CLASSES.contains(&self.class.as_str()) {
+            return Err(format!("material: class `{}` is not in MATERIAL_CLASSES", self.class));
+        }
+        for (label, v) in [("roughness", self.roughness), ("metalness", self.metalness)] {
+            if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+                return Err(format!("material: {label} must be finite in 0..=1, got {v}"));
+            }
+        }
+        if !self.transparency.is_finite() || !(0.0..=0.95).contains(&self.transparency) {
+            return Err(format!("material: transparency must be finite in 0..=0.95, got {}", self.transparency));
+        }
+        for (label, v) in [("size.x", self.size[0]), ("size.y", self.size[1])] {
+            if !v.is_finite() || !(0.01..=100.0).contains(&v) {
+                return Err(format!("material: {label} must be finite in 0.01..=100, got {v}"));
+            }
+        }
+        if let Some(p) = &self.pattern {
+            p.validate()?;
+        }
+        Ok(())
+    }
+}
+
+/// The shape of a tile in a pattern.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TileShape {
+    /// A square tile.
+    #[default]
+    Square,
+    /// A rectangular tile.
+    Rectangle,
+    /// A hexagonal tile.
+    Hexagon,
+    /// A plank tile.
+    Plank,
+}
+
+impl TileShape {
+    /// The JSON spelling of this shape.
+    pub fn key(self) -> &'static str {
+        match self {
+            TileShape::Square => "square",
+            TileShape::Rectangle => "rectangle",
+            TileShape::Hexagon => "hexagon",
+            TileShape::Plank => "plank",
+        }
+    }
+
+    /// Parse a shape from its JSON spelling; `None` for unknown names.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "square" => Some(TileShape::Square),
+            "rectangle" => Some(TileShape::Rectangle),
+            "hexagon" => Some(TileShape::Hexagon),
+            "plank" => Some(TileShape::Plank),
+            _ => None,
+        }
+    }
+}
+
+/// The layout of tiles in a pattern.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TileLayout {
+    /// A plain grid.
+    #[default]
+    Grid,
+    /// Offset rows (brickwork).
+    Brick,
+    /// Thirds (a three-high staggered band).
+    Third,
+    /// Herringbone.
+    Herringbone,
+}
+
+impl TileLayout {
+    /// The JSON spelling of this layout.
+    pub fn key(self) -> &'static str {
+        match self {
+            TileLayout::Grid => "grid",
+            TileLayout::Brick => "brick",
+            TileLayout::Third => "third",
+            TileLayout::Herringbone => "herringbone",
+        }
+    }
+
+    /// Parse a layout from its JSON spelling; `None` for unknown names.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "grid" => Some(TileLayout::Grid),
+            "brick" => Some(TileLayout::Brick),
+            "third" => Some(TileLayout::Third),
+            "herringbone" => Some(TileLayout::Herringbone),
+            _ => None,
+        }
+    }
+}
+
+/// A tile pattern: a shape, a layout, a tile size, and the colours and grout.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TilePattern {
+    /// The shape of each tile.
+    pub shape: TileShape,
+    /// The layout of the tiles.
+    pub layout: TileLayout,
+    /// Tile size in metres, [width, height].
+    pub tile: [f64; 2],
+    /// The tile colours, 1..=4 (one per colour in the repeat).
+    pub colours: Vec<[u8; 3]>,
+    /// Grout width in metres, 0..=0.05.
+    pub grout_width: f64,
+    /// Grout colour.
+    pub grout_colour: [u8; 3],
+}
+
+impl Default for TilePattern {
+    fn default() -> Self {
+        Self {
+            shape: TileShape::default(),
+            layout: TileLayout::default(),
+            tile: [1.0, 1.0],
+            colours: vec![[200, 200, 200]],
+            grout_width: 0.0,
+            grout_colour: [200, 200, 200],
+        }
+    }
+}
+
+impl TilePattern {
+    /// The repeat size of the pattern in metres, [width, height]: how wide and
+    /// tall one full repetition of the tile layout is.
+    ///
+    /// Hexagon shape in any layout uses the simple tessellation repeat
+    /// `[3.0 * w * n, sqrt(3) * w]`, where `n` is the number of colours.
+    pub fn repeat(&self) -> [f64; 2] {
+        let n = self.colours.len().max(1) as f64;
+        let [w, h] = self.tile;
+        if self.shape == TileShape::Hexagon {
+            [3.0 * w * n, 3.0f64.sqrt() * w]
+        } else {
+            match self.layout {
+                TileLayout::Grid => [n * w, n * h],
+                TileLayout::Brick => [n * w, 2.0 * h],
+                TileLayout::Third => [n * w, 3.0 * h],
+                TileLayout::Herringbone => [2.0 * (w + h), 2.0 * (w + h)],
+            }
+        }
+    }
+
+    /// Validate the pattern, returning the first violation as a message.
+    pub fn validate(&self) -> Result<(), String> {
+        for (label, v) in [("tile.x", self.tile[0]), ("tile.y", self.tile[1])] {
+            if !v.is_finite() || !(0.01..=10.0).contains(&v) {
+                return Err(format!("tile pattern: {label} must be finite in 0.01..=10, got {v}"));
+            }
+        }
+        if self.colours.len() < 1 || self.colours.len() > 4 {
+            return Err(format!("tile pattern: colours must be 1..=4, got {}", self.colours.len()));
+        }
+        if !self.grout_width.is_finite() || !(0.0..=0.05).contains(&self.grout_width) {
+            return Err(format!("tile pattern: grout width must be finite in 0..=0.05, got {}", self.grout_width));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::ArchModel;
+    use super::*;
+
+    #[test]
+    fn material_spec_defaults_validate() {
+        assert!(MaterialSpec::default().validate().is_ok(), "default spec must validate");
+        assert!(TilePattern::default().validate().is_ok(), "default pattern must validate");
+    }
+
+    #[test]
+    fn material_spec_out_of_range_is_refused() {
+        // Name: empty and too long.
+        let mut m = MaterialSpec::default();
+        m.name = String::new();
+        assert!(m.validate().is_err(), "empty name must be refused");
+        m.name = "x".repeat(121);
+        assert!(m.validate().is_err(), "121-char name must be refused");
+
+        // Class must be one of MATERIAL_CLASSES.
+        m.name = "Mat".into();
+        m.class = "bogus".into();
+        assert!(m.validate().is_err(), "unknown class must be refused");
+        m.class = "tile".into();
+
+        // Roughness / metalness: finite in 0..=1.
+        m.roughness = 1.1;
+        assert!(m.validate().is_err(), "roughness > 1 must be refused");
+        m.roughness = f64::NAN;
+        assert!(m.validate().is_err(), "NaN roughness must be refused");
+        m.roughness = 0.5;
+        m.metalness = -0.1;
+        assert!(m.validate().is_err(), "metalness < 0 must be refused");
+        m.metalness = 0.0;
+
+        // Transparency: finite in 0..=0.95.
+        m.transparency = 0.96;
+        assert!(m.validate().is_err(), "transparency > 0.95 must be refused");
+        m.transparency = 1.0;
+        assert!(m.validate().is_err(), "transparency = 1 must be refused");
+        m.transparency = 0.0;
+
+        // Size: each finite in 0.01..=100.
+        m.size = [0.001, 1.0];
+        assert!(m.validate().is_err(), "size < 0.01 must be refused");
+        m.size = [1.0, 101.0];
+        assert!(m.validate().is_err(), "size > 100 must be refused");
+        m.size = [f64::INFINITY, 1.0];
+        assert!(m.validate().is_err(), "non-finite size must be refused");
+        m.size = [1.0, 1.0];
+
+        // Pattern: empty colours, grout too wide, non-finite tile.
+        m.pattern = Some(TilePattern { colours: Vec::new(), ..TilePattern::default() });
+        assert!(m.validate().is_err(), "no colours must be refused");
+        m.pattern = Some(TilePattern { grout_width: 0.06, ..TilePattern::default() });
+        assert!(m.validate().is_err(), "grout > 0.05 must be refused");
+        m.pattern = Some(TilePattern { tile: [0.01, 0.01], ..TilePattern::default() });
+        assert!(m.validate().is_ok(), "tile exactly at 0.01 must be accepted");
+        m.pattern = Some(TilePattern { tile: [0.0, 1.0], ..TilePattern::default() });
+        assert!(m.validate().is_err(), "zero tile must be refused");
+        m.pattern = None;
+
+        // The defaults are accepted.
+        assert!(MaterialSpec::default().validate().is_ok());
+    }
+
+    #[test]
+    fn tile_pattern_repeat_grid_and_brick() {
+        let p = TilePattern { tile: [0.5, 0.5], colours: vec![[200, 200, 200], [150, 150, 150], [100, 100, 100]], ..TilePattern::default() };
+        // Grid: [n*w, n*h] = [1.5, 1.5].
+        assert_eq!(p.repeat(), [1.5, 1.5]);
+        // Brick: [n*w, 2*h] = [1.5, 1.0].
+        let brick = TilePattern { layout: TileLayout::Brick, ..p.clone() };
+        assert_eq!(brick.repeat(), [1.5, 1.0]);
+        // Third: [n*w, 3*h] = [1.5, 1.5].
+        let third = TilePattern { layout: TileLayout::Third, ..p.clone() };
+        assert_eq!(third.repeat(), [1.5, 1.5]);
+        // Herringbone: [2*(w+h), 2*(w+h)] = [2.0, 2.0].
+        let hb = TilePattern { layout: TileLayout::Herringbone, ..p.clone() };
+        assert_eq!(hb.repeat(), [2.0, 2.0]);
+        // Hexagon in any layout: [3*w*n, sqrt(3)*w] = [4.5, sqrt(3)*0.5].
+        let hex = TilePattern { shape: TileShape::Hexagon, ..p.clone() };
+        assert_eq!(hex.repeat()[0], 4.5);
+        assert!((hex.repeat()[1] - 3.0f64.sqrt() * 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn arch_model_without_materials_serialises_as_before() {
+        let m = ArchModel::default();
+        let json = serde_json::to_string(&m).unwrap();
+        assert!(!json.contains("\"materials\""), "default model writes no materials key: {json}");
+        // A drawing saved before materials exist loads with an empty map.
+        let old = r#"{"walls":[]}"#;
+        let back: ArchModel = serde_json::from_str(old).unwrap();
+        assert!(back.materials.is_empty());
+    }
+}

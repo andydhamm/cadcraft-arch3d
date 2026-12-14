@@ -3,7 +3,10 @@
 
 use cadcraft_arch::plant::{find_species, plant_size};
 use cadcraft_arch::site::north_arrow;
+use cadcraft_arch::terrain::contour::site_contours;
+use cadcraft_arch::terrain::mesh::site_mesh;
 use cadcraft_arch::terrain::original_tin;
+use cadcraft_arch::terrain::surface::SiteSurface;
 use cadcraft_doc::arch::{ArchModel, ModifierKind, PlantForm, handle_json, plant_handle, plant_label, terrain_handle, terrain_label};
 use cadcraft_geom::Vec2;
 use serde_json::{Map, Value, json};
@@ -115,6 +118,17 @@ fn terrain_json(model: &ArchModel) -> Value {
             Value::Object(o)
         })
         .collect();
+    let contour_lines = match SiteSurface::new(model) {
+        Ok(surf) => match site_mesh(&surf) {
+            Ok(mesh) => {
+                let set = site_contours(&mesh, t.contour_minor, t.contour_major);
+                set.minor.len() + set.major.len()
+            }
+            Err(_) => 0,
+        },
+        Err(_) => 0,
+    };
+
     json!({
         "id": terrain_label(None),
         "handle": handle_json(terrain_handle(None)),
@@ -123,6 +137,7 @@ fn terrain_json(model: &ArchModel) -> Value {
         "points": t.points.len(),
         "lines": t.lines.len(),
         "contours": [t.contour_minor, t.contour_major],
+        "contourLines": contour_lines,
         "pad": t.pad,
         "padMargin": t.pad_margin,
         "triangles": triangles,

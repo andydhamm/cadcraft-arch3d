@@ -345,6 +345,15 @@ pub struct Cabinet {
     /// A light rail under the cabinet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub light_rail: Option<super::molding::CabinetMolding>,
+    /// Hinge style for door fronts (a library item id; `None` = automatic).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hinge: Option<String>,
+    /// Latch type for door fronts (a library item id; `None` = automatic).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latch: Option<String>,
+    /// Finish of the cabinet hardware (a name from HARDWARE_FINISHES; `None` = automatic).
+    #[serde(default, rename = "hardwareFinish", skip_serializing_if = "Option::is_none")]
+    pub hardware_finish: Option<String>,
 }
 
 fn is_default_construction(c: &Construction) -> bool {
@@ -359,20 +368,7 @@ fn is_default_corner_pref(c: &CornerPref) -> bool {
     *c == CornerPref::Auto
 }
 
-/// The family a fixture belongs to.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum FixtureFamily {
-    /// Plumbing fixtures (sinks, toilets, tubs, showers, faucets).
-    #[default]
-    Plumbing,
-    /// Kitchen and laundry appliances.
-    Appliance,
-    /// Mechanical and electrical equipment (HVAC, water heating, panels).
-    Mechanical,
-}
-
-/// The kind of plumbing, appliance or mechanical fixture.
+/// The kind of plumbing or appliance fixture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FixtureKind {
@@ -385,182 +381,6 @@ pub enum FixtureKind {
     Range,
     Refrigerator,
     Dishwasher,
-    #[serde(rename = "utility-sink")]
-    UtilitySink,
-    #[serde(rename = "laundry-sink")]
-    LaundrySink,
-    #[serde(rename = "faucet-bath")]
-    FaucetBath,
-    #[serde(rename = "faucet-kitchen")]
-    FaucetKitchen,
-    #[serde(rename = "faucet-bar")]
-    FaucetBar,
-    #[serde(rename = "shower-valve")]
-    ShowerValve,
-    #[serde(rename = "tub-filler")]
-    TubFiller,
-    #[serde(rename = "water-heater")]
-    WaterHeater,
-    #[serde(rename = "water-heater-tankless")]
-    WaterHeaterTankless,
-    #[serde(rename = "furnace")]
-    Furnace,
-    #[serde(rename = "air-handler")]
-    AirHandler,
-    #[serde(rename = "heat-pump")]
-    HeatPump,
-    #[serde(rename = "water-softener")]
-    WaterSoftener,
-    #[serde(rename = "sump-pump")]
-    SumpPump,
-    #[serde(rename = "electrical-panel")]
-    ElectricalPanel,
-}
-
-impl FixtureKind {
-    /// All fixture kinds, in canonical order.
-    pub const ALL: [FixtureKind; 23] = [
-        Self::Sink,
-        Self::Lavatory,
-        Self::Toilet,
-        Self::Bathtub,
-        Self::Shower,
-        Self::Range,
-        Self::Refrigerator,
-        Self::Dishwasher,
-        Self::UtilitySink,
-        Self::LaundrySink,
-        Self::FaucetBath,
-        Self::FaucetKitchen,
-        Self::FaucetBar,
-        Self::ShowerValve,
-        Self::TubFiller,
-        Self::WaterHeater,
-        Self::WaterHeaterTankless,
-        Self::Furnace,
-        Self::AirHandler,
-        Self::HeatPump,
-        Self::WaterSoftener,
-        Self::SumpPump,
-        Self::ElectricalPanel,
-    ];
-
-    /// The JSON key for this kind.
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Sink => "sink",
-            Self::Lavatory => "lavatory",
-            Self::Toilet => "toilet",
-            Self::Bathtub => "bathtub",
-            Self::Shower => "shower",
-            Self::Range => "range",
-            Self::Refrigerator => "refrigerator",
-            Self::Dishwasher => "dishwasher",
-            Self::UtilitySink => "utility-sink",
-            Self::LaundrySink => "laundry-sink",
-            Self::FaucetBath => "faucet-bath",
-            Self::FaucetKitchen => "faucet-kitchen",
-            Self::FaucetBar => "faucet-bar",
-            Self::ShowerValve => "shower-valve",
-            Self::TubFiller => "tub-filler",
-            Self::WaterHeater => "water-heater",
-            Self::WaterHeaterTankless => "water-heater-tankless",
-            Self::Furnace => "furnace",
-            Self::AirHandler => "air-handler",
-            Self::HeatPump => "heat-pump",
-            Self::WaterSoftener => "water-softener",
-            Self::SumpPump => "sump-pump",
-            Self::ElectricalPanel => "electrical-panel",
-        }
-    }
-
-    /// Parses a fixture kind key (exact lower case).
-    pub fn parse(s: &str) -> Option<FixtureKind> {
-        Self::ALL.iter().copied().find(|k| k.key() == s)
-    }
-
-    /// The family this fixture belongs to.
-    pub fn family(self) -> FixtureFamily {
-        match self {
-            Self::Sink
-            | Self::Lavatory
-            | Self::Toilet
-            | Self::Bathtub
-            | Self::Shower
-            | Self::UtilitySink
-            | Self::LaundrySink
-            | Self::FaucetBath
-            | Self::FaucetKitchen
-            | Self::FaucetBar
-            | Self::ShowerValve
-            | Self::TubFiller => FixtureFamily::Plumbing,
-            Self::Range | Self::Refrigerator | Self::Dishwasher => FixtureFamily::Appliance,
-            Self::WaterHeater
-            | Self::WaterHeaterTankless
-            | Self::Furnace
-            | Self::AirHandler
-            | Self::HeatPump
-            | Self::WaterSoftener
-            | Self::SumpPump
-            | Self::ElectricalPanel => FixtureFamily::Mechanical,
-        }
-    }
-
-    /// The layer name this fixture draws on.
-    pub fn layer(self) -> &'static str {
-        match self {
-            Self::Sink
-            | Self::Lavatory
-            | Self::Toilet
-            | Self::Bathtub
-            | Self::Shower
-            | Self::UtilitySink
-            | Self::LaundrySink
-            | Self::FaucetBath
-            | Self::FaucetKitchen
-            | Self::FaucetBar
-            | Self::ShowerValve
-            | Self::TubFiller => "P-FLOR-FIXT",
-            Self::Range | Self::Refrigerator | Self::Dishwasher => "A-FLOR-APPL",
-            Self::ElectricalPanel => "E-POWR-PANL",
-            Self::WaterHeater
-            | Self::WaterHeaterTankless
-            | Self::Furnace
-            | Self::AirHandler
-            | Self::HeatPump
-            | Self::WaterSoftener
-            | Self::SumpPump => "M-EQPM",
-        }
-    }
-
-    /// A short symbol code for this fixture kind.
-    pub fn symbol_code(self) -> &'static str {
-        match self {
-            Self::Sink => "SK",
-            Self::Lavatory => "LV",
-            Self::Toilet => "TC",
-            Self::Bathtub => "BT",
-            Self::Shower => "SH",
-            Self::Range => "RG",
-            Self::Refrigerator => "RF",
-            Self::Dishwasher => "DW",
-            Self::UtilitySink => "US",
-            Self::LaundrySink => "LS",
-            Self::FaucetBath => "FB",
-            Self::FaucetKitchen => "FK",
-            Self::FaucetBar => "FR",
-            Self::ShowerValve => "SV",
-            Self::TubFiller => "TF",
-            Self::WaterHeater => "WH",
-            Self::WaterHeaterTankless => "TWH",
-            Self::Furnace => "F",
-            Self::AirHandler => "AH",
-            Self::HeatPump => "HP",
-            Self::WaterSoftener => "WS",
-            Self::SumpPump => "SP",
-            Self::ElectricalPanel => "EP",
-        }
-    }
 }
 
 /// A plumbing or appliance fixture.
@@ -652,6 +472,9 @@ mod tests {
             backsplash_off: false,
             crown: None,
             light_rail: None,
+            hinge: None,
+            latch: None,
+            hardware_finish: None,
         }
     }
 
@@ -966,46 +789,24 @@ mod tests {
     }
 
     #[test]
-    fn every_fixture_kind_has_key_defaults_layer_and_code() {
-        for k in FixtureKind::ALL {
-            let key = k.key();
-            assert!(!key.is_empty(), "{k:?} has empty key");
-            assert_eq!(FixtureKind::parse(key), Some(k), "parse({key}) should return {k:?}");
-            let layer = k.layer();
-            assert!(!layer.is_empty(), "{k:?} has empty layer");
-            let code = k.symbol_code();
-            assert!(!code.is_empty(), "{k:?} has empty symbol code");
-            // Verify codes are unique
-            let others: Vec<&str> = FixtureKind::ALL.iter().filter(|&o| *o != k).map(|o| o.symbol_code()).collect();
-            assert!(!others.contains(&code), "{k:?} shares code {code}");
-        }
-        assert_eq!(FixtureKind::ALL.len(), 23);
-    }
-
-    #[test]
-    fn fixture_family_and_layer() {
-        assert_eq!(FixtureKind::Sink.family(), FixtureFamily::Plumbing);
-        assert_eq!(FixtureKind::Range.family(), FixtureFamily::Appliance);
-        assert_eq!(FixtureKind::WaterHeater.family(), FixtureFamily::Mechanical);
-        assert_eq!(FixtureKind::ElectricalPanel.family(), FixtureFamily::Mechanical);
-        assert_eq!(FixtureKind::Sink.layer(), "P-FLOR-FIXT");
-        assert_eq!(FixtureKind::Range.layer(), "A-FLOR-APPL");
-        assert_eq!(FixtureKind::WaterHeater.layer(), "M-EQPM");
-        assert_eq!(FixtureKind::ElectricalPanel.layer(), "E-POWR-PANL");
-        assert_eq!(FixtureKind::UtilitySink.layer(), "P-FLOR-FIXT");
-        assert_eq!(FixtureKind::Furnace.layer(), "M-EQPM");
-    }
-
-    #[test]
-    fn old_fixture_kinds_keep_their_sizes_and_layers() {
-        // Old kinds must not change size, layer or mesh
-        assert_eq!(FixtureKind::Sink.layer(), "P-FLOR-FIXT");
-        assert_eq!(FixtureKind::Lavatory.layer(), "P-FLOR-FIXT");
-        assert_eq!(FixtureKind::Toilet.layer(), "P-FLOR-FIXT");
-        assert_eq!(FixtureKind::Bathtub.layer(), "P-FLOR-FIXT");
-        assert_eq!(FixtureKind::Shower.layer(), "P-FLOR-FIXT");
-        assert_eq!(FixtureKind::Range.layer(), "A-FLOR-APPL");
-        assert_eq!(FixtureKind::Refrigerator.layer(), "A-FLOR-APPL");
-        assert_eq!(FixtureKind::Dishwasher.layer(), "A-FLOR-APPL");
+    fn cabinet_hardware_fields_default_to_none() {
+        let c = Cabinet::default();
+        assert!(c.hinge.is_none());
+        assert!(c.latch.is_none());
+        assert!(c.hardware_finish.is_none());
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(!json.contains("\"hinge\""), "hinge written for a default cabinet: {json}");
+        assert!(!json.contains("\"latch\""), "latch written for a default cabinet: {json}");
+        assert!(!json.contains("\"hardwareFinish\""), "hardwareFinish written for a default cabinet: {json}");
+        let back: Cabinet = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, c);
+        // Set values round trip.
+        let c = Cabinet { hinge: Some("hinge-01".into()), latch: Some("latch-02".into()), hardware_finish: Some("brass".into()), ..cab() };
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(json.contains("\"hinge\":\"hinge-01\""));
+        assert!(json.contains("\"latch\":\"latch-02\""));
+        assert!(json.contains("\"hardwareFinish\":\"brass\""));
+        let back: Cabinet = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, c);
     }
 }

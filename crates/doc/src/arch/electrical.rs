@@ -36,9 +36,37 @@ pub enum ElectricalKind {
     ThreeWay,
     /// A dimmer switch.
     Dimmer,
+    /// A data communication plate.
+    Data,
+    /// A telephone plate.
+    Phone,
+    /// A coaxial plate.
+    Coax,
+    /// An HDMI plate.
+    Hdmi,
+    /// A USB plate.
+    Usb,
+    /// A mixed low-voltage combination plate.
+    Combo,
 }
 
 impl ElectricalKind {
+    /// All electrical device kinds in canonical order.
+    pub const ALL: [ElectricalKind; 12] = [
+        ElectricalKind::Duplex,
+        ElectricalKind::Gfci,
+        ElectricalKind::Outlet240,
+        ElectricalKind::SinglePole,
+        ElectricalKind::ThreeWay,
+        ElectricalKind::Dimmer,
+        ElectricalKind::Data,
+        ElectricalKind::Phone,
+        ElectricalKind::Coax,
+        ElectricalKind::Hdmi,
+        ElectricalKind::Usb,
+        ElectricalKind::Combo,
+    ];
+
     /// The JSON key for this kind.
     pub fn key(self) -> &'static str {
         match self {
@@ -48,19 +76,18 @@ impl ElectricalKind {
             ElectricalKind::SinglePole => "single-pole",
             ElectricalKind::ThreeWay => "three-way",
             ElectricalKind::Dimmer => "dimmer",
+            ElectricalKind::Data => "data",
+            ElectricalKind::Phone => "phone",
+            ElectricalKind::Coax => "coax",
+            ElectricalKind::Hdmi => "hdmi",
+            ElectricalKind::Usb => "usb",
+            ElectricalKind::Combo => "combo",
         }
     }
 
     /// Parse a key into an `ElectricalKind`, or `None` if unknown.
     pub fn parse(s: &str) -> Option<Self> {
-        for k in [
-            ElectricalKind::Duplex,
-            ElectricalKind::Gfci,
-            ElectricalKind::Outlet240,
-            ElectricalKind::SinglePole,
-            ElectricalKind::ThreeWay,
-            ElectricalKind::Dimmer,
-        ] {
+        for k in Self::ALL {
             if k.key() == s {
                 return Some(k);
             }
@@ -68,20 +95,130 @@ impl ElectricalKind {
         None
     }
 
+    /// Whether this kind is a low-voltage communication plate.
+    pub fn is_low_voltage(self) -> bool {
+        matches!(
+            self,
+            ElectricalKind::Data | ElectricalKind::Phone | ElectricalKind::Coax | ElectricalKind::Hdmi | ElectricalKind::Usb | ElectricalKind::Combo
+        )
+    }
+
     /// Whether this kind is a switch (drawn on `E-LITE`).
     pub fn is_switch(self) -> bool {
         matches!(self, ElectricalKind::SinglePole | ElectricalKind::ThreeWay | ElectricalKind::Dimmer)
     }
 
-    /// The DXF layer for this kind: outlets on `E-POWR`, switches on `E-LITE`.
+    /// The DXF layer for this kind: outlets on `E-POWR`, switches on `E-LITE`, low-voltage on `E-COMM`.
     pub fn layer(self) -> &'static str {
-        if self.is_switch() { "E-LITE" } else { "E-POWR" }
+        if self.is_switch() {
+            "E-LITE"
+        } else if self.is_low_voltage() {
+            "E-COMM"
+        } else {
+            "E-POWR"
+        }
     }
 
     /// The default height of the plate centre above the level floor (m).
     pub fn default_height(self) -> f64 {
         if self.is_switch() { 1.2 } else { 0.3 }
     }
+}
+
+/// The plate style used on a multi-gang electrical device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlateStyle {
+    /// A standard toggle plate.
+    #[default]
+    Toggle,
+    /// A decorative plate.
+    Decorator,
+}
+
+impl PlateStyle {
+    /// The JSON key for this style.
+    pub fn key(self) -> &'static str {
+        match self {
+            PlateStyle::Toggle => "toggle",
+            PlateStyle::Decorator => "decorator",
+        }
+    }
+
+    /// Parse a key into a `PlateStyle`, or `None` if unknown.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "toggle" => Some(PlateStyle::Toggle),
+            "decorator" => Some(PlateStyle::Decorator),
+            _ => None,
+        }
+    }
+}
+
+/// A port type on a multi-port low-voltage combination plate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Port {
+    /// Standard data port.
+    Data,
+    /// Phone port.
+    Phone,
+    /// Coaxial port.
+    Coax,
+    /// HDMI port.
+    Hdmi,
+    /// USB port.
+    Usb,
+}
+
+impl Port {
+    /// The JSON key for this port.
+    pub fn key(self) -> &'static str {
+        match self {
+            Port::Data => "data",
+            Port::Phone => "phone",
+            Port::Coax => "coax",
+            Port::Hdmi => "hdmi",
+            Port::Usb => "usb",
+        }
+    }
+
+    /// Parse a key into a `Port`, or `None` if unknown.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "data" => Some(Port::Data),
+            "phone" => Some(Port::Phone),
+            "coax" => Some(Port::Coax),
+            "hdmi" => Some(Port::Hdmi),
+            "usb" => Some(Port::Usb),
+            _ => None,
+        }
+    }
+}
+
+/// Maximum number of gangs on an electrical plate.
+pub const MAX_GANGS: u8 = 4;
+/// Maximum number of ports on a combination plate.
+pub const MAX_PORTS: usize = 6;
+
+fn default_gangs() -> u8 {
+    1
+}
+
+fn is_default_gangs(v: &u8) -> bool {
+    *v == 1
+}
+
+fn is_default_style(v: &PlateStyle) -> bool {
+    *v == PlateStyle::Toggle
+}
+
+fn deserialize_gangs<'de, D>(de: D) -> Result<u8, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = u8::deserialize(de)?;
+    Ok(if v == 0 { 1 } else { v })
 }
 
 /// Which side of the wall the device is on. Left/right of the wall's start→end,
@@ -111,6 +248,15 @@ pub struct ElectricalDevice {
     pub counter: bool,
     /// The level the device is on.
     pub level: u32,
+    /// The plate style.
+    #[serde(default, skip_serializing_if = "is_default_style")]
+    pub style: PlateStyle,
+    /// The number of gangs on the plate, defaulting to one.
+    #[serde(default = "default_gangs", deserialize_with = "deserialize_gangs", skip_serializing_if = "is_default_gangs")]
+    pub gangs: u8,
+    /// Ports on a combination plate; empty for all other kinds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<Port>,
 }
 
 impl Default for ElectricalDevice {
@@ -124,7 +270,35 @@ impl Default for ElectricalDevice {
             height: 0.3,
             counter: false,
             level: 0,
+            style: PlateStyle::default(),
+            gangs: default_gangs(),
+            ports: Vec::new(),
         }
+    }
+}
+
+impl ElectricalDevice {
+    /// Validate the plate properties of a device.
+    pub fn validate_plate(&self) -> Result<(), String> {
+        if !(1..=MAX_GANGS).contains(&self.gangs) {
+            return Err(format!("gangs must be between 1 and {MAX_GANGS}"));
+        }
+        match self.kind {
+            ElectricalKind::Combo => {
+                if self.ports.is_empty() {
+                    return Err("combo plates require at least one port".to_string());
+                }
+                if self.ports.len() > MAX_PORTS {
+                    return Err(format!("combo plates support at most {MAX_PORTS} ports"));
+                }
+            }
+            _ => {
+                if !self.ports.is_empty() {
+                    return Err("non-combo plates cannot have ports".to_string());
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -234,6 +408,60 @@ mod tests {
         }
         assert_eq!(ElectricalKind::parse("bogus"), None);
         assert_eq!(ElectricalKind::parse(""), None);
+    }
+
+    #[test]
+    fn electrical_kind_keys_round_trip_all_twelve() {
+        for k in ElectricalKind::ALL {
+            assert_eq!(ElectricalKind::parse(k.key()), Some(k));
+        }
+        assert_eq!(ElectricalKind::parse("bogus"), None);
+    }
+
+    #[test]
+    fn low_voltage_kinds_are_on_e_comm() {
+        for k in [ElectricalKind::Data, ElectricalKind::Phone, ElectricalKind::Coax, ElectricalKind::Hdmi, ElectricalKind::Usb, ElectricalKind::Combo]
+        {
+            assert!(k.is_low_voltage());
+            assert_eq!(k.layer(), "E-COMM");
+            assert_eq!(k.default_height(), 0.3);
+        }
+    }
+
+    #[test]
+    fn plate_fields_default_to_one_toggle_gang_and_are_not_serialised() {
+        let d = ElectricalDevice::default();
+        assert_eq!(d.gangs, 1);
+        assert_eq!(d.style, PlateStyle::Toggle);
+        assert!(d.ports.is_empty());
+
+        let json = serde_json::to_string(&d).unwrap();
+        assert!(!json.contains("\"gangs\""));
+        assert!(!json.contains("\"style\""));
+        assert!(!json.contains("\"ports\""));
+
+        let from: ElectricalDevice = serde_json::from_str(r#"{"kind":"duplex"}"#).unwrap();
+        assert_eq!(from.gangs, 1);
+        assert_eq!(from.style, PlateStyle::Toggle);
+        assert!(from.ports.is_empty());
+
+        let zero: ElectricalDevice = serde_json::from_str(r#"{"kind":"combo","gangs":0,"ports":["data"]}"#).unwrap();
+        assert_eq!(zero.gangs, 1);
+    }
+
+    #[test]
+    fn validate_plate_refuses_ports_without_combo_and_combo_without_ports() {
+        let mut d = ElectricalDevice::default();
+        d.kind = ElectricalKind::Duplex;
+        d.ports.push(Port::Data);
+        assert!(d.validate_plate().is_err());
+
+        let mut combo = ElectricalDevice::default();
+        combo.kind = ElectricalKind::Combo;
+        assert!(combo.validate_plate().is_err());
+
+        combo.ports = vec![Port::Data, Port::Hdmi, Port::Usb];
+        assert!(combo.validate_plate().is_ok());
     }
 
     #[test]

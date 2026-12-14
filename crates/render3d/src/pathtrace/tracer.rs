@@ -1233,11 +1233,8 @@ fn run_entry_on(
     let pipeline = match kept {
         Some(p) => p,
         None => {
-            let source = if rq.is_some() { super::shaders::rq_kernel_source() } else { super::shaders::kernel_source() };
-            let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("pt test kernel"),
-                source: wgpu::ShaderSource::Wgsl(source.into()),
-            });
+            let label = if rq.is_some() { "pt-rq-kernel" } else { "pt-kernel" };
+            let module = crate::shader_registry::module(d, label).ok_or_else(|| format!("the {label} shader cannot be made"))?;
             let plain_layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("pt test"),
                 bind_group_layouts: &[Some(&pipelines.kernel_layout)],

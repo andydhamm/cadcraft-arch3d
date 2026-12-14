@@ -10,7 +10,7 @@ use cadcraft_arch3d::lens::{LensView, frame_to_dir};
 use crate::lens::LensOptions;
 use crate::pipeline::COLOR_FORMAT;
 
-const SHADER: &str = include_str!("shaders/warp.wgsl");
+pub(crate) const SHADER: &str = include_str!("shaders/warp.wgsl");
 
 /// Bytes of the warp uniform block: three `vec4<f32>`.
 const UNIFORM_SIZE: u64 = 48;
@@ -70,10 +70,10 @@ pub struct WarpPass {
 }
 
 impl WarpPass {
-    /// Build the pipeline (one [`COLOR_FORMAT`] attachment, no depth, one sample).
-    pub fn new(device: &wgpu::Device) -> Self {
-        let module = device
-            .create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("render3d warp"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+    /// Build the pipeline (one [`COLOR_FORMAT`] attachment, no depth, one sample); `None` when the
+    /// warp shader cannot be made.
+    pub fn new(device: &wgpu::Device) -> Option<Self> {
+        let module = crate::shader_registry::module(device, "warp")?;
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("render3d warp bind group layout"),
             entries: &[
@@ -136,7 +136,7 @@ impl WarpPass {
             mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
-        WarpPass { pipeline, bgl, sampler }
+        Some(WarpPass { pipeline, bgl, sampler })
     }
 
     /// Record the warp of `src` (a rectilinear frame of vertical tangent `tan_v_src`) into `dst`

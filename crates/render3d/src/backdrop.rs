@@ -12,7 +12,7 @@ use crate::environment::Environment;
 use crate::pipeline::{COLOR_FORMAT, DEPTH_FORMAT};
 
 /// WGSL source of the backdrop pipeline.
-const SHADER: &str = include_str!("shaders/backdrop.wgsl");
+pub(crate) const SHADER: &str = include_str!("shaders/backdrop.wgsl");
 
 /// The sRGB bytes of [`crate::offscreen::CLEAR`]: what a pixel shows when there is no backdrop or its
 /// image is missing.
@@ -317,11 +317,10 @@ fn make_texture(device: &wgpu::Device, queue: &wgpu::Queue, img: &ImageRgba) -> 
 
 impl BackdropPass {
     /// Build the pipeline for the main pass (1 sample, [`COLOR_FORMAT`], [`DEPTH_FORMAT`]).
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+    /// `None` when the backdrop shader cannot be made.
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
         // The tone curves go in front of the backdrop code (kind 4 tone maps the environment).
-        let source = format!("{}\n{}", crate::exposure::TONEMAP_WGSL, SHADER);
-        let module = device
-            .create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("render3d backdrop"), source: wgpu::ShaderSource::Wgsl(source.into()) });
+        let module = crate::shader_registry::module(device, "backdrop")?;
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("render3d backdrop bind group layout"),
             entries: &[
@@ -381,7 +380,7 @@ impl BackdropPass {
             mapped_at_creation: false,
         });
         let dummy = make_texture(device, queue, &ImageRgba { width: 1, height: 1, rgba: vec![0, 0, 0, 255], ..Default::default() });
-        BackdropPass { pipeline, bgl, uniform, dummy, image: None, bind_group: None, uploads: 0 }
+        Some(BackdropPass { pipeline, bgl, uniform, dummy, image: None, bind_group: None, uploads: 0 })
     }
 
     /// How many image textures were uploaded (an image is uploaded once per key).

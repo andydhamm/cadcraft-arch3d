@@ -1655,7 +1655,10 @@ fn web_panel_layout_restore(ui: &mut UiState, value: &serde_json::Value) {
     if let Some(inactive) = value.get("inactive") {
         if inactive.is_null() {
             ui.inactive = None;
-        } else if let Ok(arrangement) = serde_json::from_value::<workspaces::Arrangement>(inactive.clone()) {
+        } else if let Ok(arrangement) = serde_json::from_value::<workspaces::Arrangement>(inactive.clone())
+            // An arrangement outside the saved limits could not be written back, so it is dropped.
+            && workspaces::valid_arrangement(&arrangement)
+        {
             ui.inactive = Some(arrangement);
         }
     }
@@ -2197,6 +2200,24 @@ mod tests {
         web_panel_layout_restore(&mut ui, &value);
         assert!(!ui.docking.layout().contains(&docking::Panel::View3d), "the restored Drafting layout has no 3D view");
         assert!(!ui.show_three_d, "the stale 3D switch follows the restored layout");
+    }
+
+    /// The web layout keeps the other workspace's arrangement only while it is within the saved
+    /// limits: one that could not be written back is dropped, and the state stays saveable.
+    #[test]
+    fn the_web_restore_drops_a_stored_arrangement_outside_the_saved_limits() {
+        let mut ui = UiState::default();
+        let mut parked = workspaces::Arrangement::default_for(workspaces::WorkspaceKind::Drafting);
+        parked.toolset_tab = "Ribbon".into();
+        parked.history_lines = 40;
+        let value = json!({"workspace": "Drafting", "inactive": parked});
+        web_panel_layout_restore(&mut ui, &value);
+        assert!(ui.inactive.is_none(), "an arrangement outside the saved limits is dropped");
+        assert_eq!(ui.workspace, workspaces::WorkspaceKind::Drafting);
+        // A legal one is kept, and the file the state writes to agrees.
+        let kept = workspaces::Arrangement::default_for(workspaces::WorkspaceKind::HomeDesign);
+        web_panel_layout_restore(&mut ui, &json!({"inactive": kept}));
+        assert_eq!(ui.inactive, Some(kept));
     }
 
     #[test]

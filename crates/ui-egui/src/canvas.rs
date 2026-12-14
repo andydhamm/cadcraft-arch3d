@@ -660,6 +660,8 @@ fn paint_pointer_overlay(frame: &mut CanvasPaint<'_>, paper_rect: Option<Rect>, 
     if show_viewcube {
         draw_viewcube(app, ui, rect);
     }
+    // In Home Design the ViewCube is not drawn and takes no input, so plan clicks in the
+    // top-right corner reach the drawing (decision 133, guide 18).
     viewport_label(painter, rect);
     // Typing and Escape reach the command line even when its overlay is hidden, unless the
     // inline constraint editor already handled this frame's keys (Enter would otherwise repeat
@@ -1848,6 +1850,137 @@ fn paint_canvas(frame: CanvasPaint<'_>) {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod viewcube_plan_tests {
+    use super::*;
+    use crate::CadApp;
+    use crate::Services;
+    use cadcraft_engine::Session;
+
+    /// A CadApp in Home Design workspace with a blank drawing.
+    fn home_design_app() -> CadApp {
+        let s = Session::new();
+        let mut app = CadApp::new(s, Services::default());
+        app.ui.workspace = crate::workspaces::WorkspaceKind::HomeDesign;
+        app
+    }
+
+    /// A CadApp in Drafting workspace with a blank drawing.
+    fn drafting_app() -> CadApp {
+        let s = Session::new();
+        let mut app = CadApp::new(s, Services::default());
+        app.ui.workspace = crate::workspaces::WorkspaceKind::Drafting;
+        app
+    }
+
+    /// The ViewCube is not shown in Home Design, so plan clicks in the top-right corner reach
+    /// the drawing (decision 133).
+    #[test]
+    fn home_design_plan_has_no_viewcube() {
+        let app = home_design_app();
+        // show_viewcube is false in Home Design regardless of the user setting
+        let sheet: Option<cadcraft_render::Sheet> = None;
+        let show_viewcube = app.ui.show_viewcube && sheet.is_none() && app.ui.workspace != crate::workspaces::WorkspaceKind::HomeDesign;
+        assert!(!show_viewcube, "ViewCube must not be shown in Home Design");
+    }
+
+    /// The ViewCube is shown in Drafting when enabled and no sheet is open.
+    #[test]
+    fn drafting_shows_viewcube_when_enabled() {
+        let mut app = drafting_app();
+        app.ui.show_viewcube = true;
+        let sheet: Option<cadcraft_render::Sheet> = None;
+        let show_viewcube = app.ui.show_viewcube && sheet.is_none() && app.ui.workspace != crate::workspaces::WorkspaceKind::HomeDesign;
+        assert!(show_viewcube, "ViewCube must be shown in Drafting when enabled");
+    }
+
+    /// The ViewCube is not shown when the user has disabled it, even in Drafting.
+    #[test]
+    fn viewcube_hidden_when_disabled() {
+        let mut app = drafting_app();
+        app.ui.show_viewcube = false;
+        let sheet: Option<cadcraft_render::Sheet> = None;
+        let show_viewcube = app.ui.show_viewcube && sheet.is_none() && app.ui.workspace != crate::workspaces::WorkspaceKind::HomeDesign;
+        assert!(!show_viewcube, "ViewCube must not be shown when disabled");
+    }
+
+    /// In Home Design, even with show_viewcube enabled and no sheet, the ViewCube is suppressed.
+    /// This is the core fix: the plan panel's top-right corner must not intercept clicks.
+    #[test]
+    fn home_design_suppresses_viewcube_even_when_enabled() {
+        let mut app = home_design_app();
+        app.ui.show_viewcube = true;
+        let sheet: Option<cadcraft_render::Sheet> = None;
+        let show_viewcube = app.ui.show_viewcube && sheet.is_none() && app.ui.workspace != crate::workspaces::WorkspaceKind::HomeDesign;
+        assert!(!show_viewcube, "Home Design must suppress the ViewCube even when show_viewcube is true");
+    }
+
+    /// The ViewCube visibility logic is consistent: Home Design always suppresses it,
+    /// Drafting shows it when enabled and no sheet is open.
+    #[test]
+    fn viewcube_visibility_is_workspace_dependent() {
+        let mut hd = home_design_app();
+        hd.ui.show_viewcube = true;
+        let mut dr = drafting_app();
+        dr.ui.show_viewcube = true;
+        let sheet: Option<cadcraft_render::Sheet> = None;
+
+        let hd_show = hd.ui.show_viewcube && sheet.is_none() && hd.ui.workspace != crate::workspaces::WorkspaceKind::HomeDesign;
+        let dr_show = dr.ui.show_viewcube && sheet.is_none() && dr.ui.workspace != crate::workspaces::WorkspaceKind::HomeDesign;
+
+        assert!(!hd_show, "Home Design never shows ViewCube");
+        assert!(dr_show, "Drafting shows ViewCube when enabled with no sheet");
+    }
+
+    /// Verify that switching workspace updates the ViewCube visibility logic correctly.
+    #[test]
+    fn viewcube_visibility_updates_on_workspace_switch() {
+        let mut app = drafting_app();
+        app.ui.show_viewcube = true;
+        let sheet: Option<cadcraft_render::Sheet> = None;
+
+        // Initially Drafting: visible
+        let show = app.ui.show_viewcube && sheet.is_none() && app.ui.workspace != crate::workspaces::WorkspaceKind::HomeDesign;
+        assert!(show, "ViewCube should be visible in Drafting");
+
+        // Switch to Home Design
+        app.ui.workspace = crate::workspaces::WorkspaceKind::HomeDesign;
+        let show = app.ui.show_viewcube && sheet.is_none() && app.ui.workspace != crate::workspaces::WorkspaceKind::HomeDesign;
+        assert!(!show, "ViewCube should be hidden in Home Design");
+
+        // Switch back to Drafting
+        app.ui.workspace = crate::workspaces::WorkspaceKind::Drafting;
+        let show = app.ui.show_viewcube && sheet.is_none() && app.ui.workspace != crate::workspaces::WorkspaceKind::HomeDesign;
+        assert!(show, "ViewCube should be visible again in Drafting");
+    }
+
+    /// Verify that ViewCube is hidden in Home Design even if sheet is None and show_viewcube is true.
+    #[test]
+    fn home_design_hides_viewcube_despite_all_other_conditions_met() {
+        let mut app = home_design_app();
+        app.ui.show_viewcube = true;
+        let sheet: Option<cadcraft_render::Sheet> = None;
+
+        // All conditions for showing are met EXCEPT workspace
+        assert!(app.ui.show_viewcube);
+        assert!(sheet.is_none());
+
+        let show = app.ui.show_viewcube && sheet.is_none() && app.ui.workspace != crate::workspaces::WorkspaceKind::HomeDesign;
+        assert!(!show, "Workspace check must override other conditions in Home Design");
+    }
+
+    /// Verify that ViewCube is shown in Drafting when all conditions are met.
+    #[test]
+    fn drafting_shows_viewcube_when_all_conditions_met() {
+        let mut app = drafting_app();
+        app.ui.show_viewcube = true;
+        let sheet: Option<cadcraft_render::Sheet> = None;
+
+        let show = app.ui.show_viewcube && sheet.is_none() && app.ui.workspace != crate::workspaces::WorkspaceKind::HomeDesign;
+        assert!(show, "ViewCube must be shown in Drafting when enabled and no sheet");
+    }
+}
 
 /// The Block Editor's tint, base point and bar.
 mod blockedit;

@@ -72,6 +72,40 @@ fn unknown_method_points_to_control_methods() {
     assert!(e.starts_with("unknown method `help`") && e.contains("control.methods"), "{e}");
 }
 
+/// `ui.inspect` reports the plan level and the tab drawn for it, with its rect inside `planTabsRect`.
+#[test]
+fn workspace_view_reports_plan_level_and_level_tab() {
+    let mut h = egui_kittest::Harness::builder()
+        .with_context_setup(cadcraft_ui_egui::framework::install_headless)
+        .with_size(egui::vec2(1400.0, 900.0))
+        .build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            },
+            app(),
+        );
+    h.run_steps(2);
+    assert!(h.state_mut().run("home.new", json!({})).is_ok());
+    h.run_steps(3);
+    let ctx = h.ctx.clone();
+    let (req, _reply) = ControlRequest::new("ui.inspect", json!({}));
+    let reply = match handle(h.state_mut(), &ctx, &req) {
+        Outcome::Done(v) => v,
+        Outcome::Screenshot { .. } => Value::Null,
+    };
+    let view = &reply["result"]["workspaceView"];
+    assert_eq!(view["planLevel"], 0, "{reply}");
+    assert_eq!(view["levelTab"]["text"], "Level 1", "{view}");
+    assert_eq!(view["levelTab"]["level"], 0, "{view}");
+    let num = |v: &Value| v.as_f64().unwrap_or(f64::NAN);
+    let (strip, tab) = (&reply["result"]["planTabsRect"], &view["levelTab"]["rect"]);
+    assert!(num(&tab[2]) > 0.0 && num(&tab[3]) > 0.0, "{tab}");
+    assert!(num(&tab[2]) <= num(&strip[2]) && num(&tab[3]) <= num(&strip[3]), "tab {tab} inside strip {strip}");
+    let tabs = view["planTabs"].as_array().cloned().unwrap_or_default();
+    assert_eq!(tabs.iter().filter(|t| t["active"] == true).count(), 1, "{view}");
+}
+
 /// An agent in the window (its requests run inside the agent folders) can't have `ui.render` or
 /// `ui.screenshot` write a file outside them; inside them `ui.render` writes, and without roots
 /// (`--control`) nothing is checked.

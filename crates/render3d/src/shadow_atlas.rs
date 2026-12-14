@@ -196,7 +196,10 @@ impl ShadowAtlas {
         // The default pipeline is fragment-free (64-byte uniform); a clipped view uses the second
         // one that discards outside the box (96 bytes).
         let clip = self.clip;
-        let depth = crate::shadow::depth_pass(device, "render3d fixture shadow depth", clip.is_some());
+        // Without the depth shader the maps stay cleared: nothing is shadowed.
+        let Some(depth) = crate::shadow::depth_pass(device, "render3d fixture shadow depth", clip.is_some()) else {
+            return;
+        };
         let (bgl, pipeline) = (&depth.bgl, &depth.pipeline);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("render3d fixture shadows") });
         for &(layer, matrix) in jobs {

@@ -10,7 +10,7 @@ pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Colour format used by the 3D viewport.
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// WGSL source for the lit mesh pipeline.
-const SHADER: &str = include_str!("shaders/mesh.wgsl");
+pub(crate) const SHADER: &str = include_str!("shaders/mesh.wgsl");
 
 /// Uniforms uploaded to the GPU for the lit pipeline.
 ///
@@ -247,7 +247,8 @@ pub fn clay_pbr() -> ([f32; 3], f32, f32, f32) {
 /// emission. A key of [`Scene3d::materials`] takes [`material_def_pbr`], its texture's layer in
 /// `layers` and its tile (face-aligned UVs are divided by it; [1, 1] uses them as given); a valid
 /// texture without a layer (past [`crate::textures::MAX_SCENE_LAYERS`]) multiplies its mean colour
-/// into the albedo and draws white, and a missing one draws the base colour alone. Every other name
+/// into the albedo and draws white, and a missing one draws the base colour times the material's
+/// `mean_color`. Every other name
 /// is [`material_pbr`] with [`crate::textures::layer_for`] and tile [1, 1].
 pub fn material_draw(scene: &Scene3d, layers: &SceneLayers, material: &str) -> Draw {
     let Some(def) = scene.materials.get(material) else {
@@ -261,6 +262,11 @@ pub fn material_draw(scene: &Scene3d, layers: &SceneLayers, material: &str) -> D
             layer = l;
         } else if let Some(mean) = scene.textures.get(key).and_then(crate::textures::mean_linear) {
             albedo = [albedo[0] * mean[0], albedo[1] * mean[1], albedo[2] * mean[2]];
+        } else {
+            // No texture to sample: the material's flat mean colour stands in for it.
+            let m = def.mean_color;
+            let finite = |v: f32| if v.is_finite() { v } else { 1.0 };
+            albedo = [albedo[0] * finite(m[0]), albedo[1] * finite(m[1]), albedo[2] * finite(m[2])];
         }
     }
     Draw { albedo, metallic, roughness, alpha, layer, tile: def.tile, ..Default::default() }
@@ -555,10 +561,9 @@ struct Built {
 pub(crate) const FILL_DEPTH_BIAS: wgpu::DepthBiasState = wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 };
 
 /// Build the render pipelines and related resources.
-fn create_all(device: &wgpu::Device, sample_count: u32) -> Built {
+fn create_all(device: &wgpu::Device, sample_count: u32) -> Option<Built> {
     let sample_count = valid_sample_count(sample_count);
-    let module =
-        device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("render3d mesh"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+    let module = crate::shader_registry::module(device, "mesh")?;
 
     let uniform_entry = |binding: u32, size: u64| wgpu::BindGroupLayoutEntry {
         binding,
@@ -623,13 +628,13 @@ fn create_all(device: &wgpu::Device, sample_count: u32) -> Built {
     // alpha uses One / OneMinusSrcAlpha, while the depth test stays Less and depth writes stay off.
     let blended = make("render3d glass pipeline", false, Some(glass_blend_state()));
 
-    Built { opaque, blended, bgl, pbr_bgl, tex_bgl }
+    Some(Built { opaque, blended, bgl, pbr_bgl, tex_bgl })
 }
 
 /// Create a lit render pipeline with a 32-bit float depth state. `sample_count` is 1 or 4
-/// (anything else is 1).
-pub fn create_pipeline(device: &wgpu::Device, sample_count: u32) -> wgpu::RenderPipeline {
-    create_all(device, sample_count).opaque
+/// (anything else is 1). `None` when the mesh shader cannot be made.
+pub fn create_pipeline(device: &wgpu::Device, sample_count: u32) -> Option<wgpu::RenderPipeline> {
+    create_all(device, sample_count).map(|built| built.opaque)
 }
 
 /// All GPU resources for the 3D viewport: pipelines, bind group layouts,
@@ -662,9 +667,9 @@ pub struct GpuPipeline {
 
 impl GpuPipeline {
     /// Build the full pipeline with uniform buffers initialised to zero / default uniforms.
-    /// `sample_count` is 1 or 4 (anything else is 1).
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, sample_count: u32) -> Self {
-        let Built { opaque, blended, bgl, pbr_bgl, tex_bgl } = create_all(device, sample_count);
+    /// `sample_count` is 1 or 4 (anything else is 1). `None` when the mesh shader cannot be made.
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, sample_count: u32) -> Option<Self> {
+        let Built { opaque, blended, bgl, pbr_bgl, tex_bgl } = create_all(device, sample_count)?;
         let tex_bind_group = crate::textures::MaterialTextures::new(device, queue, &tex_bgl).bind_group;
 
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -693,7 +698,7 @@ impl GpuPipeline {
         });
         let pbr_bind_group = pbr_bind_group(device, &pbr_bgl, &pbr_uniform);
 
-        GpuPipeline {
+        Some(GpuPipeline {
             pipeline: opaque,
             glass_pipeline: blended,
             bgl,
@@ -707,7 +712,7 @@ impl GpuPipeline {
             bind_group,
             pbr_uniform,
             pbr_bind_group,
-        }
+        })
     }
 
     /// Make the texture array hold `scene`'s textures ([`SceneLayers::of`], the layers
@@ -1080,7 +1085,7 @@ mod tests {
     #[test]
     fn gpu_pipeline_new_and_write_uniform() {
         let Some((device, queue)) = crate::gputest::shared_device() else { return };
-        let gp = GpuPipeline::new(&device, &queue, 1);
+        let gp = GpuPipeline::new(&device, &queue, 1).unwrap();
         let u = GpuUniform::new(
             [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
             [0.0, 0.0, -1.0],

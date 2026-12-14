@@ -18,8 +18,10 @@ pub mod electrical;
 pub mod finish;
 pub mod foundation;
 pub mod furnishing;
+pub mod hardware;
 pub mod light;
 pub mod look;
+pub mod material_spec;
 pub mod molding;
 pub mod paint;
 pub mod photo;
@@ -36,8 +38,10 @@ pub use electrical::*;
 pub use finish::*;
 pub use foundation::*;
 pub use furnishing::*;
+pub use hardware::*;
 pub use light::*;
 pub use look::*;
+pub use material_spec::*;
 pub use molding::*;
 pub use paint::*;
 pub use photo::*;
@@ -835,6 +839,10 @@ pub struct Opening {
     /// Material key of a niche's back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
+    /// Door hardware (handle, function, deadbolt, hinges, finish); `None` for windows
+    /// and other non-door openings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware: Option<DoorHardware>,
 }
 
 impl Default for Opening {
@@ -872,6 +880,7 @@ impl Default for Opening {
             depth: 0.0,
             face: None,
             material: None,
+            hardware: None,
         }
     }
 }
@@ -926,6 +935,7 @@ impl Opening {
             depth: 0.0,
             face: None,
             material: None,
+            hardware: None,
         }
     }
 }
@@ -2023,6 +2033,9 @@ pub struct ArchModel {
     /// Paint by surface key.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub paints: std::collections::BTreeMap<String, Paint>,
+    /// Material specs by name (phase 30), skipped when empty so older drawings stay byte-identical.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub materials: std::collections::BTreeMap<String, MaterialSpec>,
     /// The 3D backdrop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backdrop: Option<Backdrop>,
@@ -2120,6 +2133,7 @@ impl Default for ArchModel {
             hdr_images: Default::default(),
             sheet_images: Default::default(),
             paints: Default::default(),
+            materials: Default::default(),
             backdrop: None,
             look: Look::default(),
             sun_angles: Vec::new(),
@@ -3837,6 +3851,16 @@ mod tests {
         assert_eq!(back.rough_width, 1.32);
         assert_eq!(back.rough_height, 1.92);
         assert_eq!(back.layer, "A-GLAZ");
+    }
+
+    #[test]
+    fn opening_without_hardware_serialises_as_before() {
+        let o = Opening::default();
+        let json = serde_json::to_string(&o).unwrap();
+        assert!(!json.contains("\"hardware\""), "hardware written for a default opening: {json}");
+        let back: Opening = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, o);
+        assert!(back.hardware.is_none());
     }
 
     #[test]

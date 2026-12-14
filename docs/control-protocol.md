@@ -56,6 +56,7 @@ field. `engine.commands` returns a separate command catalog, not a list of addit
 | `cmdline.state` | | Current prompt, keywords, accepted input kinds, history tail, command line rect and keyword widget rects. |
 | `plan.see` | `{target}` | Whether the object with that arch id (`w0`, `cb0`, `r0`, ...) is visible in the plan as drawn: its centre lies inside the canvas and the plan's own hit test there finds it. Answers `{visible, at, picked}`; never changes the selection. |
 | `view3d.see` | `{target}` | Whether a click at a surface's or object's projected centre strikes it in the 3D panel's current view (see [3D visibility](#3d-visibility)). Reads only. Desktop app only. |
+| `view3d.blank` | `{on}` | While on, the 3D panel draws its frame without the scene's meshes (no opaque, glass, line or shadow draw; backdrop, horizon and tone mapping stay) and holds the exposure of the last normal frame. Answers `{on}`. Not saved; off after a restart. Picking is unaffected. |
 | `engine.execute` | `{command, params}` | Run any command with JSON parameters. Never opens a dialog. `command` is an alias of this method, with the same parameters and result. |
 | `engine.commands` | | Every command: id, label, menu path, shortcut, aliases, params doc, enabled. |
 | `drawing.inspect` | `{entities?, limit?}` | Drawing summary (counts, extents, layers, styles, blocks, layouts, selection, undo, and what reading the file left out: `skipped` records by section, `readNotes` in words) and entities with handles and geometry. |

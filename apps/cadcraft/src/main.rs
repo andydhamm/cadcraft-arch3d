@@ -828,12 +828,6 @@ fn main() -> eframe::Result {
                 app = app.with_control(rx);
             }
             app.agents = agents(control_port, vars.config_dir.clone(), &cc.egui_ctx);
-            if sample {
-                let _ = app.run("ui.sample", serde_json::json!({}));
-            }
-            for f in &files {
-                app.open_path(f);
-            }
             // Start reading any launch-time documents before the first frame. Later events use
             // this same inbox, including the normal unsaved-changes handling for quit requests.
             #[cfg(target_os = "macos")]
@@ -842,7 +836,11 @@ fn main() -> eframe::Result {
                 apple_events::poll(&inbox, &mut app, &cc.egui_ctx);
                 inbox
             };
-            first_drawing(&mut app);
+            // The sample and the named files, then the first drawing unless Home Design's start page shows.
+            let failed = cadcraft_ui_egui::start_page::open_at_start(&mut app, &cadcraft_ui_egui::start_page::StartArgs { sample, files: &files });
+            if let Some(message) = failed.first() {
+                app.set_status(message);
+            }
             if let Some(server) = &instance {
                 let ctx = cc.egui_ctx.clone();
                 server.set_wake(move || ctx.request_repaint());
@@ -873,26 +871,6 @@ fn main() -> eframe::Result {
     // shown: pass false and an unclean record survives for the next launch to report.
     nightly_session::finish_once(&nightly_watch, false);
     result
-}
-
-/// The drawing a start with no file of its own opens on.
-///
-/// From the default template when the profile names one (QNEWTEMPLATE, restored before this), and
-/// a template that cannot be read leaves a blank drawing and says why. While a file named on the
-/// launch line is still being read, no template is read first: a slow template (a network path)
-/// would keep the window from appearing, and the file is the drawing the launch asked for. The
-/// blank drawing in the units the profile asks for (MEASUREINIT) stands in until it arrives.
-fn first_drawing(app: &mut cadcraft_ui_egui::CadApp) {
-    if app.session.docs.is_empty()
-        && !app.opening.busy()
-        && let Err(e) = app.session.execute("new", &serde_json::json!({}))
-    {
-        app.set_status(e.to_string());
-    }
-    if app.session.docs.is_empty() {
-        let metric = app.session.settings.measureinit;
-        app.session.new_drawing(metric);
-    }
 }
 
 #[cfg(test)]
@@ -1094,9 +1072,13 @@ mod refusal_dialog_tests {
 
 #[cfg(test)]
 mod first_drawing_tests {
-    use super::first_drawing;
     use cadcraft_engine::Session;
+    use cadcraft_ui_egui::start_page::{StartArgs, open_at_start};
     use cadcraft_ui_egui::{CadApp, Services};
+
+    fn first_drawing(app: &mut CadApp) {
+        open_at_start(app, &StartArgs { sample: false, files: &[] });
+    }
 
     /// A template that cannot be read, whichever way it is reached: it says so only if NEW tried it.
     fn app_with_a_missing_template() -> CadApp {

@@ -35,7 +35,7 @@ pub fn default_colour(part: &str) -> [f32; 4] {
         "cabinet" => [222.0 / 255.0, 184.0 / 255.0, 135.0 / 255.0],
         "counter" => [160.0 / 255.0, 160.0 / 255.0, 160.0 / 255.0],
         "pull" => [192.0 / 255.0, 192.0 / 255.0, 192.0 / 255.0],
-        "backsplash" => [0.9, 0.9, 0.88],
+        "backsplash" => [0.55, 0.66, 0.72],
         "fixture" => [240.0 / 255.0, 240.0 / 255.0, 240.0 / 255.0],
         _ => [0.7, 0.7, 0.7],
     };
@@ -64,7 +64,8 @@ pub(crate) fn finish_def(f: Finish) -> MaterialDef {
     let t = texture(f);
     let m = mean_linear(&t);
     MaterialDef {
-        base_color: [m[0], m[1], m[2], 1.0],
+        base_color: [1.0; 4],
+        mean_color: [m[0], m[1], m[2], 1.0],
         texture: Some(format!("finish:{}", f.name())),
         tile: [t.tile[0] as f32, t.tile[1] as f32],
         normal_texture: Some(format!("finish:{}:normal", f.name())),
@@ -83,7 +84,8 @@ pub(crate) fn ref_def(model: &ArchModel, m: &MaterialRef) -> MaterialDef {
                 Some(img) => {
                     let c = srgb_to_linear(img.mean_srgb());
                     MaterialDef {
-                        base_color: [c[0], c[1], c[2], 1.0],
+                        base_color: [1.0; 4],
+                        mean_color: [c[0], c[1], c[2], 1.0],
                         texture: Some(format!("item:{id}")),
                         normal_texture: model.images.get(&normal_key).filter(|i| i.is_valid()).map(|_| normal_key.clone()),
                         tile: TILE_DEFAULT,
@@ -233,6 +235,9 @@ pub fn materials(model: &ArchModel, scene: &mut Scene3d) {
         if let Some(t) = paint.tint {
             let l = srgb_to_linear(t);
             def.base_color = [def.base_color[0] * l[0], def.base_color[1] * l[1], def.base_color[2] * l[2], def.base_color[3]];
+            if def.texture.is_some() {
+                def.mean_color = [def.mean_color[0] * l[0], def.mean_color[1] * l[1], def.mean_color[2] * l[2], def.mean_color[3]];
+            }
             def.tint = Some(t);
         }
         if let Some(key) = def.texture.clone()
@@ -433,7 +438,8 @@ mod tests {
         assert_eq!(def.tile, [t.tile[0] as f32, t.tile[1] as f32]);
         let (m, l) = (mean_linear(&t), srgb_to_linear([255, 200, 200]));
         for c in 0..3 {
-            assert!((def.base_color[c] - m[c] * l[c]).abs() < 1e-6);
+            assert!((def.base_color[c] - l[c]).abs() < 1e-6);
+            assert!((def.mean_color[c] - m[c] * l[c]).abs() < 1e-6);
         }
         assert!(scene.textures.contains_key("finish:siding"));
     }
@@ -447,7 +453,7 @@ mod tests {
         assert_eq!(def.texture.as_deref(), Some("finish:brick"));
         assert_eq!(def.tint, Some([100, 100, 200]));
         let m = mean_linear(&texture(Finish::Brick));
-        assert!((def.base_color[0] - m[0] * srgb_to_linear([100, 100, 200])[0]).abs() < 1e-6);
+        assert!((def.mean_color[0] - m[0] * srgb_to_linear([100, 100, 200])[0]).abs() < 1e-6);
         // Without a finish the tint multiplies the default wall colour.
         let mut bare = ring(None);
         paint(&mut bare, "wall/w0/left", None, Some([100, 100, 200]));
@@ -505,7 +511,49 @@ mod tests {
         assert_eq!(def.texture.as_deref(), Some("item:oak"));
         assert!(scene.textures.contains_key("item:oak"));
         let c = srgb_to_linear([255, 0, 0]);
-        assert_eq!(def.base_color, [c[0], c[1], c[2], 1.0]);
+        assert_eq!(def.mean_color, [c[0], c[1], c[2], 1.0]);
+    }
+
+    #[test]
+    fn painted_item_base_colour_is_white() {
+        let mut model = ring(None);
+        let mut img = ImageRgba::default();
+        img.width = 4;
+        img.height = 4;
+        img.rgba = std::iter::repeat([90u8, 50, 20, 255]).take(16).flatten().collect();
+        model.images.insert("oak".to_string(), img);
+        paint(&mut model, "wall/w0/right", Some(MaterialRef::Item("oak".to_string())), None);
+        paint(&mut model, "wall/w0/left", Some(MaterialRef::Finish(Finish::Brick)), None);
+        let scene = Scene3d::build(&model);
+        for key in ["paint:wall/w0/right", "paint:wall/w0/left"] {
+            let def = scene.materials.get(key).expect("def");
+            assert!(def.texture.is_some());
+            assert_eq!(def.base_color, [1.0; 4], "{key}");
+        }
+    }
+
+    #[test]
+    fn painted_item_keeps_its_mean_colour() {
+        let mut model = ring(None);
+        let mut img = ImageRgba::default();
+        img.width = 4;
+        img.height = 4;
+        img.rgba = std::iter::repeat([90u8, 50, 20, 255]).take(16).flatten().collect();
+        model.images.insert("oak".to_string(), img);
+        paint(&mut model, "wall/w0/right", Some(MaterialRef::Item("oak".to_string())), None);
+        let scene = Scene3d::build(&model);
+        let def = scene.materials.get("paint:wall/w0/right").expect("def");
+        let c = srgb_to_linear([90, 50, 20]);
+        for k in 0..3 {
+            assert!((def.mean_color[k] - c[k]).abs() < 1e-3);
+            assert!(def.mean_color[k] < 1.0);
+        }
+    }
+
+    #[test]
+    fn backsplash_default_differs_from_the_wall() {
+        let (b, w) = (default_colour("backsplash"), default_colour("wall"));
+        assert!((0..3).any(|k| (b[k] - w[k]).abs() >= 0.12));
     }
 
     #[test]

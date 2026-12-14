@@ -189,6 +189,9 @@ fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
     let m = object(PLACE, &p)?;
     s.library.sync_io();
     let item = s.library.item(&id).cloned().ok_or_else(|| bad(PLACE, format!("no library item `{id}`")))?;
+    if let Some(reply) = super::library_place::place(s, &item, &p)? {
+        return Ok(reply);
+    }
     let doc = s.doc()?;
     let req = Request {
         at: point(PLACE, m, "at")?.ok_or_else(|| bad(PLACE, "`at` is required"))?,
@@ -248,6 +251,7 @@ fn place_record(s: &mut Session, item: &ItemRecord, req: &Request, m: Option<&Ma
         ItemKind::FaceAppliance => place_face_appliance(s, item, req),
         ItemKind::Backdrop => via(s, "backdrop", backdrop_params(item, m)),
         ItemKind::Finish | ItemKind::Material => Err(bad(PLACE, "a material is painted: use paint.material")),
+        ItemKind::Device | ItemKind::Hardware => Err(bad(PLACE, "placing a device or hardware item is not available yet")),
         ItemKind::Molding => Err(bad(PLACE, "a molding is applied with room.moldings, moldingline or a cabinet's crown")),
         ItemKind::Group => crate::library::user::place_group(s, item, Vec2::new(req.at[0], req.at[1]), req.rotation.unwrap_or(0.0)),
     }

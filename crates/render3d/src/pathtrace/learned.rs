@@ -205,10 +205,7 @@ fn pipelines(gpu: &ComputeGpu) -> Result<Arc<Pipes>, String> {
             entry(4, wgpu::BufferBindingType::Storage { read_only: false }),
         ],
     });
-    let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("unet"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/pt/unet.wgsl").into()),
-    });
+    let module = crate::shader_registry::module(d, "unet").ok_or("the unet shader cannot be made")?;
     let pl =
         d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("unet"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
     let make = |entry_point: &str| {

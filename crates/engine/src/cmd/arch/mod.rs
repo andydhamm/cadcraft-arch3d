@@ -46,6 +46,7 @@ pub mod ladder;
 pub mod level;
 pub mod library;
 pub mod library_icon;
+pub(crate) mod library_place;
 pub mod library_user;
 pub(crate) mod light_inspect;
 pub mod lightfixture;

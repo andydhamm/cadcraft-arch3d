@@ -28,6 +28,7 @@ pub mod offscreen;
 pub mod pathtrace;
 pub mod pipeline;
 pub mod sh;
+pub mod shader_registry;
 pub mod shadow;
 pub mod shadow_atlas;
 pub mod textures;

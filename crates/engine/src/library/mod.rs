@@ -14,6 +14,9 @@
 //! The crate's own unit tests never look at the real one: they pass a temporary folder to
 //! [`Library::with_user_dir`].
 
+pub mod builtin_devices;
+pub mod builtin_hardware;
+pub mod builtin_materials;
 pub mod catalog;
 pub mod molding;
 pub mod user;
@@ -402,6 +405,7 @@ impl Library {
     pub fn add_user_item(&mut self, mut rec: ItemRecord) {
         rec.catalog = "user".to_string();
         rec.read_only = false;
+        rec.redistributable = cadcraft_arch::library::redistributable(&rec.licence);
         self.added.retain(|r| r.id != rec.id);
         self.added.push(rec);
         self.rebuild();
