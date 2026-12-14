@@ -345,6 +345,15 @@ pub struct Cabinet {
     /// A light rail under the cabinet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub light_rail: Option<super::molding::CabinetMolding>,
+    /// Hinge style for door fronts (a library item id; `None` = automatic).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hinge: Option<String>,
+    /// Latch type for door fronts (a library item id; `None` = automatic).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latch: Option<String>,
+    /// Finish of the cabinet hardware (a name from HARDWARE_FINISHES; `None` = automatic).
+    #[serde(default, rename = "hardwareFinish", skip_serializing_if = "Option::is_none")]
+    pub hardware_finish: Option<String>,
 }
 
 fn is_default_construction(c: &Construction) -> bool {
@@ -463,6 +472,9 @@ mod tests {
             backsplash_off: false,
             crown: None,
             light_rail: None,
+            hinge: None,
+            latch: None,
+            hardware_finish: None,
         }
     }
 
@@ -774,5 +786,27 @@ mod tests {
         assert!(json.contains("\"construction\":\"framed\""));
         assert!(json.contains("\"mount\":\"inset\""));
         assert!(json.contains("\"corner\":\"blind\""));
+    }
+
+    #[test]
+    fn cabinet_hardware_fields_default_to_none() {
+        let c = Cabinet::default();
+        assert!(c.hinge.is_none());
+        assert!(c.latch.is_none());
+        assert!(c.hardware_finish.is_none());
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(!json.contains("\"hinge\""), "hinge written for a default cabinet: {json}");
+        assert!(!json.contains("\"latch\""), "latch written for a default cabinet: {json}");
+        assert!(!json.contains("\"hardwareFinish\""), "hardwareFinish written for a default cabinet: {json}");
+        let back: Cabinet = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, c);
+        // Set values round trip.
+        let c = Cabinet { hinge: Some("hinge-01".into()), latch: Some("latch-02".into()), hardware_finish: Some("brass".into()), ..cab() };
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(json.contains("\"hinge\":\"hinge-01\""));
+        assert!(json.contains("\"latch\":\"latch-02\""));
+        assert!(json.contains("\"hardwareFinish\":\"brass\""));
+        let back: Cabinet = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, c);
     }
 }
