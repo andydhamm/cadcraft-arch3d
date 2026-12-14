@@ -107,7 +107,9 @@ fn script_header(script: &Value) -> Result<ScriptHeader, String> {
     };
     let metric = match script.get("measurement") {
         None | Some(Value::Null) => true,
+        Some(Value::String(s)) if s == "metric" => true,
         Some(Value::String(s)) if s == "imperial" => false,
+        Some(Value::String(s)) => return Err(format!("the measurement key must be \"metric\" or \"imperial\", not {s:?}")),
         Some(v) => return Err(format!("the measurement key must be \"metric\" or \"imperial\", not {}", value_kind(v))),
     };
     let host = match script.get("host") {
@@ -1351,19 +1353,22 @@ mod tests {
     fn a_runs_user_items_survive_its_restarts_and_stay_in_its_folder() {
         let item = stock_item();
         let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library", "params": {}},
             {"run": "library.copy", "params": {"item": item}},
             {"restart": true},
             {"run": "library", "params": {}},
         ]});
         let lib = UserLibrary::new().expect("a run's folder is made");
         let r = run_script_in(&script, None, &lib).expect("run");
-        assert_eq!(r["steps"][1]["ok"], true, "the restart runs: {}", r["steps"][1]);
-        assert_eq!(user_items(&r["steps"][2]), Ok(1), "the restart keeps the run's own user items");
+        assert_eq!(user_items(&r["steps"][0]), Ok(0), "the run starts with no user items");
+        assert_eq!(r["steps"][1]["ok"], true, "the copy works: {}", r["steps"][1]);
+        assert_eq!(r["steps"][2]["ok"], true, "the restart runs: {}", r["steps"][2]);
+        assert_eq!(user_items(&r["steps"][3]), Ok(1), "the restart keeps the run's own user items");
         assert!(lib.exists(), "the run leaves the caller's folder alone");
         // Another run, in a folder of its own, starts with none and sees only what it copies.
         let other = run_script(&script, None).expect("run");
         assert_eq!(user_items(&other["steps"][0]), Ok(0), "another run starts with no user items");
-        assert_eq!(user_items(&other["steps"][2]), Ok(1), "and copies its own");
+        assert_eq!(user_items(&other["steps"][3]), Ok(1), "and copies its own");
     }
 
     #[test]
@@ -1443,6 +1448,91 @@ mod tests {
         std::fs::create_dir(lib.path().join("sub")).expect("a subfolder");
         assert_eq!(lib.entries().len(), 4, "a subfolder is listed once, beside the files");
         drop(lib);
+    }
+
+    /// The driver takes both spellings the interface scripts use, and nothing else.
+    #[test]
+    fn the_measurement_key_takes_metric_and_imperial() {
+        let metric = script_header(&json!({"measurement": "metric"})).expect("metric");
+        assert!(metric.metric, "\"metric\" is the drawing's measurement system");
+        let imperial = script_header(&json!({"measurement": "imperial"})).expect("imperial");
+        assert!(!imperial.metric, "imperial is feet and inches");
+        // A run of each is measured the way its header says.
+        for (key, want) in [("metric", true), ("imperial", false)] {
+            let r = run_script(
+                &json!({"launch": "drawing", "size": [400, 300], "measurement": key, "steps": [
+                    {"inspect": true},
+                ]}),
+                None,
+            )
+            .expect("run");
+            assert_eq!(r["steps"][0]["ok"], true, "the {key} script runs: {}", r["steps"][0]);
+            assert_eq!(script_header(&json!({"measurement": key})).expect("header").metric, want);
+        }
+        // Neither accepted spelling is close to another value the driver takes.
+        for bad in [json!("METRIC"), json!("Imperial"), json!(""), json!("metric "), json!("metric, imperial")] {
+            assert!(script_header(&json!({"measurement": bad.clone()})).is_err(), "measurement {bad} is refused");
+        }
+    }
+
+    /// Several restarts of one run are all handed the same folder, so the item is read back once.
+    #[test]
+    fn a_run_with_two_restarts_reads_the_same_folder_each_time() {
+        let item = stock_item();
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library", "params": {}},
+            {"run": "library.copy", "params": {"item": item}},
+            {"restart": true},
+            {"restart": true},
+            {"run": "library", "params": {}},
+        ]});
+        let r = run_script_in(&script, None, &lib).expect("run");
+        assert_eq!(user_items(&r["steps"][0]), Ok(0), "the run starts with no user items");
+        assert_eq!(user_items(&r["steps"][4]), Ok(1), "two restarts still read the run's own catalog");
+        assert_eq!(lib.path(), path.as_path(), "every launch is handed the same folder");
+        assert_eq!(lib.entries().len(), 1, "the folder holds exactly the run's item file: {:?}", lib.entries());
+        drop(lib);
+        assert!(!path.exists(), "the folder is gone when the run ends");
+    }
+
+    /// Two runs of one script, one after the other, never see each other's user items.
+    #[test]
+    fn two_runs_interleaved_keep_their_user_items_apart() {
+        let item = stock_item();
+        let a = UserLibrary::new().expect("a run's folder is made");
+        let b = UserLibrary::new().expect("a run's folder is made");
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library", "params": {}},
+            {"run": "library.copy", "params": {"item": item}},
+            {"run": "library", "params": {}},
+        ]});
+        let ra = run_script_in(&script, None, &a).expect("run a");
+        let rb = run_script_in(&script, None, &b).expect("run b");
+        for r in [ra, rb] {
+            assert_eq!(user_items(&r["steps"][0]), Ok(0), "a run starts with no user items");
+            assert_eq!(user_items(&r["steps"][2]), Ok(1), "and ends with exactly its own copy");
+        }
+        assert_ne!(a.path(), b.path(), "the two runs are handed different folders");
+        let ea = a.entries();
+        let eb = b.entries();
+        assert_eq!(ea.len(), eb.len(), "both runs wrote the same number of files: {ea:?} {eb:?}");
+        assert_eq!(ea, eb, "user ids are the same on every replay: {ea:?}");
+        drop((a, b));
+    }
+
+    /// A run that has nothing to do still gets a folder of its own, and it goes with the run.
+    #[test]
+    fn a_run_with_no_steps_creates_and_removes_its_folder() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        let r = run_script_in(&json!({"launch": "drawing", "size": [400, 300]}), None, &lib).expect("run");
+        assert_eq!(r["steps"], json!([]), "a script with no steps runs clean");
+        assert!(lib.entries().is_empty(), "nothing was written to the run's folder: {:?}", lib.entries());
+        assert_eq!(lib.path(), path.as_path(), "the run read its own folder");
+        drop(lib);
+        assert!(!path.exists(), "the folder is gone when the run ends");
     }
 
     #[test]
