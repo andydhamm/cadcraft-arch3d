@@ -112,7 +112,18 @@ fn source_kind_word(rec: &ItemRecord) -> &'static str {
             return word;
         }
     }
-    "symbol"
+    match rec.kind {
+        ItemKind::Fixture => "fixture",
+        ItemKind::LightFixture => "lightFixture",
+        _ => {}
+    }
+    if rec.id.starts_with("device:") {
+        "device"
+    } else if rec.id.starts_with("hardware:") {
+        "hardware"
+    } else {
+        "symbol"
+    }
 }
 
 const MATERIAL_KEYS: &[&str] = &["class", "colour", "texture", "size", "roughness", "metalness", "transparency", "pattern"];
@@ -646,11 +657,63 @@ mod tests {
         serde_json::to_value(&file.record).unwrap()
     }
 
-    /// The first item of any catalog whose record carries the named settings object.
-    fn first_with_settings(s: &crate::Session, key: &str) -> String {
-        let found = s.library.items().iter().map(|r| r.id.clone()).find(|id| record_json(s, id).get(key).is_some_and(|v| !v.is_null()));
-        assert!(found.is_some(), "no library item carries {key} settings");
-        found.unwrap()
+    /// A base catalog record for a test fixture. The settings object is inserted under `settings_key`,
+    /// so these tests do not depend on built-in families landing in another segment.
+    fn fixture_record(id: &str, category: &str, symbol_type: &str, settings_key: &str, settings: Value) -> Value {
+        let mut v = json!({
+            "id": id,
+            "name": id,
+            "category": category,
+            "folder": "Fixtures",
+            "kind": "symbol",
+            "symbolType": symbol_type,
+            "licence": "CC0-1.0",
+            "source": "test fixture",
+            "author": "CADCraft"
+        });
+        v.insert(settings_key, settings);
+        v
+    }
+
+    fn add_fixture(s: &mut crate::Session, v: Value) -> String {
+        let rec: cadcraft_arch::library::ItemRecord = serde_json::from_value(v).expect("fixture record");
+        let id = rec.id.clone();
+        s.library.add_user_item(rec);
+        assert!(s.library.item(&id).is_some(), "fixture item {id} did not load");
+        id
+    }
+
+    fn device_item() -> Value {
+        fixture_record("device:test-switch", "Lighting and electrical", "device", "device", json!({"style": "decorator", "gangs": 2}))
+    }
+
+    fn light_item() -> Value {
+        fixture_record(
+            "light:test-pendant",
+            "Lighting and electrical",
+            "light",
+            "light",
+            json!({"kind": "pendant", "lumens": 800.0, "kelvin": 3000.0, "cone": 60.0, "falloff": 1.0}),
+        )
+    }
+
+    fn material_item() -> Value {
+        fixture_record(
+            "material:test-oak",
+            "Materials",
+            "material",
+            "material",
+            json!({
+                "class": "tile",
+                "colour": "#cccccc",
+                "texture": null,
+                "size": 0.6,
+                "roughness": 0.6,
+                "metalness": 0.0,
+                "transparency": 0.0,
+                "pattern": null
+            }),
+        )
     }
 
     fn copy_of(s: &mut crate::Session, item: &str) -> String {
@@ -670,8 +733,8 @@ mod tests {
     fn copy_keeps_light_and_device_settings_and_says_what_it_copies() {
         let dir = TempDir::new("library-copy-settings");
         let mut s = session(&dir);
-        let device_id = first_with_settings(&s, "device");
-        let light_id = first_with_settings(&s, "light");
+        let device_id = add_fixture(&mut s, device_item());
+        let light_id = add_fixture(&mut s, light_item());
         let (source, word) = (record_json(&s, &device_id), "device");
         let copy = copy_of(&mut s, &device_id);
         let copied = copy_json(&s, &copy);
@@ -697,7 +760,7 @@ mod tests {
         assert_eq!(rec["keywords"], json!(["den"]), "{rec}");
         assert_eq!(rec["notes"], json!("small room"), "{rec}");
         // A settings edit replaces only the keys it names, so a second edit leaves the first alone.
-        let material_id = first_with_settings(&s, "material");
+        let material_id = add_fixture(&mut s, material_item());
         let m = copy_of(&mut s, &material_id);
         let before = copy_json(&s, &m);
         let r = s.execute("library.edit", &json!({"item": m, "material": {"roughness": 0.4}})).unwrap();
@@ -720,7 +783,7 @@ mod tests {
         assert!(s.execute("library.edit", &json!({"item": id, "material": {"roughness": 0.4}})).is_err());
         assert!(s.execute("library.edit", &json!({"item": id, "light": {"lumens": 800.0}})).is_err());
         // Out of range, and a key that is not one of the settings'.
-        let material_id = first_with_settings(&s, "material");
+        let material_id = add_fixture(&mut s, material_item());
         let m = copy_of(&mut s, &material_id);
         let m_before = copy_json(&s, &m);
         assert!(s.execute("library.edit", &json!({"item": m, "material": {"roughness": 2.0}})).is_err());
