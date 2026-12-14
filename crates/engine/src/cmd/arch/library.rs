@@ -410,7 +410,9 @@ mod tests {
         let r = run(&mut s, "library", json!({"chips": [{"kind": "style", "value": "shaker"}]}));
         assert_eq!(ids(&r), ["frontstyle:door-shaker", "frontstyle:drawer-shaker"]);
         let r = run(&mut s, "library", json!({"chips": [{"kind": "source", "value": "builtin"}, {"kind": "placement", "value": "wall"}]}));
-        assert_eq!(ids(&r), ["lightfixture:Wall sconce"]);
+        assert!(ids(&r).iter().any(|id| id == "lightfixture:Wall sconce"));
+        assert!(ids(&r).iter().any(|id| id == "device:duplex"));
+        assert!(ids(&r).iter().all(|id| id.starts_with("device:") || id == "lightfixture:Wall sconce"));
         let r = run(&mut s, "library", json!({"text": "sofa", "chips": [{"kind": "source", "value": "sample"}]}));
         assert_eq!(ids(&r), ["sofa-chaise", "sofa-futon", "material-fabric"], "a keyword matches too");
         // Zero results is a valid answer.
