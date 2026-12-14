@@ -305,17 +305,24 @@ pub fn material_albedo(material: &str) -> [f32; 3] {
     if let Some(c) = site_or_light_albedo(&m) {
         return c;
     }
+    // An opening's part is read before the whole name, so `door-glass` is glass and not the door's
+    // brown; a rest that names no part (a leaf, an unknown word) falls to the whole name.
+    if let Some(part) = opening_part(&m)
+        && let Some((_, c)) = PART_TABLE.iter().find(|(name, _)| part.starts_with(name))
+    {
+        return *c;
+    }
     if let Some((_, c)) = TABLE.iter().find(|(name, _)| m.starts_with(name)) {
         return *c;
     }
-    opening_part(&m).and_then(|p| PART_TABLE.iter().find(|(name, _)| p.starts_with(name))).map_or([0.75, 0.75, 0.75], |(_, c)| *c)
+    [0.75, 0.75, 0.75]
 }
 
 /// Alpha of an opening's glass part (`window-glass`); below 1, so it draws in the glass pipeline.
 const OPENING_GLASS_ALPHA: f32 = 0.75;
 
-/// Albedo of the parts of an opening, matched on the name after its `window-` or `door-` prefix
-/// when the whole name matched no row of the main table.
+/// Albedo of the parts of an opening, matched on the name after its `window-` or `door-` prefix,
+/// before the whole name is matched against the main table.
 const PART_TABLE: [(&str, [f32; 3]); 5] = [
     ("glass", [0.10, 0.16, 0.22]),
     ("frame", [0.93, 0.93, 0.91]),
@@ -1689,14 +1696,18 @@ mod tests {
         }
         // A part with a suffix is still that part.
         assert_eq!(material_albedo("window-grille-top"), material_albedo("window-grille"));
-        // The whole name is matched first, so `door` — a row of the main table — answers for every
-        // `door-…` name while `window-…` has no whole-name row and falls to the part table.
+        // The part is read before the whole name, so `door-…` parts take their own rows while a rest
+        // that names no part (`door-leaf`, a row of the main table) keeps the door row.
         for name in ["door-frame", "door-casing", "door-grille", "door-sill", "door-glass", "door-grille-top"] {
-            assert_eq!(material_albedo(name), material_albedo("door"), "{name}");
+            assert_ne!(material_albedo(name), material_albedo("door"), "{name} is a part, not the door");
         }
-        for part in ["frame", "casing", "grille", "sill"] {
+        assert_eq!(material_albedo("door-glass"), material_albedo("window-glass"));
+        assert_eq!(material_albedo("door-sill"), [0.93, 0.93, 0.91]);
+        for part in ["frame", "casing", "sill"] {
             assert_eq!(material_albedo(&format!("window-{part}")), [0.93, 0.93, 0.91], "{part}");
         }
+        // The grille is a shade darker than the trim, so its bars show against the sash.
+        assert_eq!(material_albedo("window-grille"), [0.86, 0.86, 0.84]);
         assert_eq!(material_albedo("window-glass"), [0.10, 0.16, 0.22]);
         // Degenerate names: a bare prefix is no part at all, so the neutral fallback answers.
         assert_eq!(material_albedo(""), [0.75, 0.75, 0.75]);
@@ -1811,17 +1822,18 @@ mod tests {
         assert_eq!(material_draw(&scene, &layers, "window-grille").albedo, material_albedo("window-grille"));
     }
 
-    /// The spec's lookup order, pinned: the whole lower-cased name is matched first, so a name that
-    /// already carries a row of the main table keeps it, and only then does the rest of an opening's
-    /// name fall to the part table. `door` is a main row, `window` is not.
+    /// The spec's lookup order, pinned: one `window-` or `door-` prefix is stripped and its rest read
+    /// against the part table; a rest that names no part falls to the whole name, so `door-leaf` and
+    /// `door-anything` keep the door row while `window-anything` keeps the neutral fallback.
     #[test]
     fn opening_part_precedence_keeps_the_whole_name_row() {
-        for part in ["glass", "frame", "casing", "grille", "sill", "leaf", "anything"] {
-            assert_eq!(material_albedo(&format!("door-{part}")), [0.50, 0.35, 0.22], "door-{part}");
+        for part in ["glass", "frame", "casing", "grille", "sill"] {
+            assert_eq!(material_albedo(&format!("door-{part}")), material_albedo(&format!("window-{part}")), "door-{part}");
         }
         // `window-…` matches no main row, so the part answers.
         assert_eq!(material_albedo("window-glass"), [0.10, 0.16, 0.22]);
-        for part in ["frame", "casing", "grille", "sill", "leaf", "anything"] {
+        for part in ["leaf", "anything"] {
+            assert_eq!(material_albedo(&format!("door-{part}")), [0.50, 0.35, 0.22], "door-{part}");
             assert_eq!(material_albedo(&format!("window-{part}")), [0.75, 0.75, 0.75], "window-{part}");
         }
         // A part named like a main row is a different answer inside the opening: the opening's own
@@ -1894,14 +1906,90 @@ mod tests {
         for (i, name) in ["door-glass", "door-frame", "door-grille", "door-leaf"].iter().enumerate() {
             assert_eq!(meshes.draws[i].albedo, material_albedo(name), "{name}");
         }
-        // The glass part takes the part table's glass; the other three keep the whole name's row.
+        // The parts take their own rows: glass, the trim, and the darker grille; a leaf is no part,
+        // so the whole name keeps the door row.
         assert_eq!(meshes.draws[0].albedo, [0.10, 0.16, 0.22], "the door glass is the glass part row");
-        assert_eq!(meshes.draws[1].albedo, material_albedo("door"), "the whole name keeps the door row");
-        assert_eq!(meshes.draws[2].albedo, material_albedo("door"), "the whole name keeps the door row");
-        assert_eq!(meshes.draws[3].albedo, material_albedo("door"), "the whole name keeps the door row");
+        assert_eq!(meshes.draws[1].albedo, material_albedo("door-frame"), "the frame part row");
+        assert_eq!(meshes.draws[2].albedo, material_albedo("door-grille"), "the grille part row");
+        assert_eq!(meshes.draws[3].albedo, material_albedo("door"), "a leaf names no part, so the door row");
         assert!(meshes.draws[0].is_blended(), "the glass draws in the blended pipeline");
         for (i, draw) in meshes.draws[1..].iter().enumerate() {
             assert!(!draw.is_blended(), "draw {}", i + 1);
+        }
+    }
+
+    /// A part's look is the same whichever host it belongs to: a window's frame and a door's frame
+    /// are one trim, with one PBR tuple and one pipeline route.
+    #[test]
+    fn an_opening_part_looks_the_same_in_a_window_and_a_door() {
+        for part in ["glass", "frame", "casing", "grille", "sill"] {
+            let w = format!("window-{part}");
+            let d = format!("door-{part}");
+            assert_eq!(material_albedo(&w), material_albedo(&d), "{part}");
+            assert_eq!(material_pbr(&w), material_pbr(&d), "{part}");
+        }
+        // A part is not its host's whole-name row.
+        assert_ne!(material_albedo("door-frame"), material_albedo("door"));
+        assert_ne!(material_albedo("window-glass"), material_albedo("glass"));
+        // A rest that names no part still falls back to the whole name.
+        assert_eq!(material_albedo("door-leaf"), material_albedo("door"));
+        assert_eq!(material_albedo("window-leaf"), [0.75, 0.75, 0.75]);
+    }
+
+    /// One prefix is stripped, never a chain of them, and an odd or huge rest never leaves the table:
+    /// every answer is a finite linear albedo inside 0..=1.
+    #[test]
+    fn opening_part_prefixes_are_read_once_and_never_recursive() {
+        assert_eq!(material_albedo("window-door-glass"), [0.75, 0.75, 0.75]);
+        assert_eq!(material_albedo("door-window-glass"), material_albedo("door"));
+        assert_eq!(material_albedo("door-door-frame"), material_albedo("door"));
+        for name in ["door-", "window-", "door--glass", "door- glass", "door-\tframe", "door-glass-"] {
+            let albedo = material_albedo(name);
+            for c in albedo {
+                assert!(c.is_finite() && (0.0..=1.0).contains(&c), "{name}: albedo {albedo:?}");
+            }
+            let (a, metallic, roughness, alpha) = material_pbr(name);
+            assert_eq!(a, albedo, "{name}");
+            assert_eq!(metallic, 0.0, "{name}");
+            assert!(roughness.is_finite() && (0.0..=1.0).contains(&roughness), "{name}: {roughness}");
+            assert!(alpha.is_finite() && (0.0..=1.0).contains(&alpha), "{name}: {alpha}");
+        }
+        // The answer does not depend on the spelling, and a huge rest is still that part.
+        assert_eq!(material_albedo("Door-Frame"), material_albedo("window-frame"));
+        let long = format!("door-{}", "frame".repeat(4096));
+        assert_eq!(material_albedo(&long), material_albedo("door-frame"));
+        for c in material_albedo(&long) {
+            assert!(c.is_finite() && (0.0..=1.0).contains(&c));
+        }
+    }
+
+    /// The rows the fix added, pinned: each part has its own tone, the glass is the dark transparent
+    /// one that routes to the blended pipeline, and no part row repeats a whole-name row.
+    #[test]
+    fn the_opening_part_rows_are_distinct_and_the_glass_one_is_transparent() {
+        let rows = [
+            ("glass", [0.10, 0.16, 0.22]),
+            ("frame", [0.93, 0.93, 0.91]),
+            ("casing", [0.93, 0.93, 0.91]),
+            ("grille", [0.86, 0.86, 0.84]),
+            ("sill", [0.93, 0.93, 0.91]),
+        ];
+        for (part, albedo) in rows {
+            assert_eq!(material_albedo(&format!("window-{part}")), albedo, "{part}");
+            assert_eq!(material_albedo(&format!("door-{part}")), albedo, "{part}");
+            let (a, metallic, roughness, alpha) = material_pbr(&format!("window-{part}"));
+            assert_eq!(a, albedo, "{part}");
+            assert_eq!(metallic, 0.0, "{part}");
+            assert!(roughness.is_finite() && (0.0..=1.0).contains(&roughness), "{part}: {roughness}");
+            assert!(alpha.is_finite() && (0.0..=1.0).contains(&alpha), "{part}: {alpha}");
+            assert_eq!(Draw { alpha, ..Default::default() }.is_blended(), alpha < 1.0, "{part}");
+            if part == "glass" {
+                assert_eq!(alpha, OPENING_GLASS_ALPHA, "{part}");
+                assert_eq!(roughness, 0.05, "{part}");
+            } else {
+                assert_eq!(alpha, 1.0, "{part} writes depth");
+            }
+            assert_ne!(material_albedo(part), albedo, "{part} is not a whole-name row");
         }
     }
 }
