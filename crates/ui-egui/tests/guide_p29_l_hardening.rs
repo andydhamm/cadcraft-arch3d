@@ -116,10 +116,18 @@ fn p29_l_setup_steps_take_no_picture() {
                 assert_eq!(bool_field(step, "setup"), None, "{folder}: shot {:?} is part of the set-up", shot_name(step));
             }
         }
-        // A set-up is what happens before the reader is watching; it must leave a picture to look at.
+        // A set-up is what happens before the reader is watching. Several set-up commands may precede
+        // the first picture, so the rule is that the set-up never steals a picture for itself.
         let setups = all.iter().filter(|step| bool_field(step, "setup") == Some(true)).count();
         let shots = all.iter().filter(|step| shot_name(step).is_some()).count();
         assert!(shots >= 3, "{folder} must show at least three pictures");
-        assert!(shots >= setups || setups == 0, "{folder}: more set-up steps than pictures");
+        if setups > 0 {
+            let first_shot = all.iter().position(|step| shot_name(step).is_some());
+            let last_setup = all.iter().rposition(|step| bool_field(step, "setup") == Some(true));
+            assert!(first_shot.is_some(), "{folder} must show at least one picture after its set-up");
+            if let (Some(first_shot), Some(last_setup)) = (first_shot, last_setup) {
+                assert!(last_setup < first_shot, "{folder}: a set-up step follows the first picture");
+            }
+        }
     }
 }

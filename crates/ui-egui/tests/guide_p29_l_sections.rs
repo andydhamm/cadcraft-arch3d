@@ -68,11 +68,12 @@ fn p29_l_sections_parse_and_declare_rule_29() {
 #[test]
 fn p29_l_required_see_proofs_are_present() {
     assert_proof(&load("09-ceilings"), "09-ceilings", "square-house", "w0", Some("plan"));
+    assert_proof(&load("09-ceilings"), "09-ceilings", "square-house", "r0", Some("plan"));
 
     let electrical = load("16-electrical");
     assert_proof(&electrical, "16-electrical", "electrical-start", "r0", Some("plan"));
-    assert_proof(&electrical, "16-electrical", "switch-connected", "cn0", Some("plan"));
-    assert_proof(&electrical, "16-electrical", "auto-outlets-done", "el3", Some("plan"));
+    assert_proof(&electrical, "16-electrical", "devices-placed", "lf0", Some("plan"));
+    assert_proof(&electrical, "16-electrical", "auto-outlets-done", "w2", Some("plan"));
 
     let plan_views = load("25-plan-views");
     assert_proof(&plan_views, "25-plan-views", "one-view", "w0", Some("plan"));

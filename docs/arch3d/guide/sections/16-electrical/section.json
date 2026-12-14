@@ -14,6 +14,7 @@
     {"run": "roomdetect", "setup": true},
     {"key": "Escape", "setup": true},
     {"key": "Escape", "setup": true},
+    {"see": "r0", "in": "plan"},
     {"shot": "electrical-start", "caption": "The 8 m square house and its detected room, ready for the electrical tools."},
     {"run": "arch.inspect", "params": {"walls": true, "rooms": true}},
     {"expect": {"at": "/reply/walls", "len": 4}},
