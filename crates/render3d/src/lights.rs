@@ -470,7 +470,18 @@ pub fn linear_depth(d: f32, near: f32, far: f32) -> f32 {
     if k <= 1e-7 { f32::MAX } else { near / k }
 }
 
-/// WGSL helpers every lit shader includes: `linear_depth`, `cube_face_of`, `cube_uv_depth`.
+/// The stored depth (0..1) of a distance `z` (m) along the map's forward axis: the inverse of
+/// [`linear_depth`], clamped to 0..1 so it can be a comparison sampler's reference. Mirrors
+/// `depth_from_linear` in `shaders/light_math.wgsl`.
+pub fn depth_from_linear(z: f32, near: f32, far: f32) -> f32 {
+    if z <= near {
+        return 0.0;
+    }
+    (far / (far - near) * (1.0 - near / z)).clamp(0.0, 1.0)
+}
+
+/// WGSL helpers every lit shader includes: `linear_depth`, `depth_from_linear`, `cube_face_of`,
+/// `cube_uv_depth`.
 pub const LIGHT_MATH_WGSL: &str = include_str!("shaders/light_math.wgsl");
 
 fn write_u32(buf: &mut Vec<u8>, off: usize, v: u32) {
