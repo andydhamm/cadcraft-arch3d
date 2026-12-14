@@ -495,12 +495,14 @@ mod tests {
         assert_eq!(shaker["drawn"], "mesh");
         assert_eq!(panel["drawn"], "mesh");
         assert_eq!(drawer["drawn"], "mesh");
-        assert_ne!(shaker["png"], panel["png"]);
-        assert_ne!(shaker["png"], drawer["png"]);
         let shaker_item = s.library.item("frontstyle:door-shaker").unwrap().clone();
         let panel_item = s.library.item("frontstyle:door-raised-panel").unwrap().clone();
         let left = item_preview(&mut s.library, &shaker_item).unwrap().unwrap();
         let right = item_preview(&mut s.library, &panel_item).unwrap().unwrap();
+        eprintln!("left meshes: {:?}", left.meshes.iter().map(|m| (&m.material, m.positions.len(), m.indices.len())).collect::<Vec<_>>());
+        eprintln!("right meshes: {:?}", right.meshes.iter().map(|m| (&m.material, m.positions.len(), m.indices.len())).collect::<Vec<_>>());
+        assert_ne!(shaker["png"], panel["png"]);
+        assert_ne!(shaker["png"], drawer["png"]);
         assert!(!left.meshes.is_empty());
         assert!(!right.meshes.is_empty());
         assert!(left.meshes.iter().all(|m| m.material == "cabinet-front"));

@@ -87,17 +87,23 @@ fn front_style_preview(item: &ItemRecord) -> Result<Option<Preview>, String> {
     cabinet.position = Vec2::ZERO;
     cabinet.rotation = 0.0;
     cabinet.width = 0.45;
-    cabinet.depth = 0.6;
-    cabinet.height = 0.9;
+    cabinet.depth = 0.64;
+    cabinet.height = 1.1;
     cabinet.level = 0;
     cabinet.elevation = 0.0;
     cabinet.counter = false;
     cabinet.toe_kick = false;
+    cabinet.construction = cadcraft_doc::arch::Construction::Framed;
+    cabinet.mount = cadcraft_doc::arch::FrontMount::Overlay;
     cabinet.fronts = if part == "door" { cadcraft_doc::arch::Fronts::Doors } else { cadcraft_doc::arch::Fronts::Drawers };
     cabinet.doors = if part == "door" { 1 } else { 0 };
     cabinet.drawers = if part == "drawer" { 1 } else { 0 };
-    let kind = if part == "door" { FaceKind::Door } else { FaceKind::Drawer };
-    let row = FaceRow { kind, height: Some(0.6), across: 1, ..FaceRow::default() };
+    let row = FaceRow {
+        kind: if part == "door" { FaceKind::Door } else { FaceKind::Drawer },
+        height: Some(cabinet.height),
+        across: 1,
+        ..FaceRow::default()
+    };
     cabinet.face = Some(FaceLayout { rows: vec![row], ..FaceLayout::default() });
     if part == "door" {
         cabinet.door_style = style;
@@ -130,7 +136,7 @@ fn appliance_preview(item: &ItemRecord) -> Result<Option<Preview>, String> {
     cabinet.face = casework_face::place_appliance(&cabinet, 0, &item.id, size)
         .or_else(|_| {
             let row = FaceRow { kind: FaceKind::Appliance, height: Some(size[2]), across: 1, appliance: Some(item.id.clone()), ..Default::default() };
-            Ok(FaceLayout { rows: vec![row], ..FaceLayout::default() })
+            Ok::<FaceLayout, String>(FaceLayout { rows: vec![row], ..FaceLayout::default() })
         })
         .ok();
     let id = model.push_cabinet(cabinet);
