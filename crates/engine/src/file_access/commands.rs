@@ -155,6 +155,7 @@ pub const NO_FILES: &[&str] = &[
     "lightfixture.types",
     "lightset",
     "material",
+    "material.new",
     "moldingline",
     "moldingline.delete",
     "moldingline.edit",
