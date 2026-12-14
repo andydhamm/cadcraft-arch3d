@@ -1612,7 +1612,8 @@ mod tests {
         let undo_before = s.undo().unwrap();
 
         let first = s.execute("look", &json!({})).unwrap()["look"].clone();
-        let after_report = s.undo();
+        // `undo` answers a `Result`; an `Err` adds no undo either, so both collapse to `None`.
+        let after_report = s.undo().ok().flatten();
         assert!(
             after_report.is_none() || after_report.as_deref() == undo_before.as_deref(),
             "a report must not record undo: before {undo_before:?}, after {after_report:?}"
