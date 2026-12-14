@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 22:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 22:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 25 of 36 segments merged · 6 of 13 acceptance checks**
 
@@ -39,12 +39,12 @@ Updated 2026-12-14 22:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 6 / 13 | 40.8 h so far · expected done Dec 15 15:51–Dec 17 20:18 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 33.9 h so far · expected done Dec 16 23:37–Dec 19 15:52 UTC |
+| 29 | Every picture shows its subject | building | 6 / 13 | 41.1 h so far · expected done Dec 15 18:48–Dec 18 13:55 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 34.1 h so far · expected done Dec 16 23:52–Dec 19 16:07 UTC |
 
 ## Phase 29 segments
 
-25 merged, 9 merging, 1 working, 1 queued
+25 merged, 10 merging, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -54,7 +54,7 @@ Updated 2026-12-14 22:15 UTC. This page and the card in the README are regenerat
 | `p29-guide-sections-f` | Guide 13 and 14: fixtures and furniture stand where they belong | merging | claude-sonnet-c |
 | `p29-guide-sections-g` | Guide 15 and 23: the painted wall is lit; dusk is a picture, not a white panel | merging | claude-sonnet-b |
 | `p29-guide-sections-i` | Guide 20 and 24: dimensions and schedules that can be read | merging | claude-sonnet-d |
-| `p29-guide-sections-j` | Guide 21 and 26: elevations and sheets are framed on their subject | working | claude-sonnet-b |
+| `p29-guide-sections-j` | Guide 21 and 26: elevations and sheets are framed on their subject | merging | claude-sonnet-b |
 | `p29-guide-sections-k` | Guide 28, 02, 03, 05: no leftover state in a picture | merging | claude-sonnet-b |
 | `p29-guide-sections-l` | Guide 09, 16, 25, 27: brought under the picture rules | merging | claude-sonnet-d |
 | `upstream-sync-878e47f17` | merge upstream upstream/main up to 878e47f17 (4 commits) | merging | qwen4-ws1 |
@@ -85,10 +85,10 @@ Updated 2026-12-14 22:15 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 264 |
-| claude-sonnet-b | sonnet | agent | 271 |
+| claude-sonnet-b | sonnet | idle | 274 |
 | claude-sonnet-c | sonnet | idle | 186 |
 | claude-sonnet-d | sonnet | idle | 212 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1865 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1868 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 185 |
 | mai-flash-b | mai-code-1.1-flash | idle | 139 |
