@@ -452,6 +452,34 @@ fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
     save_user_item_file(s, record, objects, None)
 }
 
+/// The copy keeps the source's settings; a source without the matching settings gets the kind's
+/// defaults. A `device:<kind>` item without `device` settings gets `DeviceSettings::default()`;
+/// a hardware item keeps its own record's settings (the clone already carries them).
+fn default_copy_settings(copy: &mut ItemRecord, rec: &ItemRecord) {
+    // Only a device item needs a default: the clone already carries the source's hardware, light,
+    // material and size settings.
+    if !rec.id.starts_with("device:") {
+        return;
+    }
+    let rec_v = serde_json::to_value(rec).unwrap_or(Value::Null);
+    if rec_v.get("device").is_some_and(|x| !x.is_null()) {
+        return; // the source has device settings; the clone already carried them over
+    }
+    // A device item without settings gets the kind's defaults, read from a default record so the
+    // exact `DeviceSettings` type and its fields are not named here.
+    let fresh_v = serde_json::to_value(&ItemRecord::default()).unwrap_or(Value::Null);
+    let Some(dev) = fresh_v.get("device").filter(|d| !d.is_null()) else {
+        return;
+    };
+    let mut copy_v = serde_json::to_value(copy).unwrap_or(Value::Null);
+    if let Some(obj) = copy_v.as_object_mut() {
+        obj.insert("device".to_string(), dev.clone());
+    }
+    if let Ok(new_copy) = serde_json::from_value(copy_v) {
+        *copy = new_copy;
+    }
+}
+
 fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
     let m = object(p)?;
     let item = text(COPY, Some(m), "item")?;
