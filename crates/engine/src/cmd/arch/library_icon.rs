@@ -6,7 +6,7 @@ use std::sync::{Mutex, OnceLock};
 
 use cadcraft_arch::library::{Category, ItemKind, ItemRecord};
 use cadcraft_arch3d::icon::{IconView, render_material, render_meshes, render_sphere, render_symbol, solid, thumbnail};
-use cadcraft_doc::arch::{Finish, ImageRgba, fnv1a64_hex};
+use cadcraft_doc::arch::{Finish, FixtureKind, ImageRgba, fnv1a64_hex};
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, always, bad};
@@ -443,6 +443,81 @@ mod tests {
         for item in ids {
             let r = run_library_icon(&mut s, &json!({"item": item, "cache": false})).unwrap();
             assert!(r["png"].as_str().is_some_and(|s| !s.is_empty()));
+        }
+    }
+
+    #[test]
+    fn cabinet_icons_are_drawn_from_the_cabinet() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        for id in ["cabinet:base", "cabinet:wall", "cabinet:tall"] {
+            let r = drawn(&mut s, id);
+            assert_eq!(r["drawn"], "mesh", "{id}");
+            let item = s.library.item(id).unwrap().clone();
+            let preview = item_preview(&mut s.library, &item).unwrap().unwrap();
+            assert!(!preview.meshes.is_empty(), "{id}");
+            assert!(preview.meshes.iter().any(|m| m.material == "cabinet-box" || m.material == "cabinet-front" || m.material == "counter"), "{id}");
+        }
+    }
+
+    #[test]
+    fn every_fixture_kind_has_a_mesh_icon() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let ids: Vec<String> = FixtureKind::ALL.iter().map(|kind| format!("fixture:{}", kind.key())).collect();
+        let mut pngs = Vec::new();
+        for id in &ids {
+            let r = drawn(&mut s, id);
+            assert_eq!(r["drawn"], "mesh", "{id}");
+            let item = s.library.item(id).unwrap().clone();
+            let preview = item_preview(&mut s.library, &item).unwrap().unwrap();
+            assert!(!preview.meshes.is_empty(), "{id}");
+            assert!(
+                preview.meshes.iter().all(|m| m.material.starts_with("fixture-")
+                    || m.material.starts_with("cabinet-")
+                    || m.material.starts_with("pull-")
+                    || m.material == "counter"),
+                "{id}"
+            );
+            pngs.push(r["png"].clone());
+        }
+        let unique: usize = pngs.iter().map(|p| format!("{}", p)).collect::<std::collections::BTreeSet<_>>().len();
+        assert!(unique >= 14, "need at least 14 distinct fixture thumbnails, got {unique}");
+    }
+
+    #[test]
+    fn front_style_icons_differ_by_style() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let shaker = drawn(&mut s, "frontstyle:door-shaker");
+        let panel = drawn(&mut s, "frontstyle:door-raised-panel");
+        let drawer = drawn(&mut s, "frontstyle:drawer-shaker");
+        assert_eq!(shaker["drawn"], "mesh");
+        assert_eq!(panel["drawn"], "mesh");
+        assert_eq!(drawer["drawn"], "mesh");
+        assert_ne!(shaker["png"], panel["png"]);
+        assert_ne!(shaker["png"], drawer["png"]);
+        let shaker_item = s.library.item("frontstyle:door-shaker").unwrap().clone();
+        let panel_item = s.library.item("frontstyle:door-raised-panel").unwrap().clone();
+        let left = item_preview(&mut s.library, &shaker_item).unwrap().unwrap();
+        let right = item_preview(&mut s.library, &panel_item).unwrap().unwrap();
+        assert!(!left.meshes.is_empty());
+        assert!(!right.meshes.is_empty());
+        assert!(left.meshes.iter().all(|m| m.material == "cabinet-front"));
+        assert!(right.meshes.iter().all(|m| m.material == "cabinet-front"));
+    }
+
+    #[test]
+    fn face_appliance_icons_are_drawn_from_their_mesh() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        for id in ["appliance:microwave-drawer", "appliance:wall-oven", "appliance:warming-drawer"] {
+            let r = drawn(&mut s, id);
+            assert_eq!(r["drawn"], "mesh", "{id}");
+            let item = s.library.item(id).unwrap().clone();
+            let preview = item_preview(&mut s.library, &item).unwrap().unwrap();
+            assert!(!preview.meshes.is_empty(), "{id}");
+            assert!(preview.meshes.iter().any(|m| m.material == "cabinet-appliance" || m.material == "cabinet-front"), "{id}");
         }
     }
 
