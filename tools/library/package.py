@@ -1,0 +1,230 @@
+"""Split a converted library catalog into installable packages by licence.
+
+Usage:
+    python3 tools/library/package.py --from DIR --name NAME --out OUT [--version V]
+
+``DIR`` holds a converted catalog: a ``catalog.json`` with an optional top-level
+``name``, ``version``, ``source``, ``licence`` and an ``items`` list, plus the files
+the items reference. Each item's licence and source are resolved from the item
+itself or, failing that, from the top level.
+
+For every licence family that has items, the tool writes ``OUT/NAME-<family>/``
+with a ``catalog.json`` (top-level name ``NAME <family>`` and the items, each with
+its resolved licence and source written on it), the item ``file`` (and ``normalMap``
+when named) and a ``LICENCES.md`` table, plus ``OUT/NAME-<family>.zip`` of that
+folder with fixed timestamps and sorted names so two runs are byte-identical.
+Items whose licence is missing or not redistributable, or whose ``file`` is absolute
+or leaves ``DIR``, go to ``OUT/refused.json`` and into no package.
+``OUT/ATTRIBUTION-rows.md`` carries one table row per item in the catalog.
+Exit status is 0 on success and 1 with a message for a bad ``DIR``.
+"""
+
+import argparse
+import json
+import os
+import shutil
+import sys
+import zipfile
+from pathlib import Path
+
+import licences
+
+#: Keys of an item that are copied into the package folder.
+_FILE_KEYS = ("file", "normalMap")
+
+
+def parse_args(argv=None):
+    """Parse the command-line arguments."""
+    parser = argparse.ArgumentParser(
+        description="Split a converted library catalog into installable packages by licence."
+    )
+    parser.add_argument("--from", dest="src", required=True, help="directory holding catalog.json")
+    parser.add_argument("--name", required=True, help="package name")
+    parser.add_argument("--out", required=True, help="output directory")
+    parser.add_argument("--version", default=None, help="package version (else the catalog's)")
+    return parser.parse_args(argv)
+
+
+def load_catalog(src):
+    """Load and validate the catalog in ``src``.
+
+    Returns the catalog dict. Raises :class:`ValueError` if ``DIR`` is bad.
+    """
+    if not src.is_dir():
+        raise ValueError(f"{src} is not a directory")
+    catalog_file = src / "catalog.json"
+    if not catalog_file.is_file():
+        raise ValueError(f"missing {catalog_file}")
+    try:
+        data = json.loads(catalog_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise ValueError(f"cannot read {catalog_file}: {e}")
+    if not isinstance(data, dict):
+        raise ValueError("catalog.json must be a JSON object")
+    items = data.get("items", [])
+    if not isinstance(items, list):
+        raise ValueError("catalog.json 'items' must be a list")
+    return data
+
+
+def check_file(src, item, key):
+    """Validate ``item[key]`` as a file inside ``src``.
+
+    Returns ``(resolved path, None)`` when valid or ``(None, reason)`` when the
+    path is absolute, leaves ``DIR`` or is missing.
+    """
+    value = item.get(key)
+    if value is None:
+        return None, None
+    if not isinstance(value, str) or not value:
+        return None, f"{key} is not a relative path"
+    if os.path.isabs(value):
+        return None, f"{key} is an absolute path"
+    src_real = src.resolve()
+    path = (src / value).resolve()
+    try:
+        path.relative_to(src_real)
+    except ValueError:
+        return None, f"{key} leaves the catalog directory"
+    if not path.is_file():
+        return None, f"{key} is missing"
+    return path, None
+
+
+def _md_table(header, rows):
+    """Render a markdown table with the given header and rows."""
+    lines = [
+        "| " + " | ".join(header) + " |",
+        "| " + " | ".join("---" for _ in header) + " |",
+    ]
+    for row in rows:
+        lines.append("| " + " | ".join(str(cell) for cell in row) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def write_zip(folder, zip_path):
+    """Write ``folder`` to ``zip_path`` with fixed timestamps and sorted names.
+
+    The output is byte-identical across runs: every entry uses a fixed date and
+    external attribute and files are added in sorted order.
+    """
+    files = sorted(p for p in folder.rglob("*") if p.is_file())
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for path in files:
+            rel = path.relative_to(folder)
+            info = zipfile.ZipInfo(str(rel), date_time=(1980, 1, 1, 0, 0, 0))
+            info.external_attr = 0o100644 << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, path.read_bytes())
+
+
+def run(src, name, out, version):
+    """Split the catalog in ``src`` into packages under ``out``.
+
+    Raises :class:`ValueError` if the catalog or output location is invalid.
+    """
+    src = Path(src)
+    out = Path(out)
+    if out.exists() and not out.is_dir():
+        raise ValueError(f"{out} exists and is not a directory")
+    catalog = load_catalog(src)
+
+    items = catalog.get("items", [])
+    top_licence = catalog.get("licence")
+    top_source = catalog.get("source")
+
+    by_family = {}
+    refused = []
+    attribution = []
+
+    for item in items:
+        if not isinstance(item, dict):
+            refused.append({"id": "", "licence": None, "reason": "item is not an object"})
+            attribution.append({"name": "", "author": "", "source": top_source or "", "licence": "", "url": ""})
+            continue
+        item_id = item.get("id", "")
+        licence = item.get("licence") if item.get("licence") is not None else top_licence
+        source = item.get("source") if item.get("source") is not None else top_source
+        attribution.append(
+            {
+                "name": item.get("name") or item_id,
+                "author": item.get("author", ""),
+                "source": source or "",
+                "licence": licence or "",
+                "url": licences.text_url(licence) or "",
+            }
+        )
+        family = licences.family(licence)
+        if family is None:
+            reason = "missing licence" if licence is None else f"licence not redistributable: {licence}"
+            refused.append({"id": item_id, "licence": licence, "reason": reason})
+            continue
+        for key in _FILE_KEYS:
+            _, reason = check_file(src, item, key)
+            if reason is not None:
+                refused.append({"id": item_id, "licence": licence, "reason": reason})
+                break
+        else:
+            by_family.setdefault(family, []).append({**item, "licence": licence, "source": source})
+
+    out.mkdir(parents=True, exist_ok=True)
+
+    for family in sorted(by_family):
+        pkg_dir = out / f"{name}-{family}"
+        pkg_dir.mkdir(parents=True, exist_ok=True)
+        pkg_items = by_family[family]
+        catalog_out = {"name": f"{name} {family}", "items": pkg_items}
+        version = version if version is not None else catalog.get("version")
+        if version is not None:
+            catalog_out["version"] = version
+        (pkg_dir / "catalog.json").write_text(
+            json.dumps(catalog_out, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        for item in pkg_items:
+            for key in _FILE_KEYS:
+                path = item.get(key)
+                if path is None:
+                    continue
+                src_path = (src / path).resolve()
+                dest = pkg_dir / path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src_path, dest)
+        rows = [
+            [
+                item.get("name") or item.get("id", ""),
+                item.get("author", ""),
+                item.get("source", ""),
+                item.get("licence", ""),
+                licences.text_url(item.get("licence")) or "",
+            ]
+            for item in pkg_items
+        ]
+        (pkg_dir / "LICENCES.md").write_text(
+            _md_table(["item", "author", "source", "licence", "link"], rows), encoding="utf-8"
+        )
+        write_zip(pkg_dir, out / f"{name}-{family}.zip")
+
+    (out / "refused.json").write_text(
+        json.dumps(refused, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    rows = [
+        [a["name"], a["author"], a["source"], a["licence"], a["url"]] for a in attribution
+    ]
+    (out / "ATTRIBUTION-rows.md").write_text(
+        _md_table(["item", "author", "source", "licence", "url"], rows), encoding="utf-8"
+    )
+
+
+def main(argv=None):
+    """Run the tool, returning the process exit code."""
+    args = parse_args(argv)
+    try:
+        run(Path(args.src), args.name, Path(args.out), args.version)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
