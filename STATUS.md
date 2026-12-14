@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 06:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 06:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 19 of 34 segments merged · 4 of 13 acceptance checks**
 
@@ -39,8 +39,8 @@ Updated 2026-12-14 06:00 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 4 / 13 | 24.5 h so far · expected done Dec 14 15:36–Dec 15 14:01 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 17.6 h so far · expected done Dec 15 23:16–Dec 18 00:01 UTC |
+| 29 | Every picture shows its subject | building | 4 / 13 | 24.8 h so far · expected done Dec 14 15:51–Dec 15 14:16 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 17.9 h so far · expected done Dec 15 23:31–Dec 18 00:16 UTC |
 
 ## Phase 29 segments
 
@@ -77,7 +77,7 @@ Updated 2026-12-14 06:00 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | gate | 252 |
-| claude-sonnet-b | sonnet | agent | 259 |
+| claude-sonnet-b | sonnet | gate | 260 |
 | claude-sonnet-c | sonnet | agent | 183 |
 | claude-sonnet-d | sonnet | gate | 199 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1837 |
