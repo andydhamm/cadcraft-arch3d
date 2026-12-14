@@ -5,7 +5,7 @@
 //! the leaf, so the hardware sits on the leaf surface.
 
 use cadcraft_doc::arch::hardware::{DoorFunction, DoorHandle};
-use cadcraft_doc::arch::{Hardware, HingeSide, OpeningKind};
+use cadcraft_doc::arch::{DoorHardware as Hardware, Hinge as HingeSide, OpeningKind};
 use cadcraft_doc::{Opening, Wall};
 use cadcraft_geom::{Vec2, Vec3};
 
@@ -318,8 +318,9 @@ mod tests {
                 && (db.z - db_box.centre.z).abs() <= db_box.half[2] + 1e-9
         );
         // each hinge centre is inside its hinge box
-        for (i, c) in layout.hinges_at.iter().enumerate() {
-            let hinge_box = layout.boxes.iter().find(|b| b.kind == HardwarePart::Hinge).unwrap();
+        let hinge_boxes: Vec<_> = layout.boxes.iter().filter(|b| b.kind == HardwarePart::Hinge).collect();
+        assert_eq!(hinge_boxes.len(), layout.hinges_at.len());
+        for (i, (c, hinge_box)) in layout.hinges_at.iter().zip(hinge_boxes).enumerate() {
             assert!(
                 (c.x - hinge_box.centre.x).abs() <= hinge_box.half[0] + 1e-9
                     && (c.y - hinge_box.centre.y).abs() <= hinge_box.half[1] + 1e-9
