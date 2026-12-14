@@ -1,100 +1,143 @@
-//! Previews of grouped items (a later segment fills this in).
+//! Previews of user items: a group shows its stored objects, a copy follows its source.
 
-use cadcraft_arch::library::ItemRecord;
+use cadcraft_arch::library::{ItemKind, ItemRecord};
+use cadcraft_doc::arch::Level;
+use cadcraft_geom::Vec2;
 
-use super::Preview;
+use super::{Preview, item_preview, scene_preview};
+use crate::Session;
 use crate::library::Library;
+use crate::library::user::{place_group, read_user_file};
 
-/// No preview scene yet.
-pub fn preview(_lib: &mut Library, _item: &ItemRecord) -> Result<Option<Preview>, String> {
-    Ok(None)
+/// The stored objects of a user group placed at the origin in an empty one-level model, or the
+/// preview of a copy's source. `None` for any other item, and for a material copy (the material
+/// branch draws it).
+pub fn preview(lib: &mut Library, item: &ItemRecord) -> Result<Option<Preview>, String> {
+    if item.catalog != "user" || item.kind == ItemKind::Material || item.of.as_deref() == Some("material") {
+        return Ok(None);
+    }
+    let Some(dir) = lib.user_dir() else { return Ok(None) };
+    let Ok(file) = read_user_file(&dir, &item.id) else { return Ok(None) };
+    let o = &file.objects;
+    if !(o.furnishings.is_empty() && o.cabinets.is_empty() && o.fixtures.is_empty()) {
+        return group_preview(lib, item);
+    }
+    let Some(source) = file.source_item.as_deref().filter(|s| *s != item.id) else { return Ok(None) };
+    let Some(record) = lib.item(source).cloned() else { return Ok(None) };
+    if record.of.as_deref() == Some("material") || record.kind == ItemKind::Material {
+        return Ok(None);
+    }
+    if let Some(p) = item_preview(lib, &record)? {
+        return Ok(Some(p));
+    }
+    // A furniture symbol has no preview scene of its own: place the copy as the furnishing it is.
+    if record.kind == ItemKind::Symbol { scratch_preview(lib, item, false) } else { Ok(None) }
+}
+
+/// Place the group at the origin in a scratch session that borrows the library, and keep all meshes.
+fn group_preview(lib: &mut Library, item: &ItemRecord) -> Result<Option<Preview>, String> {
+    scratch_preview(lib, item, true)
+}
+
+/// Place `item` at the origin (as a group, or as `library.place` does) in an empty one-level model
+/// of a scratch session that borrows the library, and keep every mesh.
+fn scratch_preview(lib: &mut Library, item: &ItemRecord, group: bool) -> Result<Option<Preview>, String> {
+    let mut s = Session::new();
+    s.new_drawing(true);
+    std::mem::swap(&mut s.library, lib);
+    let placed = place_in(&mut s, item, group);
+    std::mem::swap(&mut s.library, lib);
+    let model = placed?;
+    let preview = scene_preview(&model, &|_| true);
+    Ok(Some(preview).filter(|p| !p.meshes.is_empty()))
+}
+
+fn place_in(s: &mut Session, item: &ItemRecord, group: bool) -> Result<cadcraft_doc::arch::ArchModel, String> {
+    {
+        let mut doc = s.doc_mut().map_err(|e| e.to_string())?;
+        doc.arch.levels = vec![Level { index: 0, name: "Level 1".to_string(), ..Level::default() }];
+    }
+    if group {
+        place_group(s, item, Vec2::ZERO, 0.0).map_err(|e| e.to_string())?;
+    } else {
+        s.execute("library.place", &serde_json::json!({"item": item.id, "at": [0.0, 0.0]})).map_err(|e| e.to_string())?;
+    }
+    s.doc().map(|d| d.arch.clone()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Session;
     use cadcraft_arch::library::ItemKind;
     use serde_json::json;
+    use std::path::PathBuf;
+
+    fn temp_dir() -> PathBuf {
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("cadcraft-gpreview-{}-{unique}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    fn session() -> Session {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        s.library = Library::with_user_dir(Some(temp_dir()));
+        s.new_drawing(true);
+        s
+    }
 
     #[test]
     fn every_light_fixture_item_has_a_mesh_icon() {
-        let mut s = Session::new();
+        let mut s = session();
         let ids: Vec<String> = s.library.items().iter().filter(|i| i.kind == ItemKind::LightFixture).map(|i| i.id.clone()).collect();
-        let mut found = 0;
+        assert!(!ids.is_empty(), "sample set should have light fixture items");
         for id in ids {
-            found += 1;
             let resp = s.execute("library.icon", &json!({"item": id.clone()})).expect("library.icon should run for light fixture");
-            assert_eq!(resp["drawn"], "mesh", "light fixture {} should have a mesh icon", id);
+            assert_eq!(resp["drawn"], "mesh", "light fixture {id} should have a mesh icon");
         }
-        assert!(found > 0, "sample set should have at least one light fixture item");
+    }
+
+    fn add_pair(s: &mut Session) -> String {
+        s.execute("library.place", &json!({"item": "table-dining-150", "at": [2.0, 2.0]})).expect("place table");
+        s.execute("library.place", &json!({"item": "chair-dining-wood", "at": [2.0, 1.4]})).expect("place chair");
+        s.execute("library.add", &json!({"objects": ["f0", "f1"], "name": "Pair", "insertionPoint": [2.0, 2.0]})).expect("add group");
+        "user:pair".to_string()
     }
 
     #[test]
     fn group_icon_shows_its_objects() {
-        let mut s = Session::new();
-        // Find or create a group item to test with.
-        let group = s.library.items().iter().find(|i| i.kind == ItemKind::Group);
-        let group_id = match group {
-            Some(g) => g.id.clone(),
-            None => {
-                // Create a simple group with one furnishing.
-                let furn = s.library.items().iter().find(|i| i.kind == ItemKind::Symbol).expect("sample set should have a furnishing item");
-                let furn_id = furn.id.clone();
-                let resp = s
-                    .execute(
-                        "library.add",
-                        &json!({
-                            "name": "test group",
-                            "kind": "group",
-                            "objects": [{"item": furn_id, "at": [0.0, 0.0]}]
-                        }),
-                    )
-                    .expect("library.add group should work");
-                resp["id"].as_str().expect("group should have an id").to_string()
-            }
-        };
-        let resp = s.execute("library.icon", &json!({"item": group_id})).expect("library.icon should run for group");
-        assert_eq!(resp["drawn"], "mesh", "group should have a mesh icon showing its objects");
+        let mut s = session();
+        let id = add_pair(&mut s);
+        let resp = s.execute("library.icon", &json!({"item": id})).expect("library.icon should run for a group");
+        assert_eq!(resp["drawn"], "mesh");
+        let item = s.library.item("user:pair").cloned().expect("group item");
+        let p = preview(&mut s.library, &item).expect("preview").expect("group has a preview");
+        assert!(!p.meshes.is_empty());
     }
 
     #[test]
     fn copy_icon_follows_its_source() {
-        let mut s = Session::new();
-        // Find or create a copy item to test with.
-        let copy = s.library.items().iter().find(|i| i.of.is_some());
-        let copy_id = match copy {
-            Some(c) => c.id.clone(),
-            None => {
-                // Create a copy of a furniture item.
-                let furn = s.library.items().iter().find(|i| i.kind == ItemKind::Symbol).expect("sample set should have a furnishing item");
-                let furn_id = furn.id.clone();
-                let resp = s.execute("library.copy", &json!({"item": furn_id, "name": "test copy"})).expect("library.copy should work");
-                resp["id"].as_str().expect("copy should have an id").to_string()
-            }
-        };
-        let resp = s.execute("library.icon", &json!({"item": copy_id})).expect("library.icon should run for copy");
-        assert_eq!(resp["drawn"], "mesh", "copy should have a mesh icon following its source");
+        let mut s = session();
+        let id = s.execute("library.copy", &json!({"item": "sofa-futon"})).expect("copy")["item"].as_str().unwrap_or_default().to_string();
+        let resp = s.execute("library.icon", &json!({"item": id})).expect("library.icon should run for a copy");
+        assert_eq!(resp["drawn"], "mesh");
+        // A copy of a group shows the group's objects.
+        let g = add_pair(&mut s);
+        let c = s.execute("library.copy", &json!({"item": g})).expect("copy group")["item"].as_str().unwrap_or_default().to_string();
+        let resp = s.execute("library.icon", &json!({"item": c})).expect("library.icon should run for a group copy");
+        assert_eq!(resp["drawn"], "mesh");
     }
 
     #[test]
     fn lights_and_groups_icons_are_not_the_placeholder() {
-        let mut s = Session::new();
-        let ids: Vec<(String, ItemKind)> = s
-            .library
-            .items()
-            .iter()
-            .filter(|i| i.kind == ItemKind::LightFixture || i.kind == ItemKind::Group)
-            .map(|i| (i.id.clone(), i.kind))
-            .collect();
-        let mut checked = 0;
-        for (id, kind) in &ids {
-            checked += 1;
+        let mut s = session();
+        let light = s.library.items().iter().find(|i| i.kind == ItemKind::LightFixture).map(|i| i.id.clone()).expect("a light fixture");
+        let group = add_pair(&mut s);
+        for id in [light, group] {
             let resp = s.execute("library.icon", &json!({"item": id.clone()})).expect("library.icon should run");
-            assert_eq!(resp["drawn"], "mesh", "{:?} should not use the placeholder disc", kind);
+            assert_eq!(resp["drawn"], "mesh", "{id} should not use the placeholder disc");
         }
-        // Light fixtures must exist; groups are optional in the sample set.
-        let light_count = ids.iter().filter(|(_, k)| *k == ItemKind::LightFixture).count();
-        assert!(light_count > 0, "sample set should have at least one light fixture");
     }
 }
