@@ -1,289 +1,192 @@
 //! Plumbing fixture meshes (phase 30): sinks, faucets, tub fillers, shower valves.
+//!
+//! Each fixture is built in its local box (x across the width, centred; y from the
+//! back plane `0` to the front `depth`; z from the fixture's elevation up) and placed
+//! and rotated exactly as the plain box in [`crate::casework::fixture_mesh`].
 
-use crate::{Mesh, incremental};
+use crate::Mesh;
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::Fixture;
+use cadcraft_doc::arch::{Fixture, FixtureKind};
+use cadcraft_geom::Vec2;
 
-/// Mesh for a plumbing fixture. Returns `None` for kinds without a dedicated mesh.
-pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
-    let _ = model;
-    let w: f32 = f.width as f32;
-    let d: f32 = f.depth as f32;
-    let h: f32 = f.height as f32;
-    let z: f32 = f.elevation as f32;
+/// Sides of the round escutcheon disc.
+const DISC_SIDES: usize = 16;
 
-    // Clamp feature sizes to the box so tiny or huge fixtures don't break.
-    let min_dim = w.min(d).min(h);
-    if min_dim <= 0.0 {
-        return None;
+/// Local-to-world placement plus the mesh being built.
+struct Builder {
+    mesh: Mesh,
+    position: Vec2,
+    rotation: f64,
+}
+
+impl Builder {
+    fn world(&self, x: f64, y: f64) -> [f32; 2] {
+        let a = self.rotation.to_radians();
+        let wx = self.position.x + x * a.cos() - y * a.sin();
+        let wy = self.position.y + x * a.sin() + y * a.cos();
+        [wx as f32, wy as f32]
     }
 
-    let mut positions = Vec::new();
-    let mut normals = Vec::new();
-    let mut uvs = Vec::new();
-    let mut indices = Vec::new();
-
-    fn push_box(
-        positions: &mut Vec<[f32; 3]>,
-        normals: &mut Vec<[f32; 3]>,
-        uvs: &mut Vec<[f32; 2]>,
-        indices: &mut Vec<u32>,
-        cx: f32,
-        cy: f32,
-        cz: f32,
-        sx: f32,
-        sy: f32,
-        sz: f32,
-    ) {
-        let base = positions.len() as u32;
-        let hx = sx * 0.5;
-        let hy = sy * 0.5;
-        let hz = sz * 0.5;
-        // 8 corners: -x-y-z, +x-y-z, +x+y-z, -x+y-z, -x-y+z, +x-y+z, +x+y+z, -x+y+z
-        positions.push([cx - hx, cy - hy, cz - hz]);
-        positions.push([cx + hx, cy - hy, cz - hz]);
-        positions.push([cx + hx, cy + hy, cz - hz]);
-        positions.push([cx - hx, cy + hy, cz - hz]);
-        positions.push([cx - hx, cy - hy, cz + hz]);
-        positions.push([cx + hx, cy - hy, cz + hz]);
-        positions.push([cx + hx, cy + hy, cz + hz]);
-        positions.push([cx - hx, cy + hy, cz + hz]);
-        // Normals: one per vertex, outward per face
-        normals.push([0.0, 0.0, -1.0]);
-        normals.push([0.0, 0.0, -1.0]);
-        normals.push([0.0, 0.0, -1.0]);
-        normals.push([0.0, 0.0, -1.0]);
-        normals.push([0.0, 0.0, 1.0]);
-        normals.push([0.0, 0.0, 1.0]);
-        normals.push([0.0, 0.0, 1.0]);
-        normals.push([0.0, 0.0, 1.0]);
-        // UVs: simple 0..1 per face
-        for _ in 0..8 {
-            uvs.push([0.0, 0.0]);
+    /// A closed box in local coordinates; skipped when it has no volume.
+    fn bx(&mut self, x0: f64, x1: f64, y0: f64, y1: f64, z0: f64, z1: f64) {
+        let eps = 1e-9;
+        if x1 - x0 <= eps || y1 - y0 <= eps || z1 - z0 <= eps {
+            return;
         }
-        // 6 faces, 2 triangles each (12 triangles = 36 indices)
-        // bottom (-z)
-        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-        // top (+z)
-        indices.extend_from_slice(&[base + 4, base + 5, base + 6, base + 4, base + 6, base + 7]);
-        // front (-y)
-        indices.extend_from_slice(&[base, base + 4, base + 5, base, base + 5, base + 1]);
-        // back (+y)
-        indices.extend_from_slice(&[base + 3, base + 2, base + 6, base + 3, base + 6, base + 7]);
-        // left (-x)
-        indices.extend_from_slice(&[base, base + 3, base + 7, base, base + 7, base + 4]);
-        // right (+x)
-        indices.extend_from_slice(&[base + 1, base + 5, base + 6, base + 1, base + 6, base + 2]);
+        crate::casework::push_box(&mut self.mesh, self.position, self.rotation, x0, x1, y0, y1, z0, z1);
     }
 
-    fn push_disc(
-        positions: &mut Vec<[f32; 3]>,
-        normals: &mut Vec<[f32; 3]>,
-        uvs: &mut Vec<[f32; 2]>,
-        indices: &mut Vec<u32>,
-        cx: f32,
-        cy: f32,
-        cz: f32,
-        radius: f32,
-        thickness: f32,
-        sides: u32,
-    ) {
-        let base = positions.len() as u32;
-        let h = thickness * 0.5;
-        // Bottom center
-        positions.push([cx, cy, cz - h]);
-        normals.push([0.0, 0.0, -1.0]);
-        uvs.push([0.5, 0.5]);
-        // Top center
-        positions.push([cx, cy, cz + h]);
-        normals.push([0.0, 0.0, 1.0]);
-        uvs.push([0.5, 0.5]);
-        // Ring vertices (bottom then top for each side)
-        for i in 0..sides {
-            let a = 2.0 * std::f32::consts::PI * (i as f32) / (sides as f32);
-            let x = cx + radius * a.cos();
-            let y = cy + radius * a.sin();
-            positions.push([x, y, cz - h]);
-            normals.push([a.cos(), a.sin(), 0.0]);
-            uvs.push([0.5 + 0.5 * a.cos(), 0.5 + 0.5 * a.sin()]);
-            positions.push([x, y, cz + h]);
-            normals.push([a.cos(), a.sin(), 0.0]);
-            uvs.push([0.5 + 0.5 * a.cos(), 0.5 + 0.5 * a.sin()]);
-        }
-        // Side triangles
-        for i in 0..sides {
-            let i0 = 2 + 2 * i;
-            let i1 = 2 + 2 * ((i + 1) % sides);
-            indices.extend_from_slice(&[i0, i1, i0 + 1, i0, i0 + 1, i1 + 1]);
-        }
-        // Bottom cap
-        for i in 0..sides {
-            let i0 = 2 + 2 * i;
-            let i1 = 2 + 2 * ((i + 1) % sides);
-            indices.extend_from_slice(&[base, i0, i1]);
-        }
-        // Top cap
-        for i in 0..sides {
-            let i0 = 2 + 2 * i;
-            let i1 = 2 + 2 * ((i + 1) % sides);
-            indices.extend_from_slice(&[base + 1, i1 + 1, i0 + 1]);
-        }
+    /// An open-topped basin: a floor slab and four wall slabs around a well.
+    fn basin(&mut self, x0: f64, x1: f64, y0: f64, y1: f64, zb: f64, zt: f64, t: f64) {
+        let t = t.min((x1 - x0) * 0.4).min((y1 - y0) * 0.4).min((zt - zb) * 0.4).max(0.0);
+        self.bx(x0, x1, y0, y1, zb, zb + t);
+        self.bx(x0, x1, y0, y0 + t, zb + t, zt);
+        self.bx(x0, x1, y1 - t, y1, zb + t, zt);
+        self.bx(x0, x0 + t, y0 + t, y1 - t, zb + t, zt);
+        self.bx(x1 - t, x1, y0 + t, y1 - t, zb + t, zt);
     }
 
-    match f.kind {
-        cadcraft_doc::arch::FixtureKind::UtilitySink => {
-            // Basin: outer shell minus inner well (5 slabs)
-            let wall = (w * 0.08).max(0.01).min(0.03);
-            let basin_h = h * 0.6;
-            // bottom slab
-            push_box(&mut positions, &mut normals, &mut uvs, &mut indices, 0.0, 0.0, z + wall, w, d, wall);
-            // 4 side walls
-            push_box(&mut positions, &mut normals, &mut uvs, &mut indices, 0.0, -d * 0.5 + wall * 0.5, z + wall + basin_h * 0.5, w, wall, basin_h);
-            push_box(&mut positions, &mut normals, &mut uvs, &mut indices, 0.0, d * 0.5 - wall * 0.5, z + wall + basin_h * 0.5, w, wall, basin_h);
-            push_box(
-                &mut positions,
-                &mut normals,
-                &mut uvs,
-                &mut indices,
-                -w * 0.5 + wall * 0.5,
-                0.0,
-                z + wall + basin_h * 0.5,
-                wall,
-                d - 2.0 * wall,
-                basin_h,
-            );
-            push_box(
-                &mut positions,
-                &mut normals,
-                &mut uvs,
-                &mut indices,
-                w * 0.5 - wall * 0.5,
-                0.0,
-                z + wall + basin_h * 0.5,
-                wall,
-                d - 2.0 * wall,
-                basin_h,
-            );
-            // 4 legs
-            let leg = (w * 0.06).max(0.015).min(0.04);
-            let leg_h = wall;
-            for (lx, ly) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                push_box(
-                    &mut positions,
-                    &mut normals,
-                    &mut uvs,
-                    &mut indices,
-                    lx * (w * 0.5 - leg),
-                    ly * (d * 0.5 - leg),
-                    z + leg_h * 0.5,
-                    leg,
-                    leg,
-                    leg_h,
-                );
+    /// A closed elliptical disc whose axis is local y, spanning `y0..y1`.
+    fn disc(&mut self, cx: f64, cz: f64, rx: f64, rz: f64, y0: f64, y1: f64) {
+        if rx <= 1e-9 || rz <= 1e-9 || y1 - y0 <= 1e-9 {
+            return;
+        }
+        let n = DISC_SIDES;
+        let ring = |i: usize| {
+            let a = std::f64::consts::TAU * (i % n) as f64 / n as f64;
+            (cx + rx * a.cos(), cz + rz * a.sin(), a)
+        };
+        // Front cap (normal -y), back cap (normal +y), then the side.
+        for (y, ny) in [(y0, -1.0f32), (y1, 1.0f32)] {
+            let base = self.mesh.positions.len() as u32;
+            self.vertex(cx, y, cz, [0.0, ny, 0.0]);
+            for i in 0..n {
+                let (x, z, _) = ring(i);
+                self.vertex(x, y, z, [0.0, ny, 0.0]);
+            }
+            for i in 0..n as u32 {
+                let a = base + 1 + i;
+                let b = base + 1 + (i + 1) % n as u32;
+                if ny < 0.0 {
+                    self.mesh.indices.extend_from_slice(&[base, a, b]);
+                } else {
+                    self.mesh.indices.extend_from_slice(&[base, b, a]);
+                }
             }
         }
-        cadcraft_doc::arch::FixtureKind::LaundrySink => {
-            // Similar to utility but with cabinet base
-            let wall = (w * 0.08).max(0.01).min(0.03);
-            let basin_h = h * 0.5;
-            let base_h = h * 0.3;
-            // cabinet base
-            push_box(&mut positions, &mut normals, &mut uvs, &mut indices, 0.0, 0.0, z + base_h * 0.5, w, d, base_h);
-            // basin rim
-            push_box(&mut positions, &mut normals, &mut uvs, &mut indices, 0.0, 0.0, z + base_h + wall, w, d, wall);
-            // basin sides
-            push_box(
-                &mut positions,
-                &mut normals,
-                &mut uvs,
-                &mut indices,
-                0.0,
-                -d * 0.5 + wall * 0.5,
-                z + base_h + wall + basin_h * 0.5,
-                w,
-                wall,
-                basin_h,
-            );
-            push_box(
-                &mut positions,
-                &mut normals,
-                &mut uvs,
-                &mut indices,
-                0.0,
-                d * 0.5 - wall * 0.5,
-                z + base_h + wall + basin_h * 0.5,
-                w,
-                wall,
-                basin_h,
-            );
-            push_box(
-                &mut positions,
-                &mut normals,
-                &mut uvs,
-                &mut indices,
-                -w * 0.5 + wall * 0.5,
-                0.0,
-                z + base_h + wall + basin_h * 0.5,
-                wall,
-                d - 2.0 * wall,
-                basin_h,
-            );
-            push_box(
-                &mut positions,
-                &mut normals,
-                &mut uvs,
-                &mut indices,
-                w * 0.5 - wall * 0.5,
-                0.0,
-                z + base_h + wall + basin_h * 0.5,
-                wall,
-                d - 2.0 * wall,
-                basin_h,
-            );
+        let base = self.mesh.positions.len() as u32;
+        for i in 0..n {
+            let (x, z, a) = ring(i);
+            let nrm = [a.cos() as f32, 0.0, a.sin() as f32];
+            self.vertex(x, y0, z, nrm);
+            self.vertex(x, y1, z, nrm);
         }
-        cadcraft_doc::arch::FixtureKind::FaucetBath | cadcraft_doc::arch::FixtureKind::FaucetKitchen | cadcraft_doc::arch::FixtureKind::FaucetBar => {
-            // Base post
-            let post = (w * 0.2).max(0.02).min(0.05);
-            let post_h = h * 0.5;
-            push_box(&mut positions, &mut normals, &mut uvs, &mut indices, 0.0, 0.0, z + post_h * 0.5, post, post, post_h);
-            // Spout: rises then turns forward
-            let spout_w = (w * 0.15).max(0.015).min(0.03);
-            let spout_h = h * 0.35;
-            push_box(&mut positions, &mut normals, &mut uvs, &mut indices, 0.0, 0.0, z + post_h + spout_h * 0.5, spout_w, spout_w, spout_h);
-            // Spout horizontal part (toward front, -y)
-            let spout_len = d * 0.6;
-            push_box(&mut positions, &mut normals, &mut uvs, &mut indices, 0.0, -spout_len * 0.5, z + post_h + spout_h, spout_w, spout_len, spout_w);
-            // Handles
-            let handle = (w * 0.1).max(0.015).min(0.03);
-            push_box(&mut positions, &mut normals, &mut uvs, &mut indices, -w * 0.3, 0.0, z + post_h * 0.5, handle, handle, handle);
-            push_box(&mut positions, &mut normals, &mut uvs, &mut indices, w * 0.3, 0.0, z + post_h * 0.5, handle, handle, handle);
+        for i in 0..n as u32 {
+            let j = (i + 1) % n as u32;
+            let (f_i, b_i, f_j, b_j) = (base + 2 * i, base + 2 * i + 1, base + 2 * j, base + 2 * j + 1);
+            self.mesh.indices.extend_from_slice(&[f_j, f_i, b_i, f_j, b_i, b_j]);
         }
-        cadcraft_doc::arch::FixtureKind::ShowerValve => {
-            // Round escutcheon disc on back plane
-            let disc_r = (w * 0.4).max(0.03).min(0.08);
-            push_disc(&mut positions, &mut normals, &mut uvs, &mut indices, 0.0, 0.0, z + h * 0.5, disc_r, h * 0.1, 16);
-            // Lever
-            let lever = (w * 0.1).max(0.015).min(0.03);
-            push_box(&mut positions, &mut normals, &mut uvs, &mut indices, 0.0, 0.0, z + h * 0.7, lever, lever, h * 0.3);
+    }
+
+    fn vertex(&mut self, x: f64, y: f64, z: f64, local_normal: [f32; 3]) {
+        let [wx, wy] = self.world(x, y);
+        let a = self.rotation.to_radians();
+        let (c, s) = (a.cos() as f32, a.sin() as f32);
+        let n = [local_normal[0] * c - local_normal[1] * s, local_normal[0] * s + local_normal[1] * c, local_normal[2]];
+        self.mesh.positions.push([wx, wy, z as f32]);
+        self.mesh.normals.push(n);
+        self.mesh.uvs.push([wx, z as f32]);
+    }
+}
+
+fn material_name(kind: FixtureKind) -> Option<&'static str> {
+    Some(match kind {
+        FixtureKind::UtilitySink => "fixture-utility-sink",
+        FixtureKind::LaundrySink => "fixture-laundry-sink",
+        FixtureKind::FaucetBath => "fixture-faucet-bath",
+        FixtureKind::FaucetKitchen => "fixture-faucet-kitchen",
+        FixtureKind::FaucetBar => "fixture-faucet-bar",
+        FixtureKind::ShowerValve => "fixture-shower-valve",
+        FixtureKind::TubFiller => "fixture-tub-filler",
+        _ => return None,
+    })
+}
+
+/// Mesh for a plumbing fixture. Returns `None` for kinds without a dedicated mesh.
+///
+/// The mesh fills the fixture's box (width x depth x height at its elevation) and
+/// is a union of closed solids carrying the fixture's material and owner.
+pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
+    let material = material_name(f.kind)?;
+    let (w, d, h) = (f.width, f.depth, f.height);
+    if !(w.is_finite() && d.is_finite() && h.is_finite() && f.elevation.is_finite()) || w <= 0.0 || d <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let floor = crate::casework::level_elevation(model, f.level);
+    let z0 = floor + f.elevation;
+    let z1 = z0 + h;
+    let (x0, x1) = (-w / 2.0, w / 2.0);
+    let mut b = Builder { mesh: Mesh::new(material, f.id), position: f.position, rotation: f.rotation };
+
+    match f.kind {
+        FixtureKind::UtilitySink => {
+            // Basin on four legs.
+            let leg = (w.min(d) * 0.1).min(0.05);
+            let leg_h = h * 0.4;
+            for (lx, ly) in [(x0, 0.0), (x1 - leg, 0.0), (x0, d - leg), (x1 - leg, d - leg)] {
+                b.bx(lx, lx + leg, ly, ly + leg, z0, z0 + leg_h);
+            }
+            b.basin(x0, x1, 0.0, d, z0 + leg_h, z1, (w.min(d) * 0.1).min(0.03));
         }
-        cadcraft_doc::arch::FixtureKind::TubFiller => {
-            // Floor post 0.9 high
-            let post = (w * 0.2).max(0.03).min(0.06);
-            let post_h = (h * 0.9).min(0.9);
-            push_box(&mut positions, &mut normals, &mut uvs, &mut indices, 0.0, 0.0, z + post_h * 0.5, post, post, post_h);
-            // Spout
-            let spout_w = (w * 0.15).max(0.02).min(0.04);
-            push_box(&mut positions, &mut normals, &mut uvs, &mut indices, 0.0, -d * 0.3, z + post_h, spout_w, d * 0.5, spout_w);
-            // Hand-shower hook
-            let hook = (w * 0.1).max(0.015).min(0.03);
-            push_box(&mut positions, &mut normals, &mut uvs, &mut indices, 0.0, 0.0, z + post_h - hook, hook, hook, hook);
+        FixtureKind::LaundrySink => {
+            // Basin on a cabinet base.
+            let base_h = h * 0.55;
+            b.bx(x0, x1, 0.0, d, z0, z0 + base_h);
+            b.basin(x0, x1, 0.0, d, z0 + base_h, z1, (w.min(d) * 0.1).min(0.03));
+        }
+        FixtureKind::FaucetBath | FixtureKind::FaucetKitchen | FixtureKind::FaucetBar => {
+            // Deck plate at the back, a post, a spout that rises and turns to the front, handles.
+            b.bx(x0, x1, 0.0, d * 0.3, z0, z0 + h * 0.08);
+            let (px, py) = (w * 0.05, d * 0.06);
+            let (cx, cy) = (0.0, d * 0.15);
+            b.bx(cx - px, cx + px, cy - py, cy + py, z0 + h * 0.08, z1);
+            b.bx(cx - px, cx + px, cy - py, d, z1 - h * 0.15, z1);
+            let hw = w * 0.15;
+            let hy = d * 0.12;
+            let hz = h * 0.2;
+            let hb = z0 + h * 0.08;
+            match f.kind {
+                FixtureKind::FaucetBath => {
+                    b.bx(x0, x0 + hw, cy - hy, cy + hy, hb, hb + hz);
+                    b.bx(x1 - hw, x1, cy - hy, cy + hy, hb, hb + hz);
+                }
+                FixtureKind::FaucetKitchen => b.bx(x1 - hw, x1, cy - hy, cy + hy, hb, hb + hz),
+                _ => b.bx(x1 - hw, x1, cy - hy, cy + hy, hb, hb + hz * 0.6),
+            }
+        }
+        FixtureKind::ShowerValve => {
+            // Round escutcheon on the back plane with a lever pointing out.
+            let t = d * 0.3;
+            b.disc(0.0, z0 + h / 2.0, w / 2.0, h / 2.0, 0.0, t);
+            let lz = z0 + h / 2.0;
+            b.bx(-w * 0.3, w * 0.3, t, d, lz - h * 0.04, lz + h * 0.04);
+        }
+        FixtureKind::TubFiller => {
+            // Floor post (0.9 high at most), spout to the front, hand-shower hook arm.
+            let post_h = h.min(0.9);
+            let (px, py) = (w * 0.1, d * 0.1);
+            b.bx(-px, px, 0.0, py * 2.0, z0, z0 + post_h);
+            b.bx(-px, px, 0.0, d, z0 + post_h * 0.85, z0 + post_h);
+            b.bx(x0, x1, 0.0, d * 0.1, z0 + post_h * 0.55, z0 + post_h * 0.65);
+            if h > post_h {
+                b.bx(-px, px, 0.0, py * 2.0, z0 + post_h, z1);
+            }
         }
         _ => return None,
     }
 
-    let material = format!("fixture-{:?}", f.kind);
-    let mesh = Mesh { positions, normals, uvs, indices, object: f.id, level_elevation: crate::casework::level_elevation(model, f.level), material };
-    Some(mesh)
+    b.mesh.level_elevation = floor;
+    Some(b.mesh)
 }
 
 #[cfg(test)]
@@ -291,118 +194,73 @@ mod tests {
     use super::*;
     use cadcraft_doc::arch::{Fixture, FixtureKind};
 
-    fn make_fixture(kind: FixtureKind) -> Fixture {
-        Fixture {
-            id: cadcraft_doc::ArchId(0),
-            kind,
-            at: cadcraft_geom::Vec2::ZERO,
-            width: 0.6,
-            depth: 0.4,
-            height: 0.9,
-            elevation: 0.0,
-            rotation: 0.0,
-            ..Default::default()
-        }
-    }
+    const NEW_KINDS: [FixtureKind; 7] = [
+        FixtureKind::UtilitySink,
+        FixtureKind::LaundrySink,
+        FixtureKind::FaucetBath,
+        FixtureKind::FaucetKitchen,
+        FixtureKind::FaucetBar,
+        FixtureKind::ShowerValve,
+        FixtureKind::TubFiller,
+    ];
 
-    fn empty_model() -> ArchModel {
-        ArchModel::default()
+    fn make_fixture(kind: FixtureKind, w: f64, d: f64, h: f64) -> Fixture {
+        Fixture { kind, position: Vec2::ZERO, width: w, depth: d, height: h, elevation: 0.0, rotation: 0.0, ..Default::default() }
     }
 
     #[test]
     fn each_new_plumbing_kind_has_its_own_mesh() {
-        let kinds = [
-            FixtureKind::UtilitySink,
-            FixtureKind::LaundrySink,
-            FixtureKind::FaucetBath,
-            FixtureKind::FaucetKitchen,
-            FixtureKind::FaucetBar,
-            FixtureKind::ShowerValve,
-            FixtureKind::TubFiller,
-        ];
-        let model = empty_model();
-        for kind in kinds {
-            let f = make_fixture(kind);
-            let m = mesh(&model, &f);
-            assert!(m.is_some(), "no mesh for {:?}", kind);
-            let m = m.unwrap();
-            assert!(m.positions.len() > 24, "too few vertices for {:?}", kind);
+        let model = ArchModel::default();
+        let mut materials = Vec::new();
+        for kind in NEW_KINDS {
+            let m = mesh(&model, &make_fixture(kind, 0.6, 0.4, 0.9));
+            let Some(m) = m else { panic!("no mesh for {kind:?}") };
+            assert!(m.positions.len() > 24, "too few vertices for {kind:?}");
+            materials.push(m.material);
         }
+        materials.sort();
+        materials.dedup();
+        assert_eq!(materials.len(), NEW_KINDS.len());
     }
 
     #[test]
     fn plumbing_mesh_fills_its_box() {
-        let kinds = [
-            FixtureKind::UtilitySink,
-            FixtureKind::LaundrySink,
-            FixtureKind::FaucetBath,
-            FixtureKind::FaucetKitchen,
-            FixtureKind::FaucetBar,
-            FixtureKind::ShowerValve,
-            FixtureKind::TubFiller,
-        ];
-        let model = empty_model();
-        for kind in kinds {
-            let f = make_fixture(kind);
-            let m = mesh(&model, &f).unwrap();
-            // Check bounding box is within 2mm of fixture box
-            let mut min_x = f64::MAX;
-            let mut max_x = f64::MIN;
-            let mut min_y = f64::MAX;
-            let mut max_y = f64::MIN;
-            let mut min_z = f64::MAX;
-            let mut max_z = f64::MIN;
-            for v in &m.positions {
-                min_x = min_x.min(v[0]);
-                max_x = max_x.max(v[0]);
-                min_y = min_y.min(v[1]);
-                max_y = max_y.max(v[1]);
-                min_z = min_z.min(v[2]);
-                max_z = max_z.max(v[2]);
+        let model = ArchModel::default();
+        for kind in NEW_KINDS {
+            for (w, d, h) in [(0.6, 0.4, 0.9), (0.02, 0.02, 0.02), (3.0, 2.0, 2.5)] {
+                let f = make_fixture(kind, w, d, h);
+                let Some(m) = mesh(&model, &f) else { panic!("no mesh for {kind:?}") };
+                let bb = m.bounds();
+                let want_min = [-w / 2.0, 0.0, 0.0];
+                let want_max = [w / 2.0, d, h];
+                for i in 0..3 {
+                    assert!((bb.min[i] - want_min[i]).abs() < 0.002, "{kind:?} {w}x{d}x{h} min axis {i}");
+                    assert!((bb.max[i] - want_max[i]).abs() < 0.002, "{kind:?} {w}x{d}x{h} max axis {i}");
+                }
             }
-            let half_w = f.width * 0.5;
-            let half_d = f.depth * 0.5;
-            assert!((min_x - -half_w).abs() < 0.002, "{:?} min_x", kind);
-            assert!((max_x - half_w).abs() < 0.002, "{:?} max_x", kind);
-            assert!((min_y - -half_d).abs() < 0.002, "{:?} min_y", kind);
-            assert!((max_y - half_d).abs() < 0.002, "{:?} max_y", kind);
-            assert!((min_z - f.elevation).abs() < 0.002, "{:?} min_z", kind);
-            assert!((max_z - (f.elevation + f.height)).abs() < 0.002, "{:?} max_z", kind);
         }
     }
 
     #[test]
     fn plumbing_meshes_are_closed() {
-        let kinds = [
-            FixtureKind::UtilitySink,
-            FixtureKind::LaundrySink,
-            FixtureKind::FaucetBath,
-            FixtureKind::FaucetKitchen,
-            FixtureKind::FaucetBar,
-            FixtureKind::ShowerValve,
-            FixtureKind::TubFiller,
-        ];
-        let model = empty_model();
-        for kind in kinds {
-            let f = make_fixture(kind);
-            let m = mesh(&model, &f).unwrap();
-            // Check indices exist and are valid
-            assert!(m.indices.len() > 0, "{:?} has no indices", kind);
-            assert!(m.indices.len() % 3 == 0, "{:?} indices not multiple of 3", kind);
-            for &idx in &m.indices {
-                assert!(idx < m.positions.len() as u32, "{:?} bad index", kind);
+        let model = ArchModel::default();
+        for kind in NEW_KINDS {
+            for (w, d, h) in [(0.6, 0.4, 0.9), (0.02, 0.02, 0.02)] {
+                let mut f = make_fixture(kind, w, d, h);
+                f.rotation = 30.0;
+                let Some(m) = mesh(&model, &f) else { panic!("no mesh for {kind:?}") };
+                assert!(!m.indices.is_empty() && m.indices.len() % 3 == 0, "{kind:?} indices");
+                assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()), "{kind:?} bad index");
+                assert!(m.is_manifold(), "{kind:?} not closed");
             }
         }
     }
 
     #[test]
     fn other_kinds_return_none() {
-        let kinds = [FixtureKind::Toilet, FixtureKind::Bathtub, FixtureKind::Shower, FixtureKind::Washer, FixtureKind::Dryer];
-        let model = empty_model();
-        for kind in kinds {
-            let f = make_fixture(kind);
-            let m = mesh(&model, &f);
-            assert!(m.is_none(), "unexpected mesh for {:?}", kind);
+        let model = ArchModel::default();
+        for kind in [FixtureKind::Sink, FixtureKind::Toilet, FixtureKind::Bathtub, FixtureKind::WaterHeater, FixtureKind::Furnace] {
+            assert!(mesh(&model, &make_fixture(kind, 0.6, 0.4, 0.9)).is_none(), "unexpected mesh for {kind:?}");
         }
     }
 }
