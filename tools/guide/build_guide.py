@@ -4,6 +4,8 @@
     python3 tools/guide/build_guide.py --out DIR [--only a,b,c] [--no-render] [--sections PATH]
 
 See docs/arch3d/guide/README.md ("Building the pages"). Standard library only.
+Only the keys it reads matter here; the section key `rules` and the step keys `same`, `prompt`,
+`keepPointer` and `quiet` belong to the guide test and are ignored.
 """
 import argparse
 import html

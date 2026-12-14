@@ -20,15 +20,38 @@ use std::sync::OnceLock;
 const SECTIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections");
 
 /// The keys a step may carry besides its kind.
-const STEP_KEYS: [&str; 19] = [
-    "params", "button", "index", "lines", "profile", "say", "gap", "setup", "caption", "note", "in", "to", "click", "menu", "double", "by", "frames",
-    "screen", "hold",
+const STEP_KEYS: [&str; 23] = [
+    "params",
+    "button",
+    "index",
+    "lines",
+    "profile",
+    "say",
+    "gap",
+    "setup",
+    "caption",
+    "note",
+    "in",
+    "to",
+    "click",
+    "menu",
+    "double",
+    "by",
+    "frames",
+    "screen",
+    "hold",
+    "same",
+    "prompt",
+    "keepPointer",
+    "quiet",
 ];
 /// The step kinds the runner replays.
 const RUNNER_KINDS: [&str; 15] =
     ["run", "control", "inspect", "click", "plan", "drag", "release", "scroll", "key", "text", "label", "keyword", "see", "shot", "restart"];
 /// The keys of a section file.
-const SECTION_KEYS: [&str; 8] = ["title", "summary", "reference", "start", "launch", "measurement", "steps", "notes"];
+const SECTION_KEYS: [&str; 9] = ["title", "summary", "reference", "start", "launch", "measurement", "steps", "notes", "rules"];
+/// The value of a section's `rules` key that asks for the rules that look at the picture.
+const PICTURE_RULES: u64 = 29;
 
 /// What a section must hold at least.
 const MIN_INTERFACE_ACTIONS: usize = 3;
@@ -380,6 +403,8 @@ struct Snapshot {
     loose: std::collections::BTreeMap<String, Value>,
     plan_level: Value,
     popup: Value,
+    /// The level of the active plan tab (`workspaceView.levelTab.level`), null with no strip.
+    level_tab: Value,
 }
 
 /// The snapshot of an `arch.inspect` reply with every list and a `ui.inspect` reply.
@@ -387,6 +412,7 @@ fn snapshot_of(arch: &Value, ui: &Value) -> Snapshot {
     let mut snap = Snapshot {
         plan_level: ui.pointer("/workspaceView/planLevel").cloned().unwrap_or_default(),
         popup: ui["popup"].clone(),
+        level_tab: ui.pointer("/workspaceView/levelTab/level").cloned().unwrap_or_default(),
         ..Snapshot::default()
     };
     for (list, rows) in arch.as_object().into_iter().flatten() {
@@ -495,6 +521,106 @@ fn shot_breaks(steps: &[Value], baseline: &Snapshot, shots: &[(usize, Snapshot)]
     out
 }
 
+/// Whether `caption` opens with a shot name and a colon (`^[A-Za-z0-9][A-Za-z0-9_-]*:\s`), not prose.
+fn caption_has_prefix(caption: &str) -> bool {
+    let mut chars = caption.chars();
+    if !chars.next().is_some_and(|c| c.is_ascii_alphanumeric()) {
+        return false;
+    }
+    let mut rest = chars.skip_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-');
+    rest.next() == Some(':') && rest.next().is_some_and(char::is_whitespace)
+}
+
+/// The digest of a panel (`canvas` or `view3d`) in the answer of a shot step.
+fn panel_digest<'a>(answer: &'a Value, panel: &str) -> Option<&'a str> {
+    answer.pointer(&format!("/panels/{panel}/digest")).and_then(Value::as_str)
+}
+
+/// Whether a panel's picture changed from the previous shot's: None when either shot has no digest of it.
+fn panel_changed(prev: &Value, cur: &Value, panel: &str) -> Option<bool> {
+    Some(panel_digest(prev, panel)? != panel_digest(cur, panel)?)
+}
+
+/// The problems of the pictures of a section with `"rules": 29`, each `<shot name>: ...`. `answers` holds the
+/// answer of each step of `steps` (null for a step that was not replayed); `shots` and `baseline` are as for
+/// `shot_breaks`. Rule a (the panel looked at changed), b (a 3D see lands on something drawn), c (no kept pointer),
+/// d (the level tab is the plan's level), e (no shot name in a caption), f (no question left on the shot).
+fn picture_breaks(steps: &[Value], baseline: &Snapshot, shots: &[(usize, Snapshot)], answers: &[Value]) -> Vec<String> {
+    let mut out = Vec::new();
+    let null = Value::Null;
+    let answer = |i: usize| answers.get(i).unwrap_or(&null);
+    let (mut prev, mut prev_shot, mut from) = (baseline, None::<usize>, 0);
+    for (si, snap) in shots {
+        let step = &steps[*si];
+        let name = text_of(step, "shot");
+        let between = &steps[from.min(*si)..*si];
+        let sees: Vec<(usize, &Value)> =
+            between.iter().enumerate().filter(|(_, s)| s.get("see").is_some()).map(|(k, s)| (from.min(*si) + k, s)).collect();
+        let is_plan = |s: &Value| s.get("in").and_then(Value::as_str) == Some("plan");
+        // Rule a: what the reader is told to look at must look different.
+        let same = step.get("same") == Some(&Value::Bool(true));
+        if let (Some(before), false) = (prev_shot, same) {
+            let changed = changes_between(prev, snap);
+            let (now, was) = (answer(*si), answer(before));
+            let mut report = |what: String| out.push(format!("{name}: looks the same as the shot before although {what}"));
+            if !changed.placed.is_empty() {
+                for (_, s) in &sees {
+                    let target = s["see"].as_str().unwrap_or_default();
+                    if !target.split('/').any(|part| changed.placed.iter().any(|id| id == part)) {
+                        continue;
+                    }
+                    let panel = if is_plan(s) { "canvas" } else { "view3d" };
+                    if panel_changed(was, now, panel) == Some(false) {
+                        report(format!("the see of {target} looks at the {panel}, which is unchanged"));
+                    }
+                }
+            }
+            if !changed.layout.is_empty() && panel_changed(was, now, "canvas") == Some(false) {
+                report(format!("the view or sheet {} changed and the canvas is unchanged", changed.layout.join(", ")));
+            }
+            if changed.placed.is_empty()
+                && changed.layout.is_empty()
+                && changed.soft
+                && panel_changed(was, now, "canvas") == Some(false)
+                && panel_changed(was, now, "view3d") != Some(true)
+            {
+                report("a setting changed and neither the canvas nor the 3D view is".to_owned());
+            }
+        }
+        // Rule b: a 3D see lands on something that is drawn.
+        for (k, s) in sees.iter().filter(|(_, s)| !is_plan(s)) {
+            let reply = answer(*k);
+            let rgb = |key: &str| reply.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).collect::<Vec<_>>());
+            let (Some(pixel), Some(behind)) = (rgb("pixel"), rgb("behind")) else { continue };
+            let target = s["see"].as_str().unwrap_or_default();
+            if pixel.iter().max().is_some_and(|m| *m <= 40) {
+                out.push(format!("{name}: the see of {target} lands on a black pixel {pixel:?}"));
+            } else if !pixel.iter().zip(&behind).any(|(p, b)| p.abs_diff(*b) > 8) {
+                out.push(format!("{name}: the see of {target} is not drawn: the pixel {pixel:?} is what lies behind it {behind:?}"));
+            }
+        }
+        // Rule c.
+        if step.get("keepPointer") == Some(&Value::Bool(true)) {
+            out.push(format!("{name}: a shot may not keep the pointer; the pointer is taken off the picture"));
+        }
+        // Rule d.
+        if !snap.level_tab.is_null() && snap.level_tab != snap.plan_level {
+            out.push(format!("{name}: the level tab is {} and the plan shows level {}", snap.level_tab, snap.plan_level));
+        }
+        // Rule e.
+        if caption_has_prefix(text_of(step, "caption")) {
+            out.push(format!("{name}: the caption starts with a prefix (a name and a colon); write prose"));
+        }
+        // Rule f.
+        let asked = &answer(*si)["prompt"];
+        if !asked.is_null() && step.get("prompt") != Some(&Value::Bool(true)) {
+            out.push(format!("{name}: a command prompt {asked} is open in the picture; finish it, or say \"prompt\": true on the shot"));
+        }
+        (prev, prev_shot, from) = (snap, Some(*si), *si + 1);
+    }
+    out
+}
+
 /// Rule c: why the label step `i` with answer `result` needs an `in`, or None.
 fn twin_label_break(i: usize, step: &Value, result: &Value) -> Option<String> {
     if step.get("label").is_none() || step.get("in").is_some() {
@@ -515,6 +641,10 @@ fn twin_label_break(i: usize, step: &Value, result: &Value) -> Option<String> {
 /// Replays `section`; the breaks: a step the app refused, or an expectation that does not hold.
 /// With `out`, renders and writes the shots and `result.json` there.
 fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
+    // The rules that look at the picture need pixels: render into a temporary folder when none is asked for.
+    let pictures = section.get("rules").and_then(Value::as_u64) == Some(PICTURE_RULES);
+    let temp = (pictures && out.is_none()).then(|| temp_dir::TempDir::new("guide-pictures"));
+    let out = out.or(temp.as_deref());
     let empty = Vec::new();
     let steps = section.get("steps").and_then(Value::as_array).unwrap_or(&empty);
     // What the runner replays, each with its index in the section; a shot only when rendering.
@@ -525,8 +655,8 @@ fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
     let snap_pair = |sent: &mut Vec<(Option<usize>, Value)>, snaps: &mut Vec<(usize, Option<usize>)>, shot: Option<usize>| {
         let flags: serde_json::Map<String, Value> = INSPECT_FLAGS.iter().map(|f| ((*f).to_owned(), json!(true))).collect();
         snaps.push((sent.len(), shot));
-        sent.push((None, json!({"run": "arch.inspect", "params": flags})));
-        sent.push((None, json!({"inspect": true})));
+        sent.push((None, json!({"run": "arch.inspect", "params": flags, "quiet": true})));
+        sent.push((None, json!({"inspect": true, "quiet": true})));
     };
     let last_setup = steps.iter().rposition(|s| s.get("setup") == Some(&Value::Bool(true)));
     if last_setup.is_none() {
@@ -620,6 +750,15 @@ fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
         }
     }
     breaks.extend(shot_breaks(steps, &baseline, &shots));
+    if pictures {
+        let mut answers = vec![Value::Null; steps.len()];
+        for ((i, _), res) in sent.iter().zip(&results) {
+            if let Some(slot) = i.and_then(|i| answers.get_mut(i)) {
+                *slot = res["reply"].clone();
+            }
+        }
+        breaks.extend(picture_breaks(steps, &baseline, &shots, &answers));
+    }
     for (i, target) in expects {
         let Some(res) = target.and_then(|t| results.get(t)) else {
             continue;
@@ -758,6 +897,118 @@ fn one_wall() -> Snapshot {
 
 fn two_walls() -> Snapshot {
     snap(json!({"walls": [{"id": "w0", "length": 8.0}, {"id": "w1", "length": 5.0}]}), Value::Null)
+}
+
+/// What a shot step answers: the digests of the canvas and the 3D view, and the open prompt (null for none).
+fn shot_answer(canvas: &str, view3d: &str, prompt: Value) -> Value {
+    json!({"prompt": prompt, "panels": {"canvas": {"digest": canvas}, "view3d": {"digest": view3d}}})
+}
+
+/// The problems of the picture rules for `steps`, whose shots are the steps at `shots` with their snapshots.
+fn picture_problems(steps: &[Value], shots: Vec<(usize, Snapshot)>, answers: &[Value]) -> Vec<String> {
+    picture_breaks(steps, &one_wall(), &shots, answers)
+}
+
+/// A 3D see answer: the pixel the pick lands on and the pixel behind it.
+fn see_answer(pixel: [u8; 3], behind: [u8; 3]) -> Value {
+    json!({"visible": true, "pixel": pixel, "behind": behind})
+}
+
+#[test]
+fn picture_rules_report_each_fault() {
+    let has = |problems: &[String], word: &str| problems.iter().any(|p| p.contains(word) && p.starts_with("b: "));
+    // Rule a: a changed wall seen in 3D needs another 3D picture; in the plan, another canvas.
+    let steps =
+        vec![json!({"shot": "a", "caption": "The first picture."}), json!({"see": "w1"}), json!({"shot": "b", "caption": "The second picture."})];
+    let shots = || vec![(0, one_wall()), (2, two_walls())];
+    let answers = |view3d: &str, canvas: &str| {
+        vec![shot_answer("c1", "v1", Value::Null), see_answer([120, 90, 60], [200, 200, 200]), shot_answer(canvas, view3d, Value::Null)]
+    };
+    assert!(has(&picture_problems(&steps, shots(), &answers("v1", "c2")), "looks the same"));
+    assert_eq!(picture_problems(&steps, shots(), &answers("v2", "c1")), Vec::<String>::new());
+    let mut plan_steps = steps.clone();
+    plan_steps[1] = json!({"see": "w1", "in": "plan"});
+    assert!(has(&picture_problems(&plan_steps, shots(), &answers("v2", "c1")), "looks the same"));
+    assert_eq!(picture_problems(&plan_steps, shots(), &answers("v1", "c2")), Vec::<String>::new());
+    // The shot that says nothing visible changes is exempt; the first shot is compared with nothing.
+    let mut same_steps = steps.clone();
+    same_steps[2]["same"] = json!(true);
+    assert_eq!(picture_problems(&same_steps, shots(), &answers("v1", "c1")), Vec::<String>::new());
+    // A change to a view needs another canvas.
+    let layout = |digest: &str| {
+        let views = |name: &str| snap(json!({"views": [{"id": "vw0", "name": name}]}), Value::Null);
+        let steps = vec![json!({"shot": "a", "caption": "The first picture."}), json!({"shot": "b", "caption": "The second picture."})];
+        let answers = vec![shot_answer("c1", "v1", Value::Null), shot_answer(digest, "v2", Value::Null)];
+        picture_breaks(&steps, &views("A"), &[(0, views("A")), (1, views("B"))], &answers)
+    };
+    assert!(has(&layout("c1"), "looks the same"));
+    assert_eq!(layout("c2"), Vec::<String>::new());
+    // A change to a setting needs the canvas or the 3D view to change.
+    let setting = |canvas: &str, view3d: &str| {
+        let cams = |tilt: f64| snap(json!({"cameras": [{"id": "cm0", "tilt": tilt}]}), Value::Null);
+        let steps = vec![json!({"shot": "a", "caption": "The first picture."}), json!({"shot": "b", "caption": "The second picture."})];
+        let answers = vec![shot_answer("c1", "v1", Value::Null), shot_answer(canvas, view3d, Value::Null)];
+        picture_breaks(&steps, &cams(0.0), &[(0, cams(0.0)), (1, cams(1.0))], &answers)
+    };
+    assert!(has(&setting("c1", "v1"), "looks the same"));
+    assert_eq!(setting("c1", "v2"), Vec::<String>::new());
+    assert_eq!(setting("c2", "v1"), Vec::<String>::new());
+    // Rule b: a 3D see on a black pixel or on what lies behind it.
+    let one = |pixel: [u8; 3], behind: [u8; 3]| {
+        let steps = vec![json!({"see": "w0"}), json!({"shot": "b", "caption": "The only picture."})];
+        picture_problems(&steps, vec![(1, one_wall())], &[see_answer(pixel, behind), shot_answer("c1", "v1", Value::Null)])
+    };
+    assert!(has(&one([10, 40, 5], [200, 200, 200]), "black"));
+    assert!(has(&one([100, 100, 100], [104, 100, 95]), "not drawn"));
+    assert_eq!(one([120, 90, 60], [200, 200, 200]), Vec::<String>::new());
+    assert_eq!(one([41, 41, 41], [30, 30, 30]), Vec::<String>::new());
+    // Rules c, e and f on one shot step.
+    let on_step = |extra: Value, caption: &str, prompt: Value| {
+        let mut step = json!({"shot": "b", "caption": caption});
+        for (k, v) in extra.as_object().into_iter().flatten() {
+            step[k] = v.clone();
+        }
+        picture_problems(&[step], vec![(0, one_wall())], &[shot_answer("c1", "v1", prompt)])
+    };
+    let fine = "The first wall, drawn.";
+    assert!(has(&on_step(json!({"keepPointer": true}), fine, Value::Null), "pointer"));
+    assert_eq!(on_step(json!({"keepPointer": false}), fine, Value::Null), Vec::<String>::new());
+    assert!(has(&on_step(json!({}), "wall-placed: The first wall.", Value::Null), "prefix"));
+    assert!(has(&on_step(json!({}), fine, json!("Pick a cabinet kind")), "prompt"));
+    assert_eq!(on_step(json!({"prompt": true}), fine, json!("Pick a cabinet kind")), Vec::<String>::new());
+    // Rule d: the level tab is the plan's level.
+    let tab = |level: u64| {
+        let ui = json!({"popup": null, "workspaceView": {"planLevel": 0, "levelTab": {"text": "L", "level": level}}});
+        let steps = vec![json!({"shot": "b", "caption": fine})];
+        picture_problems(
+            &steps,
+            vec![(0, snapshot_of(&json!({"walls": [{"id": "w0", "length": 8.0}]}), &ui))],
+            &[shot_answer("c1", "v1", Value::Null)],
+        )
+    };
+    assert!(has(&tab(1), "level tab"));
+    assert_eq!(tab(0), Vec::<String>::new());
+}
+
+#[test]
+fn caption_prefix_is_found_only_at_the_start() {
+    for prefixed in ["cabinet-placed: The base cabinet.", "a1: x", "A_b-c:\tText", "w0:\nText"] {
+        assert!(caption_has_prefix(prefixed), "{prefixed}");
+    }
+    for prose in [
+        "The base cabinet: placed against the wall.",
+        "Cabinet placed: yes",
+        "The cabinet:",
+        "cabinet:placed",
+        "_a: x",
+        "-a: x",
+        ": x",
+        "",
+        "Note: this is the 3D view. See also: the plan.",
+    ] {
+        // "Note: ..." is a prefix by the rule; every other prose line is not.
+        assert_eq!(caption_has_prefix(prose), prose.starts_with("Note:"), "{prose}");
+    }
 }
 
 fn shot_steps(before: Vec<Value>) -> Vec<Value> {
