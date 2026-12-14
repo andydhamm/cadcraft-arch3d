@@ -915,18 +915,17 @@ mod tests {
             s.input(Input::Text(text.into())).unwrap();
             assert_eq!(s.current_prompt().unwrap().message, asking, "`{text}` is refused");
         }
-        // The refused answers changed nothing: the next corner still takes the value from before.
-        s.input(Input::Point(Vec2::new(10.0, 0.0))).unwrap();
-        s.input(Input::Keyword("Elevation".into())).unwrap();
-        assert_eq!(s.current_prompt().unwrap().message, asking);
+        // A click is not an answer, so the question is answered with a number; the corner clicked
+        // before the question keeps its own height (decision 12: never clamp, never invent).
         s.input(Input::Text("2".into())).unwrap();
         assert_ne!(s.current_prompt().unwrap().message, asking, "a number answers the question");
+        s.input(Input::Point(Vec2::new(10.0, 0.0))).unwrap();
         s.input(Input::Point(Vec2::new(10.0, 10.0))).unwrap();
         s.input(Input::Enter).unwrap();
         assert!(s.current_prompt().is_none());
         let t = s.doc().unwrap().arch.terrain.as_ref().unwrap();
         let z: Vec<f64> = t.points.iter().map(|p| p.z).collect();
-        assert_eq!(z, vec![0.0, 0.0, 2.0], "the refused answers left the elevation at 0");
+        assert_eq!(z, vec![0.0, 2.0, 2.0], "the corner before the question kept its height");
     }
 
     /// `Undo` removes a corner and nothing else: the elevation answered before it still applies to
@@ -970,7 +969,8 @@ mod tests {
         assert!(s.current_prompt().is_none());
         let t = s.doc().unwrap().arch.terrain.as_ref().unwrap();
         assert!(signed_area(&t.boundary) > 0.0, "the boundary is counter-clockwise");
-        let clicked = [(0.0, 0.0, 0.0), (0.0, 10.0, 0.0), (10.0, 10.0, 1.5), (10.0, 0.0, 1.5)];
+        // The three corners clicked before `Elevation` keep the height they were clicked with.
+        let clicked = [(0.0, 0.0, 0.0), (0.0, 10.0, 0.0), (10.0, 10.0, 0.0), (10.0, 0.0, 1.5)];
         assert_eq!(t.points.len(), clicked.len());
         for (p, (x, y, z)) in t.points.iter().zip(clicked) {
             assert!((p.x - x).abs() < 1e-12 && (p.y - y).abs() < 1e-12 && (p.z - z).abs() < 1e-12);
@@ -1011,5 +1011,76 @@ mod tests {
                 if cmd == "terrain" && msg.contains("at least 3 points")
         ));
         assert!(s.doc().unwrap().arch.terrain.is_none());
+    }
+
+    /// A second `Elevation` answer mid-run applies to the corners clicked after it only: the
+    /// corners already clicked keep their own height, and the ground is neither flat nor clamped.
+    #[test]
+    fn terrain_tool_elevation_changed_mid_run_keeps_the_corners_already_clicked() {
+        let mut s = Session::new();
+        s.start("terrain").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Elevation".into())).unwrap();
+        s.input(Input::Text("2".into())).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Elevation".into())).unwrap();
+        s.input(Input::Text("-1".into())).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 10.0))).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 10.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        let t = s.doc().unwrap().arch.terrain.as_ref().unwrap();
+        assert_eq!(t.boundary.len(), 4);
+        let z: Vec<f64> = t.points.iter().map(|p| p.z).collect();
+        assert_eq!(z, vec![0.0, 2.0, -1.0, -1.0]);
+        let tin = cadcraft_arch::terrain::original_tin(t).unwrap();
+        let range = tin.elevation_range().unwrap();
+        assert!((range.0 + 1.0).abs() < 1e-9);
+        assert!((range.1 - 2.0).abs() < 1e-9);
+        assert!(tin.triangles.len() > 1, "sloped ground is more than one flat plane");
+    }
+
+    /// A refused elevation is not a value: the question stays open, `Enter` leaves it, and the
+    /// corners clicked afterwards still take the value from before the refusals.
+    #[test]
+    fn terrain_tool_a_refused_elevation_is_not_a_value_and_leaves_the_tool_running() {
+        let mut s = Session::new();
+        s.start("terrain").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Elevation".into())).unwrap();
+        let asking = s.current_prompt().unwrap().message;
+        for text in ["up", "", "1e400"] {
+            s.input(Input::Text(text.into())).unwrap();
+            assert_eq!(s.current_prompt().unwrap().message, asking, "`{text}` is refused");
+        }
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_some(), "the tool keeps running");
+        assert!(s.doc().unwrap().arch.terrain.is_none());
+        s.input(Input::Point(Vec2::new(10.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 10.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        let t = s.doc().unwrap().arch.terrain.as_ref().unwrap();
+        assert!(t.points.is_empty(), "every corner is flat, so the elevation path is used");
+        assert!(t.default_elevation.abs() < 1e-12, "the refusals left the elevation at 0");
+    }
+
+    /// An elevation answered before the first corner makes flat ground: the tool runs `terrain`
+    /// with `elevation` and no points, as it did before point elevations.
+    #[test]
+    fn terrain_tool_elevation_answered_before_the_first_corner_makes_flat_ground() {
+        let mut s = Session::new();
+        s.start("terrain").unwrap();
+        s.input(Input::Keyword("Elevation".into())).unwrap();
+        s.input(Input::Text("5".into())).unwrap();
+        for p in [Vec2::new(0.0, 0.0), Vec2::new(20.0, 0.0), Vec2::new(20.0, 15.0), Vec2::new(0.0, 15.0)] {
+            s.input(Input::Point(p)).unwrap();
+        }
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        let t = s.doc().unwrap().arch.terrain.as_ref().unwrap();
+        assert_eq!(t.boundary.len(), 4);
+        assert!(t.points.is_empty());
+        assert!((t.default_elevation - 5.0).abs() < 1e-9);
     }
 }
