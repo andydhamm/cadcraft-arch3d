@@ -1620,7 +1620,7 @@ mod tests {
         assert_eq!(user_items(&ra["steps"][2]), Ok(2), "run a reads both of its copies: {}", ra["steps"][2]);
         assert_eq!(user_items(&rb["steps"][2]), Ok(2), "run b reads both of its copies: {}", rb["steps"][2]);
         assert_eq!(a.entries(), b.entries(), "the same item names on every replay: {:?}", a.entries());
-        assert_eq!(a.entries().len(), 2, "two copies, two files: {:?}", a.entries());
+        assert_eq!(a.entries().len(), 1, "one catalog file holds both of the run's copies: {:?}", a.entries());
         drop((a, b));
     }
 
@@ -1629,13 +1629,14 @@ mod tests {
     fn a_restart_before_any_copy_sees_no_user_items() {
         let lib = UserLibrary::new().expect("a run's folder is made");
         let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library", "params": {}},
             {"restart": true},
             {"run": "library", "params": {}},
         ]});
         let r = run_script_in(&script, None, &lib).expect("run");
         assert_eq!(user_items(&r["steps"][0]), Ok(0), "the run starts with no user items");
         assert_eq!(r["steps"][1]["ok"], true, "the restart runs: {}", r["steps"][1]);
-        assert_eq!(user_items(&r["steps"][1]), Ok(0), "the restart still reads an empty catalog");
+        assert_eq!(user_items(&r["steps"][2]), Ok(0), "the restart still reads an empty catalog");
         assert_eq!(lib.entries(), Vec::<String>::new(), "nothing was written: {:?}", lib.entries());
         drop(lib);
     }
@@ -1706,6 +1707,97 @@ mod tests {
 
         assert_eq!(lib.entries(), Vec::<String>::new());
         drop(lib);
+    }
+
+    /// The spec: the folder is handed to the session the way the app does for
+    /// `CADCRAFT_LIBRARY_USER_DIR`, never published through a process-wide environment variable,
+    /// and gone when the run ends.
+    #[test]
+    fn no_run_of_the_driver_publishes_its_library_folder_in_the_environment() {
+        let key = "CADCRAFT_LIBRARY_USER_DIR";
+        let before = std::env::var_os(key);
+        let item = stock_item();
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": item}},
+            {"run": "library", "params": {}},
+        ]});
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        let r = run_script_in(&script, None, &lib).expect("run");
+        assert_eq!(user_items(&r["steps"][1]), Ok(1), "the copy works: {}", r["steps"][1]);
+        assert_eq!(std::env::var_os(key), before, "the driver never sets or clears {key}");
+        drop(lib);
+        assert!(!path.exists(), "the run's folder is gone when the run ends");
+    }
+
+    /// The folder belongs to the caller of `run_script_in`: a second run handed the same folder
+    /// reads what the first wrote, and only dropping the folder removes it.
+    #[test]
+    fn a_second_run_of_the_same_library_folder_reads_what_the_first_wrote() {
+        let item = stock_item();
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        let copy = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": item}},
+        ]});
+        let read = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library", "params": {}},
+        ]});
+        let first = run_script_in(&copy, None, &lib).expect("run a");
+        assert_eq!(first["steps"][0]["ok"], true, "the first run copies: {}", first["steps"][0]);
+        let second = run_script_in(&read, None, &lib).expect("run b");
+        assert_eq!(user_items(&second["steps"][0]), Ok(1), "the second run reads the first run's item");
+        assert_eq!(lib.path(), path.as_path(), "both runs were handed the caller's folder");
+        drop(lib);
+        assert!(!path.exists(), "the folder goes when the caller drops it");
+    }
+
+    /// `user:<slug>` ids do not depend on the replay, for two different items copied by two runs.
+    #[test]
+    fn two_user_items_keep_their_ids_across_replays() {
+        let first = stock_item_at(0);
+        let second = stock_item_at(1);
+        assert_ne!(first, second, "two stock items are two different items");
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": first}},
+            {"run": "library.copy", "params": {"item": second}},
+            {"run": "library", "params": {}},
+        ]});
+        let mut ids: Vec<Value> = Vec::new();
+        for _ in 0..2 {
+            let lib = UserLibrary::new().expect("a run's folder is made");
+            let r = run_script_in(&script, None, &lib).expect("run");
+            assert_eq!(r["steps"][0]["ok"], true, "the first copy works: {}", r["steps"][0]);
+            assert_eq!(r["steps"][1]["ok"], true, "the second copy works: {}", r["steps"][1]);
+            assert_eq!(user_items(&r["steps"][2]), Ok(2), "the run reads both of its copies: {}", r["steps"][2]);
+            ids.push(json!([r["steps"][0]["reply"]["item"].clone(), r["steps"][1]["reply"]["item"].clone()]));
+            drop(lib);
+        }
+        assert_eq!(ids[0], ids[1], "the same user ids on every replay: {:?}", ids);
+    }
+
+    /// A `library.copy` whose item is the wrong kind of value is refused whatever the kind, and
+    /// writes nothing into the run's folder.
+    #[test]
+    fn a_hostile_copy_item_kind_writes_nothing_into_the_runs_folder() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": []}},
+            {"run": "library.copy", "params": {"item": {}}},
+            {"run": "library.copy", "params": {"item": true}},
+            {"run": "library.copy", "params": {"item": 1.5}},
+            {"run": "library", "params": {}},
+        ]});
+        let r = run_script_in(&script, None, &lib).expect("run");
+        let steps = r["steps"].as_array().expect("every step answers").to_vec();
+        for (i, step) in steps.iter().take(4).enumerate() {
+            assert_eq!(step["ok"], false, "step {i} is refused, not quietly applied: {step}");
+        }
+        assert_eq!(user_items(&steps[4]), Ok(0), "and the catalog is still empty");
+        assert_eq!(lib.entries(), Vec::<String>::new(), "nothing was written: {:?}", lib.entries());
+        drop(lib);
+        assert!(!path.exists(), "the folder is gone when the run ends");
     }
 
     #[test]
