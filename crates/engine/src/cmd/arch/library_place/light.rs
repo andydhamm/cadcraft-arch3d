@@ -108,7 +108,7 @@ mod tests {
             read_only: false,
             redistributable: true,
             of: Some("lightFixture".into()),
-            light: Some(LightSettings { kind: "point".to_string(), lumens: 1234.0, kelvin: 2700.0, cone: None, falloff: None, ies: None }),
+            light: Some(LightSettings { kind: "point".to_string(), lumens: 1234.0, ..Default::default() }),
             ..Default::default()
         }
     }

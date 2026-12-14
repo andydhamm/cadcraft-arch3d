@@ -162,14 +162,12 @@ fn positive(v: f64) -> Option<f64> {
 /// The light settings a built-in light fixture carries in the library.
 fn light_settings(t: &cadcraft_arch::light::FixtureType) -> LightSettings {
     let spot = matches!(t.kind, LightKind::Spot);
-    LightSettings {
-        kind: if spot { "spot".to_string() } else { "point".to_string() },
-        lumens: t.lumens,
-        kelvin: t.kelvin,
-        cone: spot.then_some(t.cone),
-        falloff: spot.then_some(t.falloff),
-        ies: None,
+    let mut settings = LightSettings { kind: if spot { "spot".to_string() } else { "point".to_string() }, lumens: t.lumens, ..Default::default() };
+    if spot {
+        settings.cone = Some(t.cone);
+        settings.falloff = Some(t.falloff);
     }
+    settings
 }
 
 /// Every built-in item: the doors and windows, plants, light fixtures, finishes, cabinets,
