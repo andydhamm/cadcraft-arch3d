@@ -198,7 +198,13 @@ pub fn material_pbr(material: &str) -> ([f32; 3], f32, f32, f32) {
         return ([1.0; 3], 0.0, rough, 1.0);
     }
     let albedo = material_albedo(material);
-    let starts = |names: &[&str]| names.iter().any(|n| m.starts_with(n));
+    let part = opening_part(&m);
+    let starts = |names: &[&str]| names.iter().any(|n| m.starts_with(n) || part.is_some_and(|p| p.starts_with(n)));
+    if let Some(p) = part
+        && p.starts_with("glass")
+    {
+        return (albedo, 0.0, 0.05, OPENING_GLASS_ALPHA);
+    }
     if starts(&["glass"]) {
         return (albedo, 0.0, 0.05, 0.35);
     }
@@ -299,7 +305,29 @@ pub fn material_albedo(material: &str) -> [f32; 3] {
     if let Some(c) = site_or_light_albedo(&m) {
         return c;
     }
-    TABLE.iter().find(|(name, _)| m.starts_with(name)).map_or([0.75, 0.75, 0.75], |(_, c)| *c)
+    if let Some((_, c)) = TABLE.iter().find(|(name, _)| m.starts_with(name)) {
+        return *c;
+    }
+    opening_part(&m).and_then(|p| PART_TABLE.iter().find(|(name, _)| p.starts_with(name))).map_or([0.75, 0.75, 0.75], |(_, c)| *c)
+}
+
+/// Alpha of an opening's glass part (`window-glass`); below 1, so it draws in the glass pipeline.
+const OPENING_GLASS_ALPHA: f32 = 0.75;
+
+/// Albedo of the parts of an opening, matched on the name after its `window-` or `door-` prefix
+/// when the whole name matched no row of the main table.
+const PART_TABLE: [(&str, [f32; 3]); 5] = [
+    ("glass", [0.10, 0.16, 0.22]),
+    ("frame", [0.93, 0.93, 0.91]),
+    ("casing", [0.93, 0.93, 0.91]),
+    // A shade darker than the frame, so the bars show against the sash they sit in.
+    ("grille", [0.86, 0.86, 0.84]),
+    ("sill", [0.93, 0.93, 0.91]),
+];
+
+/// The part of a lower-case opening material name after a leading `window-` or `door-`, if any.
+fn opening_part(m: &str) -> Option<&str> {
+    m.strip_prefix("window-").or_else(|| m.strip_prefix("door-")).filter(|p| !p.is_empty())
 }
 
 /// Phase 9/10 materials (lower case): the terrain, paths by their surface (`path-{kind}-{surface}`,
@@ -884,6 +912,21 @@ mod tests {
             assert_eq!((m, a), (0.0, 1.0), "{name}");
             assert!((0.6..=0.95).contains(&r), "{name} roughness {r}");
         }
+    }
+
+    #[test]
+    fn opening_parts_take_their_part_material() {
+        let names = ["window-glass", "window-frame", "window-grille", "wall"];
+        let albedos = names.map(material_albedo);
+        for i in 0..albedos.len() {
+            for j in i + 1..albedos.len() {
+                assert_ne!(albedos[i], albedos[j], "{} and {} look alike", names[i], names[j]);
+            }
+        }
+        assert!(material_pbr("window-glass").3 < 1.0, "window glass is transparent");
+        assert_eq!(material_pbr("window-frame").3, 1.0);
+        assert_eq!(material_albedo("door-leaf"), [0.50, 0.35, 0.22]);
+        assert_eq!(material_albedo("door-leaf"), material_albedo("door"));
     }
 
     #[test]
