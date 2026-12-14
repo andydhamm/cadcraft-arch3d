@@ -315,8 +315,8 @@ impl Library {
     fn fill_material_specs(&mut self) {
         for r in &mut self.items {
             if r.kind == ItemKind::Material && r.material.is_none() && matches!(r.catalog.as_str(), "sample" | "installed" | "user") {
-                let _class = cadcraft_arch::material_library::class_of_keywords(&r.keywords);
-                r.material = Some(MaterialSpec { texture: Some(r.id.clone()), size: [1.0, 1.0], ..Default::default() });
+                let class = cadcraft_arch::material_library::class_of_keywords(&r.keywords);
+                r.material = Some(MaterialSpec { class: class.to_string(), texture: Some(r.id.clone()), size: [1.0, 1.0], ..Default::default() });
             }
         }
     }

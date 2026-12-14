@@ -8,20 +8,24 @@ pub fn items() -> Vec<ItemRecord> {
     material_library::builtin()
         .into_iter()
         .map(|(id, spec)| {
-            let rest = id.strip_prefix("material:").unwrap_or(&id);
-            let class = rest.split('-').next().unwrap_or("other");
-            let name = rest.split('-').nth(1).unwrap_or("");
-            let folder = class.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default() + &class[1..];
-            ItemRecord {
+            let id_for_name = id.clone();
+            let rest = id_for_name.strip_prefix("material:").unwrap_or(&id_for_name);
+            let class = rest.split('-').next().unwrap_or("other").to_string();
+            let name = rest.split('-').skip(1).collect::<Vec<_>>().join("-");
+            let folder =
+                class.chars().next().map(|c| c.to_uppercase().chain(class[1..].chars()).collect::<String>()).unwrap_or_else(|| class.clone());
+            let mut item = ItemRecord {
                 id,
                 kind: ItemKind::Material,
                 category: "Materials".to_string(),
                 folder,
                 symbol_type: "material".to_string(),
-                keywords: vec![class.to_string(), name.to_string()],
+                keywords: vec![class.clone(), name.clone()],
                 material: Some(spec),
                 ..Default::default()
-            }
+            };
+            item.name = name.replace('-', " ");
+            item
         })
         .collect()
 }
