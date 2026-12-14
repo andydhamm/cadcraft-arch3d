@@ -291,7 +291,7 @@ fn p29_l_electrical_start_is_proved_after_roomdetect() {
         "{folder}: shot electrical-start must follow a roomdetect step"
     );
     assert!(before.iter().all(|step| see_target(step) != Some("r0")), "{folder}: plan.see cannot name a room id, so no plan see may target r0");
-    assert_proof(value, folder, "electrical-start", "w0", Some("plan"));
+    assert_proof(&value, folder, "electrical-start", "w0", Some("plan"));
 }
 
 #[test]
