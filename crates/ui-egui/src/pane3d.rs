@@ -7567,7 +7567,7 @@ mod tests {
         session.execute("camera", &serde_json::json!({ "save": "front", "azimuth": 20, "elevation": 15, "distance": 12 })).expect("save front");
         {
             let doc = session.doc_mut().expect("doc");
-            let cam = doc.arch.camera_by_name_mut("front").expect("front");
+            let cam = doc.arch.cameras.iter_mut().find(|c| c.name == "front").expect("front");
             cam.target = Some([5.0, 4.0, 1.0]);
             cam.fov_deg = Some(70.0);
         }
@@ -7613,6 +7613,6 @@ mod tests {
         assert!(pane.auto_fit());
         assert!(pane.orbit.distance.is_finite(), "distance {:?} over an empty scene", pane.orbit.distance);
         assert!(pane.orbit.distance >= cadcraft_render3d::camera::MIN_DISTANCE);
-        assert!(pane.orbit.target.is_finite(), "{:?}", pane.orbit_target);
+        assert!(pane.orbit_target.is_none_or(|t| t.is_finite()), "{:?}", pane.orbit_target);
     }
 }
