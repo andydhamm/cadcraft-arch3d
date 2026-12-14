@@ -1,4 +1,5 @@
 {
+  "rules": 29,
   "title": "Stairs",
   "summary": "With a second level in setup, draw a straight stair up from the ground floor with the Stair tool: click its start and its direction, press Enter, then read the riser and tread the program worked out.",
   "reference": "Chief Architect X18 Reference Manual: Stairs, Ramps and Landings (CHIEF-REFERENCE.md sections 3 phase 5 and 7.1)",
@@ -11,9 +12,14 @@
     {"key": "Escape", "setup": true},
     {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
     {"run": "level", "params": {"above": 0}, "setup": true},
+    {"run": "level.show", "params": {"level": 1}, "setup": true},
+    {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true, "level": 1}, "setup": true},
     {"run": "arch.inspect", "params": {"levels": true}},
     {"expect": {"at": "/reply/levels", "minLen": 2}},
-    {"shot": "house-two-levels", "caption": "The square house on the ground floor, with a second level above it."},
+    {"label": "Show Level", "say": "Click **Show Level** to go back to the ground floor."},
+    {"keyword": "Level 1", "say": "In the command line, click **Level 1** to show the ground floor."},
+    {"see": "w6", "in": "3d"},
+    {"shot": "house-two-levels", "caption": "The square house in 3D with two storeys: the second level's walls stand on the ground floor's."},
     {"label": "Stair", "say": "In the Stairs and Railings group of the tool set, click **Stair**. The command line now asks for the start of the stair."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "equals": "stair"}},
@@ -25,7 +31,10 @@
     {"run": "arch.inspect", "params": {"stairs": true}},
     {"expect": {"at": "/reply/stairs", "len": 1}},
     {"expect": {"at": "/reply/stairs/0/risers", "min": 10}},
-    {"shot": "stair-numbers", "caption": "The stair is in place; its riser and tread are read from the list."}
+    {"plan": [12, 8], "say": "Click the stair in the plan to select it."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/workspaceView/selection/plan", "contains": "s0"}},
+    {"shot": "stair-properties", "caption": "The stair is selected and the Properties panel shows its numbers: the risers, the tread and the width."}
   ],
   "notes": "The second level is added in setup so that the section is only about the stair. The Stair tool goes up to the next level, so a level above the ground floor must exist."
 }
