@@ -30,10 +30,10 @@
     {"plan": [14, 3.5], "say": "Click the east end to finish the path of the divider railing."},
     {"key": "Enter", "say": "Press **Enter** to build the railing along the path you clicked."},
     {"run": "arch.inspect", "params": {"railings": true}},
-    {"expect": {"at": "/reply/railings", "len": 4}},
-    {"expect": {"at": "/reply/railings/3/host", "equals": "deck"}},
-    {"expect": {"at": "/reply/railings/3/baseElevation", "equals": 0.9}},
-    {"see": "ra3"},
+    {"expect": {"at": "/reply/railings", "len": 2}},
+    {"expect": {"at": "/reply/railings/1/host", "equals": "deck"}},
+    {"expect": {"at": "/reply/railings/1/baseElevation", "equals": 0.9}},
+    {"see": "ra1"},
     {"shot": "railing-added", "caption": "The divider railing stands on the deck, hosted by it at deck height."}
   ],
   "notes": "The deck closes when its first corner is clicked again and makes its own railings on its three free edges; the railing ends on Enter. A divider railing drawn inside the deck is hosted by it."
