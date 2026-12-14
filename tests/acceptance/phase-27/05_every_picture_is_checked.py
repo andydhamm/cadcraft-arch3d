@@ -27,7 +27,8 @@ def named(_, prefix):
 RESHOT = {'01': ['window', 'finished-house'], '06': ['level-one-walls', 'back-to-ground'], '07': ['from-below', 'slab-foundation'],
           '12': ['first-cabinet', 'countertop', 'backsplash'], '14': ['bed-placed', 'bed-and-chair'], '15': ['floor-finish', 'moldings'],
           '17': ['deck-framed'], '18': ['contours'], '21': ['south-elevation', 'section-cut'], '22': ['front-camera', 'camera-reset', 'floor-overview'],
-          '23': ['look', 'done'], '26': ['sheet-made', 'sheet-after'], '28': ['library-tab']}
+          '23': ['look', 'done'], '26': ['sheet-made'], '28': ['library-tab']}
+# Operator 12-14: phase 29 (p29-guide-sections-j) removes 26's 'sheet-after' on purpose: no visible step preceded it.
 LAYOUT = ('21', '26')
 problems = []
 
