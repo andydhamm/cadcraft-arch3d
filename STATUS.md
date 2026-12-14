@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 08:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 08:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 19 of 35 segments merged · 5 of 13 acceptance checks**
 
@@ -39,16 +39,16 @@ Updated 2026-12-14 08:00 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 5 / 13 | 26.6 h so far · expected done Dec 14 18:14–Dec 15 17:01 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 19.6 h so far · expected done Dec 16 05:52–Dec 18 12:02 UTC |
+| 29 | Every picture shows its subject | building | 5 / 13 | 26.8 h so far · expected done Dec 14 18:29–Dec 15 17:16 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 19.9 h so far · expected done Dec 16 06:07–Dec 18 12:17 UTC |
 
 ## Phase 29 segments
 
-19 merged, 13 queued, 1 gate, 1 merging, 1 working
+19 merged, 13 queued, 2 merging, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p29-raster-opening-materials` | Window glass, frame and grille take their own materials in the raster view | gate | claude-sonnet-a |
+| `p29-raster-opening-materials` | Window glass, frame and grille take their own materials in the raster view | merging | claude-sonnet-a |
 | `p29-guide-picture-rules` | Guide test: rules that look at the picture | merging | claude-sonnet-b |
 | `upstream-sync-f4a745033` | merge upstream upstream/main up to f4a745033 (11 commits) | working | claude-sonnet-d |
 
@@ -77,7 +77,7 @@ Updated 2026-12-14 08:00 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | gate | 252 |
+| claude-sonnet-a | sonnet | idle | 253 |
 | claude-sonnet-b | sonnet | gate | 261 |
 | claude-sonnet-c | sonnet | gate | 183 |
 | claude-sonnet-d | sonnet | agent | 201 |
@@ -86,5 +86,5 @@ Updated 2026-12-14 08:00 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | gate | 179 |
 | mai-flash-b | mai-code-1.1-flash | gate | 128 |
 | mai-flash-esc | mai-code-1.1-flash | gate | 207 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1544 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1545 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 980 |
