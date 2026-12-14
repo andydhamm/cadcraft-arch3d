@@ -3,40 +3,13 @@
 use crate::Mesh;
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{Fixture, FixtureKind};
-use cadcraft_geom::Vec3;
+use cadcraft_geom::{Vec2, Vec3};
 
 /// Helper to push a box mesh into `m`.
 fn push_box(m: &mut Mesh, min: Vec3, size: Vec3) {
     let max = Vec3::new(min.x + size.x, min.y + size.y, min.z + size.z);
-    // 8 corners
-    let v0 = min;
-    let v1 = Vec3::new(max.x, min.y, min.z);
-    let v2 = Vec3::new(max.x, max.y, min.z);
-    let v3 = Vec3::new(min.x, max.y, min.z);
-    let v4 = Vec3::new(min.x, min.y, max.z);
-    let v5 = Vec3::new(max.x, min.y, max.z);
-    let v6 = max;
-    let v7 = Vec3::new(min.x, max.y, max.z);
-
-    // 6 faces, 2 triangles each. CCW winding for outward normals.
-    // Bottom (z=min)
-    m.push_tri(v0, v3, v2);
-    m.push_tri(v0, v2, v1);
-    // Top (z=max)
-    m.push_tri(v4, v5, v6);
-    m.push_tri(v4, v6, v7);
-    // Front (y=min)
-    m.push_tri(v0, v1, v5);
-    m.push_tri(v0, v5, v4);
-    // Back (y=max)
-    m.push_tri(v2, v3, v7);
-    m.push_tri(v2, v7, v6);
-    // Left (x=min)
-    m.push_tri(v3, v0, v4);
-    m.push_tri(v3, v4, v7);
-    // Right (x=max)
-    m.push_tri(v1, v2, v6);
-    m.push_tri(v1, v6, v5);
+    let ring = vec![Vec2::new(min.x, min.y), Vec2::new(max.x, min.y), Vec2::new(max.x, max.y), Vec2::new(min.x, max.y)];
+    m.push_prism(&ring, min.z, max.z);
 }
 
 /// Helper to push a cylinder mesh into `m`.
@@ -47,43 +20,14 @@ fn push_cylinder(m: &mut Mesh, center: Vec3, height: f64, radius: f64, segments:
     let z_min = center.z.min(center.z + height);
     let z_max = center.z.max(center.z + height);
 
-    // Top and bottom center vertices
-    let c_bot = Vec3::new(center.x, center.y, z_min);
-    let c_top = Vec3::new(center.x, center.y, z_max);
-
-    let mut bot_verts = Vec::with_capacity(segments);
-    let mut top_verts = Vec::with_capacity(segments);
-
+    let mut ring = Vec::with_capacity(segments);
     for i in 0..segments {
         let angle = (i as f64) * std::f64::consts::TAU / (segments as f64);
         let x = center.x + radius * angle.cos();
         let y = center.y + radius * angle.sin();
-
-        let vb = Vec3::new(x, y, z_min);
-        let vt = Vec3::new(x, y, z_max);
-
-        bot_verts.push(vb);
-        top_verts.push(vt);
+        ring.push(Vec2::new(x, y));
     }
-
-    for i in 0..segments {
-        let next = (i + 1) % segments;
-
-        // Bottom cap
-        m.push_tri(c_bot, bot_verts[next], bot_verts[i]);
-
-        // Top cap
-        m.push_tri(c_top, top_verts[i], top_verts[next]);
-
-        // Side quads (2 triangles)
-        let b0 = bot_verts[i];
-        let b1 = bot_verts[next];
-        let t0 = top_verts[i];
-        let t1 = top_verts[next];
-
-        m.push_tri(b0, b1, t1);
-        m.push_tri(b0, t1, t0);
-    }
+    m.push_prism(&ring, z_min, z_max);
 }
 
 /// Mesh for a mechanical or electrical fixture. Returns `None` for kinds not implemented here.
@@ -115,21 +59,20 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
         FixtureKind::WaterHeaterTankless => {
             // Wall box
             push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
-            // Two pipe stubs below, inside the box
+            // Two pipe stubs below, inside the box (going up from bottom to stay inside)
             let pipe_r = 0.02;
             let pipe_h = 0.1;
             let pipe_x = w * 0.25;
-            // Start at z to be inside (going down)
-            push_cylinder(&mut m, Vec3::new(-pipe_x, 0.0, z), -pipe_h, pipe_r, 8);
-            push_cylinder(&mut m, Vec3::new(pipe_x, 0.0, z), -pipe_h, pipe_r, 8);
+            push_cylinder(&mut m, Vec3::new(-pipe_x, 0.0, z), pipe_h, pipe_r, 8);
+            push_cylinder(&mut m, Vec3::new(pipe_x, 0.0, z), pipe_h, pipe_r, 8);
         }
         FixtureKind::Furnace | FixtureKind::AirHandler => {
             // Cabinet box
             push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
-            // Recessed front panel (slab 5mm proud of front face)
+            // Recessed front panel (slab 5mm inside front face to stay within bounds)
             let front_z = z + h * 0.1;
             let front_h = h * 0.8;
-            let front_y = d / 2.0;
+            let front_y = d / 2.0 - 0.005;
             push_box(&mut m, Vec3::new(-w / 2.0 + 0.02, front_y, front_z), Vec3::new(w - 0.04, 0.005, front_h));
             // Flue/duct collar on top inside the box
             let collar_r = 0.05;
@@ -155,12 +98,12 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
         }
         FixtureKind::WaterSoftener => {
             // Narrow tank cylinder
-            let tank_r = w * 0.2;
+            let tank_r = w * 0.25;
             let tank_h = h;
             let tank_x = -w * 0.25;
             push_cylinder(&mut m, Vec3::new(tank_x, 0.0, z), tank_h, tank_r, 16);
             // Brine box beside it
-            let box_w = w * 0.4;
+            let box_w = w * 0.5;
             let box_d = d * 0.8;
             let box_h = h * 0.6;
             let box_x = w * 0.25;
@@ -179,8 +122,8 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
         FixtureKind::ElectricalPanel => {
             // Shallow box
             push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
-            // Door slab 3mm proud
-            let door_y = d / 2.0;
+            // Door slab 3mm inside front face to stay within bounds
+            let door_y = d / 2.0 - 0.003;
             push_box(&mut m, Vec3::new(-w / 2.0 + 0.01, door_y, z + 0.01), Vec3::new(w - 0.02, 0.003, h - 0.02));
         }
         _ => return None,
