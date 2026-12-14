@@ -16,7 +16,7 @@ pub fn items() -> Vec<ItemRecord> {
                 class.chars().next().map(|c| c.to_uppercase().chain(class[1..].chars()).collect::<String>()).unwrap_or_else(|| class.clone());
             let mut item = ItemRecord {
                 id,
-                name: name.replace('-', " "),
+                name: spec.name.clone(),
                 category: "Materials".to_string(),
                 folder,
                 kind: ItemKind::Material,
