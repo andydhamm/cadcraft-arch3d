@@ -10,6 +10,16 @@ fn linear_depth(d: f32, near: f32, far: f32) -> f32 {
     return near / k;
 }
 
+// The stored depth of a distance z (m) along the map's forward axis: the inverse of linear_depth,
+// clamped to 0..1 (a distance nearer than the near plane is 0, beyond the far plane 1) so it can
+// be the reference of a comparison sampler.
+fn depth_from_linear(z: f32, near: f32, far: f32) -> f32 {
+    if (z <= near) {
+        return 0.0;
+    }
+    return clamp(far / (far - near) * (1.0 - near / z), 0.0, 1.0);
+}
+
 // Cube face of the direction v (from the light to the point): 0 +X, 1 -X, 2 +Y, 3 -Y, 4 +Z, 5 -Z.
 fn cube_face_of(v: vec3<f32>) -> u32 {
     let a = abs(v);

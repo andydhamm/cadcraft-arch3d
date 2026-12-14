@@ -105,7 +105,9 @@ impl Interactive for LookM {
                 p
             }
             LookState::Exposure => {
-                let mut p = Prompt::new("EV100 (-10..24):", Accept::TEXT);
+                let mut p =
+                    Prompt::new("Exposure EV100, higher is darker (sun 15, overcast 12, dusk 5, interior 7) or [Auto] <current>:", Accept::TEXT);
+                p.keywords = vec!["Auto".into()];
                 p
             }
             LookState::ToneMap => {
@@ -177,6 +179,11 @@ impl Interactive for LookM {
         match i {
             Input::Enter => Ok(Step::Done),
             Input::Keyword(k) => {
+                if matches!(self.state, LookState::Exposure) && k.eq_ignore_ascii_case("Auto") {
+                    let params = json!({"exposure": "auto"});
+                    self.state = LookState::Main;
+                    return s.execute("look", &params).map(|_| Step::Continue);
+                }
                 let result = match self.state {
                     LookState::Main => {
                         self.state = match k.as_str() {
@@ -256,13 +263,20 @@ impl Interactive for LookM {
             Input::Text(t) => {
                 let result = match self.state {
                     LookState::Exposure => {
-                        let ev: f64 = match t.trim().parse() {
-                            Ok(v) => v,
-                            Err(_) => return Ok(Step::Continue),
-                        };
-                        let params = json!({"exposure": {"ev100": ev}});
-                        self.state = LookState::Main;
-                        s.execute("look", &params)
+                        let trimmed = t.trim();
+                        if trimmed.eq_ignore_ascii_case("auto") {
+                            let params = json!({"exposure": "auto"});
+                            self.state = LookState::Main;
+                            s.execute("look", &params)
+                        } else {
+                            let ev: f64 = match trimmed.parse() {
+                                Ok(v) => v,
+                                Err(_) => return Ok(Step::Continue),
+                            };
+                            let params = json!({"exposure": {"ev100": ev}});
+                            self.state = LookState::Main;
+                            s.execute("look", &params)
+                        }
                     }
                     LookState::NearClip => {
                         let t = t.trim();
@@ -1398,6 +1412,40 @@ mod tests {
 
         // The look should be preserved
         assert_eq!(s.doc().unwrap().arch.look.technique, Technique::Path);
+        assert_eq!(s.doc().unwrap().arch.look.tone_map, ToneMap::Hable);
+    }
+
+    #[test]
+    fn look_tool_exposure_offers_auto() {
+        let mut s = Session::new();
+        s.start("look").unwrap();
+        assert!(s.current_prompt().unwrap().keywords.contains(&"Exposure".to_string()));
+
+        s.input(Input::Keyword("Exposure".to_string())).unwrap();
+        let prompt = s.current_prompt().unwrap();
+        assert!(prompt.message.contains("Auto"));
+        assert!(prompt.keywords.contains(&"Auto".to_string()));
+
+        s.input(Input::Keyword("Auto".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.exposure, ExposureSetting::Auto);
+
+        s.input(Input::Keyword("Exposure".to_string())).unwrap();
+        s.input(Input::Text("7.0".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.exposure, ExposureSetting::Manual { ev100: 7.0 });
+    }
+
+    #[test]
+    fn look_without_keys_reports_the_look() {
+        let mut s = Session::new();
+        let doc = s.doc_mut().unwrap();
+        doc.arch.look.exposure = ExposureSetting::Manual { ev100: 3.0 };
+        doc.arch.look.tone_map = ToneMap::Hable;
+        doc.touch_arch();
+
+        let before = describe_look(&global_look(&s.doc().unwrap().arch));
+        let got = s.execute("look", &json!({})).unwrap();
+        assert_eq!(got["look"], before);
+        assert_eq!(s.doc().unwrap().arch.look.exposure, ExposureSetting::Manual { ev100: 3.0 });
         assert_eq!(s.doc().unwrap().arch.look.tone_map, ToneMap::Hable);
     }
 
