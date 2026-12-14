@@ -314,5 +314,73 @@ class PackageManifest(unittest.TestCase):
         self.assertNotIn("| Other |", read(root))
 
 
+class SpliceWithoutAHeading(unittest.TestCase):
+    """The insert rule must not leave the file moving when there is no heading after it."""
+
+    def test_a_file_with_no_following_heading_is_rewritten_idempotently(self):
+        root = bare_tree("# Attribution\n\nrows\n")
+        self.assertEqual(run(root)[0], 0)
+        first = read(root)
+        self.assertTrue(first.startswith("# Attribution\n\nrows\n\n"), first)
+        self.assertEqual(first.count(A.HEADING), 1)
+        self.assertEqual(run(root)[0], 0)
+        self.assertEqual(read(root), first)
+        self.assertEqual(run(root, "--check")[0], 0)
+
+
+class NonFiniteNumbers(unittest.TestCase):
+    """``json`` reads NaN and Infinity, so a catalog can carry them."""
+
+    CATALOG = (
+        '{"version":1,"items":[{"id":"nan-licence","source":"Dodecagon x",'
+        '"licence":NaN,"size":[Infinity,-Infinity,1e400]}]}'
+    )
+
+    def tree(self):
+        root = tempfile.mkdtemp()
+        d = os.path.join(root, "assets", "library", "sample")
+        os.makedirs(d)
+        with open(os.path.join(d, "catalog.json"), "w") as f:
+            f.write(self.CATALOG)
+        with open(os.path.join(root, "ATTRIBUTION.md"), "w") as f:
+            f.write(HEAD + TAIL)
+        return root
+
+    def test_the_table_counts_them_and_the_rewrite_is_stable(self):
+        root = self.tree()
+        self.assertEqual(run(root)[0], 0)
+        first = read(root)
+        rows = {r.split("|")[1].strip(): r for r in first.splitlines() if r.startswith("|")}
+        self.assertEqual(rows[A.MODELS].split("|")[3].strip(), "1")
+        self.assertEqual(run(root)[0], 0)
+        self.assertEqual(read(root), first)
+
+    def test_check_refuses_a_nan_licence_and_names_the_item(self):
+        root = self.tree()
+        run(root)
+        code, out = run(root, "--check")
+        self.assertEqual(code, 1, out)
+        self.assertIn("nan-licence", out)
+        self.assertIn("licence", out)
+
+
+class CatalogThatIsNotAnObject(unittest.TestCase):
+    def test_valid_json_that_is_not_an_object_counts_nothing(self):
+        root = tempfile.mkdtemp()
+        d = os.path.join(root, "assets", "library", "sample")
+        os.makedirs(d)
+        with open(os.path.join(d, "catalog.json"), "w") as f:
+            f.write("[1, 2, 3]")
+        with open(os.path.join(root, "ATTRIBUTION.md"), "w") as f:
+            f.write(HEAD + TAIL)
+        self.assertEqual(run(root)[0], 0)
+        text = read(root)
+        for name in A.ROWS:
+            self.assertIn(f"| {name} |", text)
+            self.assertIn("| 0 | not built yet |", text)
+        self.assertNotIn("| Other |", text)
+        self.assertEqual(run(root, "--check")[0], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

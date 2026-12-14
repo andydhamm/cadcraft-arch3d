@@ -145,7 +145,9 @@ def splice(text, section):
         return text[: nxt.start()] + section + "\n" + text[nxt.start():]
     if text and not text.endswith("\n"):
         text += "\n"
-    return text + ("\n" if text else "") + section
+    if text and not text.endswith("\n\n"):
+        text += "\n"
+    return text + section
 
 
 def tracked_paths(root):
