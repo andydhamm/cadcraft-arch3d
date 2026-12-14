@@ -2726,8 +2726,11 @@ mod tests {
     fn classify_fan_ignores_walls_on_other_levels() {
         let mut model = cadcraft_doc::ArchModel::default();
         two_levels(&mut model);
+        // Eight directions inside one half turn: a pair 180 deg apart would be
+        // collinear with this wall (a butt), not an end-to-end neighbour, and the
+        // fan count would not be the eight ends the test is about.
         for i in 0..8 {
-            let angle = (i as f64) * (std::f64::consts::PI / 4.0);
+            let angle = (i as f64) * (std::f64::consts::PI / 10.0);
             let far = Vec2::new(10.0 * angle.cos(), 10.0 * angle.sin());
             wall(&mut model, i, Vec2::new(0.0, 0.0), far, 1.0);
         }
@@ -2787,5 +2790,103 @@ mod tests {
 
         model.walls[1].base_level = 8;
         assert!(!share_level(&model, &model.walls[0], &model.walls[1]));
+    }
+
+    #[test]
+    fn a_wall_on_another_level_does_not_stop_a_mitre() {
+        let mut model = cadcraft_doc::ArchModel::default();
+        two_levels(&mut model);
+        wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 1.0);
+        wall(&mut model, 1, Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0), 1.0);
+        model.walls[1].base_level = 1;
+
+        let shapes = solve_joins(&model);
+        assert_eq!(shapes.len(), 2);
+        for s in &shapes {
+            assert!(s.joins.is_empty(), "wall {:?} joined across levels: {:?}", s.id, s.joins);
+            // Both keep their own 10 x 1 rectangle: nothing was trimmed.
+            assert!((polygon_area(&s.polygon) - 10.0).abs() < 1e-9, "wall {:?} area {}", s.id, polygon_area(&s.polygon));
+            assert!(s.polygon.iter().all(|p| p.is_finite()), "wall {:?} ring not finite", s.id);
+        }
+    }
+
+    #[test]
+    fn stretch_wall_leaves_a_coincident_wall_on_another_level_alone() {
+        let mut model = cadcraft_doc::ArchModel::default();
+        two_levels(&mut model);
+        make_wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0));
+        make_wall(&mut model, 1, Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0));
+        model.walls[1].base_level = 1;
+
+        let ids = stretch_wall(&mut model, ArchId(0), End::Start, Vec2::new(-2.0, 0.0)).unwrap();
+        assert_eq!(ids, vec![ArchId(0)]);
+        assert_eq!(model.walls[0].start, Vec2::new(-2.0, 0.0));
+        assert_eq!(model.walls[1].start, Vec2::new(0.0, 0.0));
+        assert_eq!(model.walls[1].end, Vec2::new(10.0, 0.0));
+    }
+
+    #[test]
+    fn a_zero_length_wall_at_another_levels_point_is_never_a_neighbour() {
+        let mut model = cadcraft_doc::ArchModel::default();
+        two_levels(&mut model);
+        wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 1.0);
+        wall(&mut model, 1, Vec2::new(10.0, 0.0), Vec2::new(10.0, 0.0), 1.0);
+        model.walls[1].base_level = 1;
+
+        let g = WallGraph::build(&model);
+        assert!(classify(&model, &g, ArchId(0), End::End).is_empty());
+        assert!(g.neighbours(ArchId(0), End::End).is_empty());
+
+        // The zero-length wall is dropped from the graph whatever its level, so its
+        // end keeps its own corners on both levels.
+        model.walls[1].base_level = 0;
+        let g = WallGraph::build(&model);
+        assert!(classify(&model, &g, ArchId(0), End::End).is_empty());
+        let shapes = solve_joins(&model);
+        assert_eq!(shapes.len(), 1);
+        assert!(shapes[0].joins.is_empty(), "{:?}", shapes[0].joins);
+    }
+
+    #[test]
+    fn coincident_squares_on_two_levels_each_keep_their_own_joins_and_area() {
+        let mut model = cadcraft_doc::ArchModel::default();
+        two_levels(&mut model);
+        square_on(&mut model, 0, 0);
+        let alone = solve_joins(&model);
+        assert_eq!(alone.len(), 4);
+
+        square_on(&mut model, 4, 1);
+        let both = solve_joins(&model);
+        assert_eq!(both.len(), 8);
+
+        for i in 0..4usize {
+            assert_eq!(joins_of(&both, i as u32), joins_of(&alone, i as u32), "level 0 wall {i}");
+            assert_eq!(joins_of(&both, (i + 4) as u32), joins_of(&alone, i as u32), "level 1 wall {}", i + 4);
+            let l_count = joins_of(&both, (i + 4) as u32).iter().filter(|j| matches!(j, Join::L(_))).count();
+            assert_eq!(l_count, 2, "level 1 wall {} should mitre at both ends", i + 4);
+            let area = polygon_area(&both[i + 4].polygon);
+            assert!(
+                (area - polygon_area(&alone[i].polygon)).abs() < 1e-9,
+                "level 1 wall {} area {} vs {}",
+                i + 4,
+                area,
+                polygon_area(&alone[i].polygon)
+            );
+        }
+    }
+
+    #[test]
+    fn walls_whose_levels_are_not_listed_need_a_shared_base_level() {
+        let mut model = cadcraft_doc::ArchModel::default();
+        wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 1.0);
+        wall(&mut model, 1, Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0), 1.0);
+        model.walls[1].base_level = 5;
+
+        let shapes = solve_joins(&model);
+        assert_eq!(shapes.len(), 2);
+        assert!(shapes[0].joins.is_empty(), "{:?}", shapes[0].joins);
+        assert!(shapes[1].joins.is_empty(), "{:?}", shapes[1].joins);
+        assert!((polygon_area(&shapes[0].polygon) - 10.0).abs() < 1e-9);
+        assert!((polygon_area(&shapes[1].polygon) - 10.0).abs() < 1e-9);
     }
 }
