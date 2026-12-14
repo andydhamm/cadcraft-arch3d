@@ -1,13 +1,14 @@
 //! Cabinets and fixtures in the plan (phase 13): each symbol on its layer, tagged with the item's
 //! handle so the plan picks and selects it.
 
-use cadcraft_arch::casework::{cabinet_layer, fixture_layer, fixture_symbol};
+use cadcraft_arch::casework::{cabinet_layer, fixture_layer};
+use cadcraft_arch::casework_symbol::{fixture_label, fixture_symbol};
 use cadcraft_color::Color;
 use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{backsplash_handle, cabinet_handle, fixture_handle};
 
 use crate::DisplayList;
-use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency};
+use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency, push_text};
 
 fn ink_for(d: &Drawing, layer: &str) -> crate::Ink {
     crate::ink(Color::ByLayer, d.layer(layer).map(|l| l.color).unwrap_or(Color::Index(7)), Color::Index(7))
@@ -50,6 +51,8 @@ pub(crate) fn push_casework(d: &Drawing, list: &mut DisplayList, plotting: bool)
             );
         }
     }
+    d.ensure_layer("M-EQPM");
+    d.ensure_layer("E-POWR-PANL");
     for f in &d.arch.fixtures {
         if !on_shown_level(d, f.level) {
             continue;
@@ -64,6 +67,9 @@ pub(crate) fn push_casework(d: &Drawing, list: &mut DisplayList, plotting: bool)
             if sym.len() >= 2 {
                 push_polyline_with_transparency(list, fixture_handle(f.id), &ink, &sym, transparency);
             }
+        }
+        if let Some(label) = fixture_label(f) {
+            push_text(list, fixture_handle(f.id), &ink, f.position, &label, 0.12, transparency);
         }
     }
     push_backsplashes(d, list, plotting);
@@ -202,6 +208,19 @@ mod tests {
         let mut list2 = DisplayList::default();
         push_casework(&d2, &mut list2, false);
         assert!(list2.prims.iter().filter(|p| p.handle == backsplash_handle(bsid)).count() == 0);
+    }
+
+    #[test]
+    fn mechanical_fixtures_draw_on_m_eqpm() {
+        use cadcraft_doc::arch::FixtureKind;
+        let mut d = Drawing::default();
+        d.ensure_layer("M-EQPM");
+        let f = fixture_defaults(FixtureKind::WaterHeater);
+        let fid = d.arch.push_fixture(f);
+        let mut list = DisplayList::default();
+        push_casework(&d, &mut list, false);
+        let on_m_eqpm = list.prims.iter().filter(|p| p.handle == fixture_handle(fid)).count();
+        assert!(on_m_eqpm > 0, "water heater should draw on M-EQPM");
     }
 
     #[test]
