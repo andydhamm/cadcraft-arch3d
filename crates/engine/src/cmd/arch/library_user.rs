@@ -722,10 +722,11 @@ mod tests {
         // Out of range, and a key that is not one of the settings'.
         let material_id = first_with_settings(&s, "material");
         let m = copy_of(&mut s, &material_id);
+        let m_before = copy_json(&s, &m);
         assert!(s.execute("library.edit", &json!({"item": m, "material": {"roughness": 2.0}})).is_err());
         assert!(s.execute("library.edit", &json!({"item": m, "material": {"colour": "red"}})).is_err());
         assert!(s.execute("library.edit", &json!({"item": m, "material": {"nonsense": 1}})).is_err());
-        assert_eq!(copy_json(&s, &m), before["of"].is_null().then(|| before.clone()).unwrap_or(before), "a refusal changes nothing");
+        assert_eq!(copy_json(&s, &m), m_before, "a refusal changes nothing");
         assert_eq!(copy_json(&s, &id), before, "a refusal changes nothing");
     }
 
