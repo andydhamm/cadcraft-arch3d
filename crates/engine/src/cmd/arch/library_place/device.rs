@@ -179,7 +179,12 @@ mod tests {
             name: "Combo copy".to_string(),
             catalog: "user".to_string(),
             kind: ItemKind::Group,
-            device: Some(DeviceSettings { style: "decorator".to_string(), gangs: 2, ports: vec!["data".to_string(), "coax".to_string()] }),
+            device: Some(DeviceSettings {
+                style: "decorator".to_string(),
+                gangs: 2,
+                ports: vec!["data".to_string(), "coax".to_string()],
+                ..Default::default()
+            }),
             ..Default::default()
         };
         let file =
