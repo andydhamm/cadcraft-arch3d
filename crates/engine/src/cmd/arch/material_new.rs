@@ -116,6 +116,7 @@ fn extension_of(head: &[u8]) -> &'static str {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn read_texture_file(path: &str) -> Result<(Vec<u8>, &'static str)> {
+    crate::file_access::check_read(path).map_err(|e| bad(CMD, e))?;
     let bytes = crate::capped_read::read_capped(std::path::Path::new(path), MAX_TEXTURE_BYTES)
         .map_err(|e| bad(CMD, format!("cannot read texture `{path}` (at most 16 MiB): {e}")))?;
     let io = crate::library::library_io().ok_or_else(|| bad(CMD, crate::library::NO_READERS))?;
