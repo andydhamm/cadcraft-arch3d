@@ -5494,7 +5494,7 @@ mod tests {
         session.execute("camera", &serde_json::json!({ "use": "front" })).expect("front shown");
         let mut pane = Pane3d::new();
         sync_to(&mut pane, &session);
-        assert_eq!(pane.loaded_camera.as_ref().and_then(|c| c.name.as_str()), Some("front"), "the camera shown before the overview");
+        assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("front"), "the camera shown before the overview");
         click_floor_overview(&mut pane, &mut session);
         assert_eq!(pane.before_overview.as_ref().and_then(|(n, _)| n.clone()), Some("front".to_owned()));
 
