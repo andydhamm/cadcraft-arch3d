@@ -236,6 +236,35 @@ fn the_scene_cache_follows_every_casework_edit() {
 }
 
 #[test]
+fn scene_cache_equals_full_after_cabinet_hardware_edit() {
+    let mut s = Session::empty();
+    s.new_drawing(false);
+    for (cmd, params) in [
+        ("arch.sample", json!({"house2": true})),
+        ("cabinet", json!({"kind": "base", "wall": "w1", "offset": 1.0, "widths": [0.6, 0.9], "fronts": "doors"})),
+        ("cabinet", json!({"kind": "tall", "wall": "w2", "offset": 1.0})),
+    ] {
+        s.execute(cmd, &params).unwrap_or_else(|e| panic!("{cmd} {params}: {e:?}"));
+    }
+    let (mut cache, _) = SceneCache::new(&arch_of(&s));
+    let edits = [
+        json!({"id": "cb0", "hinge": "hardware:hinge-butt"}),
+        json!({"id": "cb1", "latch": "hardware:latch-magnetic", "hinge": "hardware:hinge-concealed"}),
+        json!({"id": "cb0", "hardwareFinish": "black"}),
+        json!({"id": "cb2", "pull": "hardware:pull-bar-128", "hinge": "hardware:hinge-butt"}),
+        json!({"id": "cb2", "hardwareFinish": "chrome"}),
+        json!({"id": "cb0", "hinge": null}),
+        json!({"id": "cb1", "latch": null, "hardwareFinish": null}),
+    ];
+    for (k, params) in edits.iter().enumerate() {
+        s.execute("cabinet.edit", params).unwrap_or_else(|e| panic!("edit {k} {params}: {e:?}"));
+        let m = arch_of(&s);
+        cache.update(&m);
+        assert_eq!(signature(cache.scene()), signature(&Scene3d::build(&m)), "edit {k} {params}: the cache is not the full build");
+    }
+}
+
+#[test]
 fn the_scene_cache_follows_every_edit_of_the_300_wall_sample() {
     let m = model(&[("arch.sample", json!({"walls": 300, "openings": 150}))]);
     let most = cache_follows_every_edit("sample", m, 60, 11);

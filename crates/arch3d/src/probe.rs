@@ -32,6 +32,12 @@ pub fn part_of(mesh: &Mesh) -> &'static str {
     if m.starts_with("pull:") {
         return "pull";
     }
+    if m.starts_with("hinge:") {
+        return "hinge";
+    }
+    if m.starts_with("latch:") {
+        return "latch";
+    }
     if m.starts_with("electrical:") {
         return "electrical";
     }
