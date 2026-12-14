@@ -263,6 +263,132 @@ class PackageToolTests(unittest.TestCase):
         text = (self.out / "test-cc" / "LICENCES.md").read_text(encoding="utf-8")
         self.assertIn("| A | Ada | https://example.com | CC-BY-4.0 |", text)
 
+    def test_empty_catalog(self):
+        """An empty catalog produces refused.json as [] and no package folders."""
+        self.write_catalog([])
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.read_json(self.out / "refused.json"), [])
+        # No package folders.
+        self.assertFalse((self.out / "test-cc").is_dir())
+        self.assertFalse((self.out / "test-own").is_dir())
+        self.assertFalse((self.out / "test-lal").is_dir())
+        # ATTRIBUTION-rows.md has just the header.
+        text = (self.out / "ATTRIBUTION-rows.md").read_text(encoding="utf-8")
+        self.assertIn("| item | author | source | licence | url |", text)
+        self.assertEqual(text.count("\n"), 2)
+
+    def test_refused_json_always_written(self):
+        """refused.json is always written, even when there are no refused items."""
+        self.make_file("a.glb")
+        self.write_catalog(
+            [{"id": "a", "file": "a.glb", "licence": "CC-BY-4.0"}]
+        )
+        self.assertEqual(self.run_tool(), 0)
+        self.assertTrue((self.out / "refused.json").is_file())
+        self.assertEqual(self.read_json(self.out / "refused.json"), [])
+
+    def test_item_without_file(self):
+        """An item without a 'file' key is still packaged."""
+        self.write_catalog(
+            [{"id": "a", "name": "A", "licence": "CC-BY-4.0"}]
+        )
+        self.assertEqual(self.run_tool(), 0)
+        cc = self.read_json(self.out / "test-cc" / "catalog.json")
+        self.assertEqual([i["id"] for i in cc["items"]], ["a"])
+
+    def test_empty_file_string_refused(self):
+        """An item with an empty 'file' string is refused."""
+        self.write_catalog(
+            [{"id": "a", "file": "", "licence": "CC-BY-4.0"}]
+        )
+        self.assertEqual(self.run_tool(), 0)
+        refused = self.read_json(self.out / "refused.json")
+        self.assertEqual(len(refused), 1)
+        self.assertEqual(refused[0]["id"], "a")
+        self.assertIn("not a relative path", refused[0]["reason"])
+
+    def test_normalmap_absolute_refused(self):
+        """An item with an absolute 'normalMap' is refused."""
+        self.make_file("a.glb")
+        self.write_catalog(
+            [{"id": "a", "file": "a.glb", "normalMap": "/etc/passwd", "licence": "CC-BY-4.0"}]
+        )
+        self.assertEqual(self.run_tool(), 0)
+        refused = self.read_json(self.out / "refused.json")
+        self.assertEqual(len(refused), 1)
+        self.assertEqual(refused[0]["reason"], "normalMap is an absolute path")
+
+    def test_normalmap_leaves_dir_refused(self):
+        """An item with a 'normalMap' that leaves DIR is refused."""
+        self.make_file("a.glb")
+        self.write_catalog(
+            [{"id": "a", "file": "a.glb", "normalMap": "../evil.png", "licence": "CC-BY-4.0"}]
+        )
+        self.assertEqual(self.run_tool(), 0)
+        refused = self.read_json(self.out / "refused.json")
+        self.assertEqual(len(refused), 1)
+        self.assertEqual(refused[0]["reason"], "normalMap leaves the catalog directory")
+
+    def test_normalmap_missing_refused(self):
+        """An item with a missing 'normalMap' file is refused."""
+        self.make_file("a.glb")
+        self.write_catalog(
+            [{"id": "a", "file": "a.glb", "normalMap": "nope.png", "licence": "CC-BY-4.0"}]
+        )
+        self.assertEqual(self.run_tool(), 0)
+        refused = self.read_json(self.out / "refused.json")
+        self.assertEqual(len(refused), 1)
+        self.assertEqual(refused[0]["reason"], "normalMap is missing")
+
+    def test_two_items_same_file(self):
+        """Two items sharing the same file both package and the file is copied once."""
+        self.make_file("a.glb", b"shared")
+        self.write_catalog(
+            [
+                {"id": "a", "file": "a.glb", "licence": "CC-BY-4.0"},
+                {"id": "b", "file": "a.glb", "licence": "CC-BY-4.0"},
+            ]
+        )
+        self.assertEqual(self.run_tool(), 0)
+        cc = self.read_json(self.out / "test-cc" / "catalog.json")
+        self.assertEqual([i["id"] for i in cc["items"]], ["a", "b"])
+        self.assertEqual((self.out / "test-cc" / "a.glb").read_bytes(), b"shared")
+
+    def test_unicode_names(self):
+        """Unicode in item names and authors is preserved."""
+        self.make_file("a.glb")
+        self.write_catalog(
+            [{"id": "a", "name": "Café", "author": "José", "file": "a.glb", "licence": "CC-BY-4.0"}]
+        )
+        self.assertEqual(self.run_tool(), 0)
+        cc = self.read_json(self.out / "test-cc" / "catalog.json")
+        self.assertEqual(cc["items"][0]["name"], "Café")
+        self.assertEqual(cc["items"][0]["author"], "José")
+        text = (self.out / "ATTRIBUTION-rows.md").read_text(encoding="utf-8")
+        self.assertIn("Café", text)
+        self.assertIn("José", text)
+
+    def test_catalog_not_object(self):
+        """catalog.json that is not a JSON object exits 1."""
+        self.dir.joinpath("catalog.json").write_text("[1, 2, 3]", encoding="utf-8")
+        self.assertEqual(self.run_tool(), 1)
+
+    def test_items_not_list(self):
+        """catalog.json with 'items' not a list exits 1."""
+        self.dir.joinpath("catalog.json").write_text(
+            '{"items": {"a": 1}}', encoding="utf-8"
+        )
+        self.assertEqual(self.run_tool(), 1)
+
+    def test_no_items_key(self):
+        """catalog.json with no 'items' key works (empty list)."""
+        self.dir.joinpath("catalog.json").write_text(
+            '{"licence": "CC-BY-4.0"}', encoding="utf-8"
+        )
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.read_json(self.out / "refused.json"), [])
+        self.assertFalse((self.out / "test-cc").is_dir())
+
 
 if __name__ == "__main__":
     unittest.main()
