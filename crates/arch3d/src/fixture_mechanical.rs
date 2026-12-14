@@ -144,7 +144,7 @@ mod tests {
     use cadcraft_geom::Vec2;
 
     fn make_fixture(kind: FixtureKind, w: f64, d: f64, h: f64, z: f64) -> Fixture {
-        Fixture { id: ArchId(1), kind, position: Vec3::new(0.0, 0.0, z), rotation: 0.0, width: w, depth: d, height: h, level: 0 }
+        Fixture { id: ArchId(1), kind, position: Vec2::new(0.0, 0.0), rotation: 0.0, width: w, depth: d, height: h, elevation: z, level: 0 }
     }
 
     #[test]
