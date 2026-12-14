@@ -68,6 +68,7 @@ fn is_action_key(key: &str) -> bool {
             | "see"
             | "drag"
             | "release"
+            | "expect"
             | "click"
             | "key"
             | "label"
@@ -136,7 +137,10 @@ fn p29_l_required_see_proofs_are_present() {
     assert_room_detected_by_walls(&load("09-ceilings"), "09-ceilings", "square-house");
 
     let electrical = load("16-electrical");
-    assert_proof(&electrical, "16-electrical", "electrical-start", "r0", Some("plan"));
+    // A plan see cannot name a room id, so the start picture is proved by a wall (see the note in
+    // the section and the roomdetect precondition pinned by
+    // `p29_l_electrical_start_is_proved_after_roomdetect`).
+    assert_proof(&electrical, "16-electrical", "electrical-start", "w0", Some("plan"));
     assert_proof(&electrical, "16-electrical", "devices-placed", "lf0", Some("plan"));
     assert_proof(&electrical, "16-electrical", "auto-outlets-done", "w2", Some("plan"));
 
@@ -245,4 +249,110 @@ fn p29_l_rule_helpers_handle_degenerate_json() {
         {"shot": "y", "caption": "second"}
     ]});
     assert_room_detected_by_walls(&coincident, "degenerate", "x");
+}
+
+/// Keys a step may carry beside its one action key: narration, set-up marks and the arguments of
+/// the action itself.
+const STEP_METADATA: [&str; 11] = ["say", "setup", "caption", "params", "index", "in", "same", "prompt", "lines", "gap", "menu"];
+
+#[test]
+fn p29_l_step_keys_are_either_an_action_or_metadata() {
+    for folder in FOLDERS {
+        let value = load(folder);
+        for (i, step) in steps(&value).into_iter().enumerate() {
+            let Some(obj) = step.as_object() else {
+                continue;
+            };
+            for key in obj.keys() {
+                assert!(
+                    is_action_key(key) || STEP_METADATA.contains(&key.as_str()),
+                    "{folder}: step {i} carries the key {key:?}, which is neither an action nor metadata"
+                );
+            }
+        }
+    }
+}
+
+/// The first picture of section 16 shows the whole house, so it is proved by a wall and by a
+/// roomdetect step: a plan see cannot name `r0`.
+#[test]
+fn p29_l_electrical_start_is_proved_after_roomdetect() {
+    let folder = "16-electrical";
+    let value = load(folder);
+    let steps = steps(&value);
+    let pos = steps.iter().position(|step| shot_name(step) == Some("electrical-start"));
+    assert!(pos.is_some(), "{folder} must keep the shot electrical-start");
+    let Some(pos) = pos else {
+        return;
+    };
+    let before = &steps[..pos];
+    assert!(
+        before.iter().any(|step| step.get("run").and_then(Value::as_str) == Some("roomdetect")),
+        "{folder}: shot electrical-start must follow a roomdetect step"
+    );
+    assert!(before.iter().all(|step| see_target(step) != Some("r0")), "{folder}: plan.see cannot name a room id, so no plan see may target r0");
+    assert_proof(value, folder, "electrical-start", "w0", Some("plan"));
+}
+
+#[test]
+fn p29_l_rule_helpers_read_only_the_json_types_they_expect() {
+    let hostile = json!({"steps": [
+        {"shot": "s", "caption": "", "same": "yes", "prompt": 1},
+        {"see": 3, "in": true},
+        {"run": null},
+        {"keyword": "", "expect": {"at": "/reply/x", "len": 0}}
+    ]});
+    let steps = steps(&hostile);
+    assert_eq!(steps.len(), 4);
+    for step in steps.iter().take(2) {
+        assert_ne!(bool_field(step, "same"), Some(true));
+        assert_ne!(bool_field(step, "prompt"), Some(true));
+    }
+    assert_eq!(see_target(&hostile["steps"][1]), None);
+    assert_eq!(in_panel(&hostile["steps"][1]), None);
+    assert_eq!(shot_name(&hostile["steps"][2]), None);
+    assert_eq!(caption(&json!({})), "");
+
+    // One action key each, and two keys on a step that judges a reply.
+    assert_eq!(action_key_count(&hostile["steps"][0]), 1);
+    assert_eq!(action_key_count(&hostile["steps"][2]), 1);
+    assert_eq!(action_key_count(&hostile["steps"][3]), 2);
+}
+
+/// The guide README asks every section for at least three interface steps, three captioned
+/// pictures and three assertions.
+#[test]
+fn p29_l_sections_hold_the_minimum_content() {
+    for folder in FOLDERS {
+        let value = load(folder);
+        let steps = steps(&value);
+        let actions = steps.iter().filter(|step| action_key_count(step) > 0).count();
+        assert!(actions >= 3, "{folder} has only {actions} interface steps");
+        let mut shots = 0;
+        let mut expects = 0;
+        for step in steps.iter() {
+            if shot_name(step).is_some() {
+                assert!(!caption(step).trim().is_empty(), "{folder}: a shot needs a caption");
+                shots += 1;
+            }
+            if step.get("expect").is_some() {
+                expects += 1;
+            }
+        }
+        assert!(shots >= 3, "{folder} has only {shots} pictures");
+        assert!(expects >= 3, "{folder} has only {expects} assertions");
+    }
+}
+
+#[test]
+fn p29_l_sections_declare_their_brief_fields() {
+    for folder in FOLDERS {
+        let value = load(folder);
+        for field in ["title", "summary", "reference", "start"] {
+            let text = value.get(field).and_then(Value::as_str).unwrap_or_default();
+            assert!(!text.trim().is_empty(), "{folder} must declare {field}");
+        }
+        let measurement = value.get("measurement").and_then(Value::as_str).unwrap_or_default();
+        assert!(matches!(measurement, "metric" | "imperial"), "{folder} has the unknown measurement {measurement:?}");
+    }
 }
