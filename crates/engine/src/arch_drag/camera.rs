@@ -332,4 +332,62 @@ mod tests {
         assert_eq!(p.values["eye"], json!([0.0, -5.0]));
         assert!(p.refused.is_none());
     }
+
+    #[test]
+    fn height_drag_on_orbit_camera_does_not_move_target_z() {
+        let s = session(json!({ "save": "c", "azimuth": 0.0, "elevation": 10.0, "distance": 10.0, "target": [0.0, 0.0, 1.0] }));
+        let p = preview(s.doc().unwrap(), &tgt(DragPart::Height), Vec2::ZERO, Vec2::new(0.0, -3.0), 1.0);
+        assert!(p.refused.is_none());
+        // Orbit cameras change elevation/distance, not target z.
+        assert_eq!(p.values["target"], json!([0.0, 0.0, 1.0]));
+        let (cmd, params) = p.commit.unwrap();
+        assert_eq!(cmd, "camera.update");
+        assert!(params["elevation"].as_f64().is_some());
+        assert!(params["distance"].as_f64().is_some());
+    }
+
+    #[test]
+    fn height_drag_preserves_eye_target_z_difference() {
+        let s = session(json!({ "save": "c", "kind": "full", "eye": [0.0, -5.0, 2.0], "target": [0.0, 0.0, 1.0] }));
+        let p = preview(s.doc().unwrap(), &tgt(DragPart::Height), Vec2::ZERO, Vec2::new(0.0, -3.0), 1.0);
+        assert!(p.refused.is_none());
+        // Eye goes 2.0 -> -1.0, target goes 1.0 -> -2.0 (difference of 1.0 preserved).
+        assert_eq!(p.values["eyeHeight"], json!(-1.0));
+        assert_eq!(p.values["target"], json!([0.0, 0.0, -2.0]));
+        let (cmd, params) = p.commit.unwrap();
+        let mut s = s;
+        s.execute(&cmd, &params).unwrap();
+        let c = s.doc().unwrap().arch.camera_by_name("c").unwrap().clone();
+        assert_eq!(c.eye_height.unwrap(), -1.0);
+        assert_eq!(c.target, Some([0.0, 0.0, -2.0]));
+    }
+
+    #[test]
+    fn height_drag_clamped_at_max_moves_target_with_clamped_value() {
+        let s = full();
+        let p = preview(s.doc().unwrap(), &tgt(DragPart::Height), Vec2::ZERO, Vec2::new(0.0, 2000.0), 1.0);
+        assert!(p.refused.is_none());
+        assert_eq!(p.values["eyeHeight"], json!(MAX_EYE_HEIGHT));
+        // Target z moves by the same clamped amount: 1.6 + (1000.0 - 1.6) = 1000.0.
+        assert_eq!(p.values["target"], json!([0.0, 0.0, MAX_EYE_HEIGHT]));
+    }
+
+    #[test]
+    fn height_drag_clamped_at_min_moves_target_with_clamped_value() {
+        let s = full();
+        let p = preview(s.doc().unwrap(), &tgt(DragPart::Height), Vec2::ZERO, Vec2::new(0.0, -200.0), 1.0);
+        assert!(p.refused.is_none());
+        assert_eq!(p.values["eyeHeight"], json!(MIN_EYE_HEIGHT));
+        // Target z moves by the same clamped amount: 1.6 + (-100.0 - 1.6) = -100.0.
+        assert_eq!(p.values["target"], json!([0.0, 0.0, MIN_EYE_HEIGHT]));
+    }
+
+    #[test]
+    fn height_drag_zero_delta_is_noop() {
+        let s = full();
+        let p = preview(s.doc().unwrap(), &tgt(DragPart::Height), Vec2::ZERO, Vec2::ZERO, 1.0);
+        assert!(p.refused.is_none());
+        assert_eq!(p.values["eyeHeight"], json!(1.6));
+        assert_eq!(p.values["target"], json!([0.0, 0.0, 1.6]));
+    }
 }
