@@ -5,56 +5,113 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use cadcraft_arch::library::{Category, ItemKind, ItemRecord};
-use cadcraft_arch3d::icon::{IconView, render_sphere, render_symbol, solid, thumbnail};
+use cadcraft_arch3d::icon::{IconView, render_material, render_meshes, render_sphere, render_symbol, solid, thumbnail};
 use cadcraft_doc::arch::{Finish, ImageRgba, fnv1a64_hex};
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, always, bad};
 use crate::library::Library;
+use crate::library::preview::item_preview;
 use crate::{EngineError, Result, Session};
 
-static ICON_CACHE: OnceLock<Mutex<BTreeMap<String, Vec<u8>>>> = OnceLock::new();
+/// How an icon was drawn: the PNG bytes and the `drawn` word of the reply.
+type Cached = (Vec<u8>, &'static str);
 
-fn icon_cache() -> &'static Mutex<BTreeMap<String, Vec<u8>>> {
+static ICON_CACHE: OnceLock<Mutex<BTreeMap<String, Cached>>> = OnceLock::new();
+
+fn icon_cache() -> &'static Mutex<BTreeMap<String, Cached>> {
     ICON_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
 fn icon_hash_for(lib: &Library, item: &ItemRecord, view: &IconView) -> String {
     let mut bytes = lib.file_bytes(&item.id).unwrap_or_else(|_| item.id.as_bytes().to_vec());
-    let extra = format!("|{}|{}|{}|{}|v1", view.size, view.yaw, view.pitch, view.zoom);
+    let extra = format!("|{}|{}|{}|{}|v2", view.size, view.yaw, view.pitch, view.zoom);
     bytes.extend_from_slice(extra.as_bytes());
     fnv1a64_hex(&bytes)
 }
 
-fn render_item_icon(lib: &mut Library, item: &ItemRecord, view: &IconView) -> Result<ImageRgba> {
+/// Linear light of an sRGB byte colour.
+fn linear_of(rgb: [u8; 3]) -> [f32; 3] {
+    rgb.map(|v| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    })
+}
+
+/// The colour of a mesh whose material the preview does not define: what its name suggests.
+fn legacy_colour(material: &str) -> [f32; 3] {
+    let srgb = if material.contains("glass") {
+        [150, 190, 220]
+    } else if material.contains("leaf") {
+        [140, 98, 62]
+    } else if material.contains("trunk") {
+        [100, 72, 48]
+    } else if material.contains("crown") {
+        [70, 140, 64]
+    } else {
+        [225, 223, 216]
+    };
+    linear_of(srgb)
+}
+
+/// The icon of `item` and how it was drawn (`mesh`, `material`, `image` or `sphere`).
+fn render_item_icon(lib: &mut Library, item: &ItemRecord, view: &IconView) -> Result<(ImageRgba, &'static str)> {
+    if let Some(preview) = item_preview(lib, item).map_err(EngineError::Other)? {
+        let colour_of = |m: &cadcraft_arch3d::Mesh| match preview.materials.get(&m.material) {
+            Some(def) => [def.base_color[0], def.base_color[1], def.base_color[2]],
+            None => legacy_colour(&m.material),
+        };
+        let texture_of = |m: &cadcraft_arch3d::Mesh| {
+            let key = preview.materials.get(&m.material)?.texture.as_ref()?;
+            preview.textures.get(key).filter(|t| t.is_valid())
+        };
+        return Ok((render_meshes(&preview.meshes, &colour_of, &texture_of, view), "mesh"));
+    }
     match item.kind {
         ItemKind::Symbol => {
             let mesh = lib.symbol(&item.id).map_err(EngineError::Other)?;
-            Ok(render_symbol(&mesh, view))
+            Ok((render_symbol(&mesh, view), "mesh"))
         }
         ItemKind::Material => {
+            if let Some(spec) = &item.material {
+                let colour = linear_of(spec.colour);
+                let image = if spec.class == "glass" {
+                    None
+                } else if let Some(pattern) = &spec.pattern {
+                    Some(cadcraft_arch3d::texture_pattern::pattern_image(pattern)).filter(ImageRgba::is_valid)
+                } else if item.file.is_some() {
+                    lib.image(&item.id).ok()
+                } else {
+                    None
+                };
+                return Ok(match image {
+                    Some(img) => (render_material(Some(&img), [1.0, 1.0, 1.0], view), "material"),
+                    None => (render_material(None, colour, view), "material"),
+                });
+            }
             let image = lib.image(&item.id).map_err(EngineError::Other)?;
-            Ok(render_sphere(Some(&image), [1.0, 1.0, 1.0], view))
+            Ok((render_material(Some(&image), [1.0, 1.0, 1.0], view), "material"))
         }
         ItemKind::Backdrop => {
-            if item.file.is_some() {
+            let img = if item.file.is_some() {
                 let image = lib.image(&item.id).map_err(EngineError::Other)?;
-                Ok(thumbnail(&image, view.size))
+                thumbnail(&image, view.size)
             } else if item.id == "backdrop:colour" {
-                Ok(solid([128, 160, 200], view.size))
+                solid([128, 160, 200], view.size)
             } else if item.id == "backdrop:gradient" {
-                Ok(cadcraft_arch3d::icon::gradient([74, 128, 196], [214, 228, 240], view.size))
+                cadcraft_arch3d::icon::gradient([74, 128, 196], [214, 228, 240], view.size)
             } else {
                 let image = lib.image(&item.id).map_err(EngineError::Other)?;
-                Ok(thumbnail(&image, view.size))
-            }
+                thumbnail(&image, view.size)
+            };
+            Ok((img, "image"))
         }
         ItemKind::Finish => {
             let name = item.id.strip_prefix("finish:").or_else(|| item.symbol_type.strip_prefix("finish:")).unwrap_or(item.symbol_type.as_str());
             let finish = Finish::parse(name).ok_or_else(|| EngineError::Other(format!("`{}` is not a finish", item.id)))?;
             let texture = cadcraft_arch3d::texture::texture(finish);
             let img = ImageRgba { width: texture.width, height: texture.height, rgba: texture.rgba, ..Default::default() };
-            Ok(render_sphere(Some(&img), [1.0, 1.0, 1.0], view))
+            Ok((render_material(Some(&img), [1.0, 1.0, 1.0], view), "material"))
         }
         ItemKind::Molding => {
             let profile = item.profile.as_deref().ok_or_else(|| EngineError::Other(format!("`{}` has no profile", item.id)))?;
@@ -71,11 +128,11 @@ fn render_item_icon(lib: &mut Library, item: &ItemRecord, view: &IconView) -> Re
                 roughness: 0.6,
                 ..Default::default()
             };
-            Ok(render_symbol(&cadcraft_doc::arch::SymbolMesh { parts: vec![part], ..Default::default() }, view))
+            Ok((render_symbol(&cadcraft_doc::arch::SymbolMesh { parts: vec![part], ..Default::default() }, view), "mesh"))
         }
         _ => {
             let rgb = colour_for(item);
-            Ok(render_sphere(None, [f32::from(rgb[0]) / 255.0, f32::from(rgb[1]) / 255.0, f32::from(rgb[2]) / 255.0], view))
+            Ok((render_sphere(None, [f32::from(rgb[0]) / 255.0, f32::from(rgb[1]) / 255.0, f32::from(rgb[2]) / 255.0], view), "sphere"))
         }
     }
 }
@@ -177,24 +234,26 @@ fn run_library_icon(s: &mut Session, p: &Value) -> Result<Value> {
                     Some(reader) => (reader.encode_png)(&grey),
                     None => grey.rgba.clone(),
                 };
-                let hash = fnv1a64_hex(format!("category:{}|{}|{}|{}|{}|v1", name, view.size, view.yaw, view.pitch, view.zoom).as_bytes());
-                return Ok(json!({ "item": name, "hash": hash, "png": crate::cmd::file::base64_encode(&raw), "cached": false, "size": view.size }));
+                let hash = fnv1a64_hex(format!("category:{}|{}|{}|{}|{}|v2", name, view.size, view.yaw, view.pitch, view.zoom).as_bytes());
+                return Ok(
+                    json!({ "item": name, "hash": hash, "png": crate::cmd::file::base64_encode(&raw), "cached": false, "size": view.size, "drawn": "image" }),
+                );
             }
         },
         _ => return Err(bad(CMD, "give one of `item` or `category`")),
     };
 
     let hash = icon_hash_for(&s.library, &source, &view);
-    let png = if cache_flag {
+    let (png, drawn) = if cache_flag {
         let key = hash.clone();
         if let Ok(guard) = icon_cache().lock() {
-            if let Some(existing) = guard.get(&key) {
-                return Ok(
-                    json!({ "item": source.id, "hash": key, "png": crate::cmd::file::base64_encode(existing), "cached": true, "size": view.size }),
-                );
+            if let Some((existing, drawn)) = guard.get(&key) {
+                return Ok(json!({
+                    "item": source.id, "hash": key, "png": crate::cmd::file::base64_encode(existing), "cached": true, "size": view.size, "drawn": drawn
+                }));
             }
         }
-        let rendered = render_item_icon(&mut s.library, &source, &view).map_err(|e| bad(CMD, e.to_string()))?;
+        let (rendered, drawn) = render_item_icon(&mut s.library, &source, &view).map_err(|e| bad(CMD, e.to_string()))?;
         let raw = match crate::library::library_io() {
             Some(reader) => (reader.encode_png)(&rendered),
             None => rendered.rgba.clone(),
@@ -206,18 +265,19 @@ fn run_library_icon(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         if let Ok(mut guard) = icon_cache().lock() {
-            guard.insert(hash.clone(), raw.clone());
+            guard.insert(hash.clone(), (raw.clone(), drawn));
         }
-        raw
+        (raw, drawn)
     } else {
-        let rendered = render_item_icon(&mut s.library, &source, &view).map_err(|e| bad(CMD, e.to_string()))?;
-        match crate::library::library_io() {
+        let (rendered, drawn) = render_item_icon(&mut s.library, &source, &view).map_err(|e| bad(CMD, e.to_string()))?;
+        let raw = match crate::library::library_io() {
             Some(reader) => (reader.encode_png)(&rendered),
             None => rendered.rgba.clone(),
-        }
+        };
+        (raw, drawn)
     };
 
-    Ok(json!({ "item": source.id, "hash": hash, "png": crate::cmd::file::base64_encode(&png), "cached": false, "size": view.size }))
+    Ok(json!({ "item": source.id, "hash": hash, "png": crate::cmd::file::base64_encode(&png), "cached": false, "size": view.size, "drawn": drawn }))
 }
 
 #[cfg(test)]
@@ -261,6 +321,99 @@ mod tests {
         let a = run_library_icon(&mut s, &json!({"item": "door:hinged", "cache": false})).unwrap();
         let b = run_library_icon(&mut s, &json!({"item": "door:hinged", "cache": false})).unwrap();
         assert_eq!(a["png"], b["png"]);
+    }
+
+    fn drawn(s: &mut crate::Session, item: &str) -> Value {
+        run_library_icon(s, &json!({"item": item, "cache": false})).unwrap()
+    }
+
+    #[test]
+    fn door_and_window_icons_are_drawn_from_their_meshes() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        for id in ["door:hinged", "door:sliding", "window:casement", "window:double-hung"] {
+            let r = drawn(&mut s, id);
+            assert_eq!(r["drawn"], "mesh", "{id}");
+        }
+        let item = s.library.item("window:casement").unwrap().clone();
+        let preview = item_preview(&mut s.library, &item).unwrap().unwrap();
+        assert!(preview.meshes.iter().any(|m| m.material.contains("glass")));
+        assert!(preview.meshes.iter().any(|m| m.material.contains("frame")));
+        // The wall is not part of the picture.
+        assert!(preview.meshes.iter().all(|m| !m.material.starts_with("wall")));
+        // A door is not a window.
+        assert_ne!(drawn(&mut s, "door:hinged")["png"], drawn(&mut s, "window:casement")["png"]);
+    }
+
+    #[test]
+    fn plant_icons_are_drawn_from_their_meshes() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let plants: Vec<String> = s.library.items().iter().filter(|r| r.kind == ItemKind::Plant).map(|r| r.id.clone()).take(3).collect();
+        assert!(!plants.is_empty());
+        let mut pngs = Vec::new();
+        for id in &plants {
+            let r = drawn(&mut s, id);
+            assert_eq!(r["drawn"], "mesh", "{id}");
+            pngs.push(r["png"].clone());
+        }
+        let item = s.library.item(&plants[0]).unwrap().clone();
+        let preview = item_preview(&mut s.library, &item).unwrap().unwrap();
+        assert!(preview.meshes.iter().all(|m| m.material.starts_with("plant-")) && !preview.meshes.is_empty());
+        pngs.dedup();
+        assert!(pngs.len() > 1, "plants all look the same");
+    }
+
+    #[test]
+    fn icon_reply_says_how_it_was_drawn() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let finish = s.library.items().iter().find(|r| r.kind == ItemKind::Finish).unwrap().id.clone();
+        assert_eq!(drawn(&mut s, &finish)["drawn"], "material");
+        let backdrop = s.library.items().iter().find(|r| r.kind == ItemKind::Backdrop).unwrap().id.clone();
+        assert_eq!(drawn(&mut s, &backdrop)["drawn"], "image");
+        assert_eq!(drawn(&mut s, "molding:crown")["drawn"], "mesh");
+        assert_eq!(drawn(&mut s, "door:hinged")["drawn"], "mesh");
+        // The cached answer says the same.
+        let a = run_library_icon(&mut s, &json!({"item": "door:hinged", "cache": true})).unwrap();
+        let b = run_library_icon(&mut s, &json!({"item": "door:hinged", "cache": true})).unwrap();
+        assert_eq!((b["cached"].as_bool(), &b["drawn"]), (Some(true), &a["drawn"]));
+        // Every item replies with one of the four words.
+        let ids: Vec<String> = s.library.items().iter().map(|r| r.id.clone()).take(40).collect();
+        for id in ids {
+            let r = drawn(&mut s, &id);
+            assert!(["mesh", "material", "image", "sphere"].contains(&r["drawn"].as_str().unwrap_or("")), "{id}: {r}");
+        }
+    }
+
+    #[test]
+    fn icon_hash_changed_to_v2() {
+        crate::library::testing::install_io();
+        let s = crate::Session::new();
+        let item = s.library.item("door:hinged").unwrap().clone();
+        let view = IconView::default();
+        let mut bytes = s.library.file_bytes(&item.id).unwrap_or_else(|_| item.id.as_bytes().to_vec());
+        let mut v1 = bytes.clone();
+        v1.extend_from_slice(format!("|{}|{}|{}|{}|v1", view.size, view.yaw, view.pitch, view.zoom).as_bytes());
+        bytes.extend_from_slice(format!("|{}|{}|{}|{}|v2", view.size, view.yaw, view.pitch, view.zoom).as_bytes());
+        assert_eq!(icon_hash_for(&s.library, &item, &view), fnv1a64_hex(&bytes));
+        assert_ne!(icon_hash_for(&s.library, &item, &view), fnv1a64_hex(&v1));
+        // The category placeholder carries the suffix too.
+        let mut s = s;
+        let r = run_library_icon(&mut s, &json!({"category": "User catalog", "cache": false})).unwrap();
+        let v2 = fnv1a64_hex(format!("category:User catalog|{}|{}|{}|{}|v2", view.size, view.yaw, view.pitch, view.zoom).as_bytes());
+        assert_eq!(r["hash"], v2);
+    }
+
+    #[test]
+    fn two_icon_renders_are_byte_identical() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        for id in ["door:hinged", "window:casement", "finish:brick"] {
+            assert_eq!(drawn(&mut s, id)["png"], drawn(&mut s, id)["png"], "{id}");
+        }
+        let plant = s.library.items().iter().find(|r| r.kind == ItemKind::Plant).unwrap().id.clone();
+        assert_eq!(drawn(&mut s, &plant)["png"], drawn(&mut s, &plant)["png"]);
     }
 
     #[test]
