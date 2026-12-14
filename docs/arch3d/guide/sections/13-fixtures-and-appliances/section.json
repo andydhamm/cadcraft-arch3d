@@ -9,6 +9,7 @@
     {"key": "Escape", "setup": true},
     {"key": "Escape", "setup": true},
     {"run": "wall", "params": {"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"run": "look", "params": {"cutaway": true}, "setup": true},
     {"label": "Floor overview", "say": "In the 3D view, click **Floor overview** to look down into the room, so the fixtures are visible."},
     {"label": "Fixture", "say": "In the Kitchen and Bath group of the tool set, click **Fixture**."},
     {"inspect": true},
