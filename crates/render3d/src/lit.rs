@@ -580,6 +580,112 @@ mod tests {
         }
     }
 
+    /// Every variable of `source` declared as a depth texture, by name.
+    fn depth_texture_names(source: &str) -> Vec<String> {
+        let mut names = Vec::new();
+        for line in source.lines() {
+            let Some(rest) = line.split_once("var ").map(|(_, r)| r) else { continue };
+            let Some((name, ty)) = rest.split_once(':') else { continue };
+            let ty = ty.split(';').next().unwrap_or_default().trim();
+            if ty.starts_with("texture_depth_2d") {
+                let name = name.trim().to_string();
+                if !name.is_empty() && !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        names.sort();
+        names
+    }
+
+    /// The composed lit and shadowed sources declare their depth maps and read each one by
+    /// comparison: GLSL ES 3.00 cannot load a depth texture, so a load here breaks WebGL2.
+    #[test]
+    fn composed_shaders_read_depth_by_comparison() {
+        let mut problems = Vec::new();
+        for (label, source) in [("lit-mesh", lit_shader_source()), ("mesh-shadow", crate::shadow::mesh_shadow_source())] {
+            let Some(source) = source else {
+                problems.push(format!("{label}: no source"));
+                continue;
+            };
+            let names = depth_texture_names(&source);
+            if names.is_empty() {
+                problems.push(format!("{label}: declares no depth texture"));
+                continue;
+            }
+            if !source.contains("textureSampleCompareLevel") || !source.contains("sampler_comparison") {
+                problems.push(format!("{label}: no comparison sampling"));
+            }
+            for name in names {
+                if source.contains(&format!("textureLoad({name}")) {
+                    problems.push(format!("{label}: {name} is a depth texture and is loaded"));
+                }
+                if !source.contains(&format!("textureSampleCompareLevel({name}")) {
+                    problems.push(format!("{label}: {name} is never sampled by comparison"));
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    /// The SH block is sent whole or not at all: one non-finite coefficient must keep all nine
+    /// coefficients out of the uniform, and the ambient lux word must still be what the caller gave.
+    #[test]
+    fn frame_uniform_sh_one_bad_coefficient_sends_none() {
+        let word = |bytes: &[u8], at: usize| f32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+        for (which, bad) in [(4usize, f32::NAN), (0, f32::INFINITY), (8, f32::NEG_INFINITY)] {
+            let mut sh = [[2.0f32, 3.0, 4.0]; 9];
+            sh[which] = [bad; 3];
+            let bytes = frame_uniform(None, &LitParams { ambient_lux: 40.0, sh: Some(sh), ..Default::default() }, 64);
+            assert_eq!(bytes.len(), 256);
+            assert_eq!(word(&bytes, 96), 40.0, "ambient lux is written with coefficient {which} bad");
+            assert_eq!(word(&bytes, 100), 0.0, "the SH valid flag is off when coefficient {which} is {bad}");
+            for at in (112..256).step_by(4) {
+                assert_eq!(word(&bytes, at), 0.0, "coefficient {which} bad: word at {at} must be zero");
+            }
+        }
+    }
+
+    /// `params.w` is the atlas's layer edge, sent exactly as given and never negative or infinite:
+    /// the shader takes `max(size, 1)`, so a zero atlas cannot divide by zero.
+    #[test]
+    fn frame_uniform_atlas_size_is_sent_as_given_and_finite() {
+        let word = |bytes: &[u8], at: usize| f32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+        for size in [0u32, 1, 2, 6, 7, 1024, 16384, u32::MAX] {
+            let bytes = frame_uniform(None, &LitParams::default(), size);
+            assert_eq!(bytes.len(), 256);
+            assert_eq!(word(&bytes, 92), size as f32, "atlas size {size}");
+            assert!(word(&bytes, 92).is_finite() && word(&bytes, 92) >= 0.0, "atlas size {size}");
+            assert_eq!(word(&bytes, 88), 0.0, "the default PCF radius is zero");
+        }
+    }
+
+    /// A lit frame built from hostile parameters keeps finite values on both the day and the night
+    /// side (the NaN and infinity fall back, they do not travel to the GPU).
+    #[test]
+    fn lit_frame_hostile_params_stay_finite() {
+        let Some((device, queue)) = skip_without_device() else { return };
+        let gpu = GpuPipeline::new(&device, &queue, 1).unwrap();
+        let Some(pipelines) = LitPipelines::new(&device, &gpu) else {
+            assert!(false, "the composed lit shader must build");
+            return;
+        };
+        for sun_on in [true, false] {
+            let params = LitParams {
+                sun_on,
+                ambient: f32::NAN,
+                sun_intensity: f32::INFINITY,
+                exposure: f32::NAN,
+                ambient_lux: f32::NAN,
+                ..Default::default()
+            };
+            let (frame, _atlas) = test_frame(&device, &pipelines.layout, &params);
+            assert!(frame.sun_intensity.is_finite(), "sun_on {sun_on}: sun intensity {}", frame.sun_intensity);
+            assert!(frame.ambient.is_finite(), "sun_on {sun_on}: ambient {}", frame.ambient);
+            assert!(frame.ambient >= 0.0, "sun_on {sun_on}: ambient {}", frame.ambient);
+        }
+    }
+
     /// frame_uniform handles extreme finite values without overflow.
     #[test]
     fn frame_uniform_extreme_values() {

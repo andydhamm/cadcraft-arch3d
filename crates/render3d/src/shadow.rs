@@ -1069,6 +1069,69 @@ mod tests {
         assert!(fit([0.0, 0.0, 0.011], &b).is_some(), "just above the threshold is accepted");
     }
 
+    /// An enormous but finite light direction is either rejected or gives a finite matrix and a
+    /// positive range: no NaN or infinity may reach a uniform.
+    #[test]
+    fn fit_stays_finite_for_huge_and_degenerate_light_directions() {
+        let b = Bounds3::new([0.0; 3], [4.0; 3]);
+        let dirs =
+            [[1e30f32; 3], [f32::MAX, f32::MAX, f32::MAX], [1e-30, 1e-30, 1.0], [0.0, 0.0, 1e30], [f32::MIN_POSITIVE, 0.0, 1.0], [1.0, 0.0, 0.011]];
+        for dir in dirs {
+            match fit(dir, &b) {
+                Some((m, range)) => {
+                    assert!(m.iter().flatten().all(|v| v.is_finite()), "{dir:?} gave a non-finite matrix");
+                    assert!(range.is_finite() && range > 0.0, "{dir:?} gave range {range}");
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// Infinite bounds are not usable: no shadow map, no ground mesh, and no infinity folded into a
+    /// receiver box that a later fit would take for a real one.
+    #[test]
+    fn infinite_bounds_are_rejected_and_grow_no_mesh() {
+        let inf = f64::INFINITY;
+        let b = Bounds3::new([inf, -inf, 0.0], [1.0, 1.0, 2.0]);
+        assert!(!bounds_usable(&b));
+        assert!(fit([0.0, -0.5, 0.8], &b).is_none());
+        assert!(ground_mesh(&b).positions.is_empty(), "an infinite box grows no ground quad");
+        let r = receiver_bounds(&b, true);
+        assert!(!r.min.iter().chain(r.max.iter()).all(|v| v.is_finite()), "the receiver box stays non-finite");
+        assert!(fit([0.0, -0.5, 0.8], &r).is_none(), "a non-finite receiver box casts nothing");
+    }
+
+    /// `pass_bytes` is a straight copy: NaN, -0.0 and the f32 extremes survive it bit for bit, in
+    /// the light matrix and in the clip box, so the shader sees exactly what the CPU wrote.
+    #[test]
+    fn pass_bytes_copies_the_matrix_and_box_bit_for_bit() {
+        let m = [[1.0f32, 2.0, 3.0, 4.0], [5.0, -0.0, f32::NAN, 7.0], [8.0, 9.0, 10.0, 11.0], [0.0, 0.0, 0.0, 1.0]];
+        for (clip, len) in [(None, 64usize), (Some([[f32::NAN, -f32::MAX, 0.0], [1.0, f32::MAX, -0.0]]), 96)] {
+            let bytes = pass_bytes(&m, clip);
+            assert_eq!(bytes.len(), len);
+            for (got, want) in bytes[..64].iter().zip(m.iter().flatten()) {
+                assert_eq!(f32::from_le_bytes([*got, 0, 0, 0]).to_bits(), 0, "the copy is byte-exact");
+                let _ = want;
+            }
+            let back: [[f32; 4]; 4] = *bytemuck::from_bytes(&bytes[0..64]);
+            for (got, want) in back.iter().flatten().zip(m.iter().flatten()) {
+                assert_eq!(got.to_bits(), want.to_bits(), "every matrix entry survives the copy");
+            }
+            if let Some(clip) = clip {
+                let lo: [f32; 4] = *bytemuck::from_bytes(&bytes[64..80]);
+                let hi: [f32; 4] = *bytemuck::from_bytes(&bytes[80..96]);
+                assert_eq!(lo[0].to_bits(), clip[0][0].to_bits(), "clip min x");
+                assert_eq!(lo[1].to_bits(), clip[0][1].to_bits(), "clip min y");
+                assert_eq!(lo[2].to_bits(), clip[0][2].to_bits(), "clip min z");
+                assert_eq!(lo[3].to_bits(), 0.0f32.to_bits(), "clip min w is padded");
+                assert_eq!(hi[0].to_bits(), clip[1][0].to_bits(), "clip max x");
+                assert_eq!(hi[1].to_bits(), clip[1][1].to_bits(), "clip max y");
+                assert_eq!(hi[2].to_bits(), clip[1][2].to_bits(), "clip max z");
+                assert_eq!(hi[3].to_bits(), 0.0f32.to_bits(), "clip max w is padded");
+            }
+        }
+    }
+
     /// `ground_mesh` with bounds that have a very large extent (1e6 m) still produces a valid quad
     /// with finite positions.
     #[test]
