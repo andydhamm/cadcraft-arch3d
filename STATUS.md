@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-14 10:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 10:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 29 of 30: Every picture shows its subject — 19 of 35 segments merged · 5 of 13 acceptance checks**
+**Phase 29 of 30: Every picture shows its subject — 20 of 35 segments merged · 5 of 13 acceptance checks**
 
-16,859 workspace tests passing at the last merge · 1888 segments merged in all · 0 of 15 seats working
+16,861 workspace tests passing at the last merge · 1889 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -39,23 +39,27 @@ Updated 2026-12-14 10:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 5 / 13 | 28.8 h so far · expected done Dec 15 00:13–Dec 16 07:17 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 21.9 h so far · expected done Dec 16 13:51–Dec 19 02:47 UTC |
+| 29 | Every picture shows its subject | building | 5 / 13 | 29.1 h so far · expected done Dec 14 22:30–Dec 16 02:31 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 22.1 h so far · expected done Dec 16 14:06–Dec 19 03:02 UTC |
 
 ## Phase 29 segments
 
-19 merged, 13 queued, 3 merging
+20 merged, 9 queued, 3 working, 2 merging, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p29-raster-opening-materials` | Window glass, frame and grille take their own materials in the raster view | merging | claude-sonnet-a |
-| `p29-guide-picture-rules` | Guide test: rules that look at the picture | merging | claude-sonnet-b |
+| `p29-guide-sections-b` | Guide 06 and 10: the shown level is named and drawn; the second storey and the stair show | working | claude-sonnet-d |
+| `p29-guide-sections-c` | Guide 07 and 17: the foundation and the framing are seen from where they show | working | mai-flash |
+| `p29-guide-sections-d` | Guide 08 and 22: the roof plane is where it can be seen; the cameras frame the house | gate | mai-flash-b |
+| `p29-guide-sections-e` | Guide 11 and 12: the railing stands on the deck; the countertop and backsplash are made and seen | working | tturbo-mac |
 | `upstream-sync-f4a745033` | merge upstream upstream/main up to f4a745033 (11 commits) | merging | claude-sonnet-d |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 14 10:21 | `p29-guide-picture-rules` | merged | 16,861 pass | claude-sonnet-b |
 | Dec 14 06:40 | `harden-p29-inspect-level-tab` | merged | 16,859 pass | tturbo-mac |
 | Dec 14 06:40 | `harden-p29-railing-on-deck` | merged | 16,859 pass | qwen4-ws1 |
 | Dec 14 06:40 | `harden-p29-camera-height-keeps-level` | merged | 16,859 pass | tturbo-mac2 |
@@ -67,7 +71,6 @@ Updated 2026-12-14 10:15 UTC. This page and the card in the README are regenerat
 | Dec 14 04:37 | `p30-tools-attribution` | merged | 16,838 pass | claude-sonnet-d |
 | Dec 14 03:13 | `p30-tools-package` | merged | 16,801 pass | mai-flash-esc |
 | Dec 14 03:13 | `p29-camera-reset-leaves-overview` | merged | 16,801 pass | claude-sonnet-b |
-| Dec 14 03:13 | `p29-join-per-level` | merged | 16,801 pass | claude-sonnet-a |
 
 ## Seats active in the last hour
 
@@ -77,14 +80,14 @@ Updated 2026-12-14 10:15 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | idle | 254 |
+| claude-sonnet-a | sonnet | gate | 254 |
 | claude-sonnet-b | sonnet | gate | 262 |
 | claude-sonnet-c | sonnet | gate | 183 |
-| claude-sonnet-d | sonnet | idle | 202 |
+| claude-sonnet-d | sonnet | agent | 203 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1837 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | idle | 180 |
-| mai-flash-b | mai-code-1.1-flash | idle | 130 |
+| mai-flash | mai-code-1.1-flash | agent | 180 |
+| mai-flash-b | mai-code-1.1-flash | gate | 130 |
 | mai-flash-esc | mai-code-1.1-flash | gate | 207 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1546 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 984 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1547 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 985 |
