@@ -282,7 +282,7 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
     }
 
     let material = format!("fixture-{:?}", f.kind);
-    let mesh = Mesh { positions, normals, uvs, indices, object: f.id, level_elevation: z as f32, material };
+    let mesh = Mesh { positions, normals, uvs, indices, object: f.id, level_elevation: crate::casework::level_elevation(model, f.level), material };
     Some(mesh)
 }
 
