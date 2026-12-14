@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 00:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 00:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 13 of 34 segments merged · 3 of 13 acceptance checks**
 
@@ -39,12 +39,12 @@ Updated 2026-12-14 00:00 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 3 / 13 | 18.6 h so far · expected done Dec 14 15:30–Dec 15 19:52 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 11.6 h so far · expected done Dec 17 13:55–Dec 22 04:40 UTC |
+| 29 | Every picture shows its subject | building | 3 / 13 | 18.8 h so far · expected done Dec 14 15:45–Dec 15 20:07 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 11.9 h so far · expected done Dec 17 16:01–Dec 22 09:10 UTC |
 
 ## Phase 29 segments
 
-14 queued, 13 merged, 4 merging, 2 gate, 1 working
+14 queued, 13 merged, 4 merging, 3 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -54,7 +54,7 @@ Updated 2026-12-14 00:00 UTC. This page and the card in the README are regenerat
 | `p29-look-exposure-auto` | Render Look tool: Exposure offers Auto and says which way the scale runs | merging | mai-flash-b |
 | `p29-webgl2-shadow-compare` | Shadow lookups use a comparison sampler so the lit pipelines run on WebGL2 | merging | claude-sonnet-d |
 | `p29-camera-reset-leaves-overview` | Reset camera after the Floor overview returns to the camera before it | gate | claude-sonnet-b |
-| `p29-driver-pictures` | UI driver: pointer off before a shot, what the shot holds, the pixel a see lands on, quiet runs | working | claude-sonnet-a |
+| `p29-driver-pictures` | UI driver: pointer off before a shot, what the shot holds, the pixel a see lands on, quiet runs | gate | claude-sonnet-a |
 
 ## Recent merges
 
@@ -81,7 +81,7 @@ Updated 2026-12-14 00:00 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | agent | 249 |
+| claude-sonnet-a | sonnet | gate | 249 |
 | claude-sonnet-b | sonnet | gate | 255 |
 | claude-sonnet-c | sonnet | gate | 180 |
 | claude-sonnet-d | sonnet | gate | 197 |
@@ -90,5 +90,5 @@ Updated 2026-12-14 00:00 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | agent | 177 |
 | mai-flash-b | mai-code-1.1-flash | agent | 125 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 207 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1535 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1536 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 971 |
