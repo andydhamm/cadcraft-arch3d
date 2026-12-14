@@ -172,7 +172,8 @@ def problems(root, items):
         if source_of(item) == OTHER:
             out.append(f"{label} belongs to no known source")
         lic = item.get("licence")
-        if lic not in REPOSITORY:
+        # A non-string licence (a list, an object, null) is not in the set and would raise on `in`.
+        if not isinstance(lic, str) or lic not in REPOSITORY:
             out.append(f"{label} has licence {lic!r}, not allowed in the repository")
         blob = json.dumps(item).lower()
         if "simhome" in blob or "sunvage" in blob:

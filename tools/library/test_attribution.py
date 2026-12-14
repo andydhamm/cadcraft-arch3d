@@ -32,6 +32,19 @@ def make_tree(items, text=HEAD + TAIL, extra=()):
     return root
 
 
+def bare_tree(text=HEAD + TAIL):
+    """A temp tree with no ``assets/library`` at all."""
+    root = tempfile.mkdtemp()
+    with open(os.path.join(root, "ATTRIBUTION.md"), "w") as f:
+        f.write(text)
+    return root
+
+
+def read(root):
+    with open(os.path.join(root, "ATTRIBUTION.md")) as f:
+        return f.read()
+
+
 def run(root, *args):
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
@@ -119,6 +132,186 @@ class Attribution(unittest.TestCase):
         self.assertIn("| 2 | 40 |", open(os.path.join(root, "ATTRIBUTION.md")).read())
         self.assertEqual(run(root, "--check")[0], 1)
         self.assertEqual(run(root, "--check", "--packages", pk)[0], 0)
+
+
+class HostileCatalog(unittest.TestCase):
+    """Catalog JSON is written by hand and by converters: every field can be the wrong type."""
+
+    def test_non_string_licences_are_reported_not_crashed(self):
+        bad = [
+            item("ok", "Dodecagon x"),
+            item("listlic", "Dodecagon x") | {"licence": ["CC0-1.0"]},
+            item("objlic", "Dodecagon x") | {"licence": {"name": "CC0-1.0"}},
+            item("nulllic", "Dodecagon x") | {"licence": None},
+        ]
+        root = make_tree(bad)
+        self.assertEqual(run(root)[0], 0)
+        code, out = run(root, "--check")
+        self.assertEqual(code, 1, out)
+        for i in ("listlic", "objlic", "nulllic"):
+            self.assertIn(i, out)
+        self.assertIn("licence", out)
+
+    def test_non_string_ids_and_sources_do_not_crash(self):
+        bad = [
+            {"id": {"nested": 1}, "source": None, "licence": "CC0-1.0"},
+            {"id": "", "source": 0, "licence": 0},
+            {"id": "own:ok", "source": "tools/library/own.py", "licence": "CC0-1.0"},
+        ]
+        root = make_tree(bad)
+        self.assertEqual(run(root)[0], 0)
+        code, out = run(root, "--check")
+        self.assertEqual(code, 1, out)
+        self.assertIn("belongs to no known source", out)
+
+    def test_items_that_are_not_objects_are_ignored(self):
+        root = tempfile.mkdtemp()
+        d = os.path.join(root, "assets", "library", "sample")
+        os.makedirs(d)
+        with open(os.path.join(d, "catalog.json"), "w") as f:
+            json.dump({"version": 1, "items": [None, 3, "x", [], {"id": "own:ok", "licence": "CC0-1.0"}]}, f)
+        with open(os.path.join(root, "ATTRIBUTION.md"), "w") as f:
+            f.write(HEAD + TAIL)
+        self.assertEqual(run(root)[0], 0)
+        text = read(root)
+        self.assertIn("| Own work | CC0-1.0 | 1 |", text)
+        self.assertIn("| Sweet Home 3D models | CC-BY-3.0 | 0 |", text)
+        self.assertEqual(run(root, "--check")[0], 0)
+
+
+class DegenerateTree(unittest.TestCase):
+    def test_no_catalog_at_all_counts_every_row_zero(self):
+        root = bare_tree()
+        self.assertEqual(run(root)[0], 0)
+        text = read(root)
+        for name in A.ROWS:
+            self.assertIn(f"| {name} |", text)
+            self.assertIn("| 0 | 0 |" if name == A.SIMHOME else "| 0 | not built yet |", text)
+        self.assertIn("| NVIDIA SimReady | CC-BY-4.0 | 0 |", text)
+        self.assertEqual(run(root, "--check")[0], 0)
+
+    def test_a_catalog_that_is_not_json_is_skipped(self):
+        root = tempfile.mkdtemp()
+        d = os.path.join(root, "assets", "library", "sample")
+        os.makedirs(d)
+        with open(os.path.join(d, "catalog.json"), "w") as f:
+            f.write("{not json")
+        with open(os.path.join(root, "ATTRIBUTION.md"), "w") as f:
+            f.write(HEAD + TAIL)
+        self.assertEqual(run(root)[0], 0)
+        self.assertIn("| Own work | MIT OR Apache-2.0 | 0 |", read(root))
+        self.assertEqual(run(root, "--check")[0], 0)
+
+
+class SectionPlacement(unittest.TestCase):
+    def test_the_section_lands_before_the_next_heading(self):
+        root = bare_tree("# Attribution\n\nrows\n\n" + TAIL)
+        self.assertEqual(run(root, "--check")[0], 1)
+        run(root)
+        text = read(root)
+        self.assertTrue(text.startswith("# Attribution\n\nrows\n\n" + A.HEADING))
+        self.assertTrue(text.endswith("\n\n" + TAIL))
+        self.assertLess(text.index(A.HEADING), text.index("## Showcase renders"))
+        self.assertEqual(run(root, "--check")[0], 0)
+
+    def test_a_heading_with_trailing_whitespace_is_still_found(self):
+        root = bare_tree("# Attribution\n\n## Library catalogs\t\nold row\n\n## Showcase renders\nkeep me\n")
+        self.assertEqual(run(root)[0], 0)
+        text = read(root)
+        self.assertNotIn("old row", text)
+        self.assertNotIn("## Library catalogs\t\n", text)
+        self.assertEqual(text.count(A.HEADING), 1)
+        self.assertTrue(text.endswith("## Showcase renders\nkeep me\n"))
+        self.assertEqual(run(root)[0], 0)
+        self.assertEqual(read(root), text)
+
+    def test_a_file_with_no_trailing_newline_is_rewritten_idempotently(self):
+        root = bare_tree("# Attribution\n\nrows\n\n## Showcase renders\n\nkeep me")
+        self.assertEqual(run(root)[0], 0)
+        first = read(root)
+        self.assertTrue(first.endswith("## Showcase renders\n\nkeep me"))
+        self.assertIn(A.HEADING, first)
+        self.assertEqual(run(root)[0], 0)
+        self.assertEqual(read(root), first)
+        self.assertEqual(run(root, "--check")[0], 0)
+
+
+class CatalogFoldersAndRules(unittest.TestCase):
+    """Every catalog below `assets/library` counts, and the `Own work` rule holds whatever the source says."""
+
+    def test_catalogs_in_other_folders_are_all_counted(self):
+        root = tempfile.mkdtemp()
+        folders = {
+            "sample": [item("a", "Dodecagon x")],
+            "installed:other": [item("simready-chair", "NVIDIA SimReady", "CC-BY-4.0"),
+                                item("own:c", "tools/library/own.py"),
+                                item("own:d", "tools/library/own.py")],
+        }
+        for folder, items in folders.items():
+            d = os.path.join(root, "assets", "library", folder)
+            os.makedirs(d)
+            with open(os.path.join(d, "catalog.json"), "w") as f:
+                json.dump({"version": 1, "items": items}, f)
+        with open(os.path.join(root, "ATTRIBUTION.md"), "w") as f:
+            f.write(HEAD + TAIL)
+        self.assertEqual(run(root)[0], 0)
+        text = read(root)
+        self.assertIn("| Sweet Home 3D models | CC0-1.0 | 1 |", text)
+        self.assertIn("| NVIDIA SimReady | CC-BY-4.0 | 1 |", text)
+        self.assertIn("| Own work | CC0-1.0 | 2 |", text)
+        self.assertEqual(run(root, "--check")[0], 0)
+
+    def test_an_empty_or_keyless_catalog_counts_every_row_zero(self):
+        root = tempfile.mkdtemp()
+        d = os.path.join(root, "assets", "library", "sample")
+        os.makedirs(d)
+        path = os.path.join(d, "catalog.json")
+        with open(path, "w") as f:
+            f.write('{"version":1,"items":[]}')
+        with open(os.path.join(root, "ATTRIBUTION.md"), "w") as f:
+            f.write(HEAD + TAIL)
+        self.assertEqual(run(root)[0], 0)
+        text = read(root)
+        for name in A.ROWS:
+            self.assertIn(f"| {name} |", text)
+        self.assertIn("| Sweet Home 3D models | CC-BY-3.0 | 0 | not built yet |", text)
+        with open(path, "w") as f:
+            f.write('{"version":1}')
+        self.assertEqual(run(root)[0], 0)
+        self.assertIn("| Sweet Home 3D models | CC-BY-3.0 | 0 |", read(root))
+        self.assertEqual(run(root, "--check")[0], 0)
+
+    def test_an_mit_licence_makes_an_unknown_source_own_work(self):
+        root = make_tree(GOOD + [item("z", "Hand Made Co", "MIT OR Apache-2.0")])
+        self.assertEqual(run(root)[0], 0)
+        rows = {r.split("|")[1].strip(): r for r in read(root).splitlines() if r.startswith("|")}
+        self.assertIn("| Own work | CC0-1.0, MIT OR Apache-2.0 | 2 |", rows[A.OWN])
+        self.assertEqual(run(root, "--check")[0], 0)
+
+
+class PackageManifest(unittest.TestCase):
+    def test_a_manifest_that_is_not_an_object_is_refused(self):
+        root = make_tree(GOOD)
+        pk = os.path.join(root, "packages.json")
+        json.dump([1, 2], open(pk, "w"))
+        code, out = run(root, "--packages", pk)
+        self.assertEqual(code, 2)
+        self.assertIn("not a JSON object", out)
+
+    def test_a_missing_manifest_file_is_refused(self):
+        root = make_tree(GOOD)
+        self.assertEqual(run(root, "--packages", os.path.join(root, "nope.json"))[0], 2)
+
+    def test_a_count_that_is_not_an_integer_reads_not_built_yet(self):
+        root = make_tree(GOOD)
+        pk = os.path.join(root, "packages.json")
+        json.dump({A.MODELS: "40", A.OWN: True, A.POLYHAVEN: 3.0, A.OTHER: 9}, open(pk, "w"))
+        self.assertEqual(run(root, "--packages", pk)[0], 0)
+        rows = {r.split("|")[1].strip(): r for r in read(root).splitlines() if r.startswith("|")}
+        self.assertEqual(rows[A.MODELS].split("|")[4].strip(), "not built yet")
+        self.assertEqual(rows[A.OWN].split("|")[4].strip(), "not built yet")
+        self.assertEqual(rows[A.POLYHAVEN].split("|")[4].strip(), "not built yet")
+        self.assertNotIn("| Other |", read(root))
 
 
 if __name__ == "__main__":
