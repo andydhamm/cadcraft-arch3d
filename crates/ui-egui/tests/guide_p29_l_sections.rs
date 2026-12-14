@@ -6,7 +6,7 @@
 
 use std::{fs, path::PathBuf};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const FOLDERS: [&str; 4] = ["09-ceilings", "16-electrical", "25-plan-views", "27-detect-walls-from-linework"];
 
@@ -45,6 +45,72 @@ fn bool_field(step: &Value, field: &str) -> Option<bool> {
     step.get(field).and_then(Value::as_bool)
 }
 
+fn shot_names(value: &Value) -> Vec<String> {
+    let mut names = Vec::new();
+    for step in steps(value) {
+        if let Some(name) = shot_name(step) {
+            names.push(name.to_owned());
+        }
+    }
+    names
+}
+
+fn has_setup_shot(value: &Value) -> bool {
+    steps(value).iter().any(|step| shot_name(step).is_some() && step.get("setup").and_then(Value::as_bool).unwrap_or(false))
+}
+
+fn is_action_key(key: &str) -> bool {
+    matches!(
+        key,
+        "run"
+            | "control"
+            | "inspect"
+            | "see"
+            | "drag"
+            | "release"
+            | "click"
+            | "key"
+            | "label"
+            | "keyword"
+            | "plan"
+            | "scroll"
+            | "text"
+            | "shot"
+            | "restart"
+    )
+}
+
+fn action_key_count(step: &Value) -> usize {
+    let Some(obj) = step.as_object() else {
+        return 0;
+    };
+    let mut count = 0;
+    for key in obj.keys() {
+        if is_action_key(key) {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// The kinds `plan.see` is documented to walk. Rooms are proved by a wall and a `roomdetect` step,
+/// because a plan see cannot name a room id.
+fn supported_plan_target(target: &str) -> bool {
+    matches!(target.chars().next(), Some('w' | 'o' | 'c' | 'f' | 'l' | 's'))
+}
+
+fn assert_room_detected_by_walls(value: &Value, folder: &str, shot: &str) {
+    let steps = steps(value);
+    let shot_pos = steps.iter().position(|step| shot_name(step) == Some(shot));
+    assert!(shot_pos.is_some(), "{folder} must keep the shot {shot}");
+    let Some(pos) = shot_pos else {
+        return;
+    };
+    let detected = steps[..pos].iter().any(|step| step.get("run").and_then(Value::as_str) == Some("roomdetect"));
+    assert!(detected, "{folder}: shot {shot} must follow a roomdetect step");
+    assert_proof(value, folder, shot, "w0", Some("plan"));
+}
+
 fn assert_proof(value: &Value, folder: &str, shot: &str, target: &str, panel: Option<&str>) {
     let steps = steps(value);
     let shot_pos = steps.iter().position(|step| shot_name(step) == Some(shot));
@@ -67,8 +133,7 @@ fn p29_l_sections_parse_and_declare_rule_29() {
 
 #[test]
 fn p29_l_required_see_proofs_are_present() {
-    assert_proof(&load("09-ceilings"), "09-ceilings", "square-house", "w0", Some("plan"));
-    assert_proof(&load("09-ceilings"), "09-ceilings", "square-house", "r0", Some("plan"));
+    assert_room_detected_by_walls(&load("09-ceilings"), "09-ceilings", "square-house");
 
     let electrical = load("16-electrical");
     assert_proof(&electrical, "16-electrical", "electrical-start", "r0", Some("plan"));
@@ -120,4 +185,64 @@ fn p29_l_captions_have_no_stale_name_prefix() {
             assert!(!text.to_ascii_lowercase().starts_with("name:"), "{folder}: shot {:?} keeps a stale name prefix", shot_name(step));
         }
     }
+}
+
+#[test]
+fn p29_l_plan_see_targets_are_supported_by_plan_see() {
+    for folder in FOLDERS {
+        let value = load(folder);
+        for step in steps(&value) {
+            if see_target(step).is_some() && in_panel(step) == Some("plan") {
+                let target = see_target(step).unwrap_or_default();
+                assert!(supported_plan_target(target), "{folder}: plan.see cannot prove {target:?}; use a kind it walks");
+            }
+        }
+    }
+}
+
+#[test]
+fn p29_l_shot_names_are_unique_and_never_setup() {
+    for folder in FOLDERS {
+        let value = load(folder);
+        let names = shot_names(&value);
+        let mut seen = Vec::new();
+        for name in &names {
+            assert!(!name.trim().is_empty(), "{folder} has an empty shot name");
+            assert!(!seen.contains(name), "{folder} repeats the shot name {name:?}");
+            seen.push(name.clone());
+        }
+        assert!(!has_setup_shot(&value), "{folder}: a setup step must not take the picture");
+    }
+}
+
+#[test]
+fn p29_l_steps_have_exactly_one_action_key() {
+    for folder in FOLDERS {
+        let value = load(folder);
+        for (i, step) in steps(&value).into_iter().enumerate() {
+            assert_eq!(action_key_count(step), 1, "{folder}: step {i} must have exactly one action key, got {step}");
+        }
+    }
+}
+
+#[test]
+fn p29_l_rule_helpers_handle_degenerate_json() {
+    let empty = json!({"steps": []});
+    assert!(shot_names(&empty).is_empty());
+    assert!(!has_setup_shot(&empty));
+
+    let degenerate = json!({"steps": [null, 3, [], {"see": {"not": "text"}, "in": "plan"}, {"shot": "", "caption": ""}]});
+    assert!(steps(&degenerate).iter().all(|step| action_key_count(step) <= 1));
+    assert!(!supported_plan_target(""));
+    assert!(!supported_plan_target("r0"));
+    assert!(supported_plan_target("wall/w0/right"));
+
+    let coincident = json!({"steps": [
+        {"run": "roomdetect", "setup": true},
+        {"see": "w0", "in": "plan"},
+        {"shot": "x", "caption": "first"},
+        {"see": "w0", "in": "plan"},
+        {"shot": "y", "caption": "second"}
+    ]});
+    assert_room_detected_by_walls(&coincident, "degenerate", "x");
 }
