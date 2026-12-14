@@ -834,6 +834,8 @@ mod tests {
         use cadcraft_arch::library::{HardwareSettings, ItemKind};
         let mut lib = Library::with_user_dir(None);
         let original = lib.symbol("hardware:pull-bar-128").expect("source");
+        let mut settings = HardwareSettings { finish: "brass".into(), ..Default::default() };
+        settings.size = Some([0.3, 0.05, 0.02]);
         lib.add_user_item(ItemRecord {
             id: "user:my-pull".into(),
             name: "My pull".into(),
@@ -842,7 +844,7 @@ mod tests {
             symbol_type: "pull".into(),
             of: Some("hardware:pull-bar-128".into()),
             licence: "CC0-1.0".into(),
-            hardware: Some(HardwareSettings { finish: "brass".into(), size: Some([0.3, 0.05, 0.02]) }),
+            hardware: Some(settings),
             ..Default::default()
         });
         let copy = lib.symbol("user:my-pull").expect("copy");

@@ -234,7 +234,7 @@ fn finished(id: &str, finish: &str, size: [f64; 3], b: Builder) -> Option<Symbol
         ..Default::default()
     };
     let key = fnv1a64_hex(format!("{id}|{finish}|{size:?}").as_bytes());
-    Some(SymbolMesh { key, parts: vec![part], textures: Vec::new() })
+    Some(SymbolMesh { key, parts: vec![part], ..Default::default() })
 }
 
 /// Whether `size` is a usable size: every side finite, positive and at most [`MAX_SIZE`].

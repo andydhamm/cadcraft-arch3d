@@ -27,7 +27,7 @@ pub fn items() -> Vec<ItemRecord> {
             &["hardware", "cabinet", kind_word, word],
         );
         r.size = Some(size);
-        r.hardware = Some(HardwareSettings { finish: "satin-nickel".to_string(), size: Some(size) });
+        r.hardware = Some(HardwareSettings { size: Some(size), ..Default::default() });
         v.push(r);
     }
     for (id, name) in DOOR_SETS {
@@ -43,7 +43,7 @@ pub fn items() -> Vec<ItemRecord> {
         );
         let size = door_set_size(id);
         r.size = size;
-        r.hardware = Some(HardwareSettings { finish: "satin-nickel".to_string(), size });
+        r.hardware = Some(HardwareSettings { size, ..Default::default() });
         v.push(r);
     }
     v
