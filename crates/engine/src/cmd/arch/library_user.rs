@@ -187,11 +187,11 @@ fn colour_to_record(colour: &Value) -> std::result::Result<Value, String> {
     match colour {
         Value::String(s) if is_hex_colour(s) => {
             let rest = s.strip_prefix('#').unwrap_or_default();
-            let byte = |i: usize| u8::from_str_radix(&rest[i * 2..i * 2 + 2], 16).map_or(0.0_f64, |v| v as f64 / 255.0);
+            let byte = |i: usize| rest.get(i * 2..i * 2 + 2).and_then(|h| u8::from_str_radix(h, 16).ok()).unwrap_or(0);
             Ok(json!([byte(0), byte(1), byte(2)]))
         }
         Value::Array(a) => {
-            if a.len() != 3 || a.iter().any(|n| !n.as_f64().is_some_and(|n| n.is_finite() && (0.0..=1.0).contains(&n))) {
+            if a.len() != 3 || a.iter().any(|n| n.as_u64().is_none_or(|n| n > 255)) {
                 return Err("`colour` must be #rrggbb or [r, g, b]".to_string());
             }
             Ok(colour.clone())
@@ -201,17 +201,21 @@ fn colour_to_record(colour: &Value) -> std::result::Result<Value, String> {
 }
 
 fn material_checks(v: &Value) -> Option<String> {
-    for (key, lo, hi, integer) in
-        [("size", 0.0, 100.0, false), ("roughness", 0.0, 1.0, false), ("metalness", 0.0, 1.0, false), ("transparency", 0.0, 1.0, false)]
-    {
+    for (key, lo, hi, integer) in [("roughness", 0.0, 1.0, false), ("metalness", 0.0, 1.0, false), ("transparency", 0.0, 1.0, false)] {
         if let Err(e) = number_in(v, key, lo, hi, integer) {
             return Some(e);
         }
     }
-    if let Some(colour) = v.get("colour").filter(|c| !c.is_null()) {
-        let ok = colour
+    if let Some(size) = v.get("size").filter(|s| !s.is_null()) {
+        let ok = size
             .as_array()
-            .is_some_and(|a| a.len() == 3 && a.iter().all(|n| n.as_f64().is_some_and(|n| n.is_finite() && (0.0..=1.0).contains(&n))));
+            .is_some_and(|a| a.len() == 2 && a.iter().all(|n| n.as_f64().is_some_and(|n| n.is_finite() && (0.01..=100.0).contains(&n))));
+        if !ok {
+            return Some("`size` must be [x, y] metres, each 0.01 to 100".to_string());
+        }
+    }
+    if let Some(colour) = v.get("colour").filter(|c| !c.is_null()) {
+        let ok = colour.as_array().is_some_and(|a| a.len() == 3 && a.iter().all(|n| n.as_u64().is_some_and(|n| n <= 255)));
         if !ok {
             return Some("`colour` must be #rrggbb or [r, g, b]".to_string());
         }
@@ -768,9 +772,9 @@ mod tests {
             "material",
             json!({
                 "class": "tile",
-                "colour": [0.8, 0.8, 0.8],
+                "colour": [204, 204, 204],
                 "texture": null,
-                "size": 0.6,
+                "size": [0.6, 0.6],
                 "roughness": 0.6,
                 "metalness": 0.0,
                 "transparency": 0.0,
