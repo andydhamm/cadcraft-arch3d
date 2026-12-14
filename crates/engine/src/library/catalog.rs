@@ -876,11 +876,12 @@ mod native {
             let category =
                 folders.first().and_then(|f| Category::parse(f)).filter(|c| *c != Category::User).unwrap_or(opts.category).name().to_string();
             let symbol_type = opts.symbol_type.clone().unwrap_or_default();
-            let folder = opts
-                .folder
-                .clone()
-                .or_else(|| folders.last().filter(|f| !f.is_empty()).map(|f| (*f).to_string()))
-                .unwrap_or_else(|| if symbol_type.is_empty() { String::new() } else { default_folder(&category, &symbol_type) });
+            let folder = opts.folder.clone().or_else(|| folders.last().filter(|f| !f.is_empty()).map(|f| (*f).to_string()));
+            let folder = match folder {
+                Some(f) => f,
+                None if symbol_type.is_empty() => String::new(),
+                None => default_folder(&category, &symbol_type),
+            };
             let placement = opts.placement.clone().unwrap_or_else(|| Placement::Floor.name().to_string());
             let mut r = ItemRecord {
                 id: format!("local:{id_path}"),

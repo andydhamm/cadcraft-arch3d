@@ -372,28 +372,52 @@ impl Library {
         self.installed = catalog::installed_items(&dir);
         self.user = catalog::user_items(&dir);
         self.locals = match io {
-            Some(io) => self
-                .state
-                .local
-                .iter()
-                .map(|l| {
-                    let category = Category::parse(&l.category).unwrap_or(Category::Furniture);
-                    let items = catalog::local_items(io, std::path::Path::new(&l.path), &l.licence, category).map(|(items, _)| items);
-                    (
-                        l.path.clone(),
-                        items.unwrap_or_else(|e| {
+            Some(io) => {
+                let mut used = BTreeSet::new();
+                for r in catalog::builtin_items()
+                    .into_iter()
+                    .chain(self.sample.iter().cloned())
+                    .chain(self.installed.iter().cloned())
+                    .chain(self.user.iter().cloned())
+                {
+                    used.insert(r.id.clone());
+                }
+                self.state
+                    .local
+                    .iter()
+                    .map(|l| {
+                        let category = Category::parse(&l.category).unwrap_or(Category::Furniture);
+                        let items = catalog::local_items(io, std::path::Path::new(&l.path), &l.licence, category).map(|(items, _)| items);
+                        let items = items.unwrap_or_else(|e| {
                             log::warn!("library: local catalog {}: {e}", l.path);
                             Vec::new()
-                        }),
-                    )
-                })
-                .collect(),
+                        });
+                        (l.path.clone(), Self::unique_local_ids(items, &mut used))
+                    })
+                    .collect()
+            }
             None => Vec::new(),
         };
     }
 
     #[cfg(target_arch = "wasm32")]
     fn read_dir_catalogs(&mut self, _io: Option<&LibraryIo>) {}
+
+    /// Ensure local IDs are unique while preserving the same file record content. A later item with
+    /// a taken ID gets a `-2`, `-3`, ... suffix, just like an in-memory reload.
+    fn unique_local_ids(mut items: Vec<ItemRecord>, used: &mut BTreeSet<String>) -> Vec<ItemRecord> {
+        for r in &mut items {
+            let mut base = r.id.clone();
+            let mut i = 2usize;
+            while used.contains(&base) {
+                base = format!("{}-{i}", r.id);
+                i += 1;
+            }
+            used.insert(base.clone());
+            r.id = base;
+        }
+        items
+    }
 
     /// Merge the catalogs into `items`: earlier catalogs keep a contested id, tags come from
     /// state.json, the result is sorted by id.
@@ -692,21 +716,7 @@ impl Library {
                 used.insert(r.id.clone());
             }
         }
-        let mut items = Vec::new();
-        for mut r in found {
-            let mut base = r.id.clone();
-            let mut i = 2usize;
-            loop {
-                if !used.contains(&base) {
-                    break;
-                }
-                base = format!("{}-{i}", r.id);
-                i += 1;
-            }
-            used.insert(base.clone());
-            r.id = base;
-            items.push(r);
-        }
+        let items = Self::unique_local_ids(found, &mut used);
         let mut st = self.state.clone();
         let entry = LocalCatalog { path: key.clone(), licence: licence.to_string(), category: category.name().to_string() };
         if let Some(l) = st.local.iter_mut().find(|l| l.path == key) {

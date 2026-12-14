@@ -40,7 +40,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Library", "Local Catalog"])
             .enabled(always)
             .noundo()
-            .params("{path: folder, licence: \"CC0-1.0\", category?: \"Furniture\"}"),
+            .params("{path: folder, licence: \"CC0-1.0\", category?: \"Furniture\", folder?: \"Kitchen\", symbolType?: \"pull\", placement?: \"floor\", dedupe?: true, noRedistribution?: true}"),
     ]
 }
 
