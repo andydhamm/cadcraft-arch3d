@@ -4,6 +4,7 @@
   "reference": "Chief Architect X18 Reference Manual: Cross Section and Elevation Views (CHIEF-REFERENCE.md sections 3 phase 7 and 7.4)",
   "start": "A house with a door, windows and a gable roof, built in setup.",
   "measurement": "metric",
+  "rules": 29,
   "steps": [
     {"run": "home.new", "setup": true},
     {"key": "Escape", "setup": true},
@@ -34,6 +35,7 @@
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "exists": false}},
     {"plan": [12, 3], "double": true, "say": "Double-click the callout of the elevation in the plan to open its sheet."},
+    {"scroll": [700, 400], "lines": 12, "say": "Scroll over the sheet to zoom in on the elevation."},
     {"inspect": true},
     {"expect": {"at": "/reply/layout/views", "contains": "v0"}},
     {"shot": "south-elevation", "caption": "The south elevation is drawn on its sheet."},
@@ -53,6 +55,7 @@
     {"key": "Enter", "say": "Press Enter to keep this view."},
     {"key": "Enter", "say": "Press Enter to make the sheet."},
     {"plan": [6.4, 9], "double": true, "say": "Double-click the callout of the section in the plan to open its sheet."},
+    {"scroll": [700, 400], "lines": -6, "say": "Scroll over the sheet to zoom out until the whole section is in view."},
     {"inspect": true},
     {"expect": {"at": "/reply/layout/views", "contains": "v1"}},
     {"shot": "section-cut", "caption": "The section through the house is drawn on its own sheet."},
