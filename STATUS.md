@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 04:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 05:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 19 of 34 segments merged · 4 of 13 acceptance checks**
 
@@ -39,8 +39,8 @@ Updated 2026-12-14 04:45 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 4 / 13 | 23.3 h so far · expected done Dec 14 14:21–Dec 15 12:46 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 16.4 h so far · expected done Dec 15 22:02–Dec 17 22:47 UTC |
+| 29 | Every picture shows its subject | building | 4 / 13 | 23.6 h so far · expected done Dec 14 14:36–Dec 15 13:01 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 16.6 h so far · expected done Dec 15 22:17–Dec 17 23:02 UTC |
 
 ## Phase 29 segments
 
