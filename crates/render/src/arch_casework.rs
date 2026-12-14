@@ -15,7 +15,7 @@ fn ink_for(d: &Drawing, layer: &str) -> crate::Ink {
 }
 
 /// Append every cabinet's and fixture's plan symbol to `list`.
-pub(crate) fn push_casework(d: &Drawing, list: &mut DisplayList, plotting: bool) {
+pub(crate) fn push_casework(d: &mut Drawing, list: &mut DisplayList, plotting: bool) {
     for c in &d.arch.cabinets {
         if !on_shown_level(d, c.level) {
             continue;
@@ -144,12 +144,12 @@ mod tests {
             ..cadcraft_arch::casework::cabinet_defaults(CabinetKind::Base)
         };
         let cid = d.arch.push_cabinet(base);
-        let prims = |d: &Drawing| {
+        let prims = |d: &mut Drawing| {
             let mut list = DisplayList::default();
             push_casework(d, &mut list, false);
             list
         };
-        let n_before = prims(&d).prims.iter().filter(|p| p.handle == cabinet_handle(cid)).count();
+        let n_before = prims(&mut d).prims.iter().filter(|p| p.handle == cabinet_handle(cid)).count();
         let ct = Countertop {
             polygon: vec![
                 cadcraft_geom::Vec2::new(0.0, 0.0),
@@ -161,7 +161,7 @@ mod tests {
             ..Default::default()
         };
         let tid = d.arch.push_countertop(ct);
-        let list = prims(&d);
+        let list = prims(&mut d);
         assert_eq!(list.prims.iter().filter(|p| p.handle == countertop_handle(tid)).count(), 1, "one closed ring for the countertop");
         let n_after = list.prims.iter().filter(|p| p.handle == cabinet_handle(cid)).count();
         assert!(n_after < n_before, "the claimed cabinet drops its counter rectangle ({n_before} -> {n_after})");
@@ -189,7 +189,7 @@ mod tests {
         let bsid = d.arch.push_backsplash(bs);
 
         let mut list = DisplayList::default();
-        push_casework(&d, &mut list, false);
+        push_casework(&mut d, &mut list, false);
         let bs_prims: Vec<_> = list.prims.iter().filter(|p| p.handle == backsplash_handle(bsid)).collect();
         assert!(!bs_prims.is_empty(), "backsplash should produce plan primitives");
 
@@ -203,7 +203,7 @@ mod tests {
         let mut d2 = Drawing::default();
         d2.ensure_layer("A-FLOR-CASE");
         let mut list2 = DisplayList::default();
-        push_casework(&d2, &mut list2, false);
+        push_casework(&mut d2, &mut list2, false);
         assert!(list2.prims.iter().filter(|p| p.handle == backsplash_handle(bsid)).count() == 0);
     }
 
@@ -215,7 +215,7 @@ mod tests {
         let f = fixture_defaults(FixtureKind::WaterHeater);
         let fid = d.arch.push_fixture(f);
         let mut list = DisplayList::default();
-        push_casework(&d, &mut list, false);
+        push_casework(&mut d, &mut list, false);
         let on_m_eqpm = list.prims.iter().filter(|p| p.handle == fixture_handle(fid)).count();
         assert!(on_m_eqpm > 0, "water heater should draw on M-EQPM");
     }
@@ -231,7 +231,7 @@ mod tests {
         d.arch.cabinets.push(c);
         d.arch.fixtures.push(f);
         let mut list = DisplayList::default();
-        push_casework(&d, &mut list, false);
+        push_casework(&mut d, &mut list, false);
         assert!(list.prims.iter().any(|p| p.handle == cabinet_handle(cid)));
         assert!(list.prims.iter().any(|p| p.handle == fixture_handle(fid)));
 
@@ -241,7 +241,7 @@ mod tests {
             l.on = false;
         }
         let mut list = DisplayList::default();
-        push_casework(&hidden, &mut list, false);
+        push_casework(&mut hidden, &mut list, false);
         assert!(!list.prims.iter().any(|p| p.handle == cabinet_handle(cid)));
         assert!(list.prims.iter().any(|p| p.handle == fixture_handle(fid)));
     }
