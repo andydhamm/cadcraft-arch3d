@@ -10,7 +10,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     specs.push((
         "material:tile-white-square".to_string(),
         MaterialSpec {
-            colour: [1.0, 1.0, 1.0, 1.0],
+            colour: [255, 255, 255, 255],
             pattern: Some(TilePattern { layout: "square".to_string(), ..Default::default() }),
             ..Default::default()
         },
@@ -18,7 +18,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     specs.push((
         "material:tile-checker".to_string(),
         MaterialSpec {
-            colour: [1.0, 1.0, 1.0, 1.0],
+            colour: [255, 255, 255, 255],
             pattern: Some(TilePattern { layout: "checker".to_string(), ..Default::default() }),
             ..Default::default()
         },
@@ -26,7 +26,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     specs.push((
         "material:tile-hex-grey".to_string(),
         MaterialSpec {
-            colour: [0.6, 0.6, 0.6, 1.0],
+            colour: [153, 153, 153, 255],
             pattern: Some(TilePattern { layout: "hex".to_string(), ..Default::default() }),
             ..Default::default()
         },
@@ -34,7 +34,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     specs.push((
         "material:tile-subway".to_string(),
         MaterialSpec {
-            colour: [1.0, 1.0, 1.0, 1.0],
+            colour: [255, 255, 255, 255],
             pattern: Some(TilePattern { layout: "subway".to_string(), ..Default::default() }),
             ..Default::default()
         },
@@ -44,7 +44,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     specs.push((
         "material:stone-granite".to_string(),
         MaterialSpec {
-            colour: [0.5, 0.5, 0.5, 1.0],
+            colour: [128, 128, 128, 255],
             pattern: Some(TilePattern { layout: "large-format".to_string(), ..Default::default() }),
             ..Default::default()
         },
@@ -52,7 +52,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     specs.push((
         "material:stone-slate".to_string(),
         MaterialSpec {
-            colour: [0.4, 0.4, 0.45, 1.0],
+            colour: [102, 102, 115, 255],
             pattern: Some(TilePattern { layout: "large-format".to_string(), ..Default::default() }),
             ..Default::default()
         },
@@ -60,7 +60,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     specs.push((
         "material:stone-travertine".to_string(),
         MaterialSpec {
-            colour: [0.85, 0.8, 0.7, 1.0],
+            colour: [217, 204, 179, 255],
             pattern: Some(TilePattern { layout: "large-format".to_string(), ..Default::default() }),
             ..Default::default()
         },
@@ -70,7 +70,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     specs.push((
         "material:wood-oak".to_string(),
         MaterialSpec {
-            colour: [0.7, 0.55, 0.4, 1.0],
+            colour: [179, 140, 102, 255],
             pattern: Some(TilePattern { layout: "plank".to_string(), ..Default::default() }),
             ..Default::default()
         },
@@ -78,7 +78,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     specs.push((
         "material:wood-walnut".to_string(),
         MaterialSpec {
-            colour: [0.4, 0.3, 0.2, 1.0],
+            colour: [102, 77, 51, 255],
             pattern: Some(TilePattern { layout: "plank".to_string(), ..Default::default() }),
             ..Default::default()
         },
@@ -86,7 +86,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     specs.push((
         "material:wood-maple".to_string(),
         MaterialSpec {
-            colour: [0.85, 0.75, 0.6, 1.0],
+            colour: [217, 191, 153, 255],
             pattern: Some(TilePattern { layout: "plank".to_string(), ..Default::default() }),
             ..Default::default()
         },
@@ -96,7 +96,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     specs.push((
         "material:laminate-grey-light".to_string(),
         MaterialSpec {
-            colour: [0.75, 0.75, 0.75, 1.0],
+            colour: [191, 191, 191, 255],
             pattern: Some(TilePattern { layout: "plank".to_string(), ..Default::default() }),
             ..Default::default()
         },
@@ -104,7 +104,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     specs.push((
         "material:laminate-grey-dark".to_string(),
         MaterialSpec {
-            colour: [0.5, 0.5, 0.5, 1.0],
+            colour: [128, 128, 128, 255],
             pattern: Some(TilePattern { layout: "plank".to_string(), ..Default::default() }),
             ..Default::default()
         },
@@ -114,7 +114,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     specs.push((
         "material:siding-white".to_string(),
         MaterialSpec {
-            colour: [1.0, 1.0, 1.0, 1.0],
+            colour: [255, 255, 255, 255],
             pattern: Some(TilePattern { layout: "wide-plank".to_string(), ..Default::default() }),
             ..Default::default()
         },
@@ -122,7 +122,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     specs.push((
         "material:siding-grey".to_string(),
         MaterialSpec {
-            colour: [0.6, 0.6, 0.6, 1.0],
+            colour: [153, 153, 153, 255],
             pattern: Some(TilePattern { layout: "wide-plank".to_string(), ..Default::default() }),
             ..Default::default()
         },
@@ -130,27 +130,27 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     specs.push((
         "material:siding-blue".to_string(),
         MaterialSpec {
-            colour: [0.4, 0.5, 0.7, 1.0],
+            colour: [102, 128, 179, 255],
             pattern: Some(TilePattern { layout: "wide-plank".to_string(), ..Default::default() }),
             ..Default::default()
         },
     ));
 
     // Carpet x3
-    specs.push(("material:carpet-beige".to_string(), MaterialSpec { colour: [0.85, 0.8, 0.7, 1.0], roughness: 1.0, ..Default::default() }));
-    specs.push(("material:carpet-grey".to_string(), MaterialSpec { colour: [0.5, 0.5, 0.5, 1.0], roughness: 1.0, ..Default::default() }));
-    specs.push(("material:carpet-navy".to_string(), MaterialSpec { colour: [0.1, 0.15, 0.3, 1.0], roughness: 1.0, ..Default::default() }));
+    specs.push(("material:carpet-beige".to_string(), MaterialSpec { colour: [217, 204, 179, 255], roughness: 1.0, ..Default::default() }));
+    specs.push(("material:carpet-grey".to_string(), MaterialSpec { colour: [128, 128, 128, 255], roughness: 1.0, ..Default::default() }));
+    specs.push(("material:carpet-navy".to_string(), MaterialSpec { colour: [26, 38, 77, 255], roughness: 1.0, ..Default::default() }));
 
     // Concrete x3
-    specs.push(("material:concrete-light".to_string(), MaterialSpec { colour: [0.75, 0.75, 0.75, 1.0], ..Default::default() }));
-    specs.push(("material:concrete-medium".to_string(), MaterialSpec { colour: [0.6, 0.6, 0.6, 1.0], ..Default::default() }));
-    specs.push(("material:concrete-polished".to_string(), MaterialSpec { colour: [0.65, 0.65, 0.65, 1.0], roughness: 0.3, ..Default::default() }));
+    specs.push(("material:concrete-light".to_string(), MaterialSpec { colour: [191, 191, 191, 255], ..Default::default() }));
+    specs.push(("material:concrete-medium".to_string(), MaterialSpec { colour: [153, 153, 153, 255], ..Default::default() }));
+    specs.push(("material:concrete-polished".to_string(), MaterialSpec { colour: [166, 166, 166, 255], roughness: 0.3, ..Default::default() }));
 
     // Brick x2
     specs.push((
         "material:brick-red".to_string(),
         MaterialSpec {
-            colour: [0.7, 0.3, 0.2, 1.0],
+            colour: [179, 77, 51, 255],
             pattern: Some(TilePattern { layout: "brick".to_string(), ..Default::default() }),
             ..Default::default()
         },
@@ -158,7 +158,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     specs.push((
         "material:brick-red-dark".to_string(),
         MaterialSpec {
-            colour: [0.5, 0.2, 0.15, 1.0],
+            colour: [128, 51, 38, 255],
             pattern: Some(TilePattern { layout: "brick".to_string(), ..Default::default() }),
             ..Default::default()
         },
@@ -171,16 +171,14 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     // Metal x3
     specs.push((
         "material:metal-stainless".to_string(),
-        MaterialSpec { colour: [0.8, 0.8, 0.8, 1.0], metalness: 1.0, roughness: 0.3, ..Default::default() },
+        MaterialSpec { colour: [204, 204, 204, 255], metalness: 1.0, roughness: 0.3, ..Default::default() },
     ));
     specs.push((
         "material:metal-brass".to_string(),
-        MaterialSpec { colour: [0.85, 0.7, 0.3, 1.0], metalness: 1.0, roughness: 0.3, ..Default::default() },
+        MaterialSpec { colour: [217, 179, 77, 255], metalness: 1.0, roughness: 0.3, ..Default::default() },
     ));
-    specs.push((
-        "material:metal-black".to_string(),
-        MaterialSpec { colour: [0.1, 0.1, 0.1, 1.0], metalness: 1.0, roughness: 0.3, ..Default::default() },
-    ));
+    specs
+        .push(("material:metal-black".to_string(), MaterialSpec { colour: [26, 26, 26, 255], metalness: 1.0, roughness: 0.3, ..Default::default() }));
 
     specs
 }
