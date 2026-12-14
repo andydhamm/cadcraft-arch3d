@@ -326,4 +326,127 @@ mod tests {
         let back: ArchModel = serde_json::from_str(old).unwrap();
         assert!(back.materials.is_empty());
     }
+
+    #[test]
+    fn material_spec_with_pattern_round_trips() {
+        let spec = MaterialSpec {
+            name: "Kitchen Tile".into(),
+            class: "tile".into(),
+            colour: [240, 235, 220],
+            texture: Some("tile-texture".into()),
+            size: [0.3, 0.3],
+            roughness: 0.3,
+            metalness: 0.1,
+            transparency: 0.0,
+            pattern: Some(TilePattern {
+                shape: TileShape::Square,
+                layout: TileLayout::Brick,
+                tile: [0.15, 0.15],
+                colours: vec![[240, 235, 220], [200, 195, 180]],
+                grout_width: 0.003,
+                grout_colour: [200, 200, 200],
+            }),
+        };
+        let json = serde_json::to_string(&spec).unwrap();
+        let back: MaterialSpec = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, spec);
+        assert_eq!(back.name, "Kitchen Tile");
+        assert_eq!(back.class, "tile");
+        assert_eq!(back.pattern.as_ref().unwrap().layout, TileLayout::Brick);
+        assert_eq!(back.pattern.as_ref().unwrap().colours.len(), 2);
+    }
+
+    #[test]
+    fn tile_shape_and_layout_parse_key_round_trip() {
+        for shape in [TileShape::Square, TileShape::Rectangle, TileShape::Hexagon, TileShape::Plank] {
+            let key = shape.key();
+            assert_eq!(TileShape::parse(key), Some(shape), "shape {shape:?} key `{key}` must round-trip");
+        }
+        for layout in [TileLayout::Grid, TileLayout::Brick, TileLayout::Third, TileLayout::Herringbone] {
+            let key = layout.key();
+            assert_eq!(TileLayout::parse(key), Some(layout), "layout {layout:?} key `{key}` must round-trip");
+        }
+        assert_eq!(TileShape::parse("bogus"), None);
+        assert_eq!(TileLayout::parse("bogus"), None);
+    }
+
+    #[test]
+    fn tile_pattern_repeat_edge_cases() {
+        // Single colour, grid: [w, h]
+        let p = TilePattern { tile: [0.5, 0.5], colours: vec![[200, 200, 200]], ..TilePattern::default() };
+        assert_eq!(p.repeat(), [0.5, 0.5]);
+
+        // Four colours, grid: [4w, 4h]
+        let p4 = TilePattern {
+            tile: [0.25, 0.5],
+            colours: vec![[200, 200, 200], [150, 150, 150], [100, 100, 100], [50, 50, 50]],
+            ..TilePattern::default()
+        };
+        assert_eq!(p4.repeat(), [1.0, 2.0]);
+
+        // Four colours, brick: [4w, 2h]
+        let p4b = TilePattern { layout: TileLayout::Brick, ..p4.clone() };
+        assert_eq!(p4b.repeat(), [1.0, 1.0]);
+
+        // Four colours, third: [4w, 3h]
+        let p4t = TilePattern { layout: TileLayout::Third, ..p4.clone() };
+        assert_eq!(p4t.repeat(), [1.0, 1.5]);
+
+        // Non-finite tile produces non-finite repeat (garbage in, garbage out)
+        let p_nan = TilePattern { tile: [f64::NAN, 0.5], colours: vec![[200, 200, 200]], ..TilePattern::default() };
+        assert!(p_nan.repeat()[0].is_nan());
+        assert!(!p_nan.repeat()[1].is_nan());
+
+        // Hexagon with four colours
+        let p4h = TilePattern {
+            shape: TileShape::Hexagon,
+            tile: [0.2, 0.2],
+            colours: vec![[200, 200, 200], [150, 150, 150], [100, 100, 100], [50, 50, 50]],
+            ..TilePattern::default()
+        };
+        assert_eq!(p4h.repeat()[0], 3.0 * 0.2 * 4.0);
+        assert!((p4h.repeat()[1] - 3.0f64.sqrt() * 0.2).abs() < 1e-12);
+    }
+
+    #[test]
+    fn arch_model_with_materials_round_trips() {
+        let mut m = ArchModel::default();
+        m.materials.insert(
+            "kitchen-tile".into(),
+            MaterialSpec {
+                name: "Kitchen Tile".into(),
+                class: "tile".into(),
+                colour: [240, 235, 220],
+                size: [0.3, 0.3],
+                roughness: 0.3,
+                ..MaterialSpec::default()
+            },
+        );
+        m.materials.insert(
+            "oak-floor".into(),
+            MaterialSpec {
+                name: "Oak Floor".into(),
+                class: "wood".into(),
+                colour: [180, 140, 90],
+                size: [1.2, 0.15],
+                roughness: 0.6,
+                ..MaterialSpec::default()
+            },
+        );
+        let json = serde_json::to_string(&m).unwrap();
+        assert!(json.contains("\"materials\""), "model with materials must write the key");
+        let back: ArchModel = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.materials.len(), 2);
+        assert!(back.materials.contains_key("kitchen-tile"));
+        assert!(back.materials.contains_key("oak-floor"));
+        assert_eq!(back.materials["kitchen-tile"].class, "tile");
+        assert_eq!(back.materials["oak-floor"].class, "wood");
+        // A model with only materials (no walls) is not empty
+        let mut only_mats = ArchModel::default();
+        only_mats.walls.clear();
+        only_mats.levels.clear();
+        only_mats.types.clear();
+        only_mats.materials.insert("test".into(), MaterialSpec::default());
+        assert!(!only_mats.is_empty(), "model with only materials is not empty");
+    }
 }
