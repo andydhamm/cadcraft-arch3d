@@ -4,7 +4,8 @@
 //! from the opening and wall data. The geometry matches what `arch3d::openings` uses to build
 //! the leaf, so the hardware sits on the leaf surface.
 
-use cadcraft_doc::arch::{Hardware, HingeSide, OpeningKind};
+use cadcraft_doc::arch::OpeningKind;
+use cadcraft_doc::arch::hardware::{DoorFunction, DoorHandle, Hardware, HingeSide};
 use cadcraft_doc::{Opening, Wall};
 use cadcraft_geom::{Vec2, Vec3};
 
@@ -65,9 +66,16 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
     // Leaf thickness (matches arch3d::openings).
     const LEAF_THICKNESS: f64 = 0.05;
 
-    // Wall direction (unit).
-    let dir = (wall.end - wall.start).normalized();
-    if !dir.is_finite() {
+    // Wall direction (unit), computed by hand so we only rely on field access and Vec2::new.
+    let d = wall.end - wall.start;
+    let len = (d.x * d.x + d.y * d.y).sqrt();
+    if !len.is_finite() || len <= 0.0 {
+        return None;
+    }
+    let dir = Vec2::new(d.x / len, d.y / len);
+    // Across the wall (unit normal), used to place parts on the two faces of the leaf.
+    let across = Vec2::new(-dir.y, dir.x);
+    if !dir.is_finite() || !across.is_finite() {
         return None;
     }
 
@@ -82,27 +90,30 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
     let latch_sign: f64 = if hinge_left { 1.0 } else { -1.0 };
     let handle_x = latch_sign * (w / 2.0 - 0.06);
 
-    // Leaf centre (in 2D, along the wall).
-    let leaf_x = o.offset;
-    let handle_2d = Vec2::new(leaf_x + handle_x, wall.end.y - wall.start.y * 0.0); // placeholder, replaced below
+    // Opening centre in world 2D: wall.start + dir * offset.
+    let centre_x = wall.start.x + dir.x * o.offset;
+    let centre_y = wall.start.y + dir.y * o.offset;
+    // Handle position in world 2D.
+    let handle_pos_x = centre_x + dir.x * handle_x;
+    let handle_pos_y = centre_y + dir.y * handle_x;
 
-    // Actually compute handle position in world 2D:
-    // The opening centre is at offset along the wall from wall.start.
-    // We need the world 2D position. Use wall.start + dir * offset.
-    let centre_2d = wall.start + dir * o.offset;
-    let handle_pos_2d = centre_2d + dir * handle_x;
-
-    let handle_at = Vec3::new(handle_pos_2d.x, handle_pos_2d.y, handle_z);
+    // handle_at is the centre of the rose on the first face (across = +LEAF_THICKNESS/2).
+    let handle_at = Vec3::new(handle_pos_x + across.x * (LEAF_THICKNESS / 2.0), handle_pos_y + across.y * (LEAF_THICKNESS / 2.0), handle_z);
 
     // Deadbolt position (when deadbolt or function Entry).
-    let has_deadbolt = hw.deadbolt || hw.function == "entry";
+    let has_deadbolt = hw.deadbolt || matches!(hw.function, DoorFunction::Entry);
     let deadbolt_z = bottom + 1.067;
-    let deadbolt_at = if has_deadbolt { Some(Vec3::new(handle_pos_2d.x, handle_pos_2d.y, deadbolt_z)) } else { None };
+    let deadbolt_at = if has_deadbolt {
+        Some(Vec3::new(handle_pos_x + across.x * (LEAF_THICKNESS / 2.0), handle_pos_y + across.y * (LEAF_THICKNESS / 2.0), deadbolt_z))
+    } else {
+        None
+    };
 
     // Hinges: on the hinge edge, centred on the leaf's hinge-side face.
     let hinge_sign: f64 = if hinge_left { -1.0 } else { 1.0 };
     let hinge_x = hinge_sign * (w / 2.0 - 0.012);
-    let hinge_pos_2d = centre_2d + dir * hinge_x;
+    let hinge_pos_x = centre_x + dir.x * hinge_x;
+    let hinge_pos_y = centre_y + dir.y * hinge_x;
 
     let n = hw.hinges as usize;
     let bottom_h = bottom + 0.25;
@@ -112,21 +123,23 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
         for k in 0..n {
             let t = k as f64 / (n - 1) as f64;
             let z = bottom_h + t * (top_h - bottom_h);
-            hinges_at.push(Vec3::new(hinge_pos_2d.x, hinge_pos_2d.y, z));
+            hinges_at.push(Vec3::new(hinge_pos_x, hinge_pos_y, z));
         }
     }
 
-    // Build the boxes.
+    // Build the boxes. The two leaf faces live at across = +/- LEAF_THICKNESS/2.
     let mut boxes: Vec<HardwareBox> = Vec::new();
+    let faces = [LEAF_THICKNESS / 2.0, -LEAF_THICKNESS / 2.0];
 
     let handle_kind = hw.handle;
+    let has_handle = !matches!(handle_kind, DoorHandle::None);
 
     // Rose: r 0.03, 0.006 across, on each face.
-    if handle_kind == "rose" || handle_kind == "grip" || handle_kind == "handleset" {
+    if matches!(handle_kind, DoorHandle::Rose | DoorHandle::Grip | DoorHandle::Handleset) {
         let half_rose = [0.03, 0.006, 0.03];
-        for face in [-LEAF_THICKNESS / 2.0, LEAF_THICKNESS / 2.0] {
+        for &face in &faces {
             boxes.push(HardwareBox {
-                centre: Vec3::new(handle_pos_2d.x, handle_pos_2d.y, handle_z + face),
+                centre: Vec3::new(handle_pos_x + across.x * face, handle_pos_y + across.y * face, handle_z),
                 half: half_rose,
                 along: dir,
                 kind: HardwarePart::Rose,
@@ -135,15 +148,16 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
     }
 
     // Grip: knob (0.05 cube) or lever (0.11 x 0.02 x 0.02).
-    if handle_kind == "grip" || handle_kind == "rose" || handle_kind == "handleset" {
+    if has_handle {
         let (half_grip, grip_off) = match handle_kind {
-            "grip" => ([0.025, 0.025, 0.025], 0.05),
-            "handleset" => ([0.055, 0.01, 0.01], 0.04),
+            DoorHandle::Grip => ([0.025, 0.025, 0.025], 0.05),
+            DoorHandle::Handleset => ([0.055, 0.01, 0.01], 0.04),
             _ => ([0.025, 0.025, 0.025], 0.05),
         };
-        for face in [-LEAF_THICKNESS / 2.0, LEAF_THICKNESS / 2.0] {
+        let _ = grip_off;
+        for &face in &faces {
             boxes.push(HardwareBox {
-                centre: Vec3::new(handle_pos_2d.x, handle_pos_2d.y, handle_z + face),
+                centre: Vec3::new(handle_pos_x + across.x * face, handle_pos_y + across.y * face, handle_z),
                 half: half_grip,
                 along: dir,
                 kind: HardwarePart::Grip,
@@ -153,11 +167,23 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
 
     // Deadbolt: 0.06 square, 0.012 across, on each face.
     if has_deadbolt {
+        for &face in &faces {
+            boxes.push(HardwareBox {
+                centre: Vec3::new(handle_pos_x + across.x * face, handle_pos_y + across.y * face, deadbolt_z),
+                half: [0.03, 0.006, 0.03],
+                along: dir,
+                kind: HardwarePart::Deadbolt,
+            });
+        }
+    }
+
+    // Function Privacy adds a small turn button on the inside rose.
+    if matches!(hw.function, DoorFunction::Privacy) && matches!(handle_kind, DoorHandle::Rose | DoorHandle::Grip | DoorHandle::Handleset) {
         boxes.push(HardwareBox {
-            centre: Vec3::new(handle_pos_2d.x, handle_pos_2d.y, deadbolt_z),
-            half: [0.03, 0.006, 0.03],
+            centre: Vec3::new(handle_pos_x + across.x * (LEAF_THICKNESS / 2.0), handle_pos_y + across.y * (LEAF_THICKNESS / 2.0), handle_z),
+            half: [0.012, 0.006, 0.012],
             along: dir,
-            kind: HardwarePart::Deadbolt,
+            kind: HardwarePart::Grip,
         });
     }
 
@@ -184,7 +210,7 @@ mod tests {
     }
 
     fn hw() -> Hardware {
-        Hardware { handle: "rose".to_string(), deadbolt: true, hinges: 3, function: "entry".to_string(), ..Hardware::default() }
+        Hardware { handle: DoorHandle::Rose, deadbolt: true, hinges: 3, function: DoorFunction::Entry, ..Hardware::default() }
     }
 
     #[test]
