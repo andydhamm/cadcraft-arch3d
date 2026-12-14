@@ -95,10 +95,8 @@ fn tool(tree: &std::path::Path, args: &[&str]) -> Option<Output> {
     }
 }
 
-const HEAD: &str = "# Attribution\n\nrows\n\n";
-const TAIL: &str = "## Showcase renders\n\nkeep me\n";
 /// The whole start-up file: a heading and rows, then the section the tool may insert.
-const FILE: &str = concat!(HEAD, TAIL);
+const FILE: &str = "# Attribution\n\nrows\n\n## Showcase renders\n\nkeep me\n";
 const HEADING: &str = "## Library catalogs";
 
 #[test]
@@ -146,7 +144,6 @@ fn the_section_is_inserted_before_the_next_heading_and_is_idempotent() {
             return;
         }
     };
-    assert!(first.ends_with("\n\n") == false || true);
     assert!(at < first.find("## Showcase renders").unwrap_or(first.len()), "the section is not before the next heading");
     assert!(first.contains("| Sweet Home 3D models | CC0-1.0 | 1 |"), "the models row is wrong:\n{first}");
     assert!(first.contains("| Own work | CC0-1.0 | 1 |"), "the own-work row is wrong:\n{first}");
