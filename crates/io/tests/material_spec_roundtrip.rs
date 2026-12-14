@@ -48,10 +48,11 @@ fn drawing_with_materials() -> Drawing {
             ..Default::default()
         },
     );
-    let img = ImageRgba { width: 4, height: 4, rgba: std::iter::repeat_n([90u8, 50, 20, 255], 16).flatten().collect() };
+    let mut img = ImageRgba { width: 4, height: 4, ..Default::default() };
+    img.rgba = std::iter::repeat_n([90u8, 50, 20, 255], 16).flatten().collect();
     d.arch.images.insert("oak-img".into(), img);
     for (key, id) in [("wall/w0/right", "pane"), ("wall/w1/right", "oak"), ("wall/w2/right", "tiles")] {
-        d.arch.paints.insert(key.into(), Paint { material: Some(MaterialRef::Item(id.into())), tint: None });
+        d.arch.paints.insert(key.into(), Paint { material: Some(MaterialRef::Item(id.into())), ..Default::default() });
     }
     d
 }
