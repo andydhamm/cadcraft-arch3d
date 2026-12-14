@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 20:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 20:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 25 of 36 segments merged · 6 of 13 acceptance checks**
 
@@ -39,8 +39,8 @@ Updated 2026-12-14 20:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 6 / 13 | 38.8 h so far · expected done Dec 15 13:51–Dec 17 18:18 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 31.9 h so far · expected done Dec 16 21:37–Dec 19 13:52 UTC |
+| 29 | Every picture shows its subject | building | 6 / 13 | 39.1 h so far · expected done Dec 15 14:06–Dec 17 18:33 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 32.1 h so far · expected done Dec 16 21:52–Dec 19 14:07 UTC |
 
 ## Phase 29 segments
 
@@ -87,11 +87,11 @@ Updated 2026-12-14 20:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-a | sonnet | idle | 264 |
 | claude-sonnet-b | sonnet | idle | 271 |
 | claude-sonnet-c | sonnet | idle | 186 |
-| claude-sonnet-d | sonnet | gate | 211 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1853 |
+| claude-sonnet-d | sonnet | idle | 212 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1854 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | agent | 184 |
 | mai-flash-b | mai-code-1.1-flash | idle | 139 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 215 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1571 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1573 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 1000 |
