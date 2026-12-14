@@ -1469,8 +1469,8 @@ fn user_guide_hostile_electrical_params() {
     session.execute("wall", &serde_json::json!({"points":[[0,0],[6,0],[6,4],[0,4],[0,0]],"thickness":0.2,"height":2.4,"exterior":true})).ok();
     session.execute("roomdetect", &serde_json::json!({})).ok();
     // outlet kind must be valid
-    let r = session.execute("outlet", &serde_json::json!({"kind":"usb","wall":"w0","offset":1.0,"side":"left"}));
-    assert!(r.is_err(), "outlet kind \"usb\" should be refused");
+    let r = session.execute("outlet", &serde_json::json!({"kind":"fax","wall":"w0","offset":1.0,"side":"left"}));
+    assert!(r.is_err(), "outlet kind \"fax\" should be refused");
     // outlet side must be left or right
     let r = session.execute("outlet", &serde_json::json!({"kind":"duplex","wall":"w0","offset":1.0,"side":"top"}));
     assert!(r.is_err(), "outlet side \"top\" should be refused");
