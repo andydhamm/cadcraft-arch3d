@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 23:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 23:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 30 of 36 segments merged · 7 of 13 acceptance checks**
 
@@ -39,8 +39,8 @@ Updated 2026-12-14 23:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 7 / 13 | 41.8 h so far · expected done Dec 15 05:01–Dec 16 09:47 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 34.9 h so far · expected done Dec 16 17:15–Dec 19 00:47 UTC |
+| 29 | Every picture shows its subject | building | 7 / 13 | 42.0 h so far · expected done Dec 15 05:15–Dec 16 10:02 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 35.1 h so far · expected done Dec 16 17:30–Dec 19 01:02 UTC |
 
 ## Phase 29 segments
 
@@ -82,11 +82,11 @@ Updated 2026-12-14 23:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-a | sonnet | idle | 264 |
 | claude-sonnet-b | sonnet | idle | 275 |
 | claude-sonnet-c | sonnet | idle | 186 |
-| claude-sonnet-d | sonnet | gate | 213 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1873 |
+| claude-sonnet-d | sonnet | gate | 214 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1876 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 185 |
 | mai-flash-b | mai-code-1.1-flash | idle | 139 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 216 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1578 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1579 |
 | tturbo-mac2 | tturbo-ultraheretic | agent | 1001 |
