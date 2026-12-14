@@ -181,6 +181,25 @@ fn is_hex_colour(s: &str) -> bool {
     rest.len() == 6 && rest.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// A request's `colour` may be `#rrggbb` or the record's `[r, g, b]`; the record form is
+/// returned, so a merged settings object always deserialises into the record.
+fn colour_to_record(colour: &Value) -> std::result::Result<Value, String> {
+    match colour {
+        Value::String(s) if is_hex_colour(s) => {
+            let rest = s.strip_prefix('#').unwrap_or_default();
+            let byte = |i: usize| u8::from_str_radix(&rest[i * 2..i * 2 + 2], 16).map_or(0.0_f64, |v| v as f64 / 255.0);
+            Ok(json!([byte(0), byte(1), byte(2)]))
+        }
+        Value::Array(a) => {
+            if a.len() != 3 || a.iter().any(|n| !n.as_f64().is_some_and(|n| n.is_finite() && (0.0..=1.0).contains(&n))) {
+                return Err("`colour` must be #rrggbb or [r, g, b]".to_string());
+            }
+            Ok(colour.clone())
+        }
+        _ => Err("`colour` must be #rrggbb".to_string()),
+    }
+}
+
 fn material_checks(v: &Value) -> Option<String> {
     for (key, lo, hi, integer) in
         [("size", 0.0, 100.0, false), ("roughness", 0.0, 1.0, false), ("metalness", 0.0, 1.0, false), ("transparency", 0.0, 1.0, false)]
@@ -190,8 +209,11 @@ fn material_checks(v: &Value) -> Option<String> {
         }
     }
     if let Some(colour) = v.get("colour").filter(|c| !c.is_null()) {
-        if !colour.as_str().is_some_and(is_hex_colour) {
-            return Some("`colour` must be #rrggbb".to_string());
+        let ok = colour
+            .as_array()
+            .is_some_and(|a| a.len() == 3 && a.iter().all(|n| n.as_f64().is_some_and(|n| n.is_finite() && (0.0..=1.0).contains(&n))));
+        if !ok {
+            return Some("`colour` must be #rrggbb or [r, g, b]".to_string());
         }
     }
     None
@@ -575,7 +597,14 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
         if word(&record_value) != "material" {
             return Err(bad(EDIT, "`material` settings are only editable on a copy whose source is a material"));
         }
-        let merged = merge_settings(record_value.get("material"), patch, MATERIAL_KEYS).map_err(|e| bad(EDIT, e))?;
+        // The request's colour may be #rrggbb; the record stores [r, g, b].
+        let mut patch = patch.clone();
+        if let Some(colour) = patch.as_object_mut().and_then(|o| o.get_mut("colour")) {
+            if !colour.is_null() {
+                *colour = colour_to_record(colour).map_err(|e| bad(EDIT, e))?;
+            }
+        }
+        let merged = merge_settings(record_value.get("material"), &patch, MATERIAL_KEYS).map_err(|e| bad(EDIT, e))?;
         if let Some(e) = material_checks(&merged) {
             return Err(bad(EDIT, e));
         }
@@ -739,7 +768,7 @@ mod tests {
             "material",
             json!({
                 "class": "tile",
-                "colour": "#cccccc",
+                "colour": [0.8, 0.8, 0.8],
                 "texture": null,
                 "size": 0.6,
                 "roughness": 0.6,
