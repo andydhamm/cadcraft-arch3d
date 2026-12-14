@@ -24,16 +24,16 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
     let mut indices = Vec::new();
 
     fn push_box(
-        positions: &mut Vec<[f64; 3]>,
-        normals: &mut Vec<[f64; 3]>,
-        uvs: &mut Vec<[f64; 2]>,
+        positions: &mut Vec<[f32; 3]>,
+        normals: &mut Vec<[f32; 3]>,
+        uvs: &mut Vec<[f32; 2]>,
         indices: &mut Vec<u32>,
-        cx: f64,
-        cy: f64,
-        cz: f64,
-        sx: f64,
-        sy: f64,
-        sz: f64,
+        cx: f32,
+        cy: f32,
+        cz: f32,
+        sx: f32,
+        sy: f32,
+        sz: f32,
     ) {
         let base = positions.len() as u32;
         let hx = sx * 0.5;
@@ -77,15 +77,15 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
     }
 
     fn push_disc(
-        positions: &mut Vec<[f64; 3]>,
-        normals: &mut Vec<[f64; 3]>,
-        uvs: &mut Vec<[f64; 2]>,
+        positions: &mut Vec<[f32; 3]>,
+        normals: &mut Vec<[f32; 3]>,
+        uvs: &mut Vec<[f32; 2]>,
         indices: &mut Vec<u32>,
-        cx: f64,
-        cy: f64,
-        cz: f64,
-        radius: f64,
-        thickness: f64,
+        cx: f32,
+        cy: f32,
+        cz: f32,
+        radius: f32,
+        thickness: f32,
         sides: u32,
     ) {
         let base = positions.len() as u32;
@@ -100,7 +100,7 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
         uvs.push([0.5, 0.5]);
         // Ring vertices (bottom then top for each side)
         for i in 0..sides {
-            let a = 2.0 * std::f64::consts::PI * (i as f64) / (sides as f64);
+            let a = 2.0 * std::f32::consts::PI * (i as f32) / (sides as f32);
             let x = cx + radius * a.cos();
             let y = cy + radius * a.sin();
             positions.push([x, y, cz - h]);
@@ -282,7 +282,7 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
     }
 
     let material = format!("fixture-{:?}", f.kind);
-    let mesh = Mesh { positions, normals, uvs, indices, object: incremental::ObjectKind::Fixture, level_elevation: z, material };
+    let mesh = Mesh { positions, normals, uvs, indices, object: f.id, level_elevation: z as f32, material };
     Some(mesh)
 }
 
