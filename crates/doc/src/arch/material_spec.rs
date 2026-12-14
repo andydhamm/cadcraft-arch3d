@@ -413,11 +413,15 @@ mod tests {
         // Third layout: [n*w, 3*h]
         let third =
             TilePattern { layout: TileLayout::Third, tile: [0.2, 0.1], colours: vec![[200, 200, 200], [150, 150, 150]], ..TilePattern::default() };
-        assert_eq!(third.repeat(), [0.4, 0.3]);
+        let t = third.repeat();
+        assert!((t[0] - 0.4).abs() < 1e-12, "third repeat x: {t:?}");
+        assert!((t[1] - 0.3).abs() < 1e-12, "third repeat y: {t:?}");
 
         // Herringbone layout: [2*(w+h), 2*(w+h)]
         let hb = TilePattern { layout: TileLayout::Herringbone, tile: [0.3, 0.1], colours: vec![[200, 200, 200]], ..TilePattern::default() };
-        assert_eq!(hb.repeat(), [0.8, 0.8]);
+        let h = hb.repeat();
+        assert!((h[0] - 0.8).abs() < 1e-12, "herringbone repeat x: {h:?}");
+        assert!((h[1] - 0.8).abs() < 1e-12, "herringbone repeat y: {h:?}");
     }
 
     #[test]
