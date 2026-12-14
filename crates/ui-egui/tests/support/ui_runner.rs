@@ -159,6 +159,22 @@ impl UserLibrary {
         self.0.is_dir()
     }
 
+    /// Removes the icon cache path a run may create under its library folder. The user catalog
+    /// stays; the cache is rebuilt from the same items on the next run.
+    fn clear_cache(&self) -> Result<(), String> {
+        let path = self.0.join("icons");
+        let remove_file = |path: &std::path::Path| -> Result<(), String> {
+            std::fs::remove_file(path).map(|_| ()).map_err(|e| format!("the run's icon cache cannot be removed: {e}"))
+        };
+        match std::fs::symlink_metadata(&path) {
+            Ok(md) if md.file_type().is_symlink() => remove_file(&path),
+            Ok(md) if md.is_dir() => std::fs::remove_dir_all(&path).map(|_| ()).map_err(|e| format!("the run's icon cache cannot be removed: {e}")),
+            Ok(_) => remove_file(&path),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("the run's icon cache cannot be read: {e}")),
+        }
+    }
+
     /// The file names in the folder, sorted, so a test can read what a run left there.
     fn entries(&self) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(&self.0)
@@ -1069,7 +1085,8 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
 }
 
 /// As [`run_script`], with the user library folder `library` kept by the caller, so a test can read
-/// what the run did with it.
+/// what the run did with it. The icon cache is removed before this returns, so the kept folder holds
+/// only user catalog files.
 #[allow(dead_code)]
 fn run_script_in(script: &Value, out: Option<&std::path::Path>, library: &UserLibrary) -> Result<Value, String> {
     let ScriptHeader { size, metric, host, launch } = script_header(script)?;
@@ -1227,6 +1244,7 @@ fn run_script_in(script: &Value, out: Option<&std::path::Path>, library: &UserLi
         results.push(result);
     }
     let profile = workspace_file::to_file_value(&h.state().ui).unwrap_or(Value::Null);
+    library.clear_cache()?;
     Ok(json!({"steps": results, "profile": profile}))
 }
 
@@ -1574,5 +1592,67 @@ mod tests {
         }
         // A size the driver can use is taken as it is.
         assert_eq!(script_header(&json!({"size": [400, 300]})).expect("size").size, [400.0, 300.0]);
+    }
+
+    #[test]
+    fn clear_cache_removes_the_icon_cache_directory_and_keeps_user_entries() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        let icons = lib.path().join("icons");
+        std::fs::create_dir(&icons).expect("icon cache");
+        std::fs::write(icons.join("tile.png"), b"png").expect("cache file");
+        std::fs::write(lib.path().join("user"), b"{}").expect("user entry");
+        assert_eq!(lib.entries(), vec!["icons".to_string(), "user".to_string()]);
+
+        lib.clear_cache().expect("the cache is removed");
+
+        assert_eq!(lib.entries(), vec!["user".to_string()]);
+        assert!(!icons.exists(), "the cache directory is gone");
+        drop(lib);
+        assert!(!path.exists(), "the run folder is gone when the caller drops it");
+    }
+
+    #[test]
+    fn clear_cache_removes_a_file_named_icons() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        std::fs::write(lib.path().join("icons"), b"not a directory").expect("icon cache file");
+        std::fs::write(lib.path().join("user"), b"{}").expect("user entry");
+        assert_eq!(lib.entries(), vec!["icons".to_string(), "user".to_string()]);
+
+        lib.clear_cache().expect("the cache is removed");
+
+        assert_eq!(lib.entries(), vec!["user".to_string()]);
+        assert!(!lib.path().join("icons").exists(), "the cache path is gone");
+        drop(lib);
+        assert!(!path.exists(), "the run folder is gone when the caller drops it");
+    }
+
+    #[test]
+    fn clear_cache_is_ok_when_there_is_no_icon_cache() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        assert_eq!(lib.entries(), Vec::<String>::new());
+
+        lib.clear_cache().expect("an absent cache is not an error");
+
+        assert_eq!(lib.entries(), Vec::<String>::new());
+        drop(lib);
+    }
+
+    #[test]
+    fn a_library_script_leaves_only_user_entries_after_its_icon_cache_is_cleared() {
+        let item = stock_item();
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": item}},
+            {"run": "library", "params": {}},
+        ]});
+
+        let r = run_script_in(&script, None, &lib).expect("run");
+
+        assert_eq!(user_items(&r["steps"][1]), Ok(1), "the run reads its own item");
+        assert!(!lib.path().join("icons").exists(), "the icon cache is not left in the run folder");
+        assert_eq!(lib.entries(), vec!["user".to_string()]);
+        drop(lib);
     }
 }
