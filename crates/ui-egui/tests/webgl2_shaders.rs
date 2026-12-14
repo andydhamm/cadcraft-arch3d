@@ -48,6 +48,25 @@ fn render_entries(shader: &PipelineShader) -> Vec<(naga::ShaderStage, &'static s
     vertex.chain(fragment).collect()
 }
 
+/// Every variable of `source` declared as a depth texture, by name (no repeats).
+fn depth_texture_names(source: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for line in source.lines() {
+        // `… var <name>: texture_depth_2d[_array]…;`
+        let Some(rest) = line.split_once("var ").map(|(_, r)| r) else { continue };
+        let Some((name, ty)) = rest.split_once(':') else { continue };
+        let ty = ty.split(';').next().unwrap_or_default().trim();
+        if ty.starts_with("texture_depth_2d") {
+            let name = name.trim().to_string();
+            if !name.is_empty() && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names.sort();
+    names
+}
+
 #[test]
 fn every_webgl2_shader_translates_to_glsl_es_300() {
     let mut problems = Vec::new();
@@ -99,4 +118,85 @@ fn only_compute_shaders_are_skipped() {
             assert!(!shader.compute.is_empty(), "{} has no vertex, fragment or compute entry point", shader.label);
         }
     }
+}
+
+/// GLSL ES 3.00 has no `textureLoad` on a depth texture, so no shader the WebGL2 view builds
+/// (vertex or fragment) may load one. Compute kernels stay native-only behind
+/// `DownlevelFlags::COMPUTE_SHADERS` and are not judged here.
+#[test]
+fn raster_shaders_never_load_a_depth_texture() {
+    let mut problems = Vec::new();
+    for shader in shader_registry::all() {
+        if render_entries(shader).is_empty() {
+            continue;
+        }
+        let source = (shader.source)();
+        for name in depth_texture_names(&source) {
+            if source.contains(&format!("textureLoad({name}")) {
+                problems.push(format!("{}: {name} is a depth texture and is loaded", shader.label));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "WebGL2 shaders must read depth textures by comparison:\n{}", problems.join("\n"));
+}
+
+/// The two entries that read a shadow map (the shadowed mesh and the lit mesh) must read every
+/// depth texture they declare through `textureSampleCompareLevel`.
+#[test]
+fn the_shadow_readers_read_by_comparison() {
+    let mut problems = Vec::new();
+    for label in ["mesh-shadow", "lit-mesh"] {
+        match shader_registry::find(label) {
+            None => problems.push(format!("{label}: not in the registry")),
+            Some(shader) => {
+                let source = (shader.source)();
+                let names = depth_texture_names(&source);
+                if names.is_empty() {
+                    problems.push(format!("{}: declares no depth texture", shader.label));
+                    continue;
+                }
+                if !source.contains("textureSampleCompareLevel") {
+                    problems.push(format!("{}: no textureSampleCompareLevel", shader.label));
+                }
+                if !source.contains("sampler_comparison") {
+                    problems.push(format!("{}: no sampler_comparison", shader.label));
+                }
+                for name in names {
+                    if !source.contains(&format!("textureSampleCompareLevel({name}")) {
+                        problems.push(format!("{}: {name} is never sampled by comparison", shader.label));
+                    }
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The pattern the lit pipelines use, on a layered depth texture: it must translate to GLSL ES
+/// 3.00, and a depth texture with a plain (non-comparison) sampler must not.
+#[test]
+fn a_layered_depth_texture_is_sampled_by_comparison_in_glsl_es_300() {
+    // A layered depth texture takes five arguments: uv, array layer and the reference depth
+    // (what `lit.wgsl` does).
+    let ok = "
+@group(0) @binding(0) var atlas: texture_depth_2d_array;
+@group(0) @binding(1) var atlas_cmp: sampler_comparison;
+@fragment fn fs() -> @location(0) vec4<f32> {
+    let d = textureSampleCompareLevel(atlas, atlas_cmp, vec2<f32>(0.5), 0, 0.5);
+    return vec4<f32>(d, d, d, 1.0);
+}
+";
+    let failures = translate(ok, &[(naga::ShaderStage::Fragment, "fs")], naga::valid::Capabilities::empty());
+    assert!(failures.is_empty(), "the comparison pattern the lit pipelines use must translate: {failures:?}");
+
+    let plain_sampler = "
+@group(0) @binding(0) var atlas: texture_depth_2d_array;
+@group(0) @binding(1) var atlas_s: sampler;
+@fragment fn fs() -> @location(0) vec4<f32> {
+    let d = textureSample(atlas, atlas_s, vec2<f32>(0.5));
+    return vec4<f32>(d, d, d, 1.0);
+}
+";
+    let failures = translate(plain_sampler, &[(naga::ShaderStage::Fragment, "fs")], naga::valid::Capabilities::empty());
+    assert!(!failures.is_empty(), "a depth texture with a plain sampler must not translate to GLSL ES 3.00");
 }

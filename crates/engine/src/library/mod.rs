@@ -19,6 +19,7 @@ pub mod builtin_hardware;
 pub mod builtin_materials;
 pub mod catalog;
 pub mod molding;
+pub mod preview;
 pub mod user;
 
 use std::collections::{BTreeMap, BTreeSet};
