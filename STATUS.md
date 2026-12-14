@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 14:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 15:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 20 of 35 segments merged · 5 of 13 acceptance checks**
 
@@ -39,12 +39,12 @@ Updated 2026-12-14 14:45 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 5 / 13 | 33.3 h so far · expected done Dec 15 11:19–Dec 17 11:22 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 26.4 h so far · expected done Dec 17 08:21–Dec 20 15:48 UTC |
+| 29 | Every picture shows its subject | building | 5 / 13 | 33.6 h so far · expected done Dec 15 11:34–Dec 17 11:37 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 26.6 h so far · expected done Dec 17 08:36–Dec 20 16:03 UTC |
 
 ## Phase 29 segments
 
-20 merged, 11 merging, 2 queued, 2 working
+20 merged, 11 merging, 2 queued, 1 working, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -53,7 +53,7 @@ Updated 2026-12-14 14:45 UTC. This page and the card in the README are regenerat
 | `p29-guide-sections-c` | Guide 07 and 17: the foundation and the framing are seen from where they show | merging | mai-flash |
 | `p29-guide-sections-d` | Guide 08 and 22: the roof plane is where it can be seen; the cameras frame the house | merging | mai-flash-b |
 | `p29-guide-sections-e` | Guide 11 and 12: the railing stands on the deck; the countertop and backsplash are made and seen | working | mai-flash-esc |
-| `p29-guide-sections-f` | Guide 13 and 14: fixtures and furniture stand where they belong | working | bonsai-ws5 |
+| `p29-guide-sections-f` | Guide 13 and 14: fixtures and furniture stand where they belong | gate | bonsai-ws5 |
 | `p29-guide-sections-g` | Guide 15 and 23: the painted wall is lit; dusk is a picture, not a white panel | merging | claude-sonnet-b |
 | `p29-guide-sections-h` | Guide 18 and 19: a four-cornered sloping site with contour lines | merging | claude-sonnet-b |
 | `p29-guide-sections-i` | Guide 20 and 24: dimensions and schedules that can be read | merging | claude-sonnet-d |
@@ -96,5 +96,5 @@ Updated 2026-12-14 14:45 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 182 |
 | mai-flash-b | mai-code-1.1-flash | idle | 135 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 213 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1556 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1558 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 989 |
