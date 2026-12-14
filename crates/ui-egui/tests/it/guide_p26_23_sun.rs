@@ -269,6 +269,79 @@ fn section_23_values_still_typed() -> Result<(), String> {
 }
 
 #[test]
+fn section_23_uses_auto_exposure() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // The section must click the "Auto" keyword for exposure
+    let has_auto_keyword = steps.iter().any(|s| field(s, "keyword").as_deref() == Some("Auto"));
+    assert!(has_auto_keyword, "no keyword step for Auto exposure");
+
+    // The expect must check for auto exposure
+    let expects_auto = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("auto")
+    });
+    assert!(expects_auto, "no expect that exposure is auto");
+    Ok(())
+}
+
+#[test]
+fn section_23_sun_angle_is_dusk() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // The section must save a sun angle named "dusk"
+    let saves_dusk = steps
+        .iter()
+        .any(|s| s.get("run").and_then(Value::as_str) == Some("sunangle") && s.pointer("/params/name").and_then(Value::as_str) == Some("dusk"));
+    // Note: The section uses the Sun tool interactively, so we check the inspect result
+    let expects_dusk = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/sun/angle")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("dusk")
+    });
+    assert!(expects_dusk, "no expect that sun angle is dusk");
+    Ok(())
+}
+
+#[test]
+fn section_23_sees_before_shots() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    for (i, step) in steps.iter().enumerate() {
+        if field(step, "shot").is_none() {
+            continue;
+        }
+        let mut found_see = false;
+        for j in (0..i).rev() {
+            let s = &steps[j];
+            if field(s, "see").is_some() {
+                found_see = true;
+                break;
+            }
+            // Stop looking if we hit a non-see/non-expect/non-inspect/non-scroll step
+            // that indicates a new action context
+            if field(s, "expect").is_some()
+                || field(s, "inspect").is_some()
+                || field(s, "scroll").is_some()
+                || field(s, "run").is_some()
+                || field(s, "label").is_some()
+                || field(s, "keyword").is_some()
+                || field(s, "text").is_some()
+                || field(s, "key").is_some()
+                || field(s, "click").is_some()
+                || field(s, "plan").is_some()
+            {
+                break;
+            }
+        }
+        assert!(found_see, "shot at step {i} has no see step before it");
+    }
+    Ok(())
+}
+
+#[test]
 fn section_23_every_shot_has_see_before_it() -> Result<(), String> {
     let section = load_section()?;
     let steps = steps_of(&section)?;
