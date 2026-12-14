@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-13 23:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 00:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 29 of 30: Every picture shows its subject — 12 of 34 segments merged · 2 of 13 acceptance checks**
+**Phase 29 of 30: Every picture shows its subject — 13 of 34 segments merged · 3 of 13 acceptance checks**
 
-16,769 workspace tests passing at the last merge · 1871 segments merged in all · 0 of 15 seats working
+16,770 workspace tests passing at the last merge · 1872 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -39,17 +39,16 @@ Updated 2026-12-13 23:45 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 2 / 13 | 18.3 h so far · expected done Dec 14 17:21–Dec 16 00:32 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 11.4 h so far · expected done Dec 17 11:49–Dec 22 00:13 UTC |
+| 29 | Every picture shows its subject | building | 3 / 13 | 18.6 h so far · expected done Dec 14 15:30–Dec 15 19:52 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 11.6 h so far · expected done Dec 17 13:55–Dec 22 04:40 UTC |
 
 ## Phase 29 segments
 
-14 queued, 12 merged, 5 merging, 2 gate, 1 working
+14 queued, 13 merged, 4 merging, 2 gate, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p29-join-per-level` | Walls join only with walls of a level they share | merging | claude-sonnet-a |
-| `p29-inspect-level-tab` | ui.inspect reports the plan level and the level tab | merging | mai-flash |
 | `p29-raster-opening-materials` | Window glass, frame and grille take their own materials in the raster view | gate | claude-sonnet-c |
 | `p29-terrain-point-elevations` | Terrain tool: Elevation applies to the corners clicked after it | merging | tturbo-mac2 |
 | `p29-look-exposure-auto` | Render Look tool: Exposure offers Auto and says which way the scale runs | merging | mai-flash-b |
@@ -61,6 +60,7 @@ Updated 2026-12-13 23:45 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 14 00:00 | `p29-inspect-level-tab` | merged | 16,770 pass | mai-flash |
 | Dec 13 23:30 | `p29-backsplash-in-plan` | merged | 16,769 pass | mai-flash-esc |
 | Dec 13 23:30 | `p30-arch-device-plates` | merged | 16,769 pass | claude-sonnet-c |
 | Dec 13 23:30 | `p30-arch3d-tile-pattern` | merged | 16,769 pass | claude-sonnet-d |
@@ -72,7 +72,6 @@ Updated 2026-12-13 23:45 UTC. This page and the card in the README are regenerat
 | Dec 13 21:23 | `p29-shader-registry` | merged | 16,743 pass, 1 fail | darwin-ws3 |
 | Dec 13 21:23 | `p30-doc-electrical-plates` | merged | 16,743 pass, 1 fail | mai-flash |
 | Dec 13 21:23 | `harden-p29-plan-without-viewcube` | merged | 16,743 pass, 1 fail | darwin-ws3 |
-| Dec 13 21:23 | `harden-p29-railing-plan-symbol` | merged | 16,743 pass, 1 fail | darwin-ws3 |
 
 ## Seats active in the last hour
 
@@ -91,5 +90,5 @@ Updated 2026-12-13 23:45 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | agent | 177 |
 | mai-flash-b | mai-code-1.1-flash | agent | 125 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 207 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1535 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1535 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 971 |
