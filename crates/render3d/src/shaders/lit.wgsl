@@ -32,6 +32,9 @@ struct LightsU {
 };
 @group(2) @binding(2) var<uniform> lu: LightsU;
 @group(2) @binding(3) var atlas: texture_depth_2d_array;
+// Compares LessEqual, Nearest, ClampToEdge: the maps are read by comparison, never loaded (GLSL ES
+// 3.00 has no load on a depth texture).
+@group(2) @binding(4) var shadow_cmp: sampler_comparison;
 
 const LIT_PI: f32 = 3.14159265358979323846;
 
@@ -46,11 +49,8 @@ fn lit_sun_visibility(wpos: vec3<f32>) -> f32 {
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0) {
         return 1.0;
     }
-    let dimensions = vec2<i32>(textureDimensions(sun_map, 0));
-    let maximum = max(dimensions - vec2<i32>(1), vec2<i32>(0));
-    let texel = clamp(vec2<i32>(floor(uv * vec2<f32>(dimensions))), vec2<i32>(0), maximum);
-    let stored = textureLoad(sun_map, texel, 0);
-    return select(1.0, 0.0, ndc.z > stored + fr.sun.x);
+    // Lit when ndc.z - bias <= stored; the Nearest, ClampToEdge sampler picks the texel the uv is in.
+    return textureSampleCompareLevel(sun_map, shadow_cmp, uv, ndc.z - fr.sun.x);
 }
 
 // Spot maps store non-linear depth, but their comparison is made in forward metres.
@@ -80,9 +80,9 @@ fn lit_spot_shadow(i: u32, wpos: vec3<f32>) -> f32 {
                 vec2<i32>(0),
                 vec2<i32>(size - 1),
             );
-            let stored = textureLoad(atlas, texel, layer, 0);
-            let occluder = linear_depth(stored, light.shadow.z, light.pos_range.w);
-            visibility = visibility + select(0.0, 1.0, forward <= occluder + light.shadow.w);
+            let tap = (vec2<f32>(texel) + vec2<f32>(0.5)) / f32(size);
+            let reference = depth_from_linear(forward - light.shadow.w, light.shadow.z, light.pos_range.w);
+            visibility = visibility + textureSampleCompareLevel(atlas, shadow_cmp, tap, layer, reference);
             samples = samples + 1.0;
         }
     }
@@ -106,9 +106,9 @@ fn lit_cube_shadow(i: u32, delta: vec3<f32>) -> f32 {
                 vec2<i32>(0),
                 vec2<i32>(size - 1),
             );
-            let stored = textureLoad(atlas, texel, layer, 0);
-            let occluder = linear_depth(stored, light.shadow.z, light.pos_range.w);
-            visibility = visibility + select(0.0, 1.0, hit.z <= occluder + light.shadow.w);
+            let tap = (vec2<f32>(texel) + vec2<f32>(0.5)) / f32(size);
+            let reference = depth_from_linear(hit.z - light.shadow.w, light.shadow.z, light.pos_range.w);
+            visibility = visibility + textureSampleCompareLevel(atlas, shadow_cmp, tap, layer, reference);
             samples = samples + 1.0;
         }
     }
