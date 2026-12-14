@@ -64,6 +64,7 @@
     {"key": "Enter"},
     {"run": "arch.inspect", "params": {"openings": true}},
     {"expect": {"at": "/reply/openings/0/width", "equals": 1.8}},
+    {"expect": {"at": "/reply/openings/1/width", "equals": 1.2}},
     {"expect": {"at": "/reply/openings/0/height", "equals": 1.8}},
     {"expect": {"at": "/reply/openings/0/sill", "equals": 0.6}},
     {"expect": {"at": "/reply/openings/0/grille/across", "equals": 2}},
