@@ -185,4 +185,44 @@ mod tests {
         let h = DoorHardware { finish: "black".into(), ..DoorHardware::default() };
         assert!(h.validate().is_ok(), "known finish should be accepted");
     }
+
+    #[test]
+    fn door_hardware_serde_field_names_and_full_round_trip() {
+        let h = DoorHardware { handle: DoorHandle::Knob, function: DoorFunction::Entry, deadbolt: true, hinges: 4, finish: "brass".to_string() };
+        let json = serde_json::to_value(&h).unwrap();
+        assert_eq!(json["handle"], "knob");
+        assert_eq!(json["function"], "entry");
+        assert_eq!(json["deadbolt"], true);
+        assert_eq!(json["hinges"], 4);
+        assert_eq!(json["finish"], "brass");
+        let back: DoorHardware = serde_json::from_value(json).unwrap();
+        assert_eq!(back, h);
+    }
+
+    #[test]
+    fn door_handle_and_function_serde_serialization() {
+        for h in [DoorHandle::Knob, DoorHandle::Lever, DoorHandle::Handleset, DoorHandle::None] {
+            let json = serde_json::to_string(&h).unwrap();
+            assert_eq!(json, format!("\"{}\"", h.key()), "{h:?}");
+            let back: DoorHandle = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, h);
+        }
+        for f in [DoorFunction::Passage, DoorFunction::Privacy, DoorFunction::Entry, DoorFunction::Dummy] {
+            let json = serde_json::to_string(&f).unwrap();
+            assert_eq!(json, format!("\"{}\"", f.key()), "{f:?}");
+            let back: DoorFunction = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, f);
+        }
+    }
+
+    #[test]
+    fn finish_colour_is_exact_case_sensitive() {
+        assert_eq!(finish_colour("satin-nickel"), Some([176, 174, 168]));
+        assert_eq!(finish_colour("Satin-Nickel"), None);
+        assert_eq!(finish_colour("SATIN-NICKEL"), None);
+        assert_eq!(finish_colour("satin nickel"), None);
+        assert_eq!(finish_colour("satin-nickel "), None);
+        assert_eq!(finish_colour(" satin-nickel"), None);
+        assert_eq!(finish_colour(""), None);
+    }
 }

@@ -987,4 +987,21 @@ mod tests {
         let back: Cabinet = serde_json::from_str(&json).unwrap();
         assert_eq!(back, c);
     }
+
+    #[test]
+    fn cabinet_hardware_finish_colour_is_validated_by_hardware_module() {
+        use super::super::hardware::{HARDWARE_FINISHES, finish_colour};
+        for (name, _) in HARDWARE_FINISHES {
+            let c = Cabinet { hardware_finish: Some(name.to_string()), ..cab() };
+            let json = serde_json::to_string(&c).unwrap();
+            let back: Cabinet = serde_json::from_str(&json).unwrap();
+            assert_eq!(back.hardware_finish, Some(name.to_string()));
+            assert!(finish_colour(name).is_some(), "finish {name} should be known");
+        }
+        let c = Cabinet { hardware_finish: Some("titanium".into()), ..cab() };
+        let json = serde_json::to_string(&c).unwrap();
+        let back: Cabinet = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.hardware_finish, Some("titanium".into()));
+        assert!(finish_colour("titanium").is_none(), "titanium should be unknown");
+    }
 }
