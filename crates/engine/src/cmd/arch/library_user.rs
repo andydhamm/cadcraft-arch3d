@@ -476,6 +476,9 @@ fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
     // Decision 148: the copy says what kind it copies, so placing code can read the copy's settings
     // against the source's kind. Everything else the source carried comes along in `copy`.
     copy.of = Some(source_kind_word(&rec).to_string());
+    // A source without the matching settings gets the kind's defaults: a `device:<kind>` item gets
+    // `DeviceSettings::default()`, a hardware item keeps its own record's settings.
+    default_copy_settings(&mut copy, &rec);
     let (mut objects, mut symbols, mut source_item) = (StoredObjects::default(), Default::default(), Some(item.to_string()));
     // A copy of a user item takes what places it: a group its objects and symbols, a copy its source (so deleting the
     // copy in between changes nothing).
