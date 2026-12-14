@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-14 07:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-14 07:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 19 of 35 segments merged · 5 of 13 acceptance checks**
 
@@ -39,17 +39,18 @@ Updated 2026-12-14 07:30 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 5 / 13 | 26.1 h so far · expected done Dec 14 17:44–Dec 15 16:31 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 19.1 h so far · expected done Dec 16 05:22–Dec 18 11:32 UTC |
+| 29 | Every picture shows its subject | building | 5 / 13 | 26.3 h so far · expected done Dec 14 17:59–Dec 15 16:46 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 0 / 12 | 19.4 h so far · expected done Dec 16 05:37–Dec 18 11:47 UTC |
 
 ## Phase 29 segments
 
-19 merged, 14 queued, 1 gate, 1 merging
+19 merged, 13 queued, 1 gate, 1 merging, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p29-raster-opening-materials` | Window glass, frame and grille take their own materials in the raster view | gate | claude-sonnet-a |
 | `p29-guide-picture-rules` | Guide test: rules that look at the picture | merging | claude-sonnet-b |
+| `upstream-sync-f4a745033` | merge upstream upstream/main up to f4a745033 (11 commits) | working | claude-sonnet-d |
 
 ## Recent merges
 
@@ -79,11 +80,11 @@ Updated 2026-12-14 07:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-a | sonnet | gate | 252 |
 | claude-sonnet-b | sonnet | gate | 261 |
 | claude-sonnet-c | sonnet | gate | 183 |
-| claude-sonnet-d | sonnet | gate | 200 |
+| claude-sonnet-d | sonnet | agent | 201 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1837 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 179 |
 | mai-flash-b | mai-code-1.1-flash | agent | 128 |
 | mai-flash-esc | mai-code-1.1-flash | gate | 207 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1543 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1544 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 980 |
