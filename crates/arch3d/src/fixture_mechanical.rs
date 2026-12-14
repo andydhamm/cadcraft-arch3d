@@ -9,14 +9,14 @@ use cadcraft_geom::Vec3;
 fn push_box(m: &mut Mesh, min: Vec3, size: Vec3) {
     let max = Vec3::new(min.x + size.x, min.y + size.y, min.z + size.z);
     // 8 corners
-    let v0 = m.push_vertex(min);
-    let v1 = m.push_vertex(Vec3::new(max.x, min.y, min.z));
-    let v2 = m.push_vertex(Vec3::new(max.x, max.y, min.z));
-    let v3 = m.push_vertex(Vec3::new(min.x, max.y, min.z));
-    let v4 = m.push_vertex(Vec3::new(min.x, min.y, max.z));
-    let v5 = m.push_vertex(Vec3::new(max.x, min.y, max.z));
-    let v6 = m.push_vertex(max);
-    let v7 = m.push_vertex(Vec3::new(min.x, max.y, max.z));
+    let v0 = min;
+    let v1 = Vec3::new(max.x, min.y, min.z);
+    let v2 = Vec3::new(max.x, max.y, min.z);
+    let v3 = Vec3::new(min.x, max.y, min.z);
+    let v4 = Vec3::new(min.x, min.y, max.z);
+    let v5 = Vec3::new(max.x, min.y, max.z);
+    let v6 = max;
+    let v7 = Vec3::new(min.x, max.y, max.z);
 
     // 6 faces, 2 triangles each. CCW winding for outward normals.
     // Bottom (z=min)
@@ -48,8 +48,8 @@ fn push_cylinder(m: &mut Mesh, center: Vec3, height: f64, radius: f64, segments:
     let z_max = center.z + height;
 
     // Top and bottom center vertices
-    let c_bot = m.push_vertex(Vec3::new(center.x, center.y, z_min));
-    let c_top = m.push_vertex(Vec3::new(center.x, center.y, z_max));
+    let c_bot = Vec3::new(center.x, center.y, z_min);
+    let c_top = Vec3::new(center.x, center.y, z_max);
 
     let mut bot_verts = Vec::with_capacity(segments);
     let mut top_verts = Vec::with_capacity(segments);
@@ -59,8 +59,8 @@ fn push_cylinder(m: &mut Mesh, center: Vec3, height: f64, radius: f64, segments:
         let x = center.x + radius * angle.cos();
         let y = center.y + radius * angle.sin();
 
-        let vb = m.push_vertex(Vec3::new(x, y, z_min));
-        let vt = m.push_vertex(Vec3::new(x, y, z_max));
+        let vb = Vec3::new(x, y, z_min);
+        let vt = Vec3::new(x, y, z_max);
 
         bot_verts.push(vb);
         top_verts.push(vt);
@@ -93,15 +93,6 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
     // Using default material string.
     let material = "default";
     let mut m = Mesh::new(material, f.id);
-
-    // Assuming Fixture has position (Vec3) or at (Vec2) + elevation.
-    // Based on errors, 'at' and 'elevation' might be wrong.
-    // Let's assume standard fields if available, otherwise default to 0.
-    // The prompt implies `f.width`, `f.depth`, `f.height` exist.
-    // `f.elevation` was used in the broken code. If it failed, maybe it's `f.position.z`?
-    // But the error didn't complain about `elevation`, only `material`.
-    // Wait, the error list showed `no field material`. It did NOT show `no field elevation`.
-    // So `elevation` likely exists.
 
     let w = f.width;
     let d = f.depth;
