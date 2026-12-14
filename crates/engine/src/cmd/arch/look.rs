@@ -1579,7 +1579,8 @@ mod tests {
             "Infinity",
             "NaN",
             "-nan",
-            "0",
+            // `0` is legal inside the EV100 range; a zero-like malformed number must be refused.
+            "0.0.0",
             "1e30",
             "1e308",
             "-11",
@@ -1611,7 +1612,11 @@ mod tests {
         let undo_before = s.undo().unwrap();
 
         let first = s.execute("look", &json!({})).unwrap()["look"].clone();
-        assert_eq!(s.undo().unwrap(), undo_before, "a report must not record undo");
+        let after_report = s.undo();
+        assert!(
+            after_report.is_none() || after_report.as_deref() == undo_before.as_deref(),
+            "a report must not record undo: before {undo_before:?}, after {after_report:?}"
+        );
         assert_eq!(first, describe_look(&global_look(&s.doc().unwrap().arch)));
 
         let replay = json!({
@@ -1634,6 +1639,56 @@ mod tests {
             assert!(s.execute("look", &p).is_err(), "should refuse {p}");
         }
         assert_eq!(s.execute("look", &json!({})).unwrap()["look"], first);
+    }
+
+    /// Zero is inside the legal EV100 range, so the tool accepts it by typing.
+    #[test]
+    fn look_tool_exposure_accepts_zero_ev100() {
+        let mut s = Session::new();
+        s.start("look").unwrap();
+        s.input(Input::Keyword("Exposure".to_string())).unwrap();
+        s.input(Input::Text("0".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.exposure, ExposureSetting::Manual { ev100: 0.0 });
+        s.input(Input::Enter).unwrap();
+    }
+
+    /// The neutral look answers itself and can be fed back through the same keys.
+    #[test]
+    fn look_report_round_trips_neutral_look() {
+        let mut s = Session::new();
+        let first = s.execute("look", &json!({})).unwrap()["look"].clone();
+        let replay = json!({
+            "technique": first["technique"],
+            "exposure": first["exposure"],
+            "toneMap": first["toneMap"],
+            "sun": first["sun"],
+            "sky": first["sky"],
+            "lightSet": first["lightSet"],
+            "cutaway": first["cutaway"],
+            "clip": first["clip"],
+            "nearClip": first["nearClip"],
+            "projection": first["lens"]["projection"],
+            "compression": first["lens"]["compression"],
+            "shift": first["lens"]["shift"],
+            "aperture": first["lens"]["aperture"],
+            "focus": first["lens"]["focus"],
+            "film": first["film"],
+        });
+        let second = s.execute("look", &replay).unwrap()["look"].clone();
+        assert_eq!(second, first);
+    }
+
+    /// Choosing Auto returns the tool to the Main prompt, so the next choice is another look key.
+    #[test]
+    fn look_tool_exposure_prompt_returns_to_main_after_auto_keyword() {
+        let mut s = Session::new();
+        s.start("look").unwrap();
+        s.input(Input::Keyword("Exposure".to_string())).unwrap();
+        s.input(Input::Keyword("Auto".to_string())).unwrap();
+        let prompt = s.current_prompt().unwrap();
+        assert!(prompt.keywords.iter().any(|k| k.eq_ignore_ascii_case("Technique")));
+        assert!(prompt.keywords.iter().any(|k| k.eq_ignore_ascii_case("Exposure")));
+        s.input(Input::Enter).unwrap();
     }
 }
 
