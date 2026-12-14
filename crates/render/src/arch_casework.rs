@@ -8,11 +8,7 @@ use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{backsplash_handle, cabinet_handle, fixture_handle};
 
 use crate::DisplayList;
-use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency};
-
-fn push_text(list: &mut DisplayList, handle: u64, ink: &crate::Ink, pos: cadcraft_geom::Vec2, text: &str, height: f64, transparency: i32) {
-    list.push_text(handle, ink, pos, text, height, transparency);
-}
+use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency, push_text_with_transparency};
 
 fn ink_for(d: &Drawing, layer: &str) -> crate::Ink {
     crate::ink(Color::ByLayer, d.layer(layer).map(|l| l.color).unwrap_or(Color::Index(7)), Color::Index(7))
@@ -73,7 +69,7 @@ pub(crate) fn push_casework(d: &Drawing, list: &mut DisplayList, plotting: bool)
             }
         }
         if let Some(label) = fixture_label(f) {
-            push_text(list, fixture_handle(f.id), &ink, f.position, &label, 0.12, transparency);
+            push_text_with_transparency(list, fixture_handle(f.id), &ink, f.position, &label, 0.12, transparency);
         }
     }
     push_backsplashes(d, list, plotting);
