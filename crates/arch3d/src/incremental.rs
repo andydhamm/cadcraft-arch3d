@@ -135,7 +135,7 @@ impl ObjectKind {
             "terrain" | "path" => ObjectKind::Terrain,
             "plant" => ObjectKind::Plant,
             "light" => ObjectKind::Light,
-            "cabinet" | "counter" | "pull" => ObjectKind::Cabinet,
+            "cabinet" | "counter" | "pull" | "hinge" | "latch" => ObjectKind::Cabinet,
             "fixture" => ObjectKind::Fixture,
             "furnishing" => ObjectKind::Furnishing,
             "electrical" => ObjectKind::Electrical,
