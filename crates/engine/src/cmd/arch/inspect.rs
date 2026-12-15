@@ -1244,7 +1244,7 @@ mod tests {
         let bolt = h["deadboltAt"].as_array().expect("deadboltAt must be an array");
         let hinges = h["hingesAt"].as_array().expect("hingesAt must be an array");
         assert_eq!(hinges.len(), 5, "the set's hinge count is reported");
-        for p in [handle, bolt].into_iter().chain(hinges.iter()) {
+        for p in handle.iter().chain(bolt.iter()).chain(hinges.iter()) {
             assert_eq!(p.len(), 3, "a point is [x, y, z]");
             assert!(p.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "finite point: {p:?}");
         }

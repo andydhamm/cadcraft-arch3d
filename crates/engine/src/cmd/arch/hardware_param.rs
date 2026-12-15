@@ -58,11 +58,9 @@ fn from_item(s: &Session, cmd: &str, id: &str) -> Result<DoorHardware> {
 }
 
 /// A finish word as the parser stores it: one of [`HARDWARE_FINISHES`], without its case. Anything
-/// else is refused with a sentence naming the field (decision 12: refused, never clamped).
-/// A finish word as the parser stores it: one of [`HARDWARE_FINISHES`], without its case. Anything
 /// else is refused with a sentence naming the field and listing the accepted words (decision 12:
 /// refused, never clamped).
-fn finish_key(cmd: &str, word: &str) -> Result<String, EngineError> {
+fn finish_key(cmd: &str, word: &str) -> Result<String> {
     let lower = word.trim().to_ascii_lowercase();
     if HARDWARE_FINISHES.iter().any(|(n, _)| *n == lower) {
         Ok(lower)
@@ -333,6 +331,47 @@ mod tests {
         }
         let e = from_object("hardware", &obj(json!({"finish": "   "}))).expect_err("blank");
         assert!(format!("{e}").contains("finish"), "{e}");
+    }
+
+    /// `hardware_json` writes exactly the five members the object form accepts, in a fixed set: a
+    /// sixth member would make a stored set unparseable, and a missing one would silently take a
+    /// default on the way back in.
+    #[test]
+    fn hardware_json_lists_exactly_the_five_members() {
+        let h = DoorHardware { function: DoorFunction::Entry, handle: DoorHandle::Handleset, deadbolt: true, hinges: 5, finish: "brass".into() };
+        let v = hardware_json(&h);
+        let mut keys: Vec<&str> = v.as_object().expect("a set's JSON is an object").keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["deadbolt", "finish", "function", "handle", "hinges"]);
+    }
+
+    /// Every hinge count of the accepted range survives the round trip through `hardware_json` and
+    /// `parse_hardware` unchanged (decision 12: the count is stored verbatim, never clamped).
+    #[test]
+    fn hinges_at_every_count_of_the_range_round_trip() {
+        let s = Session::new();
+        for n in 2..=5u8 {
+            let hw = DoorHardware { hinges: n, ..DoorHardware::default() };
+            let back = parse_hardware(&s, "hardware", &hardware_json(&hw)).expect(&format!("hinges {n}")).expect("a set is not cleared");
+            assert_eq!(back.hinges, n);
+        }
+    }
+
+    /// A member that is not a word, a nested object where a number belongs and a member this parser
+    /// does not know are each refused with a sentence naming that member; none of them is read as a
+    /// default (decision 12).
+    #[test]
+    fn object_refusals_name_a_nested_or_unknown_member() {
+        for (bad, word) in [
+            (json!({"function": {"a": "entry"}}), "function"),
+            (json!({"hinges": {"n": 3}}), "hinges"),
+            (json!({"deadbolt": {"yes": true}}), "deadbolt"),
+            (json!({"handleset": true}), "handleset"),
+            (json!({"Hardware": {"finish": "brass"}}), "Hardware"),
+        ] {
+            let e = from_object("hardware", &obj(bad.clone())).expect_err(&format!("{bad}"));
+            assert!(format!("{e}").contains(word), "{bad}: {e}");
+        }
     }
 
     /// Wrong types, an unknown field, an unknown word and a value `DoorHardware::validate` refuses
