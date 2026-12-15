@@ -90,9 +90,10 @@ pub fn has_relief(finish: Finish) -> bool {
     matches!(finish, Finish::Brick | Finish::Siding | Finish::Shingles | Finish::Wood)
 }
 
-/// Whether `key` names a scene normal map (`"<name>:normal"`) whose image is valid.
+/// Whether `key` names a scene normal map (`"<name>:normal"`) whose image is valid. A key with no
+/// name before `:normal` (":normal") names nothing: it takes no layer and moves no other key's.
 fn is_normal_key(key: &str, image: &ImageRgba) -> bool {
-    key.ends_with(":normal") && image.is_valid()
+    key.strip_suffix(":normal").is_some_and(|name| !name.is_empty()) && image.is_valid()
 }
 
 /// The finish a built-in normal-map key (`"finish:<name>:normal"`) belongs to.
@@ -931,6 +932,31 @@ mod tests {
     /// [`normal_layer_of_key`] answers only for a key that names a normal map the scene can show:
     /// the built-in finish maps need no image, a scene key needs a `":normal"` suffix and a valid
     /// image, and a degenerate key or a missing one has no layer.
+    /// `":normal"` names no map: it gets no layer, [`NormalLayers::of`] leaves it out, and the keys
+    /// after it keep the layers the finish block leaves them.
+    #[test]
+    fn an_empty_normal_name_takes_no_layer() {
+        let mut image = ImageRgba::default();
+        image.width = 1;
+        image.height = 1;
+        image.rgba = FLAT_NORMAL.to_vec();
+        let mut scene = Scene3d::default();
+        for key in [":normal", "normal", "a:normal", "z:normal"] {
+            scene.textures.insert(key.to_string(), image.clone());
+        }
+        // A key without the suffix and a key whose name is empty are not normal maps.
+        assert_eq!(normal_layer_of_key(&scene, "normal"), None);
+        assert_eq!(normal_layer_of_key(&scene, ":normal"), None);
+        // The two real maps take the layers after the finishes', with nothing between them.
+        assert_eq!(normal_layer_of_key(&scene, "a:normal"), Some(LAYERS));
+        assert_eq!(normal_layer_of_key(&scene, "z:normal"), Some(LAYERS + 1));
+        assert_eq!(NormalLayers::of(&scene).keys(), ["a:normal", "z:normal"]);
+        assert_eq!(NormalLayers::of(&scene).layer_count(), LAYERS + 2);
+        // The array's own data agrees: only the two mapped keys are appended.
+        let per_layer: usize = (0..MIP_LEVELS).map(|l| (256usize >> l).pow(2) * 4).sum();
+        assert_eq!(normal_array_data(&scene, &NormalLayers::of(&scene)).len(), per_layer * (LAYERS as usize + 2));
+    }
+
     #[test]
     fn normal_layer_of_key_answers_only_valid_normal_keys() {
         let mut image = ImageRgba::default();

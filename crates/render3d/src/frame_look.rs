@@ -657,6 +657,38 @@ mod tests {
         assert_eq!(technical.normal_layer, 0);
     }
 
+    /// A material whose `normal_texture` names no map of the scene — an empty name, a key the scene
+    /// does not hold, a key without the `:normal` suffix — draws flat in a physical frame: no layer,
+    /// no strength. A key that does name a map still takes its own layer.
+    #[test]
+    fn a_normal_texture_that_names_nothing_draws_flat() {
+        use crate::types::MaterialDef;
+        let mut image = cadcraft_doc::arch::ImageRgba::default();
+        image.width = 2;
+        image.height = 2;
+        image.rgba = crate::textures::FLAT_NORMAL.repeat(4);
+        let mut scene = Scene3d::default();
+        scene.textures.insert("own:normal".to_string(), image);
+        for (name, key) in [("empty", ":normal"), ("missing", "gone:normal"), ("no-colon", "own")] {
+            scene.materials.insert(name.to_string(), MaterialDef { normal_texture: Some(key.to_string()), ..Default::default() });
+        }
+        let physical = FrameLook { tone_map: 1, ..Default::default() };
+        let base = PbrUniform::new(&Light::DEFAULT, 1.0, &Draw::default(), STYLE_SHADED, [0.0; 3]);
+        let mut filled = |name: &str| {
+            let mut p = base;
+            fill_normal_map(&mut p, &physical, &scene, name);
+            (p.normal_layer, p.normal_strength)
+        };
+        for name in ["empty", "missing", "no-colon"] {
+            assert_eq!(filled(name), (0, 0.0), "{name} names no map");
+        }
+        // A key the scene holds takes the layer after the finishes'.
+        scene.materials.insert("own".to_string(), MaterialDef { normal_texture: Some("own:normal".to_string()), ..Default::default() });
+        let mut p = base;
+        fill_normal_map(&mut p, &physical, &scene, "own");
+        assert_eq!(p.normal_layer, crate::textures::LAYERS);
+    }
+
     #[test]
     fn tone_map_follows_the_look() {
         let scene = Scene3d::default();
