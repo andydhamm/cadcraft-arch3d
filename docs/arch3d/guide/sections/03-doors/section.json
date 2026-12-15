@@ -4,6 +4,7 @@
   "reference": "Chief Architect X18 Reference Manual: Doors (CHIEF-REFERENCE.md section 3, phase 2)",
   "start": "An 8 m square house with an interior wall across the middle, with no openings.",
   "measurement": "metric",
+  "rules": 29,
   "steps": [
     {"run": "home.new", "setup": true},
     {"key": "Escape", "setup": true},

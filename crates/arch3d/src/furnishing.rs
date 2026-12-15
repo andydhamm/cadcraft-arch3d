@@ -254,6 +254,18 @@ pub fn symbol_materials(model: &ArchModel, scene: &mut Scene3d) {
             add_part_materials(scene, key, symbol, pull_material);
         }
     }
+    let hinge_keys: BTreeSet<&str> = model.cabinets.iter().filter_map(|c| c.hinge.as_deref()).collect();
+    let latch_keys: BTreeSet<&str> = model.cabinets.iter().filter_map(|c| c.latch.as_deref()).collect();
+    for (keys, name) in [
+        (hinge_keys, crate::cabinet_parts::hardware::hinge_material as fn(&str, usize) -> String),
+        (latch_keys, crate::cabinet_parts::hardware::latch_material),
+    ] {
+        for key in keys {
+            if let Some(symbol) = symbol_for(model, key) {
+                add_part_materials(scene, key, symbol, name);
+            }
+        }
+    }
 }
 
 /// One [`MaterialDef`] per part of `symbol`, named by `name(key, part)`, and the textures they use.

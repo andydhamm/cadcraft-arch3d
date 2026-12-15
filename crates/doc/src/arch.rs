@@ -2278,6 +2278,7 @@ impl ArchModel {
             && self.countertops.is_empty()
             && self.backsplashes.is_empty()
             && self.molding_lines.is_empty()
+            && self.materials.is_empty()
     }
 
     /// Ensure there is always a ground level at index 0 for plan operations.
@@ -3861,6 +3862,27 @@ mod tests {
         let back: Opening = serde_json::from_str(&json).unwrap();
         assert_eq!(back, o);
         assert!(back.hardware.is_none());
+    }
+
+    #[test]
+    fn opening_with_hardware_serializes_and_round_trips() {
+        let hw = super::DoorHardware {
+            handle: super::DoorHandle::Lever,
+            function: super::DoorFunction::Entry,
+            deadbolt: true,
+            hinges: 4,
+            finish: "chrome".to_string(),
+        };
+        let mut o = Opening::new(ArchId(1), 1.0, 0.9, 2.1, OpeningKind::Door);
+        o.hardware = Some(hw.clone());
+        let json = serde_json::to_string(&o).unwrap();
+        assert!(json.contains("\"hardware\""), "hardware not written: {json}");
+        assert!(json.contains("\"deadbolt\":true"));
+        assert!(json.contains("\"hinges\":4"));
+        assert!(json.contains("\"finish\":\"chrome\""));
+        let back: Opening = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, o);
+        assert_eq!(back.hardware, Some(hw));
     }
 
     #[test]

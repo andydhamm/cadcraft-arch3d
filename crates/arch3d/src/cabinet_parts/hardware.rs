@@ -1,0 +1,201 @@
+//! Cabinet hinges and latches (phase 30): a copy of the cabinet's hinge symbol on every door leaf's
+//! hinge edge, and of its latch symbol at the top of the leaf's opening edge. Doors only: drawers,
+//! false fronts and appliances take none.
+
+use crate::Mesh;
+use crate::casework::{Frame, level_elevation};
+use crate::furnishing::symbol_for;
+use cadcraft_arch::casework_layout::{FrontInfo, FrontKind, Hinge};
+use cadcraft_doc::arch::{Cabinet, MAX_SYMBOL_TRIANGLES, SymbolPart};
+use cadcraft_doc::{ArchId, ArchModel};
+
+/// Leaves taller than this (metres) take three hinges.
+const THREE_HINGES_ABOVE: f64 = 1.0;
+/// How far a hinge's centre is from the leaf's top and bottom (metres).
+const HINGE_INSET: f64 = 0.1;
+/// How far a latch's top is below the leaf's top (metres).
+const LATCH_DROP: f64 = 0.02;
+
+/// The mesh material of part `part` of hinge symbol `key`: `hinge:<key>:<part>`.
+pub fn hinge_material(key: &str, part: usize) -> String {
+    format!("hinge:{key}:{part}")
+}
+
+/// The mesh material of part `part` of latch symbol `key`: `latch:<key>:<part>`.
+pub fn latch_material(key: &str, part: usize) -> String {
+    format!("latch:{key}:{part}")
+}
+
+/// How many hinges a door leaf of `leaf_height` metres takes: 2, or 3 above 1.0 m.
+pub fn hinge_count(leaf_height: f64) -> usize {
+    if leaf_height > THREE_HINGES_ABOVE { 3 } else { 2 }
+}
+
+/// The hinge and latch meshes of `c` on the door leaves of `layout`: one mesh per hinge and per
+/// latch per symbol part (the generated items have one part), owner the cabinet.
+pub(crate) fn hardware_meshes(model: &ArchModel, c: &Cabinet, layout: &[FrontInfo]) -> Vec<Mesh> {
+    let mut out = Vec::new();
+    let mut budget = MAX_SYMBOL_TRIANGLES;
+    let floor = level_elevation(model, c.level);
+    let fr = Frame { position: c.position, rotation: c.rotation };
+    let inner = crate::cabinet_parts::frame::front_plane(c).0;
+    for (key, is_hinge) in [(c.hinge.as_deref(), true), (c.latch.as_deref(), false)] {
+        let Some(key) = key else { continue };
+        let Some(symbol) = symbol_for(model, key) else { continue };
+        let ext = symbol.extents();
+        if !ext.iter().all(|e| e.is_finite() && *e >= 0.0) {
+            continue;
+        }
+        for f in layout.iter().filter(|f| f.kind == FrontKind::Door) {
+            let [u0, v0, u1, v1] = f.rect;
+            if !(u0.is_finite() && u1.is_finite() && v0.is_finite() && v1.is_finite()) || u1 <= u0 || v1 <= v0 {
+                continue;
+            }
+            // The hinge edge: a left-hinged door's hinges are at its u0 edge.
+            let left = f.hinge != Some(Hinge::Right);
+            let mut spots: Vec<(f64, f64, f64)> = Vec::new(); // (u, y, v) of the symbol's centre
+            if is_hinge {
+                let u = if left { u0 + ext[0] / 2.0 } else { u1 - ext[0] / 2.0 };
+                let y = inner - ext[1] / 2.0;
+                let n = hinge_count(v1 - v0);
+                for k in 0..n {
+                    let v = match (n, k) {
+                        (_, 0) => v0 + HINGE_INSET,
+                        (2, _) => v1 - HINGE_INSET,
+                        (_, 1) => (v0 + v1) / 2.0,
+                        _ => v1 - HINGE_INSET,
+                    };
+                    spots.push((u, y, v));
+                }
+            } else {
+                let u = if left { u1 - ext[0] / 2.0 } else { u0 + ext[0] / 2.0 };
+                spots.push((u, inner - ext[1] / 2.0, v1 - LATCH_DROP - ext[2] / 2.0));
+            }
+            for (u, y, v) in spots {
+                for (i, part) in symbol.parts.iter().enumerate() {
+                    let name = if is_hinge { hinge_material(key, i) } else { latch_material(key, i) };
+                    if let Some(m) = place(&fr, part, name, c.id, [u, y, floor + v], ext[2], &mut budget) {
+                        out.push(m);
+                    }
+                }
+            }
+        }
+    }
+    for m in &mut out {
+        m.level_elevation = floor;
+    }
+    out
+}
+
+/// One copy of `part` centred at `at` (frame u, y and world z of the symbol's middle).
+fn place(fr: &Frame, part: &SymbolPart, name: String, owner: ArchId, at: [f64; 3], height: f64, budget: &mut usize) -> Option<Mesh> {
+    let n = part.positions.len();
+    let ok = n > 0
+        && part.normals.len() == n
+        && (part.uvs.is_empty() || part.uvs.len() == n)
+        && part.indices.len().is_multiple_of(3)
+        && part.indices.iter().all(|&i| usize::try_from(i).is_ok_and(|i| i < n));
+    let tris = part.indices.len() / 3;
+    if !ok || tris > *budget {
+        return None;
+    }
+    *budget -= tris;
+    let mut mesh = Mesh::new(&name, owner);
+    for (p, nrm) in part.positions.iter().zip(&part.normals) {
+        mesh.positions.push(fr.point(at[0] + f64::from(p[0]), at[1] + f64::from(p[1]), at[2] + f64::from(p[2]) - height / 2.0));
+        mesh.normals.push(fr.dir([f64::from(nrm[0]), f64::from(nrm[1]), f64::from(nrm[2])]));
+    }
+    if part.uvs.is_empty() {
+        mesh.uvs.extend(std::iter::repeat_n([0.0, 0.0], n));
+    } else {
+        mesh.uvs.extend(part.uvs.iter().copied());
+    }
+    mesh.indices.extend(part.indices.iter().copied());
+    Some(mesh)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadcraft_doc::arch::{CabinetKind, Fronts, SymbolMesh};
+    use cadcraft_geom::Vec2;
+
+    fn symbol(key: &str) -> SymbolMesh {
+        let (hx, hy, hz) = (0.01_f32, 0.005_f32, 0.02_f32);
+        let mut positions = Vec::new();
+        for z in [0.0, hz] {
+            for (x, y) in [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)] {
+                positions.push([x, y, z]);
+            }
+        }
+        let indices = vec![0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7];
+        SymbolMesh {
+            key: key.into(),
+            parts: vec![SymbolPart {
+                name: key.into(),
+                positions,
+                normals: vec![[0.0, 0.0, 1.0]; 8],
+                indices,
+                base_color: [0.5; 4],
+                ..SymbolPart::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn model(fronts: Fronts, height: f64, hinge: bool, latch: bool) -> ArchModel {
+        let mut m = ArchModel::default();
+        m.cabinets.push(Cabinet {
+            id: ArchId(0),
+            kind: CabinetKind::Tall,
+            width: 0.9,
+            depth: 0.6,
+            height,
+            fronts,
+            doors: 2,
+            drawers: 2,
+            toe_kick: false,
+            position: Vec2::new(0.0, 0.0),
+            hinge: hinge.then(|| "h".into()),
+            latch: latch.then(|| "l".into()),
+            ..Cabinet::default()
+        });
+        m.symbols.insert("h".into(), symbol("h"));
+        m.symbols.insert("l".into(), symbol("l"));
+        m
+    }
+
+    fn count(m: &ArchModel, prefix: &str) -> usize {
+        crate::casework::cabinet_meshes(m, &m.cabinets[0]).iter().filter(|x| x.material.starts_with(prefix)).count()
+    }
+
+    #[test]
+    fn two_hinges_per_leaf_three_above_one_metre() {
+        assert_eq!((hinge_count(0.7), hinge_count(1.0), hinge_count(1.01), hinge_count(2.0)), (2, 2, 3, 3));
+        // Two leaves of a 0.7 m door cabinet: four hinges; of a 2.0 m tall one: six.
+        assert_eq!(count(&model(Fronts::Doors, 0.7, true, false), "hinge:"), 4);
+        assert_eq!(count(&model(Fronts::Doors, 2.0, true, false), "hinge:"), 6);
+    }
+
+    #[test]
+    fn one_latch_per_door_leaf_none_for_drawers() {
+        assert_eq!(count(&model(Fronts::Doors, 0.7, false, true), "latch:"), 2);
+        assert_eq!(count(&model(Fronts::Drawers, 0.7, true, true), "latch:"), 0);
+        assert_eq!(count(&model(Fronts::Drawers, 0.7, true, true), "hinge:"), 0);
+        // Drawer over door: the door leaves only.
+        assert_eq!(count(&model(Fronts::DrawerOverDoor, 0.9, false, true), "latch:"), 2);
+    }
+
+    #[test]
+    fn cabinet_without_hardware_builds_as_before() {
+        let with = model(Fronts::Doors, 0.9, true, true);
+        let mut without = with.clone();
+        without.cabinets[0].hinge = None;
+        without.cabinets[0].latch = None;
+        let plain = crate::casework::cabinet_meshes(&without, &without.cabinets[0]);
+        let full = crate::casework::cabinet_meshes(&with, &with.cabinets[0]);
+        let rest: Vec<&Mesh> = full.iter().filter(|m| !m.material.starts_with("hinge:") && !m.material.starts_with("latch:")).collect();
+        assert_eq!(plain.len(), rest.len());
+        assert!(plain.iter().zip(rest).all(|(a, b)| a.material == b.material && a.positions == b.positions && a.indices == b.indices));
+    }
+}

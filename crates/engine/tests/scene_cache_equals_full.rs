@@ -236,6 +236,35 @@ fn the_scene_cache_follows_every_casework_edit() {
 }
 
 #[test]
+fn scene_cache_equals_full_after_cabinet_hardware_edit() {
+    let mut s = Session::empty();
+    s.new_drawing(false);
+    for (cmd, params) in [
+        ("arch.sample", json!({"house2": true})),
+        ("cabinet", json!({"kind": "base", "wall": "w1", "offset": 1.0, "widths": [0.6, 0.9], "fronts": "doors"})),
+        ("cabinet", json!({"kind": "tall", "wall": "w2", "offset": 1.0})),
+    ] {
+        s.execute(cmd, &params).unwrap_or_else(|e| panic!("{cmd} {params}: {e:?}"));
+    }
+    let (mut cache, _) = SceneCache::new(&arch_of(&s));
+    let edits = [
+        json!({"id": "cb0", "hinge": "hardware:hinge-butt"}),
+        json!({"id": "cb1", "latch": "hardware:latch-magnetic", "hinge": "hardware:hinge-concealed"}),
+        json!({"id": "cb0", "hardwareFinish": "black"}),
+        json!({"id": "cb2", "pull": "hardware:pull-bar-128", "hinge": "hardware:hinge-butt"}),
+        json!({"id": "cb2", "hardwareFinish": "chrome"}),
+        json!({"id": "cb0", "hinge": null}),
+        json!({"id": "cb1", "latch": null, "hardwareFinish": null}),
+    ];
+    for (k, params) in edits.iter().enumerate() {
+        s.execute("cabinet.edit", params).unwrap_or_else(|e| panic!("edit {k} {params}: {e:?}"));
+        let m = arch_of(&s);
+        cache.update(&m);
+        assert_eq!(signature(cache.scene()), signature(&Scene3d::build(&m)), "edit {k} {params}: the cache is not the full build");
+    }
+}
+
+#[test]
 fn the_scene_cache_follows_every_edit_of_the_300_wall_sample() {
     let m = model(&[("arch.sample", json!({"walls": 300, "openings": 150}))]);
     let most = cache_follows_every_edit("sample", m, 60, 11);
@@ -505,6 +534,42 @@ fn undo_of_a_furnishing_edit_restores_the_previous_scene() {
     let restored = signature(cache.scene());
     assert_eq!(restored, before, "undo should restore the previous scene");
     assert_eq!(restored, signature(&Scene3d::build(&m_restored)), "cache must equal the full build after undo");
+}
+
+#[test]
+fn scene_cache_equals_full_after_furnishing_light_edit() {
+    cadcraft_engine::library::set_library_io(cadcraft_engine::library::LibraryIo {
+        read_glb: cadcraft_io::gltf_read::read_glb,
+        read_image: cadcraft_io::image_read::read_image,
+        encode_png: |img| cadcraft_io::png::encode_rgba8(img.width, img.height, &img.rgba).unwrap_or_default(),
+        sample: cadcraft_io::library::sample_files,
+    });
+    let mut s = Session::empty();
+    s.new_drawing(false);
+    s.library = cadcraft_engine::library::Library::with_user_dir(None);
+    s.execute("arch.sample", &json!({"house2": true})).unwrap();
+    s.execute("library.place", &json!({"item": "armchair", "at": [6.0, 5.0], "level": "Level 1"})).unwrap();
+    let (mut cache, _) = SceneCache::new(&arch_of(&s));
+    let base_lights = cache.scene().lights.len();
+    let steps = [
+        json!({"id": "f0", "light": {"kind": "point", "lumens": 1500, "kelvin": 3000}}),
+        json!({"id": "f0", "light": {"lumens": 900}}),
+        json!({"id": "f0", "light": {"kind": "spot", "cone": 40, "falloff": 70}}),
+        json!({"id": "f0", "at": [7.0, 6.0]}),
+        json!({"id": "f0", "light": {"on": false}}),
+        json!({"id": "f0", "light": {"on": true}}),
+        json!({"id": "f0", "light": null}),
+    ];
+    for (k, step) in steps.iter().enumerate() {
+        s.execute("furnishing.edit", step).unwrap_or_else(|e| panic!("{step}: {e:?}"));
+        let m = arch_of(&s);
+        cache.update(&m);
+        let full = Scene3d::build(&m);
+        assert_eq!(cache.scene().lights, full.lights, "step {k}: {step}");
+        assert_eq!(signature(cache.scene()), signature(&full), "step {k}: {step}");
+        let want = if k == 4 || k == 6 { base_lights } else { base_lights + 1 };
+        assert_eq!(full.lights.len(), want, "step {k}: {step}");
+    }
 }
 
 #[test]

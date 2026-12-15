@@ -5,6 +5,7 @@
   "start": "A new Home Design plan holding an 8 m square house (walls w0 south, w1 east, w2 north, w3 west) with the single room r0 detected, so every electrical device has a wall or a room to land in.",
   "launch": "none",
   "measurement": "metric",
+  "rules": 29,
   "steps": [
     {"run": "home.new", "setup": true},
     {"key": "Escape", "setup": true},

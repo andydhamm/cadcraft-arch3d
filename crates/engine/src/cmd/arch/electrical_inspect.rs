@@ -4,6 +4,7 @@
 
 use cadcraft_arch::{connections, electrical, outlets};
 use cadcraft_doc::ArchModel;
+use cadcraft_doc::arch::PlateStyle;
 use cadcraft_doc::arch::{
     WallSide, connection_handle, connection_label, electrical_handle, electrical_label, handle_json, light_label, room_label, wall_label,
 };
@@ -37,6 +38,14 @@ pub(crate) fn inspect_electrical(model: &ArchModel, p: &Value, out: &mut Map<Str
                     "z": place.as_ref().map_or(Value::Null, |pl| json!(pl.z)),
                     "level": d.level,
                     "room": electrical::device_room(model, d).map_or(Value::Null, |r| Value::String(room_label(r))),
+                    "style": match d.style {
+                        PlateStyle::Toggle => "toggle",
+                        PlateStyle::Decorator => "decorator",
+                    },
+                    "gangs": d.gangs,
+                    "ports": d.ports.iter().map(|p| p.key()).collect::<Vec<_>>(),
+                    "plate": electrical::plate_size(d),
+                    "symbol": electrical::symbol_code(d.kind),
                 })
             })
             .collect();
@@ -369,6 +378,27 @@ mod tests {
         inspect(&mut s, json!({ "electrical": true }));
         let after = s.doc().unwrap().arch_revision;
         assert_eq!(before, after, "inspect_electrical must not bump arch_revision");
+    }
+
+    #[test]
+    fn inspect_device_rows_carry_the_plate_options() {
+        let mut s = Session::new();
+        room64(&mut s);
+        s.execute(
+            "outlet",
+            &json!({ "kind": "combo", "wall": "w0", "offset": 2.0, "side": "left", "style": "decorator", "gangs": 2, "ports": ["coax", "usb"] }),
+        )
+        .unwrap();
+        let r = inspect(&mut s, json!({ "electrical": true }));
+        let d = &r["electrical"][0];
+        assert_eq!(d["style"], "decorator");
+        assert_eq!(d["gangs"], 2);
+        assert_eq!(d["ports"], json!(["coax", "usb"]));
+        assert_eq!(d["layer"], "E-COMM");
+        let plate = d["plate"].as_array().unwrap();
+        assert_eq!(plate.len(), 2);
+        assert!(plate.iter().all(|v| v.as_f64().is_some_and(|n| n.is_finite() && n > 0.0)), "{plate:?}");
+        assert!(d["symbol"].is_string(), "the symbol code is a string");
     }
 
     #[test]

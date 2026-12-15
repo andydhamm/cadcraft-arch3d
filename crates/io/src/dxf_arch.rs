@@ -97,7 +97,8 @@ fn camera_ok(c: &cadcraft_doc::arch::Camera3d, top: bool) -> bool {
 /// (nothing to write); otherwise the escaped, chunked payload, exactly like
 /// [`dxf_ext::constraint_chunks`](crate::dxf_ext).
 pub(crate) fn arch_chunks(m: &ArchModel) -> Option<Vec<String>> {
-    if m.is_empty() {
+    // `ArchModel::is_empty` does not look at material specs, which are drawing data too.
+    if m.is_empty() && m.materials.is_empty() {
         return None;
     }
     let version = 9;

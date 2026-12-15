@@ -368,6 +368,112 @@ fn a_foundation_with_null_depth_shows_empty_display() {
 }
 
 #[test]
+fn device_rows_set_style_and_gangs() {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+    app.run(
+        "outlet",
+        json!({ "kind": "combo", "wall": "w0", "side": "left", "offset": 1.25, "style": "toggle", "gangs": 2, "ports": ["data", "usb"] }),
+    )
+    .unwrap();
+
+    let d = app.session.doc().unwrap();
+    let obj = describe(&d.arch, electrical_handle(d.arch.electrical[0].id)).unwrap();
+    let style = obj.fields.iter().find(|f| f.key == "style").expect("device has style");
+    let gangs = obj.fields.iter().find(|f| f.key == "gangs").expect("device has gangs");
+    assert_eq!(style.command, Some("electrical.edit"));
+    assert_eq!(gangs.command, Some("electrical.edit"));
+
+    let (cmd, params) = edit_call(&obj, "style", json!("decorator")).unwrap();
+    assert_eq!(cmd, "electrical.edit");
+    assert_eq!(params, json!({ "id": obj.id, "style": "decorator" }));
+    app.run(cmd, params).unwrap();
+    assert_eq!(app.session.doc().unwrap().arch.electrical[0].style.key(), "decorator");
+
+    let (cmd, params) = edit_call(&obj, "gangs", json!(4)).unwrap();
+    assert_eq!(cmd, "electrical.edit");
+    assert_eq!(params, json!({ "id": obj.id, "gangs": 4 }));
+    app.run(cmd, params).unwrap();
+    assert_eq!(app.session.doc().unwrap().arch.electrical[0].gangs, 4);
+}
+
+#[test]
+fn door_hardware_group_edits_with_one_command_each() {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+    app.run("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1, "style": "hinged" })).unwrap();
+
+    let d = app.session.doc().unwrap();
+    let obj = describe(&d.arch, opening_handle(d.arch.openings[0].id)).unwrap();
+    let handle = obj.fields.iter().find(|f| f.key == "handle").unwrap();
+    let function = obj.fields.iter().find(|f| f.key == "function").unwrap();
+    let deadbolt = obj.fields.iter().find(|f| f.key == "deadbolt").unwrap();
+    let hinges = obj.fields.iter().find(|f| f.key == "hinges").unwrap();
+    let finish = obj.fields.iter().find(|f| f.key == "finish").unwrap();
+    assert_eq!(handle.command, Some("opening.edit"));
+    assert_eq!(function.command, Some("opening.edit"));
+    assert_eq!(deadbolt.command, Some("opening.edit"));
+    assert_eq!(hinges.command, Some("opening.edit"));
+    assert_eq!(finish.command, Some("opening.edit"));
+
+    let (cmd, params) = edit_call(&obj, "handle", json!("lever")).unwrap();
+    assert_eq!(cmd, "opening.edit");
+    assert_eq!(params["id"], obj.id);
+    assert_eq!(params["hardware"]["handle"], "lever");
+    app.run(cmd, params).unwrap();
+    assert_eq!(app.session.doc().unwrap().arch.openings[0].hardware.as_ref().unwrap().handle.key(), "lever");
+
+    let (cmd, params) = edit_call(&obj, "function", json!("privacy")).unwrap();
+    app.run(cmd, params).unwrap();
+    assert_eq!(app.session.doc().unwrap().arch.openings[0].hardware.as_ref().unwrap().function.key(), "privacy");
+
+    let (cmd, params) = edit_call(&obj, "deadbolt", json!(true)).unwrap();
+    app.run(cmd, params).unwrap();
+    assert!(app.session.doc().unwrap().arch.openings[0].hardware.as_ref().unwrap().deadbolt);
+
+    let (cmd, params) = edit_call(&obj, "hinges", json!(4)).unwrap();
+    app.run(cmd, params).unwrap();
+    assert_eq!(app.session.doc().unwrap().arch.openings[0].hardware.as_ref().unwrap().hinges, 4);
+
+    let (cmd, params) = edit_call(&obj, "finish", json!("black")).unwrap();
+    app.run(cmd, params).unwrap();
+    assert_eq!(app.session.doc().unwrap().arch.openings[0].hardware.as_ref().unwrap().finish, "black");
+
+    let (cmd, params) = edit_call(&obj, "handle", json!("none")).unwrap();
+    assert_eq!(cmd, "opening.edit");
+    assert_eq!(params, json!({ "id": obj.id, "hardware": Value::Null }));
+}
+
+#[test]
+fn cabinet_hardware_finish_row_edits_the_cabinet() {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+    app.run("cabinet", json!({ "kind": "base", "wall": "w0", "offset": 3.0, "width": 0.6, "height": 0.9 })).unwrap();
+
+    let d = app.session.doc().unwrap();
+    let obj = describe(&d.arch, cabinet_handle(d.arch.cabinets[0].id)).unwrap();
+    let finish = obj.fields.iter().find(|f| f.key == "hardwareFinish").expect("cabinet has hardware finish row");
+    assert_eq!(finish.command, Some("cabinet.edit"));
+
+    let (cmd, params) = edit_call(&obj, "hardwareFinish", json!("black")).unwrap();
+    assert_eq!(cmd, "cabinet.edit");
+    assert_eq!(params, json!({ "id": obj.id, "hardwareFinish": "black" }));
+    app.run(cmd, params).unwrap();
+    assert_eq!(app.session.doc().unwrap().arch.cabinets[0].hardware_finish.as_deref(), Some("black"));
+}
+
+#[test]
+fn hardware_group_is_hidden_on_a_sliding_door() {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+    app.run("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1, "style": "sliding" })).unwrap();
+
+    let d = app.session.doc().unwrap();
+    let obj = describe(&d.arch, opening_handle(d.arch.openings[0].id)).unwrap();
+    assert!(!obj.fields.iter().any(|f| matches!(f.key, "handle" | "function" | "deadbolt" | "hinges" | "finish")));
+}
+
+#[test]
 fn a_room_with_an_empty_name_shows_empty_display() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();

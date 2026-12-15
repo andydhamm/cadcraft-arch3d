@@ -3,6 +3,7 @@
   "summary": "Detect the two rooms made by an interior partition wall, give each one a name, and read each area from the model.",
   "reference": "Chief Architect X18 Reference Manual: Rooms (CHIEF-REFERENCE.md section 3, phase 3)",
   "measurement": "metric",
+  "rules": 29,
   "start": "An 8 m square house in the Home Design workspace with a wall dividing it into two rooms; the plan and the 3D view are open side by side.",
   "steps": [
     {"run": "home.new", "setup": true},
@@ -33,8 +34,8 @@
     {"expect": {"at": "/reply/rooms/0/name", "equals": "East"}},
     {"expect": {"at": "/reply/rooms/1/name", "equals": "West"}},
     {"see": "r0"},
-    {"shot": "named", "say": "Both rooms now show their names in the plan; the areas read from the model are about 30 square metres each.",
-     "caption": "The two detected rooms are now named West and East with their areas read from the model."}
+    {"shot": "named", "same": true, "say": "Both rooms are now named in the model; the areas read from the model are about 30 square metres each.",
+     "caption": "The two rooms are now named West and East. The picture is unchanged from the one before: the names are kept in the model and the 3D view of the rooms does not show them."}
   ],
   "notes": "Room Detect runs at once when its tool is clicked. Room Label renames the clicked room when a new name is typed."
 }

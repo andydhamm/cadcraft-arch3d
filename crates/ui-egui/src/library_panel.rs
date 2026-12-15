@@ -78,6 +78,8 @@ pub struct State {
     zoom: f64,
     /// The preview shows the top-down plan view.
     plan: bool,
+    /// The Edit Item form, open on the selected user item.
+    edit: Option<crate::library_edit::EditState>,
 }
 
 /// What a click asks for, run once the panel is drawn.
@@ -94,6 +96,8 @@ enum Act {
     SaveFilter,
     ApplyFilter(String),
     DeleteFilter(String),
+    Copy(String),
+    Edit(String),
 }
 
 fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -354,6 +358,43 @@ fn size_text(item: &Value) -> String {
     }
 }
 
+/// A device, hardware, light or material item's settings as one line of text.
+fn settings_text(item: &Value) -> String {
+    let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64);
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(d) = item.get("device").filter(|d| d.is_object()) {
+        parts.push(format!("{} · {} {}", str_of(d, "style"), d.get("gangs").and_then(Value::as_u64).unwrap_or(1), crate::tl!("gang")));
+        let ports: Vec<&str> = list(d, "ports").iter().filter_map(Value::as_str).collect();
+        if !ports.is_empty() {
+            parts.push(ports.join(", "));
+        }
+    }
+    if let Some(h) = item.get("hardware").filter(|h| h.is_object()) {
+        parts.push(str_of(h, "finish").replace('-', " "));
+        if let Some(s) = h.get("size").and_then(Value::as_array).and_then(|a| a.first()).and_then(Value::as_f64) {
+            parts.push(format!("{} {s:.3} m", crate::tl!("Length")));
+        }
+    }
+    if let Some(l) = item.get("light").filter(|l| l.is_object()) {
+        parts.push(format!("{} {}", num(l, "lumens").unwrap_or(0.0), crate::tl!("lm")));
+        parts.push(format!("{} K", num(l, "kelvin").unwrap_or(0.0)));
+        if let Some(c) = num(l, "cone") {
+            parts.push(format!("{c} °"));
+        }
+        if !str_of(l, "ies").is_empty() {
+            parts.push(str_of(l, "ies").to_owned());
+        }
+    }
+    if let Some(m) = item.get("material").filter(|m| m.is_object()) {
+        for k in ["roughness", "metalness", "transparency"] {
+            if let Some(v) = num(m, k) {
+                parts.push(format!("{k} {v:.2}"));
+            }
+        }
+    }
+    parts.join(" · ")
+}
+
 fn is_favorite(item: &Value) -> bool {
     list(item, "tags").iter().any(|t| t.as_str() == Some(FAVORITES))
 }
@@ -470,8 +511,36 @@ fn details(app: &mut CadApp, st: &mut State, ui: &mut egui::Ui, act: &mut Option
     row(ui, crate::tl!("Licence"), str_of(item, "licence"));
     row(ui, crate::tl!("Author"), str_of(item, "author"));
     row(ui, crate::tl!("Attribution"), str_of(item, "attribution"));
+    if item.get("redistributable").and_then(Value::as_bool).is_some() {
+        let yes = item.get("redistributable").and_then(Value::as_bool) == Some(true);
+        row(ui, crate::tl!("Redistributable"), if yes { crate::tl!("Yes") } else { crate::tl!("No") });
+    }
+    row(ui, crate::tl!("Settings"), &settings_text(item));
     if str_of(item, "catalog") == "user" {
         row(ui, crate::tl!("Notes"), str_of(item, "notes"));
+    }
+    let id = str_of(item, "id").to_owned();
+    ui.horizontal_wrapped(|ui| {
+        if str_of(item, "catalog") != "user" {
+            if ui.button(crate::tl!("Copy to User Catalog")).clicked() {
+                *act = Some(Act::Copy(id.clone()));
+            }
+        } else if st.edit.is_none() && ui.button(crate::tl!("Edit Item")).clicked() {
+            *act = Some(Act::Edit(id.clone()));
+        }
+    });
+    if st.edit.as_ref().is_some_and(|e| e.item != id) {
+        st.edit = None;
+    }
+    if let (Some(mut es), Some(rec)) = (st.edit.take(), app.session.library.item(&id).cloned()) {
+        crate::library_edit::edit_form(ui, app, &rec, &mut es);
+        if es.saved {
+            refresh_detail(app, st, &id);
+            search_keep(app, st);
+        }
+        if es.open {
+            st.edit = Some(es);
+        }
     }
     // Chips this item offers.
     let mut offers: Vec<(&str, String)> = Vec::new();
@@ -639,6 +708,20 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
             Ok(r) => adopt(&mut st, r),
             Err(e) => st.note = e,
         },
+        Some(Act::Copy(id)) => match app.run("library.copy", json!({"item": id})) {
+            Ok(r) => {
+                let copy = str_of(&r, "item").to_owned();
+                st.chips.retain(|(k, _)| k != "category" && k != "folder");
+                st.chips.push(("category".into(), cadcraft_arch::library::Category::User.name().to_owned()));
+                search(app, &mut st);
+                refresh_detail(app, &mut st, &copy);
+            }
+            Err(e) => st.note = e,
+        },
+        Some(Act::Edit(id)) => match app.session.library.item(&id) {
+            Some(rec) => st.edit = Some(crate::library_edit::EditState::new(rec)),
+            None => st.note = crate::tl!("No such item").to_owned(),
+        },
         Some(Act::DeleteFilter(name)) => match app.run("library.filter", json!({"delete": name})) {
             Ok(_) => refresh_filters(app, &mut st),
             Err(e) => st.note = e,
@@ -655,10 +738,32 @@ fn search_keep(app: &mut CadApp, st: &mut State) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use cadcraft_engine::Session;
     use egui_kittest::{Harness, kittest::Queryable};
+
+    /// An app whose library has a real (temporary) user folder, so Copy to User Catalog works.
+    pub(crate) fn user_app() -> CadApp {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let mut app = app();
+        let dir =
+            std::env::temp_dir().join(format!("cadcraft-libcopy-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        app.session.library = cadcraft_engine::library::Library::with_user_dir(Some(dir));
+        app
+    }
+
+    /// Add a test item with one settings object, copy it to the user catalog and return the
+    /// copy's record. (`device:duplex` and its kin are not stock items yet.)
+    pub(crate) fn copied(app: &mut CadApp, id: &str, symbol_type: &str, key: &str, settings: Value) -> cadcraft_arch::library::ItemRecord {
+        let mut v = json!({"id": id, "name": id, "category": "Lighting and electrical", "folder": "Fixtures", "kind": "symbol",
+            "symbolType": symbol_type, "licence": "CC0-1.0", "source": "test", "author": "CADCraft", "size": [0.1, 0.05, 0.12]});
+        v[key] = settings;
+        let rec: cadcraft_arch::library::ItemRecord = serde_json::from_value(v).expect("a record");
+        app.session.library.add_user_item(rec);
+        let copy = app.run("library.copy", json!({"item": id})).expect("the copy");
+        app.session.library.item(str_of(&copy, "item")).cloned().expect("the copy is in the library")
+    }
 
     fn app() -> CadApp {
         // The apps install the library's readers; so does the test.
@@ -906,6 +1011,61 @@ mod tests {
         click_label(&mut h, "Marble");
         assert_eq!(running(&h).as_deref(), Some("paint.material"), "{}", h.state().ui.library.note);
         assert!(prompt(&h).contains("material-marble"), "{}", prompt(&h));
+    }
+
+    fn user_harness() -> Harness<'static, CadApp> {
+        let mut h = Harness::builder().with_size(egui::vec2(420.0, 2400.0)).build_ui_state(
+            |ui, app: &mut CadApp| {
+                egui::ScrollArea::vertical().show(ui, |ui| section(app, ui));
+            },
+            user_app(),
+        );
+        h.run_steps(3);
+        // No results, so the details are on screen.
+        search_for(&mut h, "zzzzqq");
+        h
+    }
+
+    /// Select `id` in the panel's details without arming it.
+    fn show_details(h: &mut Harness<'_, CadApp>, id: &str) {
+        let app = h.state_mut();
+        let mut st = std::mem::take(&mut app.ui.library);
+        assert!(refresh_detail(app, &mut st, id), "{}", st.note);
+        app.ui.library = st;
+        h.run_steps(3);
+    }
+
+    #[test]
+    fn copy_button_makes_a_user_copy_and_selects_it() {
+        let mut h = user_harness();
+        show_details(&mut h, "sofa-futon");
+        assert!(h.query_by_label("Edit Item").is_none(), "a stock item is not edited");
+        click_label(&mut h, "Copy to User Catalog");
+        let st = &h.state().ui.library;
+        let sel = st.selected.clone().unwrap_or_default();
+        assert!(sel.starts_with("user:"), "the copy is selected: {sel:?} {}", st.note);
+        assert!(h.state().session.library.item(&sel).is_some());
+        assert!(st.chips.contains(&("category".to_owned(), cadcraft_arch::library::Category::User.name().to_owned())), "{:?}", st.chips);
+        assert!(h.query_by_label("Copy to User Catalog").is_none(), "a user item is not copied again");
+        assert!(h.query_by_label("Edit Item").is_some());
+    }
+
+    #[test]
+    fn edit_form_saves_device_style_and_gangs_with_one_command() {
+        let mut h = user_harness();
+        let copy = copied(h.state_mut(), "device:duplex", "device", "device", json!({"style": "toggle", "gangs": 1}));
+        show_details(&mut h, &copy.id);
+        click_label(&mut h, "Edit Item");
+        click_label(&mut h, "Decorator");
+        click_label(&mut h, "2");
+        // The panel's Save Filter button is also "Save"; the form's is the last one.
+        h.get_all_by_label("Save").last().expect("the form's Save").click();
+        h.run_steps(3);
+        assert!(h.state().ui.library.edit.is_none(), "Save closes the form: {:?}", h.state().ui.library.edit);
+        let after = h.state().session.library.item(&copy.id).cloned().expect("the item");
+        let dev = after.device.expect("device settings");
+        assert_eq!((dev.style.as_str(), dev.gangs), ("decorator", 2));
+        assert!(h.query_by_label("Decorator").is_none(), "the form is closed");
     }
 
     #[test]

@@ -4,6 +4,7 @@
   "reference": "Chief Architect X18 Reference Manual: Ceilings (CHIEF-REFERENCE.md section 7.1)",
   "start": "An 8 m by 8 m house with four exterior walls, its single detected room and a 6/12 gable roof.",
   "measurement": "metric",
+  "rules": 29,
   "notes": "Setup builds the house and detects the room. Tray Ceiling takes Inset and Drop from keywords and one click in a room; Soffit takes Depth and Drop, then the two ends of its run. The 3D panel rebuilds on arch_revision, so the tray and soffit appear without any extra command; no final render is started. The roof hides the tray and the soffit from the default 3D view, so each picture is taken through a camera placed inside the room with the Camera tool (eye 0.6 m, 90 degree lens; saving a camera makes it the 3D view's current one) in the Technical style, where the ceiling's faces are lit and its edges drawn (in Shaded, a ceiling seen from inside is black), and a `see` step before each picture proves the object is in sight. Once a camera is saved, the 3D panel's camera picker is also labelled Camera, so the second Camera tool click takes index 1; a newly saved camera brings back its own (Shaded) style.",
   "steps": [
     {"run": "home.new", "setup": true},

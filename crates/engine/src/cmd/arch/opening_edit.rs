@@ -1,6 +1,6 @@
 use cadcraft_arch::opening::{project_to_wall, validate_placement};
 use cadcraft_doc::ArchId;
-use cadcraft_doc::arch::{Grille, Opening, OpeningKind, OpeningTop, Swing, opening_label};
+use cadcraft_doc::arch::{DoorFunction, DoorHandle, DoorHardware, Grille, HARDWARE_FINISHES, Opening, OpeningKind, OpeningTop, Swing, opening_label};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
@@ -34,8 +34,10 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
     let id = parse_opening_id(id_value).map_err(|e| bad(CMD, e))?;
 
     let any_change = ["width", "height", "sill", "swing", "style", "grille"].iter().any(|k| p.get(k).is_some_and(|v| !v.is_null()));
-    if !any_change {
-        return Err(bad(CMD, "`width`, `height`, `sill`, `swing`, `style` or `grille` is required"));
+    // `hardware: null` clears the hardware, so its mere presence is a change.
+    let hardware = p.get("hardware").map(|v| super::hardware_param::parse_hardware(s, CMD, v)).transpose()?;
+    if !any_change && hardware.is_none() {
+        return Err(bad(CMD, "`width`, `height`, `sill`, `swing`, `style`, `grille` or `hardware` is required"));
     }
 
     let mut edited = {
@@ -115,6 +117,13 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
             edited.grille = grille;
         }
 
+        if let Some(h) = hardware {
+            edited.hardware = h;
+        }
+        if edited.hardware.is_some() {
+            cadcraft_arch::door_hardware::fits(&edited).map_err(|e| bad(CMD, format!("`hardware`: {e}")))?;
+        }
+
         let width_changed = (edited.width - width_before).abs() > 1e-9;
         let height_changed = (edited.height - height_before).abs() > 1e-9;
         if width_changed || height_changed {
@@ -140,6 +149,7 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
             Swing::In => "in",
             Swing::Out => "out",
         },
+        "hardware": edited.hardware.as_ref().map_or(Value::Null, super::hardware_param::hardware_json),
     });
 
     let mut d = s.doc_mut()?;
@@ -165,6 +175,30 @@ enum Field {
     GrilleAcross,
     /// The grille's second number, bars down, holding the count already given across.
     GrilleDown(u32),
+    /// The hardware menu: None, Passage, Privacy, Entry, Finish, Deadbolt or Hinges.
+    HwFunction,
+    /// The handle of the set, once its function is chosen.
+    HwHandle(DoorFunction),
+    /// The finish of the set.
+    HwFinish,
+    /// The hinge count of the set.
+    HwHinges,
+}
+
+/// The hardware a door has now, or the defaults when it has none.
+fn current_hardware(s: &Session, id: ArchId) -> DoorHardware {
+    s.doc().ok().and_then(|d| d.arch.opening(id)?.hardware.clone()).unwrap_or_default()
+}
+
+/// The prompt line's account of a door's hardware.
+fn hardware_summary(s: &Session, id: ArchId) -> String {
+    match s.doc().ok().and_then(|d| d.arch.opening(id)?.hardware.clone()) {
+        None => "none".to_string(),
+        Some(h) => {
+            let bolt = if h.deadbolt { ", deadbolt" } else { "" };
+            format!("{} {}{bolt}, {} hinges, {}", h.function.key(), h.handle.key(), h.hinges, h.finish)
+        }
+    }
 }
 
 /// The bars a grille stage offers when the opening has no grille yet.
@@ -241,7 +275,84 @@ impl OpeningEditM {
             Field::Style => Some(opening.style.clone()),
             Field::GrilleAcross => Some(opening.grille.as_ref().map_or(DEFAULT_BARS, |g| g.across).to_string()),
             Field::GrilleDown(_) => Some(opening.grille.as_ref().map_or(DEFAULT_BARS, |g| g.down).to_string()),
+            Field::HwFunction => Some(opening.hardware.as_ref().map_or_else(|| "None".to_string(), |h| keyword_for(h.function.key()))),
+            Field::HwHandle(_) => Some(keyword_for(current_hardware(s, id).handle.key())),
+            Field::HwFinish => Some(keyword_for(&current_hardware(s, id).finish)),
+            Field::HwHinges => Some(current_hardware(s, id).hinges.to_string()),
         }
+    }
+
+    /// One answer at a hardware stage; each answer that changes the door is one `opening.edit`.
+    fn hardware_input(&mut self, s: &mut Session, field: Field, input: Input) -> Result<Step, EngineError> {
+        let Some(id) = self.target else {
+            return Ok(Step::Continue);
+        };
+        let word = match input {
+            Input::Keyword(k) => k,
+            Input::Text(t) => t,
+            Input::Enter => self.value_for(s, field).unwrap_or_default(),
+            Input::Cancel => return Ok(Step::Cancel),
+            _ => return Ok(Step::Continue),
+        };
+        let word = word.trim().to_ascii_lowercase();
+        let refuse = |what: &str| EngineError::Other(format!("Choose {what}."));
+        let mut next = current_hardware(s, id);
+        match field {
+            Field::HwFunction => {
+                let function = match word.as_str() {
+                    "none" => {
+                        self.field = None;
+                        s.execute("opening.edit", &json!({"id": opening_label(id), "hardware": null}))?;
+                        return Ok(Step::Continue);
+                    }
+                    "finish" => return self.go(Field::HwFinish),
+                    "hinges" => return self.go(Field::HwHinges),
+                    "deadbolt" => {
+                        next.deadbolt = !next.deadbolt;
+                        self.field = None;
+                        return self.set_hardware(s, id, &next);
+                    }
+                    other => DoorFunction::parse(other)
+                        .filter(|f| *f != DoorFunction::Dummy)
+                        .ok_or_else(|| refuse("None, Passage, Privacy, Entry, Finish, Deadbolt or Hinges"))?,
+                };
+                self.go(Field::HwHandle(function))
+            }
+            Field::HwHandle(function) => {
+                let handle = DoorHandle::parse(&word).filter(|h| *h != DoorHandle::None).ok_or_else(|| refuse("Knob, Lever or Handleset"))?;
+                let had_entry_bolt = next.function == DoorFunction::Entry;
+                next.deadbolt = function == DoorFunction::Entry || (next.deadbolt && !had_entry_bolt);
+                (next.function, next.handle) = (function, handle);
+                self.field = None;
+                self.set_hardware(s, id, &next)
+            }
+            Field::HwFinish => {
+                if !HARDWARE_FINISHES.iter().any(|(n, _)| *n == word) {
+                    return Err(refuse("a finish: Satin-nickel, Chrome, Brass, Bronze or Black"));
+                }
+                next.finish = word;
+                self.field = None;
+                self.set_hardware(s, id, &next)
+            }
+            Field::HwHinges => {
+                next.hinges = word.parse::<u8>().ok().filter(|n| (2..=5).contains(n)).ok_or_else(|| refuse("2, 3, 4 or 5 hinges"))?;
+                self.field = None;
+                self.set_hardware(s, id, &next)
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
+
+    /// Move to the next stage.
+    fn go(&mut self, field: Field) -> Result<Step, EngineError> {
+        self.field = Some(field);
+        Ok(Step::Continue)
+    }
+
+    /// Set the door's hardware with one `opening.edit`.
+    fn set_hardware(&mut self, s: &mut Session, id: ArchId, hw: &DoorHardware) -> Result<Step, EngineError> {
+        s.execute("opening.edit", &json!({"id": opening_label(id), "hardware": super::hardware_param::hardware_json(hw)}))?;
+        Ok(Step::Continue)
     }
 
     /// One input at either grille stage. A refused number leaves the stage in place, so the session
@@ -325,6 +436,8 @@ impl OpeningEditM {
             }
             // The grille stages run the command themselves (`grille_input`).
             Field::GrilleAcross | Field::GrilleDown(_) => return Ok(Step::Continue),
+            // The hardware stages run the command themselves (`hardware_input`).
+            Field::HwFunction | Field::HwHandle(_) | Field::HwFinish | Field::HwHinges => return Ok(Step::Continue),
         }
         s.execute("opening.edit", &Value::Object(params)).map(|_| Step::Continue)
     }
@@ -356,6 +469,14 @@ impl Interactive for OpeningEditM {
                 }
                 Field::GrilleAcross => Prompt::new("Grille bars across", Accept::NUMBER).kw(&["None"]),
                 Field::GrilleDown(_) => Prompt::new("Grille bars down", Accept::NUMBER),
+                Field::HwFunction => {
+                    let now = self.target.map(|id| hardware_summary(s, id)).unwrap_or_default();
+                    Prompt::new(format!("Hardware ({now})"), Accept::TEXT)
+                        .kw(&["None", "Passage", "Privacy", "Entry", "Finish", "Deadbolt", "Hinges"])
+                }
+                Field::HwHandle(_) => Prompt::new("Specify handle", Accept::TEXT).kw(&["Knob", "Lever", "Handleset"]),
+                Field::HwFinish => Prompt::new("Specify finish", Accept::TEXT).kw(&["Satin-nickel", "Chrome", "Brass", "Bronze", "Black"]),
+                Field::HwHinges => Prompt::new("Specify hinges", Accept::TEXT).kw(&["2", "3", "4", "5"]),
             };
             return prompt.default(default);
         }
@@ -365,11 +486,15 @@ impl Interactive for OpeningEditM {
                 None => true,
                 Some(o) => o.kind == OpeningKind::Window,
             };
-            let keywords: Vec<&'static str> = if is_window {
+            let hinged_door = s.doc().ok().and_then(|d| d.arch.opening(id)).is_some_and(|o| cadcraft_arch::door_hardware::fits(o).is_ok());
+            let mut keywords: Vec<&'static str> = if is_window {
                 vec!["Width", "Height", "Sill", "Swing", "Style", "Grille"]
             } else {
                 vec!["Width", "Height", "Sill", "Swing", "Style"]
             };
+            if hinged_door {
+                keywords.push("Hardware");
+            }
             return Prompt::new(message, Accept::POINT).kw(&keywords);
         }
         Prompt::new("Select an opening:", Accept::POINT)
@@ -378,6 +503,9 @@ impl Interactive for OpeningEditM {
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step, crate::EngineError> {
         if let Some(field @ (Field::GrilleAcross | Field::GrilleDown(_))) = self.field {
             return self.grille_input(s, field, i);
+        }
+        if let Some(field @ (Field::HwFunction | Field::HwHandle(_) | Field::HwFinish | Field::HwHinges)) = self.field {
+            return self.hardware_input(s, field, i);
         }
         match i {
             Input::Pick(handles) => {
@@ -401,6 +529,10 @@ impl Interactive for OpeningEditM {
                     "sill" => Some(Field::Sill),
                     "swing" => Some(Field::Swing),
                     "style" => Some(Field::Style),
+                    "hardware" => self
+                        .target
+                        .and_then(|id| s.doc().ok()?.arch.opening(id))
+                        .and_then(|o| cadcraft_arch::door_hardware::fits(o).is_ok().then_some(Field::HwFunction)),
                     "grille" => self
                         .target
                         .and_then(|id| s.doc().ok()?.arch.opening(id))
@@ -450,7 +582,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("opening.edit", "Edit Opening", run_opening_edit)
             .menu(&["Architecture", "Doors and Windows", "Edit Opening"])
-            .params("{id: \"o0\", width?, height?, sill?, swing?, style?, grille?}")
+            .params("{id: \"o0\", width?, height?, sill?, swing?, style?, grille?, hardware?: null|{handle?, function?, deadbolt?, hinges?, finish?}|item id}")
             .interactive(|_| Ok(Box::new(OpeningEditM::default()))),
     ]
 }
@@ -1226,5 +1358,54 @@ mod tests {
             "part must be preserved (top, not default whole)"
         );
         assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:", "must return to the main prompt");
+    }
+
+    fn hardware_of(s: &Session) -> Option<DoorHardware> {
+        s.doc().unwrap().arch.openings[0].hardware.clone()
+    }
+
+    #[test]
+    fn opening_edit_sets_and_clears_hardware() {
+        let mut s = with_door();
+        s.execute("opening.edit", &json!({"id": "o0", "hardware": {"handle": "knob", "function": "privacy", "hinges": 4, "finish": "brass"}}))
+            .unwrap();
+        let h = hardware_of(&s).expect("hardware set");
+        assert_eq!((h.handle, h.function, h.hinges, h.finish.as_str()), (DoorHandle::Knob, DoorFunction::Privacy, 4, "brass"));
+        // A bad value is refused with a sentence naming the field, and changes nothing.
+        let e = s.execute("opening.edit", &json!({"id": "o0", "hardware": {"hinges": 9}})).unwrap_err();
+        assert!(format!("{e:?}").contains("hinges"), "{e:?}");
+        let e = s.execute("opening.edit", &json!({"id": "o0", "hardware": 7})).unwrap_err();
+        assert!(format!("{e:?}").contains("hardware"), "{e:?}");
+        assert_eq!(hardware_of(&s).map(|h| h.hinges), Some(4));
+        s.execute("opening.edit", &json!({"id": "o0", "hardware": null})).unwrap();
+        assert!(hardware_of(&s).is_none());
+    }
+
+    #[test]
+    fn edit_opening_keywords_set_hardware() {
+        let mut s = with_door();
+        s.start("opening.edit").unwrap();
+        s.input(Input::Point(Vec2::new(3.45, 0.0))).unwrap();
+        let kw = |s: &mut Session, k: &str| s.input(Input::Keyword(k.to_string())).unwrap();
+        kw(&mut s, "Hardware");
+        assert!(s.current_prompt().unwrap().message.contains("none"), "{:?}", s.current_prompt().unwrap().message);
+        kw(&mut s, "Entry");
+        kw(&mut s, "Handleset");
+        let h = hardware_of(&s).expect("hardware set");
+        assert_eq!((h.function, h.handle, h.deadbolt), (DoorFunction::Entry, DoorHandle::Handleset, true));
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
+        kw(&mut s, "Hardware");
+        kw(&mut s, "Finish");
+        kw(&mut s, "Black");
+        kw(&mut s, "Hardware");
+        kw(&mut s, "Hinges");
+        kw(&mut s, "5");
+        kw(&mut s, "Hardware");
+        kw(&mut s, "Deadbolt");
+        let h = hardware_of(&s).expect("hardware set");
+        assert_eq!((h.finish.as_str(), h.hinges, h.deadbolt), ("black", 5, false));
+        kw(&mut s, "Hardware");
+        kw(&mut s, "None");
+        assert!(hardware_of(&s).is_none());
     }
 }

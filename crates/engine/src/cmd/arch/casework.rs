@@ -55,12 +55,12 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("cabinet", "Cabinet", run_cabinet)
             .menu(&["Architecture", "Kitchen and Bath", "Cabinet"])
             .params(
-                "{kind: \"base\"|\"wall\"|\"tall\", wall?: \"w0\", offset?, at?: [x,y], rotation?, level?, width?, depth?, height?, elevation?, fronts?: \"doors\"|\"drawers\"|\"drawerOverDoor\"|\"open\", doors?, drawers?, counter?, widths?: [m, ...], doorStyle?: \"slab\"|\"shaker\"|\"raised-panel\", drawerStyle?: \"slab\"|\"shaker\"|\"raised-panel\", pull?: \"<item-id>\", construction?: \"frameless\"|\"framed\", mount?: \"overlay\"|\"inset\", corner?: \"auto\"|\"none\"|\"blind\"|\"diagonal\"|\"lazySusan\", shelves?: n|\"auto\", crown?: item|null, crownSize?: [w,h]|null, lightRail?: item|null, lightRailSize?: [w,h]|null, backsplash?: bool}",
+                "{kind: \"base\"|\"wall\"|\"tall\", wall?: \"w0\", offset?, at?: [x,y], rotation?, level?, width?, depth?, height?, elevation?, fronts?: \"doors\"|\"drawers\"|\"drawerOverDoor\"|\"open\", doors?, drawers?, counter?, widths?: [m, ...], doorStyle?: \"slab\"|\"shaker\"|\"raised-panel\", drawerStyle?: \"slab\"|\"shaker\"|\"raised-panel\", pull?: \"<item-id>\", construction?: \"frameless\"|\"framed\", mount?: \"overlay\"|\"inset\", corner?: \"auto\"|\"none\"|\"blind\"|\"diagonal\"|\"lazySusan\", shelves?: n|\"auto\", crown?: item|null, crownSize?: [w,h]|null, lightRail?: item|null, lightRailSize?: [w,h]|null, backsplash?: bool, hinge?: item|null, latch?: item|null, hardwareFinish?: name|null}",
             )
             .interactive(|_| Ok(Box::new(CaseworkM::new(false)))),
         CommandSpec::new("cabinet.edit", "Edit Cabinet", run_cabinet_edit)
             .menu(&["Architecture", "Kitchen and Bath", "Edit Cabinet"])
-            .params("{id: \"cb0\", kind?, wall?, offset?, at?, rotation?, level?, width?, depth?, height?, elevation?, fronts?: \"doors\"|\"drawers\"|\"drawerOverDoor\"|\"open\", doors?, drawers?, counter?, doorStyle?, drawerStyle?, pull?, construction?: \"frameless\"|\"framed\", mount?: \"overlay\"|\"inset\", corner?: \"auto\"|\"none\"|\"blind\"|\"diagonal\"|\"lazySusan\", shelves?: n|\"auto\", crown?: item|null, crownSize?: [w,h]|null, lightRail?: item|null, lightRailSize?: [w,h]|null, backsplash?: bool}"),
+            .params("{id: \"cb0\", kind?, wall?, offset?, at?, rotation?, level?, width?, depth?, height?, elevation?, fronts?: \"doors\"|\"drawers\"|\"drawerOverDoor\"|\"open\", doors?, drawers?, counter?, doorStyle?, drawerStyle?, pull?, construction?: \"frameless\"|\"framed\", mount?: \"overlay\"|\"inset\", corner?: \"auto\"|\"none\"|\"blind\"|\"diagonal\"|\"lazySusan\", shelves?: n|\"auto\", crown?: item|null, crownSize?: [w,h]|null, lightRail?: item|null, lightRailSize?: [w,h]|null, backsplash?: bool, hinge?: item|null, latch?: item|null, hardwareFinish?: name|null}"),
         CommandSpec::new("cabinet.delete", "Delete Cabinet", run_cabinet_delete).menu(&["Architecture", "Kitchen and Bath", "Delete", "Delete Cabinet"]).params("{id}"),
         CommandSpec::new("fixture", "Fixture", run_fixture)
             .menu(&["Architecture", "Kitchen and Bath", "Fixture"])
@@ -302,7 +302,13 @@ fn run_cabinet(session: &mut Session, params: &Value) -> Result<Value> {
         Some(raw) => Some(resolve_pull(CMD, session, raw)?),
         None => None,
     };
-    let pull_symbol = pull_mesh.as_ref().map(|m| m.key.clone());
+    let mut pull_symbol = pull_mesh.as_ref().map(|m| m.key.clone());
+    // The hinge and latch meshes, and the pull again in the hardware finish.
+    let cur = Cabinet { pull: pull_raw.map(String::from), ..Cabinet::default() };
+    let hardware = super::cabinet_opts::hardware::resolve(CMD, session, &opts.hardware, &cur)?;
+    if let Some(p) = hardware.pull_symbol {
+        pull_symbol = p;
+    }
 
     let doc = session.doc()?;
     let c = parse_common(CMD, &doc, params)?;
@@ -359,6 +365,9 @@ fn run_cabinet(session: &mut Session, params: &Value) -> Result<Value> {
 
     let mut d = session.doc_mut()?;
     if let Some(mesh) = pull_mesh {
+        d.arch.symbols.insert(mesh.key.clone(), mesh);
+    }
+    for mesh in hardware.symbols {
         d.arch.symbols.insert(mesh.key.clone(), mesh);
     }
     let mut labels = Vec::new();
@@ -442,9 +451,16 @@ fn run_cabinet_edit(session: &mut Session, params: &Value) -> Result<Value> {
     }
     opts.apply(CMD, &mut cab)?;
     validate_cabinet(&cab).map_err(|e| bad(CMD, e.to_string()))?;
+    let hardware = super::cabinet_opts::hardware::resolve(CMD, session, &opts.hardware, &cab)?;
+    if let Some(p) = hardware.pull_symbol {
+        cab.pull_symbol = p;
+    }
 
     let mut d = session.doc_mut()?;
     if let Some(mesh) = pull_mesh {
+        d.arch.symbols.insert(mesh.key.clone(), mesh);
+    }
+    for mesh in hardware.symbols {
         d.arch.symbols.insert(mesh.key.clone(), mesh);
     }
     d.ensure_layer(cabinet_layer(cab.kind));
@@ -820,6 +836,70 @@ mod tests {
 
     fn symbol_keys(s: &Session) -> Vec<String> {
         s.doc().map(|d| d.arch.symbols.keys().cloned().collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn cabinet_takes_hinge_latch_and_finish() {
+        let dir = crate::temp_dir::TempDir::new("casework-hardware");
+        let mut s = pull_session(&dir);
+        let r = run(
+            &mut s,
+            "cabinet",
+            json!({ "kind": "base", "wall": "w0", "offset": 1.0, "fronts": "doors", "hinge": "hardware:hinge-butt", "latch": "hardware:latch-magnetic", "hardwareFinish": "brass" }),
+        );
+        assert!(r.is_ok(), "{r:?}");
+        let c = cabinets(&s).first().cloned().unwrap_or_default();
+        assert_eq!(
+            (c.hinge.as_deref(), c.latch.as_deref(), c.hardware_finish.as_deref()),
+            (Some("hardware:hinge-butt"), Some("hardware:latch-magnetic"), Some("brass"))
+        );
+        let keys = symbol_keys(&s);
+        assert!(keys.iter().any(|k| k == "hardware:hinge-butt") && keys.iter().any(|k| k == "hardware:latch-magnetic"), "{keys:?}");
+        let v = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
+        let row = &v["cabinets"][0];
+        assert_eq!((row["hinge"].as_str(), row["hardwareFinish"].as_str()), (Some("hardware:hinge-butt"), Some("brass")));
+        assert!(row["hinges"].as_u64() >= Some(2) && row["latches"].as_u64() >= Some(1), "{row}");
+        // Edits clear and replace.
+        assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "hinge": null, "hardwareFinish": null })).is_ok());
+        let c = cabinets(&s).first().cloned().unwrap_or_default();
+        assert_eq!((c.hinge, c.hardware_finish), (None, None));
+        assert_eq!(c.latch.as_deref(), Some("hardware:latch-magnetic"));
+        // Anything else is refused, naming the field.
+        for (field, value) in [
+            ("hinge", json!("hardware:latch-roller")),
+            ("latch", json!("hardware:hinge-butt")),
+            ("hinge", json!("own:bar")),
+            ("hinge", json!("nope")),
+            ("latch", json!(3)),
+            ("hardwareFinish", json!("gold-leaf")),
+            ("hardwareFinish", json!(4)),
+        ] {
+            let msg = run(&mut s, "cabinet.edit", json!({ "id": "cb0", field: value })).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(msg.contains(field), "{field}: {msg}");
+        }
+    }
+
+    #[test]
+    fn hardware_finish_recolours_the_pull() {
+        let dir = crate::temp_dir::TempDir::new("casework-hardware-pull");
+        let mut s = pull_session(&dir);
+        let r = run(&mut s, "cabinet", json!({ "kind": "base", "wall": "w0", "offset": 1.0, "pull": "hardware:pull-bar-128" }));
+        assert!(r.is_ok(), "{r:?}");
+        let colour = |s: &Session| {
+            let d = s.doc().ok();
+            let key = d.as_ref().and_then(|d| d.arch.cabinets.first()).and_then(|c| c.pull_symbol.clone()).unwrap_or_default();
+            d.and_then(|d| d.arch.symbols.get(&key).and_then(|m| m.parts.first().map(|p| p.base_color)))
+        };
+        let before = colour(&s);
+        assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "hardwareFinish": "black" })).is_ok());
+        let after = colour(&s);
+        assert!(before.is_some() && after.is_some());
+        assert_ne!(before, after, "the pull took the finish");
+        // A pull that is not hardware keeps its own mesh.
+        assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "pull": "own:bar" })).is_ok());
+        let own = colour(&s);
+        assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "hardwareFinish": "brass" })).is_ok());
+        assert_eq!(colour(&s), own);
     }
 
     #[test]
