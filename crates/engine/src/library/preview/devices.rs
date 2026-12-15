@@ -40,17 +40,12 @@ fn preview_device_meshes(item: &ItemRecord) -> Result<Option<Preview>, String> {
     let device = ElectricalDevice {
         id: ArchId(0),
         kind,
-        wall: ArchId(0),
-        side: WallSide::Left,
-        offset: 0.0,
-        height: 0.3,
-        counter: false,
-        level: 0,
         style: if settings.style == "decorator" { PlateStyle::Decorator } else { PlateStyle::Toggle },
         gangs: settings.gangs.clamp(1, 4),
         ports,
+        ..Default::default()
     };
-    let place = cadcraft_arch::electrical::DevicePlace { at: Vec2::ZERO, normal: Vec2::new(0.0, -1.0), z: 0.0, along: Vec2::new(1.0, 0.0) };
+    let place = cadcraft_arch::electrical::DevicePlace { at: Vec2::ZERO, normal: Vec2::new(0.0, -1.0), ..Default::default() };
     let mut scene = cadcraft_arch3d::Scene3d::default();
     let mut model = cadcraft_doc::ArchModel::default();
     model.electrical.push(device.clone());
@@ -143,7 +138,7 @@ mod tests {
         copy.catalog = "user".to_string();
         copy.read_only = false;
         copy.of = Some(base.to_string());
-        copy.device = Some(cadcraft_arch::library::settings::DeviceSettings { style: "decorator".into(), gangs: 2, ports: Vec::new() });
+        copy.device = Some(cadcraft_arch::library::settings::DeviceSettings { style: "decorator".into(), gangs: 2, ..Default::default() });
         s.library.add_user_item(copy);
 
         let base_png = drawn(&mut s, base)["png"].as_str().unwrap().to_string();
@@ -177,7 +172,7 @@ mod tests {
         copy.catalog = "user".to_string();
         copy.read_only = false;
         copy.of = Some(base.to_string());
-        copy.hardware = Some(HardwareSettings { finish: "black".into(), size: Some([0.18, 0.03, 0.015]) });
+        copy.hardware = Some(HardwareSettings { finish: "black".into(), size: Some([0.18, 0.03, 0.015]), ..Default::default() });
         s.library.add_user_item(copy);
 
         let base_png = drawn(&mut s, base)["png"].as_str().unwrap().to_string();
