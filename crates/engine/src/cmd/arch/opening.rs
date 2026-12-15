@@ -2059,11 +2059,11 @@ mod hardware_tests {
             &json!({"wall": "w0", "offset": 3.0, "hardware": {"function": "privacy", "handle": "knob", "hinges": 2, "finish": "bronze"}}),
         )
         .unwrap();
-        let row = || {
+        let row = |s: &mut Session| -> Value {
             let v = s.execute("arch.inspect", &json!({"openings": true})).expect("inspect");
             v["openings"][0]["hardware"].clone()
         };
-        let h = row();
+        let h = row(&mut s);
         assert_eq!(
             (h["handle"].as_str(), h["function"].as_str(), h["deadbolt"].as_bool(), h["hinges"].as_u64(), h["finish"].as_str()),
             (Some("knob"), Some("privacy"), Some(false), Some(2), Some("bronze"))
@@ -2082,16 +2082,16 @@ mod hardware_tests {
         }
         // Reporting is read-only.
         let before = s.doc().unwrap().arch_revision;
-        let _ = row();
+        let _ = row(&mut s);
         assert_eq!(before, s.doc().unwrap().arch_revision, "arch.inspect must not bump the revision");
 
         s.execute("opening.edit", &json!({"id": "o0", "hardware": {"function": "privacy", "handle": "lever", "hinges": 4, "finish": "chrome"}}))
             .unwrap();
-        let edited = row();
+        let edited = row(&mut s);
         assert_eq!((edited["handle"].as_str(), edited["finish"].as_str(), edited["hinges"].as_u64()), (Some("lever"), Some("chrome"), Some(4)));
         assert_eq!(edited["hingesAt"].as_array().expect("hingesAt").len(), 4);
         assert_eq!(s.undo().expect("undo"), Some("Edit Opening".to_string()));
-        let restored = row();
+        let restored = row(&mut s);
         assert_eq!(restored["handle"].as_str(), Some("knob"));
         assert_eq!(restored["finish"].as_str(), Some("bronze"));
         assert_eq!(restored["hinges"].as_u64(), Some(2));

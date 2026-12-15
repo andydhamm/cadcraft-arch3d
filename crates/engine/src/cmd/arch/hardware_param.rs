@@ -195,7 +195,7 @@ mod tests {
             (json!({"finish": 5}), "finish"),
             (json!({"colour": "brass"}), "hardware.colour"),
         ] {
-            let e = from_object("hardware", &obj(bad)).expect_err(&format!("{bad}"));
+            let e = from_object("hardware", &obj(bad.clone())).expect_err(&format!("{bad}"));
             assert!(format!("{e}").contains(words), "{bad}: {e}");
         }
     }
