@@ -838,6 +838,11 @@ mod tests {
         s.doc().map(|d| d.arch.symbols.keys().cloned().collect()).unwrap_or_default()
     }
 
+    /// The `cabinets` rows `arch.inspect` reports, or `Null` on a refusal.
+    fn inspect_rows(s: &mut Session) -> Value {
+        run(s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default()
+    }
+
     #[test]
     fn cabinet_takes_hinge_latch_and_finish() {
         let dir = crate::temp_dir::TempDir::new("casework-hardware");
@@ -1908,13 +1913,12 @@ mod tests {
         }
         assert!(run(&mut s, "cabinet", p).is_ok());
         let first = cabinets(&s).first().cloned().unwrap_or_default();
-        let rows = || run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
-        let before = rows();
+        let before = inspect_rows(&mut s);
         assert!(before["cabinets"][0]["hinges"].as_u64().is_some_and(|n| n >= 2), "{before}");
         assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "hinge": null, "latch": null, "hardwareFinish": null })).is_ok());
         let cleared = cabinets(&s).first().cloned().unwrap_or_default();
         assert_eq!((cleared.hinge, cleared.latch, cleared.hardware_finish), (None, None, None));
-        let cleared_rows = rows();
+        let cleared_rows = inspect_rows(&mut s);
         assert_eq!(cleared_rows["cabinets"][0]["hinges"], json!(0), "{cleared_rows}");
         assert_eq!(cleared_rows["cabinets"][0]["latches"], json!(0), "{cleared_rows}");
         let mut again = json!({ "id": "cb0" });
@@ -1924,7 +1928,7 @@ mod tests {
         assert!(run(&mut s, "cabinet.edit", again).is_ok());
         let last = cabinets(&s).first().cloned().unwrap_or_default();
         assert_eq!((last.hinge, last.latch, last.hardware_finish), (first.hinge, first.latch, first.hardware_finish));
-        let after = rows();
+        let after = inspect_rows(&mut s);
         assert_eq!(after["cabinets"][0]["hinges"], before["cabinets"][0]["hinges"]);
         assert_eq!(after["cabinets"][0]["latches"], before["cabinets"][0]["latches"]);
     }
@@ -1944,13 +1948,12 @@ mod tests {
             .is_ok()
         );
         let first = cabinets(&s).first().cloned().unwrap_or_default();
-        let rows = || run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
-        let before = rows();
+        let before = inspect_rows(&mut s);
         let again = json!({ "id": "cb0", "hinge": "hardware:hinge-butt", "latch": "hardware:latch-magnetic", "hardwareFinish": "brass" });
         assert!(run(&mut s, "cabinet.edit", again).is_ok());
         let last = cabinets(&s).first().cloned().unwrap_or_default();
         assert_eq!((last.hinge, last.latch, last.hardware_finish), (first.hinge, first.latch, first.hardware_finish));
-        let after = rows();
+        let after = inspect_rows(&mut s);
         assert_eq!(after["cabinets"][0]["hinges"], before["cabinets"][0]["hinges"]);
         assert_eq!(after["cabinets"][0]["latches"], before["cabinets"][0]["latches"]);
         assert!(before["cabinets"][0]["hinges"].as_u64().is_some_and(|n| n >= 2), "{before}");
