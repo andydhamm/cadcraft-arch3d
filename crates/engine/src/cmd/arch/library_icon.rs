@@ -559,4 +559,31 @@ mod tests {
         let flat = run_library_icon(&mut s, &json!({"category": "User catalog", "cache": false})).unwrap();
         assert_ne!(a["png"], flat["png"]);
     }
+
+    #[test]
+    fn icon_hash_changes_with_size() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let base = run_library_icon(&mut s, &json!({"item": "door:hinged", "size": 128, "cache": false})).unwrap();
+        let small = run_library_icon(&mut s, &json!({"item": "door:hinged", "size": 64, "cache": false})).unwrap();
+        assert_ne!(base["hash"], small["hash"]);
+    }
+
+    #[test]
+    fn icon_hash_changes_with_yaw() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let base = run_library_icon(&mut s, &json!({"item": "door:hinged", "yaw": -30.0, "cache": false})).unwrap();
+        let turned = run_library_icon(&mut s, &json!({"item": "door:hinged", "yaw": 0.0, "cache": false})).unwrap();
+        assert_ne!(base["hash"], turned["hash"]);
+    }
+
+    #[test]
+    fn icon_hash_changes_with_pitch() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let base = run_library_icon(&mut s, &json!({"item": "door:hinged", "pitch": 25.0, "cache": false})).unwrap();
+        let raised = run_library_icon(&mut s, &json!({"item": "door:hinged", "pitch": 45.0, "cache": false})).unwrap();
+        assert_ne!(base["hash"], raised["hash"]);
+    }
 }

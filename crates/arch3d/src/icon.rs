@@ -1209,4 +1209,37 @@ mod tests {
         }
         assert_eq!((s.uvs[0], s.uvs[48], s.uvs[49 * 25 - 1]), ([0.0, 0.0], [1.0, 0.0], [1.0, 1.0]));
     }
+
+    #[test]
+    fn disc_overlap_handles_invalid_images() {
+        // An invalid image (width or height 0) should return 0.0, not panic.
+        let invalid = ImageRgba { width: 0, height: 0, rgba: vec![] };
+        assert_eq!(disc_overlap(&invalid), 0.0);
+        let invalid_w = ImageRgba { width: 0, height: 10, rgba: vec![0; 40] };
+        assert_eq!(disc_overlap(&invalid_w), 0.0);
+        let invalid_h = ImageRgba { width: 10, height: 0, rgba: vec![0; 40] };
+        assert_eq!(disc_overlap(&invalid_h), 0.0);
+    }
+
+    #[test]
+    fn disc_overlap_is_zero_for_transparent_images() {
+        // A fully transparent image has no opaque pixels, so overlap is 0.
+        let transparent = image(10, 10, |_, _| [0, 0, 0, 0]);
+        assert_eq!(disc_overlap(&transparent), 0.0);
+    }
+
+    #[test]
+    fn render_material_handles_non_finite_colour() {
+        // Non-finite colours should not panic; they should result in a valid image (likely black or clamped).
+        let view = IconView::default();
+        let nan_colour = [f32::NAN, 0.5, 0.5];
+        let img_nan = render_material(None, nan_colour, &view);
+        assert_eq!(img_nan.width, 128);
+        assert_eq!(img_nan.height, 128);
+
+        let inf_colour = [f32::INFINITY, 0.5, 0.5];
+        let img_inf = render_material(None, inf_colour, &view);
+        assert_eq!(img_inf.width, 128);
+        assert_eq!(img_inf.height, 128);
+    }
 }
