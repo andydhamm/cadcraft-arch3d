@@ -1,0 +1,27 @@
+{
+  "title": "Your own items",
+  "summary": "Copy a stock material, a duplex outlet and a cabinet pull into the User catalog, change each copy, and use the copies: paint with the material, put the outlet plate on a wall and the pull on a cabinet.",
+  "reference": "Chief Architect X18 Reference Manual: The Library, user catalogs (CHIEF-REFERENCE.md sections 6.1 and 6.2)",
+  "start": "A new plan with an 8 m square house of four exterior walls (inside 8.1 to 15.9 m east-west and 5.1 to 12.9 m north-south), one detected room and one base cabinet against the north wall.",
+  "measurement": "metric",
+  "rules": 29,
+  "steps": [
+    {"run": "home.new", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"run": "roomdetect", "params": {}, "setup": true},
+    {"run": "cabinet", "params": {"kind": "base", "at": [12, 12.5]}, "setup": true},
+    {"key": "Escape", "setup": true},
+    {"label": "Library", "in": "Library", "say": "On the right, click the **Library** tab."},
+    {"label": "Materials", "in": "Library", "say": "Click the **Materials** category tile."},
+    {"scroll": "Library", "to": "Oak", "say": "Scroll down the Library to the **Oak** tile."},
+    {"label": "Oak", "in": "Library", "say": "Click the **Oak** item tile to see its details."},
+    {"label": "Copy to User Catalog", "in": "Library", "say": "In the details, click **Copy to User Catalog**. The copy is yours to change."},
+    {"label": "Edit Material", "in": "Library", "say": "Click **Edit Material** to open the material editor on your copy."},
+    {"label": "Roughness", "index": 0, "in": "Library", "say": "Click the middle of the **Roughness** slider to make the oak less glossy."},
+    {"label": "Save", "in": "Library", "say": "Click **Save** to keep the change."},
+    {"run": "library", "params": {}},
+    {"expect": {"at": "/reply/categories/8/items", "min": 1}}
+  ]
+}
