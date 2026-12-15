@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn a_non_finite_fixture_is_refused() {
         let model = ArchModel::default();
-        let bad = [f64::NAN, f64::INFINITY, f64::NEGATIVE_INFINITY];
+        let bad = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
         for value in bad {
             for kind in [FixtureKind::Furnace, FixtureKind::WaterHeater] {
                 let mut f = make_fixture(kind, 0.5, 0.5, 1.0, 0.0);
