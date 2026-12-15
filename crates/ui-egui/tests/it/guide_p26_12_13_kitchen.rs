@@ -1548,6 +1548,79 @@ fn every_drag_step_names_a_plan_target() {
     }
 }
 
+/// The two readers of a step's `plan` field must never disagree: a click `plan_index` finds is the
+/// same point `plan_point` reads, in both sections. A step whose `plan` does not read as a point
+/// is skipped, so a hostile `plan` never breaks the agreement.
+#[test]
+fn plan_point_and_plan_index_agree_on_every_click_in_sections_13_and_14() {
+    for path in [SECTION_13, SECTION_14] {
+        let steps = section_steps(path);
+        let mut clicks = 0usize;
+
+        for (i, step) in steps.iter().enumerate() {
+            let Some(point) = plan_point(step) else { continue };
+            clicks += 1;
+            assert_eq!(
+                plan_index(&steps, point.0, point.1),
+                Some(i),
+                "step {i} in {path}: the two readers of the plan click disagree about ({}, {})",
+                point.0,
+                point.1,
+            );
+        }
+
+        assert!(clicks >= 3, "section {path} must carry at least three plan clicks, found {clicks}");
+    }
+}
+
+/// Section 14 proves the turn with a rotation read from `arch.inspect`: the bound it states is a
+/// finite, non-negative number of degrees, and it is read after the handle is dragged, not before.
+#[test]
+fn section_14_reads_a_finite_non_negative_rotation_after_turning() {
+    let steps = section_steps(SECTION_14);
+    let at = "/reply/furnishings/1/rotation";
+
+    let turned = handle_drag_index(&steps, "rotate").expect("section 14 must drag the rotate handle");
+    let read = steps[turned + 1..].iter().position(|step| expect_bounds(step, at).is_some()).map_or(usize::MAX, |offset| turned + 1 + offset);
+
+    assert_ne!(read, usize::MAX, "section 14 must read the chair's rotation after it turns");
+    assert!(read > turned, "section 14: the rotation must be read after the rotate drag");
+
+    let (low, high) = expect_bounds(&steps[read], at).expect("the rotation step bounds it");
+    let Some(min) = low else {
+        panic!("section 14 must state a lower bound on the chair's rotation");
+    };
+    assert!(min.is_finite() && min >= 0.0, "section 14: the rotation bound {min} is not a finite number of degrees");
+    if let Some(max) = high {
+        assert!(max.is_finite() && max >= min, "section 14: the rotation bound {max} is below its own minimum {min}");
+    }
+}
+
+/// Every picture caption in both sections is a sentence: it opens with a capital letter and ends
+/// with a full stop, and no caption carries the `<name>: ` prefix the phase-29 rules removed.
+#[test]
+fn captions_are_sentences_in_sections_13_and_14() {
+    for path in [SECTION_13, SECTION_14] {
+        let steps = section_steps(path);
+        let mut sentences = 0usize;
+
+        for (i, step) in steps.iter().enumerate() {
+            let Some(shot) = step.get("shot").and_then(Value::as_str) else { continue };
+            let caption =
+                step.get("caption").and_then(Value::as_str).unwrap_or_else(|| panic!("step {i} in {path}: the shot {shot} carries no caption"));
+
+            assert!(!has_name_prefix(caption), "step {i} in {path}: the caption {caption:?} opens with a name prefix");
+            assert!(caption.chars().next().is_some_and(char::is_uppercase), "step {i} in {path}: the caption {caption:?} must open with a capital");
+            assert!(caption.trim_end().ends_with('.'), "step {i} in {path}: the caption {caption:?} must end with a full stop");
+            assert!(!caption.trim_end().ends_with(".."), "step {i} in {path}: the caption {caption:?} must end with exactly one full stop");
+
+            sentences += 1;
+        }
+
+        assert!(sentences >= 3, "section {path} must caption at least three pictures, found {sentences}");
+    }
+}
+
 /// `expect_bounds` and `expect_interval` must read the same steps: the interval is the tightest
 /// pair the per-step reader finds, and a step carrying one side contributes that side alone.
 /// Section 13 states each side of a fixture's position in its own `expect`.
@@ -1892,11 +1965,10 @@ fn section_13_reads_each_fixture_after_its_click_and_before_the_next_kind() {
         let click = plan_index(&steps, point.0, point.1).unwrap_or_else(|| panic!("section 13 must click for {kind}"));
         assert!(chosen < click, "section 13: {kind} must be chosen before its placement click");
 
-        let next = if index + 1 < kinds.len() {
-            let (next_kind, _, _) = kinds[index + 1];
-            keyword_index(&steps, next_kind).unwrap_or_else(|| panic!("section 13 must choose {next_kind}"))
-        } else {
-            steps.len()
+        let next_kind = kinds.get(index + 1).map(|&(name, _, _)| name);
+        let next = match next_kind {
+            Some(name) => keyword_index(&steps, name).unwrap_or_else(|| panic!("section 13 must choose {name}")),
+            None => steps.len(),
         };
         assert!(click < next, "section 13: {kind} must be placed before {next_kind:?} is chosen");
 
