@@ -6273,9 +6273,8 @@ mod tests {
                 if p.is_null() {
                     continue;
                 }
-                let xyz = p.as_array();
-                assert!(xyz.is_some(), "{label}: a reported point is [x, y, z]: {p}");
-                let xyz = xyz.unwrap_or(&[]);
+                let xyz: &[Value] = p.as_array().map_or(&[], |v| v.as_slice());
+                assert!(p.as_array().is_some(), "{label}: a reported point is [x, y, z]: {p}");
                 assert_eq!(xyz.len(), 3, "{label}: a point is [x, y, z]: {p}");
                 assert!(xyz.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "{label}: a finite point: {p}");
             }
