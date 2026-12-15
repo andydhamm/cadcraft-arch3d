@@ -167,14 +167,27 @@ fn material_specs_hold_through_two_save_cycles() {
 /// writes no texture reference and no image: the flat mean colour stands in.
 #[test]
 fn a_spec_whose_image_is_missing_writes_no_texture() {
-    let mut d = drawing_with_materials();
-    d.arch.materials.get_mut("oak").unwrap().texture = Some("no-such-image".into());
+    // One wall, one spec whose image is not in `arch.images`: the pattern spec of
+    // `drawing_with_materials` embeds a PNG of its own, so the case is isolated here.
+    let mut d = Drawing::new_metric();
+    d.arch.walls.push(Wall {
+        id: ArchId(0),
+        start: Vec2::new(0.0, 0.0),
+        end: Vec2::new(6.0, 0.0),
+        thickness: 0.2,
+        height: 2.4,
+        ..Default::default()
+    });
+    d.arch
+        .materials
+        .insert("oak".into(), MaterialSpec { name: "Oak".into(), class: "wood".into(), texture: Some("no-such-image".into()), ..Default::default() });
+    d.arch.paints.insert("wall/w0/right".into(), Paint { material: Some(MaterialRef::Item("oak".into())), ..Default::default() });
     let back = cadcraft_io::read_dxf(cadcraft_io::write_dxf(&d).as_bytes()).unwrap();
     assert_eq!(back.arch.materials, d.arch.materials, "the texture key is lost on the round trip");
     assert_eq!(back.arch.materials["oak"].texture.as_deref(), Some("no-such-image"));
 
     let json = glb_json(&cadcraft_io::glb::write_drawing(&d));
-    let oak = material(&json, "paint:wall/w1/right");
+    let oak = material(&json, "paint:wall/w0/right");
     assert!(oak["pbrMetallicRoughness"].get("baseColorTexture").is_none(), "a missing image was referenced as a texture");
     assert!(oak["pbrMetallicRoughness"]["roughnessFactor"].is_number(), "roughness must stay explicit");
     assert!(oak["pbrMetallicRoughness"]["metallicFactor"].is_number(), "metallic must stay explicit");
@@ -188,7 +201,12 @@ fn every_glb_material_carries_explicit_finite_pbr_factors() {
     let d = drawing_with_materials();
     let json = glb_json(&cadcraft_io::glb::write_drawing(&d));
     let mats = json["materials"].as_array().unwrap();
-    assert_eq!(mats.len(), 3, "one material per painted surface");
+    // The built scene also carries the unpainted `wall` material of those same walls, so the
+    // count is not the invariant: each painted surface has its own material, and every material
+    // written carries finite, in-range, explicit factors.
+    for want in ["paint:wall/w0/right", "paint:wall/w1/right", "paint:wall/w2/right"] {
+        assert!(mats.iter().any(|m| m["name"] == want), "no material for {want}");
+    }
     for m in mats {
         let name = m["name"].as_str().unwrap_or("<unnamed>");
         let pbr = &m["pbrMetallicRoughness"];
