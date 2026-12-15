@@ -940,3 +940,53 @@ fn section_23_no_shot_without_see() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn section_15_first_shot_has_see() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the first shot
+    let shot_idx = steps.iter().position(|s| field(s, "shot").is_some());
+    assert!(shot_idx.is_some(), "no shot found in section 15");
+    let shot_idx = shot_idx.unwrap();
+
+    // Check that there is a see step before it
+    let mut found_see = false;
+    for j in (0..shot_idx).rev() {
+        let s = &steps[j];
+        if field(s, "see").is_some() {
+            found_see = true;
+            break;
+        }
+        // Stop if we hit a setup step or a run step that isn't inspect
+        if field(s, "run").is_some() && field(s, "run").and_then(|v| Some(v)) != Some("arch.inspect".to_owned()) {
+            break;
+        }
+    }
+    assert!(found_see, "first shot in section 15 has no see step before it");
+    Ok(())
+}
+
+#[test]
+fn section_15_wall_inside_click_is_see() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the step that clicks/paints wall/w3/left
+    let click_see_idx =
+        steps.iter().position(|s| field(s, "see").as_deref() == Some("wall/w3/left") && s.get("click").and_then(Value::as_bool) == Some(true));
+    assert!(click_see_idx.is_some(), "no see step with click: true for wall/w3/left in section 15");
+    Ok(())
+}
+
+#[test]
+fn section_23_exposure_auto_keyword() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the section clicks the "Auto" keyword for exposure
+    let has_auto_keyword = steps.iter().any(|s| s.get("keyword").and_then(Value::as_str) == Some("Auto"));
+    assert!(has_auto_keyword, "section 23 does not click Auto exposure keyword");
+    Ok(())
+}
