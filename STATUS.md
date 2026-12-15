@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-15 07:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-15 07:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 29 of 30: Every picture shows its subject — 35 of 36 segments merged · 8 of 13 acceptance checks**
+**Phase 29 of 30: Every picture shows its subject — 36 of 40 segments merged · 8 of 13 acceptance checks**
 
-17,228 workspace tests passing at the last merge · 1935 segments merged in all · 0 of 17 seats working
+17,232 workspace tests passing at the last merge · 1936 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -39,21 +39,25 @@ Updated 2026-12-15 07:00 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 8 / 13 | 49.6 h so far · expected done Dec 15 07:44–Dec 16 03:47 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 42.6 h so far · expected done Dec 16 03:00–Dec 17 11:31 UTC |
+| 29 | Every picture shows its subject | building | 8 / 13 | 49.8 h so far · expected done Dec 15 09:59–Dec 16 02:05 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 42.9 h so far · expected done Dec 16 03:15–Dec 17 11:43 UTC |
 
 ## Phase 29 segments
 
-35 merged, 1 merging
+36 merged, 3 working, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-878e47f17` | merge upstream upstream/main up to 878e47f17 (4 commits) | merging | qwen4-ws1 |
+| `p29-fix-flat-site-contours` | Flat ground under a house draws no contour line | working | darwin-ws3 |
+| `p29-fix-plan-sees-backsplash` | The plan picks and sees a backsplash | gate | claude-sonnet-b |
+| `p29-fix-shot-panel-rects` | A shot's panel rects are [x, y, w, h] like every other rect | working | tturbo-mac |
+| `upstream-sync-377ba4971` | merge upstream upstream/main up to 377ba4971 (17 commits) | working | claude-sonnet-d |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 15 07:05 | `upstream-sync-878e47f17` | merged | 17,232 pass | qwen4-ws1 |
 | Dec 15 06:40 | `p29-guide-rules-for-all` | merged | 17,228 pass | claude-sonnet-c |
 | Dec 15 06:15 | `p30-ui-library-copy-edit` | refused | 0 pass | claude-sonnet-a |
 | Dec 15 04:57 | `harden-p29-raster-opening-materials` | merged | 17,222 pass | qwen4-ws1 |
@@ -65,7 +69,6 @@ Updated 2026-12-15 07:00 UTC. This page and the card in the README are regenerat
 | Dec 15 04:14 | `p29-guide-rules-for-all` | refused | 0 pass | claude-sonnet-a |
 | Dec 15 01:15 | `p30-cmd-material-new` | merged | 17,041 pass | claude-sonnet-d |
 | Dec 15 01:15 | `p30-builtin-devices` | merged | 17,041 pass | mai-flash-b |
-| Dec 15 01:15 | `p30-schedules` | merged | 17,041 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
@@ -75,16 +78,16 @@ Updated 2026-12-15 07:00 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| bonsai-ws5 | bonsai2-27b | gate | 306 |
+| bonsai-ws5 | bonsai2-27b | merging | 307 |
 | claude-sonnet-a | sonnet | idle | 269 |
-| claude-sonnet-b | sonnet | idle | 282 |
+| claude-sonnet-b | sonnet | gate | 282 |
 | claude-sonnet-c | sonnet | idle | 188 |
-| claude-sonnet-d | sonnet | idle | 215 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1897 |
+| claude-sonnet-d | sonnet | agent | 215 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1897 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 186 |
 | mai-flash-b | mai-code-1.1-flash | idle | 142 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 216 |
-| qwen4-ws1 | qwen4 | gate | 140 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1595 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1020 |
+| qwen4-ws1 | qwen4 | gate | 144 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1595 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1022 |
