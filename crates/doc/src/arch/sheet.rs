@@ -72,6 +72,10 @@ pub enum ScheduleKind {
     Cabinet,
     /// Rooms.
     Room,
+    /// Electrical devices.
+    Electrical,
+    /// Plumbing, appliance and mechanical fixtures.
+    Fixture,
 }
 
 impl ScheduleKind {
@@ -82,6 +86,8 @@ impl ScheduleKind {
             ScheduleKind::Window => "window",
             ScheduleKind::Cabinet => "cabinet",
             ScheduleKind::Room => "room",
+            ScheduleKind::Electrical => "electrical",
+            ScheduleKind::Fixture => "fixture",
         }
     }
 
@@ -92,6 +98,8 @@ impl ScheduleKind {
             "window" => Some(ScheduleKind::Window),
             "cabinet" => Some(ScheduleKind::Cabinet),
             "room" => Some(ScheduleKind::Room),
+            "electrical" => Some(ScheduleKind::Electrical),
+            "fixture" => Some(ScheduleKind::Fixture),
             _ => None,
         }
     }

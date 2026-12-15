@@ -19,6 +19,7 @@ pub mod builtin_hardware;
 pub mod builtin_materials;
 pub mod catalog;
 pub mod molding;
+pub mod preview;
 pub mod user;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,7 +28,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use cadcraft_arch::library::{Category, Chip, ChipKind, FilterHistory, ItemKind, ItemRecord, Query};
-use cadcraft_doc::arch::{ImageRgba, MAX_SYMBOL_TRIANGLES, SymbolMesh};
+use cadcraft_doc::arch::{ImageRgba, MAX_SYMBOL_TRIANGLES, MaterialSpec, SymbolMesh};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -256,6 +257,16 @@ impl Default for Library {
 }
 
 impl Library {
+    fn material_image(spec: &MaterialSpec) -> ImageRgba {
+        if let Some(pattern) = &spec.pattern {
+            let img = cadcraft_arch3d::texture_pattern::pattern_image(pattern);
+            if img.is_valid() {
+                return cadcraft_arch3d::icon::thumbnail(&img, 256);
+            }
+        }
+        cadcraft_arch3d::icon::solid(spec.colour, 256)
+    }
+
     /// The library with the [`default_user_dir`].
     pub fn new() -> Library {
         Library::with_user_dir(default_user_dir())
@@ -326,6 +337,17 @@ impl Library {
         self.symbols.clear();
         self.images.clear();
         self.rebuild();
+        self.fill_material_specs();
+    }
+
+    /// Fill in material specs for sample/installed/user items of kind Material that lack one.
+    fn fill_material_specs(&mut self) {
+        for r in &mut self.items {
+            if r.kind == ItemKind::Material && r.material.is_none() && matches!(r.catalog.as_str(), "sample" | "installed" | "user") {
+                let class = cadcraft_arch::material_library::class_of_keywords(&r.keywords);
+                r.material = Some(MaterialSpec { class: class.to_string(), texture: Some(r.id.clone()), size: [1.0, 1.0], ..Default::default() });
+            }
+        }
     }
 
     /// Re-read the catalogs if the readers were installed since they were last read (an app that
@@ -440,6 +462,11 @@ impl Library {
         removed
     }
 
+    /// The material spec of item `id`, if it has one.
+    pub fn material_spec(&self, id: &str) -> Option<MaterialSpec> {
+        self.item(id).and_then(|r| r.material.clone())
+    }
+
     /// The item `id`'s file from its catalog. An item without a licence never loads.
     pub fn file_bytes(&self, id: &str) -> Result<Vec<u8>, String> {
         let r = self.item(id).ok_or_else(|| format!("no library item `{id}`"))?;
@@ -506,6 +533,9 @@ impl Library {
 
     /// The symbol mesh of item `id` (kind symbol), read once and cached by id.
     pub fn symbol(&mut self, id: &str) -> Result<SymbolMesh, String> {
+        if let Some(mesh) = self.hardware_symbol(id) {
+            return mesh;
+        }
         self.sync_io();
         if let Some(m) = self.symbols.get(id) {
             return Ok(m.clone());
@@ -524,6 +554,23 @@ impl Library {
         Ok(mesh)
     }
 
+    /// The generated mesh of a hardware item: a `hardware:` id, or a user copy whose `of` (or
+    /// `source`) names one, with the record's finish and size. `None` when `id` is neither.
+    fn hardware_symbol(&self, id: &str) -> Option<Result<SymbolMesh, String>> {
+        use cadcraft_arch::cabinet_hardware as hw;
+        let rec = self.item(id);
+        let settings = rec.and_then(|r| r.hardware.as_ref());
+        let finish = settings.map_or("satin-nickel", |h| h.finish.as_str());
+        let size = settings.and_then(|h| h.size);
+        let of = rec
+            .filter(|r| r.catalog == "user")
+            .and_then(|r| [r.of.as_deref(), Some(r.source.as_str())].into_iter().flatten().find(|s| s.starts_with("hardware:")));
+        let base = if id.starts_with("hardware:") { id } else { of? };
+        // A door set has no size of its own to change: its icon mesh is fixed.
+        let mesh = if hw::DOOR_SETS.iter().any(|(d, _)| *d == base) { hw::door_set_mesh(base, finish) } else { hw::mesh(base, finish, size) };
+        Some(mesh.ok_or_else(|| format!("`{id}` has no hardware mesh for finish `{finish}` and this size")))
+    }
+
     /// The image of item `id` (materials at most 256 px, backdrops 1024 px), read once and cached.
     pub fn image(&mut self, id: &str) -> Result<ImageRgba, String> {
         self.sync_io();
@@ -536,13 +583,18 @@ impl Library {
             ItemKind::Backdrop if r.file.is_some() => 1024,
             _ => return Err(format!("`{id}` is not an image")),
         };
-        let io = library_io().ok_or(NO_READERS)?;
-        let bytes = self.file_bytes(id)?;
-        let img = if r.kind == ItemKind::Backdrop && r.file.as_deref().is_some_and(|f| f.to_ascii_lowercase().ends_with(".hdr")) {
-            let hdr = cadcraft_arch::hdr::read_hdr(&bytes).map_err(|e| format!("`{id}` is not a valid HDR image: {e}"))?;
-            cadcraft_arch::hdr::display_image(&hdr, side)
+        let img = if r.kind == ItemKind::Material && r.file.is_none() {
+            let spec = r.material.as_ref().ok_or_else(|| format!("`{id}` has no material spec"))?;
+            Self::material_image(spec)
         } else {
-            (io.read_image)(&bytes, side)?
+            let io = library_io().ok_or(NO_READERS)?;
+            let bytes = self.file_bytes(id)?;
+            if r.kind == ItemKind::Backdrop && r.file.as_deref().is_some_and(|f| f.to_ascii_lowercase().ends_with(".hdr")) {
+                let hdr = cadcraft_arch::hdr::read_hdr(&bytes).map_err(|e| format!("`{id}` is not a valid HDR image: {e}"))?;
+                cadcraft_arch::hdr::display_image(&hdr, side)
+            } else {
+                (io.read_image)(&bytes, side)?
+            }
         };
         if !img.is_valid() {
             return Err(format!("`{id}`'s image is not valid"));
@@ -811,6 +863,50 @@ mod tests {
     }
 
     #[test]
+    fn library_symbol_returns_generated_hardware() {
+        let mut lib = Library::with_user_dir(None);
+        let pull = lib.symbol("hardware:pull-bar-128").expect("a pull");
+        assert_eq!(pull.parts.len(), 1);
+        assert_eq!(pull.parts[0].name, "hardware:pull-bar-128");
+        assert!(!pull.parts[0].indices.is_empty());
+        let knob = lib.symbol("hardware:knob-round").expect("a knob");
+        assert_ne!(knob.extents(), pull.extents());
+        let set = lib.symbol("hardware:door-handleset").expect("a door set");
+        assert_eq!(set.parts[0].name, "hardware:door-handleset");
+        // An id that looks like hardware but is not listed has no mesh.
+        assert!(lib.symbol("hardware:nothing").is_err());
+        // A built-in non-symbol is still not a 3D symbol.
+        assert!(lib.symbol("door:hinged").is_err());
+    }
+
+    #[test]
+    fn user_copy_of_a_pull_uses_its_finish_and_size() {
+        use cadcraft_arch::library::{HardwareSettings, ItemKind};
+        let mut lib = Library::with_user_dir(None);
+        let original = lib.symbol("hardware:pull-bar-128").expect("source");
+        let mut settings = HardwareSettings { finish: "brass".into(), ..Default::default() };
+        settings.size = Some([0.3, 0.05, 0.02]);
+        lib.add_user_item(ItemRecord {
+            id: "user:my-pull".into(),
+            name: "My pull".into(),
+            category: Category::CabinetParts.name().into(),
+            kind: ItemKind::Hardware,
+            symbol_type: "pull".into(),
+            of: Some("hardware:pull-bar-128".into()),
+            licence: "CC0-1.0".into(),
+            hardware: Some(settings),
+            ..Default::default()
+        });
+        let copy = lib.symbol("user:my-pull").expect("copy");
+        assert_ne!(copy.parts[0].base_color, original.parts[0].base_color, "the copy's finish");
+        let (e, o) = (copy.extents(), original.extents());
+        assert!(e[0] > o[0] && e[1] > o[1] && e[2] > o[2], "the copy's size: {e:?} vs {o:?}");
+        // A copy of something that is not hardware gets no generated mesh.
+        lib.add_user_item(ItemRecord { id: "user:plain".into(), kind: ItemKind::Hardware, ..Default::default() });
+        assert!(lib.symbol("user:plain").is_err());
+    }
+
+    #[test]
     fn hostile_state_entries_are_dropped() {
         let v = serde_json::json!({
             "tags": {"a": ["Favorites", "", " x", 5, "ok"], "": ["y"], "b": "nope"},
@@ -892,6 +988,32 @@ mod tests {
         assert!(parse_query(None, Some(&json!(mixed))).is_err());
         // chips must be a list; a single object is not a list and is refused.
         assert!(parse_query(None, Some(&json!({"kind": "tag", "value": "x"}))).is_err());
+    }
+
+    #[test]
+    fn sample_image_materials_get_settings() {
+        use super::testing;
+        testing::install_io();
+        let dir = crate::temp_dir::TempDir::new("library-material-spec");
+        let mut lib = Library::with_user_dir(Some(dir.to_path_buf()));
+        // Find a sample item of kind Material without a material spec
+        let sample = lib.items().iter().find(|r| r.kind == ItemKind::Material && r.catalog == "sample");
+        if let Some(r) = sample {
+            assert!(r.material.is_some(), "sample material {} has no spec", r.id);
+            let spec = r.material.as_ref().unwrap();
+            assert_eq!(spec.texture, Some(r.id.clone()));
+            assert_eq!(spec.size, [1.0, 1.0]);
+        }
+    }
+
+    #[test]
+    fn nine_finish_items_are_unchanged() {
+        use super::testing;
+        testing::install_io();
+        let dir = crate::temp_dir::TempDir::new("library-finish-items");
+        let lib = Library::with_user_dir(Some(dir.to_path_buf()));
+        let finish_items = lib.items().iter().filter(|r| r.id.starts_with("finish:")).collect::<Vec<_>>();
+        assert_eq!(finish_items.len(), 9, "expected 9 finish items, found {}", finish_items.len());
     }
 
     #[test]

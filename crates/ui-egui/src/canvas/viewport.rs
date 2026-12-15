@@ -66,6 +66,10 @@ impl VpContent {
 /// view, as `p = k·p0 + b` on paper. A model point m is at p0 = c + s0 R(m − c0) in the list and
 /// belongs at p = c + s R(m − vc), with c the viewport's centre, R its view twist and s, s0 paper
 /// units per model unit, so k = s / s0 and b = c (1 − k) + s R(c0 − vc).
+fn same_view(a: (Vec2, f64), b: (Vec2, f64)) -> bool {
+    (a.0 - b.0).len2() <= 1e-12 && (a.1 - b.1).abs() <= 1e-9
+}
+
 fn vp_motion(vp: &cadcraft_doc::Viewport, built: (Vec2, f64)) -> Option<(f64, Vec2)> {
     let (s, k) = (vp.height / vp.view_height, built.1 / vp.view_height);
     let b = vp.center.xy() * (1.0 - k) + (built.0 - vp.view_center).rotate(vp.view_twist()) * s;
@@ -104,7 +108,7 @@ pub(super) fn ensure_vp_content(app: &mut CadApp, xf_paper: &Xf, ctx: &egui::Con
     let key = (st.uid, st.revision, std::sync::Arc::as_ptr(&st.doc) as usize, h, band, lwdisplay, transparency);
     let now = crate::now_ms();
     let view = (vp.view_center, vp.view_height);
-    if view != c.last_view {
+    if !same_view(view, c.last_view) {
         c.last_view = view;
         c.moved_at = now;
     }
@@ -120,7 +124,7 @@ pub(super) fn ensure_vp_content(app: &mut CadApp, xf_paper: &Xf, ctx: &egui::Con
             // A rebuild at rest is only needed while the current view differs from the one the
             // list was built for; once the exact view is built, re-queuing the same settle rebuild
             // would spin extra rebuilds on near-matching zoom values.
-            !(0.5..2.0).contains(&k) || !c.area.contains_box(&visible) || (zoomed && still >= VP_SETTLE_MS && c.view != view)
+            !(0.5..2.0).contains(&k) || !c.area.contains_box(&visible) || (zoomed && still >= VP_SETTLE_MS && !same_view(c.view, view))
         }
         None => true,
     };

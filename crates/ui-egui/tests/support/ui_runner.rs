@@ -44,22 +44,173 @@ pub enum Launch {
 
 impl Launch {
     fn from_script(script: &Value) -> Result<Self, String> {
-        match script.get("launch").and_then(Value::as_str) {
-            None | Some("none") => Ok(Self::None),
-            Some("drawing") => Ok(Self::Drawing),
-            Some("sample") => Ok(Self::Sample),
-            Some("desktop") => Ok(Self::Desktop),
-            Some(other) => Err(format!("unknown launch {other:?}")),
+        match script.get("launch") {
+            None | Some(Value::Null) => Ok(Self::None),
+            Some(v) => match v.as_str() {
+                Some("none") => Ok(Self::None),
+                Some("drawing") => Ok(Self::Drawing),
+                Some("sample") => Ok(Self::Sample),
+                Some("desktop") => Ok(Self::Desktop),
+                Some(other) => Err(format!("unknown launch {other:?}")),
+                None => Err(format!("the launch key must be a string, not {}", value_kind(v))),
+            },
         }
     }
+}
+
+/// The kind of a JSON value, for a refusal that does not quote the hostile input back.
+fn value_kind(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        Value::Array(_) => "an array",
+        Value::Object(_) => "an object",
+    }
+}
+
+/// What a script's header says about the run: the window, the measurement system, the host and how
+/// the app starts. A key holding a value the driver cannot use is refused, not silently defaulted,
+/// so a script that asks for something the driver does not do is not quietly run some other way.
+struct ScriptHeader {
+    /// The window in points.
+    size: [f32; 2],
+    /// Metric measurements, unless the script says imperial.
+    metric: bool,
+    /// The host, `native` or `web`.
+    host: String,
+    /// How the app starts.
+    launch: Launch,
+}
+
+fn script_header(script: &Value) -> Result<ScriptHeader, String> {
+    let size = match script.get("size") {
+        None | Some(Value::Null) => [1600.0, 900.0],
+        Some(v) => {
+            let a = v.as_array().ok_or_else(|| format!("size must be [width, height], not {}", value_kind(v)))?;
+            if a.len() != 2 {
+                return Err(format!("size must be [width, height], not {} numbers", a.len()));
+            }
+            let one = |i: usize| {
+                a.get(i)
+                    .and_then(Value::as_f64)
+                    .filter(|x| x.is_finite())
+                    .ok_or_else(|| format!("size needs two finite numbers, not {}", value_kind(a.get(i).unwrap_or(&Value::Null))))
+            };
+            let s = [one(0)? as f32, one(1)? as f32];
+            if !(s[0] >= 16.0 && s[0] <= 8192.0 && s[1] >= 16.0 && s[1] <= 8192.0) {
+                return Err(format!("size must be two numbers from 16 to 8192 points, not [{}, {}]", s[0], s[1]));
+            }
+            s
+        }
+    };
+    let metric = match script.get("measurement") {
+        None | Some(Value::Null) => true,
+        Some(Value::String(s)) if s == "metric" => true,
+        Some(Value::String(s)) if s == "imperial" => false,
+        Some(Value::String(s)) => return Err(format!("the measurement key must be \"metric\" or \"imperial\", not {s:?}")),
+        Some(v) => return Err(format!("the measurement key must be \"metric\" or \"imperial\", not {}", value_kind(v))),
+    };
+    let host = match script.get("host") {
+        None | Some(Value::Null) => "native".to_owned(),
+        Some(Value::String(s)) if s == "native" || s == "web" => s.clone(),
+        Some(v) => return Err(format!("the host key must be \"native\" or \"web\", not {}", value_kind(v))),
+    };
+    Ok(ScriptHeader { size, metric, host, launch: Launch::from_script(script)? })
 }
 
 /// The native app for one run of the script, as apps/cadcraft starts: from `ui` (a loaded
 /// workspace file) or, with none, a first run. `Launch::Drawing` opens Drawing1 first and
 /// `Launch::Sample` the sample.
 pub fn build(ui: Option<UiState>, launch: Launch, metric: bool, size: [f32; 2], rs: Option<&egui_wgpu::RenderState>) -> App {
+    build_in(ui, launch, metric, size, rs, None)
+}
+
+/// A user library folder of one script run: new and empty, shared by its restarts, removed when
+/// the run ends. Every run of this process gets a folder of its own, so tests running in parallel
+/// never see each other's user items and no process-wide environment variable is touched.
+struct UserLibrary(std::path::PathBuf);
+
+impl UserLibrary {
+    /// A folder of its own for the next run of this process.
+    #[allow(clippy::new_without_default)]
+    fn new() -> Result<Self, String> {
+        static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        Self::under(std::env::temp_dir(), RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// The folder for run `n` under `base`: emptied first (a crashed run, or a hand-made folder of
+    /// the same name, leaves nothing behind) and created empty.
+    fn under(base: std::path::PathBuf, n: u32) -> Result<Self, String> {
+        let dir = base.join(format!("cadcraft-ui-library-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("the run's library folder cannot be made: {e}"))?;
+        Ok(Self(dir))
+    }
+
+    /// The folder this run's session was handed, the way the app hands `CADCRAFT_LIBRARY_USER_DIR`.
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    /// Whether the folder is on disk.
+    fn exists(&self) -> bool {
+        self.0.is_dir()
+    }
+
+    /// Removes the icon cache path a run may create under its library folder. The user catalog
+    /// stays; the cache is rebuilt from the same items on the next run.
+    fn clear_cache(&self) -> Result<(), String> {
+        let path = self.0.join("icons");
+        let remove_file = |path: &std::path::Path| -> Result<(), String> {
+            std::fs::remove_file(path).map(|_| ()).map_err(|e| format!("the run's icon cache cannot be removed: {e}"))
+        };
+        match std::fs::symlink_metadata(&path) {
+            Ok(md) if md.file_type().is_symlink() => remove_file(&path),
+            Ok(md) if md.is_dir() => std::fs::remove_dir_all(&path).map(|_| ()).map_err(|e| format!("the run's icon cache cannot be removed: {e}")),
+            Ok(_) => remove_file(&path),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("the run's icon cache cannot be read: {e}")),
+        }
+    }
+
+    /// The file names in the folder, sorted, so a test can read what a run left there.
+    fn entries(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&self.0)
+            .map(|d| d.filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+}
+
+impl Drop for UserLibrary {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Installs the library file readers once (the first installer wins, as in the app), and gives
+/// `session` the user folder `dir` names (none keeps the environment's).
+fn prepare_library(session: &mut Session, dir: Option<&std::path::Path>) {
     cadcraft_ui_egui::start_page::install_library_readers();
-    let session = if launch == Launch::Drawing { Session::new() } else { Session::empty() };
+    if let Some(dir) = dir {
+        session.library = cadcraft_engine::library::Library::with_user_dir(Some(dir.to_path_buf()));
+    }
+}
+
+/// As [`build`], with the session's user library folder `user_dir`.
+pub fn build_in(
+    ui: Option<UiState>,
+    launch: Launch,
+    metric: bool,
+    size: [f32; 2],
+    rs: Option<&egui_wgpu::RenderState>,
+    user_dir: Option<&std::path::Path>,
+) -> App {
+    let mut session = if launch == Launch::Drawing { Session::new() } else { Session::empty() };
+    prepare_library(&mut session, user_dir);
     let mut app = CadApp::new(session, Services::default());
     // The setting File > New reads for metric or feet and inches.
     app.session.settings.measureinit = metric;
@@ -97,9 +248,17 @@ pub fn build(ui: Option<UiState>, launch: Launch, metric: bool, size: [f32; 2], 
 
 /// The app for a web-host script: from a stored layout string (or `None` for a first run), as
 /// apps/cadcraft-web starts it. `Launch::Drawing` always opens Drawing1.
-pub fn build_web(stored_layout: Option<&str>, launch: Launch, metric: bool, size: [f32; 2], rs: Option<&egui_wgpu::RenderState>) -> App {
-    cadcraft_ui_egui::start_page::install_library_readers();
-    let session = if launch == Launch::Drawing { Session::new() } else { CadApp::web_start_session(stored_layout, false) };
+/// The user library folder of the session is `user_dir` (none keeps the environment's).
+pub fn build_web_in(
+    stored_layout: Option<&str>,
+    launch: Launch,
+    metric: bool,
+    size: [f32; 2],
+    rs: Option<&egui_wgpu::RenderState>,
+    user_dir: Option<&std::path::Path>,
+) -> App {
+    let mut session = if launch == Launch::Drawing { Session::new() } else { CadApp::web_start_session(stored_layout, false) };
+    prepare_library(&mut session, user_dir);
     let mut app = CadApp::for_web(session, Services::default(), stored_layout);
     // The setting File > New reads for metric or feet and inches.
     app.session.settings.measureinit = metric;
@@ -916,17 +1075,22 @@ fn run_step(h: &mut App, id: &str, params: Value, quiet: bool) -> Value {
 }
 
 /// Runs `script`; the `result.json` content: `{"steps": [..], "profile": ..}`. An unreadable
-/// profile is the only error.
+/// profile is the only error. The run's user library folder is new, empty and removed by the call.
 pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value, String> {
-    let size = script
-        .get("size")
-        .and_then(Value::as_array)
-        .and_then(|a| Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32]))
-        .filter(|s| s.iter().all(|v| v.is_finite() && *v >= 16.0 && *v <= 8192.0))
-        .unwrap_or([1600.0, 900.0]);
+    let library = UserLibrary::new()?;
+    // The folder goes when the run ends, whatever the run answered.
+    let result = run_script_in(script, out, &library);
+    drop(library);
+    result
+}
+
+/// As [`run_script`], with the user library folder `library` kept by the caller, so a test can read
+/// what the run did with it. The icon cache is removed before this returns, so the kept folder holds
+/// only user catalog files.
+#[allow(dead_code)]
+fn run_script_in(script: &Value, out: Option<&std::path::Path>, library: &UserLibrary) -> Result<Value, String> {
+    let ScriptHeader { size, metric, host, launch } = script_header(script)?;
     let render = script.get("render").and_then(Value::as_bool).unwrap_or(false);
-    let host = script.get("host").and_then(Value::as_str).unwrap_or("native");
-    let metric = script.get("measurement").and_then(Value::as_str) != Some("imperial");
     let profile_value = script.get("profile");
     let profile = if host == "web" {
         None
@@ -936,15 +1100,21 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
             Some(v) => Some(workspace_file::from_file_value(v).map_err(|e| format!("the profile does not load: {e}"))?),
         }
     };
-    let launch = Launch::from_script(script)?;
     // Once per run: the render state outlives a restart.
     let rs = render.then(render_state);
+    // The user library of this run, empty at the start and kept across its restarts.
+    let user_dir = Some(library.path());
     let mut h = if host == "web" {
         let stored = profile_value.and_then(|v| if v.is_null() { None } else { Some(serde_json::to_string(v).unwrap_or_default()) });
-        build_web(stored.as_deref(), launch, metric, size, rs.as_ref())
+        build_web_in(stored.as_deref(), launch, metric, size, rs.as_ref(), user_dir)
     } else {
-        build(profile, launch, metric, size, rs.as_ref())
+        build_in(profile, launch, metric, size, rs.as_ref(), user_dir)
     };
+    match script.get("steps") {
+        None | Some(Value::Null) => {}
+        Some(v) if v.is_array() => {}
+        Some(v) => return Err(format!("steps must be an array of step objects, not {}", value_kind(v))),
+    }
     let empty = Vec::new();
     let steps = script.get("steps").and_then(Value::as_array).unwrap_or(&empty);
     let mut results = Vec::with_capacity(steps.len());
@@ -1031,7 +1201,7 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                         };
                         drop(h);
                         let text = stored.to_string();
-                        h = build_web(Some(&text), Launch::None, metric, size, rs.as_ref());
+                        h = build_web_in(Some(&text), Launch::None, metric, size, rs.as_ref(), user_dir);
                         json!({"ok": true, "reply": {}})
                     } else {
                         if let Some(profile) = map.get("profile") {
@@ -1039,7 +1209,7 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                                 match workspace_file::from_file_value(profile) {
                                     Ok(ui) => {
                                         drop(h);
-                                        h = build(Some(ui), Launch::None, metric, size, rs.as_ref());
+                                        h = build_in(Some(ui), Launch::None, metric, size, rs.as_ref(), user_dir);
                                         json!({"ok": true, "reply": {}})
                                     }
                                     Err(e) => failed(format!("the profile does not load: {e}")),
@@ -1048,7 +1218,7 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                                 match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
                                     Ok(ui) => {
                                         drop(h);
-                                        h = build(Some(ui), Launch::None, metric, size, rs.as_ref());
+                                        h = build_in(Some(ui), Launch::None, metric, size, rs.as_ref(), user_dir);
                                         json!({"ok": true, "reply": {}})
                                     }
                                     Err(e) => failed(format!("the workspace file could not be written: {e}")),
@@ -1058,7 +1228,7 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
                             match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
                                 Ok(ui) => {
                                     drop(h);
-                                    h = build(Some(ui), Launch::None, metric, size, rs.as_ref());
+                                    h = build_in(Some(ui), Launch::None, metric, size, rs.as_ref(), user_dir);
                                     json!({"ok": true, "reply": {}})
                                 }
                                 Err(e) => failed(format!("the workspace file could not be written: {e}")),
@@ -1074,6 +1244,7 @@ pub fn run_script(script: &Value, out: Option<&std::path::Path>) -> Result<Value
         results.push(result);
     }
     let profile = workspace_file::to_file_value(&h.state().ui).unwrap_or(Value::Null);
+    library.clear_cache()?;
     Ok(json!({"steps": results, "profile": profile}))
 }
 
@@ -1107,6 +1278,59 @@ mod tests {
         assert!(prepare_shot(&mut h, false, false).is_none(), "the pointer is gone before the picture");
     }
 
+    /// The number of user items a `library {}` step answered, or the failure.
+    fn user_items(step: &Value) -> Result<u64, String> {
+        step["reply"]["categories"].get(8).and_then(|c| c["items"].as_u64()).ok_or_else(|| format!("library did not answer: {step}"))
+    }
+
+    /// The id of a stock item, asked of a first run.
+    fn stock_item() -> String {
+        let r = run_script(&json!({"launch": "drawing", "size": [400, 300], "steps": [{"run": "library", "params": {}}]}), None).expect("run");
+        r["steps"][0]["reply"]["items"][0]["id"].as_str().expect("the library lists a stock item").to_owned()
+    }
+
+    /// The id of the `n`th stock item, so a test can copy two different items.
+    fn stock_item_at(n: usize) -> String {
+        let r = run_script(&json!({"launch": "drawing", "size": [400, 300], "steps": [{"run": "library", "params": {}}]}), None).expect("run");
+        r["steps"][0]["reply"]["items"][n]["id"].as_str().expect("the library lists a stock item").to_owned()
+    }
+
+    #[test]
+    fn driver_gives_each_run_an_empty_user_library() {
+        let item = stock_item();
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library", "params": {}},
+            {"run": "library.copy", "params": {"item": item}},
+            {"run": "library", "params": {}},
+        ]});
+        let mut slugs = Vec::new();
+        for _ in 0..2 {
+            let r = run_script(&script, None).expect("run");
+            let steps = &r["steps"];
+            assert_eq!(user_items(&steps[0]), Ok(0), "a run starts with no user items");
+            assert_eq!(steps[1]["ok"], true, "the copy works in a script: {}", steps[1]);
+            assert_eq!(user_items(&steps[2]), Ok(1), "exactly the copy is in the user catalog");
+            slugs.push(steps[1]["reply"]["item"].clone());
+        }
+        assert_eq!(slugs[0], slugs[1], "user ids are the same on every replay");
+    }
+
+    #[test]
+    fn user_catalog_survives_a_restart_within_one_run() {
+        let item = stock_item();
+        let r = run_script(
+            &json!({"launch": "drawing", "size": [400, 300], "steps": [
+                {"run": "library.copy", "params": {"item": item}},
+                {"restart": true},
+                {"run": "library", "params": {}},
+            ]}),
+            None,
+        )
+        .expect("run");
+        assert_eq!(r["steps"][1]["ok"], true, "{}", r["steps"][1]);
+        assert_eq!(user_items(&r["steps"][2]), Ok(1), "the restart keeps the run's user items");
+    }
+
     #[test]
     fn quiet_run_adds_no_history_line() {
         let mut h = build(None, Launch::Drawing, true, [800.0, 600.0], None);
@@ -1115,5 +1339,481 @@ mod tests {
         let bad = run_step(&mut h, "no-such-command", json!({}), true);
         assert_eq!(h.state().session.log.len(), before);
         assert_eq!(bad["ok"], false, "a failure is still reported: {ok}");
+    }
+
+    #[test]
+    fn user_library_folders_are_new_and_empty_per_run() {
+        let mut seen = std::collections::HashSet::new();
+        let mut libs: Vec<UserLibrary> = Vec::new();
+        for _ in 0..8 {
+            let lib = UserLibrary::new().expect("a run's folder is made");
+            let path = lib.path().to_path_buf();
+            assert!(lib.exists(), "the folder is on disk: {}", path.display());
+            assert!(lib.entries().is_empty(), "a run starts with an empty library folder: {}", path.display());
+            assert!(seen.insert(path.clone()), "every run of the process gets a folder of its own: {}", path.display());
+            assert_ne!(path, std::env::temp_dir(), "the folder is the run's own, not the temporary folder itself");
+            libs.push(lib);
+        }
+        assert_eq!(seen.len(), 8, "eight runs, eight folders");
+    }
+
+    #[test]
+    fn user_library_folder_is_removed_when_the_run_ends() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        // Whatever a run left there goes with it, even a file it was not asked to write.
+        std::fs::write(path.join("left-behind.json"), br#"{"items":[]}"#).expect("write");
+        assert_eq!(lib.entries(), vec!["left-behind.json".to_string()]);
+        drop(lib);
+        assert!(!path.exists(), "the folder is gone when the run ends");
+        let next = UserLibrary::new().expect("a run's folder is made");
+        assert_ne!(next.path(), path.as_path(), "the next run does not reuse the removed folder");
+        assert!(next.entries().is_empty());
+        drop(next);
+        assert!(!path.exists(), "the removed folder stays removed");
+    }
+
+    #[test]
+    fn a_runs_user_items_survive_its_restarts_and_stay_in_its_folder() {
+        let item = stock_item();
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library", "params": {}},
+            {"run": "library.copy", "params": {"item": item}},
+            {"restart": true},
+            {"run": "library", "params": {}},
+        ]});
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let r = run_script_in(&script, None, &lib).expect("run");
+        assert_eq!(user_items(&r["steps"][0]), Ok(0), "the run starts with no user items");
+        assert_eq!(r["steps"][1]["ok"], true, "the copy works: {}", r["steps"][1]);
+        assert_eq!(r["steps"][2]["ok"], true, "the restart runs: {}", r["steps"][2]);
+        assert_eq!(user_items(&r["steps"][3]), Ok(1), "the restart keeps the run's own user items");
+        assert!(lib.exists(), "the run leaves the caller's folder alone");
+        // Another run, in a folder of its own, starts with none and sees only what it copies.
+        let other = run_script(&script, None).expect("run");
+        assert_eq!(user_items(&other["steps"][0]), Ok(0), "another run starts with no user items");
+        assert_eq!(user_items(&other["steps"][3]), Ok(1), "and copies its own");
+    }
+
+    #[test]
+    fn two_runs_side_by_side_keep_their_items_to_themselves() {
+        let item = stock_item();
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library", "params": {}},
+            {"run": "library.copy", "params": {"item": item}},
+            {"run": "library", "params": {}},
+        ]});
+        let a = UserLibrary::new().expect("a run's folder is made");
+        let b = UserLibrary::new().expect("a run's folder is made");
+        assert_ne!(a.path(), b.path(), "the two runs are handed different folders");
+        let ra = run_script_in(&script, None, &a).expect("run");
+        let rb = run_script_in(&script, None, &b).expect("run");
+        for r in [ra, rb] {
+            assert_eq!(user_items(&r["steps"][0]), Ok(0), "a run starts with no user items");
+            assert_eq!(r["steps"][1]["ok"], true, "the copy works: {}", r["steps"][1]);
+            assert_eq!(user_items(&r["steps"][2]), Ok(1), "and sees exactly its own copy");
+        }
+    }
+
+    #[test]
+    fn a_refused_script_header_never_touches_the_runs_folder() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let refused = run_script_in(&json!({"launch": "nonesuch", "steps": []}), None, &lib);
+        assert!(refused.is_err(), "a launch the driver cannot use is refused");
+        assert_eq!(lib.entries(), Vec::<String>::new(), "the refused run left the folder as it found it");
+        drop(lib);
+    }
+
+    #[test]
+    fn a_copy_lands_in_the_runs_own_folder_and_nowhere_else() {
+        let item = stock_item();
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let before = lib.entries();
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": item}},
+            {"run": "library", "params": {}},
+        ]});
+        let r = run_script_in(&script, None, &lib).expect("run");
+        assert_eq!(r["steps"][0]["ok"], true, "the copy works: {}", r["steps"][0]);
+        assert_eq!(user_items(&r["steps"][1]), Ok(1), "the run sees exactly its own copy");
+        let entries = lib.entries();
+        assert_eq!(entries.len(), before.len() + 1, "one file in the run's folder: {entries:?}");
+        for name in &entries {
+            assert!(lib.path().join(name).exists(), "{name} is a file of the run's own folder");
+        }
+        drop(lib);
+    }
+
+    #[test]
+    fn the_runs_folder_is_the_same_across_restarts_and_gone_at_the_end() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        let item = stock_item();
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": item}},
+            {"restart": true},
+            {"run": "library", "params": {}},
+        ]});
+        let r = run_script_in(&script, None, &lib).expect("run");
+        assert_eq!(r["steps"][1]["ok"], true, "the restart runs: {}", r["steps"][1]);
+        assert_eq!(user_items(&r["steps"][2]), Ok(1), "the restart reads the same folder");
+        assert_eq!(lib.path(), path.as_path(), "every launch of the run is handed the same folder");
+        drop(lib);
+        assert!(!path.exists(), "the folder is gone when the run ends");
+    }
+
+    #[test]
+    fn a_runs_folder_entries_are_listed_sorted_and_without_duplicates() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        for name in ["z.json", "a.json", "m.json"] {
+            std::fs::write(lib.path().join(name), b"{}").expect("write");
+        }
+        assert_eq!(lib.entries(), vec!["a.json".to_string(), "m.json".to_string(), "z.json".to_string()]);
+        std::fs::create_dir(lib.path().join("sub")).expect("a subfolder");
+        assert_eq!(lib.entries().len(), 4, "a subfolder is listed once, beside the files");
+        drop(lib);
+    }
+
+    /// The driver takes both spellings the interface scripts use, and nothing else.
+    #[test]
+    fn the_measurement_key_takes_metric_and_imperial() {
+        let metric = script_header(&json!({"measurement": "metric"})).expect("metric");
+        assert!(metric.metric, "\"metric\" is the drawing's measurement system");
+        let imperial = script_header(&json!({"measurement": "imperial"})).expect("imperial");
+        assert!(!imperial.metric, "imperial is feet and inches");
+        // A run of each is measured the way its header says.
+        for (key, want) in [("metric", true), ("imperial", false)] {
+            let r = run_script(
+                &json!({"launch": "drawing", "size": [400, 300], "measurement": key, "steps": [
+                    {"inspect": true},
+                ]}),
+                None,
+            )
+            .expect("run");
+            assert_eq!(r["steps"][0]["ok"], true, "the {key} script runs: {}", r["steps"][0]);
+            assert_eq!(script_header(&json!({"measurement": key})).expect("header").metric, want);
+        }
+        // Neither accepted spelling is close to another value the driver takes.
+        for bad in [json!("METRIC"), json!("Imperial"), json!(""), json!("metric "), json!("metric, imperial")] {
+            assert!(script_header(&json!({"measurement": bad.clone()})).is_err(), "measurement {bad} is refused");
+        }
+    }
+
+    /// Several restarts of one run are all handed the same folder, so the item is read back once.
+    #[test]
+    fn a_run_with_two_restarts_reads_the_same_folder_each_time() {
+        let item = stock_item();
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library", "params": {}},
+            {"run": "library.copy", "params": {"item": item}},
+            {"restart": true},
+            {"restart": true},
+            {"run": "library", "params": {}},
+        ]});
+        let r = run_script_in(&script, None, &lib).expect("run");
+        assert_eq!(user_items(&r["steps"][0]), Ok(0), "the run starts with no user items");
+        assert_eq!(user_items(&r["steps"][4]), Ok(1), "two restarts still read the run's own catalog");
+        assert_eq!(lib.path(), path.as_path(), "every launch is handed the same folder");
+        assert_eq!(lib.entries().len(), 1, "the folder holds exactly the run's item file: {:?}", lib.entries());
+        drop(lib);
+        assert!(!path.exists(), "the folder is gone when the run ends");
+    }
+
+    /// Two runs of one script, one after the other, never see each other's user items.
+    #[test]
+    fn two_runs_interleaved_keep_their_user_items_apart() {
+        let item = stock_item();
+        let a = UserLibrary::new().expect("a run's folder is made");
+        let b = UserLibrary::new().expect("a run's folder is made");
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library", "params": {}},
+            {"run": "library.copy", "params": {"item": item}},
+            {"run": "library", "params": {}},
+        ]});
+        let ra = run_script_in(&script, None, &a).expect("run a");
+        let rb = run_script_in(&script, None, &b).expect("run b");
+        for r in [ra, rb] {
+            assert_eq!(user_items(&r["steps"][0]), Ok(0), "a run starts with no user items");
+            assert_eq!(user_items(&r["steps"][2]), Ok(1), "and ends with exactly its own copy");
+        }
+        assert_ne!(a.path(), b.path(), "the two runs are handed different folders");
+        let ea = a.entries();
+        let eb = b.entries();
+        assert_eq!(ea.len(), eb.len(), "both runs wrote the same number of files: {ea:?} {eb:?}");
+        assert_eq!(ea, eb, "user ids are the same on every replay: {ea:?}");
+        drop((a, b));
+    }
+
+    /// A run that has nothing to do still gets a folder of its own, and it goes with the run.
+    #[test]
+    fn a_run_with_no_steps_creates_and_removes_its_folder() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        let r = run_script_in(&json!({"launch": "drawing", "size": [400, 300]}), None, &lib).expect("run");
+        assert_eq!(r["steps"], json!([]), "a script with no steps runs clean");
+        assert!(lib.entries().is_empty(), "nothing was written to the run's folder: {:?}", lib.entries());
+        assert_eq!(lib.path(), path.as_path(), "the run read its own folder");
+        drop(lib);
+        assert!(!path.exists(), "the folder is gone when the run ends");
+    }
+
+    #[test]
+    fn a_script_header_the_driver_cannot_use_is_refused() {
+        // An absent, null or usable header is the driver's own default and is not an error.
+        let d = script_header(&json!({})).expect("the default header");
+        assert_eq!(d.size, [1600.0, 900.0]);
+        assert!(d.metric);
+        assert_eq!(d.host, "native");
+        assert_eq!(d.launch, Launch::None);
+        assert!(script_header(&json!({"size": null, "measurement": null, "host": null, "launch": null})).is_ok());
+        let imperial = script_header(&json!({"measurement": "imperial"})).expect("imperial");
+        assert!(!imperial.metric);
+        assert_eq!(script_header(&json!({"host": "web"})).expect("web").host, "web");
+        // Hostile input: a key holding another kind of value, or a value the driver cannot use.
+        for bad in [json!(true), json!(1), json!([]), json!({}), json!("nonesuch")] {
+            assert!(Launch::from_script(&json!({"launch": bad.clone()})).is_err(), "launch {bad} is refused");
+        }
+        for bad in [json!(true), json!(1), json!([]), json!({}), json!("wasm")] {
+            assert!(script_header(&json!({"host": bad.clone()})).is_err(), "host {bad} is refused");
+        }
+        for bad in [json!(true), json!(1), json!([]), json!({})] {
+            assert!(script_header(&json!({"measurement": bad.clone()})).is_err(), "measurement {bad} is refused");
+        }
+        for bad in [
+            json!(true),
+            json!(1),
+            json!("400x300"),
+            json!([400]),
+            json!([400, 300, 900]),
+            json!([400, "300"]),
+            json!([null, 300]),
+            json!([0, 0]),
+            json!([16.0, 8193.0]),
+            json!([1e300, 300.0]),
+            json!([f64::NAN, 300.0]),
+        ] {
+            assert!(script_header(&json!({"size": bad.clone()})).is_err(), "size {bad} is refused");
+        }
+        // A size the driver can use is taken as it is.
+        assert_eq!(script_header(&json!({"size": [400, 300]})).expect("size").size, [400.0, 300.0]);
+    }
+
+    /// Two items copied by two runs side by side: each run reads exactly its own two, and the two
+    /// folders hold the same names, so `user:<slug>` ids do not depend on the replay.
+    #[test]
+    fn a_run_sees_both_of_its_copies_and_nothing_of_another_runs() {
+        let first = stock_item_at(0);
+        let second = stock_item_at(1);
+        assert_ne!(first, second, "two stock items are two different items");
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": first}},
+            {"run": "library.copy", "params": {"item": second}},
+            {"run": "library", "params": {}},
+        ]});
+        let a = UserLibrary::new().expect("a run's folder is made");
+        let b = UserLibrary::new().expect("a run's folder is made");
+        assert_ne!(a.path(), b.path(), "the two runs are handed different folders");
+        let ra = run_script_in(&script, None, &a).expect("run a");
+        let rb = run_script_in(&script, None, &b).expect("run b");
+        assert_eq!(user_items(&ra["steps"][2]), Ok(2), "run a reads both of its copies: {}", ra["steps"][2]);
+        assert_eq!(user_items(&rb["steps"][2]), Ok(2), "run b reads both of its copies: {}", rb["steps"][2]);
+        assert_eq!(a.entries(), b.entries(), "the same item names on every replay: {:?}", a.entries());
+        assert_eq!(a.entries().len(), 1, "one catalog file holds both of the run's copies: {:?}", a.entries());
+        drop((a, b));
+    }
+
+    /// A restart with nothing copied still starts from an empty catalog, and the folder stays empty.
+    #[test]
+    fn a_restart_before_any_copy_sees_no_user_items() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library", "params": {}},
+            {"restart": true},
+            {"run": "library", "params": {}},
+        ]});
+        let r = run_script_in(&script, None, &lib).expect("run");
+        assert_eq!(user_items(&r["steps"][0]), Ok(0), "the run starts with no user items");
+        assert_eq!(r["steps"][1]["ok"], true, "the restart runs: {}", r["steps"][1]);
+        assert_eq!(user_items(&r["steps"][2]), Ok(0), "the restart still reads an empty catalog");
+        assert_eq!(lib.entries(), Vec::<String>::new(), "nothing was written: {:?}", lib.entries());
+        drop(lib);
+    }
+
+    /// Hostile parameters at the library commands are answered as failures and write nothing into
+    /// the run's folder, so the run ends as it began.
+    #[test]
+    fn a_run_of_hostile_steps_leaves_its_folder_empty() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": "not-an-item"}},
+            {"run": "library.copy", "params": {}},
+            {"run": "library.item", "params": {"item": json!(null)}},
+            {"run": "no-such-command", "params": {}},
+            {"run": "library", "params": {}},
+        ]});
+        let r = run_script_in(&script, None, &lib).expect("run");
+        let steps = r["steps"].as_array().expect("every step answers").to_vec();
+        assert_eq!(steps.len(), 5, "every hostile step answered");
+        for (i, step) in steps.iter().enumerate().take(4) {
+            assert_eq!(step["ok"], false, "step {i} is refused, not quietly applied: {step}");
+        }
+        assert_eq!(user_items(&steps[4]), Ok(0), "and the run still reads an empty catalog");
+        assert_eq!(lib.entries(), Vec::<String>::new(), "no hostile step wrote a file: {:?}", lib.entries());
+        drop(lib);
+    }
+
+    #[test]
+    fn clear_cache_removes_the_icon_cache_directory_and_keeps_user_entries() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        let icons = lib.path().join("icons");
+        std::fs::create_dir(&icons).expect("icon cache");
+        std::fs::write(icons.join("tile.png"), b"png").expect("cache file");
+        std::fs::write(lib.path().join("user"), b"{}").expect("user entry");
+        assert_eq!(lib.entries(), vec!["icons".to_string(), "user".to_string()]);
+
+        lib.clear_cache().expect("the cache is removed");
+
+        assert_eq!(lib.entries(), vec!["user".to_string()]);
+        assert!(!icons.exists(), "the cache directory is gone");
+        drop(lib);
+        assert!(!path.exists(), "the run folder is gone when the caller drops it");
+    }
+
+    #[test]
+    fn clear_cache_removes_a_file_named_icons() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        std::fs::write(lib.path().join("icons"), b"not a directory").expect("icon cache file");
+        std::fs::write(lib.path().join("user"), b"{}").expect("user entry");
+        assert_eq!(lib.entries(), vec!["icons".to_string(), "user".to_string()]);
+
+        lib.clear_cache().expect("the cache is removed");
+
+        assert_eq!(lib.entries(), vec!["user".to_string()]);
+        assert!(!lib.path().join("icons").exists(), "the cache path is gone");
+        drop(lib);
+        assert!(!path.exists(), "the run folder is gone when the caller drops it");
+    }
+
+    #[test]
+    fn clear_cache_is_ok_when_there_is_no_icon_cache() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        assert_eq!(lib.entries(), Vec::<String>::new());
+
+        lib.clear_cache().expect("an absent cache is not an error");
+
+        assert_eq!(lib.entries(), Vec::<String>::new());
+        drop(lib);
+    }
+
+    /// The spec: the folder is handed to the session the way the app does for
+    /// `CADCRAFT_LIBRARY_USER_DIR`, never published through a process-wide environment variable,
+    /// and gone when the run ends.
+    #[test]
+    fn no_run_of_the_driver_publishes_its_library_folder_in_the_environment() {
+        let key = "CADCRAFT_LIBRARY_USER_DIR";
+        let before = std::env::var_os(key);
+        let item = stock_item();
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": item}},
+            {"run": "library", "params": {}},
+        ]});
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        let r = run_script_in(&script, None, &lib).expect("run");
+        assert_eq!(user_items(&r["steps"][1]), Ok(1), "the copy works: {}", r["steps"][1]);
+        assert_eq!(std::env::var_os(key), before, "the driver never sets or clears {key}");
+        drop(lib);
+        assert!(!path.exists(), "the run's folder is gone when the run ends");
+    }
+
+    /// The folder belongs to the caller of `run_script_in`: a second run handed the same folder
+    /// reads what the first wrote, and only dropping the folder removes it.
+    #[test]
+    fn a_second_run_of_the_same_library_folder_reads_what_the_first_wrote() {
+        let item = stock_item();
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        let copy = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": item}},
+        ]});
+        let read = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library", "params": {}},
+        ]});
+        let first = run_script_in(&copy, None, &lib).expect("run a");
+        assert_eq!(first["steps"][0]["ok"], true, "the first run copies: {}", first["steps"][0]);
+        let second = run_script_in(&read, None, &lib).expect("run b");
+        assert_eq!(user_items(&second["steps"][0]), Ok(1), "the second run reads the first run's item");
+        assert_eq!(lib.path(), path.as_path(), "both runs were handed the caller's folder");
+        drop(lib);
+        assert!(!path.exists(), "the folder goes when the caller drops it");
+    }
+
+    /// `user:<slug>` ids do not depend on the replay, for two different items copied by two runs.
+    #[test]
+    fn two_user_items_keep_their_ids_across_replays() {
+        let first = stock_item_at(0);
+        let second = stock_item_at(1);
+        assert_ne!(first, second, "two stock items are two different items");
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": first}},
+            {"run": "library.copy", "params": {"item": second}},
+            {"run": "library", "params": {}},
+        ]});
+        let mut ids: Vec<Value> = Vec::new();
+        for _ in 0..2 {
+            let lib = UserLibrary::new().expect("a run's folder is made");
+            let r = run_script_in(&script, None, &lib).expect("run");
+            assert_eq!(r["steps"][0]["ok"], true, "the first copy works: {}", r["steps"][0]);
+            assert_eq!(r["steps"][1]["ok"], true, "the second copy works: {}", r["steps"][1]);
+            assert_eq!(user_items(&r["steps"][2]), Ok(2), "the run reads both of its copies: {}", r["steps"][2]);
+            ids.push(json!([r["steps"][0]["reply"]["item"].clone(), r["steps"][1]["reply"]["item"].clone()]));
+            drop(lib);
+        }
+        assert_eq!(ids[0], ids[1], "the same user ids on every replay: {:?}", ids);
+    }
+
+    /// A `library.copy` whose item is the wrong kind of value is refused whatever the kind, and
+    /// writes nothing into the run's folder.
+    #[test]
+    fn a_hostile_copy_item_kind_writes_nothing_into_the_runs_folder() {
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let path = lib.path().to_path_buf();
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": []}},
+            {"run": "library.copy", "params": {"item": {}}},
+            {"run": "library.copy", "params": {"item": true}},
+            {"run": "library.copy", "params": {"item": 1.5}},
+            {"run": "library", "params": {}},
+        ]});
+        let r = run_script_in(&script, None, &lib).expect("run");
+        let steps = r["steps"].as_array().expect("every step answers").to_vec();
+        for (i, step) in steps.iter().take(4).enumerate() {
+            assert_eq!(step["ok"], false, "step {i} is refused, not quietly applied: {step}");
+        }
+        assert_eq!(user_items(&steps[4]), Ok(0), "and the catalog is still empty");
+        assert_eq!(lib.entries(), Vec::<String>::new(), "nothing was written: {:?}", lib.entries());
+        drop(lib);
+        assert!(!path.exists(), "the folder is gone when the run ends");
+    }
+
+    #[test]
+    fn a_library_script_leaves_only_user_entries_after_its_icon_cache_is_cleared() {
+        let item = stock_item();
+        let lib = UserLibrary::new().expect("a run's folder is made");
+        let script = json!({"launch": "drawing", "size": [400, 300], "steps": [
+            {"run": "library.copy", "params": {"item": item}},
+            {"run": "library", "params": {}},
+        ]});
+
+        let r = run_script_in(&script, None, &lib).expect("run");
+
+        assert_eq!(user_items(&r["steps"][1]), Ok(1), "the run reads its own item");
+        assert!(!lib.path().join("icons").exists(), "the icon cache is not left in the run folder");
+        assert_eq!(lib.entries(), vec!["user".to_string()]);
+        drop(lib);
     }
 }

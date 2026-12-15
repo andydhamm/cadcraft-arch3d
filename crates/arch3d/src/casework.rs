@@ -111,8 +111,15 @@ pub(crate) fn cabinet_meshes_in(model: &ArchModel, c: &Cabinet, runs: &[CounterR
 
     // A blind corner's doors use the reduced layout, so its pulls do too.
     match corner.as_ref().and_then(|i| crate::cabinet_parts::corner::blind_view(c, i)) {
-        Some(reduced) => meshes.extend(pull_meshes(model, &reduced, &fronts(model, &reduced))),
-        None => meshes.extend(pull_meshes(model, c, &layout)),
+        Some(reduced) => {
+            let reduced_layout = fronts(model, &reduced);
+            meshes.extend(pull_meshes(model, &reduced, &reduced_layout));
+            meshes.extend(crate::cabinet_parts::hardware::hardware_meshes(model, &reduced, &reduced_layout));
+        }
+        None => {
+            meshes.extend(pull_meshes(model, c, &layout));
+            meshes.extend(crate::cabinet_parts::hardware::hardware_meshes(model, c, &layout));
+        }
     }
     meshes.extend(crate::cabinet_parts::appliance::appliance_meshes(model, c, &layout));
     meshes.extend(crate::cabinet_parts::shelves::shelf_meshes(model, c));
@@ -360,6 +367,19 @@ fn push_rect(mesh: &mut Mesh, position: Vec2, rotation_deg: f64, x0: f64, x1: f6
 
 /// Mesh for a casework fixture.
 pub fn fixture_mesh(model: &ArchModel, f: &Fixture) -> Mesh {
+    // New plumbing and mechanical kinds get their own meshers (return None until implemented).
+    if f.kind.family() == cadcraft_doc::arch::FixtureFamily::Plumbing
+        && !matches!(f.kind, FixtureKind::Sink | FixtureKind::Lavatory | FixtureKind::Toilet | FixtureKind::Bathtub | FixtureKind::Shower)
+    {
+        if let Some(m) = crate::fixture_plumbing::mesh(model, f) {
+            return m;
+        }
+    }
+    if f.kind.family() == cadcraft_doc::arch::FixtureFamily::Mechanical {
+        if let Some(m) = crate::fixture_mechanical::mesh(model, f) {
+            return m;
+        }
+    }
     let kind_name = match f.kind {
         FixtureKind::Sink => "sink",
         FixtureKind::Lavatory => "lavatory",
@@ -369,6 +389,21 @@ pub fn fixture_mesh(model: &ArchModel, f: &Fixture) -> Mesh {
         FixtureKind::Range => "range",
         FixtureKind::Refrigerator => "refrigerator",
         FixtureKind::Dishwasher => "dishwasher",
+        FixtureKind::UtilitySink => "utility-sink",
+        FixtureKind::LaundrySink => "laundry-sink",
+        FixtureKind::FaucetBath => "faucet-bath",
+        FixtureKind::FaucetKitchen => "faucet-kitchen",
+        FixtureKind::FaucetBar => "faucet-bar",
+        FixtureKind::ShowerValve => "shower-valve",
+        FixtureKind::TubFiller => "tub-filler",
+        FixtureKind::WaterHeater => "water-heater",
+        FixtureKind::WaterHeaterTankless => "water-heater-tankless",
+        FixtureKind::Furnace => "furnace",
+        FixtureKind::AirHandler => "air-handler",
+        FixtureKind::HeatPump => "heat-pump",
+        FixtureKind::WaterSoftener => "water-softener",
+        FixtureKind::SumpPump => "sump-pump",
+        FixtureKind::ElectricalPanel => "electrical-panel",
     };
     let material = format!("fixture-{kind_name}");
     let mut mesh = Mesh::new(&material, f.id);

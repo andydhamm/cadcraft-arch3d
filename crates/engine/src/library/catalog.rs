@@ -8,8 +8,8 @@
 //! repaired. The native file system code is behind `#[cfg(not(target_arch = "wasm32"))]`: the web
 //! build has the built-in and sample items only.
 
-use cadcraft_arch::library::{Category, ItemKind, ItemRecord, folder_for};
-use cadcraft_doc::arch::{CabinetKind, Finish, FixtureKind, FrontStyle, LightMount, Placement, PlantForm};
+use cadcraft_arch::library::{Category, ItemKind, ItemRecord, LightSettings, folder_for};
+use cadcraft_doc::arch::{CabinetKind, Finish, FixtureKind, FrontStyle, LightKind, LightMount, Placement, PlantForm};
 use serde_json::Value;
 
 /// The door styles the `door` command accepts (`crates/engine/src/cmd/arch/opening.rs`).
@@ -22,8 +22,8 @@ pub const WINDOW_STYLES: [&str; 10] = ["single-hung", "double-hung", "slider", "
 pub const CABINET_KINDS: [(&str, &str, CabinetKind); 3] =
     [("base", "Base cabinet", CabinetKind::Base), ("wall", "Wall cabinet", CabinetKind::Wall), ("tall", "Tall cabinet", CabinetKind::Tall)];
 
-/// The phase-13 fixture kinds the `fixture` command accepts, with their item names.
-pub const FIXTURE_KINDS: [(&str, &str, FixtureKind); 8] = [
+/// The fixture kinds the `fixture` command accepts, with their item names.
+pub const FIXTURE_KINDS: [(&str, &str, FixtureKind); 23] = [
     ("sink", "Sink", FixtureKind::Sink),
     ("lavatory", "Lavatory", FixtureKind::Lavatory),
     ("toilet", "Toilet", FixtureKind::Toilet),
@@ -32,6 +32,21 @@ pub const FIXTURE_KINDS: [(&str, &str, FixtureKind); 8] = [
     ("range", "Range", FixtureKind::Range),
     ("refrigerator", "Refrigerator", FixtureKind::Refrigerator),
     ("dishwasher", "Dishwasher", FixtureKind::Dishwasher),
+    ("utility-sink", "Utility sink", FixtureKind::UtilitySink),
+    ("laundry-sink", "Laundry sink", FixtureKind::LaundrySink),
+    ("faucet-bath", "Bath faucet", FixtureKind::FaucetBath),
+    ("faucet-kitchen", "Kitchen faucet", FixtureKind::FaucetKitchen),
+    ("faucet-bar", "Bar faucet", FixtureKind::FaucetBar),
+    ("shower-valve", "Shower valve", FixtureKind::ShowerValve),
+    ("tub-filler", "Tub filler", FixtureKind::TubFiller),
+    ("water-heater", "Water heater", FixtureKind::WaterHeater),
+    ("water-heater-tankless", "Tankless water heater", FixtureKind::WaterHeaterTankless),
+    ("furnace", "Furnace", FixtureKind::Furnace),
+    ("air-handler", "Air handler", FixtureKind::AirHandler),
+    ("heat-pump", "Heat pump", FixtureKind::HeatPump),
+    ("water-softener", "Water softener", FixtureKind::WaterSoftener),
+    ("sump-pump", "Sump pump", FixtureKind::SumpPump),
+    ("electrical-panel", "Electrical panel", FixtureKind::ElectricalPanel),
 ];
 
 /// Most entries one catalog.json may hold.
@@ -159,6 +174,18 @@ fn positive(v: f64) -> Option<f64> {
     (v.is_finite() && v > 0.0).then_some(v)
 }
 
+/// The light settings a built-in light fixture carries in the library.
+fn light_settings(t: &cadcraft_arch::light::FixtureType) -> LightSettings {
+    let spot = matches!(t.kind, LightKind::Spot);
+    let mut settings =
+        LightSettings { kind: if spot { "spot".to_string() } else { "point".to_string() }, lumens: t.lumens, kelvin: t.kelvin, ..Default::default() };
+    if spot {
+        settings.cone = Some(t.cone);
+        settings.falloff = Some(t.falloff);
+    }
+    settings
+}
+
 /// Every built-in item: the doors and windows, plants, light fixtures, finishes, cabinets,
 /// fixtures, front styles and backdrops the existing commands already offer.
 pub fn builtin_items() -> Vec<ItemRecord> {
@@ -218,6 +245,7 @@ pub fn builtin_items() -> Vec<ItemRecord> {
             &["light", "fixture"],
         );
         r.placement = Some(mount_name(t.mount).to_string());
+        r.light = Some(light_settings(&t));
         v.push(r);
     }
     for f in Finish::ALL {
@@ -250,11 +278,29 @@ pub fn builtin_items() -> Vec<ItemRecord> {
     }
     for (kind, name, k) in FIXTURE_KINDS {
         let f = cadcraft_arch::casework::fixture_defaults(k);
+        let folder = match k {
+            FixtureKind::WaterHeater
+            | FixtureKind::WaterHeaterTankless
+            | FixtureKind::Furnace
+            | FixtureKind::AirHandler
+            | FixtureKind::HeatPump
+            | FixtureKind::WaterSoftener
+            | FixtureKind::SumpPump
+            | FixtureKind::ElectricalPanel => "Mechanical",
+            FixtureKind::UtilitySink
+            | FixtureKind::LaundrySink
+            | FixtureKind::FaucetBath
+            | FixtureKind::FaucetKitchen
+            | FixtureKind::FaucetBar
+            | FixtureKind::ShowerValve
+            | FixtureKind::TubFiller => "Plumbing",
+            _ => "Parametric",
+        };
         let mut r = builtin(
             format!("fixture:{kind}"),
             name.to_string(),
             Category::AppliancesAndPlumbing,
-            "Parametric",
+            folder,
             ItemKind::Fixture,
             kind,
             &["fixture", kind],
@@ -880,6 +926,30 @@ mod tests {
         fronts_and_backdrops(&items);
     }
 
+    #[test]
+    fn builtin_light_items_carry_light_settings() {
+        let items = builtin_items();
+        let lights: Vec<&ItemRecord> = items.iter().filter(|r| r.id.starts_with("lightfixture:")).collect();
+        assert_eq!(lights.len(), 7);
+        let settings = |id: &str| lights.iter().find(|r| r.id == id).and_then(|r| r.light.as_ref()).expect("light settings");
+        for t in cadcraft_arch::light::catalogue() {
+            let item = settings(&format!("lightfixture:{}", t.name));
+            assert_eq!(item.lumens, t.lumens, "{}", t.name);
+            assert_eq!(item.kelvin, t.kelvin, "{}", t.name);
+            let spot = matches!(t.kind, LightKind::Spot);
+            assert_eq!(item.kind, if spot { "spot" } else { "point" }, "{}", t.name);
+            if spot {
+                assert_eq!(item.cone, Some(t.cone), "{}", t.name);
+                assert_eq!(item.falloff, Some(t.falloff), "{}", t.name);
+            } else {
+                assert_eq!(item.cone, None, "{}", t.name);
+            }
+        }
+        assert_eq!(settings("lightfixture:Recessed pot light").cone, Some(60.0));
+        assert_eq!(settings("lightfixture:Recessed pot light").falloff, Some(60.0));
+        assert_eq!(settings("lightfixture:Pendant").cone, None);
+    }
+
     /// Unique ids, all built in, read-only and licensed.
     fn built_in_and_licensed(items: &[ItemRecord]) {
         let mut seen = std::collections::BTreeSet::new();
@@ -983,12 +1053,9 @@ mod tests {
                 .all(|r| r.category == "Cabinet parts" && r.kind == ItemKind::Cabinet && r.folder == "Cabinets")
         );
         assert_eq!(ids(items, "fixture:"), FIXTURE_KINDS.map(|(k, _, _)| format!("fixture:{k}")));
-        assert!(
-            items
-                .iter()
-                .filter(|r| r.id.starts_with("fixture:"))
-                .all(|r| r.category == "Appliances and plumbing fixtures" && r.kind == ItemKind::Fixture && r.folder == "Parametric")
-        );
+        assert!(items.iter().filter(|r| r.id.starts_with("fixture:")).all(|r| r.category == "Appliances and plumbing fixtures"
+            && r.kind == ItemKind::Fixture
+            && matches!(r.folder.as_str(), "Parametric" | "Plumbing" | "Mechanical")));
         for (kind, _, _) in CABINET_KINDS {
             let mut s = Session::new();
             assert!(s.execute("cabinet", &json!({"kind": kind, "at": [0.0, 0.0]})).is_ok(), "cabinet {kind}");

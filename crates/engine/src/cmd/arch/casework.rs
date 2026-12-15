@@ -24,7 +24,7 @@ use crate::{Result, Session};
 const MAX_RUN: usize = 32;
 
 const CABINET_KINDS: [(&str, CabinetKind); 3] = [("base", CabinetKind::Base), ("wall", CabinetKind::Wall), ("tall", CabinetKind::Tall)];
-const FIXTURE_KINDS: [(&str, FixtureKind); 8] = [
+const FIXTURE_KINDS: [(&str, FixtureKind); 23] = [
     ("sink", FixtureKind::Sink),
     ("lavatory", FixtureKind::Lavatory),
     ("toilet", FixtureKind::Toilet),
@@ -33,6 +33,21 @@ const FIXTURE_KINDS: [(&str, FixtureKind); 8] = [
     ("range", FixtureKind::Range),
     ("refrigerator", FixtureKind::Refrigerator),
     ("dishwasher", FixtureKind::Dishwasher),
+    ("utility-sink", FixtureKind::UtilitySink),
+    ("laundry-sink", FixtureKind::LaundrySink),
+    ("faucet-bath", FixtureKind::FaucetBath),
+    ("faucet-kitchen", FixtureKind::FaucetKitchen),
+    ("faucet-bar", FixtureKind::FaucetBar),
+    ("shower-valve", FixtureKind::ShowerValve),
+    ("tub-filler", FixtureKind::TubFiller),
+    ("water-heater", FixtureKind::WaterHeater),
+    ("water-heater-tankless", FixtureKind::WaterHeaterTankless),
+    ("furnace", FixtureKind::Furnace),
+    ("air-handler", FixtureKind::AirHandler),
+    ("heat-pump", FixtureKind::HeatPump),
+    ("water-softener", FixtureKind::WaterSoftener),
+    ("sump-pump", FixtureKind::SumpPump),
+    ("electrical-panel", FixtureKind::ElectricalPanel),
 ];
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -40,22 +55,22 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("cabinet", "Cabinet", run_cabinet)
             .menu(&["Architecture", "Kitchen and Bath", "Cabinet"])
             .params(
-                "{kind: \"base\"|\"wall\"|\"tall\", wall?: \"w0\", offset?, at?: [x,y], rotation?, level?, width?, depth?, height?, elevation?, fronts?: \"doors\"|\"drawers\"|\"drawerOverDoor\"|\"open\", doors?, drawers?, counter?, widths?: [m, ...], doorStyle?: \"slab\"|\"shaker\"|\"raised-panel\", drawerStyle?: \"slab\"|\"shaker\"|\"raised-panel\", pull?: \"<item-id>\", construction?: \"frameless\"|\"framed\", mount?: \"overlay\"|\"inset\", corner?: \"auto\"|\"none\"|\"blind\"|\"diagonal\"|\"lazySusan\", shelves?: n|\"auto\", crown?: item|null, crownSize?: [w,h]|null, lightRail?: item|null, lightRailSize?: [w,h]|null, backsplash?: bool}",
+                "{kind: \"base\"|\"wall\"|\"tall\", wall?: \"w0\", offset?, at?: [x,y], rotation?, level?, width?, depth?, height?, elevation?, fronts?: \"doors\"|\"drawers\"|\"drawerOverDoor\"|\"open\", doors?, drawers?, counter?, widths?: [m, ...], doorStyle?: \"slab\"|\"shaker\"|\"raised-panel\", drawerStyle?: \"slab\"|\"shaker\"|\"raised-panel\", pull?: \"<item-id>\", construction?: \"frameless\"|\"framed\", mount?: \"overlay\"|\"inset\", corner?: \"auto\"|\"none\"|\"blind\"|\"diagonal\"|\"lazySusan\", shelves?: n|\"auto\", crown?: item|null, crownSize?: [w,h]|null, lightRail?: item|null, lightRailSize?: [w,h]|null, backsplash?: bool, hinge?: item|null, latch?: item|null, hardwareFinish?: name|null}",
             )
             .interactive(|_| Ok(Box::new(CaseworkM::new(false)))),
         CommandSpec::new("cabinet.edit", "Edit Cabinet", run_cabinet_edit)
             .menu(&["Architecture", "Kitchen and Bath", "Edit Cabinet"])
-            .params("{id: \"cb0\", kind?, wall?, offset?, at?, rotation?, level?, width?, depth?, height?, elevation?, fronts?: \"doors\"|\"drawers\"|\"drawerOverDoor\"|\"open\", doors?, drawers?, counter?, doorStyle?, drawerStyle?, pull?, construction?: \"frameless\"|\"framed\", mount?: \"overlay\"|\"inset\", corner?: \"auto\"|\"none\"|\"blind\"|\"diagonal\"|\"lazySusan\", shelves?: n|\"auto\", crown?: item|null, crownSize?: [w,h]|null, lightRail?: item|null, lightRailSize?: [w,h]|null, backsplash?: bool}"),
+            .params("{id: \"cb0\", kind?, wall?, offset?, at?, rotation?, level?, width?, depth?, height?, elevation?, fronts?: \"doors\"|\"drawers\"|\"drawerOverDoor\"|\"open\", doors?, drawers?, counter?, doorStyle?, drawerStyle?, pull?, construction?: \"frameless\"|\"framed\", mount?: \"overlay\"|\"inset\", corner?: \"auto\"|\"none\"|\"blind\"|\"diagonal\"|\"lazySusan\", shelves?: n|\"auto\", crown?: item|null, crownSize?: [w,h]|null, lightRail?: item|null, lightRailSize?: [w,h]|null, backsplash?: bool, hinge?: item|null, latch?: item|null, hardwareFinish?: name|null}"),
         CommandSpec::new("cabinet.delete", "Delete Cabinet", run_cabinet_delete).menu(&["Architecture", "Kitchen and Bath", "Delete", "Delete Cabinet"]).params("{id}"),
         CommandSpec::new("fixture", "Fixture", run_fixture)
             .menu(&["Architecture", "Kitchen and Bath", "Fixture"])
             .params(
-                "{kind: \"sink\"|\"lavatory\"|\"toilet\"|\"bathtub\"|\"shower\"|\"range\"|\"refrigerator\"|\"dishwasher\", wall?, offset?, at?, rotation?, level?, width?, depth?, height?, elevation?}",
+                "{kind: \"sink\"|\"lavatory\"|\"toilet\"|\"bathtub\"|\"shower\"|\"range\"|\"refrigerator\"|\"dishwasher\"|\"utility-sink\"|\"laundry-sink\"|\"faucet-bath\"|\"faucet-kitchen\"|\"faucet-bar\"|\"shower-valve\"|\"tub-filler\"|\"water-heater\"|\"water-heater-tankless\"|\"furnace\"|\"air-handler\"|\"heat-pump\"|\"water-softener\"|\"sump-pump\"|\"electrical-panel\", wall?, offset?, at?, rotation?, level?, width?, depth?, height?, elevation?}",
             )
             .interactive(|_| Ok(Box::new(CaseworkM::new(true)))),
         CommandSpec::new("fixture.edit", "Edit Fixture", run_fixture_edit)
             .menu(&["Architecture", "Kitchen and Bath", "Edit Fixture"])
-            .params("{id: \"fx0\", kind?, wall?, offset?, at?, rotation?, level?, width?, depth?, height?, elevation?}"),
+            .params("{id: \"fx0\", kind?: \"sink\"|\"lavatory\"|\"toilet\"|\"bathtub\"|\"shower\"|\"range\"|\"refrigerator\"|\"dishwasher\"|\"utility-sink\"|\"laundry-sink\"|\"faucet-bath\"|\"faucet-kitchen\"|\"faucet-bar\"|\"shower-valve\"|\"tub-filler\"|\"water-heater\"|\"water-heater-tankless\"|\"furnace\"|\"air-handler\"|\"heat-pump\"|\"water-softener\"|\"sump-pump\"|\"electrical-panel\", wall?, offset?, at?, rotation?, level?, width?, depth?, height?, elevation?}"),
         CommandSpec::new("fixture.delete", "Delete Fixture", run_fixture_delete).menu(&["Architecture", "Kitchen and Bath", "Delete", "Delete Fixture"]).params("{id}"),
         CommandSpec::new("fixture.types", "Fixture Types", run_fixture_types).menu(&["Architecture", "Kitchen and Bath", "Fixture Types"]).noundo().params("{}"),
     ]
@@ -287,7 +302,13 @@ fn run_cabinet(session: &mut Session, params: &Value) -> Result<Value> {
         Some(raw) => Some(resolve_pull(CMD, session, raw)?),
         None => None,
     };
-    let pull_symbol = pull_mesh.as_ref().map(|m| m.key.clone());
+    let mut pull_symbol = pull_mesh.as_ref().map(|m| m.key.clone());
+    // The hinge and latch meshes, and the pull again in the hardware finish.
+    let cur = Cabinet { pull: pull_raw.map(String::from), ..Cabinet::default() };
+    let hardware = super::cabinet_opts::hardware::resolve(CMD, session, &opts.hardware, &cur)?;
+    if let Some(p) = hardware.pull_symbol {
+        pull_symbol = p;
+    }
 
     let doc = session.doc()?;
     let c = parse_common(CMD, &doc, params)?;
@@ -344,6 +365,9 @@ fn run_cabinet(session: &mut Session, params: &Value) -> Result<Value> {
 
     let mut d = session.doc_mut()?;
     if let Some(mesh) = pull_mesh {
+        d.arch.symbols.insert(mesh.key.clone(), mesh);
+    }
+    for mesh in hardware.symbols {
         d.arch.symbols.insert(mesh.key.clone(), mesh);
     }
     let mut labels = Vec::new();
@@ -427,9 +451,16 @@ fn run_cabinet_edit(session: &mut Session, params: &Value) -> Result<Value> {
     }
     opts.apply(CMD, &mut cab)?;
     validate_cabinet(&cab).map_err(|e| bad(CMD, e.to_string()))?;
+    let hardware = super::cabinet_opts::hardware::resolve(CMD, session, &opts.hardware, &cab)?;
+    if let Some(p) = hardware.pull_symbol {
+        cab.pull_symbol = p;
+    }
 
     let mut d = session.doc_mut()?;
     if let Some(mesh) = pull_mesh {
+        d.arch.symbols.insert(mesh.key.clone(), mesh);
+    }
+    for mesh in hardware.symbols {
         d.arch.symbols.insert(mesh.key.clone(), mesh);
     }
     d.ensure_layer(cabinet_layer(cab.kind));
@@ -574,7 +605,8 @@ pub(crate) fn inspect_casework(model: &ArchModel, p: &Value, out: &mut Map<Strin
                 json!({
                     "id": fixture_label(f.id), "handle": handle_json(fixture_handle(f.id)), "kind": kind_name_fixture(f.kind),
                     "level": f.level, "at": [f.position.x, f.position.y], "rotation": f.rotation,
-                    "width": f.width, "depth": f.depth, "height": f.height, "elevation": f.elevation, "layer": fixture_layer(f.kind),
+                    "width": f.width, "depth": f.depth, "height": f.height, "elevation": f.elevation,
+                    "layer": f.kind.layer(), "symbol": f.kind.symbol_code(),
                     "room": room_at(model, f.level, f.position).map(room_label),
                 })
             })
@@ -658,7 +690,34 @@ impl Interactive for CaseworkM {
     fn prompt(&self, _s: &Session) -> Prompt {
         if self.kind.is_none() {
             let (msg, kw): (&str, &[&str]) = if self.fixture {
-                ("Fixture kind", &["Sink", "Lavatory", "Toilet", "Bathtub", "Shower", "Range", "Refrigerator", "Dishwasher"])
+                (
+                    "Fixture kind",
+                    &[
+                        "Sink",
+                        "Lavatory",
+                        "Toilet",
+                        "Bathtub",
+                        "Shower",
+                        "Range",
+                        "Refrigerator",
+                        "Dishwasher",
+                        "UtilitySink",
+                        "LaundrySink",
+                        "FaucetBath",
+                        "FaucetKitchen",
+                        "FaucetBar",
+                        "ShowerValve",
+                        "TubFiller",
+                        "WaterHeater",
+                        "WaterHeaterTankless",
+                        "Furnace",
+                        "AirHandler",
+                        "HeatPump",
+                        "WaterSoftener",
+                        "SumpPump",
+                        "ElectricalPanel",
+                    ],
+                )
             } else {
                 ("Cabinet kind", &["Base", "Wall", "Tall"])
             };
@@ -777,6 +836,70 @@ mod tests {
 
     fn symbol_keys(s: &Session) -> Vec<String> {
         s.doc().map(|d| d.arch.symbols.keys().cloned().collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn cabinet_takes_hinge_latch_and_finish() {
+        let dir = crate::temp_dir::TempDir::new("casework-hardware");
+        let mut s = pull_session(&dir);
+        let r = run(
+            &mut s,
+            "cabinet",
+            json!({ "kind": "base", "wall": "w0", "offset": 1.0, "fronts": "doors", "hinge": "hardware:hinge-butt", "latch": "hardware:latch-magnetic", "hardwareFinish": "brass" }),
+        );
+        assert!(r.is_ok(), "{r:?}");
+        let c = cabinets(&s).first().cloned().unwrap_or_default();
+        assert_eq!(
+            (c.hinge.as_deref(), c.latch.as_deref(), c.hardware_finish.as_deref()),
+            (Some("hardware:hinge-butt"), Some("hardware:latch-magnetic"), Some("brass"))
+        );
+        let keys = symbol_keys(&s);
+        assert!(keys.iter().any(|k| k == "hardware:hinge-butt") && keys.iter().any(|k| k == "hardware:latch-magnetic"), "{keys:?}");
+        let v = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
+        let row = &v["cabinets"][0];
+        assert_eq!((row["hinge"].as_str(), row["hardwareFinish"].as_str()), (Some("hardware:hinge-butt"), Some("brass")));
+        assert!(row["hinges"].as_u64() >= Some(2) && row["latches"].as_u64() >= Some(1), "{row}");
+        // Edits clear and replace.
+        assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "hinge": null, "hardwareFinish": null })).is_ok());
+        let c = cabinets(&s).first().cloned().unwrap_or_default();
+        assert_eq!((c.hinge, c.hardware_finish), (None, None));
+        assert_eq!(c.latch.as_deref(), Some("hardware:latch-magnetic"));
+        // Anything else is refused, naming the field.
+        for (field, value) in [
+            ("hinge", json!("hardware:latch-roller")),
+            ("latch", json!("hardware:hinge-butt")),
+            ("hinge", json!("own:bar")),
+            ("hinge", json!("nope")),
+            ("latch", json!(3)),
+            ("hardwareFinish", json!("gold-leaf")),
+            ("hardwareFinish", json!(4)),
+        ] {
+            let msg = run(&mut s, "cabinet.edit", json!({ "id": "cb0", field: value })).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(msg.contains(field), "{field}: {msg}");
+        }
+    }
+
+    #[test]
+    fn hardware_finish_recolours_the_pull() {
+        let dir = crate::temp_dir::TempDir::new("casework-hardware-pull");
+        let mut s = pull_session(&dir);
+        let r = run(&mut s, "cabinet", json!({ "kind": "base", "wall": "w0", "offset": 1.0, "pull": "hardware:pull-bar-128" }));
+        assert!(r.is_ok(), "{r:?}");
+        let colour = |s: &Session| {
+            let d = s.doc().ok();
+            let key = d.as_ref().and_then(|d| d.arch.cabinets.first()).and_then(|c| c.pull_symbol.clone()).unwrap_or_default();
+            d.and_then(|d| d.arch.symbols.get(&key).and_then(|m| m.parts.first().map(|p| p.base_color)))
+        };
+        let before = colour(&s);
+        assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "hardwareFinish": "black" })).is_ok());
+        let after = colour(&s);
+        assert!(before.is_some() && after.is_some());
+        assert_ne!(before, after, "the pull took the finish");
+        // A pull that is not hardware keeps its own mesh.
+        assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "pull": "own:bar" })).is_ok());
+        let own = colour(&s);
+        assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "hardwareFinish": "brass" })).is_ok());
+        assert_eq!(colour(&s), own);
     }
 
     #[test]
@@ -974,11 +1097,39 @@ mod tests {
             assert!((f.width - d.width).abs() < 1e-12 && (f.elevation - d.elevation).abs() < 1e-12);
         }
         let t = run(&mut s, "fixture.types", json!({})).unwrap_or(Value::Null);
-        assert_eq!(t["types"].as_array().map(Vec::len), Some(8));
+        assert_eq!(t["types"].as_array().map(Vec::len), Some(23));
         let r = run(&mut s, "fixture", json!({ "kind": "toilet", "wall": "w0", "offset": 1.0 })).unwrap_or(Value::Null);
-        assert_eq!(r["fixtures"], json!(["fx8"]));
-        assert!(run(&mut s, "fixture.edit", json!({ "id": "fx8", "rotation": 45 })).is_ok());
-        assert!(run(&mut s, "fixture.delete", json!({ "id": "fx8" })).is_ok());
+        assert_eq!(r["fixtures"], json!(["fx23"]));
+        assert!(run(&mut s, "fixture.edit", json!({ "id": "fx23", "rotation": 45 })).is_ok());
+        assert!(run(&mut s, "fixture.delete", json!({ "id": "fx23" })).is_ok());
+    }
+
+    #[test]
+    fn fixture_command_places_every_kind() {
+        let mut s = session();
+        for (name, _) in FIXTURE_KINDS {
+            let r = run(&mut s, "fixture", json!({ "kind": name, "at": [2, 2] }));
+            assert!(r.is_ok(), "{name}: {r:?}");
+        }
+        assert_eq!(fixtures(&s).len(), 23);
+    }
+
+    #[test]
+    fn fixture_inspect_reports_symbol_and_layer() {
+        let mut s = session();
+        let _ = run(&mut s, "fixture", json!({ "kind": "water-heater", "at": [1, 1] }));
+        let _ = run(&mut s, "fixture", json!({ "kind": "electrical-panel", "at": [2, 1] }));
+        let _ = run(&mut s, "fixture", json!({ "kind": "sink", "at": [3, 1] }));
+        let v = run(&mut s, "arch.inspect", json!({ "fixtures": true })).unwrap_or(Value::Null);
+        let f0 = &v["fixtures"][0];
+        assert_eq!(f0["symbol"], "WH", "{v}");
+        assert_eq!(f0["layer"], "M-EQPM", "{v}");
+        let f1 = &v["fixtures"][1];
+        assert_eq!(f1["symbol"], "EP", "{v}");
+        assert_eq!(f1["layer"], "E-POWR-PANL", "{v}");
+        let f2 = &v["fixtures"][2];
+        assert_eq!(f2["symbol"], "SK", "{v}");
+        assert_eq!(f2["layer"], "P-FLOR-FIXT", "{v}");
     }
 
     #[test]

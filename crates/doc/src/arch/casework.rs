@@ -368,7 +368,20 @@ fn is_default_corner_pref(c: &CornerPref) -> bool {
     *c == CornerPref::Auto
 }
 
-/// The kind of plumbing or appliance fixture.
+/// The family a fixture belongs to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FixtureFamily {
+    /// Plumbing fixtures (sinks, toilets, tubs, showers, faucets).
+    #[default]
+    Plumbing,
+    /// Kitchen and laundry appliances.
+    Appliance,
+    /// Mechanical and electrical equipment (HVAC, water heating, panels).
+    Mechanical,
+}
+
+/// The kind of plumbing, appliance or mechanical fixture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FixtureKind {
@@ -381,6 +394,171 @@ pub enum FixtureKind {
     Range,
     Refrigerator,
     Dishwasher,
+    #[serde(rename = "utility-sink")]
+    UtilitySink,
+    #[serde(rename = "laundry-sink")]
+    LaundrySink,
+    #[serde(rename = "faucet-bath")]
+    FaucetBath,
+    #[serde(rename = "faucet-kitchen")]
+    FaucetKitchen,
+    #[serde(rename = "faucet-bar")]
+    FaucetBar,
+    #[serde(rename = "shower-valve")]
+    ShowerValve,
+    #[serde(rename = "tub-filler")]
+    TubFiller,
+    #[serde(rename = "water-heater")]
+    WaterHeater,
+    #[serde(rename = "water-heater-tankless")]
+    WaterHeaterTankless,
+    #[serde(rename = "furnace")]
+    Furnace,
+    #[serde(rename = "air-handler")]
+    AirHandler,
+    #[serde(rename = "heat-pump")]
+    HeatPump,
+    #[serde(rename = "water-softener")]
+    WaterSoftener,
+    #[serde(rename = "sump-pump")]
+    SumpPump,
+    #[serde(rename = "electrical-panel")]
+    ElectricalPanel,
+}
+
+impl FixtureKind {
+    /// All fixture kinds, in canonical order.
+    pub const ALL: [FixtureKind; 23] = [
+        Self::Sink,
+        Self::Lavatory,
+        Self::Toilet,
+        Self::Bathtub,
+        Self::Shower,
+        Self::Range,
+        Self::Refrigerator,
+        Self::Dishwasher,
+        Self::UtilitySink,
+        Self::LaundrySink,
+        Self::FaucetBath,
+        Self::FaucetKitchen,
+        Self::FaucetBar,
+        Self::ShowerValve,
+        Self::TubFiller,
+        Self::WaterHeater,
+        Self::WaterHeaterTankless,
+        Self::Furnace,
+        Self::AirHandler,
+        Self::HeatPump,
+        Self::WaterSoftener,
+        Self::SumpPump,
+        Self::ElectricalPanel,
+    ];
+
+    /// The JSON key for this kind.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Sink => "sink",
+            Self::Lavatory => "lavatory",
+            Self::Toilet => "toilet",
+            Self::Bathtub => "bathtub",
+            Self::Shower => "shower",
+            Self::Range => "range",
+            Self::Refrigerator => "refrigerator",
+            Self::Dishwasher => "dishwasher",
+            Self::UtilitySink => "utility-sink",
+            Self::LaundrySink => "laundry-sink",
+            Self::FaucetBath => "faucet-bath",
+            Self::FaucetKitchen => "faucet-kitchen",
+            Self::FaucetBar => "faucet-bar",
+            Self::ShowerValve => "shower-valve",
+            Self::TubFiller => "tub-filler",
+            Self::WaterHeater => "water-heater",
+            Self::WaterHeaterTankless => "water-heater-tankless",
+            Self::Furnace => "furnace",
+            Self::AirHandler => "air-handler",
+            Self::HeatPump => "heat-pump",
+            Self::WaterSoftener => "water-softener",
+            Self::SumpPump => "sump-pump",
+            Self::ElectricalPanel => "electrical-panel",
+        }
+    }
+
+    /// Parses a fixture kind key (exact lower case).
+    pub fn parse(s: &str) -> Option<FixtureKind> {
+        Self::ALL.iter().copied().find(|k| k.key() == s)
+    }
+
+    /// The family this fixture belongs to.
+    pub fn family(self) -> FixtureFamily {
+        match self {
+            Self::Sink
+            | Self::Lavatory
+            | Self::Toilet
+            | Self::Bathtub
+            | Self::Shower
+            | Self::UtilitySink
+            | Self::LaundrySink
+            | Self::FaucetBath
+            | Self::FaucetKitchen
+            | Self::FaucetBar
+            | Self::ShowerValve
+            | Self::TubFiller => FixtureFamily::Plumbing,
+            Self::Range | Self::Refrigerator | Self::Dishwasher => FixtureFamily::Appliance,
+            Self::WaterHeater
+            | Self::WaterHeaterTankless
+            | Self::Furnace
+            | Self::AirHandler
+            | Self::HeatPump
+            | Self::WaterSoftener
+            | Self::SumpPump
+            | Self::ElectricalPanel => FixtureFamily::Mechanical,
+        }
+    }
+
+    /// The layer name this fixture draws on.
+    pub fn layer(self) -> &'static str {
+        match self {
+            Self::Range | Self::Refrigerator | Self::Dishwasher => "A-FLOR-APPL",
+            Self::ElectricalPanel => "E-POWR-PANL",
+            Self::WaterHeater
+            | Self::WaterHeaterTankless
+            | Self::Furnace
+            | Self::AirHandler
+            | Self::HeatPump
+            | Self::WaterSoftener
+            | Self::SumpPump => "M-EQPM",
+            _ => "P-FLOR-FIXT",
+        }
+    }
+
+    /// The short plan-symbol code for this kind.
+    pub fn symbol_code(self) -> &'static str {
+        match self {
+            Self::Sink => "SK",
+            Self::Lavatory => "LV",
+            Self::Toilet => "WC",
+            Self::Bathtub => "BT",
+            Self::Shower => "SH",
+            Self::Range => "RG",
+            Self::Refrigerator => "RF",
+            Self::Dishwasher => "DW",
+            Self::UtilitySink => "US",
+            Self::LaundrySink => "LS",
+            Self::FaucetBath => "FB",
+            Self::FaucetKitchen => "FK",
+            Self::FaucetBar => "FR",
+            Self::ShowerValve => "SV",
+            Self::TubFiller => "TF",
+            Self::WaterHeater => "WH",
+            Self::WaterHeaterTankless => "TWH",
+            Self::Furnace => "F",
+            Self::AirHandler => "AH",
+            Self::HeatPump => "HP",
+            Self::WaterSoftener => "WS",
+            Self::SumpPump => "SP",
+            Self::ElectricalPanel => "EP",
+        }
+    }
 }
 
 /// A plumbing or appliance fixture.

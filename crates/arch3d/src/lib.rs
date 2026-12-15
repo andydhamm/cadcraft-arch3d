@@ -4147,3 +4147,5 @@ mod tests {
         assert!(wall_span(&model, &wall).is_none(), "spanning wall with top below base must be skipped");
     }
 }
+pub mod fixture_mechanical;
+pub mod fixture_plumbing;
