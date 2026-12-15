@@ -1052,7 +1052,10 @@ fn shot(h: &mut App, step: &Value, name: &str, out: Option<&std::path::Path>, re
     let inspect = control_call(h, "ui.inspect", json!({}));
     let seen = &inspect["reply"];
     let state = control_call(h, "cmdline.state", json!({}));
-    let panel = |v: &Value| pixel_rect(v, ppp, w, ht).map(|r| json!({"rect": r, "digest": format!("{:016x}", fnv1a_rgb(img.as_raw(), w, r))}));
+    let panel = |v: &Value| {
+        pixel_rect(v, ppp, w, ht)
+            .map(|r| json!({"rect": [r[0], r[1], r[2] - r[0], r[3] - r[1]], "digest": format!("{:016x}", fnv1a_rgb(img.as_raw(), w, r))}))
+    };
     Ok(json!({
         "width": img.width(),
         "height": img.height(),
@@ -1395,6 +1398,52 @@ mod tests {
         click(&mut h, &json!({"click": [400.0, 300.0]})).expect("click");
         assert!(prepare_shot(&mut h, false, true).is_some(), "keepPointer leaves the pointer where it is");
         assert!(prepare_shot(&mut h, false, false).is_none(), "the pointer is gone before the picture");
+    }
+
+    #[test]
+    fn shot_panel_rects_are_x_y_w_h() {
+        let mut h = build(None, Launch::Drawing, true, [1600.0, 900.0], None);
+        let out = std::env::temp_dir().join("cadcraft-shot-test");
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&out).expect("test output dir");
+
+        let step = json!({"shot": "test.png"});
+        let result = shot(&mut h, &step, "test.png", Some(&out), true, false).expect("shot");
+
+        let width = result["width"].as_u64().expect("width") as f64;
+        let height = result["height"].as_u64().expect("height") as f64;
+
+        for name in ["canvas", "view3d"] {
+            let panel = &result["panels"][name];
+            let rect = panel["rect"].as_array().expect("panel rect is an array");
+            assert_eq!(rect.len(), 4, "{name} rect has 4 numbers");
+            let x = rect[0].as_f64().expect("x");
+            let y = rect[1].as_f64().expect("y");
+            let w = rect[2].as_f64().expect("w");
+            let hh = rect[3].as_f64().expect("h");
+            assert!(x >= 0.0 && y >= 0.0, "{name}: non-negative origin");
+            assert!(w > 0.0 && hh > 0.0, "{name}: positive size");
+            assert!(x + w <= width, "{name}: x + w <= width");
+            assert!(y + hh <= height, "{name}: y + h <= height");
+            let digest = panel["digest"].as_str().expect("digest");
+            assert_eq!(digest.len(), 16, "{name}: digest is 16 hex chars");
+        }
+
+        // Canvas rect matches ui.inspect's canvasRect converted to pixels (within rounding)
+        let inspect = control_call(&mut h, "ui.inspect", json!({}));
+        let canvas_rect = &inspect["reply"]["canvasRect"];
+        let ppp = h.ctx.pixels_per_point();
+        let n = |i: usize| canvas_rect.get(i).and_then(Value::as_f64).map(|x| x as f32 * ppp);
+        let (cx, cy, cw, ch) = (n(0).unwrap(), n(1).unwrap(), n(2).unwrap(), n(3).unwrap());
+        let shot_canvas = &result["panels"]["canvas"]["rect"];
+        let sx = shot_canvas[0].as_f64().unwrap();
+        let sy = shot_canvas[1].as_f64().unwrap();
+        let sw = shot_canvas[2].as_f64().unwrap();
+        let sh = shot_canvas[3].as_f64().unwrap();
+        assert!((sx - cx as f64).abs() < 3.0, "canvas x matches (shot={sx}, inspect={cx})");
+        assert!((sy - cy as f64).abs() < 3.0, "canvas y matches (shot={sy}, inspect={cy})");
+        assert!((sw - cw as f64).abs() < 3.0, "canvas w matches (shot={sw}, inspect={cw})");
+        assert!((sh - ch as f64).abs() < 3.0, "canvas h matches (shot={sh}, inspect={ch})");
     }
 
     /// The number of user items a `library {}` step answered, or the failure.
