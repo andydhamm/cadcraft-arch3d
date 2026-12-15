@@ -886,19 +886,19 @@ mod tests {
         assert!(s.running.is_some());
         assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
     }
-}
 
-/// Push the auto deck railing along (10,2)-(14,2) used by several refusal tests.
-fn d_arch_push_auto_railing(s: &mut Session) {
-    let d = s.doc_mut().unwrap();
-    let deck_id = d.arch.rooms.iter().find(|r| r.room_type == RoomType::Deck).unwrap().id;
-    d.arch.push_railing(Railing {
-        id: ArchId(0),
-        path: vec![Vec2::new(10.0, 2.0), Vec2::new(14.0, 2.0)],
-        level: 0,
-        host: RailingHost::Deck,
-        follows: Some(deck_id),
-        auto: true,
-        ..Railing::default()
-    });
+    /// Push the auto deck railing along (10,2)-(14,2) used by several refusal tests.
+    fn d_arch_push_auto_railing(s: &mut Session) {
+        let d = s.doc_mut().unwrap();
+        let deck_id = d.arch.rooms.iter().find(|r| r.room_type == RoomType::Deck).unwrap().id;
+        d.arch.push_railing(Railing {
+            id: ArchId(0),
+            path: vec![Vec2::new(10.0, 2.0), Vec2::new(14.0, 2.0)],
+            level: 0,
+            host: RailingHost::Deck,
+            follows: Some(deck_id),
+            auto: true,
+            ..Railing::default()
+        });
+    }
 }
