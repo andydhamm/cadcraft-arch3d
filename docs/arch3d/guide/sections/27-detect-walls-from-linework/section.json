@@ -21,6 +21,7 @@
     {"run": "line", "params": {"points": [[14.8, 0.8], [14.8, 4.4]]}, "setup": true},
     {"run": "line", "params": {"points": [[14.8, 4.4], [9.2, 4.4]]}, "setup": true},
     {"run": "line", "params": {"points": [[9.2, 4.4], [9.2, 0.8]]}, "setup": true},
+    {"see": "w0", "in": "plan"},
     {"shot": "linework", "caption": "The room outline is only lines: two faces 0.2 apart, with a gap for the door."},
     {"label": "Detect from Linework", "say": "In the Walls group of the tool set, click **Detect from Linework** to try the detector on the plain lines."},
     {"inspect": true},
