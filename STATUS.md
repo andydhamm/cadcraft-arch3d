@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-15 19:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-15 19:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 41 of 42 segments merged · 12 of 13 acceptance checks**
 
@@ -39,8 +39,8 @@ Updated 2026-12-15 19:30 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 12 / 13 | 62.1 h so far · expected done Dec 15 21:21–Dec 17 05:57 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 55.1 h so far · expected done Dec 16 00:54–Dec 16 19:37 UTC |
+| 29 | Every picture shows its subject | building | 12 / 13 | 62.3 h so far · expected done Dec 15 21:36–Dec 17 06:12 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 55.4 h so far · expected done Dec 16 01:09–Dec 16 19:53 UTC |
 
 ## Phase 29 segments
 
@@ -75,16 +75,16 @@ Updated 2026-12-15 19:30 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| bonsai-ws5 | bonsai2-27b | gate | 367 |
+| bonsai-ws5 | bonsai2-27b | agent | 369 |
 | claude-sonnet-a | sonnet | idle | 274 |
 | claude-sonnet-b | sonnet | idle | 286 |
 | claude-sonnet-c | sonnet | idle | 190 |
 | claude-sonnet-d | sonnet | idle | 220 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1932 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1932 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | gate | 187 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 219 |
-| qwen4-ws1 | qwen4 | gate | 179 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1614 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1037 |
+| qwen4-ws1 | qwen4 | agent | 183 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1615 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1038 |
