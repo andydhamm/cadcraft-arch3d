@@ -30,9 +30,33 @@ fn push_cylinder(m: &mut Mesh, center: Vec3, height: f64, radius: f64, segments:
     m.push_prism(&ring, z_min, z_max);
 }
 
-/// Mesh for a mechanical or electrical fixture. Returns `None` for kinds not implemented here.
+/// A detail's size, never larger than the extent it has to stay inside. Without this a pipe or
+/// a collar sized for a furnace grows past a unit narrower than it and the solid leaves the
+/// fixture's box, which the spec pins to within 2 mm on each axis.
+fn cap(size: f64, limit: f64) -> f64 {
+    size.min(limit.max(0.0))
+}
+
+/// Whether every number a mesh is built from is finite. A fixture can carry a non-finite
+/// number until the command layer refuses it, and the ring maths would spread it into every
+/// vertex.
+fn finite_fixture(f: &Fixture) -> bool {
+    f.position.is_finite() && f.rotation.is_finite() && f.width.is_finite() && f.depth.is_finite() && f.height.is_finite() && f.elevation.is_finite()
+}
+
+/// Mesh for a mechanical or electrical fixture. Returns `None` for kinds not implemented here,
+/// for a fixture whose numbers are not finite, for one whose box has no width or height (a
+/// degenerate prism is not a solid), and for one whose box is too large for the arithmetic to
+/// stay finite.
 pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
     let _ = model;
+    if !finite_fixture(f) {
+        return None;
+    }
+    // A zero or negative extent makes a degenerate prism, not a solid.
+    if f.width <= cadcraft_geom::EPS || f.height <= cadcraft_geom::EPS {
+        return None;
+    }
     let material = match f.kind {
         FixtureKind::WaterHeater => "fixture-water-heater",
         FixtureKind::WaterHeaterTankless => "fixture-water-heater-tankless",
@@ -56,47 +80,56 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
             // Upright cylinder, diameter = width, height = h
             let r = w / 2.0;
             push_cylinder(&mut m, Vec3::new(0.0, 0.0, z), h, r, 24);
-            // Two pipe stubs on top inside the box
-            let pipe_r = 0.02;
-            let pipe_h = 0.1;
+            // Two pipe stubs on top inside the box. Their radius is capped at half the tank's
+            // own and their height at the tank's, so no stub widens the plan box or lifts past
+            // the top face.
+            let pipe_r = cap(0.02, r * 0.5);
+            let pipe_h = cap(0.1, h);
             let pipe_y = r * 0.5;
             // Start at z + h - pipe_h to be inside
             push_cylinder(&mut m, Vec3::new(0.0, pipe_y, z + h - pipe_h), pipe_h, pipe_r, 8);
             push_cylinder(&mut m, Vec3::new(0.0, -pipe_y, z + h - pipe_h), pipe_h, pipe_r, 8);
         }
         FixtureKind::WaterHeaterTankless => {
+            // The stubs hang below the fixture's elevation, so the box starts one stub length
+            // below it: the whole solid is the fixture's own height and the stubs still hang
+            // below z, as the spec asks.
+            let stub_h = cap(0.1, h);
+            let z0 = z - stub_h;
             // Wall box
-            push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
-            // Two pipe stubs below the box (hanging down from the bottom face)
-            let pipe_r = 0.02;
-            let pipe_h = 0.1;
+            push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z0), Vec3::new(w, d, h));
+            // Two pipe stubs below the box, inside it (hanging down from the bottom face)
             let pipe_x = w * 0.25;
-            // Start at z - pipe_h so they extend below z, satisfying the test expectation
-            push_cylinder(&mut m, Vec3::new(-pipe_x, 0.0, z - pipe_h), pipe_h, pipe_r, 8);
-            push_cylinder(&mut m, Vec3::new(pipe_x, 0.0, z - pipe_h), pipe_h, pipe_r, 8);
+            let pipe_r = cap(0.02, pipe_x);
+            push_cylinder(&mut m, Vec3::new(-pipe_x, 0.0, z0), stub_h, pipe_r, 8);
+            push_cylinder(&mut m, Vec3::new(pipe_x, 0.0, z0), stub_h, pipe_r, 8);
         }
         FixtureKind::Furnace | FixtureKind::AirHandler => {
             // Cabinet box
             push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
-            // Recessed front panel (slab 5mm inside front face to stay within bounds)
+            // Recessed front panel: a proud door slab, inset and thickness capped so a narrow or
+            // shallow unit still keeps the cabinet inside its box.
             let front_z = z + h * 0.1;
             let front_h = h * 0.8;
-            let front_y = d / 2.0 - 0.005;
-            push_box(&mut m, Vec3::new(-w / 2.0 + 0.02, front_y, front_z), Vec3::new(w - 0.04, 0.005, front_h));
+            let proud = cap(0.005, d / 2.0);
+            let inset = cap(0.02, w / 4.0);
+            let front_y = d / 2.0 - proud;
+            push_box(&mut m, Vec3::new(-w / 2.0 + inset, front_y, front_z), Vec3::new(w - inset * 2.0, proud, front_h));
             // Flue/duct collar on top inside the box
-            let collar_r = 0.05;
-            let collar_h = 0.1;
+            let collar_r = cap(0.05, (w / 2.0).min(d / 2.0));
+            let collar_h = cap(0.1, h);
             push_cylinder(&mut m, Vec3::new(0.0, 0.0, z + h - collar_h), collar_h, collar_r, 12);
         }
         FixtureKind::HeatPump => {
             // Box
             push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
-            // Fan ring on top (16-gon) inside the box
-            let fan_r = w * 0.3;
-            let fan_h = 0.05;
+            // Fan ring on top (16-gon) inside the box: capped by the smaller plan extent, so a
+            // wide, shallow unit's fan cannot leach past its front or back face.
+            let fan_r = cap(w * 0.3, (w / 2.0).min(d / 2.0));
+            let fan_h = cap(0.05, h);
             push_cylinder(&mut m, Vec3::new(0.0, 0.0, z + h - fan_h), fan_h, fan_r, 16);
             // Four corner posts
-            let post_r = 0.02;
+            let post_r = cap(0.02, (w / 2.0).min(d / 2.0) / 2.0);
             let post_h = h;
             let px = w / 2.0 - post_r;
             let py = d / 2.0 - post_r;
@@ -119,26 +152,34 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
             push_box(&mut m, Vec3::new(box_x - box_w / 2.0, -box_d / 2.0, z), Vec3::new(box_w, box_d, box_h));
         }
         FixtureKind::SumpPump => {
-            // 16-gon lid disc of the box's size, 0.15 high
+            // 16-gon lid disc of the box's size, 0.15 high but never taller than the box
             let r = w / 2.0;
-            let lid_h = 0.15;
+            let lid_h = cap(0.15, h);
             push_cylinder(&mut m, Vec3::new(0.0, 0.0, z), lid_h, r, 16);
-            // Pipe stub inside
-            let pipe_r = 0.03;
-            let pipe_h = 0.2;
+            // Pipe stub inside the lid
+            let pipe_r = cap(0.03, r);
+            let pipe_h = cap(0.2, lid_h);
             push_cylinder(&mut m, Vec3::new(0.0, 0.0, z + lid_h - pipe_h), pipe_h, pipe_r, 8);
         }
         FixtureKind::ElectricalPanel => {
             // Shallow box
             push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
-            // Door slab 3mm inside front face to stay within bounds
-            let door_y = d / 2.0 - 0.003;
-            push_box(&mut m, Vec3::new(-w / 2.0 + 0.01, door_y, z + 0.01), Vec3::new(w - 0.02, 0.003, h - 0.02));
+            // Door slab 3mm proud, its inset capped so a small panel keeps its door inside the
+            // box on every axis
+            let proud = cap(0.003, d / 2.0);
+            let inset = cap(0.01, (w / 2.0).min(h / 2.0) / 2.0);
+            let door_y = d / 2.0 - proud;
+            push_box(&mut m, Vec3::new(-w / 2.0 + inset, door_y, z + inset), Vec3::new(w - inset * 2.0, proud, h - inset * 2.0));
         }
         _ => return None,
     }
 
     if m.positions.is_empty() {
+        return None;
+    }
+    // A box whose sums overflow would spread `inf` through every vertex; such a fixture is
+    // refused rather than drawn.
+    if !m.positions.iter().all(|v| v[0].is_finite() && v[1].is_finite() && v[2].is_finite()) {
         return None;
     }
 
@@ -275,6 +316,158 @@ mod tests {
         // Basic check: no NaN, finite vertices
         for v in &m.positions {
             assert!(v[0].is_finite() && v[1].is_finite() && v[2].is_finite());
+        }
+    }
+
+    /// Every mechanical kind this module meshes.
+    const ALL_KINDS: [FixtureKind; 8] = [
+        FixtureKind::WaterHeater,
+        FixtureKind::WaterHeaterTankless,
+        FixtureKind::Furnace,
+        FixtureKind::AirHandler,
+        FixtureKind::HeatPump,
+        FixtureKind::WaterSoftener,
+        FixtureKind::SumpPump,
+        FixtureKind::ElectricalPanel,
+    ];
+
+    /// The mesh's bounding box, as `(min, max)` per axis.
+    fn bounds(m: &Mesh) -> ([f64; 3], [f64; 3]) {
+        let mut min = [f64::MAX; 3];
+        let mut max = [f64::MIN; 3];
+        for v in &m.positions {
+            for a in 0..3 {
+                min[a] = min[a].min(v[a]);
+                max[a] = max[a].max(v[a]);
+            }
+        }
+        (min, max)
+    }
+
+    /// A fixture can carry a non-finite number until the command layer refuses it: the mesh
+    /// refuses too, rather than spreading it into every vertex of a ring.
+    #[test]
+    fn non_finite_numbers_are_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let mut cases = vec![
+                make_fixture(kind, f64::NAN, 0.5, 1.0, 0.0),
+                make_fixture(kind, 0.5, f64::NAN, 1.0, 0.0),
+                make_fixture(kind, 0.5, 0.5, f64::NAN, 0.0),
+                make_fixture(kind, 0.5, 0.5, 1.0, f64::NAN),
+            ];
+            let mut positioned = make_fixture(kind, 0.5, 0.5, 1.0, 0.0);
+            positioned.position = Vec2::new(f64::NAN, 0.0);
+            cases.push(positioned);
+            let mut rotated = make_fixture(kind, 0.5, 0.5, 1.0, 0.0);
+            rotated.rotation = f64::INFINITY;
+            cases.push(rotated);
+            for f in &cases {
+                assert!(mesh(&model, f).is_none(), "{kind:?} built a mesh from a fixture it cannot place");
+            }
+        }
+    }
+
+    /// A zero or negative extent makes a degenerate prism, not a solid: the mesh refuses it
+    /// instead of pushing a flattened ring.
+    #[test]
+    fn degenerate_extents_are_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            for (w, d, h) in [(0.0, 0.5, 1.0), (0.5, 0.5, 0.0), (-0.5, 0.5, 1.0), (0.5, 0.5, -1.0), (0.0, 0.0, 0.0)] {
+                let f = make_fixture(kind, w, d, h, 0.0);
+                assert!(mesh(&model, &f).is_none(), "{kind:?} at {w} x {d} x {h}");
+            }
+        }
+    }
+
+    /// A box whose sums overflow must never put `inf` in a vertex: the mesh either refuses or
+    /// keeps every number finite.
+    #[test]
+    fn huge_numbers_never_reach_the_vertices() {
+        let model = ArchModel::default();
+        let big = 1.0e308;
+        for kind in ALL_KINDS {
+            let f = make_fixture(kind, big, big, big, big);
+            if let Some(m) = mesh(&model, &f) {
+                assert!(!m.positions.is_empty(), "{kind:?}");
+                for v in &m.positions {
+                    assert!(v[0].is_finite() && v[1].is_finite() && v[2].is_finite(), "{kind:?}");
+                }
+            }
+        }
+        // The upright tank's whole body lies above the overflow, so it builds nothing at all.
+        let f = make_fixture(FixtureKind::WaterHeater, big, big, big, big);
+        assert!(mesh(&model, &f).is_none(), "the water heater overflowed into a mesh");
+    }
+
+    /// The details are sized for a full-size unit. On a narrow, shallow or very short one their
+    /// caps must keep the whole solid inside the fixture's own box, on every axis.
+    #[test]
+    fn details_stay_inside_the_box_at_odd_sizes() {
+        let model = ArchModel::default();
+        let sizes = [(0.60, 0.15, 1.80), (0.12, 0.08, 0.30), (0.25, 0.25, 0.04), (1.20, 1.20, 0.20)];
+        for kind in ALL_KINDS {
+            for (w, d, h) in sizes {
+                let f = make_fixture(kind, w, d, h, 0.0);
+                if let Some(m) = mesh(&model, &f) {
+                    let (min, max) = bounds(&m);
+                    let tol = 1.0e-6;
+                    assert!(max[0] - min[0] <= w + tol, "{kind:?} at {w} x {d} x {h} is wider than its box");
+                    assert!(max[1] - min[1] <= d + tol, "{kind:?} at {w} x {d} x {h} is deeper than its box");
+                    assert!(max[2] - min[2] <= h + tol, "{kind:?} at {w} x {d} x {h} is taller than its box");
+                    assert!(min[0] >= -w / 2.0 - tol && max[0] <= w / 2.0 + tol, "{kind:?} at {w} x {d} x {h}");
+                    assert!(min[1] >= -d / 2.0 - tol && max[1] <= d / 2.0 + tol, "{kind:?} at {w} x {d} x {h}");
+                    assert!(min[2] >= -tol && max[2] <= h + tol, "{kind:?} at {w} x {d} x {h}");
+                } else {
+                    assert!(false, "{kind:?} built nothing at {w} x {d} x {h}");
+                }
+            }
+        }
+    }
+
+    /// The mesh is built in the fixture's local box and the builder applies the transform, so
+    /// the position and rotation never enter the vertices.
+    #[test]
+    fn the_mesh_is_built_in_the_fixture_local_box() {
+        let model = ArchModel::default();
+        let a = mesh(&model, &make_fixture(FixtureKind::Furnace, 0.6, 0.5, 1.6, 0.9));
+        let mut moved = make_fixture(FixtureKind::Furnace, 0.6, 0.5, 1.6, 0.9);
+        moved.position = Vec2::new(12.5, -3.25);
+        moved.rotation = 1.75;
+        let b = mesh(&model, &moved);
+        let (Some(a), Some(b)) = (a, b) else {
+            assert!(false, "a furnace builds no mesh");
+            return;
+        };
+        assert_eq!(a.positions.len(), b.positions.len());
+        for (x, y) in a.positions.iter().zip(&b.positions) {
+            assert!((x[0] - y[0]).abs() <= 1.0e-12, "x moved with the fixture");
+            assert!((x[1] - y[1]).abs() <= 1.0e-12, "y moved with the fixture");
+            assert!((x[2] - y[2]).abs() <= 1.0e-12, "z moved with the fixture");
+        }
+    }
+
+    /// The spec lists the six kinds that carry more than the 24 vertices of a plain 24-gon
+    /// prism; their details make them longer.
+    #[test]
+    fn the_detailed_kinds_carry_more_than_24_vertices() {
+        let model = ArchModel::default();
+        let kinds = [
+            FixtureKind::WaterHeater,
+            FixtureKind::WaterHeaterTankless,
+            FixtureKind::Furnace,
+            FixtureKind::AirHandler,
+            FixtureKind::HeatPump,
+            FixtureKind::WaterSoftener,
+        ];
+        for kind in kinds {
+            let f = make_fixture(kind, 0.6, 0.45, 1.5, 0.0);
+            if let Some(m) = mesh(&model, &f) {
+                assert!(m.positions.len() > 24, "{kind:?} carries {}", m.positions.len());
+            } else {
+                assert!(false, "{kind:?} built nothing");
+            }
         }
     }
 }
