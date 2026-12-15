@@ -1424,6 +1424,24 @@ mod tests {
         assert!(hardware_of(&s).is_none(), "the undo step takes the set back off the door");
     }
 
+    /// The Deadbolt keyword toggles the deadbolt of the set the door would carry, starting from the
+    /// defaults on a plain door: one answer, one `opening.edit`, and the tool back at its main
+    /// prompt.
+    #[test]
+    fn the_deadbolt_keyword_starts_from_the_defaults_on_a_plain_door() {
+        let mut s = with_door();
+        assert!(hardware_of(&s).is_none(), "a plain door carries no set");
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.cmdline("Hardware").unwrap();
+        s.cmdline("Deadbolt").unwrap();
+        let h = hardware_of(&s).expect("the toggle puts a set on the door");
+        assert!((h.handle, h.function, h.hinges, h.finish.as_str()) == (DoorHandle::Lever, DoorFunction::Passage, 3, "satin-nickel"));
+        assert!(h.deadbolt, "the toggle turns the deadbolt on");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
+        assert_eq!(s.undo().expect("undo"), Some("Edit Opening".to_string()));
+    }
+
     #[test]
     fn opening_edit_sets_and_clears_hardware() {
         let mut s = with_door();

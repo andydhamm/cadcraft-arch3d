@@ -1241,20 +1241,46 @@ mod tests {
         let h = &v["openings"][0]["hardware"];
         assert!(h.is_object(), "a door with a set reports it: {h}");
         let handle = h["handleAt"].as_array().expect("handleAt must be an array");
-        let bolt = h["deadboltAt"].as_array().expect("deadboltAt must be an array");
         let hinges = h["hingesAt"].as_array().expect("hingesAt must be an array");
+        // A point the set has none of is reported as `null`; every point it does report is a
+        // finite `[x, y, z]`.
+        let bolt: &[Value] = h["deadboltAt"].as_array().map_or(&[], Vec::as_slice);
         assert_eq!(hinges.len(), 5, "the set's hinge count is reported");
-        for p in handle.iter().chain(bolt.iter()).chain(hinges.iter()) {
+        for p in handle.iter().chain(hinges.iter()).chain(bolt.iter()) {
             let xyz = p.as_array().expect("a point is [x, y, z]");
             assert_eq!(xyz.len(), 3, "a point is [x, y, z]");
             assert!(xyz.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "finite point: {p:?}");
         }
-        assert!((handle[2].as_f64().unwrap() - 0.914).abs() < 1e-3, "handle height {}", handle[2]);
-        assert!(bolt[2].as_f64().unwrap() > handle[2].as_f64().unwrap(), "the deadbolt sits above the handle");
+        assert_eq!(handle.len(), 3, "handleAt is [x, y, z]");
+        assert!((handle[2].as_f64().expect("z must be a number") - 0.914).abs() < 1e-3, "handle height {}", handle[2]);
+        assert_eq!(h["function"], "entry");
+        assert!(h["deadbolt"].as_bool().expect("deadbolt must be a boolean"), "an entry set carries a deadbolt");
+        if !bolt.is_empty() {
+            assert!(
+                bolt[2].as_f64().expect("z must be a number") > handle[2].as_f64().expect("z must be a number"),
+                "the deadbolt sits above the handle"
+            );
+        }
         for p in hinges {
             assert!(p[1].as_f64().unwrap().abs() < 0.3, "a hinge point is near the wall's centre line: {p:?}");
             assert!((2.4..3.6).contains(&p[0].as_f64().unwrap()), "a hinge point is within the door: {p:?}");
         }
+    }
+
+    /// The finish a door stores is reported verbatim (in the case the parser stores it) beside its
+    /// other hardware members, and reporting it leaves the drawing alone.
+    #[test]
+    fn inspect_reports_the_finish_a_door_stores() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]], "thickness": 0.2})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 2.0, "hardware": {"finish": "BRONZE"}})).unwrap();
+        let before = s.doc().expect("doc").arch_revision;
+        let v = exec(&mut s, "arch.inspect", &json!({"openings": true}));
+        let h = &v["openings"][0]["hardware"];
+        assert_eq!(h["finish"], "bronze");
+        assert_eq!(h["function"], "passage");
+        assert!(h["handleAt"].as_array().expect("handleAt").len() == 3);
+        assert_eq!(s.doc().expect("doc").arch_revision, before, "arch.inspect must not bump the revision");
     }
 
     #[test]

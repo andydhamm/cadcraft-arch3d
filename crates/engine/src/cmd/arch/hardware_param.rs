@@ -302,6 +302,21 @@ mod tests {
         assert!(format!("{e}").contains("finish"), "{e}");
     }
 
+    /// A hinge count written as a JSON number that is a whole number survives the round trip, and
+    /// one with a fraction is refused with a sentence naming the field: never clamped, never
+    /// truncated (decision 12).
+    #[test]
+    fn hinges_read_a_whole_float_and_refuse_a_fraction() {
+        for n in [2.0f64, 3.0, 4.0, 5.0] {
+            let hw = from_object("hardware", &obj(json!({"hinges": n}))).expect(&format!("{n}"));
+            assert_eq!(hw.hinges, n as u8, "hinges {n}");
+        }
+        for n in [2.5f64, 3.1, 4.999] {
+            let e = from_object("hardware", &obj(json!({"hinges": n}))).expect_err(&format!("{n}"));
+            assert!(format!("{e}").contains("hinges"), "{n}: {e}");
+        }
+    }
+
     /// `hardware_json` and the parser agree on every finish: a set written out can be given straight
     /// back to `door` or `opening.edit`, so the JSON a door stores is always parseable (a round trip
     /// the fixed finishes could break once a new one joins the list).
