@@ -54,6 +54,22 @@ pub fn specs() -> Vec<CommandSpec> {
     v
 }
 
+/// The `hardware` of an opening row: `null`, or the set with the points of its handle, deadbolt and
+/// hinges ([x, y, z], from the wall's floor elevation).
+fn door_hardware_json(model: &cadcraft_doc::arch::ArchModel, o: &cadcraft_doc::Opening) -> Value {
+    let Some(h) = &o.hardware else { return Value::Null };
+    let mut row = super::hardware_param::hardware_json(h);
+    let layout = model.wall(o.host).and_then(|w| cadcraft_arch::door_hardware::layout(w, o, w.bottom_z(&model.levels)));
+    let pt = |p: &cadcraft_geom::Vec3| json!([p.x, p.y, p.z]);
+    if let Some(obj) = row.as_object_mut() {
+        obj.insert("handleAt".to_string(), layout.as_ref().and_then(|l| l.handle_at.as_ref()).map_or(Value::Null, pt));
+        obj.insert("deadboltAt".to_string(), layout.as_ref().and_then(|l| l.deadbolt_at.as_ref()).map_or(Value::Null, pt));
+        let hinges: Vec<Value> = layout.iter().flat_map(|l| l.hinges_at.iter()).map(pt).collect();
+        obj.insert("hingesAt".to_string(), Value::Array(hinges));
+    }
+    row
+}
+
 /// Map an [`OpeningKind`] to its plain plan label. Garage doors report as `door` in
 /// plan; their identity is the `style` field (`garage`), not the kind.
 fn kind_label(k: OpeningKind) -> &'static str {
@@ -304,6 +320,7 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
             obj.insert("hinge".to_string(), json!(o.hinge));
             obj.insert("swing".to_string(), json!(o.swing));
             obj.insert("layer".to_string(), json!(o.layer));
+            obj.insert("hardware".to_string(), door_hardware_json(&d.arch, o));
 
             if symbols_flag {
                 if let Some(sym) = opening_symbol(&d.arch, o) {
@@ -521,6 +538,7 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     super::plan_inspect::inspect_plan_views(&d.arch, p, &mut out);
     super::plan_inspect::inspect_plan(&d.arch, p, &mut out)?;
     super::niche::inspect_niche_rows(&d.arch, &mut out);
+    super::materials_inspect::inspect_materials(&d.arch, p, &mut out);
 
     Ok(Value::Object(out))
 }
@@ -1209,6 +1227,26 @@ mod tests {
         if let Some(h) = plain["walls"][0]["handle"].as_str() {
             assert_eq!(h, "a0000000");
         }
+    }
+
+    #[test]
+    fn inspect_reports_hardware_points() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
+        s.execute("door", &json!({"wall": "w0", "offset": 3.0})).expect("plain door");
+        s.execute("door", &json!({"wall": "w0", "offset": 6.0, "hardware": {"function": "entry"}})).expect("door");
+        let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        assert!(v["openings"][0]["hardware"].is_null());
+        let h = &v["openings"][1]["hardware"];
+        assert_eq!(
+            (h["handle"].as_str(), h["function"].as_str(), h["deadbolt"].as_bool(), h["hinges"].as_u64()),
+            (Some("lever"), Some("entry"), Some(true), Some(3))
+        );
+        assert_eq!(h["finish"], "satin-nickel");
+        let (handle, bolt) = (h["handleAt"].as_array().unwrap(), h["deadboltAt"].as_array().unwrap());
+        assert_eq!(handle.len(), 3);
+        assert!(bolt[2].as_f64().unwrap() > handle[2].as_f64().unwrap(), "the deadbolt sits above the handle");
+        assert_eq!(h["hingesAt"].as_array().unwrap().len(), 3);
     }
 
     #[test]

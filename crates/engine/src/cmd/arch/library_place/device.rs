@@ -1,11 +1,211 @@
-//! Placing a device item (not available yet: every item falls through).
+//! Placing a device item by the nearest wall face, reusing the `outlet`/`switch` command.
 
-use cadcraft_arch::library::ItemRecord;
-use serde_json::Value;
+use cadcraft_arch::library::settings::DeviceSettings;
+use cadcraft_arch::library::{ItemKind, ItemRecord};
+use cadcraft_doc::arch::{ElectricalKind, WallSide, wall_label};
+use cadcraft_geom::Vec2;
+use serde_json::{Map, Value, json};
 
-use crate::{Result, Session};
+use crate::cmd::{bad, find_command};
+use crate::{EngineError, Result, Session};
+
+const REACH: f64 = 0.3;
+
+fn parse_kind(item: &ItemRecord) -> Option<ElectricalKind> {
+    let id = item.id.strip_prefix("device:")?;
+    ElectricalKind::parse(id)
+}
+
+fn level_for(s: &Session, p: &Value) -> Result<u32> {
+    let doc = s.doc()?;
+    let Some(v) = p.get("level") else {
+        return Ok(doc.arch.plan_level.or_else(|| doc.arch.levels.first().map(|l| l.index)).unwrap_or(0));
+    };
+    if let Some(n) = v.as_u64() {
+        let level = n as u32;
+        if doc.arch.level(level).is_some() || (doc.arch.levels.is_empty() && level == 0) {
+            return Ok(level);
+        }
+    }
+    if let Some(s) = v.as_str().map(str::trim).filter(|t| !t.is_empty()) {
+        if let Some(level) = doc.arch.levels.iter().find(|l| l.name == s).map(|l| l.index) {
+            return Ok(level);
+        }
+        if let Ok(level) = s.parse::<u32>() {
+            if doc.arch.level(level).is_some() || (doc.arch.levels.is_empty() && level == 0) {
+                return Ok(level);
+            }
+        }
+    }
+    Err(bad("library.place", format!("unknown level `{}`", v)))
+}
+
+fn point_at(p: &Value) -> Result<Vec2> {
+    let arr = p.as_array().filter(|a| a.len() == 2).ok_or_else(|| bad("library.place", "`at` must be [x, y]"))?;
+    let x = arr[0].as_f64().filter(|x| x.is_finite()).ok_or_else(|| bad("library.place", "`at[0]` must be a finite number"))?;
+    let y = arr[1].as_f64().filter(|y| y.is_finite()).ok_or_else(|| bad("library.place", "`at[1]` must be a finite number"))?;
+    Ok(Vec2::new(x, y))
+}
+
+fn wall_hit(doc: &cadcraft_doc::Drawing, point: Vec2, level: u32) -> Option<(cadcraft_doc::ArchId, WallSide, f64)> {
+    let level_def = doc.arch.level(level)?;
+    let mut best: Option<(f64, cadcraft_doc::ArchId, WallSide, f64)> = None;
+    for wall in &doc.arch.walls {
+        if !wall.spans_level(level_def, &doc.arch.levels) {
+            continue;
+        }
+        let dir = wall.end - wall.start;
+        let len = dir.len();
+        if !(len.is_finite() && len > 1e-9) {
+            continue;
+        }
+        let dir = dir * (1.0 / len);
+        let offset = (point - wall.start).dot(dir);
+        let across = (point - wall.start).dot(dir.perp());
+        let dist = across.abs();
+        if !(0.0..=len).contains(&offset) || !dist.is_finite() || dist > wall.thickness / 2.0 + REACH {
+            continue;
+        }
+        let side = if across >= 0.0 { WallSide::Left } else { WallSide::Right };
+        if best.as_ref().is_none_or(|(best_dist, _, _, _)| dist < *best_dist) {
+            best = Some((dist, wall.id, side, offset));
+        }
+    }
+    best.map(|(_, wall, side, offset)| (wall, side, offset))
+}
+
+fn via(s: &mut Session, id: &'static str, params: Value) -> Result<Value> {
+    let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
+    let before = s.state()?.doc.clone();
+    match (spec.run)(s, &params) {
+        Ok(reply) => {
+            let mut out = Map::new();
+            out.insert("via".to_string(), json!(id));
+            match reply {
+                Value::Object(r) => {
+                    out.extend(r.into_iter().filter(|(k, _)| k != "via"));
+                }
+                other => {
+                    out.insert("reply".to_string(), other);
+                }
+            }
+            Ok(Value::Object(out))
+        }
+        Err(e) => {
+            s.state_mut()?.doc = before;
+            Err(e)
+        }
+    }
+}
 
 /// The reply for placing `item` when it is a device, else `None`.
-pub(crate) fn place(_s: &mut Session, _item: &ItemRecord, _p: &Value) -> Result<Option<Value>> {
-    Ok(None)
+pub(crate) fn place(s: &mut Session, item: &ItemRecord, p: &Value) -> Result<Option<Value>> {
+    let user = match s.library.resolved(&item.id) {
+        Some((copy, Some(source))) if source.kind == ItemKind::Device => Some((copy, source)),
+        _ => None,
+    };
+    let selected = if item.kind == ItemKind::Device { Some((item.clone(), item.clone())) } else { user };
+    let Some((copy, source)) = selected else {
+        return Ok(None);
+    };
+
+    let kind = parse_kind(&source).ok_or_else(|| bad("library.place", format!("unknown device `{}`", source.id)))?;
+    let settings = copy.device.clone().or_else(|| source.device.clone()).unwrap_or_else(DeviceSettings::default);
+    let at = p.get("at").ok_or_else(|| bad("library.place", "`at` is required"))?;
+    let point = point_at(at)?;
+    let level = level_for(s, p)?;
+    let doc = s.doc()?;
+    let hit = wall_hit(&doc, point, level).ok_or_else(|| EngineError::Other("No wall within 0.3 m of the click.".into()))?;
+    let (wall, side, offset) = hit;
+    let mut q = json!({
+        "wall": wall_label(wall),
+        "side": match side { WallSide::Left => "left", WallSide::Right => "right" },
+        "offset": offset,
+        "kind": kind.key(),
+        "style": settings.style,
+        "gangs": settings.gangs,
+    });
+    if let Some(level) = p.get("level") {
+        q["level"] = level.clone();
+    }
+    if kind == ElectricalKind::Combo {
+        q["ports"] = json!(settings.ports);
+    }
+    let cmd = if kind.is_switch() { "switch" } else { "outlet" };
+    let value = via(s, cmd, q)?;
+    Ok(Some(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::user::UserItemFile;
+    use cadcraft_arch::library::settings::DeviceSettings;
+    use cadcraft_doc::{Drawing, Wall};
+    use serde_json::json;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn wall_session() -> Session {
+        let mut s = Session::new();
+        s.execute("wall", &json!({ "points": [[8.0, 5.0], [16.0, 5.0], [16.0, 13.0], [8.0, 13.0]], "closed": true, "thickness": 0.2 })).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s
+    }
+
+    fn temp_user_dir(name: &str) -> std::path::PathBuf {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("cadcraft-device-{name}-{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn placing_a_device_item_near_a_wall_makes_the_device() {
+        let mut s = wall_session();
+        let reply = s.execute("library.place", &json!({ "item": "device:duplex", "at": [10.5, 5.15] })).unwrap();
+        assert_eq!(reply.get("via").and_then(Value::as_str), Some("outlet"));
+        assert_eq!(reply.get("kind").and_then(Value::as_str), Some("duplex"));
+        assert_eq!(reply.get("wall").and_then(Value::as_str), Some("w0"));
+    }
+
+    #[test]
+    fn placing_a_user_copy_uses_its_style_gangs_and_ports() {
+        let dir = temp_user_dir("combo-copy");
+        let mut s = Session::new();
+        s.library = crate::library::Library::with_user_dir(Some(dir.clone()));
+        let rec = ItemRecord {
+            id: "user:combo-copy".to_string(),
+            name: "Combo copy".to_string(),
+            catalog: "user".to_string(),
+            kind: ItemKind::Group,
+            device: Some(DeviceSettings {
+                style: "decorator".to_string(),
+                gangs: 2,
+                ports: vec!["data".to_string(), "coax".to_string()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let file =
+            UserItemFile { record: rec, objects: Default::default(), symbols: Default::default(), source_item: Some("device:combo".to_string()) };
+        crate::library::user::write_user_file(&dir, &file).unwrap();
+        s.library.reload();
+        let mut local = wall_session();
+        local.library = crate::library::Library::with_user_dir(Some(dir.clone()));
+        let reply = local.execute("library.place", &json!({ "item": "user:combo-copy", "at": [10.5, 5.15] })).unwrap();
+        assert_eq!(reply.get("via").and_then(Value::as_str), Some("outlet"));
+        assert_eq!(reply.get("kind").and_then(Value::as_str), Some("combo"));
+        assert_eq!(reply.get("style").and_then(Value::as_str), Some("decorator"));
+        assert_eq!(reply.get("gangs").and_then(Value::as_u64), Some(2));
+        let ports = reply.get("ports").and_then(Value::as_array).unwrap();
+        assert_eq!(ports.iter().map(|v| v.as_str().unwrap().to_string()).collect::<Vec<_>>(), vec!["data", "coax"]);
+    }
+
+    #[test]
+    fn placing_a_device_away_from_walls_is_refused() {
+        let mut s = wall_session();
+        let err = s.execute("library.place", &json!({ "item": "device:duplex", "at": [2.0, 2.0] })).unwrap_err();
+        assert_eq!(err.to_string(), "No wall within 0.3 m of the click.");
+    }
 }
