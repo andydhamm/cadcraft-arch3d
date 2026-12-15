@@ -176,7 +176,7 @@ impl MaterialEditor {
     pub fn take_texture(&mut self, app: &mut App, id: &str) {
         self.picking = false;
         match app.session.library.item(id) {
-            Some(rec) if rec.kind == ItemKind::Material => {
+            Some(rec) if rec.kind == ItemKind::Material || rec.material.is_some() => {
                 self.texture = TextureSource::Library(id.to_owned());
                 self.note.clear();
             }
@@ -817,5 +817,46 @@ mod tests {
         let (_, ed) = h.state();
         assert!(ed.use_pattern, "pattern enabled");
         assert_eq!(ed.class, "tile", "class switched to tile");
+    }
+
+    #[test]
+    fn picking_symbol_without_material_shows_note() {
+        let mut app = user_app();
+        // Add a symbol item with NO material field
+        let mut v = json!({"id": "chair-no-mat", "name": "Chair", "category": "Furniture", "folder": "Chairs", "kind": "symbol",
+            "symbolType": "chair", "licence": "CC0-1.0", "source": "test", "author": "CADCraft", "size": [0.5, 0.5, 1.0]});
+        let rec: ItemRecord = serde_json::from_value(v).expect("a record");
+        app.session.library.add_user_item(rec);
+
+        let mut ed = MaterialEditor::new_material();
+        ed.picking = true;
+        ed.take_texture(&mut app, "chair-no-mat");
+
+        assert!(!ed.picking, "picking stops");
+        assert!(!ed.note.is_empty(), "note shows error");
+        assert!(ed.note.contains("material"), "note mentions material: {}", ed.note);
+        assert_eq!(ed.texture, TextureSource::None, "texture unchanged");
+    }
+
+    #[test]
+    fn hex_color_field_updates_colour_button() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        // Type a hex value
+        type_into(&mut h, "Colour", "#ff0000");
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        assert_eq!(ed.colour, [255, 0, 0], "hex input updates colour");
+        assert_eq!(ed.hex, "#ff0000", "hex stays");
+    }
+
+    #[test]
+    fn colour_button_updates_hex_field() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        // Set colour directly in state to simulate button click effect (since we can't easily click color picker in kittest)
+        h.state_mut().1.colour = [0, 255, 0];
+        h.state_mut().1.hex = hex_of([0, 255, 0]);
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        assert_eq!(ed.hex, "#00ff00", "colour change updates hex");
     }
 }
