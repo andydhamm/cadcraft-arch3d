@@ -682,4 +682,79 @@ mod tests {
         assert!(h.query_by_role_and_label(Role::Button, "Grout colour").is_some(), "Grout colour button");
         assert!(h.query_by_role_and_label(Role::CheckBox, "Use tile pattern").is_some());
     }
+
+    #[test]
+    fn hex_parsing_rejects_invalid_input() {
+        assert_eq!(parse_hex("#123456"), Some([0x12, 0x34, 0x56]));
+        assert_eq!(parse_hex("123456"), None, "missing #");
+        assert_eq!(parse_hex("#12345"), None, "too short");
+        assert_eq!(parse_hex("#1234567"), None, "too long");
+        assert_eq!(parse_hex("#12345g"), None, "non-hex digit");
+        assert_eq!(parse_hex("#1234 56"), None, "space");
+        assert_eq!(parse_hex("#123456 "), Some([0x12, 0x34, 0x56]), "trailing space trimmed");
+        assert_eq!(parse_hex(" #123456"), Some([0x12, 0x34, 0x56]), "leading space trimmed");
+    }
+
+    #[test]
+    fn save_refuses_invalid_hex_colour() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        type_into(&mut h, "Name", "Bad colour");
+        // Set hex to invalid value directly in state to bypass UI validation if any
+        h.state_mut().1.hex = "invalid".into();
+        h.state_mut().1.colour = [0, 0, 0]; // Keep colour consistent or not, request checks hex
+        h.run_steps(2);
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+        assert!(ed.open, "editor stays open on refusal");
+        assert!(!ed.note.is_empty(), "note shows error");
+        assert!(ed.note.contains("colour"), "note mentions colour: {}", ed.note);
+    }
+
+    #[test]
+    fn picking_non_material_item_shows_note() {
+        let mut app = user_app();
+        // Add a non-material item (e.g. a symbol/furniture)
+        let mut v = json!({"id": "chair-test", "name": "Chair", "category": "Furniture", "folder": "Chairs", "kind": "symbol",
+            "symbolType": "chair", "licence": "CC0-1.0", "source": "test", "author": "CADCraft", "size": [0.5, 0.5, 1.0]});
+        let rec: ItemRecord = serde_json::from_value(v).expect("a record");
+        app.session.library.add_user_item(rec);
+
+        let mut ed = MaterialEditor::new_material();
+        ed.picking = true;
+        ed.take_texture(&mut app, "chair-test");
+
+        assert!(!ed.picking, "picking stops");
+        assert!(!ed.note.is_empty(), "note shows error");
+        assert!(ed.note.contains("material"), "note mentions material: {}", ed.note);
+        assert_eq!(ed.texture, TextureSource::None, "texture unchanged");
+    }
+
+    #[test]
+    fn existing_material_texture_is_kept() {
+        let mut app = user_app();
+        // Create a material with a texture
+        let spec = json!({
+            "name": "Textured",
+            "class": "tile",
+            "colour": "#ffffff",
+            "texture": "some-texture-id",
+            "size": [1.0, 1.0],
+            "roughness": 0.5,
+            "metalness": 0.0,
+            "transparency": 0.0
+        });
+        let rec = copied(&mut app, "material-textured", "material", "material", spec);
+
+        let ed = MaterialEditor::from_item(&rec);
+        assert_eq!(ed.texture, TextureSource::Kept("some-texture-id".into()));
+
+        // Verify UI disables texture change for existing materials
+        let mut h = harness(app, ed);
+        // The "None" and "From Library" buttons should be disabled or not present in a way that allows change
+        // In the current implementation, `add_enabled_ui(!saved, ...)` wraps the texture row.
+        // So clicking "None" should do nothing.
+        click(&mut h, "None");
+        let (_, ed) = h.state();
+        assert_eq!(ed.texture, TextureSource::Kept("some-texture-id".into()), "texture cannot change for saved material");
+    }
 }
