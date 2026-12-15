@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-15 22:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-15 23:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 43 of 43 segments merged · 13 of 13 acceptance checks**
 
@@ -39,8 +39,8 @@ Updated 2026-12-15 22:45 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 13 / 13 | 65.3 h so far · expected done Dec 15 22:45–Dec 16 12:53 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 58.4 h so far · expected done Dec 16 02:08–Dec 16 18:36 UTC |
+| 29 | Every picture shows its subject | building | 13 / 13 | 65.5 h so far · expected done Dec 15 23:00–Dec 16 13:08 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 58.6 h so far · expected done Dec 16 02:23–Dec 16 18:51 UTC |
 
 ## Phase 29 segments
 
@@ -77,11 +77,11 @@ Updated 2026-12-15 22:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 289 |
 | claude-sonnet-c | sonnet | idle | 190 |
 | claude-sonnet-d | sonnet | idle | 221 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1947 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1948 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 188 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
-| mai-flash-esc | mai-code-1.1-flash | agent | 220 |
-| qwen4-ws1 | qwen4 | gate | 208 |
+| mai-flash-esc | mai-code-1.1-flash | gate | 220 |
+| qwen4-ws1 | qwen4 | gate | 211 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1620 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 1042 |
