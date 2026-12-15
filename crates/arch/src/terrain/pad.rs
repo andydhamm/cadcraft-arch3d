@@ -1089,7 +1089,8 @@ mod tests {
         let huge = PadRegion { kind: PadKind::Cut, ring: ring.clone(), elevation: f64::MIN, margin: 0.0 };
         let z = apply_pads(&[huge], Vec2::new(5.0, 5.0), Vec2::new(5.0, 5.0), 0.5);
         assert!(z.is_finite() && z <= -1e300, "inside the huge cut: {z}");
-        assert!((apply_pads(&[huge], Vec2::new(50.0, 50.0), Vec2::new(50.0, 50.0), 0.5) - 0.5).abs() < 1e-9);
+        let outside = apply_pads(&[huge], Vec2::new(50.0, 50.0), Vec2::new(50.0, 50.0), 0.5);
+        assert!((outside - 0.5).abs() < 1e-9);
 
         let nan = PadRegion { kind: PadKind::Cut, ring, elevation: f64::NAN, margin: 0.0 };
         let z = apply_pads(&[nan], Vec2::new(5.0, 5.0), Vec2::new(5.0, 5.0), 0.5);
