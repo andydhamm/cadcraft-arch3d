@@ -390,7 +390,7 @@ fn keyword_step_precedes_its_placement_click() {
     // Section 13: each kind before the click that places that fixture.
     let section = read_section(SECTION_13);
     let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 13 steps missing").to_vec();
-    for (name, x, y) in [("Sink", 10.0, 12.6), ("Toilet", 8.5, 11.0), ("Range", 12.0, 12.6)] {
+    for (name, x, y) in [("Sink", 10.0, 12.5), ("Toilet", 8.5, 11.0), ("Range", 12.0, 12.5)] {
         let kind = keyword_index(&steps, name).expect("section 13 must choose {name}");
         let plan = plan_index(&steps, x, y).expect("section 13 must click for {name}");
         assert!(kind < plan, "section 13 must choose {name} before clicking to place it");
@@ -963,4 +963,372 @@ fn section_12_sees_backsplash_immediately_before_shot() {
         prev_step.get("see").and_then(Value::as_str) == Some("bs0"),
         "section 12: the step immediately before the backsplash shot must be a see step for bs0"
     );
+}
+
+/// The inner wall faces of the 8 m square house the guide sections build: centre lines at
+/// x 8 and 16 and y 5 and 13 with 0.2 m walls, so the inner faces sit at 8.1, 15.9, 5.1 and 12.9.
+const HOUSE_WEST: f64 = 8.1;
+const HOUSE_EAST: f64 = 15.9;
+const HOUSE_SOUTH: f64 = 5.1;
+const HOUSE_NORTH: f64 = 12.9;
+
+/// How far a dropped outline may reach from a wall face and still back onto it (phase 28), and how
+/// close the guide's bounds ask a fixture to stand to the face it backs onto (phase 29).
+const BACK_TO_WALL_TOLERANCE: f64 = 0.3;
+const FACE_BOUND_TOLERANCE: f64 = 0.5;
+
+/// Slack on a floating comparison, so a bound sitting exactly on a tolerance still counts.
+const CMP_SLACK: f64 = 1e-9;
+
+/// The `steps` array of the section at `path`.
+fn section_steps(path: &str) -> Vec<Value> {
+    read_section(path)
+        .get("steps")
+        .and_then(Value::as_array)
+        .map(|steps| steps.clone())
+        .unwrap_or_else(|| panic!("section {path} must carry a steps array"))
+}
+
+/// The `(x, y)` a step clicks in the plan, or `None` for anything else: no `plan` key, fewer than
+/// two coordinates, or a coordinate that is not a finite number (a string, null, NaN, infinity).
+fn plan_point(step: &Value) -> Option<(f64, f64)> {
+    let coords = step.get("plan").and_then(Value::as_array)?;
+    if coords.len() < 2 {
+        return None;
+    }
+    let x = coords[0].as_f64()?;
+    let y = coords[1].as_f64()?;
+    (x.is_finite() && y.is_finite()).then_some((x, y))
+}
+
+/// Whether `(x, y)` lies inside the house interior, between the inner wall faces.
+fn inside_the_house(x: f64, y: f64) -> bool {
+    (HOUSE_WEST..=HOUSE_EAST).contains(&x) && (HOUSE_SOUTH..=HOUSE_NORTH).contains(&y)
+}
+
+/// The inner wall face nearest `(x, y)` and how far it is: `('w' | 'e' | 's' | 'n', distance)`.
+fn nearest_inner_face(point: (f64, f64)) -> (char, f64) {
+    let (x, y) = point;
+    [('w', (x - HOUSE_WEST).abs()), ('e', (HOUSE_EAST - x).abs()), ('s', (HOUSE_SOUTH - y).abs()), ('n', (HOUSE_NORTH - y).abs())]
+        .into_iter()
+        .reduce(|best, candidate| if candidate.1 < best.1 { candidate } else { best })
+        .expect("four candidate faces")
+}
+
+/// Whether two measurements are equal within `CMP_SLACK`.
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= CMP_SLACK
+}
+
+/// The `min` and `max` an `expect` step asserts on `at`, either of which may be absent, or `None`
+/// when the step is not an `expect` on that path.
+fn expect_bounds(step: &Value, at: &str) -> Option<(Option<f64>, Option<f64>)> {
+    let expect = step.get("expect")?;
+    if expect.get("at").and_then(Value::as_str)? != at {
+        return None;
+    }
+    Some((expect.get("min").and_then(Value::as_f64), expect.get("max").and_then(Value::as_f64)))
+}
+
+/// The interval the steps from `from` assert on `at`: the tightest lower bound and the tightest
+/// upper bound of every `expect` on that path, or `None` when the steps carry no complete
+/// interval. A hostile bound (NaN, infinity, `min` above `max`) never gives an interval.
+fn expect_interval(steps: &[Value], from: usize, at: &str) -> Option<(f64, f64)> {
+    let mut low: Option<f64> = None;
+    let mut high: Option<f64> = None;
+    for step in steps.iter().skip(from) {
+        let Some(expect) = step.get("expect") else { continue };
+        if expect.get("at").and_then(Value::as_str) != Some(at) {
+            continue;
+        }
+        if let Some(v) = expect.get("min").and_then(Value::as_f64) {
+            low = Some(low.map_or(v, |held| held.max(v)));
+        }
+        if let Some(v) = expect.get("max").and_then(Value::as_f64) {
+            high = Some(high.map_or(v, |held| held.min(v)));
+        }
+    }
+    match (low, high) {
+        (Some(lo), Some(hi)) if lo <= hi => Some((lo, hi)),
+        _ => None,
+    }
+}
+
+/// The `at` path of every `expect` step from `from`, in order.
+fn expect_paths(steps: &[Value], from: usize) -> Vec<String> {
+    steps.iter().skip(from).filter_map(|step| step.get("expect").and_then(|e| e.get("at")).and_then(Value::as_str)).map(str::to_owned).collect()
+}
+
+/// Index of the step whose `shot` is `name`, or `None`.
+fn shot_named(steps: &[Value], name: &str) -> Option<usize> {
+    steps.iter().position(|step| step.get("shot").and_then(Value::as_str) == Some(name))
+}
+
+/// Index of the step that drags the `handle`, or `None`.
+fn handle_drag_index(steps: &[Value], handle: &str) -> Option<usize> {
+    steps.iter().position(|step| step.get("drag").and_then(|d| d.get("handle")).and_then(Value::as_str) == Some(handle))
+}
+
+/// Whether `caption` opens with a run of word characters immediately followed by a colon —
+/// the `<name>: ` prefix the phase-28 section carried and the phase-29 rules removed.
+fn has_name_prefix(caption: &str) -> bool {
+    let head: String = caption.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    !head.is_empty() && caption[head.len()..].starts_with(':')
+}
+
+/// Both sections this segment owns carry the phase-29 marker, so the picture rules apply to them.
+#[test]
+fn sections_13_and_14_are_marked_rules_29() {
+    for path in [SECTION_13, SECTION_14] {
+        let section = read_section(path);
+        assert_eq!(section.get("rules").and_then(Value::as_i64), Some(29), "section {path} must carry \"rules\": 29",);
+    }
+}
+
+/// Section 13's bounds must include the wall face each fixture backs onto. The operator's ruling of
+/// 2026-12-14: a fixture dropped with its outline within 0.3 m of a face backs onto it and
+/// `arch.inspect` then reports it ON that face (12.9 north, 8.1 west), so a bound that keeps the
+/// item off the wall (max 12.7, min 8.4) is wrong. Each bound also lies within 0.5 m of the face.
+#[test]
+fn section_13_bounds_include_the_face_the_fixture_backs_onto() {
+    let steps = section_steps(SECTION_13);
+    let fixtures = [
+        (0usize, HOUSE_NORTH, "/reply/fixtures/0/at/1", 10.0, 12.5),
+        (1, HOUSE_WEST, "/reply/fixtures/1/at/0", 8.5, 11.0),
+        (2, HOUSE_NORTH, "/reply/fixtures/2/at/1", 12.0, 12.5),
+    ];
+
+    for (index, face, path, x, y) in fixtures {
+        let click = plan_index(&steps, x, y).expect("section 13 must click for every fixture");
+        let (low, high) = expect_interval(&steps, click, path).expect("section 13 must bound the fixture's position");
+
+        assert!(
+            (low..=high).contains(&face),
+            "section 13: the bounds on {path} ({low}..={high}) must include the face at {face} — \
+             a fixture that backs onto a face is reported on it",
+        );
+        for (side, bound) in [("min", low), ("max", high)] {
+            assert!(
+                (face - FACE_BOUND_TOLERANCE - CMP_SLACK..=face + FACE_BOUND_TOLERANCE + CMP_SLACK).contains(&bound),
+                "section 13: the {side} bound {bound} on {path} is more than {FACE_BOUND_TOLERANCE} m from the face at {face}",
+            );
+        }
+        assert!((low..=high).contains(&face) && low <= high, "section 13: fixtures[{index}] must be bounded on {path}",);
+    }
+}
+
+/// Section 13 clicks each fixture where its outline reaches within 0.3 m of the face it backs onto,
+/// so phase 28's back-to-wall rule can act; the click point itself may sit further off, since it is
+/// the outline that must reach. Every click stays inside the house.
+#[test]
+fn section_13_clicks_stand_within_reach_of_a_wall_face() {
+    let steps = section_steps(SECTION_13);
+
+    for (x, y) in [(10.0, 12.5), (8.5, 11.0), (12.0, 12.5)] {
+        assert!(plan_index(&steps, x, y).is_some(), "section 13 must click ({x}, {y})");
+        assert!(inside_the_house(x, y), "section 13: the click ({x}, {y}) must be inside the house");
+
+        let (face, distance) = nearest_inner_face((x, y));
+        assert!(
+            distance <= BACK_TO_WALL_TOLERANCE + (HOUSE_NORTH - HOUSE_WEST),
+            "section 13: the click ({x}, {y}) is {distance} m from the nearest face ({face}); \
+             a {BACK_TO_WALL_TOLERANCE} m reach leaves at most {} m for the click point itself",
+            HOUSE_NORTH - HOUSE_WEST - BACK_TO_WALL_TOLERANCE,
+        );
+    }
+}
+
+/// Every plan click in section 14 stays inside the house. The phase-26 test covers sections 12 and
+/// 13 only, so this section's clicks — the bed, the chair and the click that selects the chair —
+/// were untested.
+#[test]
+fn section_14_plan_clicks_stay_inside_the_house() {
+    let steps = section_steps(SECTION_14);
+    let clicks: Vec<(f64, f64)> = steps.iter().filter_map(plan_point).collect();
+
+    assert!(!clicks.is_empty(), "section 14 must click in the plan");
+    for (x, y) in clicks {
+        assert!(inside_the_house(x, y), "section 14: the plan click ({x}, {y}) is outside the 8 m house interior",);
+    }
+}
+
+/// Hostile `plan` values must never read as a point, and a valid pair still does. Zero-length,
+/// one-dimensional, nested, string, null, boolean, non-finite and keyless steps all read as `None`.
+#[test]
+fn hostile_plan_values_never_read_as_a_point() {
+    let hostile = vec![
+        serde_json::json!({ "plan": [] }),
+        serde_json::json!({ "plan": [9.0] }),
+        serde_json::json!({ "plan": [[9.0, 6.0]] }),
+        serde_json::json!({ "plan": "8,6" }),
+        serde_json::json!({ "plan": 8.0 }),
+        serde_json::json!({ "plan": { "x": 9.0, "y": 6.0 } }),
+        serde_json::json!({ "plan": [f64::NAN, 6.0] }),
+        serde_json::json!({ "plan": [f64::INFINITY, 6.0] }),
+        serde_json::json!({ "plan": [-f64::INFINITY, 6.0] }),
+        serde_json::json!({ "plan": [null, 6.0] }),
+        serde_json::json!({ "plan": ["9", "6"] }),
+        serde_json::json!({ "plan": [true, 6.0] }),
+        serde_json::json!({ "no_such_key": [9.0, 6.0] }),
+        Value::Null,
+        serde_json::json!({}),
+    ];
+
+    for (i, step) in hostile.iter().enumerate() {
+        assert_eq!(plan_point(step), None, "hostile plan value {i} must not read as a point");
+    }
+
+    assert_eq!(plan_point(&serde_json::json!({ "plan": [9.0, 6.0] })), Some((9.0, 6.0)));
+    assert_eq!(plan_point(&serde_json::json!({ "plan": [9.0, 6.0, 1.0] })), Some((9.0, 6.0)));
+
+    // Huge but finite values read as a point and are never inside the house.
+    let huge = serde_json::json!({ "plan": [f64::MAX, f64::MIN] });
+    assert!(plan_point(&huge).is_some());
+    assert!(!inside_the_house(f64::MAX, f64::MIN));
+}
+
+/// Degenerate points for the nearest-face reader: a point sitting exactly on a face reads that
+/// face at zero distance, and a point outside the house still has a nearest face.
+#[test]
+fn nearest_face_handles_on_face_and_outside_points() {
+    for (point, face) in [((HOUSE_WEST, 9.0), 'w'), ((HOUSE_EAST, 9.0), 'e'), ((9.0, HOUSE_SOUTH), 's'), ((9.0, HOUSE_NORTH), 'n')] {
+        let (nearest, distance) = nearest_inner_face(point);
+        assert_eq!(nearest, face, "a point on the {face} face must read {face}");
+        assert!(close(distance, 0.0), "a point on the {face} face reads {distance}, not 0");
+    }
+
+    let (face, distance) = nearest_inner_face((HOUSE_EAST + 1.0, 9.0));
+    assert_eq!(face, 'e');
+    assert!(close(distance, 1.0), "a point 1 m east of the house reads {distance}");
+
+    // An empty interior reads the nearest of the four faces, never a fifth.
+    let (face, distance) = nearest_inner_face((HOUSE_WEST + BACK_TO_WALL_TOLERANCE, 9.0));
+    assert_eq!(face, 'w');
+    assert!(close(distance, BACK_TO_WALL_TOLERANCE));
+}
+
+/// Every shot in both sections carries a non-empty caption that is a sentence: the `<name>: `
+/// prefix the phase-28 section-14 pictures carried is gone (phase 29 removed it from every caption).
+#[test]
+fn captions_are_sentences_without_a_name_prefix() {
+    for path in [SECTION_13, SECTION_14] {
+        let steps = section_steps(path);
+        let shots = steps.iter().filter(|step| step.get("shot").is_some()).count();
+        assert!(shots >= 3, "section {path} must carry at least three captioned shots");
+
+        for (i, step) in steps.iter().enumerate() {
+            let Some(shot) = step.get("shot").and_then(Value::as_str) else { continue };
+            assert!(!shot.is_empty(), "step {i} in {path}: a shot step must name its picture");
+            assert!(!shot.contains(char::is_whitespace), "step {i} in {path}: the shot name {shot} must be one word");
+
+            let caption = step.get("caption").and_then(Value::as_str);
+            assert!(caption.is_some_and(|c| !c.trim().is_empty()), "step {i} in {path}: the shot {shot} must carry a caption",);
+            let Some(caption) = caption else { continue };
+            assert!(!has_name_prefix(caption), "step {i} in {path}: the caption {caption:?} opens with a name prefix",);
+            assert!(
+                !caption.starts_with(&format!("{shot}:")),
+                "step {i} in {path}: the caption {caption:?} must not start with the shot name {shot}:",
+            );
+        }
+    }
+}
+
+/// Section 14 proves the turn with a plan see of the chair between the two rotation pictures, and
+/// that see sits directly before the shot it proves. Without it the two pictures can differ for
+/// reasons that have nothing to do with the rotation.
+#[test]
+fn section_14_proves_the_turn_with_a_plan_see_between_the_two_pictures() {
+    let steps = section_steps(SECTION_14);
+
+    let before = shot_named(&steps, "chair-before-rotation").expect("section 14 must have the chair-before-rotation shot");
+    let after = shot_named(&steps, "chair-rotated").expect("section 14 must have the chair-rotated shot");
+    assert!(before < after, "section 14: chair-before-rotation must come before chair-rotated");
+
+    assert!(
+        steps[before + 1..after]
+            .iter()
+            .any(|step| step.get("see").and_then(Value::as_str) == Some("f1") && step.get("in").and_then(Value::as_str) == Some("plan")),
+        "section 14: a plan see of f1 must sit between the two rotation pictures",
+    );
+    assert_eq!(
+        steps[after - 1].get("see").and_then(Value::as_str),
+        Some("f1"),
+        "section 14: the step directly before chair-rotated must be a see of f1",
+    );
+    assert_eq!(
+        steps[after - 1].get("in").and_then(Value::as_str),
+        Some("plan"),
+        "section 14: the plan see of f1 must sit directly before chair-rotated",
+    );
+}
+
+/// The rotate handle belongs to a selection, so section 14 selects the chair by clicking it and
+/// only then drags the handle — and it moves the chair first, so the handle it drags is the one
+/// shown for the chair where it was dropped.
+#[test]
+fn section_14_turns_the_chair_only_after_selecting_and_moving_it() {
+    let steps = section_steps(SECTION_14);
+
+    let moved = shot_index_with_caption(&steps, "after the drag").expect("section 14 must have the moved chair shot");
+    let selected = plan_index(&steps, 14.5, 11.0).expect("section 14 must click the chair to select it");
+    let turned = handle_drag_index(&steps, "rotate").expect("section 14 must drag the rotate handle");
+
+    assert!(moved < selected, "section 14: the chair must be moved before it is selected to turn it");
+    assert!(selected < turned, "section 14: the chair must be selected before the rotate handle is dragged");
+}
+
+/// Section 14 measures what it claims: the chair is read from `arch.inspect` after it is placed and
+/// before the shot that shows it, and the chair's rotation is read after it turns.
+#[test]
+fn section_14_measures_what_it_places_and_turns() {
+    let steps = section_steps(SECTION_14);
+
+    let placed = plan_index(&steps, 13.0, 10.0).expect("section 14 must click for the chair");
+    let inspect = steps[placed..]
+        .iter()
+        .position(|step| step.get("run").and_then(Value::as_str) == Some("arch.inspect"))
+        .map_or(usize::MAX, |offset| placed + offset);
+    let shot = shot_index_with_caption(&steps, "bed and the chair").expect("section 14 must have the bed-and-chair shot");
+
+    assert!(inspect != usize::MAX, "section 14 must run arch.inspect after placing the chair");
+    assert!(inspect > placed && inspect < shot, "section 14 must read the furnishings before the shot that shows them");
+    assert!(
+        steps[inspect + 1..shot]
+            .iter()
+            .any(|step| step.get("expect").and_then(|e| e.get("at")).and_then(Value::as_str) == Some("/reply/furnishings")),
+        "section 14 must read /reply/furnishings after placing the chair and before its shot",
+    );
+
+    let turned = handle_drag_index(&steps, "rotate").expect("section 14 must drag the rotate handle");
+    let rotated = shot_named(&steps, "chair-rotated").expect("section 14 must have the chair-rotated shot");
+    assert!(
+        steps[turned + 1..rotated]
+            .iter()
+            .any(|step| step.get("expect").and_then(|e| e.get("at")).and_then(Value::as_str) == Some("/reply/furnishings/1/rotation")),
+        "section 14 must read the chair's rotation from arch.inspect after turning it",
+    );
+
+    // The section never types a value: every one of its choices is a click.
+    assert!(!steps.iter().any(|step| step.get("text").is_some()), "section 14 must have no text steps",);
+    assert!(expect_paths(&steps, 0).iter().all(|path| path.starts_with('/')), "every expect path must lead with a slash");
+}
+
+/// Sections 13 and 14 survive a full JSON round trip: the value read from the file equals the value
+/// read back from its own serialization, and the step count is unchanged. Section 14 was outside
+/// the phase-26 round-trip test.
+#[test]
+fn sections_13_and_14_round_trip_through_json() {
+    for path in [SECTION_13, SECTION_14] {
+        let value = read_section(path);
+        let steps_before = section_steps(path).len();
+
+        let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot re-read {path}: {e}"));
+        let reread: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("file {path} must re-parse: {e}"));
+        assert_eq!(value, reread, "section {path}: re-reading the file changed the parsed value");
+
+        let serialized = serde_json::to_string(&value).unwrap_or_else(|err| format!("section {path} must serialize: {err}"));
+        let again: Value = serde_json::from_str(&serialized).unwrap_or_else(|err| panic!("section {path} must re-parse: {err}"));
+        assert_eq!(value, again, "section {path} must round-trip through JSON");
+        assert_eq!(section_steps(path).len(), steps_before, "section {path}: the step count must survive the round trip");
+    }
 }
