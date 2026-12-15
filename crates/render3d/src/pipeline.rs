@@ -1281,7 +1281,10 @@ mod tests {
                 assert!((meshes.draws[i].albedo[c] - rgb[c]).abs() < 1e-6, "draw {i}: {:?}", meshes.draws[i].albedo);
             }
         }
-        for i in 0..3 {
+        // Draw 1 is the wall itself, so it is judged on its own row; the two backsplashes are judged
+        // against it.
+        assert_eq!(meshes.draws[1].albedo, material_albedo("wall"), "the wall keeps its own row");
+        for i in [0usize, 2] {
             assert!((meshes.draws[i].albedo[0] - material_albedo("wall")[0]).abs() >= 0.12, "draw {i} is the wall");
             assert_eq!(meshes.draws[i].roughness, 0.5, "draw {i}");
             assert!(!meshes.draws[i].is_blended(), "draw {i} writes depth");
@@ -2381,5 +2384,132 @@ mod tests {
         for (i, blended) in [(0, true), (1, false), (2, false), (3, true), (4, false), (5, false)] {
             assert_eq!(meshes.draws[i].is_blended(), blended, "draw {i}");
         }
+    }
+
+    /// An empty backsplash mesh (no vertices, no indices) contributes no draw: it changes nothing
+    /// else in the scene, and the wall and the named backsplash keep their own look and their order.
+    #[test]
+    fn an_empty_backsplash_mesh_draws_nothing_and_leaves_the_other_draws_alone() {
+        let tri = |material: &str| {
+            let mut m = Mesh::new(material, ArchId(1));
+            m.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+            m.normals = vec![[0.0, 0.0, 1.0]; 3];
+            m.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+            m.indices = vec![0, 1, 2];
+            m
+        };
+        let mut scene = Scene3d::default();
+        scene.meshes.push(Mesh::new("backsplash", ArchId(1)));
+        scene.meshes.push(tri("wall"));
+        scene.meshes.push(tri("backsplash-bs0"));
+        let Some((device, _queue)) = crate::gputest::shared_device() else { return };
+
+        let meshes = upload(&device, &scene);
+        assert_eq!(meshes.draws.len(), 2, "the empty mesh contributes no draw");
+        assert_eq!(meshes.draws[0].albedo, material_albedo("wall"), "the wall keeps its row");
+        assert_eq!(meshes.draws[1].albedo, material_albedo("backsplash"), "the named backsplash keeps the row");
+        assert_eq!(meshes.vertex_count, 6, "the empty mesh adds no vertex");
+        assert_eq!(meshes.index_count, 6);
+        for draw in &meshes.draws {
+            assert!(!draw.is_blended(), "a backsplash writes depth");
+        }
+    }
+
+    /// The row is pure and deterministic: one name looked up twice, and one scene uploaded twice,
+    /// answer exactly once, and no channel drifts from arch3d's own default.
+    #[test]
+    fn the_backsplash_look_is_reproducible_across_lookups_and_uploads() {
+        let want = cadcraft_arch3d::paint::default_colour("backsplash");
+        for name in ["backsplash", "BACKSPLASH", "backsplash-bs0"] {
+            assert_eq!(material_albedo(name), material_albedo(name), "{name}: two lookups agree");
+            assert_eq!(material_pbr(name), material_pbr(name), "{name}: two PBR tuples agree");
+            for c in 0..3 {
+                assert!((material_albedo(name)[c] - want[c]).abs() < 1e-9, "{name}: channel {c} of {want:?}");
+            }
+        }
+        let tri = |material: &str| {
+            let mut m = Mesh::new(material, ArchId(1));
+            m.positions = vec![[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]];
+            m.normals = vec![[0.0, 0.0, 1.0]; 3];
+            m.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+            m.indices = vec![0, 1, 2];
+            m
+        };
+        let mut scene = Scene3d::default();
+        scene.meshes = vec![tri("wall"), tri("backsplash"), tri("backsplash-bs0")];
+        let Some((device, _queue)) = crate::gputest::shared_device() else { return };
+
+        let first = upload(&device, &scene);
+        let second = upload(&device, &scene);
+        assert_eq!(first.vertex_count, second.vertex_count);
+        assert_eq!(first.index_count, second.index_count);
+        assert_eq!(first.draws, second.draws, "two uploads of one scene give one answer");
+        for draw in &first.draws {
+            for c in draw.albedo {
+                assert!(c.is_finite() && (0.0..=1.0).contains(&c), "{draw:?}");
+            }
+        }
+    }
+
+    /// A backsplash among hostile mesh names keeps its own row, while every name that does not start
+    /// with the row keeps its own answer, and no channel of any of them leaves 0..=1.
+    #[test]
+    fn a_backsplash_beside_hostile_mesh_names_keeps_every_row_its_own() {
+        let want = cadcraft_arch3d::paint::default_colour("backsplash");
+        let rgb: [f32; 3] = [want[0], want[1], want[2]];
+        let names = ["backsplash", "backsplash-bs0", "BACKSPLASH-BS1", "wall", "glass", "unobtainium", "", "backspl", "paint:backsplash"];
+        for name in names {
+            let got = material_albedo(name);
+            for c in got {
+                assert!(c.is_finite() && (0.0..=1.0).contains(&c), "{name}: {got:?}");
+            }
+            if name.starts_with("backsplash") {
+                for c in 0..3 {
+                    assert!((got[c] - rgb[c]).abs() < 1e-6, "{name}: {got:?} is not arch3d's default {want:?}");
+                }
+            }
+        }
+        // A near miss and a painted key are not the row: they answer the unknown-name grey.
+        assert_eq!(material_albedo("backspl"), material_albedo("unobtainium"));
+        assert_eq!(material_albedo("paint:backsplash"), material_albedo("unobtainium"));
+        assert_ne!(material_albedo("backsplash-bs0"), material_albedo("wall"));
+    }
+
+    /// A backsplash whose `MaterialDef` carries non-finite colour, metallic, roughness and tile, and
+    /// a texture the scene has no image for, still answers a finite opaque colour: the row's fix
+    /// cannot be broken by a bad definition, and the draw still writes depth.
+    #[test]
+    fn a_painted_backsplash_with_hostile_definition_values_stays_opaque_and_finite() {
+        let mut scene = Scene3d::default();
+        scene.materials.insert(
+            "backsplash".into(),
+            MaterialDef {
+                base_color: [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0],
+                metallic: f32::NAN,
+                roughness: f32::NAN,
+                tile: [f32::NAN, 0.0],
+                texture: Some("sym:missing:t0".into()),
+                ..Default::default()
+            },
+        );
+        let (albedo, metallic, roughness, alpha) = scene_material_pbr(&scene, "backsplash");
+        for c in albedo {
+            assert!(c.is_finite() && (0.0..=1.0).contains(&c), "{albedo:?}");
+        }
+        assert!(metallic.is_finite() && (0.0..=1.0).contains(&metallic), "{metallic}");
+        assert!(roughness.is_finite() && (0.0..=1.0).contains(&roughness), "{roughness}");
+        assert_eq!(alpha, 1.0, "a backsplash definition never turns transparent");
+
+        let layers = SceneLayers::of(&scene);
+        let d = material_draw(&scene, &layers, "backsplash");
+        assert_eq!((d.alpha, d.layer), (1.0, 0), "no texture layer: the scene has no image for the key");
+        assert!(!d.is_blended(), "the draw writes depth");
+        for c in d.tile {
+            assert!(c.is_finite() && c > 0.0, "{name}: tile {d.tile:?}");
+        }
+        let p = PbrUniform::new(&crate::light::Light::DEFAULT, 1.0, &d, STYLE_SHADED, [0.0; 3]);
+        assert_eq!(p.alpha, 1.0);
+        assert_eq!(p.emissive_placeholder_unused_if_any, 0.0);
+        assert_eq!((p._p2[2], p._p2[3]), (1.0, 1.0), "a non-finite or zero tile falls back to one repeat");
     }
 }
