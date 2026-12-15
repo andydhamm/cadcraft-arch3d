@@ -2866,3 +2866,95 @@ fn section_dirs_in_lists_every_section_folder_in_name_order() {
     std::fs::write(root.join("stray.txt"), "x").expect("write the stray file");
     assert_eq!(section_dirs_in(&root), vec![root.join("01-car"), root.join("02-buses"), root.join("03-cars")]);
 }
+
+/// A shot after a view or sheet change is proved by an expect on a `/reply/layout` pointer read
+/// from a `ui.inspect` reply that names the changed view. Each half of that rule is pinned here:
+/// an expect with no `ui.inspect` before it, an expect naming a view that did not change, and the
+/// pair that does prove the shot.
+#[test]
+fn a_layout_expect_is_read_only_after_a_ui_inspect_that_names_the_view() {
+    let before = snap(json!({"views": []}), Value::Null);
+    let after = snap(json!({"views": [{"id": "v0", "name": "North"}]}), Value::Null);
+    let expect = json!({"expect": {"at": "/reply/layout/views", "contains": "v0"}});
+    // An expect that names the view but has no ui.inspect before it proves nothing.
+    let alone = shot_steps(vec![expect.clone()]);
+    let problems = shot_breaks(&alone, &before, &[(alone.len() - 1, after.clone())]);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("/reply/layout"), "{problems:?}");
+    // An expect read from a ui.inspect that names another view proves nothing either.
+    let elsewhere = shot_steps(vec![json!({"inspect": true}), json!({"expect": {"at": "/reply/layout/views", "contains": "v9"}})]);
+    assert_eq!(shot_breaks(&elsewhere, &before, &[(elsewhere.len() - 1, after.clone())]).len(), 1);
+    // A ui.inspect and an expect that names the changed view prove the shot.
+    let named = shot_steps(vec![json!({"inspect": true}), expect]);
+    assert_eq!(shot_breaks(&named, &before, &[(named.len() - 1, after)]), Vec::<String>::new());
+}
+
+/// `is_sheet_zoom` needs both halves: words saying the scroll is over the sheet, and a finite line
+/// count the runner replays. Either half alone, and every hostile shape of either, is not a zoom.
+#[test]
+fn is_sheet_zoom_needs_both_its_words_and_its_lines() {
+    assert!(is_sheet_zoom(&json!({"scroll": [700, 400], "lines": 6, "say": "Scroll over the sheet to zoom in."})));
+    assert!(is_sheet_zoom(&json!({"scroll": [1, 1], "lines": -2, "say": "SCROLL OVER THE SHEET to zoom out."})));
+    // The same numbers with no words are not a zoom on the sheet picture.
+    assert!(!is_sheet_zoom(&json!({"scroll": [700, 400], "lines": 6})));
+    // Words with no finite line count are not a zoom the runner would replay.
+    assert!(!is_sheet_zoom(&json!({"scroll": [700, 400], "say": "Scroll over the sheet."})));
+    for hostile in [
+        json!({}),
+        json!({"scroll": [700, 400], "lines": null, "say": "Scroll over the sheet."}),
+        json!({"scroll": [700, 400], "lines": "6", "say": "Scroll over the sheet."}),
+        json!({"scroll": [700, 400], "lines": [6], "say": "Scroll over the sheet."}),
+        json!({"scroll": [700, 400], "lines": f64::NAN, "say": "Scroll over the sheet."}),
+        json!({"scroll": [700, 400], "lines": 6, "say": null}),
+        json!({"scroll": [700, 400], "lines": 6, "say": "Scroll over the plan."}),
+        json!({"plan": [12, 3], "lines": 6, "say": "Scroll over the sheet."}),
+        json!({"drag": [1, 2], "lines": 6, "say": "Scroll over the sheet."}),
+    ] {
+        assert!(!is_sheet_zoom(&hostile), "{hostile}");
+    }
+}
+
+/// The section-line shot of section 21 comes after a view and a sheet are made, so the shot before
+/// it does not cover it: it is proved by a layout expect naming the section view, read from a
+/// `ui.inspect` inside the range since the shot before it.
+#[test]
+fn section_21_proves_the_section_line_shot_with_a_layout_expect() {
+    let slug = "21-elevations-and-sections";
+    let section = read_framed_section(slug);
+    let steps = section_steps(&section);
+    let at = shot_index(&section, slug, "section-line");
+    assert!(at > 0, "the shot \"section-line\" has no step before it");
+    let from = steps[..at].iter().rposition(|s| step_kind(s).as_deref() == Some("shot")).map_or(0, |i| i + 1);
+    let range = &steps[from..at];
+    let k = range.iter().rposition(|s| s.get("expect").is_some()).expect("the shot is proved by an expect");
+    let last = &range[k];
+    assert_eq!(last["expect"]["at"], json!("/reply/layout/views"), "the expect must name the layout's views");
+    assert!(last["expect"]["contains"].as_str().is_some_and(|c| c.starts_with('v')), "the expect names a view");
+    assert!(range[..k].iter().rev().any(is_ui_inspect), "a ui.inspect must precede the expect");
+}
+
+/// Every sheet picture of both framed sections is proved by a layout expect of the phase-27 shape
+/// (an expect on `/reply/layout/...` naming the view, since the shot before it) and by a sheet zoom
+/// since that same shot, so a re-shot picture cannot drift away from its subject.
+#[test]
+fn every_framed_sheet_shot_is_proved_by_a_layout_expect_and_a_zoom() {
+    for (slug, shots) in FRAMED_SECTIONS {
+        let section = read_framed_section(slug);
+        let steps = section_steps(&section);
+        for name in shots.to_vec() {
+            let at = shot_index(&section, slug, name);
+            let from = steps[..at].iter().rposition(|s| step_kind(s).as_deref() == Some("shot")).map_or(0, |i| i + 1);
+            let range = &steps[from..at];
+            let k = range
+                .iter()
+                .rposition(|s| {
+                    s.get("expect")
+                        .and_then(Value::as_object)
+                        .is_some_and(|e| e.get("at").and_then(Value::as_str).is_some_and(|a| a.starts_with("/reply/layout")))
+                })
+                .unwrap_or_else(|| panic!("{slug}: the shot {name:?} has no layout expect since the shot before it"));
+            assert!(range[..k].iter().rev().any(is_ui_inspect), "{slug}: the layout expect of {name:?} needs a ui.inspect before it");
+            assert!(!zooms_before(&steps, at).is_empty(), "{slug}: the shot {name:?} has no sheet zoom since the shot before it");
+        }
+    }
+}
