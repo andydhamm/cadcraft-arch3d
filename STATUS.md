@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-15 07:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-15 07:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 36 of 40 segments merged · 8 of 13 acceptance checks**
 
@@ -39,17 +39,17 @@ Updated 2026-12-15 07:30 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 8 / 13 | 50.1 h so far · expected done Dec 15 10:15–Dec 16 02:20 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 43.1 h so far · expected done Dec 16 03:30–Dec 17 11:58 UTC |
+| 29 | Every picture shows its subject | building | 8 / 13 | 50.3 h so far · expected done Dec 15 10:29–Dec 16 02:35 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 43.4 h so far · expected done Dec 16 03:45–Dec 17 12:13 UTC |
 
 ## Phase 29 segments
 
-36 merged, 3 gate, 1 merging
+36 merged, 2 merging, 1 working, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p29-fix-flat-site-contours` | Flat ground under a house draws no contour line | gate | darwin-ws3 |
-| `p29-fix-plan-sees-backsplash` | The plan picks and sees a backsplash | gate | claude-sonnet-b |
+| `p29-fix-flat-site-contours` | Flat ground under a house draws no contour line | working | darwin-ws3 |
+| `p29-fix-plan-sees-backsplash` | The plan picks and sees a backsplash | merging | claude-sonnet-b |
 | `p29-fix-shot-panel-rects` | A shot's panel rects are [x, y, w, h] like every other rect | merging | tturbo-mac |
 | `upstream-sync-377ba4971` | merge upstream upstream/main up to 377ba4971 (17 commits) | gate | claude-sonnet-d |
 
@@ -80,10 +80,10 @@ Updated 2026-12-15 07:30 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | bonsai-ws5 | bonsai2-27b | merging | 307 |
 | claude-sonnet-a | sonnet | idle | 269 |
-| claude-sonnet-b | sonnet | gate | 282 |
+| claude-sonnet-b | sonnet | idle | 283 |
 | claude-sonnet-c | sonnet | idle | 188 |
 | claude-sonnet-d | sonnet | gate | 215 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1899 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1900 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 186 |
 | mai-flash-b | mai-code-1.1-flash | idle | 142 |
