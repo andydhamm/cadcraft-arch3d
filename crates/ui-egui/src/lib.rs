@@ -54,6 +54,7 @@ pub mod textdlg;
 pub mod archdetect_review;
 pub mod library_edit;
 pub mod library_panel;
+pub mod material_editor;
 pub mod workspace_file;
 pub mod workspaces;
 pub mod xrefs;
