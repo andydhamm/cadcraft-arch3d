@@ -251,7 +251,11 @@ pub fn edit_form(ui: &mut egui::Ui, app: &mut App, item: &ItemRecord, state: &mu
                     ui.selectable_value(&mut state.gangs, n, n.to_string());
                 }
             });
-            if state.style.contains("combo") || state.style.contains("combination") {
+            let combo = state.ports.iter().any(|p| *p)
+                || state.style.contains("combo")
+                || item.keywords.iter().any(|k| k.eq_ignore_ascii_case("combo"))
+                || item.id.contains("combo");
+            if combo {
                 ui.horizontal_wrapped(|ui| {
                     for (label, on) in [crate::tl!("Data"), crate::tl!("Phone"), crate::tl!("Coax"), crate::tl!("HDMI"), crate::tl!("USB")]
                         .into_iter()
@@ -350,30 +354,33 @@ mod tests {
 
     #[test]
     fn edit_form_shows_fields_for_the_kind() {
+        fn has(h: &Harness<'static, Fixture>, l: &str) -> bool {
+            h.query_all_by_label(l).next().is_some()
+        }
         let h = form("device:t", "device", "device", json!({"style": "toggle", "gangs": 1}));
         for l in ["Name", "Keywords", "Notes", "Width", "Depth", "Height", "Toggle", "Decorator", "1", "2", "3", "4", "Save", "Cancel"] {
-            assert!(h.query_by_label(l).is_some(), "device form: no {l}");
+            assert!(has(&h, l), "device form: no {l}");
         }
-        assert!(h.query_by_label("Finish").is_some() == false && h.query_by_label("Lumens").is_none());
-        let h = form("device:combo", "device", "device", json!({"style": "combination", "gangs": 1, "ports": ["data"]}));
+        assert!(!has(&h, "Finish") && !has(&h, "Lumens"));
+        let h = form("device:combo", "device", "device", json!({"style": "toggle", "gangs": 1, "ports": ["data"]}));
         for l in ["Data", "Phone", "Coax", "HDMI", "USB"] {
-            assert!(h.query_by_label(l).is_some(), "combo form: no {l}");
+            assert!(has(&h, l), "combo form: no {l}");
         }
         let h = form("hardware:t", "knob", "hardware", json!({"finish": "chrome"}));
         for l in ["Satin nickel", "Chrome", "Brass", "Bronze", "Black", "Length"] {
-            assert!(h.query_by_label(l).is_some(), "hardware form: no {l}");
+            assert!(has(&h, l), "hardware form: no {l}");
         }
-        assert!(h.query_by_label("Decorator").is_none());
+        assert!(!has(&h, "Decorator"));
         let h = form("light:spot", "light", "light", json!({"kind": "spot", "lumens": 800.0, "kelvin": 3000.0, "cone": 40.0}));
         for l in ["Lumens", "Colour temperature (K)", "Beam angle", "IES profile name"] {
-            assert!(h.query_by_label(l).is_some(), "light form: no {l}");
+            assert!(has(&h, l), "light form: no {l}");
         }
         let h = form("light:point", "light", "light", json!({"kind": "point", "lumens": 800.0, "kelvin": 3000.0}));
-        assert!(h.query_by_label("Beam angle").is_none(), "a point light has no beam angle");
+        assert!(!has(&h, "Beam angle"), "a point light has no beam angle");
         let h = form("material:t", "material", "material", json!({"name": "T", "colour": [10, 20, 30], "roughness": 0.5}));
         let editor = crate::menus::is_ui_command("material.editor");
-        assert_eq!(h.query_by_label("Edit Material").is_some(), editor);
-        assert_eq!(h.query_by_label("Roughness").is_some(), !editor);
+        assert_eq!(has(&h, "Edit Material"), editor);
+        assert_eq!(has(&h, "Roughness"), !editor);
     }
 
     #[test]
@@ -406,7 +413,7 @@ mod tests {
         for l in ["Save", "Cancel"] {
             assert!(h.query_by_role_and_label(Role::Button, l).is_some(), "button {l} has no label");
         }
-        let h = form("device:c", "device", "device", json!({"style": "combination", "gangs": 1}));
+        let h = form("device:c", "device", "device", json!({"style": "toggle", "gangs": 1, "ports": ["data"]}));
         for l in ["Toggle", "Decorator"] {
             assert!(h.query_by_role_and_label(Role::RadioButton, l).is_some(), "radio {l} has no label");
         }
