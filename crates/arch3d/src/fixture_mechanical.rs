@@ -14,7 +14,7 @@ fn push_box(m: &mut Mesh, min: Vec3, size: Vec3) {
 
 /// Helper to push a cylinder mesh into `m`.
 fn push_cylinder(m: &mut Mesh, center: Vec3, height: f64, radius: f64, segments: usize) {
-    if segments < 3 {
+    if segments < 3 || !center.is_finite() || !height.is_finite() || !radius.is_finite() || radius <= 0.0 || (radius as f32) <= 0.0 {
         return;
     }
     let z_min = center.z.min(center.z + height);
@@ -27,7 +27,91 @@ fn push_cylinder(m: &mut Mesh, center: Vec3, height: f64, radius: f64, segments:
         let y = center.y + radius * angle.sin();
         ring.push(Vec2::new(x, y));
     }
-    m.push_prism(&ring, z_min, z_max);
+    if ring_area(&ring).abs() < 1e-12 {
+        push_fan_prism(m, &ring, z_min, z_max);
+    } else {
+        m.push_prism(&ring, z_min, z_max);
+    }
+}
+
+fn ring_area(ring: &[Vec2]) -> f64 {
+    let n = ring.len();
+    if n < 3 {
+        return 0.0;
+    }
+    let mut area = 0.0;
+    for i in 0..n {
+        let j = (i + 1) % n;
+        area += ring[i].x * ring[j].y - ring[i].y * ring[j].x;
+    }
+    area / 2.0
+}
+
+fn outward_normal(a: Vec2, b: Vec2) -> [f32; 3] {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let nx = dy as f32;
+    let ny = -(dx as f32);
+    let len = (nx * nx + ny * ny).sqrt();
+    if len < 1e-15 { [0.0, 0.0, 0.0] } else { [nx / len, ny / len, 0.0] }
+}
+
+/// Build a closed prism by fanning a small convex ring. Regular fixture cylinders are convex,
+/// and this keeps sub-millimetre details from being dropped only because their plan area is
+/// below `Mesh::push_prism`'s absolute area guard.
+fn push_fan_prism(m: &mut Mesh, ring: &[Vec2], z0: f64, z1: f64) {
+    if ring.len() < 3 || !z0.is_finite() || !z1.is_finite() || !ring.iter().all(|p| p.is_finite()) {
+        return;
+    }
+    let n = ring.len();
+    let base = m.positions.len() as u32;
+    let n32 = n as u32;
+    let z0f = z0 as f32;
+    let z1f = z1 as f32;
+
+    for &p in ring {
+        m.positions.push([p.x as f32, p.y as f32, z0f]);
+        m.uvs.push([p.x as f32, z0f]);
+        m.normals.push([0.0, 0.0, -1.0]);
+    }
+    for &p in ring {
+        m.positions.push([p.x as f32, p.y as f32, z1f]);
+        m.uvs.push([p.x as f32, z1f]);
+        m.normals.push([0.0, 0.0, 1.0]);
+    }
+    for k in 1..n - 1 {
+        m.indices.extend([base, base + k as u32 + 1, base + k as u32]);
+    }
+    for k in 1..n - 1 {
+        m.indices.extend([base, base + k as u32, base + k as u32 + 1]);
+    }
+
+    let mut side_base = base + n32 + n32;
+    for i in 0..n32 {
+        let j = (i + 1) % n32;
+        let a = ring[i as usize];
+        let b = ring[j as usize];
+        let normal = outward_normal(a, b);
+        let s0 = side_base;
+        let s1 = side_base + 1;
+        let s2 = side_base + 2;
+        let s3 = side_base + 3;
+        m.positions.push([a.x as f32, a.y as f32, z0f]);
+        m.uvs.push([a.x as f32, z0f]);
+        m.normals.push(normal);
+        m.positions.push([b.x as f32, b.y as f32, z0f]);
+        m.uvs.push([b.x as f32, z0f]);
+        m.normals.push(normal);
+        m.positions.push([b.x as f32, b.y as f32, z1f]);
+        m.uvs.push([b.x as f32, z1f]);
+        m.normals.push(normal);
+        m.positions.push([a.x as f32, a.y as f32, z1f]);
+        m.uvs.push([a.x as f32, z1f]);
+        m.normals.push(normal);
+        m.indices.extend([s0, s1, s2]);
+        m.indices.extend([s0, s2, s3]);
+        side_base += 4;
+    }
 }
 
 /// A detail's size, never larger than the extent it has to stay inside. Without this a pipe or
@@ -801,5 +885,51 @@ mod tests {
             let above = make_fixture(kind, cadcraft_geom::EPS * 2.0, 0.45, 1.5, 0.0);
             assert!(mesh(&model, &above).is_some(), "{kind:?} one step above EPS built nothing");
         }
+    }
+
+    /// A cylinder smaller than `Mesh::push_prism`'s absolute area guard still builds through the
+    /// fan path, and every vertex remains finite.
+    #[test]
+    fn small_round_prims_build_finite_solids() {
+        let mut m = Mesh::new("fixture-test", ArchId(9));
+        push_cylinder(&mut m, Vec3::new(0.0, 0.0, 0.0), 1.0, 1.0e-8, 24);
+        assert!(!m.positions.is_empty(), "a tiny cylinder emitted no vertices");
+        for p in &m.positions {
+            assert!(p[0].is_finite() && p[1].is_finite() && p[2].is_finite(), "tiny cylinder emitted a non-finite vertex: {p:?}");
+        }
+    }
+
+    /// The cylinder helper refuses bad numbers instead of putting them into a ring.
+    #[test]
+    fn cylinder_helper_refuses_bad_numbers() {
+        for radius in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -1.0, f64::from_bits(1)] {
+            let mut m = Mesh::new("fixture-test", ArchId(10));
+            push_cylinder(&mut m, Vec3::new(0.0, 0.0, 0.0), 1.0, radius, 8);
+            assert!(m.positions.is_empty(), "radius {radius} emitted vertices");
+        }
+        let mut nonfinite_center = Mesh::new("fixture-test", ArchId(11));
+        push_cylinder(&mut nonfinite_center, Vec3::new(f64::NAN, 0.0, 0.0), 1.0, 0.1, 8);
+        assert!(nonfinite_center.positions.is_empty(), "a non-finite centre emitted vertices");
+
+        let mut nonfinite_height = Mesh::new("fixture-test", ArchId(12));
+        push_cylinder(&mut nonfinite_height, Vec3::new(0.0, 0.0, 0.0), f64::INFINITY, 0.1, 8);
+        assert!(nonfinite_height.positions.is_empty(), "a non-finite height emitted vertices");
+
+        let mut too_few_segments = Mesh::new("fixture-test", ArchId(13));
+        push_cylinder(&mut too_few_segments, Vec3::new(0.0, 0.0, 0.0), 1.0, 0.1, 2);
+        assert!(too_few_segments.positions.is_empty(), "fewer than three segments emitted vertices");
+    }
+
+    /// The fan prism emits the same vertex and index counts as a prism path: two cap rings and
+    /// four side vertices per edge, with n - 2 cap triangles and two side triangles per edge.
+    #[test]
+    fn fan_prism_counts_match_a_convex_ring() {
+        let mut m = Mesh::new("fixture-test", ArchId(14));
+        let ring = vec![Vec2::new(1.0e-8, 0.0), Vec2::new(0.0, 1.0e-8), Vec2::new(-1.0e-8, 0.0), Vec2::new(0.0, -1.0e-8)];
+        push_fan_prism(&mut m, &ring, 0.0, 1.0);
+        assert_eq!(m.positions.len(), 6 * ring.len());
+        assert_eq!(m.normals.len(), m.positions.len());
+        assert_eq!(m.uvs.len(), m.positions.len());
+        assert_eq!(m.indices.len(), 12 * ring.len() - 12);
     }
 }
