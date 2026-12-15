@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-15 16:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-15 16:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 29 of 30: Every picture shows its subject — 36 of 40 segments merged · 10 of 13 acceptance checks**
+**Phase 29 of 30: Every picture shows its subject — 38 of 40 segments merged · 11 of 13 acceptance checks**
 
-17,512 workspace tests passing at the last merge · 1962 segments merged in all · 0 of 17 seats working
+17,726 workspace tests passing at the last merge · 1968 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -39,36 +39,34 @@ Updated 2026-12-15 16:30 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 10 / 13 | 59.1 h so far · expected done Dec 16 06:13–Dec 23 09:07 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 52.1 h so far · expected done Dec 16 01:25–Dec 17 00:37 UTC |
+| 29 | Every picture shows its subject | building | 11 / 13 | 59.3 h so far · expected done Dec 15 21:06–Dec 18 09:02 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 52.4 h so far · expected done Dec 16 01:40–Dec 17 00:52 UTC |
 
 ## Phase 29 segments
 
-36 merged, 4 merging
+38 merged, 2 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p29-fix-flat-site-contours` | Flat ground under a house draws no contour line | merging | mai-flash-esc |
-| `p29-fix-plan-sees-backsplash` | The plan picks and sees a backsplash | merging | claude-sonnet-b |
-| `p29-fix-shot-panel-rects` | A shot's panel rects are [x, y, w, h] like every other rect | merging | tturbo-mac |
 | `upstream-sync-377ba4971` | merge upstream upstream/main up to 377ba4971 (17 commits) | merging | claude-sonnet-d |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 15 16:40 | `p29-fix-plan-sees-backsplash` | merged | 17,726 pass | claude-sonnet-b |
+| Dec 15 16:40 | `p29-fix-shot-panel-rects` | merged | 17,726 pass | tturbo-mac |
+| Dec 15 16:40 | `harden-p29-driver-pictures` | merged | 17,726 pass | qwen4-ws1 |
+| Dec 15 16:40 | `harden-p29-guide-sections-g` | merged | 17,726 pass | darwin-ws3 |
+| Dec 15 16:40 | `harden-p30-cabinet-hardware` | merged | 17,726 pass | qwen4-ws1 |
+| Dec 15 16:40 | `harden-p29-guide-sections-a` | merged | 17,726 pass | tturbo-mac2 |
 | Dec 15 16:02 | `harden-p30-icon-lights-groups` | merged | 17,512 pass | qwen4-ws1 |
 | Dec 15 16:02 | `harden-p30-cmd-door-hardware` | merged | 17,512 pass | qwen4-ws1 |
 | Dec 15 16:02 | `harden-p30-schedules` | merged | 17,512 pass | qwen4-ws1 |
 | Dec 15 16:02 | `harden-p30-builtin-devices` | merged | 17,512 pass | qwen4-ws1 |
 | Dec 15 16:02 | `harden-p30-arch-door-hardware` | merged | 17,512 pass | tturbo-mac2 |
 | Dec 15 16:02 | `p30-place-door-hardware` | merged | 17,512 pass | claude-sonnet-a |
-| Dec 15 15:34 | `p30-paint-electrical` | refused | 0 pass | claude-sonnet-b |
-| Dec 15 15:34 | `harden-p29-guide-sections-k` | merged | 17,406 pass | tturbo-mac2 |
-| Dec 15 15:34 | `harden-p30-arch3d-device-plates` | merged | 17,406 pass | qwen4-ws1 |
-| Dec 15 15:34 | `harden-p29-guide-sections-j` | merged | 17,406 pass | qwen4-ws1 |
-| Dec 15 15:34 | `harden-p29-guide-sections-f` | merged | 17,406 pass | qwen4-ws1 |
-| Dec 15 15:34 | `p30-arch3d-door-hardware` | merged | 17,406 pass | mai-flash-b |
 
 ## Seats active in the last hour
 
@@ -78,7 +76,7 @@ Updated 2026-12-15 16:30 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| bonsai-ws5 | bonsai2-27b | agent | 346 |
+| bonsai-ws5 | bonsai2-27b | agent | 347 |
 | claude-sonnet-a | sonnet | idle | 270 |
 | claude-sonnet-b | sonnet | idle | 286 |
 | claude-sonnet-c | sonnet | idle | 189 |
@@ -87,7 +85,7 @@ Updated 2026-12-15 16:30 UTC. This page and the card in the README are regenerat
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 186 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
-| mai-flash-esc | mai-code-1.1-flash | gate | 217 |
+| mai-flash-esc | mai-code-1.1-flash | agent | 218 |
 | qwen4-ws1 | qwen4 | gate | 167 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1607 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1029 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1608 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1029 |
