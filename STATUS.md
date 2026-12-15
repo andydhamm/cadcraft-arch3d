@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-15 03:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-15 04:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 34 of 36 segments merged · 8 of 13 acceptance checks**
 
@@ -39,8 +39,8 @@ Updated 2026-12-15 03:45 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 8 / 13 | 46.3 h so far · expected done Dec 15 05:07–Dec 16 00:07 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 39.4 h so far · expected done Dec 15 23:41–Dec 17 06:32 UTC |
+| 29 | Every picture shows its subject | building | 8 / 13 | 46.6 h so far · expected done Dec 15 05:22–Dec 16 00:23 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 39.6 h so far · expected done Dec 15 23:56–Dec 17 06:48 UTC |
 
 ## Phase 29 segments
 
@@ -77,13 +77,13 @@ Updated 2026-12-15 03:45 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 267 |
-| claude-sonnet-b | sonnet | gate | 278 |
+| claude-sonnet-b | sonnet | idle | 279 |
 | claude-sonnet-c | sonnet | idle | 186 |
 | claude-sonnet-d | sonnet | idle | 215 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1881 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1882 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 186 |
 | mai-flash-b | mai-code-1.1-flash | idle | 142 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 216 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1589 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1010 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1011 |
