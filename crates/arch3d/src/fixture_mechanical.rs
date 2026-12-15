@@ -101,9 +101,12 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
             let z0 = z - stub_h;
             // Wall box
             push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z0), Vec3::new(w, d, h));
-            // Two pipe stubs below the box, inside it (hanging down from the bottom face)
+            // Two pipe stubs below the box, inside it (hanging down from the bottom face). The
+            // radius is capped by the room left on either side of the stub *and* by half the
+            // depth: a stub sized off the width alone reaches past the front and back faces of a
+            // shallow unit.
             let pipe_x = w * 0.25;
-            let pipe_r = cap(0.02, pipe_x);
+            let pipe_r = cap(0.02, (w / 2.0 - pipe_x).min(d / 2.0));
             push_cylinder(&mut m, Vec3::new(-pipe_x, 0.0, z0), stub_h, pipe_r, 8);
             push_cylinder(&mut m, Vec3::new(pipe_x, 0.0, z0), stub_h, pipe_r, 8);
         }
@@ -699,6 +702,104 @@ mod tests {
                 let (x, y) = (v[0] as f64, v[1] as f64);
                 assert!((x * x + y * y).sqrt() <= r + tol, "{kind:?}: a vertex reaches past the circle");
             }
+        }
+    }
+
+    /// The tankless unit's stubs are sized from the width. On a shallow unit their radius must be
+    /// capped by the depth as well, or a stub reaches past the front and back faces of its own
+    /// box; `0.07 x 0.015 x 0.01` is the size that did.
+    #[test]
+    fn the_tankless_stubs_stay_inside_the_plan_box_at_every_depth() {
+        let model = ArchModel::default();
+        let tol = 1.0e-6;
+        for w in [0.005f64, 0.02, 0.07, 0.31, 0.60, 1.10, 3.40] {
+            for d in [0.002f64, 0.015, 0.09, 0.25, 1.20] {
+                let f = make_fixture(FixtureKind::WaterHeaterTankless, w, d, 0.01, 0.0);
+                let Some(m) = mesh(&model, &f) else {
+                    assert!(false, "tankless at {w} x {d} built nothing");
+                    continue;
+                };
+                let (min, max) = bounds(&m);
+                assert!(min[1] >= -d / 2.0 - tol && max[1] <= d / 2.0 + tol, "tankless at {w} x {d}: a stub reaches past the depth");
+                assert!(min[0] >= -w / 2.0 - tol && max[0] <= w / 2.0 + tol, "tankless at {w} x {d}");
+            }
+        }
+    }
+
+    /// One step of a 64-bit linear congruential generator: the next pseudo-random number in
+    /// `[0, 1)`. No library and no clock, so a size that fails can be replayed exactly.
+    fn next_unit(state: &mut u64) -> f64 {
+        *state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (*state >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// A dense, deterministic sweep over sizes, where the regular grid of
+    /// `a_sweep_of_sizes_keeps_every_solid_inside_its_box` has holes: a detail sized off one axis
+    /// meets another at sizes the grid never tries. Every solid stays inside its own box on every
+    /// axis, has some height of its own, and carries only finite numbers.
+    #[test]
+    fn a_dense_sweep_keeps_every_solid_inside_its_box() {
+        let model = ArchModel::default();
+        let tol = 1.0e-6;
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        for kind in ALL_KINDS {
+            for _ in 0..48 {
+                let w = 0.004 + next_unit(&mut state) * 2.4;
+                let d = 0.003 + next_unit(&mut state) * 1.6;
+                let h = 0.004 + next_unit(&mut state) * 2.4;
+                let f = make_fixture(kind, w, d, h, 0.0);
+                let Some(m) = mesh(&model, &f) else {
+                    assert!(false, "{kind:?} at {w} x {d} x {h} built nothing");
+                    continue;
+                };
+                for v in &m.positions {
+                    assert!(v[0].is_finite() && v[1].is_finite() && v[2].is_finite(), "{kind:?} at {w} x {d} x {h}");
+                }
+                let (min, max) = bounds(&m);
+                assert!(min[0] >= -w / 2.0 - tol && max[0] <= w / 2.0 + tol, "{kind:?} at {w} x {d} x {h}");
+                assert!(min[1] >= -d / 2.0 - tol && max[1] <= d / 2.0 + tol, "{kind:?} at {w} x {d} x {h}");
+                // The tankless unit's stubs hang one capped stub length below its elevation by
+                // design; every other kind stands on it.
+                let floor = if kind == FixtureKind::WaterHeaterTankless { -0.1 - tol } else { -tol };
+                assert!(min[2] >= floor && max[2] <= h + tol, "{kind:?} at {w} x {d} x {h}");
+                assert!(max[2] > min[2], "{kind:?} at {w} x {d} x {h} built a flat solid");
+            }
+        }
+    }
+
+    /// The softener is a narrow tank plus a brine box beside it. Where the box is deep enough for
+    /// the tank's radius to be its quarter width, the two parts together reach both side faces,
+    /// and neither reaches past the front, the back or the top.
+    #[test]
+    fn the_softeners_two_parts_reach_both_side_faces() {
+        let model = ArchModel::default();
+        let tol = 1.0e-6;
+        for (w, d, h) in [(0.60f64, 0.45, 1.50), (0.31, 0.25, 0.90), (1.20, 1.20, 0.20), (0.07, 0.09, 0.30)] {
+            assert!(d >= w / 2.0, "the case this test pins needs a box at least half as deep as it is wide");
+            let f = make_fixture(FixtureKind::WaterSoftener, w, d, h, 0.0);
+            let Some(m) = mesh(&model, &f) else {
+                assert!(false, "softener at {w} x {d} x {h} built nothing");
+                continue;
+            };
+            let (min, max) = bounds(&m);
+            assert!((min[0] + w / 2.0).abs() <= tol && (max[0] - w / 2.0).abs() <= tol, "softener at {w} x {d} x {h} does not span its width");
+            assert!(min[1] >= -d / 2.0 - tol && max[1] <= d / 2.0 + tol, "softener at {w} x {d} x {h}");
+            assert!((max[2] - min[2] - h).abs() <= tol, "softener at {w} x {d} x {h} is not its own height");
+        }
+    }
+
+    /// The refusal boundary is `<= EPS` on width and height, so a width or height exactly at EPS
+    /// is refused rather than built as a flat prism, and one step above it is not.
+    #[test]
+    fn an_extent_at_the_refusal_boundary_is_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let at_eps_w = make_fixture(kind, cadcraft_geom::EPS, 0.45, 1.5, 0.0);
+            assert!(mesh(&model, &at_eps_w).is_none(), "{kind:?} at width EPS");
+            let at_eps_h = make_fixture(kind, 0.6, 0.45, cadcraft_geom::EPS, 0.0);
+            assert!(mesh(&model, &at_eps_h).is_none(), "{kind:?} at height EPS");
+            let above = make_fixture(kind, cadcraft_geom::EPS * 2.0, 0.45, 1.5, 0.0);
+            assert!(mesh(&model, &above).is_some(), "{kind:?} one step above EPS built nothing");
         }
     }
 }
