@@ -2275,6 +2275,86 @@ mod tests {
         let m2 = material_for("door-");
         assert_eq!(m2.albedo, material_pbr("door-").0);
     }
+
+    /// A 1 x 1 m quad at z = 0 with metre UVs; the corner `bad` carries a non-finite u.
+    fn bad_uv_quad(material: &str, object: u32, bad: Option<usize>) -> Mesh {
+        let mut m = Mesh::new(material, ArchId(object));
+        let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]];
+        for (k, p) in points.iter().enumerate() {
+            m.positions.push(*p);
+            m.normals.push([0.0, 0.0, 1.0]);
+            let mut uv = [k as f32, 0.0];
+            if bad.is_some_and(|b| b == k) {
+                uv[0] = f32::NAN;
+            }
+            m.uvs.push(uv);
+        }
+        m.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+        m
+    }
+
+    /// A triangle whose corners do not all carry a finite UV takes no UVs at all (`_pad` 0), so the
+    /// kernel falls back to its geometric normal; the rest of the mesh still maps, and the map's
+    /// texels are still the last thing in the aux buffer.
+    #[test]
+    fn a_triangle_with_a_non_finite_uv_takes_no_uvs() {
+        use crate::types::MaterialDef;
+        let mut image = ImageRgba::default();
+        image.width = 2;
+        image.height = 2;
+        image.rgba = crate::textures::FLAT_NORMAL.repeat(4);
+        let mut scene = Scene3d::default();
+        scene.meshes.push(bad_uv_quad("bricky", 1, Some(1)));
+        scene.meshes.push(bad_uv_quad("plainish", 2, None));
+        for name in ["bricky", "plainish"] {
+            scene.materials.insert(name.to_string(), MaterialDef { normal_texture: Some("k:normal".to_string()), ..Default::default() });
+        }
+        scene.textures.insert("k:normal".to_string(), image);
+        let gpu = build_gpu_scene(&scene, false, None);
+
+        assert_eq!(gpu.tris.len(), 4);
+        // The bad mesh's triangles are unmapped; the good mesh's both carry their UV offset.
+        assert_eq!(gpu.tris[0]._pad, 0);
+        assert_eq!(gpu.tris[1]._pad, 0);
+        assert_ne!(gpu.tris[2]._pad, 0, "the good mesh still maps");
+        assert_eq!(gpu.tris[3]._pad, gpu.tris[2]._pad, "one UV table per triangle");
+        // The map is uploaded once for both materials, and the UVs are the only floats before it.
+        assert_eq!((gpu.materials[0]._pad, gpu.materials[1]._pad), (1, 1));
+        assert_eq!(gpu.tex[1], NORMAL_MAP_EDGE);
+        assert_eq!(gpu.ies.len(), 6 + (NORMAL_MAP_EDGE * NORMAL_MAP_EDGE) as usize, "six UV floats of the good mesh, then the texels");
+        assert_eq!(gpu.tex[0], 6, "the texels start after the good mesh's UVs");
+    }
+
+    /// Past [`MAX_PT_NORMAL_MAPS`] the meshes draw flat: only the maps of the meshes that come first
+    /// are uploaded, the frame says how many there are, and no UV is appended for the rest.
+    #[test]
+    fn uv_table_stops_at_the_normal_map_cap() {
+        use crate::types::MaterialDef;
+        let mut image = ImageRgba::default();
+        image.width = 2;
+        image.height = 2;
+        image.rgba = crate::textures::FLAT_NORMAL.repeat(4);
+        let mut scene = Scene3d::default();
+        let past = (MAX_PT_NORMAL_MAPS as usize) + 4;
+        for i in 0..past {
+            let material = format!("m{i:02}");
+            scene.meshes.push(uv_quad(&material, i as u32 + 1));
+            scene.materials.insert(material.clone(), MaterialDef { normal_texture: Some(format!("k{i:02}:normal")), ..Default::default() });
+            scene.textures.insert(format!("k{i:02}:normal"), image.clone());
+        }
+        let gpu = build_gpu_scene(&scene, false, None);
+
+        // Exactly the cap's maps are uploaded, in the meshes' own order.
+        assert_eq!((gpu.tex[1], gpu.tex[2]), (NORMAL_MAP_EDGE, MAX_PT_NORMAL_MAPS));
+        assert_eq!(gpu.materials.iter().filter(|m| m._pad != 0).count(), MAX_PT_NORMAL_MAPS as usize);
+        // The meshes past the cap draw flat: no triangles of theirs carry UVs.
+        // Two triangles a mesh, six UV floats a triangle.
+        assert_eq!(gpu.tris.iter().filter(|t| t._pad != 0).count(), (MAX_PT_NORMAL_MAPS as usize) * 2);
+        assert_eq!(gpu.tris.len(), past * 2);
+        // The aux buffer stays inside its cap: the maps alone are the most of it.
+        let texels = (MAX_PT_NORMAL_MAPS as usize) * (NORMAL_MAP_EDGE * NORMAL_MAP_EDGE) as usize;
+        assert!(gpu.ies.len() <= MAX_AUX_FLOATS && gpu.ies.len() >= texels, "{}", gpu.ies.len());
+    }
 }
 
 #[cfg(test)]

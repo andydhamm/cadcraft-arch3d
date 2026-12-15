@@ -927,4 +927,57 @@ mod tests {
         assert_eq!(layers.layer_of("sym:245:t0"), Some(MAX_LAYERS - 1));
         assert_eq!(layers.layer_of("sym:246:t0"), None);
     }
+
+    /// [`normal_layer_of_key`] answers only for a key that names a normal map the scene can show:
+    /// the built-in finish maps need no image, a scene key needs a `":normal"` suffix and a valid
+    /// image, and a degenerate key or a missing one has no layer.
+    #[test]
+    fn normal_layer_of_key_answers_only_valid_normal_keys() {
+        let mut image = ImageRgba::default();
+        image.width = 1;
+        image.height = 1;
+        image.rgba = FLAT_NORMAL.to_vec();
+        let mut invalid = ImageRgba { width: 2, height: 2, ..Default::default() };
+        invalid.rgba.clear();
+        let mut scene = Scene3d::default();
+        scene.textures.insert("a:normal".to_string(), image.clone());
+        scene.textures.insert("z:normal".to_string(), image.clone());
+        scene.textures.insert("bad:normal".to_string(), invalid);
+        scene.textures.insert("plain".to_string(), image.clone());
+        scene.textures.insert(":normal".to_string(), image);
+
+        // Valid scene keys take the layers after the phase-13 ones, in key order.
+        assert_eq!(normal_layer_of_key(&scene, "a:normal"), Some(LAYERS));
+        assert_eq!(normal_layer_of_key(&scene, "z:normal"), Some(LAYERS + 1));
+        // The two layers are the ones `NormalLayers::of` gives, so the array and the draw agree.
+        let keys = NormalLayers::of(&scene).keys();
+        assert_eq!(keys, ["a:normal", "z:normal"]);
+        // A key that names nothing, a degenerate key, a missing key and an image that is not valid.
+        assert_eq!(normal_layer_of_key(&scene, "plain"), None);
+        assert_eq!(normal_layer_of_key(&scene, ":normal"), None);
+        assert_eq!(normal_layer_of_key(&scene, "gone:normal"), None);
+        assert_eq!(normal_layer_of_key(&scene, "bad:normal"), None);
+        // A built-in finish map needs no image in the scene, and its own layer.
+        assert_eq!(normal_layer_of_key(&scene, "finish:brick:normal"), Some(3));
+        assert_eq!(normal_layer_of_key(&scene, "finish:brick:normal"), normal_layer_for(&scene, "wall-brick").map(|(l, _)| l));
+    }
+
+    /// [`resample`] clamps at the edges of an image narrower or shorter than the layer, so no
+    /// out-of-range read can happen however small the image is, and a degenerate one is white.
+    #[test]
+    fn resample_clamps_the_edges_of_a_narrow_image() {
+        let narrow = image(3, 1, vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]);
+        let out = resample(&narrow);
+        assert_eq!(out.len(), 256 * 256 * 4);
+        let px = |i: usize| [out[i * 4], out[i * 4 + 1], out[i * 4 + 2], out[i * 4 + 3]];
+        assert_eq!(px(0), [255, 0, 0, 255], "the left edge clamps to the first source texel");
+        assert_eq!(px(255), [0, 0, 255, 255], "the right edge clamps to the last one");
+        // One texel of height fills every row the same.
+        for y in 0..256usize {
+            assert_eq!(px(y * 256), px(0), "row {y}");
+            assert_eq!(px(y * 256 + 255), px(255), "row {y}");
+        }
+        // A degenerate image (no pixels) is white, never a panic and never a short layer.
+        assert_eq!(resample(&ImageRgba { width: 2, height: 2, ..Default::default() }), vec![255u8; 256 * 256 * 4]);
+    }
 }

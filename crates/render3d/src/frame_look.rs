@@ -1081,4 +1081,38 @@ mod tests {
         assert_eq!(after.tone_map, 0);
         assert_eq!(after.exposure, 0.0);
     }
+
+    /// The draw's `normal_strength` is the material's `normal_scale` exactly as given (a finite
+    /// value, however large or small, is never clamped: decision 12), and one that is not finite
+    /// writes no layer and no strength rather than a NaN into the uniform block.
+    #[test]
+    fn a_hostile_normal_scale_reaches_the_draw_or_nothing() {
+        use crate::types::MaterialDef;
+        let mut image = cadcraft_doc::arch::ImageRgba::default();
+        image.width = 2;
+        image.height = 2;
+        image.rgba = crate::textures::FLAT_NORMAL.repeat(4);
+        let mut scene = Scene3d::default();
+        scene.textures.insert("sym:x:normal".to_string(), image);
+        let base = PbrUniform::new(&Light::DEFAULT, 1.0, &Draw::default(), STYLE_SHADED, [0.0; 3]);
+        let physical = FrameLook { tone_map: 1, ..Default::default() };
+        let filled = |scale: f32| {
+            scene.materials.insert(
+                "own".to_string(),
+                MaterialDef { normal_texture: Some("sym:x:normal".to_string()), normal_scale: scale, ..Default::default() },
+            );
+            let mut p = base;
+            fill_draw(&mut p, &physical, &scene, "own");
+            (p.normal_layer, p.normal_strength)
+        };
+        // A huge finite scale is written as given, on the layer after the phase-13 ones.
+        let huge = 1.0e30f32;
+        assert_eq!(filled(huge), (crate::textures::LAYERS + 1, huge));
+        // A negative scale is written as given too (it inverts the perturbation, never crashes).
+        assert_eq!(filled(-2.0), (crate::textures::LAYERS + 1, -2.0));
+        // A scale that is not finite writes nothing: no layer, no strength.
+        assert_eq!(filled(f32::NAN), (0, 0.0));
+        assert_eq!(filled(f32::NEG_INFINITY), (0, 0.0));
+        assert_eq!(filled(f32::INFINITY), (0, 0.0));
+    }
 }
