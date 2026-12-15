@@ -2532,8 +2532,12 @@ mod tests {
         ];
         assert_eq!(gpu.tex[0] as usize, want.len());
         assert_eq!(&gpu.ies[..want.len()], &want[..]);
+        // Every triangle's `_pad` is its own six floats' index plus one, so the offsets step by six
+        // in scene order and each points at the pair of UVs written for it.
         for (k, t) in gpu.tris.iter().enumerate() {
-            assert_eq!(t._pad as usize, k + 1, "triangle {k}");
+            assert_eq!(t._pad as usize, 6 * k + 1, "triangle {k}");
+            let at = (t._pad - 1) as usize;
+            assert!(at + 6 <= gpu.ies.len(), "triangle {k} reads past the UV table");
         }
     }
 }
