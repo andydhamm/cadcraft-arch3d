@@ -1071,4 +1071,89 @@ mod tests {
         let rows = rows(&model, &schedule);
         assert!(rows.is_empty());
     }
+
+    #[test]
+    fn electrical_rows_are_filtered_by_level_and_keep_their_number() {
+        use cadcraft_doc::arch::ElectricalKind;
+        let mut model = ArchModel::default();
+        model.levels =
+            vec![Level { index: 0, name: "Ground".into(), ..Level::default() }, Level { index: 1, name: "First".into(), ..Level::default() }];
+        model.electrical.push(device(1, ElectricalKind::Duplex, 0.3));
+        model.electrical.push(ElectricalDevice { level: 1, ..device(5, ElectricalKind::Duplex, 0.3) });
+        let schedule = Schedule {
+            kind: ScheduleKind::Electrical,
+            columns: vec!["number".into(), "count".into(), "level".into()],
+            level: Some(1),
+            ..Schedule::default()
+        };
+        let rows = rows(&model, &schedule);
+        // Numbering runs over every level, so the level-1 group keeps E02.
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].number, "E02");
+        assert_eq!(rows[0].members, vec!["el5".to_string()]);
+        assert_eq!(rows[0].cells, vec!["E02".to_string(), "1".to_string(), "First".to_string()]);
+        // With no level the same two devices are one group.
+        let all = Schedule { kind: ScheduleKind::Electrical, columns: vec!["number".into(), "count".into()], ..Schedule::default() };
+        assert_eq!(rows(&model, &all).len(), 1);
+        assert_eq!(rows(&model, &all)[0].count, 2);
+    }
+
+    #[test]
+    fn electrical_groups_split_on_ports_and_the_counter_flag() {
+        use cadcraft_doc::arch::{ElectricalKind, Port};
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.electrical.push(device(4, ElectricalKind::Duplex, 0.3));
+        model.electrical.push(device(1, ElectricalKind::Duplex, 0.3));
+        model.electrical.push(ElectricalDevice { ports: vec![Port::Data], ..device(9, ElectricalKind::Duplex, 0.3) });
+        model.electrical.push(ElectricalDevice { counter: true, ports: vec![Port::Data], ..device(2, ElectricalKind::Duplex, 0.3) });
+        let schedule =
+            Schedule { kind: ScheduleKind::Electrical, columns: vec!["number".into(), "count".into(), "ports".into()], ..Schedule::default() };
+        let rows = rows(&model, &schedule);
+        assert_eq!(rows.iter().map(|r| r.number.as_str()).collect::<Vec<_>>(), ["E01", "E02", "E03"]);
+        assert_eq!(rows[0].members, vec!["el1".to_string(), "el4".to_string()]);
+        assert_eq!(rows[0].cells, vec!["E01".to_string(), "2".to_string(), String::new()]);
+        assert_eq!(rows[1].members, vec!["el9".to_string()]);
+        assert_eq!(rows[2].members, vec!["el2".to_string()]);
+        assert_eq!(rows[2].cells[2], "data");
+        // Devices and fixtures carry no plan number.
+        assert!(numbers(&model).is_empty());
+    }
+
+    #[test]
+    fn device_and_fixture_rows_skip_non_finite_and_negative_sizes() {
+        use cadcraft_doc::arch::{ElectricalKind, FixtureKind};
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.electrical.push(ElectricalDevice { id: ArchId(1), kind: ElectricalKind::Duplex, height: f64::NAN, ..ElectricalDevice::default() });
+        model.electrical.push(ElectricalDevice { id: ArchId(2), kind: ElectricalKind::Duplex, height: f64::INFINITY, ..ElectricalDevice::default() });
+        let fx = |id: u32, width: f64| Fixture { id: ArchId(id), kind: FixtureKind::Sink, width, depth: 0.5, height: 0.8, ..Fixture::default() };
+        model.fixtures.push(fx(3, f64::NAN));
+        model.fixtures.push(fx(4, -0.1));
+        model.fixtures.push(fx(7, 0.6));
+
+        let devices = Schedule { kind: ScheduleKind::Electrical, columns: vec!["number".into()], ..Schedule::default() };
+        assert!(rows(&model, &devices).is_empty());
+        let fixtures = Schedule { kind: ScheduleKind::Fixture, columns: vec!["number".into(), "width".into()], ..Schedule::default() };
+        let rows = rows(&model, &fixtures);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].members, vec!["fx7".to_string()]);
+        assert_eq!(rows[0].cells, vec!["F01".to_string(), "0.600".to_string()]);
+    }
+
+    #[test]
+    fn fixture_numbers_follow_the_groups_lowest_id() {
+        use cadcraft_doc::arch::FixtureKind;
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        let fx = |id: u32, kind: FixtureKind, width: f64| Fixture { id: ArchId(id), kind, width, depth: 0.5, height: 0.8, ..Fixture::default() };
+        model.fixtures.push(fx(9, FixtureKind::Sink, 0.6));
+        model.fixtures.push(fx(5, FixtureKind::Toilet, 0.4));
+        model.fixtures.push(fx(2, FixtureKind::Toilet, 0.4));
+        let schedule = Schedule { kind: ScheduleKind::Fixture, columns: vec!["number".into(), "count".into()], ..Schedule::default() };
+        let rows = rows(&model, &schedule);
+        assert_eq!(rows.iter().map(|r| r.number.as_str()).collect::<Vec<_>>(), ["F01", "F02"]);
+        assert_eq!(rows[0].members, vec!["fx2".to_string(), "fx5".to_string()]);
+        assert_eq!(rows[1].members, vec!["fx9".to_string()]);
+    }
 }

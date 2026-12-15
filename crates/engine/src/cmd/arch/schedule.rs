@@ -1148,4 +1148,44 @@ mod tests {
         assert!((schedule.at[0] - 1e10).abs() < 1e-9);
         assert!((schedule.at[1] - 1e10).abs() < 1e-9);
     }
+
+    #[test]
+    fn the_new_kinds_take_their_own_columns_and_place_with_no_objects() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[10,0]]})).unwrap();
+
+        // A column of another kind is refused for each new kind.
+        assert!(s.execute("schedule", &json!({"kind": "electrical", "columns": ["width"]})).is_err());
+        assert!(s.execute("schedule", &json!({"kind": "fixture", "columns": ["style"]})).is_err());
+        assert!(s.execute("schedule", &json!({"kind": "electrical", "columns": ["width", "width"]})).is_err());
+
+        // Neither kind needs a model object; the Fixture defaults are its first six columns.
+        let res = s.execute("schedule", &json!({"kind": "fixture"})).unwrap();
+        assert_eq!(res["kind"], "fixture");
+        let handle = Handle::parse_hex(res["table"].as_str().unwrap()).unwrap();
+        let cadcraft_doc::EntityKind::Table(t) = &s.doc().unwrap().entity(handle).unwrap().kind else { panic!("not a table") };
+        assert_eq!(t.cells.len(), 2);
+        assert_eq!(t.cells[1].len(), 6);
+        assert_eq!(res["rows"].as_array().map(Vec::len), Some(0));
+        assert!(s.doc().unwrap().arch.schedules.iter().all(|sc| sc.kind == ScheduleKind::Fixture));
+    }
+
+    #[test]
+    fn electrical_schedule_titles_its_columns_and_groups_identical_devices() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[10,0]]})).unwrap();
+        s.execute("outlet", &json!({"kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left"})).unwrap();
+        s.execute("outlet", &json!({"kind": "duplex", "wall": "w0", "offset": 3.0, "side": "left"})).unwrap();
+
+        let res = s.execute("schedule", &json!({"kind": "electrical", "columns": ["number", "count", "kind", "gangs"]})).unwrap();
+        let handle = Handle::parse_hex(res["table"].as_str().unwrap()).unwrap();
+        assert_eq!(res["rows"][0]["members"], json!(["el1", "el2"]));
+
+        let doc = s.doc().unwrap();
+        let cadcraft_doc::EntityKind::Table(t) = &doc.entity(handle).unwrap().kind else { panic!("not a table") };
+        // Title, header, one data row.
+        assert_eq!(t.cells.len(), 3);
+        assert_eq!(t.cells[1].iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["No.", "Count", "Kind", "Gangs"]);
+        assert_eq!(t.cells[2].iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["E01", "2", "duplex", "1"]);
+    }
 }
