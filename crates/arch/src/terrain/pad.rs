@@ -320,12 +320,11 @@ pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
 
     if terrain.pad {
         if let Some(ring) = first_floor_footprint(model, first) {
+            // For a floor level at grade, use the level elevation.
+            // For landings, use the sub-floor elevation (elevation - structure).
             let elevation = if first.kind == LevelKind::Floor {
-                // For a floor level at grade, use the level elevation to avoid creating a step
-                // when the house sits on flat ground.
                 finite_or(first.elevation, first.elevation)
             } else {
-                // For landings, use the sub-floor elevation.
                 finite_or(first.elevation - first.structure, first.elevation)
             };
             regions.push(PadRegion { kind: PadKind::Pad, ring, elevation, margin: finite_or(terrain.pad_margin, 0.0) });
@@ -337,12 +336,9 @@ pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
         uppers.sort_by_key(|l| l.index);
         for level in uppers {
             for ring in side_split_rings(model, level) {
-                regions.push(PadRegion {
-                    kind: PadKind::Pad,
-                    ring,
-                    elevation: finite_or(level.elevation, level.elevation),
-                    margin: finite_or(terrain.pad_margin, 0.0),
-                });
+                // Side splits use the level's elevation.
+                let elevation = finite_or(level.elevation, level.elevation);
+                regions.push(PadRegion { kind: PadKind::Pad, ring, elevation, margin: finite_or(terrain.pad_margin, 0.0) });
             }
         }
     }
@@ -353,12 +349,9 @@ pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
         let Some(fp) = crate::roof::outer_footprint(model, level.index) else {
             continue;
         };
-        regions.push(PadRegion {
-            kind: PadKind::Basement,
-            ring: fp.outer,
-            elevation: finite_or(level.elevation - level.structure, level.elevation),
-            margin: 0.0,
-        });
+        // Basement elevation is the sub-floor elevation.
+        let elevation = finite_or(level.elevation - level.structure, level.elevation);
+        regions.push(PadRegion { kind: PadKind::Basement, ring: fp.outer, elevation, margin: 0.0 });
     }
 
     if terrain.pad {
