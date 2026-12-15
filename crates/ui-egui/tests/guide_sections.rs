@@ -93,6 +93,22 @@ const PLANNED_SECTIONS: [&str; 28] = [
     "27-detect-walls-from-linework",
     "28-workspaces-and-panels",
 ];
+/// The sections phase 30 adds: allowed and replayed when their `section.json` exists, not required yet.
+const PHASE30_SECTIONS: [&str; 6] = [
+    "29-material-library",
+    "30-electrical-plates",
+    "31-door-and-cabinet-hardware",
+    "32-light-fixtures",
+    "33-plumbing-and-mechanical",
+    "34-your-own-items",
+];
+/// Library id prefixes a `text` step may not type.
+const LIBRARY_PREFIXES: [&str; 8] = ["item:", "finish:", "material:", "device:", "hardware:", "fixture:", "user:", "local:"];
+
+/// Whether `name` is a planned or a phase-30 section folder.
+fn is_known_section(name: &str) -> bool {
+    PLANNED_SECTIONS.contains(&name) || PHASE30_SECTIONS.contains(&name)
+}
 
 /// A step's kind: the one runner kind or `expect` among its keys.
 fn kind_of(step: &Value) -> Result<&'static str, String> {
@@ -124,7 +140,11 @@ fn is_probe(step: &Value, kind: &str) -> bool {
         "inspect" => true,
         "run" | "control" => {
             let id = text_of(step, kind);
-            id.ends_with(".inspect") || id == "workspace.catalog" || (id == "workspace" && step.get("params").is_none_or(|p| p == &json!({})))
+            id.ends_with(".inspect")
+                || id == "workspace.catalog"
+                || id == "library.item"
+                || (id == "library" && step.get("params").is_none_or(|p| p.get("for").is_none()))
+                || (id == "workspace" && step.get("params").is_none_or(|p| p == &json!({})))
         }
         _ => false,
     }
@@ -179,7 +199,7 @@ fn typed_choice(i: usize, text: &str) -> Option<String> {
     if matches!(serde_json::from_str::<Value>(text), Ok(Value::Object(_) | Value::Array(_) | Value::String(_))) {
         return Some(format!("step {i} types JSON ({text}); a prompt asks for one value at a time"));
     }
-    if text.starts_with("item:") || text.starts_with("finish:") || library_ids().iter().any(|id| id == text) {
+    if LIBRARY_PREFIXES.iter().any(|p| text.starts_with(p)) || library_ids().iter().any(|id| id == text) {
         return Some(format!("step {i} types a library id ({text}); click the item in the Library"));
     }
     (is_surface_id(text) || is_object_id(text)).then(|| format!("step {i} types an object or surface id ({text}); click the object"))
@@ -820,6 +840,9 @@ fn every_guide_section_follows_the_rules_and_replays_clean() {
         let mut breaks = Vec::new();
         if !is_section_name(&name) {
             breaks.push("the directory name is two digits, a dash and lower-case words joined by dashes".to_owned());
+        }
+        if root == Path::new(SECTIONS) && !is_known_section(&name) {
+            breaks.push("the folder is in neither the planned sections nor the phase-30 sections".to_owned());
         }
         match read_section(dir) {
             Err(e) => breaks.push(e),
@@ -1702,6 +1725,9 @@ fn the_sections_folder_holds_only_section_folders() {
             wrong.push(format!("{name}: not a folder"));
             continue;
         }
+        if !is_known_section(&name) {
+            wrong.push(format!("{name}: in neither the planned nor the phase-30 sections"));
+        }
         let inside: Vec<String> =
             std::fs::read_dir(&path).map(|d| d.filter_map(|e| e.ok()).map(|e| dir_name(&e.path())).collect()).unwrap_or_default();
         if inside != ["section.json"] {
@@ -2420,6 +2446,65 @@ fn sections_can_be_read_from_another_folder() {
     let dirs = section_dirs_in(&root);
     assert_eq!(dirs, vec![section]);
     assert_eq!(read_section(&dirs[0]), Ok(sound()));
+}
+
+/// A twin of a sound section under a phase-30 name is listed, known and follows every rule.
+#[test]
+fn phase_30_section_names_are_accepted_when_present() {
+    let root = temp_dir::TempDir::new("guide-phase30");
+    for name in PHASE30_SECTIONS {
+        assert!(is_known_section(name) && is_section_name(name), "{name}");
+        let dir = root.join(name);
+        std::fs::create_dir(&dir).expect("make the section folder");
+        std::fs::write(dir.join("section.json"), sound().to_string()).expect("write section.json");
+    }
+    let dirs = section_dirs_in(&root);
+    assert_eq!(dirs.len(), PHASE30_SECTIONS.len());
+    for dir in &dirs {
+        let section = read_section(dir).expect("the twin reads");
+        assert!(is_known_section(&dir_name(dir)));
+        assert_eq!(rule_breaks(&section), Vec::<String>::new(), "{}", dir_name(dir));
+    }
+    // Not required yet: the planned list does not name them.
+    assert!(PHASE30_SECTIONS.iter().all(|n| !PLANNED_SECTIONS.contains(n)));
+}
+
+/// A folder named in neither list is still refused, though it is a well-formed section name.
+#[test]
+fn an_unplanned_folder_is_still_refused() {
+    for name in ["35-something-else", "99-extra", "29-material-library-copy", "01-first-floor-plan-2"] {
+        assert!(is_section_name(name), "{name} is a well-formed name");
+        assert!(!is_known_section(name), "{name}");
+    }
+    assert!(is_known_section("28-workspaces-and-panels") && is_known_section("34-your-own-items"));
+}
+
+/// A `text` step may not type an id with a library prefix.
+#[test]
+fn text_rule_refuses_new_library_id_prefixes() {
+    for text in ["material:oak", "device:outlet", "hardware:pull", "fixture:sink", "user:mine", "local:thing", " user:x "] {
+        let (i, breaks) = breaks_typing(text);
+        assert_eq!(breaks, vec![format!("step {i} types a library id ({}); click the item in the Library", text.trim())], "{text}");
+    }
+}
+
+/// `library` without a `for` key and `library.item` only read, so they need no `say` and no `gap`.
+#[test]
+fn library_read_is_not_a_gap() {
+    let with = |step: Value| {
+        let mut s = sound();
+        if let Some(steps) = s["steps"].as_array_mut() {
+            steps.insert(0, json!({"setup": true, "inspect": true}));
+            steps.push(step);
+        }
+        s["start"] = json!("Start from a new home plan.");
+        rule_breaks(&s)
+    };
+    assert_eq!(with(json!({"run": "library", "params": {}})), Vec::<String>::new());
+    assert_eq!(with(json!({"run": "library", "params": {"q": "oak"}})), Vec::<String>::new());
+    assert_eq!(with(json!({"run": "library.item", "params": {"id": "material-oak"}})), Vec::<String>::new());
+    assert_eq!(with(json!({"control": "library.item", "params": {"id": "x"}})), Vec::<String>::new());
+    assert!(!with(json!({"run": "library", "params": {"for": "wall"}})).is_empty(), "a library call with `for` still needs a gap");
 }
 
 // ---------------------------------------------------------------------------
