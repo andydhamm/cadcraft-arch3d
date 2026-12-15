@@ -904,33 +904,133 @@ mod tests {
         h.state_mut().1.tile_w = 0.0;
         h.state_mut().1.tile_h = -1.0;
         h.run_steps(2);
-        let (_, ed) = h.state();
-        let pattern = ed.pattern();
-        // The engine or UI should handle 0 or negative sizes.
-        // UI DragValue has range 0.01..=10.0 for tile width/height.
-        // So setting via state bypasses UI clamping.
-        // We check if `pattern()` produces a valid pattern or if `spec()` handles it.
-        // `TilePattern` likely expects positive sizes.
-        // If we save, it might fail.
-        // We verify that the pattern object is created without panic.
-        // Note: pattern() does not clamp, but the UI does. The test verifies UI clamping.
-        assert_eq!(pattern.tile[0], 0.0);
-        assert_eq!(pattern.tile[1], -1.0);
-        // Now check that UI clamps it.
+
+        // The UI DragValue clamps values to its range (0.01..=10.0) when interacted with.
+        // We verify that interacting with the field clamps the invalid state values.
         let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Tile width");
         drag.click();
         h.run_steps(2);
+        // Just clicking and moving focus should trigger clamping in some egui versions,
+        // but explicit typing is safer.
         h.key_press(egui::Key::End);
-        h.key_press(egui::Key::Backspace);
-        h.key_press(egui::Key::Backspace);
-        h.key_press(egui::Key::Backspace);
-        h.key_press(egui::Key::Backspace);
+        for _ in 0..5 {
+            h.key_press(egui::Key::Backspace);
+        }
+        h.run_steps(2);
+
         let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Tile width");
         drag.type_text("0.0");
         h.key_press(egui::Key::Enter);
         h.run_steps(2);
+
         let (_, ed) = h.state();
         assert!(ed.tile_w >= 0.01, "tile width clamped to min 0.01, got {}", ed.tile_w);
+
+        // Check height clamping too
+        let drag_h = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Tile height");
+        drag_h.click();
+        h.run_steps(2);
+        h.key_press(egui::Key::End);
+        for _ in 0..5 {
+            h.key_press(egui::Key::Backspace);
+        }
+        h.run_steps(2);
+
+        let drag_h = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Tile height");
+        drag_h.type_text("-1.0");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+
+        let (_, ed) = h.state();
+        assert!(ed.tile_h >= 0.01, "tile height clamped to min 0.01, got {}", ed.tile_h);
+    }
+
+    #[test]
+    fn nan_width_height_clamped_or_rejected() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        h.state_mut().1.width = f64::NAN;
+        h.state_mut().1.height = f64::NAN;
+        h.run_steps(2);
+
+        // Try to save
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+
+        // If it saved, the values must be finite (clamped by UI or engine).
+        // If it refused, the note should indicate an error.
+        if !ed.open {
+            // Check the saved item
+            let items = user_materials(h.state().0);
+            assert!(!items.is_empty(), "item saved");
+            let spec = items[0].material.clone().expect("spec");
+            assert!(spec.size[0].is_finite(), "width finite after save");
+            assert!(spec.size[1].is_finite(), "height finite after save");
+        } else {
+            assert!(!ed.note.is_empty(), "note shows error for NaN dimensions");
+        }
+    }
+
+    #[test]
+    fn empty_colours_list_refuses_save() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        h.state_mut().1.use_pattern = true;
+        h.state_mut().1.colours.clear();
+        h.run_steps(2);
+
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+
+        // The engine or validation should reject an empty colour list for a pattern.
+        assert!(ed.open, "editor stays open on refusal for empty colours");
+        assert!(!ed.note.is_empty(), "note shows error for empty colours");
+    }
+
+    #[test]
+    fn transparency_clamped_to_range() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+
+        // Set transparency to > 0.95
+        h.state_mut().1.transparency = 1.5;
+        h.run_steps(2);
+
+        // Interact with the field to trigger clamping
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Transparency");
+        drag.click();
+        h.run_steps(2);
+        h.key_press(egui::Key::End);
+        for _ in 0..5 {
+            h.key_press(egui::Key::Backspace);
+        }
+        h.run_steps(2);
+
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Transparency");
+        drag.type_text("1.5");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+
+        let (_, ed) = h.state();
+        assert!(ed.transparency <= 0.95 + 1e-6, "transparency clamped to max 0.95, got {}", ed.transparency);
+
+        // Set transparency to < 0.0
+        h.state_mut().1.transparency = -0.5;
+        h.run_steps(2);
+
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Transparency");
+        drag.click();
+        h.run_steps(2);
+        h.key_press(egui::Key::End);
+        for _ in 0..5 {
+            h.key_press(egui::Key::Backspace);
+        }
+        h.run_steps(2);
+
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Transparency");
+        drag.type_text("-0.5");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+
+        let (_, ed) = h.state();
+        assert!(ed.transparency >= 0.0 - 1e-6, "transparency clamped to min 0.0, got {}", ed.transparency);
     }
 
     #[test]
