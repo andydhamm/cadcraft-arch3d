@@ -831,3 +831,41 @@ fn section_15_two_oak_expects() -> Result<(), String> {
     assert_eq!(oak_expects, 2, "expected exactly 2 expects for item:material-oak");
     Ok(())
 }
+
+#[test]
+fn section_15_has_rules_29() -> Result<(), String> {
+    let section = load_section_15()?;
+    let rules = section.get("rules").and_then(Value::as_u64);
+    assert_eq!(rules, Some(29), "section 15 must have rules: 29");
+    Ok(())
+}
+
+#[test]
+fn section_23_has_rules_29() -> Result<(), String> {
+    let section = load_section()?;
+    let rules = section.get("rules").and_then(Value::as_u64);
+    assert_eq!(rules, Some(29), "section 23 must have rules: 29");
+    Ok(())
+}
+
+#[test]
+fn section_15_painter_enter_before_see_wall_inside() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the see step for wall/w3/left that is NOT a click
+    let see_idx = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").is_none());
+    assert!(see_idx.is_some(), "no non-click see step for wall/w3/left");
+    let see_idx = see_idx.unwrap();
+
+    // Check that the step immediately before the see step is an Enter key press
+    if see_idx > 0 {
+        let prev_step = &steps[see_idx - 1];
+        let is_enter = prev_step.get("key").and_then(Value::as_str) == Some("Enter");
+        assert!(is_enter, "step before see wall/w3/left is not Enter: {:?}", prev_step);
+    } else {
+        return Err("see step is first step".to_owned());
+    }
+
+    Ok(())
+}
