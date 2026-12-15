@@ -55,6 +55,7 @@ pub mod lightset;
 pub mod look;
 pub mod material;
 mod materials_inspect;
+pub mod material_new;
 pub mod moldingline;
 pub mod niche;
 pub mod opening;
@@ -172,6 +173,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(casework::specs());
     v.extend(cabinet_fill::specs());
     v.extend(material::specs());
+    v.extend(material_new::specs());
     v.extend(illuminance::specs());
     v.extend(denoiser::specs());
     v.extend(render::specs());

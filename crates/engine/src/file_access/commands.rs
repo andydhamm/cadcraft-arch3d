@@ -38,6 +38,7 @@ pub const FILES: &[&str] = &[
     "layout.saveas",
     "linetype",
     "lisp",
+    "material.new",
     "minsert",
     "new",
     "open",
