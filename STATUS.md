@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-15 06:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-15 06:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 29 of 30: Every picture shows its subject — 34 of 36 segments merged · 8 of 13 acceptance checks**
+**Phase 29 of 30: Every picture shows its subject — 35 of 36 segments merged · 8 of 13 acceptance checks**
 
-17,222 workspace tests passing at the last merge · 1934 segments merged in all · 0 of 17 seats working
+17,228 workspace tests passing at the last merge · 1935 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -39,22 +39,22 @@ Updated 2026-12-15 06:30 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 8 / 13 | 49.1 h so far · expected done Dec 15 08:06–Dec 16 06:16 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 42.1 h so far · expected done Dec 16 02:30–Dec 17 11:01 UTC |
+| 29 | Every picture shows its subject | building | 8 / 13 | 49.3 h so far · expected done Dec 15 07:29–Dec 16 03:32 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 42.4 h so far · expected done Dec 16 02:45–Dec 17 11:16 UTC |
 
 ## Phase 29 segments
 
-34 merged, 2 merging
+35 merged, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p29-guide-rules-for-all` | The picture rules apply to every guide section | merging | claude-sonnet-c |
 | `upstream-sync-878e47f17` | merge upstream upstream/main up to 878e47f17 (4 commits) | merging | qwen4-ws1 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 15 06:40 | `p29-guide-rules-for-all` | merged | 17,228 pass | claude-sonnet-c |
 | Dec 15 06:15 | `p30-ui-library-copy-edit` | refused | 0 pass | claude-sonnet-a |
 | Dec 15 04:57 | `harden-p29-raster-opening-materials` | merged | 17,222 pass | qwen4-ws1 |
 | Dec 15 04:57 | `p30-icon-lights-groups` | merged | 17,222 pass | claude-sonnet-b |
@@ -66,7 +66,6 @@ Updated 2026-12-15 06:30 UTC. This page and the card in the README are regenerat
 | Dec 15 01:15 | `p30-cmd-material-new` | merged | 17,041 pass | claude-sonnet-d |
 | Dec 15 01:15 | `p30-builtin-devices` | merged | 17,041 pass | mai-flash-b |
 | Dec 15 01:15 | `p30-schedules` | merged | 17,041 pass | claude-sonnet-b |
-| Dec 15 01:15 | `p30-cmd-door-hardware` | merged | 17,041 pass | claude-sonnet-a |
 
 ## Seats active in the last hour
 
@@ -76,16 +75,16 @@ Updated 2026-12-15 06:30 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| bonsai-ws5 | bonsai2-27b | gate | 303 |
+| bonsai-ws5 | bonsai2-27b | gate | 304 |
 | claude-sonnet-a | sonnet | idle | 269 |
-| claude-sonnet-b | sonnet | gate | 279 |
+| claude-sonnet-b | sonnet | gate | 280 |
 | claude-sonnet-c | sonnet | idle | 188 |
 | claude-sonnet-d | sonnet | idle | 215 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1895 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1896 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 186 |
 | mai-flash-b | mai-code-1.1-flash | idle | 142 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 216 |
-| qwen4-ws1 | qwen4 | agent | 137 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1593 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1019 |
+| qwen4-ws1 | qwen4 | gate | 138 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1594 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1020 |
