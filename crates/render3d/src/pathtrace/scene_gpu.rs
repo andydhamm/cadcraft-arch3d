@@ -2369,13 +2369,14 @@ mod tests {
         assert_eq!(gpu.tex[2], 1);
         // The bad tile reads as one metre per repeat: the metre UVs, finite.
         assert_eq!(gpu.materials[0]._pad, 1);
-        let base = gpu.tex[0] as usize;
-        assert!(gpu.ies[base..base + 6].iter().all(|v| v.is_finite()), "{:?}", &gpu.ies[base..base + 6]);
+        // Two mapped triangles of the mapped mesh, six floats a triangle, then the texels.
+        let base = gpu.tex[0] as usize - 12;
+        assert!(gpu.ies[base..base + 12].iter().all(|v| v.is_finite()), "{:?}", &gpu.ies[base..base + 12]);
         // The mesh without UVs takes none, so its triangles draw flat.
         assert_eq!(gpu.tris[2]._pad, 0);
         assert_eq!(gpu.tris[3]._pad, 0);
-        // Six UV floats of the mapped mesh, then the texels.
-        assert_eq!(gpu.ies.len(), 6 + (NORMAL_MAP_EDGE * NORMAL_MAP_EDGE) as usize);
+        // Twelve UV floats of the mapped mesh, then the texels.
+        assert_eq!(gpu.ies.len(), 12 + (NORMAL_MAP_EDGE * NORMAL_MAP_EDGE) as usize);
     }
 
     /// A positive tile divides the metre UVs before they reach the aux buffer, and every divided
@@ -2396,9 +2397,10 @@ mod tests {
         let gpu = build_gpu_scene(&scene, false, None);
 
         assert_eq!(gpu.materials[0]._pad, 1);
-        assert_eq!(gpu.tex[0], 12);
-        let base = gpu.tex[0] as usize;
+        assert_eq!(gpu.tex[0], 12, "the texels start after the two mapped triangles' UVs");
+        // The UV table is the last thing before the texels.
         let want = [0.0f32, 0.0, 2.0, 0.0, 2.0, 0.5];
+        let base = gpu.tex[0] as usize - want.len();
         assert_eq!(&gpu.ies[base..base + want.len()], &want[..]);
         assert!(gpu.ies[base..base + want.len()].iter().all(|v| v.is_finite()));
     }
@@ -2421,9 +2423,10 @@ mod tests {
         let gpu = build_gpu_scene(&scene, false, None);
 
         assert_eq!(gpu.materials[0]._pad, 1);
-        assert_eq!(gpu.tex[0], 12);
-        let base = gpu.tex[0] as usize;
+        assert_eq!(gpu.tex[0], 12, "the texels start after the two mapped triangles' UVs");
+        // The UV table is the last thing before the texels.
         let want = [0.0f32, 0.0, 4.0, 0.0, 4.0, 2.0];
+        let base = gpu.tex[0] as usize - want.len();
         assert_eq!(&gpu.ies[base..base + want.len()], &want[..]);
         assert!(gpu.ies[base..base + want.len()].iter().all(|v| v.is_finite()));
     }
@@ -2457,6 +2460,71 @@ mod tests {
         // The aux buffer stays inside its cap: the maps alone are the most of it.
         let texels = (MAX_PT_NORMAL_MAPS as usize) * (NORMAL_MAP_EDGE * NORMAL_MAP_EDGE) as usize;
         assert!(gpu.ies.len() <= MAX_AUX_FLOATS && gpu.ies.len() >= texels, "{}", gpu.ies.len());
+    }
+
+    /// The aux buffer's order against a light's IES table: the IES floats first, then every mapped
+    /// triangle's six UVs in scene order, then the maps' texels ([`GpuFrame::tex`] points at the
+    /// texels, so the UV table is the floats just before it).
+    #[test]
+    fn uv_table_follows_the_ies_tables_and_precedes_the_texels() {
+        use crate::types::MaterialDef;
+        let mut image = ImageRgba::default();
+        image.width = 2;
+        image.height = 2;
+        image.rgba = crate::textures::FLAT_NORMAL.repeat(4);
+        let mut scene = Scene3d { meshes: vec![uv_quad("tiled", 1)], ..Default::default() };
+        scene.materials.insert("tiled".to_string(), MaterialDef { normal_texture: Some("k:normal".to_string()), ..Default::default() });
+        scene.textures.insert("k:normal".to_string(), image);
+        let mut light =
+            SceneLight { kind: LightKind::Point, intensity: 500.0, color: [1.0; 3], ies: Some(Arc::new(Default::default())), ..Default::default() };
+        if let Some(p) = light.ies.as_mut().and_then(Arc::get_mut) {
+            p.vertical = vec![0.0, 90.0];
+            p.horizontal = vec![0.0];
+            p.candela = vec![1000.0, 0.0];
+            p.lumens = -1.0;
+        }
+        scene.lights.push(light);
+        let gpu = build_gpu_scene(&scene, false, None);
+
+        // Two vertical angles, one horizontal angle, two candela.
+        let (ies, uvs) = (5usize, 12usize);
+        assert_eq!(gpu.tex[0] as usize, ies + uvs, "the texels start after the IES table and the UVs");
+        assert_eq!((gpu.tex[1], gpu.tex[2]), (NORMAL_MAP_EDGE, 1));
+        let want = [0.0f32, 0.0, 4.0, 0.0, 4.0, 2.0, 0.0, 0.0, 4.0, 2.0, 0.0, 2.0];
+        assert_eq!(&gpu.ies[ies..ies + uvs], &want[..], "every mapped triangle's own corner UVs");
+        assert_eq!(gpu.ies.len(), ies + uvs + (NORMAL_MAP_EDGE * NORMAL_MAP_EDGE) as usize, "the texels are last");
+    }
+
+    /// Every mapped triangle carries its own six floats, at a `_pad` offset that steps by six in
+    /// scene order, each mesh divided by its own tile.
+    #[test]
+    fn mapped_triangles_take_their_uvs_in_scene_order() {
+        use crate::types::MaterialDef;
+        let mut image = ImageRgba::default();
+        image.width = 2;
+        image.height = 2;
+        image.rgba = crate::textures::FLAT_NORMAL.repeat(4);
+        let mut scene = Scene3d { meshes: vec![uv_quad("wide", 1), uv_quad("tall", 2)], ..Default::default() };
+        scene.textures.insert("k:normal".to_string(), image);
+        scene
+            .materials
+            .insert("wide".to_string(), MaterialDef { normal_texture: Some("k:normal".to_string()), tile: [2.0, 1.0], ..Default::default() });
+        scene
+            .materials
+            .insert("tall".to_string(), MaterialDef { normal_texture: Some("k:normal".to_string()), tile: [1.0, 2.0], ..Default::default() });
+        let gpu = build_gpu_scene(&scene, false, None);
+
+        let want = [
+            0.0f32, 0.0, 2.0, 0.0, 2.0, 2.0, // "wide", triangle 0, over its 2 x 1 tile
+            0.0, 0.0, 2.0, 2.0, 0.0, 2.0, // "wide", triangle 1
+            0.0, 0.0, 4.0, 0.0, 2.0, 1.0, // "tall", triangle 0, over its 1 x 2 tile
+            0.0, 0.0, 2.0, 1.0, 0.0, 1.0, // "tall", triangle 1
+        ];
+        assert_eq!(gpu.tex[0] as usize, want.len());
+        assert_eq!(&gpu.ies[..want.len()], &want[..]);
+        for (k, t) in gpu.tris.iter().enumerate() {
+            assert_eq!(t._pad as usize, k + 1, "triangle {k}");
+        }
     }
 }
 
