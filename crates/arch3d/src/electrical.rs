@@ -1139,12 +1139,14 @@ mod tests {
         model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
         let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
 
+        // Both devices sit at the same offset, so their vertices are comparable: the test judges
+        // the geometry of `gangs: 0` against `gangs: 1`, not a translation along the wall.
         let zero = ElectricalDevice {
             id: ArchId(0),
             kind: ElectricalKind::Duplex,
             wall: w,
             side: WallSide::Left,
-            offset: 1.0,
+            offset: 2.0,
             height: 0.3,
             gangs: 0,
             ..Default::default()
@@ -1168,6 +1170,88 @@ mod tests {
         let m0 = plate_meshes(&zero, Some(&p0));
         let m1 = plate_meshes(&one, Some(&p1));
         assert_eq!(m0[0].positions, m1[0].positions, "zero gangs builds the same plate as one gang");
+    }
+
+    /// The plate box carries the level it was given and is centred on the device's height.
+    #[test]
+    fn plate_box_tracks_the_device_height_and_the_level() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 2.7, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+        let d = ElectricalDevice {
+            id: ArchId(0),
+            kind: ElectricalKind::Duplex,
+            wall: w,
+            side: WallSide::Left,
+            offset: 1.5,
+            height: 1.2,
+            gangs: 2,
+            ..Default::default()
+        };
+
+        let place = place_device(&model, &d).unwrap();
+        let box_ = plate_box(&d, &place, 2.7);
+        assert!((box_.level - 2.7).abs() < 1e-12, "the level is the one the caller passed");
+        assert!((box_.z[1] - box_.z[0] - PLATE[2]).abs() < 1e-12, "the box spans the plate height");
+        let mid = (box_.z[0] + box_.z[1]) / 2.0;
+        assert!((mid - place.z).abs() < 1e-9, "the box is centred on the placed height");
+        assert!(box_.contains(Vec3::new(place.at.x, place.at.y + PLATE[1] / 2.0, place.z)));
+        assert!(!box_.contains(Vec3::new(place.at.x, place.at.y + PLATE[1] + 1e-4, place.z)));
+    }
+
+    /// A decorator device of any gang count is one closed mesh, inside its plate.
+    #[test]
+    fn a_decorator_device_stays_inside_its_plate_for_every_gang_count() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+
+        for gangs in 1..=4u8 {
+            let d = ElectricalDevice {
+                id: ArchId(0),
+                kind: ElectricalKind::Gfci,
+                wall: w,
+                side: WallSide::Left,
+                offset: 1.5,
+                height: 0.3,
+                gangs,
+                style: cadcraft_doc::arch::PlateStyle::Decorator,
+                ..Default::default()
+            };
+            let place = place_device(&model, &d).unwrap();
+            let meshes = plate_meshes(&d, Some(&place));
+            assert_eq!(meshes.len(), 1, "{gangs} gangs: one mesh");
+            assert!(meshes[0].is_manifold(), "{gangs} gangs: the mesh is closed");
+            assert_inside_plate(&d, &place);
+        }
+    }
+
+    /// Five ports spread over one to three gangs each stay inside the plate.
+    #[test]
+    fn five_ports_spread_over_the_gangs_stay_inside_the_plate() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+        let ports = || vec![Port::Data, Port::Phone, Port::Coax, Port::Hdmi, Port::Usb];
+
+        for gangs in 1..=3u8 {
+            let d = ElectricalDevice {
+                id: ArchId(0),
+                kind: ElectricalKind::Combo,
+                wall: w,
+                side: WallSide::Left,
+                offset: 1.5,
+                height: 0.3,
+                gangs,
+                ports: ports(),
+                ..Default::default()
+            };
+            let place = place_device(&model, &d).unwrap();
+            let meshes = plate_meshes(&d, Some(&place));
+            assert_eq!(meshes.len(), 1, "{gangs} gangs: one mesh");
+            assert!(meshes[0].is_manifold(), "{gangs} gangs: the mesh is closed");
+            assert_inside_plate(&d, &place);
+        }
     }
 
     #[test]
