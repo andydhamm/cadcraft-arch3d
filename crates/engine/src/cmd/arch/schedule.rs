@@ -1179,7 +1179,8 @@ mod tests {
 
         let res = s.execute("schedule", &json!({"kind": "electrical", "columns": ["number", "count", "kind", "gangs"]})).unwrap();
         let handle = Handle::parse_hex(res["table"].as_str().unwrap()).unwrap();
-        assert_eq!(res["rows"][0]["members"], json!(["el1", "el2"]));
+        // `outlet` numbers devices from 0, so the first two are el0 and el1.
+        assert_eq!(res["rows"][0]["members"], json!(["el0", "el1"]));
 
         let doc = s.doc().unwrap();
         let cadcraft_doc::EntityKind::Table(t) = &doc.entity(handle).unwrap().kind else { panic!("not a table") };
@@ -1187,5 +1188,41 @@ mod tests {
         assert_eq!(t.cells.len(), 3);
         assert_eq!(t.cells[1].iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["No.", "Count", "Kind", "Gangs"]);
         assert_eq!(t.cells[2].iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["E01", "2", "duplex", "1"]);
+    }
+
+    #[test]
+    fn an_electrical_schedule_places_with_no_devices_and_fills_when_one_appears() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[10,0]]})).unwrap();
+
+        let res = s.execute("schedule", &json!({"kind": "electrical", "columns": ["number", "count"]})).unwrap();
+        assert_eq!(res["kind"], "electrical");
+        assert_eq!(res["rows"].as_array().map(Vec::len), Some(0));
+        let handle = Handle::parse_hex(res["table"].as_str().unwrap()).unwrap();
+
+        s.execute("outlet", &json!({"kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left"})).unwrap();
+        let doc = s.doc().unwrap();
+        let cadcraft_doc::EntityKind::Table(t) = &doc.entity(handle).unwrap().kind else { panic!("not a table") };
+        // Title, header, one data row.
+        assert_eq!(t.cells.len(), 3);
+        assert_eq!(t.cells[2].iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["E01", "1"]);
+    }
+
+    #[test]
+    fn schedule_edit_keeps_a_fixture_schedules_kind_and_columns() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[10,0]]})).unwrap();
+
+        let res = s.execute("schedule", &json!({"kind": "fixture"})).unwrap();
+        assert_eq!(res["kind"], "fixture");
+        let id = res["schedule"].as_str().unwrap().to_string();
+        let handle = Handle::parse_hex(res["table"].as_str().unwrap()).unwrap();
+
+        s.execute("schedule.edit", &json!({"id": id, "columns": ["number", "kind"]})).unwrap();
+        let doc = s.doc().unwrap();
+        let cadcraft_doc::EntityKind::Table(t) = &doc.entity(handle).unwrap().kind else { panic!("not a table") };
+        // Title + header, and no data row: the model has no fixtures.
+        assert_eq!(t.cells.len(), 2);
+        assert_eq!(t.cells[1].iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["No.", "Kind"]);
     }
 }

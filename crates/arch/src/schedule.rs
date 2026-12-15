@@ -1087,11 +1087,12 @@ mod tests {
             ..Schedule::default()
         };
         let rows = rows(&model, &schedule);
-        // Numbering runs over every level, so the level-1 group keeps E02.
+        // Identity ignores the level, so both devices are one group numbered E01 (its lowest id);
+        // the level filter only decides which members a row lists.
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].number, "E02");
+        assert_eq!(rows[0].number, "E01");
         assert_eq!(rows[0].members, vec!["el5".to_string()]);
-        assert_eq!(rows[0].cells, vec!["E02".to_string(), "1".to_string(), "First".to_string()]);
+        assert_eq!(rows[0].cells, vec!["E01".to_string(), "1".to_string(), "First".to_string()]);
         // With no level the same two devices are one group.
         let all = Schedule { kind: ScheduleKind::Electrical, columns: vec!["number".into(), "count".into()], ..Schedule::default() };
         let every = super::rows(&model, &all);
@@ -1114,8 +1115,10 @@ mod tests {
         assert_eq!(rows.iter().map(|r| r.number.as_str()).collect::<Vec<_>>(), ["E01", "E02", "E03"]);
         assert_eq!(rows[0].members, vec!["el1".to_string(), "el4".to_string()]);
         assert_eq!(rows[0].cells, vec!["E01".to_string(), "2".to_string(), String::new()]);
-        assert_eq!(rows[1].members, vec!["el9".to_string()]);
-        assert_eq!(rows[2].members, vec!["el2".to_string()]);
+        // E02 is the group whose lowest id is 2 (ports + counter), E03 the lone data port at id 9.
+        assert_eq!(rows[1].members, vec!["el2".to_string()]);
+        assert_eq!(rows[1].cells[2], "data");
+        assert_eq!(rows[2].members, vec!["el9".to_string()]);
         assert_eq!(rows[2].cells[2], "data");
         // Devices and fixtures carry no plan number.
         assert!(numbers(&model).is_empty());
@@ -1140,6 +1143,64 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].members, vec!["fx7".to_string()]);
         assert_eq!(rows[0].cells, vec!["F01".to_string(), "0.600".to_string()]);
+    }
+
+    #[test]
+    fn electrical_rows_take_their_cells_from_the_default_columns() {
+        use cadcraft_doc::arch::ElectricalKind;
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.electrical.push(device(0, ElectricalKind::Duplex, 0.3));
+        model.electrical.push(device(3, ElectricalKind::Duplex, 0.3));
+        let schedule = Schedule {
+            kind: ScheduleKind::Electrical,
+            columns: default_columns(ScheduleKind::Electrical).iter().map(|c| c.to_string()).collect(),
+            ..Schedule::default()
+        };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].number, "E01");
+        assert_eq!(got[0].members, vec!["el0".to_string(), "el3".to_string()]);
+        // number, count, kind, style, gangs, height: keys, an integer and 3 decimals.
+        assert_eq!(got[0].cells, ["E01", "2", "duplex", "toggle", "1", "0.300"]);
+        assert!(numbers(&model).is_empty(), "devices carry no plan number");
+    }
+
+    #[test]
+    fn a_level_no_device_occupies_gives_no_electrical_rows() {
+        use cadcraft_doc::arch::ElectricalKind;
+        let mut model = ArchModel::default();
+        model.levels =
+            vec![Level { index: 0, name: "Ground".into(), ..Level::default() }, Level { index: 1, name: "First".into(), ..Level::default() }];
+        model.electrical.push(device(2, ElectricalKind::SinglePole, 1.2));
+        let empty =
+            Schedule { kind: ScheduleKind::Electrical, columns: vec!["number".into(), "count".into()], level: Some(7), ..Schedule::default() };
+        assert!(rows(&model, &empty).is_empty());
+        // A switch and an outlet are never one group.
+        model.electrical.push(device(1, ElectricalKind::Duplex, 0.3));
+        let all = Schedule { kind: ScheduleKind::Electrical, columns: vec!["number".into(), "kind".into()], ..Schedule::default() };
+        let got = rows(&model, &all);
+        assert_eq!(got.iter().map(|r| r.number.as_str()).collect::<Vec<_>>(), ["E01", "E02"]);
+        assert_eq!(got[0].members, vec!["el1".to_string()]);
+        assert_eq!(got[1].members, vec!["el2".to_string()]);
+        assert_eq!(got[1].cells, ["E02", "singlePole"]);
+    }
+
+    #[test]
+    fn hardware_cell_lists_only_the_parts_it_has_and_spaces_the_finish() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        for id in 0..2 {
+            opening_with_id(&mut model, id, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        }
+        model.openings[0].hardware = Some(DoorHardware { deadbolt: true, hinges: 0, finish: "oil-rubbed-bronze".into(), ..DoorHardware::default() });
+        model.openings[1].hardware = Some(DoorHardware { finish: "satin-nickel".into(), ..DoorHardware::default() });
+        let schedule = Schedule { kind: ScheduleKind::Door, columns: vec!["number".into(), "hardware".into()], ..Schedule::default() };
+        let got = rows(&model, &schedule);
+        // No handle, then function, "deadbolt", the hinge count and the dashed finish.
+        assert_eq!(got[0].cells, vec!["D01".to_string(), "passage, deadbolt, 0 hinges, oil rubbed bronze".to_string()]);
+        assert_eq!(got[1].cells, vec!["D02".to_string(), "passage, 3 hinges, satin nickel".to_string()]);
     }
 
     #[test]
