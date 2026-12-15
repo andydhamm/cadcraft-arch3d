@@ -30,6 +30,13 @@ fn push_cylinder(m: &mut Mesh, center: Vec3, height: f64, radius: f64, segments:
     m.push_prism(&ring, z_min, z_max);
 }
 
+/// A fixed-size detail (a collar, a post, a proud door slab), never larger than the extent
+/// it has to stay inside. Without this a detail sized for a furnace would grow past a
+/// unit narrower than it and the mesh would no longer fill the fixture's box.
+fn cap(size: f64, limit: f64) -> f64 {
+    size.min(limit)
+}
+
 /// Whether every number a mesh is built from is finite. A fixture can carry a non-finite
 /// number before the command layer refuses it, and the ring maths would spread it into
 /// every vertex.
@@ -63,9 +70,10 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
             // Upright cylinder, diameter = width, height = h
             let r = w / 2.0;
             push_cylinder(&mut m, Vec3::new(0.0, 0.0, z), h, r, 24);
-            // Two pipe stubs on top inside the box
-            let pipe_r = 0.02;
-            let pipe_h = 0.1;
+            // Two pipe stubs on top inside the box: the radius is halved of the tank's own, so
+            // a stub can never widen the plan box past the fixture's width.
+            let pipe_r = cap(0.02, r * 0.5);
+            let pipe_h = cap(0.1, h);
             let pipe_y = r * 0.5;
             // Start at z + h - pipe_h to be inside
             push_cylinder(&mut m, Vec3::new(0.0, pipe_y, z + h - pipe_h), pipe_h, pipe_r, 8);
@@ -75,9 +83,9 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
             // Wall box
             push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
             // Two pipe stubs below the box (hanging down from the bottom face)
-            let pipe_r = 0.02;
             let pipe_h = 0.1;
             let pipe_x = w * 0.25;
+            let pipe_r = cap(0.02, pipe_x);
             // Start at z - pipe_h so they extend below z, satisfying the test expectation
             push_cylinder(&mut m, Vec3::new(-pipe_x, 0.0, z - pipe_h), pipe_h, pipe_r, 8);
             push_cylinder(&mut m, Vec3::new(pipe_x, 0.0, z - pipe_h), pipe_h, pipe_r, 8);
@@ -88,11 +96,13 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
             // Recessed front panel (slab 5mm inside front face to stay within bounds)
             let front_z = z + h * 0.1;
             let front_h = h * 0.8;
-            let front_y = d / 2.0 - 0.005;
-            push_box(&mut m, Vec3::new(-w / 2.0 + 0.02, front_y, front_z), Vec3::new(w - 0.04, 0.005, front_h));
+            let proud = cap(0.005, d / 2.0);
+            let inset = cap(0.02, w / 4.0);
+            let front_y = d / 2.0 - proud;
+            push_box(&mut m, Vec3::new(-w / 2.0 + inset, front_y, front_z), Vec3::new(w - inset * 2.0, proud, front_h));
             // Flue/duct collar on top inside the box
-            let collar_r = 0.05;
-            let collar_h = 0.1;
+            let collar_r = cap(0.05, w / 2.0).min(d / 2.0);
+            let collar_h = cap(0.1, h);
             push_cylinder(&mut m, Vec3::new(0.0, 0.0, z + h - collar_h), collar_h, collar_r, 12);
         }
         FixtureKind::HeatPump => {
@@ -100,10 +110,10 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
             push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
             // Fan ring on top (16-gon) inside the box
             let fan_r = w * 0.3;
-            let fan_h = 0.05;
+            let fan_h = cap(0.05, h);
             push_cylinder(&mut m, Vec3::new(0.0, 0.0, z + h - fan_h), fan_h, fan_r, 16);
             // Four corner posts
-            let post_r = 0.02;
+            let post_r = cap(0.02, w / 2.0).min(d / 2.0);
             let post_h = h;
             let px = w / 2.0 - post_r;
             let py = d / 2.0 - post_r;
@@ -113,10 +123,11 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
             push_cylinder(&mut m, Vec3::new(-px, -py, z), post_h, post_r, 8);
         }
         FixtureKind::WaterSoftener => {
-            // Narrow tank cylinder
-            let tank_r = w * 0.25;
+            // Narrow tank cylinder, its radius capped so a shallow fixture's tank still lies
+            // inside the depth while touching the -x face.
+            let tank_r = cap(w * 0.25, d / 2.0);
             let tank_h = h;
-            let tank_x = -w * 0.25;
+            let tank_x = -(w / 2.0 - tank_r);
             push_cylinder(&mut m, Vec3::new(tank_x, 0.0, z), tank_h, tank_r, 16);
             // Brine box beside it, the full depth so the two together fill the box
             let box_w = w * 0.5;
@@ -128,19 +139,22 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
         FixtureKind::SumpPump => {
             // 16-gon lid disc of the box's size, 0.15 high
             let r = w / 2.0;
-            let lid_h = 0.15;
+            let lid_h = cap(0.15, h);
             push_cylinder(&mut m, Vec3::new(0.0, 0.0, z), lid_h, r, 16);
-            // Pipe stub inside
-            let pipe_r = 0.03;
-            let pipe_h = 0.2;
-            push_cylinder(&mut m, Vec3::new(0.0, 0.0, z + lid_h - pipe_h), pipe_h, pipe_r, 8);
+            // Pipe stub inside the lid: as long as the lid, so nothing hangs below the elevation
+            let pipe_r = cap(0.03, r);
+            let pipe_h = lid_h;
+            push_cylinder(&mut m, Vec3::new(0.0, 0.0, z), pipe_h, pipe_r, 8);
         }
         FixtureKind::ElectricalPanel => {
             // Shallow box
             push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
             // Door slab 3mm inside front face to stay within bounds
-            let door_y = d / 2.0 - 0.003;
-            push_box(&mut m, Vec3::new(-w / 2.0 + 0.01, door_y, z + 0.01), Vec3::new(w - 0.02, 0.003, h - 0.02));
+            let proud = cap(0.003, d / 2.0);
+            let inset = cap(0.01, w / 4.0);
+            let inset_z = cap(0.01, h / 4.0);
+            let door_y = d / 2.0 - proud;
+            push_box(&mut m, Vec3::new(-w / 2.0 + inset, door_y, z + inset_z), Vec3::new(w - inset * 2.0, proud, h - inset_z * 2.0));
         }
         _ => return None,
     }
@@ -313,6 +327,13 @@ mod tests {
             let span_z = max[2] - min[2];
             assert!((span_x - w).abs() < tol, "Kind {:?}: width {span_x} against {w}", kind);
             assert!((span_z - h).abs() < tol, "Kind {:?}: height {span_z} against {h}", kind);
+            // The water heater is a cylinder of diameter = width, so its plan box is width by
+            // width whatever the fixture's depth (the spec pins exactly that).
+            if matches!(kind, FixtureKind::WaterHeater) {
+                let span_y = max[1] - min[1];
+                assert!((span_y - w).abs() < tol, "Kind {:?}: depth {span_y} against {w}", kind);
+                continue;
+            }
             // The tankless heater hangs its stubs below its elevation, so only the rest fill d.
             if !matches!(kind, FixtureKind::WaterHeaterTankless) {
                 let span_y = max[1] - min[1];
@@ -349,16 +370,18 @@ mod tests {
         let f = make_fixture(FixtureKind::WaterHeater, w, w, 1.5, 0.0);
         let m = mesh(&model, &f).unwrap();
 
+        // A vertex is stored as an f32, so the tolerance is what that storage carries.
+        let tol = 1e-6;
         // The first pushed solid is the tank, so its first ring vertex is vertex 0.
         let x0 = m.positions[0][0] as f64;
         let y0 = m.positions[0][1] as f64;
-        assert!(y0.abs() < 1e-9, "first vertex is off the x axis at y = {y0}");
-        assert!((x0 - w / 2.0).abs() < 1e-9, "first vertex x is {x0}");
+        assert!(y0.abs() < tol, "first vertex is off the x axis at y = {y0}");
+        assert!((x0 - w / 2.0).abs() < tol, "first vertex x is {x0}");
 
         // And the widest point in x is the radius on that axis, not a cos of some other angle.
         let (min, max) = extents(&m).unwrap();
-        assert!((max[0] - w / 2.0).abs() < 1e-9);
-        assert!((min[0] + w / 2.0).abs() < 1e-9);
+        assert!((max[0] - w / 2.0).abs() < tol);
+        assert!((min[0] + w / 2.0).abs() < tol);
     }
 
     /// The sump pump's lid disc is 0.15 high whatever the fixture's height.
@@ -369,11 +392,12 @@ mod tests {
         let f = make_fixture(FixtureKind::SumpPump, w, w, 1.0, 0.0);
         let m = mesh(&model, &f).unwrap();
 
-        let (min, max) = extents(&m).unwrap();
-        // The lid disc is the first solid pushed and the pipe stub starts inside it, so the
-        // disc's own top is at elevation + 0.15 and nothing rises above the lid.
-        assert!((min[2] - 0.0).abs() < 1e-9);
-        assert!((max[2] - 0.15).abs() < 1e-9, "the sump's highest point is {:#?}", max[2]);
+        // Vertices are stored as f32, so 1e-6 is the tightest honest tolerance.
+        let tol = 1e-6;
+        // The lid disc is the first solid pushed and its pipe stub starts inside it, so the
+        // disc's own bottom is at the elevation and its own top is at elevation + 0.15.
+        assert!((min[2] - 0.0).abs() < tol);
+        assert!((max[2] - 0.15).abs() < tol, "the sump's highest point is {:#?}", max[2]);
         // A 16-gon lid of the box's size.
         assert!((max[0] - min[0] - w).abs() < 0.002);
         assert!((max[1] - min[1] - w).abs() < 0.002);
@@ -452,6 +476,95 @@ mod tests {
         assert_eq!(a.positions.len(), b.positions.len());
         for (x, y) in a.positions.iter().zip(&b.positions) {
             assert_eq!(x, y);
+        }
+    }
+
+    /// A unit smaller than the fixed details still fills its box: a collar, a post, a proud
+    /// door slab or a pipe stub is capped by the extent it has to stay inside.
+    #[test]
+    fn a_small_fixture_caps_its_details() {
+        let model = ArchModel::default();
+        let (w, d, h) = (0.08, 0.06, 0.3);
+        let kinds = [FixtureKind::WaterHeater, FixtureKind::Furnace, FixtureKind::AirHandler, FixtureKind::HeatPump, FixtureKind::WaterSoftener];
+        for kind in kinds {
+            let f = make_fixture(kind, w, d, h, 0.0);
+            let m = mesh(&model, &f).unwrap_or_else(|| panic!("Kind {:?} returned None", kind));
+            let (min, max) = extents(&m).unwrap();
+            let tol = 0.002;
+            assert!((max[0] - min[0] - w).abs() < tol, "Kind {:?}: width", kind);
+            assert!((max[2] - min[2] - h).abs() < tol, "Kind {:?}: height", kind);
+            for v in &m.positions {
+                assert!(v[0].is_finite() && v[1].is_finite() && v[2].is_finite());
+            }
+        }
+    }
+
+    /// The other way round: a tall, wide unit is filled by its box too, so a detail is a
+    /// detail at every size and never a second box.
+    #[test]
+    fn a_large_fixture_fills_its_box() {
+        let model = ArchModel::default();
+        let (w, d, h) = (2.4, 1.0, 2.2);
+        let kinds = [FixtureKind::Furnace, FixtureKind::AirHandler, FixtureKind::HeatPump, FixtureKind::WaterSoftener];
+        for kind in kinds {
+            let f = make_fixture(kind, w, d, h, 0.0);
+            let m = mesh(&model, &f).unwrap_or_else(|| panic!("Kind {:?} returned None", kind));
+            let (min, max) = extents(&m).unwrap();
+            let tol = 0.002;
+            assert!((max[0] - min[0] - w).abs() < tol, "Kind {:?}: width", kind);
+            assert!((max[1] - min[1] - d).abs() < tol, "Kind {:?}: depth", kind);
+            assert!((max[2] - min[2] - h).abs() < tol, "Kind {:?}: height", kind);
+        }
+    }
+
+    /// The electrical panel is a shallow box whose door slab lies inside its depth, at any
+    /// width or height, whatever its elevation.
+    #[test]
+    fn the_electrical_panel_stays_in_its_shallow_box() {
+        let model = ArchModel::default();
+        for (w, d, h, z) in [(0.5, 0.08, 0.6, 1.2), (0.02, 0.004, 0.03, 0.0), (3.0, 0.02, 1.5, -0.4)] {
+            let f = make_fixture(FixtureKind::ElectricalPanel, w, d, h, z);
+            let m = mesh(&model, &f).unwrap_or_else(|| panic!("panel {w} x {d} x {h} returned None"));
+            let (min, max) = extents(&m).unwrap();
+            let tol = 0.002;
+            assert!((max[0] - min[0] - w).abs() < tol, "panel {w} x {d} x {h}: width");
+            assert!((max[1] - min[1] - d).abs() < tol, "panel {w} x {d} x {h}: depth");
+            assert!((max[2] - min[2] - h).abs() < tol, "panel {w} x {d} x {h}: height");
+            assert!((min[2] - z).abs() < tol, "panel {w} x {d} x {h}: elevation");
+        }
+    }
+
+    /// Every vertex of the water heater lies within the tank's radius of its axis, so the
+    /// stubs on top can never widen the plan box past the fixture's width.
+    #[test]
+    fn no_water_heater_vertex_leaves_the_tank() {
+        let model = ArchModel::default();
+        let (w, d, h) = (0.09, 0.05, 1.4);
+        let f = make_fixture(FixtureKind::WaterHeater, w, d, h, 0.0);
+        let m = mesh(&model, &f).unwrap();
+        let r = w / 2.0;
+        for v in &m.positions {
+            let x = v[0] as f64;
+            let y = v[1] as f64;
+            assert!((x * x + y * y).sqrt() <= r + 1e-5, "vertex {x},{y} is outside the tank");
+        }
+        let (min, max) = extents(&m).unwrap();
+        assert!((max[0] - min[0] - w).abs() < 1e-3);
+        assert!((max[1] - min[1] - w).abs() < 1e-3);
+    }
+
+    /// The sump pump's stub is inside its lid: nothing hangs below the elevation and nothing
+    /// rises above the 0.15 m lid, at any height the fixture carries.
+    #[test]
+    fn the_sump_pump_stays_between_its_lid_and_its_elevation() {
+        let model = ArchModel::default();
+        for h in [0.15, 0.3, 1.0] {
+            let f = make_fixture(FixtureKind::SumpPump, 0.5, 0.5, h, 0.4);
+            let m = mesh(&model, &f).unwrap_or_else(|| panic!("sump at height {h} returned None"));
+            let (min, max) = extents(&m).unwrap();
+            let tol = 1e-6;
+            assert!((min[2] - 0.4).abs() < tol, "sump at height {h} dips below its elevation");
+            assert!(max[2] <= 0.4 + 0.15 + tol, "sump at height {h} rises past its lid");
         }
     }
 
