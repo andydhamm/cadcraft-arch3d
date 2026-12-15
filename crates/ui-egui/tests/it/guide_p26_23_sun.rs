@@ -573,9 +573,9 @@ fn section_15_ends_painter_before_seeing_wall_inside() -> Result<(), String> {
     let section = load_section_15()?;
     let steps = steps_of(&section)?;
 
-    // Find the see step for wall/w3/left that is followed by the shot wall-inside-painted
-    let see_idx = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left"));
-    assert!(see_idx.is_some(), "no see step for wall/w3/left");
+    // Find the see step for wall/w3/left that is NOT a click (the verification see)
+    let see_idx = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").is_none());
+    assert!(see_idx.is_some(), "no non-click see step for wall/w3/left");
     let see_idx = see_idx.unwrap();
 
     // Check that the step immediately before the see step is an Enter key press
@@ -988,5 +988,101 @@ fn section_23_exposure_auto_keyword() -> Result<(), String> {
     // Verify that the section clicks the "Auto" keyword for exposure
     let has_auto_keyword = steps.iter().any(|s| s.get("keyword").and_then(Value::as_str) == Some("Auto"));
     assert!(has_auto_keyword, "section 23 does not click Auto exposure keyword");
+    Ok(())
+}
+
+#[test]
+fn section_15_wall_inside_see_follows_enter() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the non-click see step for wall/w3/left
+    let see_idx = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").is_none());
+    assert!(see_idx.is_some(), "no non-click see step for wall/w3/left");
+    let see_idx = see_idx.unwrap();
+
+    // Check that the step immediately before the see step is an Enter key press
+    if see_idx > 0 {
+        let prev_step = &steps[see_idx - 1];
+        let is_enter = prev_step.get("key").and_then(Value::as_str) == Some("Enter");
+        assert!(is_enter, "step before see wall/w3/left is not Enter: {:?}", prev_step);
+    } else {
+        return Err("see step is first step".to_owned());
+    }
+
+    Ok(())
+}
+
+#[test]
+fn section_23_dusk_time_is_typed() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the dusk time 21:30 is typed
+    let typed_values: Vec<String> = steps.iter().filter_map(|s| field(s, "text")).collect();
+    assert!(typed_values.iter().any(|t| t.trim() == "21:30"), "time 21:30 not typed");
+    Ok(())
+}
+
+#[test]
+fn section_23_sun_angle_dusk_is_saved() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the section saves a sun angle named "dusk"
+    let has_save_keyword = steps.iter().any(|s| s.get("keyword").and_then(Value::as_str) == Some("Save"));
+    assert!(has_save_keyword, "no Save keyword step");
+
+    let has_dusk_text = steps.iter().any(|s| field(s, "text").as_deref() == Some("dusk"));
+    assert!(has_dusk_text, "no dusk text step");
+
+    Ok(())
+}
+
+#[test]
+fn section_15_wall_inside_see_follows_enter() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the non-click see step for wall/w3/left
+    let see_idx = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").is_none());
+    assert!(see_idx.is_some(), "no non-click see step for wall/w3/left");
+    let see_idx = see_idx.unwrap();
+
+    // Check that the step immediately before the see step is an Enter key press
+    if see_idx > 0 {
+        let prev_step = &steps[see_idx - 1];
+        let is_enter = prev_step.get("key").and_then(Value::as_str) == Some("Enter");
+        assert!(is_enter, "step before see wall/w3/left is not Enter: {:?}", prev_step);
+    } else {
+        return Err("see step is first step".to_owned());
+    }
+
+    Ok(())
+}
+
+#[test]
+fn section_23_dusk_time_is_typed() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the dusk time 21:30 is typed
+    let typed_values: Vec<String> = steps.iter().filter_map(|s| field(s, "text")).collect();
+    assert!(typed_values.iter().any(|t| t.trim() == "21:30"), "time 21:30 not typed");
+    Ok(())
+}
+
+#[test]
+fn section_23_sun_angle_dusk_is_saved() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the section saves a sun angle named "dusk"
+    let has_save_keyword = steps.iter().any(|s| s.get("keyword").and_then(Value::as_str) == Some("Save"));
+    assert!(has_save_keyword, "no Save keyword step");
+
+    let has_dusk_text = steps.iter().any(|s| field(s, "text").as_deref() == Some("dusk"));
+    assert!(has_dusk_text, "no dusk text step");
+
     Ok(())
 }
