@@ -675,3 +675,57 @@ fn section_23_exposure_is_auto() -> Result<(), String> {
     assert!(expects_auto, "section 23 does not expect auto exposure");
     Ok(())
 }
+
+#[test]
+fn section_15_inside_wall_paint_order() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the click step for wall/w3/left
+    let click_idx = steps
+        .iter()
+        .position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").and_then(Value::as_bool) == Some(true));
+    assert!(click_idx.is_some(), "no click step for wall/w3/left");
+    let click_idx = click_idx.unwrap();
+
+    // Find the Enter step after the click
+    let enter_idx = steps.iter().skip(click_idx + 1).position(|s| s.get("key").and_then(Value::as_str) == Some("Enter"));
+    assert!(enter_idx.is_some(), "no Enter step after clicking wall/w3/left");
+    let enter_idx = click_idx + 1 + enter_idx.unwrap();
+
+    // Find the non-click see step for wall/w3/left
+    let see_idx = steps
+        .iter()
+        .skip(enter_idx + 1)
+        .position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").and_then(Value::as_bool) != Some(true));
+    assert!(see_idx.is_some(), "no see step for wall/w3/left after Enter");
+
+    Ok(())
+}
+
+#[test]
+fn section_15_material_oak_count() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    let oak_expects = steps
+        .iter()
+        .filter(|s| {
+            s.pointer("/expect/at").and_then(Value::as_str).map_or(false, |at| at.contains("/material"))
+                && s.pointer("/expect/equals").and_then(Value::as_str) == Some("item:material-oak")
+        })
+        .count();
+
+    assert_eq!(oak_expects, 2, "expected exactly 2 expects for item:material-oak");
+    Ok(())
+}
+
+#[test]
+fn section_23_dusk_time_typed() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    let typed_values: Vec<String> = steps.iter().filter_map(|s| field(s, "text")).collect();
+    assert!(typed_values.iter().any(|t| t.trim() == "21:30"), "time 21:30 not typed");
+    Ok(())
+}
