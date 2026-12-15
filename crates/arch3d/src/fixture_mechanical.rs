@@ -77,8 +77,11 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
 
     match f.kind {
         FixtureKind::WaterHeater => {
-            // Upright cylinder, diameter = width, height = h
-            let r = w / 2.0;
+            // Upright cylinder, diameter = width and height = h. A round solid cannot be wider
+            // than the box it stands in, so on a unit shallower than it is wide the diameter is
+            // the smaller plan extent; the solid then stays inside the box on every axis, which
+            // the spec pins to within 2 mm.
+            let r = (w.min(d)) / 2.0;
             push_cylinder(&mut m, Vec3::new(0.0, 0.0, z), h, r, 24);
             // Two pipe stubs on top inside the box. Their radius is capped at half the tank's
             // own and their height at the tank's, so no stub widens the plan box or lifts past
@@ -139,8 +142,9 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
             push_cylinder(&mut m, Vec3::new(-px, -py, z), post_h, post_r, 8);
         }
         FixtureKind::WaterSoftener => {
-            // Narrow tank cylinder
-            let tank_r = w * 0.25;
+            // Narrow tank cylinder, capped by the depth so a shallow unit's tank stays inside
+            // its own box.
+            let tank_r = (w * 0.25).min(d / 2.0);
             let tank_h = h;
             let tank_x = -w * 0.25;
             push_cylinder(&mut m, Vec3::new(tank_x, 0.0, z), tank_h, tank_r, 16);
@@ -152,8 +156,9 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
             push_box(&mut m, Vec3::new(box_x - box_w / 2.0, -box_d / 2.0, z), Vec3::new(box_w, box_d, box_h));
         }
         FixtureKind::SumpPump => {
-            // 16-gon lid disc of the box's size, 0.15 high but never taller than the box
-            let r = w / 2.0;
+            // 16-gon lid disc of the box's size, 0.15 high but never taller than the box, and
+            // never wider than the smaller plan extent (as for the upright tank).
+            let r = (w.min(d)) / 2.0;
             let lid_h = cap(0.15, h);
             push_cylinder(&mut m, Vec3::new(0.0, 0.0, z), lid_h, r, 16);
             // Pipe stub inside the lid
@@ -418,7 +423,11 @@ mod tests {
                     assert!(max[2] - min[2] <= h + tol, "{kind:?} at {w} x {d} x {h} is taller than its box");
                     assert!(min[0] >= -w / 2.0 - tol && max[0] <= w / 2.0 + tol, "{kind:?} at {w} x {d} x {h}");
                     assert!(min[1] >= -d / 2.0 - tol && max[1] <= d / 2.0 + tol, "{kind:?} at {w} x {d} x {h}");
-                    assert!(min[2] >= -tol && max[2] <= h + tol, "{kind:?} at {w} x {d} x {h}");
+                    // The tankless unit's stubs hang one capped stub length below the elevation
+                    // by design (see `tankless_heater_hangs_at_its_elevation`); every other kind
+                    // stands on its elevation.
+                    let floor = if kind == FixtureKind::WaterHeaterTankless { -0.1 - tol } else { -tol };
+                    assert!(min[2] >= floor && max[2] <= h + tol, "{kind:?} at {w} x {d} x {h}");
                 } else {
                     assert!(false, "{kind:?} built nothing at {w} x {d} x {h}");
                 }
@@ -467,6 +476,106 @@ mod tests {
                 assert!(m.positions.len() > 24, "{kind:?} carries {}", m.positions.len());
             } else {
                 assert!(false, "{kind:?} built nothing");
+            }
+        }
+    }
+
+    /// A round solid is never wider than the box it stands in: on a unit shallower than it is
+    /// wide the upright tank and the sump lid take the smaller plan extent, and no vertex of
+    /// either reaches further from the axis than that circle.
+    #[test]
+    fn round_kinds_stay_within_the_smaller_plan_extent() {
+        let model = ArchModel::default();
+        let tol = 1.0e-6;
+        for kind in [FixtureKind::WaterHeater, FixtureKind::SumpPump] {
+            for (w, d, h) in [(0.60, 0.15, 1.80), (0.12, 0.08, 0.30), (1.20, 1.20, 0.20)] {
+                let f = make_fixture(kind, w, d, h, 0.0);
+                let Some(m) = mesh(&model, &f) else {
+                    assert!(false, "{kind:?} at {w} x {d} x {h} built nothing");
+                    continue;
+                };
+                let r = (w.min(d)) / 2.0;
+                for v in &m.positions {
+                    let (x, y) = (v[0] as f64, v[1] as f64);
+                    let from_axis = (x * x + y * y).sqrt();
+                    assert!(from_axis <= r + tol, "{kind:?} at {w} x {d} x {h}: a vertex {from_axis} from its axis, past the radius {r}");
+                }
+                let (min, max) = bounds(&m);
+                assert!((max[0] - min[0] - 2.0 * r).abs() <= tol, "{kind:?} at {w} x {d} x {h}");
+                assert!((max[1] - min[1] - 2.0 * r).abs() <= tol, "{kind:?} at {w} x {d} x {h}");
+            }
+        }
+    }
+
+    /// The tankless unit's stubs hang below its elevation, so the solid runs from one capped
+    /// stub below `z` up to `z - stub + h`, and never leaves the plan box on either axis.
+    #[test]
+    fn tankless_stubs_hang_below_and_stay_inside_the_plan_box() {
+        let model = ArchModel::default();
+        let z = 0.9;
+        let tol = 1.0e-6;
+        for (w, d, h) in [(0.60, 0.15, 1.80), (0.12, 0.08, 0.30), (0.25, 0.25, 0.04), (1.20, 1.20, 0.20)] {
+            let f = make_fixture(FixtureKind::WaterHeaterTankless, w, d, h, z);
+            let Some(m) = mesh(&model, &f) else {
+                assert!(false, "tankless at {w} x {d} x {h} built nothing");
+                continue;
+            };
+            let stub = 0.1f64.min(h);
+            let (min, max) = bounds(&m);
+            assert!((min[2] - (z - stub)).abs() <= tol, "the box floor is not one stub below the elevation at {w} x {d} x {h}");
+            assert!((max[2] - (z - stub + h)).abs() <= tol, "the solid is not the unit's own height at {w} x {d} x {h}");
+            assert!((max[0] - min[0] - w).abs() <= tol, "{w} x {d} x {h}");
+            assert!((max[1] - min[1] - d).abs() <= tol, "{w} x {d} x {h}");
+            assert!(min[0] >= -w / 2.0 - tol && max[0] <= w / 2.0 + tol, "{w} x {d} x {h}");
+            assert!(min[1] >= -d / 2.0 - tol && max[1] <= d / 2.0 + tol, "{w} x {d} x {h}");
+        }
+    }
+
+    /// A proud door slab is flush with the box's front face, and the collar, fan, posts and the
+    /// cabinet behind it reach the box's own faces without passing through any of them.
+    #[test]
+    fn proud_doors_reach_the_front_face_and_nothing_past_it() {
+        let model = ArchModel::default();
+        let tol = 1.0e-6;
+        let kinds = [FixtureKind::Furnace, FixtureKind::AirHandler, FixtureKind::HeatPump, FixtureKind::ElectricalPanel];
+        for kind in kinds {
+            for (w, d, h) in [(0.60, 0.15, 1.80), (0.12, 0.08, 0.30), (0.25, 0.25, 0.04), (1.20, 1.20, 0.20)] {
+                let f = make_fixture(kind, w, d, h, 0.0);
+                let Some(m) = mesh(&model, &f) else {
+                    assert!(false, "{kind:?} at {w} x {d} x {h} built nothing");
+                    continue;
+                };
+                let (min, max) = bounds(&m);
+                assert!((max[1] - d / 2.0).abs() <= tol, "{kind:?} at {w} x {d} x {h}: the door is not flush with the front face");
+                assert!((min[1] + d / 2.0).abs() <= tol, "{kind:?} at {w} x {d} x {h}");
+                assert!((max[0] - w / 2.0).abs() <= tol, "{kind:?} at {w} x {d} x {h}");
+                assert!((min[2]).abs() <= tol && (max[2] - h).abs() <= tol, "{kind:?} at {w} x {d} x {h}");
+            }
+        }
+    }
+
+    /// A unit smaller than any of its details still builds a solid: every cap keeps the parts
+    /// inside, every extent stays positive and every number stays finite.
+    #[test]
+    fn a_unit_smaller_than_its_details_still_builds_a_solid() {
+        let model = ArchModel::default();
+        let tol = 1.0e-6;
+        for kind in ALL_KINDS {
+            for (w, d, h) in [(0.03, 0.02, 0.015), (0.01, 0.01, 0.005)] {
+                let f = make_fixture(kind, w, d, h, 0.0);
+                let Some(m) = mesh(&model, &f) else {
+                    assert!(false, "{kind:?} at {w} x {d} x {h} built nothing");
+                    continue;
+                };
+                assert!(!m.positions.is_empty(), "{kind:?} at {w} x {d} x {h}");
+                for v in &m.positions {
+                    assert!(v[0].is_finite() && v[1].is_finite() && v[2].is_finite(), "{kind:?} at {w} x {d} x {h}");
+                }
+                let (min, max) = bounds(&m);
+                assert!(max[0] > min[0] && max[1] > min[1] && max[2] > min[2], "{kind:?} at {w} x {d} x {h} built a flat solid");
+                assert!(min[0] >= -w / 2.0 - tol && max[0] <= w / 2.0 + tol, "{kind:?} at {w} x {d} x {h}");
+                assert!(min[1] >= -d / 2.0 - tol && max[1] <= d / 2.0 + tol, "{kind:?} at {w} x {d} x {h}");
+                assert!(min[2] >= -tol && max[2] <= h + tol, "{kind:?} at {w} x {d} x {h}");
             }
         }
     }
