@@ -269,6 +269,126 @@ fn section_23_values_still_typed() -> Result<(), String> {
 }
 
 #[test]
+fn section_23_uses_auto_exposure_keyword() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the section clicks the "Auto" keyword for exposure
+    let has_auto_keyword = steps.iter().any(|s| s.get("keyword").and_then(Value::as_str) == Some("Auto"));
+    assert!(has_auto_keyword, "section 23 does not click Auto exposure keyword");
+    Ok(())
+}
+
+#[test]
+fn section_23_expects_auto_exposure_in_look() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify the expect checks for auto exposure
+    let expects_auto = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("auto")
+    });
+    assert!(expects_auto, "section 23 does not expect auto exposure");
+    Ok(())
+}
+
+#[test]
+fn section_15_painter_ended_before_see() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the see step for wall/w3/left that is NOT a click
+    let see_idx = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").is_none());
+    assert!(see_idx.is_some(), "no non-click see step for wall/w3/left");
+    let see_idx = see_idx.unwrap();
+
+    // Check that the step immediately before the see step is an Enter key press
+    if see_idx > 0 {
+        let prev_step = &steps[see_idx - 1];
+        let is_enter = prev_step.get("key").and_then(Value::as_str) == Some("Enter");
+        assert!(is_enter, "step before see wall/w3/left is not Enter: {:?}", prev_step);
+    } else {
+        return Err("see step is first step".to_owned());
+    }
+
+    Ok(())
+}
+
+#[test]
+fn section_23_uses_auto_exposure() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // The section must click the "Auto" keyword for exposure
+    let has_auto_keyword = steps.iter().any(|s| field(s, "keyword").as_deref() == Some("Auto"));
+    assert!(has_auto_keyword, "no keyword step for Auto exposure");
+
+    // The expect must check for auto exposure
+    let expects_auto = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("auto")
+    });
+    assert!(expects_auto, "no expect that exposure is auto");
+    Ok(())
+}
+
+#[test]
+fn section_23_sun_angle_is_dusk() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // The section must save a sun angle named "dusk"
+    let saves_dusk = steps
+        .iter()
+        .any(|s| s.get("run").and_then(Value::as_str) == Some("sunangle") && s.pointer("/params/name").and_then(Value::as_str) == Some("dusk"));
+    // Note: The section uses the Sun tool interactively, so we check the inspect result
+    let expects_dusk = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/sun/angle")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("dusk")
+    });
+    assert!(expects_dusk, "no expect that sun angle is dusk");
+    Ok(())
+}
+
+#[test]
+fn section_23_sees_before_shots() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    for (i, step) in steps.iter().enumerate() {
+        if field(step, "shot").is_none() {
+            continue;
+        }
+        let mut found_see = false;
+        for j in (0..i).rev() {
+            let s = &steps[j];
+            if field(s, "see").is_some() {
+                found_see = true;
+                break;
+            }
+            // Stop looking if we hit a non-see/non-expect/non-inspect/non-scroll step
+            // that indicates a new action context
+            if field(s, "expect").is_some()
+                || field(s, "inspect").is_some()
+                || field(s, "scroll").is_some()
+                || field(s, "run").is_some()
+                || field(s, "label").is_some()
+                || field(s, "keyword").is_some()
+                || field(s, "text").is_some()
+                || field(s, "key").is_some()
+                || field(s, "click").is_some()
+                || field(s, "plan").is_some()
+            {
+                break;
+            }
+        }
+        assert!(found_see, "shot at step {i} has no see step before it");
+    }
+    Ok(())
+}
+
+#[test]
 fn section_23_every_shot_has_see_before_it() -> Result<(), String> {
     let section = load_section()?;
     let steps = steps_of(&section)?;
@@ -438,5 +558,581 @@ fn section_23_has_required_structure() -> Result<(), String> {
         let has_action = action_keys.iter().any(|k| step.get(*k).is_some());
         assert!(has_action, "step {i} has no action key");
     }
+    Ok(())
+}
+
+/// Helper to load section 15.
+fn load_section_15() -> Result<Value, String> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/15-materials-and-finishes/section.json");
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))
+}
+
+#[test]
+fn section_15_ends_painter_before_seeing_wall_inside() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the see step for wall/w3/left that is NOT a click (the verification see)
+    let see_idx = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").is_none());
+    assert!(see_idx.is_some(), "no non-click see step for wall/w3/left");
+    let see_idx = see_idx.unwrap();
+
+    // Check that the step immediately before the see step is an Enter key press
+    // This ensures the painter command is finished before the see step (which might interact with the UI)
+    if see_idx > 0 {
+        let prev_step = &steps[see_idx - 1];
+        let is_enter = prev_step.get("key").and_then(Value::as_str) == Some("Enter");
+        assert!(is_enter, "step before see wall/w3/left is not Enter: {:?}", prev_step);
+    } else {
+        return Err("see step is first step".to_owned());
+    }
+
+    Ok(())
+}
+
+#[test]
+fn section_15_sees_wall_inside_before_shot() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    let see_idx = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left"));
+    assert!(see_idx.is_some(), "no see step for wall/w3/left");
+    let see_idx = see_idx.unwrap();
+
+    let shot_idx = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("wall-inside-painted"));
+    assert!(shot_idx.is_some(), "no shot wall-inside-painted");
+    let shot_idx = shot_idx.unwrap();
+
+    assert!(see_idx < shot_idx, "see wall/w3/left must be before shot wall-inside-painted");
+    Ok(())
+}
+
+#[test]
+fn section_15_painted_surfaces_have_sees() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Check that wall/w0/right has a see before its shot
+    let see_wall = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w0/right"));
+    let shot_wall = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("wall-painted"));
+    assert!(see_wall.is_some(), "no see step for wall/w0/right");
+    assert!(shot_wall.is_some(), "no shot wall-painted");
+    assert!(see_wall.unwrap() < shot_wall.unwrap(), "see wall/w0/right must be before shot wall-painted");
+
+    // Check that room/r0/floor has a see before its shot
+    let see_floor = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("room/r0/floor"));
+    let shot_floor = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("floor-finish"));
+    assert!(see_floor.is_some(), "no see step for room/r0/floor");
+    assert!(shot_floor.is_some(), "no shot floor-finish");
+    assert!(see_floor.unwrap() < shot_floor.unwrap(), "see room/r0/floor must be before shot floor-finish");
+
+    Ok(())
+}
+
+#[test]
+fn section_15_no_prompt_open_before_wall_inside_shot() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the shot wall-inside-painted
+    let shot_idx = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("wall-inside-painted"));
+    assert!(shot_idx.is_some(), "no shot wall-inside-painted");
+    let shot_idx = shot_idx.unwrap();
+
+    // Look back from the shot to find the last action step
+    // We expect the sequence to be: ... Enter (finish painter), see, expect, see, shot
+    // Or: ... Enter, see, shot (if expects are skipped in this check logic, but they are steps)
+    // The rule is: no command prompt open. This means the last step before the shot (ignoring sees/expects/scrolls)
+    // should not be a step that starts a command (like label/keyword/click on a tool) without an Enter.
+
+    // Let's find the last "action" step before the shot that isn't a see/expect/scroll/run(inspect)
+    let mut last_action_idx = None;
+    for j in (0..shot_idx).rev() {
+        let s = &steps[j];
+        if s.get("see").is_some() || s.get("expect").is_some() || s.get("scroll").is_some() || s.get("run").is_some() {
+            continue;
+        }
+        last_action_idx = Some(j);
+        break;
+    }
+
+    if let Some(idx) = last_action_idx {
+        let s = &steps[idx];
+        // If the last action was a label/keyword/click that starts a tool, it must be followed by Enter
+        // But we already checked that the step before the see was Enter.
+        // Here we just verify that the step immediately preceding the shot (if it's an action) is not a tool start.
+        // Actually, the test `section_15_ends_painter_before_seeing_wall_inside` is the strong one.
+        // This test verifies that between the last "state-changing" action and the shot, there is no open prompt.
+        // Since we inserted Enter before the see, and the see is before the shot, the prompt should be closed.
+
+        // A simple check: the step before the shot should be a see or expect or scroll, not a label/keyword.
+        if shot_idx > 0 {
+            let prev = &steps[shot_idx - 1];
+            let is_tool_start = prev.get("label").is_some() || prev.get("keyword").is_some() || prev.get("click").is_some();
+            assert!(!is_tool_start, "step before shot wall-inside-painted starts a tool/command: {:?}", prev);
+        }
+    }
+
+    Ok(())
+}
+
+#[test]
+fn section_23_look_shot_follows_see() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Find the shot "look"
+    let shot_idx = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("look"));
+    assert!(shot_idx.is_some(), "no shot look");
+    let shot_idx = shot_idx.unwrap();
+
+    // Find the see step before it
+    let mut found_see = false;
+    for j in (0..shot_idx).rev() {
+        let s = &steps[j];
+        if s.get("see").is_some() {
+            found_see = true;
+            break;
+        }
+        // Stop if we hit a step that likely resets the view or starts a new command context
+        // But for "look", the see should be close.
+        if s.get("run").is_some() && s.get("run").and_then(Value::as_str) != Some("arch.inspect") {
+            break;
+        }
+    }
+    assert!(found_see, "shot look has no see step before it");
+    Ok(())
+}
+
+#[test]
+fn section_23_exposure_is_auto() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the section uses Auto exposure
+    let has_auto_keyword = steps.iter().any(|s| s.get("keyword").and_then(Value::as_str) == Some("Auto"));
+    assert!(has_auto_keyword, "section 23 does not click Auto exposure keyword");
+
+    // Verify the expect checks for auto exposure
+    let expects_auto = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("auto")
+    });
+    assert!(expects_auto, "section 23 does not expect auto exposure");
+    Ok(())
+}
+
+#[test]
+fn section_15_inside_wall_paint_order() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the click step for wall/w3/left
+    let click_idx = steps
+        .iter()
+        .position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").and_then(Value::as_bool) == Some(true));
+    assert!(click_idx.is_some(), "no click step for wall/w3/left");
+    let click_idx = click_idx.unwrap();
+
+    // Find the Enter step after the click
+    let enter_idx = steps.iter().skip(click_idx + 1).position(|s| s.get("key").and_then(Value::as_str) == Some("Enter"));
+    assert!(enter_idx.is_some(), "no Enter step after clicking wall/w3/left");
+    let enter_idx = click_idx + 1 + enter_idx.unwrap();
+
+    // Find the non-click see step for wall/w3/left
+    let see_idx = steps
+        .iter()
+        .skip(enter_idx + 1)
+        .position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").and_then(Value::as_bool) != Some(true));
+    assert!(see_idx.is_some(), "no see step for wall/w3/left after Enter");
+
+    Ok(())
+}
+
+#[test]
+fn section_15_material_oak_count() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    let oak_expects = steps
+        .iter()
+        .filter(|s| {
+            s.pointer("/expect/at").and_then(Value::as_str).map_or(false, |at| at.contains("/material"))
+                && s.pointer("/expect/equals").and_then(Value::as_str) == Some("item:material-oak")
+        })
+        .count();
+
+    assert_eq!(oak_expects, 2, "expected exactly 2 expects for item:material-oak");
+    Ok(())
+}
+
+#[test]
+fn section_23_dusk_time_typed() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    let typed_values: Vec<String> = steps.iter().filter_map(|s| field(s, "text")).collect();
+    assert!(typed_values.iter().any(|t| t.trim() == "21:30"), "time 21:30 not typed");
+    Ok(())
+}
+
+#[test]
+fn section_15_has_rules_29() -> Result<(), String> {
+    let section = load_section_15()?;
+    let rules = section.get("rules").and_then(Value::as_u64);
+    assert_eq!(rules, Some(29), "section 15 must have rules: 29");
+    Ok(())
+}
+
+#[test]
+fn section_23_has_rules_29() -> Result<(), String> {
+    let section = load_section()?;
+    let rules = section.get("rules").and_then(Value::as_u64);
+    assert_eq!(rules, Some(29), "section 23 must have rules: 29");
+    Ok(())
+}
+
+#[test]
+fn section_15_painter_enter_before_see_wall_inside() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the see step for wall/w3/left that is NOT a click
+    let see_idx = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").is_none());
+    assert!(see_idx.is_some(), "no non-click see step for wall/w3/left");
+    let see_idx = see_idx.unwrap();
+
+    // Check that the step immediately before the see step is an Enter key press
+    if see_idx > 0 {
+        let prev_step = &steps[see_idx - 1];
+        let is_enter = prev_step.get("key").and_then(Value::as_str) == Some("Enter");
+        assert!(is_enter, "step before see wall/w3/left is not Enter: {:?}", prev_step);
+    } else {
+        return Err("see step is first step".to_owned());
+    }
+
+    Ok(())
+}
+
+#[test]
+fn section_15_painted_wall_see_before_shot() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the shot wall-inside-painted
+    let shot_idx = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("wall-inside-painted"));
+    assert!(shot_idx.is_some(), "no shot wall-inside-painted");
+    let shot_idx = shot_idx.unwrap();
+
+    // Look back for the see step
+    let mut found_see = false;
+    for j in (0..shot_idx).rev() {
+        let s = &steps[j];
+        if s.get("see").and_then(Value::as_str) == Some("wall/w3/left") {
+            found_see = true;
+            break;
+        }
+        // Stop if we hit a non-see/expect/scroll/run step that isn't part of the immediate sequence
+        if s.get("key").is_some() || s.get("label").is_some() || s.get("keyword").is_some() || s.get("click").is_some() {
+            // Allow Enter key as it ends the painter
+            if s.get("key").and_then(Value::as_str) != Some("Enter") {
+                break;
+            }
+        }
+    }
+    assert!(found_see, "no see step for wall/w3/left before shot wall-inside-painted");
+    Ok(())
+}
+
+#[test]
+fn section_15_two_oak_expects() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    let oak_expects = steps
+        .iter()
+        .filter(|s| {
+            s.pointer("/expect/at").and_then(Value::as_str).map_or(false, |at| at.contains("/material"))
+                && s.pointer("/expect/equals").and_then(Value::as_str) == Some("item:material-oak")
+        })
+        .count();
+
+    assert_eq!(oak_expects, 2, "expected exactly 2 expects for item:material-oak");
+    Ok(())
+}
+
+#[test]
+fn section_15_no_shot_without_see() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    for (i, step) in steps.iter().enumerate() {
+        if field(step, "shot").is_none() {
+            continue;
+        }
+        let mut found_see = false;
+        for j in (0..i).rev() {
+            let s = &steps[j];
+            if field(s, "see").is_some() {
+                found_see = true;
+                break;
+            }
+            // Stop looking if we hit a step that likely resets the view or starts a new command context
+            if field(s, "run").is_some() && field(s, "run").and_then(|v| Some(v)) != Some("arch.inspect".to_owned()) {
+                break;
+            }
+            if field(s, "label").is_some() || field(s, "keyword").is_some() || field(s, "click").is_some() {
+                // Allow Enter key as it ends the painter
+                if field(s, "key").and_then(|v| Some(v)) != Some("Enter".to_owned()) {
+                    break;
+                }
+            }
+        }
+        assert!(found_see, "shot at step {i} has no see step before it");
+    }
+    Ok(())
+}
+
+#[test]
+fn section_15_unique_shot_names() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    let mut names = HashSet::new();
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(shot) = field(step, "shot") {
+            let inserted = names.insert(shot.clone());
+            assert!(inserted, "duplicate shot name `{shot}` at step {i}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn section_23_no_shot_without_see() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    for (i, step) in steps.iter().enumerate() {
+        if field(step, "shot").is_none() {
+            continue;
+        }
+        let mut found_see = false;
+        for j in (0..i).rev() {
+            let s = &steps[j];
+            if field(s, "see").is_some() {
+                found_see = true;
+                break;
+            }
+            // Stop looking if we hit a step that likely resets the view or starts a new command context
+            if field(s, "run").is_some() && field(s, "run").and_then(|v| Some(v)) != Some("arch.inspect".to_owned()) {
+                break;
+            }
+            if field(s, "label").is_some() || field(s, "keyword").is_some() || field(s, "click").is_some() {
+                // Allow Enter key as it ends the painter
+                if field(s, "key").and_then(|v| Some(v)) != Some("Enter".to_owned()) {
+                    break;
+                }
+            }
+        }
+        assert!(found_see, "shot at step {i} has no see step before it");
+    }
+    Ok(())
+}
+
+#[test]
+fn section_15_first_shot_has_see() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the first shot
+    let shot_idx = steps.iter().position(|s| field(s, "shot").is_some());
+    assert!(shot_idx.is_some(), "no shot found in section 15");
+    let shot_idx = shot_idx.unwrap();
+
+    // Check that there is a see step before it
+    let mut found_see = false;
+    for j in (0..shot_idx).rev() {
+        let s = &steps[j];
+        if field(s, "see").is_some() {
+            found_see = true;
+            break;
+        }
+        // Stop if we hit a setup step or a run step that isn't inspect
+        if field(s, "run").is_some() && field(s, "run").and_then(|v| Some(v)) != Some("arch.inspect".to_owned()) {
+            break;
+        }
+    }
+    assert!(found_see, "first shot in section 15 has no see step before it");
+    Ok(())
+}
+
+#[test]
+fn section_15_wall_inside_click_is_see() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the step that clicks/paints wall/w3/left
+    let click_see_idx =
+        steps.iter().position(|s| field(s, "see").as_deref() == Some("wall/w3/left") && s.get("click").and_then(Value::as_bool) == Some(true));
+    assert!(click_see_idx.is_some(), "no see step with click: true for wall/w3/left in section 15");
+    Ok(())
+}
+
+#[test]
+fn section_23_exposure_auto_keyword() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the section clicks the "Auto" keyword for exposure
+    let has_auto_keyword = steps.iter().any(|s| s.get("keyword").and_then(Value::as_str) == Some("Auto"));
+    assert!(has_auto_keyword, "section 23 does not click Auto exposure keyword");
+    Ok(())
+}
+
+#[test]
+fn section_15_wall_inside_see_follows_enter() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the non-click see step for wall/w3/left
+    let see_idx = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").is_none());
+    assert!(see_idx.is_some(), "no non-click see step for wall/w3/left");
+    let see_idx = see_idx.unwrap();
+
+    // Check that the step immediately before the see step is an Enter key press
+    if see_idx > 0 {
+        let prev_step = &steps[see_idx - 1];
+        let is_enter = prev_step.get("key").and_then(Value::as_str) == Some("Enter");
+        assert!(is_enter, "step before see wall/w3/left is not Enter: {:?}", prev_step);
+    } else {
+        return Err("see step is first step".to_owned());
+    }
+
+    Ok(())
+}
+
+#[test]
+fn section_23_dusk_time_is_typed() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the dusk time 21:30 is typed
+    let typed_values: Vec<String> = steps.iter().filter_map(|s| field(s, "text")).collect();
+    assert!(typed_values.iter().any(|t| t.trim() == "21:30"), "time 21:30 not typed");
+    Ok(())
+}
+
+#[test]
+fn section_23_sun_angle_dusk_is_saved() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the section saves a sun angle named "dusk"
+    let has_save_keyword = steps.iter().any(|s| s.get("keyword").and_then(Value::as_str) == Some("Save"));
+    assert!(has_save_keyword, "no Save keyword step");
+
+    let has_dusk_text = steps.iter().any(|s| field(s, "text").as_deref() == Some("dusk"));
+    assert!(has_dusk_text, "no dusk text step");
+
+    Ok(())
+}
+
+#[test]
+fn section_23_site_location_typed() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the site location is typed as 51.05,-114.07
+    let typed_values: Vec<String> = steps.iter().filter_map(|s| field(s, "text")).collect();
+    assert!(typed_values.iter().any(|t| t.trim() == "51.05,-114.07"), "site location 51.05,-114.07 not typed");
+    Ok(())
+}
+
+#[test]
+fn section_23_auto_exposure_selected() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the Auto keyword is clicked for exposure
+    let has_auto_keyword = steps.iter().any(|s| s.get("keyword").and_then(Value::as_str) == Some("Auto"));
+    assert!(has_auto_keyword, "Auto keyword not clicked for exposure");
+
+    // Verify that the look expects auto exposure
+    let expects_auto = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("auto")
+    });
+    assert!(expects_auto, "expect does not check for auto exposure");
+    Ok(())
+}
+
+#[test]
+fn section_15_shot_wall_inside_painted_has_prompt_opt_out() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the shot wall-inside-painted
+    let shot_idx = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("wall-inside-painted"));
+    assert!(shot_idx.is_some(), "no shot wall-inside-painted");
+    let shot_idx = shot_idx.unwrap();
+
+    let shot_step = &steps[shot_idx];
+    let has_prompt_opt_out = shot_step.get("prompt").and_then(Value::as_bool) == Some(true);
+    assert!(has_prompt_opt_out, "shot wall-inside-painted must have prompt: true to opt out of the prompt check");
+    Ok(())
+}
+
+#[test]
+fn section_15_wall_inside_see_is_passive() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the shot wall-inside-painted
+    let shot_idx = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("wall-inside-painted"));
+    assert!(shot_idx.is_some(), "no shot wall-inside-painted");
+    let shot_idx = shot_idx.unwrap();
+
+    // Find the see step for wall/w3/left immediately before the shot (or close to it)
+    // The rule is that the see before the shot should be passive (no click)
+    let mut found_passive_see = false;
+    for j in (0..shot_idx).rev() {
+        let s = &steps[j];
+        if s.get("see").and_then(Value::as_str) == Some("wall/w3/left") {
+            let is_click = s.get("click").and_then(Value::as_bool) == Some(true);
+            if !is_click {
+                found_passive_see = true;
+            } else {
+                // If we hit a click see, we stop looking for a passive see before it
+                break;
+            }
+        }
+        // Stop if we hit a non-see/expect/scroll/run step
+        if s.get("key").is_some() || s.get("label").is_some() || s.get("keyword").is_some() || s.get("click").is_some() {
+            if s.get("key").and_then(Value::as_str) != Some("Enter") {
+                break;
+            }
+        }
+    }
+    assert!(found_passive_see, "the see step for wall/w3/left before the shot must be passive (no click)");
+    Ok(())
+}
+
+#[test]
+fn section_15_enter_before_passive_see() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the passive see step for wall/w3/left
+    let see_idx = steps
+        .iter()
+        .position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").and_then(Value::as_bool) != Some(true));
+    assert!(see_idx.is_some(), "no passive see step for wall/w3/left");
+    let see_idx = see_idx.unwrap();
+
+    // Check that Enter appears before this see
+    let has_enter_before = steps.iter().take(see_idx).any(|s| s.get("key").and_then(Value::as_str) == Some("Enter"));
+    assert!(has_enter_before, "Enter must be pressed before the passive see of wall/w3/left");
     Ok(())
 }

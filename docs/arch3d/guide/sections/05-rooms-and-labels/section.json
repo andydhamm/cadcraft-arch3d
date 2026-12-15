@@ -17,6 +17,7 @@
     {"run": "arch.inspect", "params": {"rooms": true}},
     {"expect": {"at": "/reply/rooms", "len": 2}},
     {"see": "r0"},
+    {"see": "r1"},
     {"shot": "detected", "say": "Two rooms were detected from the walls; their ids and areas are now in the model.",
      "caption": "Two rooms were detected from the walls; their ids and areas are in the model."},
     {"label": "Room Label", "say": "In the Rooms and Levels group of the tool set, click **Room Label** to name the west room."},
@@ -34,6 +35,7 @@
     {"expect": {"at": "/reply/rooms/0/name", "equals": "East"}},
     {"expect": {"at": "/reply/rooms/1/name", "equals": "West"}},
     {"see": "r0"},
+    {"see": "r1"},
     {"shot": "named", "same": true, "say": "Both rooms are now named in the model; the areas read from the model are about 30 square metres each.",
      "caption": "The two rooms are now named West and East. The picture is unchanged from the one before: the names are kept in the model and the 3D view of the rooms does not show them."}
   ],

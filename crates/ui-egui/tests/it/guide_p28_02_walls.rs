@@ -576,3 +576,54 @@ fn drag_value_round_trip_is_idempotent() {
     let v1 = drag_value(&d1);
     assert_eq!(v1, drag_value(&d), "encoding a round-tripped drag must be stable");
 }
+
+/// Every shot step in section 02 must carry a non-empty caption: the caption is
+/// what the reader sees under the picture, and a shot without one is a broken
+/// guide step.
+#[test]
+fn section_02_all_shots_have_captions() {
+    let section = read_section(SECTION_PATH).expect("section 02 must exist and parse");
+    let steps = section["steps"].as_array().expect("steps must be an array");
+
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("shot").is_some() {
+            let caption = step.get("caption").and_then(Value::as_str);
+            assert!(caption.is_some_and(|c| !c.trim().is_empty()), "shot at step {i} must have a non-empty caption");
+        }
+    }
+}
+
+/// No two shot steps in section 02 may share the same name: each shot is a
+/// distinct picture and reusing a name would overwrite the earlier file.
+#[test]
+fn section_02_no_duplicate_shot_names() {
+    let section = read_section(SECTION_PATH).expect("section 02 must exist and parse");
+    let steps = section["steps"].as_array().expect("steps must be an array");
+
+    let mut names = Vec::new();
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(name) = step.get("shot").and_then(Value::as_str) {
+            assert!(!names.contains(&name), "shot name `{name}` is duplicated at step {i}");
+            names.push(name);
+        }
+    }
+    assert!(!names.is_empty(), "section 02 must have at least one shot");
+}
+
+/// The drag in section 02 moves the partition exactly one metre to the right:
+/// from x=12 to x=13, with no vertical component. This pins the drag distance
+/// so a future edit that changes the travel does not silently break the guide.
+#[test]
+fn section_02_drag_moves_exactly_one_metre_right() {
+    let section = read_section(SECTION_PATH).expect("section 02 must exist and parse");
+    let steps = section["steps"].as_array().expect("steps must be an array");
+
+    let idx = first_drag_idx(steps).expect("section 02 must have a non-setup drag step");
+    let drag = drag_from_step(&steps[idx]).expect("drag step must parse");
+
+    assert_eq!(drag.start, Pt { x: 12.0, y: 11.0 }, "drag must start at (12, 11)");
+    assert_eq!(drag.to.len(), 1, "the partition drag has exactly one destination");
+    assert_eq!(drag.to[0], Pt { x: 13.0, y: 11.0 }, "drag must end at (13, 11)");
+    assert!((drag.to[0].x - drag.start.x - 1.0).abs() < 1e-9, "drag must move exactly 1.0 m in x");
+    assert!((drag.to[0].y - drag.start.y).abs() < 1e-9, "drag must not move in y");
+}
