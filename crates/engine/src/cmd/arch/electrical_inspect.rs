@@ -381,6 +381,27 @@ mod tests {
     }
 
     #[test]
+    fn inspect_device_rows_carry_the_plate_options() {
+        let mut s = Session::new();
+        room64(&mut s);
+        s.execute(
+            "outlet",
+            &json!({ "kind": "combo", "wall": "w0", "offset": 2.0, "side": "left", "style": "decorator", "gangs": 2, "ports": ["coax", "usb"] }),
+        )
+        .unwrap();
+        let r = inspect(&mut s, json!({ "electrical": true }));
+        let d = &r["electrical"][0];
+        assert_eq!(d["style"], "decorator");
+        assert_eq!(d["gangs"], 2);
+        assert_eq!(d["ports"], json!(["coax", "usb"]));
+        assert_eq!(d["layer"], "E-COMM");
+        let plate = d["plate"].as_array().unwrap();
+        assert_eq!(plate.len(), 2);
+        assert!(plate.iter().all(|v| v.as_f64().is_some_and(|n| n.is_finite() && n > 0.0)), "{plate:?}");
+        assert!(d["symbol"].is_string(), "the symbol code is a string");
+    }
+
+    #[test]
     fn inspect_device_room_with_hole() {
         let mut s = Session::new();
         room64(&mut s);

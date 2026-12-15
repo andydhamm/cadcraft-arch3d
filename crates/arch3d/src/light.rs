@@ -43,6 +43,9 @@ pub struct SceneLight {
     pub ies: Option<std::sync::Arc<cadcraft_doc::arch::IesProfile>>,
     /// A strip light's emitters (phase 19), brightness applied; `None` for every other kind.
     pub strip: Option<std::sync::Arc<Vec<StripSample>>>,
+    /// The furnishing that carries this light (a lamp): its own meshes (`sym:…` materials of that
+    /// object) never shadow it, as a fixture's housing never does. `None` for a fixture's light.
+    pub owner: Option<ArchId>,
 }
 
 /// One Lambertian emitter of a strip light: a short piece of the strip at `position` emitting
@@ -213,9 +216,65 @@ pub fn scene_lights_with(model: &ArchModel, overrides: &BTreeMap<String, LightSt
             size,
             axis: light_axis(direction, f.rotation),
             ies,
+            owner: None,
         });
     }
+    // Furnishing lights ignore light sets and circuit brightness: they are on or off by themselves.
+    out.extend(model.furnishings.iter().filter_map(|f| furnishing_scene_light(model, f)));
     out
+}
+
+/// Where furnishing `f`'s light sits: the centre of its built box in x and y; for a ceiling
+/// placement 0.05 m above the box's bottom, otherwise a quarter of the height below its top (a
+/// lamp's shade). `None` without a light or when the furnishing cannot be built.
+pub fn furnishing_light_point(model: &ArchModel, f: &cadcraft_doc::arch::Furnishing) -> Option<Vec3> {
+    f.light.as_ref()?;
+    let b = crate::furnishing::furnishing_box(model, f)?;
+    let z = if f.placement == cadcraft_doc::arch::Placement::Ceiling { b.z[0] + 0.05 } else { b.z[1] - 0.25 * (b.z[1] - b.z[0]) };
+    let p = Vec3::new(b.at[0], b.at[1], z);
+    p.is_finite().then_some(p)
+}
+
+/// The scene light of furnishing `f`, when it has a light that is on and valid.
+fn furnishing_scene_light(model: &ArchModel, f: &cadcraft_doc::arch::Furnishing) -> Option<SceneLight> {
+    let l = f.light.as_ref().filter(|l| l.on)?;
+    let position = furnishing_light_point(model, f)?;
+    if !l.lumens.is_finite() || l.lumens < 0.0 || !l.kelvin.is_finite() {
+        return None;
+    }
+    let (kind, intensity, cos_inner, cos_outer) = if l.kind == "spot" {
+        let cone = l.cone.filter(|c| c.is_finite() && *c > 0.0).unwrap_or(60.0).min(180.0);
+        let falloff = l.falloff.filter(|c| c.is_finite() && *c > 0.0).unwrap_or(cone).clamp(cone, 180.0);
+        let omega = 2.0 * std::f64::consts::PI * (1.0 - (cone.to_radians() * 0.5).cos());
+        (LightKind::Spot, l.lumens / omega, (cone.to_radians() * 0.5).cos(), (falloff.to_radians() * 0.5).cos())
+    } else {
+        (LightKind::Point, l.lumens / (4.0 * std::f64::consts::PI), -1.0, -1.0)
+    };
+    let color = cadcraft_arch::light::kelvin_to_rgb(l.kelvin);
+    if !intensity.is_finite() || !color.iter().all(|c| c.is_finite()) {
+        return None;
+    }
+    let direction = Vec3::new(0.0, 0.0, -1.0);
+    Some(SceneLight {
+        id: f.id,
+        kind,
+        position,
+        direction,
+        intensity,
+        color,
+        cos_inner,
+        cos_outer,
+        size: [0.0, 0.0],
+        axis: light_axis(direction, 0.0),
+        ies: None,
+        strip: None,
+        owner: Some(f.id),
+    })
+}
+
+/// Whether mesh `m` is the furnishing `owner`'s own: a symbol (or missing-symbol box) mesh of that object.
+fn is_owned_by(m: &crate::Mesh, owner: ArchId) -> bool {
+    m.object == owner && m.material.starts_with("sym:")
 }
 
 /// The unit direction of `rotation_deg` (counter-clockwise from +X in plan) made perpendicular to
@@ -318,19 +377,26 @@ pub struct Illuminance {
 /// a hit in the central span of the beam blocks it, while hits at the floor/ceiling edges are
 /// treated as numerical noise from the surrounding room slabs.
 pub fn illuminance(scene: &Scene3d, point: Vec3, normal: Vec3) -> Illuminance {
-    let occluders = crate::pick::Bvh::build(&Scene3d {
-        meshes: scene
-            .meshes
-            .iter()
-            .filter(|m| !is_light_material(&m.material))
-            .filter(|m| !matches!(crate::probe::part_of(m), "floor" | "slab"))
-            .filter(|m| crate::probe::part_of(m) != "ceiling")
-            .cloned()
-            .collect(),
-        ..Default::default()
-    });
+    let occluder_scene = |owner: Option<ArchId>| {
+        crate::pick::Bvh::build(&Scene3d {
+            meshes: scene
+                .meshes
+                .iter()
+                .filter(|m| !is_light_material(&m.material))
+                .filter(|m| !matches!(crate::probe::part_of(m), "floor" | "slab"))
+                .filter(|m| crate::probe::part_of(m) != "ceiling")
+                .filter(|m| !owner.is_some_and(|o| is_owned_by(m, o)))
+                .cloned()
+                .collect(),
+            ..Default::default()
+        })
+    };
+    let shared = occluder_scene(None);
     let mut out = Illuminance::default();
     for light in &scene.lights {
+        // A lamp's own meshes do not shadow it.
+        let own = light.owner.map(|o| occluder_scene(Some(o)));
+        let occluders = own.as_ref().unwrap_or(&shared);
         let e = if light.kind == LightKind::Strip {
             let nl = normal.len();
             if !nl.is_finite() || nl <= 0.0 {
@@ -1164,6 +1230,76 @@ mod tests {
         let r = illuminance(&scene, Vec3::new(0.0, 0.0, 0.0), up());
         assert_eq!(r.lux, 0.0, "empty scene should give 0 lux");
         assert!(r.per_light.is_empty(), "per_light should be empty");
+    }
+
+    /// A model with one 0.4 x 0.4 x 1 m furnishing at (2, 2), a point lamp of `lumens` when given.
+    fn lamp_model(lumens: Option<f64>) -> ArchModel {
+        let mut m = ArchModel::default();
+        m.push_furnishing(cadcraft_doc::arch::Furnishing {
+            item: "lamp".into(),
+            size: [0.4, 0.4, 1.0],
+            at: [2.0, 2.0],
+            light: lumens.map(|lumens| cadcraft_doc::arch::FurnishingLight { lumens, ..Default::default() }),
+            ..Default::default()
+        });
+        m
+    }
+
+    #[test]
+    fn furnishing_without_light_adds_none() {
+        let mut m = room();
+        let base = crate::build(&m).lights.len();
+        assert_eq!(base, 4);
+        m.push_furnishing(cadcraft_doc::arch::Furnishing { size: [0.4, 0.4, 1.0], at: [2.0, 2.0], ..Default::default() });
+        assert_eq!(crate::build(&m).lights.len(), base);
+        assert_eq!(scene_lights(&m).len(), base);
+        // With light settings it adds exactly one; switched off it adds none.
+        m.furnishings[0].light = Some(cadcraft_doc::arch::FurnishingLight::default());
+        assert_eq!(crate::build(&m).lights.len(), base + 1);
+        m.furnishings[0].light = Some(cadcraft_doc::arch::FurnishingLight { on: false, ..Default::default() });
+        assert_eq!(crate::build(&m).lights.len(), base);
+    }
+
+    #[test]
+    fn furnishing_light_sits_in_the_shade_or_under_the_ceiling() {
+        let mut m = lamp_model(Some(800.0));
+        let p = scene_lights(&m)[0].position;
+        assert!((p.x - 2.0).abs() < 1e-9 && (p.y - 2.0).abs() < 1e-9 && (p.z - 0.75).abs() < 1e-9, "{p:?}");
+        m.furnishings[0].placement = cadcraft_doc::arch::Placement::Ceiling;
+        m.furnishings[0].elevation = 2.0;
+        let p = scene_lights(&m)[0].position;
+        assert!((p.z - 2.05).abs() < 1e-9, "{p:?}");
+    }
+
+    #[test]
+    fn furnishing_light_is_not_shadowed_by_its_own_mesh() {
+        let scene = crate::build(&lamp_model(Some(800.0)));
+        assert_eq!(scene.lights.len(), 1);
+        assert!(scene.meshes.iter().any(|m| m.material.starts_with("sym:")), "the lamp has a mesh");
+        // Beside the lamp, the line to the light runs through the lamp's own box.
+        let beside = Vec3::new(2.5, 2.0, 0.5);
+        let side = Vec3::new(-1.0, 0.0, 0.0);
+        let lit = illuminance(&scene, beside, side);
+        assert!(lit.lux > 0.0, "{}", lit.lux);
+        // Without the owner mark the same box shadows it.
+        let mut blocked = scene.clone();
+        blocked.lights[0].owner = None;
+        assert_eq!(illuminance(&blocked, beside, side).lux, 0.0);
+    }
+
+    #[test]
+    fn illuminance_under_a_point_lamp_follows_the_inverse_square() {
+        let scene = crate::build(&lamp_model(Some(4.0 * std::f64::consts::PI * 100.0)));
+        let light = &scene.lights[0];
+        assert!((light.intensity - 100.0).abs() < 1e-9, "{}", light.intensity);
+        let z = light.position.z;
+        let at = |h: f64| illuminance(&scene, Vec3::new(2.0, 2.0, h), up()).lux;
+        let (near, far) = (at(z - 0.5), at(0.0));
+        assert!((near - 100.0 / 0.25).abs() < 1e-6 * near, "{near}");
+        assert!((far - 100.0 / (z * z)).abs() < 1e-6 * far, "{far}");
+        let ratio = near / far;
+        let expect = (z / 0.5) * (z / 0.5);
+        assert!((ratio - expect).abs() < 1e-6 * expect, "{ratio} vs {expect}");
     }
 
     #[test]

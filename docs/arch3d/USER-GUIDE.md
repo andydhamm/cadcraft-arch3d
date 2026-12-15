@@ -1132,6 +1132,21 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 The same session is in `docs/arch3d/mcp-examples/11-photoreal.jsonl`.
 
+## How a guide section is written
+
+A section is `docs/arch3d/guide/<nn-slug>/section.json`; the format is in `docs/arch3d/guide/README.md` and
+`crates/ui-egui/tests/guide_sections.rs` replays every section. Its steps use the keys `run`, `control`,
+`inspect`, `click`, `plan`, `drag`, `release`, `scroll`, `key`, `text`, `label`, `keyword`, `see`, `shot`,
+`expect` and `restart`. A `shot` step also takes these keys:
+
+- `same`: `true` says the picture is meant to look like the shot before, so the test does not ask it to differ.
+- `prompt`: `true` says a command prompt is meant to stay open in the picture; without it the test refuses a shot taken while one is open.
+
+The test renders every section and applies the picture rules to all of them, whether or not the section carries
+the old `rules` key (accepted and ignored): what a shot's `see` points at must look different from the shot
+before, a 3D `see` must land on something drawn, and a shot keeps no pointer, no caption prefix and no level tab
+other than the plan's level.
+
 ## Out of scope
 
 Not part of arch3d so far: upscaling, volumetrics, caustics, animated renders, polygonal bokeh, the exposure

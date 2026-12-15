@@ -125,22 +125,54 @@ pub fn fixture_symbol(x: &Fixture) -> Vec<Vec<Vec2>> {
         FixtureKind::Dishwasher => out.push(f.line((-hw, d - 0.05), (hw, d - 0.05))),
         FixtureKind::UtilitySink | FixtureKind::LaundrySink => {
             out.push(f.rect(-hw + 0.05, 0.05, hw - 0.05, d - 0.05));
+            let r = 0.02;
+            out.push(f.ellipse(0.0, d / 2.0, r, r, 8));
         }
         FixtureKind::FaucetBath | FixtureKind::FaucetKitchen | FixtureKind::FaucetBar | FixtureKind::ShowerValve | FixtureKind::TubFiller => {
             let r = (w.min(d) * 0.3).max(0.0);
             out.push(f.ellipse(0.0, d / 2.0, r, r, 16));
+            out.push(f.line((0.0, d / 2.0 + r), (0.0, d)));
         }
-        // Mechanical equipment: the footprint as a box with a diagonal; the code labels it.
-        FixtureKind::WaterHeater
-        | FixtureKind::WaterHeaterTankless
-        | FixtureKind::Furnace
-        | FixtureKind::AirHandler
-        | FixtureKind::HeatPump
-        | FixtureKind::WaterSoftener
-        | FixtureKind::SumpPump
-        | FixtureKind::ElectricalPanel => out.push(f.line((-hw, 0.0), (hw, d))),
+        // Mechanical equipment: the code labels it.
+        FixtureKind::WaterHeater | FixtureKind::WaterSoftener => {
+            let r = (w.min(d) / 2.0).max(0.0);
+            out.push(f.ellipse(0.0, d / 2.0, r, r, 24));
+        }
+        FixtureKind::WaterHeaterTankless | FixtureKind::ElectricalPanel => {
+            out.push(f.line((-hw, 0.0), (hw, d)));
+        }
+        FixtureKind::Furnace | FixtureKind::AirHandler => {
+            out.push(f.line((-hw, 0.0), (hw, d)));
+            out.push(f.line((-hw, d), (hw, 0.0)));
+        }
+        FixtureKind::HeatPump => {
+            let r = (w.min(d) * 0.3).max(0.0);
+            out.push(f.ellipse(0.0, d / 2.0, r, r, 16));
+        }
+        FixtureKind::SumpPump => {
+            let r = (w.min(d) / 2.0).max(0.0);
+            out.push(f.ellipse(0.0, d / 2.0, r, r, 24));
+            out.push(f.line((0.0, 0.0), (0.0, d)));
+            out.push(f.line((-hw, d / 2.0), (hw, d / 2.0)));
+        }
     }
     finite(out)
+}
+
+/// The text label for a fixture (mechanical kinds only), or None for plumbing.
+pub fn fixture_label(x: &Fixture) -> Option<String> {
+    matches!(
+        x.kind,
+        FixtureKind::WaterHeater
+            | FixtureKind::WaterHeaterTankless
+            | FixtureKind::Furnace
+            | FixtureKind::AirHandler
+            | FixtureKind::HeatPump
+            | FixtureKind::WaterSoftener
+            | FixtureKind::SumpPump
+            | FixtureKind::ElectricalPanel
+    )
+    .then(|| x.kind.symbol_code().to_string())
 }
 
 #[cfg(test)]
@@ -284,6 +316,61 @@ mod tests {
         let s = cabinet_symbol(&c);
         assert!(!s.is_empty(), "zero-depth cabinet should still produce a symbol");
         assert!(s.iter().flatten().all(|p| p.is_finite()), "all points should be finite");
+    }
+
+    #[test]
+    fn mechanical_symbols_carry_their_code() {
+        for kind in [
+            FixtureKind::WaterHeater,
+            FixtureKind::WaterHeaterTankless,
+            FixtureKind::Furnace,
+            FixtureKind::AirHandler,
+            FixtureKind::HeatPump,
+            FixtureKind::WaterSoftener,
+            FixtureKind::SumpPump,
+            FixtureKind::ElectricalPanel,
+        ] {
+            let f = fixture_defaults(kind);
+            let label = fixture_label(&f);
+            assert_eq!(label, Some(f.kind.symbol_code().to_string()), "mechanical fixture {:?} should have a label", kind);
+        }
+        for kind in [
+            FixtureKind::Sink,
+            FixtureKind::UtilitySink,
+            FixtureKind::LaundrySink,
+            FixtureKind::FaucetBath,
+            FixtureKind::FaucetKitchen,
+            FixtureKind::FaucetBar,
+            FixtureKind::ShowerValve,
+            FixtureKind::TubFiller,
+        ] {
+            let f = fixture_defaults(kind);
+            assert!(fixture_label(&f).is_none(), "plumbing fixture {:?} should have no label", kind);
+        }
+    }
+
+    #[test]
+    fn water_heater_symbol_is_a_circle() {
+        let f = fixture_defaults(FixtureKind::WaterHeater);
+        let s = fixture_symbol(&f);
+        assert_eq!(s.len(), 2, "water heater should have footprint and circle");
+        assert_eq!(s[1].len(), 25, "circle should have 24 points + closing point");
+        let center = Vec2::new(0.0, f.depth / 2.0);
+        let radius = f.width.min(f.depth) / 2.0;
+        for p in &s[1] {
+            let dist = (*p - center).len();
+            assert!((dist - radius).abs() < 1e-6, "point should be on the circle");
+        }
+    }
+
+    #[test]
+    fn old_fixture_symbols_are_unchanged() {
+        let s = fixture_symbol(&fixture_defaults(FixtureKind::Sink));
+        assert_eq!(s.len(), 2, "sink should have footprint and inner rectangle");
+        let s = fixture_symbol(&fixture_defaults(FixtureKind::Toilet));
+        assert_eq!(s.len(), 3, "toilet should have footprint, tank and bowl");
+        let s = fixture_symbol(&fixture_defaults(FixtureKind::Range));
+        assert_eq!(s.len(), 5, "range should have footprint and 4 burners");
     }
 
     #[test]

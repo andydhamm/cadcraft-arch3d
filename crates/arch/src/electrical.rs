@@ -23,6 +23,12 @@ pub struct DevicePlace {
     pub along: Vec2,
 }
 
+impl Default for DevicePlace {
+    fn default() -> Self {
+        Self { at: Vec2::ZERO, normal: Vec2::new(0.0, -1.0), z: 0.0, along: Vec2::new(1.0, 0.0) }
+    }
+}
+
 fn room_at(model: &ArchModel, level: u32, p: Vec2) -> Option<ArchId> {
     if !p.is_finite() {
         return None;
@@ -633,6 +639,45 @@ mod tests {
         assert!((p.z - (0.9 + 0.038 + 0.15)).abs() < 1e-9, "z = {} expected {}", p.z, 0.9 + 0.038 + 0.15);
         let d2 = ElectricalDevice { wall: w, side: WallSide::Left, offset: 4.5, height: 0.0, counter: true, ..ElectricalDevice::default() };
         assert!(place_device(&model, &d2).is_err(), "counter device without a counter in front must be refused");
+    }
+
+    #[test]
+    fn plate_size_clamps_gangs() {
+        let one = plate_size(&ElectricalDevice { gangs: 1, ..Default::default() });
+        let two = plate_size(&ElectricalDevice { gangs: 2, ..Default::default() });
+        let four = plate_size(&ElectricalDevice { gangs: 4, ..Default::default() });
+        let five = plate_size(&ElectricalDevice { gangs: 5, ..Default::default() });
+
+        assert!((one[0] - PLATE[0]).abs() < 1e-9);
+        assert!((two[0] - (PLATE[0] + GANG_STEP)).abs() < 1e-9);
+        assert!((four[0] - (PLATE[0] + 3.0 * GANG_STEP)).abs() < 1e-9);
+        assert!((five[0] - (PLATE[0] + 3.0 * GANG_STEP)).abs() < 1e-9, "gangs above 4 clamp to 4");
+    }
+
+    #[test]
+    fn symbol_label_for_gangs() {
+        let d1 = ElectricalDevice { kind: ElectricalKind::Duplex, gangs: 1, ..Default::default() };
+        let d2 = ElectricalDevice { kind: ElectricalKind::Duplex, gangs: 2, ..Default::default() };
+        let d3 = ElectricalDevice { kind: ElectricalKind::Duplex, gangs: 3, ..Default::default() };
+
+        assert_eq!(symbol_label(&d1), "DX");
+        assert_eq!(symbol_label(&d2), "DX x2");
+        assert_eq!(symbol_label(&d3), "DX x3");
+    }
+
+    #[test]
+    fn device_symbol_returns_empty_for_missing_wall() {
+        let model = ArchModel::default();
+        let d = ElectricalDevice { wall: ArchId(99), ..Default::default() };
+        assert!(device_symbol(&model, &d).is_empty());
+    }
+
+    #[test]
+    fn device_symbol_returns_empty_for_invalid_offset() {
+        let mut model = ArchModel::default();
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+        let d = ElectricalDevice { wall: w, offset: 5.0, ..Default::default() };
+        assert!(device_symbol(&model, &d).is_empty());
     }
 
     fn build_kitchen(elevation: f64) -> (ArchModel, ArchId) {

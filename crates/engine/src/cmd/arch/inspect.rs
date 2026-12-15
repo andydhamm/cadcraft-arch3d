@@ -620,6 +620,10 @@ fn inspect_furnishings(model: &ArchModel, p: &Value, out: &mut JsonMap<String, V
                     "host": host,
                     "layer": cadcraft_arch::library::layer_for(&f.category, &f.symbol_type),
                     "cutout": f.cutout,
+                    "light": f.light.as_ref().map(|l| {
+                        let at = cadcraft_arch3d::light::furnishing_light_point(model, f).map(|p| [p.x, p.y, p.z]);
+                        json!({"kind": l.kind, "lumens": l.lumens, "kelvin": l.kelvin, "cone": l.cone, "on": l.on, "at": at})
+                    }),
                     "room": room_at(model, f.level, Vec2::new(f.at[0], f.at[1])).map(room_label),
                 })
             })

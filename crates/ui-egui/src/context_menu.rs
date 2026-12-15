@@ -178,6 +178,35 @@ pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
             checked: Some(gable),
         });
     }
+    if prefix == "opening"
+        && app.session.doc().is_ok_and(|d| {
+            d.arch.openings.iter().any(|o| {
+                cadcraft_doc::arch::opening_label(o.id) == label && matches!(o.kind, cadcraft_doc::arch::OpeningKind::Door) && o.style == "hinged"
+            })
+        })
+    {
+        let hardware = [
+            ("No Hardware", "none"),
+            ("Passage knob set", "hardware:door-knob-passage"),
+            ("Privacy knob set", "hardware:door-knob-privacy"),
+            ("Passage lever set", "hardware:door-lever-passage"),
+            ("Privacy lever set", "hardware:door-lever-privacy"),
+            ("Entry lever set", "hardware:door-lever-entry"),
+            ("Handleset", "hardware:door-handleset"),
+            ("Deadbolt", "hardware:door-deadbolt"),
+        ];
+        let children = hardware
+            .into_iter()
+            .map(|(text, set)| Entry::Item {
+                label: text.into(),
+                id: format!("{ARCH}hardware:{prefix}:{label}:{set}"),
+                shortcut: None,
+                enabled: true,
+                checked: None,
+            })
+            .collect();
+        out.push(Entry::Sub { label: "Hardware".into(), children });
+    }
     let defaults = match prefix {
         "cabinet" | "furnishing" => true,
         "opening" => app.session.doc().is_ok_and(|d| {
@@ -207,8 +236,8 @@ pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
 
 /// Run a chosen arch object entry (`arch:<op>:<prefix>:<id>`, without the `arch:`).
 fn choose_arch(app: &mut CadApp, rest: &str) {
-    let mut parts = rest.splitn(3, ':');
-    let (Some(op), Some(prefix), Some(label)) = (parts.next(), parts.next(), parts.next()) else { return };
+    let mut parts = rest.splitn(4, ':');
+    let (Some(op), Some(prefix), Some(label), tail) = (parts.next(), parts.next(), parts.next(), parts.next()) else { return };
     let params = json!({ "id": label });
     match op {
         // The interactive tools, as the palette starts them: they act on the selection.
@@ -231,15 +260,19 @@ fn choose_arch(app: &mut CadApp, rest: &str) {
                 app.session.echo(e);
             }
         }
+        "hardware" => {
+            let set = tail.unwrap_or("none");
+            use serde_json::Value;
+            let hardware = if set == "none" { Value::Null } else { Value::String(set.to_string()) };
+            if let Err(e) = app.run("opening.edit", json!({ "id": label, "hardware": hardware })) {
+                app.session.echo(e);
+            }
+        }
         "replace" => crate::pane3d::begin_replace(app, label),
         "delete" => match app.run(&format!("{prefix}.delete"), params) {
             Ok(_) => app.session.set_selection(Vec::new()),
             Err(e) => app.session.echo(e),
         },
-        "move" | "rotate" => {
-            // Start the interactive tool. It acts on the current selection.
-            app.start(op);
-        }
         _ => {}
     }
 }
@@ -696,6 +729,31 @@ mod arch_tests {
         let mut s = Session::new();
         s.execute("library.place", &json!({"item": "armchair", "at": [12.0, 9.0], "rotation": 0.0})).expect("a furnishing");
         CadApp::new(s, crate::Services::default())
+    }
+
+    #[test]
+    fn door_context_menu_sets_a_hardware_set() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+        app.run("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1, "style": "hinged" })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+
+        let entry = arch_entries(&app)
+            .into_iter()
+            .find_map(|e| match e {
+                Entry::Sub { label, children } if label == "Hardware" => Some(children),
+                _ => None,
+            })
+            .expect("hinged door has a Hardware submenu");
+        let lever = entry.iter().find(|e| matches!(e, Entry::Item { label, .. } if label == "Passage lever set")).expect("lever set exists");
+        let id = match lever {
+            Entry::Item { id, .. } => id,
+            _ => panic!("expected a hardware item"),
+        };
+
+        choose(&mut app, id);
+        assert_eq!(app.session.doc().unwrap().arch.openings[0].hardware.as_ref().unwrap().handle.key(), "lever");
+        assert_eq!(app.session.doc().unwrap().arch.openings[0].hardware.as_ref().unwrap().function.key(), "passage");
     }
 
     fn id_of(app: &CadApp, label: &str) -> Option<String> {

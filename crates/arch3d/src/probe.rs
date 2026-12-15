@@ -139,6 +139,9 @@ pub fn part_of(mesh: &Mesh) -> &'static str {
     if m.contains("leaf") {
         return "leaf";
     }
+    if m.contains("hardware") {
+        return "hardware";
+    }
     if m.contains("sill") {
         return "sill";
     }
@@ -327,6 +330,7 @@ pub fn mesh_label(mesh: &Mesh) -> String {
         || m.contains("leaf")
         || m.contains("sill")
         || m.contains("header")
+        || m.contains("hardware")
     {
         cadcraft_doc::arch::opening_label(mesh.object)
     } else {
