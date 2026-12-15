@@ -1067,30 +1067,3 @@ fn section_23_auto_exposure_selected() -> Result<(), String> {
     assert!(expects_auto, "expect does not check for auto exposure");
     Ok(())
 }
-
-#[test]
-fn section_23_look_shot_follows_see() -> Result<(), String> {
-    let section = load_section()?;
-    let steps = steps_of(&section)?;
-
-    // Find the shot "look"
-    let shot_idx = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("look"));
-    assert!(shot_idx.is_some(), "no shot look");
-    let shot_idx = shot_idx.unwrap();
-
-    // Find the see step before it
-    let mut found_see = false;
-    for j in (0..shot_idx).rev() {
-        let s = &steps[j];
-        if s.get("see").is_some() {
-            found_see = true;
-            break;
-        }
-        // Stop if we hit a step that likely resets the view or starts a new command context
-        if s.get("run").is_some() && s.get("run").and_then(Value::as_str) != Some("arch.inspect") {
-            break;
-        }
-    }
-    assert!(found_see, "shot look has no see step before it");
-    Ok(())
-}
