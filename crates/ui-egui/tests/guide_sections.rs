@@ -2958,3 +2958,91 @@ fn every_framed_sheet_shot_is_proved_by_a_layout_expect_and_a_zoom() {
         }
     }
 }
+
+/// Every shot whose picture is proved by the phase-27 layout rule ends on that proof: the last
+/// `expect` since the shot before it is a layout expect naming a view, and a `ui.inspect` is read
+/// inside the same range. A stray model read after the proof would hide it, so the proof must be
+/// the last thing the shot rests on. This is the general form of the two section-specific proofs
+/// and covers every shot of both framed sections, `section-line` included.
+const PROVED_SHOTS: [(&str, &[&str]); 2] =
+    [("21-elevations-and-sections", &["south-elevation", "section-line", "section-cut"]), ("26-layout-sheets", &["sheet-made", "sheet-view"])];
+
+#[test]
+fn every_proved_shot_of_a_framed_section_ends_on_its_layout_expect() {
+    for (slug, shots) in PROVED_SHOTS {
+        let section = read_framed_section(slug);
+        let steps = section_steps(&section);
+        for name in shots.to_vec() {
+            let at = shot_index(&section, slug, name);
+            let from = steps[..at].iter().rposition(|s| step_kind(s).as_deref() == Some("shot")).map_or(0, |i| i + 1);
+            let range = &steps[from..at];
+            let k = range
+                .iter()
+                .rposition(|s| s.get("expect").is_some())
+                .unwrap_or_else(|| panic!("{slug}: the shot {name:?} has no expect since the shot before it"));
+            let last = &range[k];
+            let at_ptr = last["expect"]["at"].as_str().unwrap_or_default();
+            assert!(at_ptr.starts_with("/reply/layout"), "{slug}: the shot {name:?} ends on the model read {at_ptr:?}, not on the layout proof");
+            assert!(last["expect"]["contains"].as_str().is_some_and(|c| c.starts_with('v')), "{slug}: the proof of {name:?} names no view");
+            assert!(range[..k].iter().rev().any(is_ui_inspect), "{slug}: the proof of {name:?} has no ui.inspect to read it from");
+        }
+    }
+}
+
+/// Both framed sections survive a JSON text round trip step for step, and every shot name in each
+/// of them is still found at its own index after re-parsing: the shot indices the proofs are tied
+/// to come from the file's meaning, not from its text.
+#[test]
+fn the_framed_sections_keep_every_shot_index_through_a_round_trip() {
+    for (slug, _) in FRAMED_SECTIONS {
+        let section = read_framed_section(slug);
+        let again: Value = serde_json::from_str(&serde_json::to_string(&section).expect("serialize the section")).expect("reparse the section");
+        let steps = section_steps(&section);
+        let round = section_steps(&again);
+        assert_eq!(steps.len(), round.len(), "{slug}: the round trip changed the step count");
+        for (i, (a, b)) in steps.iter().zip(&round).enumerate() {
+            assert_eq!(a, b, "{slug}: step {i} changed in the round trip");
+        }
+        let mut seen = 0;
+        for (i, s) in steps.iter().enumerate() {
+            if step_kind(s).as_deref() != Some("shot") {
+                continue;
+            }
+            let name = text_of(s, "shot");
+            assert_eq!(shot_index(&section, slug, name), i, "{slug}: the shot {name:?} is not where it sits");
+            assert_eq!(shot_index(&again, slug, name), i, "{slug}: the shot {name:?} moved in the round trip");
+            seen += 1;
+        }
+        assert!(seen >= MIN_SHOTS, "{slug}: only {seen} shots");
+    }
+}
+
+/// Every shot of both framed sections carries a name, a caption of at least 12 characters in prose
+/// with no name prefix, and no `same` opt-out — not only the four the zoom rule names.
+#[test]
+fn every_shot_of_a_framed_section_has_a_caption_and_no_same_opt_out() {
+    for (slug, _) in FRAMED_SECTIONS {
+        let section = read_framed_section(slug);
+        let steps = section_steps(&section);
+        for (i, s) in steps.iter().enumerate() {
+            if step_kind(s).as_deref() != Some("shot") {
+                continue;
+            }
+            let name = text_of(s, "shot");
+            assert!(!name.is_empty() && is_stem(name), "{slug}: the shot at step {i} is not named {name:?}");
+            assert_ne!(s.get("same"), Some(&json!(true)), "{slug}: the shot {name:?} says \"same\"");
+            let caption = text_of(s, "caption");
+            assert!(caption.chars().count() >= 12, "{slug}: the shot {name:?} has a thin caption {caption:?}");
+            assert!(!caption_has_prefix(caption), "{slug}: the caption of {name:?} starts with a name and a colon: {caption:?}");
+        }
+    }
+}
+
+/// A shot name that is not in the section is a failure naming the section and the name, never a
+/// silent miss that would let a proof be looked for in the wrong section.
+#[test]
+#[should_panic(expected = "21-elevations-and-sections has no shot named \"not-a-shot\"")]
+fn shot_index_of_a_missing_name_names_the_section() {
+    let section = read_framed_section("21-elevations-and-sections");
+    shot_index(&section, "21-elevations-and-sections", "not-a-shot");
+}
