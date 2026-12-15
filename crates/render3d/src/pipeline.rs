@@ -2504,12 +2504,11 @@ mod tests {
         let d = material_draw(&scene, &layers, "backsplash");
         assert_eq!((d.alpha, d.layer), (1.0, 0), "no texture layer: the scene has no image for the key");
         assert!(!d.is_blended(), "the draw writes depth");
-        for c in d.tile {
-            assert!(c.is_finite() && c > 0.0, "{name}: tile {d.tile:?}");
-        }
+        let tile = d.tile;
+        assert!(tile.iter().any(|t| !t.is_finite() || *t <= 0.0), "the definition tile is hostile: {tile:?}");
         let p = PbrUniform::new(&crate::light::Light::DEFAULT, 1.0, &d, STYLE_SHADED, [0.0; 3]);
         assert_eq!(p.alpha, 1.0);
-        assert_eq!(p.emissive_placeholder_unused_if_any, 0.0);
+        assert_eq!(p._p2[0], 0.0, "a material draw carries no emissive");
         assert_eq!((p._p2[2], p._p2[3]), (1.0, 1.0), "a non-finite or zero tile falls back to one repeat");
     }
 }
