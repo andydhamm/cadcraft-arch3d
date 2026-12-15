@@ -5,11 +5,16 @@ use std::cmp::Ordering;
 use cadcraft_doc::arch::{ArchModel, Level, LevelKind, OpeningKind, PAD_SLOPE, Terrain};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
-/// Whether a region is the pad under the first floor or a basement's cut.
+/// Whether a region is the pad under the first floor, a basement's cut, or the cut under a first
+/// floor that sits at grade on flat ground.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PadKind {
     Pad,
     Basement,
+    /// A first floor (not a landing) at grade on flat ground: the ground is cut straight down to the
+    /// underside of its structure inside the footprint and left as it is outside (no margin, no
+    /// slope), so the site stays flat around the house and draws no contour.
+    Cut,
 }
 
 /// A footprint the ground is flattened to.
@@ -38,18 +43,6 @@ fn flat_ground(terrain: &Terrain) -> Option<f64> {
 
 fn finite_or(value: f64, fallback: f64) -> f64 {
     if value.is_finite() { value } else { fallback }
-}
-
-fn flush_with_flat_ground(terrain: &Terrain, level: &Level) -> Option<f64> {
-    let ground = flat_ground(terrain)?;
-    if level.kind != LevelKind::Floor {
-        return None;
-    }
-    let under = finite_or(level.elevation - level.structure, level.elevation);
-    if ground >= under - 1e-9 && ground <= level.elevation + 1e-9 {
-        return Some(ground);
-    }
-    None
 }
 
 fn level_first_floor(model: &ArchModel) -> Option<&Level> {
@@ -344,11 +337,17 @@ pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
 
     if terrain.pad {
         if let Some(ring) = first_floor_footprint(model, first) {
-            // The pad lies under the first floor's structure. A first floor that sits at grade on
-            // flat ground has no elevation change in the site mesh: the ground and the pad are flush,
-            // so the site stays flat and draws no contour.
-            let elevation = flush_with_flat_ground(terrain, first).unwrap_or(finite_or(first.elevation - first.structure, first.elevation));
-            regions.push(PadRegion { kind: PadKind::Pad, ring, elevation, margin: finite_or(terrain.pad_margin, 0.0) });
+            // The pad lies under the first floor's structure. A first floor (a Floor, not an entry
+            // landing) that sits at grade on flat ground, the ground between the underside of its
+            // structure and its top, is a straight cut instead: the ground under it stays hidden below
+            // the floor and the ground around it stays flat, so the site draws no contour.
+            let under = finite_or(first.elevation - first.structure, first.elevation);
+            let at_grade = first.kind == LevelKind::Floor && flat_ground(terrain).is_some_and(|g| g >= under - 1e-9 && g <= first.elevation + 1e-9);
+            regions.push(if at_grade {
+                PadRegion { kind: PadKind::Cut, ring, elevation: under, margin: 0.0 }
+            } else {
+                PadRegion { kind: PadKind::Pad, ring, elevation: under, margin: finite_or(terrain.pad_margin, 0.0) }
+            });
         }
 
         // Floors above the first floor that reach past the levels below them.
@@ -419,7 +418,7 @@ pub fn apply_pads(regions: &[PadRegion], p: Vec2, toward: Vec2, z: f64) -> f64 {
                     }
                 }
             }
-            PadKind::Basement => {
+            PadKind::Basement | PadKind::Cut => {
                 if inside {
                     z = z.min(elevation);
                 }
@@ -430,7 +429,7 @@ pub fn apply_pads(regions: &[PadRegion], p: Vec2, toward: Vec2, z: f64) -> f64 {
     // A cut wins inside its footprint, also over the entry aprons applied after it (an apron's
     // slope back to the ground would otherwise lift the cut under the landing).
     let q = if toward == p { p } else { p + (toward - p) * 1e-6 };
-    for region in regions.iter().filter(|r| r.kind == PadKind::Basement && !r.ring.is_empty()) {
+    for region in regions.iter().filter(|r| matches!(r.kind, PadKind::Basement | PadKind::Cut) && !r.ring.is_empty()) {
         if inside_or_on_ring(q, &region.ring) {
             z = z.min(finite_or(region.elevation, z));
         }
@@ -533,9 +532,9 @@ mod tests {
         let model = make_house_model();
         let regions = pad_regions(&model);
         assert_eq!(regions.len(), 2);
-        assert_eq!(regions[0].kind, PadKind::Pad);
-        // Flat ground at 0 with the floor at 0: the floor sits at grade, so the pad is flush (0.0).
-        assert_eq!(regions[0].elevation, 0.0);
+        // Flat ground at 0 with the floor at 0: the floor sits at grade, so it is a straight cut to
+        // the underside of its structure, with no margin.
+        assert_eq!((regions[0].kind, regions[0].elevation, regions[0].margin), (PadKind::Cut, -0.3, 0.0));
         assert_eq!(regions[1].kind, PadKind::Basement);
         assert_eq!(regions[1].elevation, -3.0);
     }
@@ -548,6 +547,7 @@ mod tests {
         let regions = pad_regions(&model);
         assert_eq!(regions[0].kind, PadKind::Pad);
         assert!((regions[0].elevation - (-0.3)).abs() < 1e-9, "a slope keeps the pad under the floor structure, got {}", regions[0].elevation);
+        assert_eq!(regions[0].margin, Terrain::default().pad_margin);
     }
 
     #[test]
@@ -555,15 +555,34 @@ mod tests {
         let mut model = make_house_model();
         model.terrain.as_mut().unwrap().default_elevation = -1.0;
         let regions = pad_regions(&model);
+        assert_eq!(regions[0].kind, PadKind::Pad, "a floor above grade keeps its raised pad");
         assert!((regions[0].elevation - (-0.3)).abs() < 1e-9, "a floor above grade keeps its raised pad, got {}", regions[0].elevation);
     }
 
     #[test]
-    fn pad_is_flush_with_flat_ground_under_the_floor_structure() {
+    fn a_first_floor_at_grade_on_flat_ground_is_a_straight_cut() {
+        let model = make_house_model();
+        let regions = pad_regions(&model);
+        assert_eq!(regions[0].kind, PadKind::Cut);
+        let ring = regions[0].ring.clone();
+        let (min_x, min_y) = ring.iter().fold((f64::MAX, f64::MAX), |(x, y), p| (x.min(p.x), y.min(p.y)));
+        // Inside the footprint the ground is cut to the underside of the floor structure.
+        let cx = ring.iter().map(|p| p.x).sum::<f64>() / ring.len() as f64;
+        let cy = ring.iter().map(|p| p.y).sum::<f64>() / ring.len() as f64;
+        assert!((grade(&regions[..1], cx, cy, 0.0) + 0.3).abs() < 1e-9, "inside: {}", grade(&regions[..1], cx, cy, 0.0));
+        // Just outside the wall, where a pad's margin and slope would be, the flat ground is untouched.
+        for d in [0.1, 0.3, 0.6, 1.0] {
+            assert!(grade(&regions, min_x - d, cy, 0.0).abs() < 1e-9, "{d} m outside: {}", grade(&regions, min_x - d, cy, 0.0));
+            assert!(grade(&regions, cx, min_y - d, 0.0).abs() < 1e-9, "{d} m outside: {}", grade(&regions, cx, min_y - d, 0.0));
+        }
+    }
+
+    #[test]
+    fn ground_at_the_underside_of_the_structure_is_a_cut_that_changes_nothing() {
         let mut model = make_house_model();
         model.terrain.as_mut().unwrap().default_elevation = -0.3;
         let regions = pad_regions(&model);
-        assert!((regions[0].elevation - (-0.3)).abs() < 1e-9, "ground at the underside of the structure, got {}", regions[0].elevation);
+        assert_eq!((regions[0].kind, regions[0].elevation), (PadKind::Cut, -0.3));
     }
 
     #[test]
@@ -630,7 +649,8 @@ mod tests {
         }
         let regions = pad_regions(&model);
         assert_eq!(regions.len(), 3);
-        assert_eq!(regions[0].kind, PadKind::Pad);
+        // Flat default ground at the first floor's elevation: its region is the straight cut.
+        assert_eq!(regions[0].kind, PadKind::Cut);
         assert_eq!(regions[1].kind, PadKind::Basement);
         assert_eq!(regions[1].elevation, -3.0);
         assert_eq!(regions[2].kind, PadKind::Basement);
@@ -823,7 +843,7 @@ mod tests {
         let model = make_house_model();
         let regions = pad_regions(&model);
         assert_eq!(regions.len(), 2);
-        assert_eq!((regions[0].kind, regions[0].elevation, regions[0].margin), (PadKind::Pad, 0.0, Terrain::default().pad_margin));
+        assert_eq!((regions[0].kind, regions[0].elevation, regions[0].margin), (PadKind::Cut, -0.3, 0.0));
         assert_eq!((regions[1].kind, regions[1].elevation), (PadKind::Basement, -3.0));
     }
 
@@ -911,7 +931,8 @@ mod tests {
 
         let regions = pad_regions(&model);
         assert_eq!(regions.len(), 1);
-        assert_eq!(regions[0].kind, PadKind::Pad);
+        // Flat default ground at the floor's elevation: the region is the straight cut.
+        assert_eq!(regions[0].kind, PadKind::Cut);
         // The pad ring should have 6 vertices (same as the footprint)
         assert_eq!(regions[0].ring.len(), 6, "expected 6 vertices, got {}", regions[0].ring.len());
     }
