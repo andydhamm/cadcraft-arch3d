@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-15 13:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-15 13:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 36 of 40 segments merged · 10 of 13 acceptance checks**
 
-17,299 workspace tests passing at the last merge · 1949 segments merged in all · 0 of 17 seats working
+17,304 workspace tests passing at the last merge · 1950 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -39,8 +39,8 @@ Updated 2026-12-15 13:30 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 10 / 13 | 56.1 h so far · expected done Dec 16 03:13–Dec 23 06:07 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 49.1 h so far · expected done Dec 16 03:28–Dec 17 10:28 UTC |
+| 29 | Every picture shows its subject | building | 10 / 13 | 56.3 h so far · expected done Dec 16 03:28–Dec 23 06:22 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 49.4 h so far · expected done Dec 16 01:45–Dec 17 05:43 UTC |
 
 ## Phase 29 segments
 
@@ -57,6 +57,7 @@ Updated 2026-12-15 13:30 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 15 13:39 | `p30-io-material-roundtrip` | merged | 17,304 pass | claude-sonnet-d |
 | Dec 15 13:15 | `harden-p29-guide-sections-d` | merged | 17,299 pass | tturbo-mac |
 | Dec 15 13:15 | `p30-fixture-plan-symbols` | merged | 17,299 pass | tturbo-mac2 |
 | Dec 15 13:15 | `p30-fixture-meshes-plumbing` | merged | 17,299 pass | claude-sonnet-d |
@@ -68,7 +69,6 @@ Updated 2026-12-15 13:30 UTC. This page and the card in the README are regenerat
 | Dec 15 11:59 | `p30-furnishing-lights` | merged | 17,257 pass | claude-sonnet-a |
 | Dec 15 11:31 | `p30-icon-devices-hardware` | merged | 17,250 pass | mai-flash-b |
 | Dec 15 11:02 | `p30-ui-properties-kinds` | merged | 17,246 pass | mai-flash |
-| Dec 15 09:53 | `p30-ui-library-copy-edit` | merged | 17,241 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
@@ -78,7 +78,7 @@ Updated 2026-12-15 13:30 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| bonsai-ws5 | bonsai2-27b | gate | 331 |
+| bonsai-ws5 | bonsai2-27b | gate | 333 |
 | claude-sonnet-a | sonnet | idle | 270 |
 | claude-sonnet-b | sonnet | idle | 284 |
 | claude-sonnet-c | sonnet | idle | 188 |
@@ -89,5 +89,5 @@ Updated 2026-12-15 13:30 UTC. This page and the card in the README are regenerat
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 217 |
 | qwen4-ws1 | qwen4 | gate | 164 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1601 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1027 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1602 |
+| tturbo-mac2 | tturbo-ultraheretic | idle | 1028 |
