@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-15 01:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-15 01:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 34 of 36 segments merged · 8 of 13 acceptance checks**
 
-17,014 workspace tests passing at the last merge · 1923 segments merged in all · 0 of 15 seats working
+17,041 workspace tests passing at the last merge · 1928 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -39,8 +39,8 @@ Updated 2026-12-15 01:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 8 / 13 | 43.8 h so far · expected done Dec 15 02:37–Dec 15 21:37 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 1 / 12 | 36.9 h so far · expected done Dec 16 05:10–Dec 17 20:05 UTC |
+| 29 | Every picture shows its subject | building | 8 / 13 | 44.1 h so far · expected done Dec 15 02:52–Dec 15 21:53 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 37.1 h so far · expected done Dec 15 17:42–Dec 16 18:46 UTC |
 
 ## Phase 29 segments
 
@@ -55,6 +55,11 @@ Updated 2026-12-15 01:15 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 15 01:15 | `p30-cmd-material-new` | merged | 17,041 pass | claude-sonnet-d |
+| Dec 15 01:15 | `p30-builtin-devices` | merged | 17,041 pass | mai-flash-b |
+| Dec 15 01:15 | `p30-schedules` | merged | 17,041 pass | claude-sonnet-b |
+| Dec 15 01:15 | `p30-cmd-door-hardware` | merged | 17,041 pass | claude-sonnet-a |
+| Dec 15 01:15 | `p30-cmd-paint-materials` | merged | 17,041 pass | claude-sonnet-b |
 | Dec 15 00:08 | `p29-guide-sections-j` | merged | 17,014 pass | claude-sonnet-b |
 | Dec 14 23:31 | `p30-cabinet-hardware` | merged | 17,014 pass | claude-sonnet-d |
 | Dec 14 23:31 | `p30-arch3d-device-plates` | merged | 17,014 pass | mai-flash-esc |
@@ -62,11 +67,6 @@ Updated 2026-12-15 01:15 UTC. This page and the card in the README are regenerat
 | Dec 14 23:31 | `p29-guide-sections-e` | merged | 17,014 pass | claude-sonnet-a |
 | Dec 14 23:31 | `p29-guide-sections-a` | merged | 17,014 pass | claude-sonnet-a |
 | Dec 14 23:31 | `p29-guide-sections-f` | merged | 17,014 pass | claude-sonnet-c |
-| Dec 14 22:56 | `p29-guide-sections-g` | merged | 16,997 pass | claude-sonnet-b |
-| Dec 14 22:56 | `p29-guide-sections-c` | merged | 16,997 pass | mai-flash |
-| Dec 14 22:56 | `p30-builtin-materials` | merged | 16,997 pass | claude-sonnet-a |
-| Dec 14 22:56 | `p29-guide-sections-l` | merged | 16,997 pass | claude-sonnet-d |
-| Dec 14 22:56 | `p29-guide-sections-k` | merged | 16,997 pass | claude-sonnet-b |
 
 ## Seats active in the last hour
 
@@ -76,14 +76,14 @@ Updated 2026-12-15 01:15 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | idle | 266 |
+| claude-sonnet-a | sonnet | idle | 267 |
 | claude-sonnet-b | sonnet | idle | 275 |
 | claude-sonnet-c | sonnet | idle | 186 |
 | claude-sonnet-d | sonnet | idle | 215 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1876 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | idle | 185 |
-| mai-flash-b | mai-code-1.1-flash | idle | 140 |
+| mai-flash | mai-code-1.1-flash | agent | 185 |
+| mai-flash-b | mai-code-1.1-flash | agent | 140 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 216 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1584 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1004 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1585 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1005 |
