@@ -108,6 +108,16 @@ pub(crate) fn place(s: &mut Session, item: &ItemRecord, p: &Value) -> Result<Opt
             s.execute("opening.edit", &json!({ "id": label, "hardware": item.id }))?;
             Ok(Some(json!({ "swapped": { "opening": label, "part": "hardware" } })))
         }
+        // A pull or knob of the Hardware kind (a stock item or a user copy) goes on the cabinet under the click.
+        part @ ("pull" | "knob") if item.kind == cadcraft_arch::library::ItemKind::Hardware || item.id.starts_with("user:") => {
+            let at = point_at(p)?;
+            let doc = s.doc()?;
+            let level = level_for(&doc, p)?;
+            let id = cabinet_at(&doc, at, level).ok_or_else(|| refuse(format!("A {part} goes on a cabinet: no cabinet under the click.")))?;
+            let label = cabinet_label(id);
+            s.execute("cabinet.edit", &json!({ "id": label, "pull": item.id }))?;
+            Ok(Some(json!({ "swapped": { "cabinet": label, "part": "pull" } })))
+        }
         part @ ("hinge" | "latch") => {
             let at = point_at(p)?;
             let doc = s.doc()?;

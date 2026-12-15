@@ -46,7 +46,7 @@ mod guide_p28_14_furniture;
 // p30-guide-31
 // p30-guide-32
 // p30-guide-33
-// p30-guide-34
+mod guide_p30_34;
 mod hidden_command_line;
 mod hidden_object_grips;
 mod insert_attrib_dialog;
