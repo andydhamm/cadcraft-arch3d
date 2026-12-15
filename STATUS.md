@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-15 09:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-15 09:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 36 of 40 segments merged · 8 of 13 acceptance checks**
 
@@ -39,8 +39,8 @@ Updated 2026-12-15 09:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 8 / 13 | 51.8 h so far · expected done Dec 15 12:44–Dec 16 09:13 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 44.9 h so far · expected done Dec 16 07:04–Dec 17 18:29 UTC |
+| 29 | Every picture shows its subject | building | 8 / 13 | 52.1 h so far · expected done Dec 15 12:59–Dec 16 09:29 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 45.1 h so far · expected done Dec 16 07:19–Dec 17 18:45 UTC |
 
 ## Phase 29 segments
 
@@ -57,6 +57,7 @@ Updated 2026-12-15 09:15 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 15 09:15 | `p30-guide-allow-sections` | refused | 17,236 pass | bonsai-ws5 |
 | Dec 15 08:40 | `p30-guide-allow-sections` | refused | 17,236 pass | claude-sonnet-b |
 | Dec 15 07:05 | `upstream-sync-878e47f17` | merged | 17,232 pass | qwen4-ws1 |
 | Dec 15 06:40 | `p29-guide-rules-for-all` | merged | 17,228 pass | claude-sonnet-c |
@@ -68,7 +69,6 @@ Updated 2026-12-15 09:15 UTC. This page and the card in the README are regenerat
 | Dec 15 04:57 | `harden-p19-env-path` | merged | 17,222 pass | qwen4-ws1 |
 | Dec 15 04:57 | `harden-p30-arch-device-plates` | merged | 17,222 pass | darwin-ws3 |
 | Dec 15 04:14 | `p29-guide-rules-for-all` | refused | 0 pass | claude-sonnet-a |
-| Dec 15 01:15 | `p30-cmd-material-new` | merged | 17,041 pass | claude-sonnet-d |
 
 ## Seats active in the last hour
 
@@ -78,16 +78,16 @@ Updated 2026-12-15 09:15 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| bonsai-ws5 | bonsai2-27b | merging | 307 |
+| bonsai-ws5 | bonsai2-27b | merging | 308 |
 | claude-sonnet-a | sonnet | idle | 270 |
 | claude-sonnet-b | sonnet | idle | 283 |
 | claude-sonnet-c | sonnet | idle | 188 |
 | claude-sonnet-d | sonnet | idle | 216 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1904 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1906 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 186 |
 | mai-flash-b | mai-code-1.1-flash | idle | 142 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 216 |
-| qwen4-ws1 | qwen4 | gate | 150 |
+| qwen4-ws1 | qwen4 | idle | 152 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1596 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1024 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1024 |
