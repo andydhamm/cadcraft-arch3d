@@ -57,6 +57,7 @@ fn part_name(surface: &Surface) -> &'static str {
         Surface::Furnishing { .. } => "furnishing",
         Surface::Countertop(_) => "counter",
         Surface::Backsplash(_) => "backsplash",
+        Surface::Electrical(_) => "electrical",
     }
 }
 
@@ -153,6 +154,7 @@ fn unpainted_def(model: &ArchModel, scene: Option<&Scene3d>, surface: &Surface) 
         Surface::Cabinet { cabinet, part: CabinetPart::Pull } => {
             model.cabinets.iter().find(|c| c.id == *cabinet).and_then(|c| c.pull_symbol.as_deref()).and_then(|key| from_scene(pull_material(key, 0)))
         }
+        Surface::Electrical(_) => from_scene("plate_material"),
         _ => None,
     };
     found.unwrap_or_else(|| MaterialDef { base_color: default_colour(part_name(surface)), ..Default::default() })
@@ -207,6 +209,9 @@ fn surface_of(mesh: &Mesh) -> Option<Surface> {
         Some(Surface::Cabinet { cabinet: id, part: CabinetPart::Pull })
     } else if m.starts_with("fixture-") {
         Some(Surface::Fixture(id))
+    } else if m == "plate_material" {
+        // The device plate; jacks and levers keep their own materials.
+        Some(Surface::Electrical(id))
     } else if let Some(rest) = m.strip_prefix("sym:") {
         let part = rest.rsplit(':').next()?.parse::<u32>().ok()?;
         Some(Surface::Furnishing { furnishing: id, part })

@@ -139,6 +139,8 @@ pub enum Surface {
     Countertop(ArchId),
     /// A backsplash.
     Backsplash(ArchId),
+    /// A device plate.
+    Electrical(ArchId),
 }
 
 /// Parse a canonical decimal id with the given prefix letters (`w3`, no sign, no leading zeros).
@@ -182,6 +184,7 @@ impl Surface {
             Surface::Fixture(f) => format!("fixture/fx{}", f.0),
             Surface::Furnishing { furnishing, .. } => format!("furnishing/f{}", furnishing.0),
             Surface::Countertop(_) | Surface::Backsplash(_) => self.key(),
+            Surface::Electrical(_) => self.key(),
         }
     }
 
@@ -220,6 +223,7 @@ impl Surface {
             ["furnishing", f, part] => Some(Surface::Furnishing { furnishing: ArchId(labelled(f, "f")?), part: number(part)? }),
             ["countertop", c] => Some(Surface::Countertop(ArchId(labelled(c, "ct")?))),
             ["backsplash", b] => Some(Surface::Backsplash(ArchId(labelled(b, "bs")?))),
+            ["electrical", e] => Some(Surface::Electrical(ArchId(labelled(e, "el")?))),
             _ => None,
         }
     }
@@ -245,11 +249,34 @@ mod tests {
             (Surface::Furnishing { furnishing: ArchId(2), part: 0 }, "furnishing/f2/0", "furnishing/f2"),
             (Surface::Countertop(ArchId(0)), "countertop/ct0", "countertop/ct0"),
             (Surface::Backsplash(ArchId(2)), "backsplash/bs2", "backsplash/bs2"),
+            (Surface::Electrical(ArchId(0)), "electrical/el0", "electrical/el0"),
         ];
         for (s, key, obj) in all {
             assert_eq!(s.key(), key);
             assert_eq!(s.object_key(), obj);
             assert_eq!(Surface::parse(key), Some(s));
+        }
+    }
+
+    #[test]
+    fn electrical_surface_key_round_trips() {
+        for (id, key) in [(0u32, "electrical/el0"), (1, "electrical/el1"), (42, "electrical/el42"), (u32::MAX, "electrical/el4294967295")] {
+            let s = Surface::Electrical(ArchId(id));
+            assert_eq!(s.key(), key);
+            assert_eq!(s.object_key(), key);
+            assert_eq!(Surface::parse(key), Some(s));
+        }
+        for bad in [
+            "electrical/el",
+            "electrical/el01",
+            "electrical/el-1",
+            "electrical/0",
+            "electrical/el0/x",
+            "electrical/el0 ",
+            "electrical",
+            "electrical/EL0",
+        ] {
+            assert_eq!(Surface::parse(bad), None, "{bad:?}");
         }
     }
 
