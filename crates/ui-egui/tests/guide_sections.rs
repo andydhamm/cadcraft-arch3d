@@ -2527,6 +2527,231 @@ fn read_section_of_a_file_is_a_readable_error() {
     assert!(err.contains("cannot read section.json"), "a file is not a section folder: {err:?}");
 }
 
+// ---------------------------------------------------------------------------
+// Hardening for `p29-guide-sections-j` ("Guide 21 and 26: elevations and sheets
+// are framed on their subject"): the sheet pictures of those two sections are
+// taken after a zoom *in*, so the view is the subject of the picture and not a
+// speck on an empty sheet. The rules below read the sections on disk, so a
+// section that drifts back to a zoom out (or to no zoom at all) fails here.
+// ---------------------------------------------------------------------------
+
+/// The sections of segment `p29-guide-sections-j`, each with the shots that must show a
+/// sheet with its view framed on it. The first shot of a section shows the house or the
+/// room, not a sheet, and is left out on purpose.
+const FRAMED_SECTIONS: [(&str, &[&str]); 2] =
+    [("21-elevations-and-sections", &["south-elevation", "section-cut"]), ("26-layout-sheets", &["sheet-made", "sheet-view"])];
+
+/// Reads one of the two sections `FRAMED_SECTIONS` names.
+fn read_framed_section(slug: &str) -> Value {
+    read_section(Path::new(SECTIONS).join(slug).as_path()).unwrap_or_else(|e| panic!("read {slug}: {e}"))
+}
+
+/// The index of the `shot` step named `name`, or a failure naming the section.
+fn shot_index(section: &Value, slug: &str, name: &str) -> usize {
+    let steps = section_steps(section);
+    steps
+        .iter()
+        .position(|s| step_kind(s).as_deref() == Some("shot") && text_of(s, "shot") == name)
+        .unwrap_or_else(|| panic!("{slug} has no shot named {name:?}"))
+}
+
+/// The zoom of a `scroll` step in drawing lines, or None when the step is not a `scroll`
+/// or its `lines` is not a finite number: null, text, a missing key, `NaN` or infinity
+/// carry no zoom and are never read as one.
+fn scroll_lines(step: &Value) -> Option<f64> {
+    if step_kind(step).as_deref() != Some("scroll") {
+        return None;
+    }
+    let lines = step.get("lines").and_then(Value::as_f64)?;
+    lines.is_finite().then_some(lines)
+}
+
+/// Whether a step is a sheet zoom: a `scroll` with a finite `lines` value and words saying
+/// it scrolls over the sheet. The tool-set scroll is not a zoom on the picture.
+fn is_sheet_zoom(step: &Value) -> bool {
+    text_of(step, "say").to_lowercase().contains("over the sheet") && scroll_lines(step).is_some()
+}
+
+/// The sheet zooms taken since the shot before the shot at `shot`: the `lines` of every
+/// sheet zoom in that range, in file order. A step before the first shot belongs to the range
+/// that starts at the first step.
+fn zooms_before(steps: &[Value], shot: usize) -> Vec<f64> {
+    let from = steps[..shot].iter().rposition(|s| step_kind(s).as_deref() == Some("shot")).map_or(0, |i| i + 1);
+    steps[from..shot].iter().filter_map(|s| is_sheet_zoom(s).then(|| scroll_lines(s)).flatten()).collect()
+}
+
+/// Every sheet picture of sections 21 and 26 is taken after a zoom in, since the shot
+/// before it: at least one zoom, none of them outwards. A zoom out is the fault the
+/// operator reported (the elevation and the section as specks on an empty sheet), so a
+/// negative `lines` — and a zero, which frames nothing — is a break too.
+#[test]
+fn a_sheet_picture_is_taken_after_a_zoom_in() {
+    for (slug, shots) in FRAMED_SECTIONS {
+        let section = read_framed_section(slug);
+        let steps = section_steps(&section);
+        for name in shots.to_vec() {
+            let at = shot_index(&section, slug, name);
+            let zooms = zooms_before(&steps, at);
+            assert!(!zooms.is_empty(), "{slug}: the shot {name:?} is taken with no zoom on the sheet");
+            for z in zooms {
+                assert!(z > 0.0, "{slug}: the shot {name:?} follows a zoom of {z} drawing lines; zoom in, never out");
+            }
+        }
+    }
+}
+
+/// The sheet shots carry no `same` opt-out (each picture differs from the one before), a
+/// caption of at least 12 characters in prose with no name prefix, and the caption names
+/// the sheet it shows. `sheet-after` — the shot with no visible step before it — is gone.
+#[test]
+fn a_sheet_picture_names_its_subject_and_differs_from_the_one_before() {
+    for (slug, shots) in FRAMED_SECTIONS {
+        let section = read_framed_section(slug);
+        let steps = section_steps(&section);
+        for name in shots.to_vec() {
+            let at = shot_index(&section, slug, name);
+            let step = &steps[at];
+            assert_ne!(step.get("same"), Some(&json!(true)), "{slug}: the shot {name:?} may not say \"same\"");
+            let caption = text_of(step, "caption");
+            assert!(caption.chars().count() >= 12, "{slug}: the shot {name:?} has a thin caption {caption:?}");
+            assert!(!caption_has_prefix(caption), "{slug}: the caption of {name:?} starts with a name and a colon: {caption:?}");
+            assert!(caption.to_lowercase().contains("sheet"), "{slug}: the caption of {name:?} does not say what is on the sheet: {caption:?}");
+        }
+        assert!(!steps.iter().any(|s| text_of(s, "shot") == "sheet-after"), "{slug}: the shot \"sheet-after\" has no visible step before it");
+    }
+}
+
+/// Both sections carry the phase-29 picture rules, hold no gap step, take every command in
+/// setup or as a probe, and survive a JSON text round trip with all of it unchanged: the
+/// rules key, the shot names and their zooms are what the rules judge, not the file's text.
+#[test]
+fn the_framed_sections_carry_the_picture_rules_and_round_trip() {
+    for (slug, shots) in FRAMED_SECTIONS {
+        let section = read_framed_section(slug);
+        assert_eq!(section.get("rules"), Some(&json!(29)), "{slug} must carry \"rules\": 29");
+        let steps = section_steps(&section);
+        assert!(!steps.iter().any(|s| s.get("gap").is_some()), "{slug} holds a gap step");
+        for (i, step) in steps.iter().enumerate() {
+            if step.get("setup") == Some(&json!(true)) || is_probe(step, "run") {
+                continue;
+            }
+            assert_ne!(step_kind(step).as_deref(), Some("run"), "{slug}: step {i} runs a command outside setup: {step}");
+        }
+        let again: Value = serde_json::from_str(&serde_json::to_string(&section).expect("serialize the section")).expect("reparse");
+        assert_eq!(again, section, "a JSON round trip changed {slug}");
+        let round_steps = section_steps(&again);
+        for name in shots.to_vec() {
+            let (before, after) = (shot_index(&section, slug, name), shot_index(&again, slug, name));
+            assert_eq!(before, after, "the shot {name:?} moved in the round trip");
+            assert_eq!(zooms_before(&steps, before), zooms_before(&round_steps, after), "the zooms of {name:?} changed");
+        }
+    }
+}
+
+/// `scroll_lines` reads a zoom and nothing else: a finite number is a zoom, and every
+/// other value a `scroll` step can carry — a missing key, `null`, text, a list, `NaN`,
+/// infinity, a huge finite value — is `None`, never a zero-length zoom. Only `scroll`
+/// steps are read, so a `plan`, `drag` or `run` step's numbers are not mistaken for one.
+#[test]
+fn a_zoom_reads_only_a_finite_number_of_lines() {
+    assert_eq!(scroll_lines(&json!({"scroll": [700, 400], "lines": 12})), Some(12.0));
+    assert_eq!(scroll_lines(&json!({"scroll": [700, 400], "lines": -6.5})), Some(-6.5));
+    assert_eq!(scroll_lines(&json!({"scroll": [700, 400], "lines": 0})), Some(0.0));
+    assert_eq!(scroll_lines(&json!({"scroll": "Tool Sets", "to": "Elevation"})), None, "a tool-set scroll carries no zoom");
+    for hostile in [
+        json!({"scroll": [700, 400]}),
+        json!({"scroll": [700, 400], "lines": null}),
+        json!({"scroll": [700, 400], "lines": "12"}),
+        json!({"scroll": [700, 400], "lines": [12]}),
+        json!({"scroll": [700, 400], "lines": true}),
+        json!({"scroll": [700, 400], "lines": f64::NAN}),
+        json!({"scroll": [700, 400], "lines": f64::INFINITY}),
+        json!({"scroll": [700, 400], "lines": 1e308}),
+        json!({"scroll": null}),
+        json!({"scroll": 7}),
+        json!({"plan": [12, 3], "lines": 12}),
+        json!({"drag": [1, 2], "lines": 12}),
+    ] {
+        assert_eq!(scroll_lines(&hostile), None, "{hostile} carries no zoom");
+    }
+    // A step with no kind at all, and an empty section, are read without a panic.
+    assert_eq!(scroll_lines(&json!({})), None);
+    assert_eq!(scroll_lines(&Value::Null), None);
+    assert!(zooms_before(&[], 0).is_empty());
+    assert!(zooms_before(&[json!({"key": "Escape"})], 0).is_empty());
+}
+
+/// A sheet zoom is identified by its words and a finite line count: the tool-set scroll
+/// before the Views and Sheets group is not a zoom on the sheet picture, and a sheet scroll
+/// with a missing or non-finite line count is not counted as one.
+#[test]
+fn zooms_before_counts_only_sheet_zooms() {
+    let steps = vec![
+        json!({"scroll": [128, 600], "lines": -30, "say": "Scroll down in the tool set."}),
+        json!({"scroll": [700, 400], "lines": 6, "say": "Scroll over the sheet to zoom in."}),
+        json!({"scroll": [700, 400], "lines": 0, "say": "Scroll over the sheet to frame it."}),
+        json!({"scroll": [700, 400], "lines": null, "say": "Scroll over the sheet."}),
+        json!({"shot": "before", "caption": "The picture before the zooms."}),
+        json!({"scroll": [700, 400], "lines": 8, "say": "Scroll further over the sheet."}),
+    ];
+    assert_eq!(zooms_before(&steps, 4), vec![6.0, 0.0]);
+    assert_eq!(zooms_before(&steps, 5), vec![8.0]);
+    assert!(!is_sheet_zoom(&steps[0]), "a tool-set scroll is not a sheet zoom");
+    assert!(!is_sheet_zoom(&steps[3]), "a null zoom carries no finite lines");
+}
+
+/// Every framed sheet picture is preceded by the phase-27 layout expect that names the view
+/// it shows. This keeps the hardening tied to the subject of the picture, not only to the
+/// direction of a scroll step.
+#[test]
+fn each_framed_sheet_shot_is_proved_by_its_layout_expect() {
+    let frames = [
+        ("21-elevations-and-sections", "south-elevation", "v0"),
+        ("21-elevations-and-sections", "section-cut", "v1"),
+        ("26-layout-sheets", "sheet-made", "v0"),
+        ("26-layout-sheets", "sheet-view", "v0"),
+    ];
+    for (slug, shot, view) in frames {
+        let section = read_framed_section(slug);
+        let steps = section_steps(&section);
+        let at = shot_index(&section, slug, shot);
+        assert!(at > 0, "{slug}: the shot {shot:?} has no step before it");
+        let expect_step = &steps[at - 1];
+        assert_eq!(step_kind(expect_step).as_deref(), Some("expect"), "{slug}: the step before {shot:?} must be the layout expect");
+        assert_eq!(expect_step["expect"]["at"], json!("/reply/layout/views"), "{slug}: the expect before {shot:?} must name the layout views");
+        assert_eq!(expect_step["expect"]["contains"], json!(view), "{slug}: the expect before {shot:?} must name {view}");
+    }
+}
+
+/// A framed sheet shot is not silent: at least one visible interface action follows the
+/// previous shot and precedes it. This generalises the removed `sheet-after` fault without
+/// requiring a particular action kind.
+#[test]
+fn a_framed_sheet_shot_has_a_visible_step_since_the_previous_shot() {
+    fn visible_action(step: &Value) -> bool {
+        if step.get("setup") == Some(&json!(true)) {
+            return false;
+        }
+        let Some(kind) = step_kind(step) else {
+            return false;
+        };
+        !is_probe(step, kind.as_str()) && matches!(kind.as_str(), "label" | "keyword" | "plan" | "drag" | "release" | "click" | "text" | "scroll")
+    }
+
+    for (slug, shots) in FRAMED_SECTIONS {
+        let section = read_framed_section(slug);
+        let steps = section_steps(&section);
+        for name in shots.to_vec() {
+            let at = shot_index(&section, slug, name);
+            let from = steps[..at].iter().rposition(|s| step_kind(s).as_deref() == Some("shot")).map_or(0, |i| i + 1);
+            assert!(
+                steps[from..at].iter().any(|s| visible_action(s)),
+                "{slug}: the shot {name:?} follows the previous shot with no visible interface action"
+            );
+        }
+    }
+}
+
 /// `section_dirs_in` returns every directory under `root` in name order and ignores
 /// plain files, so a `CADCRAFT_GUIDE_SECTIONS` override with several sections
 /// replays them all, in order.
