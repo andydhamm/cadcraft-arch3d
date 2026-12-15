@@ -265,7 +265,7 @@ mod tests {
             let names: Vec<&str> = s.vertex.iter().chain(s.fragment).chain(s.compute).copied().collect();
             let mut sorted = names.clone();
             sorted.sort_unstable();
-            let unique = sorted.iter().dedup().count();
+            let unique = sorted.iter().copied().collect::<std::collections::BTreeSet<_>>().len();
             assert_eq!(unique, names.len(), "{} repeats an entry point across its stages: {names:?}", s.label);
         }
     }
