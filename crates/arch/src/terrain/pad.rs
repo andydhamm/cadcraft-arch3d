@@ -323,7 +323,7 @@ pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
             regions.push(PadRegion {
                 kind: PadKind::Pad,
                 ring,
-                elevation: finite_or(first.elevation - first.structure, first.elevation),
+                elevation: finite_or(first.elevation, first.elevation),
                 margin: finite_or(terrain.pad_margin, 0.0),
             });
         }
@@ -511,7 +511,7 @@ mod tests {
         let regions = pad_regions(&model);
         assert_eq!(regions.len(), 2);
         assert_eq!(regions[0].kind, PadKind::Pad);
-        assert_eq!(regions[0].elevation, -0.3);
+        assert_eq!(regions[0].elevation, 0.0);
         assert_eq!(regions[1].kind, PadKind::Basement);
         assert_eq!(regions[1].elevation, -3.0);
     }
