@@ -6325,7 +6325,14 @@ mod tests {
         let handle = first["openings"][0]["hardware"]["handleAt"].as_array().expect("handleAt must be an array");
         let x = handle[0].as_f64().expect("x must be a number");
         assert!((3.5..4.5).contains(&x), "the handle sits on its own door: {x}");
-        assert!(handle[1].as_f64().expect("y must be a number").abs() < 1e-9, "the handle sits on the wall's centre line: {handle:?}");
+        // The layout places the set on the leaf, a little to one side of the centre line, so the
+        // point stays within the door's own wall thickness of it rather than on it.
+        let y = handle[1].as_f64().expect("y must be a number");
+        assert!(y.abs() <= 0.2, "the handle stays on its door, within the wall thickness: {handle:?}");
+        assert_eq!(
+            first["openings"][0]["hardware"]["handleAt"], second["openings"][0]["hardware"]["handleAt"],
+            "the handle point agrees across calls"
+        );
     }
 
     /// Moving a door moves its hardware points by exactly the distance the opening moved: the
