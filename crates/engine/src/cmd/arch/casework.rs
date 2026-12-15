@@ -879,6 +879,29 @@ mod tests {
         }
     }
 
+    /// A refused hardware option leaves the drawing exactly as it was, symbols included.
+    #[test]
+    fn a_refused_hardware_option_changes_nothing() {
+        let dir = crate::temp_dir::TempDir::new("casework-hardware-refused");
+        let mut s = pull_session(&dir);
+        assert!(run(&mut s, "cabinet", json!({ "kind": "base", "wall": "w0", "offset": 1.0, "fronts": "doors" })).is_ok());
+        let before = s.doc().map(|d| d.arch.clone()).ok();
+        for p in [
+            json!({ "id": "cb0", "hinge": "own:chair" }),
+            json!({ "id": "cb0", "latch": "" }),
+            json!({ "id": "cb0", "hardwareFinish": "" }),
+            json!({ "id": "cb0", "hardwareFinish": "gold-leaf" }),
+            json!({ "id": "cb0", "hinge": null, "hardwareFinish": "gold-leaf" }),
+            json!({ "id": "cb9", "hinge": "hardware:hinge-butt" }),
+        ] {
+            let msg = run(&mut s, "cabinet.edit", p.clone()).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(msg.contains("cb9") || msg.contains("hinge") || msg.contains("latch") || msg.contains("hardwareFinish"), "{p}: {msg}");
+        }
+        let after = s.doc().map(|d| d.arch.clone()).ok();
+        assert_eq!(before, after);
+        assert_eq!(cabinets(&s).len(), 1);
+    }
+
     /// A user copy of a hardware item is accepted, keeps its own id and stores its mesh; a latch
     /// field still refuses a hinge item, naming the field.
     #[test]

@@ -1176,7 +1176,9 @@ mod tests {
             Box::new(|m| m.cabinets[0].latch = Some("bar".into())),
             Box::new(|m| m.cabinets[0].hardware_finish = Some("brass".into())),
             Box::new(|m| m.cabinets[0].hinge = None),
-            Box::new(|m| m.symbols.remove("bar")),
+            Box::new(|m| {
+                m.symbols.remove("bar");
+            }),
         ];
         for edit in edits {
             edit(&mut model);

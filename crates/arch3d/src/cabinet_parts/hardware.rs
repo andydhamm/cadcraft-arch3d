@@ -193,6 +193,84 @@ mod tests {
         meshes.iter().filter(|x| x.material.starts_with("hinge:") || x.material.starts_with("latch:")).count() == 0
     }
 
+    /// Every hardware vertex lies at or behind the front plane's inner face: hardware never stands
+    /// proud of the front, whichever side of the leaf it is on.
+    #[test]
+    fn hardware_stays_inside_the_front_plane() {
+        let m = model(Fronts::Doors, 0.9, true, true);
+        let c = &m.cabinets[0];
+        let inner = crate::cabinet_parts::frame::front_plane(c).0;
+        let meshes = crate::casework::cabinet_meshes(&m, c);
+        let hw: Vec<&Mesh> = meshes.iter().filter(|x| x.material.starts_with("hinge:") || x.material.starts_with("latch:")).collect();
+        assert!(!hw.is_empty(), "the cabinet has hardware");
+        for x in hw {
+            for p in &x.positions {
+                let y = f64::from(p[1]);
+                assert!(y <= inner + 1e-6, "{} vertex y {y} is in front of the front plane {inner}", x.material);
+                assert!(inner - y < 0.02, "{} vertex y {y} is far inside the carcass", x.material);
+            }
+        }
+    }
+
+    /// The latch of a door leaf sits above its top hinge, and both are inside the leaf.
+    #[test]
+    fn latch_sits_above_the_top_hinge() {
+        let m = model(Fronts::Doors, 0.9, true, true);
+        let meshes = crate::casework::cabinet_meshes(&m, &m.cabinets[0]);
+        let z_span = |prefix: &str| {
+            let z: Vec<f64> =
+                meshes.iter().filter(|x| x.material.starts_with(prefix)).flat_map(|x| x.positions.iter()).map(|p| f64::from(p[2])).collect();
+            let lo = z.iter().fold(f64::INFINITY, f64::min);
+            let hi = z.iter().fold(f64::NEG_INFINITY, f64::max);
+            (lo, hi, z.len())
+        };
+        let (h_lo, h_hi, n_h) = z_span("hinge:");
+        let (l_lo, _l_hi, n_l) = z_span("latch:");
+        assert!(n_h > 0 && n_l > 0, "both a hinge and a latch are built");
+        assert!(h_hi > h_lo, "the hinges span a height");
+        assert!(l_lo > h_hi, "the latch is above the top hinge: {l_lo} vs {h_hi}");
+    }
+
+    /// A symbol carrying more triangles than one cabinet's budget builds no hardware of its own and
+    /// leaves the rest of the cabinet untouched.
+    #[test]
+    fn a_symbol_over_the_triangle_budget_builds_no_hardware() {
+        let mut m = model(Fronts::Doors, 0.9, true, true);
+        // More than the budget, in a whole number of triangles, so the part is otherwise well formed.
+        let over = (MAX_SYMBOL_TRIANGLES / 3 + 1) * 3;
+        m.symbols.insert(
+            "h".into(),
+            SymbolMesh {
+                parts: vec![SymbolPart {
+                    positions: vec![[0.0, 0.0, 0.0]],
+                    normals: vec![[0.0, 0.0, 1.0]],
+                    indices: vec![0u32; over],
+                    ..SymbolPart::default()
+                }],
+                ..Default::default()
+            },
+        );
+        assert_eq!(count(&m, "hinge:"), 0, "{over} triangles are over the budget of {MAX_SYMBOL_TRIANGLES}");
+        assert!(count(&m, "latch:") > 0, "the latch's own symbol is still built");
+    }
+
+    /// A door leaf of `Fronts::Doors` at any width keeps its hinges on the leaf's hinge edge: every
+    /// hinge mesh lies within the width of the cabinet it belongs to.
+    #[test]
+    fn hinges_stay_within_the_cabinet_width() {
+        let m = model(Fronts::Doors, 0.9, true, false);
+        let c = &m.cabinets[0];
+        let xs: Vec<f64> = crate::casework::cabinet_meshes(&m, c)
+            .iter()
+            .filter(|x| x.material.starts_with("hinge:"))
+            .flat_map(|x| x.positions.iter())
+            .map(|p| f64::from(p[0]))
+            .collect();
+        assert!(!xs.is_empty());
+        let half = c.width / 2.0;
+        assert!(xs.iter().all(|x| x.abs() <= half + 1e-6), "a hinge is outside the cabinet: {xs:?}");
+    }
+
     /// A symbol with a NaN vertex builds no hardware, and what is built is finite.
     #[test]
     fn a_symbol_with_a_nan_vertex_builds_no_hardware() {
