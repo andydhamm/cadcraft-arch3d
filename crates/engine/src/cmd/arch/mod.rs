@@ -37,6 +37,7 @@ pub(crate) mod electrical_inspect;
 pub mod electrical_view;
 pub mod foundation;
 pub mod furnish;
+pub(crate) mod hardware_param;
 pub mod illuminance;
 pub mod inspect;
 mod inspect_detail;
