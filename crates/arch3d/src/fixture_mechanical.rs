@@ -575,7 +575,34 @@ mod tests {
                 assert!(max[0] > min[0] && max[1] > min[1] && max[2] > min[2], "{kind:?} at {w} x {d} x {h} built a flat solid");
                 assert!(min[0] >= -w / 2.0 - tol && max[0] <= w / 2.0 + tol, "{kind:?} at {w} x {d} x {h}");
                 assert!(min[1] >= -d / 2.0 - tol && max[1] <= d / 2.0 + tol, "{kind:?} at {w} x {d} x {h}");
-                assert!(min[2] >= -tol && max[2] <= h + tol, "{kind:?} at {w} x {d} x {h}");
+                // The tankless unit's stubs hang one capped stub length below its elevation by
+                // design; every other kind stands on it.
+                let floor = if kind == FixtureKind::WaterHeaterTankless { -0.1 - tol } else { -tol };
+                assert!(min[2] >= floor && max[2] <= h + tol, "{kind:?} at {w} x {d} x {h}");
+            }
+        }
+    }
+
+    /// A fixture below ground (a crawl-space unit at a negative elevation) still builds a solid of
+    /// its own height, from its elevation up, with every number finite.
+    #[test]
+    fn a_negative_elevation_builds_a_solid_of_its_own_height() {
+        let model = ArchModel::default();
+        let tol = 1.0e-6;
+        for kind in ALL_KINDS {
+            for z in [-1.0, -0.05, -12.5] {
+                let f = make_fixture(kind, 0.6, 0.45, 1.5, z);
+                let Some(m) = mesh(&model, &f) else {
+                    assert!(false, "{kind:?} at z {z} built nothing");
+                    continue;
+                };
+                for v in &m.positions {
+                    assert!(v[0].is_finite() && v[1].is_finite() && v[2].is_finite(), "{kind:?} at z {z}");
+                }
+                let (min, max) = bounds(&m);
+                assert!((max[2] - min[2] - 1.5).abs() <= tol, "{kind:?} at z {z} is not its own height");
+                let floor = if kind == FixtureKind::WaterHeaterTankless { z - 0.1 - tol } else { z - tol };
+                assert!(min[2] >= floor && max[2] <= z + 1.5 + tol, "{kind:?} at z {z}");
             }
         }
     }
