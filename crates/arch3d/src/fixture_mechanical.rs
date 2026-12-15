@@ -80,15 +80,18 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
             push_cylinder(&mut m, Vec3::new(0.0, -pipe_y, z + h - pipe_h), pipe_h, pipe_r, 8);
         }
         FixtureKind::WaterHeaterTankless => {
+            // The stubs hang one stub-length below the fixture's elevation, so the box starts
+            // there too: the whole solid — box and stubs — is the fixture's own height and the
+            // stubs still hang below the elevation, as the spec asks.
+            let stub_h = cap(0.1, h);
+            let z0 = z - stub_h;
             // Wall box
-            push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
+            push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z0), Vec3::new(w, d, h));
             // Two pipe stubs below the box (hanging down from the bottom face)
-            let pipe_h = 0.1;
             let pipe_x = w * 0.25;
             let pipe_r = cap(0.02, pipe_x);
-            // Start at z - pipe_h so they extend below z, satisfying the test expectation
-            push_cylinder(&mut m, Vec3::new(-pipe_x, 0.0, z - pipe_h), pipe_h, pipe_r, 8);
-            push_cylinder(&mut m, Vec3::new(pipe_x, 0.0, z - pipe_h), pipe_h, pipe_r, 8);
+            push_cylinder(&mut m, Vec3::new(-pipe_x, 0.0, z0), stub_h, pipe_r, 8);
+            push_cylinder(&mut m, Vec3::new(pipe_x, 0.0, z0), stub_h, pipe_r, 8);
         }
         FixtureKind::Furnace | FixtureKind::AirHandler => {
             // Cabinet box
@@ -108,8 +111,9 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
         FixtureKind::HeatPump => {
             // Box
             push_box(&mut m, Vec3::new(-w / 2.0, -d / 2.0, z), Vec3::new(w, d, h));
-            // Fan ring on top (16-gon) inside the box
-            let fan_r = w * 0.3;
+            // Fan ring on top (16-gon) inside the box: its radius is capped by the fixture's
+            // depth, so a wide, shallow unit's fan cannot leave the plan box.
+            let fan_r = (w * 0.3).min(d / 2.0);
             let fan_h = cap(0.05, h);
             push_cylinder(&mut m, Vec3::new(0.0, 0.0, z + h - fan_h), fan_h, fan_r, 16);
             // Four corner posts
@@ -614,6 +618,61 @@ mod tests {
         // Basic check: no NaN, finite vertices
         for v in &m.positions {
             assert!(v[0].is_finite() && v[1].is_finite() && v[2].is_finite());
+        }
+    }
+
+    /// The heat pump's fan ring radius is capped by the fixture's depth, so a wide, shallow
+    /// unit's fan lies inside the plan box and the bounding box is still the box.
+    #[test]
+    fn heat_pump_fan_stays_inside_its_plan_box() {
+        let model = ArchModel::default();
+        for (w, d, h) in [(2.4, 0.3, 0.7), (0.5, 0.06, 0.3), (0.7, 0.45, 1.1)] {
+            let f = make_fixture(FixtureKind::HeatPump, w, d, h, 0.0);
+            let m = mesh(&model, &f).unwrap_or_else(|| panic!("heat pump {w} x {d} x {h} returned None"));
+            let (min, max) = extents(&m).unwrap();
+            let tol = 0.002;
+            assert!(min[1] >= -d / 2.0 - tol, "heat pump {w} x {d} x {h}: something leaves the plan box at y = {}", min[1]);
+            assert!(max[1] <= d / 2.0 + tol, "heat pump {w} x {d} x {h}: something leaves the plan box at y = {}", max[1]);
+            assert!((max[0] - min[0] - w).abs() < tol, "heat pump {w} x {d} x {h}: width");
+            assert!((max[2] - min[2] - h).abs() < tol, "heat pump {w} x {d} x {h}: height");
+        }
+    }
+
+    /// A wide, shallow heat pump still fills its depth: box, fan ring and corner posts together
+    /// span exactly the fixture's box at every size.
+    #[test]
+    fn a_wide_shallow_heat_pump_fills_its_depth() {
+        let model = ArchModel::default();
+        for (w, d, h) in [(2.4, 0.3, 0.7), (1.0, 0.02, 0.4), (0.5, 0.5, 1.0)] {
+            let f = make_fixture(FixtureKind::HeatPump, w, d, h, 0.0);
+            let m = mesh(&model, &f).unwrap_or_else(|| panic!("heat pump {w} x {d} x {h} returned None"));
+            let (min, max) = extents(&m).unwrap();
+            let tol = 0.002;
+            assert!((max[0] - min[0] - w).abs() < tol, "heat pump {w} x {d} x {h}: width");
+            assert!((max[1] - min[1] - d).abs() < tol, "heat pump {w} x {d} x {h}: depth");
+            assert!((max[2] - min[2] - h).abs() < tol, "heat pump {w} x {d} x {h}: height");
+            for v in &m.positions {
+                assert!(v[0].is_finite() && v[1].is_finite() && v[2].is_finite());
+            }
+        }
+    }
+
+    /// The tankless heater's stubs hang below its elevation while the whole solid stays the
+    /// fixture's own height: the box starts one stub-length below the elevation.
+    #[test]
+    fn tankless_stubs_hang_below_a_box_of_its_own_height() {
+        let model = ArchModel::default();
+        for (w, d, h) in [(0.08, 0.06, 0.6), (0.7, 0.45, 1.1), (2.4, 0.3, 0.9)] {
+            let z = 1.2;
+            let f = make_fixture(FixtureKind::WaterHeaterTankless, w, d, h, z);
+            let m = mesh(&model, &f).unwrap_or_else(|| panic!("tankless {w} x {d} x {h} returned None"));
+            let (min, max) = extents(&m).unwrap();
+            let tol = 0.002;
+            assert!((max[2] - min[2] - h).abs() < tol, "tankless {w} x {d} x {h}: height");
+            assert!(min[2] < z, "tankless {w} x {d} x {h}: the stubs do not hang below");
+            assert!(min[2] >= z - 0.1 - tol, "tankless {w} x {d} x {h}: the stubs hang too far");
+            assert!(max[2] <= z + h + tol, "tankless {w} x {d} x {h} rises past its box");
+            assert!((max[0] - min[0] - w).abs() < tol, "tankless {w} x {d} x {h}: width");
         }
     }
 }
