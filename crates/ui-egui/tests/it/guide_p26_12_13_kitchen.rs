@@ -1747,3 +1747,105 @@ fn rotate_drag_target_is_never_the_point_it_turns_about() {
     assert_eq!(xs, vec![14.5, 14.5, 14.5], "collinear drag targets must all read as points on one line");
     assert!(inside_the_house(14.5, 11.0), "the point a drag may start from stays inside the house");
 }
+
+/// The phase-29 rule: a `see` proves a picture, so it sits directly before the shot it explains —
+/// nothing may come between the proof and the evidence. Both sections carry at least one `see`.
+#[test]
+fn every_see_step_sits_directly_before_a_shot() {
+    for path in [SECTION_13, SECTION_14] {
+        let steps = section_steps(path);
+
+        let sees = steps.iter().filter(|step| step.get("see").is_some()).count();
+        assert!(sees >= 1, "section {path} must carry at least one see step");
+
+        for (i, step) in steps.iter().enumerate() {
+            if step.get("see").is_none() {
+                continue;
+            }
+            let target = step.get("see").and_then(Value::as_str).unwrap_or_default().to_owned();
+            assert!(
+                steps.get(i + 1).is_some_and(|next| next.get("shot").is_some()),
+                "step {i} in {path}: the see of {target} must sit directly before a shot",
+            );
+        }
+    }
+}
+
+/// Every `see` target names an object the section itself places, so a picture can never be
+/// "proved" by an object that does not exist in the replay.
+#[test]
+fn see_targets_name_objects_the_section_places() {
+    let placed: [(&str, &[&str]); 2] = [(SECTION_13, &["fx0", "fx1", "fx2"]), (SECTION_14, &["f0", "f1"])];
+
+    for (path, handles) in placed {
+        let steps = section_steps(path);
+        let seen: Vec<String> = steps.iter().filter_map(|step| step.get("see").and_then(Value::as_str)).map(str::to_owned).collect();
+
+        assert!(!seen.is_empty(), "section {path} must see the objects it places");
+        for target in &seen {
+            assert!(
+                handles.iter().any(|handle| handle == target),
+                "section {path}: the see target {target} is not an object the section places ({handles:?})",
+            );
+        }
+    }
+}
+
+/// The bed is placed head-first against the west wall, so its click is the placement nearest the
+/// west inner face and lies within the bed's own length of it — which is what lets its head reach
+/// the face under phase 28's back-to-wall rule — and it sits west of the chair, inside the room.
+#[test]
+fn section_14_places_the_bed_head_first_against_the_west_face() {
+    /// The bed's own length: a head at the click's side of it can reach the face it backs onto.
+    const BED_LENGTH: f64 = 2.0;
+
+    let steps = section_steps(SECTION_14);
+    let bed = plan_index(&steps, 9.2, 9.0).expect("section 14 must click for the bed");
+    let chair = plan_index(&steps, 13.0, 10.0).expect("section 14 must click for the chair");
+
+    let plan = steps[bed].get("plan").and_then(Value::as_array).expect("the bed click carries coordinates");
+    let (x, y) = plan_point(&serde_json::json!({ "plan": plan })).expect("the bed click reads as a plan point");
+
+    let (face, distance) = nearest_inner_face((x, y));
+    assert_eq!(face, 'w', "section 14: the bed is placed with its head to the west wall");
+    assert!(
+        distance <= BED_LENGTH + CMP_SLACK,
+        "section 14: the bed's click is {distance} m from the west face, more than its own {BED_LENGTH} m length"
+    );
+    assert!(inside_the_house(x, y), "section 14: the bed's click ({x}, {y}) is inside the house");
+    assert!(x < chair_x(steps), "section 14: the bed stands west of the chair, in the room");
+}
+
+/// The x of the click that places the chair, read from the section rather than assumed.
+fn chair_x(steps: &[Value]) -> f64 {
+    let chair = plan_index(steps, 13.0, 10.0).expect("section 14 must click for the chair");
+    let plan = steps[chair].get("plan").and_then(Value::as_array).expect("the chair click carries coordinates");
+    plan_point(&serde_json::json!({ "plan": plan })).expect("the chair click reads as a plan point").0
+}
+
+/// A bound that is not a finite number can never be compared, so reading one would make a bound
+/// look satisfied when it says nothing. `NaN` and `Infinity` are not JSON at all and the reader
+/// must refuse them; a zero-width and a huge finite pair do give an interval; a bound held in a
+/// string does not; and `from` past the end reads nothing.
+#[test]
+fn expect_interval_refuses_bounds_that_are_not_finite_numbers() {
+    assert!(serde_json::from_str::<Value>(r#"{"expect":{"at":"/reply/x","min":NaN}}"#).is_err(), "a NaN bound is not JSON and must not parse",);
+    assert!(
+        serde_json::from_str::<Value>(r#"{"expect":{"at":"/reply/x","max":Infinity}}"#).is_err(),
+        "an infinite bound is not JSON and must not parse",
+    );
+    assert!(
+        serde_json::from_str::<Value>(r#"{"expect":{"at":"/reply/x","min":-Infinity}}"#).is_err(),
+        "a negative infinite bound is not JSON and must not parse",
+    );
+
+    let zero_width = serde_json::json!({ "expect": { "at": "/reply/x", "min": 12.9, "max": 12.9 } });
+    assert_eq!(expect_interval(&[zero_width], 0, "/reply/x"), Some((12.9, 12.9)), "a zero-width interval is a valid interval");
+
+    let string_bound = serde_json::json!({ "expect": { "at": "/reply/x", "min": "12.4", "max": 12.95 } });
+    assert_eq!(expect_interval(&[string_bound], 0, "/reply/x"), None, "a bound held in a string is not a number");
+
+    let huge = serde_json::json!({ "expect": { "at": "/reply/x", "min": -f64::MAX, "max": f64::MAX } });
+    assert_eq!(expect_interval(&[huge], 0, "/reply/x"), Some((-f64::MAX, f64::MAX)), "a huge finite pair still gives an interval");
+    assert_eq!(expect_interval(&[], 7, "/reply/x"), None, "a `from` past the end reads no steps");
+}
