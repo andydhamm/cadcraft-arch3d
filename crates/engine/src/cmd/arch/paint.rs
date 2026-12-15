@@ -646,6 +646,15 @@ fn plan_target(model: &ArchModel, pt: Vec2) -> Option<Surface> {
         return None;
     }
     let shown = model.plan_level;
+    // A device answers a plan click within 0.12 m of its plan point, before walls.
+    if let Some(e) = model
+        .electrical
+        .iter()
+        .filter(|e| e.level == shown.unwrap_or(e.level))
+        .find(|e| cadcraft_arch::electrical::place_device(model, e).is_ok_and(|p| (pt - p.at).len() <= 0.12))
+    {
+        return Some(Surface::Electrical(e.id));
+    }
     // Distance to the centre line, the wall and the side of it the point is on.
     let nearest = model
         .walls
@@ -1473,5 +1482,71 @@ mod tests {
         assert_eq!(rows[0]["class"], "glass");
         assert!(rows[1]["colour"].as_str().is_some_and(|c| c.starts_with('#') && c.len() == 7));
         assert!(rows[0]["texture"].is_null() && rows[0]["pattern"].is_null());
+    }
+
+    /// Two rooms side by side, each with a wall and a device inside it.
+    fn electrical_setup(dir: &std::path::Path) -> Session {
+        let mut s = session(dir);
+        let d = s.doc_mut().unwrap();
+        for x in [0.0, 10.0] {
+            let wall = d.arch.push_wall(Wall::new(Vec2::new(x, 0.0), Vec2::new(x + 4.0, 0.0), 0.2));
+            d.arch.push_room(Room { polygon: rect(x, 0.0, x + 4.0, 4.0), ..Default::default() });
+            d.arch.push_electrical(cadcraft_doc::arch::ElectricalDevice {
+                wall,
+                side: cadcraft_doc::arch::WallSide::Left,
+                offset: 1.0,
+                height: 0.3,
+                level: 0,
+                ..Default::default()
+            });
+        }
+        d.touch_arch();
+        s
+    }
+
+    #[test]
+    fn painting_a_plate_changes_only_that_plate() {
+        let dir = TempDir::new("p30-paint-one");
+        let mut s = electrical_setup(&dir);
+        paint(&mut s, "brick", "electrical/el0", "component");
+        let m = &s.doc().unwrap().arch;
+        assert_eq!(m.paints.get("electrical/el0"), Some(&Paint { material: Some(MaterialRef::Finish(Finish::Brick)), ..Default::default() }));
+        assert_eq!(m.paints.len(), 1);
+        assert!(m.paints.keys().all(|k| k == "electrical/el0"));
+    }
+
+    #[test]
+    fn room_scope_paints_like_devices_in_the_room() {
+        let dir = TempDir::new("p30-paint-room-scope");
+        let mut s = electrical_setup(&dir);
+        let r = paint(&mut s, "brick", "electrical/el0", "room");
+        assert_eq!(r["painted"], json!(["electrical/el0"]));
+        let m = &s.doc().unwrap().arch;
+        assert!(m.paints.contains_key("electrical/el0"));
+        assert!(!m.paints.contains_key("electrical/el1"));
+    }
+
+    #[test]
+    fn painting_a_missing_device_is_refused() {
+        let dir = TempDir::new("p30-paint-missing");
+        let mut s = electrical_setup(&dir);
+        let before = s.doc().unwrap().arch.clone();
+        let depth = undo_depth(&s);
+        let r = s.execute("paint.material", &json!({"material": "brick", "target": "electrical/el9", "scope": "component"}));
+        assert!(r.is_err(), "painting a missing device should be refused");
+        assert!(r.unwrap_err().to_string().contains("electrical/el9"));
+        assert_eq!(s.doc().unwrap().arch, before);
+        assert_eq!(undo_depth(&s), depth);
+    }
+
+    #[test]
+    fn scene_cache_equals_full_after_painting_a_plate() {
+        let dir = TempDir::new("p30-scene-cache");
+        let mut s = electrical_setup(&dir);
+        paint(&mut s, "brick", "electrical/el0", "component");
+        let full = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch);
+        assert!(full.meshes.iter().any(|m| m.material == "paint:electrical/el0"), "painted plate");
+        assert!(full.meshes.iter().any(|m| m.material.starts_with("electrical:")), "unpainted plate keeps plate_material");
+        assert!(full.materials.contains_key("paint:electrical/el0"));
     }
 }

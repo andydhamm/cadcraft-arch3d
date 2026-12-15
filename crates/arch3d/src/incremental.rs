@@ -262,6 +262,7 @@ fn surface_owner(surface: &Surface) -> ObjectKey {
         Surface::Furnishing { furnishing, .. } => (ObjectKind::Furnishing, *furnishing),
         Surface::Countertop(c) => (ObjectKind::Countertop, *c),
         Surface::Backsplash(b) => (ObjectKind::Backsplash, *b),
+        Surface::Electrical(e) => (ObjectKind::Electrical, *e),
     };
     ObjectKey { kind, id }
 }
@@ -584,6 +585,8 @@ struct ElectricalIn {
     place: Option<cadcraft_arch::electrical::DevicePlace>,
     /// The elevation of the device's level.
     level: f64,
+    /// The device's paint (the plate's), so a repaint rebuilds it.
+    paints: Vec<(String, Paint)>,
 }
 
 /// Phase 18: one room's resolved molding runs.
@@ -908,11 +911,12 @@ impl Sections {
                     device: d.clone(),
                     place: cadcraft_arch::electrical::place_device(model, d).ok(),
                     level: level_for(model, d.level).elevation,
+                    paints: paint_of(model, &Surface::Electrical(d.id).object_key()),
                 };
                 (d.id, input)
             })
             .collect();
-        let electrical = parts(pel, electrical_items, |i| crate::electrical::plate_meshes(&i.device, i.place.as_ref()));
+        let electrical = parts(pel, electrical_items, |i| painted(model, crate::electrical::plate_meshes(&i.device, i.place.as_ref())));
 
         let soffit_items = model.soffits.iter().map(|s| (s.id, crate::soffit::soffit_input(model, s))).collect();
         let soffits = parts(psf, soffit_items, |i| painted(model, crate::soffit::soffit_meshes(i)));
