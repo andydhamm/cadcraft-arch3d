@@ -268,8 +268,7 @@ fn side(size: u32) -> Option<usize> {
 
 /// A `size` x `size` image of `rgba`.
 fn square(size: u32, rgba: Vec<u8>) -> ImageRgba {
-    let header = ImageRgba { width: size, height: size, ..Default::default() };
-    ImageRgba { rgba, ..header }
+    ImageRgba { width: size, height: size, rgba, ..Default::default() }
 }
 
 fn widen(c: [f32; 3]) -> [f64; 3] {
