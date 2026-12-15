@@ -1370,10 +1370,12 @@ fn expect_interval_rejects_hostile_bounds() {
         "the same bound twice still gives an interval"
     );
 
-    // A float comparison never calls NaN close to anything, nor two huge opposite values.
+    // A float comparison never calls NaN close to anything, nor two huge opposite values. The
+    // slack has to be tried at a magnitude where CMP_SLACK is representable: at 1.0 the ULP is
+    // about 2.2e-16, so 1.0 + CMP_SLACK *is* 1.0 and the comparison would prove nothing.
     assert!(close(1.0, 1.0));
-    assert!(close(1.0, 1.0 + CMP_SLACK));
-    assert!(!close(1.0, 1.0 + CMP_SLACK * 2.0));
+    assert!(close(1e6, 1e6 + CMP_SLACK), "a difference of exactly the slack is close");
+    assert!(!close(1e6, 1e6 + CMP_SLACK * 4.0), "a difference of four times the slack is not close");
     assert!(!close(f64::NAN, 1.0), "a NaN is never close");
     assert!(!close(1.0, f64::NAN), "a NaN on the other side is never close");
     assert!(!close(f64::MAX, -f64::MAX), "two opposite huge values are not within the slack");
@@ -1411,15 +1413,23 @@ fn section_13_bounds_stay_within_the_house_faces() {
     for (i, step) in steps.iter().enumerate() {
         let Some(expect) = step.get("expect") else { continue };
         let Some(at) = expect.get("at").and_then(Value::as_str) else { continue };
-        let (Some(low), Some(high)) = (expect.get("min").and_then(Value::as_f64), expect.get("max").and_then(Value::as_f64)) else {
+        if !at.contains("/at/") {
             continue;
-        };
-        bounded += 1;
-        assert!(low <= high, "step {i} in {SECTION_13}: the bound on {at} puts min {low} above max {high}");
-        assert!(
-            (west..=east).contains(&low) && (west..=east).contains(&high),
-            "step {i} in {SECTION_13}: the bounds {low}..={high} on {at} leave the house interior ({west}..={east})",
-        );
+        }
+        let low = expect.get("min").and_then(Value::as_f64);
+        let high = expect.get("max").and_then(Value::as_f64);
+
+        // A step may carry one side or both; the section states each side in its own step.
+        if let (Some(low), Some(high)) = (low, high) {
+            assert!(low <= high, "step {i} in {SECTION_13}: the bound on {at} puts min {low} above max {high}");
+        }
+        for bound in [low, high].into_iter().flatten() {
+            bounded += 1;
+            assert!(
+                (west..=east).contains(&bound),
+                "step {i} in {SECTION_13}: the bound {bound} on {at} leaves the house interior ({west}..={east})",
+            );
+        }
     }
 
     assert_eq!(bounded, 6, "section {SECTION_13} must bound each of the three fixtures on both sides");
@@ -1487,13 +1497,102 @@ fn section_14_turns_the_chair_to_a_multiple_of_fifteen_degrees() {
         .expect("section 14 must drag the rotate handle");
     assert!(selected < index, "section 14: the chair must be selected before the rotate handle is dragged");
 
-    let to = step.get("drag").and_then(|d| d.get("to")).and_then(Value::as_array).expect("the rotate drag must name where the handle goes");
+    // A drag step carries `to` beside `drag`, as the list of targets.
+    let to = step
+        .get("to")
+        .and_then(Value::as_array)
+        .and_then(|targets| targets.first().cloned())
+        .expect("the rotate drag must name where the handle goes");
     let point = plan_point(&serde_json::json!({ "plan": to })).expect("the rotate drag must name a plan point");
 
     let angle = (point.1 - 11.0).atan2(point.0 - 14.5).to_degrees();
     let steps_of_fifteen = angle / 15.0;
     assert!(
         (steps_of_fifteen - steps_of_fifteen.round()).abs() <= 1e-6,
+        "section 14: the handle dropped at ({}, {}) turns the chair {:.4} degrees, not a multiple of 15",
+        point.0,
+        point.1,
+        angle,
+    );
+}
+
+/// Every `drag` step in section 14 names a target: `drag` (a point, or a handle object), a
+/// non-empty `to`, and each `to` entry reads as a plan point. A drag with no target, or a target
+/// that is not a pair of finite numbers, would move nothing and still report ok.
+#[test]
+fn every_drag_step_names_a_plan_target() {
+    let steps = section_steps(SECTION_14);
+    let drags: Vec<(usize, &Value)> = steps.iter().enumerate().filter(|(_, step)| step.get("drag").is_some()).collect();
+    assert!(!drags.is_empty(), "section 14 must carry drag steps");
+
+    for (index, step) in &drags {
+        let to = step.get("to").and_then(Value::as_array).unwrap_or_else(|| panic!("step {index} in section 14 must carry a drag target"));
+        assert!(!to.is_empty(), "step {index} in section 14: a drag must name at least one target");
+        for target in to {
+            assert!(plan_point(&serde_json::json!({ "plan": target })).is_some(), "step {index}: the drag target {target} is not a plan point",);
+        }
+    }
+
+    // Hostile targets never read as a point: empty, a string, a number, a null, a nested pair.
+    for hostile in
+        [serde_json::json!([]), serde_json::json!("north"), serde_json::json!(12.5), serde_json::json!([null]), serde_json::json!([[1.0, 2.0]])]
+    {
+        assert!(plan_point(&serde_json::json!({ "plan": hostile })).is_none(), "hostile drag target {hostile} must not read as a point");
+    }
+}
+
+/// `expect_bounds` and `expect_interval` must read the same steps: the interval is the tightest
+/// pair the per-step reader finds, and a step carrying one side contributes that side alone.
+/// Section 13 states each side of a fixture's position in its own `expect`.
+#[test]
+fn expect_bounds_and_expect_interval_read_the_same_steps() {
+    let steps = section_steps(SECTION_13);
+    let at = "/reply/fixtures/0/at/1";
+    let click = plan_index(&steps, 10.0, 12.5).expect("section 13 must click for the sink");
+
+    let sides: Vec<(Option<f64>, Option<f64>)> =
+        steps[click..].iter().filter_map(|step| expect_bounds(step, at)).filter(|(low, high)| low.is_some() || high.is_some()).collect();
+
+    assert_eq!(sides.len(), 2, "section 13 must bound the sink's y from both sides, found {sides:?}");
+    assert_eq!(sides[0], (Some(12.4), None), "the sink's lower bound must come from its own step");
+    assert_eq!(sides[1], (None, Some(12.95)), "the sink's upper bound must come from its own step");
+    assert_eq!(expect_interval(&steps, click, at), Some((12.4, 12.95)), "the interval must be the pair the two steps state");
+}
+
+/// Section 14's drag origins and targets stay inside the house, so the guide never drags a
+/// furnishing through a wall, and the rotate handle is dropped on a whole multiple of 15 degrees
+/// from where the chair stands.
+#[test]
+fn section_14_drags_stay_inside_the_house_and_on_a_fifteen_degree_step() {
+    let steps = section_steps(SECTION_14);
+
+    for (index, step) in steps.iter().enumerate() {
+        let Some(drag) = step.get("drag") else { continue };
+        let Some(to) = step.get("to").and_then(Value::as_array) else { continue };
+        if let Some(point) = plan_point(&serde_json::json!({ "plan": drag })) {
+            assert!(inside_the_house(point.0, point.1), "step {index}: the drag starts outside the house at ({}, {})", point.0, point.1);
+        }
+        for target in to {
+            if let Some(point) = plan_point(&serde_json::json!({ "plan": target })) {
+                assert!(inside_the_house(point.0, point.1), "step {index}: the drag target ({}, {}) is outside the house", point.0, point.1,);
+            }
+        }
+    }
+
+    let (index, step) = steps
+        .iter()
+        .enumerate()
+        .find(|(_, step)| step.get("drag").and_then(|d| d.get("handle")).and_then(Value::as_str) == Some("rotate"))
+        .expect("section 14 must drag the rotate handle");
+    let target = step.get("to").and_then(Value::as_array).and_then(|targets| targets.first().cloned()).expect("the rotate drag must name a target");
+    let point = plan_point(&serde_json::json!({ "plan": target })).expect("the rotate target must be a plan point");
+
+    assert!(index > 0, "the rotate drag must not be the first step");
+    assert!(inside_the_house(point.0, point.1), "section 14: the rotate handle drop ({}, {}) is outside the house", point.0, point.1);
+
+    let angle = (point.1 - 11.0).atan2(point.0 - 14.5).to_degrees();
+    assert!(
+        (angle / 15.0 - (angle / 15.0).round()).abs() <= 1e-6,
         "section 14: the handle dropped at ({}, {}) turns the chair {:.4} degrees, not a multiple of 15",
         point.0,
         point.1,
