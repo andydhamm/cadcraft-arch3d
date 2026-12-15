@@ -102,6 +102,7 @@ pub(crate) fn listing(lib: &Library, q: &Query) -> Value {
     let found = search(items, q);
     let mut out = json!({
         "categories": categories,
+        "catalogs": lib.catalogs_summary(),
         "items": found.iter().map(|r| record_json(r)).collect::<Vec<_>>(),
         "total": found.len(),
         "query": serde_json::to_value(q).unwrap_or_default(),
@@ -289,6 +290,8 @@ fn run_install(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({
         "catalog": done.catalog,
         "items": done.items,
+        "licences": done.licences,
+        "version": done.version,
         "skipped": done.skipped.iter().map(|k| k.json()).collect::<Vec<_>>(),
     }))
 }
@@ -734,7 +737,11 @@ mod tests {
         );
         let from = src.to_string_lossy().into_owned();
         let r = run(&mut s, "library.install", json!({"from": from}));
-        assert_eq!(r, json!({"catalog": "installed:Nice-Tables-", "items": 2, "skipped": []}));
+        assert_eq!(r["catalog"], json!("installed:Nice-Tables-"));
+        assert_eq!(r["items"], json!(2));
+        assert_eq!(r["licences"], json!({"CC0-1.0": 2}));
+        assert_eq!(r["version"], json!(1));
+        assert_eq!(r["skipped"], json!([]));
         let installed = user.join("installed").join("Nice-Tables-");
         assert!(installed.join("catalog.json").is_file() && installed.join("table-a.glb").is_file() && installed.join("table-b.glb").is_file());
         let a = s.library.item("nt:table-a").cloned().unwrap_or_default();
@@ -755,7 +762,10 @@ mod tests {
             &[("table-a.glb", glb([1.4, 0.8, 0.75])), ("table-c.glb", glb([0.6, 0.6, 0.75]))],
         );
         let r = run(&mut s, "library.install", json!({"from": from}));
-        assert_eq!(r, json!({"catalog": "installed:Nice-Tables-", "items": 2, "skipped": []}));
+        assert_eq!(r["catalog"], json!("installed:Nice-Tables-"));
+        assert_eq!(r["items"], json!(2));
+        assert_eq!(r["licences"], json!({"CC0-1.0": 2}));
+        assert_eq!(r["skipped"], json!([]));
         assert!(s.library.item("nt:table-b").is_none() && s.library.item("nt:table-c").is_some());
         assert!(!installed.join("table-b.glb").exists(), "the old install is replaced");
         assert_eq!(s.library.file_bytes("nt:table-a").ok(), Some(glb([1.4, 0.8, 0.75])));
