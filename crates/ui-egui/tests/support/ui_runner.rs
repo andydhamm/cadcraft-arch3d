@@ -1305,12 +1305,12 @@ mod tests {
             want = (want ^ u64::from(b)).wrapping_mul(0x100000001b3);
         }
         assert_eq!(fnv1a_rgb(&px, 3, [2, 0, 9, 9]), want);
-        // The same block read straight out of a 2-wide picture is the same bytes, row by row.
-        let two_wide = vec![0u8; 4 * 2 * 4];
-        let mut two_wide = two_wide;
-        two_wide[1 * 4..1 * 4 + 3].copy_from_slice(&[1, 2, 3]);
-        two_wide[(1 * 4 + 4)..(1 * 4 + 7)].copy_from_slice(&[7, 8, 9]);
-        assert_eq!(fnv1a_rgb(&two_wide, 4, [1, 0, 2, 2]), want, "rows are read as one stream of RGB");
+        // The same two pixels read straight out of a 2-wide picture, one column, give the same
+        // bytes row by row: a rect is a stream of rows, not of columns.
+        let mut two_wide = vec![0u8; 2 * 2 * 4];
+        two_wide[0..3].copy_from_slice(&[7, 8, 9]);
+        two_wide[(2 * 4)..(2 * 4 + 3)].copy_from_slice(&[16, 17, 18]);
+        assert_eq!(fnv1a_rgb(&two_wide, 2, [0, 0, 1, 2]), want, "rows are read as one stream of RGB");
     }
 
     /// The median of a 7x7 patch, including where the patch hangs off a corner of the picture.
@@ -1459,9 +1459,9 @@ mod tests {
         assert_eq!(bad["ok"], false, "a failure is still reported: {ok}");
     }
 
-    /// Quiet runs add no history line, sound and failed; what a loud run of the same command
-    /// costs the log is measured on the run itself rather than assumed, and a quiet run answers
-    /// exactly as the loud one did.
+    /// Quiet runs add no history line, sound and failed. A command that answers the same whatever
+    /// the drawing holds is compared reply for reply; `line` is not, since it names a new handle
+    /// every call, so what it costs the log is measured on the log.
     #[test]
     fn quiet_run_leaves_one_line_per_loud_command() {
         let mut h = build(None, Launch::Drawing, true, [800.0, 600.0], None);
@@ -1471,14 +1471,18 @@ mod tests {
         let _ = run_step(&mut h, "line", quiet.clone(), true);
         let _ = run_step(&mut h, "no-such-command", json!({}), true);
         assert_eq!(h.state().session.log.len(), before, "quiet runs, sound and failed, add nothing");
-        let loud = run_step(&mut h, "line", quiet.clone(), false);
-        let after_loud = h.state().session.log.len();
-        assert_eq!(run_step(&mut h, "line", quiet.clone(), true), loud, "a quiet run answers as the loud one did");
-        assert_eq!(h.state().session.log.len(), after_loud, "and adds nothing of its own to the log");
+        // A refusal is state-independent, so its quiet answer is exactly its loud answer.
         let refused = run_step(&mut h, "no-such-command", json!({}), false);
         let after_refused = h.state().session.log.len();
         assert_eq!(run_step(&mut h, "no-such-command", json!({}), true), refused, "a refusal answers the same either way");
         assert_eq!(h.state().session.log.len(), after_refused, "and is quiet in the same way");
+        // A sound run is measured on the log: quiet leaves it where the loud one left it.
+        let loud = run_step(&mut h, "line", quiet.clone(), false);
+        assert_eq!(loud["ok"], true, "the loud run succeeds: {loud}");
+        let after_loud = h.state().session.log.len();
+        let quiet_reply = run_step(&mut h, "line", quiet.clone(), true);
+        assert_eq!(quiet_reply["ok"], true, "and so does the quiet one: {quiet_reply}");
+        assert_eq!(h.state().session.log.len(), after_loud, "a quiet run adds no line of its own");
     }
 
     #[test]
@@ -2067,5 +2071,66 @@ mod tests {
         assert_eq!(pixel_rect(&json!([0.0, 0.0, 1.5, 1.5]), 1.0, 10, 10), Some([0, 0, 1, 1]));
         assert_eq!(pixel_rect(&json!([null, 0.0, 2.0, 2.0]), 1.0, 10, 10), None);
         assert_eq!(pixel_rect(&json!(["0", 0.0, 2.0, 2.0]), 1.0, 10, 10), None);
+    }
+
+    /// A rect one pixel wide reads a column of the picture, top row to bottom row, and never runs
+    /// on into the next row.
+    #[test]
+    fn fnv1a_rgb_of_a_one_pixel_wide_rect_reads_a_column() {
+        // A 3 x 3 picture of nine distinct colours.
+        let mut px = vec![0u8; 3 * 3 * 4];
+        for (i, v) in [
+            (0usize, [1u8, 2, 3]),
+            (1, [4, 5, 6]),
+            (2, [7, 8, 9]),
+            (3, [10, 11, 12]),
+            (4, [13, 14, 15]),
+            (5, [16, 17, 18]),
+            (6, [19, 20, 21]),
+            (7, [22, 23, 24]),
+            (8, [25, 26, 27]),
+        ] {
+            px[i * 4..i * 4 + 3].copy_from_slice(&v);
+        }
+        let hash_of = |bytes: &[u8]| {
+            let mut h: u64 = 0xcbf29ce484222325;
+            for b in bytes {
+                h = (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+            }
+            h
+        };
+        assert_eq!(fnv1a_rgb(&px, 3, [2, 0, 3, 3]), hash_of(&[7, 8, 9, 16, 17, 18, 25, 26, 27]), "the right-hand column, top to bottom");
+        assert_eq!(fnv1a_rgb(&px, 3, [1, 1, 2, 2]), hash_of(&[5, 6]), "the middle pixel of the middle row");
+        assert_eq!(fnv1a_rgb(&px, 3, [0, 0, 1, 1]), hash_of(&[1, 2, 3]), "one pixel alone");
+    }
+
+    /// Every RGB byte of the block is read, and no alpha is; the same picture always hashes the
+    /// same, so a shot's digest is the picture's identity.
+    #[test]
+    fn fnv1a_rgb_reads_every_rgb_byte_and_never_an_alpha() {
+        let px = vec![0u8; 2 * 2 * 4];
+        let first = fnv1a_rgb(&px, 2, [0, 0, 2, 2]);
+        assert_eq!(fnv1a_rgb(&px, 2, [0, 0, 2, 2]), first, "the same picture hashes the same");
+        for i in 0..16 {
+            let mut one = px.clone();
+            one[i] = 1;
+            let hash = fnv1a_rgb(&one, 2, [0, 0, 2, 2]);
+            if i % 4 == 3 {
+                assert_eq!(hash, first, "the alpha byte at {i} is not read");
+            } else {
+                assert_ne!(hash, first, "the byte at {i} is read");
+            }
+        }
+    }
+
+    /// A picture of no pixels answers the median fallback, and a one-pixel picture answers itself
+    /// whatever point of it the patch hangs over.
+    #[test]
+    fn median_at_of_a_tiny_picture_never_panics() {
+        let none = image::RgbaImage::new(0, 0);
+        assert_eq!(median_at(&none, egui::pos2(0.0, 0.0), 1.0), [0, 0, 0], "no pixels at all");
+        let one = image::RgbaImage::from_pixel(1, 1, image::Rgba([3, 5, 8, 255]));
+        assert_eq!(median_at(&one, egui::pos2(0.0, 0.0), 1.0), [3, 5, 8], "a one-pixel picture is its own median");
+        assert_eq!(median_at(&one, egui::pos2(0.4, 0.4), 1.0), [3, 5, 8], "the patch is clipped to that pixel");
     }
 }
