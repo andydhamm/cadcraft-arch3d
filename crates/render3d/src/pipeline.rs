@@ -1252,7 +1252,7 @@ mod tests {
         let want = cadcraft_arch3d::paint::default_colour("backsplash");
         let d = material_draw(&bare, &SceneLayers::of(&bare), "backsplash-bs0");
         for i in 0..3 {
-            assert!((d.albedo[i] - want[i]).abs() < 1e-6, "{d.albedo:?}");
+            assert!((d.albedo[i] - want[i]).abs() < 1e-6, "{}", d.albedo);
         }
         assert_eq!((d.metallic, d.roughness, d.alpha, d.layer, d.tile), (0.0, 0.5, 1.0, 0, [1.0, 1.0]));
     }
@@ -1322,6 +1322,133 @@ mod tests {
         // Only a name that starts with the row answers it; a near miss keeps its own answer.
         assert_ne!(material_albedo("backspl"), material_albedo("backsplash"));
         assert_ne!(material_albedo("paint:backsplash"), material_albedo("backsplash"));
+    }
+
+    /// The path `render3d` takes with a scene that holds no materials: every spelling of the name
+    /// round-trips through [`scene_material_pbr`] to arch3d's own default — the colour the builder
+    /// uses — opaque, with the metallic and roughness the spec states (the roughness branch of
+    /// [`material_pbr`] is untouched, so it stays the neutral 0.5).
+    #[test]
+    fn scene_material_pbr_of_an_unpainted_backsplash_answers_the_arch3d_default() {
+        let scene = Scene3d::default();
+        let want = cadcraft_arch3d::paint::default_colour("backsplash");
+        let rgb = [want[0], want[1], want[2]];
+        for name in ["backsplash", "backsplash-bs0", "backsplash-0", "BackSplash", "BACKSPLASH-BS12", "backsplash-\n"] {
+            let got = scene_material_pbr(&scene, name);
+            for c in 0..3 {
+                assert!((got.0[c] - rgb[c]).abs() < 1e-6, "{name}: {:?}", got.0);
+                assert!(got.0[c].is_finite() && (0.0..=1.0).contains(&got.0[c]), "{name}: {:?}", got.0);
+            }
+            assert_eq!(got.1, 0.0, "{name}");
+            assert_eq!(got.2, 0.5, "{name}: the roughness branch is unchanged");
+            assert_eq!(got.3, 1.0, "{name}: an unpainted backsplash writes depth");
+            assert_eq!(material_pbr(name), got, "{name}: the two lookups agree");
+        }
+    }
+
+    /// The path `render` takes with a painted and an unpainted backsplash in one scene: the mesh
+    /// whose exact key the scene holds keeps its definition, the other takes arch3d's default, and
+    /// neither is the wall's grey nor routed to the blended pipeline.
+    #[test]
+    fn upload_draws_an_unpainted_backsplash_opaque_beside_a_painted_one() {
+        let want = cadcraft_arch3d::paint::default_colour("backsplash");
+        let rgb = [want[0], want[1], want[2]];
+        let tri = |material: &str| {
+            let mut m = Mesh::new(material, ArchId(1));
+            m.positions = vec![[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]];
+            m.normals = vec![[0.0, 0.0, 1.0]; 3];
+            m.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+            m.indices = vec![0, 1, 2];
+            m
+        };
+        let mut scene = Scene3d::default();
+        scene
+            .materials
+            .insert("backsplash".into(), MaterialDef { base_color: [0.12, 0.18, 0.24, 1.0], metallic: 0.0, roughness: 0.3, ..Default::default() });
+        scene.meshes = vec![tri("backsplash"), tri("backsplash-bs0"), tri("wall")];
+        let Some((device, _queue)) = crate::gputest::shared_device() else { return };
+
+        let meshes = upload(&device, &scene);
+        assert_eq!(meshes.draws.len(), 3, "one draw per mesh, in scene order");
+        assert_eq!(meshes.draws[0].albedo, [0.12, 0.18, 0.24], "the painted one keeps its definition");
+        assert_eq!(meshes.draws[0].roughness, 0.3, "the painted one keeps its roughness");
+        for c in 0..3 {
+            assert!((meshes.draws[1].albedo[c] - rgb[c]).abs() < 1e-6, "draw 1: {:?}", meshes.draws[1].albedo);
+        }
+        assert_eq!(meshes.draws[1].roughness, 0.5, "the unpainted one takes the neutral roughness");
+        for draw in &meshes.draws {
+            assert_eq!(draw.alpha, 1.0, "a backsplash writes depth");
+            assert!(!draw.is_blended(), "a backsplash is not routed to the glass pipeline");
+        }
+        assert!(
+            (0..3).any(|c| (meshes.draws[1].albedo[c] - meshes.draws[2].albedo[c]).abs() >= 0.12),
+            "the unpainted backsplash is not the wall: {:?} {:?}",
+            meshes.draws[1].albedo,
+            meshes.draws[2].albedo
+        );
+    }
+
+    /// The fix added one row and moved no other: every row that predates it keeps the colour the
+    /// earlier phases pinned, including the neutral grey an unknown name and a near miss answer.
+    #[test]
+    fn the_backsplash_row_leaves_every_other_row_where_it_was() {
+        let rows = [
+            ("wall", [0.80, 0.78, 0.74]),
+            ("floor", [0.55, 0.42, 0.30]),
+            ("ceiling", [0.92, 0.92, 0.90]),
+            ("glass", [0.55, 0.70, 0.80]),
+            ("frame", [0.90, 0.90, 0.88]),
+            ("sill", [0.90, 0.90, 0.88]),
+            ("door", [0.50, 0.35, 0.22]),
+            ("leaf", [0.50, 0.35, 0.22]),
+            ("roof", [0.35, 0.30, 0.28]),
+            ("fascia", [0.50, 0.42, 0.34]),
+            ("soffit", [0.80, 0.80, 0.76]),
+            ("terrain", [0.33, 0.45, 0.22]),
+            ("path-road-asphalt", [0.18, 0.18, 0.19]),
+            ("plant-trunk", [0.35, 0.24, 0.15]),
+            ("plant-crown", [0.20, 0.40, 0.16]),
+            ("light-lens", [0.98, 0.96, 0.90]),
+            ("light-trim", [0.92, 0.92, 0.90]),
+            ("window-glass", [0.10, 0.16, 0.22]),
+            ("window-frame", [0.93, 0.93, 0.91]),
+            ("unobtainium", [0.75, 0.75, 0.75]),
+            ("", [0.75, 0.75, 0.75]),
+            ("window-", [0.75, 0.75, 0.75]),
+            ("backspl", [0.75, 0.75, 0.75]),
+        ];
+        for (name, want) in rows {
+            assert_eq!(material_albedo(name), want, "{name}");
+        }
+        // The row reads the prefix, so only the word itself and what follows it answer it.
+        assert_ne!(material_albedo("backspl"), material_albedo("backsplash"));
+        assert_eq!(material_albedo("backsplash-plant-crown"), material_albedo("backsplash"));
+    }
+
+    /// A backsplash draw reaches the uniform unchanged in every style that keeps a material's own
+    /// look; Clay and Technical override it the way they override every other material.
+    #[test]
+    fn an_unpainted_backsplash_reaches_the_uniform_through_the_styles_that_override_it() {
+        let (albedo, metallic, roughness, alpha) = material_pbr("backsplash");
+        for c in albedo {
+            assert!(c.is_finite() && (0.0..=1.0).contains(&c), "{albedo:?}");
+        }
+        let draw = Draw { first_index: 0, index_count: 3, albedo, metallic, roughness, alpha, ..Default::default() };
+        for style in [STYLE_SHADED, STYLE_SHADED_EDGES, STYLE_HIDDEN_LINE, STYLE_GLASS_HOUSE] {
+            let p = PbrUniform::new(&crate::light::Light::DEFAULT, 1.0, &draw, style, [0.0; 3]);
+            assert_eq!(p.style, style, "style {style}");
+            assert_eq!(p.metallic, metallic, "style {style}");
+            assert_eq!(p.roughness, roughness, "style {style}");
+            assert_eq!(p.alpha, alpha, "style {style}");
+            assert_eq!(p._p2, [0.0, 0.0, 1.0, 1.0], "style {style}: no emissive and no texture");
+        }
+        for style in [STYLE_CLAY, STYLE_TECHNICAL] {
+            let p = PbrUniform::new(&crate::light::Light::DEFAULT, 1.0, &draw, style, [0.0; 3]);
+            assert_eq!(p.style, style, "style {style}");
+            assert_eq!(p.metallic, 0.0, "style {style} is never metal");
+            assert_eq!(p._p2, [0.0, 0.0, 1.0, 1.0], "style {style}: no emissive and no texture");
+            assert_eq!(p.roughness, if style == STYLE_CLAY { CLAY_ROUGHNESS } else { roughness }, "style {style}");
+        }
     }
 
     #[test]
