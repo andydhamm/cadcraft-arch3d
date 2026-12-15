@@ -970,7 +970,7 @@ mod tests {
         model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
         let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
 
-        for gangs in [1usize, 2, 3] {
+        for gangs in [1_u8, 2, 3] {
             let d = ElectricalDevice {
                 id: ArchId(0),
                 kind: ElectricalKind::Duplex,
@@ -1032,7 +1032,7 @@ mod tests {
         let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
         let all = [Port::Data, Port::Phone, Port::Coax, Port::Hdmi, Port::Usb];
 
-        for gangs in [1usize, 2, 3] {
+        for gangs in [1_u8, 2, 3] {
             for (i, port) in all.iter().enumerate() {
                 let alone = ElectricalDevice {
                     id: ArchId(i as u32),
