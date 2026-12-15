@@ -1096,7 +1096,7 @@ mod tests {
         scene.textures.insert("sym:x:normal".to_string(), image);
         let base = PbrUniform::new(&Light::DEFAULT, 1.0, &Draw::default(), STYLE_SHADED, [0.0; 3]);
         let physical = FrameLook { tone_map: 1, ..Default::default() };
-        let filled = |scale: f32| {
+        let mut filled = |scale: f32| {
             scene.materials.insert(
                 "own".to_string(),
                 MaterialDef { normal_texture: Some("sym:x:normal".to_string()), normal_scale: scale, ..Default::default() },

@@ -950,8 +950,8 @@ mod tests {
         assert_eq!(normal_layer_of_key(&scene, "a:normal"), Some(LAYERS));
         assert_eq!(normal_layer_of_key(&scene, "z:normal"), Some(LAYERS + 1));
         // The two layers are the ones `NormalLayers::of` gives, so the array and the draw agree.
-        let keys = NormalLayers::of(&scene).keys();
-        assert_eq!(keys, ["a:normal", "z:normal"]);
+        let layers = NormalLayers::of(&scene);
+        assert_eq!(layers.keys(), ["a:normal", "z:normal"]);
         // A key that names nothing, a degenerate key, a missing key and an image that is not valid.
         assert_eq!(normal_layer_of_key(&scene, "plain"), None);
         assert_eq!(normal_layer_of_key(&scene, ":normal"), None);
