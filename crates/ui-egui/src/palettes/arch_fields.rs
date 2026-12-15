@@ -281,10 +281,12 @@ fn whole_number(v: Value) -> Value {
     if !f.is_finite() || f.fract() != 0.0 {
         return v;
     }
-    match u64::try_from(f) {
-        Ok(u) => Value::Number(u.into()),
-        Err(_) => v,
+    // `f64` has no `TryFrom` into an integer: the value is known whole and finite here, so the
+    // range is compared and then cast once.
+    if f < 0.0 || f > u64::MAX as f64 {
+        return v;
     }
+    Value::Number((f as u64).into())
 }
 
 /// The object `h` names in `model` with its own fields, or `None` when `h` is no arch object
@@ -295,6 +297,8 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         let mut f = fields(w, WALL, None);
         if let Some(field) = f.iter_mut().find(|field| field.key == "gable") {
             field.command = Some("wall.gable");
+            // The directive is stored as a word; the row draws a switch, so it reads it here.
+            field.value = json!(matches!(w.roof_directive, cadcraft_doc::arch::RoofDirective::Gable));
         }
         return make("Wall", wall_label(w.id), f);
     }
@@ -637,5 +641,80 @@ mod tests {
         let arch = &app.session.doc().expect("a drawing").arch;
         assert!(describe(arch, cadcraft_doc::Handle(0x1234)).is_none(), "an ordinary handle");
         assert!(describe(arch, cadcraft_doc::Handle(u64::MAX)).is_none(), "a huge handle");
+    }
+
+    /// A handle inside an architectural range that names no stored object describes as `None` too.
+    #[test]
+    fn describe_of_a_handle_inside_the_arch_range_that_names_nothing_is_none() {
+        let app = house();
+        let arch = &app.session.doc().expect("a drawing").arch;
+        assert!(describe(arch, arch_handle(ArchId(u32::MAX))).is_none(), "no wall of that id");
+        assert!(describe(arch, opening_handle(ArchId(u32::MAX))).is_none(), "no opening of that id");
+        assert!(describe(arch, cabinet_handle(ArchId(u32::MAX))).is_none(), "no cabinet of that id");
+    }
+
+    /// A whole number typed into a row arrives as a float; a number a command's whole field cannot
+    /// hold (negative, huge, or not whole at all) is sent as it is rather than truncated.
+    #[test]
+    fn whole_number_leaves_what_it_cannot_send_as_a_whole_number() {
+        assert_eq!(whole_number(json!(4.0)), json!(4), "a whole float is a whole number");
+        assert_eq!(whole_number(json!(4)), json!(4), "a whole number stays one");
+        assert_eq!(whole_number(json!(0.0)), json!(0), "zero is whole");
+        assert_eq!(whole_number(json!(2.5)), json!(2.5), "a fraction is left alone");
+        assert_eq!(whole_number(json!(-1.0)), json!(-1.0), "a negative count is left alone");
+        assert_eq!(whole_number(json!(1e300)), json!(1e300), "a huge value is left alone");
+        assert_eq!(whole_number(json!("4")), json!("4"), "a string is left alone");
+        assert_eq!(whole_number(json!(true)), json!(true), "a switch is left alone");
+        assert_eq!(whole_number(Value::Null), Value::Null, "nothing is left alone");
+    }
+
+    /// The wall's Gable End row reads the stored directive as the switch it draws, and one edit
+    /// toggles it in the model.
+    #[test]
+    fn gable_row_is_a_switch_on_the_walls_own_directive() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).expect("a wall");
+        let handle = cadcraft_doc::arch::arch_handle(ArchId(0));
+        let row = |app: &CadApp| {
+            let obj = object(app, handle);
+            obj.fields.into_iter().find(|f| f.key == "gable").expect("a Gable End row")
+        };
+        assert_eq!(row(&app).value, json!(false), "a hip wall is off");
+        let (cmd, params) = edit_call(&object(&app, handle), "gable", json!(true)).expect("the edit");
+        assert_eq!(cmd, "wall.gable");
+        assert_eq!(params, json!({ "wall": "w0", "gable": true }), "the row's own parameters");
+        app.run(cmd, params).expect("wall.gable");
+        assert_eq!(row(&app).value, json!(true), "the model is read back after the edit");
+    }
+
+    /// A row with no command never queues one, however it is edited; the object's editable rows
+    /// still do.
+    #[test]
+    fn read_only_rows_queue_no_command() {
+        let app = app_with_furnishing();
+        let obj = object(&app, cadcraft_doc::arch::furnishing_handle(ArchId(0)));
+        for key in ["name", "category"] {
+            let row = obj.fields.iter().find(|f| f.key == key).expect("a facts row");
+            assert_eq!(row.command, None, "{key} is read-only");
+            assert!(edit_call(&obj, key, json!("x")).is_none(), "{key} queues nothing");
+        }
+        let (cmd, params) = edit_call(&obj, "elevation", json!(0.9)).expect("the elevation edits");
+        assert_eq!(cmd, "furnishing.edit");
+        assert_eq!(params, json!({ "id": obj.id, "elevation": 0.9 }), "one command on the object's id");
+        assert!(edit_call(&obj, "noSuchKey", json!(1)).is_none(), "an unknown key queues nothing");
+    }
+
+    /// `display` shows what it cannot read back: an empty choice list, or a value of a shape the
+    /// row does not draw. Nothing is dropped.
+    #[test]
+    fn display_shows_what_it_cannot_read_back() {
+        let row = |key: &str, value: Value, input: Input| ArchField { key, label: key, value, input, command: None };
+        assert_eq!(display(&row("kind", json!("sink"), Input::ChoiceDynamic(Vec::new())), 2, 3), "sink", "an empty list still shows the value");
+        assert_eq!(
+            display(&row("ports", json!(["data", "phone"]), Choice(&["data"])), 2, 3),
+            r#"["data","phone"]"#,
+            "another shape is shown as stored"
+        );
+        assert_eq!(display(&row("on", json!(1), Bool), 2, 3), "1", "a switch holding a number shows the number");
     }
 }
