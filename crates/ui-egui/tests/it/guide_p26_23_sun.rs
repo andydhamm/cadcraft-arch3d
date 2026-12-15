@@ -861,3 +861,82 @@ fn section_15_two_oak_expects() -> Result<(), String> {
     assert_eq!(oak_expects, 2, "expected exactly 2 expects for item:material-oak");
     Ok(())
 }
+
+#[test]
+fn section_15_no_shot_without_see() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    for (i, step) in steps.iter().enumerate() {
+        if field(step, "shot").is_none() {
+            continue;
+        }
+        let mut found_see = false;
+        for j in (0..i).rev() {
+            let s = &steps[j];
+            if field(s, "see").is_some() {
+                found_see = true;
+                break;
+            }
+            // Stop looking if we hit a step that likely resets the view or starts a new command context
+            if field(s, "run").is_some() && field(s, "run").and_then(Value::as_str) != Some("arch.inspect") {
+                break;
+            }
+            if field(s, "label").is_some() || field(s, "keyword").is_some() || field(s, "click").is_some() {
+                // Allow Enter key as it ends the painter
+                if field(s, "key").and_then(Value::as_str) != Some("Enter") {
+                    break;
+                }
+            }
+        }
+        assert!(found_see, "shot at step {i} has no see step before it");
+    }
+    Ok(())
+}
+
+#[test]
+fn section_15_unique_shot_names() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    let mut names = HashSet::new();
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(shot) = field(step, "shot") {
+            let inserted = names.insert(shot.clone());
+            assert!(inserted, "duplicate shot name `{shot}` at step {i}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn section_23_no_shot_without_see() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    for (i, step) in steps.iter().enumerate() {
+        if field(step, "shot").is_none() {
+            continue;
+        }
+        let mut found_see = false;
+        for j in (0..i).rev() {
+            let s = &steps[j];
+            if field(s, "see").is_some() {
+                found_see = true;
+                break;
+            }
+            // Stop looking if we hit a step that likely resets the view or starts a new command context
+            if field(s, "run").is_some() && field(s, "run").and_then(Value::as_str) != Some("arch.inspect") {
+                break;
+            }
+            if field(s, "label").is_some() || field(s, "keyword").is_some() || field(s, "click").is_some() {
+                // Allow Enter key as it ends the painter
+                if field(s, "key").and_then(Value::as_str) != Some("Enter") {
+                    break;
+                }
+            }
+        }
+        assert!(found_see, "shot at step {i} has no see step before it");
+    }
+    Ok(())
+}
