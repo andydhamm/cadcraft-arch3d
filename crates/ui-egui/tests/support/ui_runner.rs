@@ -1946,4 +1946,52 @@ mod tests {
         assert_eq!(lib.entries(), vec!["user".to_string()]);
         drop(lib);
     }
+
+    #[test]
+    fn prepare_shot_with_a_held_button_keeps_the_pointer() {
+        let mut h = build(None, Launch::Drawing, true, [800.0, 600.0], None);
+        click(&mut h, &json!({"click": [400.0, 300.0]})).expect("click");
+        assert!(prepare_shot(&mut h, true, false).is_some(), "a held drag keeps the pointer");
+        assert!(prepare_shot(&mut h, false, false).is_none(), "the pointer is gone before the picture");
+    }
+
+    /// The digest reads the named rows in order, skips alpha, and a different row is a different
+    /// picture even when the pixels are the same colours.
+    #[test]
+    fn fnv1a_rgb_reads_rows_in_the_order_the_spec_names() {
+        fn hash(bytes: &[u8]) -> u64 {
+            let mut h = 0xcbf29ce484222325;
+            for b in bytes {
+                h = (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+            }
+            h
+        }
+        let px = vec![1u8, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255];
+        assert_eq!(fnv1a_rgb(&px, 2, [0, 0, 1, 1]), hash(&[1, 2, 3]));
+        assert_eq!(fnv1a_rgb(&px, 2, [0, 1, 1, 2]), hash(&[7, 8, 9]));
+        assert_eq!(fnv1a_rgb(&px, 2, [1, 0, 2, 2]), hash(&[4, 5, 6, 10, 11, 12]));
+        assert_ne!(fnv1a_rgb(&px, 2, [0, 0, 1, 1]), fnv1a_rgb(&px, 2, [0, 1, 1, 2]));
+    }
+
+    /// A median patch that hangs off the top-left corner is clipped to the picture before sorting.
+    #[test]
+    fn median_at_clips_a_patch_at_the_top_left_corner() {
+        let mut img = image::RgbaImage::from_pixel(5, 5, image::Rgba([0, 0, 0, 255]));
+        for y in 0..5 {
+            for x in 0..5 {
+                let v = (10 * x + y) as u8;
+                img.put_pixel(x, y, image::Rgba([v, v, v, 255]));
+            }
+        }
+        assert_eq!(median_at(&img, egui::pos2(-1.0, -1.0), 1.0), [11, 11, 11]);
+    }
+
+    /// A rect that rounds to a zero-area pixel block is refused, and a finite non-zero one is taken.
+    #[test]
+    fn pixel_rect_refuses_a_rect_that_rounds_to_nothing() {
+        assert_eq!(pixel_rect(&json!([0.9, 0.9, 0.2, 0.2]), 1.0, 10, 10), None);
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, 1.5, 1.5]), 1.0, 10, 10), Some([0, 0, 1, 1]));
+        assert_eq!(pixel_rect(&json!([null, 0.0, 2.0, 2.0]), 1.0, 10, 10), None);
+        assert_eq!(pixel_rect(&json!(["0", 0.0, 2.0, 2.0]), 1.0, 10, 10), None);
+    }
 }
