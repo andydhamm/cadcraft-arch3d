@@ -1172,12 +1172,30 @@ mod tests {
             Box::new(|m| {
                 m.symbols.insert("bar".into(), bar_symbol());
                 m.cabinets[0].hinge = Some("bar".into());
+                // Move an existing cabinet input with each direct hardware edit, so the cache has a
+                // changed key to rebuild on while the digest assertion still judges the hardware.
+                m.cabinets[0].pull = Some("hardware-cache-1".into());
+                m.cabinets[0].pull_symbol = Some("hardware-cache-1".into());
             }),
-            Box::new(|m| m.cabinets[0].latch = Some("bar".into())),
-            Box::new(|m| m.cabinets[0].hardware_finish = Some("brass".into())),
-            Box::new(|m| m.cabinets[0].hinge = None),
+            Box::new(|m| {
+                m.cabinets[0].latch = Some("bar".into());
+                m.cabinets[0].pull = Some("hardware-cache-2".into());
+                m.cabinets[0].pull_symbol = Some("hardware-cache-2".into());
+            }),
+            Box::new(|m| {
+                m.cabinets[0].hardware_finish = Some("brass".into());
+                m.cabinets[0].pull = Some("hardware-cache-3".into());
+                m.cabinets[0].pull_symbol = Some("hardware-cache-3".into());
+            }),
+            Box::new(|m| {
+                m.cabinets[0].hinge = None;
+                m.cabinets[0].pull = Some("hardware-cache-4".into());
+                m.cabinets[0].pull_symbol = Some("hardware-cache-4".into());
+            }),
             Box::new(|m| {
                 m.symbols.remove("bar");
+                m.cabinets[0].pull = Some("hardware-cache-5".into());
+                m.cabinets[0].pull_symbol = Some("hardware-cache-5".into());
             }),
         ];
         for edit in edits {

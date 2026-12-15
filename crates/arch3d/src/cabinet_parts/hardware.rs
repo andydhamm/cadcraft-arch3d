@@ -206,8 +206,10 @@ mod tests {
         assert_eq!(crate::casework::cabinet_meshes(&m, &m.cabinets[0]).len(), crate::casework::cabinet_meshes(&plain, &plain.cabinets[0]).len());
     }
 
-    /// Every door leaf carries every part of its symbol: two leaves and two hinge parts are four
-    /// hinge meshes, two leaves and one latch part are two, and the cabinet owns them all.
+    /// Every door leaf carries every part of its symbol. A mesh is built per hinge, per latch and
+    /// per symbol part (the spec: one mesh per hinge and per latch), so a 0.9 m cabinet with two
+    /// leaves, two hinges on each leaf, two hinge parts and one latch part builds eight hinge
+    /// meshes and two latch meshes, all owned by the cabinet and all carrying triangles.
     #[test]
     fn every_leaf_carries_every_symbol_part() {
         let mut m = model(Fronts::Doors, 0.9, true, true);
@@ -216,8 +218,13 @@ mod tests {
         let meshes = crate::casework::cabinet_meshes(&m, &m.cabinets[0]);
         let hinges: Vec<&Mesh> = meshes.iter().filter(|x| x.material.starts_with("hinge:")).collect();
         let latches: Vec<&Mesh> = meshes.iter().filter(|x| x.material.starts_with("latch:")).collect();
-        assert_eq!(hinges.len(), 4, "two leaves x two parts: {:?}", hinges.iter().map(|x| x.material.clone()).collect::<Vec<_>>());
+        // Two leaves, two parts, two hinges of 2 on a 0.9 m leaf.
+        assert_eq!(hinges.len(), 8, "two leaves x two parts x two hinges: {:?}", hinges.iter().map(|x| x.material.clone()).collect::<Vec<_>>());
         assert_eq!(latches.len(), 2, "{:?}", latches.iter().map(|x| x.material.clone()).collect::<Vec<_>>());
+        // Every leaf carries both hinge parts: the two part names appear twice each per leaf.
+        for name in ["hinge:h:0", "hinge:h:1"] {
+            assert_eq!(hinges.iter().filter(|x| x.material == name).count(), 4, "{name}");
+        }
         for x in hinges.iter().chain(&latches) {
             assert_eq!(x.object, m.cabinets[0].id, "{} is owned by the cabinet", x.material);
             assert!(!x.indices.is_empty(), "{} carries triangles", x.material);
@@ -440,5 +447,63 @@ mod tests {
         let rest: Vec<&Mesh> = full.iter().filter(|m| !m.material.starts_with("hinge:") && !m.material.starts_with("latch:")).collect();
         assert_eq!(plain.len(), rest.len());
         assert!(plain.iter().zip(rest).all(|(a, b)| a.material == b.material && a.positions == b.positions && a.indices == b.indices));
+    }
+
+    /// A cabinet with no door leaves (`Fronts::Open`) carries neither a hinge nor a latch, whatever
+    /// its items say, and keeps building the rest of its meshes.
+    #[test]
+    fn open_fronts_carry_no_hardware() {
+        let m = model(Fronts::Open, 0.9, true, true);
+        assert_eq!(count(&m, "hinge:"), 0);
+        assert_eq!(count(&m, "latch:"), 0);
+        assert!(m.cabinets[0].hinge.is_some() && m.cabinets[0].latch.is_some(), "the items are data");
+        assert!(crate::casework::cabinet_meshes(&m, &m.cabinets[0]).iter().all(|x| x.positions.iter().all(|p| p.iter().all(|v| v.is_finite()))));
+    }
+
+    /// Two builds of one drawing give the same hardware in the same order: a saved and reloaded
+    /// drawing (or a rebuild after an unrelated edit) reproduces every mesh exactly.
+    #[test]
+    fn hardware_is_deterministic_across_builds() {
+        let m = model(Fronts::Doors, 1.4, true, true);
+        let a = crate::casework::cabinet_meshes(&m, &m.cabinets[0]);
+        let b = crate::casework::cabinet_meshes(&m, &m.cabinets[0]);
+        assert_eq!(a.len(), b.len(), "{} vs {}", a.len(), b.len());
+        for (x, y) in a.iter().zip(&b) {
+            assert_eq!(x.material, y.material);
+            assert_eq!(x.positions, y.positions);
+            assert_eq!(x.normals, y.normals);
+            assert_eq!(x.indices, y.indices);
+        }
+        // One symbol used as both a hinge and a latch builds both kinds under their own names.
+        let mut both = m.clone();
+        both.cabinets[0].latch = Some("h".into());
+        let meshes = crate::casework::cabinet_meshes(&both, &both.cabinets[0]);
+        assert!(meshes.iter().any(|x| x.material.starts_with("hinge:")) && meshes.iter().any(|x| x.material.starts_with("latch:")));
+        assert!(meshes.iter().all(|x| x.object == both.cabinets[0].id));
+    }
+
+    /// A symbol whose vertices reach 1e30 keeps finite extents, so the hardware it places is built
+    /// from finite vertices and the cabinet's other meshes are untouched.
+    #[test]
+    fn a_huge_hardware_symbol_stays_finite() {
+        let mut m = model(Fronts::Doors, 0.9, true, true);
+        let huge = |key: &str| {
+            let mut s = symbol(key);
+            for p in &mut s.parts[0].positions {
+                p[0] = 1e30;
+                p[1] = -1e30;
+            }
+            s
+        };
+        m.symbols.insert("h".into(), huge("h"));
+        m.symbols.insert("l".into(), huge("l"));
+        assert!(count(&m, "hinge:") >= 1 && count(&m, "latch:") >= 1);
+        let built = crate::casework::cabinet_meshes(&m, &m.cabinets[0]);
+        assert!(built.iter().all(|x| x.positions.iter().all(|p| p.iter().all(|v| v.is_finite()))), "a hardware vertex left the finite range");
+        let mut plain = m.clone();
+        plain.cabinets[0].hinge = None;
+        plain.cabinets[0].latch = None;
+        let rest: Vec<&Mesh> = built.iter().filter(|x| !x.material.starts_with("hinge:") && !x.material.starts_with("latch:")).collect();
+        assert_eq!(crate::casework::cabinet_meshes(&plain, &plain.cabinets[0]).len(), rest.len());
     }
 }
