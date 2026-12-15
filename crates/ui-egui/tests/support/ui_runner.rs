@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 type App = Harness<'static, CadApp>;
 
 /// A software-or-hardware wgpu render state on the primary backends (Vulkan/Metal/DX12).
+/// A fresh one per run: kittest refuses a render state that has been used before.
 fn render_state() -> egui_wgpu::RenderState {
     let mut setup = egui_kittest::wgpu::default_wgpu_setup();
     if let egui_wgpu::WgpuSetup::CreateNew(create) = &mut setup {
