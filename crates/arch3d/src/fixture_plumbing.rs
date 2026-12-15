@@ -263,4 +263,77 @@ mod tests {
             assert!(mesh(&model, &make_fixture(kind, 0.6, 0.4, 0.9)).is_none(), "unexpected mesh for {kind:?}");
         }
     }
+
+    #[test]
+    fn nan_dimensions_return_none() {
+        let model = ArchModel::default();
+        let nan = f64::NAN;
+        for (w, d, h, elev, rot, pos) in [
+            (nan, 0.4, 0.9, 0.0, 0.0, Vec2::ZERO),
+            (0.6, nan, 0.9, 0.0, 0.0, Vec2::ZERO),
+            (0.6, 0.4, nan, 0.0, 0.0, Vec2::ZERO),
+            (0.6, 0.4, 0.9, nan, 0.0, Vec2::ZERO),
+            (0.6, 0.4, 0.9, 0.0, nan, Vec2::ZERO),
+            (0.6, 0.4, 0.9, 0.0, 0.0, Vec2::new(nan, 0.0)),
+            (0.6, 0.4, 0.9, 0.0, 0.0, Vec2::new(0.0, nan)),
+        ] {
+            let f = Fixture {
+                kind: FixtureKind::UtilitySink,
+                position: pos,
+                width: w,
+                depth: d,
+                height: h,
+                elevation: elev,
+                rotation: rot,
+                ..Default::default()
+            };
+            assert!(mesh(&model, &f).is_none(), "expected None for NaN input");
+        }
+    }
+
+    #[test]
+    fn zero_or_negative_dimensions_return_none() {
+        let model = ArchModel::default();
+        for (w, d, h) in [(0.0, 0.4, 0.9), (0.6, 0.0, 0.9), (0.6, 0.4, 0.0), (-0.1, 0.4, 0.9), (0.6, -0.1, 0.9), (0.6, 0.4, -0.1)] {
+            let f = make_fixture(FixtureKind::UtilitySink, w, d, h);
+            assert!(mesh(&model, &f).is_none(), "expected None for {w}x{d}x{h}");
+        }
+    }
+
+    #[test]
+    fn nonzero_elevation_and_position_affect_bounds() {
+        let model = ArchModel::default();
+        let f = Fixture {
+            kind: FixtureKind::UtilitySink,
+            position: Vec2::new(1.0, 2.0),
+            width: 0.6,
+            depth: 0.4,
+            height: 0.9,
+            elevation: 0.5,
+            rotation: 0.0,
+            ..Default::default()
+        };
+        let m = mesh(&model, &f).expect("mesh");
+        let bb = m.bounds();
+        // x: position.x - w/2 to position.x + w/2
+        assert!((bb.min[0] - (1.0 - 0.3)).abs() < 0.002, "min x");
+        assert!((bb.max[0] - (1.0 + 0.3)).abs() < 0.002, "max x");
+        // y: position.y to position.y + d
+        assert!((bb.min[1] - 2.0).abs() < 0.002, "min y");
+        assert!((bb.max[1] - 2.4).abs() < 0.002, "max y");
+        // z: elevation to elevation + h
+        assert!((bb.min[2] - 0.5).abs() < 0.002, "min z");
+        assert!((bb.max[2] - 1.4).abs() < 0.002, "max z");
+    }
+
+    #[test]
+    fn large_fixture_sizes_work() {
+        let model = ArchModel::default();
+        for (w, d, h) in [(100.0, 100.0, 100.0), (1000.0, 500.0, 200.0)] {
+            let f = make_fixture(FixtureKind::UtilitySink, w, d, h);
+            let m = mesh(&model, &f).expect("mesh for large fixture");
+            assert!(m.positions.len() > 24, "too few vertices");
+            assert!(m.is_manifold(), "not closed");
+        }
+    }
 }
