@@ -1,0 +1,13 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent","version":"1.0"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"new_drawing","arguments":{"metric":true}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"execute","arguments":{"command":"wall","params":{"points":[[0,0],[6,0],[6,4],[0,4],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"execute","arguments":{"command":"roomdetect","params":{}}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"execute","arguments":{"command":"outlet","params":{"kind":"duplex","wall":"w0","offset":1.0,"side":"left","style":"decorator","gangs":2}}}}
+{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"execute","arguments":{"command":"door","params":{"wall":"w1","offset":2.0,"width":0.9,"hardware":{"handle":"lever","function":"entry","deadbolt":true,"hinges":3,"finish":"satin-nickel"}}}}}
+{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"execute","arguments":{"command":"fixture","params":{"kind":"water-heater","at":[1.0,3.0]}}}}
+{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"execute","arguments":{"command":"paint.material","params":{"material":"stone","target":"wall/w0/left","scope":"component"}}}}
+{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"execute","arguments":{"command":"paint.material","params":{"material":"brick","target":"electrical/el0","scope":"component"}}}}
+{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"execute","arguments":{"command":"schedule","params":{"kind":"door","at":[8,0]}}}}
+{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"execute","arguments":{"command":"schedule","params":{"kind":"electrical","at":[8,2]}}}}
+{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"execute","arguments":{"command":"schedule","params":{"kind":"fixture","at":[8,4]}}}}
+{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"execute","arguments":{"command":"arch.inspect","params":{"materials":true,"electrical":true}}}}
