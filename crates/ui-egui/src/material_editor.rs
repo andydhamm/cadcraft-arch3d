@@ -886,7 +886,8 @@ mod tests {
         h.key_press(egui::Key::Backspace);
         h.key_press(egui::Key::Backspace);
         h.key_press(egui::Key::Backspace);
-        h.type_text("1.5");
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Transparency");
+        drag.type_text("1.5");
         h.key_press(egui::Key::Enter);
         h.run_steps(2);
         let (_, ed) = h.state();
@@ -920,7 +921,8 @@ mod tests {
         h.key_press(egui::Key::Backspace);
         h.key_press(egui::Key::Backspace);
         h.key_press(egui::Key::Backspace);
-        h.type_text("0.0");
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Tile width");
+        drag.type_text("0.0");
         h.key_press(egui::Key::Enter);
         h.run_steps(2);
         let (_, ed) = h.state();
