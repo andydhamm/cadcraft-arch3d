@@ -963,7 +963,7 @@ mod tests {
     #[test]
     fn site_mesh_pad_with_zero_elevation_difference_skips_slope() {
         let boundary = vec![Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0), Vec2::new(40.0, 30.0), Vec2::new(0.0, 30.0)];
-        let z = -0.3;
+        let z = 0.0;
         let points = vec![Vec3::new(0.0, 0.0, z), Vec3::new(40.0, 0.0, z), Vec3::new(40.0, 30.0, z), Vec3::new(0.0, 30.0, z)];
         let model = make_house_site(boundary.clone(), points);
         let surf = SiteSurface::new(&model).unwrap();
