@@ -21,19 +21,13 @@ use serde_json::{Value, json};
 type App = Harness<'static, CadApp>;
 
 /// A software-or-hardware wgpu render state on the primary backends (Vulkan/Metal/DX12).
-/// One per process: every guide section renders, and a device per run (many at once on the test
-/// threads) overruns the software driver.
+/// A fresh one per run: kittest refuses a render state that has been used before.
 fn render_state() -> egui_wgpu::RenderState {
-    static STATE: std::sync::OnceLock<egui_wgpu::RenderState> = std::sync::OnceLock::new();
-    STATE
-        .get_or_init(|| {
-            let mut setup = egui_kittest::wgpu::default_wgpu_setup();
-            if let egui_wgpu::WgpuSetup::CreateNew(create) = &mut setup {
-                create.instance_descriptor.backends = egui_wgpu::wgpu::Backends::PRIMARY;
-            }
-            egui_kittest::wgpu::create_render_state(setup, Default::default())
-        })
-        .clone()
+    let mut setup = egui_kittest::wgpu::default_wgpu_setup();
+    if let egui_wgpu::WgpuSetup::CreateNew(create) = &mut setup {
+        create.instance_descriptor.backends = egui_wgpu::wgpu::Backends::PRIMARY;
+    }
+    egui_kittest::wgpu::create_render_state(setup, Default::default())
 }
 
 /// How the app starts, the script's `launch` key.

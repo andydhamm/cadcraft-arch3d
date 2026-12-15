@@ -693,6 +693,10 @@ fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
             script[key] = v.clone();
         }
     }
+    // Every section renders, and a device per run, many at once on the test threads, overruns the
+    // software driver: one rendering run at a time.
+    static RENDERING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = RENDERING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let result = match ui_runner::run_script(&script, out) {
         Ok(result) => result,
         Err(e) => return vec![format!("the script did not run: {e}")],
