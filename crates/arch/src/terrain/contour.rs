@@ -54,6 +54,11 @@ fn triangle_crossing(mesh: &SiteMesh, tri_index: usize, level: f64) -> Option<Co
         return None;
     }
     let pts: [Vec2; 3] = [*mesh.xy.get(tri[0])?, *mesh.xy.get(tri[1])?, *mesh.xy.get(tri[2])?];
+    // A triangle whose plan points are not finite cannot end a contour line: skip it rather than
+    // hand a non-finite point to the chaining.
+    if !pts.iter().all(|p| p.is_finite()) {
+        return None;
+    }
     let mut crossings: Vec<Vec2> = Vec::with_capacity(2);
     for (i, j) in [(0usize, 1usize), (1, 2), (2, 0)] {
         let (za, zb) = (zs[i], zs[j]);
@@ -434,5 +439,38 @@ mod tests {
         none.z = vec![[f64::NAN; 3], [f64::NAN; 3]];
         let empty = site_contours(&none, 0.25, 1.0);
         assert!(empty.minor.is_empty() && empty.major.is_empty(), "no finite corner draws no contour");
+    }
+
+    /// A triangle whose plan point is not finite takes part in no crossing, so no contour point is
+    /// non-finite; the sound triangle still draws every level between its own corners.
+    #[test]
+    fn contours_skip_a_triangle_with_non_finite_plan_points() {
+        let mut mesh = SiteMesh::default();
+        mesh.xy = vec![Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0), Vec2::new(40.0, 30.0), Vec2::new(f64::NAN, 30.0)];
+        mesh.triangles = vec![[0, 1, 2], [0, 2, 3]];
+        mesh.z = vec![[0.0, 2.0, 2.0], [0.0, 2.0, f64::NAN]];
+        let contours = site_contours(&mesh, 0.25, 1.0);
+        assert_eq!(contours.minor.len(), 7, "minor lines: {}", contours.minor.len());
+        assert_eq!(contours.major.len(), 1, "major lines: {}", contours.major.len());
+        for line in contours.minor.iter().chain(contours.major.iter()) {
+            assert!(line.elevation.is_finite(), "elevation {}", line.elevation);
+            for p in &line.points {
+                assert!(p.is_finite(), "non-finite contour point {p:?}");
+            }
+        }
+    }
+
+    /// Every corner of a triangle at one height is a flat patch: it crosses no level, whatever the
+    /// interval, and a site made only of such patches draws nothing.
+    #[test]
+    fn contours_of_a_site_everywhere_at_one_height_draw_nothing() {
+        let mut mesh = SiteMesh::default();
+        mesh.xy = vec![Vec2::new(0.0, 0.0), Vec2::new(24.0, 0.0), Vec2::new(24.0, 18.0), Vec2::new(0.0, 18.0)];
+        mesh.triangles = vec![[0, 1, 2], [0, 2, 3]];
+        mesh.z = vec![[0.0; 3], [0.0; 3]];
+        for interval in [0.25, 1.0, MIN_CONTOUR_INTERVAL] {
+            let contours = site_contours(&mesh, interval, interval);
+            assert!(contours.minor.is_empty() && contours.major.is_empty(), "interval {interval}");
+        }
     }
 }
