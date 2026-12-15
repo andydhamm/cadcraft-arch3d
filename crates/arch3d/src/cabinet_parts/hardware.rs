@@ -220,8 +220,8 @@ mod tests {
         let z_span = |prefix: &str| {
             let z: Vec<f64> =
                 meshes.iter().filter(|x| x.material.starts_with(prefix)).flat_map(|x| x.positions.iter()).map(|p| f64::from(p[2])).collect();
-            let lo = z.iter().fold(f64::INFINITY, f64::min);
-            let hi = z.iter().fold(f64::NEG_INFINITY, f64::max);
+            let lo = z.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = z.iter().copied().fold(f64::NEG_INFINITY, f64::max);
             (lo, hi, z.len())
         };
         let (h_lo, h_hi, n_h) = z_span("hinge:");
