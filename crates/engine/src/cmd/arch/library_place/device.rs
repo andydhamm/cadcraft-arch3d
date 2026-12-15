@@ -208,4 +208,41 @@ mod tests {
         let err = s.execute("library.place", &json!({ "item": "device:duplex", "at": [2.0, 2.0] })).unwrap_err();
         assert_eq!(err.to_string(), "No wall within 0.3 m of the click.");
     }
+
+    /// A device record with no library lookup behind it, so its own settings are the ones used.
+    fn duplex_item() -> ItemRecord {
+        ItemRecord { id: "device:duplex".to_string(), name: "Duplex outlet".to_string(), kind: ItemKind::Device, ..Default::default() }
+    }
+
+    #[test]
+    fn placing_a_device_with_a_malformed_or_non_finite_point_is_refused() {
+        let mut s = wall_session();
+        let item = duplex_item();
+        let err = place(&mut s, &item, &json!({})).unwrap_err();
+        assert!(err.to_string().contains("`at` is required"), "{err}");
+        for at in [json!([]), json!([10.5]), json!(["a", "b"]), json!([10.5, null]), json!([10.5, "5"]), json!([null, 5.0])] {
+            let err = place(&mut s, &item, &json!({ "at": at })).unwrap_err();
+            assert!(err.to_string().contains("must be"), "{err}");
+        }
+    }
+
+    #[test]
+    fn placing_a_device_at_a_huge_coordinate_is_refused_and_not_panicked() {
+        let mut s = wall_session();
+        let item = duplex_item();
+        for at in [[1.0e300, 1.0e300], [1.0e300, 5.15], [-1.0e300, 5.15], [10.5, 1.0e300]] {
+            let err = place(&mut s, &item, &json!({ "at": [at[0], at[1]] })).unwrap_err();
+            assert_eq!(err.to_string(), "No wall within 0.3 m of the click.");
+        }
+    }
+
+    #[test]
+    fn placing_a_device_with_an_unknown_level_is_refused() {
+        let mut s = wall_session();
+        let item = duplex_item();
+        for level in [json!("attic"), json!(99), json!(-1), json!(1.5), json!(null)] {
+            let err = place(&mut s, &item, &json!({ "at": [10.5, 5.15], "level": level })).unwrap_err();
+            assert!(err.to_string().contains("unknown level"), "{err}");
+        }
+    }
 }

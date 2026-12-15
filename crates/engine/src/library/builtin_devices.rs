@@ -93,4 +93,38 @@ mod tests {
             }
         }
     }
+
+    fn record_for(items: &[ItemRecord], kind: ElectricalKind) -> &ItemRecord {
+        let id = format!("device:{}", kind.key());
+        items.iter().find(|item| item.id == id).expect("device entry")
+    }
+
+    #[test]
+    fn device_ids_round_trip_to_their_kind() {
+        let items = items();
+        for kind in ElectricalKind::ALL {
+            let rec = record_for(&items, kind);
+            let key = rec.id.strip_prefix("device:").expect("a device id");
+            assert_eq!(ElectricalKind::parse(key).map(|k| k.key()), Some(kind.key()));
+            assert_eq!(rec.name, device_name(kind));
+            assert!(rec.keywords.iter().any(|k| k == "device"), "{}", rec.id);
+        }
+    }
+
+    #[test]
+    fn device_records_carry_their_default_plate_settings() {
+        let items = items();
+        let want = DeviceSettings::default();
+        for kind in ElectricalKind::ALL {
+            let rec = record_for(&items, kind);
+            let got = rec.device.as_ref().expect("device settings");
+            assert_eq!(got.style, want.style, "{}", rec.id);
+            assert_eq!(got.gangs, want.gangs, "{}", rec.id);
+            if kind == ElectricalKind::Combo {
+                assert_eq!(got.ports, vec!["data".to_string(), "coax".to_string()], "{}", rec.id);
+            } else {
+                assert!(got.ports.is_empty(), "{}", rec.id);
+            }
+        }
+    }
 }
