@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-15 00:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-15 00:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 34 of 36 segments merged · 8 of 13 acceptance checks**
 
@@ -39,16 +39,16 @@ Updated 2026-12-15 00:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 8 / 13 | 42.8 h so far · expected done Dec 15 01:37–Dec 15 20:38 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 1 / 12 | 35.9 h so far · expected done Dec 16 04:10–Dec 17 19:06 UTC |
+| 29 | Every picture shows its subject | building | 8 / 13 | 43.0 h so far · expected done Dec 15 01:52–Dec 15 20:52 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 1 / 12 | 36.1 h so far · expected done Dec 16 04:25–Dec 17 19:20 UTC |
 
 ## Phase 29 segments
 
-34 merged, 1 gate, 1 merging
+34 merged, 2 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p29-guide-rules-for-all` | The picture rules apply to every guide section | gate | claude-sonnet-a |
+| `p29-guide-rules-for-all` | The picture rules apply to every guide section | merging | claude-sonnet-a |
 | `upstream-sync-878e47f17` | merge upstream upstream/main up to 878e47f17 (4 commits) | merging | qwen4-ws1 |
 
 ## Recent merges
@@ -76,14 +76,14 @@ Updated 2026-12-15 00:15 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| claude-sonnet-a | sonnet | gate | 265 |
+| claude-sonnet-a | sonnet | idle | 266 |
 | claude-sonnet-b | sonnet | idle | 275 |
 | claude-sonnet-c | sonnet | idle | 186 |
 | claude-sonnet-d | sonnet | idle | 215 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1876 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 185 |
-| mai-flash-b | mai-code-1.1-flash | gate | 139 |
+| mai-flash-b | mai-code-1.1-flash | idle | 140 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 216 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1584 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1001 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1002 |
