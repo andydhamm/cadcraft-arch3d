@@ -40,7 +40,7 @@
     {"expect": {"at": "/reply/cameras/0/eyeHeight", "equals": -0.6}},
     {"expect": {"at": "/reply/cameras/0/target/2", "equals": -0.6}},
     {"see": "r0"},
-    {"shot": "deck-framed", "caption": "The deck-framed joists and beam are visible from below, with the camera aimed up through the framing."},
+    {"shot": "deck-framed", "caption": "deck-framed: the joists and beam are visible from below, with the camera aimed up through the framing."},
     {"scroll": "Tool Sets", "to": "Foundation"},
     {"label": "Foundation", "in": "Tool Sets", "say": "In the Foundation and Deck group, click **Foundation** to add the house's stem foundation beneath the walls."},
     {"inspect": true},
