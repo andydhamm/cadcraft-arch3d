@@ -600,9 +600,104 @@ mod tests {
                     assert!(v[0].is_finite() && v[1].is_finite() && v[2].is_finite(), "{kind:?} at z {z}");
                 }
                 let (min, max) = bounds(&m);
-                assert!((max[2] - min[2] - 1.5).abs() <= tol, "{kind:?} at z {z} is not its own height");
+                // Every kind's solid runs its own height, except the sump pump's: the spec gives it
+                // a lid disc 0.15 m high (capped by the box), not the whole box.
+                let tall = if kind == FixtureKind::SumpPump { 0.15f64 } else { 1.5 };
+                assert!((max[2] - min[2] - tall).abs() <= tol, "{kind:?} at z {z} is not its own height");
                 let floor = if kind == FixtureKind::WaterHeaterTankless { z - 0.1 - tol } else { z - tol };
                 assert!(min[2] >= floor && max[2] <= z + 1.5 + tol, "{kind:?} at z {z}");
+            }
+        }
+    }
+
+    /// The sump pump's solid is the spec's 0.15 m lid disc: on a box taller than that it is one
+    /// lid high, and on a box shorter than that the lid is capped by the box.
+    #[test]
+    fn the_sump_lid_is_the_spec_disc_and_never_taller_than_its_box() {
+        let model = ArchModel::default();
+        let tol = 1.0e-6;
+        for (h, expect) in [(1.5f64, 0.15f64), (0.60, 0.15), (0.04, 0.04), (0.005, 0.005)] {
+            let f = make_fixture(FixtureKind::SumpPump, 0.45, 0.45, h, 0.0);
+            let Some(m) = mesh(&model, &f) else {
+                assert!(false, "sump pump at height {h} built nothing");
+                continue;
+            };
+            let (min, max) = bounds(&m);
+            let span = max[2] - min[2];
+            assert!((span - expect).abs() <= tol, "the lid at height {h} spans {span}, not {expect}");
+            assert!(min[2].abs() <= tol && max[2] <= h + tol, "the lid at height {h} left its box");
+        }
+    }
+
+    /// Building the same fixture twice gives identical vertices: the mesh is pure, with no clock,
+    /// no random number and no iteration order of its own.
+    #[test]
+    fn the_mesh_is_deterministic() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let f = make_fixture(kind, 0.6, 0.45, 1.5, 0.9);
+            let (Some(a), Some(b)) = (mesh(&model, &f), mesh(&model, &f)) else {
+                assert!(false, "{kind:?} built nothing");
+                continue;
+            };
+            assert_eq!(a.positions.len(), b.positions.len(), "{kind:?}");
+            for (x, y) in a.positions.iter().zip(&b.positions) {
+                for i in 0..3 {
+                    assert_eq!(x[i], y[i], "{kind:?} built a different solid twice");
+                }
+            }
+        }
+    }
+
+    /// A sweep of sizes on every kind: the solid stays inside the fixture's own box on every axis
+    /// and has some height of its own, or the mesh refuses the fixture instead.
+    #[test]
+    fn a_sweep_of_sizes_keeps_every_solid_inside_its_box() {
+        let model = ArchModel::default();
+        let tol = 1.0e-6;
+        for kind in ALL_KINDS {
+            for w in [0.02f64, 0.07, 0.31, 0.60, 1.10, 3.40] {
+                for d in [0.015f64, 0.09, 0.25, 0.45, 1.20] {
+                    for h in [0.01f64, 0.18, 0.90, 1.50, 2.40] {
+                        let f = make_fixture(kind, w, d, h, 0.0);
+                        let Some(m) = mesh(&model, &f) else {
+                            assert!(false, "{kind:?} at {w} x {d} x {h} built nothing");
+                            continue;
+                        };
+                        for v in &m.positions {
+                            assert!(v[0].is_finite() && v[1].is_finite() && v[2].is_finite(), "{kind:?} at {w} x {d} x {h}");
+                        }
+                        let (min, max) = bounds(&m);
+                        assert!(min[0] >= -w / 2.0 - tol && max[0] <= w / 2.0 + tol, "{kind:?} at {w} x {d} x {h}");
+                        assert!(min[1] >= -d / 2.0 - tol && max[1] <= d / 2.0 + tol, "{kind:?} at {w} x {d} x {h}");
+                        let floor = if kind == FixtureKind::WaterHeaterTankless { -0.1 - tol } else { -tol };
+                        assert!(min[2] >= floor && max[2] <= h + tol, "{kind:?} at {w} x {d} x {h}");
+                        assert!(max[2] > min[2], "{kind:?} at {w} x {d} x {h} built a flat solid");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The spec puts the upright tank's first ring vertex on the +x axis, so the ring of both
+    /// round kinds carries a vertex exactly at (r, 0) and none reaches further from the axis.
+    #[test]
+    fn the_round_kinds_ring_starts_on_the_positive_x_axis() {
+        let model = ArchModel::default();
+        let tol = 1.0e-6;
+        for kind in [FixtureKind::WaterHeater, FixtureKind::SumpPump] {
+            let (w, d, h) = (0.6f64, 0.45, 1.2);
+            let f = make_fixture(kind, w, d, h, 0.3);
+            let Some(m) = mesh(&model, &f) else {
+                assert!(false, "{kind:?} built nothing");
+                continue;
+            };
+            let r = (w.min(d)) / 2.0;
+            let on_axis = m.positions.iter().any(|v| (v[0] as f64 - r).abs() <= tol && (v[1] as f64).abs() <= tol);
+            assert!(on_axis, "{kind:?} carries no vertex at (r, 0)");
+            for v in &m.positions {
+                let (x, y) = (v[0] as f64, v[1] as f64);
+                assert!((x * x + y * y).sqrt() <= r + tol, "{kind:?}: a vertex reaches past the circle");
             }
         }
     }
