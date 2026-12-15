@@ -756,11 +756,65 @@ mod arch_tests {
         assert_eq!(app.session.doc().unwrap().arch.openings[0].hardware.as_ref().unwrap().function.key(), "passage");
     }
 
+    /// The Hardware submenu of a hinged door: No Hardware plus the seven named sets, each one
+    /// `opening.edit`, in the order the menu states them.
+    #[test]
+    fn door_hardware_submenu_offers_no_hardware_and_the_seven_sets() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+        app.run("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1, "style": "hinged" })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+
+        let children = arch_entries(&app)
+            .into_iter()
+            .find_map(|e| match e {
+                Entry::Sub { label, children } if label == "Hardware" => Some(children),
+                _ => None,
+            })
+            .expect("a hinged door has a Hardware submenu");
+        let ids: Vec<String> = children
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Item { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids.len(), 8, "No Hardware and the seven door sets: {ids:?}");
+        let none = ids.iter().find(|id| id.ends_with(":none")).expect("No Hardware");
+        assert!(none.starts_with(&format!("{ARCH}hardware:opening:o0:")), "the clear entry is the door's own: {none}");
+        for set in [
+            "hardware:door-knob-passage",
+            "hardware:door-knob-privacy",
+            "hardware:door-lever-passage",
+            "hardware:door-lever-privacy",
+            "hardware:door-lever-entry",
+            "hardware:door-handleset",
+            "hardware:door-deadbolt",
+        ] {
+            assert!(ids.iter().any(|id| id.ends_with(&format!(":{set}"))), "the menu names the set {set}");
+        }
+    }
+
     fn id_of(app: &CadApp, label: &str) -> Option<String> {
         entries(app).into_iter().flatten().find_map(|e| match e {
             Entry::Item { label: l, id, .. } if l == label => Some(id),
             _ => None,
         })
+    }
+
+    #[test]
+    fn hardware_submenu_is_absent_on_a_window() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+        app.run("window", json!({ "wall": "w0", "offset": 5.0, "width": 1.0, "height": 1.2 })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        let hardware = arch_entries(&app).iter().any(|e| matches!(e, Entry::Sub { label, .. } if label == "Hardware"));
+        assert!(!hardware, "a window has no Hardware submenu");
+        // The window's own entries are the ones an opening certainly has: it is edited, and it can
+        // be saved as the drawing's default.
+        for label in ["Edit", "Set as Default"] {
+            assert!(id_of(&app, label).is_some(), "the window still has its {label} entry");
+        }
     }
 
     #[test]

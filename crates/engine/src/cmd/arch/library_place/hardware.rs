@@ -1,5 +1,6 @@
 //! Placing a hardware item: a door set clicked over a door goes onto it, a hinge or latch clicked
-//! over a cabinet goes onto the cabinet. Pulls and knobs keep their own swap in `library.place`.
+//! over a cabinet goes onto the cabinet, and so does a built-in pull or knob or a user's copy of
+//! one (a `user:` id).
 
 use cadcraft_arch::library::ItemRecord;
 use cadcraft_doc::arch::{cabinet_label, opening_label};
@@ -108,7 +109,8 @@ pub(crate) fn place(s: &mut Session, item: &ItemRecord, p: &Value) -> Result<Opt
             s.execute("opening.edit", &json!({ "id": label, "hardware": item.id }))?;
             Ok(Some(json!({ "swapped": { "opening": label, "part": "hardware" } })))
         }
-        // A pull or knob of the Hardware kind (a stock item or a user copy) goes on the cabinet under the click.
+        // A built-in pull or knob (a Hardware item) goes on the cabinet under the click, and so does a user's copy
+        // of one (a `user:` id).
         part @ ("pull" | "knob") if item.kind == cadcraft_arch::library::ItemKind::Hardware || item.id.starts_with("user:") => {
             let at = point_at(p)?;
             let doc = s.doc()?;
