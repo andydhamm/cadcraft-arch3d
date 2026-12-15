@@ -1287,7 +1287,7 @@ mod tests {
     }
 
     #[test]
-    fn material_editor_empty_colours_list_handled() {
+    fn material_editor_empty_colours_list_handled_2() {
         let mut h = harness(user_app(), MaterialEditor::new_material());
         h.state_mut().1.use_pattern = true;
         // Remove all colours
