@@ -320,6 +320,11 @@ pub fn material_albedo(material: &str) -> [f32; 3] {
     if let Some(c) = site_or_light_albedo(&m) {
         return c;
     }
+    // An unpainted backsplash takes arch3d's own default so the view and the builder agree.
+    if m.starts_with("backsplash") {
+        let c = cadcraft_arch3d::paint::default_colour("backsplash");
+        return [c[0], c[1], c[2]];
+    }
     // A degenerate host prefix names no part and no row, so it answers as an unknown name.
     if is_bare_opening_prefix(&m) {
         return [0.75, 0.75, 0.75];
@@ -1171,6 +1176,18 @@ mod tests {
         gp.write_uniform(&queue, &u);
         // Light dir should be normalised to [0,0,-1].
         assert_eq!(u.light_dir, [0.0, 0.0, -1.0]);
+    }
+
+    #[test]
+    fn an_unpainted_backsplash_draws_arch3d_default_not_the_wall() {
+        let want = cadcraft_arch3d::paint::default_colour("backsplash");
+        let got = material_albedo("backsplash");
+        let wall = material_albedo("wall");
+        for i in 0..3 {
+            assert!((got[i] - want[i]).abs() < 1e-6);
+        }
+        assert!((0..3).any(|i| (got[i] - wall[i]).abs() >= 0.12));
+        assert_eq!(material_pbr("backsplash").3, 1.0);
     }
 
     #[test]
