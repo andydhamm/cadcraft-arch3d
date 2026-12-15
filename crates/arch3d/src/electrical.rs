@@ -133,7 +133,7 @@ fn build_gang_feature(
                     center + place.along * -w / 2.0 + place.normal * (depth + proud),
                 ];
                 mesh.push_prism(&ring, center_z - h / 2.0, center_z + h / 2.0);
-                push_decorator_receptacles(&mut mesh, center, place, depth + proud, center_z);
+                push_decorator_receptacles(mesh, center, place, depth + proud, center_z);
             } else {
                 // Toggle-style outlet: two receptacle recess faces stacked
                 let w = 0.028;
@@ -165,7 +165,7 @@ fn build_gang_feature(
                     center + place.along * -w / 2.0 + place.normal * (depth + proud),
                 ];
                 mesh.push_prism(&ring, center_z - h / 2.0, center_z + h / 2.0);
-                push_decorator_receptacles(&mut mesh, center, place, depth + proud, center_z);
+                push_decorator_receptacles(mesh, center, place, depth + proud, center_z);
                 // Two small buttons between receptacles
                 let bw = 0.008;
                 let bh = 0.006;
@@ -961,6 +961,109 @@ mod tests {
 
         assert_eq!(m_decorator[0].indices.len(), 6 * 4 * 3, "plate, insert and two receptacles");
         assert!(m_decorator[0].indices.len() > m_toggle[0].indices.len(), "the decorator insert carries its receptacles");
+    }
+
+    /// The plate's width in the wall plane is exactly `plate_size`, whatever the style or ports.
+    #[test]
+    fn the_mesh_width_is_the_plate_size_width() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+
+        for gangs in [1usize, 2, 3] {
+            let d = ElectricalDevice {
+                id: ArchId(0),
+                kind: ElectricalKind::Duplex,
+                wall: w,
+                side: WallSide::Left,
+                offset: 1.5,
+                height: 0.3,
+                gangs,
+                ports: vec![Port::Usb],
+                ..Default::default()
+            };
+            let place = place_device(&model, &d).unwrap();
+            let size = cadcraft_arch::electrical::plate_size(&d);
+            let box_ = plate_box(&d, &place, 0.0);
+            assert!((box_.half[0] * 2.0 - size[0]).abs() < 1e-12, "the box width is the plate width");
+
+            let meshes = plate_meshes(&d, Some(&place));
+            assert_eq!(meshes.len(), 1);
+            let bounds = meshes[0].bounds();
+            // A wall along +x, so the plate's width is measured in x and its depth in y.
+            assert!(((bounds.max[0] - bounds.min[0]) - size[0]).abs() < 1e-6, "{gangs} gangs: the mesh spans the plate's width, not more");
+            assert!((bounds.max[1] - bounds.min[1]) <= PLATE[1] + 0.012 + 1e-6, "{gangs} gangs: the mesh stays proud of the plate by at most 12 mm");
+        }
+    }
+
+    /// More gangs than ports: the spare bays carry nothing and nothing leaves the plate.
+    #[test]
+    fn more_gangs_than_ports_stays_inside_the_plate() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+
+        let d = ElectricalDevice {
+            id: ArchId(0),
+            kind: ElectricalKind::Combo,
+            wall: w,
+            side: WallSide::Left,
+            offset: 2.0,
+            height: 0.3,
+            gangs: 5,
+            ports: vec![Port::Data],
+            ..Default::default()
+        };
+        let place = place_device(&model, &d).unwrap();
+        assert_inside_plate(&d, &place);
+        assert!(place_device(&model, &d).is_ok());
+
+        // One port on a single gang sits at the plate's centre height.
+        let one = ElectricalDevice { gangs: 1, ports: vec![Port::Data], ..d.clone() };
+        let p1 = place_device(&model, &one).unwrap();
+        assert_inside_plate(&one, &p1);
+    }
+
+    /// Every port kind, alone and all together on one and on several gangs, stays in the plate.
+    #[test]
+    fn every_port_kind_stays_inside_the_plate() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+        let all = [Port::Data, Port::Phone, Port::Coax, Port::Hdmi, Port::Usb];
+
+        for gangs in [1usize, 2, 3] {
+            for (i, port) in all.iter().enumerate() {
+                let alone = ElectricalDevice {
+                    id: ArchId(i as u32),
+                    kind: ElectricalKind::Combo,
+                    wall: w,
+                    side: WallSide::Left,
+                    offset: 1.5,
+                    height: 0.3,
+                    gangs,
+                    ports: vec![*port],
+                    ..Default::default()
+                };
+                let place = place_device(&model, &alone).unwrap();
+                assert_inside_plate(&alone, &place);
+
+                let stacked = ElectricalDevice { ports: all.to_vec(), ..alone.clone() };
+                let place = place_device(&model, &stacked).unwrap();
+                assert_inside_plate(&stacked, &place);
+            }
+        }
+    }
+
+    /// The material key names the kind, so a scene groups one material per device kind.
+    #[test]
+    fn the_material_key_names_the_device_kind() {
+        assert_eq!(plate_material(ElectricalKind::Duplex), "electrical:duplex");
+        assert_eq!(plate_material(ElectricalKind::Gfci), "electrical:gfci");
+        assert_eq!(plate_material(ElectricalKind::Combo), "electrical:combo");
+        for kind in [ElectricalKind::Duplex, ElectricalKind::Gfci, ElectricalKind::Combo] {
+            assert!(plate_material(kind).starts_with("electrical:"), "the prefix carries the GLB node name");
+        }
     }
 
     #[test]
