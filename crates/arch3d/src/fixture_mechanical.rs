@@ -129,16 +129,17 @@ fn finite_fixture(f: &Fixture) -> bool {
 }
 
 /// Mesh for a mechanical or electrical fixture. Returns `None` for kinds not implemented here,
-/// for a fixture whose numbers are not finite, for one whose box has no width or height (a
-/// degenerate prism is not a solid), and for one whose box is too large for the arithmetic to
-/// stay finite.
+/// for a fixture whose numbers are not finite, for one whose box has no extent on any of its
+/// three axes (a degenerate prism is not a solid), and for one whose box is too large for the
+/// arithmetic to stay finite.
 pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
     let _ = model;
     if !finite_fixture(f) {
         return None;
     }
-    // A zero or negative extent makes a degenerate prism, not a solid.
-    if f.width <= cadcraft_geom::EPS || f.height <= cadcraft_geom::EPS {
+    // A zero or negative extent on any axis makes a degenerate prism, not a solid, and a box of
+    // one axis reversed would build its solid outside the fixture's own box.
+    if f.width <= cadcraft_geom::EPS || f.depth <= cadcraft_geom::EPS || f.height <= cadcraft_geom::EPS {
         return None;
     }
     let material = match f.kind {
@@ -918,6 +919,104 @@ mod tests {
         let mut too_few_segments = Mesh::new("fixture-test", ArchId(13));
         push_cylinder(&mut too_few_segments, Vec3::new(0.0, 0.0, 0.0), 1.0, 0.1, 2);
         assert!(too_few_segments.positions.is_empty(), "fewer than three segments emitted vertices");
+    }
+
+    /// Whether the plan point `p` lies inside any triangle of `m`. A probe straight down the
+    /// column at `p` strikes the solid exactly when this is true, since the probe reads the mesh.
+    fn plan_covers(m: &Mesh, p: [f64; 2]) -> bool {
+        let at = |i: u32| (m.positions[i as usize][0] as f64, m.positions[i as usize][1] as f64);
+        m.indices.chunks_exact(3).any(|t| {
+            let (a, b, c) = (at(t[0]), at(t[1]), at(t[2]));
+            let det = (b.0 - a.0) * (c.1 - a.1) - (c.0 - a.0) * (b.1 - a.1);
+            if det.abs() <= 1e-15 {
+                return false;
+            }
+            let w0 = ((b.0 - p[0]) * (c.1 - p[1]) - (c.0 - p[0]) * (b.1 - p[1])) / det;
+            let w1 = ((c.0 - p[0]) * (a.1 - p[1]) - (a.0 - p[0]) * (c.1 - p[1])) / det;
+            let w2 = 1.0 - w0 - w1;
+            w0 >= -1.0e-9 && w1 >= -1.0e-9 && w2 >= -1.0e-9
+        })
+    }
+
+    /// The spec pins the upright tank as round: a probe down the box's corner column must find
+    /// nothing and one down its axis the fixture, and the probe reads the mesh, so the corner lies
+    /// outside every triangle and the axis inside one.
+    #[test]
+    fn the_water_heaters_corner_column_finds_nothing_and_its_axis_finds_the_tank() {
+        let model = ArchModel::default();
+        for (w, d, h) in [(0.60f64, 0.60, 1.50), (0.60, 0.15, 1.80), (1.20, 1.20, 0.20)] {
+            let f = make_fixture(FixtureKind::WaterHeater, w, d, h, 0.0);
+            let Some(m) = mesh(&model, &f) else {
+                assert!(false, "water heater at {w} x {d} x {h} built nothing");
+                continue;
+            };
+            for corner in [[w / 2.0, d / 2.0], [-w / 2.0, d / 2.0], [-w / 2.0, -d / 2.0], [w / 2.0, -d / 2.0]] {
+                assert!(!plan_covers(&m, corner), "water heater at {w} x {d} x {h}: the corner column {corner:?} strikes the solid");
+            }
+            assert!(plan_covers(&m, [0.0, 0.0]), "water heater at {w} x {d} x {h}: the axis misses its own tank");
+        }
+    }
+
+    /// Every mesh is well-formed: positions, normals and uvs move in step, every index names a
+    /// vertex that exists, the index buffer is whole triangles, and no number reaches a mesh
+    /// non-finite.
+    #[test]
+    fn every_mesh_is_well_formed() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            for (w, d, h) in [(0.60f64, 0.45, 1.50), (0.03, 0.02, 0.015), (1.20, 1.20, 0.20)] {
+                let f = make_fixture(kind, w, d, h, 0.0);
+                let Some(m) = mesh(&model, &f) else {
+                    assert!(false, "{kind:?} at {w} x {d} x {h} built nothing");
+                    continue;
+                };
+                assert!(m.positions.len() >= 3, "{kind:?} at {w} x {d} x {h}");
+                assert_eq!(m.normals.len(), m.positions.len(), "{kind:?} at {w} x {d} x {h}");
+                assert_eq!(m.uvs.len(), m.positions.len(), "{kind:?} at {w} x {d} x {h}");
+                assert_eq!(m.indices.len() % 3, 0, "{kind:?} at {w} x {d} x {h}");
+                assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()), "{kind:?} at {w} x {d} x {h} names a vertex that is not there");
+                for n in &m.normals {
+                    assert!(n[0].is_finite() && n[1].is_finite() && n[2].is_finite(), "{kind:?} at {w} x {d} x {h}");
+                }
+                for uv in &m.uvs {
+                    assert!(uv[0].is_finite() && uv[1].is_finite(), "{kind:?} at {w} x {d} x {h}");
+                }
+            }
+        }
+    }
+
+    /// A number that is finite as `f64` but past the range of a vertex coordinate must never
+    /// become infinity in a mesh: the fixture is refused whole.
+    #[test]
+    fn numbers_past_the_coordinate_range_never_reach_a_mesh() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            for big in [1.0e39f64, f64::MAX] {
+                let f = make_fixture(kind, big, big, big, 0.0);
+                assert!(mesh(&model, &f).is_none(), "{kind:?} at {big} overflowed into a mesh");
+            }
+        }
+    }
+
+    /// The refusal boundary covers the depth as well as the width and the height: a box with no
+    /// depth is a flat sheet and a box of one axis reversed builds its solid outside the fixture's
+    /// own box, so neither is drawn.
+    #[test]
+    fn a_depth_with_no_extent_is_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            for d in [0.0f64, -0.5, -cadcraft_geom::EPS, cadcraft_geom::EPS] {
+                let f = make_fixture(kind, 0.6, d, 1.5, 0.0);
+                assert!(mesh(&model, &f).is_none(), "{kind:?} at depth {d} is not a solid");
+            }
+            let thin = make_fixture(kind, 0.6, cadcraft_geom::EPS * 2.0, 1.5, 0.0);
+            if let Some(m) = mesh(&model, &thin) {
+                let (min, max) = bounds(&m);
+                let tol = 1.0e-6;
+                assert!(max[0] - min[0] <= 0.6 + tol && max[2] - min[2] <= 1.5 + tol, "{kind:?} left its box");
+                assert!(min[1] >= -tol && max[1] <= tol, "{kind:?} at a depth of EPS * 2");
+            }
+        }
     }
 
     /// The fan prism emits the same vertex and index counts as a prism path: two cap rings and
