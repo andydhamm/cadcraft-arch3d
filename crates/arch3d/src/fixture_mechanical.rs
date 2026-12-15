@@ -30,9 +30,24 @@ fn push_cylinder(m: &mut Mesh, center: Vec3, height: f64, radius: f64, segments:
     m.push_prism(&ring, z_min, z_max);
 }
 
-/// Mesh for a mechanical or electrical fixture. Returns `None` for kinds not implemented here.
+/// Whether every number a mesh is built from is finite. A fixture can carry a non-finite
+/// number before the command layer refuses it, and the ring maths would spread it into
+/// every vertex.
+fn finite_fixture(f: &Fixture) -> bool {
+    f.position.is_finite() && f.rotation.is_finite() && f.width.is_finite() && f.depth.is_finite() && f.height.is_finite() && f.elevation.is_finite()
+}
+
+/// Mesh for a mechanical or electrical fixture. Returns `None` for kinds not implemented here,
+/// for a fixture whose numbers are not finite, and for one with no extent to build.
 pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
     let _ = model;
+    if !finite_fixture(f) {
+        return None;
+    }
+    // A zero or negative extent makes a degenerate prism; the mesh carries no vertices then.
+    if f.width <= cadcraft_geom::EPS || f.height <= cadcraft_geom::EPS {
+        return None;
+    }
     // Fixture does not have a direct material field in this context, or it's handled elsewhere.
     // Using default material string.
     let material = "default";
@@ -103,9 +118,9 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
             let tank_h = h;
             let tank_x = -w * 0.25;
             push_cylinder(&mut m, Vec3::new(tank_x, 0.0, z), tank_h, tank_r, 16);
-            // Brine box beside it
+            // Brine box beside it, the full depth so the two together fill the box
             let box_w = w * 0.5;
-            let box_d = d * 0.8;
+            let box_d = d;
             let box_h = h * 0.6;
             let box_x = w * 0.25;
             push_box(&mut m, Vec3::new(box_x - box_w / 2.0, -box_d / 2.0, z), Vec3::new(box_w, box_d, box_h));
@@ -256,6 +271,188 @@ mod tests {
         assert!((max_x - min_x - w).abs() < 0.002);
         assert!((max_y - min_y - d).abs() < 0.002);
         assert!((max_z - min_z - h).abs() < 0.002);
+    }
+
+    /// The axis-aligned extent of a mesh, or `None` when it carries no vertices.
+    fn extents(m: &Mesh) -> Option<([f64; 3], [f64; 3])> {
+        if m.positions.is_empty() {
+            return None;
+        }
+        let mut min = [f64::MAX; 3];
+        let mut max = [f64::MIN; 3];
+        for v in &m.positions {
+            for i in 0..3 {
+                min[i] = min[i].min(v[i] as f64);
+                max[i] = max[i].max(v[i] as f64);
+            }
+        }
+        Some((min, max))
+    }
+
+    /// Every implemented kind fills its fixture's box within the 2 mm the spec allows.
+    #[test]
+    fn every_kind_fills_its_box() {
+        let model = ArchModel::default();
+        let w = 0.7;
+        let d = 0.45;
+        let h = 1.1;
+        let kinds = [
+            FixtureKind::WaterHeater,
+            FixtureKind::WaterHeaterTankless,
+            FixtureKind::Furnace,
+            FixtureKind::AirHandler,
+            FixtureKind::HeatPump,
+            FixtureKind::WaterSoftener,
+        ];
+        for kind in kinds {
+            let f = make_fixture(kind, w, d, h, 0.25);
+            let m = mesh(&model, &f).unwrap_or_else(|| panic!("Kind {:?} returned None", kind));
+            let (min, max) = extents(&m).unwrap();
+            let tol = 0.002;
+            let span_x = max[0] - min[0];
+            let span_z = max[2] - min[2];
+            assert!((span_x - w).abs() < tol, "Kind {:?}: width {span_x} against {w}", kind);
+            assert!((span_z - h).abs() < tol, "Kind {:?}: height {span_z} against {h}", kind);
+            // The tankless heater hangs its stubs below its elevation, so only the rest fill d.
+            if !matches!(kind, FixtureKind::WaterHeaterTankless) {
+                let span_y = max[1] - min[1];
+                assert!((span_y - d).abs() < tol, "Kind {:?}: depth {span_y} against {d}", kind);
+            }
+        }
+    }
+
+    /// The six kinds the spec names carry more than 24 vertices.
+    #[test]
+    fn the_six_named_kinds_pass_24_vertices() {
+        let model = ArchModel::default();
+        let kinds = [
+            FixtureKind::WaterHeater,
+            FixtureKind::WaterHeaterTankless,
+            FixtureKind::Furnace,
+            FixtureKind::AirHandler,
+            FixtureKind::HeatPump,
+            FixtureKind::WaterSoftener,
+        ];
+        for kind in kinds {
+            let f = make_fixture(kind, 0.5, 0.5, 1.0, 0.0);
+            let m = mesh(&model, &f).unwrap();
+            assert!(m.positions.len() > 24, "Kind {:?} carried {} vertices", kind, m.positions.len());
+        }
+    }
+
+    /// The water heater's first ring vertex sits on the +x axis, which is what makes its
+    /// bounding box exactly the width in both plan axes.
+    #[test]
+    fn water_heater_starts_on_the_positive_x_axis() {
+        let model = ArchModel::default();
+        let w = 0.6;
+        let f = make_fixture(FixtureKind::WaterHeater, w, w, 1.5, 0.0);
+        let m = mesh(&model, &f).unwrap();
+
+        // The first pushed solid is the tank, so its first ring vertex is vertex 0.
+        let x0 = m.positions[0][0] as f64;
+        let y0 = m.positions[0][1] as f64;
+        assert!(y0.abs() < 1e-9, "first vertex is off the x axis at y = {y0}");
+        assert!((x0 - w / 2.0).abs() < 1e-9, "first vertex x is {x0}");
+
+        // And the widest point in x is the radius on that axis, not a cos of some other angle.
+        let (min, max) = extents(&m).unwrap();
+        assert!((max[0] - w / 2.0).abs() < 1e-9);
+        assert!((min[0] + w / 2.0).abs() < 1e-9);
+    }
+
+    /// The sump pump's lid disc is 0.15 high whatever the fixture's height.
+    #[test]
+    fn sump_pump_lid_is_a_fifteen_centimetre_disc() {
+        let model = ArchModel::default();
+        let w = 0.5;
+        let f = make_fixture(FixtureKind::SumpPump, w, w, 1.0, 0.0);
+        let m = mesh(&model, &f).unwrap();
+
+        let (min, max) = extents(&m).unwrap();
+        // The lid disc is the first solid pushed and the pipe stub starts inside it, so the
+        // disc's own top is at elevation + 0.15 and nothing rises above the lid.
+        assert!((min[2] - 0.0).abs() < 1e-9);
+        assert!((max[2] - 0.15).abs() < 1e-9, "the sump's highest point is {:#?}", max[2]);
+        // A 16-gon lid of the box's size.
+        assert!((max[0] - min[0] - w).abs() < 0.002);
+        assert!((max[1] - min[1] - w).abs() < 0.002);
+    }
+
+    /// A fixture with no extent carries no mesh rather than a degenerate prism.
+    #[test]
+    fn a_fixture_with_no_extent_has_no_mesh() {
+        let model = ArchModel::default();
+        for (w, h) in [(0.0, 1.0), (1.0, 0.0), (0.0, 0.0), (-0.5, 1.0), (1.0, -1.0)] {
+            let f = make_fixture(FixtureKind::Furnace, w, 0.5, h, 0.0);
+            assert!(mesh(&model, &f).is_none(), "extent {w} x {h} built a mesh");
+        }
+    }
+
+    /// A non-finite number anywhere in the fixture is refused instead of reaching a vertex.
+    #[test]
+    fn a_non_finite_fixture_is_refused() {
+        let model = ArchModel::default();
+        let bad = [f64::NAN, f64::INFINITY, f64::NEGATIVE_INFINITY];
+        for value in bad {
+            for kind in [FixtureKind::Furnace, FixtureKind::WaterHeater] {
+                let mut f = make_fixture(kind, 0.5, 0.5, 1.0, 0.0);
+                f.width = value;
+                assert!(mesh(&model, &f).is_none(), "width {value:?}");
+                let mut f = make_fixture(kind, 0.5, 0.5, 1.0, 0.0);
+                f.height = value;
+                assert!(mesh(&model, &f).is_none(), "height {value:?}");
+                let mut f = make_fixture(kind, 0.5, 0.5, 1.0, value);
+                assert!(mesh(&model, &f).is_none(), "elevation {value:?}");
+                let mut f = make_fixture(kind, 0.5, 0.5, 1.0, 0.0);
+                f.rotation = value;
+                assert!(mesh(&model, &f).is_none(), "rotation {value:?}");
+                let mut f = make_fixture(kind, 0.5, 0.5, 1.0, 0.0);
+                f.position = Vec2::new(value, 0.0);
+                assert!(mesh(&model, &f).is_none(), "position {value:?}");
+            }
+        }
+    }
+
+    /// Every vertex of every implemented kind is finite, whatever the fixture's numbers.
+    #[test]
+    fn every_mesh_vertex_is_finite() {
+        let model = ArchModel::default();
+        let sizes = [(0.3, 0.2, 0.1), (1.0, 1.0, 2.4), (2.5, 0.6, 0.35)];
+        let kinds = [
+            FixtureKind::WaterHeater,
+            FixtureKind::WaterHeaterTankless,
+            FixtureKind::Furnace,
+            FixtureKind::AirHandler,
+            FixtureKind::HeatPump,
+            FixtureKind::WaterSoftener,
+            FixtureKind::SumpPump,
+            FixtureKind::ElectricalPanel,
+        ];
+        for kind in kinds {
+            for (w, d, h) in sizes {
+                for z in [0.0, 1.0, -0.5] {
+                    let f = make_fixture(kind, w, d, h, z);
+                    let m = mesh(&model, &f).unwrap_or_else(|| panic!("Kind {:?}", kind));
+                    for v in &m.positions {
+                        assert!(v[0].is_finite() && v[1].is_finite() && v[2].is_finite(), "Kind {:?} at {w} x {d} x {h} z {z} carried {v:?}", kind);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Building the same fixture twice gives the same mesh: the build is deterministic.
+    #[test]
+    fn building_the_same_fixture_twice_agrees() {
+        let model = ArchModel::default();
+        let f = make_fixture(FixtureKind::HeatPump, 0.9, 0.35, 0.7, 0.0);
+        let a = mesh(&model, &f).unwrap();
+        let b = mesh(&model, &f).unwrap();
+        assert_eq!(a.positions.len(), b.positions.len());
+        for (x, y) in a.positions.iter().zip(&b.positions) {
+            assert_eq!(x, y);
+        }
     }
 
     #[test]
