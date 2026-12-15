@@ -1252,7 +1252,7 @@ mod tests {
         let want = cadcraft_arch3d::paint::default_colour("backsplash");
         let d = material_draw(&bare, &SceneLayers::of(&bare), "backsplash-bs0");
         for i in 0..3 {
-            assert!((d.albedo[i] - want[i]).abs() < 1e-6, "{}", d.albedo);
+            assert!((d.albedo[i] - want[i]).abs() < 1e-6, "channel {i}: {:?} is not arch3d's default {:?}", d.albedo, want);
         }
         assert_eq!((d.metallic, d.roughness, d.alpha, d.layer, d.tile), (0.0, 0.5, 1.0, 0, [1.0, 1.0]));
     }
