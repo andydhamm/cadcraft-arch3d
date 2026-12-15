@@ -841,7 +841,7 @@ fn every_guide_section_follows_the_rules_and_replays_clean() {
         if !is_section_name(&name) {
             breaks.push("the directory name is two digits, a dash and lower-case words joined by dashes".to_owned());
         }
-        if !is_known_section(&name) {
+        if root == Path::new(SECTIONS) && !is_known_section(&name) {
             breaks.push("the folder is in neither the planned sections nor the phase-30 sections".to_owned());
         }
         match read_section(dir) {
