@@ -24,6 +24,7 @@
     {"expect": {"at": "/reply/decks/0/joists", "minLen": 5}},
     {"expect": {"at": "/reply/decks/0/beams", "minLen": 1}},
     {"expect": {"at": "/reply/decks/0/posts", "minLen": 2}},
+    {"expect": {"at": "/reply/decks/0/area", "min": 11.0}},
     {"scroll": "Tool Sets", "to": "Camera", "say": "Scroll the tool set down to the Views and Sheets group so the Camera tool is in reach."},
     {"label": "Camera", "in": "Tool Sets", "say": "In the Views and Sheets group, click **Camera** to place a saved camera below the deck looking up at the joists."},
     {"label": "Name", "say": "Click **Name** in the command line so the saved camera can be called **under**."},
@@ -50,6 +51,7 @@
     {"run": "arch.inspect", "params": {"foundations": true}},
     {"expect": {"at": "/reply/foundations", "len": 1}},
     {"expect": {"at": "/reply/foundations/0/type", "equals": "stem"}},
+    {"expect": {"at": "/reply/foundations/0/walls", "len": 4}},
     {"label": "Floor overview", "say": "Click **Floor overview** so the house is drawn with the foundation visible under the walls and the deck framing stays easy to read in 3D."},
     {"see": "fd0"},
     {"shot": "foundation", "caption": "The foundation under the walls is visible in the 3D view, while the deck-framed joists stay separate from the structure below."}
