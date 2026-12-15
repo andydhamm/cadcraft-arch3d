@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-15 20:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-15 20:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 41 of 43 segments merged · 12 of 13 acceptance checks**
 
@@ -39,17 +39,17 @@ Updated 2026-12-15 20:15 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 12 / 13 | 62.8 h so far · expected done Dec 15 23:56–Dec 16 23:05 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 55.9 h so far · expected done Dec 16 01:39–Dec 16 20:09 UTC |
+| 29 | Every picture shows its subject | building | 12 / 13 | 63.1 h so far · expected done Dec 16 00:11–Dec 16 23:20 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 56.1 h so far · expected done Dec 16 01:54–Dec 16 20:24 UTC |
 
 ## Phase 29 segments
 
-41 merged, 1 merging, 1 gate
+41 merged, 2 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-8a193eabb` | merge upstream upstream/main up to 8a193eabb (15 commits) | merging | mai-flash |
-| `p29-fix-railing-refusal-said` | The Railing tool says why it refuses a path | gate | claude-sonnet-d |
+| `p29-fix-railing-refusal-said` | The Railing tool says why it refuses a path | merging | claude-sonnet-d |
 
 ## Recent merges
 
@@ -76,16 +76,16 @@ Updated 2026-12-15 20:15 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| bonsai-ws5 | bonsai2-27b | agent | 371 |
+| bonsai-ws5 | bonsai2-27b | agent | 372 |
 | claude-sonnet-a | sonnet | idle | 274 |
-| claude-sonnet-b | sonnet | gate | 287 |
+| claude-sonnet-b | sonnet | idle | 288 |
 | claude-sonnet-c | sonnet | idle | 190 |
-| claude-sonnet-d | sonnet | gate | 220 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1934 |
+| claude-sonnet-d | sonnet | idle | 221 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1935 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 188 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 219 |
-| qwen4-ws1 | qwen4 | gate | 185 |
+| qwen4-ws1 | qwen4 | gate | 187 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1616 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1039 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1039 |
