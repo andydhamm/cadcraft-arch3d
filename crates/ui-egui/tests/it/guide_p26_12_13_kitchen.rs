@@ -1849,3 +1849,130 @@ fn expect_interval_refuses_bounds_that_are_not_finite_numbers() {
     assert_eq!(expect_interval(&[huge], 0, "/reply/x"), Some((-f64::MAX, f64::MAX)), "a huge finite pair still gives an interval");
     assert_eq!(expect_interval(&[], 7, "/reply/x"), None, "a `from` past the end reads no steps");
 }
+
+/// Both sections declare the metric house whose inner wall faces the bounds and clicks assume.
+#[test]
+fn sections_13_and_14_declare_the_metric_house() {
+    for path in [SECTION_13, SECTION_14] {
+        let section = read_section(path);
+        assert_eq!(section.get("measurement").and_then(Value::as_str), Some("metric"), "section {path} must declare the metric house");
+    }
+}
+
+/// Section 13 sets the 3D view before it asks for fixture kinds, so each later picture can show the
+/// object it proves instead of a closed exterior.
+#[test]
+fn section_13_sets_the_overview_before_it_asks_for_fixture_kinds() {
+    let steps = section_steps(SECTION_13);
+
+    let overview = keyword_index(&steps, "Floor overview").expect("section 13 must select Floor overview");
+    let fixture = keyword_index(&steps, "Fixture").expect("section 13 must select the Fixture tool");
+    let sink = keyword_index(&steps, "Sink").expect("section 13 must choose Sink");
+    let first_shot = shot_index(&steps).expect("section 13 must take a shot");
+
+    assert!(overview < fixture, "section 13: Floor overview must be set before the Fixture tool is clicked");
+    assert!(fixture < sink, "section 13: the Fixture tool must be selected before Sink is chosen");
+    assert!(overview < first_shot, "section 13: Floor overview must be set before the first shot");
+    assert!(fixture < first_shot, "section 13: the Fixture tool must be selected before the first shot");
+}
+
+/// Each fixture is read after the click that places it and before the next kind is chosen, so a
+/// bound cannot accidentally judge the previous object or a still-unplaced object.
+#[test]
+fn section_13_reads_each_fixture_after_its_click_and_before_the_next_kind() {
+    let steps = section_steps(SECTION_13);
+    let kinds = [
+        ("Sink", (10.0, 12.5), "/reply/fixtures/0/at/1"),
+        ("Toilet", (8.5, 11.0), "/reply/fixtures/1/at/0"),
+        ("Range", (12.0, 12.5), "/reply/fixtures/2/at/1"),
+    ];
+
+    for (index, (kind, point, at)) in kinds.iter().enumerate() {
+        let chosen = keyword_index(&steps, kind).unwrap_or_else(|| panic!("section 13 must choose {kind}"));
+        let click = plan_index(&steps, point.0, point.1).unwrap_or_else(|| panic!("section 13 must click for {kind}"));
+        assert!(chosen < click, "section 13: {kind} must be chosen before its placement click");
+
+        let next = if index + 1 < kinds.len() {
+            let (next_kind, _, _) = kinds[index + 1];
+            keyword_index(&steps, next_kind).unwrap_or_else(|| panic!("section 13 must choose {next_kind}"))
+        } else {
+            steps.len()
+        };
+        assert!(click < next, "section 13: {kind} must be placed before {next_kind:?} is chosen");
+
+        let inspected = steps[click + 1..next].iter().position(|step| {
+            step.get("run").and_then(Value::as_str) == Some("arch.inspect")
+                && step.get("params").and_then(|p| p.get("fixtures")).and_then(Value::as_bool) == Some(true)
+        });
+        let inspected = inspected.unwrap_or_else(|| panic!("section 13 must inspect fixtures after placing {kind}"));
+        let inspected = click + 1 + inspected;
+
+        assert!(
+            steps[inspected + 1..next].iter().any(|step| {
+                let expect = step.get("expect");
+                expect.and_then(|e| e.get("at")).and_then(Value::as_str) == Some(at)
+                    && (expect.and_then(|e| e.get("min")).and_then(Value::as_f64).is_some()
+                        || expect.and_then(|e| e.get("max")).and_then(Value::as_f64).is_some())
+            }),
+            "section 13 must bound {kind} after inspecting fixtures and before the next kind",
+        );
+    }
+}
+
+/// Every furniture picture is directly preceded by a see of the object it shows; the two rotation
+/// pictures additionally use the plan form, because the turn is proved in the plan.
+#[test]
+fn section_14_proves_each_furniture_picture_with_the_object_it_shows() {
+    let steps = section_steps(SECTION_14);
+    let shots = [
+        ("bed-placed", "f0"),
+        ("bed-and-chair", "f1"),
+        ("chair-moved", "f1"),
+        ("chair-before-rotation", "f1"),
+        ("chair-rotated", "f1"),
+        ("chair-against-wall", "f1"),
+    ];
+
+    for (name, target) in shots {
+        let shot = shot_named(&steps, name).unwrap_or_else(|| panic!("section 14 must have the {name} shot"));
+        assert!(shot > 0, "section 14: the {name} shot must not be the first step");
+
+        let previous = &steps[shot - 1];
+        assert_eq!(previous.get("see").and_then(Value::as_str), Some(target), "section 14: the step directly before {name} must see {target}");
+        if matches!(name, "chair-before-rotation" | "chair-rotated") {
+            assert_eq!(previous.get("in").and_then(Value::as_str), Some("plan"), "section 14: the see before {name} must be a plan see");
+        }
+    }
+}
+
+/// Numeric bounds in both sections must be finite and ordered. A NaN or infinity cannot appear in
+/// JSON, but a hostile file could carry a huge value or a min above its max; such a bound would
+/// make a replay look satisfied while proving nothing.
+#[test]
+fn numeric_expect_bounds_in_sections_13_and_14_are_finite_and_ordered() {
+    for path in [SECTION_13, SECTION_14] {
+        let steps = section_steps(path);
+        let mut bounded = 0usize;
+
+        for (i, step) in steps.iter().enumerate() {
+            let Some(expect) = step.get("expect") else { continue };
+            let Some(at) = expect.get("at").and_then(Value::as_str) else { continue };
+            let low = expect.get("min").and_then(Value::as_f64);
+            let high = expect.get("max").and_then(Value::as_f64);
+
+            if let Some(v) = low {
+                bounded += 1;
+                assert!(v.is_finite(), "step {i} in {path}: the min bound {v} on {at} is not finite");
+            }
+            if let Some(v) = high {
+                bounded += 1;
+                assert!(v.is_finite(), "step {i} in {path}: the max bound {v} on {at} is not finite");
+            }
+            if let (Some(lo), Some(hi)) = (low, high) {
+                assert!(lo <= hi, "step {i} in {path}: the bound on {at} puts min {lo} above max {hi}");
+            }
+        }
+
+        assert!(bounded >= 3, "section {path} must carry numeric bounds to check, found {bounded}");
+    }
+}

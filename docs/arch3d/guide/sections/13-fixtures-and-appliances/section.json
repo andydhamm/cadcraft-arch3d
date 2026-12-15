@@ -3,6 +3,7 @@
   "summary": "Place a sink, a toilet and a range in an 8 m square house using the Fixture tool, choosing each kind at the command line and placing them in the plan.",
   "reference": "Chief Architect X18 Reference Manual: Library; Cabinets (CHIEF-REFERENCE.md sections 6.1, 6.2 and 7.2)",
   "start": "An 8 m square house with four exterior walls.",
+  "measurement": "metric",
   "rules": 29,
   "steps": [
     {"run": "home.new", "setup": true},
