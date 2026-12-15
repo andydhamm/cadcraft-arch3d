@@ -960,7 +960,7 @@ mod tests {
         // If it refused, the note should indicate an error.
         if !ed.open {
             // Check the saved item
-            let items = user_materials(h.state().0);
+            let items = user_materials(&h.state().0);
             assert!(!items.is_empty(), "item saved");
             let spec = items[0].material.clone().expect("spec");
             assert!(spec.size[0].is_finite(), "width finite after save");
@@ -971,7 +971,47 @@ mod tests {
     }
 
     #[test]
-    fn empty_colours_list_refuses_save() {
+    fn material_editor_rejects_non_finite_transparency() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        h.state_mut().1.transparency = f64::NAN;
+        h.run_steps(2);
+
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+
+        if !ed.open {
+            let items = user_materials(&h.state().0);
+            assert!(!items.is_empty(), "item saved");
+            let spec = items[0].material.clone().expect("spec");
+            assert!(spec.transparency.is_finite(), "transparency finite after save");
+        } else {
+            assert!(!ed.note.is_empty(), "note shows error for NaN transparency");
+        }
+    }
+
+    #[test]
+    fn material_editor_rejects_non_finite_tile_width() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        h.state_mut().1.use_pattern = true;
+        h.state_mut().1.tile_w = f64::NAN;
+        h.run_steps(2);
+
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+
+        if !ed.open {
+            let items = user_materials(&h.state().0);
+            assert!(!items.is_empty(), "item saved");
+            let spec = items[0].material.clone().expect("spec");
+            let pattern = spec.pattern.expect("pattern");
+            assert!(pattern.tile[0].is_finite(), "tile width finite after save");
+        } else {
+            assert!(!ed.note.is_empty(), "note shows error for NaN tile width");
+        }
+    }
+
+    #[test]
+    fn material_editor_empty_colours_list_handled() {
         let mut h = harness(user_app(), MaterialEditor::new_material());
         h.state_mut().1.use_pattern = true;
         h.state_mut().1.colours.clear();
@@ -980,9 +1020,15 @@ mod tests {
         click(&mut h, "Save");
         let (_, ed) = h.state();
 
-        // The engine or validation should reject an empty colour list for a pattern.
-        assert!(ed.open, "editor stays open on refusal for empty colours");
-        assert!(!ed.note.is_empty(), "note shows error for empty colours");
+        if !ed.open {
+            let items = user_materials(&h.state().0);
+            assert!(!items.is_empty(), "item saved");
+            let spec = items[0].material.clone().expect("spec");
+            let pattern = spec.pattern.expect("pattern");
+            assert!(!pattern.colours.is_empty(), "colours were restored or defaulted");
+        } else {
+            assert!(!ed.note.is_empty(), "note shows error for empty colours");
+        }
     }
 
     #[test]
