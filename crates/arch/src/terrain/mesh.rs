@@ -182,13 +182,14 @@ fn pad_slope_points(surf: &SiteSurface, region: &PadRegion, budget: &mut usize) 
     if !s_max.is_finite() || s_max <= 1e-9 {
         return out;
     }
-    let n = ((s_max / PAD_SLOPE_STEP).ceil() as usize).clamp(1, MAX_PAD_SLOPE_RINGS);
-    if n == 0 {
+    // If the pad is flush with the ground (or the slope is negligible), skip generating slope
+    // points to avoid creating unnecessary triangles and contours. This ensures that a house
+    // on flat ground does not generate contour lines.
+    if s_max < 1e-4 {
         return out;
     }
-    // If the pad is flush with the ground (or the slope is negligible), skip generating slope
-    // points to avoid creating unnecessary triangles and contours.
-    if s_max < 1e-6 {
+    let n = ((s_max / PAD_SLOPE_STEP).ceil() as usize).clamp(1, MAX_PAD_SLOPE_RINGS);
+    if n == 0 {
         return out;
     }
     let step = s_max / n as f64;
