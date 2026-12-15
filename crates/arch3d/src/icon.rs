@@ -268,8 +268,7 @@ fn side(size: u32) -> Option<usize> {
 
 /// A `size` x `size` image of `rgba`.
 fn square(size: u32, rgba: Vec<u8>) -> ImageRgba {
-    let header = ImageRgba { width: size, height: size, ..Default::default() };
-    ImageRgba { rgba, ..header }
+    ImageRgba { width: size, height: size, rgba, ..Default::default() }
 }
 
 fn widen(c: [f32; 3]) -> [f64; 3] {
@@ -742,8 +741,7 @@ mod tests {
     }
 
     fn raw(w: u32, h: u32, rgba: Vec<u8>) -> ImageRgba {
-        let header = ImageRgba { width: w, height: h, ..Default::default() };
-        ImageRgba { rgba, ..header }
+        ImageRgba { width: w, height: h, rgba, ..Default::default() }
     }
 
     fn image(w: u32, h: u32, px: impl Fn(u32, u32) -> [u8; 4]) -> ImageRgba {
@@ -1208,5 +1206,131 @@ mod tests {
             assert!(dot(n, [a[0] + b[0] + c[0], a[1] + b[1] + c[1], a[2] + b[2] + c[2]]) > 0.0);
         }
         assert_eq!((s.uvs[0], s.uvs[48], s.uvs[49 * 25 - 1]), ([0.0, 0.0], [1.0, 0.0], [1.0, 1.0]));
+    }
+
+    #[test]
+    fn disc_overlap_handles_invalid_images() {
+        // An invalid image (width or height 0) should return 0.0, not panic.
+        let invalid = ImageRgba { width: 0, height: 0, rgba: vec![], ..Default::default() };
+        assert_eq!(disc_overlap(&invalid), 0.0);
+        let invalid_w = ImageRgba { width: 0, height: 10, rgba: vec![0; 40], ..Default::default() };
+        assert_eq!(disc_overlap(&invalid_w), 0.0);
+        let invalid_h = ImageRgba { width: 10, height: 0, rgba: vec![0; 40], ..Default::default() };
+        assert_eq!(disc_overlap(&invalid_h), 0.0);
+    }
+
+    #[test]
+    fn disc_overlap_is_zero_for_transparent_images() {
+        // A fully transparent image has no opaque pixels, so overlap is 0.
+        let transparent = image(10, 10, |_, _| [0, 0, 0, 0]);
+        assert_eq!(disc_overlap(&transparent), 0.0);
+    }
+
+    #[test]
+    fn render_material_handles_non_finite_colour() {
+        // Non-finite colours should not panic; they should result in a valid image (likely black or clamped).
+        let view = IconView::default();
+        let nan_colour = [f32::NAN, 0.5, 0.5];
+        let img_nan = render_material(None, nan_colour, &view);
+        assert_eq!(img_nan.width, 128);
+        assert_eq!(img_nan.height, 128);
+
+        let inf_colour = [f32::INFINITY, 0.5, 0.5];
+        let img_inf = render_material(None, inf_colour, &view);
+        assert_eq!(img_inf.width, 128);
+        assert_eq!(img_inf.height, 128);
+    }
+
+    #[test]
+    fn disc_overlap_is_one_for_a_perfect_disc() {
+        // A solid disc image should have an overlap of 1.0 with its own disc definition.
+        // We construct a 128x128 image where pixels inside radius 0.45*128 = 57.6 are opaque.
+        let size = 128;
+        let r = 0.45 * size as f64;
+        let mut rgba = vec![0; size * size * 4];
+        for y in 0..size {
+            for x in 0..size {
+                let dx = x as f64 + 0.5 - (size as f64 / 2.0);
+                let dy = y as f64 + 0.5 - (size as f64 / 2.0);
+                if dx * dx + dy * dy <= r * r {
+                    let i = (y * size + x) * 4;
+                    rgba[i] = 255;
+                    rgba[i + 1] = 255;
+                    rgba[i + 2] = 255;
+                    rgba[i + 3] = 255;
+                }
+            }
+        }
+        let img = ImageRgba { width: size as u32, height: size as u32, rgba, ..Default::default() };
+        let overlap = disc_overlap(&img);
+        assert!((overlap - 1.0).abs() < 1e-6, "overlap {overlap}");
+    }
+
+    #[test]
+    fn disc_overlap_is_zero_for_empty_image() {
+        let img = ImageRgba { width: 128, height: 128, rgba: vec![0; 128 * 128 * 4], ..Default::default() };
+        assert_eq!(disc_overlap(&img), 0.0);
+    }
+
+    #[test]
+    fn render_material_with_invalid_texture_falls_back_to_colour() {
+        // An invalid texture (width 0) should not cause a panic or empty image, but draw the sphere in colour.
+        let view = IconView::default();
+        let invalid_tex = ImageRgba { width: 0, height: 0, rgba: vec![], ..Default::default() };
+        let img = render_material(Some(&invalid_tex), [1.0, 0.0, 0.0], &view);
+        assert_eq!(img.width, 128);
+        assert_eq!(img.height, 128);
+        // Should have some opaque pixels (the sphere and tile)
+        assert!(opaque(&img).len() > 0);
+    }
+
+    #[test]
+    fn render_material_tile_is_visible() {
+        // The tile should be visible around the sphere.
+        let view = IconView::default();
+        let img = render_material(None, [1.0, 1.0, 1.0], &view);
+
+        // The combined object (sphere + tile) has a larger bounding sphere than the sphere alone,
+        // so the camera zooms out. We verify the tile is present by checking for opaque pixels
+        // in the lower-left area, which should correspond to the tile's front-left corner.
+        let (x0, y0, x1, y1) = extent(&img);
+
+        // The center of the image
+        let cx = (x0 + x1) / 2;
+        let cy = (y0 + y1) / 2;
+
+        // Check that the center is opaque (sphere)
+        let p_center = pixel(&img, cx, cy);
+        assert!(p_center[3] > 127, "Center at ({}, {}) should be opaque (sphere), got {:?}", cx, cy, p_center);
+
+        // Check for opaque pixels in the lower-left quadrant, away from the center.
+        // The tile is 1.3x1.3, sphere is 1.0 diameter. The tile extends further.
+        // We look for opaque pixels at a distance from the center that is greater than the sphere's radius.
+        let mut found_tile_pixel = false;
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let dx = x as f64 - cx as f64;
+                let dy = y as f64 - cy as f64;
+                let dist = (dx * dx + dy * dy).sqrt();
+
+                // The sphere's projected radius is roughly half the width of the sphere.
+                // The tile is wider. We check for opaque pixels outside the sphere's likely radius.
+                // A conservative estimate: if the image is ~100px wide for the object,
+                // the sphere is ~80px wide (radius 40). The tile is ~100px wide (radius 50).
+                // We check pixels with distance > 45 from center.
+                if dist > 45.0 && dist < 60.0 {
+                    let p = pixel(&img, x, y);
+                    if p[3] > 127 {
+                        found_tile_pixel = true;
+                        break;
+                    }
+                }
+            }
+            if found_tile_pixel {
+                break;
+            }
+        }
+
+        assert!(found_tile_pixel, "Expected opaque pixels for the tile outside the sphere's radius");
     }
 }
