@@ -1087,7 +1087,7 @@ mod tests {
     fn apply_pads_stays_finite_with_a_huge_and_a_non_finite_cut() {
         let ring = vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0), Vec2::new(0.0, 10.0)];
         let huge = PadRegion { kind: PadKind::Cut, ring: ring.clone(), elevation: f64::MIN, margin: 0.0 };
-        let z = apply_pads(&[huge], Vec2::new(5.0, 5.0), Vec2::new(5.0, 5.0), 0.5);
+        let z = apply_pads(&[huge.clone()], Vec2::new(5.0, 5.0), Vec2::new(5.0, 5.0), 0.5);
         assert!(z.is_finite() && z <= -1e300, "inside the huge cut: {z}");
         let outside = apply_pads(&[huge], Vec2::new(50.0, 50.0), Vec2::new(50.0, 50.0), 0.5);
         assert!((outside - 0.5).abs() < 1e-9);
