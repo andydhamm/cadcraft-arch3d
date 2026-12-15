@@ -518,12 +518,14 @@ fn a_whitespace_only_source_reports_the_missing_entry_point() {
 /// a shader composed from many parts is judged the same way.
 #[test]
 fn a_large_valid_module_translates_like_a_small_one() {
+    // The generated names avoid WGSL's builtin identifiers (`f32` and its kin), which a module may
+    // not redeclare.
     let mut source = String::from("@group(0) @binding(0) var image: texture_2d<f32>;\n@group(0) @binding(1) var s: sampler;\n");
     for i in 0..200 {
-        source.push_str(&format!("fn f{i}(x: f32) -> f32 {{ return x + {i}.0; }}\n"));
+        source.push_str(&format!("fn helper{i}(x: f32) -> f32 {{ return x + {i}.0; }}\n"));
     }
     source.push_str("@fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {\n");
-    source.push_str("    let c = textureSample(image, s, p.xy / 100.0);\n    return c + vec4<f32>(f199(p.x), 0.0, 0.0, 0.0);\n}\n");
+    source.push_str("    let c = textureSample(image, s, p.xy / 100.0);\n    return c + vec4<f32>(helper199(p.x), 0.0, 0.0, 0.0);\n}\n");
     let failures = translate(&source, &[(naga::ShaderStage::Fragment, "fs")], naga::valid::Capabilities::empty());
     assert!(failures.is_empty(), "a large valid module must translate: {failures:?}");
 }

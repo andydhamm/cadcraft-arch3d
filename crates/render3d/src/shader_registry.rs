@@ -280,7 +280,9 @@ mod tests {
             assert_eq!(first, (s.source)(), "{} composes differently twice", s.label);
             let names: Vec<&str> = s.vertex.iter().chain(s.fragment).chain(s.compute).copied().collect();
             for name in names {
-                let defined = first.lines().filter(|line| line.trim_start().starts_with(&format!("fn {name}"))).count();
+                // A definition is `fn <name>(`: the stage attribute may share the line, and a longer
+                // name (`vs_main`) is not the shorter one (`vs`).
+                let defined = first.matches(&format!("fn {name}(")).count();
                 assert_eq!(defined, 1, "{}: {} is defined {defined} times", s.label, name);
             }
         }
