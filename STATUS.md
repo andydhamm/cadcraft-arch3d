@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-15 09:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-15 09:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 36 of 40 segments merged · 8 of 13 acceptance checks**
 
@@ -39,16 +39,16 @@ Updated 2026-12-15 09:00 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 8 / 13 | 51.6 h so far · expected done Dec 15 12:29–Dec 16 08:58 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 44.6 h so far · expected done Dec 16 06:49–Dec 17 18:14 UTC |
+| 29 | Every picture shows its subject | building | 8 / 13 | 51.8 h so far · expected done Dec 15 12:44–Dec 16 09:13 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 44.9 h so far · expected done Dec 16 07:04–Dec 17 18:29 UTC |
 
 ## Phase 29 segments
 
-36 merged, 3 merging, 1 gate
+36 merged, 3 merging, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p29-fix-flat-site-contours` | Flat ground under a house draws no contour line | gate | darwin-ws3 |
+| `p29-fix-flat-site-contours` | Flat ground under a house draws no contour line | working | darwin-ws3 |
 | `p29-fix-plan-sees-backsplash` | The plan picks and sees a backsplash | merging | claude-sonnet-b |
 | `p29-fix-shot-panel-rects` | A shot's panel rects are [x, y, w, h] like every other rect | merging | tturbo-mac |
 | `upstream-sync-377ba4971` | merge upstream upstream/main up to 377ba4971 (17 commits) | merging | claude-sonnet-d |
@@ -83,11 +83,11 @@ Updated 2026-12-15 09:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 283 |
 | claude-sonnet-c | sonnet | idle | 188 |
 | claude-sonnet-d | sonnet | idle | 216 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1902 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1904 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 186 |
 | mai-flash-b | mai-code-1.1-flash | idle | 142 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 216 |
-| qwen4-ws1 | qwen4 | agent | 149 |
+| qwen4-ws1 | qwen4 | gate | 150 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1596 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1023 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1024 |
