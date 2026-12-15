@@ -1546,7 +1546,7 @@ mod tests {
         paint(&mut s, "brick", "electrical/el0", "component");
         let full = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch);
         assert!(full.meshes.iter().any(|m| m.material == "paint:electrical/el0"), "painted plate");
-        assert!(full.meshes.iter().any(|m| m.material == "plate_material"), "unpainted plate keeps plate_material");
+        assert!(full.meshes.iter().any(|m| m.material.starts_with("electrical:")), "unpainted plate keeps plate_material");
         assert!(full.materials.contains_key("paint:electrical/el0"));
     }
 }

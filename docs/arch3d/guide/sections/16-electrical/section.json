@@ -47,6 +47,7 @@
     {"key": "Enter", "say": "Press **Enter**. Outlets fill the usable wall runs, so no point along a wall is more than 1.8 m from one."},
     {"run": "arch.inspect", "params": {"electrical": true, "lights": true}},
     {"expect": {"at": "/reply/electrical", "minLen": 5}},
+    {"see": "lf0", "in": "plan"},
     {"shot": "auto-outlets-done", "caption": "The room after Auto Outlets filled the remaining wall runs with outlets."}
   ],
   "notes": "Every device is placed with its tool and plan clicks. The switch is el2 (outlets are el0, el1) and the ceiling light is lf0; Auto Outlets adds at least two more outlets along the empty north and west runs."
