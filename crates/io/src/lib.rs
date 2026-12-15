@@ -36,8 +36,7 @@ pub mod obj;
 pub mod pdf;
 pub mod pdf_read;
 pub mod plotter;
-/// System printers as plot devices, through craft-print.
-pub mod printers;
+pub mod png;
 /// Raster image files (PNG, JPEG, BMP, TIFF) decoded to pixels.
 pub mod raster;
 /// Open → save → reopen comparison and the real-file corpus harness (gaps FF1, FF5).

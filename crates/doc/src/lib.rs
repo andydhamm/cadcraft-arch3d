@@ -327,6 +327,8 @@ impl Drawing {
             arch_revision: 0,
             scales: Vec::new(),
             handseed: 0,
+            handle_floor: HandleFloor::default(),
+            passed_over: Vec::new(),
             reserved_handles: BTreeSet::new(),
             hidden_objects: BTreeSet::new(),
             ucs_previous: Vec::new(),
