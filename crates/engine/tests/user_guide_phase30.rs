@@ -91,3 +91,258 @@ fn phase_30_mcp_example_replays_without_error() {
     }
     assert!(executed >= 10, "the example should run its commands, ran {executed}");
 }
+
+/// A file's text, or a failure naming the file.
+fn read(path: &Path) -> String {
+    match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => panic!("failed to read {}: {error}", path.display()),
+    }
+}
+
+/// The text of `docs/arch3d/USER-GUIDE.md`.
+fn guide() -> String {
+    read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/arch3d/USER-GUIDE.md"))
+}
+
+/// The text of `docs/arch3d/mcp-examples/phase-30-catalogs.json`.
+fn example() -> String {
+    read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/arch3d/mcp-examples/phase-30-catalogs.json"))
+}
+
+/// The lines of the guide from `heading` up to the next level-2 heading.
+fn guide_section(heading: &str) -> Vec<String> {
+    let lines: Vec<String> = guide().lines().map(|l| l.to_string()).collect();
+    let Some(start) = lines.iter().position(|l| l.trim_end() == heading) else {
+        panic!("the guide has no `{heading}` heading");
+    };
+    let mut out: Vec<String> = Vec::new();
+    for line in &lines[start + 1..] {
+        if line.starts_with("## ") {
+            break;
+        }
+        out.push(line.clone());
+    }
+    out
+}
+
+/// The fenced blocks of `section`, as `(language, body)`, in order.
+fn fenced_blocks(section: &[String]) -> Vec<(String, Vec<String>)> {
+    let mut blocks: Vec<(String, Vec<String>)> = Vec::new();
+    let mut open: Option<String> = None;
+    let mut body: Vec<String> = Vec::new();
+    for line in section {
+        if open.is_some() {
+            if line.trim_end() == "```" {
+                blocks.push((open.take().unwrap_or_default(), std::mem::take(&mut body)));
+            } else {
+                body.push(line.clone());
+            }
+            continue;
+        }
+        if let Some(language) = line.strip_prefix("```") {
+            open = Some(language.trim().to_string());
+        }
+    }
+    blocks
+}
+
+/// One `--cmd 'id {params}'` step of the guide's shell blocks.
+struct Step {
+    command: String,
+    params: Value,
+}
+
+/// Every `--cmd` step on `line`, in order. The block's own shell setup is ignored: the commands run
+/// through `Session::execute`, the path the CLI, MCP and the guide all take.
+fn cmd_steps(line: &str) -> Vec<Step> {
+    let mut steps: Vec<Step> = Vec::new();
+    let mut rest = line;
+    while let Some((_, tail)) = rest.split_once("--cmd '") {
+        let Some((raw, after)) = tail.split_once('\'') else { break };
+        let (command, json) = match raw.split_once(char::is_whitespace) {
+            Some((command, json)) => (command.to_string(), json),
+            None => (raw.to_string(), "{}"),
+        };
+        match serde_json::from_str::<Value>(json) {
+            Ok(params) => steps.push(Step { command, params }),
+            Err(error) => panic!("bad params `{json}` of `{command}` in the guide: {error}"),
+        }
+        rest = after;
+    }
+    steps
+}
+
+/// A session whose user catalog is `dir`, the shape of a guide block's `CADCRAFT_LIBRARY_USER_DIR`.
+fn session_with(dir: &Path) -> Session {
+    let mut session = Session::new();
+    session.library = cadcraft_engine::library::Library::with_user_dir(Some(dir.to_path_buf()));
+    session
+}
+
+/// The example's `execute` calls, in order, with their params.
+fn example_steps() -> Vec<(String, Value)> {
+    example()
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|r| r["params"]["name"] == serde_json::json!("execute"))
+        .map(|r| {
+            let args = &r["params"]["arguments"];
+            let command = match args["command"].as_str() {
+                Some(c) => c.to_string(),
+                None => panic!("step without a command: {r}"),
+            };
+            (command, args["params"].clone())
+        })
+        .collect()
+}
+
+/// The example's JSONL is well formed: one request per line, the handshake first, ids 1..n, and
+/// every later request an `execute`.
+#[test]
+fn phase_30_mcp_example_is_well_formed() {
+    let lines: Vec<&str> = example().lines().filter(|l| !l.trim().is_empty()).collect();
+    assert!(lines.len() >= 10, "the example should hold its commands, found {}", lines.len());
+    let mut ids: Vec<i64> = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let request: Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(error) => panic!("bad JSON line `{line}`: {error}"),
+        };
+        assert_eq!(request["jsonrpc"], serde_json::json!("2.0"), "line {index}: {line}");
+        let Some(id) = request["id"].as_i64() else { panic!("line {index} has no id: {line}") };
+        ids.push(id);
+        if index == 0 {
+            assert_eq!(request["method"], serde_json::json!("initialize"), "line {index}");
+        } else {
+            assert_eq!(request["method"], serde_json::json!("tools/call"), "line {index}");
+            assert_eq!(request["params"]["name"], serde_json::json!("execute"), "line {index}");
+        }
+    }
+    let want: Vec<i64> = (1..=ids.len() as i64).collect();
+    assert_eq!(ids, want, "the ids must be 1, 2, … so a replay is traceable");
+}
+
+/// The example runs the steps the spec asks for, in the order the spec lists them.
+#[test]
+fn phase_30_mcp_example_covers_the_spec_steps() {
+    let steps = example_steps();
+    let commands: Vec<String> = steps.iter().map(|(c, _)| c.clone()).collect();
+    for want in ["wall", "roomdetect", "outlet", "door", "fixture", "paint.material", "schedule", "arch.inspect"] {
+        assert!(commands.iter().any(|c| c == want), "the example is missing `{want}`: {commands:?}");
+    }
+    assert_eq!(commands.last().map(String::as_str), Some("arch.inspect"), "the example ends on the inspect");
+    let args = |command: &str| -> Vec<Value> { steps.iter().filter(|(c, _)| c == command).map(|(_, p)| p.clone()).collect() };
+
+    let outlets = args("outlet");
+    assert_eq!(outlets.len(), 1, "one outlet");
+    assert_eq!(outlets[0]["style"], serde_json::json!("decorator"));
+    assert_eq!(outlets[0]["gangs"], serde_json::json!(2));
+
+    let doors = args("door");
+    assert_eq!(doors.len(), 1, "one door");
+    assert!(doors[0]["hardware"].is_object(), "the door carries hardware");
+    assert!(doors[0]["hardware"]["deadbolt"] == serde_json::json!(true));
+
+    assert!(args("fixture").iter().any(|p| p["kind"] == serde_json::json!("water-heater")), "the example places a water heater");
+    assert!(args("paint.material").iter().any(|p| p["material"] == serde_json::json!("stone")), "the example paints by class word");
+
+    let kinds: Vec<Value> = args("schedule").into_iter().map(|p| p["kind"].clone()).collect();
+    assert!(kinds.contains(&serde_json::json!("door")), "a door schedule: {kinds:?}");
+    assert!(kinds.contains(&serde_json::json!("electrical")), "an electrical schedule: {kinds:?}");
+    assert!(kinds.contains(&serde_json::json!("fixture")), "a fixture schedule: {kinds:?}");
+}
+
+/// The same commands in two fresh sessions give the same replies, so a gallery or a check that
+/// reads the example sees one answer (decision 31).
+#[test]
+fn phase_30_mcp_example_replies_are_deterministic() {
+    let dir_a = std::env::temp_dir().join(format!("cadcraft-p30-det-a-{}", std::process::id()));
+    let dir_b = std::env::temp_dir().join(format!("cadcraft-p30-det-b-{}", std::process::id()));
+    let steps: [(&str, Value); 7] = [
+        ("wall", serde_json::json!({"points": [[0,0],[6,0],[6,4],[0,4],[0,0]], "thickness": 0.2, "height": 2.4, "exterior": true})),
+        ("roomdetect", serde_json::json!({})),
+        ("outlet", serde_json::json!({"kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left", "style": "decorator", "gangs": 2})),
+        ("paint.material", serde_json::json!({"material": "stone", "target": "wall/w0/left", "scope": "component"})),
+        ("fixture", serde_json::json!({"kind": "water-heater", "at": [1.0, 3.0]})),
+        ("schedule", serde_json::json!({"kind": "electrical", "at": [8, 0]})),
+        ("arch.inspect", serde_json::json!({"materials": true, "electrical": true})),
+    ];
+    let replay = |dir: &Path| -> Vec<Value> {
+        let mut session = session_with(dir);
+        let mut replies: Vec<Value> = Vec::new();
+        for (command, params) in &steps {
+            match session.execute(command, params) {
+                Ok(reply) => replies.push(reply),
+                Err(error) => panic!("step `{command}` failed: {error:?}"),
+            }
+        }
+        replies
+    };
+    let a = replay(&dir_a);
+    let b = replay(&dir_b);
+    let _ = fs::remove_dir_all(&dir_a);
+    let _ = fs::remove_dir_all(&dir_b);
+    assert_eq!(a.len(), b.len());
+    assert_eq!(a, b, "the same commands must give the same replies");
+}
+
+/// Every `sh` block of the guide's `The catalogs` section runs offline through `execute`, with a
+/// temporary user catalog folder.
+#[test]
+fn phase_30_catalogs_guide_blocks_run_offline() {
+    let section = guide_section("## The catalogs");
+    let blocks = fenced_blocks(&section);
+    let shells: Vec<&Vec<String>> = blocks.iter().filter(|(l, _)| l == "sh").map(|(_, b)| b).collect();
+    assert!(!shells.is_empty(), "the catalogs section should have worked examples");
+    let mut ran = 0;
+    for (index, body) in shells.iter().enumerate() {
+        let dir = std::env::temp_dir().join(format!("cadcraft-p30-guide-{index}-{}", std::process::id()));
+        let mut session = session_with(&dir);
+        for line in body.iter() {
+            for step in cmd_steps(line) {
+                match session.execute(&step.command, &step.params) {
+                    Ok(_) => ran += 1,
+                    Err(error) => panic!("`{}` failed in block {index}: {error:?}\n{line}", step.command),
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+    assert!(ran >= 20, "the catalogs examples should run their commands, ran {ran}");
+}
+
+/// Nothing that needs a download, a release asset or an external converter is in an `sh` block:
+/// those live in a `text` fence (decision 69).
+#[test]
+fn phase_30_catalogs_offline_rule_holds() {
+    let blocks = fenced_blocks(&guide_section("## The catalogs"));
+    for (language, body) in &blocks {
+        let text = body.join("\n");
+        let needs_a_download = text.contains("library.install") || text.contains("library.local") || text.contains("tools/library/");
+        if needs_a_download {
+            assert_ne!(language, "sh", "a block that needs a download must not be an sh block:\n{text}");
+        }
+    }
+    let text: String = blocks.iter().filter(|(l, _)| l == "text").map(|(_, b)| b.join("\n")).collect::<Vec<String>>().join("\n");
+    assert!(text.contains("library.install"), "the install example belongs in a text fence");
+    assert!(text.contains("library.local"), "the local-catalog example belongs in a text fence");
+}
+
+/// The catalog commands refuse hostile input instead of clamping or guessing (decision 12).
+#[test]
+fn phase_30_catalog_commands_refuse_bad_params() {
+    let dir = std::env::temp_dir().join(format!("cadcraft-p30-hostile-{}", std::process::id()));
+    let mut session = session_with(&dir);
+    for (command, params) in [
+        ("outlet", serde_json::json!({"kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left", "gangs": 0})),
+        ("outlet", serde_json::json!({"kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left", "gangs": 5})),
+        ("fixture", serde_json::json!({"kind": "no-such-fixture", "at": [1.0, 1.0]})),
+        ("library.copy", serde_json::json!({"item": "device:no-such-item"})),
+        ("library.edit", serde_json::json!({"item": "device:duplex", "device": {"gangs": 2}})),
+    ] {
+        assert!(session.execute(command, params).is_err(), "`{command}` should refuse {params}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
