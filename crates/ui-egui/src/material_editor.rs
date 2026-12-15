@@ -1307,4 +1307,169 @@ mod tests {
             assert!(!ed.note.is_empty(), "note shows error for empty colours");
         }
     }
+
+    #[test]
+    fn material_editor_invalid_hex_in_edit_mode_refuses_save() {
+        let mut app = user_app();
+        let rec =
+            copied(&mut app, "material-edit-hex", "material", "material", json!({"name": "Edit Hex", "colour": [10, 20, 30], "roughness": 0.5}));
+        let mut h = harness(app, MaterialEditor::from_item(&rec));
+
+        // Change hex to invalid
+        let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Colour");
+        field.click();
+        h.run_steps(2);
+        h.key_press(egui::Key::End);
+        for _ in 0..10 {
+            h.key_press(egui::Key::Backspace);
+        }
+        h.run_steps(2);
+        let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Colour");
+        field.type_text("invalid");
+        h.run_steps(2);
+
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+        assert!(ed.open, "editor stays open on invalid hex in edit mode");
+        assert!(ed.note.contains("colour"), "note mentions colour: {}", ed.note);
+    }
+
+    #[test]
+    fn material_editor_large_tile_dimensions_clamped() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        h.state_mut().1.use_pattern = true;
+        h.state_mut().1.tile_w = 100.0;
+        h.state_mut().1.tile_h = 100.0;
+        h.run_steps(2);
+
+        // Interact to trigger clamping
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Tile width");
+        drag.click();
+        h.run_steps(2);
+        h.key_press(egui::Key::End);
+        for _ in 0..5 {
+            h.key_press(egui::Key::Backspace);
+        }
+        h.run_steps(2);
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Tile width");
+        drag.type_text("100.0");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+
+        let (_, ed) = h.state();
+        assert!(ed.tile_w <= 10.0 + 1e-6, "tile width clamped to max 10.0, got {}", ed.tile_w);
+
+        let drag_h = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Tile height");
+        drag_h.click();
+        h.run_steps(2);
+        h.key_press(egui::Key::End);
+        for _ in 0..5 {
+            h.key_press(egui::Key::Backspace);
+        }
+        h.run_steps(2);
+        let drag_h = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Tile height");
+        drag_h.type_text("100.0");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+
+        let (_, ed) = h.state();
+        assert!(ed.tile_h <= 10.0 + 1e-6, "tile height clamped to max 10.0, got {}", ed.tile_h);
+    }
+
+    #[test]
+    fn material_editor_texture_source_none_clears_texture() {
+        let mut app = user_app();
+        let spec = json!({
+            "name": "Textured",
+            "class": "tile",
+            "colour": [255, 255, 255],
+            "texture": "some-texture-id",
+            "size": [1.0, 1.0],
+            "roughness": 0.5,
+            "metalness": 0.0,
+            "transparency": 0.0
+        });
+        let rec = copied(&mut app, "material-textured-none", "material", "material", spec);
+
+        // Create a NEW material, not editing the existing one, to test clearing texture
+        let mut ed = MaterialEditor::new_material();
+        ed.texture = TextureSource::Library("some-texture-id".into());
+
+        let mut h = harness(app, ed);
+        click(&mut h, "None");
+        let (_, ed) = h.state();
+        assert_eq!(ed.texture, TextureSource::None, "texture cleared to None");
+    }
+
+    #[test]
+    fn material_editor_nan_width_height_clamped_or_rejected() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        h.state_mut().1.width = f64::NAN;
+        h.state_mut().1.height = f64::NAN;
+        h.run_steps(2);
+
+        // Try to save
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+
+        // If it saved, the values must be finite (clamped by UI or engine).
+        // If it refused, the note should indicate an error.
+        if !ed.open {
+            // Check the saved item
+            let items = user_materials(&h.state().0);
+            assert!(!items.is_empty(), "item saved");
+            let spec = items[0].material.clone().expect("spec");
+            assert!(spec.size[0].is_finite(), "width finite after save");
+            assert!(spec.size[1].is_finite(), "height finite after save");
+        } else {
+            assert!(!ed.note.is_empty(), "note shows error for NaN dimensions");
+        }
+    }
+
+    #[test]
+    fn material_editor_empty_colours_list_handled() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        h.state_mut().1.use_pattern = true;
+        h.state_mut().1.colours.clear();
+        h.run_steps(2);
+
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+
+        if !ed.open {
+            let items = user_materials(&h.state().0);
+            assert!(!items.is_empty(), "item saved");
+            let spec = items[0].material.clone().expect("spec");
+            let pattern = spec.pattern.expect("pattern");
+            assert!(!pattern.colours.is_empty(), "colours were restored or defaulted");
+        } else {
+            assert!(!ed.note.is_empty(), "note shows error for empty colours");
+        }
+    }
+
+    #[test]
+    fn material_editor_invalid_hex_in_edit_mode_refuses_save() {
+        let mut app = user_app();
+        let rec =
+            copied(&mut app, "material-edit-hex", "material", "material", json!({"name": "Edit Hex", "colour": [10, 20, 30], "roughness": 0.5}));
+        let mut h = harness(app, MaterialEditor::from_item(&rec));
+
+        // Change hex to invalid
+        let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Colour");
+        field.click();
+        h.run_steps(2);
+        h.key_press(egui::Key::End);
+        for _ in 0..10 {
+            h.key_press(egui::Key::Backspace);
+        }
+        h.run_steps(2);
+        let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Colour");
+        field.type_text("invalid");
+        h.run_steps(2);
+
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+        assert!(ed.open, "editor stays open on invalid hex in edit mode");
+        assert!(ed.note.contains("colour"), "note mentions colour: {}", ed.note);
+    }
 }
