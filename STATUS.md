@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-15 12:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-15 12:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 36 of 40 segments merged · 8 of 13 acceptance checks**
 
@@ -39,16 +39,16 @@ Updated 2026-12-15 12:00 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 8 / 13 | 54.6 h so far · expected done Dec 15 22:40–Dec 19 21:30 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 47.6 h so far · expected done Dec 16 04:00–Dec 17 10:13 UTC |
+| 29 | Every picture shows its subject | building | 8 / 13 | 54.8 h so far · expected done Dec 16 01:57–Dec 23 04:52 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 47.9 h so far · expected done Dec 16 04:15–Dec 17 10:28 UTC |
 
 ## Phase 29 segments
 
-36 merged, 3 merging, 1 gate
+36 merged, 4 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p29-fix-flat-site-contours` | Flat ground under a house draws no contour line | gate | mai-flash-esc |
+| `p29-fix-flat-site-contours` | Flat ground under a house draws no contour line | merging | mai-flash-esc |
 | `p29-fix-plan-sees-backsplash` | The plan picks and sees a backsplash | merging | claude-sonnet-b |
 | `p29-fix-shot-panel-rects` | A shot's panel rects are [x, y, w, h] like every other rect | merging | tturbo-mac |
 | `upstream-sync-377ba4971` | merge upstream upstream/main up to 377ba4971 (17 commits) | merging | claude-sonnet-d |
@@ -78,7 +78,7 @@ Updated 2026-12-15 12:00 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| bonsai-ws5 | bonsai2-27b | agent | 318 |
+| bonsai-ws5 | bonsai2-27b | agent | 319 |
 | claude-sonnet-a | sonnet | idle | 270 |
 | claude-sonnet-b | sonnet | idle | 284 |
 | claude-sonnet-c | sonnet | idle | 188 |
@@ -87,7 +87,7 @@ Updated 2026-12-15 12:00 UTC. This page and the card in the README are regenerat
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 186 |
 | mai-flash-b | mai-code-1.1-flash | idle | 142 |
-| mai-flash-esc | mai-code-1.1-flash | gate | 216 |
+| mai-flash-esc | mai-code-1.1-flash | idle | 217 |
 | qwen4-ws1 | qwen4 | idle | 160 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1596 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1597 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 1026 |
