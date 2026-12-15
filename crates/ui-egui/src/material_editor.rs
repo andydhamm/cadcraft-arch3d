@@ -841,8 +841,13 @@ mod tests {
     #[test]
     fn hex_color_field_updates_colour_button() {
         let mut h = harness(user_app(), MaterialEditor::new_material());
-        // Type a hex value
-        type_into(&mut h, "Colour", "#ff0000");
+        // Clear the field and type a hex value
+        let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Colour");
+        field.click();
+        h.run_steps(2);
+        field.select_all_text();
+        h.run_steps(2);
+        field.type_text("#ff0000");
         h.run_steps(2);
         let (_, ed) = h.state();
         assert_eq!(ed.colour, [255, 0, 0], "hex input updates colour");
