@@ -145,3 +145,125 @@ fn drawing_without_materials_exports_as_before() {
     let json = glb_json(&cadcraft_io::glb::write_drawing(&with));
     assert!(json["materials"].as_array().is_none_or(|m| m.iter().all(|m| m.get("alphaMode").is_none())));
 }
+
+/// Two reopenings of the same drawing hold the model and write the same GLB bytes: the payload
+/// is stable under repeated save/read cycles, not only on the first one.
+#[test]
+fn material_specs_hold_through_two_save_cycles() {
+    let d = drawing_with_materials();
+    let first = cadcraft_io::read_dxf(cadcraft_io::write_dxf(&d).as_bytes()).unwrap();
+    let second = cadcraft_io::read_dxf(cadcraft_io::write_dxf(&first).as_bytes()).unwrap();
+    assert_eq!(second.arch.materials, d.arch.materials);
+    assert_eq!(second.arch.images, d.arch.images);
+    assert_eq!(second.arch.paints, d.arch.paints);
+    assert_eq!(
+        cadcraft_io::glb::write_drawing(&first),
+        cadcraft_io::glb::write_drawing(&second),
+        "the GLB of two reopenings of the same drawing differs"
+    );
+}
+
+/// A spec whose `texture` names an image that is not in `arch.images` survives the payload and
+/// writes no texture reference and no image: the flat mean colour stands in.
+#[test]
+fn a_spec_whose_image_is_missing_writes_no_texture() {
+    // One wall, one spec whose image is not in `arch.images`: the pattern spec of
+    // `drawing_with_materials` embeds a PNG of its own, so the case is isolated here.
+    let mut d = Drawing::new_metric();
+    d.arch.walls.push(Wall {
+        id: ArchId(0),
+        start: Vec2::new(0.0, 0.0),
+        end: Vec2::new(6.0, 0.0),
+        thickness: 0.2,
+        height: 2.4,
+        ..Default::default()
+    });
+    d.arch
+        .materials
+        .insert("oak".into(), MaterialSpec { name: "Oak".into(), class: "wood".into(), texture: Some("no-such-image".into()), ..Default::default() });
+    d.arch.paints.insert("wall/w0/right".into(), Paint { material: Some(MaterialRef::Item("oak".into())), ..Default::default() });
+    let back = cadcraft_io::read_dxf(cadcraft_io::write_dxf(&d).as_bytes()).unwrap();
+    assert_eq!(back.arch.materials, d.arch.materials, "the texture key is lost on the round trip");
+    assert_eq!(back.arch.materials["oak"].texture.as_deref(), Some("no-such-image"));
+
+    let json = glb_json(&cadcraft_io::glb::write_drawing(&d));
+    let oak = material(&json, "paint:wall/w0/right");
+    assert!(oak["pbrMetallicRoughness"].get("baseColorTexture").is_none(), "a missing image was referenced as a texture");
+    assert!(oak["pbrMetallicRoughness"]["roughnessFactor"].is_number(), "roughness must stay explicit");
+    assert!(oak["pbrMetallicRoughness"]["metallicFactor"].is_number(), "metallic must stay explicit");
+    assert!(json.get("images").is_none(), "an unwritten image was declared");
+}
+
+/// Every material of a painted scene writes four finite in-range colour channels plus explicit
+/// metallic and roughness, never the glTF default.
+#[test]
+fn every_glb_material_carries_explicit_finite_pbr_factors() {
+    let d = drawing_with_materials();
+    let json = glb_json(&cadcraft_io::glb::write_drawing(&d));
+    let mats = json["materials"].as_array().unwrap();
+    // The built scene also carries the unpainted `wall` material of those same walls, so the
+    // count is not the invariant: each painted surface has its own material, and every material
+    // written carries finite, in-range, explicit factors.
+    for want in ["paint:wall/w0/right", "paint:wall/w1/right", "paint:wall/w2/right"] {
+        assert!(mats.iter().any(|m| m["name"] == want), "no material for {want}");
+    }
+    for m in mats {
+        let name = m["name"].as_str().unwrap_or("<unnamed>");
+        let pbr = &m["pbrMetallicRoughness"];
+        let base = pbr["baseColorFactor"].as_array().unwrap_or_else(|| panic!("{name} has no baseColorFactor"));
+        assert_eq!(base.len(), 4, "{name} baseColorFactor must have four channels");
+        for (i, c) in base.iter().enumerate() {
+            let v = c.as_f64().unwrap_or_else(|| panic!("{name} channel {i} is not a number"));
+            assert!(v.is_finite() && (0.0..=1.0).contains(&v), "{name} channel {i} = {v}");
+        }
+        for key in ["metallicFactor", "roughnessFactor"] {
+            let v = pbr[key].as_f64().unwrap_or_else(|| panic!("{name} has no {key}"));
+            assert!(v.is_finite() && (0.0..=1.0).contains(&v), "{name} {key} = {v}");
+        }
+    }
+}
+
+/// A material key and a paint key carrying quotes, control characters and non-ASCII survive the
+/// chunked `CADCRAFT_ARCH` XRECORD and still reach the GLB as their own node's material.
+#[test]
+fn material_keys_with_quotes_and_control_characters_round_trip() {
+    let key = "weird \"stone\"\n\twith \u{1F3C8}";
+    let mut d = drawing_with_materials();
+    d.arch.materials.insert(key.into(), MaterialSpec { name: "Weird".into(), class: "stone".into(), colour: [10, 20, 30], ..Default::default() });
+    d.arch.paints.insert("wall/w3/left".into(), Paint { material: Some(MaterialRef::Item(key.into())), ..Default::default() });
+    let want_spec = d.arch.materials.get(key).cloned();
+    let want_paint = d.arch.paints.get("wall/w3/left").cloned();
+
+    let text = cadcraft_io::write_dxf(&d);
+    assert!(text.contains("CADCRAFT_ARCH"), "no architectural record in the DXF");
+    let back = cadcraft_io::read_dxf(text.as_bytes()).unwrap();
+    assert_eq!(back.arch.materials.get(key), want_spec.as_ref(), "the material is lost on the round trip");
+    assert_eq!(back.arch.paints.get("wall/w3/left"), want_paint.as_ref(), "the paint is lost on the round trip");
+
+    let json = glb_json(&cadcraft_io::glb::write_drawing(&d));
+    let painted = material(&json, "paint:wall/w3/left");
+    assert!(painted.get("pbrMetallicRoughness").is_some(), "the painted face has no material in the GLB");
+}
+
+/// A transparency outside 0..=1 (reachable from a hostile payload) still writes an in-range
+/// alpha: glTF's `baseColorFactor` channels must all lie inside 0..=1.
+#[test]
+fn an_out_of_range_transparency_writes_an_in_range_alpha() {
+    let mut d = drawing_with_materials();
+    d.arch.materials.get_mut("pane").unwrap().transparency = 5.0;
+    d.arch.materials.insert("odd".into(), MaterialSpec { name: "Odd".into(), class: "glass".into(), transparency: -0.5, ..Default::default() });
+    d.arch.paints.insert("wall/w3/left".into(), Paint { material: Some(MaterialRef::Item("odd".into())), ..Default::default() });
+
+    let json = glb_json(&cadcraft_io::glb::write_drawing(&d));
+    let mats = json["materials"].as_array().unwrap_or_else(|| panic!("no materials array"));
+    assert!(!mats.is_empty(), "a painted scene must write materials");
+    for m in mats {
+        let name = m["name"].as_str().unwrap_or("<unnamed>");
+        let base = m["pbrMetallicRoughness"]["baseColorFactor"].as_array().unwrap_or_else(|| panic!("{name} has no baseColorFactor"));
+        assert_eq!(base.len(), 4, "{name} baseColorFactor must have four channels");
+        for (i, c) in base.iter().enumerate() {
+            let v = c.as_f64().unwrap_or_else(|| panic!("{name} channel {i} is not a number"));
+            assert!(v.is_finite() && (0.0..=1.0).contains(&v), "{name} channel {i} = {v}");
+        }
+    }
+}
