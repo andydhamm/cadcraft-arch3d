@@ -340,7 +340,7 @@ pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
                 regions.push(PadRegion {
                     kind: PadKind::Pad,
                     ring,
-                    elevation: finite_or(level.elevation - level.structure, level.elevation),
+                    elevation: finite_or(level.elevation, level.elevation),
                     margin: finite_or(terrain.pad_margin, 0.0),
                 });
             }
@@ -776,7 +776,7 @@ mod tests {
         let model = make_house_model();
         let regions = pad_regions(&model);
         assert_eq!(regions.len(), 2);
-        assert_eq!((regions[0].kind, regions[0].elevation, regions[0].margin), (PadKind::Pad, -0.3, Terrain::default().pad_margin));
+        assert_eq!((regions[0].kind, regions[0].elevation, regions[0].margin), (PadKind::Pad, 0.0, Terrain::default().pad_margin));
         assert_eq!((regions[1].kind, regions[1].elevation), (PadKind::Basement, -3.0));
     }
 
@@ -824,7 +824,7 @@ mod tests {
         // Only the Lower pad, no Main side split
         let pads: Vec<&PadRegion> = regions.iter().filter(|r| r.kind == PadKind::Pad).collect();
         assert_eq!(pads.len(), 1, "expected 1 pad, got {}", pads.len());
-        assert!((pads[0].elevation - (-1.5)).abs() < 1e-9, "wrong elevation {}", pads[0].elevation);
+        assert!((pads[0].elevation - (-1.2)).abs() < 1e-9, "wrong elevation {}", pads[0].elevation);
     }
 
     #[test]
