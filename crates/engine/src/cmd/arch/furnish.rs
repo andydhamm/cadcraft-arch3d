@@ -18,8 +18,8 @@ use cadcraft_arch::library::place::{PlaceOutcome, PlaceRequest, place};
 use cadcraft_arch::library::{ItemKind, ItemRecord, layer_for};
 use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, CabinetPart, FrontStyle, Furnishing, FurnishingHost, MAX_FURNISHINGS, Placement, Surface, cabinet_label, furnishing_handle,
-    furnishing_label, wall_label,
+    ArchId, ArchModel, CabinetPart, FrontStyle, Furnishing, FurnishingHost, FurnishingLight, MAX_FURNISHINGS, Placement, Surface, cabinet_label,
+    furnishing_handle, furnishing_label, wall_label,
 };
 use cadcraft_geom::{Vec2, point_in_polygon};
 use serde_json::{Map, Value, json};
@@ -52,7 +52,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::new(PlaceM::default()))),
         CommandSpec::new(EDIT, "Edit Furnishing", run_edit)
             .menu(&["Architecture", "Library", "Edit Furnishing"])
-            .params("{id: \"f0\", at?: [x, y], rotation?, elevation?, size?: [w, d, h], mirrored?}"),
+            .params("{id: \"f0\", at?: [x, y], rotation?, elevation?, size?: [w, d, h], mirrored?, light?: null | {kind?, lumens?, kelvin?, cone?, falloff?, on?}}"),
         CommandSpec::new(DELETE, "Delete Furnishing", run_delete).menu(&["Architecture", "Library", "Delete Furnishing"]).params("{id: \"f0\"}"),
         CommandSpec::new(CENTRE, "Center Furnishing", run_centre)
             .menu(&["Architecture", "Library", "Center Furnishing"])
@@ -503,6 +503,14 @@ fn place_symbol(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Val
                 size,
                 host: host.clone(),
                 cutout: item.cutout,
+                light: item.light.as_ref().map(|l| FurnishingLight {
+                    kind: l.kind.clone(),
+                    lumens: l.lumens,
+                    kelvin: l.kelvin,
+                    cone: l.cone,
+                    falloff: l.falloff,
+                    ..FurnishingLight::default()
+                }),
                 ..Default::default()
             };
             let d = s.doc_mut()?;
@@ -550,10 +558,14 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let elevation = elevation(EDIT, m)?;
     let size = size(EDIT, m)?;
     let mirrored = flag(EDIT, m, "mirrored")?;
-    if at.is_none() && rotation.is_none() && elevation.is_none() && size.is_none() && mirrored.is_none() {
-        return Err(bad(EDIT, "nothing to change: give at, rotation, elevation, size or mirrored"));
+    let light = get(m, "light");
+    if at.is_none() && rotation.is_none() && elevation.is_none() && size.is_none() && mirrored.is_none() && light.is_none() {
+        return Err(bad(EDIT, "nothing to change: give at, rotation, elevation, size, mirrored or light"));
     }
     let mut f = doc.arch.furnishing(id).cloned().ok_or_else(|| bad(EDIT, format!("unknown furnishing `{}`", furnishing_label(id))))?;
+    if let Some(l) = light {
+        f.light = edited_light(f.light.take(), l)?;
+    }
     if let Some(at) = at {
         // Moved by hand, a hosted item leaves its host.
         if at != f.at {
@@ -579,6 +591,57 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     }
     d.touch_arch();
     Ok(json!({ "furnishing": furnishing_label(id) }))
+}
+
+/// The light after `furnishing.edit`'s `light` parameter: `null` clears it; an object changes the
+/// fields it names (starting from the default light when there is none). Checked with the ranges of
+/// [`cadcraft_arch::library::LightSettings`]; a bad field is refused.
+fn edited_light(current: Option<FurnishingLight>, v: &Value) -> Result<Option<FurnishingLight>> {
+    let o = match v {
+        Value::Null => return Ok(None),
+        Value::Object(o) => o,
+        _ => return Err(bad(EDIT, "`light` must be null or an object")),
+    };
+    let mut l = current.unwrap_or_default();
+    let num = |key: &str| -> Result<Option<Option<f64>>> {
+        match o.get(key) {
+            None => Ok(None),
+            Some(Value::Null) => Ok(Some(None)),
+            Some(x) => {
+                x.as_f64().filter(|n| n.is_finite()).map(|n| Some(Some(n))).ok_or_else(|| bad(EDIT, format!("`light.{key}` must be a finite number")))
+            }
+        }
+    };
+    if let Some(k) = o.get("kind") {
+        l.kind = k.as_str().ok_or_else(|| bad(EDIT, "`light.kind` must be point or spot"))?.to_string();
+    }
+    if let Some(x) = num("lumens")? {
+        l.lumens = x.ok_or_else(|| bad(EDIT, "`light.lumens` must be a number"))?;
+    }
+    if let Some(x) = num("kelvin")? {
+        l.kelvin = x.ok_or_else(|| bad(EDIT, "`light.kelvin` must be a number"))?;
+    }
+    if let Some(x) = num("cone")? {
+        l.cone = x;
+    }
+    if let Some(x) = num("falloff")? {
+        l.falloff = x;
+    }
+    match o.get("on") {
+        None => {}
+        Some(Value::Bool(b)) => l.on = *b,
+        Some(_) => return Err(bad(EDIT, "`light.on` must be true or false")),
+    }
+    let settings = cadcraft_arch::library::LightSettings {
+        kind: l.kind.clone(),
+        lumens: l.lumens,
+        kelvin: l.kelvin,
+        cone: l.cone,
+        falloff: l.falloff,
+        ..Default::default()
+    };
+    settings.validate().map_err(|e| bad(EDIT, format!("`light`: {e}")))?;
+    Ok(Some(l))
 }
 
 fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
@@ -1658,5 +1721,50 @@ mod tests {
 
         let e = refused(&mut s, CENTRE, json!({ "id": "f0", "on": "wall" }));
         assert!(e.contains("no wall face within 0.3 m") || e.contains("no finite"), "{e}");
+    }
+
+    #[test]
+    fn placing_a_symbol_with_light_settings_adds_a_scene_light() {
+        let mut s = session();
+        let mut lamp = record(&s, "armchair");
+        lamp.light = Some(cadcraft_arch::library::LightSettings { lumens: 1200.0, kelvin: 3000.0, ..Default::default() });
+        let req = Request { at: [2.0, 2.0], rotation: None, level: 0, elevation: None, size: None };
+        place_symbol(&mut s, &lamp, &req).unwrap_or_else(|e| panic!("{e}"));
+        let m = model(&s);
+        let l = m.furnishings[0].light.clone().expect("the furnishing takes the record's light");
+        assert_eq!((l.kind.as_str(), l.lumens, l.kelvin, l.on), ("point", 1200.0, 3000.0, true));
+        let lights = cadcraft_arch3d::light::scene_lights(&m);
+        assert_eq!(lights.len(), 1);
+        assert_eq!(lights[0].owner, Some(m.furnishings[0].id));
+        near(lights[0].intensity, 1200.0 / (4.0 * std::f64::consts::PI), "candela");
+        // Inspect reports it at the light's position.
+        let v = run(&mut s, "arch.inspect", json!({ "furnishings": true }));
+        let at = v["furnishings"][0]["light"]["at"].as_array().cloned().unwrap_or_default();
+        assert_eq!(at.len(), 3, "{v}");
+        near(at[0].as_f64().unwrap_or(f64::NAN), 2.0, "x");
+        near(at[2].as_f64().unwrap_or(f64::NAN), lights[0].position.z, "z");
+    }
+
+    #[test]
+    fn furnishing_edit_sets_and_clears_the_light() {
+        let mut s = session();
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [2.0, 2.0] }));
+        assert!(model(&s).furnishings[0].light.is_none());
+        run(&mut s, EDIT, json!({ "id": "f0", "light": { "kind": "spot", "lumens": 900, "cone": 40, "falloff": 60 } }));
+        let l = model(&s).furnishings[0].light.clone().expect("light set");
+        assert_eq!((l.kind.as_str(), l.lumens, l.cone, l.falloff, l.on), ("spot", 900.0, Some(40.0), Some(60.0), true));
+        // Fields not named stay.
+        run(&mut s, EDIT, json!({ "id": "f0", "light": { "on": false } }));
+        let l = model(&s).furnishings[0].light.clone().expect("light kept");
+        assert_eq!((l.kind.as_str(), l.lumens, l.on), ("spot", 900.0, false));
+        assert!(cadcraft_arch3d::light::scene_lights(&model(&s)).is_empty(), "a lamp that is off adds no light");
+        // Out of range or malformed is refused and changes nothing.
+        for bad_light in
+            [json!({ "lumens": 0 }), json!({ "kelvin": 50000 }), json!({ "kind": "area" }), json!({ "cone": 400 }), json!("on"), json!({ "on": 1 })]
+        {
+            refused(&mut s, EDIT, json!({ "id": "f0", "light": bad_light }));
+        }
+        run(&mut s, EDIT, json!({ "id": "f0", "light": null }));
+        assert!(model(&s).furnishings[0].light.is_none());
     }
 }

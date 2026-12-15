@@ -147,6 +147,39 @@ pub struct Furnishing {
     /// Counter cut-out width x depth (sinks, cooktops, basins).
     #[serde(default)]
     pub cutout: Option<[f64; 2]>,
+    /// The light this furnishing gives (a lamp), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light: Option<FurnishingLight>,
+}
+
+fn default_on() -> bool {
+    true
+}
+
+/// The light settings of a lamp furnishing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FurnishingLight {
+    /// `point` or `spot`.
+    pub kind: String,
+    /// Luminous flux, 1 to 200000.
+    pub lumens: f64,
+    /// Colour temperature, 1000 to 20000.
+    pub kelvin: f64,
+    /// Spot cone angle in degrees, 1 to 180.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cone: Option<f64>,
+    /// Spot falloff angle in degrees, 1 to 180.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub falloff: Option<f64>,
+    /// Whether the light is switched on.
+    #[serde(default = "default_on")]
+    pub on: bool,
+}
+
+impl Default for FurnishingLight {
+    fn default() -> Self {
+        FurnishingLight { kind: "point".to_string(), lumens: 800.0, kelvin: 2700.0, cone: None, falloff: None, on: true }
+    }
 }
 
 impl Furnishing {

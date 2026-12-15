@@ -28,7 +28,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use cadcraft_arch::library::{Category, Chip, ChipKind, FilterHistory, ItemKind, ItemRecord, Query};
-use cadcraft_doc::arch::{ImageRgba, MAX_SYMBOL_TRIANGLES, SymbolMesh};
+use cadcraft_doc::arch::{ImageRgba, MAX_SYMBOL_TRIANGLES, MaterialSpec, SymbolMesh};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -257,6 +257,16 @@ impl Default for Library {
 }
 
 impl Library {
+    fn material_image(spec: &MaterialSpec) -> ImageRgba {
+        if let Some(pattern) = &spec.pattern {
+            let img = cadcraft_arch3d::texture_pattern::pattern_image(pattern);
+            if img.is_valid() {
+                return cadcraft_arch3d::icon::thumbnail(&img, 256);
+            }
+        }
+        cadcraft_arch3d::icon::solid(spec.colour, 256)
+    }
+
     /// The library with the [`default_user_dir`].
     pub fn new() -> Library {
         Library::with_user_dir(default_user_dir())
@@ -327,6 +337,17 @@ impl Library {
         self.symbols.clear();
         self.images.clear();
         self.rebuild();
+        self.fill_material_specs();
+    }
+
+    /// Fill in material specs for sample/installed/user items of kind Material that lack one.
+    fn fill_material_specs(&mut self) {
+        for r in &mut self.items {
+            if r.kind == ItemKind::Material && r.material.is_none() && matches!(r.catalog.as_str(), "sample" | "installed" | "user") {
+                let class = cadcraft_arch::material_library::class_of_keywords(&r.keywords);
+                r.material = Some(MaterialSpec { class: class.to_string(), texture: Some(r.id.clone()), size: [1.0, 1.0], ..Default::default() });
+            }
+        }
     }
 
     /// Re-read the catalogs if the readers were installed since they were last read (an app that
@@ -372,28 +393,52 @@ impl Library {
         self.installed = catalog::installed_items(&dir);
         self.user = catalog::user_items(&dir);
         self.locals = match io {
-            Some(io) => self
-                .state
-                .local
-                .iter()
-                .map(|l| {
-                    let category = Category::parse(&l.category).unwrap_or(Category::Furniture);
-                    let items = catalog::local_items(io, std::path::Path::new(&l.path), &l.licence, category).map(|(items, _)| items);
-                    (
-                        l.path.clone(),
-                        items.unwrap_or_else(|e| {
+            Some(io) => {
+                let mut used = BTreeSet::new();
+                for r in catalog::builtin_items()
+                    .into_iter()
+                    .chain(self.sample.iter().cloned())
+                    .chain(self.installed.iter().cloned())
+                    .chain(self.user.iter().cloned())
+                {
+                    used.insert(r.id.clone());
+                }
+                self.state
+                    .local
+                    .iter()
+                    .map(|l| {
+                        let category = Category::parse(&l.category).unwrap_or(Category::Furniture);
+                        let items = catalog::local_items(io, std::path::Path::new(&l.path), &l.licence, category).map(|(items, _)| items);
+                        let items = items.unwrap_or_else(|e| {
                             log::warn!("library: local catalog {}: {e}", l.path);
                             Vec::new()
-                        }),
-                    )
-                })
-                .collect(),
+                        });
+                        (l.path.clone(), Self::unique_local_ids(items, &mut used))
+                    })
+                    .collect()
+            }
             None => Vec::new(),
         };
     }
 
     #[cfg(target_arch = "wasm32")]
     fn read_dir_catalogs(&mut self, _io: Option<&LibraryIo>) {}
+
+    /// Ensure local IDs are unique while preserving the same file record content. A later item with
+    /// a taken ID gets a `-2`, `-3`, ... suffix, just like an in-memory reload.
+    fn unique_local_ids(mut items: Vec<ItemRecord>, used: &mut BTreeSet<String>) -> Vec<ItemRecord> {
+        for r in &mut items {
+            let mut base = r.id.clone();
+            let mut i = 2usize;
+            while used.contains(&base) {
+                base = format!("{}-{i}", r.id);
+                i += 1;
+            }
+            used.insert(base.clone());
+            r.id = base;
+        }
+        items
+    }
 
     /// Merge the catalogs into `items`: earlier catalogs keep a contested id, tags come from
     /// state.json, the result is sorted by id.
@@ -439,6 +484,11 @@ impl Library {
             self.rebuild();
         }
         removed
+    }
+
+    /// The material spec of item `id`, if it has one.
+    pub fn material_spec(&self, id: &str) -> Option<MaterialSpec> {
+        self.item(id).and_then(|r| r.material.clone())
     }
 
     /// The item `id`'s file from its catalog. An item without a licence never loads.
@@ -557,13 +607,18 @@ impl Library {
             ItemKind::Backdrop if r.file.is_some() => 1024,
             _ => return Err(format!("`{id}` is not an image")),
         };
-        let io = library_io().ok_or(NO_READERS)?;
-        let bytes = self.file_bytes(id)?;
-        let img = if r.kind == ItemKind::Backdrop && r.file.as_deref().is_some_and(|f| f.to_ascii_lowercase().ends_with(".hdr")) {
-            let hdr = cadcraft_arch::hdr::read_hdr(&bytes).map_err(|e| format!("`{id}` is not a valid HDR image: {e}"))?;
-            cadcraft_arch::hdr::display_image(&hdr, side)
+        let img = if r.kind == ItemKind::Material && r.file.is_none() {
+            let spec = r.material.as_ref().ok_or_else(|| format!("`{id}` has no material spec"))?;
+            Self::material_image(spec)
         } else {
-            (io.read_image)(&bytes, side)?
+            let io = library_io().ok_or(NO_READERS)?;
+            let bytes = self.file_bytes(id)?;
+            if r.kind == ItemKind::Backdrop && r.file.as_deref().is_some_and(|f| f.to_ascii_lowercase().ends_with(".hdr")) {
+                let hdr = cadcraft_arch::hdr::read_hdr(&bytes).map_err(|e| format!("`{id}` is not a valid HDR image: {e}"))?;
+                cadcraft_arch::hdr::display_image(&hdr, side)
+            } else {
+                (io.read_image)(&bytes, side)?
+            }
         };
         if !img.is_valid() {
             return Err(format!("`{id}`'s image is not valid"));
@@ -687,7 +742,12 @@ impl Library {
     /// `library.local`: read the .glb files under `path` as the local catalog, remember it in
     /// state.json; the number of items it added and the files it skipped.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn add_local(&mut self, path: &std::path::Path, licence: &str, category: Category) -> Result<(usize, Vec<Skipped>), String> {
+    pub fn add_local_with_options(
+        &mut self,
+        path: &std::path::Path,
+        licence: &str,
+        opts: catalog::LocalOptions,
+    ) -> Result<(usize, Vec<Skipped>), String> {
         let io = library_io().ok_or(NO_READERS)?;
         let meta = std::fs::metadata(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         if !meta.is_dir() {
@@ -695,17 +755,19 @@ impl Library {
         }
         let root = std::fs::canonicalize(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         let key = root.to_str().ok_or("the folder's path is not UTF-8")?.to_string();
-        let (found, mut skipped) = catalog::local_items(io, &root, licence, category)?;
-        // Ids other catalogs (and other local folders) hold are skipped.
-        let mut items = Vec::new();
-        for r in found {
-            let other_local = self.locals.iter().any(|(p, list)| *p != key && list.iter().any(|x| x.id == r.id));
-            if other_local || self.item(&r.id).is_some_and(|x| x.catalog != "local") {
-                skipped.push(Skipped::new(r.file.clone().unwrap_or_default(), format!("the id `{}` is already in the library", r.id)));
-            } else {
-                items.push(r);
+        let category = opts.category;
+        let (found, mut skipped) = catalog::local_items_with_options(io, &root, licence, opts.clone())?;
+        self.locals.retain(|(p, _)| *p != key);
+        let mut used = BTreeSet::new();
+        for r in self.items.iter().filter(|r| r.catalog != "local") {
+            used.insert(r.id.clone());
+        }
+        for (_, list) in &self.locals {
+            for r in list {
+                used.insert(r.id.clone());
             }
         }
+        let items = Self::unique_local_ids(found, &mut used);
         let mut st = self.state.clone();
         let entry = LocalCatalog { path: key.clone(), licence: licence.to_string(), category: category.name().to_string() };
         if let Some(l) = st.local.iter_mut().find(|l| l.path == key) {
@@ -717,18 +779,31 @@ impl Library {
         }
         self.write_state(st)?;
         let n = items.len();
-        match self.locals.iter_mut().find(|(p, _)| *p == key) {
-            Some((_, list)) => *list = items,
-            None => self.locals.push((key, items)),
-        }
+        self.locals.push((key, items));
         self.symbols.retain(|id, _| !id.starts_with("local:"));
         self.rebuild();
         Ok((n, skipped))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn add_local(&mut self, path: &std::path::Path, licence: &str, category: Category) -> Result<(usize, Vec<Skipped>), String> {
+        self.add_local_with_options(path, licence, catalog::LocalOptions { category, ..Default::default() })
+    }
+
     #[cfg(target_arch = "wasm32")]
     pub fn install(&mut self, _from: &std::path::Path) -> Result<Installed, String> {
         Err("installing a catalog needs a file system: not available in the web build".into())
+    }
+
+    /// `library.local` with options: not available in the web build.
+    #[cfg(target_arch = "wasm32")]
+    pub fn add_local_with_options(
+        &mut self,
+        _path: &std::path::Path,
+        _licence: &str,
+        _opts: catalog::LocalOptions,
+    ) -> Result<(usize, Vec<Skipped>), String> {
+        Err("a local catalog needs a file system: not available in the web build".into())
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -957,6 +1032,32 @@ mod tests {
         assert!(parse_query(None, Some(&json!(mixed))).is_err());
         // chips must be a list; a single object is not a list and is refused.
         assert!(parse_query(None, Some(&json!({"kind": "tag", "value": "x"}))).is_err());
+    }
+
+    #[test]
+    fn sample_image_materials_get_settings() {
+        use super::testing;
+        testing::install_io();
+        let dir = crate::temp_dir::TempDir::new("library-material-spec");
+        let mut lib = Library::with_user_dir(Some(dir.to_path_buf()));
+        // Find a sample item of kind Material without a material spec
+        let sample = lib.items().iter().find(|r| r.kind == ItemKind::Material && r.catalog == "sample");
+        if let Some(r) = sample {
+            assert!(r.material.is_some(), "sample material {} has no spec", r.id);
+            let spec = r.material.as_ref().unwrap();
+            assert_eq!(spec.texture, Some(r.id.clone()));
+            assert_eq!(spec.size, [1.0, 1.0]);
+        }
+    }
+
+    #[test]
+    fn nine_finish_items_are_unchanged() {
+        use super::testing;
+        testing::install_io();
+        let dir = crate::temp_dir::TempDir::new("library-finish-items");
+        let lib = Library::with_user_dir(Some(dir.to_path_buf()));
+        let finish_items = lib.items().iter().filter(|r| r.id.starts_with("finish:")).collect::<Vec<_>>();
+        assert_eq!(finish_items.len(), 9, "expected 9 finish items, found {}", finish_items.len());
     }
 
     #[test]

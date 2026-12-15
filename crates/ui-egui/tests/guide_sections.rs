@@ -50,8 +50,6 @@ const RUNNER_KINDS: [&str; 15] =
     ["run", "control", "inspect", "click", "plan", "drag", "release", "scroll", "key", "text", "label", "keyword", "see", "shot", "restart"];
 /// The keys of a section file.
 const SECTION_KEYS: [&str; 9] = ["title", "summary", "reference", "start", "launch", "measurement", "steps", "notes", "rules"];
-/// The value of a section's `rules` key that asks for the rules that look at the picture.
-const PICTURE_RULES: u64 = 29;
 
 /// What a section must hold at least.
 const MIN_INTERFACE_ACTIONS: usize = 3;
@@ -95,6 +93,22 @@ const PLANNED_SECTIONS: [&str; 28] = [
     "27-detect-walls-from-linework",
     "28-workspaces-and-panels",
 ];
+/// The sections phase 30 adds: allowed and replayed when their `section.json` exists, not required yet.
+const PHASE30_SECTIONS: [&str; 6] = [
+    "29-material-library",
+    "30-electrical-plates",
+    "31-door-and-cabinet-hardware",
+    "32-light-fixtures",
+    "33-plumbing-and-mechanical",
+    "34-your-own-items",
+];
+/// Library id prefixes a `text` step may not type.
+const LIBRARY_PREFIXES: [&str; 8] = ["item:", "finish:", "material:", "device:", "hardware:", "fixture:", "user:", "local:"];
+
+/// Whether `name` is a planned or a phase-30 section folder.
+fn is_known_section(name: &str) -> bool {
+    PLANNED_SECTIONS.contains(&name) || PHASE30_SECTIONS.contains(&name)
+}
 
 /// A step's kind: the one runner kind or `expect` among its keys.
 fn kind_of(step: &Value) -> Result<&'static str, String> {
@@ -126,7 +140,11 @@ fn is_probe(step: &Value, kind: &str) -> bool {
         "inspect" => true,
         "run" | "control" => {
             let id = text_of(step, kind);
-            id.ends_with(".inspect") || id == "workspace.catalog" || (id == "workspace" && step.get("params").is_none_or(|p| p == &json!({})))
+            id.ends_with(".inspect")
+                || id == "workspace.catalog"
+                || id == "library.item"
+                || (id == "library" && step.get("params").is_none_or(|p| p.get("for").is_none()))
+                || (id == "workspace" && step.get("params").is_none_or(|p| p == &json!({})))
         }
         _ => false,
     }
@@ -181,7 +199,7 @@ fn typed_choice(i: usize, text: &str) -> Option<String> {
     if matches!(serde_json::from_str::<Value>(text), Ok(Value::Object(_) | Value::Array(_) | Value::String(_))) {
         return Some(format!("step {i} types JSON ({text}); a prompt asks for one value at a time"));
     }
-    if text.starts_with("item:") || text.starts_with("finish:") || library_ids().iter().any(|id| id == text) {
+    if LIBRARY_PREFIXES.iter().any(|p| text.starts_with(p)) || library_ids().iter().any(|id| id == text) {
         return Some(format!("step {i} types a library id ({text}); click the item in the Library"));
     }
     (is_surface_id(text) || is_object_id(text)).then(|| format!("step {i} types an object or surface id ({text}); click the object"))
@@ -541,7 +559,7 @@ fn panel_changed(prev: &Value, cur: &Value, panel: &str) -> Option<bool> {
     Some(panel_digest(prev, panel)? != panel_digest(cur, panel)?)
 }
 
-/// The problems of the pictures of a section with `"rules": 29`, each `<shot name>: ...`. `answers` holds the
+/// The problems of the pictures of a section (the `rules` key makes no difference), each `<shot name>: ...`. `answers` holds the
 /// answer of each step of `steps` (null for a step that was not replayed); `shots` and `baseline` are as for
 /// `shot_breaks`. Rule a (the panel looked at changed), b (a 3D see lands on something drawn), c (no kept pointer),
 /// d (the level tab is the plan's level), e (no shot name in a caption), f (no question left on the shot).
@@ -641,9 +659,9 @@ fn twin_label_break(i: usize, step: &Value, result: &Value) -> Option<String> {
 /// Replays `section`; the breaks: a step the app refused, or an expectation that does not hold.
 /// With `out`, renders and writes the shots and `result.json` there.
 fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
-    // The rules that look at the picture need pixels: render into a temporary folder when none is asked for.
-    let pictures = section.get("rules").and_then(Value::as_u64) == Some(PICTURE_RULES);
-    let temp = (pictures && out.is_none()).then(|| temp_dir::TempDir::new("guide-pictures"));
+    // The rules that look at the picture apply to every section, so every section renders: into a temporary
+    // folder when none is asked for. The `rules` key is accepted and ignored.
+    let temp = out.is_none().then(|| temp_dir::TempDir::new("guide-pictures"));
     let out = out.or(temp.as_deref());
     let empty = Vec::new();
     let steps = section.get("steps").and_then(Value::as_array).unwrap_or(&empty);
@@ -695,6 +713,10 @@ fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
             script[key] = v.clone();
         }
     }
+    // Every section renders, and a device per run, many at once on the test threads, overruns the
+    // software driver: one rendering run at a time.
+    static RENDERING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = RENDERING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let result = match ui_runner::run_script(&script, out) {
         Ok(result) => result,
         Err(e) => return vec![format!("the script did not run: {e}")],
@@ -750,7 +772,7 @@ fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
         }
     }
     breaks.extend(shot_breaks(steps, &baseline, &shots));
-    if pictures {
+    {
         let mut answers = vec![Value::Null; steps.len()];
         for ((i, _), res) in sent.iter().zip(&results) {
             if let Some(slot) = i.and_then(|i| answers.get_mut(i)) {
@@ -818,6 +840,9 @@ fn every_guide_section_follows_the_rules_and_replays_clean() {
         let mut breaks = Vec::new();
         if !is_section_name(&name) {
             breaks.push("the directory name is two digits, a dash and lower-case words joined by dashes".to_owned());
+        }
+        if root == Path::new(SECTIONS) && !is_known_section(&name) {
+            breaks.push("the folder is in neither the planned sections nor the phase-30 sections".to_owned());
         }
         match read_section(dir) {
             Err(e) => breaks.push(e),
@@ -1700,6 +1725,9 @@ fn the_sections_folder_holds_only_section_folders() {
             wrong.push(format!("{name}: not a folder"));
             continue;
         }
+        if !is_known_section(&name) {
+            wrong.push(format!("{name}: in neither the planned nor the phase-30 sections"));
+        }
         let inside: Vec<String> =
             std::fs::read_dir(&path).map(|d| d.filter_map(|e| e.ok()).map(|e| dir_name(&e.path())).collect()).unwrap_or_default();
         if inside != ["section.json"] {
@@ -2138,6 +2166,38 @@ fn replayed(steps: Vec<Value>) -> Vec<String> {
     replay_breaks(&json!({"steps": all}), None)
 }
 
+/// A section value without the `rules` key goes through the picture rules all the same.
+#[test]
+fn picture_rules_apply_without_the_marker() {
+    let section = json!({"steps": [
+        {"run": "home.new", "setup": true},
+        {"key": "Escape", "setup": true},
+        {"shot": "pointer-kept", "caption": "The empty plan.", "keepPointer": true},
+    ]});
+    assert!(section.get("rules").is_none());
+    let breaks = replay_breaks(&section, None);
+    assert!(breaks.iter().any(|b| b.starts_with("pointer-kept: ") && b.contains("may not keep the pointer")), "{breaks:?}");
+}
+
+/// The locked sample section of phases 26 and 27 (a cabinet placed by clicks, no `rules` key) stays clean.
+#[test]
+fn a_sound_cabinet_section_without_the_marker_stays_clean() {
+    let walls = json!({"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true});
+    let section = json!({"measurement": "metric", "steps": [
+        {"run": "home.new", "setup": true}, {"key": "Escape", "setup": true}, {"key": "Escape", "setup": true},
+        {"run": "wall", "params": walls, "setup": true}, {"run": "roomdetect", "params": {}, "setup": true},
+        {"shot": "start", "caption": "The square house before the cabinet is placed."},
+        {"label": "Cabinet", "say": "In the Kitchen and Bath group, click **Cabinet**."},
+        {"inspect": true},
+        {"keyword": "Base", "say": "Click **Base** in the command line."},
+        {"plan": [12, 12.8], "say": "Click against the north wall to place the cabinet."},
+        {"run": "arch.inspect", "params": {"cabinets": true}},
+        {"see": "cb0", "in": "plan"},
+        {"shot": "placed", "caption": "The base cabinet stands against the north wall."},
+    ]});
+    assert_eq!(replay_breaks(&section, None), Vec::<String>::new());
+}
+
 /// The steps that start Light Fixture, whose prompt offers `Recessed` and `LEd` among others.
 fn light_fixture() -> Vec<Value> {
     vec![json!({"scroll": [128, 600], "lines": -8}), json!({"label": "Light Fixture"})]
@@ -2386,6 +2446,65 @@ fn sections_can_be_read_from_another_folder() {
     let dirs = section_dirs_in(&root);
     assert_eq!(dirs, vec![section]);
     assert_eq!(read_section(&dirs[0]), Ok(sound()));
+}
+
+/// A twin of a sound section under a phase-30 name is listed, known and follows every rule.
+#[test]
+fn phase_30_section_names_are_accepted_when_present() {
+    let root = temp_dir::TempDir::new("guide-phase30");
+    for name in PHASE30_SECTIONS {
+        assert!(is_known_section(name) && is_section_name(name), "{name}");
+        let dir = root.join(name);
+        std::fs::create_dir(&dir).expect("make the section folder");
+        std::fs::write(dir.join("section.json"), sound().to_string()).expect("write section.json");
+    }
+    let dirs = section_dirs_in(&root);
+    assert_eq!(dirs.len(), PHASE30_SECTIONS.len());
+    for dir in &dirs {
+        let section = read_section(dir).expect("the twin reads");
+        assert!(is_known_section(&dir_name(dir)));
+        assert_eq!(rule_breaks(&section), Vec::<String>::new(), "{}", dir_name(dir));
+    }
+    // Not required yet: the planned list does not name them.
+    assert!(PHASE30_SECTIONS.iter().all(|n| !PLANNED_SECTIONS.contains(n)));
+}
+
+/// A folder named in neither list is still refused, though it is a well-formed section name.
+#[test]
+fn an_unplanned_folder_is_still_refused() {
+    for name in ["35-something-else", "99-extra", "29-material-library-copy", "01-first-floor-plan-2"] {
+        assert!(is_section_name(name), "{name} is a well-formed name");
+        assert!(!is_known_section(name), "{name}");
+    }
+    assert!(is_known_section("28-workspaces-and-panels") && is_known_section("34-your-own-items"));
+}
+
+/// A `text` step may not type an id with a library prefix.
+#[test]
+fn text_rule_refuses_new_library_id_prefixes() {
+    for text in ["material:oak", "device:outlet", "hardware:pull", "fixture:sink", "user:mine", "local:thing", " user:x "] {
+        let (i, breaks) = breaks_typing(text);
+        assert_eq!(breaks, vec![format!("step {i} types a library id ({}); click the item in the Library", text.trim())], "{text}");
+    }
+}
+
+/// `library` without a `for` key and `library.item` only read, so they need no `say` and no `gap`.
+#[test]
+fn library_read_is_not_a_gap() {
+    let with = |step: Value| {
+        let mut s = sound();
+        if let Some(steps) = s["steps"].as_array_mut() {
+            steps.insert(0, json!({"setup": true, "inspect": true}));
+            steps.push(step);
+        }
+        s["start"] = json!("Start from a new home plan.");
+        rule_breaks(&s)
+    };
+    assert_eq!(with(json!({"run": "library", "params": {}})), Vec::<String>::new());
+    assert_eq!(with(json!({"run": "library", "params": {"q": "oak"}})), Vec::<String>::new());
+    assert_eq!(with(json!({"run": "library.item", "params": {"id": "material-oak"}})), Vec::<String>::new());
+    assert_eq!(with(json!({"control": "library.item", "params": {"id": "x"}})), Vec::<String>::new());
+    assert!(!with(json!({"run": "library", "params": {"for": "wall"}})).is_empty(), "a library call with `for` still needs a gap");
 }
 
 // ---------------------------------------------------------------------------

@@ -450,6 +450,11 @@ fn grille_json(g: Option<Grille>) -> Value {
 /// Place an opening on a wall from JSON parameters and return a summary.
 fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     let trim = Trim::parse(cmd, kind, p)?;
+    let hardware = match p.get("hardware") {
+        Some(v) if kind == OpeningKind::Door => super::hardware_param::parse_hardware(s, cmd, v)?,
+        Some(v) if !v.is_null() => return Err(crate::cmd::bad(cmd, "`hardware` belongs to doors")),
+        _ => None,
+    };
     let d = s.doc_mut()?;
 
     // 1. Host wall.
@@ -580,6 +585,10 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         (o.frame_width, o.frame_depth, o.casing_width) = (0.0, 0.0, 0.0);
     }
     trim.apply(&mut o);
+    if hardware.is_some() {
+        cadcraft_arch::door_hardware::fits(&o).map_err(|e| crate::cmd::bad(cmd, format!("`hardware`: {e}")))?;
+        o.hardware = hardware;
+    }
     validate_top(&d.arch, &mut o).map_err(|e| crate::cmd::bad(cmd, e))?;
 
     let mut placed = place_opening(&d.arch, o, fit).map_err(|e| crate::cmd::bad(cmd, e.to_string()))?;
@@ -629,8 +638,16 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
 }
 
 fn run_door(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
-    let p = super::defaults::merged(s, "door", p);
-    place_from_params("door", OpeningKind::Door, s, &p)
+    let mut merged = super::defaults::merged(s, "door", p);
+    // A default's hardware only goes to a hinged door; it never makes another style refuse.
+    let inherited = p.get("hardware").is_none();
+    let hinged = merged.get("style").and_then(Value::as_str).is_none_or(|st| st.trim().eq_ignore_ascii_case("hinged"));
+    if inherited && !hinged {
+        if let Some(m) = merged.as_object_mut() {
+            m.remove("hardware");
+        }
+    }
+    place_from_params("door", OpeningKind::Door, s, &merged)
 }
 
 fn run_window(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
@@ -854,7 +871,9 @@ pub fn specs() -> Vec<CommandSpec> {
             .alias(&["dr"])
             .params(
                 "{wall:\"w0\", offset?|point?, width?, height?, style? (hinged|sliding|pocket|bifold|fixed|shower), hinge?, swing?, recess?, casing?, fit?, level?, \
-                 grille?: null|{across,down,part?: whole|top}, sillSides?|casingSides?: left|right|both|none}",
+                 grille?: null|{across,down,part?: whole|top}, sillSides?|casingSides?: left|right|both|none, \
+                 hardware?: null|{handle?: knob|lever|handleset|none, function?: passage|privacy|entry|dummy, deadbolt?, hinges?: 2..5, \
+                 finish?: satin-nickel|chrome|brass|bronze|black}|\"hardware:door-...\" (hinged doors)}",
             )
             .interactive(|_| Ok(Box::new(OpeningM::new(OpeningKind::Door)))),
         CommandSpec::new("window", "Window", run_window)
@@ -1942,6 +1961,57 @@ mod tests {
         assert_eq!(o.style, "fixed");
         assert_eq!(o.hinge, Hinge::Right);
         assert_eq!(o.swing, Swing::Out);
+    }
+}
+
+#[cfg(test)]
+mod hardware_tests {
+    use cadcraft_doc::arch::{DoorFunction, DoorHandle};
+    use serde_json::json;
+
+    use crate::Session;
+
+    fn with_wall() -> Session {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
+        s
+    }
+
+    #[test]
+    fn door_takes_hardware_as_object_and_as_item_id() {
+        let mut s = with_wall();
+        s.execute("door", &json!({"wall": "w0", "offset": 2.0, "hardware": {"handle": "knob", "function": "entry", "finish": "black"}})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 5.0, "hardware": "hardware:door-privacy-knob"})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 8.0, "hardware": "hardware:door-lever-passage"})).unwrap();
+        let o = s.doc().unwrap().arch.openings.clone();
+        let a = o[0].hardware.clone().expect("object hardware");
+        assert_eq!((a.handle, a.function, a.deadbolt, a.hinges, a.finish.as_str()), (DoorHandle::Knob, DoorFunction::Entry, true, 3, "black"));
+        let b = o[1].hardware.clone().expect("item hardware");
+        assert_eq!((b.handle, b.function, b.deadbolt), (DoorHandle::Knob, DoorFunction::Privacy, false));
+        let c = o[2].hardware.clone().expect("library item hardware");
+        assert_eq!((c.handle, c.function), (DoorHandle::Lever, DoorFunction::Passage));
+        // Refused with a sentence naming the field.
+        for bad in [json!({"hinges": 1}), json!({"finish": "gold"}), json!(5), json!("hardware:pull-bar-128"), json!({"handle": "x"})] {
+            let e = s.execute("door", &json!({"wall": "w0", "offset": 9.5, "width": 0.6, "hardware": bad.clone()})).unwrap_err();
+            assert!(format!("{e:?}").contains("hardware"), "{bad}: {e:?}");
+        }
+        assert_eq!(s.doc().unwrap().arch.openings.len(), 3);
+    }
+
+    #[test]
+    fn door_without_hardware_param_has_none() {
+        let mut s = with_wall();
+        s.execute("door", &json!({"wall": "w0", "offset": 2.0})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 5.0, "hardware": null})).unwrap();
+        assert!(s.doc().unwrap().arch.openings.iter().all(|o| o.hardware.is_none()));
+    }
+
+    #[test]
+    fn hardware_on_a_sliding_door_is_refused_and_adds_nothing() {
+        let mut s = with_wall();
+        let e = s.execute("door", &json!({"wall": "w0", "offset": 2.0, "style": "sliding", "hardware": {}})).unwrap_err();
+        assert!(format!("{e:?}").contains("hinged"), "{e:?}");
+        assert!(s.doc().unwrap().arch.openings.is_empty());
     }
 }
 

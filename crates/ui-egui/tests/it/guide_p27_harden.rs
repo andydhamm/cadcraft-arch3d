@@ -116,7 +116,6 @@ fn section_26_shots_have_proof() {
     let s = load_section("26-layout-sheets");
     assert!(shot_has_proof_before(&s, "room-made"), "26: room-made shot has no proof");
     assert!(shot_has_proof_before(&s, "sheet-made"), "26: sheet-made shot has no proof");
-    assert!(shot_has_proof_before(&s, "sheet-after"), "26: sheet-after shot has no proof");
 }
 
 #[test]

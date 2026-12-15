@@ -4,6 +4,7 @@
   "reference": "Chief Architect X18 Reference Manual: Plan Views (CHIEF-REFERENCE.md section 7.4)",
   "start": "A new home plan with an 8 m square house of four exterior walls and the Wall tool left active.",
   "measurement": "metric",
+  "rules": 29,
   "steps": [
     {"run": "home.new", "setup": true},
     {"key": "Escape", "setup": true},
@@ -15,7 +16,7 @@
     {"inspect": true},
     {"expect": {"at": "/reply", "exists": true}},
     {"see": "w0", "in": "plan"},
-    {"shot": "second-view", "caption": "A second plan view has its own tab beside the first."},
+    {"shot": "second-view", "same": true, "caption": "A second plan view has its own tab beside the first; it starts with the same display, so the plan looks the same as before."},
     {"run": "arch.inspect", "params": {"planViews": true}},
     {"expect": {"at": "/reply/openPlanViews", "len": 2}},
     {"expect": {"at": "/reply/activePlanView", "equals": "View 1"}},

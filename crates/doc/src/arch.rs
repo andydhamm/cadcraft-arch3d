@@ -3865,6 +3865,27 @@ mod tests {
     }
 
     #[test]
+    fn opening_with_hardware_serializes_and_round_trips() {
+        let hw = super::DoorHardware {
+            handle: super::DoorHandle::Lever,
+            function: super::DoorFunction::Entry,
+            deadbolt: true,
+            hinges: 4,
+            finish: "chrome".to_string(),
+        };
+        let mut o = Opening::new(ArchId(1), 1.0, 0.9, 2.1, OpeningKind::Door);
+        o.hardware = Some(hw.clone());
+        let json = serde_json::to_string(&o).unwrap();
+        assert!(json.contains("\"hardware\""), "hardware not written: {json}");
+        assert!(json.contains("\"deadbolt\":true"));
+        assert!(json.contains("\"hinges\":4"));
+        assert!(json.contains("\"finish\":\"chrome\""));
+        let back: Opening = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, o);
+        assert_eq!(back.hardware, Some(hw));
+    }
+
+    #[test]
     fn opening_handles_are_distinct_from_wall_handles() {
         let wh = arch_handle(ArchId(0));
         let oh = opening_handle(ArchId(0));

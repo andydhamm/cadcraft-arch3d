@@ -5,11 +5,11 @@
 
 use cadcraft_doc::Handle;
 use cadcraft_doc::arch::{
-    ArchModel, Finish, OpeningKind, arch_handle, backsplash_handle, backsplash_label, cabinet_handle, cabinet_label, countertop_handle,
-    countertop_label, electrical_handle, electrical_label, fixture_handle, fixture_label, foundation_handle, foundation_label, furnishing_handle,
-    furnishing_label, light_handle, light_label, molding_line_handle, molding_line_label, opening_handle, opening_label, plant_handle, plant_label,
-    railing_handle, railing_label, roof_handle, roof_label, room_handle, room_label, soffit_handle, soffit_label, stair_handle, stair_label,
-    tray_handle, tray_label, wall_label,
+    ArchModel, DoorFunction, DoorHandle, DoorHardware, ElectricalKind, Finish, FixtureKind, OpeningKind, arch_handle, backsplash_handle,
+    backsplash_label, cabinet_handle, cabinet_label, countertop_handle, countertop_label, electrical_handle, electrical_label, fixture_handle,
+    fixture_label, foundation_handle, foundation_label, furnishing_handle, furnishing_label, light_handle, light_label, molding_line_handle,
+    molding_line_label, opening_handle, opening_label, plant_handle, plant_label, railing_handle, railing_label, roof_handle, roof_label,
+    room_handle, room_label, soffit_handle, soffit_label, stair_handle, stair_label, tray_handle, tray_label, wall_label,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -170,6 +170,109 @@ fn floor_materials() -> Vec<String> {
     Finish::ALL.iter().copied().filter(|f| f.for_floors()).map(|f| f.name().to_string()).collect()
 }
 
+fn hardware_finishes() -> Vec<String> {
+    cadcraft_doc::arch::HARDWARE_FINISHES.iter().map(|(name, _)| (*name).to_string()).collect()
+}
+
+fn fixture_kinds() -> Vec<String> {
+    FixtureKind::ALL.iter().map(|k| k.key().to_string()).collect()
+}
+
+fn door_set_choices() -> Vec<String> {
+    [
+        "hardware:door-knob-passage",
+        "hardware:door-knob-privacy",
+        "hardware:door-lever-passage",
+        "hardware:door-lever-privacy",
+        "hardware:door-lever-entry",
+        "hardware:door-handleset",
+        "hardware:door-deadbolt",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
+fn default_hardware_from(o: &cadcraft_doc::arch::Opening) -> cadcraft_doc::arch::DoorHardware {
+    o.hardware.clone().unwrap_or_default()
+}
+
+fn default_hardware_finish_list() -> Vec<String> {
+    cadcraft_doc::arch::HARDWARE_FINISHES.iter().map(|(name, _)| (*name).to_string()).collect()
+}
+
+fn door_hardware_rows(o: &cadcraft_doc::arch::Opening) -> Vec<ArchField> {
+    let hw = default_hardware_from(o);
+    vec![
+        ArchField {
+            key: "handle",
+            label: "Handle",
+            value: Value::String(hw.handle.key().to_string()),
+            input: Choice(&["none", "knob", "lever", "handleset"]),
+            command: Some("opening.edit"),
+        },
+        ArchField {
+            key: "function",
+            label: "Function",
+            value: Value::String(hw.function.key().to_string()),
+            input: Choice(&["passage", "privacy", "entry"]),
+            command: Some("opening.edit"),
+        },
+        ArchField { key: "deadbolt", label: "Deadbolt", value: Value::Bool(hw.deadbolt), input: Bool, command: Some("opening.edit") },
+        ArchField { key: "hinges", label: "Hinges", value: Value::Number(hw.hinges.into()), input: Number, command: Some("opening.edit") },
+        ArchField {
+            key: "finish",
+            label: "Finish",
+            value: Value::String(hw.finish.clone()),
+            input: Input::ChoiceDynamic(default_hardware_finish_list()),
+            command: Some("opening.edit"),
+        },
+    ]
+}
+
+fn hardware_payload_from_fields(obj: &ArchObject) -> serde_json::Map<String, Value> {
+    let mut out = serde_json::Map::new();
+    let mut handle = DoorHandle::default();
+    let mut function = DoorFunction::default();
+    let mut deadbolt = false;
+    let mut hinges = 3u8;
+    let mut finish = "satin-nickel".to_string();
+
+    for field in &obj.fields {
+        match field.key {
+            "handle" => {
+                if let Some(s) = field.value.as_str() {
+                    if let Some(parsed) = DoorHandle::parse(s) {
+                        handle = parsed;
+                    }
+                }
+            }
+            "function" => {
+                if let Some(s) = field.value.as_str() {
+                    if let Some(parsed) = DoorFunction::parse(s) {
+                        function = parsed;
+                    }
+                }
+            }
+            "deadbolt" => deadbolt = field.value.as_bool().unwrap_or(false),
+            "hinges" => hinges = field.value.as_u64().map(|n| n.min(u64::from(u8::MAX)) as u8).unwrap_or(3),
+            "finish" => {
+                if let Some(s) = field.value.as_str() {
+                    finish = s.to_string();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    out.insert("handle".into(), Value::String(handle.key().to_string()));
+    out.insert("function".into(), Value::String(function.key().to_string()));
+    out.insert("deadbolt".into(), Value::Bool(deadbolt));
+    out.insert("hinges".into(), Value::Number(hinges.into()));
+    out.insert("finish".into(), Value::String(finish));
+    out
+}
+
 /// The object `h` names in `model` with its own fields, or `None` when `h` is no arch object
 /// (or one the Properties palette has no rows for).
 pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
@@ -189,7 +292,25 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
             OpeningKind::CasedOpening => "Cased Opening",
             OpeningKind::Niche => "Niche",
         };
-        return make(title, opening_label(o.id), fields(o, OPENING, Some("opening.edit")));
+        let mut f = fields(o, OPENING, Some("opening.edit"));
+        if o.kind == OpeningKind::Door && o.style == "hinged" {
+            let hw = default_hardware_from(o);
+            let extra = [
+                ("handle", "Handle", Value::String(hw.handle.key().to_string()), Choice(&["none", "knob", "lever", "handleset"])),
+                ("function", "Function", Value::String(hw.function.key().to_string()), Choice(&["passage", "privacy", "entry"])),
+                ("deadbolt", "Deadbolt", Value::Bool(hw.deadbolt), Bool),
+                ("hinges", "Hinges", Value::Number(hw.hinges.into()), Number),
+                ("finish", "Finish", Value::String(hw.finish.clone()), Input::ChoiceDynamic(default_hardware_finish_list())),
+            ];
+            f.extend(extra.iter().map(|(key, label, value, input)| ArchField {
+                key: *key,
+                label: *label,
+                value: value.clone(),
+                input: input.clone(),
+                command: Some("opening.edit"),
+            }));
+        }
+        return make(title, opening_label(o.id), f);
     }
     if let Some(r) = model.rooms.iter().find(|r| room_handle(r.id) == h) {
         let mut f = fields(r, ROOM, Some("room"));
@@ -225,10 +346,26 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         return make("Foundation", foundation_label(f.id), fields(f, FOUNDATION, Some("foundation.edit")));
     }
     if let Some(c) = model.cabinets.iter().find(|c| cabinet_handle(c.id) == h) {
-        return make("Cabinet", cabinet_label(c.id), fields(c, CABINET, Some("cabinet.edit")));
+        let mut rows = fields(c, CABINET, Some("cabinet.edit"));
+        rows.push(ArchField {
+            key: "hardwareFinish",
+            label: "Hardware finish",
+            value: c.hardware_finish.as_ref().map(|f| Value::String(f.clone())).unwrap_or(Value::Null),
+            input: Input::ChoiceDynamic(hardware_finishes()),
+            command: Some("cabinet.edit"),
+        });
+        return make("Cabinet", cabinet_label(c.id), rows);
     }
     if let Some(c) = model.fixtures.iter().find(|c| fixture_handle(c.id) == h) {
-        return make("Fixture", fixture_label(c.id), fields(c, FIXTURE, Some("fixture.edit")));
+        let mut rows = fields(c, FIXTURE, Some("fixture.edit"));
+        rows.push(ArchField {
+            key: "kind",
+            label: "Kind",
+            value: Value::String(c.kind.key().to_string()),
+            input: Input::ChoiceDynamic(fixture_kinds()),
+            command: Some("fixture.edit"),
+        });
+        return make("Fixture", fixture_label(c.id), rows);
     }
     if let Some(c) = model.countertops.iter().find(|c| countertop_handle(c.id) == h) {
         return make("Countertop", countertop_label(c.id), fields(c, COUNTERTOP, Some("countertop.edit")));
@@ -239,7 +376,31 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         return make("Backsplash", backsplash_label(b.id), f);
     }
     if let Some(e) = model.electrical.iter().find(|e| electrical_handle(e.id) == h) {
-        return make("Electrical", electrical_label(e.id), fields(e, ELECTRICAL, Some("electrical.edit")));
+        let mut rows = fields(e, ELECTRICAL, Some("electrical.edit"));
+        rows.push(ArchField {
+            key: "style",
+            label: "Style",
+            value: Value::String(e.style.key().to_string()),
+            input: Input::Choice(&["toggle", "decorator"]),
+            command: Some("electrical.edit"),
+        });
+        rows.push(ArchField {
+            key: "gangs",
+            label: "Gangs",
+            value: Value::Number((e.gangs as u64).into()),
+            input: Input::Number,
+            command: Some("electrical.edit"),
+        });
+        if e.kind == ElectricalKind::Combo {
+            rows.push(ArchField {
+                key: "ports",
+                label: "Ports",
+                value: Value::Array(e.ports.iter().map(|p| Value::String(p.key().to_string())).collect()),
+                input: Input::Choice(&["data", "phone", "coax", "hdmi", "usb"]),
+                command: Some("electrical.edit"),
+            });
+        }
+        return make("Electrical", electrical_label(e.id), rows);
     }
     if let Some(l) = model.lights.iter().find(|l| light_handle(l.id) == h) {
         return make("Light Fixture", light_label(l.id), fields(l, LIGHT, Some("lightfixture.edit")));
@@ -290,6 +451,15 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
     if cmd == "material" && key == "floorFinish" {
         // `material` takes the target as its key (`rooms`: the ids) and the finish name.
         return Some((cmd, json!({ "rooms": [obj.id], "finish": value })));
+    }
+    if cmd == "opening.edit" && matches!(key, "handle" | "function" | "deadbolt" | "hinges" | "finish") {
+        let clear = key == "handle" && value == Value::String("none".to_string());
+        if clear {
+            return Some((cmd, json!({ "id": obj.id, "hardware": Value::Null })));
+        }
+        let mut payload = hardware_payload_from_fields(obj);
+        payload.insert(key.to_string(), value.clone());
+        return Some((cmd, json!({ "id": obj.id, "hardware": Value::Object(payload) })));
     }
     Some((cmd, json!({ "id": obj.id, key: value })))
 }

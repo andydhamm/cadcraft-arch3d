@@ -6,5 +6,6 @@ pub mod corner;
 pub mod counter;
 pub mod filler;
 pub mod frame;
+pub mod hardware;
 pub mod molding;
 pub mod shelves;
