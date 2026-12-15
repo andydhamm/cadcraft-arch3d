@@ -1904,7 +1904,7 @@ mod tests {
         let set = json!({ "hinge": "hardware:hinge-butt", "latch": "hardware:latch-magnetic", "hardwareFinish": "brass" });
         let mut p = json!({ "kind": "base", "wall": "w0", "offset": 1.0, "fronts": "doors" });
         for (k, v) in set.as_object().expect("object").clone() {
-            p[k.as_str().unwrap_or_default()] = v;
+            p[k.as_str()] = v;
         }
         assert!(run(&mut s, "cabinet", p).is_ok());
         let first = cabinets(&s).first().cloned().unwrap_or_default();
@@ -1919,7 +1919,7 @@ mod tests {
         assert_eq!(cleared_rows["cabinets"][0]["latches"], json!(0), "{cleared_rows}");
         let mut again = json!({ "id": "cb0" });
         for (k, v) in set.as_object().expect("object").clone() {
-            again[k.as_str().unwrap_or_default()] = v;
+            again[k.as_str()] = v;
         }
         assert!(run(&mut s, "cabinet.edit", again).is_ok());
         let last = cabinets(&s).first().cloned().unwrap_or_default();
@@ -1927,5 +1927,32 @@ mod tests {
         let after = rows();
         assert_eq!(after["cabinets"][0]["hinges"], before["cabinets"][0]["hinges"]);
         assert_eq!(after["cabinets"][0]["latches"], before["cabinets"][0]["latches"]);
+    }
+
+    /// Editing a cabinet to the hardware it already carries changes nothing: the three fields and
+    /// the `arch.inspect` counts hold exactly as before the edit.
+    #[test]
+    fn a_redundant_hardware_edit_changes_nothing() {
+        let dir = crate::temp_dir::TempDir::new("casework-hardware-redundant");
+        let mut s = pull_session(&dir);
+        assert!(
+            run(
+                &mut s,
+                "cabinet",
+                json!({ "kind": "base", "wall": "w0", "offset": 1.0, "fronts": "doors", "hinge": "hardware:hinge-butt", "latch": "hardware:latch-magnetic", "hardwareFinish": "brass" })
+            )
+            .is_ok()
+        );
+        let first = cabinets(&s).first().cloned().unwrap_or_default();
+        let rows = || run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
+        let before = rows();
+        let again = json!({ "id": "cb0", "hinge": "hardware:hinge-butt", "latch": "hardware:latch-magnetic", "hardwareFinish": "brass" });
+        assert!(run(&mut s, "cabinet.edit", again).is_ok());
+        let last = cabinets(&s).first().cloned().unwrap_or_default();
+        assert_eq!((last.hinge, last.latch, last.hardware_finish), (first.hinge, first.latch, first.hardware_finish));
+        let after = rows();
+        assert_eq!(after["cabinets"][0]["hinges"], before["cabinets"][0]["hinges"]);
+        assert_eq!(after["cabinets"][0]["latches"], before["cabinets"][0]["latches"]);
+        assert!(before["cabinets"][0]["hinges"].as_u64().is_some_and(|n| n >= 2), "{before}");
     }
 }
