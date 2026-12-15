@@ -199,7 +199,7 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-fn run_library_icon(s: &mut Session, p: &Value) -> Result<Value> {
+pub(crate) fn run_library_icon(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "library.icon";
     let Some(obj) = p.as_object() else {
         return Err(bad(CMD, "the parameters must be an object"));

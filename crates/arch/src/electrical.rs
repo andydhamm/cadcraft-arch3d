@@ -23,6 +23,12 @@ pub struct DevicePlace {
     pub along: Vec2,
 }
 
+impl Default for DevicePlace {
+    fn default() -> Self {
+        Self { at: Vec2::ZERO, normal: Vec2::new(0.0, -1.0), z: 0.0, along: Vec2::new(1.0, 0.0) }
+    }
+}
+
 fn room_at(model: &ArchModel, level: u32, p: Vec2) -> Option<ArchId> {
     if !p.is_finite() {
         return None;
