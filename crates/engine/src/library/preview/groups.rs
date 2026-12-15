@@ -130,6 +130,42 @@ mod tests {
         assert_eq!(resp["drawn"], "mesh");
     }
 
+    /// An item that is not in the user catalog is somebody else's preview, never ours.
+    #[test]
+    fn preview_of_a_non_user_item_is_left_to_other_files() {
+        let mut s = session();
+        let items: Vec<_> = s.library.items().iter().filter(|i| i.catalog != "user").cloned().collect();
+        assert!(!items.is_empty(), "the library should have built-in items");
+        for item in items {
+            assert!(preview(&mut s.library, &item).expect("a preview should never fail").is_none(), "{} is not a user item", item.id);
+        }
+    }
+
+    /// A material and a copy of one are drawn by the material branch, so both return `None` here.
+    #[test]
+    fn preview_of_a_material_copy_is_left_to_the_material_branch() {
+        let mut s = session();
+        let id =
+            s.library.items().iter().find(|i| i.kind == ItemKind::Material).map(|i| i.id.clone()).expect("the library should have a material item");
+        let source = s.library.item(&id).cloned().expect("the material item");
+        assert!(preview(&mut s.library, &source).expect("preview").is_none(), "{id} is drawn by the material branch");
+        let copy = s.execute("library.copy", &json!({"item": id})).expect("copy a material")["item"].as_str().unwrap_or_default().to_string();
+        let record = s.library.item(&copy).cloned().expect("the copy");
+        assert!(record.kind == ItemKind::Material || record.of.as_deref() == Some("material"), "{copy} is not a material copy");
+        assert!(preview(&mut s.library, &record).expect("preview").is_none(), "{copy} is drawn by the material branch");
+    }
+
+    /// A copy of a symbol shows the meshes of its source, placed at the origin.
+    #[test]
+    fn preview_of_a_symbol_copy_shows_its_meshes() {
+        let mut s = session();
+        let id = "sofa-futon".to_string();
+        let copy = s.execute("library.copy", &json!({"item": id})).expect("copy a symbol")["item"].as_str().unwrap_or_default().to_string();
+        let record = s.library.item(&copy).cloned().expect("the copy");
+        let p = preview(&mut s.library, &record).expect("preview").expect("a symbol copy has a picture");
+        assert!(!p.meshes.is_empty(), "{copy} should show the meshes of its source");
+    }
+
     #[test]
     fn lights_and_groups_icons_are_not_the_placeholder() {
         let mut s = session();

@@ -14,6 +14,7 @@
     {"run": "roomdetect", "setup": true},
     {"key": "Escape", "setup": true},
     {"key": "Escape", "setup": true},
+    {"see": "w0", "in": "plan"},
     {"shot": "electrical-start", "caption": "The 8 m square house and its detected room, ready for the electrical tools."},
     {"run": "arch.inspect", "params": {"walls": true, "rooms": true}},
     {"expect": {"at": "/reply/walls", "len": 4}},
@@ -39,7 +40,6 @@
     {"plan": [8.1, 10.5], "say": "Click the switch on the west wall."},
     {"plan": [12.0, 9.0], "say": "Click the ceiling light, the light the switch will work."},
     {"key": "Enter", "say": "Press **Enter** to make the connection."},
-    {"shot": "switch-connected", "caption": "The connection line from the switch on the west wall to the ceiling light."},
     {"run": "arch.inspect", "params": {"electrical": true, "lights": true}},
     {"expect": {"at": "/reply/connections", "len": 1}},
     {"label": "Auto Outlets", "say": "Click **Auto Outlets** to fill the room with the remaining outlets."},
@@ -47,7 +47,8 @@
     {"key": "Enter", "say": "Press **Enter**. Outlets fill the usable wall runs, so no point along a wall is more than 1.8 m from one."},
     {"run": "arch.inspect", "params": {"electrical": true, "lights": true}},
     {"expect": {"at": "/reply/electrical", "minLen": 5}},
+    {"see": "w2", "in": "plan"},
     {"shot": "auto-outlets-done", "caption": "The room after Auto Outlets filled the remaining wall runs with outlets."}
   ],
-  "notes": "Every device is placed with its tool and plan clicks. The switch is el2 (outlets are el0, el1) and the ceiling light is lf0; Auto Outlets adds at least two more outlets along the empty north and west runs."
+  "notes": "Every device is placed with its tool and plan clicks. The switch is el2 (outlets are el0, el1) and the ceiling light is lf0; Auto Outlets adds at least two more outlets along the empty north and west runs. A plan see can name only the kinds plan.see walks (walls, openings, cabinets, fixtures, furnishings, stairs and light fixtures), so these pictures prove their subject with a wall and the ceiling light rather than with the outlets or the connection."
 }

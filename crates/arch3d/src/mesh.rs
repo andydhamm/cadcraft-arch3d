@@ -42,7 +42,7 @@ impl Bounds3 {
 ///
 /// Start from [`Mesh::new`] (material and owning object are the required fields) and set the
 /// vertex data with `Mesh { positions, indices, ..Mesh::new(material, object) }`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Mesh {
     /// World-space vertex positions (x, y, z).
     pub positions: Vec<[f32; 3]>,

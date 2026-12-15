@@ -92,6 +92,11 @@ pub(crate) fn wall_side_room(model: &ArchModel, wall: &cadcraft_doc::Wall, side:
     model.levels.iter().filter(|l| l.index != wall.base_level && wall.spans_level(l, &model.levels)).find_map(|l| room_at(model, l.index, p))
 }
 
+/// The room on the device's level containing the electrical device, if any.
+pub fn device_room(model: &ArchModel, e: &cadcraft_doc::arch::ElectricalDevice) -> Option<ArchId> {
+    crate::electrical::device_room(model, e)
+}
+
 /// The material a surface has before any paint.
 fn unpainted(model: &ArchModel, s: &Surface) -> String {
     let finish = |f: Finish| format!("finish:{}", f.name());
@@ -124,6 +129,7 @@ fn unpainted(model: &ArchModel, s: &Surface) -> String {
         }
         Surface::Countertop(_) => default("counter"),
         Surface::Backsplash(_) => default("backsplash"),
+        Surface::Electrical(_) => default("electrical"),
     }
 }
 
@@ -197,6 +203,10 @@ pub fn surfaces(model: &ArchModel) -> Vec<SurfaceInfo> {
             out.push(info(model, Surface::Backsplash(b.id), room, b.level));
         }
     }
+    for e in &model.electrical {
+        let room = device_room(model, e);
+        out.push(info(model, Surface::Electrical(e.id), room, e.level));
+    }
     out
 }
 
@@ -235,10 +245,36 @@ pub fn select(model: &ArchModel, target: &Surface, scope: Scope) -> Result<Vec<S
         }
         Scope::Room => match t.room {
             None => vec![t.surface.clone()],
-            Some(room) => all.iter().filter(|i| i.room == Some(room) && i.material == t.material).map(|i| i.surface.clone()).collect(),
+            Some(room) => match &t.surface {
+                Surface::Electrical(_) => model
+                    .electrical
+                    .iter()
+                    .filter(|e| device_room(model, e) == Some(room))
+                    .filter(|e| effective_material(model, &Surface::Electrical(e.id)) == t.material)
+                    .map(|e| Surface::Electrical(e.id))
+                    .collect(),
+                _ => all.iter().filter(|i| i.room == Some(room) && i.material == t.material).map(|i| i.surface.clone()).collect(),
+            },
         },
-        Scope::Floor => all.iter().filter(|i| i.level == t.level && i.material == t.material).map(|i| i.surface.clone()).collect(),
-        Scope::Plan => all.iter().filter(|i| i.material == t.material).map(|i| i.surface.clone()).collect(),
+        Scope::Floor => match &t.surface {
+            Surface::Electrical(_) => model
+                .electrical
+                .iter()
+                .filter(|e| e.level == t.level)
+                .filter(|e| effective_material(model, &Surface::Electrical(e.id)) == t.material)
+                .map(|e| Surface::Electrical(e.id))
+                .collect(),
+            _ => all.iter().filter(|i| i.level == t.level && i.material == t.material).map(|i| i.surface.clone()).collect(),
+        },
+        Scope::Plan => match &t.surface {
+            Surface::Electrical(_) => model
+                .electrical
+                .iter()
+                .filter(|e| effective_material(model, &Surface::Electrical(e.id)) == t.material)
+                .map(|e| Surface::Electrical(e.id))
+                .collect(),
+            _ => all.iter().filter(|i| i.material == t.material).map(|i| i.surface.clone()).collect(),
+        },
     };
     Ok(sorted(picked))
 }

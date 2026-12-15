@@ -199,6 +199,7 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
             "cabinet-box" => format!("cabinet-cb{}", m.object.0),
             "cabinet-front" => format!("cabinet-cb{}-front", m.object.0),
             "counter" => format!("cabinet-cb{}-counter", m.object.0),
+            mat if mat.starts_with("opening-hardware:") => format!("door-hardware-o{}", m.object.0),
             mat if mat.starts_with("fixture-") => format!("fixture-fx{}", m.object.0),
             mat if mat.starts_with("electrical:") => format!("electrical-el{}", m.object.0),
             _ => format!("{}-o{}", m.material, m.object.0),
@@ -259,6 +260,7 @@ fn paint_node_name(material: &str, object: cadcraft_doc::ArchId) -> String {
         cadcraft_doc::arch::Surface::Furnishing { furnishing, .. } => format!("furnishing-f{}", furnishing.0),
         cadcraft_doc::arch::Surface::Countertop(c) => format!("countertop-ct{}", c.0),
         cadcraft_doc::arch::Surface::Backsplash(b) => format!("backsplash-bs{}", b.0),
+        cadcraft_doc::arch::Surface::Electrical(e) => format!("electrical-el{}", e.0),
     }
 }
 

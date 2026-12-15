@@ -139,6 +139,9 @@ pub fn part_of(mesh: &Mesh) -> &'static str {
     if m.contains("leaf") {
         return "leaf";
     }
+    if m.contains("hardware") {
+        return "hardware";
+    }
     if m.contains("sill") {
         return "sill";
     }
@@ -183,6 +186,7 @@ fn unpainted_part(surface: &Surface) -> &'static str {
         Surface::Furnishing { .. } => "furnishing",
         Surface::Countertop(_) => "counter",
         Surface::Backsplash(_) => "backsplash",
+        Surface::Electrical(_) => "electrical",
     }
 }
 
@@ -326,6 +330,7 @@ pub fn mesh_label(mesh: &Mesh) -> String {
         || m.contains("leaf")
         || m.contains("sill")
         || m.contains("header")
+        || m.contains("hardware")
     {
         cadcraft_doc::arch::opening_label(mesh.object)
     } else {
@@ -387,6 +392,7 @@ fn phase14_label(mesh: &Mesh, m: &str) -> Option<String> {
             Surface::Furnishing { .. } => cadcraft_doc::arch::furnishing_label(mesh.object),
             Surface::Countertop(_) => cadcraft_doc::arch::countertop_label(mesh.object),
             Surface::Backsplash(_) => cadcraft_doc::arch::backsplash_label(mesh.object),
+            Surface::Electrical(_) => cadcraft_doc::arch::electrical_label(mesh.object),
         }),
     }
 }

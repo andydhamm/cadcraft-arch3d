@@ -644,6 +644,22 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
         }
     }
 
+    if o.hardware.is_some() && matches!(o.kind, OpeningKind::Door) && o.style == "hinged" {
+        let wall_ref = wall;
+        let mut hardware_meshes = crate::door_hardware::hardware_meshes(wall_ref, o, base);
+        for mesh in &mut hardware_meshes {
+            if mesh.object == ArchId(0) {
+                mesh.object = o.id;
+            }
+            if !mesh.material.starts_with("opening-hardware:") {
+                mesh.material = format!("opening-hardware:{}", o.hardware.as_ref().map(|h| h.finish.as_str()).unwrap_or("satin-nickel"));
+            }
+        }
+        for mesh in hardware_meshes {
+            meshes.insert(mesh.material.clone(), mesh);
+        }
+    }
+
     let mut ordered: Vec<Mesh> = meshes.into_values().collect();
     ordered.sort_by(|a, b| {
         let rank = |m: &str| match m {
@@ -654,7 +670,8 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
             m if m.contains("-glass") => 4,
             m if m.contains("-leaf") => 5,
             m if m.contains("-header") => 6,
-            _ => 7,
+            m if m.starts_with("opening-hardware:") => 7,
+            _ => 8,
         };
         let ra = rank(&a.material);
         let rb = rank(&b.material);

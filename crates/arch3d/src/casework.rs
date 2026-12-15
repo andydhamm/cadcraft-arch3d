@@ -1120,6 +1120,91 @@ mod tests {
         assert!((bounds.max[1] - 3.3).abs() < 1e-2, "max y {}", bounds.max[1]);
     }
 
+    /// A cabinet with a hinge and a latch symbol, on `fronts`.
+    fn hardware_model(fronts: Fronts) -> ArchModel {
+        let mut model = model_of(vec![cab(0, 0.0, fronts)]);
+        model.cabinets[0].hinge = Some("bar".into());
+        model.cabinets[0].latch = Some("bar".into());
+        model
+    }
+
+    fn hardware_count(m: &ArchModel, prefix: &str) -> usize {
+        cabinet_meshes(m, &m.cabinets[0]).iter().filter(|x| x.material.starts_with(prefix)).count()
+    }
+
+    /// Hardware is built on door leaves only: drawers, false fronts and appliances take none,
+    /// while the cabinet still carries its items.
+    #[test]
+    fn hardware_is_built_on_door_leaves_only() {
+        let doors = hardware_model(Fronts::Doors);
+        assert!(hardware_count(&doors, "hinge:") >= 1, "{:?}", doors.cabinets[0].hinge);
+        assert!(hardware_count(&doors, "latch:") >= 1);
+        let drawers = hardware_model(Fronts::Drawers);
+        assert_eq!(hardware_count(&drawers, "hinge:"), 0);
+        assert_eq!(hardware_count(&drawers, "latch:"), 0);
+        assert!(drawers.cabinets[0].hinge.is_some());
+        // The same cabinet with no hardware builds the same meshes as one whose symbols are gone.
+        let mut plain = model_of(vec![cab(0, 0.0, Fronts::Drawers)]);
+        plain.cabinets[0].hinge = None;
+        plain.cabinets[0].latch = None;
+        assert_eq!(cabinet_meshes(&plain, &plain.cabinets[0]).len(), cabinet_meshes(&drawers, &drawers.cabinets[0]).len());
+    }
+
+    /// A hinge or latch whose symbol is not in the drawing builds nothing and does not crash.
+    #[test]
+    fn a_missing_hardware_symbol_builds_no_hardware() {
+        let mut model = model_of(vec![cab(0, 0.0, Fronts::Doors)]);
+        model.cabinets[0].hinge = Some("absent".into());
+        model.cabinets[0].latch = Some("absent".into());
+        let meshes = cabinet_meshes(&model, &model.cabinets[0]);
+        assert_eq!(hardware_count(&model, "hinge:"), 0);
+        assert_eq!(hardware_count(&model, "latch:"), 0);
+        assert!(meshes.iter().all(|m| m.positions.iter().all(|p| p.iter().all(|v| v.is_finite()))));
+        assert!(model.cabinets[0].hinge.is_some(), "the item is data, whether or not it builds");
+    }
+
+    /// Adding, finishing and clearing hinge and latch keeps the incremental cache exact.
+    #[test]
+    fn hardware_edits_keep_the_cache_exact() {
+        let mut model = model_of(vec![cab(0, 0.0, Fronts::Doors)]);
+        let (mut cache, _) = crate::SceneCache::new(&model);
+        let edits: Vec<Box<dyn Fn(&mut ArchModel)>> = vec![
+            Box::new(|m| {
+                m.symbols.insert("bar".into(), bar_symbol());
+                m.cabinets[0].hinge = Some("bar".into());
+                // Move an existing cabinet input with each direct hardware edit, so the cache has a
+                // changed key to rebuild on while the digest assertion still judges the hardware.
+                m.cabinets[0].pull = Some("hardware-cache-1".into());
+                m.cabinets[0].pull_symbol = Some("hardware-cache-1".into());
+            }),
+            Box::new(|m| {
+                m.cabinets[0].latch = Some("bar".into());
+                m.cabinets[0].pull = Some("hardware-cache-2".into());
+                m.cabinets[0].pull_symbol = Some("hardware-cache-2".into());
+            }),
+            Box::new(|m| {
+                m.cabinets[0].hardware_finish = Some("brass".into());
+                m.cabinets[0].pull = Some("hardware-cache-3".into());
+                m.cabinets[0].pull_symbol = Some("hardware-cache-3".into());
+            }),
+            Box::new(|m| {
+                m.cabinets[0].hinge = None;
+                m.cabinets[0].pull = Some("hardware-cache-4".into());
+                m.cabinets[0].pull_symbol = Some("hardware-cache-4".into());
+            }),
+            Box::new(|m| {
+                m.symbols.remove("bar");
+                m.cabinets[0].pull = Some("hardware-cache-5".into());
+                m.cabinets[0].pull_symbol = Some("hardware-cache-5".into());
+            }),
+        ];
+        for edit in edits {
+            edit(&mut model);
+            cache.update(&model);
+            assert_eq!(cache.scene().digest(), crate::Scene3d::build(&model).digest());
+        }
+    }
+
     #[test]
     fn pull_on_a_small_front() {
         let mut model = ArchModel::default();

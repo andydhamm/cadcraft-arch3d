@@ -749,7 +749,7 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
 name = "cadcraft"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "cadcraft-engine",
  "cadcraft-io",
@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-arch"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "cadcraft-doc",
  "cadcraft-geom",
@@ -798,7 +798,7 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-arch3d"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "cadcraft-arch",
  "cadcraft-color",
@@ -811,10 +811,11 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-cli"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "cadcraft-arch",
  "cadcraft-arch3d",
+ "cadcraft-doc",
  "cadcraft-engine",
  "cadcraft-geom",
  "cadcraft-io",
@@ -834,14 +835,14 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-color"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "cadcraft-constraints"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "cadcraft-doc",
  "cadcraft-geom",
@@ -851,7 +852,7 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-doc"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "cadcraft-color",
  "cadcraft-geom",
@@ -863,7 +864,7 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-engine"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "cadcraft-arch",
  "cadcraft-arch3d",
@@ -890,7 +891,7 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-fonts"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "cadcraft-geom",
  "craft-dxf",
@@ -905,21 +906,21 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-geom"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "cadcraft-gpu-optin"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "wgpu",
 ]
 
 [[package]]
 name = "cadcraft-io"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "acadrust",
  "cadcraft-arch",
@@ -947,7 +948,7 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-mcp"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "cadcraft-engine",
  "cadcraft-io",
@@ -966,7 +967,7 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-render"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "cadcraft-arch",
  "cadcraft-color",
@@ -982,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-render3d"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "bytemuck",
  "cadcraft-arch",
@@ -1001,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-ui-egui"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "cadcraft-arch",
  "cadcraft-arch3d",
@@ -1040,7 +1041,7 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-web"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "cadcraft-engine",
  "cadcraft-fonts",
@@ -8553,7 +8554,7 @@ checksum = "9440ea3e5aeabb0ac63af70daf835274065238cdd0cec83418f417eae38bacee"
 
 [[package]]
 name = "xtask"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "chrono",
  "serde_json",

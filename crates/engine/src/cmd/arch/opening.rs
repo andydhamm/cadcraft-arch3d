@@ -1967,7 +1967,7 @@ mod tests {
 #[cfg(test)]
 mod hardware_tests {
     use cadcraft_doc::arch::{DoorFunction, DoorHandle};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use crate::Session;
 
@@ -2012,6 +2012,151 @@ mod hardware_tests {
         let e = s.execute("door", &json!({"wall": "w0", "offset": 2.0, "style": "sliding", "hardware": {}})).unwrap_err();
         assert!(format!("{e:?}").contains("hinged"), "{e:?}");
         assert!(s.doc().unwrap().arch.openings.is_empty());
+    }
+
+    /// Hostile `hardware` values are refused with a sentence naming the field and add no door: a
+    /// wrong type, an unknown member, an unknown word, an array or a boolean, an id that is not a
+    /// door hardware set, and an out-of-range hinge count. `hardware` belongs to doors only.
+    #[test]
+    fn hardware_refusals_add_no_door_and_name_the_field() {
+        let mut s = with_wall();
+        s.execute("door", &json!({"wall": "w0", "offset": 2.0, "hardware": {"function": "privacy", "handle": "knob"}})).unwrap();
+        let bad = [
+            json!({"unknown": true}),
+            json!({"handle": 5}),
+            json!({"handle": "roman"}),
+            json!({"function": "sliding"}),
+            json!({"deadbolt": "yes"}),
+            json!(5),
+            json!(true),
+            json!([]),
+            json!("hardware:window-lever"),
+            json!("hardware:door-passage-roman"),
+            json!({"hinges": 6}),
+            json!({"hinges": 0}),
+        ];
+        for hw in bad {
+            let e = s.execute("door", &json!({"wall": "w0", "offset": 6.0, "width": 0.6, "hardware": hw.clone()})).unwrap_err();
+            assert!(format!("{e:?}").contains("hardware"), "{hw}: {e:?}");
+            assert_eq!(s.doc().unwrap().arch.openings.len(), 1, "`{hw}` must add no door");
+        }
+        // The other opening kinds take no hardware at all.
+        for cmd in ["window", "garagedoor"] {
+            let e = s.execute(cmd, &json!({"wall": "w0", "offset": 8.5, "hardware": {"handle": "knob"}})).unwrap_err();
+            assert!(format!("{e:?}").contains("hardware"), "{cmd}: {e:?}");
+        }
+        assert_eq!(s.doc().unwrap().arch.openings.len(), 1);
+    }
+
+    /// Every finish of the list places a door (spelled in any case) and an unknown one is refused
+    /// with a sentence naming the field and adds no door: the JSON path and the keyword path agree.
+    #[test]
+    fn a_door_takes_only_the_listed_finishes() {
+        let mut s = with_wall();
+        let e = s.execute("door", &json!({"wall": "w0", "offset": 2.0, "width": 0.6, "hardware": {"finish": "gold"}})).unwrap_err();
+        assert!(format!("{e:?}").contains("finish"), "{e:?}");
+        assert!(s.doc().unwrap().arch.openings.is_empty(), "a refused finish must add no door");
+        let list = cadcraft_doc::arch::HARDWARE_FINISHES;
+        for (i, (name, _)) in list.iter().enumerate() {
+            let offset = 2.0 + i as f64 * 1.2;
+            s.execute("door", &json!({"wall": "w0", "offset": offset, "width": 0.6, "hardware": {"finish": &name.to_uppercase()}})).unwrap();
+        }
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.openings.len(), list.len());
+        for (o, (name, _)) in d.arch.openings.iter().zip(list.iter()) {
+            assert_eq!(o.hardware.as_ref().expect("a set").finish, *name);
+        }
+        let v = s.execute("arch.inspect", &json!({"openings": true})).unwrap();
+        let rows = v["openings"].as_array().expect("openings array");
+        assert_eq!(rows.len(), list.len());
+        for (row, (name, _)) in rows.iter().zip(list.iter()) {
+            assert_eq!(row["hardware"]["finish"], json!(*name), "inspect reports the stored finish");
+        }
+    }
+
+    /// A door's hardware points are read from the wall and the opening on every inspect, so a wall
+    /// stretched after the door keeps its set: the handle stays a finite point and every hinge
+    /// lies on the new centre line.
+    #[test]
+    fn hardware_points_survive_a_stretched_host_wall() {
+        let mut s = with_wall();
+        s.execute("door", &json!({"wall": "w0", "offset": 3.0, "hardware": {"function": "entry", "hinges": 4}})).expect("door");
+        s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [14.0, 0.0]})).expect("stretch");
+        let v = s.execute("arch.inspect", &json!({"openings": true})).expect("inspect");
+        let h = &v["openings"][0]["hardware"];
+        let handle = h["handleAt"].as_array().expect("handleAt must be an array");
+        assert_eq!(handle.len(), 3, "a point is [x, y, z]");
+        assert!(handle.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "finite point: {handle:?}");
+        let hinges = h["hingesAt"].as_array().expect("hingesAt must be an array");
+        assert_eq!(hinges.len(), 4, "the stored hinge count is reported");
+        for p in hinges {
+            let x = p.as_array().expect("a hinge is [x, y, z]")[0].as_f64().expect("x must be a number");
+            assert!((0.0..14.0).contains(&x), "a hinge is on the stretched wall: {x}");
+        }
+    }
+
+    /// `opening.edit` re-validates the set the same way `door` does: hardware on a sliding door is
+    /// refused with a sentence naming the field, and the door keeps exactly what it had.
+    #[test]
+    fn opening_edit_refuses_hardware_on_a_sliding_door() {
+        let mut s = with_wall();
+        s.execute("door", &json!({"wall": "w0", "offset": 2.0, "style": "sliding"})).unwrap();
+        let before = s.doc().unwrap().arch.openings.clone();
+        let e = s.execute("opening.edit", &json!({"id": "o0", "hardware": {"function": "privacy"}})).unwrap_err();
+        assert!(format!("{e:?}").contains("hardware"), "{e:?}");
+        assert_eq!(s.doc().unwrap().arch.openings, before, "a refused edit must change nothing");
+        // Clearing is not refused: a door without a set stays without one.
+        s.execute("opening.edit", &json!({"id": "o0", "hardware": null})).unwrap();
+        assert!(s.doc().unwrap().arch.openings[0].hardware.is_none());
+    }
+
+    /// The hardware round trip: `door` stores the set, `arch.inspect {openings}` reports it with its
+    /// points and leaves the drawing alone, `opening.edit` replaces it in one step and undo puts the
+    /// first set back.
+    #[test]
+    fn hardware_round_trips_through_edit_inspect_and_undo() {
+        let mut s = with_wall();
+        s.execute(
+            "door",
+            &json!({"wall": "w0", "offset": 3.0, "hardware": {"function": "privacy", "handle": "knob", "hinges": 2, "finish": "bronze"}}),
+        )
+        .unwrap();
+        let row = |s: &mut Session| -> Value {
+            let v = s.execute("arch.inspect", &json!({"openings": true})).expect("inspect");
+            v["openings"][0]["hardware"].clone()
+        };
+        let h = row(&mut s);
+        assert_eq!(
+            (h["handle"].as_str(), h["function"].as_str(), h["deadbolt"].as_bool(), h["hinges"].as_u64(), h["finish"].as_str()),
+            (Some("knob"), Some("privacy"), Some(false), Some(2), Some("bronze"))
+        );
+        let handle_at = h["handleAt"].as_array().expect("handleAt must be an array");
+        assert_eq!(handle_at.len(), 3, "a point is [x, y, z]");
+        for c in handle_at {
+            assert!(c.as_f64().is_some_and(f64::is_finite), "handleAt must be finite: {c}");
+        }
+        let hinges = h["hingesAt"].as_array().expect("hingesAt must be an array");
+        assert_eq!(hinges.len(), 2, "the set's hinge count is reported");
+        for p in hinges {
+            let xyz = p.as_array().expect("each hinge is [x, y, z]");
+            assert_eq!(xyz.len(), 3);
+            assert!(xyz.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "a hinge point must be finite: {p}");
+        }
+        // Reporting is read-only.
+        let before = s.doc().unwrap().arch_revision;
+        let _ = row(&mut s);
+        assert_eq!(before, s.doc().unwrap().arch_revision, "arch.inspect must not bump the revision");
+
+        s.execute("opening.edit", &json!({"id": "o0", "hardware": {"function": "privacy", "handle": "lever", "hinges": 4, "finish": "chrome"}}))
+            .unwrap();
+        let edited = row(&mut s);
+        assert_eq!((edited["handle"].as_str(), edited["finish"].as_str(), edited["hinges"].as_u64()), (Some("lever"), Some("chrome"), Some(4)));
+        assert_eq!(edited["hingesAt"].as_array().expect("hingesAt").len(), 4);
+        assert_eq!(s.undo().expect("undo"), Some("Edit Opening".to_string()));
+        let restored = row(&mut s);
+        assert_eq!(restored["handle"].as_str(), Some("knob"));
+        assert_eq!(restored["finish"].as_str(), Some("bronze"));
+        assert_eq!(restored["hinges"].as_u64(), Some(2));
     }
 }
 

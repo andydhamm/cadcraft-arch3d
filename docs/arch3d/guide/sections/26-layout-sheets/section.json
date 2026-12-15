@@ -64,7 +64,7 @@
     {"inspect": true},
     {"expect": {"at": "/reply/layout/views", "contains": "v0"}},
     {"shot": "sheet-made", "caption": "The new sheet filling the window: its border, the title block and the views placed inside."},
-    {"scroll": [700, 400], "lines": 8, "say": "Scroll further to zoom in on the elevation placed on the sheet."},
+    {"scroll": [700, 400], "lines": 8, "say": "Scroll further over the sheet to zoom in on the elevation placed on it."},
     {"inspect": true},
     {"expect": {"at": "/reply/layout/views", "contains": "v0"}},
     {"shot": "sheet-view", "caption": "The front elevation placed on the sheet, close up."}

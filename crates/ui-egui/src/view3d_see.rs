@@ -118,6 +118,7 @@ fn parse_target(model: &ArchModel, target: &str) -> Result<Target, String> {
             Surface::Furnishing { furnishing, .. } => exists(model, ObjectKind::Furnishing, *furnishing),
             Surface::Countertop(c) => exists(model, ObjectKind::Countertop, *c),
             Surface::Backsplash(b) => exists(model, ObjectKind::Backsplash, *b),
+            Surface::Electrical(e) => exists(model, ObjectKind::Electrical, *e),
         };
         return found.then_some(Target::Surface(surface)).ok_or_else(unknown);
     }

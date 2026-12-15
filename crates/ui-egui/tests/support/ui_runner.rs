@@ -920,10 +920,12 @@ fn see(h: &mut App, target: &Value, step: &Value, render: bool) -> Value {
             let pixel = median_at(&h.render()?, at, ppp);
             control_call(h, "view3d.blank", json!({"on": true}));
             h.run_steps(3);
-            let behind = h.render().map(|img| median_at(&img, at, ppp));
+            let behind = h.render();
+            // The meshes are drawn again whatever the second render answered, so a photograph that
+            // fails never leaves the 3D view blank for the steps after it.
             control_call(h, "view3d.blank", json!({"on": false}));
             h.run_steps(3);
-            Ok::<_, String>((pixel, behind?))
+            Ok::<_, String>((pixel, median_at(&behind?, at, ppp)))
         });
         match pictures {
             Ok((pixel, behind)) => {
@@ -1050,7 +1052,10 @@ fn shot(h: &mut App, step: &Value, name: &str, out: Option<&std::path::Path>, re
     let inspect = control_call(h, "ui.inspect", json!({}));
     let seen = &inspect["reply"];
     let state = control_call(h, "cmdline.state", json!({}));
-    let panel = |v: &Value| pixel_rect(v, ppp, w, ht).map(|r| json!({"rect": r, "digest": format!("{:016x}", fnv1a_rgb(img.as_raw(), w, r))}));
+    let panel = |v: &Value| {
+        pixel_rect(v, ppp, w, ht)
+            .map(|r| json!({"rect": [r[0], r[1], r[2] - r[0], r[3] - r[1]], "digest": format!("{:016x}", fnv1a_rgb(img.as_raw(), w, r))}))
+    };
     Ok(json!({
         "width": img.width(),
         "height": img.height(),
@@ -1271,12 +1276,174 @@ mod tests {
         assert_ne!(fnv1a_rgb(&px, 3, [0, 1, 3, 2]), want);
     }
 
+    /// A rect with no pixels in it hashes to the offset basis alone, and so does an empty picture.
+    #[test]
+    fn fnv1a_rgb_of_an_empty_or_outside_rect_is_the_offset_basis() {
+        let basis: u64 = 0xcbf29ce484222325;
+        let px = vec![7u8; 4 * 4];
+        assert_eq!(fnv1a_rgb(&px, 4, [2, 2, 2, 2]), basis, "an empty rect hashes nothing");
+        assert_eq!(fnv1a_rgb(&px, 4, [3, 0, 1, 4]), basis, "corners the wrong way round hash nothing");
+        assert_eq!(fnv1a_rgb(&px, 4, [4, 0, 9, 9]), basis, "a rect outside the picture hashes nothing");
+        assert_eq!(fnv1a_rgb(&px, 0, [0, 0, 4, 4]), basis, "a picture no pixels wide hashes nothing");
+        assert_eq!(fnv1a_rgb(&[], 4, [0, 0, 4, 4]), basis, "an empty picture hashes nothing");
+        assert_eq!(fnv1a_rgb(&px, 4, [0, 4, 4, 4]), basis, "a rect past the last row hashes nothing");
+    }
+
+    /// A panel rect is clipped to the picture, and the part outside it is skipped, alpha and all.
+    #[test]
+    fn fnv1a_rgb_clips_a_rect_to_the_picture() {
+        // A 3 x 2 picture: every pixel carries a colour, and every alpha is something other than
+        // 255 so a hash that read alpha could not match.
+        let mut px = vec![0u8; 3 * 2 * 4];
+        for (i, v) in [(0usize, [1u8, 2, 3]), (1, [4, 5, 6]), (2, [7, 8, 9]), (3, [10, 11, 12]), (4, [13, 14, 15]), (5, [16, 17, 18])] {
+            px[i * 4..i * 4 + 3].copy_from_slice(&v);
+        }
+        // Every alpha is something other than 255, and no RGB byte is touched.
+        for a in px.chunks_exact_mut(4) {
+            a[3] = 99;
+        }
+        // `[2, 0, 9, 9]` asks for more than the picture holds: of its pixels only the third
+        // column of each row lies inside, so those two are the ones hashed, row by row.
+        let mut want: u64 = 0xcbf29ce484222325;
+        for b in [7u8, 8, 9, 16, 17, 18] {
+            want = (want ^ u64::from(b)).wrapping_mul(0x100000001b3);
+        }
+        assert_eq!(fnv1a_rgb(&px, 3, [2, 0, 9, 9]), want);
+        // The same two pixels read straight out of a 2-wide picture, one column, give the same
+        // bytes row by row: a rect is a stream of rows, not of columns.
+        let mut two_wide = vec![0u8; 2 * 2 * 4];
+        two_wide[0..3].copy_from_slice(&[7, 8, 9]);
+        two_wide[(2 * 4)..(2 * 4 + 3)].copy_from_slice(&[16, 17, 18]);
+        assert_eq!(fnv1a_rgb(&two_wide, 2, [0, 0, 1, 2]), want, "rows are read as one stream of RGB");
+    }
+
+    /// The median of a 7x7 patch, including where the patch hangs off a corner of the picture.
+    #[test]
+    fn median_at_reads_its_patch_and_a_corner() {
+        let mut img = image::RgbaImage::from_pixel(9, 9, image::Rgba([10, 10, 10, 255]));
+        // In the patch round (4, 4) the pixels with an even x + y are black, the rest white-ish.
+        // The patch is 7 x 7 here, so all 49 of its pixels are painted: 25 dark and 24 light, and
+        // the median (the 25th) is one of the dark ones.
+        for y in 1..8 {
+            for x in 1..8 {
+                let v = if (x + y) % 2 == 0 { 0 } else { 200 };
+                img.put_pixel(x, y, image::Rgba([v, v, v, 255]));
+            }
+        }
+        // 25 of the 49 patch pixels are the dark ones, so the median (the 25th) is dark.
+        assert_eq!(median_at(&img, egui::pos2(4.0, 4.0), 1.0), [0, 0, 0]);
+        // A whole-picture patch of one colour answers that colour at any point, including a corner.
+        let flat = image::RgbaImage::from_pixel(9, 9, image::Rgba([7, 7, 7, 255]));
+        assert_eq!(median_at(&flat, egui::pos2(0.0, 0.0), 1.0), [7, 7, 7]);
+        assert_eq!(median_at(&flat, egui::pos2(0.5, 0.25), 2.0), [7, 7, 7]);
+    }
+
+    /// A point off the picture answers the fallback, and a non-finite one answers it too.
+    #[test]
+    fn median_at_off_the_picture_or_not_finite_never_panics() {
+        let flat = image::RgbaImage::from_pixel(9, 9, image::Rgba([7, 7, 7, 255]));
+        assert_eq!(median_at(&flat, egui::pos2(100.0, 100.0), 1.0), [0, 0, 0], "no pixel in the patch");
+        assert_eq!(median_at(&flat, egui::pos2(-4.0, -4.0), 1.0), [0, 0, 0], "no pixel in the patch");
+        assert_eq!(median_at(&flat, egui::pos2(-1.0, -1.0), 1.0), [7, 7, 7], "the corner patch is clipped");
+        assert_eq!(median_at(&flat, egui::pos2(f32::NAN, 2.0), 1.0), [7, 7, 7], "a non-finite point is not a crash");
+        assert_eq!(median_at(&flat, egui::pos2(2.0, f32::NAN), 1.0), [7, 7, 7]);
+    }
+
+    /// A shot's panel rect is scaled by pixels per point, rounded inward and clipped; a degenerate
+    /// or missing one is refused (so the panel answers `null`), never an empty or inverted block.
+    #[test]
+    fn pixel_rect_rounds_inward_and_refuses_degenerate() {
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, 10.0, 10.0]), 2.0, 40, 40), Some([0, 0, 20, 20]));
+        assert_eq!(pixel_rect(&json!([0.5, 0.5, 2.0, 2.0]), 1.0, 10, 10), Some([1, 1, 2, 2]), "rounded inward");
+        assert_eq!(pixel_rect(&json!([-1.0, -1.0, 2.0, 2.0]), 1.0, 10, 10), Some([0, 0, 1, 1]), "clipped to the picture");
+        assert_eq!(pixel_rect(&json!([8.0, 8.0, 100.0, 100.0]), 1.0, 10, 10), Some([8, 8, 10, 10]));
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, 1e6, 10.0]), 1.0, 10, 10), Some([0, 0, 10, 10]), "a huge rect is clipped");
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, 0.0, 10.0]), 1.0, 10, 10), None, "no width");
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, 10.0, 0.0]), 1.0, 10, 10), None, "no height");
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, -4.0, 10.0]), 1.0, 10, 10), None, "a negative width");
+        assert_eq!(pixel_rect(&json!([10.0, 0.0, 4.0, 4.0]), 1.0, 10, 10), None, "past the right edge");
+        assert_eq!(pixel_rect(&json!("rect"), 1.0, 10, 10), None, "not an array");
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, null, 4.0]), 1.0, 10, 10), None, "a number it is not");
+    }
+
+    /// One point of a drag path: two finite numbers, or a refusal that names no value back.
+    #[test]
+    fn path_pair_refuses_hostile_points() {
+        assert_eq!(path_pair(&json!([1.5, -2.5])), Ok((1.5, -2.5)));
+        assert_eq!(path_pair(&json!([0, 0])), Ok((0.0, 0.0)), "whole numbers are points");
+        assert!(path_pair(&json!([])).is_err(), "no numbers");
+        assert!(path_pair(&json!([1])).is_err(), "one number");
+        assert!(path_pair(&json!([1, 2, 3])).is_err(), "three numbers");
+        assert!(path_pair(&json!("1,2")).is_err(), "not an array");
+        assert!(path_pair(&json!(null)).is_err(), "not an array");
+        assert!(path_pair(&json!([null, 2])).is_err(), "a null coordinate");
+        assert!(path_pair(&json!(["1", "2"])).is_err(), "numbers as strings");
+        assert!(path_pair(&json!([true, false])).is_err(), "booleans");
+    }
+
+    /// Every kind of value the driver can be handed is named in a refusal.
+    #[test]
+    fn value_kind_names_every_kind() {
+        assert_eq!(value_kind(&Value::Null), "null");
+        assert_eq!(value_kind(&json!(true)), "a boolean");
+        assert_eq!(value_kind(&json!(1)), "a number");
+        assert_eq!(value_kind(&json!("x")), "a string");
+        assert_eq!(value_kind(&json!([])), "an array");
+        assert_eq!(value_kind(&json!({})), "an object");
+    }
+
     #[test]
     fn shot_reports_no_pointer_after_a_click() {
         let mut h = build(None, Launch::Drawing, true, [800.0, 600.0], None);
         click(&mut h, &json!({"click": [400.0, 300.0]})).expect("click");
         assert!(prepare_shot(&mut h, false, true).is_some(), "keepPointer leaves the pointer where it is");
         assert!(prepare_shot(&mut h, false, false).is_none(), "the pointer is gone before the picture");
+    }
+
+    #[test]
+    fn shot_panel_rects_are_x_y_w_h() {
+        let mut h = build(None, Launch::Drawing, true, [1600.0, 900.0], None);
+        let out = std::env::temp_dir().join("cadcraft-shot-test");
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&out).expect("test output dir");
+
+        let step = json!({"shot": "test.png"});
+        let result = shot(&mut h, &step, "test.png", Some(&out), true, false).expect("shot");
+
+        let width = result["width"].as_u64().expect("width") as f64;
+        let height = result["height"].as_u64().expect("height") as f64;
+
+        for name in ["canvas", "view3d"] {
+            let panel = &result["panels"][name];
+            let rect = panel["rect"].as_array().expect("panel rect is an array");
+            assert_eq!(rect.len(), 4, "{name} rect has 4 numbers");
+            let x = rect[0].as_f64().expect("x");
+            let y = rect[1].as_f64().expect("y");
+            let w = rect[2].as_f64().expect("w");
+            let hh = rect[3].as_f64().expect("h");
+            assert!(x >= 0.0 && y >= 0.0, "{name}: non-negative origin");
+            assert!(w > 0.0 && hh > 0.0, "{name}: positive size");
+            assert!(x + w <= width, "{name}: x + w <= width");
+            assert!(y + hh <= height, "{name}: y + h <= height");
+            let digest = panel["digest"].as_str().expect("digest");
+            assert_eq!(digest.len(), 16, "{name}: digest is 16 hex chars");
+        }
+
+        // Canvas rect matches ui.inspect's canvasRect converted to pixels (within rounding)
+        let inspect = control_call(&mut h, "ui.inspect", json!({}));
+        let canvas_rect = &inspect["reply"]["canvasRect"];
+        let ppp = h.ctx.pixels_per_point();
+        let n = |i: usize| canvas_rect.get(i).and_then(Value::as_f64).map(|x| x as f32 * ppp);
+        let (cx, cy, cw, ch) = (n(0).unwrap(), n(1).unwrap(), n(2).unwrap(), n(3).unwrap());
+        let shot_canvas = &result["panels"]["canvas"]["rect"];
+        let sx = shot_canvas[0].as_f64().unwrap();
+        let sy = shot_canvas[1].as_f64().unwrap();
+        let sw = shot_canvas[2].as_f64().unwrap();
+        let sh = shot_canvas[3].as_f64().unwrap();
+        assert!((sx - cx as f64).abs() < 3.0, "canvas x matches (shot={sx}, inspect={cx})");
+        assert!((sy - cy as f64).abs() < 3.0, "canvas y matches (shot={sy}, inspect={cy})");
+        assert!((sw - cw as f64).abs() < 3.0, "canvas w matches (shot={sw}, inspect={cw})");
+        assert!((sh - ch as f64).abs() < 3.0, "canvas h matches (shot={sh}, inspect={ch})");
     }
 
     /// The number of user items a `library {}` step answered, or the failure.
@@ -1340,6 +1507,32 @@ mod tests {
         let bad = run_step(&mut h, "no-such-command", json!({}), true);
         assert_eq!(h.state().session.log.len(), before);
         assert_eq!(bad["ok"], false, "a failure is still reported: {ok}");
+    }
+
+    /// Quiet runs add no history line, sound and failed. A command that answers the same whatever
+    /// the drawing holds is compared reply for reply; `line` is not, since it names a new handle
+    /// every call, so what it costs the log is measured on the log.
+    #[test]
+    fn quiet_run_leaves_one_line_per_loud_command() {
+        let mut h = build(None, Launch::Drawing, true, [800.0, 600.0], None);
+        let before = h.state().session.log.len();
+        let quiet = json!({"points": [[0, 0], [10, 10]]});
+        let _ = run_step(&mut h, "line", quiet.clone(), true);
+        let _ = run_step(&mut h, "line", quiet.clone(), true);
+        let _ = run_step(&mut h, "no-such-command", json!({}), true);
+        assert_eq!(h.state().session.log.len(), before, "quiet runs, sound and failed, add nothing");
+        // A refusal is state-independent, so its quiet answer is exactly its loud answer.
+        let refused = run_step(&mut h, "no-such-command", json!({}), false);
+        let after_refused = h.state().session.log.len();
+        assert_eq!(run_step(&mut h, "no-such-command", json!({}), true), refused, "a refusal answers the same either way");
+        assert_eq!(h.state().session.log.len(), after_refused, "and is quiet in the same way");
+        // A sound run is measured on the log: quiet leaves it where the loud one left it.
+        let loud = run_step(&mut h, "line", quiet.clone(), false);
+        assert_eq!(loud["ok"], true, "the loud run succeeds: {loud}");
+        let after_loud = h.state().session.log.len();
+        let quiet_reply = run_step(&mut h, "line", quiet.clone(), true);
+        assert_eq!(quiet_reply["ok"], true, "and so does the quiet one: {quiet_reply}");
+        assert_eq!(h.state().session.log.len(), after_loud, "a quiet run adds no line of its own");
     }
 
     #[test]
@@ -1816,5 +2009,258 @@ mod tests {
         assert!(!lib.path().join("icons").exists(), "the icon cache is not left in the run folder");
         assert_eq!(lib.entries(), vec!["user".to_string()]);
         drop(lib);
+    }
+
+    #[test]
+    fn prepare_shot_with_a_held_button_keeps_the_pointer() {
+        let mut h = build(None, Launch::Drawing, true, [800.0, 600.0], None);
+        click(&mut h, &json!({"click": [400.0, 300.0]})).expect("click");
+        assert!(prepare_shot(&mut h, true, false).is_some(), "a held drag keeps the pointer");
+        assert!(prepare_shot(&mut h, false, false).is_none(), "the pointer is gone before the picture");
+    }
+
+    /// The digest reads the named rows in order, skips alpha, and a different row is a different
+    /// picture even when the pixels are the same colours.
+    #[test]
+    fn fnv1a_rgb_reads_rows_in_the_order_the_spec_names() {
+        fn hash(bytes: &[u8]) -> u64 {
+            let mut h = 0xcbf29ce484222325;
+            for b in bytes {
+                h = (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+            }
+            h
+        }
+        let px = vec![1u8, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255];
+        assert_eq!(fnv1a_rgb(&px, 2, [0, 0, 1, 1]), hash(&[1, 2, 3]));
+        assert_eq!(fnv1a_rgb(&px, 2, [0, 1, 1, 2]), hash(&[7, 8, 9]));
+        assert_eq!(fnv1a_rgb(&px, 2, [1, 0, 2, 2]), hash(&[4, 5, 6, 10, 11, 12]));
+        assert_ne!(fnv1a_rgb(&px, 2, [0, 0, 1, 1]), fnv1a_rgb(&px, 2, [0, 1, 1, 2]));
+    }
+
+    /// Rows past the last one hold nothing, and a rect that covers the picture hashes every RGB
+    /// byte of it in row order.
+    #[test]
+    fn fnv1a_rgb_hashes_only_the_rows_the_picture_holds() {
+        // A 2 x 3 picture of six distinct colours.
+        let mut px = vec![0u8; 2 * 3 * 4];
+        for (i, v) in [(0usize, [1u8, 2, 3]), (1, [4, 5, 6]), (2, [7, 8, 9]), (3, [10, 11, 12]), (4, [13, 14, 15]), (5, [16, 17, 18])] {
+            px[i * 4..i * 4 + 3].copy_from_slice(&v);
+        }
+        let hash_of = |bytes: &[u8]| {
+            let mut h: u64 = 0xcbf29ce484222325;
+            for b in bytes {
+                h = (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+            }
+            h
+        };
+        let all = [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
+        assert_eq!(fnv1a_rgb(&px, 2, [0, 0, 2, 3]), hash_of(&all), "the whole picture, row by row");
+        assert_eq!(fnv1a_rgb(&px, 2, [0, 0, 2, 9]), hash_of(&all), "rows the picture does not hold add nothing");
+        assert_eq!(fnv1a_rgb(&px, 2, [0, 3, 2, 9]), hash_of(&[]), "a rect starting past the last row holds nothing");
+        assert_eq!(fnv1a_rgb(&px, 2, [1, 1, 2, 2]), hash_of(&[10, 11, 12]), "a one-pixel rect hashes its three bytes");
+    }
+
+    /// A rect scaled by a pixels-per-point other than one is rounded inward and clipped.
+    #[test]
+    fn pixel_rect_scales_by_the_pixels_per_point() {
+        assert_eq!(pixel_rect(&json!([1.0, 1.0, 2.0, 2.0]), 4.0, 40, 40), Some([4, 4, 12, 12]));
+        assert_eq!(pixel_rect(&json!([1.25, 1.25, 1.0, 1.0]), 4.0, 40, 40), Some([5, 5, 9, 9]), "rounded inward");
+        assert_eq!(pixel_rect(&json!([-1.0, -1.0, 3.0, 3.0]), 4.0, 40, 40), Some([0, 0, 8, 8]), "clipped at the top left");
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, 1000.0, 2.0]), 4.0, 40, 40), Some([0, 0, 40, 8]), "clipped at the right edge");
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, 1e30, 1.0]), 1.0, 40, 40), Some([0, 0, 40, 1]), "a huge width saturates, not panics");
+        assert_eq!(pixel_rect(&json!([10.5, 10.5, 2.0, 2.0]), 4.0, 40, 40), None, "past the bottom right corner");
+    }
+
+    /// The median is the pixel the majority agrees on, and a corner patch that is mostly light
+    /// still answers the middle of the patch, not its darkest pixel.
+    #[test]
+    fn median_at_takes_the_majority_of_its_patch() {
+        let mut img = image::RgbaImage::from_pixel(5, 5, image::Rgba([30, 30, 30, 255]));
+        // A 4 x 4 dark block in a 5 x 5 field: round (2, 2) the patch is clipped to the picture,
+        // so 25 pixels are read and 16 of them are dark, making the median (the 12th) dark.
+        for y in 0..4 {
+            for x in 0..4 {
+                img.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
+            }
+        }
+        assert_eq!(median_at(&img, egui::pos2(2.0, 2.0), 1.0), [0, 0, 0]);
+        // One dark pixel of a light 2 x 2 corner patch: the median is the light one.
+        let corner = image::RgbaImage::from_pixel(5, 5, image::Rgba([7, 7, 7, 255]));
+        assert_eq!(median_at(&corner, egui::pos2(0.0, 0.0), 1.0), [7, 7, 7]);
+    }
+
+    /// Preparing a shot answers the pointer the window holds afterwards, and a second call
+    /// changes nothing.
+    #[test]
+    fn prepare_shot_answers_the_pointer_the_window_holds() {
+        let mut h = build(None, Launch::Drawing, true, [800.0, 600.0], None);
+        click(&mut h, &json!({"click": [400.0, 300.0]})).expect("click");
+        let kept = prepare_shot(&mut h, false, true);
+        assert!(kept.is_some(), "keepPointer leaves the pointer where the click put it");
+        assert_eq!(kept, prepare_shot(&mut h, false, true), "a second call answers the same pointer");
+        assert_eq!(prepare_shot(&mut h, false, false), None, "PointerGone leaves the window with no pointer");
+    }
+
+    /// A median patch that hangs off the top-left corner is clipped to the picture before sorting.
+    #[test]
+    fn median_at_clips_a_patch_at_the_top_left_corner() {
+        let mut img = image::RgbaImage::from_pixel(5, 5, image::Rgba([0, 0, 0, 255]));
+        for y in 0..5 {
+            for x in 0..5 {
+                let v = (10 * x + y) as u8;
+                img.put_pixel(x, y, image::Rgba([v, v, v, 255]));
+            }
+        }
+        assert_eq!(median_at(&img, egui::pos2(-1.0, -1.0), 1.0), [11, 11, 11]);
+    }
+
+    /// A rect that rounds to a zero-area pixel block is refused, and a finite non-zero one is taken.
+    #[test]
+    fn pixel_rect_refuses_a_rect_that_rounds_to_nothing() {
+        assert_eq!(pixel_rect(&json!([0.9, 0.9, 0.2, 0.2]), 1.0, 10, 10), None);
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, 1.5, 1.5]), 1.0, 10, 10), Some([0, 0, 1, 1]));
+        assert_eq!(pixel_rect(&json!([null, 0.0, 2.0, 2.0]), 1.0, 10, 10), None);
+        assert_eq!(pixel_rect(&json!(["0", 0.0, 2.0, 2.0]), 1.0, 10, 10), None);
+    }
+
+    /// A rect one pixel wide reads a column of the picture, top row to bottom row, and never runs
+    /// on into the next row.
+    #[test]
+    fn fnv1a_rgb_of_a_one_pixel_wide_rect_reads_a_column() {
+        // A 3 x 3 picture of nine distinct colours.
+        let mut px = vec![0u8; 3 * 3 * 4];
+        for (i, v) in [
+            (0usize, [1u8, 2, 3]),
+            (1, [4, 5, 6]),
+            (2, [7, 8, 9]),
+            (3, [10, 11, 12]),
+            (4, [13, 14, 15]),
+            (5, [16, 17, 18]),
+            (6, [19, 20, 21]),
+            (7, [22, 23, 24]),
+            (8, [25, 26, 27]),
+        ] {
+            px[i * 4..i * 4 + 3].copy_from_slice(&v);
+        }
+        let hash_of = |bytes: &[u8]| {
+            let mut h: u64 = 0xcbf29ce484222325;
+            for b in bytes {
+                h = (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+            }
+            h
+        };
+        assert_eq!(fnv1a_rgb(&px, 3, [2, 0, 3, 3]), hash_of(&[7, 8, 9, 16, 17, 18, 25, 26, 27]), "the right-hand column, top to bottom");
+        assert_eq!(fnv1a_rgb(&px, 3, [1, 1, 2, 2]), hash_of(&[13, 14, 15]), "the middle pixel of the middle row");
+        assert_eq!(fnv1a_rgb(&px, 3, [0, 0, 1, 1]), hash_of(&[1, 2, 3]), "one pixel alone");
+    }
+
+    /// Every RGB byte of the block is read, and no alpha is; the same picture always hashes the
+    /// same, so a shot's digest is the picture's identity.
+    #[test]
+    fn fnv1a_rgb_reads_every_rgb_byte_and_never_an_alpha() {
+        let px = vec![0u8; 2 * 2 * 4];
+        let first = fnv1a_rgb(&px, 2, [0, 0, 2, 2]);
+        assert_eq!(fnv1a_rgb(&px, 2, [0, 0, 2, 2]), first, "the same picture hashes the same");
+        for i in 0..16 {
+            let mut one = px.clone();
+            one[i] = 1;
+            let hash = fnv1a_rgb(&one, 2, [0, 0, 2, 2]);
+            if i % 4 == 3 {
+                assert_eq!(hash, first, "the alpha byte at {i} is not read");
+            } else {
+                assert_ne!(hash, first, "the byte at {i} is read");
+            }
+        }
+    }
+
+    /// A picture of no pixels answers the median fallback, and a one-pixel picture answers itself
+    /// whatever point of it the patch hangs over.
+    #[test]
+    fn median_at_of_a_tiny_picture_never_panics() {
+        let none = image::RgbaImage::new(0, 0);
+        assert_eq!(median_at(&none, egui::pos2(0.0, 0.0), 1.0), [0, 0, 0], "no pixels at all");
+        let one = image::RgbaImage::from_pixel(1, 1, image::Rgba([3, 5, 8, 255]));
+        assert_eq!(median_at(&one, egui::pos2(0.0, 0.0), 1.0), [3, 5, 8], "a one-pixel picture is its own median");
+        assert_eq!(median_at(&one, egui::pos2(0.4, 0.4), 1.0), [3, 5, 8], "the patch is clipped to that pixel");
+    }
+
+    /// The digest reads the RGB bytes and no alpha at all, whatever any one pixel's alpha is: a
+    /// picture whose alphas all differ hashes exactly like the same picture with them zeroed. A
+    /// set-up that wrote one byte per pixel instead of the fourth of each would pass a weaker test
+    /// and fail this one.
+    #[test]
+    fn fnv1a_rgb_ignores_every_pixels_alpha_byte() {
+        // A 4 x 1 picture of four distinct colours.
+        let mut px = vec![0u8; 4 * 4];
+        for (i, v) in [(0usize, [1u8, 2, 3]), (1, [250, 251, 252]), (2, [9, 9, 250]), (3, [0, 255, 255])] {
+            px[i * 4..i * 4 + 3].copy_from_slice(&v);
+        }
+        let plain = fnv1a_rgb(&px, 4, [0, 0, 4, 1]);
+        for (i, alpha) in [(0usize, 0u8), (1, 1), (2, 128), (3, 255)] {
+            px[i * 4 + 3] = alpha;
+        }
+        assert_eq!(fnv1a_rgb(&px, 4, [0, 0, 4, 1]), plain, "no pixel's alpha is read");
+        for a in px.chunks_exact_mut(4) {
+            a[3] = 255;
+        }
+        assert_eq!(fnv1a_rgb(&px, 4, [0, 0, 4, 1]), plain, "an opaque picture is the same picture");
+    }
+
+    /// A rect that hangs off the right edge and the bottom at once keeps only the block that is
+    /// really there, and that block is read row by row: never down a column.
+    #[test]
+    fn fnv1a_rgb_clips_a_rect_at_the_right_edge_and_the_bottom_together() {
+        // A 2 x 2 picture of four colours.
+        let mut px = vec![0u8; 2 * 2 * 4];
+        for (i, v) in [(0usize, [1u8, 2, 3]), (1, [4, 5, 6]), (2, [7, 8, 9]), (3, [10, 11, 12])] {
+            px[i * 4..i * 4 + 3].copy_from_slice(&v);
+        }
+        let hash_of = |bytes: &[u8]| {
+            let mut h: u64 = 0xcbf29ce484222325;
+            for b in bytes {
+                h = (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+            }
+            h
+        };
+        // The only pixel of `[1, 1, 9, 9]` is the bottom-right one.
+        assert_eq!(fnv1a_rgb(&px, 2, [1, 1, 9, 9]), hash_of(&[10, 11, 12]), "the corner pixel alone");
+        // `[0, 1, 9, 9]` is the second row, left to right.
+        assert_eq!(fnv1a_rgb(&px, 2, [0, 1, 9, 9]), hash_of(&[7, 8, 9, 10, 11, 12]), "the last row, in order");
+        // The whole picture is one stream of its rows, so the two rows are not read column-wise.
+        assert_eq!(fnv1a_rgb(&px, 2, [0, 0, 9, 9]), hash_of(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]));
+        assert_ne!(fnv1a_rgb(&px, 2, [0, 0, 9, 9]), hash_of(&[1, 2, 3, 7, 8, 9, 4, 5, 6, 10, 11, 12]), "not down the columns");
+    }
+
+    /// A pixels per point far beyond any real display still answers a block inside the picture, or
+    /// none at all: the digest never reads a pixel that is not there, and an unrepresentable origin
+    /// is refused rather than wrapped.
+    #[test]
+    fn pixel_rect_at_a_huge_pixels_per_point_stays_inside_the_picture() {
+        let ppp = 1e9;
+        let block = pixel_rect(&json!([0.0, 0.0, 1.0, 1.0]), ppp, 40, 40).expect("a rect at the origin is inside");
+        assert_eq!(block, [0, 0, 40, 40], "clipped at the picture's far edges");
+        assert_eq!(pixel_rect(&json!([2.0, 2.0, 1.0, 1.0]), ppp, 40, 40), None, "its origin is already past the picture");
+        assert_eq!(pixel_rect(&json!([f32::MAX as f64, 0.0, 1.0, 1.0]), 1.0, 40, 40), None, "an unrepresentable origin is not wrapped");
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, f32::MAX as f64, f32::MAX as f64]), 1.0, 40, 40), Some([0, 0, 40, 40]), "a huge size is clipped");
+    }
+
+    /// The pixel a `see` lands on is a median of RGB bytes: two pictures that agree in every RGB
+    /// byte and differ in every alpha answer the same median.
+    #[test]
+    fn median_at_of_pictures_that_differ_only_in_alpha_is_the_same() {
+        let paint = |alpha: u8| {
+            let mut img = image::RgbaImage::from_pixel(9, 9, image::Rgba([0, 0, 0, 255]));
+            for y in 1..8 {
+                for x in 1..8 {
+                    let v = if (x + y) % 2 == 0 { 0 } else { 200 };
+                    img.put_pixel(x, y, image::Rgba([v, v, v, alpha]));
+                }
+            }
+            img
+        };
+        let clear = paint(0);
+        let opaque = paint(255);
+        assert_eq!(median_at(&clear, egui::pos2(4.0, 4.0), 1.0), median_at(&opaque, egui::pos2(4.0, 4.0), 1.0), "alpha is not read");
+        assert_eq!(median_at(&opaque, egui::pos2(4.0, 4.0), 1.0), [0, 0, 0], "25 of the 49 patch pixels are the dark ones");
     }
 }
