@@ -117,3 +117,111 @@ fn one_wall_edit_rebuilds_its_neighbours_and_their_openings_only() {
     assert!(stats.rebuilt <= 6, "rebuilt too many objects: {stats:?}");
     assert_eq!(cache.scene().digest(), Scene3d::build(&edited).digest());
 }
+
+#[test]
+fn add_and_remove_wall_through_cache() {
+    let mut model = ArchModel::default();
+    model.walls.push(Wall { id: ArchId(0), start: Vec2::new(0.0, 0.0), end: Vec2::new(4.0, 0.0), thickness: 0.2, height: 2.4, ..Default::default() });
+
+    let mut cache = SceneCache::new(&model).0;
+    assert_eq!(cache.scene().digest(), Scene3d::build(&model).digest());
+
+    // Add a wall
+    let mut next = model.clone();
+    next.walls.push(Wall { id: ArchId(1), start: Vec2::new(4.0, 0.0), end: Vec2::new(4.0, 3.0), thickness: 0.2, height: 2.4, ..Default::default() });
+    let stats = cache.update(&next);
+    assert!(stats.rebuilt > 0, "adding a wall should rebuild something");
+    assert_eq!(cache.scene().digest(), Scene3d::build(&next).digest(), "digest mismatch after adding wall");
+
+    // Remove the wall
+    let mut next2 = next.clone();
+    next2.walls.pop();
+    let stats2 = cache.update(&next2);
+    assert!(stats2.rebuilt > 0, "removing a wall should rebuild something");
+    assert_eq!(cache.scene().digest(), Scene3d::build(&next2).digest(), "digest mismatch after removing wall");
+    assert_eq!(cache.scene().digest(), Scene3d::build(&model).digest(), "should be back to original");
+}
+
+#[test]
+fn edit_opening_through_cache() {
+    let mut model = ArchModel::default();
+    model.walls.push(Wall {
+        id: ArchId(0),
+        start: Vec2::new(0.0, 0.0),
+        end: Vec2::new(10.0, 0.0),
+        thickness: 0.2,
+        height: 2.4,
+        ..Default::default()
+    });
+    let mut opening = cadcraft_doc::arch::Opening::default();
+    opening.id = ArchId(1);
+    opening.host = ArchId(0);
+    opening.offset = 5.0;
+    opening.width = 1.0;
+    opening.height = 1.5;
+    model.openings.push(opening);
+
+    let mut cache = SceneCache::new(&model).0;
+    assert_eq!(cache.scene().digest(), Scene3d::build(&model).digest());
+
+    // Widen the opening
+    let mut next = model.clone();
+    next.openings[0].width = 1.5;
+    let stats = cache.update(&next);
+    assert!(stats.rebuilt > 0, "editing an opening should rebuild something");
+    assert_eq!(cache.scene().digest(), Scene3d::build(&next).digest(), "digest mismatch after editing opening");
+
+    // Move the opening
+    let mut next2 = next.clone();
+    next2.openings[0].offset = 3.0;
+    let stats2 = cache.update(&next2);
+    assert!(stats2.rebuilt > 0, "moving an opening should rebuild something");
+    assert_eq!(cache.scene().digest(), Scene3d::build(&next2).digest(), "digest mismatch after moving opening");
+}
+
+#[test]
+fn empty_model_then_add_wall() {
+    let model = ArchModel::default();
+    let mut cache = SceneCache::new(&model).0;
+    assert_eq!(cache.scene().digest(), Scene3d::build(&model).digest());
+    assert_eq!(cache.scene().meshes.len(), 0);
+
+    // Add first wall to empty model
+    let mut next = model.clone();
+    next.walls.push(Wall { id: ArchId(0), start: Vec2::new(0.0, 0.0), end: Vec2::new(4.0, 0.0), thickness: 0.2, height: 2.4, ..Default::default() });
+    let stats = cache.update(&next);
+    assert!(stats.rebuilt > 0, "adding wall to empty model should rebuild");
+    assert_eq!(cache.scene().digest(), Scene3d::build(&next).digest(), "digest mismatch after adding first wall");
+    assert_eq!(cache.scene().meshes.len(), 1);
+}
+
+#[test]
+fn multiple_sequential_edits_stay_in_sync() {
+    let mut model = ArchModel::default();
+    for i in 0..10u32 {
+        model.walls.push(Wall {
+            id: ArchId(i),
+            start: Vec2::new(i as f64 * 2.0, 0.0),
+            end: Vec2::new(i as f64 * 2.0 + 1.5, 0.0),
+            thickness: 0.2,
+            height: 2.4,
+            ..Default::default()
+        });
+    }
+
+    let mut cache = SceneCache::new(&model).0;
+
+    // 20 sequential edits, verifying at each step
+    let mut state = 42u64;
+    for _ in 0..20 {
+        state = state.wrapping_mul(1103515245).wrapping_add(12345);
+        let idx = (state % model.walls.len() as u64) as usize;
+        let mut next = model.clone();
+        let delta = ((state >> 16) % 100) as f64 / 100.0 - 0.5;
+        next.walls[idx].end.x += delta;
+        let stats = cache.update(&next);
+        assert!(stats.incremental, "update should be incremental");
+        assert_eq!(cache.scene().digest(), Scene3d::build(&next).digest(), "digest mismatch after sequential edit {}", idx);
+        model = next;
+    }
+}

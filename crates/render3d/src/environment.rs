@@ -940,4 +940,56 @@ mod tests {
         assert_eq!(env2.width, 512);
         assert_eq!(env2.height, 256);
     }
+
+    /// A hostile transform never produces a non-finite radiance: rotations and horizon shifts far
+    /// outside a turn stay finite and non-negative, and an intensity that would overflow the colour
+    /// answers zero rather than infinity.
+    #[test]
+    fn environment_radiance_stays_finite_under_a_hostile_transform() {
+        let mut e = Environment::uniform([1.0, 2.0, 3.0], 8, 4);
+        assert!(e.is_valid());
+        for (rotation, horizon) in [(1.0e9f32, 0.0), (-1.0e9, 0.0), (360.0 * 1000.0, -1.0e9), (0.0, 1.0e9)] {
+            e.rotation_deg = rotation;
+            e.horizon_deg = horizon;
+            assert!(e.is_valid(), "{rotation} {horizon}");
+            for d in [[0.0, 0.0, 1.0], [0.0, -1.0, 0.0], [1.0, 1.0, 1.0], [f32::MAX, 0.0, 0.0]] {
+                let r = e.radiance(d);
+                assert!(r.iter().all(|v| v.is_finite() && *v >= 0.0), "{rotation} {horizon} {d:?}: {r:?}");
+            }
+        }
+        // An intensity that overflows the colour answers zero, not infinity.
+        e.rotation_deg = 0.0;
+        e.horizon_deg = 0.0;
+        e.intensity = f32::MAX;
+        assert!(e.is_valid(), "an overflowing intensity is a finite parameter");
+        assert_eq!(e.radiance([0.0, -1.0, 0.0]), [0.0; 3]);
+        // A non-finite intensity is not a valid map at all.
+        e.intensity = f32::INFINITY;
+        assert!(!e.is_valid());
+        assert_eq!(e.radiance([0.0, -1.0, 0.0]), [0.0; 3]);
+    }
+
+    /// The pane compares `Lighting` every frame: equality follows the parameters and the
+    /// fingerprint and never the pixels.
+    #[test]
+    fn environment_equality_follows_the_fingerprint_not_the_pixels() {
+        let a = Environment::uniform([1.0, 2.0, 3.0], 8, 4);
+        let mut b = a.clone();
+        b.rgb[5] = [9.0, 9.0, 9.0];
+        assert_eq!(a, b, "the pixels are not compared");
+        assert_ne!(a.key, b.compute_key(), "but the content is fingerprinted");
+        b.rekey();
+        assert_ne!(a, b, "a re-keyed map is a different environment");
+        for (rotation, horizon, visible, daylight) in
+            [(0.5, 0.0, true, false), (0.0, 0.5, true, false), (0.0, 0.0, false, false), (0.0, 0.0, true, true)]
+        {
+            let mut c = a.clone();
+            c.rotation_deg = rotation;
+            c.horizon_deg = horizon;
+            c.visible = visible;
+            c.daylight = daylight;
+            c.rekey();
+            assert_ne!(a, c, "{rotation} {horizon} {visible} {daylight}");
+        }
+    }
 }
