@@ -1229,6 +1229,33 @@ mod tests {
         }
     }
 
+    /// The points of a door's hardware are the layout's, measured from the wall's floor elevation:
+    /// the handle sits 0.914 m up, the deadbolt above it, `hingesAt` carries the set's hinge count
+    /// and every coordinate is a finite number on the wall's centre line inside the door's width.
+    #[test]
+    fn inspect_hardware_points_sit_on_the_wall_floor() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]], "thickness": 0.2})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 3.0, "hardware": {"hinges": 5}})).unwrap();
+        let v = exec(&mut s, "arch.inspect", &json!({"openings": true}));
+        let h = &v["openings"][0]["hardware"];
+        assert!(h.is_object(), "a door with a set reports it: {h}");
+        let handle = h["handleAt"].as_array().expect("handleAt must be an array");
+        let bolt = h["deadboltAt"].as_array().expect("deadboltAt must be an array");
+        let hinges = h["hingesAt"].as_array().expect("hingesAt must be an array");
+        assert_eq!(hinges.len(), 5, "the set's hinge count is reported");
+        for p in [handle, bolt].into_iter().chain(hinges.iter()) {
+            assert_eq!(p.len(), 3, "a point is [x, y, z]");
+            assert!(p.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "finite point: {p:?}");
+        }
+        assert!((handle[2].as_f64().unwrap() - 0.914).abs() < 1e-3, "handle height {}", handle[2]);
+        assert!(bolt[2].as_f64().unwrap() > handle[2].as_f64().unwrap(), "the deadbolt sits above the handle");
+        for p in hinges {
+            assert!(p[1].as_f64().unwrap().abs() < 0.3, "a hinge point is near the wall's centre line: {p:?}");
+            assert!((2.4..3.6).contains(&p[0].as_f64().unwrap()), "a hinge point is within the door: {p:?}");
+        }
+    }
+
     #[test]
     fn inspect_reports_hardware_points() {
         let mut s = Session::new();

@@ -2048,6 +2048,32 @@ mod hardware_tests {
         assert_eq!(s.doc().unwrap().arch.openings.len(), 1);
     }
 
+    /// Every finish of the list places a door (spelled in any case) and an unknown one is refused
+    /// with a sentence naming the field and adds no door: the JSON path and the keyword path agree.
+    #[test]
+    fn a_door_takes_only_the_listed_finishes() {
+        let mut s = with_wall();
+        let e = s.execute("door", &json!({"wall": "w0", "offset": 2.0, "width": 0.6, "hardware": {"finish": "gold"}})).unwrap_err();
+        assert!(format!("{e:?}").contains("finish"), "{e:?}");
+        assert!(s.doc().unwrap().arch.openings.is_empty(), "a refused finish must add no door");
+        let list = cadcraft_doc::arch::HARDWARE_FINISHES;
+        for (i, (name, _)) in list.iter().enumerate() {
+            let offset = 2.0 + i as f64 * 1.2;
+            s.execute("door", &json!({"wall": "w0", "offset": offset, "width": 0.6, "hardware": {"finish": &name.to_uppercase()}})).unwrap();
+        }
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.openings.len(), list.len());
+        for (o, (name, _)) in d.arch.openings.iter().zip(list.iter()) {
+            assert_eq!(o.hardware.as_ref().expect("a set").finish, *name);
+        }
+        let v = s.execute("arch.inspect", &json!({"openings": true})).unwrap();
+        let rows = v["openings"].as_array().expect("openings array");
+        assert_eq!(rows.len(), list.len());
+        for (row, (name, _)) in rows.iter().zip(list.iter()) {
+            assert_eq!(row["hardware"]["finish"], json!(*name), "inspect reports the stored finish");
+        }
+    }
+
     /// `opening.edit` re-validates the set the same way `door` does: hardware on a sliding door is
     /// refused with a sentence naming the field, and the door keeps exactly what it had.
     #[test]

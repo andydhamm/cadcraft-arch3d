@@ -4,7 +4,7 @@
 use crate::cmd::bad;
 use crate::{Result, Session};
 use cadcraft_arch::library::ItemKind;
-use cadcraft_doc::arch::{DoorFunction, DoorHandle, DoorHardware};
+use cadcraft_doc::arch::{DoorFunction, DoorHandle, DoorHardware, HARDWARE_FINISHES};
 use serde_json::Value;
 
 /// The `Door hardware` item names the parser understands, as `(function, handle)` words.
@@ -50,10 +50,22 @@ fn from_item(s: &Session, cmd: &str, id: &str) -> Result<DoorHardware> {
         [rec.of.as_deref(), Some(rec.source.as_str())].into_iter().flatten().find(|x| x.starts_with("hardware:"))
     };
     let mut hw = base.and_then(set_from_name).ok_or_else(|| bad(cmd, format!("`hardware`: `{id}` is not one of the door hardware sets")))?;
+    // A copy's own finish applies, but it goes through the same rule as a typed one.
     if let Some(h) = &rec.hardware {
-        hw.finish = h.finish.clone();
+        hw.finish = finish_key(cmd, &h.finish)?;
     }
     Ok(hw)
+}
+
+/// A finish word as the parser stores it: one of [`HARDWARE_FINISHES`], without its case. Anything
+/// else is refused with a sentence naming the field (decision 12: refused, never clamped).
+fn finish_key(cmd: &str, word: &str) -> Result<String, EngineError> {
+    let lower = word.trim().to_ascii_lowercase();
+    if HARDWARE_FINISHES.iter().any(|(n, _)| *n == lower) {
+        Ok(lower)
+    } else {
+        Err(bad(cmd, format!("`hardware.finish` must be one of {}; got `{word}`", HARDWARE_FINISHES.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")))
+    }
 }
 
 fn from_object(cmd: &str, m: &serde_json::Map<String, Value>) -> Result<DoorHardware> {
@@ -91,7 +103,7 @@ fn from_object(cmd: &str, m: &serde_json::Map<String, Value>) -> Result<DoorHard
             .ok_or_else(|| bad(cmd, format!("`hardware.hinges` must be a whole number from 2 to 5; got `{n}`")))?;
     }
     if let Some(t) = word("finish")? {
-        hw.finish = t.to_ascii_lowercase();
+        hw.finish = finish_key(cmd, t)?;
     }
     Ok(hw)
 }
@@ -235,6 +247,52 @@ mod tests {
                 "{}",
                 h.finish
             );
+        }
+    }
+
+    /// Every finish the design log lists is stored verbatim, in any case and with surrounding
+    /// spaces; any other word — empty, a made-up one, a two-word one — is refused with a sentence
+    /// naming the field, so the loose JSON path and the keyword path agree (decision 12: never clamp).
+    #[test]
+    fn hardware_finish_is_one_of_the_five_or_refused() {
+        for (name, _) in HARDWARE_FINISHES.iter() {
+            let plain = from_object("hardware", &obj(json!({"finish": name}))).expect(name);
+            assert_eq!(plain.finish, *name);
+            let loud = from_object("hardware", &obj(json!({"finish": &name.to_uppercase()}))).expect(name);
+            assert_eq!(loud.finish, *name);
+        }
+        for other in ["gold", "brass-ish", "", " ", "  ", "satin nickel", "nickel", "steel", "brass2"] {
+            let e = from_object("hardware", &obj(json!({"finish": other}))).expect_err(other);
+            assert!(format!("{e}").contains("finish"), "{other}: {e}");
+        }
+        // An unknown finish changes nothing else: a set that is refused is refused as a whole.
+        let e = from_object("hardware", &obj(json!({"function": "entry", "hinges": 5, "finish": "gold"}))).expect_err("gold");
+        assert!(format!("{e}").contains("finish"), "{e}");
+    }
+
+    /// `hardware_json` and the parser agree on every finish: a set written out can be given straight
+    /// back to `door` or `opening.edit`, so the JSON a door stores is always parseable (a round trip
+    /// the fixed finishes could break once a new one joins the list).
+    #[test]
+    fn hardware_json_round_trips_for_every_finish() {
+        let s = Session::new();
+        for (name, _) in HARDWARE_FINISHES.iter() {
+            let hw = DoorHardware { finish: (*name).to_string(), ..DoorHardware::default() };
+            let back = parse_hardware(&s, "hardware", &hardware_json(&hw)).expect(name);
+            assert_eq!(back.expect("a set is not cleared by its own JSON").finish, *name);
+        }
+    }
+
+    /// The finish of a set is not a place for the other fields: a `finish` that is not a string, a
+    /// number, a boolean or a nested object is refused, and an empty object stays the defaults (the
+    /// satin-nickel lever of the spec), never an empty finish word.
+    #[test]
+    fn hardware_finish_keeps_the_default_when_it_is_not_a_word() {
+        let plain = from_object("hardware", &obj(json!({}))).expect("the defaults");
+        assert_eq!(plain.finish, "satin-nickel", "the default finish is the spec's");
+        for bad in [json!({"finish": 5}), json!({"finish": true}), json!({"finish": []}), json!({"finish": {}})] {
+            let e = from_object("hardware", &obj(bad.clone())).expect_err(&format!("{bad}"));
+            assert!(format!("{e}").contains("finish"), "{bad}: {e}");
         }
     }
 
