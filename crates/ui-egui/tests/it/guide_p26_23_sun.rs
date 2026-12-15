@@ -1067,3 +1067,72 @@ fn section_23_auto_exposure_selected() -> Result<(), String> {
     assert!(expects_auto, "expect does not check for auto exposure");
     Ok(())
 }
+
+#[test]
+fn section_15_shot_wall_inside_painted_has_prompt_opt_out() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the shot wall-inside-painted
+    let shot_idx = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("wall-inside-painted"));
+    assert!(shot_idx.is_some(), "no shot wall-inside-painted");
+    let shot_idx = shot_idx.unwrap();
+
+    let shot_step = &steps[shot_idx];
+    let has_prompt_opt_out = shot_step.get("prompt").and_then(Value::as_bool) == Some(true);
+    assert!(has_prompt_opt_out, "shot wall-inside-painted must have prompt: true to opt out of the prompt check");
+    Ok(())
+}
+
+#[test]
+fn section_15_wall_inside_see_is_passive() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the shot wall-inside-painted
+    let shot_idx = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("wall-inside-painted"));
+    assert!(shot_idx.is_some(), "no shot wall-inside-painted");
+    let shot_idx = shot_idx.unwrap();
+
+    // Find the see step for wall/w3/left immediately before the shot (or close to it)
+    // The rule is that the see before the shot should be passive (no click)
+    let mut found_passive_see = false;
+    for j in (0..shot_idx).rev() {
+        let s = &steps[j];
+        if s.get("see").and_then(Value::as_str) == Some("wall/w3/left") {
+            let is_click = s.get("click").and_then(Value::as_bool) == Some(true);
+            if !is_click {
+                found_passive_see = true;
+            } else {
+                // If we hit a click see, we stop looking for a passive see before it
+                break;
+            }
+        }
+        // Stop if we hit a non-see/expect/scroll/run step
+        if s.get("key").is_some() || s.get("label").is_some() || s.get("keyword").is_some() || s.get("click").is_some() {
+            if s.get("key").and_then(Value::as_str) != Some("Enter") {
+                break;
+            }
+        }
+    }
+    assert!(found_passive_see, "the see step for wall/w3/left before the shot must be passive (no click)");
+    Ok(())
+}
+
+#[test]
+fn section_15_enter_before_passive_see() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the passive see step for wall/w3/left
+    let see_idx = steps
+        .iter()
+        .position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").and_then(Value::as_bool) != Some(true));
+    assert!(see_idx.is_some(), "no passive see step for wall/w3/left");
+    let see_idx = see_idx.unwrap();
+
+    // Check that Enter appears before this see
+    let has_enter_before = steps.iter().take(see_idx).any(|s| s.get("key").and_then(Value::as_str) == Some("Enter"));
+    assert!(has_enter_before, "Enter must be pressed before the passive see of wall/w3/left");
+    Ok(())
+}
