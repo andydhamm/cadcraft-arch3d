@@ -185,7 +185,9 @@ fn pad_slope_points(surf: &SiteSurface, region: &PadRegion, budget: &mut usize) 
     // If the pad is flush with the ground (or the slope is negligible), skip generating slope
     // points to avoid creating unnecessary triangles and contours. This ensures that a house
     // on flat ground does not generate contour lines.
-    if s_max < 1e-4 {
+    // A tolerance of 1e-2 (1 cm) is used to account for floating point noise and minor
+    // ground irregularities that should not trigger slope modeling.
+    if s_max < 1e-2 {
         return out;
     }
     let n = ((s_max / PAD_SLOPE_STEP).ceil() as usize).clamp(1, MAX_PAD_SLOPE_RINGS);
