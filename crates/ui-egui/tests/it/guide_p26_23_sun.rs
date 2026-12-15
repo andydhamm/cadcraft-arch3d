@@ -513,3 +513,72 @@ fn section_23_has_required_structure() -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Helper to load section 15.
+fn load_section_15() -> Result<Value, String> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/15-materials-and-finishes/section.json");
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))
+}
+
+#[test]
+fn section_15_ends_painter_before_seeing_wall_inside() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the see step for wall/w3/left that is followed by the shot wall-inside-painted
+    let see_idx = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left"));
+    assert!(see_idx.is_some(), "no see step for wall/w3/left");
+    let see_idx = see_idx.unwrap();
+
+    // Check that the step immediately before the see step is an Enter key press
+    // This ensures the painter command is finished before the see step (which might interact with the UI)
+    if see_idx > 0 {
+        let prev_step = &steps[see_idx - 1];
+        let is_enter = prev_step.get("key").and_then(Value::as_str) == Some("Enter");
+        assert!(is_enter, "step before see wall/w3/left is not Enter: {:?}", prev_step);
+    } else {
+        return Err("see step is first step".to_owned());
+    }
+
+    Ok(())
+}
+
+#[test]
+fn section_15_sees_wall_inside_before_shot() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    let see_idx = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left"));
+    assert!(see_idx.is_some(), "no see step for wall/w3/left");
+    let see_idx = see_idx.unwrap();
+
+    let shot_idx = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("wall-inside-painted"));
+    assert!(shot_idx.is_some(), "no shot wall-inside-painted");
+    let shot_idx = shot_idx.unwrap();
+
+    assert!(see_idx < shot_idx, "see wall/w3/left must be before shot wall-inside-painted");
+    Ok(())
+}
+
+#[test]
+fn section_15_painted_surfaces_have_sees() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Check that wall/w0/right has a see before its shot
+    let see_wall = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w0/right"));
+    let shot_wall = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("wall-painted"));
+    assert!(see_wall.is_some(), "no see step for wall/w0/right");
+    assert!(shot_wall.is_some(), "no shot wall-painted");
+    assert!(see_wall.unwrap() < shot_wall.unwrap(), "see wall/w0/right must be before shot wall-painted");
+
+    // Check that room/r0/floor has a see before its shot
+    let see_floor = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("room/r0/floor"));
+    let shot_floor = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("floor-finish"));
+    assert!(see_floor.is_some(), "no see step for room/r0/floor");
+    assert!(shot_floor.is_some(), "no shot floor-finish");
+    assert!(see_floor.unwrap() < shot_floor.unwrap(), "see room/r0/floor must be before shot floor-finish");
+
+    Ok(())
+}
