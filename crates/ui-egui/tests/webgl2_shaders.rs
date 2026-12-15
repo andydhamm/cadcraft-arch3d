@@ -303,7 +303,7 @@ fn glsl_pieces(source: &str, entries: &[(naga::ShaderStage, &str)]) -> Result<Ve
 fn a_texture_load_on_a_regular_texture_translates() {
     let source = "
 @group(0) @binding(0) var image: texture_2d<f32>;
-@fragment fn fs(p: vec4<f32>) -> @location(0) vec4<f32> {
+@fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     let c = textureLoad(image, vec2<i32>(p.xy), 0);
     return vec4<f32>(c.rgb, 1.0);
 }
@@ -319,7 +319,7 @@ fn a_texture_load_on_a_regular_texture_translates() {
 fn a_single_layer_depth_texture_load_does_not_translate() {
     let source = "
 @group(0) @binding(0) var depth: texture_depth_2d;
-@fragment fn fs(p: vec4<f32>) -> @location(0) vec4<f32> {
+@fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     let d = textureLoad(depth, vec2<i32>(p.xy), 0);
     return vec4<f32>(d, d, d, 1.0);
 }
@@ -369,7 +369,7 @@ fn a_missing_entry_point_is_named_in_the_failure() {
 fn the_depth_load_helper_judges_only_declared_depth_textures() {
     let regular = "
 @group(0) @binding(0) var image: texture_2d<f32>;
-@fragment fn fs(p: vec4<f32>) -> @location(0) vec4<f32> {
+@fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     let c = textureLoad(image, vec2<i32>(p.xy), 0);
     return vec4<f32>(c.rgb, 1.0);
 }
@@ -427,4 +427,115 @@ fn a_depth_texture_that_is_only_sampled_is_not_a_load() {
     assert_eq!(depth_texture_names(source), vec!["atlas".to_string()], "it is still a depth texture");
     let failures = translate(source, &[(naga::ShaderStage::Fragment, "fs")], naga::valid::Capabilities::empty());
     assert!(failures.is_empty(), "the comparison pattern the lit pipelines use writes: {failures:?}");
+}
+
+/// Hostile and degenerate labels: [`shader_registry::find`] is exact, so nothing that is not a
+/// registered label finds a shader — an empty one, a real one with whitespace around it, a
+/// different case, a prefix, a suffix and a very long name all find nothing, while the registered
+/// labels themselves are always found.
+#[test]
+fn hostile_labels_find_no_shader() {
+    for label in
+        ["", " ", "\tmesh", "mesh\n", "mesh\r\n", "Mesh", "MESH", "blit ", "blit\t", "mesh-shadow-", "-blit", "pt", "pt-kernel ", &"x".repeat(4096)]
+    {
+        assert!(shader_registry::find(label).is_none(), "{label:?} finds nothing");
+    }
+    for label in ["mesh", "mesh-shadow", "lit-mesh", "shadow-depth", "shadow-depth-clip", "backdrop", "line", "warp", "blit"] {
+        assert!(shader_registry::find(label).is_some(), "{label} is registered");
+    }
+}
+
+/// The pinned raster set is judged entry point by entry point: writing GLSL for one entry of a
+/// shader must report the same answer for that entry alone as it does for the whole shader, so one
+/// entry neither hides another nor is reported twice.
+#[test]
+fn each_registered_entry_point_is_translated_on_its_own() {
+    for shader in shader_registry::all() {
+        let entries = render_entries(shader);
+        if entries.is_empty() {
+            continue;
+        }
+        let source = (shader.source)();
+        let together = translate(&source, &entries, naga::valid::Capabilities::empty());
+        for &(stage, entry) in &entries {
+            let alone = translate(&source, &[(stage, entry)], naga::valid::Capabilities::empty());
+            let one = alone.iter().any(|(name, _)| name == entry);
+            let many = together.iter().any(|(name, _)| name == entry);
+            assert_eq!(one, many, "{} / {entry} is judged differently alone and together", shader.label);
+            assert_eq!(alone.len(), usize::from(one), "{} / {entry}: one report per failing entry: {alone:?}", shader.label);
+        }
+    }
+}
+
+/// Translation is a pure function of the source and the options: the same shader written twice
+/// fails (or passes) with the same messages, so a reported failure is reproducible.
+#[test]
+fn translating_a_shader_twice_reports_the_same_answers() {
+    for shader in shader_registry::all() {
+        let source = (shader.source)();
+        let first = translate(&source, &render_entries(shader), naga::valid::Capabilities::empty());
+        let again = translate(&source, &render_entries(shader), naga::valid::Capabilities::empty());
+        assert_eq!(first, again, "{} translates differently twice", shader.label);
+    }
+}
+
+/// Hostile and degenerate WGSL: a source that calls a function it does not define and one that
+/// loads a texture it does not declare both answer through the returned failures — never a panic —
+/// with one report per entry point, and the same answer twice.
+#[test]
+fn hostile_sources_answer_through_failures_and_never_panic() {
+    let calling_a_missing_function = "
+@fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(not_a_function(p.xy), 0.0, 0.0, 1.0);
+}
+";
+    let loading_an_undeclared_texture = "
+@fragment fn fs() -> @location(0) vec4<f32> {
+    let c = textureLoad(never_declared, vec2<i32>(0), 0);
+    return vec4<f32>(c.rgb, 1.0);
+}
+";
+    for source in [calling_a_missing_function, loading_an_undeclared_texture] {
+        let entries = [(naga::ShaderStage::Fragment, "fs")];
+        let failures = translate(source, &entries, naga::valid::Capabilities::empty());
+        assert!(!failures.is_empty(), "the fault must be reported: {source:?}");
+        assert_eq!(failures.len(), 1, "one entry, one report: {failures:?}");
+        assert_eq!(failures, translate(source, &entries, naga::valid::Capabilities::empty()), "the answer is stable");
+    }
+}
+
+/// A whitespace-only source is an empty module: it parses and validates, so the failure names the
+/// missing entry point rather than the syntax, one report per entry point in registry order.
+#[test]
+fn a_whitespace_only_source_reports_the_missing_entry_point() {
+    let failures =
+        translate("   \n\t\n  ", &[(naga::ShaderStage::Vertex, "vs"), (naga::ShaderStage::Fragment, "fs")], naga::valid::Capabilities::empty());
+    let names: Vec<&str> = failures.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, vec!["vs", "fs"], "{failures:?}");
+}
+
+/// A large but valid module translates like a small one: the translation is not length-limited, and
+/// a shader composed from many parts is judged the same way.
+#[test]
+fn a_large_valid_module_translates_like_a_small_one() {
+    let mut source = String::from("@group(0) @binding(0) var image: texture_2d<f32>;\n@group(0) @binding(1) var s: sampler;\n");
+    for i in 0..200 {
+        source.push_str(&format!("fn f{i}(x: f32) -> f32 {{ return x + {i}.0; }}\n"));
+    }
+    source.push_str("@fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {\n");
+    source.push_str("    let c = textureSample(image, s, p.xy / 100.0);\n    return c + vec4<f32>(f199(p.x), 0.0, 0.0, 0.0);\n}\n");
+    let failures = translate(&source, &[(naga::ShaderStage::Fragment, "fs")], naga::valid::Capabilities::empty());
+    assert!(failures.is_empty(), "a large valid module must translate: {failures:?}");
+}
+
+/// Every registered shader's composed source defines the entry points the registry names, so a
+/// rename in one of a shader's parts is caught here as well as by a GPU build.
+#[test]
+fn every_registered_source_defines_the_entry_points_its_registry_names() {
+    for shader in shader_registry::all() {
+        let source = (shader.source)();
+        for entry in shader.vertex.iter().chain(shader.fragment).chain(shader.compute) {
+            assert!(source.contains(&format!("fn {entry}")), "{}: {} is named but not defined in the composed source", shader.label, entry);
+        }
+    }
 }

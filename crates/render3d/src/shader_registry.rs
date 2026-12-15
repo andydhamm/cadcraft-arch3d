@@ -256,4 +256,58 @@ mod tests {
             }
         }
     }
+
+    /// One name per stage: an entry point is picked by name and by stage, so the same name in two
+    /// stages of one shader would build whichever the pipeline asked for last and hide the other.
+    #[test]
+    fn no_entry_point_is_used_twice_in_one_shader() {
+        for s in all() {
+            let names: Vec<&str> = s.vertex.iter().chain(s.fragment).chain(s.compute).copied().collect();
+            let mut sorted = names.clone();
+            sorted.sort_unstable();
+            let unique = sorted.iter().dedup().count();
+            assert_eq!(unique, names.len(), "{} repeats an entry point across its stages: {names:?}", s.label);
+        }
+    }
+
+    /// Every registered entry point lives in its own composed source, and the composed source is
+    /// the same every time: a cache key taken from it, and a pipeline's entry point, are stable.
+    #[test]
+    fn every_composed_source_defines_its_entries_and_is_stable() {
+        for s in all() {
+            let first = (s.source)();
+            assert!(!first.trim().is_empty(), "{} composes an empty source", s.label);
+            assert_eq!(first, (s.source)(), "{} composes differently twice", s.label);
+            let names: Vec<&str> = s.vertex.iter().chain(s.fragment).chain(s.compute).copied().collect();
+            for name in names {
+                let defined = first.lines().filter(|line| line.trim_start().starts_with(&format!("fn {name}"))).count();
+                assert_eq!(defined, 1, "{}: {} is defined {defined} times", s.label, name);
+            }
+        }
+    }
+
+    /// Every composed source is plain text and never the empty string a part that could not be
+    /// read would give (`unwrap_or_default`): a shader whose parts are gone is a visible failure.
+    #[test]
+    fn every_composed_source_is_plain_text_and_not_empty() {
+        for s in all() {
+            let source = (s.source)();
+            assert!(!source.is_empty(), "{} composes an empty source", s.label);
+            assert!(!source.contains('\0'), "{} composes a source with a NUL byte", s.label);
+        }
+    }
+
+    /// [`find`] returns exactly the entry it names, for every registered label: a pipeline asks for
+    /// a label and always gets the shader the registry lists under it, source and entry points alike.
+    #[test]
+    fn find_returns_the_entry_it_names_for_every_registered_label() {
+        for s in all() {
+            let found = find(s.label).expect("a registered label is found");
+            assert_eq!(found.label, s.label);
+            assert_eq!((found.source)(), (s.source)(), "{} composes differently through find", s.label);
+            assert_eq!(found.vertex, s.vertex, "{} differs by vertex entries through find", s.label);
+            assert_eq!(found.fragment, s.fragment, "{} differs by fragment entries through find", s.label);
+            assert_eq!(found.compute, s.compute, "{} differs by compute entries through find", s.label);
+        }
+    }
 }
