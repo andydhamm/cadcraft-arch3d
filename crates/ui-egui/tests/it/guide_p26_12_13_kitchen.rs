@@ -1332,3 +1332,165 @@ fn sections_13_and_14_round_trip_through_json() {
         assert_eq!(section_steps(path).len(), steps_before, "section {path}: the step count must survive the round trip");
     }
 }
+
+/// `expect_interval` must ignore hostile bounds: one bound alone, a `min` above the `max`, a
+/// non-numeric bound and a foreign path all give no interval, and a complete one is the tightest
+/// pair of bounds found.
+#[test]
+fn expect_interval_rejects_hostile_bounds() {
+    assert_eq!(expect_interval(&[], 0, "/reply/x"), None, "no steps give no interval");
+
+    let one_sided_min = serde_json::json!({ "expect": { "at": "/reply/x", "min": 1.0 } });
+    let one_sided_max = serde_json::json!({ "expect": { "at": "/reply/x", "max": 2.0 } });
+    assert_eq!(expect_interval(&[one_sided_min], 0, "/reply/x"), None, "a lower bound alone gives no interval");
+    assert_eq!(expect_interval(&[one_sided_max], 0, "/reply/x"), None, "an upper bound alone gives no interval");
+
+    let inverted = serde_json::json!({ "expect": { "at": "/reply/x", "min": 3.0, "max": 2.0 } });
+    assert_eq!(expect_interval(&[inverted], 0, "/reply/x"), None, "a min above the max gives no interval");
+
+    let non_numeric = serde_json::json!({ "expect": { "at": "/reply/x", "min": "1", "max": 2 } });
+    assert_eq!(expect_interval(&[non_numeric], 0, "/reply/x"), None, "a non-numeric bound gives no interval");
+
+    let foreign = serde_json::json!({ "expect": { "at": "/reply/y", "min": 1.0, "max": 2.0 } });
+    assert_eq!(expect_interval(&[foreign], 0, "/reply/x"), None, "a foreign path is ignored");
+
+    let no_expect = serde_json::json!({ "run": "arch.inspect", "params": { "fixtures": true } });
+    assert_eq!(expect_interval(&[no_expect], 0, "/reply/x"), None, "a step with no expect is ignored");
+
+    // Huge but ordered bounds do give an interval, and `from` skips the earlier steps.
+    let wide = serde_json::json!({ "expect": { "at": "/reply/x", "min": -f64::MAX, "max": f64::MAX } });
+    let tight = serde_json::json!({ "expect": { "at": "/reply/x", "min": 12.4, "max": 12.95 } });
+    assert_eq!(expect_interval(&[wide.clone(), tight], 1, "/reply/x"), Some((12.4, 12.95)), "from skips the steps before it");
+    assert_eq!(expect_interval(&[tight, wide], 0, "/reply/x"), Some((12.4, 12.95)), "the tightest bounds win");
+    assert_eq!(expect_interval(&[wide], 0, "/reply/x"), Some((-f64::MAX, f64::MAX)));
+
+    // A float comparison never calls NaN close to anything, nor two huge opposite values.
+    assert!(close(1.0, 1.0));
+    assert!(close(1.0, 1.0 + CMP_SLACK));
+    assert!(!close(1.0, 1.0 + CMP_SLACK * 2.0));
+    assert!(!close(f64::NAN, 1.0), "a NaN is never close");
+    assert!(!close(1.0, f64::NAN), "a NaN on the other side is never close");
+    assert!(!close(f64::MAX, -f64::MAX), "two opposite huge values are not within the slack");
+    assert!(close(f64::MAX, f64::MAX));
+}
+
+/// `has_name_prefix` recognises only a leading run of word characters followed by a colon, and
+/// survives an empty, whitespace-only, name-less or colon-less caption.
+#[test]
+fn has_name_prefix_recognises_only_a_leading_name_and_colon() {
+    assert!(has_name_prefix("chair-rotated: The chair after turning it."));
+    assert!(has_name_prefix("A-12: a caption"));
+    assert!(has_name_prefix("under_score: a caption"));
+    assert!(has_name_prefix("12:30 in the morning"));
+
+    assert!(!has_name_prefix("The chair after turning it."));
+    assert!(!has_name_prefix("The chair: a caption whose first word is followed by a space"));
+    assert!(!has_name_prefix("chair-rotated"));
+    assert!(!has_name_prefix(""));
+    assert!(!has_name_prefix("   "));
+    assert!(!has_name_prefix(": a caption with no name"));
+    assert!(!has_name_prefix("   : a caption whose prefix is only spaces"));
+}
+
+/// Every position bound section 13 asserts on a fixture lies inside the house (its four inner wall
+/// faces, plus the 5 cm the operator's bounds allow past them), and each `min` sits at or below its
+/// `max`. Six bounds: two per fixture.
+#[test]
+fn section_13_bounds_stay_within_the_house_faces() {
+    let steps = section_steps(SECTION_13);
+    let west = HOUSE_WEST - 0.05;
+    let east = HOUSE_EAST + 0.05;
+    let mut bounded = 0usize;
+
+    for (i, step) in steps.iter().enumerate() {
+        let Some(expect) = step.get("expect") else { continue };
+        let Some(at) = expect.get("at").and_then(Value::as_str) else { continue };
+        let (Some(low), Some(high)) = (expect.get("min").and_then(Value::as_f64), expect.get("max").and_then(Value::as_f64)) else {
+            continue;
+        };
+        bounded += 1;
+        assert!(low <= high, "step {i} in {SECTION_13}: the bound on {at} puts min {low} above max {high}");
+        assert!(
+            (west..=east).contains(&low) && (west..=east).contains(&high),
+            "step {i} in {SECTION_13}: the bounds {low}..={high} on {at} leave the house interior ({west}..={east})",
+        );
+    }
+
+    assert_eq!(bounded, 6, "section {SECTION_13} must bound each of the three fixtures on both sides");
+}
+
+/// Each of the three fixture pictures is preceded directly by a plan `see` of the object it shows,
+/// so the picture cannot differ from the one before it for a reason the section never proved.
+#[test]
+fn section_13_shows_each_fixture_with_a_plan_see_directly_before_its_shot() {
+    let steps = section_steps(SECTION_13);
+
+    for (name, target) in [("sink-placed", "fx0"), ("toilet-placed", "fx1"), ("range-placed", "fx2")] {
+        let shot = shot_named(&steps, name).unwrap_or_else(|| panic!("section 13 must have the {name} shot"));
+        assert!(shot > 0, "section 13: the {name} shot must not be the first step");
+        assert_eq!(
+            steps[shot - 1].get("see").and_then(Value::as_str),
+            Some(target),
+            "section 13: the step directly before {name} must be a see of {target}",
+        );
+        assert_eq!(
+            steps[shot - 1].get("in").and_then(Value::as_str),
+            Some("plan"),
+            "section 13: the see of {target} directly before {name} must be a plan see",
+        );
+    }
+}
+
+/// Shot names are unique and every shot carries a caption, so a picture can be named by the guide
+/// test and the operator can tell one from another. Both sections carry at least three shots.
+#[test]
+fn shot_names_are_unique_and_carry_captions_in_sections_13_and_14() {
+    for path in [SECTION_13, SECTION_14] {
+        let steps = section_steps(path);
+        let mut seen: Vec<String> = Vec::new();
+
+        for (i, step) in steps.iter().enumerate() {
+            let Some(shot) = step.get("shot").and_then(Value::as_str) else { continue };
+            assert!(
+                step.get("caption").and_then(Value::as_str).is_some_and(|caption| !caption.trim().is_empty()),
+                "step {i} in {path}: the shot {shot} must carry a caption",
+            );
+            assert!(
+                !seen.iter().any(|name| name == shot),
+                "section {path}: the shot name {shot} is used twice (step {i}); the first use is at {}",
+                seen.iter().position(|name| name == shot).unwrap_or_default(),
+            );
+            seen.push(shot.to_owned());
+        }
+
+        assert!(seen.len() >= 3, "section {path} must carry at least three shots, found {}", seen.len());
+    }
+}
+
+/// Section 14 turns the chair about the point it selected it at, so the handle's drop point must
+/// sit at a whole multiple of 15 degrees from that point — the step the section's caption claims.
+#[test]
+fn section_14_turns_the_chair_to_a_multiple_of_fifteen_degrees() {
+    let steps = section_steps(SECTION_14);
+    let selected = plan_index(&steps, 14.5, 11.0).expect("section 14 must click the chair to select it");
+
+    let (index, step) = steps
+        .iter()
+        .enumerate()
+        .find(|(_, step)| step.get("drag").and_then(|d| d.get("handle")).and_then(Value::as_str) == Some("rotate"))
+        .expect("section 14 must drag the rotate handle");
+    assert!(selected < index, "section 14: the chair must be selected before the rotate handle is dragged");
+
+    let to = step.get("drag").and_then(|d| d.get("to")).and_then(Value::as_array).expect("the rotate drag must name where the handle goes");
+    let point = plan_point(&serde_json::json!({ "plan": to })).expect("the rotate drag must name a plan point");
+
+    let angle = (point.1 - 11.0).atan2(point.0 - 14.5).to_degrees();
+    let steps_of_fifteen = angle / 15.0;
+    assert!(
+        (steps_of_fifteen - steps_of_fifteen.round()).abs() <= 1e-6,
+        "section 14: the handle dropped at ({}, {}) turns the chair {:.4} degrees, not a multiple of 15",
+        point.0,
+        point.1,
+        angle,
+    );
+}
