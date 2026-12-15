@@ -392,7 +392,7 @@ fn layout_viewport_far_from_origin_reuses_mesh_recenters_and_keeps_highlight_ali
     // Pan inside MSPACE across the recenter boundary (> 512 * view_height, still inside VpContent margin).
     {
         let st = h.state_mut().session.state_mut().unwrap();
-        st.set_view_quiet(cadcraft_engine::View { center: TARGET2, height: v.height / zoom_factor, twist: 0.0 });
+        st.set_view_quiet(cadcraft_engine::View { center: TARGET2, height: d.height / zoom_factor, twist: 0.0 });
     }
     let r2 = step_and_render(&mut h, &rs, 0);
     let (_, builds2) = h.state().canvas.viewport_content().expect("active viewport content");
