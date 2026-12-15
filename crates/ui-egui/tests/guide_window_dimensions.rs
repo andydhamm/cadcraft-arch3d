@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 fn load_section(folder: &str) -> serde_json::Value {
-    let path = Path::new("docs/arch3d/guide/sections").join(folder).join("section.json");
+    let path = Path::new("../../docs/arch3d/guide/sections").join(folder).join("section.json");
     let content = fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {}: {}", path.display(), e));
     serde_json::from_str(&content).unwrap_or_else(|e| panic!("failed to parse {}: {}", path.display(), e))
 }
