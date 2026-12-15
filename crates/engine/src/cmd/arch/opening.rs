@@ -2013,6 +2013,89 @@ mod hardware_tests {
         assert!(format!("{e:?}").contains("hinged"), "{e:?}");
         assert!(s.doc().unwrap().arch.openings.is_empty());
     }
+
+    /// Hostile `hardware` values are refused with a sentence naming the field and add no door: a
+    /// wrong type, an unknown member, an unknown word, an array or a boolean, an id that is not a
+    /// door hardware set, and an out-of-range hinge count. `hardware` belongs to doors only.
+    #[test]
+    fn hardware_refusals_add_no_door_and_name_the_field() {
+        let mut s = with_wall();
+        s.execute("door", &json!({"wall": "w0", "offset": 2.0, "hardware": {"function": "privacy", "handle": "knob"}})).unwrap();
+        let bad = [
+            json!({"unknown": true}),
+            json!({"handle": 5}),
+            json!({"handle": "roman"}),
+            json!({"function": "sliding"}),
+            json!({"deadbolt": "yes"}),
+            json!(5),
+            json!(true),
+            json!([]),
+            json!("hardware:window-lever"),
+            json!("hardware:door-passage-roman"),
+            json!({"hinges": 6}),
+            json!({"hinges": 0}),
+        ];
+        for hw in bad {
+            let e = s.execute("door", &json!({"wall": "w0", "offset": 6.0, "width": 0.6, "hardware": hw.clone()})).unwrap_err();
+            assert!(format!("{e:?}").contains("hardware"), "{hw}: {e:?}");
+            assert_eq!(s.doc().unwrap().arch.openings.len(), 1, "`{hw}` must add no door");
+        }
+        // The other opening kinds take no hardware at all.
+        for cmd in ["window", "garagedoor"] {
+            let e = s.execute(cmd, &json!({"wall": "w0", "offset": 8.5, "hardware": {"handle": "knob"}})).unwrap_err();
+            assert!(format!("{e:?}").contains("hardware"), "{cmd}: {e:?}");
+        }
+        assert_eq!(s.doc().unwrap().arch.openings.len(), 1);
+    }
+
+    /// The hardware round trip: `door` stores the set, `arch.inspect {openings}` reports it with its
+    /// points and leaves the drawing alone, `opening.edit` replaces it in one step and undo puts the
+    /// first set back.
+    #[test]
+    fn hardware_round_trips_through_edit_inspect_and_undo() {
+        let mut s = with_wall();
+        s.execute(
+            "door",
+            &json!({"wall": "w0", "offset": 3.0, "hardware": {"function": "privacy", "handle": "knob", "hinges": 2, "finish": "bronze"}}),
+        )
+        .unwrap();
+        let row = || {
+            let v = s.execute("arch.inspect", &json!({"openings": true})).expect("inspect");
+            v["openings"][0]["hardware"].clone()
+        };
+        let h = row();
+        assert_eq!(
+            (h["handle"].as_str(), h["function"].as_str(), h["deadbolt"].as_bool(), h["hinges"].as_u64(), h["finish"].as_str()),
+            (Some("knob"), Some("privacy"), Some(false), Some(2), Some("bronze"))
+        );
+        let handle_at = h["handleAt"].as_array().expect("handleAt must be an array");
+        assert_eq!(handle_at.len(), 3, "a point is [x, y, z]");
+        for c in handle_at {
+            assert!(c.as_f64().is_some_and(f64::is_finite), "handleAt must be finite: {c}");
+        }
+        let hinges = h["hingesAt"].as_array().expect("hingesAt must be an array");
+        assert_eq!(hinges.len(), 2, "the set's hinge count is reported");
+        for p in hinges {
+            let xyz = p.as_array().expect("each hinge is [x, y, z]");
+            assert_eq!(xyz.len(), 3);
+            assert!(xyz.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "a hinge point must be finite: {p}");
+        }
+        // Reporting is read-only.
+        let before = s.doc().unwrap().arch_revision;
+        let _ = row();
+        assert_eq!(before, s.doc().unwrap().arch_revision, "arch.inspect must not bump the revision");
+
+        s.execute("opening.edit", &json!({"id": "o0", "hardware": {"function": "privacy", "handle": "lever", "hinges": 4, "finish": "chrome"}}))
+            .unwrap();
+        let edited = row();
+        assert_eq!((edited["handle"].as_str(), edited["finish"].as_str(), edited["hinges"].as_u64()), (Some("lever"), Some("chrome"), Some(4)));
+        assert_eq!(edited["hingesAt"].as_array().expect("hingesAt").len(), 4);
+        assert_eq!(s.undo().expect("undo"), Some("Edit Opening".to_string()));
+        let restored = row();
+        assert_eq!(restored["handle"].as_str(), Some("knob"));
+        assert_eq!(restored["finish"].as_str(), Some("bronze"));
+        assert_eq!(restored["hinges"].as_u64(), Some(2));
+    }
 }
 
 pub(crate) fn valid_styles(kind: OpeningKind) -> &'static [&'static str] {

@@ -1381,6 +1381,43 @@ mod tests {
         assert!(hardware_of(&s).is_none());
     }
 
+    /// Each Hardware answer is its own `opening.edit` (so its own undo step), and the prompt's
+    /// account of the set is the set the door actually carries.
+    #[test]
+    fn hardware_answers_are_one_undo_step_each() {
+        let mut s = with_door();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        let kw = |s: &mut Session, k: &str| s.input(Input::Keyword(k.to_string())).unwrap();
+
+        kw(&mut s, "Hardware");
+        kw(&mut s, "Entry");
+        kw(&mut s, "Handleset");
+        let h = hardware_of(&s).expect("an entry handleset");
+        assert_eq!((h.function, h.handle, h.deadbolt), (DoorFunction::Entry, DoorHandle::Handleset, true));
+
+        kw(&mut s, "Hardware");
+        kw(&mut s, "Finish");
+        kw(&mut s, "Black");
+        kw(&mut s, "Hardware");
+        kw(&mut s, "Hinges");
+        kw(&mut s, "5");
+        let h = hardware_of(&s).expect("a set with five hinges");
+        assert_eq!((h.finish.as_str(), h.hinges), ("black", 5));
+        // The prompt shows what the door has now.
+        kw(&mut s, "Hardware");
+        let shown = s.current_prompt().expect("the hardware prompt").message;
+        assert!(shown.contains("5 hinges") && shown.contains("black"), "{shown}");
+
+        // The last answer is one step: one undo takes the deadbolt toggle back and nothing else.
+        kw(&mut s, "Deadbolt");
+        assert!(!hardware_of(&s).expect("a set").deadbolt, "the deadbolt toggles off");
+        assert_eq!(s.undo().expect("undo"), Some("Edit Opening".to_string()));
+        let back = hardware_of(&s).expect("the set survives its undo step");
+        assert_eq!((back.function, back.handle, back.hinges, back.finish.as_str()), (DoorFunction::Entry, DoorHandle::Handleset, 5, "black"));
+        assert!(back.deadbolt, "only the toggle is undone");
+    }
+
     #[test]
     fn edit_opening_keywords_set_hardware() {
         let mut s = with_door();

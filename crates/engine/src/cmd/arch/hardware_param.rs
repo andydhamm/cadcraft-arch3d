@@ -116,3 +116,87 @@ pub(crate) fn hardware_json(h: &DoorHardware) -> Value {
         "finish": h.finish,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// An object as the parser receives it.
+    fn obj(v: Value) -> serde_json::Map<String, Value> {
+        v.as_object().cloned().unwrap_or_default()
+    }
+
+    /// Every fixed set name the spec lists parses to its own words; a name that is not one of them
+    /// (another category, a cabinet pull, a stray word) stands for nothing.
+    #[test]
+    fn set_names_map_their_words_to_a_set() {
+        let sets = [
+            ("hardware:door-passage-knob", DoorFunction::Passage, DoorHandle::Knob, false),
+            ("hardware:door-passage-lever", DoorFunction::Passage, DoorHandle::Lever, false),
+            ("hardware:door-privacy-knob", DoorFunction::Privacy, DoorHandle::Knob, false),
+            ("hardware:door-privacy-lever", DoorFunction::Privacy, DoorHandle::Lever, false),
+            ("hardware:door-entry-knob", DoorFunction::Entry, DoorHandle::Knob, true),
+            ("hardware:door-entry-lever", DoorFunction::Entry, DoorHandle::Lever, true),
+            ("hardware:door-entry-handleset", DoorFunction::Entry, DoorHandle::Handleset, true),
+        ];
+        for (name, function, handle, deadbolt) in sets {
+            let hw = set_from_name(name).unwrap_or_default();
+            assert_eq!((hw.function, hw.handle, hw.deadbolt), (function, handle, deadbolt), "{name}");
+            assert_eq!(hw.finish, "satin-nickel", "{name}");
+            assert_eq!(hw.hinges, 3, "{name}");
+        }
+        // A name of another category or with a word we do not know is not a set.
+        for not_a_set in [
+            "hardware:pull-bar-128",
+            "hardware:cabinet-door-slab",
+            "hardware:door-passage-roman",
+            "hardware:door-passage-knob-deadbolt-extra",
+            "door-passage-knob",
+        ] {
+            assert!(set_from_name(not_a_set).is_none(), "{not_a_set} is not a door hardware set");
+        }
+    }
+
+    /// The object form: the defaults the spec states, the entry rule for the deadbolt, an explicit
+    /// `deadbolt` winning over it, and a finish taken case-insensitively.
+    #[test]
+    fn object_defaults_follow_the_spec() {
+        let plain = from_object("hardware", &obj(json!({}))).expect("an empty object is the defaults");
+        assert_eq!((plain.handle, plain.function, plain.deadbolt, plain.hinges), (DoorHandle::Lever, DoorFunction::Passage, false, 3));
+        assert_eq!(plain.finish, "satin-nickel");
+        // An entry set carries a deadbolt ...
+        let entry = from_object("hardware", &obj(json!({"function": "entry"}))).expect("entry");
+        assert_eq!(entry.deadbolt, true);
+        // ... unless the caller says otherwise.
+        let no_bolt = from_object("hardware", &obj(json!({"function": "entry", "deadbolt": false}))).expect("entry, no deadbolt");
+        assert_eq!(no_bolt.deadbolt, false);
+        let with_bolt = from_object("hardware", &obj(json!({"function": "passage", "deadbolt": true}))).expect("passage, deadbolt");
+        assert_eq!((with_bolt.function, with_bolt.deadbolt), (DoorFunction::Passage, true));
+        // A finish is matched without its case.
+        let brass = from_object("hardware", &obj(json!({"finish": "BRASS"}))).expect("finish");
+        assert_eq!(brass.finish, "brass");
+    }
+
+    /// Wrong types, an unknown field, an unknown word and a value `DoorHardware::validate` refuses
+    /// are all refused with a sentence naming the field; nothing is clamped (decision 12).
+    #[test]
+    fn object_refusals_name_the_field() {
+        for (bad, words) in [
+            (json!({"hinges": 1}), "hinges"),
+            (json!({"hinges": 6}), "hinges"),
+            (json!({"hinges": true}), "hinges"),
+            (json!({"handle": 5}), "handle"),
+            (json!({"handle": "roman"}), "handle"),
+            (json!({"function": "sliding"}), "function"),
+            (json!({"function": 2}), "function"),
+            (json!({"deadbolt": "yes"}), "deadbolt"),
+            (json!({"finish": "gold"}), "finish"),
+            (json!({"finish": 5}), "finish"),
+            (json!({"colour": "brass"}), "hardware.colour"),
+        ] {
+            let e = from_object("hardware", &obj(bad)).expect_err(&format!("{bad}"));
+            assert!(format!("{e}").contains(words), "{bad}: {e}");
+        }
+    }
+}
