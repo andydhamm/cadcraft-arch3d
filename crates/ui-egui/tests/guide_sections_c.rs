@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn section_path(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("docs/arch3d/guide/sections").join(name).join("section.json")
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("docs/arch3d/guide/sections").join(name).join("section.json")
 }
 
 fn load_section(name: &str) -> serde_json::Value {
@@ -147,4 +147,41 @@ fn section_07_rules_field_is_29() {
 fn section_17_rules_field_is_29() {
     let section = load_section("17-framing");
     assert_eq!(section["rules"].as_u64(), Some(29), "section 17 rules field must be 29");
+}
+
+#[test]
+fn section_07_and_17_have_required_top_level_fields() {
+    for name in ["07-foundations", "17-framing"] {
+        let section = load_section(name);
+        assert!(section.get("title").is_some(), "section {} must have a title", name);
+        assert!(section.get("summary").is_some(), "section {} must have a summary", name);
+        assert!(section.get("reference").is_some(), "section {} must have a reference", name);
+        assert!(section.get("start").is_some(), "section {} must have a start", name);
+        assert!(section.get("measurement").is_some(), "section {} must have a measurement", name);
+        assert!(section.get("notes").is_some(), "section {} must have notes", name);
+        assert!(section.get("steps").is_some(), "section {} must have steps", name);
+        assert!(section.get("rules").is_some(), "section {} must have rules", name);
+    }
+}
+
+#[test]
+fn section_07_has_at_least_40_steps() {
+    let section = load_section("07-foundations");
+    let steps = section["steps"].as_array().expect("steps must be an array");
+    assert!(steps.len() >= 40, "section 07 must have at least 40 steps, found {}", steps.len());
+}
+
+#[test]
+fn section_17_has_at_least_35_steps() {
+    let section = load_section("17-framing");
+    let steps = section["steps"].as_array().expect("steps must be an array");
+    assert!(steps.len() >= 35, "section 17 must have at least 35 steps, found {}", steps.len());
+}
+
+#[test]
+fn section_07_and_17_use_metric_measurement() {
+    for name in ["07-foundations", "17-framing"] {
+        let section = load_section(name);
+        assert_eq!(section["measurement"].as_str(), Some("metric"), "section {} must use metric measurement", name);
+    }
 }
