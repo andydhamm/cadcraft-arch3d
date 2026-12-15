@@ -173,6 +173,78 @@ mod tests {
         crate::casework::cabinet_meshes(m, &m.cabinets[0]).iter().filter(|x| x.material.starts_with(prefix)).count()
     }
 
+    /// One small box part named `name`.
+    fn part(name: &str) -> SymbolPart {
+        let (hx, hy, hz) = (0.01_f32, 0.005_f32, 0.02_f32);
+        let mut positions = Vec::new();
+        for z in [0.0, hz] {
+            for (x, y) in [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)] {
+                positions.push([x, y, z]);
+            }
+        }
+        let indices = vec![0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7];
+        SymbolPart { name: name.into(), positions, normals: vec![[0.0, 0.0, 1.0]; 8], indices, base_color: [0.5; 4], ..SymbolPart::default() }
+    }
+
+    /// `symbol(key)` with no parts at all: there is nothing to place.
+    fn empty_symbol(key: &str) -> SymbolMesh {
+        SymbolMesh { key: key.into(), ..Default::default() }
+    }
+
+    /// An empty hardware symbol builds no hardware of either kind, and leaves the rest of the
+    /// cabinet exactly as a cabinet with no hardware builds it.
+    #[test]
+    fn an_empty_hardware_symbol_builds_no_hardware() {
+        let mut m = model(Fronts::Doors, 0.9, true, true);
+        m.symbols.insert("h".into(), empty_symbol("h"));
+        m.symbols.insert("l".into(), empty_symbol("l"));
+        assert_eq!(count(&m, "hinge:"), 0);
+        assert_eq!(count(&m, "latch:"), 0);
+        let mut plain = m.clone();
+        plain.cabinets[0].hinge = None;
+        plain.cabinets[0].latch = None;
+        assert_eq!(crate::casework::cabinet_meshes(&m, &m.cabinets[0]).len(), crate::casework::cabinet_meshes(&plain, &plain.cabinets[0]).len());
+    }
+
+    /// Every door leaf carries every part of its symbol: two leaves and two hinge parts are four
+    /// hinge meshes, two leaves and one latch part are two, and the cabinet owns them all.
+    #[test]
+    fn every_leaf_carries_every_symbol_part() {
+        let mut m = model(Fronts::Doors, 0.9, true, true);
+        m.symbols.insert("h".into(), SymbolMesh { key: "h".into(), parts: vec![part("hinge"), part("hinge-cap")], ..Default::default() });
+        m.symbols.insert("l".into(), SymbolMesh { key: "l".into(), parts: vec![part("latch")], ..Default::default() });
+        let meshes = crate::casework::cabinet_meshes(&m, &m.cabinets[0]);
+        let hinges: Vec<&Mesh> = meshes.iter().filter(|x| x.material.starts_with("hinge:")).collect();
+        let latches: Vec<&Mesh> = meshes.iter().filter(|x| x.material.starts_with("latch:")).collect();
+        assert_eq!(hinges.len(), 4, "two leaves x two parts: {:?}", hinges.iter().map(|x| x.material.clone()).collect::<Vec<_>>());
+        assert_eq!(latches.len(), 2, "{:?}", latches.iter().map(|x| x.material.clone()).collect::<Vec<_>>());
+        for x in hinges.iter().chain(&latches) {
+            assert_eq!(x.object, m.cabinets[0].id, "{} is owned by the cabinet", x.material);
+            assert!(!x.indices.is_empty(), "{} carries triangles", x.material);
+        }
+    }
+
+    /// Hardware sits on the level its cabinet is on: its meshes carry that level's elevation and
+    /// lie within the cabinet's own height above it.
+    #[test]
+    fn hardware_carries_its_level_elevation() {
+        let mut m = model(Fronts::Doors, 0.9, true, true);
+        m.levels.push(cadcraft_doc::arch::Level { index: 0, name: "Level 1".into(), elevation: 2.5, ..cadcraft_doc::arch::Level::default() });
+        m.cabinets[0].level = 0;
+        let hw: Vec<&Mesh> = crate::casework::cabinet_meshes(&m, &m.cabinets[0])
+            .iter()
+            .filter(|x| x.material.starts_with("hinge:") || x.material.starts_with("latch:"))
+            .collect();
+        assert!(!hw.is_empty(), "the cabinet has hardware");
+        for x in hw {
+            assert!((x.level_elevation - 2.5).abs() < 1e-9, "{} level {}", x.material, x.level_elevation);
+            for p in &x.positions {
+                let z = f64::from(p[2]);
+                assert!(z >= 2.5 - 1e-9 && z <= 3.4 + 1e-9, "{} vertex z {z} is outside the cabinet", x.material);
+            }
+        }
+    }
+
     /// `symbol(key)` with one of its vertices not finite.
     fn nan_symbol(key: &str) -> SymbolMesh {
         let mut s = symbol(key);
@@ -191,6 +263,58 @@ mod tests {
         let meshes = crate::casework::cabinet_meshes(m, &m.cabinets[0]);
         assert!(meshes.iter().all(|x| x.positions.iter().all(|p| p.iter().all(|v| v.is_finite()))), "non-finite vertex");
         meshes.iter().filter(|x| x.material.starts_with("hinge:") || x.material.starts_with("latch:")).count() == 0
+    }
+
+    /// `symbol(key)` whose normals are all zero: degenerate, but finite.
+    fn zero_normal_symbol(key: &str) -> SymbolMesh {
+        let mut s = symbol(key);
+        for n in &mut s.parts[0].normals {
+            *n = [0.0, 0.0, 0.0];
+        }
+        s
+    }
+
+    /// `symbol(key)` whose vertices all coincide at the origin.
+    fn zero_extreme_symbol(key: &str) -> SymbolMesh {
+        let mut s = symbol(key);
+        for p in &mut s.parts[0].positions {
+            *p = [0.0, 0.0, 0.0];
+        }
+        s
+    }
+
+    /// Zero normals are degenerate shading data, not hostile geometry: hardware is still built and
+    /// every vertex remains finite.
+    #[test]
+    fn hardware_with_zero_normals_stays_finite() {
+        let mut m = model(Fronts::Doors, 0.9, true, true);
+        m.symbols.insert("h".into(), zero_normal_symbol("h"));
+        m.symbols.insert("l".into(), zero_normal_symbol("l"));
+        assert!(count(&m, "hinge:") >= 1);
+        assert!(count(&m, "latch:") >= 1);
+        assert!(crate::casework::cabinet_meshes(&m, &m.cabinets[0]).iter().all(|x| x.positions.iter().all(|p| p.iter().all(|v| v.is_finite()))));
+    }
+
+    /// A collapsed symbol has zero extents and zero size; placing it must not create non-finite
+    /// vertices or drop the rest of the cabinet.
+    #[test]
+    fn a_zero_extreme_hardware_symbol_stays_finite() {
+        let mut m = model(Fronts::Doors, 0.9, true, true);
+        m.symbols.insert("h".into(), zero_extreme_symbol("h"));
+        m.symbols.insert("l".into(), zero_extreme_symbol("l"));
+        assert!(count(&m, "hinge:") >= 1);
+        assert!(count(&m, "latch:") >= 1);
+        assert!(crate::casework::cabinet_meshes(&m, &m.cabinets[0]).iter().all(|x| x.positions.iter().all(|p| p.iter().all(|v| v.is_finite()))));
+    }
+
+    /// A very tall finite cabinet still gets the spec's hinge and latch counts, and every hardware
+    /// vertex stays finite.
+    #[test]
+    fn hardware_on_a_large_finite_cabinet_stays_finite() {
+        let m = model(Fronts::Doors, 1.0e3, true, true);
+        assert_eq!(count(&m, "hinge:"), 6);
+        assert_eq!(count(&m, "latch:"), 2);
+        assert!(crate::casework::cabinet_meshes(&m, &m.cabinets[0]).iter().all(|x| x.positions.iter().all(|p| p.iter().all(|v| v.is_finite()))));
     }
 
     /// Every hardware vertex lies at or behind the front plane's inner face: hardware never stands
@@ -236,15 +360,16 @@ mod tests {
     #[test]
     fn a_symbol_over_the_triangle_budget_builds_no_hardware() {
         let mut m = model(Fronts::Doors, 0.9, true, true);
-        // More than the budget, in a whole number of triangles, so the part is otherwise well formed.
-        let over = (MAX_SYMBOL_TRIANGLES / 3 + 1) * 3;
+        // More triangles than one cabinet's budget, in a whole number of triangles, so the part is
+        // otherwise well formed.
+        let over = MAX_SYMBOL_TRIANGLES + 1;
         m.symbols.insert(
             "h".into(),
             SymbolMesh {
                 parts: vec![SymbolPart {
                     positions: vec![[0.0, 0.0, 0.0]],
                     normals: vec![[0.0, 0.0, 1.0]],
-                    indices: vec![0u32; over],
+                    indices: vec![0u32; over * 3],
                     ..SymbolPart::default()
                 }],
                 ..Default::default()
