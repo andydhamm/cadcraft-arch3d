@@ -373,3 +373,14 @@ null>, "views": [<view ids>]}`.
 ```json
 {"shot": "architecture-menu", "menu": true, "caption": "The Architecture menu lists every tool."}
 ```
+
+## Sections 29 to 34
+
+Six more folders are allowed under `sections/` and are replayed under every rule when their `section.json`
+exists; none is required yet: `29-material-library` (the material library), `30-electrical-plates` (outlet,
+switch and plate devices), `31-door-and-cabinet-hardware` (handles, pulls and hinges), `32-light-fixtures`
+(light fixture items), `33-plumbing-and-mechanical` (plumbing and mechanical fixtures) and `34-your-own-items`
+(the reader's own library items). The driver gives every run an empty user library, so `user:` ids are stable.
+What a section teaches is never done in its setup. A `text` step may not type a library id, including ids
+starting `material:`, `device:`, `hardware:`, `fixture:`, `user:` or `local:`. The read-only `library` (with no
+`for` key) and `library.item` need no gap.
