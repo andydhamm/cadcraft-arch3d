@@ -2398,9 +2398,14 @@ mod tests {
 
         assert_eq!(gpu.materials[0]._pad, 1);
         assert_eq!(gpu.tex[0], 12, "the texels start after the two mapped triangles' UVs");
-        // The UV table is the last thing before the texels.
-        let want = [0.0f32, 0.0, 2.0, 0.0, 2.0, 0.5];
+        // The UV table is the last thing before the texels, and holds every mapped triangle in
+        // scene order: the quad's [0, 1, 2] then its [0, 2, 3], each corner divided by the tile.
+        let want = [
+            0.0f32, 0.0, 2.0, 0.0, 2.0, 0.5, // triangle [0, 1, 2]
+            0.0, 0.0, 2.0, 0.5, 0.0, 0.5, // triangle [0, 2, 3]
+        ];
         let base = gpu.tex[0] as usize - want.len();
+        assert_eq!(base, 0, "the UVs are the first thing in the aux buffer");
         assert_eq!(&gpu.ies[base..base + want.len()], &want[..]);
         assert!(gpu.ies[base..base + want.len()].iter().all(|v| v.is_finite()));
     }
@@ -2424,9 +2429,14 @@ mod tests {
 
         assert_eq!(gpu.materials[0]._pad, 1);
         assert_eq!(gpu.tex[0], 12, "the texels start after the two mapped triangles' UVs");
-        // The UV table is the last thing before the texels.
-        let want = [0.0f32, 0.0, 4.0, 0.0, 4.0, 2.0];
+        // The UV table is the last thing before the texels: the tile reads as one metre per repeat,
+        // so every triangle carries the mesh's own metre UVs, in scene order.
+        let want = [
+            0.0f32, 0.0, 4.0, 0.0, 4.0, 2.0, // triangle [0, 1, 2]
+            0.0, 0.0, 4.0, 2.0, 0.0, 2.0, // triangle [0, 2, 3]
+        ];
         let base = gpu.tex[0] as usize - want.len();
+        assert_eq!(base, 0, "the UVs are the first thing in the aux buffer");
         assert_eq!(&gpu.ies[base..base + want.len()], &want[..]);
         assert!(gpu.ies[base..base + want.len()].iter().all(|v| v.is_finite()));
     }
@@ -2517,8 +2527,8 @@ mod tests {
         let want = [
             0.0f32, 0.0, 2.0, 0.0, 2.0, 2.0, // "wide", triangle 0, over its 2 x 1 tile
             0.0, 0.0, 2.0, 2.0, 0.0, 2.0, // "wide", triangle 1
-            0.0, 0.0, 4.0, 0.0, 2.0, 1.0, // "tall", triangle 0, over its 1 x 2 tile
-            0.0, 0.0, 2.0, 1.0, 0.0, 1.0, // "tall", triangle 1
+            0.0, 0.0, 4.0, 0.0, 4.0, 1.0, // "tall", triangle 0, over its 1 x 2 tile
+            0.0, 0.0, 4.0, 1.0, 0.0, 1.0, // "tall", triangle 1
         ];
         assert_eq!(gpu.tex[0] as usize, want.len());
         assert_eq!(&gpu.ies[..want.len()], &want[..]);
