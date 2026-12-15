@@ -82,22 +82,15 @@ pub(crate) fn push_backsplashes(d: &Drawing, list: &mut DisplayList, plotting: b
         }
         let ink = ink_for(d, layer);
         let transparency = layer_transparency(d, layer);
-        for seg in cadcraft_arch::backsplash::segments(&d.arch, bs) {
-            let band = backsplash_band(&seg);
-            push_polyline_with_transparency(list, backsplash_handle(bs.id), &ink, &band, transparency);
-            for line in backsplash_hatch(&seg) {
+        let segments = cadcraft_arch::backsplash::segments(&d.arch, bs);
+        let bands = cadcraft_arch::backsplash::plan_bands(&d.arch, bs);
+        for (seg, band) in segments.iter().zip(bands.iter()) {
+            push_polyline_with_transparency(list, backsplash_handle(bs.id), &ink, band, transparency);
+            for line in backsplash_hatch(seg) {
                 push_polyline_with_transparency(list, backsplash_handle(bs.id), &ink, &line, transparency);
             }
         }
     }
-}
-
-fn backsplash_band(seg: &cadcraft_arch::backsplash::BacksplashSegment) -> Vec<cadcraft_geom::Vec2> {
-    use cadcraft_geom::Vec2;
-    let depth = 0.05;
-    let dir = seg.b - seg.a;
-    let normal = Vec2::new(-dir.y, dir.x).normalized();
-    vec![seg.a, seg.b, seg.b + normal * depth, seg.a + normal * depth]
 }
 
 fn backsplash_hatch(seg: &cadcraft_arch::backsplash::BacksplashSegment) -> Vec<Vec<cadcraft_geom::Vec2>> {
