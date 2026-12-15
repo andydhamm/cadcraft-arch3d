@@ -171,6 +171,7 @@ impl Surface {
             Surface::Furnishing { furnishing, part } => format!("furnishing/f{}/{}", furnishing.0, part),
             Surface::Countertop(c) => format!("countertop/ct{}", c.0),
             Surface::Backsplash(b) => format!("backsplash/bs{}", b.0),
+            Surface::Electrical(e) => format!("electrical/el{}", e.0),
         }
     }
 
