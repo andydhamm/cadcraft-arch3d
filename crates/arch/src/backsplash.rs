@@ -121,6 +121,22 @@ fn ceiling_at(model: &ArchModel, level: u32, p: Vec2) -> Option<f64> {
     room.or_else(|| model.level(level).map(|l| l.ceiling_height).filter(|h| ok(*h)))
 }
 
+/// How far the plan band of a backsplash reaches from the wall face into the room (m).
+const PLAN_BAND_DEPTH: f64 = 0.05;
+
+/// The plan band of every segment of `bs`: a 0.05 m strip from the wall face into the room, as the
+/// four corners `a`, `b`, `b + n`, `a + n` (the room side is `n`).
+pub fn plan_bands(model: &ArchModel, bs: &Backsplash) -> Vec<[Vec2; 4]> {
+    segments(model, bs)
+        .iter()
+        .map(|seg| {
+            let dir = seg.b - seg.a;
+            let normal = Vec2::new(-dir.y, dir.x).normalized();
+            [seg.a, seg.b, seg.b + normal * PLAN_BAND_DEPTH, seg.a + normal * PLAN_BAND_DEPTH]
+        })
+        .collect()
+}
+
 /// The segments of `b`; the thickness goes from the wall face into the room.
 ///
 /// Absolute z. Counters: the counter `b.counter` names, or every counter on `b.level` with an edge
