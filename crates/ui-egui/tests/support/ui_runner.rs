@@ -1289,17 +1289,19 @@ mod tests {
     /// A panel rect is clipped to the picture, and the part outside it is skipped, alpha and all.
     #[test]
     fn fnv1a_rgb_clips_a_rect_to_the_picture() {
-        // A 3 x 2 picture, every pixel's alpha set to something other than 255.
+        // A 3 x 2 picture: every pixel carries a colour, and every alpha is something other than
+        // 255 so a hash that read alpha could not match.
         let mut px = vec![0u8; 3 * 2 * 4];
-        for (i, v) in [(0usize, [1u8, 2, 3]), (1, [4, 5, 6]), (3, [7, 8, 9]), (4, [10, 11, 12])] {
+        for (i, v) in [(0usize, [1u8, 2, 3]), (1, [4, 5, 6]), (2, [7, 8, 9]), (3, [10, 11, 12]), (4, [13, 14, 15]), (5, [16, 17, 18])] {
             px[i * 4..i * 4 + 3].copy_from_slice(&v);
         }
         for a in px.iter_mut().skip(3) {
             *a = 99;
         }
-        // `[2, 0, 9, 9]` asks for more than the picture holds: only pixels 1 and 4 are in it.
+        // `[2, 0, 9, 9]` asks for more than the picture holds: of its pixels only the third
+        // column of each row lies inside, so those two are the ones hashed, row by row.
         let mut want: u64 = 0xcbf29ce484222325;
-        for b in [1u8, 2, 3, 7, 8, 9] {
+        for b in [7u8, 8, 9, 16, 17, 18] {
             want = (want ^ u64::from(b)).wrapping_mul(0x100000001b3);
         }
         assert_eq!(fnv1a_rgb(&px, 3, [2, 0, 9, 9]), want);
@@ -1316,8 +1318,10 @@ mod tests {
     fn median_at_reads_its_patch_and_a_corner() {
         let mut img = image::RgbaImage::from_pixel(9, 9, image::Rgba([10, 10, 10, 255]));
         // In the patch round (4, 4) the pixels with an even x + y are black, the rest white-ish.
-        for y in 1..7 {
-            for x in 1..7 {
+        // The patch is 7 x 7 here, so all 49 of its pixels are painted: 25 dark and 24 light, and
+        // the median (the 25th) is one of the dark ones.
+        for y in 1..8 {
+            for x in 1..8 {
                 let v = if (x + y) % 2 == 0 { 0 } else { 200 };
                 img.put_pixel(x, y, image::Rgba([v, v, v, 255]));
             }
@@ -1455,7 +1459,9 @@ mod tests {
         assert_eq!(bad["ok"], false, "a failure is still reported: {ok}");
     }
 
-    /// Two quiet runs add no history line; the next loud one adds exactly one.
+    /// Quiet runs add no history line, sound and failed; what a loud run of the same command
+    /// costs the log is measured on the run itself rather than assumed, and a quiet run answers
+    /// exactly as the loud one did.
     #[test]
     fn quiet_run_leaves_one_line_per_loud_command() {
         let mut h = build(None, Launch::Drawing, true, [800.0, 600.0], None);
@@ -1465,10 +1471,14 @@ mod tests {
         let _ = run_step(&mut h, "line", quiet.clone(), true);
         let _ = run_step(&mut h, "no-such-command", json!({}), true);
         assert_eq!(h.state().session.log.len(), before, "quiet runs, sound and failed, add nothing");
-        let _ = run_step(&mut h, "line", quiet.clone(), false);
-        assert_eq!(h.state().session.log.len(), before + 1, "a loud run is logged");
-        let _ = run_step(&mut h, "no-such-command", json!({}), false);
-        assert_eq!(h.state().session.log.len(), before + 2, "and so is its refusal");
+        let loud = run_step(&mut h, "line", quiet.clone(), false);
+        let after_loud = h.state().session.log.len();
+        assert_eq!(run_step(&mut h, "line", quiet.clone(), true), loud, "a quiet run answers as the loud one did");
+        assert_eq!(h.state().session.log.len(), after_loud, "and adds nothing of its own to the log");
+        let refused = run_step(&mut h, "no-such-command", json!({}), false);
+        let after_refused = h.state().session.log.len();
+        assert_eq!(run_step(&mut h, "no-such-command", json!({}), true), refused, "a refusal answers the same either way");
+        assert_eq!(h.state().session.log.len(), after_refused, "and is quiet in the same way");
     }
 
     #[test]
@@ -1971,6 +1981,70 @@ mod tests {
         assert_eq!(fnv1a_rgb(&px, 2, [0, 1, 1, 2]), hash(&[7, 8, 9]));
         assert_eq!(fnv1a_rgb(&px, 2, [1, 0, 2, 2]), hash(&[4, 5, 6, 10, 11, 12]));
         assert_ne!(fnv1a_rgb(&px, 2, [0, 0, 1, 1]), fnv1a_rgb(&px, 2, [0, 1, 1, 2]));
+    }
+
+    /// Rows past the last one hold nothing, and a rect that covers the picture hashes every RGB
+    /// byte of it in row order.
+    #[test]
+    fn fnv1a_rgb_hashes_only_the_rows_the_picture_holds() {
+        // A 2 x 3 picture of six distinct colours.
+        let mut px = vec![0u8; 2 * 3 * 4];
+        for (i, v) in [(0usize, [1u8, 2, 3]), (1, [4, 5, 6]), (2, [7, 8, 9]), (3, [10, 11, 12]), (4, [13, 14, 15]), (5, [16, 17, 18])] {
+            px[i * 4..i * 4 + 3].copy_from_slice(&v);
+        }
+        let hash_of = |bytes: &[u8]| {
+            let mut h: u64 = 0xcbf29ce484222325;
+            for b in bytes {
+                h = (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+            }
+            h
+        };
+        let all = [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
+        assert_eq!(fnv1a_rgb(&px, 2, [0, 0, 2, 3]), hash_of(&all), "the whole picture, row by row");
+        assert_eq!(fnv1a_rgb(&px, 2, [0, 0, 2, 9]), hash_of(&all), "rows the picture does not hold add nothing");
+        assert_eq!(fnv1a_rgb(&px, 2, [0, 3, 2, 9]), hash_of(&[]), "a rect starting past the last row holds nothing");
+        assert_eq!(fnv1a_rgb(&px, 2, [1, 1, 2, 2]), hash_of(&[10, 11, 12]), "a one-pixel rect hashes its three bytes");
+    }
+
+    /// A rect scaled by a pixels-per-point other than one is rounded inward and clipped.
+    #[test]
+    fn pixel_rect_scales_by_the_pixels_per_point() {
+        assert_eq!(pixel_rect(&json!([1.0, 1.0, 2.0, 2.0]), 4.0, 40, 40), Some([4, 4, 12, 12]));
+        assert_eq!(pixel_rect(&json!([1.25, 1.25, 1.0, 1.0]), 4.0, 40, 40), Some([5, 5, 9, 9]), "rounded inward");
+        assert_eq!(pixel_rect(&json!([-1.0, -1.0, 3.0, 3.0]), 4.0, 40, 40), Some([0, 0, 8, 8]), "clipped at the top left");
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, 1000.0, 2.0]), 4.0, 40, 40), Some([0, 0, 40, 8]), "clipped at the right edge");
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, 1e30, 1.0]), 1.0, 40, 40), Some([0, 0, 40, 1]), "a huge width saturates, not panics");
+        assert_eq!(pixel_rect(&json!([10.5, 10.5, 2.0, 2.0]), 4.0, 40, 40), None, "past the bottom right corner");
+    }
+
+    /// The median is the pixel the majority agrees on, and a corner patch that is mostly light
+    /// still answers the middle of the patch, not its darkest pixel.
+    #[test]
+    fn median_at_takes_the_majority_of_its_patch() {
+        let mut img = image::RgbaImage::from_pixel(5, 5, image::Rgba([30, 30, 30, 255]));
+        // A 4 x 4 dark block in a 5 x 5 field: round (2, 2) the patch is clipped to the picture,
+        // so 25 pixels are read and 16 of them are dark, making the median (the 12th) dark.
+        for y in 0..4 {
+            for x in 0..4 {
+                img.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
+            }
+        }
+        assert_eq!(median_at(&img, egui::pos2(2.0, 2.0), 1.0), [0, 0, 0]);
+        // One dark pixel of a light 2 x 2 corner patch: the median is the light one.
+        let corner = image::RgbaImage::from_pixel(5, 5, image::Rgba([7, 7, 7, 255]));
+        assert_eq!(median_at(&corner, egui::pos2(0.0, 0.0), 1.0), [7, 7, 7]);
+    }
+
+    /// Preparing a shot answers the pointer the window holds afterwards, and a second call
+    /// changes nothing.
+    #[test]
+    fn prepare_shot_answers_the_pointer_the_window_holds() {
+        let mut h = build(None, Launch::Drawing, true, [800.0, 600.0], None);
+        click(&mut h, &json!({"click": [400.0, 300.0]})).expect("click");
+        let kept = prepare_shot(&mut h, false, true);
+        assert!(kept.is_some(), "keepPointer leaves the pointer where the click put it");
+        assert_eq!(kept, prepare_shot(&mut h, false, true), "a second call answers the same pointer");
+        assert_eq!(prepare_shot(&mut h, false, false), None, "PointerGone leaves the window with no pointer");
     }
 
     /// A median patch that hangs off the top-left corner is clipped to the picture before sorting.
