@@ -40,6 +40,18 @@ fn finite_or(value: f64, fallback: f64) -> f64 {
     if value.is_finite() { value } else { fallback }
 }
 
+fn flush_with_flat_ground(terrain: &Terrain, level: &Level) -> Option<f64> {
+    let ground = flat_ground(terrain)?;
+    if level.kind != LevelKind::Floor {
+        return None;
+    }
+    let under = finite_or(level.elevation - level.structure, level.elevation);
+    if ground >= under - 1e-9 && ground <= level.elevation + 1e-9 {
+        return Some(ground);
+    }
+    None
+}
+
 fn level_first_floor(model: &ArchModel) -> Option<&Level> {
     let at_or_above_zero: Vec<&Level> = model.levels.iter().filter(|level| level.elevation.is_finite() && level.elevation >= 0.0).collect();
     if let Some(first) = at_or_above_zero.iter().min_by(|a, b| match a.elevation.partial_cmp(&b.elevation).unwrap_or(Ordering::Equal) {
@@ -332,15 +344,10 @@ pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
 
     if terrain.pad {
         if let Some(ring) = first_floor_footprint(model, first) {
-            // The pad lies under the first floor's structure. A first floor (a Floor, not an entry
-            // landing) that sits at grade on flat ground, the ground between the underside of its
-            // structure and its top, cuts and fills nothing: its pad is flush with the ground, so the
-            // site stays flat and draws no contour.
-            let under = finite_or(first.elevation - first.structure, first.elevation);
-            let elevation = match flat_ground(terrain) {
-                Some(g) if first.kind == LevelKind::Floor && g >= under - 1e-9 && g <= first.elevation + 1e-9 => g,
-                _ => under,
-            };
+            // The pad lies under the first floor's structure. A first floor that sits at grade on
+            // flat ground has no elevation change in the site mesh: the ground and the pad are flush,
+            // so the site stays flat and draws no contour.
+            let elevation = flush_with_flat_ground(terrain, first).unwrap_or(finite_or(first.elevation - first.structure, first.elevation));
             regions.push(PadRegion { kind: PadKind::Pad, ring, elevation, margin: finite_or(terrain.pad_margin, 0.0) });
         }
 

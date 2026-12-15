@@ -92,6 +92,28 @@ fn phase19_demo_saves_three_cameras_with_their_own_looks() {
 /// the camera's `level: 0` named the empty one; and the fitted view's centre pixel lay on the
 /// partition wall, not a floor.
 #[test]
+fn debug_overview_hits() {
+    let mut session = replay_demo();
+    let pick = session
+        .execute("pick3d", &json!({ "camera": "overview", "size": [320, 240], "pixel": [160, 120] }))
+        .expect("pick3d through the overview camera");
+    println!("DEBUG_PICK={pick}");
+    let scene = cadcraft_arch3d::build(&session.doc().unwrap().arch);
+    let filter = cadcraft_arch3d::view_filter::ViewFilter::from_look(
+        &cadcraft_doc::arch::Look::default(),
+        &session.doc().unwrap().arch,
+        &cadcraft_arch3d::camera::Camera::Orbit(cadcraft_arch3d::camera::Orbit::new(cadcraft_geom::Vec3::new(0.0, 0.0, 0.0), 0.0, 0.0, 10.0, 45.0)),
+    );
+    println!("FILTER={:?}", filter);
+    println!("MESH_COUNT={}", scene.meshes.len());
+    for mesh in &scene.meshes {
+        if mesh.material.contains("floor") || mesh.material == "terrain" || mesh.material.contains("wall") {
+            println!("MESH material={} object={:?} level={} bounds={:?}", mesh.material, mesh.object, mesh.level_elevation, mesh.bounds());
+        }
+    }
+}
+
+#[test]
 fn phase19_demo_overview_cuts_away_walls_and_centres_on_a_floor() {
     let mut session = replay_demo();
     let inspect = session.execute("arch.inspect", &json!({ "walls": true })).expect("arch.inspect should list levels and walls");
