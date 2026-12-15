@@ -879,12 +879,12 @@ fn section_15_no_shot_without_see() -> Result<(), String> {
                 break;
             }
             // Stop looking if we hit a step that likely resets the view or starts a new command context
-            if field(s, "run").is_some() && field(s, "run").and_then(Value::as_str) != Some("arch.inspect") {
+            if field(s, "run").is_some() && field(s, "run").and_then(|v| Some(v)) != Some("arch.inspect".to_owned()) {
                 break;
             }
             if field(s, "label").is_some() || field(s, "keyword").is_some() || field(s, "click").is_some() {
                 // Allow Enter key as it ends the painter
-                if field(s, "key").and_then(Value::as_str) != Some("Enter") {
+                if field(s, "key").and_then(|v| Some(v)) != Some("Enter".to_owned()) {
                     break;
                 }
             }
@@ -926,17 +926,78 @@ fn section_23_no_shot_without_see() -> Result<(), String> {
                 break;
             }
             // Stop looking if we hit a step that likely resets the view or starts a new command context
-            if field(s, "run").is_some() && field(s, "run").and_then(Value::as_str) != Some("arch.inspect") {
+            if field(s, "run").is_some() && field(s, "run").and_then(|v| Some(v)) != Some("arch.inspect".to_owned()) {
                 break;
             }
             if field(s, "label").is_some() || field(s, "keyword").is_some() || field(s, "click").is_some() {
                 // Allow Enter key as it ends the painter
-                if field(s, "key").and_then(Value::as_str) != Some("Enter") {
+                if field(s, "key").and_then(|v| Some(v)) != Some("Enter".to_owned()) {
                     break;
                 }
             }
         }
         assert!(found_see, "shot at step {i} has no see step before it");
     }
+    Ok(())
+}
+
+#[test]
+fn section_23_uses_auto_exposure_keyword() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the section clicks the "Auto" keyword for exposure
+    let has_auto_keyword = steps.iter().any(|s| s.get("keyword").and_then(Value::as_str) == Some("Auto"));
+    assert!(has_auto_keyword, "section 23 does not click Auto exposure keyword");
+    Ok(())
+}
+
+#[test]
+fn section_23_expects_auto_exposure_in_look() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify the expect checks for auto exposure
+    let expects_auto = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("auto")
+    });
+    assert!(expects_auto, "section 23 does not expect auto exposure");
+    Ok(())
+}
+
+#[test]
+fn section_23_uses_auto_exposure() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // The section must click the "Auto" keyword for exposure
+    let has_auto_keyword = steps.iter().any(|s| field(s, "keyword").as_deref() == Some("Auto"));
+    assert!(has_auto_keyword, "no keyword step for Auto exposure");
+
+    // The expect must check for auto exposure
+    let expects_auto = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("auto")
+    });
+    assert!(expects_auto, "no expect that exposure is auto");
+    Ok(())
+}
+
+#[test]
+fn section_23_exposure_is_auto() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the section uses Auto exposure
+    let has_auto_keyword = steps.iter().any(|s| s.get("keyword").and_then(Value::as_str) == Some("Auto"));
+    assert!(has_auto_keyword, "section 23 does not click Auto exposure keyword");
+
+    // Verify the expect checks for auto exposure
+    let expects_auto = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("auto")
+    });
+    assert!(expects_auto, "section 23 does not expect auto exposure");
     Ok(())
 }
