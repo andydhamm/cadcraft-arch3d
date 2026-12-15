@@ -920,10 +920,12 @@ fn see(h: &mut App, target: &Value, step: &Value, render: bool) -> Value {
             let pixel = median_at(&h.render()?, at, ppp);
             control_call(h, "view3d.blank", json!({"on": true}));
             h.run_steps(3);
-            let behind = h.render().map(|img| median_at(&img, at, ppp));
+            let behind = h.render();
+            // The meshes are drawn again whatever the second render answered, so a photograph that
+            // fails never leaves the 3D view blank for the steps after it.
             control_call(h, "view3d.blank", json!({"on": false}));
             h.run_steps(3);
-            Ok::<_, String>((pixel, behind?))
+            Ok::<_, String>((pixel, median_at(&behind?, at, ppp)))
         });
         match pictures {
             Ok((pixel, behind)) => {
@@ -1271,6 +1273,117 @@ mod tests {
         assert_ne!(fnv1a_rgb(&px, 3, [0, 1, 3, 2]), want);
     }
 
+    /// A rect with no pixels in it hashes to the offset basis alone, and so does an empty picture.
+    #[test]
+    fn fnv1a_rgb_of_an_empty_or_outside_rect_is_the_offset_basis() {
+        let basis: u64 = 0xcbf29ce484222325;
+        let px = vec![7u8; 4 * 4];
+        assert_eq!(fnv1a_rgb(&px, 4, [2, 2, 2, 2]), basis, "an empty rect hashes nothing");
+        assert_eq!(fnv1a_rgb(&px, 4, [3, 0, 1, 4]), basis, "corners the wrong way round hash nothing");
+        assert_eq!(fnv1a_rgb(&px, 4, [4, 0, 9, 9]), basis, "a rect outside the picture hashes nothing");
+        assert_eq!(fnv1a_rgb(&px, 0, [0, 0, 4, 4]), basis, "a picture no pixels wide hashes nothing");
+        assert_eq!(fnv1a_rgb(&[], 4, [0, 0, 4, 4]), basis, "an empty picture hashes nothing");
+        assert_eq!(fnv1a_rgb(&px, 4, [0, 4, 4, 4]), basis, "a rect past the last row hashes nothing");
+    }
+
+    /// A panel rect is clipped to the picture, and the part outside it is skipped, alpha and all.
+    #[test]
+    fn fnv1a_rgb_clips_a_rect_to_the_picture() {
+        // A 3 x 2 picture, every pixel's alpha set to something other than 255.
+        let mut px = vec![0u8; 3 * 2 * 4];
+        for (i, v) in [(0usize, [1u8, 2, 3]), (1, [4, 5, 6]), (3, [7, 8, 9]), (4, [10, 11, 12])] {
+            px[i * 4..i * 4 + 3].copy_from_slice(&v);
+        }
+        for a in px.iter_mut().skip(3) {
+            *a = 99;
+        }
+        // `[2, 0, 9, 9]` asks for more than the picture holds: only pixels 1 and 4 are in it.
+        let mut want: u64 = 0xcbf29ce484222325;
+        for b in [1u8, 2, 3, 7, 8, 9] {
+            want = (want ^ u64::from(b)).wrapping_mul(0x100000001b3);
+        }
+        assert_eq!(fnv1a_rgb(&px, 3, [2, 0, 9, 9]), want);
+        // The same block read straight out of a 2-wide picture is the same bytes, row by row.
+        let two_wide = vec![0u8; 4 * 2 * 4];
+        let mut two_wide = two_wide;
+        two_wide[1 * 4..1 * 4 + 3].copy_from_slice(&[1, 2, 3]);
+        two_wide[(1 * 4 + 4)..(1 * 4 + 7)].copy_from_slice(&[7, 8, 9]);
+        assert_eq!(fnv1a_rgb(&two_wide, 4, [1, 0, 2, 2]), want, "rows are read as one stream of RGB");
+    }
+
+    /// The median of a 7x7 patch, including where the patch hangs off a corner of the picture.
+    #[test]
+    fn median_at_reads_its_patch_and_a_corner() {
+        let mut img = image::RgbaImage::from_pixel(9, 9, image::Rgba([10, 10, 10, 255]));
+        // In the patch round (4, 4) the pixels with an even x + y are black, the rest white-ish.
+        for y in 1..7 {
+            for x in 1..7 {
+                let v = if (x + y) % 2 == 0 { 0 } else { 200 };
+                img.put_pixel(x, y, image::Rgba([v, v, v, 255]));
+            }
+        }
+        // 25 of the 49 patch pixels are the dark ones, so the median (the 25th) is dark.
+        assert_eq!(median_at(&img, egui::pos2(4.0, 4.0), 1.0), [0, 0, 0]);
+        // A whole-picture patch of one colour answers that colour at any point, including a corner.
+        let flat = image::RgbaImage::from_pixel(9, 9, image::Rgba([7, 7, 7, 255]));
+        assert_eq!(median_at(&flat, egui::pos2(0.0, 0.0), 1.0), [7, 7, 7]);
+        assert_eq!(median_at(&flat, egui::pos2(0.5, 0.25), 2.0), [7, 7, 7]);
+    }
+
+    /// A point off the picture answers the fallback, and a non-finite one answers it too.
+    #[test]
+    fn median_at_off_the_picture_or_not_finite_never_panics() {
+        let flat = image::RgbaImage::from_pixel(9, 9, image::Rgba([7, 7, 7, 255]));
+        assert_eq!(median_at(&flat, egui::pos2(100.0, 100.0), 1.0), [0, 0, 0], "no pixel in the patch");
+        assert_eq!(median_at(&flat, egui::pos2(-4.0, -4.0), 1.0), [0, 0, 0], "no pixel in the patch");
+        assert_eq!(median_at(&flat, egui::pos2(-1.0, -1.0), 1.0), [7, 7, 7], "the corner patch is clipped");
+        assert_eq!(median_at(&flat, egui::pos2(f32::NAN, 2.0), 1.0), [7, 7, 7], "a non-finite point is not a crash");
+        assert_eq!(median_at(&flat, egui::pos2(2.0, f32::NAN), 1.0), [7, 7, 7]);
+    }
+
+    /// A shot's panel rect is scaled by pixels per point, rounded inward and clipped; a degenerate
+    /// or missing one is refused (so the panel answers `null`), never an empty or inverted block.
+    #[test]
+    fn pixel_rect_rounds_inward_and_refuses_degenerate() {
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, 10.0, 10.0]), 2.0, 40, 40), Some([0, 0, 20, 20]));
+        assert_eq!(pixel_rect(&json!([0.5, 0.5, 2.0, 2.0]), 1.0, 10, 10), Some([1, 1, 2, 2]), "rounded inward");
+        assert_eq!(pixel_rect(&json!([-1.0, -1.0, 2.0, 2.0]), 1.0, 10, 10), Some([0, 0, 1, 1]), "clipped to the picture");
+        assert_eq!(pixel_rect(&json!([8.0, 8.0, 100.0, 100.0]), 1.0, 10, 10), Some([8, 8, 10, 10]));
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, 1e6, 10.0]), 1.0, 10, 10), Some([0, 0, 10, 10]), "a huge rect is clipped");
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, 0.0, 10.0]), 1.0, 10, 10), None, "no width");
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, 10.0, 0.0]), 1.0, 10, 10), None, "no height");
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, -4.0, 10.0]), 1.0, 10, 10), None, "a negative width");
+        assert_eq!(pixel_rect(&json!([10.0, 0.0, 4.0, 4.0]), 1.0, 10, 10), None, "past the right edge");
+        assert_eq!(pixel_rect(&json!("rect"), 1.0, 10, 10), None, "not an array");
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, null, 4.0]), 1.0, 10, 10), None, "a number it is not");
+    }
+
+    /// One point of a drag path: two finite numbers, or a refusal that names no value back.
+    #[test]
+    fn path_pair_refuses_hostile_points() {
+        assert_eq!(path_pair(&json!([1.5, -2.5])), Ok((1.5, -2.5)));
+        assert_eq!(path_pair(&json!([0, 0])), Ok((0.0, 0.0)), "whole numbers are points");
+        assert!(path_pair(&json!([])).is_err(), "no numbers");
+        assert!(path_pair(&json!([1])).is_err(), "one number");
+        assert!(path_pair(&json!([1, 2, 3])).is_err(), "three numbers");
+        assert!(path_pair(&json!("1,2")).is_err(), "not an array");
+        assert!(path_pair(&json!(null)).is_err(), "not an array");
+        assert!(path_pair(&json!([null, 2])).is_err(), "a null coordinate");
+        assert!(path_pair(&json!(["1", "2"])).is_err(), "numbers as strings");
+        assert!(path_pair(&json!([true, false])).is_err(), "booleans");
+    }
+
+    /// Every kind of value the driver can be handed is named in a refusal.
+    #[test]
+    fn value_kind_names_every_kind() {
+        assert_eq!(value_kind(&Value::Null), "null");
+        assert_eq!(value_kind(&json!(true)), "a boolean");
+        assert_eq!(value_kind(&json!(1)), "a number");
+        assert_eq!(value_kind(&json!("x")), "a string");
+        assert_eq!(value_kind(&json!([])), "an array");
+        assert_eq!(value_kind(&json!({})), "an object");
+    }
+
     #[test]
     fn shot_reports_no_pointer_after_a_click() {
         let mut h = build(None, Launch::Drawing, true, [800.0, 600.0], None);
@@ -1340,6 +1453,22 @@ mod tests {
         let bad = run_step(&mut h, "no-such-command", json!({}), true);
         assert_eq!(h.state().session.log.len(), before);
         assert_eq!(bad["ok"], false, "a failure is still reported: {ok}");
+    }
+
+    /// Two quiet runs add no history line; the next loud one adds exactly one.
+    #[test]
+    fn quiet_run_leaves_one_line_per_loud_command() {
+        let mut h = build(None, Launch::Drawing, true, [800.0, 600.0], None);
+        let before = h.state().session.log.len();
+        let quiet = json!({"points": [[0, 0], [10, 10]]});
+        let _ = run_step(&mut h, "line", quiet.clone(), true);
+        let _ = run_step(&mut h, "line", quiet.clone(), true);
+        let _ = run_step(&mut h, "no-such-command", json!({}), true);
+        assert_eq!(h.state().session.log.len(), before, "quiet runs, sound and failed, add nothing");
+        let _ = run_step(&mut h, "line", quiet.clone(), false);
+        assert_eq!(h.state().session.log.len(), before + 1, "a loud run is logged");
+        let _ = run_step(&mut h, "no-such-command", json!({}), false);
+        assert_eq!(h.state().session.log.len(), before + 2, "and so is its refusal");
     }
 
     #[test]
