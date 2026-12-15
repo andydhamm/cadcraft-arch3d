@@ -154,7 +154,7 @@ fn unpainted_def(model: &ArchModel, scene: Option<&Scene3d>, surface: &Surface) 
         Surface::Cabinet { cabinet, part: CabinetPart::Pull } => {
             model.cabinets.iter().find(|c| c.id == *cabinet).and_then(|c| c.pull_symbol.as_deref()).and_then(|key| from_scene(pull_material(key, 0)))
         }
-        Surface::Electrical(_) => from_scene("plate_material"),
+        Surface::Electrical(_) => from_scene("plate_material".to_string()),
         _ => None,
     };
     found.unwrap_or_else(|| MaterialDef { base_color: default_colour(part_name(surface)), ..Default::default() })
