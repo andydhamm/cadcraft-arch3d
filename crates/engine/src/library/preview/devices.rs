@@ -114,6 +114,118 @@ mod tests {
         crate::cmd::arch::library_icon::run_library_icon(s, &json!({"item": item, "cache": false})).unwrap()
     }
 
+    /// A user copy of a device with the given gang count.
+    fn device_copy(s: &Session, id: &str, gangs: usize) -> ItemRecord {
+        let mut copy = s.library.item("device:single-pole").unwrap().clone();
+        copy.id = id.to_string();
+        copy.catalog = "user".to_string();
+        copy.read_only = false;
+        copy.of = Some("device:single-pole".to_string());
+        copy.device = Some(cadcraft_arch::library::settings::DeviceSettings { gangs, ..Default::default() });
+        copy
+    }
+
+    /// Whether every vertex of `mesh` is finite.
+    fn finite(mesh: &Mesh) -> bool {
+        mesh.positions.iter().all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())
+    }
+
+    /// A number that changes with what a preview drew.
+    fn picture_of(p: &Preview) -> f64 {
+        p.meshes.iter().map(|m| m.positions.iter().map(|v| v.x + v.y + v.z).sum::<f64>()).sum()
+    }
+
+    #[test]
+    fn preview_is_none_for_an_item_with_no_device_or_hardware_source() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        let mut plain = s.library.item("device:single-pole").unwrap().clone();
+        plain.id = "user:plain-thing".to_string();
+        plain.catalog = "user".to_string();
+        plain.read_only = false;
+        plain.of = None;
+        plain.device = None;
+        plain.hardware = None;
+        let got = super::preview(&mut s.library, &plain).unwrap();
+        assert!(got.is_none(), "an item with no source is not a device or hardware icon");
+    }
+
+    #[test]
+    fn device_preview_refuses_a_kind_it_cannot_read() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        let mut bad = s.library.item("device:single-pole").unwrap().clone();
+        bad.id = "device:not-a-device-kind".to_string();
+        bad.of = None;
+        let e = super::preview(&mut s.library, &bad).expect_err("an unsupported device kind is an error");
+        assert!(e.contains("not-a-device-kind"), "{e}");
+    }
+
+    #[test]
+    fn device_preview_bounds_its_gangs_and_stays_finite() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        let zero = device_copy(&s, "user:zero-gangs", 0);
+        let huge = device_copy(&s, "user:huge-gangs", 100);
+        let one = device_copy(&s, "user:one-gang", 1);
+        let built = |s: &mut Session, r: &ItemRecord| {
+            let p = super::preview(s, r).unwrap().unwrap_or_else(|| panic!("{} drew no plate", r.id));
+            assert!(!p.meshes.is_empty(), "{}", r.id);
+            assert!(p.meshes.iter().all(finite), "{}: a vertex is not finite", r.id);
+            p
+        };
+        let (a, b, c) = (built(&mut s, &zero), built(&mut s, &huge), built(&mut s, &one));
+        assert_ne!(picture_of(&a), picture_of(&c), "0 gangs must not draw the one-gang plate");
+        assert_ne!(picture_of(&b), picture_of(&c), "100 gangs must not draw the one-gang plate");
+        assert_ne!(picture_of(&a), picture_of(&b), "the gang count must reach the picture");
+    }
+
+    #[test]
+    fn hardware_preview_reports_a_source_it_cannot_find() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        let mut item = s.library.item("hardware:pull-bar-128").unwrap().clone();
+        item.id = "hardware:no-such-part".to_string();
+        item.of = None;
+        let e = super::preview(&mut s.library, &item).expect_err("an unknown hardware source is an error");
+        assert!(e.contains("hardware:no-such-part"), "{e}");
+    }
+
+    #[test]
+    fn hardware_meshes_stay_inside_their_own_vertices() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        let ids: Vec<String> = s.library.items().iter().filter(|r| r.kind == ItemKind::Hardware).map(|r| r.id.clone()).collect();
+        assert!(!ids.is_empty(), "the built-in set should hold hardware");
+        for id in ids {
+            let item = s.library.item(&id).unwrap().clone();
+            let p = super::preview(&mut s.library, &item).unwrap().unwrap_or_else(|| panic!("{id} drew no mesh"));
+            assert!(!p.meshes.is_empty(), "{id}");
+            assert!(p.meshes.iter().all(finite), "{id}: a vertex is not finite");
+            for m in &p.meshes {
+                assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()), "{id}: {} indexes past its vertices", m.name);
+                assert!(!m.positions.is_empty(), "{id}: {} is empty", m.name);
+            }
+        }
+    }
+
+    #[test]
+    fn device_icons_hold_at_least_eight_different_pictures() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        let ids: Vec<String> = s.library.items().iter().filter(|r| r.kind == ItemKind::Device).map(|r| r.id.clone()).collect();
+        assert!(ids.len() >= 8, "expected at least eight device items, got {ids:?}");
+        let mut pictures: Vec<String> = Vec::new();
+        for id in &ids {
+            assert_eq!(drawn(&mut s, id)["drawn"], "mesh", "{id}");
+            let png = drawn(&mut s, id)["png"].as_str().unwrap().to_string();
+            if !pictures.contains(&png) {
+                pictures.push(png);
+            }
+        }
+        assert!(pictures.len() >= 8, "the device icons hold {} distinct pictures: {ids:?}", pictures.len());
+    }
+
     #[test]
     fn every_device_item_has_a_mesh_icon() {
         crate::library::testing::install_io();
