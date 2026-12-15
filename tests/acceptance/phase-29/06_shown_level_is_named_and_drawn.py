@@ -18,7 +18,8 @@ for x, y in ((8, 5), (16, 5), (16, 13), (8, 13)):
     d = diff_count(ground, back, box(plan_px(rep, x, y), 22, canvas), 24)
     if d > 12:
         fail('back on the ground level its corner at ' + str([x, y]) + ' draws differently from before the upper storey existed (' + str(d) + ' pixels differ): walls of another level changed its joins')
-for i, text, level in ((6, 'Level 2', 1), (n - 2, 'Level 1', 0)):
+i_l2 = s.index(KW('Level 2')) + 1   # the ui.inspect right after Show Level, Level 2 (step 6 was inside house())
+for i, text, level in ((i_l2, 'Level 2', 1), (n - 2, 'Level 1', 0)):
     v = view(r, i)
     tab = v.get('levelTab')
     if not isinstance(tab, dict) or tab.get('text') != text or tab.get('level') != level or v.get('planLevel') != level:

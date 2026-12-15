@@ -27,7 +27,7 @@ s = house()[:-1] + cam('front', [12, -6], [12, 9, 1.5]) + [{'see': 'wall/w0/righ
                     {'label': 'Camera', 'in': '3D View'}, {'label': 'Reset camera'}, ARCH(cameras=True), {'shot': 'reset.png'}]
 r, out = run_shots(s, 'reset camera')
 n = len(s)
-seen(r, n - 8, 'the front camera must show the south wall')
+seen(r, s.index({'see': 'wall/w0/right'}), 'the front camera must show the south wall')   # n - 8 was the shot after it
 over, reset = shot_img(out, 'over'), shot_img(out, 'reset', 'phase-29-camera-reset.png')
 pic = pic_rect(r, n - 6)
 d = diff_count(over, reset, pic, 12, 2)

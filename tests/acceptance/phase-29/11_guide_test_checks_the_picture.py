@@ -1,6 +1,6 @@
 # The guide test refuses faulty pictures (each rule by a faulty sample and the same done right); the driver
 # takes the pointer off before a shot and runs quiet steps.
-# needs: p29-driver-pictures, p29-guide-picture-rules, p29-guide-rules-for-all
+# needs: p29-driver-pictures, p29-guide-picture-rules, p29-guide-rules-for-all, p29-fix-shot-panel-rects
 import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p29lib.inc')).read())
 PLAN = [{'see': 'cb0', 'in': 'plan'}]
@@ -21,27 +21,59 @@ def look(ev):
 
 
 def levels(keep):
+    """A sound two-level section: the second level shown (keepView: the plan view stays on level 1, the level tab
+    must then say so), its four walls drawn by clicks, then level 1 shown again. Rules 29 judge every picture."""
     show = {'level': 1, 'keepView': True} if keep else {'level': 1}
+    corners = [[9, 6], [15, 6], [15, 12], [9, 12], [9, 6]]
+    say = ['Click the south-west corner.', 'Click the south-east corner.', 'Click the north-east corner.',
+           'Click the north-west corner.', 'Click the first corner again to close the walls.']
     steps = [{'run': 'home.new', 'setup': True}, {'key': 'Escape', 'setup': True}, {'key': 'Escape', 'setup': True},
              {'run': 'wall', 'params': WALLS27, 'setup': True}, {'label': 'Level', 'setup': True}, {'key': 'Enter', 'setup': True},
              {'run': 'level.show', 'params': show, 'setup': True},
-             {'shot': 'upper', 'caption': 'The plan shows the empty second level.'}]
-    return {'title': 'Levels', 'summary': 'Show the second level of a square house.', 'rules': 29,
-            'reference': 'Chief Architect X18 Reference Manual: Multiple Floors (CHIEF-REFERENCE.md)',
+             {'shot': 'upper', 'caption': 'The plan shows the empty second level.'},
+             {'label': 'Wall', 'say': 'Click **Wall** to draw the walls of the second level.'}]
+    steps += [{'plan': c, 'say': t} for c, t in zip(corners, say)]
+    steps += [{'key': 'Escape'}, {'key': 'Escape'},
+              {'run': 'arch.inspect', 'params': {'walls': True}},
+              {'expect': {'at': '/reply/walls', 'len': 8}},
+              {'see': 'w4', 'in': 'plan'},
+              {'shot': 'walls', 'caption': 'The second level has its own four walls, inside the ground floor ones.'},
+              {'label': 'Show Level', 'say': 'Click **Show Level**.'},
+              {'keyword': 'Level 1', 'say': 'Click **Level 1** in the command line to show the ground level again.'},
+              {'run': 'arch.inspect', 'params': {'plan': True}},
+              {'expect': {'at': '/reply/plan/level', 'equals': 0}},
+              {'inspect': True},
+              {'expect': {'at': '/reply/workspaceView/planLevel', 'equals': 0}},
+              {'see': 'w0', 'in': 'plan'},
+              {'shot': 'ground', 'caption': 'The plan shows the ground level again.'}]
+    return {'title': 'Levels kept view' if keep else 'Levels', 'summary': 'Show the second level of a square house and draw a smaller room on it.',
+            'rules': 29, 'reference': 'Chief Architect X18 Reference Manual: Multiple Floors (CHIEF-REFERENCE.md)',
             'start': 'An 8 m square house with a second level.', 'measurement': 'metric', 'steps': steps}
 
 
+def sec3d(title, middle, setup=None):
+    """A sound section seen in 3D: the cabinet at the spot guide section 12 uses, flush with the north wall's inside
+    face, so the 3D see after Cutaway lands on it (placed at [12, 12.8] the pick strikes the room r0 instead)."""
+    s = sec(title, middle, setup=setup)
+    for st in s['steps']:
+        if st.get('plan') == [12, 12.8]:
+            st['plan'] = [9, 12.275]
+    return s
+
+
+# Folder names stay off 02-, 03-, 07- and 14-: the guide test asks those guide sections for a drag step.
+# 'looks the same' and 'not drawn' are not asked of a sample here: no allowed exposure (ev100 -10 to 24) makes the
+# cabinet's picture identical to the one before it or to what lies behind it; the guide test's own tests cover both.
 cases = {
     '01-good-plan': (sec('Good plan', PLAN), []),
-    '02-good-3d': (sec('Good 3D', CUT), []),
-    '03-prefix': (sec('Prefix', PLAN, [{'shot': 'named', 'caption': 'cabinet-placed: The base cabinet stands against the north wall.'}]), ['prefix']),
-    '04-prompt': (sec('Prompt', PLAN, [CAB, {'shot': 'asking', 'caption': 'The Cabinet tool asks which kind of cabinet to place.'}, {'key': 'Escape'}, {'key': 'Escape'}]), ['prompt']),
-    '05-prompt-meant': (sec('Prompt meant', PLAN, [CAB, {'shot': 'asking', 'caption': 'The Cabinet tool asks which kind of cabinet to place.', 'prompt': True}, {'key': 'Escape'}, {'key': 'Escape'}]), []),
-    '06-pointer': (sec('Pointer', PLAN, [{'shot': 'hover', 'caption': 'The pointer rests on the plan.', 'keepPointer': True}]), ['pointer']),
-    '07-black': (sec('Black', CUT, setup=look(20)), ['black', 'looks the same']),
-    '08-white': (sec('White', CUT, setup=look(-10)), ['not drawn']),
-    '09-level-tab': (levels(True), ['level tab']),
-    '10-level-tab-right': (levels(False), []),
+    '05-good-3d': (sec3d('Good 3D', CUT), []),
+    '06-prefix': (sec('Prefix', PLAN, [{'shot': 'named', 'caption': 'cabinet-placed: The base cabinet stands against the north wall.'}]), ['prefix']),
+    '08-prompt': (sec('Prompt', PLAN, [CAB, {'shot': 'asking', 'caption': 'The Cabinet tool asks which kind of cabinet to place.'}, {'key': 'Escape'}, {'key': 'Escape'}]), ['prompt']),
+    '09-prompt-meant': (sec('Prompt meant', PLAN, [CAB, {'shot': 'asking', 'caption': 'The Cabinet tool asks which kind of cabinet to place.', 'prompt': True}, {'key': 'Escape'}, {'key': 'Escape'}]), []),
+    '10-pointer': (sec('Pointer', PLAN, [{'shot': 'hover', 'caption': 'The pointer rests on the plan.', 'keepPointer': True}]), ['pointer']),
+    '11-black': (sec3d('Black', CUT, setup=look(24)), ['black']),
+    '12-level-tab': (levels(True), ['level tab']),
+    '13-level-tab-right': (levels(False), []),
 }
 passed, mine, text = guide_problems({f: s for f, (s, _) in cases.items()})
 if passed:
