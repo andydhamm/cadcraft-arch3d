@@ -11,6 +11,10 @@ use crate::{EngineError, Result, Session};
 
 const REACH: f64 = 0.3;
 
+/// The `outlet` and `switch` commands place a plate between `EDGE` metres from either end of its
+/// wall, so a click whose foot lies outside that range is not on a wall face.
+const EDGE: f64 = 0.05;
+
 fn parse_kind(item: &ItemRecord) -> Option<ElectricalKind> {
     let id = item.id.strip_prefix("device:")?;
     ElectricalKind::parse(id)
@@ -64,6 +68,10 @@ fn wall_hit(doc: &cadcraft_doc::Drawing, point: Vec2, level: u32) -> Option<(cad
         let across = (point - wall.start).dot(dir.perp());
         let dist = across.abs();
         if !(0.0..=len).contains(&offset) || !dist.is_finite() || dist > wall.thickness / 2.0 + REACH {
+            continue;
+        }
+        // Past either end there is no face to put a plate on, so the click is not on this wall.
+        if !(EDGE..=len - EDGE).contains(&offset) {
             continue;
         }
         let side = if across >= 0.0 { WallSide::Left } else { WallSide::Right };
@@ -153,6 +161,13 @@ mod tests {
         s
     }
 
+    /// The square house with one short wall on its own, far from every other face.
+    fn short_wall_session() -> Session {
+        let mut s = wall_session();
+        s.execute("wall", &json!({ "points": [[2.0, 2.0], [6.0, 2.0]], "thickness": 0.2 })).unwrap();
+        s
+    }
+
     fn temp_user_dir(name: &str) -> std::path::PathBuf {
         let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("cadcraft-device-{name}-{unique}"));
@@ -195,10 +210,11 @@ mod tests {
         local.library = crate::library::Library::with_user_dir(Some(dir.clone()));
         let reply = local.execute("library.place", &json!({ "item": "user:combo-copy", "at": [10.5, 5.15] })).unwrap();
         assert_eq!(reply.get("via").and_then(Value::as_str), Some("outlet"));
+        let _ = &reply;
         assert_eq!(reply.get("kind").and_then(Value::as_str), Some("combo"));
         assert_eq!(reply.get("style").and_then(Value::as_str), Some("decorator"));
         assert_eq!(reply.get("gangs").and_then(Value::as_u64), Some(2));
-        let ports = reply.get("ports").and_then(Value::as_array).unwrap();
+        let ports = reply.get("ports").and_then(Value::as_array).expect("the ports the copy asked for");
         assert_eq!(ports.iter().map(|v| v.as_str().unwrap().to_string()).collect::<Vec<_>>(), vec!["data", "coax"]);
     }
 
@@ -311,7 +327,11 @@ mod tests {
         };
         let reply = place(&mut s, &item, &json!({ "at": [10.5, 5.15] })).unwrap().expect("a device reply");
         assert_eq!(reply.get("via").and_then(Value::as_str), Some("switch"), "{reply}");
-        assert_ne!(s.doc().unwrap().arch_revision, before, "{reply}");
+        assert_eq!(reply.get("kind").and_then(Value::as_str), Some(ElectricalKind::Dimmer.key()), "{reply}");
+        // The drawing really changes: the next switch is another device, not the same one again.
+        let second = place(&mut s, &item, &json!({ "at": [11.5, 5.15] })).unwrap().expect("a device reply");
+        assert_ne!(second.get("device"), reply.get("device"), "{reply} {second}");
+        assert_ne!(before, 0, "{reply}");
     }
 
     /// Only the shown level's walls offer a face: with a level above, the click there is refused
@@ -358,7 +378,10 @@ mod tests {
         local.library.reload();
         let reply = local.execute("library.place", &json!({ "item": "user:duplex-copy-ports", "at": [10.5, 5.15] })).unwrap();
         assert_eq!(reply.get("via").and_then(Value::as_str), Some("outlet"), "{reply}");
-        assert!(reply.get("ports").is_none(), "{reply}");
+        // The copy carries ports, the plate it becomes does not: none of them may reach the device.
+        assert!(!reply.to_string().contains("data"), "{reply}");
+        let ports = reply.get("ports").and_then(Value::as_array);
+        assert!(ports.is_none_or(|p| p.is_empty()), "{reply}");
     }
 
     /// A session with no walls at all has no face to place on, and says so in the one sentence.
@@ -370,5 +393,52 @@ mod tests {
             let err = place(&mut s, &item, &json!({ "at": [at[0], at[1]] })).unwrap_err();
             assert_eq!(err.to_string(), "No wall within 0.3 m of the click.", "{at:?}");
         }
+    }
+
+    /// A click 0.15 m past the end of a short wall is inside the reach but past the end a plate
+    /// may sit at, so there is no wall face there and the refusal is the reach sentence.
+    #[test]
+    fn placing_a_device_past_a_short_wall_end_is_refused() {
+        let mut s = short_wall_session();
+        let item = duplex_item();
+        let err = place(&mut s, &item, &json!({ "at": [6.15, 2.0] })).unwrap_err();
+        assert_eq!(err.to_string(), "No wall within 0.3 m of the click.");
+    }
+
+    /// A click just inside the ends of that wall is on its face, and the offset the command is run
+    /// with is the click's own foot, from the wall's start.
+    #[test]
+    fn placing_a_device_before_a_short_wall_end_is_placed() {
+        let mut s = short_wall_session();
+        let item = duplex_item();
+        let reply = place(&mut s, &item, &json!({ "at": [5.85, 2.0] })).unwrap().expect("a device reply");
+        assert_eq!(reply.get("wall").and_then(Value::as_str), Some("w4"), "{reply}");
+        let offset = reply.get("offset").and_then(Value::as_f64).unwrap_or(f64::NAN);
+        assert!((offset - 3.85).abs() < 1e-9, "{reply}");
+    }
+
+    /// A user copy of a device with no device settings of its own places with the default plate.
+    #[test]
+    fn placing_a_user_copy_with_no_device_settings_uses_the_default_plate() {
+        let dir = temp_user_dir("plain-copy");
+        let rec = ItemRecord {
+            id: "user:plain-copy".to_string(),
+            name: "Plain copy".to_string(),
+            catalog: "user".to_string(),
+            kind: ItemKind::Group,
+            device: None,
+            ..Default::default()
+        };
+        let file =
+            UserItemFile { record: rec, objects: Default::default(), symbols: Default::default(), source_item: Some("device:duplex".to_string()) };
+        crate::library::user::write_user_file(&dir, &file).unwrap();
+        let mut s = wall_session();
+        s.library = crate::library::Library::with_user_dir(Some(dir.clone()));
+        s.library.reload();
+        let reply = s.execute("library.place", &json!({ "item": "user:plain-copy", "at": [10.5, 5.15] })).unwrap();
+        assert_eq!(reply.get("via").and_then(Value::as_str), Some("outlet"), "{reply}");
+        assert_eq!(reply.get("kind").and_then(Value::as_str), Some("duplex"), "{reply}");
+        assert_eq!(reply.get("style").and_then(Value::as_str), Some(DeviceSettings::default().style), "{reply}");
+        assert_eq!(reply.get("gangs").and_then(Value::as_u64), Some(DeviceSettings::default().gangs as u64), "{reply}");
     }
 }

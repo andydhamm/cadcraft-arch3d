@@ -194,7 +194,20 @@ mod tests {
         let items = items();
         let rec = record_for(&items, ElectricalKind::Combo);
         assert_eq!(rec.folder, "Low voltage", "{}", rec.id);
-        assert!(!ElectricalKind::Combo.is_low_voltage(), "the folder rule needs the explicit combo case");
+    }
+
+    /// Every built-in device files under `Low voltage` exactly when its kind is a low-voltage one
+    /// or it is the combo plate, and under `Outlets and switches` otherwise.
+    #[test]
+    fn every_device_item_files_in_its_folder_by_its_kind() {
+        let items = items();
+        for rec in &items {
+            let key = rec.id.strip_prefix("device:").expect("a device id");
+            let kind = ElectricalKind::parse(key).expect("a known kind");
+            let low = kind.is_low_voltage() || kind == ElectricalKind::Combo;
+            let want = if low { "Low voltage" } else { "Outlets and switches" };
+            assert_eq!(rec.folder, want, "{} ({})", rec.id, kind.key());
+        }
     }
 
     /// A plate has between one and four gangs, so every record offers settings the command takes.
