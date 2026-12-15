@@ -1094,7 +1094,7 @@ mod tests {
         assert_eq!(rows[0].cells, vec!["E02".to_string(), "1".to_string(), "First".to_string()]);
         // With no level the same two devices are one group.
         let all = Schedule { kind: ScheduleKind::Electrical, columns: vec!["number".into(), "count".into()], ..Schedule::default() };
-        let every = rows(&model, &all);
+        let every = super::rows(&model, &all);
         assert_eq!(every.len(), 1);
         assert_eq!(every[0].count, 2);
     }
