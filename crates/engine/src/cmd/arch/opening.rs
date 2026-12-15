@@ -1967,7 +1967,7 @@ mod tests {
 #[cfg(test)]
 mod hardware_tests {
     use cadcraft_doc::arch::{DoorFunction, DoorHandle};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use crate::Session;
 
