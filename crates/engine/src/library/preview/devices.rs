@@ -387,8 +387,10 @@ mod tests {
             assert!(wide > thin, "{} is not wide along the wall: {wide} vs {thin}", r.id);
             wide
         };
-        let one = span(&mut s, &device_copy(&s, "user:gang-span-1", 1));
-        let four = span(&mut s, &device_copy(&s, "user:gang-span-4", 4));
+        let one_record = device_copy(&s, "user:gang-span-1", 1);
+        let four_record = device_copy(&s, "user:gang-span-4", 4);
+        let one = span(&mut s, &one_record);
+        let four = span(&mut s, &four_record);
         assert!((four - one - 3.0 * 0.046).abs() < 1e-6, "three further gangs should add three gang bays: {one} then {four}");
     }
 
