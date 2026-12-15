@@ -438,7 +438,8 @@ mod tests {
         let reply = s.execute("library.place", &json!({ "item": "user:plain-copy", "at": [10.5, 5.15] })).unwrap();
         assert_eq!(reply.get("via").and_then(Value::as_str), Some("outlet"), "{reply}");
         assert_eq!(reply.get("kind").and_then(Value::as_str), Some("duplex"), "{reply}");
-        assert_eq!(reply.get("style").and_then(Value::as_str), Some(DeviceSettings::default().style), "{reply}");
-        assert_eq!(reply.get("gangs").and_then(Value::as_u64), Some(DeviceSettings::default().gangs as u64), "{reply}");
+        let want = DeviceSettings::default();
+        assert_eq!(reply.get("style").and_then(Value::as_str), Some(want.style.as_str()), "{reply}");
+        assert_eq!(reply.get("gangs").and_then(Value::as_u64), Some(want.gangs as u64), "{reply}");
     }
 }
