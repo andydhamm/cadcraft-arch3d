@@ -460,6 +460,38 @@ mod tests {
         }
     }
 
+    /// A site whose elevation range holds far more minor levels than the cap: the whole answer is
+    /// refused (empty) rather than allocating a level per metre, and no line is half built.
+    #[test]
+    fn contours_of_a_site_with_more_levels_than_the_cap_draw_nothing() {
+        let mut mesh = SiteMesh::default();
+        mesh.xy = vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0)];
+        mesh.triangles = vec![[0, 1, 2]];
+        mesh.z = vec![[0.0, 1.0e6, 0.0]];
+        let contours = site_contours(&mesh, 1.0, 1000.0);
+        assert!(contours.minor.is_empty(), "the level cap refuses a pathological interval");
+        assert!(contours.major.is_empty(), "a refused set has no major lines either");
+    }
+
+    /// A triangle whose three plan points are collinear (zero area) still crosses a level in two
+    /// points, and every point it hands to the chaining is finite.
+    #[test]
+    fn contours_of_a_collinear_triangle_stay_finite() {
+        let mut mesh = SiteMesh::default();
+        mesh.xy = vec![Vec2::new(0.0, 0.0), Vec2::new(5.0, 0.0), Vec2::new(10.0, 0.0)];
+        mesh.triangles = vec![[0, 1, 2]];
+        mesh.z = vec![[0.0, 2.0, 0.0]];
+        let contours = site_contours(&mesh, 0.5, 1.0);
+        assert!(!contours.minor.is_empty(), "a sloped line still draws");
+        for line in contours.minor.iter().chain(contours.major.iter()) {
+            assert!(line.elevation.is_finite(), "elevation {}", line.elevation);
+            assert!(line.points.len() >= 2, "a line needs its points");
+            for p in &line.points {
+                assert!(p.is_finite(), "non-finite contour point {p:?}");
+            }
+        }
+    }
+
     /// Every corner of a triangle at one height is a flat patch: it crosses no level, whatever the
     /// interval, and a site made only of such patches draws nothing.
     #[test]

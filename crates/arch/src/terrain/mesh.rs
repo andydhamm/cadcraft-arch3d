@@ -1192,6 +1192,23 @@ mod tests {
         assert!(mesh.lowest().is_none(), "a mesh with no finite corner has no lowest");
     }
 
+    /// Only a pad grades: a straight cut and a basement have no 1:2 slope back to the ground, so
+    /// they contribute no slope points and spend nothing of the shared budget.
+    #[test]
+    fn pad_slope_points_skip_a_cut_and_a_basement() {
+        let boundary = vec![Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0), Vec2::new(40.0, 30.0), Vec2::new(0.0, 30.0)];
+        let points = vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(40.0, 0.0, 2.0), Vec3::new(40.0, 30.0, 2.0), Vec3::new(0.0, 30.0, 0.0)];
+        let surf = SiteSurface::new(&make_house_site(boundary, points)).unwrap();
+        let pads = surf.pads();
+        assert!(!pads.is_empty(), "the house site has a pad");
+        for kind in [PadKind::Cut, PadKind::Basement] {
+            let region = PadRegion { kind, ring: pads[0].ring.clone(), elevation: -0.3, margin: 0.3 };
+            let mut budget = 1000;
+            assert!(pad_slope_points(&surf, &region, &mut budget).is_empty(), "{kind:?} grades nothing");
+            assert_eq!(budget, 1000, "{kind:?} spends no budget");
+        }
+    }
+
     /// The slope rings are points only and every one of them is paid for from one budget shared by
     /// all pads, so a spent budget yields nothing and a small one is never overrun.
     #[test]
