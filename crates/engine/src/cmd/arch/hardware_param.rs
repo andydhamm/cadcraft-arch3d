@@ -85,7 +85,10 @@ fn from_object(cmd: &str, m: &serde_json::Map<String, Value>) -> Result<DoorHard
     };
     if let Some(v) = m.get("hinges") {
         let n = v.as_u64().ok_or_else(|| bad(cmd, "`hardware.hinges` must be a whole number from 2 to 5"))?;
-        hw.hinges = u8::try_from(n).unwrap_or(u8::MAX);
+        hw.hinges = u8::try_from(n)
+            .ok()
+            .filter(|n| (2..=5).contains(n))
+            .ok_or_else(|| bad(cmd, format!("`hardware.hinges` must be a whole number from 2 to 5; got `{n}`")))?;
     }
     if let Some(t) = word("finish")? {
         hw.finish = t.to_ascii_lowercase();
@@ -176,6 +179,63 @@ mod tests {
         // A finish is matched without its case.
         let brass = from_object("hardware", &obj(json!({"finish": "BRASS"}))).expect("finish");
         assert_eq!(brass.finish, "brass");
+    }
+
+    /// A hinge count outside 2..=5 is refused with a sentence naming the field: one too small, one
+    /// too large, one that does not fit a `u8`, a negative, a float, a wrong type and `null`. The
+    /// whole accepted range is accepted verbatim (decision 12: refused, never clamped).
+    #[test]
+    fn object_refuses_hinges_out_of_range() {
+        for bad in [
+            json!({"hinges": 1}),
+            json!({"hinges": 0}),
+            json!({"hinges": 6}),
+            json!({"hinges": 256}),
+            json!({"hinges": 1e20}),
+            json!({"hinges": -1}),
+            json!({"hinges": null}),
+            json!({"hinges": "3"}),
+        ] {
+            let e = from_object("hardware", &obj(bad.clone())).expect_err(&format!("{bad}"));
+            assert!(format!("{e}").contains("hinges"), "{bad}: {e}");
+        }
+        for n in 2..=5u64 {
+            let hw = from_object("hardware", &obj(json!({"hinges": n}))).expect(&format!("hinges {n}"));
+            assert_eq!(hw.hinges, n as u8, "hinges {n}");
+        }
+    }
+
+    /// A blank item id, an array and a boolean are refused with a sentence naming `hardware`; none of
+    /// them is silently read as "no hardware" (only `null` clears it).
+    #[test]
+    fn parse_refuses_blank_ids_and_odd_types() {
+        let s = Session::new();
+        for v in [json!(""), json!("   "), json!([]), json!(true), json!(5), json!({"finish": 5})] {
+            let e = parse_hardware(&s, "hardware", &v).expect_err(&format!("{v}"));
+            assert!(format!("{e}").contains("hardware"), "{v}: {e}");
+        }
+    }
+
+    /// `hardware_json` and the parser are inverses: the JSON a door's set is written as can be given
+    /// straight back to `door` or `opening.edit` and comes back as the same set.
+    #[test]
+    fn hardware_json_round_trips_through_the_parser() {
+        let s = Session::new();
+        let sets = [
+            DoorHardware::default(),
+            DoorHardware { function: DoorFunction::Entry, handle: DoorHandle::Handleset, deadbolt: true, hinges: 4, finish: "brass".into() },
+            DoorHardware { function: DoorFunction::Passage, handle: DoorHandle::Lever, deadbolt: false, hinges: 2, finish: "black".into() },
+        ];
+        for h in sets {
+            let back = parse_hardware(&s, "hardware", &hardware_json(&h)).expect("a set's JSON parses");
+            let b = back.expect("a set is not cleared by its own JSON");
+            assert_eq!(
+                (b.handle, b.function, b.deadbolt, b.hinges, b.finish.as_str()),
+                (h.handle, h.function, h.deadbolt, h.hinges, h.finish.as_str()),
+                "{}",
+                h.finish
+            );
+        }
     }
 
     /// Wrong types, an unknown field, an unknown word and a value `DoorHardware::validate` refuses

@@ -2048,6 +2048,21 @@ mod hardware_tests {
         assert_eq!(s.doc().unwrap().arch.openings.len(), 1);
     }
 
+    /// `opening.edit` re-validates the set the same way `door` does: hardware on a sliding door is
+    /// refused with a sentence naming the field, and the door keeps exactly what it had.
+    #[test]
+    fn opening_edit_refuses_hardware_on_a_sliding_door() {
+        let mut s = with_wall();
+        s.execute("door", &json!({"wall": "w0", "offset": 2.0, "style": "sliding"})).unwrap();
+        let before = s.doc().unwrap().arch.openings.clone();
+        let e = s.execute("opening.edit", &json!({"id": "o0", "hardware": {"function": "privacy"}})).unwrap_err();
+        assert!(format!("{e:?}").contains("hardware"), "{e:?}");
+        assert_eq!(s.doc().unwrap().arch.openings, before, "a refused edit must change nothing");
+        // Clearing is not refused: a door without a set stays without one.
+        s.execute("opening.edit", &json!({"id": "o0", "hardware": null})).unwrap();
+        assert!(s.doc().unwrap().arch.openings[0].hardware.is_none());
+    }
+
     /// The hardware round trip: `door` stores the set, `arch.inspect {openings}` reports it with its
     /// points and leaves the drawing alone, `opening.edit` replaces it in one step and undo puts the
     /// first set back.

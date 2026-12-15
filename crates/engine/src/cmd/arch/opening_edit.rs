@@ -1364,6 +1364,46 @@ mod tests {
         s.doc().unwrap().arch.openings[0].hardware.clone()
     }
 
+    /// A door that `door_hardware::fits` refuses (a sliding door) is never offered the `Hardware`
+    /// keyword, and the keyword typed on it changes nothing and leaves the tool where it was.
+    #[test]
+    fn a_sliding_door_offers_no_hardware() {
+        let mut s = with_wall();
+        s.execute("door", &json!({"wall": "w0", "offset": 2.0, "style": "sliding"})).unwrap();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        let prompt = s.current_prompt().unwrap();
+        assert!(!prompt.keywords.contains(&"Hardware".to_string()), "{:?}", prompt.keywords);
+        assert!(prompt.keywords.contains(&"Width".to_string()), "{:?}", prompt.keywords);
+        s.input(Input::Keyword("Hardware".to_string())).unwrap();
+        assert!(hardware_of(&s).is_none(), "a sliding door must keep no hardware");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
+    }
+
+    /// A hardware answer may be typed as text (in any case) as well as clicked: the machine reads it
+    /// like the keyword, and a hinge count typed as text is applied too.
+    #[test]
+    fn hardware_answers_also_accept_typed_text() {
+        let mut s = with_door();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.cmdline("Hardware").unwrap();
+        s.cmdline("Privacy").unwrap();
+        s.cmdline("Knob").unwrap();
+        let h = hardware_of(&s).expect("a privacy knob");
+        assert_eq!((h.function, h.handle, h.deadbolt), (DoorFunction::Privacy, DoorHandle::Knob, false));
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
+        s.cmdline("Hardware").unwrap();
+        s.cmdline("Hinges").unwrap();
+        s.cmdline("2").unwrap();
+        assert_eq!(hardware_of(&s).expect("a set").hinges, 2);
+        // A hinge count outside the range is refused at its stage and changes nothing.
+        s.cmdline("Hardware").unwrap();
+        s.cmdline("Hinges").unwrap();
+        s.cmdline("1").unwrap();
+        assert_eq!(hardware_of(&s).expect("a set").hinges, 2, "a refused count keeps the current hinges");
+    }
+
     #[test]
     fn opening_edit_sets_and_clears_hardware() {
         let mut s = with_door();
