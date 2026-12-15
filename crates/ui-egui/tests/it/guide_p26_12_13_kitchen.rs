@@ -1360,8 +1360,9 @@ fn expect_interval_rejects_hostile_bounds() {
     // Huge but ordered bounds do give an interval, and `from` skips the earlier steps.
     let wide = serde_json::json!({ "expect": { "at": "/reply/x", "min": -f64::MAX, "max": f64::MAX } });
     let tight = serde_json::json!({ "expect": { "at": "/reply/x", "min": 12.4, "max": 12.95 } });
-    assert_eq!(expect_interval(&[wide.clone(), tight], 1, "/reply/x"), Some((12.4, 12.95)), "from skips the steps before it");
-    assert_eq!(expect_interval(&[tight, wide], 0, "/reply/x"), Some((12.4, 12.95)), "the tightest bounds win");
+    assert_eq!(expect_interval(&[wide.clone(), tight.clone()], 1, "/reply/x"), Some((12.4, 12.95)), "from skips the steps before it");
+    assert_eq!(expect_interval(&[tight.clone(), wide.clone()], 0, "/reply/x"), Some((12.4, 12.95)), "the tightest bounds win");
+    assert_eq!(expect_interval(&[tight, wide], 0, "/reply/x"), Some((12.4, 12.95)), "order does not change the tightest bounds");
     assert_eq!(expect_interval(&[wide], 0, "/reply/x"), Some((-f64::MAX, f64::MAX)));
 
     // A float comparison never calls NaN close to anything, nor two huge opposite values.
