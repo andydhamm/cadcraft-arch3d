@@ -182,18 +182,7 @@ fn pad_slope_points(surf: &SiteSurface, region: &PadRegion, budget: &mut usize) 
     if !s_max.is_finite() || s_max <= 1e-9 {
         return out;
     }
-    // If the pad is flush with the ground (or the slope is negligible), skip generating slope
-    // points to avoid creating unnecessary triangles and contours. This ensures that a house
-    // on flat ground does not generate contour lines.
-    // A tolerance of 1e-2 (1 cm) is used to account for floating point noise and minor
-    // ground irregularities that should not trigger slope modeling.
-    if s_max < 1e-2 {
-        return out;
-    }
     let n = ((s_max / PAD_SLOPE_STEP).ceil() as usize).clamp(1, MAX_PAD_SLOPE_RINGS);
-    if n == 0 {
-        return out;
-    }
     let step = s_max / n as f64;
     let m = if region.margin.is_finite() && region.margin > 0.0 { region.margin } else { 0.0 };
     for k in 1..=n {
@@ -963,7 +952,7 @@ mod tests {
     #[test]
     fn site_mesh_pad_with_zero_elevation_difference_skips_slope() {
         let boundary = vec![Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0), Vec2::new(40.0, 30.0), Vec2::new(0.0, 30.0)];
-        let z = 0.0;
+        let z = -0.3;
         let points = vec![Vec3::new(0.0, 0.0, z), Vec3::new(40.0, 0.0, z), Vec3::new(40.0, 30.0, z), Vec3::new(0.0, 30.0, z)];
         let model = make_house_site(boundary.clone(), points);
         let surf = SiteSurface::new(&model).unwrap();

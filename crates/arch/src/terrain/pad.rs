@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use cadcraft_doc::arch::{ArchModel, Level, LevelKind, OpeningKind, PAD_SLOPE};
+use cadcraft_doc::arch::{ArchModel, Level, LevelKind, OpeningKind, PAD_SLOPE, Terrain};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
 /// Whether a region is the pad under the first floor or a basement's cut.
@@ -22,6 +22,18 @@ pub struct PadRegion {
     pub elevation: f64,
     /// Flat apron beyond the ring (pad only; 0 for a basement).
     pub margin: f64,
+}
+
+/// The one height of a terrain with no slope: its default elevation when every elevation point and
+/// every elevation line is at that height too and no modifier shapes it; `None` for any other site.
+fn flat_ground(terrain: &Terrain) -> Option<f64> {
+    let z = terrain.default_elevation;
+    let level = |e: f64| (e - z).abs() <= 1e-9;
+    let flat = z.is_finite()
+        && terrain.modifiers.is_empty()
+        && terrain.points.iter().all(|p| level(p.z))
+        && terrain.lines.iter().all(|l| level(l.elevation));
+    flat.then_some(z)
 }
 
 fn finite_or(value: f64, fallback: f64) -> f64 {
@@ -320,12 +332,14 @@ pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
 
     if terrain.pad {
         if let Some(ring) = first_floor_footprint(model, first) {
-            // For a floor level at grade, use the level elevation.
-            // For landings, use the sub-floor elevation (elevation - structure).
-            let elevation = if first.kind == LevelKind::Floor {
-                finite_or(first.elevation, first.elevation)
-            } else {
-                finite_or(first.elevation - first.structure, first.elevation)
+            // The pad lies under the first floor's structure. A first floor (a Floor, not an entry
+            // landing) that sits at grade on flat ground, the ground between the underside of its
+            // structure and its top, cuts and fills nothing: its pad is flush with the ground, so the
+            // site stays flat and draws no contour.
+            let under = finite_or(first.elevation - first.structure, first.elevation);
+            let elevation = match flat_ground(terrain) {
+                Some(g) if first.kind == LevelKind::Floor && g >= under - 1e-9 && g <= first.elevation + 1e-9 => g,
+                _ => under,
             };
             regions.push(PadRegion { kind: PadKind::Pad, ring, elevation, margin: finite_or(terrain.pad_margin, 0.0) });
         }
@@ -336,9 +350,12 @@ pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
         uppers.sort_by_key(|l| l.index);
         for level in uppers {
             for ring in side_split_rings(model, level) {
-                // Side splits use the sub-floor elevation (elevation - structure).
-                let elevation = finite_or(level.elevation - level.structure, level.elevation);
-                regions.push(PadRegion { kind: PadKind::Pad, ring, elevation, margin: finite_or(terrain.pad_margin, 0.0) });
+                regions.push(PadRegion {
+                    kind: PadKind::Pad,
+                    ring,
+                    elevation: finite_or(level.elevation - level.structure, level.elevation),
+                    margin: finite_or(terrain.pad_margin, 0.0),
+                });
             }
         }
     }
@@ -349,9 +366,12 @@ pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
         let Some(fp) = crate::roof::outer_footprint(model, level.index) else {
             continue;
         };
-        // Basement elevation is the sub-floor elevation.
-        let elevation = finite_or(level.elevation - level.structure, level.elevation);
-        regions.push(PadRegion { kind: PadKind::Basement, ring: fp.outer, elevation, margin: 0.0 });
+        regions.push(PadRegion {
+            kind: PadKind::Basement,
+            ring: fp.outer,
+            elevation: finite_or(level.elevation - level.structure, level.elevation),
+            margin: 0.0,
+        });
     }
 
     if terrain.pad {
@@ -507,9 +527,36 @@ mod tests {
         let regions = pad_regions(&model);
         assert_eq!(regions.len(), 2);
         assert_eq!(regions[0].kind, PadKind::Pad);
+        // Flat ground at 0 with the floor at 0: the floor sits at grade, so the pad is flush (0.0).
         assert_eq!(regions[0].elevation, 0.0);
         assert_eq!(regions[1].kind, PadKind::Basement);
         assert_eq!(regions[1].elevation, -3.0);
+    }
+
+    #[test]
+    fn pad_stays_under_the_floor_on_sloped_ground() {
+        let mut model = make_house_model();
+        let t = model.terrain.as_mut().unwrap();
+        t.points = vec![cadcraft_geom::Vec3::new(0.0, 0.0, 0.0), cadcraft_geom::Vec3::new(40.0, 0.0, 2.0), cadcraft_geom::Vec3::new(40.0, 30.0, 2.0)];
+        let regions = pad_regions(&model);
+        assert_eq!(regions[0].kind, PadKind::Pad);
+        assert!((regions[0].elevation - (-0.3)).abs() < 1e-9, "a slope keeps the pad under the floor structure, got {}", regions[0].elevation);
+    }
+
+    #[test]
+    fn pad_stays_under_the_floor_when_flat_ground_is_below_it() {
+        let mut model = make_house_model();
+        model.terrain.as_mut().unwrap().default_elevation = -1.0;
+        let regions = pad_regions(&model);
+        assert!((regions[0].elevation - (-0.3)).abs() < 1e-9, "a floor above grade keeps its raised pad, got {}", regions[0].elevation);
+    }
+
+    #[test]
+    fn pad_is_flush_with_flat_ground_under_the_floor_structure() {
+        let mut model = make_house_model();
+        model.terrain.as_mut().unwrap().default_elevation = -0.3;
+        let regions = pad_regions(&model);
+        assert!((regions[0].elevation - (-0.3)).abs() < 1e-9, "ground at the underside of the structure, got {}", regions[0].elevation);
     }
 
     #[test]
@@ -817,7 +864,7 @@ mod tests {
         // Only the Lower pad, no Main side split
         let pads: Vec<&PadRegion> = regions.iter().filter(|r| r.kind == PadKind::Pad).collect();
         assert_eq!(pads.len(), 1, "expected 1 pad, got {}", pads.len());
-        assert!((pads[0].elevation - (-1.2)).abs() < 1e-9, "wrong elevation {}", pads[0].elevation);
+        assert!((pads[0].elevation - (-1.5)).abs() < 1e-9, "wrong elevation {}", pads[0].elevation);
     }
 
     #[test]
