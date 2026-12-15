@@ -119,7 +119,11 @@ fn material_name(kind: FixtureKind) -> Option<&'static str> {
 pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
     let material = material_name(f.kind)?;
     let (w, d, h) = (f.width, f.depth, f.height);
-    if !(w.is_finite() && d.is_finite() && h.is_finite() && f.elevation.is_finite()) || w <= 0.0 || d <= 0.0 || h <= 0.0 {
+    if !(w.is_finite() && d.is_finite() && h.is_finite() && f.elevation.is_finite() && f.position.is_finite() && f.rotation.is_finite())
+        || w <= 0.0
+        || d <= 0.0
+        || h <= 0.0
+    {
         return None;
     }
     let floor = crate::casework::level_elevation(model, f.level);
@@ -288,6 +292,42 @@ mod tests {
                 ..Default::default()
             };
             assert!(mesh(&model, &f).is_none(), "expected None for NaN input");
+        }
+    }
+
+    #[test]
+    fn non_finite_rotation_returns_none() {
+        let model = ArchModel::default();
+        let nan = f64::NAN;
+        for kind in NEW_KINDS {
+            let f = Fixture { kind, position: Vec2::ZERO, width: 0.6, depth: 0.4, height: 0.9, elevation: 0.0, rotation: nan, ..Default::default() };
+            assert!(mesh(&model, &f).is_none(), "expected None for NaN rotation {kind:?}");
+        }
+    }
+
+    #[test]
+    fn non_finite_position_returns_none() {
+        let model = ArchModel::default();
+        let nan = f64::NAN;
+        for kind in NEW_KINDS {
+            for pos in [Vec2::new(nan, 0.0), Vec2::new(0.0, nan)] {
+                let f = Fixture { kind, position: pos, width: 0.6, depth: 0.4, height: 0.9, elevation: 0.0, rotation: 0.0, ..Default::default() };
+                assert!(mesh(&model, &f).is_none(), "expected None for NaN position {kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn very_thin_fixture_produces_valid_mesh() {
+        let model = ArchModel::default();
+        for kind in NEW_KINDS {
+            for (w, d, h) in [(0.001, 0.4, 0.9), (0.6, 0.001, 0.9), (0.6, 0.4, 0.001)] {
+                let f = make_fixture(kind, w, d, h);
+                let m = mesh(&model, &f);
+                let Some(m) = m else { panic!("no mesh for thin {kind:?} {w}x{d}x{h}") };
+                assert!(m.positions.len() > 24, "too few vertices for thin {kind:?}");
+                assert!(m.is_manifold(), "thin {kind:?} not closed");
+            }
         }
     }
 
