@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use cadcraft_arch3d::{Mesh, Scene3d, texture};
+use cadcraft_arch3d::{MaterialDef, Mesh, Scene3d, texture};
 use cadcraft_color::{Color, Rgb};
 use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::Finish;
@@ -425,7 +425,7 @@ fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
                         // colour then stands in (a textured one overwrites this with the white
                         // base factor and the image).
                         let m = if d.texture.is_some() { d.mean_color } else { [1.0; 4] };
-                        [(d.base_color[0] * m[0]) as f64, (d.base_color[1] * m[1]) as f64, (d.base_color[2] * m[2]) as f64, d.base_color[3] as f64]
+                        base_factor(d.base_color, m)
                     } else {
                         [
                             rgb.0 as f64 / 255.0,
@@ -445,7 +445,7 @@ fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
                             if let Some(index) = png_index.get(tex) {
                                 mat["pbrMetallicRoughness"] = json!({
                                     "baseColorTexture": { "index": *index },
-                                    "baseColorFactor": [d.base_color[0] as f64, d.base_color[1] as f64, d.base_color[2] as f64, d.base_color[3] as f64],
+                                    "baseColorFactor": base_factor(d.base_color, [1.0; 4]),
                                     "metallicFactor": d.metallic as f64,
                                     "roughnessFactor": d.roughness as f64,
                                 });
@@ -739,6 +739,21 @@ fn base_color_for(name: &str) -> Rgb {
             c.resolve(Color::ByLayer, Color::ByLayer)
         }
     }
+}
+
+/// A glTF `baseColorFactor`: `base` multiplied channel-wise by `tint`, each channel kept inside
+/// the 0..=1 range the spec requires. A material spec read from a hostile DXF can carry any
+/// finite `f64` (a transparency past one makes the alpha negative), so the factor is clamped
+/// rather than written out of range; a non-finite channel falls back to opaque white.
+fn base_factor(base: [f32; 4], tint: [f32; 4]) -> [f64; 4] {
+    let mut out = [1.0f64; 4];
+    for i in 0..3 {
+        let c = (base[i] * tint[i]) as f64;
+        out[i] = if c.is_finite() { c.clamp(0.0, 1.0) } else { 1.0 };
+    }
+    let a = base[3] as f64;
+    out[3] = if a.is_finite() { a.clamp(0.0, 1.0) } else { 1.0 };
+    out
 }
 
 /// Linear 0..=1 RGBA of material `name`, as the GLB's base colour factor shows it (roof albedo,
