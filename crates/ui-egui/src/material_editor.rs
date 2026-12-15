@@ -845,13 +845,49 @@ mod tests {
         let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Colour");
         field.click();
         h.run_steps(2);
-        field.select_all_text();
+        // Select all and replace
+        h.key_press(egui::Key::A);
         h.run_steps(2);
         field.type_text("#ff0000");
         h.run_steps(2);
         let (_, ed) = h.state();
         assert_eq!(ed.colour, [255, 0, 0], "hex input updates colour");
         assert_eq!(ed.hex, "#ff0000", "hex stays");
+    }
+
+    #[test]
+    fn material_editor_width_height_update_spec() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        h.state_mut().1.width = 2.5;
+        h.state_mut().1.height = 3.5;
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        let spec = ed.spec();
+        assert_eq!(spec.size[0], 2.5, "width updates spec size");
+        assert_eq!(spec.size[1], 3.5, "height updates spec size");
+    }
+
+    #[test]
+    fn material_editor_roughness_metalness_update_spec() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        h.state_mut().1.roughness = 0.75;
+        h.state_mut().1.metalness = 0.25;
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        let spec = ed.spec();
+        assert!((spec.roughness - 0.75).abs() < 1e-9, "roughness updates spec");
+        assert!((spec.metalness - 0.25).abs() < 1e-9, "metalness updates spec");
+    }
+
+    #[test]
+    fn material_editor_grout_colour_updates_pattern() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        h.state_mut().1.use_pattern = true;
+        h.state_mut().1.grout_colour = [10, 20, 30];
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        let pattern = ed.pattern();
+        assert_eq!(pattern.grout_colour, [10, 20, 30], "grout colour updates pattern");
     }
 
     #[test]
