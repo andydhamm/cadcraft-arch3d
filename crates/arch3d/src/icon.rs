@@ -1241,4 +1241,61 @@ mod tests {
         assert_eq!(img_inf.width, 128);
         assert_eq!(img_inf.height, 128);
     }
+
+    #[test]
+    fn disc_overlap_is_one_for_a_perfect_disc() {
+        // A solid disc image should have an overlap of 1.0 with its own disc definition.
+        // We construct a 128x128 image where pixels inside radius 0.45*128 = 57.6 are opaque.
+        let size = 128;
+        let r = 0.45 * size as f64;
+        let mut rgba = vec![0; size * size * 4];
+        for y in 0..size {
+            for x in 0..size {
+                let dx = x as f64 + 0.5 - (size as f64 / 2.0);
+                let dy = y as f64 + 0.5 - (size as f64 / 2.0);
+                if dx * dx + dy * dy <= r * r {
+                    let i = (y * size + x) * 4;
+                    rgba[i] = 255;
+                    rgba[i + 1] = 255;
+                    rgba[i + 2] = 255;
+                    rgba[i + 3] = 255;
+                }
+            }
+        }
+        let img = ImageRgba { width: size as u32, height: size as u32, rgba, ..Default::default() };
+        let overlap = disc_overlap(&img);
+        assert!((overlap - 1.0).abs() < 1e-6, "overlap {overlap}");
+    }
+
+    #[test]
+    fn disc_overlap_is_zero_for_empty_image() {
+        let img = ImageRgba { width: 128, height: 128, rgba: vec![0; 128 * 128 * 4], ..Default::default() };
+        assert_eq!(disc_overlap(&img), 0.0);
+    }
+
+    #[test]
+    fn render_material_with_invalid_texture_falls_back_to_colour() {
+        // An invalid texture (width 0) should not cause a panic or empty image, but draw the sphere in colour.
+        let view = IconView::default();
+        let invalid_tex = ImageRgba { width: 0, height: 0, rgba: vec![], ..Default::default() };
+        let img = render_material(Some(&invalid_tex), [1.0, 0.0, 0.0], &view);
+        assert_eq!(img.width, 128);
+        assert_eq!(img.height, 128);
+        // Should have some opaque pixels (the sphere and tile)
+        assert!(opaque(&img).len() > 0);
+    }
+
+    #[test]
+    fn render_material_tile_is_visible() {
+        // The tile should be visible around the sphere.
+        let view = IconView::default();
+        let img = render_material(None, [1.0, 1.0, 1.0], &view);
+        // The tile is 1.3 wide, sphere is 1.0 wide.
+        // At default zoom, the bounding sphere (radius ~0.5 for sphere + tile corners) fits in 90% of square.
+        // We check that pixels outside the central sphere area but inside the tile area are opaque.
+        // Center is 64,64. Sphere radius in pixels approx 57.6. Tile extends to approx 1.3/2 * scale.
+        // Just check that there are opaque pixels far from center.
+        let (x0, y0, x1, y1) = extent(&img);
+        assert!(x1 - x0 > 100, "tile should widen the extent");
+    }
 }

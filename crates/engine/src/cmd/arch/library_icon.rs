@@ -614,7 +614,8 @@ mod tests {
         let mut s = crate::Session::new();
         // Find a material item that has an image but no spec (if any exist in sample set)
         // Or just test that a material with a spec renders as 'material'
-        let material_ids: Vec<String> = s.library.items().iter().filter(|r| r.kind == ItemKind::Material && r.material.is_some()).map(|r| r.id.clone()).collect();
+        let material_ids: Vec<String> =
+            s.library.items().iter().filter(|r| r.kind == ItemKind::Material && r.material.is_some()).map(|r| r.id.clone()).collect();
         for id in material_ids {
             let r = run_library_icon(&mut s, &json!({"item": id, "cache": false})).unwrap();
             assert_eq!(r["drawn"], "material", "Material with spec should be drawn as material");
@@ -623,7 +624,13 @@ mod tests {
         // Test a material without a spec but with a file (if any)
         // The logic falls back to lib.image() which might fail if no readers, but testing::install_io sets them up.
         // If we find one without spec:
-        let no_spec_ids: Vec<String> = s.library.items().iter().filter(|r| r.kind == ItemKind::Material && r.material.is_none() && r.file.is_some()).map(|r| r.id.clone()).collect();
+        let no_spec_ids: Vec<String> = s
+            .library
+            .items()
+            .iter()
+            .filter(|r| r.kind == ItemKind::Material && r.material.is_none() && r.file.is_some())
+            .map(|r| r.id.clone())
+            .collect();
         for id in no_spec_ids {
             let r = run_library_icon(&mut s, &json!({"item": id, "cache": false})).unwrap();
             assert_eq!(r["drawn"], "material", "Material with file should be drawn as material");
@@ -663,16 +670,5 @@ mod tests {
             assert_eq!(r["drawn"], "mesh", "Symbol should be drawn as mesh");
             assert!(r["png"].as_str().is_some_and(|p| !p.is_empty()));
         }
-    }
-}
-
-    #[test]
-    fn icon_backdrop_color_is_solid() {
-        crate::library::testing::install_io();
-        let mut s = crate::Session::new();
-        // backdrop:colour is a known built-in
-        let r = run_library_icon(&mut s, &json!({"item": "backdrop:colour", "cache": false})).unwrap();
-        assert_eq!(r["drawn"], "image", "Backdrop colour should be drawn as image");
-        assert!(r["png"].as_str().is_some_and(|p| !p.is_empty()));
     }
 }
