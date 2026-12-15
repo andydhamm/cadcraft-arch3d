@@ -183,6 +183,14 @@ fn pad_slope_points(surf: &SiteSurface, region: &PadRegion, budget: &mut usize) 
         return out;
     }
     let n = ((s_max / PAD_SLOPE_STEP).ceil() as usize).clamp(1, MAX_PAD_SLOPE_RINGS);
+    if n == 0 {
+        return out;
+    }
+    // If the pad is flush with the ground (or the slope is negligible), skip generating slope
+    // points to avoid creating unnecessary triangles and contours.
+    if s_max < 1e-6 {
+        return out;
+    }
     let step = s_max / n as f64;
     let m = if region.margin.is_finite() && region.margin > 0.0 { region.margin } else { 0.0 };
     for k in 1..=n {
