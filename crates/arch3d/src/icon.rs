@@ -1290,27 +1290,26 @@ mod tests {
         let view = IconView::default();
         let img = render_material(None, [1.0, 1.0, 1.0], &view);
 
-        // Compare with the sphere alone to ensure the tile adds to the extent.
-        let sphere_only = render_sphere(None, [1.0, 1.0, 1.0], &view);
-        let (sx0, sy0, sx1, sy1) = extent(&sphere_only);
+        // The combined object (sphere + tile) has a larger bounding sphere than the sphere alone,
+        // so the camera zooms out. The projected size of the combined object is smaller than the
+        // sphere alone. We verify the tile is present by checking for opaque pixels in the
+        // corners of the image's extent, which correspond to the tile corners.
         let (x0, y0, x1, y1) = extent(&img);
 
-        // The tile is 1.3 wide, sphere is 1.0 wide.
-        // The tile should make the extent larger than the sphere's extent.
-        let sphere_w = sx1 - sx0;
-        let sphere_h = sy1 - sy0;
-        let img_w = x1 - x0;
-        let img_h = y1 - y0;
-
-        assert!(img_w > sphere_w || img_h > sphere_h, "Tile should extend the bounds: img {}x{} vs sphere {}x{}", img_w, img_h, sphere_w, sphere_h);
-
-        // Also check that there are opaque pixels in the corners of the image's extent,
-        // which should be the tile corners.
+        // Check corners of the extent for opacity (tile corners)
         let px = x0 + 2;
         let py = y1 - 2;
         if px < img.width && py < img.height {
             let p = pixel(&img, px, py);
             assert!(p[3] > 127, "Tile corner at ({}, {}) should be opaque, got {:?}", px, py, p);
+        }
+
+        // Also check that the center is opaque (sphere)
+        let cx = (x0 + x1) / 2;
+        let cy = (y0 + y1) / 2;
+        if cx < img.width && cy < img.height {
+            let p = pixel(&img, cx, cy);
+            assert!(p[3] > 127, "Center at ({}, {}) should be opaque (sphere), got {:?}", cx, cy, p);
         }
     }
 }
