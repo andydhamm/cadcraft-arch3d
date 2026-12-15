@@ -1190,6 +1190,140 @@ mod tests {
         assert_eq!(material_pbr("backsplash").3, 1.0);
     }
 
+    /// The row is read on the lower-cased prefix, so every spelling of a backsplash name — and any
+    /// rest after it — answers arch3d's own default, which is opaque (so dropping its alpha is
+    /// right) and finite, inside 0..=1. The PBR tuple is that colour with the neutral roughness.
+    #[test]
+    fn backsplash_colour_follows_arch3d_default_for_every_spelling() {
+        let want = cadcraft_arch3d::paint::default_colour("backsplash");
+        let rgb: [f32; 3] = [want[0], want[1], want[2]];
+        for c in rgb {
+            assert!(c.is_finite() && (0.0..=1.0).contains(&c), "arch3d default {want:?}");
+        }
+        assert_eq!(want.get(3), Some(&1.0), "arch3d's default backsplash is opaque");
+        for name in ["backsplash", "BACKSPLASH", "BackSplash-0", "backsplash-", "backsplash bs", "backsplash-\u{0}", "backsplash-\n"] {
+            let got = material_albedo(name);
+            for i in 0..3 {
+                assert!((got[i] - rgb[i]).abs() < 1e-6, "{name}: {got:?}");
+            }
+            assert_eq!(material_pbr(name), (rgb, 0.0, 0.5, 1.0), "{name}");
+            assert_eq!(material_pbr(name).0, got, "{name}");
+        }
+    }
+
+    /// The row is read before the whole-name table and before the unknown-name grey, so an
+    /// unpainted backsplash is never the wall's grey and never the fallback: it is a distinct
+    /// opaque tone that writes depth.
+    #[test]
+    fn backsplash_is_neither_the_wall_nor_the_unknown_grey() {
+        let got = material_albedo("backsplash");
+        for name in ["wall", "ceiling", "floor", "door", "glass", "fascia", "soffit", "terrain", "plant-crown", "unobtainium", ""] {
+            assert_ne!(got, material_albedo(name), "the backsplash looks like {name}");
+        }
+        let wall = material_albedo("wall");
+        assert!((0..3).any(|i| (got[i] - wall[i]).abs() >= 0.12), "clear of the wall: {got:?} {wall:?}");
+        let grey = material_albedo("unobtainium");
+        assert!((0..3).any(|i| (got[i] - grey[i]).abs() >= 0.12), "clear of the fallback: {got:?} {grey:?}");
+        let (_, metallic, roughness, alpha) = material_pbr("backsplash");
+        assert_eq!((metallic, alpha), (0.0, 1.0), "an unpainted backsplash is an opaque dielectric");
+        assert!(roughness.is_finite() && (0.0..=1.0).contains(&roughness), "roughness {roughness}");
+        assert!(!Draw { alpha, ..Default::default() }.is_blended(), "it writes depth");
+    }
+
+    /// A painted backsplash keeps its own definition (its `MaterialDef` is looked up by exact key
+    /// before the table), while a name the definition does not hold still takes arch3d's default.
+    #[test]
+    fn a_painted_backsplash_keeps_its_definition_over_the_default_row() {
+        let mut scene = Scene3d::default();
+        let def = MaterialDef { base_color: [0.20, 0.30, 0.80, 1.0], metallic: 0.1, roughness: 0.4, ..Default::default() };
+        scene.materials.insert("backsplash".into(), def);
+        assert_eq!(scene_material_pbr(&scene, "backsplash"), ([0.20, 0.30, 0.80], 0.1, 0.4, 1.0));
+        let layers = SceneLayers::of(&scene);
+        let painted = material_draw(&scene, &layers, "backsplash");
+        assert_eq!(
+            (painted.albedo, painted.metallic, painted.roughness, painted.alpha, painted.layer, painted.tile),
+            ([0.20, 0.30, 0.80], 0.1, 0.4, 1.0, 0, [1.0, 1.0])
+        );
+        // A key is an exact match: another spelling is the row, not the definition.
+        assert_eq!(material_albedo("BACKSPLASH"), material_albedo("backsplash"));
+        assert_eq!(material_albedo("backsplash-bs0"), material_albedo("backsplash"));
+        // Unpainted: arch3d's default, with the neutral PBR tuple and no texture.
+        let bare = Scene3d::default();
+        let want = cadcraft_arch3d::paint::default_colour("backsplash");
+        let d = material_draw(&bare, &SceneLayers::of(&bare), "backsplash-bs0");
+        for i in 0..3 {
+            assert!((d.albedo[i] - want[i]).abs() < 1e-6, "{d.albedo:?}");
+        }
+        assert_eq!((d.metallic, d.roughness, d.alpha, d.layer, d.tile), (0.0, 0.5, 1.0, 0, [1.0, 1.0]));
+    }
+
+    /// The path `render` takes: one draw per backsplash mesh in scene order, each with arch3d's
+    /// default, the wall beside it a different tone, and none of them blended.
+    #[test]
+    fn upload_draws_the_backsplash_in_its_own_colour() {
+        let mut scene = Scene3d::default();
+        for material in ["backsplash", "wall", "backsplash-bs0"] {
+            let mut mesh = Mesh::new(material, ArchId(1));
+            mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+            mesh.normals = vec![[0.0, 0.0, 1.0]; 3];
+            mesh.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+            mesh.indices = vec![0, 1, 2];
+            scene.meshes.push(mesh);
+        }
+        let Some((device, _queue)) = crate::gputest::shared_device() else { return };
+
+        let meshes = upload(&device, &scene);
+        assert_eq!(meshes.draws.len(), 3, "one draw per mesh, in scene order");
+        let want = cadcraft_arch3d::paint::default_colour("backsplash");
+        let rgb: [f32; 3] = [want[0], want[1], want[2]];
+        for i in [0usize, 2] {
+            for c in 0..3 {
+                assert!((meshes.draws[i].albedo[c] - rgb[c]).abs() < 1e-6, "draw {i}: {:?}", meshes.draws[i].albedo);
+            }
+        }
+        for i in 0..3 {
+            assert!((meshes.draws[i].albedo[0] - material_albedo("wall")[0]).abs() >= 0.12, "draw {i} is the wall");
+            assert_eq!(meshes.draws[i].roughness, 0.5, "draw {i}");
+            assert!(!meshes.draws[i].is_blended(), "draw {i} writes depth");
+        }
+    }
+
+    /// A backsplash draw's PBR tuple reaches the uniform unchanged and routes to the depth-writing
+    /// pipeline; the clay style still overrides it like every other material.
+    #[test]
+    fn backsplash_draw_survives_the_uniform_unchanged() {
+        let (albedo, metallic, roughness, alpha) = material_pbr("backsplash");
+        let draw = Draw { first_index: 0, index_count: 3, albedo, metallic, roughness, alpha, ..Default::default() };
+        assert!(!draw.is_blended());
+        let p = PbrUniform::new(&crate::light::Light::DEFAULT, 1.0, &draw, STYLE_SHADED, [0.0; 3]);
+        assert_eq!((p.metallic, p.roughness, p.alpha), (metallic, roughness, alpha));
+        assert_eq!(p.style, STYLE_SHADED);
+        assert_eq!(p._p2, [0.0, 0.0, 1.0, 1.0], "an unpainted backsplash carries no emissive and no texture");
+        let clay = PbrUniform::new(&crate::light::Light::DEFAULT, 1.0, &draw, STYLE_CLAY, [0.0; 3]);
+        assert_eq!((clay.metallic, clay.roughness), (0.0, CLAY_ROUGHNESS), "clay overrides the backsplash");
+    }
+
+    /// Hostile names that start with `backsplash` never leave the row: every answer is finite and
+    /// inside 0..=1, however long or odd the rest, and the two lookups agree on it.
+    #[test]
+    fn backsplash_names_hold_up_against_hostile_input() {
+        let long = "backsplash-{}".repeat(64);
+        for name in [long.as_str(), "backsplash-ünïcode", "backsplash-\u{7f}", "backsplash--", "BACKSPLASH", "b", "backspl", "backsplashx"] {
+            let got = material_albedo(name);
+            for c in got {
+                assert!(c.is_finite() && (0.0..=1.0).contains(&c), "{name}: {got:?}");
+            }
+            let (a, metallic, roughness, alpha) = material_pbr(name);
+            assert_eq!(a, got, "{name}");
+            assert_eq!(metallic, 0.0, "{name}");
+            assert!(roughness.is_finite() && (0.0..=1.0).contains(&roughness), "{name}: {roughness}");
+            assert!(alpha.is_finite() && (0.0..=1.0).contains(&alpha), "{name}: {alpha}");
+        }
+        // Only a name that starts with the row answers it; a near miss keeps its own answer.
+        assert_ne!(material_albedo("backspl"), material_albedo("backsplash"));
+        assert_ne!(material_albedo("paint:backsplash"), material_albedo("backsplash"));
+    }
+
     #[test]
     fn material_albedo_unknown_falls_back_to_grey() {
         let albedo = material_albedo("unknown-material");
