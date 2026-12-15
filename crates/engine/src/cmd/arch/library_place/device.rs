@@ -209,6 +209,60 @@ mod tests {
         assert_eq!(err.to_string(), "No wall within 0.3 m of the click.");
     }
 
+    /// A click on a wall's line but past its end is not on that wall, so it is refused.
+    #[test]
+    fn placing_a_device_beyond_a_wall_end_is_refused() {
+        let mut s = wall_session();
+        let item = duplex_item();
+        for at in [[20.0, 5.0], [8.0, 5.0], [16.0, 5.0]] {
+            let err = place(&mut s, &item, &json!({ "at": [at[0], at[1]] })).unwrap_err();
+            assert_eq!(err.to_string(), "No wall within 0.3 m of the click.", "{at:?}");
+        }
+    }
+
+    /// A wall with its two ends coincident has no length and offers no face; nothing may panic.
+    #[test]
+    fn placing_a_device_on_a_zero_length_wall_is_refused() {
+        let mut s = wall_session();
+        {
+            let d = s.doc_mut().unwrap();
+            d.arch.walls[0].start = d.arch.walls[0].end;
+        }
+        let item = duplex_item();
+        let err = place(&mut s, &item, &json!({ "at": [12.0, 5.0] })).unwrap_err();
+        assert_eq!(err.to_string(), "No wall within 0.3 m of the click.");
+    }
+
+    /// The offset the `outlet` command is run with is the click's foot on the wall, from its start.
+    #[test]
+    fn placing_a_device_reports_the_clicks_offset_along_its_wall() {
+        let mut s = wall_session();
+        let reply = s.execute("library.place", &json!({ "item": "device:duplex", "at": [10.5, 5.15] })).unwrap();
+        let offset = reply.get("offset").and_then(Value::as_f64).unwrap_or(f64::NAN);
+        assert!((offset - 2.5).abs() < 1e-9, "{reply}");
+    }
+
+    /// Only device items and user copies of one are this function's business.
+    #[test]
+    fn placing_an_item_that_is_not_a_device_is_left_alone() {
+        let mut s = wall_session();
+        for kind in [ItemKind::Furnishing, ItemKind::Symbol, ItemKind::Material, ItemKind::Finish] {
+            let item = ItemRecord { id: "sample:something".to_string(), name: "Something".to_string(), kind, ..Default::default() };
+            assert!(place(&mut s, &item, &json!({ "at": [10.5, 5.15] })).unwrap().is_none(), "{}", item.id);
+        }
+    }
+
+    /// An id that names no electrical kind is refused, and the drawing is left as it was.
+    #[test]
+    fn placing_a_device_with_an_unknown_kind_id_is_refused() {
+        let mut s = wall_session();
+        let before = s.doc().unwrap().arch_revision;
+        let item = ItemRecord { id: "device:not-a-kind".to_string(), name: "Unknown".to_string(), kind: ItemKind::Device, ..Default::default() };
+        let err = place(&mut s, &item, &json!({ "at": [10.5, 5.15] })).unwrap_err();
+        assert!(err.to_string().contains("unknown device"), "{err}");
+        assert_eq!(s.doc().unwrap().arch_revision, before);
+    }
+
     /// A device record with no library lookup behind it, so its own settings are the ones used.
     fn duplex_item() -> ItemRecord {
         ItemRecord { id: "device:duplex".to_string(), name: "Duplex outlet".to_string(), kind: ItemKind::Device, ..Default::default() }
@@ -243,6 +297,80 @@ mod tests {
         for level in [json!("attic"), json!(99), json!(-1), json!(1.5), json!(null)] {
             let err = place(&mut s, &item, &json!({ "at": [10.5, 5.15], "level": level })).unwrap_err();
             assert!(err.to_string().contains("unknown level"), "{err}");
+        }
+    }
+
+    /// A switch item runs `switch`, not `outlet`, and the drawing really changes.
+    #[test]
+    fn placing_a_switch_item_runs_the_switch_command() {
+        let mut s = wall_session();
+        let before = s.doc().unwrap().arch_revision;
+        let item = ItemRecord {
+            id: format!("device:{}", ElectricalKind::Dimmer.key()),
+            name: "Dimmer switch".to_string(),
+            kind: ItemKind::Device,
+            ..Default::default()
+        };
+        let reply = place(&mut s, &item, &json!({ "at": [10.5, 5.15] })).unwrap().expect("a device reply");
+        assert_eq!(reply.get("via").and_then(Value::as_str), Some("switch"), "{reply}");
+        assert_ne!(s.doc().unwrap().arch_revision, before, "{reply}");
+    }
+
+    /// Only the shown level's walls offer a face: with a level above, the click there is refused
+    /// and the click on the level below is placed.
+    #[test]
+    fn placing_a_device_uses_the_walls_of_the_level_it_was_given() {
+        let mut s = wall_session();
+        s.execute("level", &json!({ "above": 0 })).unwrap();
+        let item = duplex_item();
+        let err = place(&mut s, &item, &json!({ "at": [12.0, 5.15], "level": "Level 2" })).unwrap_err();
+        assert_eq!(err.to_string(), "No wall within 0.3 m of the click.");
+        assert!(place(&mut s, &item, &json!({ "at": [12.0, 5.15], "level": "Level 1" })).unwrap().is_some());
+    }
+
+    /// A click that reaches two walls is placed on the nearer one: the offset is measured along
+    /// that wall from its own start, not along the other.
+    #[test]
+    fn placing_a_device_picks_the_nearest_wall_of_several() {
+        let mut s = wall_session();
+        s.execute("wall", &json!({ "points": [[12.0, 5.0], [12.0, 13.0]], "thickness": 0.2 })).unwrap();
+        let item = duplex_item();
+        let reply = place(&mut s, &item, &json!({ "at": [12.0, 5.3] })).unwrap().expect("a device reply");
+        let offset = reply.get("offset").and_then(Value::as_f64).unwrap_or(f64::NAN);
+        assert!((offset - 0.3).abs() < 1e-9, "{reply}");
+    }
+
+    /// Ports are only asked of the combo plate: another item whose settings carry ports passes none.
+    #[test]
+    fn placing_a_non_combo_copy_sends_no_ports() {
+        let dir = temp_user_dir("duplex-copy-ports");
+        let rec = ItemRecord {
+            id: "user:duplex-copy-ports".to_string(),
+            name: "Duplex copy".to_string(),
+            catalog: "user".to_string(),
+            kind: ItemKind::Group,
+            device: Some(DeviceSettings { ports: vec!["data".to_string()], ..Default::default() }),
+            ..Default::default()
+        };
+        let file =
+            UserItemFile { record: rec, objects: Default::default(), symbols: Default::default(), source_item: Some("device:duplex".to_string()) };
+        crate::library::user::write_user_file(&dir, &file).unwrap();
+        let mut local = wall_session();
+        local.library = crate::library::Library::with_user_dir(Some(dir.clone()));
+        local.library.reload();
+        let reply = local.execute("library.place", &json!({ "item": "user:duplex-copy-ports", "at": [10.5, 5.15] })).unwrap();
+        assert_eq!(reply.get("via").and_then(Value::as_str), Some("outlet"), "{reply}");
+        assert!(reply.get("ports").is_none(), "{reply}");
+    }
+
+    /// A session with no walls at all has no face to place on, and says so in the one sentence.
+    #[test]
+    fn placing_a_device_in_an_empty_drawing_is_refused() {
+        let mut s = Session::new();
+        let item = duplex_item();
+        for at in [[0.0, 0.0], [12.0, 5.0], [-1.0e300, -1.0e300]] {
+            let err = place(&mut s, &item, &json!({ "at": [at[0], at[1]] })).unwrap_err();
+            assert_eq!(err.to_string(), "No wall within 0.3 m of the click.", "{at:?}");
         }
     }
 }

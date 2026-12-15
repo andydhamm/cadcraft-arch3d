@@ -111,6 +111,46 @@ mod tests {
         }
     }
 
+    /// Every built-in record is uniquely named, has a folder and keywords, and is ours to ship.
+    #[test]
+    fn device_records_are_unique_and_well_formed() {
+        let items = items();
+        let mut ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+        ids.sort_unstable();
+        let unique = ids.len();
+        ids.dedup();
+        assert_eq!(unique, ids.len(), "device ids must be unique");
+        for rec in &items {
+            assert!(rec.id.starts_with("device:"), "{}", rec.id);
+            assert!(!rec.name.trim().is_empty(), "{}", rec.id);
+            assert!(!rec.folder.trim().is_empty(), "{}", rec.id);
+            assert!(!rec.keywords.is_empty(), "{}", rec.id);
+            assert!(rec.read_only, "{}", rec.id);
+            assert!(rec.redistributable, "{}", rec.id);
+            let size = rec.size.expect("a size");
+            assert!(size.iter().all(|v| v.is_finite() && *v > 0.0), "{}: {size:?}", rec.id);
+            assert_eq!(size[1], 0.006, "{}", rec.id);
+            assert_eq!(size[2], 0.115, "{}", rec.id);
+        }
+    }
+
+    /// Only the combo plate has ports, and every low-voltage plate keeps its folder.
+    #[test]
+    fn only_the_combo_plate_carries_ports() {
+        let items = items();
+        let mut with_ports = Vec::new();
+        for rec in &items {
+            let kind = ElectricalKind::parse(rec.id.strip_prefix("device:").expect("a device id")).expect("a known kind");
+            let ports = rec.device.as_ref().expect("device settings").ports.clone();
+            if !ports.is_empty() {
+                assert_eq!(kind, ElectricalKind::Combo, "{}", rec.id);
+                assert!(ports.iter().all(|p| !p.trim().is_empty()), "{}", rec.id);
+                with_ports.push(rec.id.clone());
+            }
+        }
+        assert_eq!(with_ports, vec!["device:combo".to_string()]);
+    }
+
     #[test]
     fn device_records_carry_their_default_plate_settings() {
         let items = items();
@@ -125,6 +165,46 @@ mod tests {
             } else {
                 assert!(got.ports.is_empty(), "{}", rec.id);
             }
+        }
+    }
+
+    /// Every record has its own name, and no record repeats a keyword, so a search finds an item once.
+    #[test]
+    fn device_names_are_unique_and_keywords_do_not_repeat() {
+        let items = items();
+        let mut names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
+        names.sort_unstable();
+        let unique = names.len();
+        names.dedup();
+        assert_eq!(unique, names.len(), "device names must be unique");
+        for rec in &items {
+            let mut words: Vec<&str> = rec.keywords.iter().map(String::as_str).collect();
+            words.sort_unstable();
+            let unique = words.len();
+            words.dedup();
+            assert_eq!(unique, words.len(), "{}: {:?}", rec.id, rec.keywords);
+            assert!(rec.keywords.iter().all(|k| k == k.trim().to_lowercase()), "{}: {:?}", rec.id, rec.keywords);
+        }
+    }
+
+    /// The combo plate files under Low voltage although its kind is not itself low voltage, so the
+    /// folder rule needs the explicit combo case to keep it there.
+    #[test]
+    fn the_combo_plate_files_under_low_voltage() {
+        let items = items();
+        let rec = record_for(&items, ElectricalKind::Combo);
+        assert_eq!(rec.folder, "Low voltage", "{}", rec.id);
+        assert!(!ElectricalKind::Combo.is_low_voltage(), "the folder rule needs the explicit combo case");
+    }
+
+    /// A plate has between one and four gangs, so every record offers settings the command takes.
+    #[test]
+    fn device_settings_offer_a_gang_count_the_command_takes() {
+        for rec in &items() {
+            let got = rec.device.as_ref().expect("device settings");
+            assert!((1..=4).contains(&got.gangs), "{}: {}", rec.id, got.gangs);
+            assert!(!got.style.trim().is_empty(), "{}", rec.id);
+            assert!(got.ports.iter().all(|p| !p.trim().is_empty()), "{}", rec.id);
         }
     }
 }

@@ -103,7 +103,11 @@ fn export_ifc(session: &mut Session) -> String {
     let mut path = std::env::temp_dir();
     // Use a unique filename per test to avoid race conditions in parallel execution
     let unique_id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    path.push(format!("cadcraft_ifc_test_{}_{}.ifc", std::process::id(), unique_id));
+    // Two tests running at once can ask for the same nanosecond and so name one file, which
+    // another thread then removes before this one reads it. A per-process counter goes with the clock.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    path.push(format!("cadcraft_ifc_test_{}_{}_{seq}.ifc", std::process::id(), unique_id));
 
     // Ensure the file is removed if it exists from a previous run
     let _ = fs::remove_file(&path);
