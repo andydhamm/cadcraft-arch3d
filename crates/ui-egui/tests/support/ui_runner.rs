@@ -1295,8 +1295,9 @@ mod tests {
         for (i, v) in [(0usize, [1u8, 2, 3]), (1, [4, 5, 6]), (2, [7, 8, 9]), (3, [10, 11, 12]), (4, [13, 14, 15]), (5, [16, 17, 18])] {
             px[i * 4..i * 4 + 3].copy_from_slice(&v);
         }
-        for a in px.iter_mut().skip(3) {
-            *a = 99;
+        // Every alpha is something other than 255, and no RGB byte is touched.
+        for a in px.chunks_exact_mut(4) {
+            a[3] = 99;
         }
         // `[2, 0, 9, 9]` asks for more than the picture holds: of its pixels only the third
         // column of each row lies inside, so those two are the ones hashed, row by row.
@@ -2100,7 +2101,7 @@ mod tests {
             h
         };
         assert_eq!(fnv1a_rgb(&px, 3, [2, 0, 3, 3]), hash_of(&[7, 8, 9, 16, 17, 18, 25, 26, 27]), "the right-hand column, top to bottom");
-        assert_eq!(fnv1a_rgb(&px, 3, [1, 1, 2, 2]), hash_of(&[5, 6]), "the middle pixel of the middle row");
+        assert_eq!(fnv1a_rgb(&px, 3, [1, 1, 2, 2]), hash_of(&[13, 14, 15]), "the middle pixel of the middle row");
         assert_eq!(fnv1a_rgb(&px, 3, [0, 0, 1, 1]), hash_of(&[1, 2, 3]), "one pixel alone");
     }
 
@@ -2132,5 +2133,85 @@ mod tests {
         let one = image::RgbaImage::from_pixel(1, 1, image::Rgba([3, 5, 8, 255]));
         assert_eq!(median_at(&one, egui::pos2(0.0, 0.0), 1.0), [3, 5, 8], "a one-pixel picture is its own median");
         assert_eq!(median_at(&one, egui::pos2(0.4, 0.4), 1.0), [3, 5, 8], "the patch is clipped to that pixel");
+    }
+
+    /// The digest reads the RGB bytes and no alpha at all, whatever any one pixel's alpha is: a
+    /// picture whose alphas all differ hashes exactly like the same picture with them zeroed. A
+    /// set-up that wrote one byte per pixel instead of the fourth of each would pass a weaker test
+    /// and fail this one.
+    #[test]
+    fn fnv1a_rgb_ignores_every_pixels_alpha_byte() {
+        // A 4 x 1 picture of four distinct colours.
+        let mut px = vec![0u8; 4 * 4];
+        for (i, v) in [(0usize, [1u8, 2, 3]), (1, [250, 251, 252]), (2, [9, 9, 250]), (3, [0, 255, 255])] {
+            px[i * 4..i * 4 + 3].copy_from_slice(&v);
+        }
+        let plain = fnv1a_rgb(&px, 4, [0, 0, 4, 1]);
+        for (i, alpha) in [(0usize, 0u8), (1, 1), (2, 128), (3, 255)] {
+            px[i * 4 + 3] = alpha;
+        }
+        assert_eq!(fnv1a_rgb(&px, 4, [0, 0, 4, 1]), plain, "no pixel's alpha is read");
+        for a in px.chunks_exact_mut(4) {
+            a[3] = 255;
+        }
+        assert_eq!(fnv1a_rgb(&px, 4, [0, 0, 4, 1]), plain, "an opaque picture is the same picture");
+    }
+
+    /// A rect that hangs off the right edge and the bottom at once keeps only the block that is
+    /// really there, and that block is read row by row: never down a column.
+    #[test]
+    fn fnv1a_rgb_clips_a_rect_at_the_right_edge_and_the_bottom_together() {
+        // A 2 x 2 picture of four colours.
+        let mut px = vec![0u8; 2 * 2 * 4];
+        for (i, v) in [(0usize, [1u8, 2, 3]), (1, [4, 5, 6]), (2, [7, 8, 9]), (3, [10, 11, 12])] {
+            px[i * 4..i * 4 + 3].copy_from_slice(&v);
+        }
+        let hash_of = |bytes: &[u8]| {
+            let mut h: u64 = 0xcbf29ce484222325;
+            for b in bytes {
+                h = (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+            }
+            h
+        };
+        // The only pixel of `[1, 1, 9, 9]` is the bottom-right one.
+        assert_eq!(fnv1a_rgb(&px, 2, [1, 1, 9, 9]), hash_of(&[10, 11, 12]), "the corner pixel alone");
+        // `[0, 1, 9, 9]` is the second row, left to right.
+        assert_eq!(fnv1a_rgb(&px, 2, [0, 1, 9, 9]), hash_of(&[7, 8, 9, 10, 11, 12]), "the last row, in order");
+        // The whole picture is one stream of its rows, so the two rows are not read column-wise.
+        assert_eq!(fnv1a_rgb(&px, 2, [0, 0, 9, 9]), hash_of(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]));
+        assert_ne!(fnv1a_rgb(&px, 2, [0, 0, 9, 9]), hash_of(&[1, 2, 3, 7, 8, 9, 4, 5, 6, 10, 11, 12]), "not down the columns");
+    }
+
+    /// A pixels per point far beyond any real display still answers a block inside the picture, or
+    /// none at all: the digest never reads a pixel that is not there, and an unrepresentable origin
+    /// is refused rather than wrapped.
+    #[test]
+    fn pixel_rect_at_a_huge_pixels_per_point_stays_inside_the_picture() {
+        let ppp = 1e9;
+        let block = pixel_rect(&json!([0.0, 0.0, 1.0, 1.0]), ppp, 40, 40).expect("a rect at the origin is inside");
+        assert_eq!(block, [0, 0, 40, 40], "clipped at the picture's far edges");
+        assert_eq!(pixel_rect(&json!([2.0, 2.0, 1.0, 1.0]), ppp, 40, 40), None, "its origin is already past the picture");
+        assert_eq!(pixel_rect(&json!([f32::MAX as f64, 0.0, 1.0, 1.0]), 1.0, 40, 40), None, "an unrepresentable origin is not wrapped");
+        assert_eq!(pixel_rect(&json!([0.0, 0.0, f32::MAX as f64, f32::MAX as f64]), 1.0, 40, 40), Some([0, 0, 40, 40]), "a huge size is clipped");
+    }
+
+    /// The pixel a `see` lands on is a median of RGB bytes: two pictures that agree in every RGB
+    /// byte and differ in every alpha answer the same median.
+    #[test]
+    fn median_at_of_pictures_that_differ_only_in_alpha_is_the_same() {
+        let paint = |alpha: u8| {
+            let mut img = image::RgbaImage::from_pixel(9, 9, image::Rgba([0, 0, 0, 255]));
+            for y in 1..8 {
+                for x in 1..8 {
+                    let v = if (x + y) % 2 == 0 { 0 } else { 200 };
+                    img.put_pixel(x, y, image::Rgba([v, v, v, alpha]));
+                }
+            }
+            img
+        };
+        let clear = paint(0);
+        let opaque = paint(255);
+        assert_eq!(median_at(&clear, egui::pos2(4.0, 4.0), 1.0), median_at(&opaque, egui::pos2(4.0, 4.0), 1.0), "alpha is not read");
+        assert_eq!(median_at(&opaque, egui::pos2(4.0, 4.0), 1.0), [0, 0, 0], "25 of the 49 patch pixels are the dark ones");
     }
 }
