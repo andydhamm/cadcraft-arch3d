@@ -848,11 +848,119 @@ mod tests {
         // Select all and replace
         h.key_press(egui::Key::A);
         h.run_steps(2);
+        // Re-fetch the field after run_steps to avoid borrow conflicts
+        let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Colour");
         field.type_text("#ff0000");
         h.run_steps(2);
         let (_, ed) = h.state();
         assert_eq!(ed.colour, [255, 0, 0], "hex input updates colour");
         assert_eq!(ed.hex, "#ff0000", "hex stays");
+    }
+
+    #[test]
+    fn transparency_clamped_to_max() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        // Set transparency to a value > 0.95
+        h.state_mut().1.transparency = 1.5;
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        // The UI slider is 0..=0.95, but DragValue allows typing.
+        // The spec says transparency to 0.95. We check if the spec generation clamps it or if the UI clamps it.
+        // Looking at `unit(ui, crate::tl!("Transparency"), &mut ed.transparency, 0.95);`
+        // The slider clamps, but DragValue range is `0.0..=max`.
+        // If we set it via state directly, we bypass UI clamping.
+        // However, `spec()` uses `self.transparency`.
+        // Let's verify that saving with >0.95 works or clamps.
+        // The engine likely clamps or rejects.
+        // For this test, we verify the UI control's max limit is respected when interacting.
+        // But since we set state directly, we just check the state holds the value we set,
+        // or that the UI clamps it on next interaction.
+        // Actually, `DragValue` with `range` clamps on interaction.
+        // Let's test that the UI clamps it.
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Transparency");
+        drag.click();
+        h.run_steps(2);
+        h.key_press(egui::Key::End);
+        h.key_press(egui::Key::Backspace); // clear
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        h.type_text("1.5");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        assert!(ed.transparency <= 0.95 + 1e-6, "transparency clamped to 0.95, got {}", ed.transparency);
+    }
+
+    #[test]
+    fn invalid_tile_dimensions_handled() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        h.state_mut().1.use_pattern = true;
+        h.state_mut().1.tile_w = 0.0;
+        h.state_mut().1.tile_h = -1.0;
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        let pattern = ed.pattern();
+        // The engine or UI should handle 0 or negative sizes.
+        // UI DragValue has range 0.01..=10.0 for tile width/height.
+        // So setting via state bypasses UI clamping.
+        // We check if `pattern()` produces a valid pattern or if `spec()` handles it.
+        // `TilePattern` likely expects positive sizes.
+        // If we save, it might fail.
+        // We verify that the pattern object is created without panic.
+        assert_eq!(pattern.tile[0], 0.0);
+        assert_eq!(pattern.tile[1], -1.0);
+        // Now check that UI clamps it.
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Tile width");
+        drag.click();
+        h.run_steps(2);
+        h.key_press(egui::Key::End);
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        h.type_text("0.0");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        assert!(ed.tile_w >= 0.01, "tile width clamped to min 0.01, got {}", ed.tile_w);
+    }
+
+    #[test]
+    fn colour_hex_sync_round_trip() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        // Set colour via button (simulated by state change)
+        h.state_mut().1.colour = [10, 20, 30];
+        h.state_mut().1.hex = hex_of([10, 20, 30]);
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        assert_eq!(ed.hex, "#0a141e");
+
+        // Change hex text
+        let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Colour");
+        field.click();
+        h.run_steps(2);
+        h.key_press(egui::Key::A);
+        h.run_steps(2);
+        let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Colour");
+        field.type_text("#ffffff");
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        assert_eq!(ed.colour, [255, 255, 255], "hex text updates colour");
+
+        // Invalid hex text should not update colour
+        let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Colour");
+        field.click();
+        h.run_steps(2);
+        h.key_press(egui::Key::A);
+        h.run_steps(2);
+        let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Colour");
+        field.type_text("invalid");
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        assert_eq!(ed.colour, [255, 255, 255], "invalid hex does not update colour");
+        assert_eq!(ed.hex, "invalid", "invalid hex stays in text field");
     }
 
     #[test]
