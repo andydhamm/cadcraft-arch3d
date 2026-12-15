@@ -729,3 +729,58 @@ fn section_23_dusk_time_typed() -> Result<(), String> {
     assert!(typed_values.iter().any(|t| t.trim() == "21:30"), "time 21:30 not typed");
     Ok(())
 }
+
+#[test]
+fn section_15_has_rules_29() -> Result<(), String> {
+    let section = load_section_15()?;
+    let rules = section.get("rules").and_then(Value::as_u64);
+    assert_eq!(rules, Some(29), "section 15 must have rules: 29");
+    Ok(())
+}
+
+#[test]
+fn section_15_painted_wall_see_before_shot() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the shot wall-inside-painted
+    let shot_idx = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("wall-inside-painted"));
+    assert!(shot_idx.is_some(), "no shot wall-inside-painted");
+    let shot_idx = shot_idx.unwrap();
+
+    // Look back for the see step
+    let mut found_see = false;
+    for j in (0..shot_idx).rev() {
+        let s = &steps[j];
+        if s.get("see").and_then(Value::as_str) == Some("wall/w3/left") {
+            found_see = true;
+            break;
+        }
+        // Stop if we hit a non-see/expect/scroll/run step that isn't part of the immediate sequence
+        if s.get("key").is_some() || s.get("label").is_some() || s.get("keyword").is_some() || s.get("click").is_some() {
+            // Allow Enter key as it ends the painter
+            if s.get("key").and_then(Value::as_str) != Some("Enter") {
+                break;
+            }
+        }
+    }
+    assert!(found_see, "no see step for wall/w3/left before shot wall-inside-painted");
+    Ok(())
+}
+
+#[test]
+fn section_15_two_oak_expects() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    let oak_expects = steps
+        .iter()
+        .filter(|s| {
+            s.pointer("/expect/at").and_then(Value::as_str).map_or(false, |at| at.contains("/material"))
+                && s.pointer("/expect/equals").and_then(Value::as_str) == Some("item:material-oak")
+        })
+        .count();
+
+    assert_eq!(oak_expects, 2, "expected exactly 2 expects for item:material-oak");
+    Ok(())
+}
