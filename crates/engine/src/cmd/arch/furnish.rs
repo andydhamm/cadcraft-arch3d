@@ -509,7 +509,7 @@ fn place_symbol(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Val
                     kelvin: l.kelvin,
                     cone: l.cone,
                     falloff: l.falloff,
-                    on: true,
+                    ..FurnishingLight::default()
                 }),
                 ..Default::default()
             };
@@ -638,7 +638,7 @@ fn edited_light(current: Option<FurnishingLight>, v: &Value) -> Result<Option<Fu
         kelvin: l.kelvin,
         cone: l.cone,
         falloff: l.falloff,
-        ies: None,
+        ..Default::default()
     };
     settings.validate().map_err(|e| bad(EDIT, format!("`light`: {e}")))?;
     Ok(Some(l))
