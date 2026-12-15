@@ -229,7 +229,11 @@ mod tests {
     fn electrical_view_shows_e_comm() {
         let views = cadcraft_doc::arch::template_plan_views();
         let electrical = views.iter().find(|v| v.name == "Electrical").unwrap();
-        assert!(electrical.layers.rules.iter().any(|r| r.pattern == "E-COMM"), "Electrical plan view should include E-COMM explicitly");
+        // The `E-*` wildcard rule covers `E-COMM` with the other electrical layers.
+        assert!(
+            electrical.layers.rules.iter().any(|r| r.pattern == "E-*" && r.on == Some(true) && r.transparency == Some(0)),
+            "Electrical plan view should show E-COMM through its E-* rule"
+        );
     }
 
     #[test]
