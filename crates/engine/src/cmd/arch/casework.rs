@@ -1849,4 +1849,83 @@ mod tests {
         assert!(near(c[0].position, 0.25, 0.1), "{:?}", c[0].position);
         assert!(c[0].rotation.abs() < 1e-6);
     }
+
+    /// A hardware field carrying anything but an item id or null is refused, with the field named,
+    /// and the drawing is left exactly as it was.
+    #[test]
+    fn hostile_hardware_fields_are_refused_by_name() {
+        let dir = crate::temp_dir::TempDir::new("casework-hardware-hostile");
+        let mut s = pull_session(&dir);
+        assert!(run(&mut s, "cabinet", json!({ "kind": "base", "wall": "w0", "offset": 1.0 })).is_ok());
+        let before = s.doc().map(|d| d.arch.clone()).ok();
+        for p in [
+            json!({ "id": "cb0", "hinge": [] }),
+            json!({ "id": "cb0", "hinge": {} }),
+            json!({ "id": "cb0", "hinge": 5 }),
+            json!({ "id": "cb0", "hinge": true }),
+            json!({ "id": "cb0", "hinge": "   " }),
+            json!({ "id": "cb0", "latch": [] }),
+            json!({ "id": "cb0", "hardwareFinish": true }),
+            json!({ "id": "cb0", "hardwareFinish": [] }),
+        ] {
+            let msg = run(&mut s, "cabinet.edit", p.clone()).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(msg.contains("hinge") || msg.contains("latch") || msg.contains("hardwareFinish"), "{p}: {msg}");
+        }
+        let after = s.doc().map(|d| d.arch.clone()).ok();
+        assert_eq!(before, after);
+        assert_eq!(cabinets(&s).len(), 1);
+    }
+
+    /// On the create path a bad hardware option places no cabinet and stores no symbol: the
+    /// options are parsed before anything is written.
+    #[test]
+    fn a_bad_hardware_option_on_create_places_nothing() {
+        let dir = crate::temp_dir::TempDir::new("casework-hardware-create-refused");
+        let mut s = pull_session(&dir);
+        for p in [
+            json!({ "kind": "base", "wall": "w0", "offset": 1.0, "hinge": "own:chair" }),
+            json!({ "kind": "base", "wall": "w0", "offset": 1.0, "latch": "hardware:hinge-butt" }),
+            json!({ "kind": "base", "wall": "w0", "offset": 1.0, "hardwareFinish": "gold-leaf" }),
+            json!({ "kind": "base", "wall": "w0", "offset": 1.0, "hinge": [] }),
+            json!({ "kind": "base", "wall": "w0", "offset": 1.0, "hinge": "hardware:hinge-butt", "hardwareFinish": 4 }),
+        ] {
+            assert!(run(&mut s, "cabinet", p.clone()).is_err(), "{p}");
+        }
+        assert!(cabinets(&s).is_empty());
+        assert!(symbol_keys(&s).is_empty(), "{:?}", symbol_keys(&s));
+    }
+
+    /// Hardware round-trips: clearing both items and setting them again gives the cabinet exactly
+    /// what it had, and the `arch.inspect` counts follow it (0 when cleared, the same after).
+    #[test]
+    fn hardware_round_trips_through_clear_and_set() {
+        let dir = crate::temp_dir::TempDir::new("casework-hardware-roundtrip");
+        let mut s = pull_session(&dir);
+        let set = json!({ "hinge": "hardware:hinge-butt", "latch": "hardware:latch-magnetic", "hardwareFinish": "brass" });
+        let mut p = json!({ "kind": "base", "wall": "w0", "offset": 1.0, "fronts": "doors" });
+        for (k, v) in set.as_object().expect("object").clone() {
+            p[k.as_str().unwrap_or_default()] = v;
+        }
+        assert!(run(&mut s, "cabinet", p).is_ok());
+        let first = cabinets(&s).first().cloned().unwrap_or_default();
+        let rows = || run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
+        let before = rows();
+        assert!(before["cabinets"][0]["hinges"].as_u64().is_some_and(|n| n >= 2), "{before}");
+        assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "hinge": null, "latch": null, "hardwareFinish": null })).is_ok());
+        let cleared = cabinets(&s).first().cloned().unwrap_or_default();
+        assert_eq!((cleared.hinge, cleared.latch, cleared.hardware_finish), (None, None, None));
+        let cleared_rows = rows();
+        assert_eq!(cleared_rows["cabinets"][0]["hinges"], json!(0), "{cleared_rows}");
+        assert_eq!(cleared_rows["cabinets"][0]["latches"], json!(0), "{cleared_rows}");
+        let mut again = json!({ "id": "cb0" });
+        for (k, v) in set.as_object().expect("object").clone() {
+            again[k.as_str().unwrap_or_default()] = v;
+        }
+        assert!(run(&mut s, "cabinet.edit", again).is_ok());
+        let last = cabinets(&s).first().cloned().unwrap_or_default();
+        assert_eq!((last.hinge, last.latch, last.hardware_finish), (first.hinge, first.latch, first.hardware_finish));
+        let after = rows();
+        assert_eq!(after["cabinets"][0]["hinges"], before["cabinets"][0]["hinges"]);
+        assert_eq!(after["cabinets"][0]["latches"], before["cabinets"][0]["latches"]);
+    }
 }

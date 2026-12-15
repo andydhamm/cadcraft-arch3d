@@ -506,4 +506,84 @@ mod tests {
         let rest: Vec<&Mesh> = built.iter().filter(|x| !x.material.starts_with("hinge:") && !x.material.starts_with("latch:")).collect();
         assert_eq!(crate::casework::cabinet_meshes(&plain, &plain.cabinets[0]).len(), rest.len());
     }
+
+    /// Every hinge and latch vertex lies inside the door leaf it belongs to: hardware never hangs
+    /// over a leaf's edges and never lands on another leaf's face.
+    #[test]
+    fn hardware_stays_inside_its_door_leaf() {
+        let m = model(Fronts::Doors, 0.9, true, true);
+        let layout = cadcraft_arch::casework_layout::fronts(&m, &m.cabinets[0]);
+        let leaves: Vec<[f64; 4]> = layout.iter().filter(|f| f.kind == FrontKind::Door).map(|f| f.rect).collect();
+        assert_eq!(leaves.len(), 2, "{leaves:?}");
+        let meshes = hardware_meshes(&m, &m.cabinets[0], &layout);
+        assert!(!meshes.is_empty(), "the cabinet has hardware");
+        for x in &meshes {
+            for p in &x.positions {
+                let (u, z) = (f64::from(p[0]), f64::from(p[2]));
+                let inside = leaves.iter().any(|[u0, v0, u1, v1]| u >= u0 - 1e-6 && u <= u1 + 1e-6 && z >= v0 - 1e-6 && z <= v1 + 1e-6);
+                assert!(inside, "{} vertex ({u}, {z}) is outside every door leaf {leaves:?}", x.material);
+            }
+        }
+    }
+
+    /// A leaf shorter than twice the hinge inset is degenerate: its two hinges may cross, but the
+    /// hardware it builds stays finite and takes the symbol's own triangles.
+    #[test]
+    fn a_leaf_shorter_than_the_hinge_inset_stays_finite() {
+        let m = model(Fronts::Doors, 0.15, true, true);
+        let layout = cadcraft_arch::casework_layout::fronts(&m, &m.cabinets[0]);
+        let meshes = hardware_meshes(&m, &m.cabinets[0], &layout);
+        assert!(meshes.iter().all(|x| x.positions.iter().all(|p| p.iter().all(|v| v.is_finite()))), "a hardware vertex left the finite range");
+        assert!(meshes.iter().all(|x| !x.indices.is_empty()), "every hardware mesh carries triangles");
+    }
+
+    /// `hinge_count` never panics and always answers the spec's two counts, whatever the leaf
+    /// height it is handed: a hostile height is data, not a crash.
+    #[test]
+    fn hinge_count_answers_for_hostile_heights() {
+        assert_eq!((hinge_count(0.0), hinge_count(f64::NAN), hinge_count(-1.0), hinge_count(f64::MIN)), (2, 2, 2, 2));
+        assert_eq!((hinge_count(f64::INFINITY), hinge_count(f64::MAX)), (3, 3));
+    }
+
+    /// The triangle budget is inclusive: a part of exactly `MAX_SYMBOL_TRIANGLES` triangles is
+    /// placed once, spends the whole budget, and no further copy of the cabinet's hardware is
+    /// built — not of the hinge kind and not of the latch kind.
+    #[test]
+    fn a_symbol_of_exactly_the_budget_builds_one_copy() {
+        let mut m = model(Fronts::Doors, 0.9, true, true);
+        m.symbols.insert(
+            "h".into(),
+            SymbolMesh {
+                parts: vec![SymbolPart {
+                    positions: vec![[0.0, 0.0, 0.0]],
+                    normals: vec![[0.0, 0.0, 1.0]],
+                    indices: vec![0u32; MAX_SYMBOL_TRIANGLES * 3],
+                    ..SymbolPart::default()
+                }],
+                ..Default::default()
+            },
+        );
+        assert_eq!(count(&m, "hinge:"), 1, "one copy fills the budget");
+        assert_eq!(count(&m, "latch:"), 0, "the spent budget builds no latch");
+    }
+
+    /// Two cabinets holding the same hardware symbol each build their own: one mesh per hinge and
+    /// per leaf of each of them, each owned by its own cabinet and each with its own budget.
+    #[test]
+    fn two_cabinets_share_a_symbol_not_a_budget() {
+        let mut m = model(Fronts::Doors, 0.9, true, true);
+        let mut second = m.cabinets[0].clone();
+        second.id = ArchId(1);
+        second.position = Vec2::new(2.0, 0.0);
+        m.cabinets.push(second);
+        for c in &m.cabinets {
+            let built = crate::casework::cabinet_meshes(&m, c);
+            let hinges = built.iter().filter(|x| x.material.starts_with("hinge:")).count();
+            let latches = built.iter().filter(|x| x.material.starts_with("latch:")).count();
+            assert_eq!((hinges, latches), (4, 2), "cabinet {}: {} hinges, {} latches", c.id.0, hinges, latches);
+            for x in built.iter().filter(|x| x.material.starts_with("hinge:") || x.material.starts_with("latch:")) {
+                assert_eq!(x.object, c.id, "{} is owned by cabinet {}", x.material, c.id.0);
+            }
+        }
+    }
 }
