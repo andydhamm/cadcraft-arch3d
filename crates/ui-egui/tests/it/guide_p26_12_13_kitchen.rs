@@ -980,6 +980,10 @@ const FACE_BOUND_TOLERANCE: f64 = 0.5;
 /// Slack on a floating comparison, so a bound sitting exactly on a tolerance still counts.
 const CMP_SLACK: f64 = 1e-9;
 
+/// The ULP of 1e6, i.e. 2^-33. 1e6 is a whole multiple of it, so whole-ULP differences at that
+/// magnitude are exact: this is how `close` is tried at a difference the slack can represent.
+const ULP_AT_ONE_MILLION: f64 = f64::from_bits(0x3DE0_0000_0000_0000);
+
 /// The `steps` array of the section at `path`.
 fn section_steps(path: &str) -> Vec<Value> {
     read_section(path)
@@ -1371,11 +1375,14 @@ fn expect_interval_rejects_hostile_bounds() {
     );
 
     // A float comparison never calls NaN close to anything, nor two huge opposite values. The
-    // slack has to be tried at a magnitude where CMP_SLACK is representable: at 1.0 the ULP is
-    // about 2.2e-16, so 1.0 + CMP_SLACK *is* 1.0 and the comparison would prove nothing.
+    // slack has to be tried at a magnitude where the comparison can see it: at 1.0 the ULP is
+    // about 2.2e-16, so 1.0 + CMP_SLACK *is* 1.0 and the comparison would prove nothing. At 1e6
+    // the ULP is 2^-33, so a difference of exactly the slack is not representable there either —
+    // it rounds up to nine ULPs, 1.05e-9, over the slack. Whole ULPs are exact instead: eight of
+    // them are 9.3e-10, under the slack, and sixteen are 1.9e-9, over it.
     assert!(close(1.0, 1.0));
-    assert!(close(1e6, 1e6 + CMP_SLACK), "a difference of exactly the slack is close");
-    assert!(!close(1e6, 1e6 + CMP_SLACK * 4.0), "a difference of four times the slack is not close");
+    assert!(close(1e6, 1e6 + 8.0 * ULP_AT_ONE_MILLION), "a difference of eight ULPs (9.3e-10) is under the slack");
+    assert!(!close(1e6, 1e6 + 16.0 * ULP_AT_ONE_MILLION), "a difference of sixteen ULPs (1.9e-9) is over the slack");
     assert!(!close(f64::NAN, 1.0), "a NaN is never close");
     assert!(!close(1.0, f64::NAN), "a NaN on the other side is never close");
     assert!(!close(f64::MAX, -f64::MAX), "two opposite huge values are not within the slack");
@@ -1598,4 +1605,145 @@ fn section_14_drags_stay_inside_the_house_and_on_a_fifteen_degree_step() {
         point.1,
         angle,
     );
+}
+
+/// Index of the first step that runs `command` with `key` set to the boolean `wanted`.
+fn bool_param_index(steps: &[Value], command: &str, key: &str, wanted: bool) -> Option<usize> {
+    steps.iter().position(|step| {
+        step.get("run").and_then(Value::as_str) == Some(command)
+            && step.get("params").and_then(|p| p.get(key)).and_then(Value::as_bool) == Some(wanted)
+    })
+}
+
+/// The ULP arithmetic the slack assertions lean on, pinned so the same defect cannot return: at
+/// 1e6 the ULP is 2^-33 and 1e6 is a whole multiple of it, so a difference of eight ULPs
+/// (9.3e-10) is under the 1e-9 slack and sixteen (1.9e-9) are over it, both exactly.
+#[test]
+fn close_is_tried_at_differences_the_slack_can_represent() {
+    let one_million = 1_000_000.0f64;
+
+    // 1e6 and its whole-ULP neighbours are representable, so the comparisons below are exact.
+    assert_eq!(ULP_AT_ONE_MILLION, 2.0f64.powi(-33), "the ULP of 1e6 is 2^-33");
+    assert!(8.0 * ULP_AT_ONE_MILLION <= CMP_SLACK, "eight ULPs must sit under the slack");
+    assert!(16.0 * ULP_AT_ONE_MILLION > CMP_SLACK, "sixteen ULPs must sit over the slack");
+
+    assert!(close(one_million, one_million), "a value is always close to itself");
+    assert!(close(one_million, one_million + 8.0 * ULP_AT_ONE_MILLION), "a difference under the slack is close");
+    assert!(!close(one_million, one_million + 16.0 * ULP_AT_ONE_MILLION), "a difference over the slack is not close");
+
+    // `close` compares magnitudes, so the order of its arguments must not matter.
+    assert_eq!(
+        close(one_million, one_million + 8.0 * ULP_AT_ONE_MILLION),
+        close(one_million + 8.0 * ULP_AT_ONE_MILLION, one_million),
+        "close must be symmetric in its two arguments",
+    );
+}
+
+/// Section 13 draws three fixtures from inside a closed house, so the spec's "cutaway on" must be
+/// asked for before anything is placed and before any picture is taken. A cutaway asked for after
+/// the shot would prove nothing about the picture it is meant to explain.
+#[test]
+fn section_13_turns_the_cutaway_on_before_it_places_anything() {
+    let steps = section_steps(SECTION_13);
+
+    let cutaway = bool_param_index(&steps, "look", "cutaway", true).expect("section 13 must turn the cutaway on");
+    let first_plan = steps.iter().position(|step| step.get("plan").is_some()).expect("section 13 must click in the plan");
+    let first_shot = shot_index(&steps).expect("section 13 must take a shot");
+
+    assert!(cutaway < first_plan, "section 13: the cutaway must be on before the first plan click");
+    assert!(cutaway < first_shot, "section 13: the cutaway must be on before the first shot");
+
+    // The section never turns it back off, so no later step may ask for the opposite.
+    assert!(bool_param_index(&steps, "look", "cutaway", false).is_none(), "section 13 must not turn the cutaway off again",);
+}
+
+/// The guide format needs at least three interface steps, three captioned shots, three `say` lines
+/// and three `expect` steps per section, plus the phase-29 marker. Both sections carry them.
+#[test]
+fn sections_13_and_14_carry_the_minimum_steps_the_guide_format_needs() {
+    const INTERFACE_KEYS: [&str; 6] = ["label", "plan", "keyword", "click", "drag", "text"];
+
+    for path in [SECTION_13, SECTION_14] {
+        let section = read_section(path);
+        let steps = section_steps(path);
+
+        for key in ["title", "summary", "start"] {
+            assert!(
+                section.get(key).and_then(Value::as_str).is_some_and(|text| !text.trim().is_empty()),
+                "section {path} must carry a non-empty {key}",
+            );
+        }
+        assert_eq!(section.get("rules").and_then(Value::as_i64), Some(29), "section {path} must carry \"rules\": 29");
+
+        let interface = steps.iter().filter(|step| INTERFACE_KEYS.iter().any(|key| step.get(*key).is_some())).count();
+        assert!(interface >= 3, "section {path} must carry at least three interface steps, found {interface}");
+
+        let expects = steps.iter().filter(|step| step.get("expect").is_some()).count();
+        assert!(expects >= 3, "section {path} must carry at least three expect steps, found {expects}");
+
+        let shots = steps.iter().filter(|step| step.get("shot").is_some()).count();
+        assert!(shots >= 3, "section {path} must carry at least three shots, found {shots}");
+
+        let says = steps.iter().filter(|step| step.get("say").and_then(Value::as_str).is_some_and(|text| !text.trim().is_empty())).count();
+        assert!(says >= 3, "section {path} must carry at least three captions, found {says}");
+    }
+}
+
+/// Section 14 puts the bed against the west wall and proves it before it touches the chair: the
+/// bed click, the see of f0 and the bed picture all come before the chair is picked up, and the
+/// chair is placed before it is dragged. The Escape between the two placements is what lets the
+/// second tile arm the tool at all.
+#[test]
+fn section_14_places_and_proves_the_bed_before_it_works_on_the_chair() {
+    let steps = section_steps(SECTION_14);
+
+    let bed = plan_index(&steps, 9.2, 9.0).expect("section 14 must click for the bed");
+    let bed_see = see_index(&steps, "f0").expect("section 14 must see the bed");
+    let bed_shot = shot_named(&steps, "bed-placed").expect("section 14 must have the bed-placed shot");
+    let armchair = keyword_index(&steps, "Arm chair").expect("section 14 must pick up the arm chair");
+    let chair = plan_index(&steps, 13.0, 10.0).expect("section 14 must click for the chair");
+    let first_drag = steps.iter().position(|step| step.get("drag").is_some()).expect("section 14 must drag something");
+
+    assert!(bed < bed_see, "section 14: the bed must be placed before it is seen");
+    assert!(bed_see < bed_shot, "section 14: the bed must be seen before its picture");
+    assert!(bed_shot < armchair, "section 14: the bed's picture must come before the chair is picked up");
+    assert!(armchair < chair, "section 14: the chair must be picked up before it is placed");
+    assert!(chair < first_drag, "section 14: the chair must be placed before it is dragged");
+
+    let escape = steps[bed..armchair].iter().position(|step| step.get("key").and_then(Value::as_str) == Some("Escape"));
+    assert!(escape.is_some(), "section 14 must press Escape between placing the bed and picking up the chair");
+}
+
+/// Turning a chair about the point it stands on has no direction, so the rotate handle must be
+/// dropped somewhere else. Coincident and collinear drag points stay legal clicks — they simply
+/// carry no movement — and the readers must still read them as points.
+#[test]
+fn rotate_drag_target_is_never_the_point_it_turns_about() {
+    let steps = section_steps(SECTION_14);
+
+    let (index, step) = steps
+        .iter()
+        .enumerate()
+        .find(|(_, step)| step.get("drag").and_then(|d| d.get("handle")).and_then(Value::as_str) == Some("rotate"))
+        .expect("section 14 must drag the rotate handle");
+    let target = step
+        .get("to")
+        .and_then(Value::as_array)
+        .and_then(|targets| targets.first().cloned())
+        .and_then(|to| plan_point(&serde_json::json!({ "plan": to })))
+        .expect("the rotate drag must name a plan point");
+
+    let about = plan_index(&steps, 14.5, 11.0).expect("section 14 must click the chair to select it");
+    assert!(about < index, "section 14: the chair must be selected before the rotate handle is dragged");
+
+    let offset = (target.0 - 14.5).hypot(target.1 - 11.0);
+    assert!(offset >= 0.05, "section 14: the handle is dropped {} m from the chair it turns; a drop on it has no direction", offset);
+
+    // Coincident and collinear points are points too: they carry no movement, not no meaning.
+    assert_eq!(plan_point(&serde_json::json!({ "plan": [14.5, 11.0] })), Some((14.5, 11.0)), "a coincident point must still read");
+    let collinear =
+        [serde_json::json!({ "plan": [14.5, 11.0] }), serde_json::json!({ "plan": [14.5, 11.5] }), serde_json::json!({ "plan": [14.5, 12.0] })];
+    let xs: Vec<f64> = collinear.iter().filter_map(plan_point).map(|(x, _)| x).collect();
+    assert_eq!(xs, vec![14.5, 14.5, 14.5], "collinear drag targets must all read as points on one line");
+    assert!(inside_the_house(14.5, 11.0), "the point a drag may start from stays inside the house");
 }
