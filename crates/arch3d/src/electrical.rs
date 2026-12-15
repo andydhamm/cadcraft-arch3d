@@ -17,6 +17,9 @@ pub const PLATE: [f64; 3] = [0.07, 0.006, 0.115];
 /// Width of one gang bay.
 const GANG_WIDTH: f64 = 0.046;
 
+/// Preferred vertical spacing of two jacks in one row of a gang.
+const ROW_HEIGHT: f64 = 0.025;
+
 const BOX_EPS: f64 = 1e-9;
 
 /// The plate's placed box used for probing before a mesh is built.
@@ -89,12 +92,15 @@ pub fn plate_meshes(d: &ElectricalDevice, place: Option<&cadcraft_arch::electric
     let mut mesh = Mesh::new(&plate_material(d.kind), d.id);
     mesh.push_prism(&ring, z0, z1);
 
-    // Build per-gang features
+    // Build the per-gang features, then the low-voltage ports once for the whole device
     let gangs = d.gangs.max(1);
     for i in 0..gangs {
         let center_u = (i as f64 - (gangs as f64 - 1.0) / 2.0) * GANG_WIDTH;
         let center = base + place.along * center_u + place.normal * depth;
         build_gang_feature(&mut mesh, d, center, place, z0, z1, half_height);
+    }
+    if !d.ports.is_empty() {
+        build_port_features(&mut mesh, d, base, place, depth, z0, z1, half_height);
     }
 
     if mesh.indices.is_empty() { Vec::new() } else { vec![mesh] }
@@ -127,6 +133,7 @@ fn build_gang_feature(
                     center + place.along * -w / 2.0 + place.normal * (depth + proud),
                 ];
                 mesh.push_prism(&ring, center_z - h / 2.0, center_z + h / 2.0);
+                push_decorator_receptacles(&mut mesh, center, place, depth + proud, center_z);
             } else {
                 // Toggle-style outlet: two receptacle recess faces stacked
                 let w = 0.028;
@@ -158,6 +165,7 @@ fn build_gang_feature(
                     center + place.along * -w / 2.0 + place.normal * (depth + proud),
                 ];
                 mesh.push_prism(&ring, center_z - h / 2.0, center_z + h / 2.0);
+                push_decorator_receptacles(&mut mesh, center, place, depth + proud, center_z);
                 // Two small buttons between receptacles
                 let bw = 0.008;
                 let bh = 0.006;
@@ -204,50 +212,61 @@ fn build_gang_feature(
                 }
             }
         }
-        ElectricalKind::Combo => {
-            // Low-voltage ports: one jack face per port
-            build_port_features(mesh, d, center, place, depth, z0, z1, half_height);
-        }
-        _ => {
-            // Default: build port features if ports exist, otherwise nothing
-            if !d.ports.is_empty() {
-                build_port_features(mesh, d, center, place, depth, z0, z1, half_height);
-            }
-        }
+        // Low-voltage ports are built once for the whole device by `build_port_features`,
+        // which spreads them over the gangs; a combo plate otherwise carries no switch face.
+        _ => {}
     }
 }
 
-/// Build jack faces for low-voltage ports.
+/// Two stacked receptacle faces on a decorator insert, standing `proud` out of it.
+fn push_decorator_receptacles(mesh: &mut Mesh, center: Vec2, place: &cadcraft_arch::electrical::DevicePlace, face: f64, center_z: f64) {
+    let w = 0.028;
+    let h = 0.022;
+    let proud = 0.001;
+    let gap = 0.008;
+    for dy in [-1.0, 1.0] {
+        let cz = center_z + dy * (h / 2.0 + gap / 2.0);
+        let ring = [
+            center + place.along * -w / 2.0 + place.normal * face,
+            center + place.along * w / 2.0 + place.normal * face,
+            center + place.along * w / 2.0 + place.normal * (face + proud),
+            center + place.along * -w / 2.0 + place.normal * (face + proud),
+        ];
+        mesh.push_prism(&ring, cz - h / 2.0, cz + h / 2.0);
+    }
+}
+
+/// Build one jack face per low-voltage port, spread over the gangs in rows.
+///
+/// The jacks stay inside the plate: the row spacing shrinks when there are so many of
+/// them that a 25 mm stack would run past the plate's top or bottom edge.
 fn build_port_features(
     mesh: &mut Mesh,
     d: &ElectricalDevice,
-    center: Vec2,
+    base: Vec2,
     place: &cadcraft_arch::electrical::DevicePlace,
     depth: f64,
     z0: f64,
     z1: f64,
     half_height: f64,
 ) {
-    let center_z = (z0 + z1) / 2.0;
     let ports = &d.ports;
     if ports.is_empty() {
         return;
     }
-
-    // Spread ports across gangs in rows
+    let center_z = (z0 + z1) / 2.0;
     let gangs = d.gangs.max(1);
-    let ports_per_row = ports.len();
-    let row_height = 0.025;
+    // Rows share the ports: `per_gang` jacks in each bay.
+    let per_gang = ports.len().div_ceil(gangs as usize);
+    let room = (half_height - 0.006).max(0.0);
+    let row_height = if per_gang > 1 { (2.0 * room / (per_gang as f64 - 1.0)).min(ROW_HEIGHT) } else { 0.0 };
 
     for (i, port) in ports.iter().enumerate() {
-        let gang_idx = i / ports_per_row;
-        if gang_idx >= gangs as usize {
-            break;
-        }
-        let port_idx = i % ports_per_row;
+        let gang_idx = i / per_gang;
+        let port_idx = i % per_gang;
         let center_u = (gang_idx as f64 - (gangs as f64 - 1.0) / 2.0) * GANG_WIDTH;
-        let pc = center + place.along * center_u;
-        let pz = center_z + (port_idx as f64 - (ports_per_row as f64 - 1.0) / 2.0) * row_height;
+        let pc = base + place.along * center_u + place.normal * depth;
+        let pz = center_z + (port_idx as f64 - (per_gang as f64 - 1.0) / 2.0) * row_height;
 
         match port {
             Port::Data => {
@@ -338,7 +357,7 @@ fn srgb_to_linear(c: [u8; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use cadcraft_arch::electrical::place_device;
-    use cadcraft_doc::arch::{ElectricalDevice, ElectricalKind, WallSide};
+    use cadcraft_doc::arch::{ElectricalDevice, ElectricalKind, Port, WallSide};
     use cadcraft_doc::{ArchId, ArchModel, Wall};
     use cadcraft_geom::{Vec2, Vec3};
 
@@ -827,6 +846,148 @@ mod tests {
             assert!(u.abs() <= half_width + 1e-6, "vertex outside plate width: u={}", u);
             assert!(n >= -1e-6 && n <= depth + 0.012 + 1e-6, "vertex outside plate depth: n={}", n);
             assert!(v[2] as f64 >= z0 - 1e-6 && v[2] as f64 <= z1 + 1e-6, "vertex outside plate height: z={}", v[2]);
+        }
+    }
+
+    /// Every vertex of a device's meshes lies inside the plate's box, proud by at most 12 mm.
+    fn assert_inside_plate(d: &ElectricalDevice, place: &cadcraft_arch::electrical::DevicePlace) {
+        let meshes = plate_meshes(d, Some(place));
+        assert_eq!(meshes.len(), 1, "a placed device builds one mesh");
+        let box_ = plate_box(d, place, 0.0);
+        for v in &meshes[0].positions {
+            let u = (v[0] as f64 - place.at.x) * place.along.x + (v[1] as f64 - place.at.y) * place.along.y;
+            let n = (v[0] as f64 - place.at.x) * place.normal.x + (v[1] as f64 - place.at.y) * place.normal.y;
+            assert!(u.abs() <= box_.half[0] + 1e-6, "vertex outside the plate width: u={u}");
+            assert!(n >= -1e-6 && n <= box_.depth + 0.012 + 1e-6, "vertex outside the plate depth: n={n}");
+            assert!(v[2] as f64 >= box_.z[0] - 1e-6 && v[2] as f64 <= box_.z[1] + 1e-6, "vertex outside the plate height: z={}", v[2]);
+        }
+    }
+
+    #[test]
+    fn combo_ports_are_built_once_for_the_device() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+        let ports = || vec![Port::Data, Port::Phone, Port::Coax];
+
+        let one = ElectricalDevice {
+            id: ArchId(0),
+            kind: ElectricalKind::Combo,
+            wall: w,
+            side: WallSide::Left,
+            offset: 1.0,
+            height: 0.3,
+            gangs: 1,
+            ports: ports(),
+            ..Default::default()
+        };
+        let two = ElectricalDevice {
+            id: ArchId(1),
+            kind: ElectricalKind::Combo,
+            wall: w,
+            side: WallSide::Left,
+            offset: 2.0,
+            height: 0.3,
+            gangs: 2,
+            ports: ports(),
+            ..Default::default()
+        };
+
+        let p1 = place_device(&model, &one).unwrap();
+        let p2 = place_device(&model, &two).unwrap();
+        let m1 = plate_meshes(&one, Some(&p1));
+        let m2 = plate_meshes(&two, Some(&p2));
+        assert_eq!(m1.len(), 1);
+        assert_eq!(m2.len(), 1);
+        assert_eq!(m1[0].positions.len(), m2[0].positions.len(), "the jacks are built once for the device, so a wider plate adds no jacks");
+        assert!(m2[0].is_manifold());
+    }
+
+    #[test]
+    fn many_ports_stay_inside_the_plate() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+
+        for n in 1..=8usize {
+            let d = ElectricalDevice {
+                id: ArchId(0),
+                kind: ElectricalKind::Combo,
+                wall: w,
+                side: WallSide::Left,
+                offset: 1.5,
+                height: 0.3,
+                gangs: 1,
+                ports: vec![Port::Data; n],
+                ..Default::default()
+            };
+            let place = place_device(&model, &d).unwrap();
+            assert_inside_plate(&d, &place);
+        }
+    }
+
+    #[test]
+    fn a_decorator_outlet_carries_its_two_receptacles() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+
+        let toggle = ElectricalDevice {
+            id: ArchId(0),
+            kind: ElectricalKind::Duplex,
+            wall: w,
+            side: WallSide::Left,
+            offset: 1.0,
+            height: 0.3,
+            style: cadcraft_doc::arch::PlateStyle::Toggle,
+            ..Default::default()
+        };
+        let decorator = ElectricalDevice {
+            id: ArchId(1),
+            kind: ElectricalKind::Duplex,
+            wall: w,
+            side: WallSide::Left,
+            offset: 2.0,
+            height: 0.3,
+            style: cadcraft_doc::arch::PlateStyle::Decorator,
+            ..Default::default()
+        };
+
+        let p_toggle = place_device(&model, &toggle).unwrap();
+        let p_decorator = place_device(&model, &decorator).unwrap();
+        let m_toggle = plate_meshes(&toggle, Some(&p_toggle));
+        let m_decorator = plate_meshes(&decorator, Some(&p_decorator));
+        assert_inside_plate(&decorator, &p_decorator);
+
+        assert_eq!(m_decorator[0].indices.len(), 6 * 4 * 3, "plate, insert and two receptacles");
+        assert!(m_decorator[0].indices.len() > m_toggle[0].indices.len(), "the decorator insert carries its receptacles");
+    }
+
+    #[test]
+    fn plate_meshes_are_deterministic() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+        let d = ElectricalDevice {
+            id: ArchId(0),
+            kind: ElectricalKind::Combo,
+            wall: w,
+            side: WallSide::Left,
+            offset: 1.5,
+            height: 0.3,
+            gangs: 2,
+            ports: vec![Port::Usb, Port::Hdmi],
+            ..Default::default()
+        };
+
+        let place = place_device(&model, &d).unwrap();
+        let first = plate_meshes(&d, Some(&place));
+        let second = plate_meshes(&d, Some(&place));
+        assert_eq!(first.len(), second.len());
+        for (a, b) in first.iter().zip(second.iter()) {
+            assert_eq!(a.material, b.material);
+            assert_eq!(a.positions, b.positions, "the same device builds the same vertices");
+            assert_eq!(a.indices, b.indices);
         }
     }
 }
