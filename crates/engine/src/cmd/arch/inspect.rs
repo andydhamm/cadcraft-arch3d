@@ -1236,7 +1236,7 @@ mod tests {
     fn inspect_hardware_points_sit_on_the_wall_floor() {
         let mut s = Session::new();
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]], "thickness": 0.2})).unwrap();
-        s.execute("door", &json!({"wall": "w0", "offset": 3.0, "hardware": {"hinges": 5}})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 3.0, "hardware": {"hinges": 5, "function": "entry"}})).unwrap();
         let v = exec(&mut s, "arch.inspect", &json!({"openings": true}));
         let h = &v["openings"][0]["hardware"];
         assert!(h.is_object(), "a door with a set reports it: {h}");
@@ -6174,13 +6174,33 @@ mod tests {
         let h = &rows[1]["hardware"];
         let mut keys: Vec<&str> = h.as_object().expect("a set is an object").keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["deadbolt", "deadboltAt", "finish", "handle", "handleAt", "hinges", "hingesAt"]);
+        assert_eq!(keys, ["deadbolt", "deadboltAt", "finish", "function", "handle", "handleAt", "hinges", "hingesAt"]);
         assert_eq!(h["handle"], "knob");
+        assert_eq!(h["function"], "entry");
         assert_eq!(h["function"], "entry");
         assert_eq!(h["deadbolt"], true);
         assert_eq!(h["hinges"], 2);
         assert_eq!(h["finish"], "brass");
         assert_eq!(h["handleAt"].as_array().expect("handleAt").len(), 3);
         assert_eq!(h["hingesAt"].as_array().expect("hingesAt").len(), 2);
+    }
+
+    /// A set with no deadbolt reports `deadboltAt: null` while still reporting its handle and its
+    /// hinges, so a reader can tell "this door has no deadbolt" from "the point is unknown"; the
+    /// `function` of the set is reported next to it.
+    #[test]
+    fn a_door_without_a_deadbolt_reports_no_deadbolt_point() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]], "thickness": 0.2})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 3.0, "hardware": {"function": "passage"}})).unwrap();
+        let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        let h = &v["openings"][0]["hardware"];
+        assert_eq!(h["function"], "passage");
+        assert!(h["deadbolt"].as_bool() == Some(false));
+        let handle = h["handleAt"].as_array().expect("handleAt must be a point");
+        assert_eq!(handle.len(), 3, "a point is [x, y, z]");
+        assert!(handle.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "handleAt must be finite: {handle:?}");
+        assert!(h["deadboltAt"].is_null(), "a set with no deadbolt reports no deadbolt point: {h}");
+        assert_eq!(h["hingesAt"].as_array().expect("hingesAt").len(), 3, "the default set carries three hinges");
     }
 }

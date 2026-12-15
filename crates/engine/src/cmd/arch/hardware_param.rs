@@ -219,6 +219,36 @@ mod tests {
         }
     }
 
+    /// A fixed set name carries every member the spec gives it: the words it spells, and the
+    /// defaults for the ones it does not (lever / passage / no deadbolt / 3 hinges / satin-nickel).
+    /// An object naming only a finish keeps all of those too.
+    #[test]
+    fn a_set_name_and_a_finish_only_object_keep_every_other_default() {
+        let set = set_from_name("hardware:door-passage-knob").expect("a set name");
+        assert_eq!((set.handle, set.function, set.deadbolt, set.hinges), (DoorHandle::Knob, DoorFunction::Passage, false, 3));
+        assert_eq!(set.finish, "satin-nickel", "the default finish");
+        let only_finish = from_object("hardware", &obj(json!({"finish": "chrome"}))).expect("a finish only");
+        assert_eq!(
+            (only_finish.handle, only_finish.function, only_finish.deadbolt, only_finish.hinges),
+            (DoorHandle::Lever, DoorFunction::Passage, false, 3)
+        );
+        assert_eq!(only_finish.finish, "chrome");
+    }
+
+    /// An item id is read without its surrounding whitespace, so a padded fixed set name is the set
+    /// it names rather than "unknown library item".
+    #[test]
+    fn a_padded_set_item_id_is_the_set_it_names() {
+        let s = Session::new();
+        for (name, function, handle) in [
+            ("  hardware:door-entry-handleset  ", DoorFunction::Entry, DoorHandle::Handleset),
+            ("\thardware:door-privacy-lever\n", DoorFunction::Privacy, DoorHandle::Lever),
+        ] {
+            let hw = parse_hardware(&s, "hardware", &json!(name)).expect(name).expect("a set");
+            assert_eq!((hw.function, hw.handle, hw.deadbolt), (function, handle, function == DoorFunction::Entry), "{name}");
+        }
+    }
+
     /// A blank item id, an array and a boolean are refused with a sentence naming `hardware`; none of
     /// them is silently read as "no hardware" (only `null` clears it).
     #[test]

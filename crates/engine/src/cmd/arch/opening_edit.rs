@@ -1404,6 +1404,26 @@ mod tests {
         assert_eq!(hardware_of(&s).expect("a set").hinges, 2, "a refused count keeps the current hinges");
     }
 
+    /// The Finish stage offers every finish the parser accepts as a keyword, and clicking one applies
+    /// it and returns the tool to the main prompt (one `opening.edit`, so one undo step).
+    #[test]
+    fn the_finish_stage_offers_every_finish_the_parser_accepts() {
+        let mut s = with_door();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.cmdline("Hardware").unwrap();
+        s.cmdline("Finish").unwrap();
+        let prompt = s.current_prompt().unwrap();
+        for (name, _) in HARDWARE_FINISHES.iter() {
+            assert!(prompt.keywords.iter().any(|k| k.eq_ignore_ascii_case(name)), "the prompt omits `{name}`: {:?}", prompt.keywords);
+        }
+        s.cmdline("Chrome").unwrap();
+        assert_eq!(hardware_of(&s).expect("a set").finish, "chrome");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
+        assert_eq!(s.undo().expect("undo"), Some("Edit Opening".to_string()));
+        assert!(hardware_of(&s).is_none(), "the undo step takes the set back off the door");
+    }
+
     #[test]
     fn opening_edit_sets_and_clears_hardware() {
         let mut s = with_door();
