@@ -336,8 +336,8 @@ pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
         uppers.sort_by_key(|l| l.index);
         for level in uppers {
             for ring in side_split_rings(model, level) {
-                // Side splits use the level's elevation.
-                let elevation = finite_or(level.elevation, level.elevation);
+                // Side splits use the sub-floor elevation (elevation - structure).
+                let elevation = finite_or(level.elevation - level.structure, level.elevation);
                 regions.push(PadRegion { kind: PadKind::Pad, ring, elevation, margin: finite_or(terrain.pad_margin, 0.0) });
             }
         }
