@@ -1245,8 +1245,9 @@ mod tests {
         let hinges = h["hingesAt"].as_array().expect("hingesAt must be an array");
         assert_eq!(hinges.len(), 5, "the set's hinge count is reported");
         for p in handle.iter().chain(bolt.iter()).chain(hinges.iter()) {
-            assert_eq!(p.len(), 3, "a point is [x, y, z]");
-            assert!(p.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "finite point: {p:?}");
+            let xyz = p.as_array().expect("a point is [x, y, z]");
+            assert_eq!(xyz.len(), 3, "a point is [x, y, z]");
+            assert!(xyz.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "finite point: {p:?}");
         }
         assert!((handle[2].as_f64().unwrap() - 0.914).abs() < 1e-3, "handle height {}", handle[2]);
         assert!(bolt[2].as_f64().unwrap() > handle[2].as_f64().unwrap(), "the deadbolt sits above the handle");
@@ -6089,5 +6090,97 @@ mod tests {
         assert_eq!(walls[1]["roof"], "hip");
         assert_eq!(walls[2]["roof"], "gable");
         assert_eq!(walls[3]["roof"], "hip");
+    }
+
+    /// The hardware points are measured from the wall's floor elevation, so a wall whose level sits
+    /// below zero carries its door's handle at that elevation plus 0.914 m, and reading them leaves
+    /// the arch revision alone.
+    #[test]
+    fn hardware_points_sit_on_the_wall_level() {
+        let mut s = Session::new();
+        if let Ok(d) = s.doc_mut() {
+            d.arch.levels.clear();
+            d.arch.levels.push(cadcraft_doc::arch::Level {
+                index: 0,
+                name: "Lower".to_string(),
+                elevation: -1.2,
+                ceiling_height: 2.4,
+                structure: 0.3,
+                ..Default::default()
+            });
+            d.touch_arch();
+        }
+        exec(&mut s, "wall", &json!({ "points": [[0.0, 0.0], [10.0, 0.0]], "thickness": 0.2 }));
+        exec(&mut s, "door", &json!({ "wall": "w0", "offset": 3.0, "hardware": { "hinges": 4 } }));
+        let before = s.doc().expect("doc").arch_revision;
+        let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        let h = &v["openings"][0]["hardware"];
+        let handle = h["handleAt"].as_array().expect("handleAt must be an array");
+        assert_eq!(handle.len(), 3, "a point is [x, y, z]");
+        assert!((handle[2].as_f64().expect("z must be a number") - (-1.2 + 0.914)).abs() < 1e-3, "handle z {}", handle[2]);
+        let hinges = h["hingesAt"].as_array().expect("hingesAt must be an array");
+        assert_eq!(hinges.len(), 4, "the stored hinge count is reported");
+        for p in hinges {
+            let xyz = p.as_array().expect("each hinge is [x, y, z]");
+            assert!((xyz[2].as_f64().expect("z must be a number") + 1.2).is_finite(), "a hinge point is finite: {p:?}");
+        }
+        assert_eq!(s.doc().expect("doc").arch_revision, before, "arch.inspect must not bump the revision");
+    }
+
+    /// Two identical doors on one wall carry hardware points that differ by exactly the difference
+    /// of their offsets along the wall: each layout is placed from its own opening, never copied.
+    #[test]
+    fn hardware_points_follow_each_door_offset() {
+        let mut s = Session::new();
+        exec(&mut s, "wall", &json!({ "points": [[0.0, 0.0], [10.0, 0.0]], "thickness": 0.2 }));
+        exec(&mut s, "door", &json!({ "wall": "w0", "offset": 2.0, "hardware": { "function": "entry" } }));
+        exec(&mut s, "door", &json!({ "wall": "w0", "offset": 6.0, "hardware": { "function": "entry" } }));
+        let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        let at = |row: usize, key: &str| -> f64 {
+            let point = v["openings"][row]["hardware"][key].as_array().expect("a point must be an array");
+            point[0].as_f64().expect("x must be a number")
+        };
+        for key in ["handleAt", "deadboltAt"] {
+            let (a, b) = (at(0, key), at(1, key));
+            assert!((b - a - 4.0).abs() < 1e-9, "{key} moved {} for a 4 m offset", b - a);
+        }
+        let hinges0 = v["openings"][0]["hardware"]["hingesAt"].as_array().expect("hingesAt");
+        let hinges1 = v["openings"][1]["hardware"]["hingesAt"].as_array().expect("hingesAt");
+        assert_eq!(hinges0.len(), hinges1.len(), "both sets carry the same hinge count");
+        for (a, b) in hinges0.iter().zip(hinges1) {
+            let ax = a.as_array().expect("a hinge is [x, y, z]")[0].as_f64().expect("x");
+            let bx = b.as_array().expect("a hinge is [x, y, z]")[0].as_f64().expect("x");
+            assert!((bx - ax - 4.0).abs() < 1e-9, "a hinge moved {} for a 4 m offset", bx - ax);
+        }
+    }
+
+    /// A door carrying a hardware set reports exactly the members the spec names, and a plain door
+    /// reports `null` under a `hardware` key that is still present.
+    #[test]
+    fn hardware_row_carries_exactly_the_spec_members() {
+        let mut s = Session::new();
+        exec(&mut s, "wall", &json!({ "points": [[0.0, 0.0], [10.0, 0.0]], "thickness": 0.2 }));
+        exec(&mut s, "door", &json!({ "wall": "w0", "offset": 2.0 }));
+        exec(
+            &mut s,
+            "door",
+            &json!({ "wall": "w0", "offset": 6.0, "hardware": { "handle": "knob", "function": "entry", "hinges": 2, "finish": "brass" } }),
+        );
+        let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        let rows = v["openings"].as_array().expect("openings array missing");
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0]["hardware"].is_null(), "a plain door reports null");
+        assert!(rows[0].get("hardware").is_some(), "the key is present either way");
+        let h = &rows[1]["hardware"];
+        let mut keys: Vec<&str> = h.as_object().expect("a set is an object").keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["deadbolt", "deadboltAt", "finish", "handle", "handleAt", "hinges", "hingesAt"]);
+        assert_eq!(h["handle"], "knob");
+        assert_eq!(h["function"], "entry");
+        assert_eq!(h["deadbolt"], true);
+        assert_eq!(h["hinges"], 2);
+        assert_eq!(h["finish"], "brass");
+        assert_eq!(h["handleAt"].as_array().expect("handleAt").len(), 3);
+        assert_eq!(h["hingesAt"].as_array().expect("hingesAt").len(), 2);
     }
 }
