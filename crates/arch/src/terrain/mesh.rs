@@ -1202,7 +1202,7 @@ mod tests {
         let pads = surf.pads();
         assert!(!pads.is_empty(), "the house site has a pad");
         for kind in [PadKind::Cut, PadKind::Basement] {
-            let region = PadRegion { kind, ring: pads[0].ring.clone(), elevation: -0.3, margin: 0.3 };
+            let region = PadRegion::new(kind, pads[0].ring.clone(), -0.3, 0.3);
             let mut budget = 1000;
             assert!(pad_slope_points(&surf, &region, &mut budget).is_empty(), "{kind:?} grades nothing");
             assert_eq!(budget, 1000, "{kind:?} spends no budget");

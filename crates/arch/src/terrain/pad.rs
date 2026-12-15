@@ -29,6 +29,14 @@ pub struct PadRegion {
     pub margin: f64,
 }
 
+impl PadRegion {
+    /// A region over `ring`, grading the ground to `elevation` with a flat apron of `margin`
+    /// metres beyond the ring (0 for a straight cut).
+    pub fn new(kind: PadKind, ring: Vec<Vec2>, elevation: f64, margin: f64) -> Self {
+        Self { kind, ring, elevation, margin }
+    }
+}
+
 /// The one height of a terrain with no slope: its default elevation when every elevation point and
 /// every elevation line is at that height too and no modifier shapes it; `None` for any other site.
 fn flat_ground(terrain: &Terrain) -> Option<f64> {
