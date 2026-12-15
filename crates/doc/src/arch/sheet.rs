@@ -747,6 +747,24 @@ mod tests {
     }
 
     #[test]
+    fn the_new_schedule_kinds_round_trip_through_json() {
+        assert_eq!(ScheduleKind::Electrical.key(), "electrical");
+        assert_eq!(ScheduleKind::Fixture.key(), "fixture");
+        for k in [ScheduleKind::Electrical, ScheduleKind::Fixture] {
+            assert_eq!(ScheduleKind::from_key(k.key()), Some(k));
+        }
+        let s = Schedule {
+            id: ArchId(3),
+            name: "Devices".into(),
+            kind: ScheduleKind::Electrical,
+            columns: vec!["number".into(), "count".into()],
+            ..Default::default()
+        };
+        let back: Schedule = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+    }
+
+    #[test]
     fn note_kind_key_and_corner_key_round_trip() {
         for k in [NoteKind::Text, NoteKind::Marker, NoteKind::Dimension] {
             assert_eq!(

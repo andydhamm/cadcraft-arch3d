@@ -1183,7 +1183,8 @@ mod tests {
         assert_eq!(got.iter().map(|r| r.number.as_str()).collect::<Vec<_>>(), ["E01", "E02"]);
         assert_eq!(got[0].members, vec!["el1".to_string()]);
         assert_eq!(got[1].members, vec!["el2".to_string()]);
-        assert_eq!(got[1].cells, ["E02", "singlePole"]);
+        // The cell holds the kind key, spelled by `ElectricalKind::key`.
+        assert_eq!(got[1].cells, ["E02", "single-pole"]);
     }
 
     #[test]
@@ -1194,13 +1195,91 @@ mod tests {
         for id in 0..2 {
             opening_with_id(&mut model, id, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
         }
-        model.openings[0].hardware = Some(DoorHardware { deadbolt: true, hinges: 0, finish: "oil-rubbed-bronze".into(), ..DoorHardware::default() });
-        model.openings[1].hardware = Some(DoorHardware { finish: "satin-nickel".into(), ..DoorHardware::default() });
+        model.openings[0].hardware =
+            Some(DoorHardware { handle: DoorHandle::None, deadbolt: true, hinges: 0, finish: "oil-rubbed-bronze".into(), ..DoorHardware::default() });
+        model.openings[1].hardware = Some(DoorHardware { handle: DoorHandle::None, finish: "satin-nickel".into(), ..DoorHardware::default() });
         let schedule = Schedule { kind: ScheduleKind::Door, columns: vec!["number".into(), "hardware".into()], ..Schedule::default() };
         let got = rows(&model, &schedule);
         // No handle, then function, "deadbolt", the hinge count and the dashed finish.
         assert_eq!(got[0].cells, vec!["D01".to_string(), "passage, deadbolt, 0 hinges, oil rubbed bronze".to_string()]);
         assert_eq!(got[1].cells, vec!["D02".to_string(), "passage, 3 hinges, satin nickel".to_string()]);
+    }
+
+    #[test]
+    fn electrical_cells_format_ports_gangs_height_and_count() {
+        use cadcraft_doc::arch::Port;
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.electrical.push(ElectricalDevice {
+            gangs: 3,
+            ports: vec![Port::Data, Port::Hdmi],
+            ..device(4, cadcraft_doc::arch::ElectricalKind::Duplex, 0.3012)
+        });
+        let schedule = Schedule {
+            kind: ScheduleKind::Electrical,
+            columns: vec!["gangs".into(), "ports".into(), "height".into(), "count".into()],
+            ..Schedule::default()
+        };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 1);
+        // The port list in order, the height with three decimals and the gang count as an integer.
+        assert_eq!(got[0].cells, vec!["3".to_string(), "data, hdmi".to_string(), "0.301".to_string(), "1".to_string()]);
+    }
+
+    #[test]
+    fn fixture_rows_group_across_levels_and_filter_by_level() {
+        use cadcraft_doc::arch::FixtureKind;
+        let mut model = ArchModel::default();
+        model.levels =
+            vec![Level { index: 0, name: "Ground".into(), ..Level::default() }, Level { index: 1, name: "First".into(), ..Level::default() }];
+        let fx = |id: u32, level: u32| Fixture {
+            id: ArchId(id),
+            kind: FixtureKind::Toilet,
+            width: 0.4,
+            depth: 0.5,
+            height: 0.8,
+            level,
+            ..Fixture::default()
+        };
+        model.fixtures.push(fx(1, 0));
+        model.fixtures.push(fx(6, 1));
+        let columns = || vec!["number".into(), "count".into(), "level".into()];
+        let all = Schedule { kind: ScheduleKind::Fixture, columns: columns(), ..Schedule::default() };
+        let got = rows(&model, &all);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].count, 2);
+        assert_eq!(got[0].members, vec!["fx1".to_string(), "fx6".to_string()]);
+        assert_eq!(got[0].cells[2], "Ground");
+        // The level filter only decides which members a row lists.
+        let upper = Schedule { kind: ScheduleKind::Fixture, columns: columns(), level: Some(1), ..Schedule::default() };
+        let one = rows(&model, &upper);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].count, 1);
+        assert_eq!(one[0].cells, vec!["F01".to_string(), "1".to_string(), "First".to_string()]);
+    }
+
+    #[test]
+    fn door_hardware_functions_split_the_groups_and_the_same_hardware_keeps_one_number() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        for id in 0..3 {
+            opening_with_id(&mut model, id, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        }
+        let brass = |function| DoorHardware { function, finish: "brass".into(), ..DoorHardware::default() };
+        let passage = cadcraft_doc::arch::DoorFunction::default();
+        model.openings[0].hardware = Some(brass(passage));
+        model.openings[1].hardware = Some(brass(passage));
+        model.openings[2].hardware = Some(brass(cadcraft_doc::arch::DoorFunction::Privacy));
+        let n = numbers(&model);
+        assert_eq!(n.get(&(ArchKind::Opening, ArchId(0))), Some(&"D01".to_string()));
+        assert_eq!(n.get(&(ArchKind::Opening, ArchId(1))), Some(&"D01".to_string()));
+        assert_eq!(n.get(&(ArchKind::Opening, ArchId(2))), Some(&"D02".to_string()));
+        let schedule = Schedule { kind: ScheduleKind::Door, columns: vec!["number".into(), "hardware".into()], ..Schedule::default() };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].count, 2);
+        assert_eq!(got[1].cells, vec!["D02".to_string(), "lever, privacy, 3 hinges, brass".to_string()]);
     }
 
     #[test]
