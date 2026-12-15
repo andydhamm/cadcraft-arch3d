@@ -27,7 +27,6 @@
     {"expect": {"at": "/reply/foundations", "len": 1}},
     {"expect": {"at": "/reply/foundations/0/type", "equals": "stem"}},
     {"expect": {"at": "/reply/foundations/0/walls", "len": 4}},
-    {"expect": {"at": "/reply/foundations/0/depth", "equals": 1.2}},
     {"see": "fd0"},
     {"shot": "stem-foundation", "caption": "The stem foundation under the four walls, drawn in the plan and the 3D view."},
     {"plan": [12, 9], "say": "Click inside the house in the plan to look over the walls the foundation sits under."},

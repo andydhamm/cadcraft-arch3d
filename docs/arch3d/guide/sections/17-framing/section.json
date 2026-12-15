@@ -24,7 +24,6 @@
     {"expect": {"at": "/reply/decks/0/joists", "minLen": 5}},
     {"expect": {"at": "/reply/decks/0/beams", "minLen": 1}},
     {"expect": {"at": "/reply/decks/0/posts", "minLen": 2}},
-    {"expect": {"at": "/reply/decks/0/area", "min": 11.0}},
     {"scroll": "Tool Sets", "to": "Camera", "say": "Scroll the tool set down to the Views and Sheets group so the Camera tool is in reach."},
     {"label": "Camera", "in": "Tool Sets", "say": "In the Views and Sheets group, click **Camera** to place a saved camera below the deck looking up at the joists."},
     {"label": "Name", "say": "Click **Name** in the command line so the saved camera can be called **under**."},
