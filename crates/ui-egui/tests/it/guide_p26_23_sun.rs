@@ -269,6 +269,53 @@ fn section_23_values_still_typed() -> Result<(), String> {
 }
 
 #[test]
+fn section_23_uses_auto_exposure_keyword() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the section clicks the "Auto" keyword for exposure
+    let has_auto_keyword = steps.iter().any(|s| s.get("keyword").and_then(Value::as_str) == Some("Auto"));
+    assert!(has_auto_keyword, "section 23 does not click Auto exposure keyword");
+    Ok(())
+}
+
+#[test]
+fn section_23_expects_auto_exposure_in_look() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify the expect checks for auto exposure
+    let expects_auto = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("auto")
+    });
+    assert!(expects_auto, "section 23 does not expect auto exposure");
+    Ok(())
+}
+
+#[test]
+fn section_15_painter_ended_before_see() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the see step for wall/w3/left that is NOT a click
+    let see_idx = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").is_none());
+    assert!(see_idx.is_some(), "no non-click see step for wall/w3/left");
+    let see_idx = see_idx.unwrap();
+
+    // Check that the step immediately before the see step is an Enter key press
+    if see_idx > 0 {
+        let prev_step = &steps[see_idx - 1];
+        let is_enter = prev_step.get("key").and_then(Value::as_str) == Some("Enter");
+        assert!(is_enter, "step before see wall/w3/left is not Enter: {:?}", prev_step);
+    } else {
+        return Err("see step is first step".to_owned());
+    }
+
+    Ok(())
+}
+
+#[test]
 fn section_23_uses_auto_exposure() -> Result<(), String> {
     let section = load_section()?;
     let steps = steps_of(&section)?;
