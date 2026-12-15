@@ -183,7 +183,7 @@ mod tests {
             let unique = words.len();
             words.dedup();
             assert_eq!(unique, words.len(), "{}: {:?}", rec.id, rec.keywords);
-            assert!(rec.keywords.iter().all(|k| k == k.trim().to_lowercase()), "{}: {:?}", rec.id, rec.keywords);
+            assert!(rec.keywords.iter().all(|k| *k == k.trim().to_lowercase()), "{}: {:?}", rec.id, rec.keywords);
         }
     }
 

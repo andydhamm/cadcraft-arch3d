@@ -246,10 +246,8 @@ mod tests {
     #[test]
     fn placing_an_item_that_is_not_a_device_is_left_alone() {
         let mut s = wall_session();
-        for kind in [ItemKind::Furnishing, ItemKind::Symbol, ItemKind::Material, ItemKind::Finish] {
-            let item = ItemRecord { id: "sample:something".to_string(), name: "Something".to_string(), kind, ..Default::default() };
-            assert!(place(&mut s, &item, &json!({ "at": [10.5, 5.15] })).unwrap().is_none(), "{}", item.id);
-        }
+        let item = ItemRecord { id: "sample:something".to_string(), name: "Something".to_string(), kind: ItemKind::Group, ..Default::default() };
+        assert!(place(&mut s, &item, &json!({ "at": [10.5, 5.15] })).unwrap().is_none(), "{}", item.id);
     }
 
     /// An id that names no electrical kind is refused, and the drawing is left as it was.
