@@ -1524,6 +1524,23 @@ mod tests {
         assert!(hardware_of(&s).is_none());
     }
 
+    /// The prompt's account of the set is the set the door carries — including one put on through
+    /// the JSON path — and not the parser's defaults.
+    #[test]
+    fn the_hardware_prompt_shows_a_set_the_door_already_carries() {
+        let mut s = with_door();
+        s.execute("opening.edit", &json!({"id": "o0", "hardware": {"function": "privacy", "handle": "knob", "hinges": 4, "finish": "bronze"}}))
+            .expect("a set");
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").expect("start");
+        s.cmdline("Hardware").expect("the hardware stage");
+        let shown = s.current_prompt().expect("the hardware prompt").message;
+        assert!(shown.contains("privacy") && shown.contains("knob"), "{shown}");
+        assert!(shown.contains("4 hinges") && shown.contains("bronze"), "{shown}");
+        assert!(!shown.contains("passage"), "the prompt must not show the defaults: {shown}");
+        assert_eq!(s.doc().expect("doc").arch.openings[0].hardware.as_ref().expect("a set").hinges, 4);
+    }
+
     /// Cancelling at the first hardware stage leaves the door exactly as it was: no set is
     /// invented, and the tool ends.
     #[test]

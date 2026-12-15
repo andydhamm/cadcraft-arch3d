@@ -1259,7 +1259,9 @@ mod tests {
         // finite `[x, y, z]`.
         let bolt: &[Value] = h["deadboltAt"].as_array().map_or(&[], Vec::as_slice);
         assert_eq!(hinges.len(), 5, "the set's hinge count is reported");
-        for p in handle.iter().chain(hinges.iter()).chain(bolt.iter()) {
+        // `handle` and `bolt` are one point each; `hinges` is the list of them.
+        let points: Vec<&Value> = std::iter::once(&h["handleAt"]).chain(hinges.iter()).chain(bolt.iter()).collect();
+        for p in points {
             let xyz = p.as_array().expect("a point is [x, y, z]");
             assert_eq!(xyz.len(), 3, "a point is [x, y, z]");
             assert!(xyz.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "finite point: {p:?}");
@@ -6241,5 +6243,67 @@ mod tests {
         assert!(handle.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "handleAt must be finite: {handle:?}");
         assert!(h["deadboltAt"].is_null(), "a set with no deadbolt reports no deadbolt point: {h}");
         assert_eq!(h["hingesAt"].as_array().expect("hingesAt").len(), 3, "the default set carries three hinges");
+    }
+
+    /// A door whose host wall is made degenerate behind the command's back — coincident ends, or a
+    /// centre line carrying a NaN — must not leak a non-finite hardware point into the report: every
+    /// point `arch.inspect` gives is either `null` or a finite `[x, y, z]`, exactly as
+    /// `normalized_point` promises, and reading it bumps no revision.
+    #[test]
+    fn inspect_hardware_points_stay_finite_for_a_degenerate_host_wall() {
+        for (label, (start, end)) in
+            [("coincident", (Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0))), ("non-finite", (Vec2::new(f64::NAN, 0.0), Vec2::new(5.0, 0.0)))]
+        {
+            let mut s = Session::new();
+            s.execute("wall", &json!({ "points": [[0.0, 0.0], [10.0, 0.0]], "thickness": 0.2 })).expect("wall");
+            s.execute("door", &json!({ "wall": "w0", "offset": 3.0, "hardware": { "hinges": 5, "function": "entry" } })).expect("door");
+            let revision = s.doc().expect("doc").arch_revision;
+            if let Ok(d) = s.doc_mut() {
+                d.arch.walls[0].start = start;
+                d.arch.walls[0].end = end;
+            }
+            let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+            let h = &v["openings"][0]["hardware"];
+            assert!(h.is_object(), "{label}: a door with a set reports it: {h}");
+            let hinges: &[Value] = h["hingesAt"].as_array().map_or(&[], Vec::as_slice);
+            let bolts: &[Value] = h["deadboltAt"].as_array().map_or(&[], Vec::as_slice);
+            let points: Vec<&Value> = std::iter::once(&h["handleAt"]).chain(hinges.iter()).chain(bolts.iter()).collect();
+            assert!(!points.is_empty(), "{label}: the set's points are reported");
+            for p in points {
+                if p.is_null() {
+                    continue;
+                }
+                let xyz = p.as_array();
+                assert!(xyz.is_some(), "{label}: a reported point is [x, y, z]: {p}");
+                let xyz = xyz.unwrap_or(&[]);
+                assert_eq!(xyz.len(), 3, "{label}: a point is [x, y, z]: {p}");
+                assert!(xyz.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "{label}: a finite point: {p}");
+            }
+            assert_eq!(s.doc().expect("doc").arch_revision, revision, "{label}: arch.inspect must not bump the revision");
+        }
+    }
+
+    /// A door at huge plan coordinates reports finite hardware points on its own wall: the layout's
+    /// arithmetic must not overflow, and the handle still sits between the wall's two ends.
+    #[test]
+    fn inspect_hardware_points_stay_finite_at_huge_coordinates() {
+        let base = 1e9_f64;
+        let mut s = Session::new();
+        s.execute("wall", &json!({ "points": [[base, base], [base + 10.0, base]], "thickness": 0.2 })).expect("wall");
+        s.execute("door", &json!({ "wall": "w0", "offset": 3.0, "hardware": { "function": "entry", "handle": "handleset" } })).expect("door");
+        let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        let h = &v["openings"][0]["hardware"];
+        let hinges: &[Value] = h["hingesAt"].as_array().expect("hingesAt must be an array");
+        assert_eq!(hinges.len(), 3, "an entry set carries three hinges");
+        let handle = h["handleAt"].as_array().expect("handleAt must be an array");
+        assert_eq!(handle.len(), 3, "a point is [x, y, z]");
+        for p in hinges.iter().chain(std::iter::once(&h["handleAt"])).chain(std::iter::once(&h["deadboltAt"])) {
+            if p.is_null() {
+                continue;
+            }
+            assert!(p.as_array().is_some_and(|xyz| xyz.iter().all(|c| c.as_f64().is_some_and(f64::is_finite))), "finite point: {p}");
+        }
+        let x = handle[0].as_f64().expect("x must be a number");
+        assert!((base..base + 10.0).contains(&x), "the handle sits on its wall: {x}");
     }
 }

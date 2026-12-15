@@ -320,6 +320,33 @@ mod tests {
         }
     }
 
+    /// Words the parser accepts are trimmed and matched without their case, so the JSON path and the
+    /// keyword path read `" KNOB "`, `"ENTRY"` and `"  BRASS  "` alike; an entry function still
+    /// brings its deadbolt, and a fixed set name keeps the words it spells.
+    #[test]
+    fn hardware_words_are_trimmed_and_matched_without_their_case() {
+        let s = Session::new();
+        let hw = parse_hardware(&s, "door", &json!({ "handle": " KNOB ", "function": "ENTRY", "finish": "  BRASS  " }))
+            .expect("trimmed words parse")
+            .expect("a set");
+        assert_eq!((hw.handle, hw.function, hw.deadbolt, hw.hinges, hw.finish.as_str()), (DoorHandle::Knob, DoorFunction::Entry, true, 3, "brass"));
+        let set = parse_hardware(&s, "door", &json!("hardware:door-entry-handleset")).expect("a set name").expect("a set");
+        assert_eq!((set.handle, set.function, set.deadbolt), (DoorHandle::Handleset, DoorFunction::Entry, true));
+    }
+
+    /// An id that is neither one of the fixed set names nor a record in the library is refused with a
+    /// sentence naming `hardware`: it is never read as "no hardware", because only `null` clears a
+    /// door's set (decision 12: refused, never clamped).
+    #[test]
+    fn an_unknown_item_id_is_refused_and_not_read_as_no_hardware() {
+        let s = Session::new();
+        assert!(parse_hardware(&s, "door", &json!(null)).expect("null is no hardware").is_none());
+        for id in ["hardware:door-entry-dummy", "hardware:door-sliding-lever", "hardware:door-privacy-roman", "my-lever", "door-passage-knob"] {
+            let e = parse_hardware(&s, "door", &json!(id)).expect_err(id);
+            assert!(format!("{e}").contains("hardware"), "{id}: {e}");
+        }
+    }
+
     /// `hardware_json` and the parser agree on every finish: a set written out can be given straight
     /// back to `door` or `opening.edit`, so the JSON a door stores is always parseable (a round trip
     /// the fixed finishes could break once a new one joins the list).
