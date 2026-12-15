@@ -481,7 +481,8 @@ fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
                     }
                 }
             }
-            if is_glass {
+            // A definition with alpha below one (a material spec's transparency) blends too.
+            if is_glass || def.is_some_and(|d| d.base_color[3] < 1.0) {
                 mat["alphaMode"] = json!("BLEND");
             }
             let (ext_map, ext_used) = glb_ext::material_extensions(&cadcraft_arch3d::material_ext::resolve(scene, &m.material));
