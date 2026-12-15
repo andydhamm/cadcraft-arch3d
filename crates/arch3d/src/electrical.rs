@@ -265,7 +265,7 @@ fn build_port_features(
         let gang_idx = i / per_gang;
         let port_idx = i % per_gang;
         let center_u = (gang_idx as f64 - (gangs as f64 - 1.0) / 2.0) * GANG_WIDTH;
-        let pc = base + place.along * center_u + place.normal * depth;
+        let pc = base + place.along * center_u;
         let pz = center_z + (port_idx as f64 - (per_gang as f64 - 1.0) / 2.0) * row_height;
 
         match port {
@@ -802,10 +802,9 @@ mod tests {
         let mesh = &meshes[0];
         assert!(mesh.is_manifold());
 
-        // Plate body (12 faces) + 3 port jacks (each 6 faces) = 30 faces total
-        // Each prism adds 2 caps + 4 sides = 6 faces
+        // Each closed prism contributes six quad faces: the plate plus three jack faces.
         let face_count = mesh.indices.len() / 3 / 2;
-        assert!(face_count >= 12 + 3 * 6, "should have plate + 3 jacks");
+        assert_eq!(face_count, 6 + 3 * 6, "should have plate + 3 jacks");
     }
 
     #[test]
@@ -959,7 +958,7 @@ mod tests {
         let m_decorator = plate_meshes(&decorator, Some(&p_decorator));
         assert_inside_plate(&decorator, &p_decorator);
 
-        assert_eq!(m_decorator[0].indices.len(), 6 * 4 * 3, "plate, insert and two receptacles");
+        assert_eq!(m_decorator[0].indices.len(), 12 * 4 * 3, "plate, insert and two receptacles");
         assert!(m_decorator[0].indices.len() > m_toggle[0].indices.len(), "the decorator insert carries its receptacles");
     }
 
@@ -1092,5 +1091,159 @@ mod tests {
             assert_eq!(a.positions, b.positions, "the same device builds the same vertices");
             assert_eq!(a.indices, b.indices);
         }
+    }
+
+    #[test]
+    fn a_combo_with_more_ports_builds_more_jacks() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+
+        let one = ElectricalDevice {
+            id: ArchId(0),
+            kind: ElectricalKind::Combo,
+            wall: w,
+            side: WallSide::Left,
+            offset: 1.0,
+            height: 0.3,
+            gangs: 1,
+            ports: vec![Port::Data],
+            ..Default::default()
+        };
+        let three = ElectricalDevice {
+            id: ArchId(1),
+            kind: ElectricalKind::Combo,
+            wall: w,
+            side: WallSide::Left,
+            offset: 2.0,
+            height: 0.3,
+            gangs: 1,
+            ports: vec![Port::Data, Port::Phone, Port::Coax],
+            ..Default::default()
+        };
+
+        let p1 = place_device(&model, &one).unwrap();
+        let p3 = place_device(&model, &three).unwrap();
+        let m1 = plate_meshes(&one, Some(&p1));
+        let m3 = plate_meshes(&three, Some(&p3));
+        assert_eq!(m1.len(), 1);
+        assert_eq!(m3.len(), 1);
+        assert!(m3[0].positions.len() > m1[0].positions.len(), "more ports build more jack geometry");
+        assert_inside_plate(&one, &p1);
+        assert_inside_plate(&three, &p3);
+    }
+
+    #[test]
+    fn zero_gangs_uses_the_one_gang_plate() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+
+        let zero = ElectricalDevice {
+            id: ArchId(0),
+            kind: ElectricalKind::Duplex,
+            wall: w,
+            side: WallSide::Left,
+            offset: 1.0,
+            height: 0.3,
+            gangs: 0,
+            ..Default::default()
+        };
+        let one = ElectricalDevice {
+            id: ArchId(1),
+            kind: ElectricalKind::Duplex,
+            wall: w,
+            side: WallSide::Left,
+            offset: 2.0,
+            height: 0.3,
+            gangs: 1,
+            ..Default::default()
+        };
+
+        let p0 = place_device(&model, &zero).unwrap();
+        let p1 = place_device(&model, &one).unwrap();
+        let b0 = plate_box(&zero, &p0, 0.0);
+        let b1 = plate_box(&one, &p1, 0.0);
+        assert!((b0.half[0] - b1.half[0]).abs() < 1e-12, "zero gangs must not widen or narrow the plate");
+        let m0 = plate_meshes(&zero, Some(&p0));
+        let m1 = plate_meshes(&one, Some(&p1));
+        assert_eq!(m0[0].positions, m1[0].positions, "zero gangs builds the same plate as one gang");
+    }
+
+    #[test]
+    fn decorator_and_toggle_meshes_are_deterministic() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+
+        let toggle = ElectricalDevice {
+            id: ArchId(0),
+            kind: ElectricalKind::Duplex,
+            wall: w,
+            side: WallSide::Left,
+            offset: 1.0,
+            height: 0.3,
+            style: cadcraft_doc::arch::PlateStyle::Toggle,
+            ..Default::default()
+        };
+        let decorator = ElectricalDevice {
+            id: ArchId(1),
+            kind: ElectricalKind::Duplex,
+            wall: w,
+            side: WallSide::Left,
+            offset: 2.0,
+            height: 0.3,
+            style: cadcraft_doc::arch::PlateStyle::Decorator,
+            ..Default::default()
+        };
+
+        let pt = place_device(&model, &toggle).unwrap();
+        let pd = place_device(&model, &decorator).unwrap();
+        let first_toggle = plate_meshes(&toggle, Some(&pt));
+        let second_toggle = plate_meshes(&toggle, Some(&pt));
+        let first_decorator = plate_meshes(&decorator, Some(&pd));
+        let second_decorator = plate_meshes(&decorator, Some(&pd));
+
+        assert_eq!(first_toggle[0].positions, second_toggle[0].positions);
+        assert_eq!(first_toggle[0].indices, second_toggle[0].indices);
+        assert_eq!(first_decorator[0].positions, second_decorator[0].positions);
+        assert_eq!(first_decorator[0].indices, second_decorator[0].indices);
+    }
+
+    #[test]
+    fn gfci_decorator_carries_more_parts_than_duplex_decorator() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+
+        let duplex = ElectricalDevice {
+            id: ArchId(0),
+            kind: ElectricalKind::Duplex,
+            wall: w,
+            side: WallSide::Left,
+            offset: 1.0,
+            height: 0.3,
+            style: cadcraft_doc::arch::PlateStyle::Decorator,
+            ..Default::default()
+        };
+        let gfci = ElectricalDevice {
+            id: ArchId(1),
+            kind: ElectricalKind::Gfci,
+            wall: w,
+            side: WallSide::Left,
+            offset: 2.0,
+            height: 0.3,
+            style: cadcraft_doc::arch::PlateStyle::Decorator,
+            ..Default::default()
+        };
+
+        let pd = place_device(&model, &duplex).unwrap();
+        let pg = place_device(&model, &gfci).unwrap();
+        assert_inside_plate(&duplex, &pd);
+        assert_inside_plate(&gfci, &pg);
+
+        let md = plate_meshes(&duplex, Some(&pd));
+        let mg = plate_meshes(&gfci, Some(&pg));
+        assert!(mg[0].indices.len() > md[0].indices.len(), "GFCI adds its two buttons to the decorator outlet");
     }
 }
