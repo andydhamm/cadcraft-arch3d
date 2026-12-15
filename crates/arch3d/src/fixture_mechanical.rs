@@ -394,10 +394,11 @@ mod tests {
 
         // Vertices are stored as f32, so 1e-6 is the tightest honest tolerance.
         let tol = 1e-6;
+        let (min, max) = extents(&m).unwrap();
         // The lid disc is the first solid pushed and its pipe stub starts inside it, so the
         // disc's own bottom is at the elevation and its own top is at elevation + 0.15.
         assert!((min[2] - 0.0).abs() < tol);
-        assert!((max[2] - 0.15).abs() < tol, "the sump's highest point is {:#?}", max[2]);
+        assert!((max[2] - 0.15).abs() < tol, "the sump's highest point is {}", max[2]);
         // A 16-gon lid of the box's size.
         assert!((max[0] - min[0] - w).abs() < 0.002);
         assert!((max[1] - min[1] - w).abs() < 0.002);
@@ -565,6 +566,42 @@ mod tests {
             let tol = 1e-6;
             assert!((min[2] - 0.4).abs() < tol, "sump at height {h} dips below its elevation");
             assert!(max[2] <= 0.4 + 0.15 + tol, "sump at height {h} rises past its lid");
+        }
+    }
+
+    /// The heat pump's fan ring and corner posts stay inside the fixture's box whatever the
+    /// fixture's size, so its bounding box is the box at every size.
+    #[test]
+    fn heat_pump_details_stay_in_its_box() {
+        let model = ArchModel::default();
+        for (w, d, h) in [(0.08, 0.06, 0.3), (0.5, 0.5, 1.0), (2.4, 1.0, 2.2)] {
+            let f = make_fixture(FixtureKind::HeatPump, w, d, h, 0.0);
+            let m = mesh(&model, &f).unwrap_or_else(|| panic!("heat pump {w} x {d} x {h} returned None"));
+            let (min, max) = extents(&m).unwrap();
+            let tol = 0.002;
+            assert!((max[0] - min[0] - w).abs() < tol, "heat pump {w} x {d} x {h}: width");
+            assert!((max[1] - min[1] - d).abs() < tol, "heat pump {w} x {d} x {h}: depth");
+            assert!((max[2] - min[2] - h).abs() < tol, "heat pump {w} x {d} x {h}: height");
+            for v in &m.positions {
+                assert!(v[0].is_finite() && v[1].is_finite() && v[2].is_finite());
+            }
+        }
+    }
+
+    /// The tankless heater's two stubs hang below its elevation but never widen the plan box,
+    /// at any width.
+    #[test]
+    fn tankless_stubs_stay_in_the_plan_box() {
+        let model = ArchModel::default();
+        for (w, d, h) in [(0.08, 0.06, 0.6), (0.5, 0.2, 0.6), (1.4, 0.25, 0.9)] {
+            let f = make_fixture(FixtureKind::WaterHeaterTankless, w, d, h, 1.0);
+            let m = mesh(&model, &f).unwrap_or_else(|| panic!("tankless {w} x {d} x {h} returned None"));
+            let (min, max) = extents(&m).unwrap();
+            let tol = 0.002;
+            assert!((max[0] - min[0] - w).abs() < tol, "tankless {w} x {d} x {h}: width");
+            assert!((max[1] - min[1] - d).abs() < tol, "tankless {w} x {d} x {h}: depth");
+            assert!(min[2] < 1.0, "tankless {w} x {d} x {h}: the stubs do not hang below");
+            assert!(max[2] <= 1.0 + h + tol, "tankless {w} x {d} x {h} rises past its box");
         }
     }
 
