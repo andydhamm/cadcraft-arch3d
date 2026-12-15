@@ -133,6 +133,7 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.panel.properties", "Properties Inspector", &["Window", "Properties Inspector"], Some("Cmd+1")),
     ("ui.panel.layers", "Layers Palette", &["Window", "Layers Palette"], None),
     ("archdetect.review", "Detection Review", &["Architecture", "Detect", "Detection Review"], None),
+    ("material.editor", "Material Editor", &[], None),
     ("ui.toggle.quickcalc", "QuickCalc", &["Window", "QuickCalc"], Some("Cmd+8")),
     ("ui.panel.quickcalc", "QuickCalc", &[], None),
     ("ui.toggle.systemcursor", "Show System Cursor", &["View", "Accessibility", "Show System Cursor"], None),
@@ -233,6 +234,10 @@ fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Res
     if matches!(id, "ui.panel.properties" | "ui.panel.layers") {
         let panel = if id == "ui.panel.properties" { "properties" } else { "layers" };
         return Some(crate::docking::command(app, false, &json!({"operation":"open", "panel":panel})));
+    }
+    // The material editor opens in the Library panel for the named or selected user material, or a new one.
+    if id == "material.editor" {
+        return Some(crate::library_panel::editor_command(app, params));
     }
     // `library` typed or picked without parameters opens the panel; JSON calls get the reply.
     if id == "library" && params.is_null() {

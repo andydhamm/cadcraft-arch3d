@@ -80,6 +80,8 @@ pub struct State {
     plan: bool,
     /// The Edit Item form, open on the selected user item.
     edit: Option<crate::library_edit::EditState>,
+    /// The material editor, open under the results.
+    editor: Option<crate::material_editor::MaterialEditor>,
 }
 
 /// What a click asks for, run once the panel is drawn.
@@ -98,6 +100,51 @@ enum Act {
     DeleteFilter(String),
     Copy(String),
     Edit(String),
+    NewMaterial,
+    EditMaterial(String),
+}
+
+/// An editor on user material `item`, or on a new material for `None`.
+fn editor_for(app: &CadApp, item: Option<&str>) -> Result<crate::material_editor::MaterialEditor, String> {
+    match item {
+        None => Ok(crate::material_editor::MaterialEditor::new_material()),
+        Some(id) => match app.session.library.item(id) {
+            Some(rec) if rec.catalog == "user" && rec.material.is_some() => Ok(crate::material_editor::MaterialEditor::from_item(rec)),
+            Some(_) => Err(crate::tl!("Only a material in the User catalog can be edited").to_owned()),
+            None => Err(crate::tl!("No such item").to_owned()),
+        },
+    }
+}
+
+/// Open the material editor, on user material `item` or, with `None`, on a new material, and open
+/// the Library panel. A refusal names why.
+pub(crate) fn open_editor(app: &mut CadApp, item: Option<&str>) -> Result<Value, String> {
+    let editor = editor_for(app, item)?;
+    app.ui.library.editor = Some(editor);
+    let _ = app.run("ui.dock", json!({"operation": "open", "panel": "library"}));
+    Ok(json!({"item": item}))
+}
+
+/// The `material.editor` command: it opens the editor for `item`, else for the selected item when
+/// that is a user material, else for a new material.
+pub(crate) fn editor_command(app: &mut CadApp, params: &Value) -> Result<Value, String> {
+    let named = params.get("item").and_then(Value::as_str).map(str::to_owned);
+    let selected =
+        app.ui.library.selected.clone().filter(|id| app.session.library.item(id).is_some_and(|r| r.catalog == "user" && r.material.is_some()));
+    open_editor(app, named.as_deref().or(selected.as_deref()))
+}
+
+/// The New Material button at the top of the Materials category and of the User catalog.
+fn new_material_button(st: &State, ui: &mut egui::Ui, act: &mut Option<Act>) {
+    let on = st.chips.iter().any(|(k, v)| k == "category" && (v == "Materials" || v == cadcraft_arch::library::Category::User.name()));
+    if on && st.editor.is_none() {
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            if ui.button(crate::tl!("New Material")).clicked() {
+                *act = Some(Act::NewMaterial);
+            }
+        });
+    }
 }
 
 fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -525,8 +572,13 @@ fn details(app: &mut CadApp, st: &mut State, ui: &mut egui::Ui, act: &mut Option
             if ui.button(crate::tl!("Copy to User Catalog")).clicked() {
                 *act = Some(Act::Copy(id.clone()));
             }
-        } else if st.edit.is_none() && ui.button(crate::tl!("Edit Item")).clicked() {
-            *act = Some(Act::Edit(id.clone()));
+        } else if st.edit.is_none() {
+            if ui.button(crate::tl!("Edit Item")).clicked() {
+                *act = Some(Act::Edit(id.clone()));
+            }
+            if st.editor.is_none() && item.get("material").is_some_and(Value::is_object) && ui.button(crate::tl!("Edit Material")).clicked() {
+                *act = Some(Act::EditMaterial(id.clone()));
+            }
         }
     });
     if st.edit.as_ref().is_some_and(|e| e.item != id) {
@@ -569,6 +621,9 @@ fn details(app: &mut CadApp, st: &mut State, ui: &mut egui::Ui, act: &mut Option
 pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = crate::theme::Tokens::get();
     let mut st = std::mem::take(&mut app.ui.library);
+    // Commands run while the panel is drawn (the Edit Item form's Edit Material button runs
+    // `material.editor`) see the selected item, and the editor they open is taken back below.
+    app.ui.library.selected = st.selected.clone();
     if st.reply.is_none() {
         search(app, &mut st);
     }
@@ -652,7 +707,21 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
         }
     });
     ui.separator();
+    new_material_button(&st, ui, &mut act);
     results(app, &mut st, ui, &mut act, &mut budget);
+    if let Some(mut ed) = st.editor.take() {
+        crate::material_editor::show(ui, app, &mut ed);
+        if let Some(id) = ed.saved.take() {
+            // The new or changed item, selected in the User catalog and not armed.
+            st.chips.retain(|(k, _)| k != "category" && k != "folder");
+            st.chips.push(("category".into(), cadcraft_arch::library::Category::User.name().to_owned()));
+            search(app, &mut st);
+            refresh_detail(app, &mut st, &id);
+        }
+        if ed.open {
+            st.editor = Some(ed);
+        }
+    }
     details(app, &mut st, ui, &mut act);
     if budget < ICONS_PER_FRAME || st.reply.as_ref().is_some_and(|r| !list(r, "items").is_empty() && budget == 0) {
         ui.ctx().request_repaint();
@@ -684,7 +753,16 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
         }
         Some(Act::Back) => step(app, &mut st, "back"),
         Some(Act::Forward) => step(app, &mut st, "forward"),
-        Some(Act::Select(id)) => select(app, &mut st, &id),
+        Some(Act::Select(id)) => match st.editor.as_mut().filter(|e| e.picking) {
+            // From Library: the click gives the editor its texture and arms nothing.
+            Some(ed) => ed.take_texture(app, &id),
+            None => select(app, &mut st, &id),
+        },
+        Some(Act::NewMaterial) => st.editor = Some(crate::material_editor::MaterialEditor::new_material()),
+        Some(Act::EditMaterial(id)) => match editor_for(app, Some(&id)) {
+            Ok(ed) => st.editor = Some(ed),
+            Err(e) => st.note = e,
+        },
         Some(Act::Star(id, on)) => match app.run("library.tag", json!({"item": id, "tag": FAVORITES, "on": on})) {
             Ok(_) => {
                 search_keep(app, &mut st);
@@ -727,6 +805,9 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
             Err(e) => st.note = e,
         },
         None => {}
+    }
+    if let Some(ed) = app.ui.library.editor.take() {
+        st.editor = Some(ed);
     }
     app.ui.library = st;
 }
