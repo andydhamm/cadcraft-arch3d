@@ -408,4 +408,31 @@ mod tests {
         assert_eq!(contours.major.len(), 1);
         assert!((contours.major[0].elevation - 1.0).abs() < 1e-9);
     }
+
+    /// A triangle whose corners carry no finite elevation takes part in no crossing and lifts no
+    /// level: the range comes from the finite corners, and the other triangle still draws its
+    /// lines. A mesh with no finite corner at all draws nothing.
+    #[test]
+    fn contours_ignore_a_triangle_with_non_finite_corners() {
+        let mut mesh = SiteMesh::default();
+        mesh.xy = vec![Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0), Vec2::new(40.0, 30.0), Vec2::new(0.0, 30.0)];
+        mesh.triangles = vec![[0, 1, 2], [0, 2, 3]];
+        mesh.z = vec![[0.0, 2.0, 2.0], [f64::NAN; 3]];
+        let contours = site_contours(&mesh, 0.25, 1.0);
+        assert_eq!(contours.minor.len(), 7, "minor lines: {}", contours.minor.len());
+        assert_eq!(contours.major.len(), 1, "major lines: {}", contours.major.len());
+        for line in contours.minor.iter().chain(contours.major.iter()) {
+            assert!(line.elevation.is_finite(), "elevation {}", line.elevation);
+            for p in &line.points {
+                assert!(p.is_finite(), "non-finite contour point {p:?}");
+            }
+        }
+
+        let mut none = SiteMesh::default();
+        none.xy = mesh.xy.clone();
+        none.triangles = mesh.triangles.clone();
+        none.z = vec![[f64::NAN; 3], [f64::NAN; 3]];
+        let empty = site_contours(&none, 0.25, 1.0);
+        assert!(empty.minor.is_empty() && empty.major.is_empty(), "no finite corner draws no contour");
+    }
 }

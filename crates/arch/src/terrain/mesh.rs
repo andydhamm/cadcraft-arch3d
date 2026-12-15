@@ -1178,4 +1178,41 @@ mod tests {
         let mesh = site_mesh(&surf).unwrap();
         assert_closed(&mesh, &boundary, "side split pad");
     }
+
+    /// `lowest` reads the finite corner elevations only, so one non-finite corner neither hides the
+    /// step nor makes the whole mesh answer `None`.
+    #[test]
+    fn site_mesh_lowest_skips_non_finite_corners() {
+        let mut mesh = SiteMesh::default();
+        mesh.xy = vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(0.0, 10.0)];
+        mesh.triangles = vec![[0, 1, 2]];
+        mesh.z = vec![[1.5, f64::NAN, -2.5]];
+        assert!((mesh.lowest().unwrap_or(f64::NAN) + 2.5).abs() < 1e-9, "{:?}", mesh.lowest());
+        mesh.z = vec![[f64::NAN; 3]];
+        assert!(mesh.lowest().is_none(), "a mesh with no finite corner has no lowest");
+    }
+
+    /// The slope rings are points only and every one of them is paid for from one budget shared by
+    /// all pads, so a spent budget yields nothing and a small one is never overrun.
+    #[test]
+    fn pad_slope_points_stay_within_their_budget() {
+        let boundary = vec![Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0), Vec2::new(40.0, 30.0), Vec2::new(0.0, 30.0)];
+        let points = vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(40.0, 0.0, 2.0), Vec3::new(40.0, 30.0, 2.0), Vec3::new(0.0, 30.0, 0.0)];
+        let surf = SiteSurface::new(&make_house_site(boundary, points)).unwrap();
+        let pads = surf.pads();
+        assert!(!pads.is_empty(), "the house site has a pad");
+        let region = &pads[0];
+
+        let mut spent = 0;
+        assert!(pad_slope_points(&surf, region, &mut spent).is_empty(), "a spent budget yields no points");
+        assert_eq!(spent, 0, "a spent budget spends nothing");
+
+        let mut small = 3;
+        assert!(pad_slope_points(&surf, region, &mut small).len() <= 3, "the budget is never overrun");
+
+        let mut plenty = 1_000;
+        let pts = pad_slope_points(&surf, region, &mut plenty);
+        assert!(!pts.is_empty(), "a sloped site with a pad has slope points");
+        assert!(pts.iter().all(|p| p.is_finite()), "every slope point is finite");
+    }
 }

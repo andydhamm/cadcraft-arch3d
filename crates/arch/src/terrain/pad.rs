@@ -957,4 +957,44 @@ mod tests {
         let (min_x, max_x) = apron.ring.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.x), hi.max(p.x)));
         assert!((max_x - min_x - 13.2).abs() < 1e-9, "apron width {}", max_x - min_x);
     }
+
+    /// A non-finite floor structure cannot be subtracted, so the pad falls back to the level's own
+    /// elevation instead of poisoning the region (and, through the mesh, the site's contours).
+    #[test]
+    fn a_first_floor_with_a_non_finite_structure_is_cut_at_its_own_elevation() {
+        let mut model = make_house_model();
+        model.levels[1].structure = f64::NAN;
+        let regions = pad_regions(&model);
+        assert_eq!(regions.len(), 2, "{regions:?}");
+        assert_eq!((regions[0].kind, regions[0].elevation, regions[0].margin), (PadKind::Cut, 0.0, 0.0));
+        // Inside the footprint the ground is left where it is, and outside it is untouched.
+        assert!(grade(&regions, 20.0, 15.0, 0.4).abs() < 1e-9, "inside");
+        assert!(grade(&regions, 20.0, 1.0, 0.4).abs() < 1e-9, "outside");
+    }
+
+    /// One non-finite ground elevation means the site is not flat ground, so the first floor keeps
+    /// its raised pad with its margin rather than the straight cut.
+    #[test]
+    fn non_finite_ground_points_are_not_flat_ground() {
+        let mut model = make_house_model();
+        model.terrain.as_mut().unwrap().points = vec![cadcraft_geom::Vec3::new(0.0, 0.0, f64::NAN)];
+        let regions = pad_regions(&model);
+        assert_eq!(regions[0].kind, PadKind::Pad, "{regions:?}");
+        assert!((regions[0].elevation + 0.3).abs() < 1e-9, "{}", regions[0].elevation);
+        assert_eq!(regions[0].margin, Terrain::default().pad_margin);
+    }
+
+    /// An empty ring is skipped and a two-point ring has no inside, only a distance: the 1:2 slope
+    /// still runs from it, and nothing panics on a saved drawing that holds either.
+    #[test]
+    fn apply_pads_survives_empty_and_degenerate_rings() {
+        let empty = PadRegion { kind: PadKind::Pad, ring: Vec::new(), elevation: -0.3, margin: 0.3 };
+        let z = apply_pads(&[empty], Vec2::new(20.0, 15.0), Vec2::new(20.0, 15.0), 0.5);
+        assert!((z - 0.5).abs() < 1e-9, "an empty ring changes nothing, got {z}");
+
+        let line = PadRegion { kind: PadKind::Pad, ring: vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0)], elevation: -0.3, margin: 0.0 };
+        // 0.5 m from the segment: z = min(0.4, -0.3 + 0.5 * 0.5).
+        let z = apply_pads(&[line], Vec2::new(1.0, 0.5), Vec2::new(1.0, 0.5), 0.4);
+        assert!((z + 0.05).abs() < 1e-9, "degenerate ring slope, got {z}");
+    }
 }
