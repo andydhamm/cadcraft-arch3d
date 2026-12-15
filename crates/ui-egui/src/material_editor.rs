@@ -736,7 +736,7 @@ mod tests {
         let spec = json!({
             "name": "Textured",
             "class": "tile",
-            "colour": "#ffffff",
+            "colour": [255, 255, 255],
             "texture": "some-texture-id",
             "size": [1.0, 1.0],
             "roughness": 0.5,
@@ -756,5 +756,66 @@ mod tests {
         click(&mut h, "None");
         let (_, ed) = h.state();
         assert_eq!(ed.texture, TextureSource::Kept("some-texture-id".into()), "texture cannot change for saved material");
+    }
+
+    #[test]
+    fn empty_name_refuses_save() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        // Name is empty by default
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+        assert!(ed.open, "editor stays open on refusal");
+        assert!(!ed.note.is_empty(), "note shows error for empty name");
+    }
+
+    #[test]
+    fn invalid_hex_colour_refuses_save() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        type_into(&mut h, "Name", "Bad Hex");
+        h.state_mut().1.hex = "not-a-hex".into();
+        h.run_steps(2);
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+        assert!(ed.open, "editor stays open on refusal");
+        assert!(ed.note.contains("colour"), "note mentions colour: {}", ed.note);
+    }
+
+    #[test]
+    fn texture_source_library_sets_texture() {
+        let mut app = user_app();
+        // Add a material item to the library to pick from
+        let spec = json!({
+            "name": "Source Mat",
+            "class": "tile",
+            "colour": [100, 100, 100],
+            "size": [1.0, 1.0],
+            "roughness": 0.5,
+            "metalness": 0.0,
+            "transparency": 0.0
+        });
+        let rec = copied(&mut app, "source-mat", "material", "material", spec);
+        let id = rec.id.clone();
+
+        let mut ed = MaterialEditor::new_material();
+        ed.picking = true;
+        ed.take_texture(&mut app, &id);
+
+        assert!(!ed.picking, "picking stops");
+        assert_eq!(ed.texture, TextureSource::Library(id), "texture is set to library item");
+        assert!(ed.note.is_empty(), "no error");
+    }
+
+    #[test]
+    fn tile_pattern_toggle_resets_class_to_tile_if_other() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        // Default class is likely "other" or similar, let's ensure it's not tile first
+        // The default spec class is "other" usually.
+        h.state_mut().1.class = "other".to_owned();
+        h.run_steps(2);
+
+        click(&mut h, "Use tile pattern");
+        let (_, ed) = h.state();
+        assert!(ed.use_pattern, "pattern enabled");
+        assert_eq!(ed.class, "tile", "class switched to tile");
     }
 }
