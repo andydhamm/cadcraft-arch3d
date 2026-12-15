@@ -115,7 +115,7 @@ mod tests {
     }
 
     /// A user copy of a device with the given gang count.
-    fn device_copy(s: &Session, id: &str, gangs: usize) -> ItemRecord {
+    fn device_copy(s: &Session, id: &str, gangs: u8) -> ItemRecord {
         let mut copy = s.library.item("device:single-pole").unwrap().clone();
         copy.id = id.to_string();
         copy.catalog = "user".to_string();
@@ -127,12 +127,12 @@ mod tests {
 
     /// Whether every vertex of `mesh` is finite.
     fn finite(mesh: &Mesh) -> bool {
-        mesh.positions.iter().all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())
+        mesh.positions.iter().all(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite())
     }
 
     /// A number that changes with what a preview drew.
     fn picture_of(p: &Preview) -> f64 {
-        p.meshes.iter().map(|m| m.positions.iter().map(|v| v.x + v.y + v.z).sum::<f64>()).sum()
+        p.meshes.iter().map(|m| m.positions.iter().map(|v| v[0] as f64 + v[1] as f64 + v[2] as f64).sum::<f64>()).sum()
     }
 
     #[test]
@@ -169,15 +169,16 @@ mod tests {
         let huge = device_copy(&s, "user:huge-gangs", 100);
         let one = device_copy(&s, "user:one-gang", 1);
         let built = |s: &mut Session, r: &ItemRecord| {
-            let p = super::preview(s, r).unwrap().unwrap_or_else(|| panic!("{} drew no plate", r.id));
+            let p = super::preview(&mut s.library, r).unwrap().unwrap_or_else(|| panic!("{} drew no plate", r.id));
             assert!(!p.meshes.is_empty(), "{}", r.id);
             assert!(p.meshes.iter().all(finite), "{}: a vertex is not finite", r.id);
             p
         };
         let (a, b, c) = (built(&mut s, &zero), built(&mut s, &huge), built(&mut s, &one));
-        assert_ne!(picture_of(&a), picture_of(&c), "0 gangs must not draw the one-gang plate");
-        assert_ne!(picture_of(&b), picture_of(&c), "100 gangs must not draw the one-gang plate");
-        assert_ne!(picture_of(&a), picture_of(&b), "the gang count must reach the picture");
+        // 0 gangs is bounded up to one gang, so it draws the one-gang plate; 100 down to four.
+        assert_ne!(picture_of(&a), picture_of(&b), "0 gangs (one plate) must not draw the four-gang plate");
+        assert_ne!(picture_of(&b), picture_of(&c), "100 gangs (four plates) must not draw the one-gang plate");
+        assert_ne!(picture_of(&a), picture_of(&b), "the bounded gang count must reach the picture");
     }
 
     #[test]
@@ -203,8 +204,8 @@ mod tests {
             assert!(!p.meshes.is_empty(), "{id}");
             assert!(p.meshes.iter().all(finite), "{id}: a vertex is not finite");
             for m in &p.meshes {
-                assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()), "{id}: {} indexes past its vertices", m.name);
-                assert!(!m.positions.is_empty(), "{id}: {} is empty", m.name);
+                assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()), "{id}: {} indexes past its vertices", m.material);
+                assert!(!m.positions.is_empty(), "{id}: {} is empty", m.material);
             }
         }
     }
@@ -271,6 +272,52 @@ mod tests {
             let item = s.library.item(&id).cloned().unwrap();
             let preview = super::preview(&mut s.library, &item).unwrap().expect(&format!("preview for {id}"));
             assert!(!preview.meshes.is_empty(), "{id}");
+        }
+    }
+
+    /// The same device record must draw the same picture every time: an icon that moved between
+    /// two calls would make the library grid unreliable.
+    #[test]
+    fn device_preview_is_the_same_picture_every_time() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        let item = s.library.item("device:single-pole").unwrap().clone();
+        let a = super::preview(&mut s.library, &item).unwrap().expect("a device draws a plate");
+        let b = super::preview(&mut s.library, &item).unwrap().expect("a device draws a plate");
+        assert_eq!(a.meshes.len(), b.meshes.len(), "the mesh count changed between two calls");
+        assert_eq!(picture_of(&a), picture_of(&b), "the same item must draw the same picture twice");
+    }
+
+    /// A user copy with a gang count inside the bounds draws a finite, non-empty plate.
+    #[test]
+    fn device_copy_with_three_gangs_draws_a_finite_plate() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        let copy = device_copy(&s, "user:three-gangs", 3);
+        let p = super::preview(&mut s.library, &copy).unwrap().unwrap_or_else(|| panic!("{} drew no plate", copy.id));
+        assert!(!p.meshes.is_empty(), "{}", copy.id);
+        assert!(p.meshes.iter().all(finite), "{}: a vertex is not finite", copy.id);
+        let again = device_copy(&s, "user:three-gangs", 3);
+        let q = super::preview(&mut s.library, &again).unwrap().expect("a copy draws a plate");
+        assert_eq!(picture_of(&p), picture_of(&q), "the same copy must draw the same picture");
+    }
+
+    /// Every mesh a hardware preview draws carries one opaque, finite material of its own.
+    #[test]
+    fn hardware_preview_materials_are_one_per_part() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        let ids: Vec<String> = s.library.items().iter().filter(|r| r.kind == ItemKind::Hardware).map(|r| r.id.clone()).collect();
+        assert!(!ids.is_empty(), "the built-in set should hold hardware");
+        for id in ids {
+            let item = s.library.item(&id).unwrap().clone();
+            let p = super::preview(&mut s.library, &item).unwrap().unwrap_or_else(|| panic!("{id} drew no mesh"));
+            assert_eq!(p.materials.len(), p.meshes.len(), "{id}: a part has no material of its own");
+            for (key, mat) in &p.materials {
+                assert!(key.starts_with("preview:"), "{id}: {key} is not a preview material");
+                assert_eq!(mat.base_color[3], 1.0, "{id}: {key} is not opaque");
+                assert!(mat.base_color.iter().all(|c| c.is_finite()), "{id}: {key} is not finite");
+            }
         }
     }
 
