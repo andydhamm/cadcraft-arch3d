@@ -48,6 +48,7 @@
     {"run": "arch.inspect", "params": {"surfaces": true}},
     {"expect": {"at": "/reply/surfaces/6/surface", "equals": "wall/w3/left"}},
     {"expect": {"at": "/reply/surfaces/6/material", "equals": "item:material-oak"}},
+    {"key": "Enter", "say": "Press **Enter** to ensure the painter is closed."},
     {"shot": "wall-inside-painted", "caption": "The inside of the west wall carries the oak, painted from the 3D view."},
     {"scroll": "Tool Sets", "to": "Room Moldings", "say": "Scroll the tool set to the Rooms and Levels group."},
     {"label": "Room Moldings", "in": "Tool Sets", "say": "In the Rooms and Levels group, click **Room Moldings**."},

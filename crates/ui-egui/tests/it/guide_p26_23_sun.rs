@@ -1038,3 +1038,59 @@ fn section_23_sun_angle_dusk_is_saved() -> Result<(), String> {
 
     Ok(())
 }
+
+#[test]
+fn section_23_site_location_typed() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the site location is typed as 51.05,-114.07
+    let typed_values: Vec<String> = steps.iter().filter_map(|s| field(s, "text")).collect();
+    assert!(typed_values.iter().any(|t| t.trim() == "51.05,-114.07"), "site location 51.05,-114.07 not typed");
+    Ok(())
+}
+
+#[test]
+fn section_23_auto_exposure_selected() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the Auto keyword is clicked for exposure
+    let has_auto_keyword = steps.iter().any(|s| s.get("keyword").and_then(Value::as_str) == Some("Auto"));
+    assert!(has_auto_keyword, "Auto keyword not clicked for exposure");
+
+    // Verify that the look expects auto exposure
+    let expects_auto = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("auto")
+    });
+    assert!(expects_auto, "expect does not check for auto exposure");
+    Ok(())
+}
+
+#[test]
+fn section_23_look_shot_follows_see() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Find the shot "look"
+    let shot_idx = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("look"));
+    assert!(shot_idx.is_some(), "no shot look");
+    let shot_idx = shot_idx.unwrap();
+
+    // Find the see step before it
+    let mut found_see = false;
+    for j in (0..shot_idx).rev() {
+        let s = &steps[j];
+        if s.get("see").is_some() {
+            found_see = true;
+            break;
+        }
+        // Stop if we hit a step that likely resets the view or starts a new command context
+        if s.get("run").is_some() && s.get("run").and_then(Value::as_str) != Some("arch.inspect") {
+            break;
+        }
+    }
+    assert!(found_see, "shot look has no see step before it");
+    Ok(())
+}
