@@ -59,12 +59,16 @@ fn from_item(s: &Session, cmd: &str, id: &str) -> Result<DoorHardware> {
 
 /// A finish word as the parser stores it: one of [`HARDWARE_FINISHES`], without its case. Anything
 /// else is refused with a sentence naming the field (decision 12: refused, never clamped).
+/// A finish word as the parser stores it: one of [`HARDWARE_FINISHES`], without its case. Anything
+/// else is refused with a sentence naming the field and listing the accepted words (decision 12:
+/// refused, never clamped).
 fn finish_key(cmd: &str, word: &str) -> Result<String, EngineError> {
     let lower = word.trim().to_ascii_lowercase();
     if HARDWARE_FINISHES.iter().any(|(n, _)| *n == lower) {
         Ok(lower)
     } else {
-        Err(bad(cmd, format!("`hardware.finish` must be one of {}; got `{word}`", HARDWARE_FINISHES.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")))
+        let names = HARDWARE_FINISHES.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ");
+        Err(bad(cmd, format!("`hardware.finish` must be one of {names}; got `{word}`")))
     }
 }
 
@@ -294,6 +298,41 @@ mod tests {
             let e = from_object("hardware", &obj(bad.clone())).expect_err(&format!("{bad}"));
             assert!(format!("{e}").contains("finish"), "{bad}: {e}");
         }
+    }
+
+    /// A refusal of the finish lists every accepted word, so the reader can see what to type.
+    #[test]
+    fn hardware_finish_refusal_lists_every_finish() {
+        let e = from_object("hardware", &obj(json!({"finish": "gold"}))).expect_err("gold");
+        let text = format!("{e}");
+        assert!(text.contains("finish"), "{text}");
+        for (name, _) in HARDWARE_FINISHES.iter() {
+            assert!(text.contains(name), "{text} must list {name}");
+        }
+    }
+
+    /// A hinge count outside the range is refused with a sentence naming both the field and the
+    /// count that was given (never clamped into the range).
+    #[test]
+    fn hardware_hinges_refusal_names_the_offending_count() {
+        for n in [1u64, 6, 40] {
+            let e = from_object("hardware", &obj(json!({"hinges": n}))).expect_err(&format!("{n}"));
+            let text = format!("{e}");
+            assert!(text.contains("hinges"), "{text}");
+            assert!(text.contains(&n.to_string()), "{text} must name {n}");
+        }
+    }
+
+    /// A finish is trimmed before it is matched, so surrounding spaces and case never matter; a
+    /// word that is only whitespace is refused rather than stored as an empty finish.
+    #[test]
+    fn hardware_finish_is_trimmed_before_it_is_matched() {
+        for raw in ["  brass  ", "\tBRASS\n", " Bronze "] {
+            let hw = from_object("hardware", &obj(json!({"finish": raw}))).expect(raw);
+            assert_eq!(hw.finish, raw.trim().to_ascii_lowercase(), "{raw}");
+        }
+        let e = from_object("hardware", &obj(json!({"finish": "   "}))).expect_err("blank");
+        assert!(format!("{e}").contains("finish"), "{e}");
     }
 
     /// Wrong types, an unknown field, an unknown word and a value `DoorHardware::validate` refuses
