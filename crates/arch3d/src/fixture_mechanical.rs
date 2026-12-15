@@ -337,8 +337,8 @@ mod tests {
         let mut max = [f64::MIN; 3];
         for v in &m.positions {
             for a in 0..3 {
-                min[a] = min[a].min(v[a]);
-                max[a] = max[a].max(v[a]);
+                min[a] = min[a].min(v[a] as f64);
+                max[a] = max[a].max(v[a] as f64);
             }
         }
         (min, max)
