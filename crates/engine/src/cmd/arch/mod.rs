@@ -53,6 +53,7 @@ pub mod lightfixture;
 pub mod lightset;
 pub mod look;
 pub mod material;
+mod materials_inspect;
 pub mod moldingline;
 pub mod niche;
 pub mod opening;

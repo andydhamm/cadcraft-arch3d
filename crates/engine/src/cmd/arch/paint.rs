@@ -13,7 +13,9 @@ use cadcraft_arch::library::{ItemKind, ItemRecord};
 use cadcraft_arch::paint::{Scope, effective_material, finish_fits, select, select_objects, surfaces};
 use cadcraft_arch::room::{room_at, wall_on_level};
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{ArchId, CabinetPart, Finish, FrontStyle, ImageRgba, MaterialRef, Paint, Side, Surface, SymbolMesh, furnishing_label};
+use cadcraft_doc::arch::{
+    ArchId, CabinetPart, Finish, FrontStyle, ImageRgba, MaterialRef, MaterialSpec, Paint, Side, Surface, SymbolMesh, furnishing_label,
+};
 use serde_json::{Map, Value, json};
 
 use crate::cmd::{CommandSpec, bad};
@@ -99,6 +101,8 @@ struct Resolved {
     mean: [u8; 3],
     image: Option<(String, ImageRgba)>,
     normal: Option<(String, ImageRgba)>,
+    /// The library item's material spec, copied into the drawing with the paint.
+    spec: Option<(String, MaterialSpec)>,
 }
 
 fn finish_mean(f: Finish) -> [u8; 3] {
@@ -109,18 +113,26 @@ fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
     const CMD: &str = "paint.material";
     let m = MaterialRef::parse(raw).ok_or_else(|| bad(CMD, format!("`{}` is not a material", clip(raw))))?;
     match m {
-        MaterialRef::Finish(f) => Ok(Resolved { material: m, mean: finish_mean(f), image: None, normal: None }),
-        MaterialRef::Colour(c) => Ok(Resolved { material: m, mean: c, image: None, normal: None }),
+        MaterialRef::Finish(f) => Ok(Resolved { material: m, mean: finish_mean(f), image: None, normal: None, spec: None }),
+        MaterialRef::Colour(c) => Ok(Resolved { material: m, mean: c, image: None, normal: None, spec: None }),
         MaterialRef::Item(id) => {
             s.library.sync_io();
-            let rec = s.library.item(&id).cloned().ok_or_else(|| bad(CMD, format!("no library item `{}`", clip(&id))))?;
+            // A library item id first, then a class word's default material.
+            let (id, rec) = match s.library.item(&id).cloned() {
+                Some(rec) => (id, rec),
+                None => {
+                    let by_class =
+                        cadcraft_arch::material_library::class_default(&id).and_then(|cid| s.library.item(&cid).cloned().map(|rec| (cid, rec)));
+                    by_class.ok_or_else(|| bad(CMD, format!("no library item `{}`", clip(&id))))?
+                }
+            };
             match rec.kind {
                 ItemKind::Finish => {
                     let f = id
                         .strip_prefix("finish:")
                         .and_then(Finish::parse)
                         .ok_or_else(|| bad(CMD, format!("`{}` is not a finish this build knows", clip(&id))))?;
-                    Ok(Resolved { material: MaterialRef::Finish(f), mean: finish_mean(f), image: None, normal: None })
+                    Ok(Resolved { material: MaterialRef::Finish(f), mean: finish_mean(f), image: None, normal: None, spec: None })
                 }
                 ItemKind::Material => {
                     let img = s.library.image(&id).map_err(|e| bad(CMD, e))?;
@@ -135,7 +147,8 @@ fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
                         }
                         None => None,
                     };
-                    Ok(Resolved { material: MaterialRef::Item(id.clone()), mean: img.mean_srgb(), image: Some((id, img)), normal })
+                    let spec = s.library.material_spec(&id).map(|sp| (id.clone(), sp));
+                    Ok(Resolved { material: MaterialRef::Item(id.clone()), mean: img.mean_srgb(), image: Some((id, img)), normal, spec })
                 }
                 _ => Err(bad(CMD, format!("`{}` is not a material", clip(&id)))),
             }
@@ -161,6 +174,7 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
     {
         return Err(bad(CMD, format!("{} does not fit {}", f.name(), sf.key())));
     }
+    let material_key = res.material.key();
     let d = s.doc_mut()?;
     let mut uses_image = false;
     for sf in &chosen {
@@ -180,6 +194,13 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     if uses_image {
+        if let Some((id, spec)) = res.spec {
+            // The texture key the spec names holds the same image the item loaded.
+            if let (Some(key), Some((_, img))) = (&spec.texture, &res.image) {
+                d.arch.images.insert(key.clone(), img.clone());
+            }
+            d.arch.materials.insert(id, spec);
+        }
         if let Some((id, img)) = res.image {
             d.arch.images.insert(id, img);
         }
@@ -191,7 +212,7 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
     let mut painted: Vec<String> = chosen.iter().map(Surface::key).collect();
     painted.sort();
     painted.dedup();
-    Ok(json!({ "painted": painted }))
+    Ok(json!({ "painted": painted, "material": material_key }))
 }
 
 // ---- paint.object ----
@@ -1379,5 +1400,78 @@ mod tests {
         }
         hostile.plan_level = Some(u32::MAX);
         assert_eq!(plan_target(&hostile, Vec2::ZERO), None);
+    }
+
+    #[test]
+    fn painting_with_a_library_material_stores_its_spec() {
+        let dir = TempDir::new("paint-spec");
+        let mut s = setup(&dir);
+        let id = "material:glass-clear";
+        let want = s.library.material_spec(id).unwrap();
+        let r = paint(&mut s, id, "wall/w0/right", "component");
+        assert_eq!(r["material"], format!("item:{id}"));
+        let m = &s.doc().unwrap().arch;
+        assert_eq!(m.materials.get(id), Some(&want));
+        assert_eq!(material(&s, "wall/w0/right"), Some(MaterialRef::Item(id.into())));
+        // Blending stores no spec.
+        run(&mut s, "paint.material", json!({"material": "material:metal-brass", "target": "wall/w1/right", "scope": "component", "mode": "blend"}));
+        assert!(!s.doc().unwrap().arch.materials.contains_key("material:metal-brass"));
+    }
+
+    #[test]
+    fn class_words_paint_with_the_first_material_of_the_class() {
+        let dir = TempDir::new("paint-class");
+        let mut s = setup(&dir);
+        for (word, id) in [("glass", "material:glass-clear"), ("stone", "material:stone-granite"), ("metal", "material:metal-stainless")] {
+            let r = paint(&mut s, word, "wall/w0/right", "component");
+            assert_eq!(r["material"], format!("item:{id}"), "{word}");
+            assert_eq!(material(&s, "wall/w0/right"), Some(MaterialRef::Item(id.into())));
+            assert!(s.doc().unwrap().arch.materials.contains_key(id), "{word}");
+        }
+        assert!(s.execute("paint.material", &json!({"material": "unobtainium", "target": "wall/w0/right", "scope": "component"})).is_err());
+    }
+
+    #[test]
+    fn every_painter_keyword_resolves() {
+        let dir = TempDir::new("paint-keywords");
+        let mut s = setup(&dir);
+        let targets = ["wall/w0/right", "room/r0/floor", "room/r0/ceiling", "cabinet/cb0/carcass"];
+        let prompt = PaintMaterialTool::default().prompt(&s);
+        for word in prompt.keywords.iter().map(|k| k.to_string()) {
+            let ok = targets.iter().any(|t| s.execute("paint.material", &json!({"material": word, "target": t, "scope": "component"})).is_ok());
+            assert!(ok, "{word} resolves nowhere");
+        }
+        assert!(!prompt.keywords.is_empty());
+    }
+
+    #[test]
+    fn undo_removes_the_paint_and_the_spec() {
+        let dir = TempDir::new("paint-spec-undo");
+        let mut s = setup(&dir);
+        let before = s.doc().unwrap().arch.clone();
+        let depth = undo_depth(&s);
+        paint(&mut s, "material:metal-brass", "wall/w0/right", "component");
+        assert_eq!(undo_depth(&s), depth + 1);
+        assert!(!s.doc().unwrap().arch.materials.is_empty());
+        run(&mut s, "undo", json!({}));
+        assert_eq!(s.doc().unwrap().arch, before);
+        assert!(s.doc().unwrap().arch.materials.is_empty());
+    }
+
+    #[test]
+    fn inspect_materials_lists_specs_in_id_order() {
+        let dir = TempDir::new("paint-inspect-materials");
+        let mut s = setup(&dir);
+        assert!(run(&mut s, "arch.inspect", json!({})).get("materials").is_none());
+        paint(&mut s, "material:metal-brass", "wall/w0/right", "component");
+        paint(&mut s, "material:glass-clear", "wall/w1/right", "component");
+        assert!(run(&mut s, "arch.inspect", json!({"materials": false})).get("materials").is_none());
+        let r = run(&mut s, "arch.inspect", json!({"materials": true}));
+        let rows = r["materials"].as_array().unwrap();
+        let ids: Vec<&str> = rows.iter().map(|m| m["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["material:glass-clear", "material:metal-brass"]);
+        assert_eq!(rows[0]["class"], "glass");
+        assert!(rows[1]["colour"].as_str().is_some_and(|c| c.starts_with('#') && c.len() == 7));
+        assert!(rows[0]["texture"].is_null() && rows[0]["pattern"].is_null());
     }
 }
