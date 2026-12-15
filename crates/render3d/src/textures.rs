@@ -957,6 +957,26 @@ mod tests {
         assert_eq!(normal_array_data(&scene, &NormalLayers::of(&scene)).len(), per_layer * (LAYERS as usize + 2));
     }
 
+    /// An invalid image before a valid normal map does not take a layer, so the valid map keeps the
+    /// layer after the finishes.
+    #[test]
+    fn invalid_images_do_not_move_later_normal_layers() {
+        let mut valid = ImageRgba::default();
+        valid.width = 1;
+        valid.height = 1;
+        valid.rgba = FLAT_NORMAL.to_vec();
+        let mut invalid = ImageRgba::default();
+        invalid.width = 2;
+        invalid.height = 2;
+        let mut scene = Scene3d::default();
+        scene.textures.insert("a:normal".to_string(), invalid);
+        scene.textures.insert("b:normal".to_string(), valid.clone());
+        scene.textures.insert("c:normal".to_string(), valid);
+        assert_eq!(NormalLayers::of(&scene).keys(), ["b:normal", "c:normal"]);
+        assert_eq!(normal_layer_of_key(&scene, "b:normal"), Some(LAYERS));
+        assert_eq!(normal_layer_of_key(&scene, "c:normal"), Some(LAYERS + 1));
+    }
+
     #[test]
     fn normal_layer_of_key_answers_only_valid_normal_keys() {
         let mut image = ImageRgba::default();

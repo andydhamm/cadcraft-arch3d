@@ -682,11 +682,31 @@ mod tests {
         for name in ["empty", "missing", "no-colon"] {
             assert_eq!(filled(name), (0, 0.0), "{name} names no map");
         }
-        // A key the scene holds takes the layer after the finishes'.
+        // A key the scene holds takes the shader's layer after the finishes': the array layer plus
+        // one, as `fill_normal_map` documents.
         scene.materials.insert("own".to_string(), MaterialDef { normal_texture: Some("own:normal".to_string()), ..Default::default() });
         let mut p = base;
         fill_normal_map(&mut p, &physical, &scene, "own");
-        assert_eq!(p.normal_layer, crate::textures::LAYERS);
+        assert_eq!(p.normal_layer, crate::textures::LAYERS + 1);
+    }
+
+    /// Every built-in finish with relief writes its own normal-array layer in a physical frame; the
+    /// ones without relief draw flat.
+    #[test]
+    fn every_finish_with_relief_writes_its_shader_layer() {
+        use cadcraft_doc::arch::Finish;
+        let physical = FrameLook { tone_map: 1, ..Default::default() };
+        let scene = Scene3d::default();
+        let base = PbrUniform::new(&Light::DEFAULT, 1.0, &Draw::default(), STYLE_SHADED, [0.0; 3]);
+        for (i, finish) in Finish::ALL.iter().enumerate() {
+            let mut p = base;
+            fill_draw(&mut p, &physical, &scene, &format!("wall-{}", finish.name()));
+            if crate::textures::has_relief(*finish) {
+                assert_eq!((p.normal_layer, p.normal_strength), (i as u32 + 2, 1.0), "{}", finish.name());
+            } else {
+                assert_eq!((p.normal_layer, p.normal_strength), (0, 0.0), "{}", finish.name());
+            }
+        }
     }
 
     #[test]
