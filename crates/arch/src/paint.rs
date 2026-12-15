@@ -93,11 +93,8 @@ pub(crate) fn wall_side_room(model: &ArchModel, wall: &cadcraft_doc::Wall, side:
 }
 
 /// The room on the device's level containing the electrical device, if any.
-pub fn device_room(model: &ArchModel, e: &cadcraft_doc::Electrical) -> Option<ArchId> {
-    if !e.position.is_finite() {
-        return None;
-    }
-    room_at(model, e.level, e.position)
+pub fn device_room(model: &ArchModel, e: &cadcraft_doc::arch::ElectricalDevice) -> Option<ArchId> {
+    crate::electrical::device_room(model, e)
 }
 
 /// The material a surface has before any paint.

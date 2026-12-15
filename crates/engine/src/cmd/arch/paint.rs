@@ -647,7 +647,7 @@ fn plan_target(model: &ArchModel, pt: Vec2) -> Option<Surface> {
     }
     let shown = model.plan_level;
     // A device answers a plan click within 0.12 m of its plan point, before walls.
-    if let Some(e) = model.electrical.iter().filter(|e| e.level == shown.unwrap_or(e.level)).filter(|e| (pt - e.position).len() <= 0.12).next() {
+    if let Some(e) = model.electrical.iter().filter(|e| e.level == shown.unwrap_or(e.level)).find(|e| cadcraft_arch::electrical::place_device(model, e).is_ok_and(|p| (pt - p.at).len() <= 0.12)) {
         return Some(Surface::Electrical(e.id));
     }
     // Distance to the centre line, the wall and the side of it the point is on.
