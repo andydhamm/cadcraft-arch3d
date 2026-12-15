@@ -46,6 +46,7 @@
     {"plan": [12, 0], "say": "Click south of the front wall, a few metres from the window. This is where the camera stands."},
     {"plan": [12, 5], "say": "Click the window on the front wall. This is what the camera looks at."},
     {"key": "Enter", "say": "Press Enter to save the camera. It becomes the current one, so the 3D view now looks at the window from close by."},
+    {"expect": {"at": "/reply/session/running", "equals": null}},
     {"scroll": "Tool Sets", "to": "Edit Opening", "say": "Scroll the tool set back up to the Doors and Windows group."},
     {"label": "Edit Opening", "say": "Click **Edit Opening** in the Doors and Windows group."},
     {"plan": [12, 5], "say": "Click the window on the front (south) wall to choose it."},
@@ -74,7 +75,9 @@
     {"expect": {"at": "/reply/openings/0/sill", "equals": 0.6}},
     {"expect": {"at": "/reply/openings/0/grille/across", "equals": 2}},
     {"expect": {"at": "/reply/openings/0/grille/down", "equals": 2}},
+    {"expect": {"at": "/reply/openings/2/width", "equals": 1.2}},
     {"key": "Escape"},
+    {"expect": {"at": "/reply/session/running", "equals": null}},
     {"see": "o0", "in": "plan"},
     {"see": "o0", "in": "3d"},
     {"shot": "edited-window", "caption": "The front window is now wider and taller, with a lower sill and a muntin grid, seen from the camera in front of it."}

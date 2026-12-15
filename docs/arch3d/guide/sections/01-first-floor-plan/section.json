@@ -44,6 +44,8 @@
     {"see": "o1", "in": "plan"},
     {"see": "o1", "in": "3d"},
     {"shot": "window", "caption": "The front wall now has a window in it beside the door, in the plan and in the 3D view."},
+    {"expect": {"at": "/reply/openings/1/width", "equals": 1.2}},
+    {"expect": {"at": "/reply/openings/1/height", "equals": 1.2}},
     {"label": "Room Detect", "say": "In the Rooms and Levels group, click **Room Detect** to find the room from the walls."},
     {"run": "arch.inspect", "params": {"rooms": true}},
     {"expect": {"at": "/reply/rooms", "len": 1}},
@@ -63,6 +65,7 @@
     {"expect": {"at": "/reply/walls", "len": 4}},
     {"expect": {"at": "/reply/walls/1/roof", "equals": "gable"}},
     {"expect": {"at": "/reply/walls/3/roof", "equals": "gable"}},
+    {"expect": {"at": "/reply/walls/0/thickness", "equals": 0.2}},
     {"see": "r0"},
     {"shot": "gable-roof", "caption": "The roof is a gable roof, drawn from the east and west walls that were marked as gable ends."},
     {"scroll": "Tool Sets", "to": "Auto Exterior Dimensions"},
@@ -72,6 +75,7 @@
     {"label": "3D View", "in": "status bar", "say": "In the status bar, click **3D View** to hide the 3D panel, so that the plan has the whole middle area."},
     {"scroll": [600, 400], "lines": 3, "say": "Scroll the mouse wheel over the middle of the house to zoom in, so that the dimension text is large enough to read."},
     {"see": "w1", "in": "plan"},
+    {"expect": {"at": "/reply/walls", "len": 4}},
     {"shot": "finished-house", "caption": "The first-floor plan is complete: walls, a door, a front window, one room, a gable roof and exterior dimensions, with the dimension text readable."}
   ]
 }
