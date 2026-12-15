@@ -48,6 +48,21 @@ fn render_entries(shader: &PipelineShader) -> Vec<(naga::ShaderStage, &'static s
     vertex.chain(fragment).collect()
 }
 
+/// Whether `source` calls `textureLoad` on the texture named `name`.
+/// A name that is a prefix of another (`depth` and `depth_array`) matches only its own calls.
+fn loads_depth_texture(source: &str, name: &str) -> bool {
+    let call = format!("textureLoad({name}");
+    let mut rest = source;
+    while let Some(i) = rest.find(&call) {
+        let after = &rest[i + call.len()..];
+        if !after.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            return true;
+        }
+        rest = &rest[i + 1..];
+    }
+    false
+}
+
 /// Every variable of `source` declared as a depth texture, by name (no repeats).
 fn depth_texture_names(source: &str) -> Vec<String> {
     let mut names = Vec::new();
@@ -132,12 +147,51 @@ fn raster_shaders_never_load_a_depth_texture() {
         }
         let source = (shader.source)();
         for name in depth_texture_names(&source) {
-            if source.contains(&format!("textureLoad({name}")) {
+            if loads_depth_texture(&source, &name) {
                 problems.push(format!("{}: {name} is a depth texture and is loaded", shader.label));
             }
         }
     }
     assert!(problems.is_empty(), "WebGL2 shaders must read depth textures by comparison:\n{}", problems.join("\n"));
+}
+
+/// A depth texture whose name is a prefix of another is judged by its own calls only: loading the
+/// longer one is not a fault of the shorter, and loading the shorter one is a fault.
+#[test]
+fn a_prefix_named_depth_texture_is_judged_by_its_own_calls() {
+    let source = "
+@group(0) @binding(0) var depth: texture_depth_2d;
+@group(0) @binding(1) var depth_array: texture_depth_2d_array;
+@fragment fn fs(p: vec4<f32>) -> @location(0) vec4<f32> {
+    let a = textureLoad(depth_array, vec2<i32>(p.xy), 0, 0);
+    return vec4<f32>(a, a, a, 1.0);
+}
+";
+    assert!(!loads_depth_texture(source, "depth_array"), "the longer name is loaded");
+    assert!(!loads_depth_texture(source, "depth"), "the shorter name is never loaded");
+    let loaded = source.replace("textureLoad(depth_array", "textureLoad(depth");
+    assert!(loads_depth_texture(&loaded, "depth"), "the shorter name is loaded");
+    assert!(!loads_depth_texture(&loaded, "depth_array"), "the longer name is not loaded any more");
+    assert!(!loads_depth_texture("", "depth"), "an empty source loads nothing");
+}
+
+/// Degenerate input: an empty source has no module, so it cannot translate for any stage.
+#[test]
+fn an_empty_source_does_not_translate() {
+    let failures = translate("", &[(naga::ShaderStage::Vertex, "vs")], naga::valid::Capabilities::empty());
+    assert!(!failures.is_empty(), "an empty source must fail");
+    assert_eq!(failures[0].0, "parse", "{failures:?}");
+}
+
+/// The blit shader is composed in `render3d` from the pane's inline source: both of its entry
+/// points must be registered and both must translate (an sRGB window and any other).
+#[test]
+fn the_blit_entries_are_registered_and_translate() {
+    let shader = shader_registry::find("blit").expect("the blit shader");
+    assert_eq!(shader.vertex, ["vs"], "{:?}", shader.vertex);
+    assert_eq!(shader.fragment, ["fs_linear", "fs_encode"], "{:?}", shader.fragment);
+    let failures = translate(&(shader.source)(), &render_entries(shader), naga::valid::Capabilities::empty());
+    assert!(failures.is_empty(), "both blit entries must translate: {failures:?}");
 }
 
 /// The two entries that read a shadow map (the shadowed mesh and the lit mesh) must read every

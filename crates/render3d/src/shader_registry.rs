@@ -165,4 +165,64 @@ mod tests {
         }
         assert!(find("no such shader").is_none());
     }
+
+    /// The labels the spec pins. Every entry the WebGL2 test judges (one with a vertex or fragment
+    /// entry point) must be one of them, so a new raster shader is a deliberate act.
+    #[test]
+    fn the_pinned_raster_labels_are_the_registered_ones() {
+        const RASTER: [&str; 9] = ["mesh", "mesh-shadow", "lit-mesh", "shadow-depth", "shadow-depth-clip", "backdrop", "line", "warp", "blit"];
+        for label in RASTER {
+            let s = find(label).unwrap_or_else(|| panic!("{label} is not registered"));
+            assert!(!(s.vertex.is_empty() && s.fragment.is_empty()), "{label} has no raster entry point");
+        }
+        for s in all() {
+            if !s.vertex.is_empty() || !s.fragment.is_empty() {
+                assert!(RASTER.contains(&s.label), "{} is a new raster shader: pin it in the test", s.label);
+            }
+        }
+    }
+
+    /// The `blit` source moved out of the pane: both of its entry points stay registered.
+    #[test]
+    fn blit_keeps_both_of_its_entry_points() {
+        let s = find("blit").expect("blit");
+        assert_eq!(s.vertex, ["vs"], "{:?}", s.vertex);
+        assert_eq!(s.fragment, ["fs_linear", "fs_encode"], "{:?}", s.fragment);
+    }
+
+    /// Every entry point a pipeline names must be defined in the composed source, in exactly one
+    /// stage: a renamed or mistyped entry point is a pipeline that cannot be built.
+    #[test]
+    fn every_declared_entry_point_exists_in_the_source() {
+        for s in all() {
+            let source = (s.source)();
+            let mut all_names: Vec<&'static str> = Vec::new();
+            all_names.extend_from_slice(s.vertex);
+            all_names.extend_from_slice(s.fragment);
+            all_names.extend_from_slice(s.compute);
+            assert_eq!(all_names.len(), all_names.iter().collect::<std::collections::BTreeSet<_>>().len(), "{} repeats an entry point", s.label);
+            for name in all_names {
+                assert!(source.contains(&format!("fn {name}")), "{}: {} is declared but not defined", s.label, name);
+            }
+        }
+    }
+
+    /// A source function is a pure composition of the parts it reads: the same shader twice is the
+    /// same shader, so a cache key taken from it is stable.
+    #[test]
+    fn sources_are_reproducible() {
+        for s in all() {
+            assert_eq!((s.source)(), (s.source)(), "{} composes differently twice", s.label);
+        }
+    }
+
+    /// `find` is exact: an empty, partial or differently cased label finds nothing.
+    #[test]
+    fn find_is_exact() {
+        assert!(find("").is_none());
+        assert!(find("MESH").is_none());
+        assert!(find("mesh ").is_none());
+        assert!(find("shad").is_none());
+        assert!(find("mesh").is_some());
+    }
 }
