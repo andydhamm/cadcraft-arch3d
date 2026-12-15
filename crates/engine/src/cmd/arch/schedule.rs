@@ -445,16 +445,13 @@ fn default_name(kind: ScheduleKind) -> String {
         ScheduleKind::Window => "Window Schedule".to_string(),
         ScheduleKind::Cabinet => "Cabinet Schedule".to_string(),
         ScheduleKind::Room => "Room Finish Schedule".to_string(),
+        ScheduleKind::Electrical => "Electrical Schedule".to_string(),
+        ScheduleKind::Fixture => "Fixture Schedule".to_string(),
     }
 }
 
 fn kind_str(kind: ScheduleKind) -> String {
-    match kind {
-        ScheduleKind::Door => "door".to_string(),
-        ScheduleKind::Window => "window".to_string(),
-        ScheduleKind::Cabinet => "cabinet".to_string(),
-        ScheduleKind::Room => "room".to_string(),
-    }
+    kind.key().to_string()
 }
 
 fn parse_schedule_id(s: &str) -> Result<ArchId> {
@@ -466,8 +463,14 @@ fn parse_schedule_id(s: &str) -> Result<ArchId> {
 }
 
 /// The kind keywords of the interactive `schedule` prompt.
-const KINDS: [(&str, ScheduleKind); 4] =
-    [("Door", ScheduleKind::Door), ("Window", ScheduleKind::Window), ("Cabinet", ScheduleKind::Cabinet), ("Room", ScheduleKind::Room)];
+const KINDS: [(&str, ScheduleKind); 6] = [
+    ("Door", ScheduleKind::Door),
+    ("Window", ScheduleKind::Window),
+    ("Cabinet", ScheduleKind::Cabinet),
+    ("Room", ScheduleKind::Room),
+    ("Electrical", ScheduleKind::Electrical),
+    ("Fixture", ScheduleKind::Fixture),
+];
 
 /// Interactive `schedule` machine: a keyword picks what is scheduled (default doors), a click
 /// gives the insertion point and Enter places the table through the JSON `schedule` command.
@@ -541,7 +544,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("schedule", "Schedule", run_schedule)
             .menu(&["Architecture", "Dimensions and Schedules", "Schedule"])
-            .params("{kind: door|window|cabinet|room, columns?: [...], name?: string, at?: [x,y], level?: name|index|all}")
+            .params("{kind: door|window|cabinet|room|electrical|fixture, columns?: [...], name?: string, at?: [x,y], level?: name|index|all}")
             .interactive(|_| Ok(Box::new(ScheduleM::default()))),
         CommandSpec::new("schedule.edit", "Edit Schedule", run_schedule_edit)
             .menu(&["Architecture", "Dimensions and Schedules", "Edit Schedule"])
@@ -579,6 +582,41 @@ mod tests {
         assert_eq!(schedules.len(), 1);
         assert_eq!(schedules[0].kind, ScheduleKind::Door);
         assert_eq!(schedules[0].at, [20.0, 9.0]);
+    }
+
+    #[test]
+    fn schedule_tool_offers_electrical_and_fixture() {
+        for (word, kind) in [("Electrical", ScheduleKind::Electrical), ("Fixture", ScheduleKind::Fixture)] {
+            let mut s = tool_with_a_door();
+            let prompt = s.current_prompt().unwrap();
+            assert!(prompt.keywords.iter().any(|k| k == word), "{:?}", prompt.keywords);
+            s.input(Input::Keyword(word.into())).unwrap();
+            s.input(Input::Point(Vec2::new(20.0, 9.0))).unwrap();
+            s.input(Input::Enter).unwrap();
+            let schedules = &s.doc().unwrap().arch.schedules;
+            assert_eq!(schedules.len(), 1);
+            assert_eq!(schedules[0].kind, kind);
+        }
+    }
+
+    #[test]
+    fn electrical_schedule_refreshes_when_a_device_changes() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[10,0]]})).unwrap();
+        s.execute("outlet", &json!({"kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left"})).unwrap();
+        s.execute("outlet", &json!({"kind": "duplex", "wall": "w0", "offset": 3.0, "side": "left"})).unwrap();
+        let res = s.execute("schedule", &json!({"kind": "electrical", "columns": ["number", "count"]})).unwrap();
+        assert_eq!(res["rows"][0]["count"], 2);
+        let handle = Handle::parse_hex(res["table"].as_str().unwrap()).unwrap();
+
+        // Raising one device splits the group; the live table follows.
+        s.execute("electrical.edit", &json!({"id": "el1", "height": 0.6})).unwrap();
+        let doc = s.doc().unwrap();
+        let cadcraft_doc::EntityKind::Table(t) = &doc.entity(handle).unwrap().kind else { panic!("not a table") };
+        // Title, header, two data rows.
+        assert_eq!(t.cells.len(), 4);
+        assert_eq!(t.cells[2][1].text, "1");
+        assert_eq!(t.cells[3][1].text, "1");
     }
 
     #[test]

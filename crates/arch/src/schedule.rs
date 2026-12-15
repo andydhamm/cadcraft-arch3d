@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadcraft_doc::arch::room_label;
 use cadcraft_doc::arch::{
-    ArchId, ArchKind, ArchModel, Cabinet, CabinetKind, Finish, Fronts, Level, MaterialRef, Opening, OpeningKind, Paint, Room, Schedule, ScheduleKind,
-    Side, Surface, Swing, Wall,
+    ArchId, ArchKind, ArchModel, Cabinet, CabinetKind, DoorHandle, DoorHardware, ElectricalDevice, Finish, Fixture, Fronts, Level, MaterialRef,
+    Opening, OpeningKind, Paint, Room, Schedule, ScheduleKind, Side, Surface, Swing, Wall,
 };
 
 /// One row of a schedule TABLE.
@@ -80,7 +80,12 @@ fn opening_identity(item: &Opening) -> Option<String> {
         OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening => {
             let w = mm(item.width)?;
             let h = mm(item.height)?;
-            Some(format!("{}|{}|{}|{}", door_kind_name(item.kind), item.style.trim().to_ascii_lowercase(), w, h))
+            let mut key = format!("{}|{}|{}|{}", door_kind_name(item.kind), item.style.trim().to_ascii_lowercase(), w, h);
+            if item.hardware.is_some() {
+                key.push_str("|hw:");
+                key.push_str(&hardware_text(item.hardware.as_ref()));
+            }
+            Some(key)
         }
         OpeningKind::Window => {
             let w = mm(item.width)?;
@@ -90,6 +95,70 @@ fn opening_identity(item: &Opening) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// The hardware cell of a door: `""` without hardware, else handle, function, "deadbolt",
+/// "<n> hinges" and the finish (dash as a space), joined with ", ".
+fn hardware_text(hardware: Option<&DoorHardware>) -> String {
+    let Some(h) = hardware else { return String::new() };
+    let mut parts: Vec<String> = Vec::new();
+    if h.handle != DoorHandle::None {
+        parts.push(h.handle.key().to_string());
+    }
+    parts.push(h.function.key().to_string());
+    if h.deadbolt {
+        parts.push("deadbolt".to_string());
+    }
+    parts.push(format!("{} hinges", h.hinges));
+    parts.push(h.finish.replace('-', " "));
+    parts.join(", ")
+}
+
+/// Height rounded to 1e-6 m for grouping; any finite value (devices may sit below the floor).
+fn micro(value: f64) -> Option<i64> {
+    if !value.is_finite() || value.abs() > 1_000_000.0 {
+        return None;
+    }
+    Some((value * 1e6).round() as i64)
+}
+
+fn device_identity(d: &ElectricalDevice) -> Option<String> {
+    let ports: Vec<&str> = d.ports.iter().map(|p| p.key()).collect();
+    Some(format!("{}|{}|{}|{}|{}|{}", d.kind.key(), d.style.key(), d.gangs, ports.join(","), micro(d.height)?, d.counter))
+}
+
+fn fixture_identity(f: &Fixture) -> Option<String> {
+    Some(format!("{}|{}|{}|{}", f.kind.key(), mm(f.width)?, mm(f.depth)?, mm(f.height)?))
+}
+
+/// Group `(id, identity)` pairs; groups are ordered by their lowest id, members sorted.
+fn groups(items: impl Iterator<Item = (ArchId, String)>) -> Vec<Vec<ArchId>> {
+    let mut by_identity: BTreeMap<String, Vec<ArchId>> = BTreeMap::new();
+    for (id, identity) in items {
+        by_identity.entry(identity).or_default().push(id);
+    }
+    let mut out: Vec<Vec<ArchId>> = by_identity.into_values().collect();
+    for ids in &mut out {
+        ids.sort_unstable();
+    }
+    out.sort_by_key(|ids| ids.first().copied());
+    out
+}
+
+/// The groups of identical electrical devices, each with its number `E01`..
+fn device_groups(model: &ArchModel) -> Vec<(String, Vec<ArchId>)> {
+    let items = model.electrical.iter().filter_map(|d| Some((d.id, device_identity(d)?)));
+    groups(items).into_iter().enumerate().map(|(i, ids)| (format!("E{:02}", i + 1), ids)).collect()
+}
+
+fn device_on_level(model: &ArchModel, id: ArchId, level: Option<u32>) -> bool {
+    model.electrical.iter().find(|d| d.id == id).is_some_and(|d| level.is_none_or(|l| d.level == l))
+}
+
+/// The groups of identical fixtures, each with its number `F01`..
+fn fixture_groups(model: &ArchModel) -> Vec<(String, Vec<ArchId>)> {
+    let items = model.fixtures.iter().filter_map(|f| Some((f.id, fixture_identity(f)?)));
+    groups(items).into_iter().enumerate().map(|(i, ids)| (format!("F{:02}", i + 1), ids)).collect()
 }
 
 fn cabinet_identity(item: &Cabinet) -> Option<String> {
@@ -179,6 +248,7 @@ pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
                         "style" => cells.push(first.as_ref().map_or(String::new(), |o| o.style.clone())),
                         "kind" => cells.push(first.as_ref().map_or(String::new(), |o| door_kind_name(o.kind).to_string())),
                         "swing" => cells.push(first.as_ref().map_or(String::new(), |o| swing_name(o.swing).to_string())),
+                        "hardware" => cells.push(hardware_text(first.as_ref().and_then(|o| o.hardware.as_ref()))),
                         "level" => {
                             cells.push(first.as_ref().and_then(|o| model.wall(o.host)).map_or_else(String::new, |w| level_name(model, w.base_level)))
                         }
@@ -296,6 +366,60 @@ pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
             }
             rows.extend(room_rows);
         }
+        ScheduleKind::Electrical => {
+            for (num, ids) in device_groups(model) {
+                let members: Vec<ArchId> = ids.into_iter().filter(|id| device_on_level(model, *id, s.level)).collect();
+                let Some(first) = members.first().and_then(|id| model.electrical.iter().find(|d| d.id == *id)) else { continue };
+                let mut cells = Vec::new();
+                for col in &s.columns {
+                    cells.push(match col.as_str() {
+                        "number" => num.clone(),
+                        "count" => members.len().to_string(),
+                        "kind" => first.kind.key().to_string(),
+                        "style" => first.style.key().to_string(),
+                        "gangs" => first.gangs.to_string(),
+                        "ports" => first.ports.iter().map(|p| p.key()).collect::<Vec<_>>().join(", "),
+                        "height" => format!("{:.3}", first.height),
+                        "level" => level_name(model, first.level),
+                        _ => String::new(),
+                    });
+                }
+                rows.push(ScheduleRow {
+                    number: num,
+                    count: members.len(),
+                    members: members.iter().map(|id| cadcraft_doc::arch::electrical_label(*id)).collect(),
+                    cells,
+                });
+            }
+        }
+        ScheduleKind::Fixture => {
+            for (num, ids) in fixture_groups(model) {
+                let members: Vec<ArchId> = ids
+                    .into_iter()
+                    .filter(|id| model.fixtures.iter().find(|f| f.id == *id).is_some_and(|f| s.level.is_none_or(|l| f.level == l)))
+                    .collect();
+                let Some(first) = members.first().and_then(|id| model.fixtures.iter().find(|f| f.id == *id)) else { continue };
+                let mut cells = Vec::new();
+                for col in &s.columns {
+                    cells.push(match col.as_str() {
+                        "number" => num.clone(),
+                        "count" => members.len().to_string(),
+                        "kind" => first.kind.key().to_string(),
+                        "width" => format!("{:.3}", first.width),
+                        "depth" => format!("{:.3}", first.depth),
+                        "height" => format!("{:.3}", first.height),
+                        "level" => level_name(model, first.level),
+                        _ => String::new(),
+                    });
+                }
+                rows.push(ScheduleRow {
+                    number: num,
+                    count: members.len(),
+                    members: members.iter().map(|id| cadcraft_doc::arch::fixture_label(*id)).collect(),
+                    cells,
+                });
+            }
+        }
     }
     rows.truncate(cadcraft_doc::arch::MAX_SCHEDULE_ROWS);
     rows
@@ -304,10 +428,12 @@ pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
 /// The full column list for a schedule kind.
 pub fn columns(kind: ScheduleKind) -> &'static [&'static str] {
     match kind {
-        ScheduleKind::Door => &["number", "count", "width", "height", "style", "kind", "swing", "level"],
+        ScheduleKind::Door => &["number", "count", "width", "height", "style", "kind", "swing", "level", "hardware"],
         ScheduleKind::Window => &["number", "count", "width", "height", "sill", "style", "level"],
         ScheduleKind::Cabinet => &["number", "count", "kind", "width", "depth", "height", "fronts", "doors", "drawers", "level"],
         ScheduleKind::Room => &["name", "number", "level", "floor", "walls", "ceiling", "area", "ceilingHeight"],
+        ScheduleKind::Electrical => &["number", "count", "kind", "style", "gangs", "ports", "height", "level"],
+        ScheduleKind::Fixture => &["number", "count", "kind", "width", "depth", "height", "level"],
     }
 }
 
@@ -318,6 +444,8 @@ pub fn default_columns(kind: ScheduleKind) -> &'static [&'static str] {
         ScheduleKind::Window => &["number", "count", "width", "height", "sill", "style"],
         ScheduleKind::Cabinet => &["number", "count", "kind", "width", "depth", "height", "fronts"],
         ScheduleKind::Room => &["name", "floor", "walls", "ceiling", "area"],
+        ScheduleKind::Electrical => &["number", "count", "kind", "style", "gangs", "height"],
+        ScheduleKind::Fixture => &["number", "count", "kind", "width", "depth", "height"],
     }
 }
 
@@ -343,6 +471,9 @@ pub fn column_title(key: &str) -> &'static str {
         "ceiling" => "Ceiling",
         "area" => "Area",
         "ceilingHeight" => "Ceiling Height",
+        "hardware" => "Hardware",
+        "gangs" => "Gangs",
+        "ports" => "Ports",
         _ => "",
     }
 }
@@ -393,7 +524,7 @@ mod tests {
 
     #[test]
     fn schedule_columns_and_titles() {
-        assert_eq!(columns(ScheduleKind::Door), &["number", "count", "width", "height", "style", "kind", "swing", "level"]);
+        assert_eq!(columns(ScheduleKind::Door), &["number", "count", "width", "height", "style", "kind", "swing", "level", "hardware"]);
         assert_eq!(default_columns(ScheduleKind::Door), &["number", "count", "width", "height", "style"]);
         assert_eq!(columns(ScheduleKind::Window), &["number", "count", "width", "height", "sill", "style", "level"]);
         assert_eq!(default_columns(ScheduleKind::Window), &["number", "count", "width", "height", "sill", "style"]);
@@ -439,6 +570,107 @@ mod tests {
             .take(17)
             .collect();
         assert!(validate_columns(ScheduleKind::Cabinet, &too_many).is_err());
+    }
+
+    fn device(id: u32, kind: cadcraft_doc::arch::ElectricalKind, height: f64) -> ElectricalDevice {
+        ElectricalDevice { id: ArchId(id), kind, height, ..ElectricalDevice::default() }
+    }
+
+    #[test]
+    fn electrical_schedule_groups_identical_devices() {
+        use cadcraft_doc::arch::{ElectricalKind, Port};
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.electrical.push(device(5, ElectricalKind::Duplex, 0.3));
+        model.electrical.push(device(2, ElectricalKind::SinglePole, 1.2));
+        model.electrical.push(device(7, ElectricalKind::Duplex, 0.3));
+        model.electrical.push(ElectricalDevice { ports: vec![Port::Data, Port::Hdmi], ..device(9, ElectricalKind::Combo, 0.3) });
+        let schedule = Schedule {
+            kind: ScheduleKind::Electrical,
+            columns: columns(ScheduleKind::Electrical).iter().map(|c| c.to_string()).collect(),
+            ..Schedule::default()
+        };
+        let rows = rows(&model, &schedule);
+        assert_eq!(rows.len(), 3);
+        // Numbered in the order of each group's lowest id.
+        assert_eq!(rows[0].number, "E01");
+        assert_eq!(rows[0].members, vec!["el2".to_string()]);
+        assert_eq!(rows[1].number, "E02");
+        assert_eq!(rows[1].count, 2);
+        assert_eq!(rows[1].members, vec!["el5".to_string(), "el7".to_string()]);
+        assert_eq!(rows[1].cells, ["E02", "2", "duplex", "toggle", "1", "", "0.300", level_name(&model, 0).as_str()]);
+        assert_eq!(rows[2].cells[5], "data, hdmi");
+        // A different height is a different group.
+        model.electrical[2].height = 0.5;
+        let again = super::rows(&model, &schedule);
+        assert_eq!(again.len(), 4);
+        // Devices get no plan labels.
+        assert!(numbers(&model).is_empty());
+    }
+
+    #[test]
+    fn fixture_schedule_groups_by_kind_and_size() {
+        use cadcraft_doc::arch::FixtureKind;
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        let fx = |id: u32, kind: FixtureKind, width: f64| Fixture { id: ArchId(id), kind, width, depth: 0.5, height: 0.8, ..Fixture::default() };
+        model.fixtures.push(fx(3, FixtureKind::Toilet, 0.4));
+        model.fixtures.push(fx(1, FixtureKind::Sink, 0.6));
+        model.fixtures.push(fx(4, FixtureKind::Toilet, 0.4));
+        model.fixtures.push(fx(6, FixtureKind::Toilet, 0.45));
+        let schedule = Schedule {
+            kind: ScheduleKind::Fixture,
+            columns: default_columns(ScheduleKind::Fixture).iter().map(|c| c.to_string()).collect(),
+            ..Schedule::default()
+        };
+        let rows = rows(&model, &schedule);
+        assert_eq!(rows.iter().map(|r| r.number.as_str()).collect::<Vec<_>>(), ["F01", "F02", "F03"]);
+        assert_eq!(rows[1].members, vec!["fx3".to_string(), "fx4".to_string()]);
+        assert_eq!(rows[1].cells, ["F02", "2", "toilet", "0.400", "0.500", "0.800"]);
+        assert!(numbers(&model).is_empty());
+    }
+
+    #[test]
+    fn door_schedule_hardware_column_and_numbers() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        for id in 0..3 {
+            opening_with_id(&mut model, id, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        }
+        model.openings[0].hardware = Some(DoorHardware {
+            function: cadcraft_doc::arch::DoorFunction::Privacy,
+            deadbolt: true,
+            finish: "brass".into(),
+            ..DoorHardware::default()
+        });
+        model.openings[1].hardware = Some(DoorHardware { handle: DoorHandle::None, finish: "satin-nickel".into(), ..DoorHardware::default() });
+        let schedule = Schedule { kind: ScheduleKind::Door, columns: vec!["number".into(), "hardware".into()], ..Schedule::default() };
+        let rows = rows(&model, &schedule);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].cells, ["D01", "lever, privacy, deadbolt, 3 hinges, brass"]);
+        assert_eq!(rows[1].cells, ["D02", "passage, 3 hinges, satin nickel"]);
+        assert_eq!(rows[2].cells, ["D03", ""]);
+        assert_eq!(column_title("hardware"), "Hardware");
+        assert!(!default_columns(ScheduleKind::Door).contains(&"hardware"));
+    }
+
+    #[test]
+    fn doors_without_hardware_number_as_before() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        for id in 0..3 {
+            opening_with_id(&mut model, id, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        }
+        let n = numbers(&model);
+        assert!((0..3).all(|i| n.get(&(ArchKind::Opening, ArchId(i))) == Some(&"D01".to_string())));
+        // Equal hardware groups; different hardware splits.
+        model.openings[0].hardware = Some(DoorHardware::default());
+        model.openings[1].hardware = Some(DoorHardware::default());
+        let n = numbers(&model);
+        assert_eq!(n.get(&(ArchKind::Opening, ArchId(0))), n.get(&(ArchKind::Opening, ArchId(1))));
+        assert_ne!(n.get(&(ArchKind::Opening, ArchId(0))), n.get(&(ArchKind::Opening, ArchId(2))));
     }
 
     #[test]

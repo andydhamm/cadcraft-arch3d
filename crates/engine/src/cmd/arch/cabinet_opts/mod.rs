@@ -4,6 +4,7 @@
 pub(crate) mod backsplash;
 pub(crate) mod corner;
 pub(crate) mod fronts;
+pub(crate) mod hardware;
 pub(crate) mod molding;
 pub(crate) mod shelves;
 
@@ -19,6 +20,7 @@ pub(crate) struct CabinetOpts {
     pub shelves: shelves::Opts,
     pub molding: molding::Opts,
     pub backsplash: backsplash::Opts,
+    pub hardware: hardware::Opts,
 }
 
 #[cfg(test)]
@@ -37,6 +39,7 @@ pub(crate) fn parse(cmd: &str, s: &Session, p: &Value) -> Result<CabinetOpts> {
         shelves: shelves::parse(cmd, s, p)?,
         molding: molding::parse(cmd, s, p)?,
         backsplash: backsplash::parse(cmd, s, p)?,
+        hardware: hardware::parse(cmd, s, p)?,
     })
 }
 
@@ -49,6 +52,7 @@ impl CabinetOpts {
         self.corner.apply(cmd, c)?;
         self.shelves.apply(cmd, c)?;
         self.molding.apply(cmd, c)?;
-        self.backsplash.apply(cmd, c)
+        self.backsplash.apply(cmd, c)?;
+        self.hardware.apply(cmd, c)
     }
 }
