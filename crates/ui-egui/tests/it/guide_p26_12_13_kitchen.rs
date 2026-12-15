@@ -1813,7 +1813,7 @@ fn section_14_places_the_bed_head_first_against_the_west_face() {
         "section 14: the bed's click is {distance} m from the west face, more than its own {BED_LENGTH} m length"
     );
     assert!(inside_the_house(x, y), "section 14: the bed's click ({x}, {y}) is inside the house");
-    assert!(x < chair_x(steps), "section 14: the bed stands west of the chair, in the room");
+    assert!(x < chair_x(&steps), "section 14: the bed stands west of the chair, in the room");
 }
 
 /// The x of the click that places the chair, read from the section rather than assumed.
