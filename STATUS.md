@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-15 04:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-15 04:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 34 of 36 segments merged · 8 of 13 acceptance checks**
 
-17,041 workspace tests passing at the last merge · 1928 segments merged in all · 0 of 15 seats working
+17,041 workspace tests passing at the last merge · 1928 segments merged in all · 0 of 15 seats working · PAUSED
 
 ## Phases
 
@@ -39,16 +39,16 @@ Updated 2026-12-15 04:30 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 8 / 13 | 47.1 h so far · expected done Dec 15 05:52–Dec 16 00:53 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 40.1 h so far · expected done Dec 16 04:04–Dec 17 16:31 UTC |
+| 29 | Every picture shows its subject | building | 8 / 13 | 47.3 h so far · expected done Dec 15 06:07–Dec 16 01:08 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 40.4 h so far · expected done Dec 16 04:19–Dec 17 16:47 UTC |
 
 ## Phase 29 segments
 
-34 merged, 1 gate, 1 merging
+34 merged, 2 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p29-guide-rules-for-all` | The picture rules apply to every guide section | gate | claude-sonnet-c |
+| `p29-guide-rules-for-all` | The picture rules apply to every guide section | merging | claude-sonnet-c |
 | `upstream-sync-878e47f17` | merge upstream upstream/main up to 878e47f17 (4 commits) | merging | qwen4-ws1 |
 
 ## Recent merges
@@ -78,12 +78,12 @@ Updated 2026-12-15 04:30 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | claude-sonnet-a | sonnet | idle | 267 |
 | claude-sonnet-b | sonnet | idle | 279 |
-| claude-sonnet-c | sonnet | gate | 186 |
+| claude-sonnet-c | sonnet | idle | 188 |
 | claude-sonnet-d | sonnet | idle | 215 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1885 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1887 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 186 |
 | mai-flash-b | mai-code-1.1-flash | idle | 142 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 216 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1589 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1013 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1590 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1013 |
