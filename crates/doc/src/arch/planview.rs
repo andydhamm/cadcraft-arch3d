@@ -224,13 +224,7 @@ pub fn template_plan_views() -> Vec<PlanView> {
             layers: LayerState {
                 name: "Electrical".into(),
                 layers: Vec::new(),
-                rules: vec![
-                    rule("*", None, Some(70)),
-                    rule("E-POWR", Some(true), Some(0)),
-                    rule("E-LITE", Some(true), Some(0)),
-                    rule("E-COMM", Some(true), Some(0)),
-                    rule("E-*", Some(true), Some(0)),
-                ],
+                rules: vec![rule("*", None, Some(70)), rule("E-*", Some(true), Some(0))],
                 ..LayerState::default()
             },
             annotation: AnnotationSet { layer: "E-ANNO-NOTE".into(), text_style: String::new(), dim_style: String::new() },
