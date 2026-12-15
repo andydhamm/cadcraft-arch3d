@@ -2555,15 +2555,16 @@ fn shot_index(section: &Value, slug: &str, name: &str) -> usize {
         .unwrap_or_else(|| panic!("{slug} has no shot named {name:?}"))
 }
 
-/// The zoom of a `scroll` step in drawing lines, or None when the step is not a `scroll`
-/// or its `lines` is not a finite number: null, text, a missing key, `NaN` or infinity
+/// The zoom of a `scroll` step in drawing lines, or None when the step is not a `scroll` or its
+/// `lines` is a number the runner's `scroll` step would replay: a finite number of at most 1000
+/// lines, the runner's own bound. Missing, text, `NaN`, infinity and anything past the bound
 /// carry no zoom and are never read as one.
 fn scroll_lines(step: &Value) -> Option<f64> {
     if step_kind(step).as_deref() != Some("scroll") {
         return None;
     }
     let lines = step.get("lines").and_then(Value::as_f64)?;
-    lines.is_finite().then_some(lines)
+    (lines.is_finite() && lines.abs() <= 1000.0).then_some(lines)
 }
 
 /// Whether a step is a sheet zoom: a `scroll` with a finite `lines` value and words saying
@@ -2576,8 +2577,13 @@ fn is_sheet_zoom(step: &Value) -> bool {
 /// sheet zoom in that range, in file order. A step before the first shot belongs to the range
 /// that starts at the first step.
 fn zooms_before(steps: &[Value], shot: usize) -> Vec<f64> {
-    let from = steps[..shot].iter().rposition(|s| step_kind(s).as_deref() == Some("shot")).map_or(0, |i| i + 1);
-    steps[from..shot].iter().filter_map(|s| is_sheet_zoom(s).then(|| scroll_lines(s)).flatten()).collect()
+    if steps.is_empty() {
+        return Vec::new();
+    }
+    // The step at `shot` is read too, so a zoom that is the last step before the shot counts.
+    let at = shot.min(steps.len() - 1);
+    let from = steps[..at].iter().rposition(|s| step_kind(s).as_deref() == Some("shot")).map_or(0, |i| i + 1);
+    steps[from..=at].iter().filter_map(|s| is_sheet_zoom(s).then(|| scroll_lines(s)).flatten()).collect()
 }
 
 /// Every sheet picture of sections 21 and 26 is taken after a zoom in, since the shot
@@ -2698,6 +2704,102 @@ fn zooms_before_counts_only_sheet_zooms() {
     assert_eq!(zooms_before(&steps, 5), vec![8.0]);
     assert!(!is_sheet_zoom(&steps[0]), "a tool-set scroll is not a sheet zoom");
     assert!(!is_sheet_zoom(&steps[3]), "a null zoom carries no finite lines");
+}
+
+/// A zoom the runner would refuse is not a zoom: the guide's bound is the runner's own
+/// (`scroll` takes a finite number of at most 1000 lines), so a section can never carry a
+/// scroll it cannot replay, and a huge finite value is not read as a zoom.
+#[test]
+fn a_zoom_the_runner_would_refuse_is_not_a_zoom() {
+    for fine in [1000.0, -1000.0, 0.0, 1.5] {
+        let step = json!({"scroll": [700, 400], "lines": fine, "say": "Scroll over the sheet to frame it."});
+        assert_eq!(scroll_lines(&step), Some(fine), "{fine} is a zoom the runner replays");
+        assert!(is_sheet_zoom(&step), "{fine} is a sheet zoom");
+    }
+    for hostile in [
+        json!({"scroll": [700, 400], "lines": 1000.5, "say": "Scroll over the sheet to frame it."}),
+        json!({"scroll": [700, 400], "lines": 1001, "say": "Scroll over the sheet to frame it."}),
+        json!({"scroll": [700, 400], "lines": 1e308, "say": "Scroll over the sheet to frame it."}),
+        json!({"scroll": [700, 400], "lines": f64::NAN, "say": "Scroll over the sheet to frame it."}),
+        json!({"scroll": [700, 400], "lines": f64::INFINITY, "say": "Scroll over the sheet to frame it."}),
+    ] {
+        assert_eq!(scroll_lines(&hostile), None, "{hostile} carries no zoom the runner accepts");
+        assert!(!is_sheet_zoom(&hostile), "{hostile} is not a sheet zoom");
+    }
+}
+
+/// The zoom range of a shot is the steps since the shot before it, the zooms in file order,
+/// and it reads the same whatever index it is asked for past the last step.
+#[test]
+fn zooms_before_reads_the_zooms_since_the_previous_shot() {
+    let steps = vec![
+        json!({"scroll": [700, 400], "lines": 4, "say": "Scroll over the sheet to frame the sheet."}),
+        json!({"shot": "a", "caption": "The first sheet picture."}),
+        json!({"key": "Escape"}),
+        json!({"scroll": [700, 400], "lines": 8, "say": "Scroll over the sheet to zoom in on the view."}),
+        json!({"scroll": [700, 400], "lines": 12, "say": "Scroll further over the sheet to frame it."}),
+        json!({"shot": "b", "caption": "The second sheet picture."}),
+    ];
+    assert_eq!(zooms_before(&steps, 1), vec![4.0], "the zoom before the first shot");
+    assert_eq!(zooms_before(&steps, 5), vec![8.0, 12.0], "both zooms since the shot before");
+    // An index past the last step reads the last step's range, never a panic.
+    assert_eq!(zooms_before(&steps, 99), vec![8.0, 12.0]);
+    // A step that is not a shot, and a shot with no zoom before it, read no zoom.
+    assert_eq!(zooms_before(&steps, 2), Vec::<f64>::new());
+    assert_eq!(zooms_before(&[json!({"scroll": [700, 400], "lines": 6, "say": "Scroll over the sheet."})], 0), vec![6.0]);
+}
+
+/// Hostile steps never read a zoom: the zoom rule is driven by step kinds and numbers the
+/// section file may carry in any shape, so none of them panics and none is a sheet zoom.
+#[test]
+fn zooms_before_never_reads_a_zoom_from_a_hostile_step() {
+    let hostile: Vec<Value> = vec![
+        json!(null),
+        json!(7),
+        json!("scroll"),
+        json!({}),
+        json!({"scroll": null}),
+        json!({"scroll": [700, 400]}),
+        json!({"scroll": [700, 400], "lines": "8"}),
+        json!({"scroll": [700, 400], "lines": null}),
+        json!({"scroll": [700, 400], "lines": true}),
+        json!({"scroll": [700, 400], "lines": [8]}),
+        json!({"scroll": [700, 400], "lines": f64::NAN}),
+        json!({"scroll": [700, 400], "lines": 1e308}),
+        json!({"plan": [8, 5], "lines": 12}),
+        json!({"drag": [1, 2], "lines": 12}),
+    ];
+    for step in &hostile {
+        assert_eq!(scroll_lines(step), None, "{step} carries no zoom");
+        assert!(!is_sheet_zoom(step), "{step} is not a sheet zoom");
+    }
+    assert_eq!(zooms_before(&[], 0), Vec::<f64>::new());
+    assert_eq!(zooms_before(&hostile, 0), Vec::<f64>::new());
+    assert_eq!(zooms_before(&hostile, hostile.len() - 1), Vec::<f64>::new());
+    // A shot and its zoom, round-tripped through JSON text, read the same zooms.
+    let steps =
+        vec![json!({"scroll": [700, 400], "lines": 6, "say": "Scroll over the sheet to frame it."}), json!({"shot": "a", "caption": "One picture."})];
+    let again: Vec<Value> = serde_json::from_str(&serde_json::to_string(&steps).expect("serialize the steps")).expect("reparse the steps");
+    assert_eq!(zooms_before(&again, 1), zooms_before(&steps, 1), "a JSON round trip changed the zoom range");
+    assert_eq!(zooms_before(&again, 1), vec![6.0]);
+}
+
+/// The two framed pictures of one section are framed at different zooms, so the canvas
+/// picture of the second differs from the first rather than repeating it.
+#[test]
+fn consecutive_framed_sheet_pictures_are_framed_at_different_zooms() {
+    for (slug, shots) in FRAMED_SECTIONS {
+        let section = read_framed_section(slug);
+        let steps = section_steps(&section);
+        let mut before: Option<Vec<f64>> = None;
+        for name in shots.to_vec() {
+            let at = shot_index(&section, slug, name);
+            let zooms = zooms_before(&steps, at);
+            assert!(!zooms.is_empty(), "{slug}: the shot {name:?} is taken with no zoom on the sheet");
+            assert_ne!(before, Some(zooms.clone()), "{slug}: the shot {name:?} is framed at the same zoom as the one before");
+            before = Some(zooms);
+        }
+    }
 }
 
 /// Every framed sheet picture is preceded by the phase-27 layout expect that names the view

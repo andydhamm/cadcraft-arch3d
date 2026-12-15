@@ -55,7 +55,7 @@
     {"key": "Enter", "say": "Press Enter to keep this view."},
     {"key": "Enter", "say": "Press Enter to make the sheet."},
     {"plan": [6.4, 9], "double": true, "say": "Double-click the callout of the section in the plan to open its sheet."},
-    {"scroll": [700, 400], "lines": 12, "say": "Scroll over the sheet to zoom in until the section fills the window."},
+    {"scroll": [700, 400], "lines": 20, "say": "Scroll over the sheet to zoom in until the section fills the window."},
     {"inspect": true},
     {"expect": {"at": "/reply/layout/views", "contains": "v1"}},
     {"shot": "section-cut", "caption": "The section through the house is drawn on its own sheet."},
