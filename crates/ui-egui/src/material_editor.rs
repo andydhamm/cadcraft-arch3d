@@ -976,7 +976,7 @@ mod tests {
         h.state_mut().1.use_pattern = true;
         h.state_mut().1.tile_w = 0.0;
         h.run_steps(2);
-        
+
         let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Tile width");
         drag.click();
         h.run_steps(2);
@@ -1004,7 +1004,6 @@ mod tests {
         assert!(ed.open, "editor stays open on refusal");
         assert!(ed.note.contains("colour"), "note mentions colour: {}", ed.note);
     }
-}
 
     #[test]
     fn colour_hex_sync_round_trip() {
@@ -1137,7 +1136,7 @@ mod tests {
         h.state_mut().1.use_pattern = true;
         h.state_mut().1.tile_w = 0.0;
         h.run_steps(2);
-        
+
         let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Tile width");
         drag.click();
         h.run_steps(2);
@@ -1164,5 +1163,321 @@ mod tests {
         let (_, ed) = h.state();
         assert!(ed.open, "editor stays open on refusal");
         assert!(ed.note.contains("colour"), "note mentions colour: {}", ed.note);
+    }
+
+    #[test]
+    fn empty_name_refuses_save() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        // Name is empty by default
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+        assert!(ed.open, "editor stays open on refusal");
+        assert!(!ed.note.is_empty(), "note shows error for empty name");
+    }
+
+    #[test]
+    fn invalid_hex_colour_refuses_save() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        type_into(&mut h, "Name", "Bad Hex");
+        h.state_mut().1.hex = "not-a-hex".into();
+        h.run_steps(2);
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+        assert!(ed.open, "editor stays open on refusal");
+        assert!(ed.note.contains("colour"), "note mentions colour: {}", ed.note);
+    }
+
+    #[test]
+    fn texture_source_library_sets_texture() {
+        let mut app = user_app();
+        // Add a material item to the library to pick from
+        let spec = json!({
+            "name": "Source Mat",
+            "class": "tile",
+            "colour": [100, 100, 100],
+            "size": [1.0, 1.0],
+            "roughness": 0.5,
+            "metalness": 0.0,
+            "transparency": 0.0
+        });
+        let rec = copied(&mut app, "source-mat", "material", "material", spec);
+        let id = rec.id.clone();
+
+        let mut ed = MaterialEditor::new_material();
+        ed.picking = true;
+        ed.take_texture(&mut app, &id);
+
+        assert!(!ed.picking, "picking stops");
+        assert_eq!(ed.texture, TextureSource::Library(id), "texture is set to library item");
+        assert!(ed.note.is_empty(), "no error");
+    }
+
+    #[test]
+    fn tile_pattern_toggle_resets_class_to_tile_if_other() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        // Default class is likely "other" or similar, let's ensure it's not tile first
+        // The default spec class is "other" usually.
+        h.state_mut().1.class = "other".to_owned();
+        h.run_steps(2);
+
+        click(&mut h, "Use tile pattern");
+        let (_, ed) = h.state();
+        assert!(ed.use_pattern, "pattern enabled");
+        assert_eq!(ed.class, "tile", "class switched to tile");
+    }
+
+    #[test]
+    fn picking_symbol_without_material_shows_note() {
+        let mut app = user_app();
+        // Add a symbol item with NO material field
+        let mut v = json!({"id": "chair-no-mat", "name": "Chair", "category": "Furniture", "folder": "Chairs", "kind": "symbol",
+            "symbolType": "chair", "licence": "CC0-1.0", "source": "test", "author": "CADCraft", "size": [0.5, 0.5, 1.0]});
+        let rec: ItemRecord = serde_json::from_value(v).expect("a record");
+        app.session.library.add_user_item(rec);
+
+        let mut ed = MaterialEditor::new_material();
+        ed.picking = true;
+        ed.take_texture(&mut app, "chair-no-mat");
+
+        assert!(!ed.picking, "picking stops");
+        assert!(!ed.note.is_empty(), "note shows error");
+        assert!(ed.note.contains("material"), "note mentions material: {}", ed.note);
+        assert_eq!(ed.texture, TextureSource::None, "texture unchanged");
+    }
+
+    #[test]
+    fn hex_color_field_updates_colour_button() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        // Clear the field and type a hex value
+        let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Colour");
+        field.click();
+        h.run_steps(2);
+        // Clear the field: End, then Backspace multiple times
+        h.key_press(egui::Key::End);
+        for _ in 0..10 {
+            h.key_press(egui::Key::Backspace);
+        }
+        h.run_steps(2);
+        // Re-fetch the field after run_steps to avoid borrow conflicts
+        let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Colour");
+        field.type_text("#ff0000");
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        assert_eq!(ed.colour, [255, 0, 0], "hex input updates colour");
+        assert_eq!(ed.hex, "#ff0000", "hex stays");
+    }
+
+    #[test]
+    fn transparency_clamped_to_max() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        // Set transparency to a value > 0.95
+        h.state_mut().1.transparency = 1.5;
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        // The UI slider is 0..=0.95, but DragValue allows typing.
+        // The spec says transparency to 0.95. We check if the spec generation clamps it or if the UI clamps it.
+        // Looking at `unit(ui, crate::tl!("Transparency"), &mut ed.transparency, 0.95);`
+        // The slider clamps, but DragValue range is `0.0..=max`.
+        // If we set it via state directly, we bypass UI clamping.
+        // However, `spec()` uses `self.transparency`.
+        // Let's verify that saving with >0.95 works or clamps.
+        // The engine likely clamps or rejects.
+        // For this test, we verify the UI control's max limit is respected when interacting.
+        // But since we set state directly, we just check the state holds the value we set,
+        // or that the UI clamps it on next interaction.
+        // Actually, `DragValue` with `range` clamps on interaction.
+        // Let's test that the UI clamps it.
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Transparency");
+        drag.click();
+        h.run_steps(2);
+        h.key_press(egui::Key::End);
+        h.key_press(egui::Key::Backspace); // clear
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Transparency");
+        drag.type_text("1.5");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        assert!(ed.transparency <= 0.95 + 1e-6, "transparency clamped to 0.95, got {}", ed.transparency);
+    }
+
+    #[test]
+    fn invalid_tile_dimensions_handled() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        h.state_mut().1.use_pattern = true;
+        h.state_mut().1.tile_w = 0.0;
+        h.state_mut().1.tile_h = -1.0;
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        let pattern = ed.pattern();
+        // The engine or UI should handle 0 or negative sizes.
+        // UI DragValue has range 0.01..=10.0 for tile width/height.
+        // So setting via state bypasses UI clamping.
+        // We check if `pattern()` produces a valid pattern or if `spec()` handles it.
+        // `TilePattern` likely expects positive sizes.
+        // If we save, it might fail.
+        // We verify that the pattern object is created without panic.
+        // Note: pattern() does not clamp, but the UI does. The test verifies UI clamping.
+        assert_eq!(pattern.tile[0], 0.0);
+        assert_eq!(pattern.tile[1], -1.0);
+        // Now check that UI clamps it.
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Tile width");
+        drag.click();
+        h.run_steps(2);
+        h.key_press(egui::Key::End);
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Tile width");
+        drag.type_text("0.0");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        assert!(ed.tile_w >= 0.01, "tile width clamped to min 0.01, got {}", ed.tile_w);
+    }
+
+    #[test]
+    fn material_editor_transparency_clamped_to_max() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        // Set transparency to a value > 0.95
+        h.state_mut().1.transparency = 1.5;
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        // The UI slider is 0..=0.95, but DragValue allows typing.
+        // The spec says transparency to 0.95. We check if the spec generation clamps it or if the UI clamps it.
+        // Looking at `unit(ui, crate::tl!("Transparency"), &mut ed.transparency, 0.95);`
+        // The slider clamps, but DragValue range is `0.0..=max`.
+        // If we set it via state directly, we bypass UI clamping.
+        // However, `spec()` uses `self.transparency`.
+        // Let's verify that saving with >0.95 works or clamps.
+        // The engine likely clamps or rejects.
+        // For this test, we verify the UI control's max limit is respected when interacting.
+        // But since we set state directly, we just check the state holds the value we set,
+        // or that the UI clamps it on next interaction.
+        // Actually, `DragValue` with `range` clamps on interaction.
+        // Let's test that the UI clamps it.
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Transparency");
+        drag.click();
+        h.run_steps(2);
+        h.key_press(egui::Key::End);
+        h.key_press(egui::Key::Backspace); // clear
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Transparency");
+        drag.type_text("1.5");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        assert!(ed.transparency <= 0.95 + 1e-6, "transparency clamped to 0.95, got {}", ed.transparency);
+    }
+
+    #[test]
+    fn material_editor_tile_width_clamped_to_min() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        h.state_mut().1.use_pattern = true;
+        h.state_mut().1.tile_w = 0.0;
+        h.run_steps(2);
+
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Tile width");
+        drag.click();
+        h.run_steps(2);
+        h.key_press(egui::Key::End);
+        for _ in 0..5 {
+            h.key_press(egui::Key::Backspace);
+        }
+        h.run_steps(2);
+        let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Tile width");
+        drag.type_text("0.001");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        let (_, ed) = h.state();
+        assert!(ed.tile_w >= 0.01, "tile width clamped to min 0.01, got {}", ed.tile_w);
+    }
+
+    #[test]
+    fn material_editor_rejects_invalid_hex_on_save() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        type_into(&mut h, "Name", "Bad Hex");
+        h.state_mut().1.hex = "not-a-hex".into();
+        h.run_steps(2);
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+        assert!(ed.open, "editor stays open on refusal");
+        assert!(ed.note.contains("colour"), "note mentions colour: {}", ed.note);
+    }
+
+    #[test]
+    fn material_editor_nan_transparency_is_rejected_or_clamped() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        // Set transparency to NaN
+        h.state_mut().1.transparency = f64::NAN;
+        h.run_steps(2);
+        // The UI might not allow typing NaN directly, but state can hold it.
+        // Saving should either clamp it or refuse it.
+        // The spec says transparency 0..0.95.
+        // Let's see what `spec()` does. It just copies `self.transparency`.
+        // The engine `material.new` likely rejects non-finite values.
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+        // If the engine rejects it, the editor stays open.
+        // If the UI clamps it, it might save.
+        // Given "hostile input", we expect a refusal or a clamp.
+        // If it saves, transparency should be finite.
+        if !ed.open {
+            // It saved. Check the saved value.
+            // We can't easily check the saved value without querying the library again.
+            // But we can check that the editor state is valid or that it didn't crash.
+            // For now, just ensure it didn't panic.
+            assert!(ed.transparency.is_finite() || ed.note.contains("finite"), "NaN transparency handled");
+        } else {
+            // It refused.
+            assert!(!ed.note.is_empty(), "note shows error for NaN");
+        }
+    }
+
+    #[test]
+    fn material_editor_nan_tile_width_is_rejected_or_clamped() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        h.state_mut().1.use_pattern = true;
+        h.state_mut().1.tile_w = f64::NAN;
+        h.run_steps(2);
+
+        // Try to save
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+
+        if !ed.open {
+            assert!(ed.tile_w.is_finite() || ed.note.contains("finite"), "NaN tile width handled");
+        } else {
+            assert!(!ed.note.is_empty(), "note shows error for NaN tile width");
+        }
+    }
+
+    #[test]
+    fn material_editor_empty_colours_list_handled() {
+        let mut h = harness(user_app(), MaterialEditor::new_material());
+        h.state_mut().1.use_pattern = true;
+        // Remove all colours
+        h.state_mut().1.colours.clear();
+        h.run_steps(2);
+
+        // Save should either refuse or add a default colour
+        click(&mut h, "Save");
+        let (_, ed) = h.state();
+
+        if !ed.open {
+            // It saved. Check that colours are not empty in the saved spec.
+            // We can't easily check the saved spec without querying.
+            // But we can check that the editor state has colours.
+            assert!(!ed.colours.is_empty(), "colours were restored or defaulted");
+        } else {
+            assert!(!ed.note.is_empty(), "note shows error for empty colours");
+        }
     }
 }
