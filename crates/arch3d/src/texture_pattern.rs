@@ -278,4 +278,21 @@ mod tests {
         // And the colour either side of the seam differs, as it does across a joint.
         assert_ne!(px(&img, 20, y), px(&img, img.width - 20, y));
     }
+
+    #[test]
+    fn large_tile_gives_small_image() {
+        let p = TilePattern { tile: [10.0, 10.0], colours: vec![LIGHT], grout_width: 0.0, ..TilePattern::default() };
+        let img = pattern_image(&p);
+        assert!(img.width >= MIN_SIDE);
+        assert!(img.height >= MIN_SIDE);
+        assert!(img.width <= LONG_SIDE);
+        assert!(img.height <= LONG_SIDE);
+    }
+
+    #[test]
+    fn wide_tile_gives_wide_image() {
+        let p = TilePattern { tile: [2.0, 0.5], colours: vec![LIGHT], grout_width: 0.0, ..TilePattern::default() };
+        let img = pattern_image(&p);
+        assert!(img.width > img.height);
+    }
 }
