@@ -82,6 +82,23 @@ fn corner(p: Option<&[f32; 3]>) -> Option<Vec3> {
     v.is_finite().then_some(v)
 }
 
+const PICK_DISTANCE_EPS: f64 = 1e-6;
+
+fn pick_priority(part: &str) -> u8 {
+    match part {
+        "terrain" | "path" => 1,
+        _ => 0,
+    }
+}
+
+fn pick_hit_cmp(a: &PickHit, b: &PickHit) -> std::cmp::Ordering {
+    let d = (a.distance - b.distance).abs();
+    if d > PICK_DISTANCE_EPS {
+        return a.distance.partial_cmp(&b.distance).unwrap_or(std::cmp::Ordering::Equal);
+    }
+    pick_priority(a.part).cmp(&pick_priority(b.part)).then_with(|| a.object.0.cmp(&b.object.0)).then_with(|| a.part.cmp(b.part))
+}
+
 /// Build the tree for `scene`. An empty scene gives an empty tree.
 pub fn build(scene: &Scene3d) -> Bvh {
     Bvh::build(scene)
@@ -217,9 +234,15 @@ impl Bvh {
                 let Some(&ti) = self.order.get(slot as usize) else { continue };
                 let Some(tri) = self.tris.get(ti as usize) else { continue };
                 if let Some(t) = tri_hit(tri, origin, d) {
+                    let (part, _, _) = *self.meshes.get(tri.mesh as usize)?;
                     let better = match best {
                         None => t <= best_t,
-                        Some((bi, bt)) => t < bt || (t == bt && ti < bi),
+                        Some((bi, bt)) => {
+                            let (bpart, _, _) = *self.meshes.get(self.tris.get(bi as usize)?.mesh as usize)?;
+                            let pr = pick_priority(part);
+                            let br = pick_priority(bpart);
+                            t < bt || (t == bt && (pr < br || (pr == br && ti < bi)))
+                        }
                     };
                     if better {
                         best_t = t;
@@ -272,7 +295,17 @@ impl Bvh {
                 }
             }
         }
-        hits.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
+        hits.sort_by(|a, b| {
+            let (t0, _, ha) = a;
+            let (t1, _, hb) = b;
+            let d = (t0 - t1).abs();
+            if d > PICK_DISTANCE_EPS {
+                return t0.partial_cmp(t1).unwrap_or(std::cmp::Ordering::Equal);
+            }
+            let p = pick_priority(ha.part);
+            let q = pick_priority(hb.part);
+            p.cmp(&q).then_with(|| a.1.cmp(&b.1)).then_with(|| ha.part.cmp(hb.part))
+        });
         hits.into_iter().map(|(_, _, h)| h).collect()
     }
 
@@ -356,11 +389,7 @@ impl Scene3d {
         let mut t_min = 0.0f64;
         for _ in 0..64 {
             let hits = bvh.rays_all(origin, dir);
-            let accepted = hits
-                .into_iter()
-                .filter(|h| h.distance >= t_min)
-                .filter(|h| accept(h))
-                .min_by(|a, b| a.distance.partial_cmp(&b.distance).unwrap_or(std::cmp::Ordering::Equal));
+            let accepted = hits.into_iter().filter(|h| h.distance >= t_min).filter(|h| accept(h)).min_by(pick_hit_cmp);
             if let Some(h) = accepted {
                 return Some(h);
             }
