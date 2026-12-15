@@ -49,6 +49,7 @@
     {"key": "Enter", "say": "Press **Enter** to build the stem foundation under the house."},
     {"run": "arch.inspect", "params": {"foundations": true}},
     {"expect": {"at": "/reply/foundations", "len": 1}},
+    {"expect": {"at": "/reply/foundations/0/type", "equals": "stem"}},
     {"label": "Floor overview", "say": "Click **Floor overview** so the house is drawn with the foundation visible under the walls and the deck framing stays easy to read in 3D."},
     {"see": "fd0"},
     {"shot": "foundation", "caption": "The foundation under the walls is visible in the 3D view, while the deck-framed joists stay separate from the structure below."}
