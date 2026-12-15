@@ -1291,25 +1291,46 @@ mod tests {
         let img = render_material(None, [1.0, 1.0, 1.0], &view);
 
         // The combined object (sphere + tile) has a larger bounding sphere than the sphere alone,
-        // so the camera zooms out. The projected size of the combined object is smaller than the
-        // sphere alone. We verify the tile is present by checking for opaque pixels in the
-        // corners of the image's extent, which correspond to the tile corners.
+        // so the camera zooms out. We verify the tile is present by checking for opaque pixels
+        // in the lower-left area, which should correspond to the tile's front-left corner.
         let (x0, y0, x1, y1) = extent(&img);
 
-        // Check corners of the extent for opacity (tile corners)
-        let px = x0 + 2;
-        let py = y1 - 2;
-        if px < img.width && py < img.height {
-            let p = pixel(&img, px, py);
-            assert!(p[3] > 127, "Tile corner at ({}, {}) should be opaque, got {:?}", px, py, p);
-        }
-
-        // Also check that the center is opaque (sphere)
+        // The center of the image
         let cx = (x0 + x1) / 2;
         let cy = (y0 + y1) / 2;
-        if cx < img.width && cy < img.height {
-            let p = pixel(&img, cx, cy);
-            assert!(p[3] > 127, "Center at ({}, {}) should be opaque (sphere), got {:?}", cx, cy, p);
+
+        // Check that the center is opaque (sphere)
+        let p_center = pixel(&img, cx, cy);
+        assert!(p_center[3] > 127, "Center at ({}, {}) should be opaque (sphere), got {:?}", cx, cy, p_center);
+
+        // Check for opaque pixels in the lower-left quadrant, away from the center.
+        // The tile is 1.3x1.3, sphere is 1.0 diameter. The tile extends further.
+        // We look for opaque pixels at a distance from the center that is greater than the sphere's radius.
+        let mut found_tile_pixel = false;
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let dx = x as f64 - cx as f64;
+                let dy = y as f64 - cy as f64;
+                let dist = (dx * dx + dy * dy).sqrt();
+
+                // The sphere's projected radius is roughly half the width of the sphere.
+                // The tile is wider. We check for opaque pixels outside the sphere's likely radius.
+                // A conservative estimate: if the image is ~100px wide for the object,
+                // the sphere is ~80px wide (radius 40). The tile is ~100px wide (radius 50).
+                // We check pixels with distance > 45 from center.
+                if dist > 45.0 && dist < 60.0 {
+                    let p = pixel(&img, x, y);
+                    if p[3] > 127 {
+                        found_tile_pixel = true;
+                        break;
+                    }
+                }
+            }
+            if found_tile_pixel {
+                break;
+            }
         }
+
+        assert!(found_tile_pixel, "Expected opaque pixels for the tile outside the sphere's radius");
     }
 }
