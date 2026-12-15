@@ -320,12 +320,15 @@ pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
 
     if terrain.pad {
         if let Some(ring) = first_floor_footprint(model, first) {
-            regions.push(PadRegion {
-                kind: PadKind::Pad,
-                ring,
-                elevation: finite_or(first.elevation - first.structure, first.elevation),
-                margin: finite_or(terrain.pad_margin, 0.0),
-            });
+            let elevation = if first.kind == LevelKind::Floor {
+                // For a floor level at grade, use the level elevation to avoid creating a step
+                // when the house sits on flat ground.
+                finite_or(first.elevation, first.elevation)
+            } else {
+                // For landings, use the sub-floor elevation.
+                finite_or(first.elevation - first.structure, first.elevation)
+            };
+            regions.push(PadRegion { kind: PadKind::Pad, ring, elevation, margin: finite_or(terrain.pad_margin, 0.0) });
         }
 
         // Floors above the first floor that reach past the levels below them.
