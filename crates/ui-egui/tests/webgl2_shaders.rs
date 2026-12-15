@@ -48,9 +48,13 @@ fn render_entries(shader: &PipelineShader) -> Vec<(naga::ShaderStage, &'static s
     vertex.chain(fragment).collect()
 }
 
-/// Whether `source` calls `textureLoad` on the texture named `name`.
-/// A name that is a prefix of another (`depth` and `depth_array`) matches only its own calls.
+/// Whether `source` calls `textureLoad` on the depth texture named `name`: a name the source does
+/// not declare as a depth texture loads nothing, and a name that is a prefix of another (`depth`
+/// and `depth_array`) matches only its own calls.
 fn loads_depth_texture(source: &str, name: &str) -> bool {
+    if !depth_texture_names(source).iter().any(|n| n == name) {
+        return false;
+    }
     let call = format!("textureLoad({name}");
     let mut rest = source;
     while let Some(i) = rest.find(&call) {
@@ -356,4 +360,71 @@ fn a_missing_entry_point_is_named_in_the_failure() {
     assert_eq!(failures[0].0, "fs", "{failures:?}");
     let ok = translate(source, &[(naga::ShaderStage::Fragment, "fs_other")], naga::valid::Capabilities::empty());
     assert!(ok.is_empty(), "the entry point that exists must translate: {ok:?}");
+}
+
+/// The helper is about *depth* textures only: a `textureLoad` on a regular texture, on a name the
+/// source never declares, or on an empty name is not a depth load, and the same source read on a
+/// declared depth texture is one.
+#[test]
+fn the_depth_load_helper_judges_only_declared_depth_textures() {
+    let regular = "
+@group(0) @binding(0) var image: texture_2d<f32>;
+@fragment fn fs(p: vec4<f32>) -> @location(0) vec4<f32> {
+    let c = textureLoad(image, vec2<i32>(p.xy), 0);
+    return vec4<f32>(c.rgb, 1.0);
+}
+";
+    assert!(!loads_depth_texture(regular, "image"), "a regular texture is not a depth texture");
+    assert!(!loads_depth_texture(regular, "depth"), "an undeclared name loads nothing");
+    assert!(!loads_depth_texture(regular, ""), "an empty name loads nothing");
+    assert!(!loads_depth_texture("", "depth"), "an empty source loads nothing");
+
+    let depth = "
+@group(0) @binding(0) var depth: texture_depth_2d_array;
+@fragment fn fs(p: vec4<f32>) -> @location(0) vec4<f32> {
+    let d = textureLoad(depth, vec2<i32>(p.xy), 0, 0);
+    return vec4<f32>(d, d, d, 1.0);
+}
+";
+    assert!(loads_depth_texture(depth, "depth"), "a declared depth texture read by textureLoad is judged");
+    assert!(!loads_depth_texture(depth, "dept"), "a name that only prefixes it is not it");
+}
+
+/// [`depth_texture_names`] lists every depth texture a source declares, by name, sorted and with no
+/// repeats, and nothing else: a regular texture, a comparison sampler, a line with no type and an
+/// empty source are none.
+#[test]
+fn depth_texture_names_lists_each_declared_depth_texture_once() {
+    let source = "
+@group(0) @binding(0) var depth: texture_depth_2d_array;
+@group(0) @binding(1) var atlas: texture_depth_2d;
+@group(0) @binding(2) var image: texture_2d<f32>;
+@group(0) @binding(3) var cmp: sampler_comparison;
+";
+    assert_eq!(depth_texture_names(source), vec!["atlas".to_string(), "depth".to_string()]);
+    // The same shader composed twice (the registry composes from parts) lists each name once.
+    assert_eq!(depth_texture_names(&format!("{source}\n{source}")).len(), 2, "no repeats");
+    // Spacing around the type does not matter, and a declaration with no type is skipped.
+    assert_eq!(depth_texture_names("var spaced : texture_depth_2d ;"), vec!["spaced".to_string()]);
+    assert!(depth_texture_names("var nothing_here;").is_empty(), "a line with no type declares nothing");
+    assert!(depth_texture_names("var image: texture_2d<f32>;").is_empty(), "a regular texture is none");
+    assert!(depth_texture_names("").is_empty(), "an empty source declares none");
+}
+
+/// A depth texture a shader *samples* is not a fault: the pattern the lit pipelines use writes to
+/// GLSL ES 3.00, the texture is still named by the scanner, and the helper judges no load.
+#[test]
+fn a_depth_texture_that_is_only_sampled_is_not_a_load() {
+    let source = "
+@group(0) @binding(0) var atlas: texture_depth_2d_array;
+@group(0) @binding(1) var atlas_cmp: sampler_comparison;
+@fragment fn fs() -> @location(0) vec4<f32> {
+    let d = textureSampleCompareLevel(atlas, atlas_cmp, vec2<f32>(0.5), 0, 0.5);
+    return vec4<f32>(d, d, d, 1.0);
+}
+";
+    assert!(!loads_depth_texture(source, "atlas"), "sampling a depth texture is not loading it");
+    assert_eq!(depth_texture_names(source), vec!["atlas".to_string()], "it is still a depth texture");
+    let failures = translate(source, &[(naga::ShaderStage::Fragment, "fs")], naga::valid::Capabilities::empty());
+    assert!(failures.is_empty(), "the comparison pattern the lit pipelines use writes: {failures:?}");
 }

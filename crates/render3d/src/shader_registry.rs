@@ -225,4 +225,35 @@ mod tests {
         assert!(find("shad").is_none());
         assert!(find("mesh").is_some());
     }
+
+    /// A pipeline is built for one set of stages: the WebGL2 test reads an entry with no vertex and
+    /// no fragment entry point as compute only and never judges its compute kernels, so an entry
+    /// that also claims raster entry points would hide them from it. Every entry declares at least
+    /// one entry point, and no entry mixes the two.
+    #[test]
+    fn no_shader_mixes_raster_and_compute_entry_points() {
+        for s in all() {
+            let raster = !s.vertex.is_empty() || !s.fragment.is_empty();
+            if raster {
+                assert!(s.compute.is_empty(), "{} mixes raster and compute entry points", s.label);
+            }
+            assert!(!(s.vertex.is_empty() && s.fragment.is_empty() && s.compute.is_empty()), "{} declares no entry point", s.label);
+        }
+    }
+
+    /// Every declared entry point is a non-empty identifier with no separator: a pipeline names it
+    /// verbatim, so a name with a space, a comma or an empty string could not be built.
+    #[test]
+    fn every_entry_point_name_is_a_plain_identifier() {
+        for s in all() {
+            for name in s.vertex.iter().chain(s.fragment).chain(s.compute) {
+                assert!(!name.is_empty(), "{} declares an empty entry point", s.label);
+                assert!(
+                    name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+                    "{} declares the entry point {name:?}, which is not an identifier",
+                    s.label
+                );
+            }
+        }
+    }
 }
