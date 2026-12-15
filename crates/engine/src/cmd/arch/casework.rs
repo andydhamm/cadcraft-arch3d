@@ -879,6 +879,39 @@ mod tests {
         }
     }
 
+    /// A user copy of a hardware item is accepted, keeps its own id and stores its mesh; a latch
+    /// field still refuses a hinge item, naming the field.
+    #[test]
+    fn a_user_copy_of_a_hardware_item_is_accepted() {
+        use cadcraft_arch::library::{ItemKind, ItemRecord};
+        let dir = crate::temp_dir::TempDir::new("casework-hardware-copy");
+        let mut s = pull_session(&dir);
+        s.library.add_user_item(ItemRecord {
+            id: "own:hinge-copy".into(),
+            name: "own hinge".into(),
+            kind: ItemKind::Symbol,
+            symbol_type: "hinge".into(),
+            licence: "CC0-1.0".into(),
+            of: Some("hardware:hinge-butt".into()),
+            ..Default::default()
+        });
+        let r = run(
+            &mut s,
+            "cabinet",
+            json!({ "kind": "base", "wall": "w0", "offset": 1.0, "fronts": "doors", "hinge": "own:hinge-copy", "hardwareFinish": "brass" }),
+        );
+        assert!(r.is_ok(), "{r:?}");
+        let c = cabinets(&s).first().cloned().unwrap_or_default();
+        assert_eq!(c.hinge.as_deref(), Some("own:hinge-copy"));
+        let keys = symbol_keys(&s);
+        assert!(keys.iter().any(|k| k == "own:hinge-copy"), "{keys:?}");
+        let msg = run(&mut s, "cabinet", json!({ "kind": "base", "wall": "w0", "offset": 2.0, "latch": "own:hinge-copy" }))
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(msg.contains("latch"), "{msg}");
+    }
+
     #[test]
     fn hardware_finish_recolours_the_pull() {
         let dir = crate::temp_dir::TempDir::new("casework-hardware-pull");

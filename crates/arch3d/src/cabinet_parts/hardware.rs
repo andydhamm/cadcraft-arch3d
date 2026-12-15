@@ -90,11 +90,15 @@ pub(crate) fn hardware_meshes(model: &ArchModel, c: &Cabinet, layout: &[FrontInf
 /// One copy of `part` centred at `at` (frame u, y and world z of the symbol's middle).
 fn place(fr: &Frame, part: &SymbolPart, name: String, owner: ArchId, at: [f64; 3], height: f64, budget: &mut usize) -> Option<Mesh> {
     let n = part.positions.len();
+    // A hostile symbol must not put a non-finite vertex in the scene (it would poison the mesh's
+    // bounds and the scene digest).
     let ok = n > 0
         && part.normals.len() == n
         && (part.uvs.is_empty() || part.uvs.len() == n)
         && part.indices.len().is_multiple_of(3)
-        && part.indices.iter().all(|&i| usize::try_from(i).is_ok_and(|i| i < n));
+        && part.indices.iter().all(|&i| usize::try_from(i).is_ok_and(|i| i < n))
+        && part.positions.iter().all(|p| p.iter().all(|v| v.is_finite()))
+        && part.normals.iter().all(|nrm| nrm.iter().all(|v| v.is_finite()));
     let tris = part.indices.len() / 3;
     if !ok || tris > *budget {
         return None;
@@ -167,6 +171,44 @@ mod tests {
 
     fn count(m: &ArchModel, prefix: &str) -> usize {
         crate::casework::cabinet_meshes(m, &m.cabinets[0]).iter().filter(|x| x.material.starts_with(prefix)).count()
+    }
+
+    /// `symbol(key)` with one of its vertices not finite.
+    fn nan_symbol(key: &str) -> SymbolMesh {
+        let mut s = symbol(key);
+        s.parts[0].positions[0] = [f32::NAN, 0.0, 0.0];
+        s
+    }
+
+    /// `symbol(key)` whose normals do not match its positions.
+    fn short_normal_symbol(key: &str) -> SymbolMesh {
+        let mut s = symbol(key);
+        s.parts[0].normals.truncate(4);
+        s
+    }
+
+    fn hardware_free(m: &ArchModel) -> bool {
+        let meshes = crate::casework::cabinet_meshes(m, &m.cabinets[0]);
+        assert!(meshes.iter().all(|x| x.positions.iter().all(|p| p.iter().all(|v| v.is_finite()))), "non-finite vertex");
+        meshes.iter().filter(|x| x.material.starts_with("hinge:") || x.material.starts_with("latch:")).count() == 0
+    }
+
+    /// A symbol with a NaN vertex builds no hardware, and what is built is finite.
+    #[test]
+    fn a_symbol_with_a_nan_vertex_builds_no_hardware() {
+        let mut m = model(Fronts::Doors, 0.9, true, true);
+        m.symbols.insert("h".into(), nan_symbol("h"));
+        m.symbols.insert("l".into(), nan_symbol("l"));
+        assert!(hardware_free(&m));
+    }
+
+    /// A symbol whose normals do not match its positions is refused, not written out.
+    #[test]
+    fn a_symbol_with_mismatched_normals_builds_no_hardware() {
+        let mut m = model(Fronts::Doors, 2.0, true, true);
+        m.symbols.insert("h".into(), short_normal_symbol("h"));
+        m.symbols.insert("l".into(), short_normal_symbol("l"));
+        assert!(hardware_free(&m));
     }
 
     #[test]
