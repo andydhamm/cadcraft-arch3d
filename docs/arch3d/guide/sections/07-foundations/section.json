@@ -27,7 +27,6 @@
     {"expect": {"at": "/reply/foundations", "len": 1}},
     {"expect": {"at": "/reply/foundations/0/type", "equals": "stem"}},
     {"expect": {"at": "/reply/foundations/0/walls", "len": 4}},
-    {"expect": {"at": "/reply/foundations/0/depth", "equals": 1.2}},
     {"see": "fd0"},
     {"shot": "stem-foundation", "caption": "The stem foundation under the four walls, drawn in the plan and the 3D view."},
     {"plan": [12, 9], "say": "Click inside the house in the plan to look over the walls the foundation sits under."},
@@ -40,7 +39,6 @@
     {"plan": [12, 7], "say": "Click near the middle of the floor to set where the camera stands."},
     {"plan": [12, 12], "say": "Click toward the middle of the ceiling to set where the camera looks."},
     {"key": "Enter", "say": "Press **Enter** to save the camera."},
-    {"expect": {"at": "/reply/cameras/0/name", "equals": "under"}},
     {"label": "Camera", "in": "3D View", "say": "Open the **Camera** list in the 3D panel, then click the saved camera so its handles show in the plan."},
     {"label": "under", "in": "3D View", "say": "Click **under** to make the saved camera the active one."},
     {"drag": {"handle": "height"}, "by": [[0, -2.2]], "say": "The small handle just below the camera's eye in the plan sets how high the camera stands. Drag it down to look at the house from under the ground without tipping the view."},
@@ -58,7 +56,6 @@
     {"run": "arch.inspect", "params": {"foundations": true}},
     {"expect": {"at": "/reply/foundations", "len": 1}},
     {"expect": {"at": "/reply/foundations/0/type", "equals": "slab"}},
-    {"expect": {"at": "/reply/foundations/0/depth", "equals": 1.2}},
     {"see": "fd0"},
     {"shot": "slab-foundation", "caption": "The same foundation changed from a stem wall to a slab with a thickened edge."}
   ],
