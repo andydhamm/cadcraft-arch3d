@@ -537,6 +537,42 @@ fn undo_of_a_furnishing_edit_restores_the_previous_scene() {
 }
 
 #[test]
+fn scene_cache_equals_full_after_furnishing_light_edit() {
+    cadcraft_engine::library::set_library_io(cadcraft_engine::library::LibraryIo {
+        read_glb: cadcraft_io::gltf_read::read_glb,
+        read_image: cadcraft_io::image_read::read_image,
+        encode_png: |img| cadcraft_io::png::encode_rgba8(img.width, img.height, &img.rgba).unwrap_or_default(),
+        sample: cadcraft_io::library::sample_files,
+    });
+    let mut s = Session::empty();
+    s.new_drawing(false);
+    s.library = cadcraft_engine::library::Library::with_user_dir(None);
+    s.execute("arch.sample", &json!({"house2": true})).unwrap();
+    s.execute("library.place", &json!({"item": "armchair", "at": [6.0, 5.0], "level": "Level 1"})).unwrap();
+    let (mut cache, _) = SceneCache::new(&arch_of(&s));
+    let base_lights = cache.scene().lights.len();
+    let steps = [
+        json!({"id": "f0", "light": {"kind": "point", "lumens": 1500, "kelvin": 3000}}),
+        json!({"id": "f0", "light": {"lumens": 900}}),
+        json!({"id": "f0", "light": {"kind": "spot", "cone": 40, "falloff": 70}}),
+        json!({"id": "f0", "at": [7.0, 6.0]}),
+        json!({"id": "f0", "light": {"on": false}}),
+        json!({"id": "f0", "light": {"on": true}}),
+        json!({"id": "f0", "light": null}),
+    ];
+    for (k, step) in steps.iter().enumerate() {
+        s.execute("furnishing.edit", step).unwrap_or_else(|e| panic!("{step}: {e:?}"));
+        let m = arch_of(&s);
+        cache.update(&m);
+        let full = Scene3d::build(&m);
+        assert_eq!(cache.scene().lights, full.lights, "step {k}: {step}");
+        assert_eq!(signature(cache.scene()), signature(&full), "step {k}: {step}");
+        let want = if k == 4 || k == 6 { base_lights } else { base_lights + 1 };
+        assert_eq!(full.lights.len(), want, "step {k}: {step}");
+    }
+}
+
+#[test]
 fn hostile_furnishing_edits_are_refused_and_leave_the_cache_unchanged() {
     cadcraft_engine::library::set_library_io(cadcraft_engine::library::LibraryIo {
         read_glb: cadcraft_io::gltf_read::read_glb,
