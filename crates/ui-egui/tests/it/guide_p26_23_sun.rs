@@ -786,6 +786,181 @@ fn section_15_has_rules_29() -> Result<(), String> {
 }
 
 #[test]
+fn section_23_has_rules_29() -> Result<(), String> {
+    let section = load_section()?;
+    let rules = section.get("rules").and_then(Value::as_u64);
+    assert_eq!(rules, Some(29), "section 23 must have rules: 29");
+    Ok(())
+}
+
+#[test]
+fn section_15_painter_enter_before_see_wall_inside() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the see step for wall/w3/left that is NOT a click
+    let see_idx = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").is_none());
+    assert!(see_idx.is_some(), "no non-click see step for wall/w3/left");
+    let see_idx = see_idx.unwrap();
+
+    // Check that the step immediately before the see step is an Enter key press
+    if see_idx > 0 {
+        let prev_step = &steps[see_idx - 1];
+        let is_enter = prev_step.get("key").and_then(Value::as_str) == Some("Enter");
+        assert!(is_enter, "step before see wall/w3/left is not Enter: {:?}", prev_step);
+    } else {
+        return Err("see step is first step".to_owned());
+    }
+
+    Ok(())
+}
+
+#[test]
+fn section_23_uses_auto_exposure_keyword() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the section clicks the "Auto" keyword for exposure
+    let has_auto_keyword = steps.iter().any(|s| s.get("keyword").and_then(Value::as_str) == Some("Auto"));
+    assert!(has_auto_keyword, "section 23 does not click Auto exposure keyword");
+    Ok(())
+}
+
+#[test]
+fn section_23_expects_auto_exposure_in_look() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify the expect checks for auto exposure
+    let expects_auto = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("auto")
+    });
+    assert!(expects_auto, "section 23 does not expect auto exposure");
+    Ok(())
+}
+
+#[test]
+fn section_23_uses_auto_exposure() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // The section must click the "Auto" keyword for exposure
+    let has_auto_keyword = steps.iter().any(|s| field(s, "keyword").as_deref() == Some("Auto"));
+    assert!(has_auto_keyword, "no keyword step for Auto exposure");
+
+    // The expect must check for auto exposure
+    let expects_auto = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("auto")
+    });
+    assert!(expects_auto, "no expect that exposure is auto");
+    Ok(())
+}
+
+#[test]
+fn section_23_exposure_is_auto() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the section uses Auto exposure
+    let has_auto_keyword = steps.iter().any(|s| s.get("keyword").and_then(Value::as_str) == Some("Auto"));
+    assert!(has_auto_keyword, "section 23 does not click Auto exposure keyword");
+
+    // Verify the expect checks for auto exposure
+    let expects_auto = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("auto")
+    });
+    assert!(expects_auto, "section 23 does not expect auto exposure");
+    Ok(())
+}
+
+#[test]
+fn section_23_dusk_time_typed() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    let typed_values: Vec<String> = steps.iter().filter_map(|s| field(s, "text")).collect();
+    assert!(typed_values.iter().any(|t| t.trim() == "21:30"), "time 21:30 not typed");
+    Ok(())
+}
+
+#[test]
+fn section_23_values_still_typed() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // The actual values must still be typed (not clicked)
+    let typed_values: Vec<String> = steps.iter().filter_map(|s| field(s, "text")).collect();
+
+    assert!(typed_values.iter().any(|t| t.trim() == "2026-06-21"), "date 2026-06-21 not typed");
+    assert!(typed_values.iter().any(|t| t.trim() == "21:30"), "time 21:30 not typed");
+    assert!(typed_values.iter().any(|t| t.trim() == "dusk"), "name dusk not typed");
+    assert!(typed_values.iter().any(|t| t.trim() == "Evening"), "name Evening not typed");
+    assert!(typed_values.iter().any(|t| t.trim() == "51.05,-114.07"), "site location not typed");
+    Ok(())
+}
+
+#[test]
+fn section_23_expects_look_fields() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // After arch.inspect {look: true}, expect the look fields
+    let has_look_inspect = steps
+        .iter()
+        .any(|s| s.get("run").and_then(Value::as_str) == Some("arch.inspect") && s.pointer("/params/look").and_then(Value::as_bool) == Some(true));
+    assert!(has_look_inspect, "no arch.inspect with look: true");
+
+    let expects_sun_angle = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/sun/angle")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("dusk")
+    });
+    assert!(expects_sun_angle, "no expect that /reply/look/sun/angle equals dusk");
+
+    let expects_light_set = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/lightSet")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("Evening")
+    });
+    assert!(expects_light_set, "no expect that /reply/look/lightSet equals Evening");
+
+    let expects_exposure = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("auto")
+    });
+    assert!(expects_exposure, "no expect that /reply/look/exposure equals auto");
+
+    let expects_backdrop = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/backdrop/kind")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("sky")
+    });
+    assert!(expects_backdrop, "no expect that /reply/look/backdrop/kind equals sky");
+    Ok(())
+}
+
+#[test]
+fn section_23_exposure_reasonable_for_dusk() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // EV100 of 4 is about six stops too bright for a dusk sky (the phase-27 bug).
+    // The guide must pick an exposure that shows the house, not washes it out white.
+    // Check that the typed exposure value is not 4 (the known-bad value).
+    let typed_values: Vec<String> = steps.iter().filter_map(|s| field(s, "text")).collect();
+    let has_exposure_4 = typed_values.iter().any(|t| t.trim() == "4");
+    assert!(!has_exposure_4, "exposure 4 (EV100) is too bright for a dusk sky; the 3D view will be white");
+
+    // The expect on /reply/look/exposure/ev100 must not be 4.0 either.
+    let expects_ev100_4 = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure/ev100")
+            && s.pointer("/expect/equals").and_then(Value::as_f64) == Some(4.0)
+    });
+    assert!(!expects_ev100_4, "expect says ev100 is 4.0 but that is too bright for dusk");
+    Ok(())
+}
+
+#[test]
 fn section_15_painted_wall_see_before_shot() -> Result<(), String> {
     let section = load_section_15()?;
     let steps = steps_of(&section)?;
@@ -829,43 +1004,5 @@ fn section_15_two_oak_expects() -> Result<(), String> {
         .count();
 
     assert_eq!(oak_expects, 2, "expected exactly 2 expects for item:material-oak");
-    Ok(())
-}
-
-#[test]
-fn section_15_has_rules_29() -> Result<(), String> {
-    let section = load_section_15()?;
-    let rules = section.get("rules").and_then(Value::as_u64);
-    assert_eq!(rules, Some(29), "section 15 must have rules: 29");
-    Ok(())
-}
-
-#[test]
-fn section_23_has_rules_29() -> Result<(), String> {
-    let section = load_section()?;
-    let rules = section.get("rules").and_then(Value::as_u64);
-    assert_eq!(rules, Some(29), "section 23 must have rules: 29");
-    Ok(())
-}
-
-#[test]
-fn section_15_painter_enter_before_see_wall_inside() -> Result<(), String> {
-    let section = load_section_15()?;
-    let steps = steps_of(&section)?;
-
-    // Find the see step for wall/w3/left that is NOT a click
-    let see_idx = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("wall/w3/left") && s.get("click").is_none());
-    assert!(see_idx.is_some(), "no non-click see step for wall/w3/left");
-    let see_idx = see_idx.unwrap();
-
-    // Check that the step immediately before the see step is an Enter key press
-    if see_idx > 0 {
-        let prev_step = &steps[see_idx - 1];
-        let is_enter = prev_step.get("key").and_then(Value::as_str) == Some("Enter");
-        assert!(is_enter, "step before see wall/w3/left is not Enter: {:?}", prev_step);
-    } else {
-        return Err("see step is first step".to_owned());
-    }
-
     Ok(())
 }
