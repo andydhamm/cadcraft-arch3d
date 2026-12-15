@@ -50,8 +50,6 @@ const RUNNER_KINDS: [&str; 15] =
     ["run", "control", "inspect", "click", "plan", "drag", "release", "scroll", "key", "text", "label", "keyword", "see", "shot", "restart"];
 /// The keys of a section file.
 const SECTION_KEYS: [&str; 9] = ["title", "summary", "reference", "start", "launch", "measurement", "steps", "notes", "rules"];
-/// The value of a section's `rules` key that asks for the rules that look at the picture.
-const PICTURE_RULES: u64 = 29;
 
 /// What a section must hold at least.
 const MIN_INTERFACE_ACTIONS: usize = 3;
@@ -541,7 +539,7 @@ fn panel_changed(prev: &Value, cur: &Value, panel: &str) -> Option<bool> {
     Some(panel_digest(prev, panel)? != panel_digest(cur, panel)?)
 }
 
-/// The problems of the pictures of a section with `"rules": 29`, each `<shot name>: ...`. `answers` holds the
+/// The problems of the pictures of a section (the `rules` key makes no difference), each `<shot name>: ...`. `answers` holds the
 /// answer of each step of `steps` (null for a step that was not replayed); `shots` and `baseline` are as for
 /// `shot_breaks`. Rule a (the panel looked at changed), b (a 3D see lands on something drawn), c (no kept pointer),
 /// d (the level tab is the plan's level), e (no shot name in a caption), f (no question left on the shot).
@@ -641,9 +639,9 @@ fn twin_label_break(i: usize, step: &Value, result: &Value) -> Option<String> {
 /// Replays `section`; the breaks: a step the app refused, or an expectation that does not hold.
 /// With `out`, renders and writes the shots and `result.json` there.
 fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
-    // The rules that look at the picture need pixels: render into a temporary folder when none is asked for.
-    let pictures = section.get("rules").and_then(Value::as_u64) == Some(PICTURE_RULES);
-    let temp = (pictures && out.is_none()).then(|| temp_dir::TempDir::new("guide-pictures"));
+    // The rules that look at the picture apply to every section, so every section renders: into a temporary
+    // folder when none is asked for. The `rules` key is accepted and ignored.
+    let temp = out.is_none().then(|| temp_dir::TempDir::new("guide-pictures"));
     let out = out.or(temp.as_deref());
     let empty = Vec::new();
     let steps = section.get("steps").and_then(Value::as_array).unwrap_or(&empty);
@@ -750,7 +748,7 @@ fn replay_breaks(section: &Value, out: Option<&Path>) -> Vec<String> {
         }
     }
     breaks.extend(shot_breaks(steps, &baseline, &shots));
-    if pictures {
+    {
         let mut answers = vec![Value::Null; steps.len()];
         for ((i, _), res) in sent.iter().zip(&results) {
             if let Some(slot) = i.and_then(|i| answers.get_mut(i)) {
@@ -2136,6 +2134,38 @@ fn replayed(steps: Vec<Value>) -> Vec<String> {
     let mut all = vec![json!({"run": "home.new", "setup": true}), json!({"key": "Escape", "setup": true}), json!({"key": "Escape", "setup": true})];
     all.extend(steps);
     replay_breaks(&json!({"steps": all}), None)
+}
+
+/// A section value without the `rules` key goes through the picture rules all the same.
+#[test]
+fn picture_rules_apply_without_the_marker() {
+    let section = json!({"steps": [
+        {"run": "home.new", "setup": true},
+        {"key": "Escape", "setup": true},
+        {"shot": "pointer-kept", "caption": "The empty plan.", "keepPointer": true},
+    ]});
+    assert!(section.get("rules").is_none());
+    let breaks = replay_breaks(&section, None);
+    assert!(breaks.iter().any(|b| b.starts_with("pointer-kept: ") && b.contains("may not keep the pointer")), "{breaks:?}");
+}
+
+/// The locked sample section of phases 26 and 27 (a cabinet placed by clicks, no `rules` key) stays clean.
+#[test]
+fn a_sound_cabinet_section_without_the_marker_stays_clean() {
+    let walls = json!({"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true});
+    let section = json!({"measurement": "metric", "steps": [
+        {"run": "home.new", "setup": true}, {"key": "Escape", "setup": true}, {"key": "Escape", "setup": true},
+        {"run": "wall", "params": walls, "setup": true}, {"run": "roomdetect", "params": {}, "setup": true},
+        {"shot": "start", "caption": "The square house before the cabinet is placed."},
+        {"label": "Cabinet", "say": "In the Kitchen and Bath group, click **Cabinet**."},
+        {"inspect": true},
+        {"keyword": "Base", "say": "Click **Base** in the command line."},
+        {"plan": [12, 12.8], "say": "Click against the north wall to place the cabinet."},
+        {"run": "arch.inspect", "params": {"cabinets": true}},
+        {"see": "cb0", "in": "plan"},
+        {"shot": "placed", "caption": "The base cabinet stands against the north wall."},
+    ]});
+    assert_eq!(replay_breaks(&section, None), Vec::<String>::new());
 }
 
 /// The steps that start Light Fixture, whose prompt offers `Recessed` and `LEd` among others.
