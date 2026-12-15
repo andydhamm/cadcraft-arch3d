@@ -231,10 +231,8 @@ mod tests {
         let mut m = model(Fronts::Doors, 0.9, true, true);
         m.levels.push(cadcraft_doc::arch::Level { index: 0, name: "Level 1".into(), elevation: 2.5, ..cadcraft_doc::arch::Level::default() });
         m.cabinets[0].level = 0;
-        let hw: Vec<&Mesh> = crate::casework::cabinet_meshes(&m, &m.cabinets[0])
-            .iter()
-            .filter(|x| x.material.starts_with("hinge:") || x.material.starts_with("latch:"))
-            .collect();
+        let built = crate::casework::cabinet_meshes(&m, &m.cabinets[0]);
+        let hw: Vec<&Mesh> = built.iter().filter(|x| x.material.starts_with("hinge:") || x.material.starts_with("latch:")).collect();
         assert!(!hw.is_empty(), "the cabinet has hardware");
         for x in hw {
             assert!((x.level_elevation - 2.5).abs() < 1e-9, "{} level {}", x.material, x.level_elevation);
