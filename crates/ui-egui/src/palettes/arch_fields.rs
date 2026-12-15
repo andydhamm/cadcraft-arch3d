@@ -551,6 +551,14 @@ mod tests {
         describe(&app.session.doc().expect("a drawing").arch, h).expect("an arch object")
     }
 
+    /// A session with one furnishing placed, as the read-only facts rows need.
+    fn app_with_furnishing() -> CadApp {
+        crate::start_page::install_library_readers();
+        let mut s = Session::new();
+        s.execute("library.place", &json!({"item": "armchair", "at": [12.0, 9.0], "rotation": 0.0})).expect("a furnishing");
+        CadApp::new(s, crate::Services::default())
+    }
+
     /// A hinged door shows the hardware group; a window does not.
     #[test]
     fn hardware_group_is_hidden_on_a_window() {
@@ -622,7 +630,7 @@ mod tests {
     /// name, and nothing at all when the object stores none.
     #[test]
     fn display_shows_a_length_a_switch_and_a_choice() {
-        let row = |key: &str, value: Value, input: Input| ArchField { key, label: key, value, input, command: None };
+        let row = |key: &'static str, value: Value, input: Input| ArchField { key, label: key, value, input, command: None };
         let shown = display(&row("width", json!(2.0), Length), 2, 3);
         assert!(!shown.is_empty(), "a length is shown");
         assert_eq!(display(&row("counter", json!(true), Bool), 2, 3), crate::i18n::t("Yes"));
@@ -708,7 +716,7 @@ mod tests {
     /// row does not draw. Nothing is dropped.
     #[test]
     fn display_shows_what_it_cannot_read_back() {
-        let row = |key: &str, value: Value, input: Input| ArchField { key, label: key, value, input, command: None };
+        let row = |key: &'static str, value: Value, input: Input| ArchField { key, label: key, value, input, command: None };
         assert_eq!(display(&row("kind", json!("sink"), Input::ChoiceDynamic(Vec::new())), 2, 3), "sink", "an empty list still shows the value");
         assert_eq!(
             display(&row("ports", json!(["data", "phone"]), Choice(&["data"])), 2, 3),
