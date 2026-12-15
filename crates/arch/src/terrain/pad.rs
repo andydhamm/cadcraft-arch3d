@@ -323,7 +323,7 @@ pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
             regions.push(PadRegion {
                 kind: PadKind::Pad,
                 ring,
-                elevation: finite_or(first.elevation, first.elevation),
+                elevation: finite_or(first.elevation - first.structure, first.elevation),
                 margin: finite_or(terrain.pad_margin, 0.0),
             });
         }
