@@ -582,3 +582,96 @@ fn section_15_painted_surfaces_have_sees() -> Result<(), String> {
 
     Ok(())
 }
+
+#[test]
+fn section_15_no_prompt_open_before_wall_inside_shot() -> Result<(), String> {
+    let section = load_section_15()?;
+    let steps = steps_of(&section)?;
+
+    // Find the shot wall-inside-painted
+    let shot_idx = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("wall-inside-painted"));
+    assert!(shot_idx.is_some(), "no shot wall-inside-painted");
+    let shot_idx = shot_idx.unwrap();
+
+    // Look back from the shot to find the last action step
+    // We expect the sequence to be: ... Enter (finish painter), see, expect, see, shot
+    // Or: ... Enter, see, shot (if expects are skipped in this check logic, but they are steps)
+    // The rule is: no command prompt open. This means the last step before the shot (ignoring sees/expects/scrolls)
+    // should not be a step that starts a command (like label/keyword/click on a tool) without an Enter.
+
+    // Let's find the last "action" step before the shot that isn't a see/expect/scroll/run(inspect)
+    let mut last_action_idx = None;
+    for j in (0..shot_idx).rev() {
+        let s = &steps[j];
+        if s.get("see").is_some() || s.get("expect").is_some() || s.get("scroll").is_some() || s.get("run").is_some() {
+            continue;
+        }
+        last_action_idx = Some(j);
+        break;
+    }
+
+    if let Some(idx) = last_action_idx {
+        let s = &steps[idx];
+        // If the last action was a label/keyword/click that starts a tool, it must be followed by Enter
+        // But we already checked that the step before the see was Enter.
+        // Here we just verify that the step immediately preceding the shot (if it's an action) is not a tool start.
+        // Actually, the test `section_15_ends_painter_before_seeing_wall_inside` is the strong one.
+        // This test verifies that between the last "state-changing" action and the shot, there is no open prompt.
+        // Since we inserted Enter before the see, and the see is before the shot, the prompt should be closed.
+
+        // A simple check: the step before the shot should be a see or expect or scroll, not a label/keyword.
+        if shot_idx > 0 {
+            let prev = &steps[shot_idx - 1];
+            let is_tool_start = prev.get("label").is_some() || prev.get("keyword").is_some() || prev.get("click").is_some();
+            assert!(!is_tool_start, "step before shot wall-inside-painted starts a tool/command: {:?}", prev);
+        }
+    }
+
+    Ok(())
+}
+
+#[test]
+fn section_23_look_shot_follows_see() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Find the shot "look"
+    let shot_idx = steps.iter().position(|s| s.get("shot").and_then(Value::as_str) == Some("look"));
+    assert!(shot_idx.is_some(), "no shot look");
+    let shot_idx = shot_idx.unwrap();
+
+    // Find the see step before it
+    let mut found_see = false;
+    for j in (0..shot_idx).rev() {
+        let s = &steps[j];
+        if s.get("see").is_some() {
+            found_see = true;
+            break;
+        }
+        // Stop if we hit a step that likely resets the view or starts a new command context
+        // But for "look", the see should be close.
+        if s.get("run").is_some() && s.get("run").and_then(Value::as_str) != Some("arch.inspect") {
+            break;
+        }
+    }
+    assert!(found_see, "shot look has no see step before it");
+    Ok(())
+}
+
+#[test]
+fn section_23_exposure_is_auto() -> Result<(), String> {
+    let section = load_section()?;
+    let steps = steps_of(&section)?;
+
+    // Verify that the section uses Auto exposure
+    let has_auto_keyword = steps.iter().any(|s| s.get("keyword").and_then(Value::as_str) == Some("Auto"));
+    assert!(has_auto_keyword, "section 23 does not click Auto exposure keyword");
+
+    // Verify the expect checks for auto exposure
+    let expects_auto = steps.iter().any(|s| {
+        s.pointer("/expect/at").and_then(Value::as_str) == Some("/reply/look/exposure")
+            && s.pointer("/expect/equals").and_then(Value::as_str) == Some("auto")
+    });
+    assert!(expects_auto, "section 23 does not expect auto exposure");
+    Ok(())
+}
