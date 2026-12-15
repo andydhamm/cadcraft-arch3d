@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-15 17:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-15 18:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 29 of 30: Every picture shows its subject — 39 of 41 segments merged · 12 of 13 acceptance checks**
 
@@ -39,17 +39,17 @@ Updated 2026-12-15 17:45 UTC. This page and the card in the README are regenerat
 | 26 | No typed choices, and every picture shows its subject | done | 8 / 8 | 12.9 h |
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
-| 29 | Every picture shows its subject | building | 12 / 13 | 60.3 h so far · expected done Dec 15 21:26–Dec 17 07:19 UTC |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 53.4 h so far · expected done Dec 16 01:17–Dec 16 23:28 UTC |
+| 29 | Every picture shows its subject | building | 12 / 13 | 60.6 h so far · expected done Dec 15 21:41–Dec 17 07:34 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 53.6 h so far · expected done Dec 16 01:32–Dec 16 23:43 UTC |
 
 ## Phase 29 segments
 
-39 merged, 1 merging, 1 gate
+39 merged, 2 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-377ba4971` | merge upstream upstream/main up to 377ba4971 (17 commits) | merging | claude-sonnet-d |
-| `p29-fix-backsplash-colour-3d` | An unpainted backsplash draws its own colour in 3D | gate | claude-sonnet-c |
+| `p29-fix-backsplash-colour-3d` | An unpainted backsplash draws its own colour in 3D | merging | claude-sonnet-c |
 
 ## Recent merges
 
@@ -76,16 +76,16 @@ Updated 2026-12-15 17:45 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| bonsai-ws5 | bonsai2-27b | agent | 357 |
-| claude-sonnet-a | sonnet | gate | 270 |
+| bonsai-ws5 | bonsai2-27b | agent | 359 |
+| claude-sonnet-a | sonnet | agent | 271 |
 | claude-sonnet-b | sonnet | idle | 286 |
-| claude-sonnet-c | sonnet | gate | 189 |
-| claude-sonnet-d | sonnet | gate | 218 |
+| claude-sonnet-c | sonnet | idle | 190 |
+| claude-sonnet-d | sonnet | agent | 219 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1926 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 186 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | agent | 218 |
 | qwen4-ws1 | qwen4 | gate | 172 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1610 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1032 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1611 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1033 |
