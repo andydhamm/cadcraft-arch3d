@@ -31,3 +31,66 @@ pub fn preview(_lib: &mut Library, item: &ItemRecord) -> Result<Option<Preview>,
     let table = scene_preview(&model, &|_| false);
     Ok(Some(Preview { meshes, materials: table.materials, textures: table.textures }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A library over the built-in and sample sets, with no user catalog.
+    fn library() -> Library {
+        crate::library::testing::install_io();
+        Library::with_user_dir(None)
+    }
+
+    /// The first light fixture item, if the library has one.
+    fn light_item(lib: &Library) -> Option<ItemRecord> {
+        lib.items().iter().find(|i| i.kind == ItemKind::LightFixture).cloned()
+    }
+
+    /// Every item of every other kind is left to the other preview files: no meshes here.
+    #[test]
+    fn only_light_fixture_items_draw_a_preview() {
+        let mut lib = library();
+        let ids: Vec<String> = lib.items().iter().map(|i| i.id.clone()).collect();
+        assert!(!ids.is_empty(), "the library should have items");
+        let mut lights = 0;
+        for id in ids {
+            let Some(item) = lib.item(&id).cloned() else { continue };
+            match preview(&mut lib, &item).expect("a preview should never fail") {
+                Some(p) => {
+                    assert!(item.kind == ItemKind::LightFixture, "{id} is not a light fixture");
+                    assert!(!p.meshes.is_empty(), "{id} drew an empty picture");
+                    lights += 1;
+                }
+                None => assert!(item.kind != ItemKind::LightFixture, "{id} is a light fixture with no preview"),
+            }
+        }
+        assert!(lights > 0, "the sample set should have light fixture items");
+    }
+
+    /// A hostile name — empty, whitespace or one no catalogue type answers — draws nothing
+    /// rather than failing.
+    #[test]
+    fn an_unknown_light_fixture_name_draws_nothing() {
+        let mut lib = library();
+        let mut item = light_item(&lib).expect("the library should have a light fixture");
+        for name in ["", "   ", "does-not-exist", "lightfixture:does-not-exist", "0"] {
+            item.id = format!("lightfixture:{name}");
+            assert!(preview(&mut lib, &item).expect("an unknown name should not fail").is_none(), "no fixture type answers {name:?}");
+        }
+    }
+
+    /// Two previews of the same item are the same picture: the icon must not depend on how often
+    /// it is asked for.
+    #[test]
+    fn light_previews_are_reproducible() {
+        let mut lib = library();
+        let items: Vec<ItemRecord> = lib.items().iter().filter(|i| i.kind == ItemKind::LightFixture).cloned().collect();
+        assert!(!items.is_empty(), "the sample set should have light fixture items");
+        for item in items {
+            let a = preview(&mut lib, &item).expect("preview").expect("a light fixture has a picture").meshes.len();
+            let b = preview(&mut lib, &item).expect("preview").expect("a light fixture has a picture").meshes.len();
+            assert_eq!(a, b, "{} should build the same meshes twice", item.id);
+        }
+    }
+}

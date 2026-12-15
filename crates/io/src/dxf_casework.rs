@@ -226,6 +226,18 @@ mod tests {
     }
 
     #[test]
+    fn dxf_proxies_use_the_fixture_layer() {
+        let mut d = Drawing::default();
+        d.arch.push_fixture(fixture_defaults(FixtureKind::WaterHeater));
+        d.arch.push_fixture(fixture_defaults(FixtureKind::Sink));
+        let p = proxy_casework_entities(&d.arch);
+        let on_m_eqpm = p.iter().filter(|(_, l, _)| l == "M-EQPM").count();
+        let on_p_flor_fixt = p.iter().filter(|(_, l, _)| l == "P-FLOR-FIXT").count();
+        assert!(on_m_eqpm > 0, "water heater proxy should be on M-EQPM");
+        assert!(on_p_flor_fixt > 0, "sink proxy should be on P-FLOR-FIXT");
+    }
+
+    #[test]
     fn dxf_proxy_countertop_with_arc_edge() {
         use cadcraft_doc::arch::{CounterEdge, Countertop};
         let mut d = Drawing::default();

@@ -163,6 +163,11 @@ pub(crate) fn arch_pick(model: &cadcraft_doc::arch::ArchModel, p: cadcraft_geom:
             offer(&ring, h);
         }
     }
+    for bs in &model.backsplashes {
+        for band in cadcraft_arch::backsplash::plan_bands(model, bs) {
+            offer(&band, ids::backsplash_handle(bs.id));
+        }
+    }
     for s in &model.stairs {
         if let Some(fl) = cadcraft_arch::stair_geom::flight(model, s) {
             offer(&fl.footprint(), ids::stair_handle(s.id));

@@ -30,7 +30,7 @@ use std::sync::OnceLock;
 use cadcraft_arch::library::{Category, Chip, ChipKind, FilterHistory, ItemKind, ItemRecord, Query};
 use cadcraft_doc::arch::{ImageRgba, MAX_SYMBOL_TRIANGLES, MaterialSpec, SymbolMesh};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub use catalog::{Installed, Skipped};
 
@@ -301,6 +301,48 @@ impl Library {
     /// The item `id`.
     pub fn item(&self, id: &str) -> Option<&ItemRecord> {
         self.items.binary_search_by(|r| r.id.as_str().cmp(id)).ok().and_then(|i| self.items.get(i))
+    }
+
+    /// Summary for each catalog source: sample, builtin, installed, local and user.
+    pub fn catalogs_summary(&self) -> Vec<Value> {
+        let mut out = Vec::new();
+        let count_and_licences = |items: &[ItemRecord]| {
+            let mut licences = BTreeMap::new();
+            for r in items {
+                *licences.entry(r.licence.clone()).or_insert(0usize) += 1;
+            }
+            (items.len(), licences)
+        };
+
+        if let Some(io) = library_io() {
+            let sample = self.sample.clone();
+            let (items, licences) = count_and_licences(&sample);
+            out.push(json!({"name": "sample", "items": items, "licences": licences, "readOnly": true}));
+        }
+
+        let builtins = catalog::builtin_items();
+        let (items, licences) = count_and_licences(&builtins);
+        out.push(json!({"name": "builtin", "items": items, "licences": licences, "readOnly": true}));
+
+        let mut installed: BTreeMap<String, Vec<ItemRecord>> = BTreeMap::new();
+        for item in &self.installed {
+            installed.entry(item.catalog.clone()).or_default().push(item.clone());
+        }
+        for (name, items) in installed {
+            let (items, licences) = count_and_licences(&items);
+            out.push(json!({"name": name, "items": items, "licences": licences, "readOnly": true}));
+        }
+
+        for (path, items) in &self.locals {
+            let (items, licences) = count_and_licences(items);
+            out.push(json!({"name": path.clone(), "items": items, "licences": licences, "readOnly": true}));
+        }
+
+        let mut user_items = self.user.clone();
+        user_items.extend(self.added.iter().cloned().filter(|r| r.catalog == "user"));
+        let (items, licences) = count_and_licences(&user_items);
+        out.push(json!({"name": "user", "items": items, "licences": licences, "readOnly": false}));
+        out
     }
 
     /// The user dir, if there is one.
@@ -859,6 +901,11 @@ pub(crate) mod testing {
     /// The bytes [`fake_glb`] reads as a box of `size`.
     pub(crate) fn glb(size: [f64; 3]) -> Vec<u8> {
         format!("glTF {} {} {}", size[0], size[1], size[2]).into_bytes()
+    }
+
+    /// Run a library command against a session in tests.
+    pub(crate) fn run(s: &mut crate::Session, cmd: &str, p: serde_json::Value) -> serde_json::Value {
+        s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd} {p}: {e}"))
     }
 
     /// A session with the test readers whose library keeps its files in `dir`.

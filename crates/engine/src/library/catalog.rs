@@ -103,6 +103,10 @@ pub struct Installed {
     pub catalog: String,
     /// The entries it took.
     pub items: usize,
+    /// The licence counts of the entries it took.
+    pub licences: std::collections::BTreeMap<String, usize>,
+    /// The package's catalog version.
+    pub version: u64,
     pub skipped: Vec<Skipped>,
 }
 
@@ -424,22 +428,64 @@ fn check_profile(r: &ItemRecord) -> Result<(), String> {
     }
 }
 
+/// The metadata and entries in a catalog file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogData {
+    pub version: u64,
+    pub name: Option<String>,
+    pub source: Option<String>,
+    pub licence: Option<String>,
+    pub items: Vec<Value>,
+}
+
 /// The entries of a catalog.json: `{"version": 1, "items": [...]}` with at most
-/// [`MAX_CATALOG_ITEMS`] entries. Anything else is refused.
-pub fn catalog_entries(bytes: &[u8]) -> Result<Vec<Value>, String> {
+/// [`MAX_CATALOG_ITEMS`] entries. Anything else is refused. A missing `version` is treated as 1,
+/// matching the old package format.
+pub fn catalog_data(bytes: &[u8]) -> Result<CatalogData, String> {
     if bytes.len() > MAX_CATALOG_BYTES {
         return Err(format!("catalog.json is larger than {} MiB", MAX_CATALOG_BYTES >> 20));
     }
     let v: Value = serde_json::from_slice(bytes).map_err(|e| format!("catalog.json is not valid JSON: {e}"))?;
     let Some(obj) = v.as_object() else { return Err("catalog.json must be an object".into()) };
-    if obj.get("version").and_then(Value::as_u64) != Some(1) {
-        return Err("catalog.json must have \"version\": 1".into());
-    }
+    let version = if let Some(version) = obj.get("version") {
+        let some = version
+            .as_u64()
+            .or_else(|| version.as_i64().and_then(|i| i.try_into().ok()))
+            .ok_or_else(|| "catalog.json's \"version\" must be a whole number, such as 1".to_string())?;
+        if some != 1 {
+            return Err("catalog.json must have \"version\": 1".into());
+        }
+        some
+    } else {
+        1
+    };
+    let name = match obj.get("name") {
+        Some(Value::Null) | None => None,
+        Some(Value::String(s)) if s.trim().is_empty() => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(_) => return Err("catalog.json's \"name\" must be a string".into()),
+    };
+    let source = match obj.get("source") {
+        Some(Value::Null) | None => None,
+        Some(Value::String(s)) if s.trim().is_empty() => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(_) => return Err("catalog.json's \"source\" must be a string".into()),
+    };
+    let licence = match obj.get("licence") {
+        Some(Value::Null) | None => None,
+        Some(Value::String(s)) if s.trim().is_empty() => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(_) => return Err("catalog.json's \"licence\" must be a string".into()),
+    };
     let Some(items) = obj.get("items").and_then(Value::as_array) else { return Err("catalog.json must have an \"items\" list".into()) };
     if items.len() > MAX_CATALOG_ITEMS {
         return Err(format!("catalog.json has more than {MAX_CATALOG_ITEMS} items"));
     }
-    Ok(items.clone())
+    Ok(CatalogData { version, name, source, licence, items: items.clone() })
+}
+
+pub fn catalog_entries(bytes: &[u8]) -> Result<Vec<Value>, String> {
+    Ok(catalog_data(bytes)?.items)
 }
 
 /// What a skipped entry is called: its file, else its id, else its position.
@@ -495,6 +541,10 @@ const RESERVED_PREFIXES: [&str; 2] = ["local:", "user:"];
 /// a symbol, an image a material or a backdrop by category), the folder defaults to
 /// [`default_folder`], the tags come from state.json (any in the entry are dropped).
 pub fn entry_record(v: &Value, catalog: &str) -> Result<ItemRecord, String> {
+    entry_record_with_defaults(v, catalog, None, None)
+}
+
+pub fn entry_record_with_defaults(v: &Value, catalog: &str, top_licence: Option<&str>, top_source: Option<&str>) -> Result<ItemRecord, String> {
     if !v.is_object() {
         return Err("the entry is not an object".into());
     }
@@ -511,6 +561,16 @@ pub fn entry_record(v: &Value, catalog: &str) -> Result<ItemRecord, String> {
         None => return Err(format!("unknown category `{}`", r.category.chars().take(MAX_SHORT).collect::<String>())),
         Some(Category::User) => return Err("only your own items go in the User catalog".into()),
         Some(_) => {}
+    }
+    if r.licence.trim().is_empty() {
+        if let Some(l) = top_licence.filter(|s| !s.trim().is_empty()) {
+            r.licence = l.to_string();
+        }
+    }
+    if r.source.trim().is_empty() {
+        if let Some(s) = top_source.filter(|t| !t.trim().is_empty()) {
+            r.source = s.to_string();
+        }
     }
     short("licence", &r.licence, true)?;
     if r.source.trim().is_empty() {
@@ -649,8 +709,8 @@ pub use native::*;
 mod native {
     use super::{
         Category, Installed, ItemKind, ItemRecord, LocalOptions, MAX_CATALOG_BYTES, MAX_INSTALLED, MAX_ITEM_FILE_BYTES, MAX_LOCAL_DEPTH,
-        MAX_LOCAL_FILES, MAX_SHORT, MAX_USER_FILES, Placement, Skipped, Value, catalog_entries, content_key, default_folder, entry_label,
-        entry_record, extension, sanitised_name, user_record,
+        MAX_LOCAL_FILES, MAX_SHORT, MAX_USER_FILES, Placement, Skipped, Value, catalog_data, catalog_entries, content_key, default_folder,
+        entry_label, entry_record, entry_record_with_defaults, extension, sanitised_name, user_record,
     };
     use crate::capped_read::read_capped;
     use crate::library::LibraryIo;
@@ -751,22 +811,21 @@ mod native {
             return Err(format!("{} is not a folder", from.display()));
         }
         let from = std::fs::canonicalize(from).map_err(|e| format!("cannot open {}: {e}", from.display()))?;
-        let name = from.file_name().and_then(|n| n.to_str()).ok_or("the catalog folder has no usable name")?;
+        let folder_name = from.file_name().and_then(|n| n.to_str()).ok_or("the catalog folder has no usable name")?;
+        let catalog_bytes = read_capped(&from.join("catalog.json"), MAX_CATALOG_BYTES).map_err(|e| format!("cannot read catalog.json: {e}"))?;
+        let info = catalog_data(&catalog_bytes)?;
+        let name = info.name.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(folder_name);
         let name = sanitised_name(name)?;
         let catalog = format!("installed:{name}");
-        let catalog_path = from.join("catalog.json");
-        if !regular_file(&catalog_path) {
-            return Err(format!("{} holds no catalog.json", from.display()));
-        }
-        let bytes = read_capped(&catalog_path, MAX_CATALOG_BYTES).map_err(|e| format!("cannot read catalog.json: {e}"))?;
-        let entries = catalog_entries(&bytes)?;
+        let entries = info.items;
 
         let mut skipped = Vec::new();
         let mut accepted: Vec<(Value, String, Vec<u8>, Option<String>, Option<Vec<u8>>)> = Vec::new();
         let mut ids = BTreeSet::new();
+        let mut licences = std::collections::BTreeMap::<String, usize>::new();
         for (i, v) in entries.iter().enumerate() {
             let label = entry_label(v, i);
-            let checked = entry_record(v, &catalog).and_then(|r| {
+            let checked = entry_record_with_defaults(v, &catalog, info.licence.as_deref(), info.source.as_deref()).and_then(|r| {
                 if taken(&r.id, &catalog) || !ids.insert(r.id.clone()) {
                     return Err(format!("the id `{}` is already in the library", r.id));
                 }
@@ -776,7 +835,7 @@ mod native {
                     return Err("the file is not in the folder".into());
                 }
                 let data = read_item_file(&path)?;
-                let normal_data = if let Some(ref normal) = r.normal_map {
+                let normal_data = if let Some(normal) = r.normal_map.as_deref() {
                     let normal_path = join_relative(&from, normal);
                     if !regular_file(&normal_path) {
                         return Err("the normal map is not in the folder".into());
@@ -801,6 +860,7 @@ mod native {
                         (io.read_image)(&data, 1024)?;
                     }
                 }
+                *licences.entry(r.licence.clone()).or_insert(0) += 1;
                 Ok((file, data, r.normal_map, normal_data))
             });
             match checked {
@@ -814,7 +874,7 @@ mod native {
         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
         let staging = root.join(format!(".{name}.partial-{}-{seq}", std::process::id()));
         let _ = std::fs::remove_dir_all(&staging);
-        let written = write_catalog(&staging, &accepted);
+        let written = write_catalog(&staging, &accepted, info.name.as_deref(), info.source.as_deref(), info.licence.as_deref(), info.version);
         if let Err(e) = written {
             let _ = std::fs::remove_dir_all(&staging);
             return Err(e);
@@ -836,11 +896,18 @@ mod native {
         if had_old {
             let _ = std::fs::remove_dir_all(&old);
         }
-        Ok(Installed { catalog, items: accepted.len(), skipped })
+        Ok(Installed { catalog, items: accepted.len(), licences, version: info.version, skipped })
     }
 
     /// The accepted entries' files and a catalog.json listing just them, in a fresh folder.
-    fn write_catalog(dir: &Path, accepted: &[(Value, String, Vec<u8>, Option<String>, Option<Vec<u8>>)]) -> Result<(), String> {
+    fn write_catalog(
+        dir: &Path,
+        accepted: &[(Value, String, Vec<u8>, Option<String>, Option<Vec<u8>>)],
+        name: Option<&str>,
+        source: Option<&str>,
+        licence: Option<&str>,
+        version: u64,
+    ) -> Result<(), String> {
         std::fs::create_dir(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
         for (_, file, data, normal_map, normal_data) in accepted {
             let path = join_relative(dir, file);
@@ -858,8 +925,19 @@ mod native {
             }
         }
         let items: Vec<Value> = accepted.iter().map(|(v, _, _, _, _)| v.clone()).collect();
-        let catalog = serde_json::json!({ "version": 1, "items": items });
-        let text = serde_json::to_vec_pretty(&catalog).map_err(|e| e.to_string())?;
+        let mut catalog = serde_json::Map::new();
+        catalog.insert("version".to_string(), serde_json::Value::from(version));
+        if let Some(name) = name.filter(|n| !n.trim().is_empty()) {
+            catalog.insert("name".to_string(), serde_json::Value::String(name.to_string()));
+        }
+        if let Some(source) = source.filter(|s| !s.trim().is_empty()) {
+            catalog.insert("source".to_string(), serde_json::Value::String(source.to_string()));
+        }
+        if let Some(licence) = licence.filter(|l| !l.trim().is_empty()) {
+            catalog.insert("licence".to_string(), serde_json::Value::String(licence.to_string()));
+        }
+        catalog.insert("items".to_string(), serde_json::Value::Array(items));
+        let text = serde_json::to_vec_pretty(&serde_json::Value::Object(catalog)).map_err(|e| e.to_string())?;
         std::fs::write(dir.join("catalog.json"), text).map_err(|e| format!("cannot write catalog.json: {e}"))
     }
 
@@ -1443,6 +1521,111 @@ mod tests {
         assert_eq!(shower.size, Some([0.7, 0.01, 1.9]), "shower door must be 0.7 x 0.01 x 1.9");
         let hinged = items.iter().find(|r| r.id == "door:hinged").expect("door:hinged item");
         assert_eq!(hinged.size, Some([0.9, 0.2, 2.1]), "other doors must be 0.9 x 0.2 x 2.1");
+    }
+
+    #[test]
+    fn package_defaults_fill_missing_licence_and_source() {
+        let rec = json!({
+            "id": "pkg:chair",
+            "name": "Chair",
+            "category": "Furniture",
+            "symbolType": "chair",
+            "placement": "floor",
+            "file": "chair.glb"
+        });
+        let item = entry_record_with_defaults(&rec, "installed:pkg", Some("CC0-1.0"), Some("https://example.org/pkg")).unwrap();
+        assert_eq!(item.licence, "CC0-1.0");
+        assert_eq!(item.source, "https://example.org/pkg");
+    }
+
+    #[test]
+    fn package_items_keep_their_own_licence() {
+        let rec = json!({
+            "id": "pkg:chair",
+            "name": "Chair",
+            "category": "Furniture",
+            "symbolType": "chair",
+            "placement": "floor",
+            "licence": "MIT",
+            "source": "custom",
+            "file": "chair.glb"
+        });
+        let item = entry_record_with_defaults(&rec, "installed:pkg", Some("CC0-1.0"), Some("https://example.org/pkg")).unwrap();
+        assert_eq!(item.licence, "MIT");
+        assert_eq!(item.source, "custom");
+    }
+
+    #[test]
+    fn install_reply_counts_licences() {
+        let dir = crate::temp_dir::TempDir::new("library-install-count-licences");
+        let user = dir.join("user-dir");
+        let mut s = crate::library::testing::session(&user);
+        let src = dir.join("catalog");
+        std::fs::create_dir_all(&src).unwrap();
+        let entries = json!([
+            {"id": "k:one", "name": "One", "category": "Furniture", "symbolType": "table", "placement": "floor", "licence": "CC0-1.0", "source": "pkg", "file": "one.glb"},
+            {"id": "k:two", "name": "Two", "category": "Furniture", "symbolType": "table", "placement": "floor", "licence": "MIT", "source": "pkg", "file": "two.glb"}
+        ]);
+        std::fs::write(
+            src.join("catalog.json"),
+            serde_json::to_vec_pretty(&json!({"version": 1, "name": "Kits", "licence": "CC0-1.0", "source": "pkg", "items": entries})).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(src.join("one.glb"), crate::library::testing::glb([1.0, 1.0, 0.5])).unwrap();
+        std::fs::write(src.join("two.glb"), crate::library::testing::glb([1.0, 1.0, 0.5])).unwrap();
+        let r = crate::library::testing::run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        assert_eq!(r["items"], json!(2));
+        assert_eq!(r["licences"], json!({"CC0-1.0": 1, "MIT": 1}));
+        assert_eq!(r["version"], json!(1));
+    }
+
+    #[test]
+    fn library_reply_lists_catalogs() {
+        crate::library::testing::install_io();
+        let dir = crate::temp_dir::TempDir::new("library-catalogs");
+        let mut s = crate::library::testing::session(&dir);
+        let r = crate::library::testing::run(&mut s, "library", json!({}));
+        let names: Vec<String> = r["catalogs"].as_array().unwrap().iter().filter_map(|c| c["name"].as_str().map(String::from)).collect();
+        assert!(names.iter().any(|n| n == "sample"));
+        assert!(names.iter().any(|n| n == "builtin"));
+        assert!(names.iter().any(|n| n == "user"));
+        assert_eq!(names[0], "sample");
+        assert_eq!(names[names.len() - 1], "user");
+        assert!(r["catalogs"].as_array().unwrap().iter().all(|c| c.get("licences").is_some()));
+    }
+
+    #[test]
+    fn old_catalog_form_still_installs() {
+        let dir = crate::temp_dir::TempDir::new("library-old-form");
+        let user = dir.join("user-dir");
+        let mut s = crate::library::testing::session(&user);
+        let src = dir.join("legacy");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("catalog.json"), serde_json::to_vec_pretty(&json!({"version": 1, "items": [
+            {"id": "legacy:one", "name": "One", "category": "Furniture", "symbolType": "table", "placement": "floor", "licence": "CC0-1.0", "source": "pkg", "file": "one.glb"}
+        ]})).unwrap()).unwrap();
+        std::fs::write(src.join("one.glb"), crate::library::testing::glb([1.0, 1.0, 0.5])).unwrap();
+        let r = crate::library::testing::run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        assert_eq!(r["catalog"], json!("installed:legacy"));
+        assert_eq!(r["items"], json!(1));
+        assert_eq!(r["version"], json!(1));
+    }
+
+    #[test]
+    fn item_with_no_licence_anywhere_is_skipped() {
+        let dir = crate::temp_dir::TempDir::new("library-no-licence");
+        let user = dir.join("user-dir");
+        let mut s = crate::library::testing::session(&user);
+        let src = dir.join("bad");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("catalog.json"), serde_json::to_vec_pretty(&json!({"version": 1, "name": "Bad", "source": "pkg", "items": [
+            {"id": "bad:one", "name": "One", "category": "Furniture", "symbolType": "table", "placement": "floor", "source": "pkg", "file": "one.glb"}
+        ]})).unwrap()).unwrap();
+        std::fs::write(src.join("one.glb"), crate::library::testing::glb([1.0, 1.0, 0.5])).unwrap();
+        let r = crate::library::testing::run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        assert_eq!(r["items"], json!(0));
+        assert_eq!(r["skipped"].as_array().unwrap().len(), 1);
+        assert!(r["skipped"][0]["reason"].as_str().unwrap().contains("no licence"));
     }
 
     #[test]

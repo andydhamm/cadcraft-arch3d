@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use cadcraft_arch3d::{Mesh, Scene3d, texture};
+use cadcraft_arch3d::{MaterialDef, Mesh, Scene3d, texture};
 use cadcraft_color::{Color, Rgb};
 use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::Finish;
@@ -199,6 +199,7 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
             "cabinet-box" => format!("cabinet-cb{}", m.object.0),
             "cabinet-front" => format!("cabinet-cb{}-front", m.object.0),
             "counter" => format!("cabinet-cb{}-counter", m.object.0),
+            mat if mat.starts_with("opening-hardware:") => format!("door-hardware-o{}", m.object.0),
             mat if mat.starts_with("fixture-") => format!("fixture-fx{}", m.object.0),
             mat if mat.starts_with("electrical:") => format!("electrical-el{}", m.object.0),
             _ => format!("{}-o{}", m.material, m.object.0),
@@ -259,6 +260,7 @@ fn paint_node_name(material: &str, object: cadcraft_doc::ArchId) -> String {
         cadcraft_doc::arch::Surface::Furnishing { furnishing, .. } => format!("furnishing-f{}", furnishing.0),
         cadcraft_doc::arch::Surface::Countertop(c) => format!("countertop-ct{}", c.0),
         cadcraft_doc::arch::Surface::Backsplash(b) => format!("backsplash-bs{}", b.0),
+        cadcraft_doc::arch::Surface::Electrical(e) => format!("electrical-el{}", e.0),
     }
 }
 
@@ -425,7 +427,7 @@ fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
                         // colour then stands in (a textured one overwrites this with the white
                         // base factor and the image).
                         let m = if d.texture.is_some() { d.mean_color } else { [1.0; 4] };
-                        [(d.base_color[0] * m[0]) as f64, (d.base_color[1] * m[1]) as f64, (d.base_color[2] * m[2]) as f64, d.base_color[3] as f64]
+                        base_factor(d.base_color, m)
                     } else {
                         [
                             rgb.0 as f64 / 255.0,
@@ -445,7 +447,7 @@ fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
                             if let Some(index) = png_index.get(tex) {
                                 mat["pbrMetallicRoughness"] = json!({
                                     "baseColorTexture": { "index": *index },
-                                    "baseColorFactor": [d.base_color[0] as f64, d.base_color[1] as f64, d.base_color[2] as f64, d.base_color[3] as f64],
+                                    "baseColorFactor": base_factor(d.base_color, [1.0; 4]),
                                     "metallicFactor": d.metallic as f64,
                                     "roughnessFactor": d.roughness as f64,
                                 });
@@ -481,7 +483,8 @@ fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
                     }
                 }
             }
-            if is_glass {
+            // A definition with alpha below one (a material spec's transparency) blends too.
+            if is_glass || def.is_some_and(|d| d.base_color[3] < 1.0) {
                 mat["alphaMode"] = json!("BLEND");
             }
             let (ext_map, ext_used) = glb_ext::material_extensions(&cadcraft_arch3d::material_ext::resolve(scene, &m.material));
@@ -738,6 +741,21 @@ fn base_color_for(name: &str) -> Rgb {
             c.resolve(Color::ByLayer, Color::ByLayer)
         }
     }
+}
+
+/// A glTF `baseColorFactor`: `base` multiplied channel-wise by `tint`, each channel kept inside
+/// the 0..=1 range the spec requires. A material spec read from a hostile DXF can carry any
+/// finite `f64` (a transparency past one makes the alpha negative), so the factor is clamped
+/// rather than written out of range; a non-finite channel falls back to opaque white.
+fn base_factor(base: [f32; 4], tint: [f32; 4]) -> [f64; 4] {
+    let mut out = [1.0f64; 4];
+    for i in 0..3 {
+        let c = (base[i] * tint[i]) as f64;
+        out[i] = if c.is_finite() { c.clamp(0.0, 1.0) } else { 1.0 };
+    }
+    let a = base[3] as f64;
+    out[3] = if a.is_finite() { a.clamp(0.0, 1.0) } else { 1.0 };
+    out
 }
 
 /// Linear 0..=1 RGBA of material `name`, as the GLB's base colour factor shows it (roof albedo,

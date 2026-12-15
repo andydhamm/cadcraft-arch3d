@@ -1,7 +1,8 @@
 //! Cabinets and fixtures in the plan (phase 13): each symbol on its layer, tagged with the item's
 //! handle so the plan picks and selects it.
 
-use cadcraft_arch::casework::{cabinet_layer, fixture_layer, fixture_symbol};
+use cadcraft_arch::casework::{cabinet_layer, fixture_layer};
+use cadcraft_arch::casework_symbol::{fixture_label, fixture_symbol};
 use cadcraft_color::Color;
 use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{backsplash_handle, cabinet_handle, fixture_handle};
@@ -82,22 +83,15 @@ pub(crate) fn push_backsplashes(d: &Drawing, list: &mut DisplayList, plotting: b
         }
         let ink = ink_for(d, layer);
         let transparency = layer_transparency(d, layer);
-        for seg in cadcraft_arch::backsplash::segments(&d.arch, bs) {
-            let band = backsplash_band(&seg);
-            push_polyline_with_transparency(list, backsplash_handle(bs.id), &ink, &band, transparency);
-            for line in backsplash_hatch(&seg) {
+        let segments = cadcraft_arch::backsplash::segments(&d.arch, bs);
+        let bands = cadcraft_arch::backsplash::plan_bands(&d.arch, bs);
+        for (seg, band) in segments.iter().zip(bands.iter()) {
+            push_polyline_with_transparency(list, backsplash_handle(bs.id), &ink, band, transparency);
+            for line in backsplash_hatch(seg) {
                 push_polyline_with_transparency(list, backsplash_handle(bs.id), &ink, &line, transparency);
             }
         }
     }
-}
-
-fn backsplash_band(seg: &cadcraft_arch::backsplash::BacksplashSegment) -> Vec<cadcraft_geom::Vec2> {
-    use cadcraft_geom::Vec2;
-    let depth = 0.05;
-    let dir = seg.b - seg.a;
-    let normal = Vec2::new(-dir.y, dir.x).normalized();
-    vec![seg.a, seg.b, seg.b + normal * depth, seg.a + normal * depth]
 }
 
 fn backsplash_hatch(seg: &cadcraft_arch::backsplash::BacksplashSegment) -> Vec<Vec<cadcraft_geom::Vec2>> {
@@ -141,12 +135,12 @@ mod tests {
             ..cadcraft_arch::casework::cabinet_defaults(CabinetKind::Base)
         };
         let cid = d.arch.push_cabinet(base);
-        let prims = |d: &Drawing| {
+        let prims = |d: &mut Drawing| {
             let mut list = DisplayList::default();
             push_casework(d, &mut list, false);
             list
         };
-        let n_before = prims(&d).prims.iter().filter(|p| p.handle == cabinet_handle(cid)).count();
+        let n_before = prims(&mut d).prims.iter().filter(|p| p.handle == cabinet_handle(cid)).count();
         let ct = Countertop {
             polygon: vec![
                 cadcraft_geom::Vec2::new(0.0, 0.0),
@@ -158,7 +152,7 @@ mod tests {
             ..Default::default()
         };
         let tid = d.arch.push_countertop(ct);
-        let list = prims(&d);
+        let list = prims(&mut d);
         assert_eq!(list.prims.iter().filter(|p| p.handle == countertop_handle(tid)).count(), 1, "one closed ring for the countertop");
         let n_after = list.prims.iter().filter(|p| p.handle == cabinet_handle(cid)).count();
         assert!(n_after < n_before, "the claimed cabinet drops its counter rectangle ({n_before} -> {n_after})");
@@ -186,7 +180,7 @@ mod tests {
         let bsid = d.arch.push_backsplash(bs);
 
         let mut list = DisplayList::default();
-        push_casework(&d, &mut list, false);
+        push_casework(&mut d, &mut list, false);
         let bs_prims: Vec<_> = list.prims.iter().filter(|p| p.handle == backsplash_handle(bsid)).collect();
         assert!(!bs_prims.is_empty(), "backsplash should produce plan primitives");
 
@@ -200,8 +194,21 @@ mod tests {
         let mut d2 = Drawing::default();
         d2.ensure_layer("A-FLOR-CASE");
         let mut list2 = DisplayList::default();
-        push_casework(&d2, &mut list2, false);
+        push_casework(&mut d2, &mut list2, false);
         assert!(list2.prims.iter().filter(|p| p.handle == backsplash_handle(bsid)).count() == 0);
+    }
+
+    #[test]
+    fn mechanical_fixtures_draw_on_m_eqpm() {
+        use cadcraft_doc::arch::FixtureKind;
+        let mut d = Drawing::default();
+        d.ensure_layer("M-EQPM");
+        let f = fixture_defaults(FixtureKind::WaterHeater);
+        let fid = d.arch.push_fixture(f);
+        let mut list = DisplayList::default();
+        push_casework(&mut d, &mut list, false);
+        let on_m_eqpm = list.prims.iter().filter(|p| p.handle == fixture_handle(fid)).count();
+        assert!(on_m_eqpm > 0, "water heater should draw on M-EQPM");
     }
 
     #[test]
@@ -215,7 +222,7 @@ mod tests {
         d.arch.cabinets.push(c);
         d.arch.fixtures.push(f);
         let mut list = DisplayList::default();
-        push_casework(&d, &mut list, false);
+        push_casework(&mut d, &mut list, false);
         assert!(list.prims.iter().any(|p| p.handle == cabinet_handle(cid)));
         assert!(list.prims.iter().any(|p| p.handle == fixture_handle(fid)));
 
@@ -225,7 +232,7 @@ mod tests {
             l.on = false;
         }
         let mut list = DisplayList::default();
-        push_casework(&hidden, &mut list, false);
+        push_casework(&mut hidden, &mut list, false);
         assert!(!list.prims.iter().any(|p| p.handle == cabinet_handle(cid)));
         assert!(list.prims.iter().any(|p| p.handle == fixture_handle(fid)));
     }

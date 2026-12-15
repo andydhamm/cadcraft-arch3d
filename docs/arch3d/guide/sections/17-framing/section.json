@@ -40,7 +40,7 @@
     {"expect": {"at": "/reply/cameras/0/eyeHeight", "equals": -0.6}},
     {"expect": {"at": "/reply/cameras/0/target/2", "equals": -0.6}},
     {"see": "r0"},
-    {"shot": "deck-framed", "caption": "The deck-framed joists and beam are visible from below, with the camera aimed up through the framing."},
+    {"shot": "deck-framed", "caption": "The joists and beam are visible from below, with the camera aimed up through the framing."},
     {"scroll": "Tool Sets", "to": "Foundation"},
     {"label": "Foundation", "in": "Tool Sets", "say": "In the Foundation and Deck group, click **Foundation** to add the house's stem foundation beneath the walls."},
     {"inspect": true},
@@ -49,6 +49,8 @@
     {"key": "Enter", "say": "Press **Enter** to build the stem foundation under the house."},
     {"run": "arch.inspect", "params": {"foundations": true}},
     {"expect": {"at": "/reply/foundations", "len": 1}},
+    {"expect": {"at": "/reply/foundations/0/type", "equals": "stem"}},
+    {"expect": {"at": "/reply/foundations/0/walls", "len": 4}},
     {"label": "Floor overview", "say": "Click **Floor overview** so the house is drawn with the foundation visible under the walls and the deck framing stays easy to read in 3D."},
     {"see": "fd0"},
     {"shot": "foundation", "caption": "The foundation under the walls is visible in the 3D view, while the deck-framed joists stay separate from the structure below."}

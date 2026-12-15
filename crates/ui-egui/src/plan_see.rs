@@ -37,6 +37,9 @@ fn objects(model: &ArchModel) -> Vec<Object> {
     for f in &model.furnishings {
         add(ObjectKind::Furnishing, f.id, ids::furnishing_handle(f.id));
     }
+    for b in &model.backsplashes {
+        add(ObjectKind::Backsplash, b.id, ids::backsplash_handle(b.id));
+    }
     for s in &model.stairs {
         add(ObjectKind::Stair, s.id, ids::stair_handle(s.id));
     }
@@ -60,6 +63,10 @@ fn footprint(model: &ArchModel, object: &Object) -> Option<Vec<Vec2>> {
         }
         ObjectKind::Stair => {
             cadcraft_arch::stair_geom::flight(model, model.stairs.iter().find(|s| s.id == object.id)?).map(|f| f.footprint().to_vec())
+        }
+        ObjectKind::Backsplash => {
+            let bs = model.backsplashes.iter().find(|b| b.id == object.id)?;
+            cadcraft_arch::backsplash::plan_bands(model, bs).first().map(|b| b.to_vec())
         }
         ObjectKind::Light => {
             let l = model.lights.iter().find(|l| l.id == object.id)?;
@@ -162,6 +169,30 @@ mod tests {
         let canvas = h.state().canvas.rect;
         let at = reply["at"][0].as_f64().zip(reply["at"][1].as_f64());
         assert!(canvas.zip(at).is_some_and(|(r, (x, y))| r.contains(egui::pos2(x as f32, y as f32))), "{reply}");
+    }
+
+    #[test]
+    fn plan_see_finds_a_backsplash() {
+        let mut h = house();
+        run(&mut h, "backsplash", json!({"run": "cb0"}));
+        let reply = ask(&h, "bs0");
+        assert_eq!(reply["visible"], true, "{reply}");
+        assert_eq!(reply["picked"], "bs0", "{reply}");
+    }
+
+    #[test]
+    fn arch_pick_takes_a_backsplash_band() {
+        let mut h = house();
+        run(&mut h, "backsplash", json!({"run": "cb0"}));
+        let state = h.state().session.state().map(|s| s.doc.arch.clone());
+        assert!(state.is_ok());
+        let model = state.unwrap_or_default();
+        let band = model.backsplashes.first().and_then(|b| cadcraft_arch::backsplash::plan_bands(&model, b).first().copied());
+        assert!(band.is_some(), "the backsplash has a band");
+        let c = band.and_then(|b| centre(&b)).unwrap_or_default();
+        let picked = crate::canvas::arch_pick(&model, c, 1e-6);
+        assert_eq!(picked, Some(ids::backsplash_handle(ArchId(0))));
+        assert_ne!(picked, Some(ids::cabinet_handle(ArchId(0))));
     }
 
     #[test]

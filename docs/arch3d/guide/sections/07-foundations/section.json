@@ -56,6 +56,7 @@
     {"run": "arch.inspect", "params": {"foundations": true}},
     {"expect": {"at": "/reply/foundations", "len": 1}},
     {"expect": {"at": "/reply/foundations/0/type", "equals": "slab"}},
+    {"expect": {"at": "/reply/foundations/0/walls", "len": 4}},
     {"see": "fd0"},
     {"shot": "slab-foundation", "caption": "The same foundation changed from a stem wall to a slab with a thickened edge."}
   ],

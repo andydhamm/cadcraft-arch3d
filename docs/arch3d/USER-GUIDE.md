@@ -1132,6 +1132,150 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 The same session is in `docs/arch3d/mcp-examples/11-photoreal.jsonl`.
 
+## The catalogs
+
+The library holds more than furniture: materials, electrical plates, door and cabinet hardware, lights, and plumbing
+and mechanical fixtures are items too, and every one can be copied and edited. Everything here is also a command, so an
+agent reaches it the same way; the session is in `docs/arch3d/mcp-examples/phase-30-catalogs.json`.
+
+### Materials
+
+A library material has a class (`tile`, `carpet`, `siding`, `wood`, `laminate`, `concrete`, `stone`, `glass`, `metal`,
+`brick`, `plaster`, `fabric` or `other`), a colour, roughness, metalness, transparency, an optional texture and an
+optional tile pattern. Several materials of one class are its variants: stone has granite and others, metal has
+stainless and others. The painter takes a material id, a finish, a `#rrggbb` colour, or a class word. A class word
+paints the class's first material (`glass` is `material:glass-clear`, `stone` is `material:stone-granite`, `metal` is
+`material:metal-stainless`, `laminate` is `material:laminate-grey-light`; the other classes take the first of their
+own). A painted drawing carries the materials it uses, so it opens the same on a machine without your catalog.
+
+`material.new {"name", "class"?, "colour"?, "texture"?, "size"?, "roughness"?, "metalness"?, "transparency"?,
+"pattern"?}` makes a material of your own in the user catalog (folder Materials) and replies with its id, such as
+`user:slate-grey`. `texture` is an image path or an item id (16 MiB and 4096 pixels at most). A tile pattern is
+`{"shape": square|rectangle|hexagon|plank, "layout": grid|brick|third|herringbone, "tile": [w, h], "colours":
+["#rrggbb", ...], "grout": {"width", "colour"}}`. `arch.inspect {"materials": true}` lists the materials the drawing
+carries.
+
+```sh
+export CADCRAFT_LIBRARY_USER_DIR="$(mktemp -d)"
+cargo run -q -p cadcraft-cli -- run --metric \
+  --cmd 'wall {"points": [[0,0],[6,0],[6,4],[0,4],[0,0]], "thickness": 0.2, "height": 2.4, "exterior": true}' \
+  --cmd 'material.new {"name": "Slate Grey", "class": "stone", "colour": "#405060", "roughness": 0.4}' \
+  --cmd 'material.new {"name": "Hall Tile", "class": "tile", "pattern": {"shape": "square", "layout": "brick", "tile": [0.2, 0.1], "colours": ["#aa0000", "#00aa00"], "grout": {"width": 0.01, "colour": "#cccccc"}}}' \
+  --cmd 'paint.material {"material": "user:slate-grey", "target": "wall/w0/left", "scope": "component"}' \
+  --cmd 'paint.material {"material": "glass", "target": "wall/w1/left", "scope": "component"}' \
+  --cmd 'arch.inspect {"materials": true}'
+```
+
+### Electrical plates
+
+`outlet` and `switch` take `style` (`toggle` or `decorator`) and `gangs` (1 to 4). Outlet kinds are `duplex`, `gfci`,
+`240v` and the low-voltage kinds `data`, `phone`, `coax`, `hdmi`, `usb` and `combo`; a `combo` plate carries `ports`, a
+list of up to six of `data`, `phone`, `coax`, `hdmi` and `usb`. `electrical.edit` takes the same keys. The Properties
+panel shows a plate's style and gangs. `schedule {"kind": "electrical"}` makes a table that groups identical plates
+(number, count, kind, gangs, and so on). A plate is a surface of its own: `paint.material {"target":
+"electrical/el0"}` paints it, and an unpainted plate keeps the plate material.
+
+```sh
+cargo run -q -p cadcraft-cli -- run --metric \
+  --cmd 'wall {"points": [[0,0],[6,0],[6,4],[0,4],[0,0]], "thickness": 0.2, "height": 2.4, "exterior": true}' \
+  --cmd 'outlet {"kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left", "style": "decorator", "gangs": 2}' \
+  --cmd 'outlet {"kind": "combo", "wall": "w0", "offset": 2.5, "side": "left", "ports": ["data", "hdmi"]}' \
+  --cmd 'switch {"kind": "dimmer", "wall": "w0", "offset": 3.5, "side": "left", "style": "decorator"}' \
+  --cmd 'paint.material {"material": "brick", "target": "electrical/el0", "scope": "component"}' \
+  --cmd 'schedule {"kind": "electrical", "at": [8, 0]}' \
+  --cmd 'arch.inspect {"electrical": true}'
+```
+
+### Door hardware
+
+`door {"hardware": ...}` fits a hinged door with a set: either `{"handle": knob|lever|handleset|none, "function":
+passage|privacy|entry|dummy, "deadbolt", "hinges": 2 to 5, "finish": satin-nickel|chrome|brass|bronze|black}` or a
+door-set item id. The sets are `hardware:door-knob-passage`, `-knob-privacy`, `-lever-passage`, `-lever-privacy`,
+`-lever-entry`, `hardware:door-handleset` and `hardware:door-deadbolt`. `opening.edit {"id", "hardware": ...}` changes
+or, with `null`, removes it. The Door Schedule has a `hardware` column that reads handle, function, deadbolt and
+hinges, and doors with different hardware get different rows.
+
+### Cabinet hardware
+
+`cabinet` takes `pull`, `hinge` and `latch` (a `hardware:` item id each, or `null`) and `hardwareFinish` (a finish name
+that all three take), and `cabinet.edit` changes them. The stock items are bar pulls (96, 128 and 160 mm), a cup pull,
+round, square and T knobs, concealed and butt hinges, and magnetic and roller latches.
+
+```sh
+cargo run -q -p cadcraft-cli -- run --metric \
+  --cmd 'wall {"points": [[0,0],[6,0],[6,4],[0,4],[0,0]], "thickness": 0.2, "height": 2.4, "exterior": true}' \
+  --cmd 'door {"wall": "w1", "offset": 2.0, "width": 0.9, "hardware": {"handle": "lever", "function": "entry", "deadbolt": true, "hinges": 3, "finish": "satin-nickel"}}' \
+  --cmd 'door {"wall": "w0", "offset": 3.0, "hardware": "hardware:door-lever-entry"}' \
+  --cmd 'opening.edit {"id": "o1", "hardware": {"handle": "knob", "function": "privacy", "finish": "black"}}' \
+  --cmd 'cabinet {"kind": "base", "wall": "w2", "offset": 1.0, "width": 0.6, "pull": "hardware:pull-bar-96", "hinge": "hardware:hinge-concealed", "latch": "hardware:latch-magnetic", "hardwareFinish": "brass"}' \
+  --cmd 'schedule {"kind": "door", "at": [8, 0]}'
+```
+
+### Lights
+
+A stock light is an item `lightfixture:<name>`, such as `lightfixture:Pendant`. Copy it with `library.copy` and edit its
+`light` settings with `library.edit {"item", "light": {"kind", "lumens", "kelvin", "cone", "falloff", "ies"}}`
+(lumens 0 to 1,000,000; kelvin 1000 to 12000; cone 0 to 180 degrees). Placing the copy runs the stock `lightfixture`
+command with those settings, so it is one undo step.
+
+### Plumbing and mechanical kinds
+
+`fixture {"kind"}` takes the kitchen and bath kinds (`sink`, `lavatory`, `toilet`, `bathtub`, `shower`, `range`,
+`refrigerator`, `dishwasher`), the utility sinks, the faucets and valves (`faucet-bath`, `faucet-kitchen`, `faucet-bar`,
+`shower-valve`, `tub-filler`) and the mechanical kinds `water-heater`, `water-heater-tankless`, `furnace`,
+`air-handler`, `heat-pump`, `water-softener`, `sump-pump` and `electrical-panel`. `fixture.types {}` lists them.
+`schedule {"kind": "fixture"}` lists the fixtures of the drawing.
+
+```sh
+cargo run -q -p cadcraft-cli -- run --metric \
+  --cmd 'wall {"points": [[0,0],[6,0],[6,4],[0,4],[0,0]], "thickness": 0.2, "height": 2.4, "exterior": true}' \
+  --cmd 'fixture {"kind": "water-heater", "at": [1.0, 3.0]}' \
+  --cmd 'fixture {"kind": "furnace", "at": [3.0, 3.0]}' \
+  --cmd 'fixture {"kind": "heat-pump", "at": [5.0, 3.0]}' \
+  --cmd 'schedule {"kind": "fixture", "at": [8, 0]}'
+```
+
+### Your own items
+
+`library.copy {"item"}` copies any stock item into the user catalog; the copy is `user:<slug>`, such as
+`user:device-duplex` for `device:duplex`, and `library.edit` changes it. `library.edit` takes `name`, `keywords`,
+`notes` and `size` for every copy, and one settings key for the kind it copies: `material` (class, colour, texture,
+size, roughness, metalness, transparency, pattern), `device` (style, gangs, ports), `hardware` (finish, size) or
+`light` (above). A key for another kind is refused, and stock items cannot be edited. A deleted item goes to the Trash.
+
+```sh
+export CADCRAFT_LIBRARY_USER_DIR="$(mktemp -d)"
+cargo run -q -p cadcraft-cli -- run --metric \
+  --cmd 'library.copy {"item": "device:duplex"}' \
+  --cmd 'library.edit {"item": "user:device-duplex", "name": "Kitchen outlet", "device": {"style": "decorator", "gangs": 2}}' \
+  --cmd 'library.copy {"item": "hardware:pull-bar-96"}' \
+  --cmd 'library.edit {"item": "user:hardware-pull-bar-96", "name": "Brass pull", "hardware": {"finish": "brass"}}' \
+  --cmd 'library.copy {"item": "lightfixture:Pendant"}' \
+  --cmd 'library.edit {"item": "user:lightfixture-pendant", "light": {"lumens": 900, "kelvin": 2700}}'
+```
+
+### Catalogs
+
+A catalog is a package of items. The packages come from release assets of the fork, built by the pipeline in
+`tools/library/README.md` (fetch, convert, curate, textures, package). `library.install {"from": dir}` adds an unpacked
+package as a read-only catalog and replies with its items, licences and version; install again to update. Installing
+needs a download, so this block is text:
+
+```text
+library.install {"from": "/path/to/unpacked-package"}
+```
+
+`library.local {"path", "licence", "category"?, "folder"?, "symbolType"?, "placement"?, "dedupe"?, "noRedistribution"?}`
+reads a folder of `.glb` files under one licence. `category` files the items (Furniture by default; not User),
+`folder` names their folder, `symbolType` and `placement` set how they search and where they stand, `dedupe` drops
+items another catalog already has, and `noRedistribution` marks its items as not redistributable whatever the licence
+says. SimHome stays a local catalog and is never committed; its converter writes outside the work tree and its folder
+is read like this:
+
+```text
+library.local {"path": "/path/to/simhome-glb", "licence": "research only", "noRedistribution": true, "dedupe": true}
+```
+
 ## How a guide section is written
 
 A section is `docs/arch3d/guide/<nn-slug>/section.json`; the format is in `docs/arch3d/guide/README.md` and

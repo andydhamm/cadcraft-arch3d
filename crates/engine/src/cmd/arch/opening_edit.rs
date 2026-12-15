@@ -1364,6 +1364,84 @@ mod tests {
         s.doc().unwrap().arch.openings[0].hardware.clone()
     }
 
+    /// A door that `door_hardware::fits` refuses (a sliding door) is never offered the `Hardware`
+    /// keyword, and the keyword typed on it changes nothing and leaves the tool where it was.
+    #[test]
+    fn a_sliding_door_offers_no_hardware() {
+        let mut s = with_wall();
+        s.execute("door", &json!({"wall": "w0", "offset": 2.0, "style": "sliding"})).unwrap();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        let prompt = s.current_prompt().unwrap();
+        assert!(!prompt.keywords.contains(&"Hardware".to_string()), "{:?}", prompt.keywords);
+        assert!(prompt.keywords.contains(&"Width".to_string()), "{:?}", prompt.keywords);
+        s.input(Input::Keyword("Hardware".to_string())).unwrap();
+        assert!(hardware_of(&s).is_none(), "a sliding door must keep no hardware");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
+    }
+
+    /// A hardware answer may be typed as text (in any case) as well as clicked: the machine reads it
+    /// like the keyword, and a hinge count typed as text is applied too.
+    #[test]
+    fn hardware_answers_also_accept_typed_text() {
+        let mut s = with_door();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.cmdline("Hardware").unwrap();
+        s.cmdline("Privacy").unwrap();
+        s.cmdline("Knob").unwrap();
+        let h = hardware_of(&s).expect("a privacy knob");
+        assert_eq!((h.function, h.handle, h.deadbolt), (DoorFunction::Privacy, DoorHandle::Knob, false));
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
+        s.cmdline("Hardware").unwrap();
+        s.cmdline("Hinges").unwrap();
+        s.cmdline("2").unwrap();
+        assert_eq!(hardware_of(&s).expect("a set").hinges, 2);
+        // A hinge count outside the range is refused at its stage and changes nothing.
+        s.cmdline("Hardware").unwrap();
+        s.cmdline("Hinges").unwrap();
+        s.cmdline("1").unwrap();
+        assert_eq!(hardware_of(&s).expect("a set").hinges, 2, "a refused count keeps the current hinges");
+    }
+
+    /// The Finish stage offers every finish the parser accepts as a keyword, and clicking one applies
+    /// it and returns the tool to the main prompt (one `opening.edit`, so one undo step).
+    #[test]
+    fn the_finish_stage_offers_every_finish_the_parser_accepts() {
+        let mut s = with_door();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.cmdline("Hardware").unwrap();
+        s.cmdline("Finish").unwrap();
+        let prompt = s.current_prompt().unwrap();
+        for (name, _) in HARDWARE_FINISHES.iter() {
+            assert!(prompt.keywords.iter().any(|k| k.eq_ignore_ascii_case(name)), "the prompt omits `{name}`: {:?}", prompt.keywords);
+        }
+        s.cmdline("Chrome").unwrap();
+        assert_eq!(hardware_of(&s).expect("a set").finish, "chrome");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
+        assert_eq!(s.undo().expect("undo"), Some("Edit Opening".to_string()));
+        assert!(hardware_of(&s).is_none(), "the undo step takes the set back off the door");
+    }
+
+    /// The Deadbolt keyword toggles the deadbolt of the set the door would carry, starting from the
+    /// defaults on a plain door: one answer, one `opening.edit`, and the tool back at its main
+    /// prompt.
+    #[test]
+    fn the_deadbolt_keyword_starts_from_the_defaults_on_a_plain_door() {
+        let mut s = with_door();
+        assert!(hardware_of(&s).is_none(), "a plain door carries no set");
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.cmdline("Hardware").unwrap();
+        s.cmdline("Deadbolt").unwrap();
+        let h = hardware_of(&s).expect("the toggle puts a set on the door");
+        assert!((h.handle, h.function, h.hinges, h.finish.as_str()) == (DoorHandle::Lever, DoorFunction::Passage, 3, "satin-nickel"));
+        assert!(h.deadbolt, "the toggle turns the deadbolt on");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
+        assert_eq!(s.undo().expect("undo"), Some("Edit Opening".to_string()));
+    }
+
     #[test]
     fn opening_edit_sets_and_clears_hardware() {
         let mut s = with_door();
@@ -1379,6 +1457,43 @@ mod tests {
         assert_eq!(hardware_of(&s).map(|h| h.hinges), Some(4));
         s.execute("opening.edit", &json!({"id": "o0", "hardware": null})).unwrap();
         assert!(hardware_of(&s).is_none());
+    }
+
+    /// Each Hardware answer is its own `opening.edit` (so its own undo step), and the prompt's
+    /// account of the set is the set the door actually carries.
+    #[test]
+    fn hardware_answers_are_one_undo_step_each() {
+        let mut s = with_door();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        let kw = |s: &mut Session, k: &str| s.input(Input::Keyword(k.to_string())).unwrap();
+
+        kw(&mut s, "Hardware");
+        kw(&mut s, "Entry");
+        kw(&mut s, "Handleset");
+        let h = hardware_of(&s).expect("an entry handleset");
+        assert_eq!((h.function, h.handle, h.deadbolt), (DoorFunction::Entry, DoorHandle::Handleset, true));
+
+        kw(&mut s, "Hardware");
+        kw(&mut s, "Finish");
+        kw(&mut s, "Black");
+        kw(&mut s, "Hardware");
+        kw(&mut s, "Hinges");
+        kw(&mut s, "5");
+        let h = hardware_of(&s).expect("a set with five hinges");
+        assert_eq!((h.finish.as_str(), h.hinges), ("black", 5));
+        // The prompt shows what the door has now.
+        kw(&mut s, "Hardware");
+        let shown = s.current_prompt().expect("the hardware prompt").message;
+        assert!(shown.contains("5 hinges") && shown.contains("black"), "{shown}");
+
+        // The last answer is one step: one undo takes the deadbolt toggle back and nothing else.
+        kw(&mut s, "Deadbolt");
+        assert!(!hardware_of(&s).expect("a set").deadbolt, "the deadbolt toggles off");
+        assert_eq!(s.undo().expect("undo"), Some("Edit Opening".to_string()));
+        let back = hardware_of(&s).expect("the set survives its undo step");
+        assert_eq!((back.function, back.handle, back.hinges, back.finish.as_str()), (DoorFunction::Entry, DoorHandle::Handleset, 5, "black"));
+        assert!(back.deadbolt, "only the toggle is undone");
     }
 
     #[test]
@@ -1407,5 +1522,72 @@ mod tests {
         kw(&mut s, "Hardware");
         kw(&mut s, "None");
         assert!(hardware_of(&s).is_none());
+    }
+
+    /// The prompt's account of the set is the set the door carries — including one put on through
+    /// the JSON path — and not the parser's defaults.
+    #[test]
+    fn the_hardware_prompt_shows_a_set_the_door_already_carries() {
+        let mut s = with_door();
+        s.execute("opening.edit", &json!({"id": "o0", "hardware": {"function": "privacy", "handle": "knob", "hinges": 4, "finish": "bronze"}}))
+            .expect("a set");
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").expect("start");
+        s.cmdline("Hardware").expect("the hardware stage");
+        let shown = s.current_prompt().expect("the hardware prompt").message;
+        assert!(shown.contains("privacy") && shown.contains("knob"), "{shown}");
+        assert!(shown.contains("4 hinges") && shown.contains("bronze"), "{shown}");
+        assert!(!shown.contains("passage"), "the prompt must not show the defaults: {shown}");
+        assert_eq!(s.doc().expect("doc").arch.openings[0].hardware.as_ref().expect("a set").hinges, 4);
+    }
+
+    /// Cancelling at the first hardware stage leaves the door exactly as it was: no set is
+    /// invented, and the tool ends.
+    #[test]
+    fn hardware_cancel_before_an_answer_changes_nothing() {
+        let mut s = with_door();
+        let before = s.doc().unwrap().arch.openings[0].clone();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.input(Input::Keyword("Hardware".to_string())).unwrap();
+        assert!(s.current_prompt().unwrap().message.contains("none"), "{:?}", s.current_prompt());
+        s.input(Input::Cancel).unwrap();
+        assert_eq!(s.doc().unwrap().arch.openings[0], before);
+        assert!(hardware_of(&s).is_none());
+        assert!(s.current_prompt().is_none());
+    }
+
+    /// A finish keyword is accepted in any case and is one undo step on the door.
+    #[test]
+    fn hardware_finish_keyword_is_case_insensitive() {
+        let mut s = with_door();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.cmdline("Hardware").unwrap();
+        s.cmdline("Finish").unwrap();
+        s.cmdline("BLACK").unwrap();
+        assert_eq!(hardware_of(&s).expect("a set").finish, "black");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
+        assert_eq!(s.undo().expect("undo"), Some("Edit Opening".to_string()));
+        assert!(hardware_of(&s).is_none());
+    }
+
+    /// Choosing a function then a handle stores one set, and the next Hardware prompt shows that
+    /// set rather than the defaults.
+    #[test]
+    fn hardware_prompt_shows_the_set_after_function_and_handle() {
+        let mut s = with_door();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.cmdline("Hardware").unwrap();
+        s.cmdline("Entry").unwrap();
+        s.cmdline("Handleset").unwrap();
+        let h = hardware_of(&s).expect("an entry handleset");
+        assert_eq!((h.function, h.handle, h.deadbolt), (DoorFunction::Entry, DoorHandle::Handleset, true));
+        s.cmdline("Hardware").unwrap();
+        let shown = s.current_prompt().expect("hardware prompt").message;
+        assert!(shown.contains("entry"), "{shown}");
+        assert!(shown.contains("handleset"), "{shown}");
+        assert!(shown.contains("deadbolt"), "{shown}");
     }
 }

@@ -16,6 +16,7 @@ pub mod casework;
 pub(crate) mod ceiling;
 pub mod countertop;
 pub(crate) mod deck_frame;
+pub mod door_hardware;
 pub mod edges;
 pub mod electrical;
 pub mod finish;
@@ -364,7 +365,24 @@ pub(crate) fn fill_materials(model: &ArchModel, scene: &mut Scene3d) {
     soffit::materials(model, scene);
     paint::materials(model, scene);
     niche::niche_materials(model, scene);
+    for o in &model.openings {
+        let Some(hw) = o.hardware.as_ref() else { continue };
+        let Some(rgb) = cadcraft_doc::arch::finish_colour(&hw.finish) else { continue };
+        let [r, g, b] = rgb_to_linear(rgb);
+        scene.materials.insert(
+            format!("opening-hardware:{}", hw.finish),
+            MaterialDef { base_color: [r, g, b, 1.0], metallic: 1.0, roughness: 0.35, ..Default::default() },
+        );
+    }
     set_backdrop(model, scene, model.backdrop.as_ref());
+}
+
+fn rgb_to_linear(rgb: [u8; 3]) -> [f32; 3] {
+    let to_linear = |channel: u8| {
+        let s = f32::from(channel) / 255.0;
+        if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    [to_linear(rgb[0]), to_linear(rgb[1]), to_linear(rgb[2])]
 }
 
 impl Scene3d {

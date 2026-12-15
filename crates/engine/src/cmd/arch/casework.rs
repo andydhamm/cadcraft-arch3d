@@ -838,6 +838,11 @@ mod tests {
         s.doc().map(|d| d.arch.symbols.keys().cloned().collect()).unwrap_or_default()
     }
 
+    /// The `cabinets` rows `arch.inspect` reports, or `Null` on a refusal.
+    fn inspect_rows(s: &mut Session) -> Value {
+        run(s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default()
+    }
+
     #[test]
     fn cabinet_takes_hinge_latch_and_finish() {
         let dir = crate::temp_dir::TempDir::new("casework-hardware");
@@ -877,6 +882,62 @@ mod tests {
             let msg = run(&mut s, "cabinet.edit", json!({ "id": "cb0", field: value })).err().map(|e| e.to_string()).unwrap_or_default();
             assert!(msg.contains(field), "{field}: {msg}");
         }
+    }
+
+    /// A refused hardware option leaves the drawing exactly as it was, symbols included.
+    #[test]
+    fn a_refused_hardware_option_changes_nothing() {
+        let dir = crate::temp_dir::TempDir::new("casework-hardware-refused");
+        let mut s = pull_session(&dir);
+        assert!(run(&mut s, "cabinet", json!({ "kind": "base", "wall": "w0", "offset": 1.0, "fronts": "doors" })).is_ok());
+        let before = s.doc().map(|d| d.arch.clone()).ok();
+        for p in [
+            json!({ "id": "cb0", "hinge": "own:chair" }),
+            json!({ "id": "cb0", "latch": "" }),
+            json!({ "id": "cb0", "hardwareFinish": "" }),
+            json!({ "id": "cb0", "hardwareFinish": "gold-leaf" }),
+            json!({ "id": "cb0", "hinge": null, "hardwareFinish": "gold-leaf" }),
+            json!({ "id": "cb9", "hinge": "hardware:hinge-butt" }),
+        ] {
+            let msg = run(&mut s, "cabinet.edit", p.clone()).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(msg.contains("cb9") || msg.contains("hinge") || msg.contains("latch") || msg.contains("hardwareFinish"), "{p}: {msg}");
+        }
+        let after = s.doc().map(|d| d.arch.clone()).ok();
+        assert_eq!(before, after);
+        assert_eq!(cabinets(&s).len(), 1);
+    }
+
+    /// A user copy of a hardware item is accepted, keeps its own id and stores its mesh; a latch
+    /// field still refuses a hinge item, naming the field.
+    #[test]
+    fn a_user_copy_of_a_hardware_item_is_accepted() {
+        use cadcraft_arch::library::{ItemKind, ItemRecord};
+        let dir = crate::temp_dir::TempDir::new("casework-hardware-copy");
+        let mut s = pull_session(&dir);
+        s.library.add_user_item(ItemRecord {
+            id: "own:hinge-copy".into(),
+            name: "own hinge".into(),
+            kind: ItemKind::Symbol,
+            symbol_type: "hinge".into(),
+            licence: "CC0-1.0".into(),
+            of: Some("hardware:hinge-butt".into()),
+            ..Default::default()
+        });
+        let r = run(
+            &mut s,
+            "cabinet",
+            json!({ "kind": "base", "wall": "w0", "offset": 1.0, "fronts": "doors", "hinge": "own:hinge-copy", "hardwareFinish": "brass" }),
+        );
+        assert!(r.is_ok(), "{r:?}");
+        let c = cabinets(&s).first().cloned().unwrap_or_default();
+        assert_eq!(c.hinge.as_deref(), Some("own:hinge-copy"));
+        let keys = symbol_keys(&s);
+        assert!(keys.iter().any(|k| k == "own:hinge-copy"), "{keys:?}");
+        let msg = run(&mut s, "cabinet", json!({ "kind": "base", "wall": "w0", "offset": 2.0, "latch": "own:hinge-copy" }))
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(msg.contains("latch"), "{msg}");
     }
 
     #[test]
@@ -1792,5 +1853,109 @@ mod tests {
         // Should be free because width > length
         assert!(near(c[0].position, 0.25, 0.1), "{:?}", c[0].position);
         assert!(c[0].rotation.abs() < 1e-6);
+    }
+
+    /// A hardware field carrying anything but an item id or null is refused, with the field named,
+    /// and the drawing is left exactly as it was.
+    #[test]
+    fn hostile_hardware_fields_are_refused_by_name() {
+        let dir = crate::temp_dir::TempDir::new("casework-hardware-hostile");
+        let mut s = pull_session(&dir);
+        assert!(run(&mut s, "cabinet", json!({ "kind": "base", "wall": "w0", "offset": 1.0 })).is_ok());
+        let before = s.doc().map(|d| d.arch.clone()).ok();
+        for p in [
+            json!({ "id": "cb0", "hinge": [] }),
+            json!({ "id": "cb0", "hinge": {} }),
+            json!({ "id": "cb0", "hinge": 5 }),
+            json!({ "id": "cb0", "hinge": true }),
+            json!({ "id": "cb0", "hinge": "   " }),
+            json!({ "id": "cb0", "latch": [] }),
+            json!({ "id": "cb0", "hardwareFinish": true }),
+            json!({ "id": "cb0", "hardwareFinish": [] }),
+        ] {
+            let msg = run(&mut s, "cabinet.edit", p.clone()).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(msg.contains("hinge") || msg.contains("latch") || msg.contains("hardwareFinish"), "{p}: {msg}");
+        }
+        let after = s.doc().map(|d| d.arch.clone()).ok();
+        assert_eq!(before, after);
+        assert_eq!(cabinets(&s).len(), 1);
+    }
+
+    /// On the create path a bad hardware option places no cabinet and stores no symbol: the
+    /// options are parsed before anything is written.
+    #[test]
+    fn a_bad_hardware_option_on_create_places_nothing() {
+        let dir = crate::temp_dir::TempDir::new("casework-hardware-create-refused");
+        let mut s = pull_session(&dir);
+        for p in [
+            json!({ "kind": "base", "wall": "w0", "offset": 1.0, "hinge": "own:chair" }),
+            json!({ "kind": "base", "wall": "w0", "offset": 1.0, "latch": "hardware:hinge-butt" }),
+            json!({ "kind": "base", "wall": "w0", "offset": 1.0, "hardwareFinish": "gold-leaf" }),
+            json!({ "kind": "base", "wall": "w0", "offset": 1.0, "hinge": [] }),
+            json!({ "kind": "base", "wall": "w0", "offset": 1.0, "hinge": "hardware:hinge-butt", "hardwareFinish": 4 }),
+        ] {
+            assert!(run(&mut s, "cabinet", p.clone()).is_err(), "{p}");
+        }
+        assert!(cabinets(&s).is_empty());
+        assert!(symbol_keys(&s).is_empty(), "{:?}", symbol_keys(&s));
+    }
+
+    /// Hardware round-trips: clearing both items and setting them again gives the cabinet exactly
+    /// what it had, and the `arch.inspect` counts follow it (0 when cleared, the same after).
+    #[test]
+    fn hardware_round_trips_through_clear_and_set() {
+        let dir = crate::temp_dir::TempDir::new("casework-hardware-roundtrip");
+        let mut s = pull_session(&dir);
+        let set = json!({ "hinge": "hardware:hinge-butt", "latch": "hardware:latch-magnetic", "hardwareFinish": "brass" });
+        let mut p = json!({ "kind": "base", "wall": "w0", "offset": 1.0, "fronts": "doors" });
+        for (k, v) in set.as_object().expect("object").clone() {
+            p[k.as_str()] = v;
+        }
+        assert!(run(&mut s, "cabinet", p).is_ok());
+        let first = cabinets(&s).first().cloned().unwrap_or_default();
+        let before = inspect_rows(&mut s);
+        assert!(before["cabinets"][0]["hinges"].as_u64().is_some_and(|n| n >= 2), "{before}");
+        assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "hinge": null, "latch": null, "hardwareFinish": null })).is_ok());
+        let cleared = cabinets(&s).first().cloned().unwrap_or_default();
+        assert_eq!((cleared.hinge, cleared.latch, cleared.hardware_finish), (None, None, None));
+        let cleared_rows = inspect_rows(&mut s);
+        assert_eq!(cleared_rows["cabinets"][0]["hinges"], json!(0), "{cleared_rows}");
+        assert_eq!(cleared_rows["cabinets"][0]["latches"], json!(0), "{cleared_rows}");
+        let mut again = json!({ "id": "cb0" });
+        for (k, v) in set.as_object().expect("object").clone() {
+            again[k.as_str()] = v;
+        }
+        assert!(run(&mut s, "cabinet.edit", again).is_ok());
+        let last = cabinets(&s).first().cloned().unwrap_or_default();
+        assert_eq!((last.hinge, last.latch, last.hardware_finish), (first.hinge, first.latch, first.hardware_finish));
+        let after = inspect_rows(&mut s);
+        assert_eq!(after["cabinets"][0]["hinges"], before["cabinets"][0]["hinges"]);
+        assert_eq!(after["cabinets"][0]["latches"], before["cabinets"][0]["latches"]);
+    }
+
+    /// Editing a cabinet to the hardware it already carries changes nothing: the three fields and
+    /// the `arch.inspect` counts hold exactly as before the edit.
+    #[test]
+    fn a_redundant_hardware_edit_changes_nothing() {
+        let dir = crate::temp_dir::TempDir::new("casework-hardware-redundant");
+        let mut s = pull_session(&dir);
+        assert!(
+            run(
+                &mut s,
+                "cabinet",
+                json!({ "kind": "base", "wall": "w0", "offset": 1.0, "fronts": "doors", "hinge": "hardware:hinge-butt", "latch": "hardware:latch-magnetic", "hardwareFinish": "brass" })
+            )
+            .is_ok()
+        );
+        let first = cabinets(&s).first().cloned().unwrap_or_default();
+        let before = inspect_rows(&mut s);
+        let again = json!({ "id": "cb0", "hinge": "hardware:hinge-butt", "latch": "hardware:latch-magnetic", "hardwareFinish": "brass" });
+        assert!(run(&mut s, "cabinet.edit", again).is_ok());
+        let last = cabinets(&s).first().cloned().unwrap_or_default();
+        assert_eq!((last.hinge, last.latch, last.hardware_finish), (first.hinge, first.latch, first.hardware_finish));
+        let after = inspect_rows(&mut s);
+        assert_eq!(after["cabinets"][0]["hinges"], before["cabinets"][0]["hinges"]);
+        assert_eq!(after["cabinets"][0]["latches"], before["cabinets"][0]["latches"]);
+        assert!(before["cabinets"][0]["hinges"].as_u64().is_some_and(|n| n >= 2), "{before}");
     }
 }

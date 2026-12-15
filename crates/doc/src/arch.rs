@@ -160,7 +160,7 @@ pub fn handle_json(h: Handle) -> String {
 /// belongs to; unknown parts are walls.
 pub fn part_handle(id: ArchId, part: &str) -> Handle {
     match part {
-        "leaf" | "frame" | "casing" | "glass" | "sill" | "header" | "grille" => opening_handle(id),
+        "leaf" | "frame" | "casing" | "glass" | "sill" | "header" | "grille" | "hardware" => opening_handle(id),
         "floor" | "ceiling" | "deck" | "slab" | "ledger" | "joist" | "rim" | "beam" => room_handle(id),
         "roof" => roof_handle(id),
         "stair" | "tread" | "riser" | "stringer" | "skirt" => stair_handle(id),
@@ -331,7 +331,7 @@ impl ArchKind {
     /// Map a part string (from `arch3d::probe::part_of`) to an `ArchKind`.
     pub fn from_part(part: &str) -> ArchKind {
         match part {
-            "leaf" | "frame" | "casing" | "glass" | "sill" | "header" | "grille" => ArchKind::Opening,
+            "leaf" | "frame" | "casing" | "glass" | "sill" | "header" | "grille" | "hardware" => ArchKind::Opening,
             "floor" | "ceiling" | "deck" | "slab" | "ledger" | "joist" | "rim" | "beam" => ArchKind::Room,
             "roof" => ArchKind::Roof,
             "stair" | "tread" | "riser" | "stringer" | "skirt" => ArchKind::Stair,
@@ -3862,6 +3862,27 @@ mod tests {
         let back: Opening = serde_json::from_str(&json).unwrap();
         assert_eq!(back, o);
         assert!(back.hardware.is_none());
+    }
+
+    #[test]
+    fn opening_with_hardware_serializes_and_round_trips() {
+        let hw = super::DoorHardware {
+            handle: super::DoorHandle::Lever,
+            function: super::DoorFunction::Entry,
+            deadbolt: true,
+            hinges: 4,
+            finish: "chrome".to_string(),
+        };
+        let mut o = Opening::new(ArchId(1), 1.0, 0.9, 2.1, OpeningKind::Door);
+        o.hardware = Some(hw.clone());
+        let json = serde_json::to_string(&o).unwrap();
+        assert!(json.contains("\"hardware\""), "hardware not written: {json}");
+        assert!(json.contains("\"deadbolt\":true"));
+        assert!(json.contains("\"hinges\":4"));
+        assert!(json.contains("\"finish\":\"chrome\""));
+        let back: Opening = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, o);
+        assert_eq!(back.hardware, Some(hw));
     }
 
     #[test]

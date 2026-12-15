@@ -41,9 +41,9 @@ mod guide_p28_02_walls;
 mod guide_p28_03_doors;
 mod guide_p28_07_foundations;
 mod guide_p28_14_furniture;
-// p30-guide-29
+mod guide_p30_29;
 // p30-guide-30
-// p30-guide-31
+mod guide_p30_31;
 // p30-guide-32
 // p30-guide-33
 // p30-guide-34

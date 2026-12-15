@@ -1134,4 +1134,131 @@ mod tests {
         assert_eq!(r["electrical"][0]["style"], "decorator");
         assert_eq!(r["electrical"][0]["gangs"], 3);
     }
+
+    #[test]
+    fn combo_ports_are_capped_and_must_be_distinct() {
+        let mut s = walled();
+        let empty = s.execute("outlet", &json!({ "kind": "combo", "wall": "w0", "offset": 1.0, "side": "left", "ports": [] })).unwrap_err();
+        assert!(empty.to_string().contains("1..=6"), "{empty}");
+        // Only five ports exist, so a six-entry list can only repeat one.
+        let repeat = s
+            .execute(
+                "outlet",
+                &json!({ "kind": "combo", "wall": "w0", "offset": 1.0, "side": "left", "ports": ["data", "phone", "coax", "hdmi", "usb", "data"] }),
+            )
+            .unwrap_err();
+        assert!(repeat.to_string().contains("duplicate"), "{repeat}");
+        assert!(s.doc().unwrap().arch.electrical.is_empty(), "a refused list adds nothing");
+        s.execute(
+            "outlet",
+            &json!({ "kind": "combo", "wall": "w0", "offset": 1.0, "side": "left", "ports": ["data", "phone", "coax", "hdmi", "usb"] }),
+        )
+        .unwrap();
+        assert_eq!(s.doc().unwrap().arch.electrical.len(), 1);
+    }
+
+    #[test]
+    fn ports_are_refused_outside_the_combo_kind() {
+        let mut s = walled();
+        let on_switch =
+            s.execute("switch", &json!({ "kind": "single-pole", "wall": "w0", "offset": 1.0, "side": "left", "ports": ["data"] })).unwrap_err();
+        assert!(on_switch.to_string().contains("combo"), "{on_switch}");
+        assert!(s.doc().unwrap().arch.electrical.is_empty());
+        s.execute("outlet", &json!({ "kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left" })).unwrap();
+        let on_edit = s.execute("electrical.edit", &json!({ "id": "el0", "ports": ["usb"] })).unwrap_err();
+        assert!(on_edit.to_string().contains("combo"), "{on_edit}");
+        let dev = s.doc().unwrap().arch.electrical[0].clone();
+        assert!(dev.ports.is_empty(), "a refused edit changes nothing");
+    }
+
+    #[test]
+    fn hostile_plate_params_are_refused_and_add_nothing() {
+        let mut s = walled();
+        let base = json!({ "wall": "w0", "offset": 1.0, "side": "left" });
+        for extra in [
+            json!({ "kind": "duplex", "gangs": 2.5 }),
+            json!({ "kind": "duplex", "gangs": "2" }),
+            json!({ "kind": "duplex", "gangs": -1 }),
+            json!({ "kind": "duplex", "style": 7 }),
+            json!({ "kind": "duplex", "ports": "data" }),
+            json!({ "kind": "combo", "ports": [] }),
+            json!({ "kind": "combo", "ports": ["data", 7] }),
+            json!({ "kind": "combo", "ports": ["video"] }),
+        ] {
+            let mut params = base.as_object().unwrap().clone();
+            for (k, v) in extra.as_object().unwrap() {
+                params.insert(k.clone(), v.clone());
+            }
+            let params = Value::Object(params);
+            assert!(s.execute("outlet", &params).is_err(), "{params}");
+        }
+        assert!(s.doc().unwrap().arch.electrical.is_empty(), "no device survives a refused plate");
+    }
+
+    #[test]
+    fn tool_gangs_keyword_bounds_and_style_reach_the_device() {
+        let mut s = walled();
+        s.start("switch").unwrap();
+        s.input(Input::Keyword("Style".into())).unwrap();
+        s.input(Input::Keyword("Decorator".into())).unwrap();
+        s.input(Input::Keyword("Gangs".into())).unwrap();
+        s.input(Input::Keyword("5".into())).unwrap();
+        assert!(s.log.last().unwrap().contains("1, 2, 3 or 4"), "{:?}", s.log.last());
+        assert!(s.current_prompt().is_some(), "a bad gang count re-prompts");
+        s.input(Input::Keyword("2".into())).unwrap();
+        click(&mut s, 8.15, 7.5);
+        s.input(Input::Enter).unwrap();
+        let found = s.doc().unwrap().arch.electrical.clone();
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].style, found[0].gangs), (PlateStyle::Decorator, 2));
+    }
+
+    #[test]
+    fn combo_tool_toggles_ports_and_keeps_its_choices() {
+        let mut s = walled();
+        s.start("outlet").unwrap();
+        s.input(Input::Keyword("Combo".into())).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Specify the ports for the combo device");
+        s.input(Input::Keyword("Data".into())).unwrap();
+        s.input(Input::Keyword("Data".into())).unwrap();
+        s.input(Input::Keyword("Phone".into())).unwrap();
+        s.input(Input::Keyword("Done".into())).unwrap();
+        s.input(Input::Keyword("Style".into())).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Specify the plate style");
+        s.input(Input::Enter).unwrap();
+        click(&mut s, 10.5, 5.15);
+        s.input(Input::Enter).unwrap();
+        let found = s.doc().unwrap().arch.electrical.clone();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, ElectricalKind::Combo);
+        assert_eq!(found[0].ports, vec![Port::Phone], "a repeated port toggled off");
+        assert_eq!(found[0].style, PlateStyle::Toggle);
+    }
+
+    #[test]
+    fn switch_tool_refuses_an_outlet_kind_keyword() {
+        let mut s = walled();
+        s.start("switch").unwrap();
+        let logged = s.log.len();
+        let _ = s.input(Input::Keyword("Data".into()));
+        assert!(s.log.len() > logged, "the keyword is refused");
+        assert!(s.log.last().unwrap().contains("Single-pole"), "{:?}", s.log.last());
+        assert!(s.current_prompt().is_some(), "the tool stays at its prompt");
+        click(&mut s, 8.15, 7.5);
+        s.input(Input::Enter).unwrap();
+        let found = s.doc().unwrap().arch.electrical.clone();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, ElectricalKind::SinglePole);
+    }
+
+    #[test]
+    fn electrical_edit_refuses_a_bad_style_and_changes_nothing() {
+        let mut s = walled();
+        s.execute("outlet", &json!({ "kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left" })).unwrap();
+        let e = s.execute("electrical.edit", &json!({ "id": "el0", "style": "flat" })).unwrap_err();
+        assert!(e.to_string().contains("toggle"), "{e}");
+        let dev = s.doc().unwrap().arch.electrical[0].clone();
+        assert_eq!(dev.style, PlateStyle::Toggle);
+        assert_eq!(dev.gangs, 1);
+    }
 }

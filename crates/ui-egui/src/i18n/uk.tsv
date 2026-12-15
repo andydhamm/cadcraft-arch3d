@@ -1504,6 +1504,46 @@
 	Add to User Catalog	Додати до каталогу користувача
 	Copy to User Catalog	Копіювати до каталогу користувача
 	New Material	Новий матеріал
+	Material Editor	Редактор матеріалів
+	Edit Material	Редагувати матеріал
+	Only a material can be a texture	Лише матеріал може бути текстурою
+	Only a material in the User catalog can be edited	Можна редагувати лише матеріал із каталогу користувача
+	The colour must be #rrggbb	Колір має бути у вигляді #rrggbb
+	Class	Клас
+	Tile	Плитка
+	Carpet	Килим
+	Siding	Обшивка
+	Wood	Дерево
+	Laminate	Ламінат
+	Concrete	Бетон
+	Stone	Камінь
+	Glass	Скло
+	Metal	Метал
+	Other	Інше
+	Colour	Колір
+	Texture	Текстура
+	From Library	З бібліотеки
+	Choose File	Вибрати файл
+	Roughness	Шорсткість
+	Metalness	Металевість
+	Tile settings	Параметри плитки
+	Use tile pattern	Використати візерунок плитки
+	Square	Квадрат
+	Hexagon	Шестикутник
+	Plank	Дошка
+	Brick	Цегла
+	Third	Третина
+	Herringbone	Ялинка
+	Tile width	Ширина плитки
+	Tile height	Висота плитки
+	Colours	Кольори
+	Add colour	Додати колір
+	Remove colour	Видалити колір
+	Grout width	Ширина шва
+	Grout colour	Колір шва
+	The tile pattern sets the size of the texture	Візерунок плитки задає розмір текстури
+	Click a material in the results to use it as the texture	Натисніть матеріал у результатах, щоб використати його як текстуру
+	The texture of a saved material cannot change	Текстуру збереженого матеріалу не можна змінити
 	Architecture>Library>User Catalog>New Material	Архітектура>Бібліотека>Каталог користувача>Новий матеріал
 	Edit Library Item	Редагувати елемент бібліотеки
 	Delete Library Item	Видалити елемент бібліотеки

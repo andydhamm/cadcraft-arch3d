@@ -1,0 +1,39 @@
+//! Guide section 31 (door and cabinet hardware): the section exists and holds the picture, expect and
+//! rule counts the guide asks for. The step-by-step replay itself is `guide_sections`, which replays
+//! every section folder against the real interface.
+use serde_json::Value;
+
+const SECTION: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/31-door-and-cabinet-hardware/section.json");
+
+/// The section's JSON; panics when the file is missing or is not JSON (so the test fails when the
+/// section is missing).
+fn section() -> Value {
+    let text = std::fs::read_to_string(SECTION).unwrap_or_else(|e| panic!("cannot read {SECTION}: {e}"));
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{SECTION} is not JSON: {e}"))
+}
+
+/// The section's steps.
+fn steps(section: &Value) -> Vec<Value> {
+    section.get("steps").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+/// The section exists and meets the guide's counts: rules 29, at least 4 shots, 3 expects, no gap
+/// and no text step that types a choice.
+#[test]
+fn guide_p30_31_door_and_cabinet_hardware_replays_clean() {
+    let section = section();
+    assert_eq!(section.get("rules").and_then(Value::as_u64), Some(29), "the section follows rules 29");
+    let steps = steps(&section);
+    let count = |key: &str| steps.iter().filter(|s| s.get(key).is_some()).count();
+    assert!(count("shot") >= 4, "at least 4 shots, got {}", count("shot"));
+    assert!(count("expect") >= 3, "at least 3 expects, got {}", count("expect"));
+    assert!(!steps.iter().any(|s| s.get("gap").is_some()), "the section holds no gap");
+    assert!(!steps.iter().any(|s| s.get("text").is_some()), "the section types no choice");
+    for s in steps.iter().filter(|s| s.get("setup").is_none() && s.get("shot").is_none() && s.get("expect").is_none()) {
+        let interface = ["label", "keyword", "plan", "drag", "click", "text"].iter().any(|k| s.get(*k).is_some());
+        if interface {
+            let say = s.get("say").and_then(Value::as_str).unwrap_or("");
+            assert!(say.len() >= 12, "an interface step needs a say: {s}");
+        }
+    }
+}

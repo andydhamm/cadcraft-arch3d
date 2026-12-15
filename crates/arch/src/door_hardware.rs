@@ -239,6 +239,99 @@ mod tests {
     }
 
     #[test]
+    fn zero_width_opening_returns_none() {
+        let w = wall();
+        let mut o = opening("left");
+        o.width = 0.0;
+        o.hardware = Some(hw());
+        assert!(layout(&w, &o, 0.0).is_none());
+    }
+
+    #[test]
+    fn no_hardware_returns_none() {
+        let w = wall();
+        let o = opening("left");
+        assert!(layout(&w, &o, 0.0).is_none());
+    }
+
+    #[test]
+    fn window_does_not_fit() {
+        let mut o = opening("left");
+        o.kind = OpeningKind::Window;
+        assert_eq!(fits(&o), Err("door hardware fits hinged doors".to_string()));
+    }
+
+    #[test]
+    fn lever_handle_produces_bar_boxes() {
+        let w = wall();
+        let mut o = opening("left");
+        let mut h = hw();
+        h.handle = DoorHandle::Lever;
+        h.deadbolt = false;
+        o.hardware = Some(h);
+        let layout = layout(&w, &o, 0.0).unwrap();
+        let grips: Vec<_> = layout.boxes.iter().filter(|b| b.kind == HardwarePart::Grip).collect();
+        assert_eq!(grips.len(), 2);
+        for g in &grips {
+            assert!((g.half[0] - 0.055).abs() < 1e-9, "lever half along: {}", g.half[0]);
+            assert!((g.half[1] - 0.01).abs() < 1e-9, "lever half across: {}", g.half[1]);
+            assert!((g.half[2] - 0.01).abs() < 1e-9, "lever half up: {}", g.half[2]);
+        }
+    }
+
+    #[test]
+    fn handleset_produces_plate_and_lever() {
+        let w = wall();
+        let mut o = opening("left");
+        let mut h = hw();
+        h.handle = DoorHandle::Handleset;
+        h.deadbolt = false;
+        o.hardware = Some(h);
+        let layout = layout(&w, &o, 0.0).unwrap();
+        let plates: Vec<_> = layout.boxes.iter().filter(|b| b.kind == HardwarePart::Plate).collect();
+        let grips: Vec<_> = layout.boxes.iter().filter(|b| b.kind == HardwarePart::Grip).collect();
+        assert_eq!(plates.len(), 1);
+        assert_eq!(grips.len(), 1);
+        assert!((plates[0].half[0] - 0.035).abs() < 1e-9, "plate half along: {}", plates[0].half[0]);
+        assert!((plates[0].half[2] - 0.15).abs() < 1e-9, "plate half up: {}", plates[0].half[2]);
+    }
+
+    #[test]
+    fn privacy_function_adds_turn_button() {
+        let w = wall();
+        let mut o = opening("left");
+        let mut h = hw();
+        h.function = DoorFunction::Privacy;
+        h.deadbolt = false;
+        o.hardware = Some(h);
+        let layout = layout(&w, &o, 0.0).unwrap();
+        let grips: Vec<_> = layout.boxes.iter().filter(|b| b.kind == HardwarePart::Grip).collect();
+        assert_eq!(grips.len(), 3, "two knob grips plus one turn button");
+        let button = grips.iter().find(|g| (g.half[0] - 0.012).abs() < 1e-9).unwrap();
+        assert!((button.half[2] - 0.012).abs() < 1e-9, "button half up: {}", button.half[2]);
+    }
+
+    #[test]
+    fn non_finite_width_returns_none() {
+        let w = wall();
+        let mut o = opening("left");
+        o.width = f64::NAN;
+        o.hardware = Some(hw());
+        assert!(layout(&w, &o, 0.0).is_none());
+    }
+
+    #[test]
+    fn negative_sill_works() {
+        let w = wall();
+        let mut o = opening("left");
+        o.sill = -0.5;
+        o.hardware = Some(hw());
+        let layout = layout(&w, &o, 0.0).unwrap();
+        let handle = layout.handle_at.unwrap();
+        assert!((handle.z - (-0.5 + 0.914)).abs() < 1e-9, "handle z with negative sill: {}", handle.z);
+    }
+
+    #[test]
     fn handle_is_0_914_up_and_0_06_from_the_latch_edge() {
         let w = wall();
         let mut o = opening("left");
