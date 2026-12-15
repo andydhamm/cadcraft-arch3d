@@ -52,7 +52,6 @@
     {"run": "arch.inspect", "params": {"views": true}},
     {"expect": {"at": "/reply/views", "len": 2}},
     {"expect": {"at": "/reply/views/1/kind", "equals": "section"}},
-    {"shot": "section-made", "caption": "The section cut through the house is now part of the plan."},
     {"label": "Sheet", "in": "Tool Sets", "say": "In the Views and Sheets group, click **Sheet** to put the section on a sheet."},
     {"label": "Views", "in": "command line", "say": "Click **Views** to choose what goes on the sheet."},
     {"label": "Section 1", "in": "command line", "say": "Click **Section 1**."},
