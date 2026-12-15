@@ -509,7 +509,10 @@ fn mesh_normal_map(scene: &Scene3d, material: &str) -> Option<(String, [f32; 2])
     if let Some(def) = scene.materials.get(material) {
         let key = def.normal_texture.as_deref()?;
         crate::textures::normal_layer_of_key(scene, key)?;
-        let tile = def.tile.map(|t| if t.is_finite() && t > 0.0 { t } else { 1.0 });
+        let tile = [
+            if def.tile[0].is_finite() && def.tile[0] > 0.0 { def.tile[0] } else { 1.0 },
+            if def.tile[1].is_finite() && def.tile[1] > 0.0 { def.tile[1] } else { 1.0 },
+        ];
         return Some((key.to_string(), tile));
     }
     let f = crate::textures::finish_of(material).filter(|f| crate::textures::has_relief(*f))?;
@@ -629,8 +632,18 @@ fn push_mesh(tris: &mut Vec<GpuTri>, mesh: &Mesh, material: u32, flags: u32, mut
         let Some(mut tri) = gpu_tri([a, b, c], material, mesh.object.0, flags) else { continue };
         if let Some((table, tile)) = uv.as_mut() {
             let corner_uv = |k: usize| g.get(k).and_then(|&i| mesh.uvs.get(i as usize)).copied().filter(|t| t.iter().all(|v| v.is_finite()));
-            if let (Some(p), Some(q), Some(r), Ok(at)) = (corner_uv(0), corner_uv(1), corner_uv(2), u32::try_from(table.len() + 1)) {
-                table.extend([p, q, r].iter().flat_map(|t| [t[0] / tile[0], t[1] / tile[1]]));
+            // A triangle whose corners do not all carry a finite UV takes no UVs at all, and so does
+            // one whose divided floats are still not finite (a hostile tile): the kernel would read a
+            // NaN coordinate and perturb the normal with it.
+            let mapped = match (corner_uv(0), corner_uv(1), corner_uv(2)) {
+                (Some(p), Some(q), Some(r)) => {
+                    let w = [p, q, r].iter().flat_map(|t| [t[0] / tile[0], t[1] / tile[1]]).collect::<Vec<f32>>();
+                    w.iter().all(|v| v.is_finite()).then_some(w)
+                }
+                _ => None,
+            };
+            if let (Some(w), Ok(at)) = (mapped, u32::try_from(table.len() + 1)) {
+                table.extend(w);
                 tri._pad = at;
             }
         }
@@ -2274,6 +2287,258 @@ mod tests {
         // "door-" (prefix only) matches the "door" prefix in material_pbr, so it gets door albedo.
         let m2 = material_for("door-");
         assert_eq!(m2.albedo, material_pbr("door-").0);
+    }
+
+    /// A 1 x 1 m quad at z = 0 with metre UVs; the corner `bad` carries a non-finite u.
+    fn bad_uv_quad(material: &str, object: u32, bad: Option<usize>) -> Mesh {
+        let mut m = Mesh::new(material, ArchId(object));
+        let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]];
+        for (k, p) in points.iter().enumerate() {
+            m.positions.push(*p);
+            m.normals.push([0.0, 0.0, 1.0]);
+            let mut uv = [k as f32, 0.0];
+            if bad.is_some_and(|b| b == k) {
+                uv[0] = f32::NAN;
+            }
+            m.uvs.push(uv);
+        }
+        m.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+        m
+    }
+
+    /// A triangle whose corners do not all carry a finite UV takes no UVs at all (`_pad` 0), so the
+    /// kernel falls back to its geometric normal; the rest of the mesh still maps, and the map's
+    /// texels are still the last thing in the aux buffer.
+    #[test]
+    fn a_triangle_with_a_non_finite_uv_takes_no_uvs() {
+        use crate::types::MaterialDef;
+        let mut image = ImageRgba::default();
+        image.width = 2;
+        image.height = 2;
+        image.rgba = crate::textures::FLAT_NORMAL.repeat(4);
+        let mut scene = Scene3d::default();
+        scene.meshes.push(bad_uv_quad("bricky", 1, Some(1)));
+        scene.meshes.push(bad_uv_quad("plainish", 2, None));
+        for name in ["bricky", "plainish"] {
+            scene.materials.insert(name.to_string(), MaterialDef { normal_texture: Some("k:normal".to_string()), ..Default::default() });
+        }
+        scene.textures.insert("k:normal".to_string(), image);
+        let gpu = build_gpu_scene(&scene, false, None);
+
+        assert_eq!(gpu.tris.len(), 4);
+        // Only the triangle that contains the bad corner takes no UVs; the rest of the bad mesh and
+        // the good mesh still map.
+        assert_eq!(gpu.tris[0]._pad, 0);
+        assert_ne!(gpu.tris[1]._pad, 0, "the bad mesh's other triangle still maps");
+        assert_ne!(gpu.tris[2]._pad, 0, "the good mesh still maps");
+        assert_ne!(gpu.tris[3]._pad, 0, "the good mesh's second triangle still maps");
+        // Every mapped triangle carries its own three corner UVs, so their offsets differ.
+        assert_ne!(gpu.tris[3]._pad, gpu.tris[2]._pad, "one UV table per triangle");
+        // The map is uploaded once for both materials, and the UVs are the only floats before it.
+        assert_eq!((gpu.materials[0]._pad, gpu.materials[1]._pad), (1, 1));
+        assert_eq!(gpu.tex[1], NORMAL_MAP_EDGE);
+        let uvs = 3 * 6;
+        assert_eq!(gpu.ies.len(), uvs + (NORMAL_MAP_EDGE * NORMAL_MAP_EDGE) as usize, "the good mesh's two triangles' UVs, then the texels");
+        assert_eq!(gpu.tex[0], uvs as u32, "the texels start after the UVs");
+    }
+
+    /// A tile that is not positive and finite cannot reach the UV table (it reads as one metre per
+    /// repeat, so every float written is finite), and a mesh whose vertices carry no UVs at all
+    /// takes none: its triangles stay flat even though its material still names the map.
+    #[test]
+    fn uvs_of_a_hostile_tile_stay_finite_and_a_mesh_without_uvs_is_flat() {
+        use crate::types::MaterialDef;
+        let mut image = ImageRgba::default();
+        image.width = 2;
+        image.height = 2;
+        image.rgba = crate::textures::FLAT_NORMAL.repeat(4);
+        let mut scene = Scene3d::default();
+        scene.textures.insert("k:normal".to_string(), image);
+        scene.meshes.push(uv_quad("badtile", 1));
+        scene
+            .materials
+            .insert("badtile".to_string(), MaterialDef { normal_texture: Some("k:normal".to_string()), tile: [0.0, -2.0], ..Default::default() });
+        let mut bare = uv_quad("noun", 2);
+        bare.uvs.clear();
+        scene.meshes.push(bare);
+        scene.materials.insert("noun".to_string(), MaterialDef { normal_texture: Some("k:normal".to_string()), ..Default::default() });
+
+        let gpu = build_gpu_scene(&scene, false, None);
+        assert_eq!(gpu.tris.len(), 4, "both meshes still contribute their triangles");
+        // The map is uploaded once and its texels are the last thing in the aux buffer.
+        assert_eq!(gpu.tex[2], 1);
+        // The bad tile reads as one metre per repeat: the metre UVs, finite.
+        assert_eq!(gpu.materials[0]._pad, 1);
+        // Two mapped triangles of the mapped mesh, six floats a triangle, then the texels.
+        let base = gpu.tex[0] as usize - 12;
+        assert!(gpu.ies[base..base + 12].iter().all(|v| v.is_finite()), "{:?}", &gpu.ies[base..base + 12]);
+        // The mesh without UVs takes none, so its triangles draw flat.
+        assert_eq!(gpu.tris[2]._pad, 0);
+        assert_eq!(gpu.tris[3]._pad, 0);
+        // Twelve UV floats of the mapped mesh, then the texels.
+        assert_eq!(gpu.ies.len(), 12 + (NORMAL_MAP_EDGE * NORMAL_MAP_EDGE) as usize);
+    }
+
+    /// A positive tile divides the metre UVs before they reach the aux buffer, and every divided
+    /// float stays finite.
+    #[test]
+    fn uv_table_divides_a_positive_tile() {
+        use crate::types::MaterialDef;
+        let mut image = ImageRgba::default();
+        image.width = 2;
+        image.height = 2;
+        image.rgba = crate::textures::FLAT_NORMAL.repeat(4);
+        let mut scene = Scene3d::default();
+        scene.meshes.push(uv_quad("tiled", 1));
+        scene
+            .materials
+            .insert("tiled".to_string(), MaterialDef { normal_texture: Some("k:normal".to_string()), tile: [2.0, 4.0], ..Default::default() });
+        scene.textures.insert("k:normal".to_string(), image);
+        let gpu = build_gpu_scene(&scene, false, None);
+
+        assert_eq!(gpu.materials[0]._pad, 1);
+        assert_eq!(gpu.tex[0], 12, "the texels start after the two mapped triangles' UVs");
+        // The UV table is the last thing before the texels, and holds every mapped triangle in
+        // scene order: the quad's [0, 1, 2] then its [0, 2, 3], each corner divided by the tile.
+        let want = [
+            0.0f32, 0.0, 2.0, 0.0, 2.0, 0.5, // triangle [0, 1, 2]
+            0.0, 0.0, 2.0, 0.5, 0.0, 0.5, // triangle [0, 2, 3]
+        ];
+        let base = gpu.tex[0] as usize - want.len();
+        assert_eq!(base, 0, "the UVs are the first thing in the aux buffer");
+        assert_eq!(&gpu.ies[base..base + want.len()], &want[..]);
+        assert!(gpu.ies[base..base + want.len()].iter().all(|v| v.is_finite()));
+    }
+
+    /// A tile that is not positive and finite reads as one metre per repeat, so its UVs are the
+    /// mesh's own finite metre UVs rather than infinities or NaNs.
+    #[test]
+    fn a_non_positive_tile_is_read_as_one_metre_per_repeat() {
+        use crate::types::MaterialDef;
+        let mut image = ImageRgba::default();
+        image.width = 2;
+        image.height = 2;
+        image.rgba = crate::textures::FLAT_NORMAL.repeat(4);
+        let mut scene = Scene3d::default();
+        scene.meshes.push(uv_quad("badtile", 1));
+        scene
+            .materials
+            .insert("badtile".to_string(), MaterialDef { normal_texture: Some("k:normal".to_string()), tile: [0.0, -2.0], ..Default::default() });
+        scene.textures.insert("k:normal".to_string(), image);
+        let gpu = build_gpu_scene(&scene, false, None);
+
+        assert_eq!(gpu.materials[0]._pad, 1);
+        assert_eq!(gpu.tex[0], 12, "the texels start after the two mapped triangles' UVs");
+        // The UV table is the last thing before the texels: the tile reads as one metre per repeat,
+        // so every triangle carries the mesh's own metre UVs, in scene order.
+        let want = [
+            0.0f32, 0.0, 4.0, 0.0, 4.0, 2.0, // triangle [0, 1, 2]
+            0.0, 0.0, 4.0, 2.0, 0.0, 2.0, // triangle [0, 2, 3]
+        ];
+        let base = gpu.tex[0] as usize - want.len();
+        assert_eq!(base, 0, "the UVs are the first thing in the aux buffer");
+        assert_eq!(&gpu.ies[base..base + want.len()], &want[..]);
+        assert!(gpu.ies[base..base + want.len()].iter().all(|v| v.is_finite()));
+    }
+
+    /// Past [`MAX_PT_NORMAL_MAPS`] the meshes draw flat: only the maps of the meshes that come first
+    /// are uploaded, the frame says how many there are, and no UV is appended for the rest.
+    #[test]
+    fn uv_table_stops_at_the_normal_map_cap() {
+        use crate::types::MaterialDef;
+        let mut image = ImageRgba::default();
+        image.width = 2;
+        image.height = 2;
+        image.rgba = crate::textures::FLAT_NORMAL.repeat(4);
+        let mut scene = Scene3d::default();
+        let past = (MAX_PT_NORMAL_MAPS as usize) + 4;
+        for i in 0..past {
+            let material = format!("m{i:02}");
+            scene.meshes.push(uv_quad(&material, i as u32 + 1));
+            scene.materials.insert(material.clone(), MaterialDef { normal_texture: Some(format!("k{i:02}:normal")), ..Default::default() });
+            scene.textures.insert(format!("k{i:02}:normal"), image.clone());
+        }
+        let gpu = build_gpu_scene(&scene, false, None);
+
+        // Exactly the cap's maps are uploaded, in the meshes' own order.
+        assert_eq!((gpu.tex[1], gpu.tex[2]), (NORMAL_MAP_EDGE, MAX_PT_NORMAL_MAPS));
+        assert_eq!(gpu.materials.iter().filter(|m| m._pad != 0).count(), MAX_PT_NORMAL_MAPS as usize);
+        // The meshes past the cap draw flat: no triangles of theirs carry UVs.
+        // Two triangles a mesh, six UV floats a triangle.
+        assert_eq!(gpu.tris.iter().filter(|t| t._pad != 0).count(), (MAX_PT_NORMAL_MAPS as usize) * 2);
+        assert_eq!(gpu.tris.len(), past * 2);
+        // The aux buffer stays inside its cap: the maps alone are the most of it.
+        let texels = (MAX_PT_NORMAL_MAPS as usize) * (NORMAL_MAP_EDGE * NORMAL_MAP_EDGE) as usize;
+        assert!(gpu.ies.len() <= MAX_AUX_FLOATS && gpu.ies.len() >= texels, "{}", gpu.ies.len());
+    }
+
+    /// The aux buffer's order against a light's IES table: the IES floats first, then every mapped
+    /// triangle's six UVs in scene order, then the maps' texels ([`GpuFrame::tex`] points at the
+    /// texels, so the UV table is the floats just before it).
+    #[test]
+    fn uv_table_follows_the_ies_tables_and_precedes_the_texels() {
+        use crate::types::MaterialDef;
+        let mut image = ImageRgba::default();
+        image.width = 2;
+        image.height = 2;
+        image.rgba = crate::textures::FLAT_NORMAL.repeat(4);
+        let mut scene = Scene3d { meshes: vec![uv_quad("tiled", 1)], ..Default::default() };
+        scene.materials.insert("tiled".to_string(), MaterialDef { normal_texture: Some("k:normal".to_string()), ..Default::default() });
+        scene.textures.insert("k:normal".to_string(), image);
+        let mut light =
+            SceneLight { kind: LightKind::Point, intensity: 500.0, color: [1.0; 3], ies: Some(Arc::new(Default::default())), ..Default::default() };
+        if let Some(p) = light.ies.as_mut().and_then(Arc::get_mut) {
+            p.vertical = vec![0.0, 90.0];
+            p.horizontal = vec![0.0];
+            p.candela = vec![1000.0, 0.0];
+            p.lumens = -1.0;
+        }
+        scene.lights.push(light);
+        let gpu = build_gpu_scene(&scene, false, None);
+
+        // Two vertical angles, one horizontal angle, two candela.
+        let (ies, uvs) = (5usize, 12usize);
+        assert_eq!(gpu.tex[0] as usize, ies + uvs, "the texels start after the IES table and the UVs");
+        assert_eq!((gpu.tex[1], gpu.tex[2]), (NORMAL_MAP_EDGE, 1));
+        let want = [0.0f32, 0.0, 4.0, 0.0, 4.0, 2.0, 0.0, 0.0, 4.0, 2.0, 0.0, 2.0];
+        assert_eq!(&gpu.ies[ies..ies + uvs], &want[..], "every mapped triangle's own corner UVs");
+        assert_eq!(gpu.ies.len(), ies + uvs + (NORMAL_MAP_EDGE * NORMAL_MAP_EDGE) as usize, "the texels are last");
+    }
+
+    /// Every mapped triangle carries its own six floats, at a `_pad` offset that steps by six in
+    /// scene order, each mesh divided by its own tile.
+    #[test]
+    fn mapped_triangles_take_their_uvs_in_scene_order() {
+        use crate::types::MaterialDef;
+        let mut image = ImageRgba::default();
+        image.width = 2;
+        image.height = 2;
+        image.rgba = crate::textures::FLAT_NORMAL.repeat(4);
+        let mut scene = Scene3d { meshes: vec![uv_quad("wide", 1), uv_quad("tall", 2)], ..Default::default() };
+        scene.textures.insert("k:normal".to_string(), image);
+        scene
+            .materials
+            .insert("wide".to_string(), MaterialDef { normal_texture: Some("k:normal".to_string()), tile: [2.0, 1.0], ..Default::default() });
+        scene
+            .materials
+            .insert("tall".to_string(), MaterialDef { normal_texture: Some("k:normal".to_string()), tile: [1.0, 2.0], ..Default::default() });
+        let gpu = build_gpu_scene(&scene, false, None);
+
+        let want = [
+            0.0f32, 0.0, 2.0, 0.0, 2.0, 2.0, // "wide", triangle 0, over its 2 x 1 tile
+            0.0, 0.0, 2.0, 2.0, 0.0, 2.0, // "wide", triangle 1
+            0.0, 0.0, 4.0, 0.0, 4.0, 1.0, // "tall", triangle 0, over its 1 x 2 tile
+            0.0, 0.0, 4.0, 1.0, 0.0, 1.0, // "tall", triangle 1
+        ];
+        assert_eq!(gpu.tex[0] as usize, want.len());
+        assert_eq!(&gpu.ies[..want.len()], &want[..]);
+        // Every triangle's `_pad` is its own six floats' index plus one, so the offsets step by six
+        // in scene order and each points at the pair of UVs written for it.
+        for (k, t) in gpu.tris.iter().enumerate() {
+            assert_eq!(t._pad as usize, 6 * k + 1, "triangle {k}");
+            let at = (t._pad - 1) as usize;
+            assert!(at + 6 <= gpu.ies.len(), "triangle {k} reads past the UV table");
+        }
     }
 }
 

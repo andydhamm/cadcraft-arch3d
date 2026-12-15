@@ -90,9 +90,10 @@ pub fn has_relief(finish: Finish) -> bool {
     matches!(finish, Finish::Brick | Finish::Siding | Finish::Shingles | Finish::Wood)
 }
 
-/// Whether `key` names a scene normal map (`"<name>:normal"`) whose image is valid.
+/// Whether `key` names a scene normal map (`"<name>:normal"`) whose image is valid. A key with no
+/// name before `:normal` (":normal") names nothing: it takes no layer and moves no other key's.
 fn is_normal_key(key: &str, image: &ImageRgba) -> bool {
-    key.ends_with(":normal") && image.is_valid()
+    key.strip_suffix(":normal").is_some_and(|name| !name.is_empty()) && image.is_valid()
 }
 
 /// The finish a built-in normal-map key (`"finish:<name>:normal"`) belongs to.
@@ -926,5 +927,142 @@ mod tests {
         assert_eq!(layers.layer_of("sym:000:t0"), Some(LAYERS));
         assert_eq!(layers.layer_of("sym:245:t0"), Some(MAX_LAYERS - 1));
         assert_eq!(layers.layer_of("sym:246:t0"), None);
+    }
+
+    /// [`normal_layer_of_key`] answers only for a key that names a normal map the scene can show:
+    /// the built-in finish maps need no image, a scene key needs a `":normal"` suffix and a valid
+    /// image, and a degenerate key or a missing one has no layer.
+    /// `":normal"` names no map: it gets no layer, [`NormalLayers::of`] leaves it out, and the keys
+    /// after it keep the layers the finish block leaves them.
+    #[test]
+    fn an_empty_normal_name_takes_no_layer() {
+        let mut image = ImageRgba::default();
+        image.width = 1;
+        image.height = 1;
+        image.rgba = FLAT_NORMAL.to_vec();
+        let mut scene = Scene3d::default();
+        for key in [":normal", "normal", "a:normal", "z:normal"] {
+            scene.textures.insert(key.to_string(), image.clone());
+        }
+        // A key without the suffix and a key whose name is empty are not normal maps.
+        assert_eq!(normal_layer_of_key(&scene, "normal"), None);
+        assert_eq!(normal_layer_of_key(&scene, ":normal"), None);
+        // The two real maps take the layers after the finishes', with nothing between them.
+        assert_eq!(normal_layer_of_key(&scene, "a:normal"), Some(LAYERS));
+        assert_eq!(normal_layer_of_key(&scene, "z:normal"), Some(LAYERS + 1));
+        assert_eq!(NormalLayers::of(&scene).keys(), ["a:normal", "z:normal"]);
+        assert_eq!(NormalLayers::of(&scene).layer_count(), LAYERS + 2);
+        // The array's own data agrees: only the two mapped keys are appended.
+        let per_layer: usize = (0..MIP_LEVELS).map(|l| (256usize >> l).pow(2) * 4).sum();
+        assert_eq!(normal_array_data(&scene, &NormalLayers::of(&scene)).len(), per_layer * (LAYERS as usize + 2));
+    }
+
+    /// An invalid image before a valid normal map does not take a layer, so the valid map keeps the
+    /// layer after the finishes.
+    #[test]
+    fn invalid_images_do_not_move_later_normal_layers() {
+        let mut valid = ImageRgba::default();
+        valid.width = 1;
+        valid.height = 1;
+        valid.rgba = FLAT_NORMAL.to_vec();
+        let mut invalid = ImageRgba::default();
+        invalid.width = 2;
+        invalid.height = 2;
+        let mut scene = Scene3d::default();
+        scene.textures.insert("a:normal".to_string(), invalid);
+        scene.textures.insert("b:normal".to_string(), valid.clone());
+        scene.textures.insert("c:normal".to_string(), valid);
+        assert_eq!(NormalLayers::of(&scene).keys(), ["b:normal", "c:normal"]);
+        assert_eq!(normal_layer_of_key(&scene, "b:normal"), Some(LAYERS));
+        assert_eq!(normal_layer_of_key(&scene, "c:normal"), Some(LAYERS + 1));
+    }
+
+    #[test]
+    fn normal_layer_of_key_answers_only_valid_normal_keys() {
+        let mut image = ImageRgba::default();
+        image.width = 1;
+        image.height = 1;
+        image.rgba = FLAT_NORMAL.to_vec();
+        let mut invalid = ImageRgba { width: 2, height: 2, ..Default::default() };
+        invalid.rgba.clear();
+        let mut scene = Scene3d::default();
+        scene.textures.insert("a:normal".to_string(), image.clone());
+        scene.textures.insert("z:normal".to_string(), image.clone());
+        scene.textures.insert("bad:normal".to_string(), invalid);
+        scene.textures.insert("plain".to_string(), image.clone());
+        scene.textures.insert(":normal".to_string(), image);
+
+        // Valid scene keys take the layers after the phase-13 ones, in key order.
+        assert_eq!(normal_layer_of_key(&scene, "a:normal"), Some(LAYERS));
+        assert_eq!(normal_layer_of_key(&scene, "z:normal"), Some(LAYERS + 1));
+        // The two layers are the ones `NormalLayers::of` gives, so the array and the draw agree.
+        let layers = NormalLayers::of(&scene);
+        assert_eq!(layers.keys(), ["a:normal", "z:normal"]);
+        // A key that names nothing, a degenerate key, a missing key and an image that is not valid.
+        assert_eq!(normal_layer_of_key(&scene, "plain"), None);
+        assert_eq!(normal_layer_of_key(&scene, ":normal"), None);
+        assert_eq!(normal_layer_of_key(&scene, "gone:normal"), None);
+        assert_eq!(normal_layer_of_key(&scene, "bad:normal"), None);
+        // A built-in finish map needs no image in the scene, and its own layer.
+        assert_eq!(normal_layer_of_key(&scene, "finish:brick:normal"), Some(3));
+        assert_eq!(normal_layer_of_key(&scene, "finish:brick:normal"), normal_layer_for(&scene, "wall-brick").map(|(l, _)| l));
+    }
+
+    /// [`resample`] clamps at the edges of an image narrower or shorter than the layer, so no
+    /// out-of-range read can happen however small the image is, and a degenerate one is white.
+    #[test]
+    fn resample_clamps_the_edges_of_a_narrow_image() {
+        let narrow = image(3, 1, vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]);
+        let out = resample(&narrow);
+        assert_eq!(out.len(), 256 * 256 * 4);
+        let px = |i: usize| [out[i * 4], out[i * 4 + 1], out[i * 4 + 2], out[i * 4 + 3]];
+        assert_eq!(px(0), [255, 0, 0, 255], "the left edge clamps to the first source texel");
+        assert_eq!(px(255), [0, 0, 255, 255], "the right edge clamps to the last one");
+        // One texel of height fills every row the same.
+        for y in 0..256usize {
+            assert_eq!(px(y * 256), px(0), "row {y}");
+            assert_eq!(px(y * 256 + 255), px(255), "row {y}");
+        }
+        // A degenerate image (no pixels) is white, never a panic and never a short layer.
+        assert_eq!(resample(&ImageRgba { width: 2, height: 2, ..Default::default() }), vec![255u8; 256 * 256 * 4]);
+    }
+
+    /// A scene without layered textures takes no layer of its own: the array is exactly the
+    /// phase-13 block, and no key resolves to one.
+    #[test]
+    fn an_empty_scene_takes_no_texture_layer() {
+        let scene = Scene3d::default();
+        let layers = SceneLayers::of(&scene);
+        assert!(layers.keys().is_empty());
+        assert_eq!(layers.layer_count(), LAYERS);
+        assert_eq!(layers.layer_of("sym:a:t0"), None);
+        assert_eq!(NormalLayers::of(&scene).layer_count(), LAYERS);
+        assert_eq!(normal_layer_of_key(&scene, "sym:a:t0"), None);
+        assert_eq!(array_data().len(), scene_array_data(&scene, &layers).len(), "the array does not grow");
+    }
+
+    /// The mean linear colour of an all-white image is exactly 1, so a material tinted by it is
+    /// unchanged ([`srgb_to_linear`] of 255 is 1).
+    #[test]
+    fn mean_linear_of_a_white_image_is_one() {
+        assert_eq!(mean_linear(&solid([255, 255, 255])), Some([1.0, 1.0, 1.0]));
+        // Black is 0, and a one-pixel image averages itself.
+        assert_eq!(mean_linear(&solid([0, 0, 0])), Some([0.0, 0.0, 0.0]));
+        let half = srgb_to_linear(128);
+        assert_eq!(mean_linear(&solid([128, 128, 128])), Some([half, half, half]));
+    }
+
+    /// Every finish layer of the normal array is its own map when it has relief and flat
+    /// (128, 128, 255) when it does not, at level 0 of each layer.
+    #[test]
+    fn every_finish_layer_is_its_own_map_or_flat() {
+        let per_layer: usize = (0..MIP_LEVELS).map(|l| (256usize >> l).pow(2) * 4).sum();
+        let data = normal_array_data(&Scene3d::default(), &NormalLayers::default());
+        assert_eq!(data.len(), per_layer * LAYERS as usize);
+        for (i, f) in Finish::ALL.iter().enumerate() {
+            let at = (i + 1) * per_layer;
+            let want = if has_relief(*f) { cadcraft_arch3d::texture::normal_map(*f).rgba } else { FLAT_NORMAL.repeat(256 * 256) };
+            assert_eq!(data.get(at..at + want.len()), Some(&want[..]), "{}", f.name());
+        }
     }
 }
