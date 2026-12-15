@@ -167,7 +167,7 @@ fn a_prefix_named_depth_texture_is_judged_by_its_own_calls() {
     return vec4<f32>(a, a, a, 1.0);
 }
 ";
-    assert!(!loads_depth_texture(source, "depth_array"), "the longer name is loaded");
+    assert!(loads_depth_texture(source, "depth_array"), "the longer name is loaded");
     assert!(!loads_depth_texture(source, "depth"), "the shorter name is never loaded");
     let loaded = source.replace("textureLoad(depth_array", "textureLoad(depth");
     assert!(loads_depth_texture(&loaded, "depth"), "the shorter name is loaded");
@@ -175,12 +175,18 @@ fn a_prefix_named_depth_texture_is_judged_by_its_own_calls() {
     assert!(!loads_depth_texture("", "depth"), "an empty source loads nothing");
 }
 
-/// Degenerate input: an empty source has no module, so it cannot translate for any stage.
+/// Degenerate input: an empty source holds no module and no entry point, so it cannot translate.
+/// Naga parses and validates the empty module, and it is the writer that reports the stage's entry
+/// point as missing — so the failure names the entry point, not the parse.
 #[test]
 fn an_empty_source_does_not_translate() {
     let failures = translate("", &[(naga::ShaderStage::Vertex, "vs")], naga::valid::Capabilities::empty());
     assert!(!failures.is_empty(), "an empty source must fail");
-    assert_eq!(failures[0].0, "parse", "{failures:?}");
+    assert_eq!(failures[0].0, "vs", "{failures:?}");
+    // A source that is not WGSL at all does fail the parse, and is named as such.
+    let junk = translate("this is not wgsl at all {", &[(naga::ShaderStage::Vertex, "vs")], naga::valid::Capabilities::empty());
+    assert!(!junk.is_empty(), "a syntax error must fail");
+    assert_eq!(junk[0].0, "parse", "{junk:?}");
 }
 
 /// The blit shader is composed in `render3d` from the pane's inline source: both of its entry
@@ -253,4 +259,101 @@ fn a_layered_depth_texture_is_sampled_by_comparison_in_glsl_es_300() {
 ";
     let failures = translate(plain_sampler, &[(naga::ShaderStage::Fragment, "fs")], naga::valid::Capabilities::empty());
     assert!(!failures.is_empty(), "a depth texture with a plain sampler must not translate to GLSL ES 3.00");
+}
+
+/// The GLSL ES 3.00 pieces of `source`, one per entry, or the first failure. Same options as
+/// [`translate`], so a test can judge the written text as well as its absence.
+fn glsl_pieces(source: &str, entries: &[(naga::ShaderStage, &str)]) -> Result<Vec<String>, Failure> {
+    let module = naga::front::wgsl::parse_str(source).map_err(|e| ("parse".into(), e.emit_to_string(source)))?;
+    let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+        .validate(&module)
+        .map_err(|e| ("validate".into(), e.emit_to_string(source)))?;
+    let options = glsl::Options {
+        version: glsl::Version::Embedded { version: 300, is_webgl: true },
+        writer_flags: glsl::WriterFlags::ADJUST_COORDINATE_SPACE | glsl::WriterFlags::FORCE_POINT_SIZE,
+        ..Default::default()
+    };
+    let mut out = Vec::new();
+    for &(shader_stage, entry) in entries {
+        let mut written = String::new();
+        glsl::Writer::new(
+            &mut written,
+            &module,
+            &info,
+            &options,
+            &glsl::PipelineOptions { shader_stage, entry_point: entry.into(), multiview: None },
+            naga::proc::BoundsCheckPolicies::default(),
+        )
+        .map_err(|e| (entry.to_string(), e.to_string()))?
+        .write()
+        .map_err(|e| (entry.to_string(), e.to_string()))?;
+        out.push(written);
+    }
+    Ok(out)
+}
+
+/// The control the depth tests depend on: a `textureLoad` on a *regular* texture is legal GLSL ES
+/// 3.00. Without it a harness that rejected every load would pass the depth cases for the wrong
+/// reason.
+#[test]
+fn a_texture_load_on_a_regular_texture_translates() {
+    let source = "
+@group(0) @binding(0) var image: texture_2d<f32>;
+@fragment fn fs(p: vec4<f32>) -> @location(0) vec4<f32> {
+    let c = textureLoad(image, vec2<i32>(p.xy), 0);
+    return vec4<f32>(c.rgb, 1.0);
+}
+";
+    assert!(!loads_depth_texture(source, "image"), "the helper reads a regular texture as not depth");
+    let failures = translate(source, &[(naga::ShaderStage::Fragment, "fs")], naga::valid::Capabilities::empty());
+    assert!(failures.is_empty(), "a regular texture load must translate: {failures:?}");
+}
+
+/// Degenerate variant of the pinned fault: the fault is the *depth* texture, not the array layer, so
+/// a single-layer depth texture read by `textureLoad` fails the same translation.
+#[test]
+fn a_single_layer_depth_texture_load_does_not_translate() {
+    let source = "
+@group(0) @binding(0) var depth: texture_depth_2d;
+@fragment fn fs(p: vec4<f32>) -> @location(0) vec4<f32> {
+    let d = textureLoad(depth, vec2<i32>(p.xy), 0);
+    return vec4<f32>(d, d, d, 1.0);
+}
+";
+    assert!(loads_depth_texture(source, "depth"), "the depth texture is read");
+    let failures = translate(source, &[(naga::ShaderStage::Fragment, "fs")], naga::valid::Capabilities::empty());
+    assert!(!failures.is_empty(), "a single-layer depth texture load must fail the WebGL2 translation");
+}
+
+/// Round trip: every registered raster shader's GLSL is written identically twice (a shader is a
+/// pure composition of its parts), and each piece is a `#version`-led GLSL ES 3.00 unit.
+#[test]
+fn every_raster_shader_writes_version_300_es_glsl_twice() {
+    for shader in shader_registry::all() {
+        let entries = render_entries(shader);
+        if entries.is_empty() {
+            continue;
+        }
+        let source = (shader.source)();
+        let first = glsl_pieces(&source, &entries);
+        assert!(first.is_ok(), "{} does not translate: {:?}", shader.label, first.err());
+        let again = glsl_pieces(&source, &entries).expect("the same source translates twice");
+        assert_eq!(first.expect("written"), again, "{} writes different GLSL twice", shader.label);
+        assert_eq!(again.len(), entries.len(), "{}: one piece per entry point", shader.label);
+        for piece in &again {
+            assert!(piece.contains("#version"), "{}: not a versioned GLSL unit", shader.label);
+        }
+    }
+}
+
+/// A stage whose entry point is not defined is reported by name, so a renamed entry point in the
+/// registry is a failure that says which one.
+#[test]
+fn a_missing_entry_point_is_named_in_the_failure() {
+    let source = "@fragment fn fs_other() -> @location(0) vec4<f32> { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }";
+    let failures = translate(source, &[(naga::ShaderStage::Fragment, "fs")], naga::valid::Capabilities::empty());
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(failures[0].0, "fs", "{failures:?}");
+    let ok = translate(source, &[(naga::ShaderStage::Fragment, "fs_other")], naga::valid::Capabilities::empty());
+    assert!(ok.is_empty(), "the entry point that exists must translate: {ok:?}");
 }
