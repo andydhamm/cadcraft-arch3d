@@ -657,6 +657,58 @@ mod tests {
         assert_eq!(technical.normal_layer, 0);
     }
 
+    /// A material whose `normal_texture` names no map of the scene — an empty name, a key the scene
+    /// does not hold, a key without the `:normal` suffix — draws flat in a physical frame: no layer,
+    /// no strength. A key that does name a map still takes its own layer.
+    #[test]
+    fn a_normal_texture_that_names_nothing_draws_flat() {
+        use crate::types::MaterialDef;
+        let mut image = cadcraft_doc::arch::ImageRgba::default();
+        image.width = 2;
+        image.height = 2;
+        image.rgba = crate::textures::FLAT_NORMAL.repeat(4);
+        let mut scene = Scene3d::default();
+        scene.textures.insert("own:normal".to_string(), image);
+        for (name, key) in [("empty", ":normal"), ("missing", "gone:normal"), ("no-colon", "own")] {
+            scene.materials.insert(name.to_string(), MaterialDef { normal_texture: Some(key.to_string()), ..Default::default() });
+        }
+        let physical = FrameLook { tone_map: 1, ..Default::default() };
+        let base = PbrUniform::new(&Light::DEFAULT, 1.0, &Draw::default(), STYLE_SHADED, [0.0; 3]);
+        let mut filled = |name: &str| {
+            let mut p = base;
+            fill_normal_map(&mut p, &physical, &scene, name);
+            (p.normal_layer, p.normal_strength)
+        };
+        for name in ["empty", "missing", "no-colon"] {
+            assert_eq!(filled(name), (0, 0.0), "{name} names no map");
+        }
+        // A key the scene holds takes the shader's layer after the finishes': the array layer plus
+        // one, as `fill_normal_map` documents.
+        scene.materials.insert("own".to_string(), MaterialDef { normal_texture: Some("own:normal".to_string()), ..Default::default() });
+        let mut p = base;
+        fill_normal_map(&mut p, &physical, &scene, "own");
+        assert_eq!(p.normal_layer, crate::textures::LAYERS + 1);
+    }
+
+    /// Every built-in finish with relief writes its own normal-array layer in a physical frame; the
+    /// ones without relief draw flat.
+    #[test]
+    fn every_finish_with_relief_writes_its_shader_layer() {
+        use cadcraft_doc::arch::Finish;
+        let physical = FrameLook { tone_map: 1, ..Default::default() };
+        let scene = Scene3d::default();
+        let base = PbrUniform::new(&Light::DEFAULT, 1.0, &Draw::default(), STYLE_SHADED, [0.0; 3]);
+        for (i, finish) in Finish::ALL.iter().enumerate() {
+            let mut p = base;
+            fill_draw(&mut p, &physical, &scene, &format!("wall-{}", finish.name()));
+            if crate::textures::has_relief(*finish) {
+                assert_eq!((p.normal_layer, p.normal_strength), (i as u32 + 2, 1.0), "{}", finish.name());
+            } else {
+                assert_eq!((p.normal_layer, p.normal_strength), (0, 0.0), "{}", finish.name());
+            }
+        }
+    }
+
     #[test]
     fn tone_map_follows_the_look() {
         let scene = Scene3d::default();
@@ -1080,5 +1132,39 @@ mod tests {
         // Exposure fields are untouched (tone_map == 0 skips fill_exposure).
         assert_eq!(after.tone_map, 0);
         assert_eq!(after.exposure, 0.0);
+    }
+
+    /// The draw's `normal_strength` is the material's `normal_scale` exactly as given (a finite
+    /// value, however large or small, is never clamped: decision 12), and one that is not finite
+    /// writes no layer and no strength rather than a NaN into the uniform block.
+    #[test]
+    fn a_hostile_normal_scale_reaches_the_draw_or_nothing() {
+        use crate::types::MaterialDef;
+        let mut image = cadcraft_doc::arch::ImageRgba::default();
+        image.width = 2;
+        image.height = 2;
+        image.rgba = crate::textures::FLAT_NORMAL.repeat(4);
+        let mut scene = Scene3d::default();
+        scene.textures.insert("sym:x:normal".to_string(), image);
+        let base = PbrUniform::new(&Light::DEFAULT, 1.0, &Draw::default(), STYLE_SHADED, [0.0; 3]);
+        let physical = FrameLook { tone_map: 1, ..Default::default() };
+        let mut filled = |scale: f32| {
+            scene.materials.insert(
+                "own".to_string(),
+                MaterialDef { normal_texture: Some("sym:x:normal".to_string()), normal_scale: scale, ..Default::default() },
+            );
+            let mut p = base;
+            fill_draw(&mut p, &physical, &scene, "own");
+            (p.normal_layer, p.normal_strength)
+        };
+        // A huge finite scale is written as given, on the layer after the phase-13 ones.
+        let huge = 1.0e30f32;
+        assert_eq!(filled(huge), (crate::textures::LAYERS + 1, huge));
+        // A negative scale is written as given too (it inverts the perturbation, never crashes).
+        assert_eq!(filled(-2.0), (crate::textures::LAYERS + 1, -2.0));
+        // A scale that is not finite writes nothing: no layer, no strength.
+        assert_eq!(filled(f32::NAN), (0, 0.0));
+        assert_eq!(filled(f32::NEG_INFINITY), (0, 0.0));
+        assert_eq!(filled(f32::INFINITY), (0, 0.0));
     }
 }

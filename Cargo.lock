@@ -815,6 +815,7 @@ version = "0.22.0"
 dependencies = [
  "cadcraft-arch",
  "cadcraft-arch3d",
+ "cadcraft-doc",
  "cadcraft-engine",
  "cadcraft-geom",
  "cadcraft-io",

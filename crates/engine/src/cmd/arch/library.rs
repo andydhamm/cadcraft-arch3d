@@ -125,6 +125,7 @@ fn surface_exists(m: &ArchModel, s: &Surface) -> bool {
         Surface::Furnishing { furnishing, .. } => m.furnishing(*furnishing).is_some(),
         Surface::Countertop(c) => m.countertop(*c).is_some(),
         Surface::Backsplash(b) => m.backsplash(*b).is_some(),
+        Surface::Electrical(e) => m.electrical.iter().any(|d| d.id == *e),
     }
 }
 

@@ -34,6 +34,7 @@ tokio = { version = "1", features = ["full"] }
 wgpu = { workspace = true }
 
 [dev-dependencies]
+cadcraft-doc = { workspace = true }
 # Shell completions and man pages (examples/man-and-completions.rs, for the Linux packages); not
 # in the binary.
 clap_complete = { workspace = true }

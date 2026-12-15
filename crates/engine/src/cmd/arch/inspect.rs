@@ -646,6 +646,8 @@ fn inspect_furnishings(model: &ArchModel, p: &Value, out: &mut JsonMap<String, V
     if p.get("surfaces").and_then(Value::as_bool) == Some(true) {
         let list: Vec<Value> = cadcraft_arch::paint::surfaces(model)
             .iter()
+            // Device plates are listed only once painted.
+            .filter(|si| !matches!(si.surface, cadcraft_doc::arch::Surface::Electrical(_)) || model.paints.contains_key(&si.surface.key()))
             .map(|si| {
                 json!({
                     "surface": si.surface.key(),

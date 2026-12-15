@@ -186,6 +186,7 @@ fn unpainted_part(surface: &Surface) -> &'static str {
         Surface::Furnishing { .. } => "furnishing",
         Surface::Countertop(_) => "counter",
         Surface::Backsplash(_) => "backsplash",
+        Surface::Electrical(_) => "electrical",
     }
 }
 
@@ -391,6 +392,7 @@ fn phase14_label(mesh: &Mesh, m: &str) -> Option<String> {
             Surface::Furnishing { .. } => cadcraft_doc::arch::furnishing_label(mesh.object),
             Surface::Countertop(_) => cadcraft_doc::arch::countertop_label(mesh.object),
             Surface::Backsplash(_) => cadcraft_doc::arch::backsplash_label(mesh.object),
+            Surface::Electrical(_) => cadcraft_doc::arch::electrical_label(mesh.object),
         }),
     }
 }
