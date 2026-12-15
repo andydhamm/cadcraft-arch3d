@@ -230,6 +230,8 @@ fn env_pdf(d: vec3<f32>) -> f32 {
 }
 
 // A direction drawn in proportion to luminance x sin(theta), its radiance and density (pdf 0: none).
+// u is the equirect pair: u.x the azimuth share (conditional CDF, the column), u.y the elevation
+// share (marginal CDF, the row), as uv_of_dir answers in pathtrace/env.rs.
 fn env_sample(u: vec2<f32>) -> EnvSample {
     var s: EnvSample;
     s.dir = vec3<f32>(0.0, 0.0, 1.0);
@@ -240,22 +242,22 @@ fn env_sample(u: vec2<f32>) -> EnvSample {
     }
     let w = frame.env.y;
     let h = frame.env.z;
-    let u0 = clamp(u.x, 0.0, 1.0);
-    let u1 = clamp(u.y, 0.0, 1.0);
-    let row = env_search(frame.env_aux.x, h, u0);
+    let fu_in = clamp(u.x, 0.0, 1.0);
+    let fv_in = clamp(u.y, 0.0, 1.0);
+    let row = env_search(frame.env_aux.x, h, fv_in);
     let m0 = ies[frame.env_aux.x + row];
     let m1 = ies[frame.env_aux.x + row + 1u];
     var fv = 0.5;
     if (m1 > m0) {
-        fv = clamp((u0 - m0) / (m1 - m0), 0.0, 1.0);
+        fv = clamp((fv_in - m0) / (m1 - m0), 0.0, 1.0);
     }
     let cbase = frame.env_aux.y + row * (w + 1u);
-    let col = env_search(cbase, w, u1);
+    let col = env_search(cbase, w, fu_in);
     let c0 = ies[cbase + col];
     let c1 = ies[cbase + col + 1u];
     var fu = 0.5;
     if (c1 > c0) {
-        fu = clamp((u1 - c0) / (c1 - c0), 0.0, 1.0);
+        fu = clamp((fu_in - c0) / (c1 - c0), 0.0, 1.0);
     }
     let uu = (f32(col) + fu) / f32(w);
     let vv = (f32(row) + fv) / f32(h);
