@@ -1523,4 +1523,54 @@ mod tests {
         kw(&mut s, "None");
         assert!(hardware_of(&s).is_none());
     }
+
+    /// Cancelling at the first hardware stage leaves the door exactly as it was: no set is
+    /// invented, and the tool ends.
+    #[test]
+    fn hardware_cancel_before_an_answer_changes_nothing() {
+        let mut s = with_door();
+        let before = s.doc().unwrap().arch.openings[0].clone();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.input(Input::Keyword("Hardware".to_string())).unwrap();
+        assert!(s.current_prompt().unwrap().message.contains("none"), "{:?}", s.current_prompt());
+        s.input(Input::Cancel).unwrap();
+        assert_eq!(s.doc().unwrap().arch.openings[0], before);
+        assert!(hardware_of(&s).is_none());
+        assert!(s.current_prompt().is_none());
+    }
+
+    /// A finish keyword is accepted in any case and is one undo step on the door.
+    #[test]
+    fn hardware_finish_keyword_is_case_insensitive() {
+        let mut s = with_door();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.cmdline("Hardware").unwrap();
+        s.cmdline("Finish").unwrap();
+        s.cmdline("BLACK").unwrap();
+        assert_eq!(hardware_of(&s).expect("a set").finish, "black");
+        assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
+        assert_eq!(s.undo().expect("undo"), Some("Edit Opening".to_string()));
+        assert!(hardware_of(&s).is_none());
+    }
+
+    /// Choosing a function then a handle stores one set, and the next Hardware prompt shows that
+    /// set rather than the defaults.
+    #[test]
+    fn hardware_prompt_shows_the_set_after_function_and_handle() {
+        let mut s = with_door();
+        s.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        s.start("opening.edit").unwrap();
+        s.cmdline("Hardware").unwrap();
+        s.cmdline("Entry").unwrap();
+        s.cmdline("Handleset").unwrap();
+        let h = hardware_of(&s).expect("an entry handleset");
+        assert_eq!((h.function, h.handle, h.deadbolt), (DoorFunction::Entry, DoorHandle::Handleset, true));
+        s.cmdline("Hardware").unwrap();
+        let shown = s.current_prompt().expect("hardware prompt").message;
+        assert!(shown.contains("entry"), "{shown}");
+        assert!(shown.contains("handleset"), "{shown}");
+        assert!(shown.contains("deadbolt"), "{shown}");
+    }
 }

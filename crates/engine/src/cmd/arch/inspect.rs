@@ -54,6 +54,17 @@ pub fn specs() -> Vec<CommandSpec> {
     v
 }
 
+/// Whether `v` is a finite JSON point `[x, y, z]`.
+fn is_finite_point(v: &Value) -> bool {
+    v.as_array().is_some_and(|a| a.len() == 3 && a.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)))
+}
+
+/// Keep a reported point as it is when it is finite; a malformed point from hostile or degenerate
+/// geometry becomes `[0, 0, 0]` rather than breaking a reader that expects `[x, y, z]`.
+fn normalized_point(v: Value) -> Value {
+    if v.is_null() || is_finite_point(&v) { v } else { json!([0.0, 0.0, 0.0]) }
+}
+
 /// The `hardware` of an opening row: `null`, or the set with the points of its handle, deadbolt and
 /// hinges ([x, y, z], from the wall's floor elevation).
 fn door_hardware_json(model: &cadcraft_doc::arch::ArchModel, o: &cadcraft_doc::Opening) -> Value {
@@ -62,9 +73,11 @@ fn door_hardware_json(model: &cadcraft_doc::arch::ArchModel, o: &cadcraft_doc::O
     let layout = model.wall(o.host).and_then(|w| cadcraft_arch::door_hardware::layout(w, o, w.bottom_z(&model.levels)));
     let pt = |p: &cadcraft_geom::Vec3| json!([p.x, p.y, p.z]);
     if let Some(obj) = row.as_object_mut() {
-        obj.insert("handleAt".to_string(), layout.as_ref().and_then(|l| l.handle_at.as_ref()).map_or(Value::Null, pt));
-        obj.insert("deadboltAt".to_string(), layout.as_ref().and_then(|l| l.deadbolt_at.as_ref()).map_or(Value::Null, pt));
-        let hinges: Vec<Value> = layout.iter().flat_map(|l| l.hinges_at.iter()).map(pt).collect();
+        let handle_at = layout.as_ref().and_then(|l| l.handle_at.as_ref()).map_or(Value::Null, pt);
+        obj.insert("handleAt".to_string(), normalized_point(handle_at));
+        let deadbolt_at = layout.as_ref().and_then(|l| l.deadbolt_at.as_ref()).map_or(Value::Null, pt);
+        obj.insert("deadboltAt".to_string(), normalized_point(deadbolt_at));
+        let hinges: Vec<Value> = layout.iter().flat_map(|l| l.hinges_at.iter()).map(pt).map(normalized_point).collect();
         obj.insert("hingesAt".to_string(), Value::Array(hinges));
     }
     row

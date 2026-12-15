@@ -98,11 +98,14 @@ fn from_object(cmd: &str, m: &serde_json::Map<String, Value>) -> Result<DoorHard
         Some(_) => return Err(bad(cmd, "`hardware.deadbolt` must be true or false")),
     };
     if let Some(v) = m.get("hinges") {
-        let n = v.as_u64().ok_or_else(|| bad(cmd, "`hardware.hinges` must be a whole number from 2 to 5"))?;
+        // A whole number written as a JSON float (`2.0`) is a whole number; a fraction, a
+        // non-number and an out-of-range count are all refused with the same sentence.
+        let whole = v.as_f64().filter(|n| n.is_finite() && n.fract() == 0.0).and_then(|n| i64::try_from(n as i128).ok());
+        let n = whole.ok_or_else(|| bad(cmd, format!("`hardware.hinges` must be a whole number from 2 to 5; got `{v}`")))?;
         hw.hinges = u8::try_from(n)
             .ok()
             .filter(|n| (2..=5).contains(n))
-            .ok_or_else(|| bad(cmd, format!("`hardware.hinges` must be a whole number from 2 to 5; got `{n}`")))?;
+            .ok_or_else(|| bad(cmd, format!("`hardware.hinges` must be a whole number from 2 to 5; got `{v}`")))?;
     }
     if let Some(t) = word("finish")? {
         hw.finish = finish_key(cmd, t)?;
@@ -439,5 +442,51 @@ mod tests {
             let e = from_object("hardware", &obj(bad.clone())).expect_err(&format!("{bad}"));
             assert!(format!("{e}").contains(words), "{bad}: {e}");
         }
+    }
+
+    /// A hinge count written as a JSON float is accepted only when it is a whole number inside the
+    /// range; the refusal repeats the caller's value, so `2.0` stores 2 and `2.5` is refused.
+    #[test]
+    fn hardware_hinges_floats_are_whole_or_refused() {
+        for n in [2.0f64, 3.0, 4.0, 5.0] {
+            let hw = from_object("hardware", &obj(json!({"hinges": n}))).expect(&format!("{n}"));
+            assert_eq!(hw.hinges, n as u8, "hinges {n}");
+        }
+        for n in [1.0f64, 2.5, 3.1, 5.5, 6.0, 1e20, -2.0] {
+            let e = from_object("hardware", &obj(json!({"hinges": n}))).expect_err(&format!("{n}"));
+            let text = format!("{e}");
+            assert!(text.contains("hinges"), "{n}: {text}");
+        }
+    }
+
+    /// A set name keeps the members it does not spell as the parser's defaults, and `hardware_json`
+    /// writes the set without inventing a member the object parser would refuse.
+    #[test]
+    fn hardware_set_name_defaults_survive_the_json_round_trip() {
+        let s = Session::new();
+        let set = set_from_name("hardware:door-privacy-lever").expect("a privacy lever");
+        assert_eq!(
+            (set.handle, set.function, set.deadbolt, set.hinges, set.finish.as_str()),
+            (DoorHandle::Lever, DoorFunction::Privacy, false, 3, "satin-nickel")
+        );
+        let back = parse_hardware(&s, "hardware", &hardware_json(&set)).expect("a set name round trips").expect("not cleared");
+        assert_eq!(
+            (back.handle, back.function, back.deadbolt, back.hinges, back.finish.as_str()),
+            (DoorHandle::Lever, DoorFunction::Privacy, false, 3, "satin-nickel")
+        );
+    }
+
+    /// A finish word is matched after trimming and lower-casing, and a refusal names the offending
+    /// word without changing the other members that were given.
+    #[test]
+    fn hardware_finish_word_is_trimmed_and_refusals_name_the_word() {
+        for raw in ["  BRASS  ", "\tChrome\n", " Black "] {
+            let hw = from_object("hardware", &obj(json!({"finish": raw}))).expect(raw);
+            assert_eq!(hw.finish, raw.trim().to_ascii_lowercase(), "{raw}");
+        }
+        let e = from_object("hardware", &obj(json!({"finish": "  gold  "}))).expect_err("gold");
+        let text = format!("{e}");
+        assert!(text.contains("finish"), "{text}");
+        assert!(text.contains("gold"), "{text}");
     }
 }
