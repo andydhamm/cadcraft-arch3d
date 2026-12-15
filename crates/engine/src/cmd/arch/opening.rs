@@ -2074,6 +2074,27 @@ mod hardware_tests {
         }
     }
 
+    /// A door's hardware points are read from the wall and the opening on every inspect, so a wall
+    /// stretched after the door keeps its set: the handle stays a finite point and every hinge
+    /// lies on the new centre line.
+    #[test]
+    fn hardware_points_survive_a_stretched_host_wall() {
+        let mut s = with_wall();
+        s.execute("door", &json!({"wall": "w0", "offset": 3.0, "hardware": {"function": "entry", "hinges": 4}})).expect("door");
+        s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [14.0, 0.0]})).expect("stretch");
+        let v = s.execute("arch.inspect", &json!({"openings": true})).expect("inspect");
+        let h = &v["openings"][0]["hardware"];
+        let handle = h["handleAt"].as_array().expect("handleAt must be an array");
+        assert_eq!(handle.len(), 3, "a point is [x, y, z]");
+        assert!(handle.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "finite point: {handle:?}");
+        let hinges = h["hingesAt"].as_array().expect("hingesAt must be an array");
+        assert_eq!(hinges.len(), 4, "the stored hinge count is reported");
+        for p in hinges {
+            let x = p.as_array().expect("a hinge is [x, y, z]")[0].as_f64().expect("x must be a number");
+            assert!((0.0..14.0).contains(&x), "a hinge is on the stretched wall: {x}");
+        }
+    }
+
     /// `opening.edit` re-validates the set the same way `door` does: hardware on a sliding door is
     /// refused with a sentence naming the field, and the door keeps exactly what it had.
     #[test]

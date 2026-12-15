@@ -516,4 +516,29 @@ mod tests {
         assert!(text.contains("finish"), "{text}");
         assert!(text.contains("gold"), "{text}");
     }
+
+    /// An enormous finish word is refused with the same sentence as a short unknown one, so no
+    /// caller can push an unbounded string into a drawing's hardware; padding around a real
+    /// finish still parses (decision 12: refused, never clamped).
+    #[test]
+    fn a_huge_finish_word_is_refused_like_any_other() {
+        let long = "a".repeat(100_000);
+        let e = from_object("hardware", &obj(json!({"finish": long.clone()}))).expect_err("a huge finish");
+        let text = format!("{e}");
+        assert!(text.contains("finish"), "{text}");
+        let padded = format!("   {}   ", HARDWARE_FINISHES[0].0);
+        let hw = from_object("hardware", &obj(json!({"finish": padded}))).expect("a padded finish");
+        assert_eq!(hw.finish, HARDWARE_FINISHES[0].0);
+    }
+
+    /// A set name with a stray or trailing separator, or only the category prefix, stands for no
+    /// set: it is refused with a sentence naming `hardware`, never read as a default lever.
+    #[test]
+    fn malformed_set_names_are_refused() {
+        let s = Session::new();
+        for id in ["hardware:door-", "hardware:", "hardware:door-passage--knob", "hardware:door-passage-knob-", "hardware:door-entry-lever--"] {
+            let e = parse_hardware(&s, "door", &json!(id)).expect_err(id);
+            assert!(format!("{e}").contains("hardware"), "{id}: {e}");
+        }
+    }
 }

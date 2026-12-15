@@ -1256,11 +1256,14 @@ mod tests {
         let handle = h["handleAt"].as_array().expect("handleAt must be an array");
         let hinges = h["hingesAt"].as_array().expect("hingesAt must be an array");
         // A point the set has none of is reported as `null`; every point it does report is a
-        // finite `[x, y, z]`.
-        let bolt: &[Value] = h["deadboltAt"].as_array().map_or(&[], Vec::as_slice);
+        // finite `[x, y, z]`. `handleAt` and `deadboltAt` are one point each; `hingesAt` is the
+        // list of them.
+        let bolt = &h["deadboltAt"];
         assert_eq!(hinges.len(), 5, "the set's hinge count is reported");
-        // `handle` and `bolt` are one point each; `hinges` is the list of them.
-        let points: Vec<&Value> = std::iter::once(&h["handleAt"]).chain(hinges.iter()).chain(bolt.iter()).collect();
+        let mut points: Vec<&Value> = std::iter::once(&h["handleAt"]).chain(hinges.iter()).collect();
+        if !bolt.is_null() {
+            points.push(bolt);
+        }
         for p in points {
             let xyz = p.as_array().expect("a point is [x, y, z]");
             assert_eq!(xyz.len(), 3, "a point is [x, y, z]");
@@ -1270,12 +1273,13 @@ mod tests {
         assert!((handle[2].as_f64().expect("z must be a number") - 0.914).abs() < 1e-3, "handle height {}", handle[2]);
         assert_eq!(h["function"], "entry");
         assert!(h["deadbolt"].as_bool().expect("deadbolt must be a boolean"), "an entry set carries a deadbolt");
-        if !bolt.is_empty() {
-            assert!(
-                bolt[2].as_f64().expect("z must be a number") > handle[2].as_f64().expect("z must be a number"),
-                "the deadbolt sits above the handle"
-            );
-        }
+        let bolt_xyz: &[Value] = bolt.as_array().expect("an entry set carries a deadbolt point");
+        assert_eq!(bolt_xyz.len(), 3, "a point is [x, y, z]");
+        assert!(bolt_xyz.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "finite point: {bolt:?}");
+        assert!(
+            bolt_xyz[2].as_f64().expect("z must be a number") > handle[2].as_f64().expect("z must be a number"),
+            "the deadbolt sits above the handle"
+        );
         for p in hinges {
             assert!(p[1].as_f64().unwrap().abs() < 0.3, "a hinge point is near the wall's centre line: {p:?}");
             assert!((2.4..3.6).contains(&p[0].as_f64().unwrap()), "a hinge point is within the door: {p:?}");
@@ -6304,5 +6308,38 @@ mod tests {
         }
         let x = handle[0].as_f64().expect("x must be a number");
         assert!((base..base + 10.0).contains(&x), "the handle sits on its wall: {x}");
+    }
+
+    /// The hardware rows are read from the stored opening and the wall on every call: two inspects
+    /// agree exactly, the revision does not move, and the handle lies on its own door.
+    #[test]
+    fn hardware_points_are_deterministic_and_read_only() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({ "points": [[0.0, 0.0], [10.0, 0.0]], "thickness": 0.2 })).expect("wall");
+        s.execute("door", &json!({ "wall": "w0", "offset": 4.0, "hardware": { "function": "entry", "hinges": 5 } })).expect("door");
+        let revision = s.doc().expect("doc").arch_revision;
+        let first = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        let second = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        assert_eq!(first["openings"][0]["hardware"], second["openings"][0]["hardware"], "the hardware rows must agree");
+        assert_eq!(s.doc().expect("doc").arch_revision, revision, "arch.inspect must not bump the revision");
+        let handle = first["openings"][0]["hardware"]["handleAt"].as_array().expect("handleAt must be an array");
+        let x = handle[0].as_f64().expect("x must be a number");
+        assert!((3.5..4.5).contains(&x), "the handle sits on its own door: {x}");
+        assert!(handle[1].as_f64().expect("y must be a number").abs() < 1e-9, "the handle sits on the wall's centre line: {handle:?}");
+    }
+
+    /// Moving a door moves its hardware points by exactly the distance the opening moved: the
+    /// layout is read from the stored offset, never cached with the set.
+    #[test]
+    fn hardware_points_move_with_the_door() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({ "points": [[0.0, 0.0], [10.0, 0.0]], "thickness": 0.2 })).expect("wall");
+        s.execute("door", &json!({ "wall": "w0", "offset": 3.0, "hardware": { "function": "entry" } })).expect("door");
+        let handle_x = |v: &Value| v["openings"][0]["hardware"]["handleAt"].as_array().expect("handleAt must be an array")[0].as_f64().expect("x");
+        let before = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        let x0 = handle_x(&before);
+        s.execute("arch.opening.move", &json!({ "opening": "o0", "offset": 5.0 })).expect("move");
+        let after = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        assert!((handle_x(&after) - x0 - 2.0).abs() < 1e-6, "the handle followed the door by 2 m");
     }
 }
