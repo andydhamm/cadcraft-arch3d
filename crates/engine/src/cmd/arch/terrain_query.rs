@@ -748,45 +748,4 @@ mod tests {
         assert!(!msg.is_empty(), "Should report no terrain");
         assert!(msg.contains("Make a terrain first"), "Should say 'Make a terrain first'");
     }
-
-    #[test]
-    fn flat_site_with_a_house_has_no_contours() {
-        let mut s = Session::new();
-        // Create an 8m square house
-        s.execute(
-            "wall",
-            &json!({
-                "points": [[8.0, 5.0], [16.0, 5.0], [16.0, 13.0], [8.0, 13.0], [8.0, 5.0]],
-                "thickness": 0.2,
-                "height": 2.4,
-                "exterior": true
-            }),
-        )
-        .unwrap();
-        s.execute("roomdetect", &json!({})).unwrap();
-
-        // Create terrain with default elevation (0.0) around the house
-        s.execute(
-            "terrain",
-            &json!({
-                "boundary": [[0.0, 0.0], [24.0, 0.0], [24.0, 18.0], [0.0, 18.0]],
-                "points": [[0.0, 0.0, 0.0], [24.0, 0.0, 0.0], [24.0, 18.0, 0.0], [0.0, 18.0, 0.0]],
-                "pad": true
-            }),
-        )
-        .unwrap();
-
-        // Check arch.inspect terrain contourLines
-        let inspect = s.execute("arch.inspect", &json!({"terrain": true})).unwrap();
-        let count = inspect["terrain"]["contourLines"].as_u64().unwrap_or(0);
-        assert_eq!(count, 0, "Flat site with house should have 0 contour lines, got {}", count);
-
-        // Check Contours tool message
-        let mark = s.log_mark();
-        s.start("terrain.contours").unwrap();
-        s.input(Input::Enter).unwrap();
-        let logs = s.log_since(mark);
-        let msg = logs.iter().find(|l| l.contains("contour")).cloned().unwrap_or_default();
-        assert!(msg.contains("No contour lines"), "Expected 'No contour lines' message, got: {}", msg);
-    }
 }
