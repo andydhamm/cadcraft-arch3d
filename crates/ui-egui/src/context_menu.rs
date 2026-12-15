@@ -764,6 +764,17 @@ mod arch_tests {
     }
 
     #[test]
+    fn hardware_submenu_is_absent_on_a_window() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+        app.run("window", json!({ "wall": "w0", "offset": 5.0, "width": 1.0, "height": 1.2 })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        let hardware = arch_entries(&app).iter().any(|e| matches!(e, Entry::Sub { label, .. } if label == "Hardware"));
+        assert!(!hardware, "a window has no Hardware submenu");
+        assert!(id_of(&app, "Delete").is_some(), "the window still has its own entries");
+    }
+
+    #[test]
     fn arch_context_menu_leads_with_edit_default_replace_delete() {
         let mut app = app_with_cabinet();
         app.session.set_selection(vec![cadcraft_doc::arch::cabinet_handle(ArchId(0))]);

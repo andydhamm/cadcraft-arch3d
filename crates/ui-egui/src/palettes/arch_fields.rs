@@ -273,6 +273,20 @@ fn hardware_payload_from_fields(obj: &ArchObject) -> serde_json::Map<String, Val
     out
 }
 
+/// A whole number typed into a row arrives as a float (`4.0`); the command's integer fields read
+/// `4`. Any other value is passed through untouched.
+fn whole_number(v: Value) -> Value {
+    let Value::Number(n) = &v else { return v };
+    let Some(f) = n.as_f64() else { return v };
+    if !f.is_finite() || f.fract() != 0.0 {
+        return v;
+    }
+    match u64::try_from(f) {
+        Ok(u) => Value::Number(u.into()),
+        Err(_) => v,
+    }
+}
+
 /// The object `h` names in `model` with its own fields, or `None` when `h` is no arch object
 /// (or one the Properties palette has no rows for).
 pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
@@ -294,21 +308,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         };
         let mut f = fields(o, OPENING, Some("opening.edit"));
         if o.kind == OpeningKind::Door && o.style == "hinged" {
-            let hw = default_hardware_from(o);
-            let extra = [
-                ("handle", "Handle", Value::String(hw.handle.key().to_string()), Choice(&["none", "knob", "lever", "handleset"])),
-                ("function", "Function", Value::String(hw.function.key().to_string()), Choice(&["passage", "privacy", "entry"])),
-                ("deadbolt", "Deadbolt", Value::Bool(hw.deadbolt), Bool),
-                ("hinges", "Hinges", Value::Number(hw.hinges.into()), Number),
-                ("finish", "Finish", Value::String(hw.finish.clone()), Input::ChoiceDynamic(default_hardware_finish_list())),
-            ];
-            f.extend(extra.iter().map(|(key, label, value, input)| ArchField {
-                key: *key,
-                label: *label,
-                value: value.clone(),
-                input: input.clone(),
-                command: Some("opening.edit"),
-            }));
+            f.extend(door_hardware_rows(o));
         }
         return make(title, opening_label(o.id), f);
     }
@@ -458,7 +458,7 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
             return Some((cmd, json!({ "id": obj.id, "hardware": Value::Null })));
         }
         let mut payload = hardware_payload_from_fields(obj);
-        payload.insert(key.to_string(), value.clone());
+        payload.insert(key.to_string(), whole_number(value.clone()));
         return Some((cmd, json!({ "id": obj.id, "hardware": Value::Object(payload) })));
     }
     Some((cmd, json!({ "id": obj.id, key: value })))
@@ -526,4 +526,116 @@ pub(super) fn section(ui: &mut egui::Ui, app: &mut CadApp, h: Handle, lunits: i6
     }
     report_bad(app, bad);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadcraft_doc::ArchId;
+    use cadcraft_engine::Session;
+
+    /// A closed square house: a hinged door (`o0`) and a window (`o1`) on the south wall.
+    fn house() -> CadApp {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], "closed": true })).expect("a wall");
+        app.run("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1, "style": "hinged" })).expect("a door");
+        app.run("window", json!({ "wall": "w0", "offset": 7.0, "width": 1.0, "height": 1.2 })).expect("a window");
+        app
+    }
+
+    fn object(app: &CadApp, h: cadcraft_doc::Handle) -> ArchObject {
+        describe(&app.session.doc().expect("a drawing").arch, h).expect("an arch object")
+    }
+
+    /// A hinged door shows the hardware group; a window does not.
+    #[test]
+    fn hardware_group_is_hidden_on_a_window() {
+        let app = house();
+        let door = object(&app, cadcraft_doc::arch::opening_handle(ArchId(0)));
+        assert_eq!(door.title, "Door");
+        for key in ["handle", "function", "deadbolt", "hinges", "finish"] {
+            assert!(door.fields.iter().any(|f| f.key == key), "{key} is a hardware row of a hinged door");
+        }
+        assert!(door.fields.iter().all(|f| f.command == Some("opening.edit")));
+
+        let window = object(&app, cadcraft_doc::arch::opening_handle(ArchId(1)));
+        assert_eq!(window.title, "Window");
+        for key in ["handle", "function", "deadbolt", "hinges", "finish"] {
+            assert!(!window.fields.iter().any(|f| f.key == key), "a window has no {key} row");
+        }
+        assert!(window.fields.iter().any(|f| f.key == "width"), "the window keeps its own rows");
+    }
+
+    /// Every hardware row queues ONE `opening.edit` carrying the whole hardware object; Handle
+    /// None clears it, and a whole number typed into Hinges is sent as a whole number.
+    #[test]
+    fn door_hardware_edit_queues_one_opening_edit_with_the_whole_set() {
+        let app = house();
+        let obj = object(&app, cadcraft_doc::arch::opening_handle(ArchId(0)));
+        let finish = hardware_finishes().into_iter().next().expect("a hardware finish");
+        for (key, value) in
+            [("function", json!("privacy")), ("deadbolt", json!(true)), ("hinges", json!(4.0)), ("hinges", json!(4)), ("finish", json!(finish))]
+        {
+            let (cmd, params) = edit_call(&obj, key, value.clone()).expect("an edit");
+            assert_eq!(cmd, "opening.edit", "{key} is edited by opening.edit");
+            assert_eq!(params["id"], json!("o0"));
+            let hw = params.get("hardware").and_then(Value::as_object).expect("the whole hardware object");
+            assert_eq!(hw.len(), 5, "the whole set travels in the one call for {key}");
+            if key == "hinges" {
+                assert_eq!(hw["hinges"], json!(4), "a float is sent as a whole number");
+            }
+            if key == "function" {
+                assert_eq!(hw["function"], json!("privacy"));
+            }
+        }
+        let (_, params) = edit_call(&obj, "handle", json!("none")).expect("the clear");
+        assert!(params["hardware"].is_null(), "Handle None sends no hardware");
+        assert_eq!(params["id"], json!("o0"));
+    }
+
+    /// The cabinet's Hardware finish row is one `cabinet.edit` on the cabinet's own id.
+    #[test]
+    fn cabinet_hardware_finish_row_is_one_cabinet_edit() {
+        let mut s = Session::new();
+        s.execute("cabinet", &json!({ "kind": "base", "at": [1.0, 1.0], "width": 0.6 })).expect("a cabinet");
+        let app = CadApp::new(s, crate::Services::default());
+        let obj = object(&app, cadcraft_doc::arch::cabinet_handle(ArchId(0)));
+        assert_eq!(obj.title, "Cabinet");
+        assert_eq!(obj.id, "cb0");
+        let row = obj.fields.iter().find(|f| f.key == "hardwareFinish").expect("a Hardware finish row");
+        assert_eq!(row.command, Some("cabinet.edit"));
+        assert!(matches!(row.input, Input::ChoiceDynamic(ref o) if *o == hardware_finishes()));
+        let (cmd, params) = edit_call(&obj, "hardwareFinish", json!(hardware_finishes()[0])).expect("the edit");
+        assert_eq!(cmd, "cabinet.edit");
+        assert_eq!(params, json!({ "id": "cb0", "hardwareFinish": hardware_finishes()[0] }));
+        // A row with no command edits nothing rather than pretending.
+        let width = obj.fields.iter().find(|f| f.key == "width").expect("a width row");
+        assert_eq!(width.command, Some("cabinet.edit"));
+        assert!(edit_call(&obj, "noSuchKey", json!(1)).is_none(), "an unknown key edits nothing");
+    }
+
+    /// A row shows its value: a length in the drawing's units, a switch as Yes/No, a choice by
+    /// name, and nothing at all when the object stores none.
+    #[test]
+    fn display_shows_a_length_a_switch_and_a_choice() {
+        let row = |key: &str, value: Value, input: Input| ArchField { key, label: key, value, input, command: None };
+        let shown = display(&row("width", json!(2.0), Length), 2, 3);
+        assert!(!shown.is_empty(), "a length is shown");
+        assert_eq!(display(&row("counter", json!(true), Bool), 2, 3), crate::i18n::t("Yes"));
+        assert_eq!(display(&row("counter", json!(false), Bool), 2, 3), crate::i18n::t("No"));
+        assert_eq!(display(&row("handle", json!("lever"), Choice(&["none", "knob", "lever", "handleset"])), 2, 3), "lever");
+        // A value the list does not know is still shown as stored, not dropped.
+        assert_eq!(display(&row("handle", json!("weird"), Choice(&["none", "knob"])), 2, 3), "weird");
+        assert_eq!(display(&row("name", Value::Null, Text), 2, 3), String::new());
+    }
+
+    /// A handle that is no architectural object describes as `None`, so the palette leaves the
+    /// object's own section to the drafting rows.
+    #[test]
+    fn describe_of_a_handle_that_is_no_arch_object_is_none() {
+        let app = house();
+        let arch = &app.session.doc().expect("a drawing").arch;
+        assert!(describe(arch, cadcraft_doc::Handle(0x1234)).is_none(), "an ordinary handle");
+        assert!(describe(arch, cadcraft_doc::Handle(u64::MAX)).is_none(), "a huge handle");
+    }
 }
