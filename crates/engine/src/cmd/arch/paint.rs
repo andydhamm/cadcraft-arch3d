@@ -647,7 +647,7 @@ fn plan_target(model: &ArchModel, pt: Vec2) -> Option<Surface> {
     }
     let shown = model.plan_level;
     // A device answers a plan click within 0.12 m of its plan point, before walls.
-    if let Some(e) = model.electricals.iter().filter(|e| e.level == shown.unwrap_or(e.level)).filter(|e| (pt - e.position).len() <= 0.12).next() {
+    if let Some(e) = model.electrical.iter().filter(|e| e.level == shown.unwrap_or(e.level)).filter(|e| (pt - e.position).len() <= 0.12).next() {
         return Some(Surface::Electrical(e.id));
     }
     // Distance to the centre line, the wall and the side of it the point is on.
@@ -1487,8 +1487,8 @@ mod tests {
             d.arch.push_wall(Wall::new(Vec2::new(x, 0.0), Vec2::new(x + 4.0, 0.0), 0.2));
             d.arch.push_room(Room { polygon: rect(x, 0.0, x + 4.0, 4.0), ..Default::default() });
         }
-        d.arch.push_electrical(cadcraft_doc::arch::Electrical { position: Vec2::new(1.0, 1.0), level: 0, ..Default::default() });
-        d.arch.push_electrical(cadcraft_doc::arch::Electrical { position: Vec2::new(11.0, 1.0), level: 0, ..Default::default() });
+        d.arch.push_electrical(cadcraft_doc::Electrical { position: Vec2::new(1.0, 1.0), level: 0, ..Default::default() });
+        d.arch.push_electrical(cadcraft_doc::Electrical { position: Vec2::new(11.0, 1.0), level: 0, ..Default::default() });
         d.touch_arch();
         s
     }

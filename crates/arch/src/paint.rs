@@ -93,7 +93,7 @@ pub(crate) fn wall_side_room(model: &ArchModel, wall: &cadcraft_doc::Wall, side:
 }
 
 /// The room on the device's level containing the electrical device, if any.
-pub fn device_room(model: &ArchModel, e: &cadcraft_doc::arch::Electrical) -> Option<ArchId> {
+pub fn device_room(model: &ArchModel, e: &cadcraft_doc::Electrical) -> Option<ArchId> {
     if !e.position.is_finite() {
         return None;
     }
@@ -206,7 +206,7 @@ pub fn surfaces(model: &ArchModel) -> Vec<SurfaceInfo> {
             out.push(info(model, Surface::Backsplash(b.id), room, b.level));
         }
     }
-    for e in &model.electricals {
+    for e in &model.electrical {
         let room = device_room(model, e);
         out.push(info(model, Surface::Electrical(e.id), room, e.level));
     }
@@ -250,7 +250,7 @@ pub fn select(model: &ArchModel, target: &Surface, scope: Scope) -> Result<Vec<S
             None => vec![t.surface.clone()],
             Some(room) => match &t.surface {
                 Surface::Electrical(_) => model
-                    .electricals
+                    .electrical
                     .iter()
                     .filter(|e| device_room(model, e) == Some(room))
                     .filter(|e| effective_material(model, &Surface::Electrical(e.id)) == t.material)
@@ -261,7 +261,7 @@ pub fn select(model: &ArchModel, target: &Surface, scope: Scope) -> Result<Vec<S
         },
         Scope::Floor => match &t.surface {
             Surface::Electrical(_) => model
-                .electricals
+                .electrical
                 .iter()
                 .filter(|e| e.level == t.level)
                 .filter(|e| effective_material(model, &Surface::Electrical(e.id)) == t.material)
@@ -271,7 +271,7 @@ pub fn select(model: &ArchModel, target: &Surface, scope: Scope) -> Result<Vec<S
         },
         Scope::Plan => match &t.surface {
             Surface::Electrical(_) => model
-                .electricals
+                .electrical
                 .iter()
                 .filter(|e| effective_material(model, &Surface::Electrical(e.id)) == t.material)
                 .map(|e| Surface::Electrical(e.id))
