@@ -29,6 +29,24 @@ fn material_key(kind: &str, index: usize) -> String {
     format!("preview:{kind}:{index}")
 }
 
+/// The ports a device preview uses: the record's own ports when it names any, otherwise the
+/// ports the kind itself needs so low-voltage device icons are not all the same blank plate.
+fn preview_ports(settings: &cadcraft_arch::library::settings::DeviceSettings, kind: ElectricalKind) -> Vec<Port> {
+    let ports: Vec<Port> = settings.ports.iter().filter_map(|p| Port::parse(p)).collect();
+    if !ports.is_empty() {
+        return ports;
+    }
+    match kind {
+        ElectricalKind::Data => vec![Port::Data],
+        ElectricalKind::Phone => vec![Port::Phone],
+        ElectricalKind::Coax => vec![Port::Coax],
+        ElectricalKind::Hdmi => vec![Port::Hdmi],
+        ElectricalKind::Usb => vec![Port::Usb],
+        ElectricalKind::Combo => vec![Port::Data, Port::Phone, Port::Coax],
+        _ => Vec::new(),
+    }
+}
+
 fn preview_device_meshes(item: &ItemRecord) -> Result<Option<Preview>, String> {
     let Some(source) = device_source_id(item) else {
         return Ok(None);
@@ -36,7 +54,7 @@ fn preview_device_meshes(item: &ItemRecord) -> Result<Option<Preview>, String> {
     let kind = source.strip_prefix("device:").unwrap_or(&source);
     let kind = ElectricalKind::parse(kind).ok_or_else(|| format!("`{source}` is not a supported device kind"))?;
     let settings = item.device.clone().unwrap_or_default();
-    let ports: Vec<Port> = settings.ports.iter().filter_map(|p| Port::parse(p)).collect();
+    let ports = preview_ports(&settings, kind);
     let device = ElectricalDevice {
         id: ArchId(0),
         kind,
@@ -45,7 +63,10 @@ fn preview_device_meshes(item: &ItemRecord) -> Result<Option<Preview>, String> {
         ports,
         ..Default::default()
     };
-    let place = cadcraft_arch::electrical::DevicePlace { at: Vec2::ZERO, normal: Vec2::new(0.0, -1.0), ..Default::default() };
+    // A real frame: `along` +x and the face towards -y. A default `along` is zero, which would
+    // collapse every ring of the plate onto a line and hide the gang width and each port's place.
+    let place =
+        cadcraft_arch::electrical::DevicePlace { at: Vec2::ZERO, along: Vec2::new(1.0, 0.0), normal: Vec2::new(0.0, -1.0), ..Default::default() };
     let mut scene = cadcraft_arch3d::Scene3d::default();
     let mut model = cadcraft_doc::ArchModel::default();
     model.electrical.push(device.clone());
@@ -130,9 +151,19 @@ mod tests {
         mesh.positions.iter().all(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite())
     }
 
-    /// A number that changes with what a preview drew.
+    /// A number that changes with what a preview drew: every mesh's vertex count, its three
+    /// coordinates, its index count and its material key. A digest over x alone calls two plates
+    /// that differ in y, z or material the same picture.
     fn picture_of(p: &Preview) -> f64 {
-        p.meshes.iter().map(|m| m.positions.iter().map(|v| v[0] as f64 + v[1] as f64 + v[2] as f64).sum::<f64>()).sum()
+        let mut h: f64 = 0.0;
+        for m in &p.meshes {
+            h = h * 1.000003 + m.positions.len() as f64 * 7.0 + m.indices.len() as f64 * 13.0;
+            for v in m.positions.iter() {
+                h = h * 1.000003 + v[0] as f64 * 31.0 + v[1] as f64 * 17.0 + v[2] as f64 * 3.0;
+            }
+            h = h * 1.000003 + m.material.chars().fold(0u32, |a, c| a.wrapping_mul(16777619) ^ c as u32) as f64;
+        }
+        h
     }
 
     #[test]
@@ -338,5 +369,136 @@ mod tests {
         let copy_png = drawn(&mut s, "user:black-pull")["png"].as_str().unwrap().to_string();
         assert_eq!(drawn(&mut s, "user:black-pull")["drawn"], "mesh");
         assert_ne!(base_png, copy_png, "hardware copy should show a black finish");
+    }
+
+    /// The preview's frame must be a real one: a plate is wide along the wall and thin proud of
+    /// it, and each further gang widens it by one gang bay. A zero `along` collapses every ring
+    /// onto a line, so the picture cannot show the gang count.
+    #[test]
+    fn device_preview_spans_its_gangs_across_the_picture() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        let span = |s: &mut Session, r: &ItemRecord| {
+            let p = super::preview(&mut s.library, r).unwrap().unwrap_or_else(|| panic!("{} drew no plate", r.id));
+            let vs: Vec<[f64; 3]> = p.meshes.iter().flat_map(|m| m.positions.iter()).map(|v| [v[0] as f64, v[1] as f64, v[2] as f64]).collect();
+            assert!(!vs.is_empty(), "{} drew no vertex", r.id);
+            let wide = vs.iter().map(|v| v[0]).fold(f64::MIN, f64::max) - vs.iter().map(|v| v[0]).fold(f64::MAX, f64::min);
+            let thin = vs.iter().map(|v| v[1]).fold(f64::MIN, f64::max) - vs.iter().map(|v| v[1]).fold(f64::MAX, f64::min);
+            assert!(wide > thin, "{} is not wide along the wall: {wide} vs {thin}", r.id);
+            wide
+        };
+        let one = span(&mut s, &device_copy(&s, "user:gang-span-1", 1));
+        let four = span(&mut s, &device_copy(&s, "user:gang-span-4", 4));
+        assert!((four - one - 3.0 * 0.046).abs() < 1e-6, "three further gangs should add three gang bays: {one} then {four}");
+    }
+
+    /// A copy's own ports are part of its picture: the ports it names build faces the source's
+    /// empty plate does not have.
+    #[test]
+    fn device_preview_draws_what_its_ports_ask_for() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        let base = |s: &Session, id: &str, ports: Vec<&str>| ItemRecord {
+            id: id.to_string(),
+            catalog: "user".to_string(),
+            read_only: false,
+            of: Some("device:single-pole".to_string()),
+            device: Some(cadcraft_arch::library::settings::DeviceSettings {
+                ports: ports.iter().map(|p| p.to_string()).collect(),
+                ..Default::default()
+            }),
+            ..s.library.item("device:single-pole").unwrap().clone()
+        };
+        let count = |s: &mut Session, r: &ItemRecord| {
+            let p = super::preview(&mut s.library, r).unwrap().unwrap_or_else(|| panic!("{} drew no plate", r.id));
+            p.meshes.iter().map(|m| m.indices.len()).sum::<usize>()
+        };
+        let plain = base(&s, "user:no-ports", vec![]);
+        let three = base(&s, "user:three-ports", vec!["data", "phone", "usb"]);
+        let (a, b) = (count(&mut s, &plain), count(&mut s, &three));
+        assert!(b > a, "three named ports should build more of the plate than none: {a} then {b}");
+    }
+
+    /// Every hardware mesh keeps its own part's metallic and roughness, so the finish a copy names
+    /// is what the icon draws.
+    #[test]
+    fn hardware_preview_keeps_each_part_material() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        let ids: Vec<String> = s.library.items().iter().filter(|r| r.kind == ItemKind::Hardware).map(|r| r.id.clone()).collect();
+        assert!(!ids.is_empty(), "the built-in set should hold hardware");
+        for id in ids {
+            let item = s.library.item(&id).unwrap().clone();
+            let p = super::preview(&mut s.library, &item).unwrap().unwrap_or_else(|| panic!("{id} drew no mesh"));
+            let symbol = s.library.symbol(&id).unwrap();
+            assert_eq!(p.meshes.len(), symbol.parts.len(), "{id}: one mesh per part");
+            for (m, part) in p.meshes.iter().zip(symbol.parts.iter()) {
+                let mat = p.materials.get(&m.material).unwrap_or_else(|| panic!("{id}: {} has no material", m.material));
+                assert!((mat.metallic - part.metallic).abs() < 1e-6, "{id}: {} lost its metallic", m.material);
+                assert!((mat.roughness - part.roughness).abs() < 1e-6, "{id}: {} lost its roughness", m.material);
+            }
+        }
+    }
+
+    /// A low-voltage device with no explicit ports still draws the face its kind names, so the
+    /// library grid is not a row of identical blank plates.
+    #[test]
+    fn device_preview_defaults_low_voltage_ports_by_kind() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        let copy = |source: &str, id: &str, ports: Vec<String>| {
+            let mut record = s.library.item(source).unwrap().clone();
+            record.id = id.to_string();
+            record.catalog = "user".to_string();
+            record.read_only = false;
+            record.of = Some(source.to_string());
+            record.device = Some(cadcraft_arch::library::settings::DeviceSettings { ports, ..Default::default() });
+            record
+        };
+        let data = copy("device:data", "user:data-defaults", Vec::new());
+        let phone = copy("device:phone", "user:phone-defaults", Vec::new());
+        let a = super::preview(&mut s.library, &data).unwrap().unwrap_or_else(|| panic!("{} drew no plate", data.id));
+        let b = super::preview(&mut s.library, &phone).unwrap().unwrap_or_else(|| panic!("{} drew no plate", phone.id));
+        assert_ne!(picture_of(&a), picture_of(&b), "data and phone defaults must draw different faces");
+    }
+
+    /// A record that names a port overrides the preview's default for the kind.
+    #[test]
+    fn device_preview_explicit_ports_override_kind_defaults() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        let copy = |source: &str, id: &str, ports: Vec<String>| {
+            let mut record = s.library.item(source).unwrap().clone();
+            record.id = id.to_string();
+            record.catalog = "user".to_string();
+            record.read_only = false;
+            record.of = Some(source.to_string());
+            record.device = Some(cadcraft_arch::library::settings::DeviceSettings { ports, ..Default::default() });
+            record
+        };
+        let explicit = copy("device:usb", "user:usb-as-data", vec!["data".to_string()]);
+        let default = copy("device:usb", "user:usb-default", Vec::new());
+        let a = super::preview(&mut s.library, &explicit).unwrap().unwrap_or_else(|| panic!("{} drew no plate", explicit.id));
+        let b = super::preview(&mut s.library, &default).unwrap().unwrap_or_else(|| panic!("{} drew no plate", default.id));
+        assert_ne!(picture_of(&a), picture_of(&b), "an explicit port must replace the kind's default port");
+    }
+
+    /// Hardware preview keeps the symbol's part order, so a finish or size edit that changes one
+    /// part changes that part's mesh rather than another part.
+    #[test]
+    fn hardware_preview_preserves_symbol_part_order() {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        let ids: Vec<String> = s.library.items().iter().filter(|r| r.kind == ItemKind::Hardware).map(|r| r.id.clone()).collect();
+        assert!(!ids.is_empty(), "the built-in set should hold hardware");
+        for id in ids {
+            let item = s.library.item(&id).unwrap().clone();
+            let p = super::preview(&mut s.library, &item).unwrap().unwrap_or_else(|| panic!("{id} drew no mesh"));
+            let symbol = s.library.symbol(&id).unwrap();
+            assert_eq!(p.meshes.len(), symbol.parts.len(), "{id}: one mesh per part");
+            for (i, m) in p.meshes.iter().enumerate() {
+                assert_eq!(m.material, material_key(&item.id, i), "{id}: part {i} changed its material key");
+            }
+        }
     }
 }
