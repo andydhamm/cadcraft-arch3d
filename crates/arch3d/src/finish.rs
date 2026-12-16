@@ -679,11 +679,12 @@ mod tests {
         assert_eq!(outer.object, ArchId(3));
         assert_eq!(crate::probe::part_of(&outer), "wall");
         assert!(outer.indices.len() / 3 > 2, "both segments of the face split: {}", outer.indices.len() / 3);
-        for tri in outer.indices.chunks_exact(3) {
-            for &i in tri {
-                let y = f64::from(mesh.positions[i as usize][1]);
-                assert!((y + 0.1).abs() < 1e-4, "every exterior triangle lies on the right face, got y = {y}");
-            }
+        // The exterior mesh carries its own vertices (one per triangle corner), so the ones to read
+        // are its own: every one of them lies on the right face.
+        assert!(!outer.positions.is_empty(), "the exterior face has vertices");
+        for p in outer.positions {
+            let y = f64::from(p[1]);
+            assert!((y + 0.1).abs() < 1e-4, "every exterior vertex lies on the right face, got y = {y}");
         }
         let mut all = keys(&mesh);
         let mut got = keys(&rest);
@@ -741,16 +742,118 @@ mod tests {
             assert_eq!(a.indices, b.indices);
         }
 
+        // A finish restyles a mesh: its UVs are face-aligned, so its vertices are one per triangle
+        // corner. What must not move is its triangles, its owner and its part.
         let covered = cover_roof(roof.clone(), Some(Finish::Shingles));
         let wood = finish_floor(floor.clone(), Some(Finish::Wood));
-        for (m, want) in [(&covered, "roof-shingles"), (&wood, "floor-wood")] {
+        for (m, base, want) in [(&covered, &roof, "roof-shingles"), (&wood, &floor, "floor-wood")] {
             assert_eq!(m.material, want);
-            assert_eq!(m.object, roof.object);
-            assert_eq!(m.positions, roof.positions);
-            assert_eq!(m.indices, roof.indices);
+            assert_eq!(m.object, base.object);
+            assert_eq!(m.triangle_count(), base.triangle_count(), "{want}");
+            let (mut all, mut got) = (keys(base), keys(m));
+            all.sort();
+            got.sort();
+            assert_eq!(all, got, "{want} keeps every triangle of the {}", base.material);
             assert_eq!(m.uvs.len(), m.positions.len());
         }
         assert_eq!(crate::probe::part_of(&covered), "roof");
         assert_eq!(crate::probe::part_of(&wood), "floor");
+    }
+
+    /// `pick` moves the triangles whose flag matches, in their own order, and moves the rest of the
+    /// mesh over unchanged: the two outputs together are every triangle of the input, and the input
+    /// itself is untouched. A flag list shorter than the mesh keeps only what it covers.
+    #[test]
+    fn pick_moves_every_triangle_once_and_keeps_the_rest_of_the_mesh() {
+        let ring = vec![Vec2::new(0.0, -0.1), Vec2::new(4.0, -0.1), Vec2::new(4.0, 0.1), Vec2::new(0.0, 0.1)];
+        let mut mesh = Mesh::new("wall", ArchId(3));
+        mesh.push_prism(&ring, 0.0, 2.4);
+        let total = mesh.indices.len() / 3;
+        assert!(total > 0);
+        let keep: Vec<bool> = mesh.indices.chunks_exact(3).enumerate().map(|(i, _)| i % 2 == 0).collect();
+        let before = mesh.clone();
+
+        let yes = pick(&mesh, &keep, true);
+        let no = pick(&mesh, &keep, false);
+        assert_eq!(yes.triangle_count(), keep.iter().filter(|&&k| k).count());
+        assert_eq!(no.triangle_count(), total - yes.triangle_count());
+        assert_eq!(yes.indices.len() % 3, 0);
+        assert_eq!(no.indices.len() % 3, 0);
+        let mut all = keys(&mesh);
+        let mut got = keys(&yes);
+        got.extend(keys(&no));
+        all.sort();
+        got.sort();
+        assert_eq!(all, got, "the two halves are every triangle of the input");
+
+        // Everything the split does not own travels with the mesh.
+        assert_eq!(mesh.positions, before.positions);
+        assert_eq!(mesh.indices, before.indices);
+        assert_eq!(mesh.uvs, before.uvs);
+        for part in [&yes, &no] {
+            assert_eq!(part.material, "wall");
+            assert_eq!(part.object, ArchId(3));
+            assert_eq!(part.level_elevation, mesh.level_elevation);
+        }
+
+        // An empty flag list takes nothing; a short one is capped by the mesh, never past it.
+        let empty = pick(&mesh, &[], true);
+        assert!(empty.indices.is_empty(), "no flag, no triangle");
+        let short = pick(&mesh, &keep.iter().take(1).cloned().collect::<Vec<bool>>(), false);
+        assert_eq!(short.triangle_count(), 0, "the one covered triangle is a `true`");
+    }
+
+    /// A wall-only finish does not cover a roof: the mesh comes back exactly as it was, while the
+    /// roof's own covering restyles it and keeps its triangle count.
+    #[test]
+    fn cover_roof_ignores_a_finish_that_is_not_for_roofs() {
+        let ring = vec![Vec2::new(0.0, 0.0), Vec2::new(6.0, 0.0), Vec2::new(6.0, 4.0), Vec2::new(0.0, 4.0)];
+        let mut roof = Mesh::new("roof", ArchId(4));
+        roof.push_prism(&ring, 2.4, 2.6);
+
+        let plain = cover_roof(roof.clone(), Some(Finish::Brick));
+        assert_eq!(plain.material, "roof");
+        assert_eq!(plain.object, roof.object);
+        assert_eq!(plain.positions, roof.positions);
+        assert_eq!(plain.indices, roof.indices);
+        assert_eq!(plain.uvs, roof.uvs);
+
+        let covered = cover_roof(roof, Some(Finish::Shingles));
+        assert_eq!(covered.material, "roof-shingles");
+        assert_eq!(covered.triangle_count(), 12, "a 4-vertex ring still gives 12 triangles");
+    }
+
+    /// A brick wall, a siding wall, a shingled roof and a wood floor at once: each object rebuilds
+    /// with its own finish and the cached scene still equals a full build.
+    #[test]
+    fn several_finishes_at_once_keep_the_cache_equal_to_the_full_build() {
+        use cadcraft_doc::arch::Level;
+
+        let mut model = ring(None);
+        model.levels.push(Level { index: 0, elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        model.roofs.push(shingle_roof());
+        model.rooms.push(Room {
+            id: ArchId(9),
+            level: 0,
+            polygon: vec![Vec2::new(0.5, 0.5), Vec2::new(5.5, 0.5), Vec2::new(5.5, 3.5), Vec2::new(0.5, 3.5)],
+            ..Default::default()
+        });
+
+        let (mut cache, _) = SceneCache::new(&model);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&model).digest());
+
+        let mut next = model.clone();
+        next.walls[1].finish = Some(Finish::Brick);
+        next.walls[3].finish = Some(Finish::Siding);
+        next.roofs[0].covering = Some(Finish::Shingles);
+        next.rooms[0].floor_finish = Some(Finish::Wood);
+        let stats = cache.update(&next);
+        assert!(stats.incremental);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&next).digest());
+
+        let scene = cache.scene();
+        for (material, object) in [("wall-brick", ArchId(1)), ("wall-siding", ArchId(3)), ("roof-shingles", ArchId(20)), ("floor-wood", ArchId(9))] {
+            assert!(scene.meshes.iter().any(|m| m.material == material && m.object == object), "no {material} for object {}", object.0);
+        }
     }
 }
