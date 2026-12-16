@@ -391,7 +391,9 @@ mod tests {
         assert_eq!(ids.len(), 4, "{ids:?}");
         let unique: std::collections::BTreeSet<(i64, i64, i64)> = ids.iter().copied().collect();
         assert_eq!(unique.len(), 4, "planks must each have their own index: {ids:?}");
-        let shades: std::collections::BTreeSet<f64> = ids.iter().copied().map(plank_factor).collect();
+        let mut shades: Vec<f64> = ids.iter().copied().map(plank_factor).collect();
+        shades.sort_by(f64::total_cmp);
+        shades.dedup();
         assert_eq!(shades.len(), 4, "every plank index shades differently: {shades:?}");
     }
 
@@ -503,5 +505,62 @@ mod tests {
                 assert_eq!(a[3], 255);
             }
         }
+    }
+
+    /// The plank hash is a mixer over the plank's own index: every index gives a finite factor
+    /// inside 1 +- 6 %, and the factors are not all the same.
+    #[test]
+    fn plank_factor_stays_within_six_percent_of_one() {
+        let ids: Vec<(i64, i64, i64)> = (0..512)
+            .map(|i| (i as i64, (i as i64).wrapping_mul(7919), -(i as i64)))
+            .chain([(0, 0, 0), (-1, -1, -1), (i64::MIN, i64::MIN, 0), (i64::MAX, i64::MAX, i64::MAX)].into_iter())
+            .collect();
+        let factors: Vec<f64> = ids.iter().copied().map(plank_factor).collect();
+        for f in &factors {
+            assert!(f.is_finite(), "factor {f} is not finite");
+            assert!((f - 1.0).abs() <= 0.06 + 1e-12, "factor {f} is outside 1 +- 6 %");
+        }
+        assert!(factors.iter().any(|f| (*f - 1.0).abs() > 1e-9), "every plank shades the same");
+    }
+
+    /// `shade` keeps a factor inside the byte range: zero and negative factors are black, a large
+    /// one saturates every channel at 255.
+    #[test]
+    fn shade_clamps_extreme_factors_to_the_byte_range() {
+        let c = [200u8, 100, 50];
+        assert_eq!(shade(c, 0.0), [0, 0, 0]);
+        assert_eq!(shade(c, -1.0), [0, 0, 0]);
+        assert_eq!(shade(c, 1.0), [200, 100, 50]);
+        assert_eq!(shade(c, 2.0), [255, 200, 100]);
+        assert_eq!(shade(c, 3.0), [255, 255, 150]);
+        assert_eq!(shade(c, 10.0), [255, 255, 255]);
+    }
+
+    /// The Third layout offsets each course by a third of a tile, cycling 0, a third, two thirds,
+    /// so the column under a fixed point moves as the courses go by.
+    #[test]
+    fn third_layout_shifts_each_course_by_a_third_of_a_tile() {
+        let p = TilePattern { layout: TileLayout::Third, tile: [0.3, 0.1], colours: vec![LIGHT, DARK], grout_width: 0.0, ..TilePattern::default() };
+        let colour = |x: f64, y: f64| sample(&p, x, y).map(|h| h.colour);
+        assert_eq!(colour(0.05, 0.05), Some(0), "course 0, first column");
+        assert_eq!(colour(0.35, 0.05), Some(1), "course 0, second column");
+        assert_eq!(colour(0.35, 0.15), Some(0), "course 1 is a third along, so that pixel is back in column 0");
+        assert_eq!(colour(0.35, 0.25), Some(0), "course 2 is two thirds along, still column 0");
+        assert_eq!(colour(0.35, 0.35), Some(1), "course 3 starts the cycle again");
+    }
+
+    /// A hexagon's centre is a full apothem from every edge, and a point on an edge is where the
+    /// joint starts: the measurement the picture draws its joints from.
+    #[test]
+    fn hex_centre_is_a_full_apothem_from_its_edges() {
+        let w = 0.2;
+        let p = TilePattern { shape: TileShape::Hexagon, tile: [w, w * 0.8], colours: vec![LIGHT], grout_width: 0.004, ..TilePattern::default() };
+        let apothem = 3.0f64.sqrt() * 0.25 * w;
+        let centre = sample(&p, 0.0, 0.0);
+        assert!(centre.is_some(), "a hexagon covers the plane");
+        assert!((centre.unwrap().dist - apothem).abs() < 1e-12, "centre distance {}", centre.unwrap().dist);
+        let edge = sample(&p, 0.0, apothem);
+        assert!(edge.is_some(), "the hexagon covers its own edge");
+        assert!(edge.unwrap().dist.abs() < 1e-12, "the hexagon's edge is where the joint starts");
     }
 }
