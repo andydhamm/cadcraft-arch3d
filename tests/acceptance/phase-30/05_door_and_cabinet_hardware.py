@@ -9,7 +9,7 @@ doors = [cmd('door', {'wall': 'w0', 'offset': 2.0, 'width': 0.9, 'hardware': HW}
          cmd('door', {'wall': 'w2', 'offset': 2.0, 'width': 0.9, 'hardware': 'hardware:door-entry-handleset'})]
 rr = go(ROOM + doors + [cmd('schedule', {'kind': 'door', 'columns': ['number', 'count', 'width', 'height', 'hardware'], 'at': [6, 4]}), INSPECT30], 'doors with hardware')
 op = rows_of(inspected(rr), 'openings')
-h0, h1, h2 = (op.get(k) or {}).get('hardware') for k in ('o0', 'o1', 'o2')) if False else [(op.get(k) or {}).get('hardware') for k in ('o0', 'o1', 'o2')]
+h0, h1, h2 = [(op.get(k) or {}).get('hardware') for k in ('o0', 'o1', 'o2')]
 if not isinstance(h0, dict) or any(h0.get(k) != v for k, v in HW.items()):
     fail('o0 hardware: ' + json.dumps(h0))
 if h1 is not None:

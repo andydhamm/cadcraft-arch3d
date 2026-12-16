@@ -24,7 +24,7 @@ def entry(src, new_id, licence, drop=()):
 conv = tempfile.mkdtemp(prefix='cc-conv-')
 for s in ('armchair', 'bookcase', 'desk'):
     shutil.copy(os.path.join(SAMPLE_DIR, by_id[s]['file']), os.path.join(conv, by_id[s]['file']))
-cat = {'name': 'Test pack', 'version': '1', 'source': 'https://example.invalid/pack', 'licence': 'CC-BY-4.0',
+cat = {'name': 'Test pack', 'version': 1, 'source': 'https://example.invalid/pack', 'licence': 'CC-BY-4.0',
        'items': [entry('armchair', 'pack-armchair', None, drop=('source',)), entry('bookcase', 'pack-bookcase', 'LAL-1.3'), entry('desk', 'pack-desk', 'CC-BY-NC-4.0')]}
 json.dump(cat, open(os.path.join(conv, 'catalog.json'), 'w'))
 # 1. the folder installs as a package: defaults from the top, each item keeps its licence
