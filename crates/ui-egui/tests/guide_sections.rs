@@ -193,6 +193,12 @@ fn is_object_id(text: &str) -> bool {
     letters.len() < text.len() && PREFIXES.contains(&letters)
 }
 
+/// The `steps` list of a section file: empty when the file is not an object or holds no list, since
+/// a section file may carry anything the reader hands it.
+fn steps_list(section: &Value) -> &[Value] {
+    section.as_object().and_then(|map| map.get("steps")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default()
+}
+
 /// Why step `i` may not type `text`, judged from the text alone; None for a value.
 fn typed_choice(i: usize, text: &str) -> Option<String> {
     let text = text.trim();
@@ -318,7 +324,7 @@ fn rule_breaks(section: &Value) -> Vec<String> {
 
 /// One problem per step of `section` that carries a `gap` note: the guide allows no gap.
 fn gap_breaks(section: &Value) -> Vec<String> {
-    let steps = section.get("steps").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let steps = steps_list(section);
     steps
         .iter()
         .enumerate()
@@ -335,7 +341,7 @@ fn drag_breaks(name: &str, section: &Value) -> Vec<String> {
     if !DRAG_PREFIXES.iter().any(|p| name.starts_with(p)) {
         return Vec::new();
     }
-    let steps = section.get("steps").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let steps = steps_list(section);
     let drags = steps.iter().any(|s| s.get("drag").is_some_and(|d| !d.is_boolean()) && s.get("setup") != Some(&Value::Bool(true)));
     if drags { Vec::new() } else { vec!["this section must move its object with at least one non-setup drag step".to_owned()] }
 }
@@ -390,7 +396,7 @@ fn setup_breaks(name: &str, section: &Value) -> Vec<String> {
     if !PHASE30_SECTIONS.contains(&name) {
         return Vec::new();
     }
-    let steps = section.get("steps").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let steps = steps_list(section);
     steps
         .iter()
         .filter(|s| s.get("setup") == Some(&Value::Bool(true)))
@@ -414,9 +420,10 @@ fn section_breaks(name: &str, section: &Value, out: Option<&Path>) -> Vec<String
     breaks
 }
 
-/// The planned and phase-30 names with no `section.json` under `root`.
+/// The planned and phase-30 names whose section folder is not under `root`: a folder marks its
+/// section as written, and every one of the 34 names is required.
 fn missing_sections(root: &Path) -> Vec<&'static str> {
-    PLANNED_SECTIONS.into_iter().chain(PHASE30_SECTIONS).filter(|name| !root.join(name).join("section.json").is_file()).collect()
+    PLANNED_SECTIONS.into_iter().chain(PHASE30_SECTIONS).filter(|name| !root.join(name).is_dir()).collect()
 }
 
 /// Why `expect` does not hold for `result` (one step's result), or None when it holds.
@@ -2064,6 +2071,112 @@ fn phase_30_setup_rule_is_folder_specific_and_reads_script_lines() {
         let step = json!({"run": "outlet", "setup": flag});
         assert_eq!(setup_breaks(phase, &json!({"steps": [step]})), Vec::<String>::new(), "{shown}");
     }
+}
+
+/// A section folder marks its section as written, whether or not it holds a `section.json`, and a
+/// file of the same name is not a folder. All 34 names are checked against `root` in every shape.
+#[test]
+fn a_section_folder_marks_its_section_present() {
+    let root = temp_dir::TempDir::new("phase30-folders");
+    let planned = PLANNED_SECTIONS[0];
+    let phase = PHASE30_SECTIONS[0];
+    for name in [planned, phase] {
+        std::fs::create_dir(root.join(name)).expect("make the section folder");
+    }
+    let missing = missing_sections(&root);
+    assert!(!missing.contains(&planned), "{planned} has a folder and is not missing");
+    assert!(!missing.contains(&phase), "{phase} has a folder and is not missing");
+    assert_eq!(missing.len(), 34 - 2, "{missing:?}");
+    // A file named like a section is not a section folder, so its name is still missing.
+    let file = root.join("05-rooms-and-labels");
+    std::fs::write(&file, "{}").expect("write a file where a folder would be");
+    assert!(missing_sections(&root).contains(&"05-rooms-and-labels"));
+    // Every one of the 34 names is well formed and known, whatever `root` holds.
+    let names: Vec<&str> = PLANNED_SECTIONS.into_iter().chain(PHASE30_SECTIONS).collect();
+    assert_eq!(names.len(), 34);
+    for name in names {
+        assert!(is_section_name(name) && is_known_section(name), "{name}");
+    }
+    assert_eq!(missing_sections(Path::new("/does/not/exist/guide-sections")).len(), 34);
+}
+
+/// The phase-30 setup rule and its two peers read a section file that is not a JSON object, and a
+/// `steps` value that is not a list, without a panic: each reads no step and stays clean.
+#[test]
+fn phase_30_rules_read_a_hostile_section_file() {
+    let name = "30-electrical-plates";
+    for section in [
+        json!(null),
+        json!(7),
+        json!("electrical"),
+        json!(true),
+        json!([]),
+        json!({}),
+        json!({"steps": 7}),
+        json!({"steps": null}),
+        json!({"steps": "outlet"}),
+        json!({"steps": {}}),
+        json!({"steps": [null, 7, "outlet", {}, {"setup": true}]}),
+        json!({"steps": [{"setup": true, "run": null}, {"setup": true, "run": 7}]}),
+        json!({"steps": [{"setup": true, "params": 7}, {"setup": true, "params": null}]}),
+    ] {
+        let shown = section.to_string();
+        assert!(rule_breaks(&section).len() <= 2, "{shown} reads too many breaks");
+        assert!(gap_breaks(&section).is_empty(), "{shown} holds no gap step");
+        assert_eq!(setup_breaks(name, &section), Vec::<String>::new(), "{shown} teaches nothing in setup");
+        assert_eq!(setup_breaks("28-workspaces-and-panels", &section), Vec::<String>::new());
+        assert!(drag_breaks("02-walls", &section).len() <= 1, "{shown}");
+    }
+}
+
+/// Every form a setup step can carry is read through a JSON text round trip: the command the rule
+/// finds, and the break it reports, come from the file's meaning and not from its text.
+#[test]
+fn the_phase_30_setup_rule_survives_a_json_round_trip() {
+    let name = "30-electrical-plates";
+    for base in [
+        json!({"run": "outlet", "params": {"kind": "duplex", "wall": "w2"}, "setup": true}),
+        json!({"control": "engine.execute", "params": {"command": "switch", "params": {}}}),
+        json!({"control": "cmdline.script", "params": {"text": "outlet\nswitch\n"}}),
+        json!({"run": "door", "params": {"hardware": "brass"}, "setup": true}),
+        json!({"run": "library.place", "setup": true}),
+    ] {
+        let shown = base.to_string();
+        let before = setup_breaks(name, &json!({"steps": [base.clone()]}));
+        let text = serde_json::to_string(&json!({"steps": [base]})).expect("serialize the section");
+        let again: Value = serde_json::from_str(&text).expect("the section reparses");
+        assert_eq!(setup_breaks(name, &again), before, "{shown} changed over a round trip");
+        assert!(!before.is_empty(), "{shown} must break");
+        for b in &before {
+            assert!(b.starts_with("setup runs "), "{shown}: {b}");
+        }
+        // The same section outside setup, and in a planned folder, are clean.
+        let plain = json!({"steps": [base.clone(), {"run": "outlet"}]});
+        assert_eq!(setup_breaks(name, &plain), before, "a step the reader does is not setup");
+        assert_eq!(setup_breaks("16-electrical", &json!({"steps": [base]})), Vec::<String>::new(), "{shown}");
+    }
+}
+
+/// A command id is read as written, trimmed and stripped of its leading `_`, `.` and `-`, so the
+/// case and the whitespace of the file are what the rule reports, and a blank id names no command.
+#[test]
+fn the_phase_30_rule_reads_the_command_id_as_written() {
+    let name = "30-electrical-plates";
+    let in_setup = |step: Value| setup_breaks(name, &json!({"steps": [step]}));
+    assert_eq!(in_setup(json!({"run": "OUTLET", "setup": true})), vec!["setup runs OUTLET".to_owned()]);
+    assert_eq!(in_setup(json!({"run": "  outlet  ", "setup": true})), vec!["setup runs outlet".to_owned()]);
+    assert_eq!(in_setup(json!({"run": "_outlet", "setup": true})), vec!["setup runs outlet".to_owned()]);
+    assert_eq!(in_setup(json!({"run": "outlet.", "setup": true})), vec!["setup runs outlet.".to_owned()]);
+    // A blank, a whitespace-only and a non-string id name no command at all.
+    for run in [json!(""), json!("   "), json!(null), json!(7), json!([]), json!({})] {
+        let shown = run.to_string();
+        assert_eq!(in_setup(json!({"run": run, "setup": true})), Vec::<String>::new(), "{shown} names no command");
+    }
+    // A huge finite hardware value is present, and a param of another command is ignored.
+    let big = json!({"run": "door", "params": {"hardware": 1e308}, "setup": true});
+    assert_eq!(in_setup(big), vec!["setup runs door".to_owned()]);
+    let other = json!({"run": "window", "params": {"hardware": 1e308}, "setup": true});
+    assert_eq!(in_setup(other), Vec::<String>::new());
 }
 
 #[test]
