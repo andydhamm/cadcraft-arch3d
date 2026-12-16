@@ -663,7 +663,8 @@ mod tests {
         let notes = repair_plan_views(&mut model);
         assert_eq!(model.plan_views.len(), 1, "{notes:?}");
         assert_eq!(model.plan_views[0].name, " Alpha ", "a kept view's name is stored as it was");
-        assert!(notes.iter().any(|n| n.contains("Alpha") && n.contains("duplicate")), "{notes:?}");
+        // The duplicate note names the view it dropped, which is the second spelling (`ALPHA`).
+        assert!(notes.iter().any(|n| n.contains("duplicate") && n.contains("ALPHA")), "{notes:?}");
         assert!(notes.iter().any(|n| n.contains("Zoom")), "{notes:?}");
         assert_eq!(notes.iter().filter(|n| n.contains("invalid name")).count(), 1, "{notes:?}");
         // Repairing twice changes nothing more.
@@ -691,5 +692,45 @@ mod tests {
         let notes = repair_plan_views(&mut model);
         assert!(model.active_plan_view.is_none());
         assert!(notes.iter().any(|n| n.contains("active plan view")), "{notes:?}");
+    }
+
+    /// `plan_view` and `plan_view_mut` read a name trimmed and without regard to case; a blank
+    /// name never matches, even one that is all spaces.
+    #[test]
+    fn plan_view_lookup_ignores_case_and_surrounding_space() {
+        let mut model = super::super::ArchModel::default();
+        model.plan_views.clear();
+        model.plan_views.push(PlanView { name: "Roof Plan".into(), ..Default::default() });
+        assert!(model.plan_view(" roof plan ").is_some());
+        assert!(model.plan_view("ROOF PLAN").is_some());
+        assert_eq!(model.plan_view("Roof Plan").map(|v| v.name.as_str()), Some("Roof Plan"));
+        assert!(model.plan_view("").is_none() && model.plan_view("   ").is_none());
+        assert!(model.plan_view_mut("  rOOf Plan ").is_some());
+        model.plan_view_mut("Roof Plan").unwrap().labels.area = true;
+        assert!(model.plan_views[0].labels.area);
+        assert!(model.plan_view_mut("").is_none());
+    }
+
+    /// A zoom whose width, height or centre cannot be read is refused, and its limits themselves
+    /// are accepted; so are names carrying a control character and over-long annotation layers.
+    #[test]
+    fn validate_plan_view_refuses_non_finite_zoom_and_control_characters() {
+        for (w, h) in [(0.0, 1.0), (-1.0, 1.0), (1e9, 0.0), (f64::NAN, 1.0), (1.0, f64::INFINITY), (f64::NEG_INFINITY, 1.0)] {
+            let v = PlanView { name: "V".into(), zoom: Some(ViewZoom { center: [0.0, 0.0], width: w, height: h }), ..Default::default() };
+            assert!(validate_plan_view(&v, 1).is_err(), "zoom {w} x {h}");
+        }
+        for center in [[f64::NAN, 0.0], [0.0, f64::INFINITY]] {
+            let v = PlanView { name: "V".into(), zoom: Some(ViewZoom { center, width: 1.0, height: 1.0 }), ..Default::default() };
+            assert!(validate_plan_view(&v, 1).is_err(), "centre {center:?}");
+        }
+        let at_limit = PlanView { name: "V".into(), zoom: Some(ViewZoom { center: [0.0, 0.0], width: 1e9, height: 1e-9 }), ..Default::default() };
+        assert!(validate_plan_view(&at_limit, 1).is_ok());
+        for name in ["\u{7}", "V\u{0}", "V\u{7f}"] {
+            let v = PlanView { name: name.into(), ..Default::default() };
+            assert!(validate_plan_view(&v, 1).is_err(), "name {name:?}");
+        }
+        let long_layer =
+            PlanView { name: "V".into(), annotation: AnnotationSet { layer: "A".repeat(256), ..Default::default() }, ..Default::default() };
+        assert!(validate_plan_view(&long_layer, 1).is_err());
     }
 }
