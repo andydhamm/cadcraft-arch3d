@@ -4,14 +4,11 @@ use cadcraft_doc::arch::{ArchModel, Opening, OpeningKind, OpeningSides, Side};
 
 /// Whether the opening's casing is built on the given face of its host wall.
 ///
-/// The casing is built when `casing_width` is finite and positive, and on the face
-/// matching `side` in `casing_sides` (default RIGHT: the wall's right face, the
-/// exterior of a counter-clockwise ring).
+/// The face is the one named in `casing_sides` (default RIGHT: the wall's right face, the
+/// exterior of a counter-clockwise ring). The width itself is passed through as it is — a
+/// zero width adds nothing and a non-finite one reaches the caller, whose finiteness
+/// guard refuses it (`trim_interval`); nothing here clamps.
 pub fn casing_on_face(o: &Opening, side: Side) -> bool {
-    let c = o.casing_width;
-    if !c.is_finite() || c <= 0.0 {
-        return false;
-    }
     match side {
         Side::Left => o.casing_sides.left,
         Side::Right => o.casing_sides.right,
@@ -45,7 +42,12 @@ pub fn trim_interval(model: &ArchModel, o: &Opening, side: Side) -> Option<(f64,
 }
 
 /// The top of the trim above the sill: height + casing width when built on that face.
+///
+/// A niche's trim is exactly its own opening, so its height never takes a casing.
 pub fn trim_height(o: &Opening, side: Side) -> f64 {
+    if o.kind == OpeningKind::Niche {
+        return o.height;
+    }
     let c = if casing_on_face(o, side) { o.casing_width } else { 0.0 };
     o.height + c
 }
@@ -103,6 +105,144 @@ mod tests {
         let o = Opening { host: w, offset: 5.0, width: 0.9, height: 2.1, frame_width: -0.1, casing_width: 0.0, ..Opening::default() };
         let (s0, s1) = trim_interval(&model, &o, Side::Right).unwrap();
         assert!((s1 - s0 - 0.9).abs() < 1e-9);
+    }
+
+    #[test]
+    fn niche_trim_is_the_exact_width_and_height_on_its_own_face() {
+        let mut model = ArchModel::default();
+        let w = model.push_wall(Wall { start: Vec2::ZERO, end: Vec2::new(10.0, 0.0), thickness: 0.2, ..Wall::default() });
+        let o = Opening {
+            host: w,
+            offset: 4.0,
+            width: 0.6,
+            height: 0.9,
+            sill: 1.0,
+            kind: OpeningKind::Niche,
+            depth: 0.1,
+            face: None,
+            frame_width: 0.06,
+            casing_width: 0.05,
+            casing_sides: OpeningSides::BOTH,
+            ..Opening::default()
+        };
+        model.push_opening(o.clone());
+
+        // No face is the left face, and neither the frame nor the casing widens a niche's trim.
+        let (s0, s1) = trim_interval(&model, &o, Side::Left).unwrap();
+        assert!((s0 - 3.7).abs() < 1e-9 && (s1 - 4.3).abs() < 1e-9, "trim {s0}..{s1}");
+        assert!(trim_interval(&model, &o, Side::Right).is_none());
+        assert!((trim_height(&o, Side::Left) - 0.9).abs() < 1e-9, "a niche's trim height is its own height");
+
+        let right = Opening { face: Some(Side::Right), ..o.clone() };
+        let (s0, s1) = trim_interval(&model, &right, Side::Right).unwrap();
+        assert!((s0 - 3.7).abs() < 1e-9 && (s1 - 4.3).abs() < 1e-9);
+        assert!(trim_interval(&model, &right, Side::Left).is_none());
+
+        // Hostile numbers: a zero-width niche trims to a point, and non-finite input gives None.
+        let zero = Opening { width: 0.0, ..o.clone() };
+        let (s0, s1) = trim_interval(&model, &zero, Side::Left).unwrap();
+        assert!((s1 - s0).abs() < 1e-12);
+        for hostile in [Opening { width: f64::NAN, ..o.clone() }, Opening { offset: f64::INFINITY, ..o.clone() }] {
+            assert!(trim_interval(&model, &hostile, Side::Left).is_none());
+            assert!(trim_interval(&model, &hostile, Side::Right).is_none());
+        }
+    }
+
+    /// A non-finite casing width is not clamped to zero: `trim_height` hands the caller the
+    /// value it was given (so a NaN stays a NaN and a caller that sums can see it) and
+    /// `trim_interval` refuses the opening outright. The casing is built on both faces here:
+    /// a width the opening does not build reaches neither face and says nothing.
+    #[test]
+    fn a_non_finite_casing_width_reaches_the_caller() {
+        let mut model = ArchModel::default();
+        let w = model.push_wall(Wall { start: Vec2::ZERO, end: Vec2::new(10.0, 0.0), thickness: 0.2, ..Wall::default() });
+        let nan = Opening { host: w, width: 0.9, height: 2.1, casing_width: f64::NAN, casing_sides: OpeningSides::BOTH, ..Opening::default() };
+        assert!(trim_height(&nan, Side::Right).is_nan());
+        assert!(trim_height(&nan, Side::Left).is_nan());
+        assert!(trim_interval(&model, &nan, Side::Right).is_none());
+        assert!(trim_interval(&model, &nan, Side::Left).is_none());
+
+        let inf = Opening { host: w, casing_width: f64::INFINITY, casing_sides: OpeningSides::BOTH, ..Opening::default() };
+        assert!(trim_interval(&model, &inf, Side::Right).is_none());
+        assert!(trim_interval(&model, &inf, Side::Left).is_none());
+
+        // A zero-width casing adds nothing on either face, whatever the sides say.
+        let both = Opening { host: w, casing_width: 0.0, casing_sides: OpeningSides::BOTH, ..Opening::default() };
+        assert!((trim_height(&both, Side::Left) - 2.1).abs() < 1e-12);
+        assert!((trim_height(&both, Side::Right) - 2.1).abs() < 1e-12);
+        let (s0, s1) = trim_interval(&model, &both, Side::Left).unwrap();
+        assert!((s1 - s0 - (0.9 + 0.06)).abs() < 1e-12, "trim {s0}..{s1}");
+    }
+
+    /// A casing width that is merely wrong, not hostile, is used as it is: a zero width adds
+    /// nothing and a negative one shortens the trim. Nothing here clamps (decision 12).
+    #[test]
+    fn a_negative_or_zero_casing_width_is_used_as_it_is() {
+        let mut model = ArchModel::default();
+        let w = model.push_wall(Wall { start: Vec2::ZERO, end: Vec2::new(10.0, 0.0), thickness: 0.2, ..Wall::default() });
+        let base = Opening {
+            host: w,
+            offset: 5.0,
+            width: 0.9,
+            height: 2.1,
+            frame_width: 0.06,
+            casing_width: 0.05,
+            casing_sides: OpeningSides::BOTH,
+            ..Opening::default()
+        };
+
+        let mut thin = base.clone();
+        thin.casing_width = -0.02;
+        let (s0, s1) = trim_interval(&model, &thin, Side::Right).unwrap();
+        assert!((s1 - s0 - (0.9 + 0.06 - 0.04)).abs() < 1e-9, "trim {s0}..{s1}");
+        assert!((trim_height(&thin, Side::Right) - 2.08).abs() < 1e-9);
+        assert!((trim_height(&thin, Side::Left) - 2.08).abs() < 1e-9);
+
+        let none = Opening { casing_width: 0.0, ..base };
+        let (s0, s1) = trim_interval(&model, &none, Side::Left).unwrap();
+        assert!((s1 - s0 - (0.9 + 0.06)).abs() < 1e-9, "trim {s0}..{s1}");
+        assert!((trim_height(&none, Side::Left) - 2.1).abs() < 1e-12);
+    }
+
+    /// An opening whose host wall is not in the model has no trim on either face, and a niche
+    /// keeps its own exact span whatever its frame and casing widths say.
+    #[test]
+    fn a_missing_host_and_a_wide_frame_niche_trim() {
+        use cadcraft_doc::ArchId;
+
+        let empty = ArchModel::default();
+        let orphan = Opening { host: ArchId(7), offset: 4.0, width: 0.6, ..Opening::default() };
+        assert!(trim_interval(&empty, &orphan, Side::Left).is_none());
+        assert!(trim_interval(&empty, &orphan, Side::Right).is_none());
+
+        let mut model = ArchModel::default();
+        let w = model.push_wall(Wall { start: Vec2::ZERO, end: Vec2::new(10.0, 0.0), thickness: 0.2, ..Wall::default() });
+        let niche = Opening {
+            host: w,
+            offset: 4.0,
+            width: 0.6,
+            height: 0.9,
+            kind: OpeningKind::Niche,
+            frame_width: f64::INFINITY,
+            casing_width: f64::INFINITY,
+            casing_sides: OpeningSides::BOTH,
+            ..Opening::default()
+        };
+        let (s0, s1) = trim_interval(&model, &niche, Side::Left).unwrap();
+        assert!((s0 - 3.7).abs() < 1e-12 && (s1 - 4.3).abs() < 1e-12, "trim {s0}..{s1}");
+        assert!((trim_height(&niche, Side::Left) - 0.9).abs() < 1e-12);
+    }
+
+    #[test]
+    fn trim_height_adds_the_casing_only_where_it_is_built() {
+        let mut model = ArchModel::default();
+        let w = model.push_wall(Wall { start: Vec2::ZERO, end: Vec2::new(10.0, 0.0), thickness: 0.2, ..Wall::default() });
+        let o = Opening { host: w, width: 0.9, height: 2.1, casing_width: 0.05, ..Opening::default() };
+        assert!((trim_height(&o, Side::Right) - 2.15).abs() < 1e-9);
+        assert!((trim_height(&o, Side::Left) - 2.1).abs() < 1e-9);
+        // A hostile casing width is used as it is: the caller's finiteness guard, not a clamp.
+        let nan = Opening { casing_width: f64::NAN, ..o };
+        assert!(trim_height(&nan, Side::Right).is_nan());
     }
 
     #[test]

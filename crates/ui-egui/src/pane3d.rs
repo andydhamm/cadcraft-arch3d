@@ -4060,6 +4060,106 @@ mod tests {
         assert!(pane.lighting().environment.is_some(), "the sky lights the room");
     }
 
+    /// The operator's second correction: the default daylight sky replaces the moonlit look only
+    /// for a drawing with no site at all. With a site a saved camera's own look keeps exactly the
+    /// pre-phase-27 behaviour, so phase-19's moonlit night is untouched (phase-19 check 03_sky).
+    #[test]
+    fn a_site_with_a_saved_camera_look_keeps_the_old_behaviour() {
+        let mut arch = house();
+        arch.site = Some(cadcraft_doc::arch::SiteLocation { latitude: 51.05, longitude: -0.25, true_north: 0.0, ..Default::default() });
+        let cam = cadcraft_doc::arch::Camera3d {
+            name: "inside".into(),
+            look: Some(cadcraft_doc::arch::Look { exposure: ExposureSetting::Manual { ev100: 4.0 }, ..cadcraft_doc::arch::Look::default() }),
+            ..Default::default()
+        };
+        arch.set_camera(cam).expect("the saved camera");
+        arch.active_camera = Some("inside".into());
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&arch)));
+        assert!(!pane.default_sky, "with a site a stored look keeps the old behaviour");
+        assert!(pane.lighting().environment.is_none(), "the default sky does not replace a site drawing's look");
+        assert_eq!(pane.lighting().look.exposure, ExposureSetting::Manual { ev100: 4.0 }, "the camera's own look still lights");
+    }
+
+    /// A camera without a site keeps the default sky through every round trip of its own look:
+    /// saved without one, given one, and deleted again. The camera's look still wins over the
+    /// drawing's, and the daylight sky is rebuilt at every step.
+    #[test]
+    fn default_sky_survives_a_saved_cameras_look_edits() {
+        let mut arch = house();
+        arch.set_camera(cadcraft_doc::arch::Camera3d { name: "a".into(), ..Default::default() }).expect("the camera");
+        arch.active_camera = Some("a".into());
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&arch)));
+        assert!(pane.default_sky, "a camera of its own is not a backdrop");
+
+        let look = cadcraft_doc::arch::Look { exposure: ExposureSetting::Manual { ev100: 6.0 }, tone_map: ToneMap::Hable, ..Default::default() };
+        if let Some(cam) = arch.cameras.iter_mut().find(|c| c.name == "a") {
+            cam.look = Some(look.clone());
+        }
+        assert!(pane.sync(2, Some(&arch)));
+        assert!(pane.default_sky, "a stored look is not a backdrop");
+        let l = pane.lighting();
+        assert!(l.environment.is_some(), "the daylight sky still lights the room");
+        assert_eq!(l.look.exposure, ExposureSetting::Manual { ev100: 6.0 });
+        assert_eq!(l.look.tone_map, ToneMap::Hable);
+
+        // Same state again: the flag does not flip on a rebuild of an unchanged drawing.
+        assert!(pane.sync(3, Some(&arch)));
+        assert!(pane.default_sky);
+
+        arch.cameras.clear();
+        arch.active_camera = None;
+        assert!(pane.sync(4, Some(&arch)));
+        assert!(pane.default_sky, "no camera at all keeps the default sky");
+        assert!(pane.lighting().environment.is_some());
+    }
+
+    /// An HDRI backdrop is never the default sky and has no moon, whether or not the drawing has a
+    /// site and whether or not the active camera stores a look of its own.
+    #[test]
+    fn an_hdri_backdrop_keeps_the_default_sky_off_with_a_saved_camera() {
+        let mut arch = house();
+        arch.backdrop = Some(cadcraft_doc::arch::Backdrop::Hdri { image: "test.hdr".into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
+        arch.set_camera(cadcraft_doc::arch::Camera3d {
+            name: "inside".into(),
+            look: Some(cadcraft_doc::arch::Look::default()),
+            ..Default::default()
+        })
+        .expect("the saved camera");
+        arch.active_camera = Some("inside".into());
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&arch)));
+        assert!(!pane.default_sky, "a named backdrop is never the default sky");
+        assert!(pane.moon_dir.is_none(), "an HDRI backdrop has no moon");
+        assert!(pane.lighting().environment.is_none(), "the analytic sky is not built under an HDRI backdrop");
+        assert!(!pane.sky_and_ground(), "and the interactive picture draws no sky of its own");
+    }
+
+    /// Hostile input: a site whose coordinates are all NaN, behind a saved camera that stores a look.
+    /// The drawing counts as having a site (so the old behaviour holds), the invalid site gives up
+    /// the sun, and nothing panics or leaks a NaN into the lighting.
+    #[test]
+    fn a_saved_camera_look_with_a_nan_site_stays_safe() {
+        let mut arch = house();
+        arch.site = Some(cadcraft_doc::arch::SiteLocation { latitude: f64::NAN, longitude: f64::NAN, true_north: f64::NAN, ..Default::default() });
+        arch.set_camera(cadcraft_doc::arch::Camera3d {
+            name: "inside".into(),
+            look: Some(cadcraft_doc::arch::Look::default()),
+            ..Default::default()
+        })
+        .expect("the saved camera");
+        arch.active_camera = Some("inside".into());
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&arch)));
+        assert!(!pane.default_sky, "an invalid site is still a site");
+        let l = pane.lighting();
+        assert!(l.sun.is_none(), "a NaN site has no sun");
+        assert!(l.sun_dir.is_none(), "and no sun direction");
+        assert!(l.environment.is_none(), "and no sky environment");
+        assert!(l.look.sky.on, "the look itself is untouched");
+    }
+
     #[test]
     fn inside_faces_are_lit_through_a_saved_camera() {
         let arch = house_with_saved_camera();

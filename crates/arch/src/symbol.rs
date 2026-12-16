@@ -591,6 +591,35 @@ mod tests {
     }
 
     #[test]
+    fn poché_gap_and_symbol_agree_for_a_frameless_shower_door() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.01);
+        let idx = opening_on(&mut m, h, 5.0, 0.7, OpeningKind::Door, "shower");
+        // The shower command writes the exact cut back into the rough size.
+        m.openings[idx].rough_width = 0.7;
+        m.openings[idx].rough_height = 1.9;
+
+        let gaps = poché_gaps(&m, h);
+        assert_eq!(gaps.len(), 1, "{gaps:?}");
+        assert!((gaps[0].0 - 4.65).abs() < 1e-9 && (gaps[0].1 - 5.35).abs() < 1e-9, "gap {:?} is not the exact cut", gaps[0]);
+
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        assert_eq!(s.polylines.len(), 3, "leaf and two arcs, no jambs: {:?}", s.polylines);
+        let leaf = &s.polylines[0];
+        assert!((leaf[1].x - leaf[0].x - 0.7).abs() < 1e-9, "the leaf line spans the width: {leaf:?}");
+        for arc in s.polylines.iter().skip(1) {
+            for p in arc {
+                assert!((p.dist(leaf[0]) - 0.7).abs() < 1e-6, "arc radius {} is not the width", p.dist(leaf[0]));
+            }
+        }
+
+        // A niche beside it leaves no through gap, whatever its rough size.
+        let n = opening_on(&mut m, h, 2.0, 0.6, OpeningKind::Niche, "niche");
+        assert!(opening_symbol(&m, &m.openings[n]).is_none());
+        assert_eq!(poché_gaps(&m, h).len(), 1, "a niche is not a through gap");
+    }
+
+    #[test]
     fn shower_symbol_has_two_swing_arcs() {
         let mut m = ArchModel::default();
         let h = test_wall(&mut m, Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.01);
@@ -601,6 +630,77 @@ mod tests {
         let arcs: Vec<_> = s.polylines.iter().filter(|p| p.len() == 17).collect();
         assert_eq!(arcs.len(), 2);
         assert!(arcs.iter().any(|a| a[16].y > 0.5) && arcs.iter().any(|a| a[16].y < -0.5));
+    }
+
+    /// A frameless shower door draws its leaf and one exact quarter circle on each side of the
+    /// wall, whatever the offset it was handed: a hostile offset falls back to the wall's start
+    /// and every arc point sits one finished width from the hinge.
+    #[test]
+    fn shower_arcs_are_exact_quarter_circles_of_the_width() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.01);
+        let idx = opening_on(&mut m, h, f64::NAN, 0.7, OpeningKind::Door, "Shower");
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        assert_eq!(s.polylines.len(), 3, "{:?}", s.polylines);
+        let leaf = &s.polylines[0];
+        assert!((leaf[0].dist(leaf[1]) - 0.7).abs() < 1e-9, "the leaf spans the width: {leaf:?}");
+        let hinge = leaf[0];
+        for arc in s.polylines.iter().skip(1) {
+            assert_eq!(arc.len(), 17);
+            for p in arc {
+                assert!(p.is_finite(), "arc point is not finite");
+                assert!((p.dist(hinge) - 0.7).abs() < 1e-9, "arc radius {} is not the width", p.dist(hinge));
+            }
+        }
+        // The two arcs leave the hinge in opposite directions across the wall.
+        let ends: Vec<f64> = s.polylines.iter().skip(1).map(|a| a[16].y).collect();
+        assert!(ends[0] * ends[1] < 0.0 || ends.iter().all(|y| *y == 0.0), "arc ends: {ends:?}");
+    }
+
+    /// Two rough spans that exactly touch merge into one gap, as overlapping ones do: the merge
+    /// rule is `s <= last.1`, so a boundary a script computes from the spans is not left as two
+    /// gaps touching at a point.
+    #[test]
+    fn poché_gaps_merge_spans_that_exactly_touch() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        for offset in [3.0, 4.0] {
+            let mut o = Opening::new(h, offset, 1.0, 2.0, OpeningKind::Window);
+            // The exact cut, so the spans are [2.5, 3.5] and [3.5, 4.5].
+            o.rough_width = 1.0;
+            m.push_opening(o);
+        }
+        let gaps = poché_gaps(&m, h);
+        assert_eq!(gaps.len(), 1, "touching spans merge into one gap: {gaps:?}");
+        assert!((gaps[0].0 - 2.5).abs() < 1e-12 && (gaps[0].1 - 4.5).abs() < 1e-12, "gap {:?} is not 2.5..4.5", gaps[0]);
+
+        // A hostile opening is skipped, and a niche leaves no gap at all.
+        let mut hostile = Opening::new(h, 6.0, 1.0, 2.0, OpeningKind::Window);
+        hostile.rough_width = f64::NAN;
+        m.push_opening(hostile);
+        m.push_opening(Opening { host: h, offset: 7.0, width: 0.6, kind: OpeningKind::Niche, ..Opening::default() });
+        assert_eq!(poché_gaps(&m, h), vec![(2.5, 4.5)], "{:?}", poché_gaps(&m, h));
+    }
+
+    /// A niche never opens a through gap whatever its rough size says, and an opening with a
+    /// non-finite rough width is skipped rather than read: the gaps are the real openings only.
+    #[test]
+    fn poché_gaps_ignore_a_niche_and_a_hostile_neighbour() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+
+        let mut niche = Opening::new(h, 4.0, 0.6, 0.9, OpeningKind::Niche);
+        niche.rough_width = f64::NAN;
+        m.push_opening(niche);
+        let mut bad = Opening::new(h, 7.0, 0.9, 2.1, OpeningKind::Door);
+        bad.rough_width = f64::INFINITY;
+        m.push_opening(bad);
+        assert!(poché_gaps(&m, h).is_empty(), "a niche is not a gap and a hostile width is skipped");
+
+        m.push_opening(Opening::new(h, 7.0, 0.9, 2.1, OpeningKind::Door));
+        let gaps = poché_gaps(&m, h);
+        assert_eq!(gaps.len(), 1, "{gaps:?}");
+        assert!((gaps[0].0 - 6.49).abs() < 1e-9 && (gaps[0].1 - 7.51).abs() < 1e-9, "{gaps:?}");
     }
 
     #[test]

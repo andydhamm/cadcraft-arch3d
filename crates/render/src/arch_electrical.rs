@@ -46,11 +46,27 @@ pub(crate) fn push_electrical(d: &Drawing, list: &mut DisplayList, plotting: boo
         }
         let ink = ink_for(d, layer, if device.kind.is_switch() { Color::Index(2) } else { Color::Index(3) });
         let transparency = layer_transparency(d, layer);
-        for poly in cadcraft_arch::electrical::device_symbol(&d.arch, device) {
+        let polys = cadcraft_arch::electrical::device_symbol(&d.arch, device);
+        let mut drew = false;
+        for poly in polys {
             if poly.len() < 2 || !poly.iter().all(|p| p.is_finite()) {
                 continue;
             }
             push_polyline_with_transparency(list, electrical_handle(device.id), &ink, &poly, transparency);
+            drew = true;
+        }
+        if !drew {
+            let pos = switch_plan_position(d, device);
+            if pos.is_finite() {
+                let fallback = vec![
+                    pos + Vec2::new(-0.05, -0.05),
+                    pos + Vec2::new(0.05, -0.05),
+                    pos + Vec2::new(0.05, 0.05),
+                    pos + Vec2::new(-0.05, 0.05),
+                    pos + Vec2::new(-0.05, -0.05),
+                ];
+                push_polyline_with_transparency(list, electrical_handle(device.id), &ink, &fallback, transparency);
+            }
         }
     }
 
@@ -507,6 +523,147 @@ mod tests {
         d.arch.electrical.push(switch);
         d.arch.lights.push(light);
         let conn = Connection { id: ArchId(140), from: switch_id, to: vec![light_id], bulge: 1e6, ..Default::default() };
+        let conn_id = conn.id;
+        d.arch.connections.push(conn);
+
+        let list = build_arch(&d, &Options::default(), false);
+        assert!(list.prims.iter().any(|p| p.handle == connection_handle(conn_id)));
+    }
+
+    #[test]
+    fn device_on_right_side_of_wall_draws() {
+        let mut d = Drawing::default();
+        d.ensure_layer("E-POWR");
+        d.arch.levels.push(Level { index: 0, elevation: 0.0, ..Default::default() });
+        let wall = base_wall();
+        let wall_id = wall.id;
+        d.arch.walls.push(wall);
+        let outlet = ElectricalDevice {
+            id: ArchId(200),
+            kind: ElectricalKind::Duplex,
+            wall: wall_id,
+            side: WallSide::Right,
+            offset: 1.0,
+            height: 0.3,
+            level: 0,
+            ..Default::default()
+        };
+        let outlet_id = outlet.id;
+        d.arch.electrical.push(outlet);
+
+        let list = build_arch(&d, &Options::default(), false);
+        assert!(list.prims.iter().any(|p| p.handle == electrical_handle(outlet_id)));
+    }
+
+    #[test]
+    fn device_beyond_wall_end_still_draws() {
+        let mut d = Drawing::default();
+        d.ensure_layer("E-POWR");
+        d.arch.levels.push(Level { index: 0, elevation: 0.0, ..Default::default() });
+        let wall = base_wall();
+        let wall_id = wall.id;
+        d.arch.walls.push(wall);
+        let outlet = ElectricalDevice {
+            id: ArchId(210),
+            kind: ElectricalKind::Duplex,
+            wall: wall_id,
+            side: WallSide::Left,
+            offset: 100.0,
+            height: 0.3,
+            level: 0,
+            ..Default::default()
+        };
+        let outlet_id = outlet.id;
+        d.arch.electrical.push(outlet);
+
+        let list = build_arch(&d, &Options::default(), false);
+        assert!(list.prims.iter().any(|p| p.handle == electrical_handle(outlet_id)));
+    }
+
+    #[test]
+    fn device_on_missing_wall_draws_at_origin() {
+        let mut d = Drawing::default();
+        d.ensure_layer("E-POWR");
+        d.arch.levels.push(Level { index: 0, elevation: 0.0, ..Default::default() });
+        let outlet = ElectricalDevice {
+            id: ArchId(220),
+            kind: ElectricalKind::Duplex,
+            wall: ArchId(999),
+            side: WallSide::Left,
+            offset: 1.0,
+            height: 0.3,
+            level: 0,
+            ..Default::default()
+        };
+        let outlet_id = outlet.id;
+        d.arch.electrical.push(outlet);
+
+        let list = build_arch(&d, &Options::default(), false);
+        assert!(list.prims.iter().any(|p| p.handle == electrical_handle(outlet_id)));
+    }
+
+    #[test]
+    fn connection_with_multiple_lights_draws_all_arcs() {
+        let mut d = Drawing::default();
+        d.ensure_layer("E-LITE");
+        d.arch.levels.push(Level { index: 0, elevation: 0.0, ..Default::default() });
+        let wall = base_wall();
+        let wall_id = wall.id;
+        d.arch.walls.push(wall);
+        let switch = ElectricalDevice {
+            id: ArchId(230),
+            kind: ElectricalKind::SinglePole,
+            wall: wall_id,
+            side: WallSide::Left,
+            offset: 1.6,
+            height: 1.2,
+            level: 0,
+            ..Default::default()
+        };
+        let switch_id = switch.id;
+        d.arch.electrical.push(switch);
+        let light1 = LightFixture::new(ArchId(231), "recessed-can", Vec2::new(3.0, 1.0));
+        let light2 = LightFixture::new(ArchId(232), "recessed-can", Vec2::new(3.0, 2.0));
+        let light3 = LightFixture::new(ArchId(233), "recessed-can", Vec2::new(3.0, 3.0));
+        let light1_id = light1.id;
+        let light2_id = light2.id;
+        let light3_id = light3.id;
+        d.arch.lights.push(light1);
+        d.arch.lights.push(light2);
+        d.arch.lights.push(light3);
+        let conn = Connection { id: ArchId(240), from: switch_id, to: vec![light1_id, light2_id, light3_id], bulge: 0.1, ..Default::default() };
+        let conn_id = conn.id;
+        d.arch.connections.push(conn);
+
+        let list = build_arch(&d, &Options::default(), false);
+        let hits: Vec<&crate::DPrim> = list.prims.iter().filter(|p| p.handle == connection_handle(conn_id)).collect();
+        assert!(hits.len() >= 6, "three lights should produce at least three dashed arcs (multiple segments each): {}", hits.len());
+    }
+
+    #[test]
+    fn connection_with_zero_bulge_draws_straight() {
+        let mut d = Drawing::default();
+        d.ensure_layer("E-LITE");
+        d.arch.levels.push(Level { index: 0, elevation: 0.0, ..Default::default() });
+        let wall = base_wall();
+        let wall_id = wall.id;
+        d.arch.walls.push(wall);
+        let switch = ElectricalDevice {
+            id: ArchId(250),
+            kind: ElectricalKind::SinglePole,
+            wall: wall_id,
+            side: WallSide::Left,
+            offset: 1.6,
+            height: 1.2,
+            level: 0,
+            ..Default::default()
+        };
+        let switch_id = switch.id;
+        let light = LightFixture::new(ArchId(251), "recessed-can", Vec2::new(3.0, 1.0));
+        let light_id = light.id;
+        d.arch.electrical.push(switch);
+        d.arch.lights.push(light);
+        let conn = Connection { id: ArchId(260), from: switch_id, to: vec![light_id], bulge: 0.0, ..Default::default() };
         let conn_id = conn.id;
         d.arch.connections.push(conn);
 

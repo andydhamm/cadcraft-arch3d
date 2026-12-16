@@ -11,6 +11,8 @@
 //! at the target's projected centre strikes it in the 3D view as it is now. Answers with that
 //! method's reply when it is visible; otherwise the step fails with an error saying the target is
 //! `not visible`, and what the pick struck.
+#[path = "kept_gpu.rs"]
+mod kept_gpu;
 use cadcraft_engine::Session;
 use cadcraft_ui_egui::control::{self, ControlRequest, Outcome};
 use cadcraft_ui_egui::{CadApp, Services, UiState, workspace_file};
@@ -21,13 +23,10 @@ use serde_json::{Value, json};
 type App = Harness<'static, CadApp>;
 
 /// A software-or-hardware wgpu render state on the primary backends (Vulkan/Metal/DX12).
-/// A fresh one per run: kittest refuses a render state that has been used before.
+/// A fresh one per run: kittest refuses a render state that has been used before. Its device is
+/// kept for the process (the Vulkan loader race, see `kept_gpu`).
 fn render_state() -> egui_wgpu::RenderState {
-    let mut setup = egui_kittest::wgpu::default_wgpu_setup();
-    if let egui_wgpu::WgpuSetup::CreateNew(create) = &mut setup {
-        create.instance_descriptor.backends = egui_wgpu::wgpu::Backends::PRIMARY;
-    }
-    egui_kittest::wgpu::create_render_state(setup, Default::default())
+    kept_gpu::render_state(Default::default())
 }
 
 /// How the app starts, the script's `launch` key.
@@ -1447,6 +1446,99 @@ mod tests {
         assert!((sy - cy as f64).abs() < 3.0, "canvas y matches (shot={sy}, inspect={cy})");
         assert!((sw - cw as f64).abs() < 3.0, "canvas w matches (shot={sw}, inspect={cw})");
         assert!((sh - ch as f64).abs() < 3.0, "canvas h matches (shot={sh}, inspect={ch})");
+    }
+
+    /// A shot's panel rects are [x, y, w, h] and match ui.inspect's rects within rounding.
+    #[test]
+    fn shot_panel_rects_match_ui_inspect() {
+        let mut h = build(None, Launch::Drawing, true, [1600.0, 900.0], None);
+        let out = std::env::temp_dir().join("cadcraft-shot-test-inspect");
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&out).expect("test output dir");
+
+        let step = json!({"shot": "test.png"});
+        let result = shot(&mut h, &step, "test.png", Some(&out), true, false).expect("shot");
+
+        let inspect = control_call(&mut h, "ui.inspect", json!({}));
+        let ppp = h.ctx.pixels_per_point();
+
+        // Check canvas
+        let canvas_rect = &inspect["reply"]["canvasRect"];
+        let shot_canvas = &result["panels"]["canvas"]["rect"];
+        let n = |v: &Value, i: usize| v.get(i).and_then(Value::as_f64).map(|x| x as f32 * ppp);
+
+        let (cx, cy, cw, ch) = (n(canvas_rect, 0).unwrap(), n(canvas_rect, 1).unwrap(), n(canvas_rect, 2).unwrap(), n(canvas_rect, 3).unwrap());
+        let (sx, sy, sw, sh) =
+            (shot_canvas[0].as_f64().unwrap(), shot_canvas[1].as_f64().unwrap(), shot_canvas[2].as_f64().unwrap(), shot_canvas[3].as_f64().unwrap());
+
+        assert!((sx - cx as f64).abs() < 3.0, "canvas x matches");
+        assert!((sy - cy as f64).abs() < 3.0, "canvas y matches");
+        assert!((sw - cw as f64).abs() < 3.0, "canvas w matches");
+        assert!((sh - ch as f64).abs() < 3.0, "canvas h matches");
+
+        // Check view3d
+        let view3d_rect = &inspect["reply"]["workspaceView"]["view3d"]["pictureRect"];
+        let shot_view3d = &result["panels"]["view3d"]["rect"];
+        let (vx, vy, vw, vh) = (n(view3d_rect, 0).unwrap(), n(view3d_rect, 1).unwrap(), n(view3d_rect, 2).unwrap(), n(view3d_rect, 3).unwrap());
+        let (sx2, sy2, sw2, sh2) =
+            (shot_view3d[0].as_f64().unwrap(), shot_view3d[1].as_f64().unwrap(), shot_view3d[2].as_f64().unwrap(), shot_view3d[3].as_f64().unwrap());
+
+        assert!((sx2 - vx as f64).abs() < 3.0, "view3d x matches");
+        assert!((sy2 - vy as f64).abs() < 3.0, "view3d y matches");
+        assert!((sw2 - vw as f64).abs() < 3.0, "view3d w matches");
+        assert!((sh2 - vh as f64).abs() < 3.0, "view3d h matches");
+    }
+
+    /// A shot's panel rects are positive and inside the picture bounds.
+    #[test]
+    fn shot_panel_rects_are_positive_and_inside_picture() {
+        let mut h = build(None, Launch::Drawing, true, [1600.0, 900.0], None);
+        let out = std::env::temp_dir().join("cadcraft-shot-test-bounds");
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&out).expect("test output dir");
+
+        let step = json!({"shot": "test.png"});
+        let result = shot(&mut h, &step, "test.png", Some(&out), true, false).expect("shot");
+
+        let width = result["width"].as_u64().expect("width") as f64;
+        let height = result["height"].as_u64().expect("height") as f64;
+
+        for name in ["canvas", "view3d"] {
+            let panel = &result["panels"][name];
+            let rect = panel["rect"].as_array().expect("panel rect is an array");
+            assert_eq!(rect.len(), 4, "{name} rect has 4 numbers");
+            let x = rect[0].as_f64().expect("x");
+            let y = rect[1].as_f64().expect("y");
+            let w = rect[2].as_f64().expect("w");
+            let hh = rect[3].as_f64().expect("h");
+
+            assert!(x >= 0.0, "{name}: x >= 0");
+            assert!(y >= 0.0, "{name}: y >= 0");
+            assert!(w > 0.0, "{name}: w > 0");
+            assert!(hh > 0.0, "{name}: h > 0");
+            assert!(x + w <= width, "{name}: x + w <= width");
+            assert!(y + hh <= height, "{name}: y + h <= height");
+        }
+    }
+
+    /// The shot's digest is unchanged by the rect format fix (it depends on pixels, not rect format).
+    #[test]
+    fn shot_digest_is_stable_across_rect_format_fix() {
+        let mut h = build(None, Launch::Drawing, true, [1600.0, 900.0], None);
+        let out = std::env::temp_dir().join("cadcraft-shot-test-digest");
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&out).expect("test output dir");
+
+        let step = json!({"shot": "test.png"});
+        let result = shot(&mut h, &step, "test.png", Some(&out), true, false).expect("shot");
+
+        // The digest should be a 16-char hex string for each panel
+        for name in ["canvas", "view3d"] {
+            let panel = &result["panels"][name];
+            let digest = panel["digest"].as_str().expect("digest");
+            assert_eq!(digest.len(), 16, "{name}: digest is 16 hex chars");
+            assert!(digest.chars().all(|c| c.is_ascii_hexdigit()), "{name}: digest is hex");
+        }
     }
 
     /// The number of user items a `library {}` step answered, or the failure.

@@ -345,4 +345,50 @@ mod tests {
         assert_eq!(class_default("metal"), Some("material:metal-stainless".to_string()));
         assert_eq!(class_default("laminate"), Some("material:laminate-grey-light".to_string()));
     }
+
+    #[test]
+    fn class_default_unknown_class_returns_none() {
+        assert_eq!(class_default("fabric"), None);
+        assert_eq!(class_default("unknown"), None);
+        assert_eq!(class_default(""), None);
+    }
+
+    #[test]
+    fn class_default_is_case_insensitive() {
+        assert_eq!(class_default("Glass"), Some("material:glass-clear".to_string()));
+        assert_eq!(class_default("STONE"), Some("material:stone-granite".to_string()));
+        assert_eq!(class_default("Metal"), Some("material:metal-stainless".to_string()));
+        assert_eq!(class_default("LAMINATE"), Some("material:laminate-grey-light".to_string()));
+    }
+
+    #[test]
+    fn class_of_keywords_empty_returns_other() {
+        assert_eq!(class_of_keywords(&[]), "other");
+    }
+
+    #[test]
+    fn class_of_keywords_unknown_returns_other() {
+        assert_eq!(class_of_keywords(&["random".to_string()]), "other");
+        assert_eq!(class_of_keywords(&["foo".to_string(), "bar".to_string()]), "other");
+    }
+
+    #[test]
+    fn builtin_ids_are_sorted_and_unique() {
+        let specs = builtin();
+        let ids: Vec<&str> = specs.iter().map(|(id, _)| id.as_str()).collect();
+        for i in 1..ids.len() {
+            assert!(ids[i - 1] < ids[i], "IDs not sorted at {}: {} >= {}", i, ids[i - 1], ids[i]);
+        }
+        let mut seen = std::collections::HashSet::new();
+        for id in &ids {
+            assert!(seen.insert(*id), "Duplicate ID: {}", id);
+        }
+    }
+
+    #[test]
+    fn builtin_ids_all_start_with_material_prefix() {
+        for (id, _) in builtin() {
+            assert!(id.starts_with("material:"), "ID {} does not start with material:", id);
+        }
+    }
 }

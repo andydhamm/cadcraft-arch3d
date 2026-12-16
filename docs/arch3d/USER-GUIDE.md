@@ -1192,8 +1192,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 passage|privacy|entry|dummy, "deadbolt", "hinges": 2 to 5, "finish": satin-nickel|chrome|brass|bronze|black}` or a
 door-set item id. The sets are `hardware:door-knob-passage`, `-knob-privacy`, `-lever-passage`, `-lever-privacy`,
 `-lever-entry`, `hardware:door-handleset` and `hardware:door-deadbolt`. `opening.edit {"id", "hardware": ...}` changes
-or, with `null`, removes it. The Door Schedule has a `hardware` column that reads handle, function, deadbolt and
-hinges, and doors with different hardware get different rows.
+or, with `null`, removes it. `schedule {"kind": "door"}` places the table, whose `hardware` column reads handle,
+function, deadbolt and hinges, and doors with different hardware get different rows.
 
 ### Cabinet hardware
 

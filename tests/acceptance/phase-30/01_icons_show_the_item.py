@@ -35,7 +35,9 @@ for k, it in enumerate(want):
         artifact(p, 'phase-30-placeholder-icon.png')
         fail(it['id'] + ': the icon is the placeholder sphere (its outline matches the bare disc, overlap %.2f)' % iou)
     n, colours = opaque_colours(img)
-    if n < 300 or colours < 2:
+    # A backdrop's icon is its picture (drawn 'image'): the built-in Colour backdrop is one colour by nature, so only
+    # the opaque-pixel count applies to backdrops (operator 12-16: backdrop:colour is a solid 128 x 128 swatch).
+    if n < 300 or (colours < 2 and it.get('kind') != 'backdrop'):
         fail(it['id'] + ': the icon is nearly empty (%d opaque pixels, %d colours)' % (n, colours))
     kind = 'group' if it in groups else it.get('kind')
     want_drawn = 'mesh' if (kind in MESH or kind == 'group') else 'material' if kind in ('material', 'finish') else 'image' if kind == 'backdrop' else None

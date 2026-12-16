@@ -26,7 +26,9 @@ for f in NEW:
             fail(f + ' holds a gap step')
         if s.get('setup') and 'run' in s:
             prm = s.get('params') or {}
-            if s['run'] in FEATURE or any(k in prm for k in ('hardware', 'pull', 'hinge', 'latch', 'hardwareFinish', 'style', 'gangs', 'ports')):
+            # No 'style' here: a door's style (hinged, sliding, ..) is phase 2's, and a plate's style only comes with
+            # outlet / switch / electrical.edit, which FEATURE already refuses in setup (decision 157).
+            if s['run'] in FEATURE or any(k in prm for k in ('hardware', 'pull', 'hinge', 'latch', 'hardwareFinish', 'gangs', 'ports')):
                 fail(f + ': the setup runs ' + s['run'] + ' ' + json.dumps(prm)[:120] + ': what the section teaches is done with the mouse, not hidden in setup')
         if 'expect' in s:
             continue

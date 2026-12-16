@@ -255,6 +255,64 @@ mod tests {
     }
 
     #[test]
+    fn connection_with_multiple_lights_proxies_each() {
+        let mut m = ArchModel::default();
+        m.levels.push(Level { index: 0, ..Default::default() });
+        m.push_wall(Wall::new(Vec2::new(0., 0.), Vec2::new(6., 0.), 0.2));
+        let sw = m.push_electrical(ElectricalDevice { kind: ElectricalKind::Dimmer, offset: 2.5, side: WallSide::Left, ..Default::default() });
+        m.lights.push(LightFixture::new(ArchId(0), "Pot", Vec2::new(1.0, 2.0)));
+        m.lights.push(LightFixture::new(ArchId(1), "Pot", Vec2::new(2.0, 2.0)));
+        m.lights.push(LightFixture::new(ArchId(2), "Pot", Vec2::new(3.0, 2.0)));
+        m.connections.push(Connection { id: ArchId(4), from: sw, to: vec![ArchId(0), ArchId(1), ArchId(2)], bulge: 0.2, ..Default::default() });
+        let p = proxy_electrical_entities(&m);
+        let arcs: Vec<_> = p.iter().filter(|(_, _, t)| t.iter().any(|t| t.code == 42)).collect();
+        assert_eq!(arcs.len(), 3, "one proxy arc per light");
+    }
+
+    #[test]
+    fn connection_with_duplicate_light_ids_dedups() {
+        let mut m = ArchModel::default();
+        m.levels.push(Level { index: 0, ..Default::default() });
+        m.push_wall(Wall::new(Vec2::new(0., 0.), Vec2::new(6., 0.), 0.2));
+        let sw = m.push_electrical(ElectricalDevice { kind: ElectricalKind::Dimmer, offset: 2.5, side: WallSide::Left, ..Default::default() });
+        m.lights.push(LightFixture::new(ArchId(0), "Pot", Vec2::new(1.0, 2.0)));
+        m.connections.push(Connection { id: ArchId(4), from: sw, to: vec![ArchId(0), ArchId(0), ArchId(0)], bulge: 0.2, ..Default::default() });
+        let p = proxy_electrical_entities(&m);
+        let arcs: Vec<_> = p.iter().filter(|(_, _, t)| t.iter().any(|t| t.code == 42)).collect();
+        assert_eq!(arcs.len(), 1, "duplicate light ids should dedup to one arc");
+    }
+
+    #[test]
+    fn open_ring_written_without_closed_flag() {
+        let pts = vec![Vec2::new(0., 0.), Vec2::new(1., 0.), Vec2::new(1., 1.)];
+        let tags = ring_polyline(&pts).unwrap();
+        assert_eq!(tags.iter().find(|t| t.code == 90).unwrap().i64(), 3, "vertex count");
+        assert_eq!(tags.iter().find(|t| t.code == 70).unwrap().i64(), 0, "open flag");
+    }
+
+    #[test]
+    fn ring_with_two_vertices_is_written() {
+        let pts = vec![Vec2::new(0., 0.), Vec2::new(1., 0.)];
+        let tags = ring_polyline(&pts).unwrap();
+        assert_eq!(tags.iter().find(|t| t.code == 90).unwrap().i64(), 2, "vertex count");
+        let x_count = tags.iter().filter(|t| t.code == 10).count();
+        assert_eq!(x_count, 2, "two vertices");
+    }
+
+    #[test]
+    fn connection_with_coincident_switch_and_light_is_skipped() {
+        let mut m = ArchModel::default();
+        m.levels.push(Level { index: 0, ..Default::default() });
+        m.push_wall(Wall::new(Vec2::new(0., 0.), Vec2::new(6., 0.), 0.2));
+        let sw = m.push_electrical(ElectricalDevice { kind: ElectricalKind::Dimmer, offset: 1.5, side: WallSide::Left, ..Default::default() });
+        m.lights.push(LightFixture::new(ArchId(0), "Pot", Vec2::new(1.5, 0.1)));
+        m.connections.push(Connection { id: ArchId(4), from: sw, to: vec![ArchId(0)], bulge: 0.2, ..Default::default() });
+        let p = proxy_electrical_entities(&m);
+        let arcs: Vec<_> = p.iter().filter(|(_, _, t)| t.iter().any(|t| t.code == 42)).collect();
+        assert!(arcs.is_empty(), "coincident switch and light should be skipped");
+    }
+
+    #[test]
     fn ring_with_non_finite_vertex_is_skipped() {
         let pts = vec![Vec2::new(0., 0.), Vec2::new(f64::NAN, 1.), Vec2::new(1., 1.)];
         assert!(ring_polyline(&pts).is_none(), "NaN vertex");

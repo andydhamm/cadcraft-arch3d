@@ -45,12 +45,15 @@ mod guide_p30_29;
 mod guide_p30_30;
 mod guide_p30_31;
 mod guide_p30_32;
-// p30-guide-33
+mod guide_p30_33;
 mod guide_p30_34;
 mod hidden_command_line;
 mod hidden_object_grips;
 mod insert_attrib_dialog;
 mod instant_modals;
+#[path = "../support/kept_gpu.rs"]
+mod kept_gpu;
+mod kept_gpu_device;
 mod keyboard_zoom;
 mod layer_list_keys;
 mod lisp_esc_at_prompt;

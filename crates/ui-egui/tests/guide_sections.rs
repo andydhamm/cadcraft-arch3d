@@ -93,7 +93,7 @@ const PLANNED_SECTIONS: [&str; 28] = [
     "27-detect-walls-from-linework",
     "28-workspaces-and-panels",
 ];
-/// The sections phase 30 adds: allowed and replayed when their `section.json` exists, not required yet.
+/// The sections phase 30 adds: required like the planned ones, and held to [`setup_breaks`] as well.
 const PHASE30_SECTIONS: [&str; 6] = [
     "29-material-library",
     "30-electrical-plates",
@@ -338,6 +338,85 @@ fn drag_breaks(name: &str, section: &Value) -> Vec<String> {
     let steps = section.get("steps").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let drags = steps.iter().any(|s| s.get("drag").is_some_and(|d| !d.is_boolean()) && s.get("setup") != Some(&Value::Bool(true)));
     if drags { Vec::new() } else { vec!["this section must move its object with at least one non-setup drag step".to_owned()] }
+}
+
+/// The commands that do what a phase-30 section teaches, so none of its setup steps may run one.
+const TAUGHT_COMMANDS: [&str; 17] = [
+    "outlet",
+    "switch",
+    "electrical.edit",
+    "material.new",
+    "library.edit",
+    "library.copy",
+    "library.add",
+    "paint.material",
+    "paint.object",
+    "schedule",
+    "fixture",
+    "lightfixture",
+    "library.place",
+    "opening.edit",
+    "cabinet.edit",
+    "library.local",
+    "library.install",
+];
+/// The `door` and `cabinet` params that choose hardware, which a phase-30 setup may not give.
+const HARDWARE_PARAMS: [&str; 5] = ["hardware", "pull", "hinge", "latch", "hardwareFinish"];
+
+/// The commands a step runs, each with its params: a `run` step, or a `control` step that runs a command
+/// by id or types it at the command line (the first word of each line). Aliases are resolved.
+fn commands_of(step: &Value) -> Vec<(String, Value)> {
+    let command = |name: &str| cadcraft_engine::cmd::resolve_alias(name.trim_start_matches(['_', '.', '\'', '-']));
+    let params = step.get("params").cloned().unwrap_or_default();
+    if let Some(id) = step.get("run").and_then(Value::as_str) {
+        return vec![(command(id), params)];
+    }
+    match step.get("control").and_then(Value::as_str) {
+        Some("engine.execute" | "command" | "ui.menu.invoke") => {
+            let id = params.get("command").or_else(|| params.get("id")).and_then(Value::as_str);
+            id.map(|id| (command(id), params.get("params").cloned().unwrap_or_default())).into_iter().collect()
+        }
+        Some("cmdline.input" | "cmdline.script") => {
+            let text = params.get("text").and_then(Value::as_str).unwrap_or_default();
+            text.lines().filter_map(|l| l.split_whitespace().next()).map(|w| (command(w), Value::Null)).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Why the setup of the section in folder `name` does the reader's job: in a section of `PHASE30_SECTIONS`,
+/// one `setup runs <command>` for each command of a setup step that does what the section teaches.
+fn setup_breaks(name: &str, section: &Value) -> Vec<String> {
+    if !PHASE30_SECTIONS.contains(&name) {
+        return Vec::new();
+    }
+    let steps = section.get("steps").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    steps
+        .iter()
+        .filter(|s| s.get("setup") == Some(&Value::Bool(true)))
+        .flat_map(commands_of)
+        .filter(|(id, params)| {
+            TAUGHT_COMMANDS.contains(&id.as_str())
+                || (matches!(id.as_str(), "door" | "cabinet") && HARDWARE_PARAMS.iter().any(|k| params.get(k).is_some()))
+        })
+        .map(|(id, _)| format!("setup runs {id}"))
+        .collect()
+}
+
+/// Every problem of the section in folder `name`: the rules, then the replay. With `out`, the replay
+/// writes the pictures there.
+fn section_breaks(name: &str, section: &Value, out: Option<&Path>) -> Vec<String> {
+    let mut breaks = rule_breaks(section);
+    breaks.extend(gap_breaks(section));
+    breaks.extend(drag_breaks(name, section));
+    breaks.extend(setup_breaks(name, section));
+    breaks.extend(replay_breaks(section, out));
+    breaks
+}
+
+/// The planned and phase-30 names with no `section.json` under `root`.
+fn missing_sections(root: &Path) -> Vec<&'static str> {
+    PLANNED_SECTIONS.into_iter().chain(PHASE30_SECTIONS).filter(|name| !root.join(name).join("section.json").is_file()).collect()
 }
 
 /// Why `expect` does not hold for `result` (one step's result), or None when it holds.
@@ -852,14 +931,11 @@ fn every_guide_section_follows_the_rules_and_replays_clean() {
                     breaks.push(format!("the title {title:?} is also the title of {other}"));
                 }
                 titles.push((name.clone(), title));
-                breaks.extend(rule_breaks(&section));
-                breaks.extend(gap_breaks(&section));
-                breaks.extend(drag_breaks(&name, &section));
                 let shots = out.as_ref().map(|o| o.join(&name));
                 if let Some(dir) = &shots {
                     std::fs::create_dir_all(dir).expect("the output directory can be made");
                 }
-                breaks.extend(replay_breaks(&section, shots.as_deref()));
+                breaks.extend(section_breaks(&name, &section, shots.as_deref()));
             }
         }
         failures.extend(breaks.into_iter().map(|b| format!("{name}: {b}")));
@@ -1787,8 +1863,101 @@ fn the_picture_rule_sections_each_prove_a_subject() {
 
 #[test]
 fn every_planned_section_exists() {
-    let missing: Vec<&str> = PLANNED_SECTIONS.into_iter().filter(|name| !Path::new(SECTIONS).join(name).join("section.json").is_file()).collect();
+    let missing = missing_sections(Path::new(SECTIONS));
     assert!(missing.is_empty(), "planned sections with no section.json: {missing:?}");
+}
+
+#[test]
+fn all_34_sections_are_required() {
+    let names: std::collections::BTreeSet<&str> = PLANNED_SECTIONS.into_iter().chain(PHASE30_SECTIONS).collect();
+    assert_eq!(names.len(), 34);
+    assert_eq!(missing_sections(Path::new(SECTIONS)), Vec::<&str>::new());
+    let root = temp_dir::TempDir::new("guide-required");
+    for name in &names {
+        let dir = root.join(name);
+        std::fs::create_dir(&dir).expect("make the section folder");
+        std::fs::write(dir.join("section.json"), sound().to_string()).expect("write section.json");
+    }
+    assert_eq!(missing_sections(&root), Vec::<&str>::new());
+    // A folder without its file is as missing as no folder at all.
+    for name in names {
+        let file = root.join(name).join("section.json");
+        std::fs::remove_file(&file).expect("remove section.json");
+        assert_eq!(missing_sections(&root), vec![name]);
+        std::fs::write(&file, sound().to_string()).expect("write section.json");
+    }
+}
+
+/// A section that places an outlet by clicking, with `setup` added after the house is built.
+fn outlet_section(setup: Option<Value>) -> Value {
+    let walls = json!({"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true});
+    let mut steps = vec![
+        json!({"run": "home.new", "setup": true}),
+        json!({"key": "Escape", "setup": true}),
+        json!({"key": "Escape", "setup": true}),
+        json!({"run": "wall", "params": walls, "setup": true}),
+        json!({"run": "roomdetect", "setup": true}),
+    ];
+    steps.extend(setup);
+    steps.extend([
+        json!({"shot": "before", "caption": "The square house before the outlet is placed."}),
+        json!({"scroll": "Tool Sets", "to": "Outlet", "say": "Scroll the tool set down to the Electrical and Lighting group."}),
+        json!({"label": "Outlet", "in": "Tool Sets", "say": "In the Electrical and Lighting group, click **Outlet**."}),
+        json!({"plan": [10.5, 5.1], "say": "Click the inner face of the south wall to place an outlet."}),
+        json!({"plan": [13.5, 5.1], "say": "Click further along the wall to place a second outlet."}),
+        json!({"key": "Enter", "say": "Press **Enter** to end the Outlet tool."}),
+        json!({"run": "arch.inspect", "params": {"walls": true, "electrical": true}}),
+        json!({"expect": {"at": "/reply/walls", "len": 4}}),
+        json!({"expect": {"at": "/reply/electrical", "minLen": 2}}),
+        json!({"expect": {"at": "/reply/electrical/0/kind", "equals": "duplex"}}),
+        json!({"see": "w0", "in": "plan"}),
+        json!({"shot": "placed", "caption": "The two outlets on the south wall."}),
+        json!({"shot": "finished", "caption": "The house with its two outlets."}),
+    ]);
+    json!({
+        "title": "An outlet twin",
+        "summary": "Place two outlets on the south wall of a small square house.",
+        "reference": "Chief Architect X18 Reference Manual: Electrical",
+        "start": "A square house with no electrical device.",
+        "steps": steps,
+    })
+}
+
+#[test]
+fn setup_may_not_do_what_a_phase_30_section_teaches() {
+    let name = "30-electrical-plates";
+    let taught = json!({"run": "outlet", "params": {"kind": "duplex", "wall": "w2", "offset": 2.0, "side": "left"}, "setup": true});
+    assert_eq!(section_breaks(name, &outlet_section(Some(taught)), None), vec!["setup runs outlet".to_owned()]);
+    assert_eq!(section_breaks(name, &outlet_section(None), None), Vec::<String>::new());
+
+    let in_setup = |mut step: Value| {
+        step["setup"] = json!(true);
+        setup_breaks(name, &json!({"steps": [step]}))
+    };
+    for id in TAUGHT_COMMANDS {
+        assert_eq!(in_setup(json!({"run": id})), vec![format!("setup runs {id}")]);
+    }
+    for id in ["door", "cabinet"] {
+        for key in HARDWARE_PARAMS {
+            assert_eq!(in_setup(json!({"run": id, "params": {key: "x"}})), vec![format!("setup runs {id}")], "{key}");
+        }
+        assert_eq!(in_setup(json!({"run": id, "params": {"width": 0.9}})), Vec::<String>::new());
+    }
+    // The other ways to run a command: by alias, through the control interface, at the command line.
+    for step in [
+        json!({"run": "OUTLET"}),
+        json!({"control": "engine.execute", "params": {"command": "outlet", "params": {}}}),
+        json!({"control": "cmdline.input", "params": {"text": "outlet"}}),
+        json!({"control": "cmdline.script", "params": {"text": "zoom e\n_outlet\n"}}),
+    ] {
+        assert_eq!(in_setup(step.clone()), vec!["setup runs outlet".to_owned()], "{step}");
+    }
+    // What the reader does is not setup, and the earlier sections are not held to this rule.
+    assert_eq!(setup_breaks(name, &json!({"steps": [{"run": "outlet"}]})), Vec::<String>::new());
+    assert_eq!(setup_breaks("16-electrical", &json!({"steps": [{"run": "outlet", "setup": true}]})), Vec::<String>::new());
+    for hostile in [json!(null), json!({"steps": 7}), json!({"steps": [null, 1, {"setup": true, "run": 7}, {"setup": true, "control": "command"}]})] {
+        assert_eq!(setup_breaks(name, &hostile), Vec::<String>::new());
+    }
 }
 
 #[test]
@@ -2619,7 +2788,7 @@ fn phase_30_section_names_are_accepted_when_present() {
         assert!(is_known_section(&dir_name(dir)));
         assert_eq!(rule_breaks(&section), Vec::<String>::new(), "{}", dir_name(dir));
     }
-    // Not required yet: the planned list does not name them.
+    // Each name is in one list only.
     assert!(PHASE30_SECTIONS.iter().all(|n| !PLANNED_SECTIONS.contains(n)));
 }
 

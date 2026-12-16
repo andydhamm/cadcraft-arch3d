@@ -293,6 +293,34 @@ fn symbol_spans_gap_for_all_opening_kinds() {
     }
 }
 
+/// A niche carries a depth and a face the rest of the model may not have; hostile widths, offsets
+/// and depths must be refused and never panicked on, and a niche never opens a through gap.
+#[test]
+fn random_niches_never_panic_and_leave_no_through_gap() {
+    let mut rng = Lcg::new(0xBEEF_18);
+    let (model, hosts) = house_model();
+    for _ in 0..200 {
+        let host = hosts[(rng.next() as usize) % hosts.len()];
+        let mut niche = Opening::new(host, rng.in_range(-5.0, 15.0), rng.in_range(-1.0, 3.0), rng.in_range(-2.0, 4.0), OpeningKind::Niche);
+        niche.style = "niche".into();
+        niche.depth = rng.in_range(-0.5, 0.5);
+
+        let before = poché_gaps(&model, host);
+        let _ = validate_placement(&model, host, niche.offset, niche.width, niche.sill, niche.height, OpeningKind::Niche, "niche", None);
+
+        if let Ok(mut placed) = place_opening(&model, niche.clone(), true) {
+            assert!(opening_symbol(&model, &placed).is_none(), "a niche has no plan symbol");
+            assert!(placed.width > 0.0 && placed.height > 0.0, "a placed niche keeps a real size");
+            // The command's exact cut, written back into the rough size.
+            placed.rough_width = placed.width;
+            placed.rough_height = placed.height;
+            let mut with = model.clone();
+            with.push_opening(placed);
+            assert_eq!(poché_gaps(&with, host), before, "a niche must not open a through gap");
+        }
+    }
+}
+
 /// Placement limits use the centred rough span: offsets exactly at the boundary are accepted.
 #[test]
 fn placement_limits_at_exact_centred_boundaries() {
