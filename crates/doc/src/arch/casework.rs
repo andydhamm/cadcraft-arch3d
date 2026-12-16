@@ -1004,4 +1004,82 @@ mod tests {
         assert_eq!(back.hardware_finish, Some("titanium".into()));
         assert!(finish_colour("titanium").is_none(), "titanium should be unknown");
     }
+
+    #[test]
+    fn fixture_kind_all_keys_parse_and_have_unique_codes() {
+        assert_eq!(FixtureKind::ALL.len(), 23);
+        let mut codes = std::collections::HashSet::new();
+        for k in FixtureKind::ALL {
+            assert_eq!(FixtureKind::parse(k.key()), Some(k), "key/parse mismatch for {:?}", k);
+            assert!(codes.insert(k.symbol_code()), "duplicate symbol code {:?} for {:?}", k.symbol_code(), k);
+        }
+    }
+
+    #[test]
+    fn fixture_kind_families_and_layers_match_spec() {
+        // Plumbing: P-FLOR-FIXT
+        // Appliance: A-FLOR-APPL
+        // Mechanical: M-EQPM (except ElectricalPanel: E-POWR-PANL)
+        let cases = [
+            (FixtureKind::Sink, FixtureFamily::Plumbing, "P-FLOR-FIXT"),
+            (FixtureKind::Lavatory, FixtureFamily::Plumbing, "P-FLOR-FIXT"),
+            (FixtureKind::Toilet, FixtureFamily::Plumbing, "P-FLOR-FIXT"),
+            (FixtureKind::Bathtub, FixtureFamily::Plumbing, "P-FLOR-FIXT"),
+            (FixtureKind::Shower, FixtureFamily::Plumbing, "P-FLOR-FIXT"),
+            (FixtureKind::UtilitySink, FixtureFamily::Plumbing, "P-FLOR-FIXT"),
+            (FixtureKind::LaundrySink, FixtureFamily::Plumbing, "P-FLOR-FIXT"),
+            (FixtureKind::FaucetBath, FixtureFamily::Plumbing, "P-FLOR-FIXT"),
+            (FixtureKind::FaucetKitchen, FixtureFamily::Plumbing, "P-FLOR-FIXT"),
+            (FixtureKind::FaucetBar, FixtureFamily::Plumbing, "P-FLOR-FIXT"),
+            (FixtureKind::ShowerValve, FixtureFamily::Plumbing, "P-FLOR-FIXT"),
+            (FixtureKind::TubFiller, FixtureFamily::Plumbing, "P-FLOR-FIXT"),
+            (FixtureKind::Range, FixtureFamily::Appliance, "A-FLOR-APPL"),
+            (FixtureKind::Refrigerator, FixtureFamily::Appliance, "A-FLOR-APPL"),
+            (FixtureKind::Dishwasher, FixtureFamily::Appliance, "A-FLOR-APPL"),
+            (FixtureKind::WaterHeater, FixtureFamily::Mechanical, "M-EQPM"),
+            (FixtureKind::WaterHeaterTankless, FixtureFamily::Mechanical, "M-EQPM"),
+            (FixtureKind::Furnace, FixtureFamily::Mechanical, "M-EQPM"),
+            (FixtureKind::AirHandler, FixtureFamily::Mechanical, "M-EQPM"),
+            (FixtureKind::HeatPump, FixtureFamily::Mechanical, "M-EQPM"),
+            (FixtureKind::WaterSoftener, FixtureFamily::Mechanical, "M-EQPM"),
+            (FixtureKind::SumpPump, FixtureFamily::Mechanical, "M-EQPM"),
+            (FixtureKind::ElectricalPanel, FixtureFamily::Mechanical, "E-POWR-PANL"),
+        ];
+        for (kind, family, layer) in cases {
+            assert_eq!(kind.family(), family, "family mismatch for {:?}", kind);
+            assert_eq!(kind.layer(), layer, "layer mismatch for {:?}", kind);
+        }
+    }
+
+    #[test]
+    fn fixture_symbol_codes_match_spec() {
+        let cases = [
+            (FixtureKind::Sink, "SK"),
+            (FixtureKind::Lavatory, "LV"),
+            (FixtureKind::Toilet, "WC"),
+            (FixtureKind::Bathtub, "BT"),
+            (FixtureKind::Shower, "SH"),
+            (FixtureKind::Range, "RG"),
+            (FixtureKind::Refrigerator, "RF"),
+            (FixtureKind::Dishwasher, "DW"),
+            (FixtureKind::UtilitySink, "US"),
+            (FixtureKind::LaundrySink, "LS"),
+            (FixtureKind::FaucetBath, "FB"),
+            (FixtureKind::FaucetKitchen, "FK"),
+            (FixtureKind::FaucetBar, "FR"),
+            (FixtureKind::ShowerValve, "SV"),
+            (FixtureKind::TubFiller, "TF"),
+            (FixtureKind::WaterHeater, "WH"),
+            (FixtureKind::WaterHeaterTankless, "TWH"),
+            (FixtureKind::Furnace, "F"),
+            (FixtureKind::AirHandler, "AH"),
+            (FixtureKind::HeatPump, "HP"),
+            (FixtureKind::WaterSoftener, "WS"),
+            (FixtureKind::SumpPump, "SP"),
+            (FixtureKind::ElectricalPanel, "EP"),
+        ];
+        for (kind, code) in cases {
+            assert_eq!(kind.symbol_code(), code, "symbol code mismatch for {:?}", kind);
+        }
+    }
 }
