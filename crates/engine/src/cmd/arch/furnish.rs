@@ -1733,7 +1733,7 @@ mod tests {
     fn placing_a_resized_fixture_copy_uses_its_size() {
         use crate::temp_dir::TempDir;
         let dir = TempDir::new("p30-copy-size");
-        let mut s = crate::library::testing::session(dir.path());
+        let mut s = crate::library::testing::session(dir.path_str("test"));
         run(&mut s, "wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]] }));
         run(&mut s, "roomdetect", json!({}));
 
