@@ -107,11 +107,22 @@ impl EditState {
     }
 }
 
-/// Whether the form's `a` differs from the record's `b` by more than a rounding step. A
-/// non-finite form value is never a change (NaN compares false, and Infinity must not reach the
-/// library); a non-finite record value is a change, so the record's bad number is replaced.
+/// The largest value a library setting holds (metres, lumens, kelvin, degrees, 0 … 1 ratios alike).
+/// A form number above it is hostile input, not a setting: it is never written, whatever else the
+/// form changed.
+const MAX_SETTING: f64 = 1.0e9;
+
+/// Whether a form number may be written to the library: finite and inside the range a setting holds.
+fn writable(v: f64) -> bool {
+    v.is_finite() && v.abs() <= MAX_SETTING
+}
+
+/// Whether the form's `a` differs from the record's `b` by more than a rounding step. A form value
+/// that is not writable is never a change (NaN compares false, and Infinity or a huge number must
+/// not reach the library); a non-finite record value is a change, so the record's bad number is
+/// replaced.
 fn differs(a: f64, b: f64) -> bool {
-    if !a.is_finite() {
+    if !writable(a) {
         return false;
     }
     !b.is_finite() || (a - b).abs() > 1e-9
@@ -148,10 +159,12 @@ fn changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
     if st.notes != item.notes {
         put(&mut p, "notes", json!(st.notes));
     }
-    if let (Some(new), Some(old)) = (st.size, item.size) {
-        if new.iter().zip(old).any(|(a, b)| differs(*a, b)) {
-            put(&mut p, "size", json!(new));
-        }
+    // A size whose axes are not all writable (a hostile form value) is not sent at all.
+    if let (Some(new), Some(old)) = (st.size, item.size)
+        && new.iter().all(|v| writable(*v))
+        && new.iter().zip(old).any(|(a, b)| differs(*a, b))
+    {
+        put(&mut p, "size", json!(new));
     }
     match st.kind {
         Kind::Plain => {}
@@ -183,8 +196,8 @@ fn changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
                 let [_, y, z] = cur.unwrap_or([st.length, 0.05, 0.05]);
                 // The record's other axes travel with the new length; one that is not finite
                 // (a hostile record) is not written back.
-                let y = if y.is_finite() { y } else { 0.05 };
-                let z = if z.is_finite() { z } else { 0.05 };
+                let y = if writable(y) { y } else { 0.05 };
+                let z = if writable(z) { z } else { 0.05 };
                 h["size"] = json!([st.length, y, z]);
             }
             if h.as_object().is_some_and(|o| !o.is_empty()) {
@@ -437,6 +450,29 @@ mod tests {
         st.kelvin = f64::INFINITY;
         st.cone = f64::NEG_INFINITY;
         assert_eq!(changes(&lamp, &st), None, "a non-finite light setting is not written");
+    }
+
+    /// A number beyond the range a setting holds is never written, however finite it is, and one
+    /// inside the range still is.
+    #[test]
+    fn changes_rejects_a_huge_value_beyond_the_range() {
+        let item = hardware_rec([1.0, 0.05, 0.05]);
+        let mut st = EditState::new(&item);
+        st.length = f64::MAX;
+        st.size = Some([f64::MAX, 0.05, 0.05]);
+        assert_eq!(changes(&item, &st), None, "a huge length and size are not written");
+        // The largest value in range is a change; the next one up is not.
+        let mut st = EditState::new(&item);
+        st.length = MAX_SETTING;
+        assert_eq!(changes(&item, &st), Some(json!({"item": "hardware:sw", "hardware": {"size": [MAX_SETTING, 0.05, 0.05]}})));
+        let mut st = EditState::new(&item);
+        st.length = MAX_SETTING * 2.0;
+        assert_eq!(changes(&item, &st), None, "one step past the range is not written");
+        // A hostile axis of a size keeps the rest of the size out too.
+        let mut st = EditState::new(&item);
+        st.length = 2.0;
+        st.size = Some([2.0, f64::MAX, 0.05]);
+        assert_eq!(changes(&item, &st), None, "a huge axis is not written");
     }
 
     #[test]
