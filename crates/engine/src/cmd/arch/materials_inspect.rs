@@ -7,7 +7,9 @@ fn hex(c: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
-fn row(id: &str, m: &MaterialSpec) -> Value {
+/// A material spec as command replies spell it: every colour `#rrggbb`, the grout as
+/// `{width, colour}`. Storage (user catalog files, the drawing) keeps the serde form.
+pub(crate) fn spec_json(m: &MaterialSpec) -> Value {
     let pattern = m.pattern.as_ref().map(|p| {
         json!({
             "shape": p.shape.key(),
@@ -18,8 +20,6 @@ fn row(id: &str, m: &MaterialSpec) -> Value {
         })
     });
     json!({
-        "id": id,
-        "name": m.name,
         "class": m.class,
         "colour": hex(m.colour),
         "texture": m.texture,
@@ -29,6 +29,13 @@ fn row(id: &str, m: &MaterialSpec) -> Value {
         "transparency": m.transparency,
         "pattern": pattern,
     })
+}
+
+fn row(id: &str, m: &MaterialSpec) -> Value {
+    let mut out = spec_json(m);
+    out["id"] = json!(id);
+    out["name"] = json!(m.name);
+    out
 }
 
 /// Add `materials` (every spec in the drawing, in id order) when the parameters ask for it.

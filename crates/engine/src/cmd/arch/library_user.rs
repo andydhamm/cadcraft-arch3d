@@ -200,8 +200,36 @@ fn colour_to_record(colour: &Value) -> std::result::Result<Value, String> {
     }
 }
 
+/// A request's `pattern` may use the reply spelling (`#rrggbb` colours, `grout: {width, colour}`)
+/// or the record's (`[r, g, b]`, `groutWidth`, `groutColour`); it is rewritten into the latter.
+fn pattern_to_record(pattern: &mut Value) -> std::result::Result<(), String> {
+    let Some(map) = pattern.as_object_mut() else { return Ok(()) };
+    if let Some(grout) = map.remove("grout").filter(|g| !g.is_null()) {
+        let Some(grout) = grout.as_object() else {
+            return Err("`pattern.grout` must be {width, colour}".to_string());
+        };
+        for (key, value) in grout {
+            let record_key = match key.as_str() {
+                "width" => "groutWidth",
+                "colour" => "groutColour",
+                _ => return Err(format!("`pattern.grout.{key}` is not a grout key")),
+            };
+            map.insert(record_key.to_string(), value.clone());
+        }
+    }
+    if let Some(Value::Array(colours)) = map.get_mut("colours") {
+        for colour in colours {
+            *colour = colour_to_record(colour)?;
+        }
+    }
+    if let Some(colour) = map.get_mut("groutColour").filter(|c| !c.is_null()) {
+        *colour = colour_to_record(colour)?;
+    }
+    Ok(())
+}
+
 fn material_checks(v: &Value) -> Option<String> {
-    for (key, lo, hi, integer) in [("roughness", 0.0, 1.0, false), ("metalness", 0.0, 1.0, false), ("transparency", 0.0, 1.0, false)] {
+    for (key, lo, hi, integer) in [("roughness", 0.0, 1.0, false), ("metalness", 0.0, 1.0, false), ("transparency", 0.0, 0.95, false)] {
         if let Err(e) = number_in(v, key, lo, hi, integer) {
             return Some(e);
         }
@@ -622,18 +650,22 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
         if word(&record_value) != "material" {
             return Err(bad(EDIT, "`material` settings are only editable on a copy whose source is a material"));
         }
-        // The request's colour may be #rrggbb; the record stores [r, g, b].
+        // The request's colours may be #rrggbb; the record stores [r, g, b].
         let mut patch = patch.clone();
         if let Some(colour) = patch.as_object_mut().and_then(|o| o.get_mut("colour")) {
             if !colour.is_null() {
                 *colour = colour_to_record(colour).map_err(|e| bad(EDIT, e))?;
             }
         }
+        if let Some(pattern) = patch.as_object_mut().and_then(|o| o.get_mut("pattern")) {
+            pattern_to_record(pattern).map_err(|e| bad(EDIT, e))?;
+        }
         let merged = merge_settings(record_value.get("material"), &patch, MATERIAL_KEYS).map_err(|e| bad(EDIT, e))?;
         if let Some(e) = material_checks(&merged) {
             return Err(bad(EDIT, e));
         }
         record_value["material"] = merged.clone();
+        // The reply's value is respelled from the parsed record below.
         changed.push(("material".to_string(), merged));
     }
     if let Some(patch) = field(Some(m), "device") {
@@ -678,7 +710,10 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     s.library.reload();
     let mut reply = json!({ "item": file.record.id, "name": file.record.name, "keywords": file.record.keywords, "notes": file.record.notes });
     for (key, value) in changed {
-        reply[key] = value;
+        reply[key.as_str()] = match key.as_str() {
+            "material" => file.record.material.as_ref().map_or(Value::Null, super::materials_inspect::spec_json),
+            _ => value,
+        };
     }
     Ok(reply)
 }
@@ -927,6 +962,29 @@ mod tests {
         assert!(s.execute("library.edit", &json!({"item": m, "material": {"nonsense": 1}})).is_err());
         assert_eq!(copy_json(&s, &m), m_before, "a refusal changes nothing");
         assert_eq!(copy_json(&s, &id), before, "a refusal changes nothing");
+    }
+
+    #[test]
+    fn edit_material_colour_reads_back_hex() {
+        let dir = TempDir::new("library-edit-hex");
+        let mut s = session(&dir);
+        let item =
+            s.execute("material.new", &json!({"name": "Sea glass", "class": "glass", "colour": "#3fa7a0", "transparency": 0.6})).unwrap()["item"]
+                .as_str()
+                .unwrap()
+                .to_string();
+        let r = s.execute("library.edit", &json!({"item": item, "material": {"roughness": 0.5, "colour": "#336699"}})).unwrap();
+        assert_eq!(r["material"]["colour"], json!("#336699"), "{r}");
+        let m = s.execute("library.item", &json!({"id": item})).unwrap()["item"]["material"].clone();
+        assert_eq!((&m["colour"], &m["roughness"], &m["transparency"]), (&json!("#336699"), &json!(0.5), &json!(0.6)), "{m}");
+        assert_eq!(copy_json(&s, &item)["material"]["colour"], json!([51, 102, 153]));
+        assert!(s.execute("library.edit", &json!({"item": item, "material": {"transparency": 0.99}})).is_err());
+        // A pattern is taken in the spelling the replies use.
+        let pattern = json!({"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colours": ["#336699", [1, 2, 3]],
+            "grout": {"width": 0.01, "colour": "#cccccc"}});
+        let r = s.execute("library.edit", &json!({"item": item, "material": {"pattern": pattern}})).unwrap();
+        assert_eq!(r["material"]["pattern"]["colours"], json!(["#336699", "#010203"]), "{r}");
+        assert_eq!(r["material"]["pattern"]["grout"], json!({"width": 0.01, "colour": "#cccccc"}), "{r}");
     }
 
     #[test]

@@ -32,10 +32,6 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-fn hex(c: [u8; 3]) -> String {
-    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
-}
-
 fn parse_hex(key: &str, v: &Value) -> Result<[u8; 3]> {
     let s = v.as_str().ok_or_else(|| bad(CMD, format!("`{key}` must be a #rrggbb string")))?;
     let rest = s.strip_prefix('#').filter(|r| r.len() == 6 && r.is_ascii()).ok_or_else(|| bad(CMD, format!("`{key}` must be #rrggbb")))?;
@@ -206,7 +202,7 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(CMD, e));
     }
     s.library.reload();
-    Ok(json!({ "item": id, "material": reply(&spec) }))
+    Ok(json!({ "item": id, "material": super::materials_inspect::spec_json(&spec) }))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -224,20 +220,6 @@ fn remove_texture(dir: &std::path::Path, file: Option<&str>) {
     if let Some(file) = file {
         let _ = std::fs::remove_file(dir.join("user").join(file));
     }
-}
-
-fn reply(spec: &MaterialSpec) -> Value {
-    let pattern = spec.pattern.as_ref().map(|p| {
-        json!({
-            "shape": p.shape.key(), "layout": p.layout.key(), "tile": p.tile,
-            "colours": p.colours.iter().map(|c| hex(*c)).collect::<Vec<_>>(),
-            "grout": { "width": p.grout_width, "colour": hex(p.grout_colour) },
-        })
-    });
-    json!({
-        "class": spec.class, "colour": hex(spec.colour), "texture": spec.texture, "size": spec.size,
-        "roughness": spec.roughness, "metalness": spec.metalness, "transparency": spec.transparency, "pattern": pattern,
-    })
 }
 
 #[cfg(test)]
