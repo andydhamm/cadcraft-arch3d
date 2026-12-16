@@ -33,9 +33,17 @@ fn push_cylinder(m: &mut Mesh, center: Vec3, height: f64, radius: f64, segments:
 /// Mesh for a mechanical or electrical fixture. Returns `None` for kinds not implemented here.
 pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
     let _ = model;
-    // Fixture does not have a direct material field in this context, or it's handled elsewhere.
-    // Using default material string.
-    let material = "default";
+    let material = match f.kind {
+        FixtureKind::WaterHeater => "fixture-water-heater",
+        FixtureKind::WaterHeaterTankless => "fixture-water-heater-tankless",
+        FixtureKind::Furnace => "fixture-furnace",
+        FixtureKind::AirHandler => "fixture-air-handler",
+        FixtureKind::HeatPump => "fixture-heat-pump",
+        FixtureKind::WaterSoftener => "fixture-water-softener",
+        FixtureKind::SumpPump => "fixture-sump-pump",
+        FixtureKind::ElectricalPanel => "fixture-electrical-panel",
+        _ => return None,
+    };
     let mut m = Mesh::new(material, f.id);
 
     let w = f.width;

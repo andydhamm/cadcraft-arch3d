@@ -758,7 +758,7 @@ Every phase from 0 to 28 is now checkpointed. Phase 29, every picture shows its 
 - **Phase 27:** the plan and checks were the operator's (3982f4411; Fable at its weekly limit, the lead's limit parsing fixed in swarm 9f9aa047a). Operator commits: the six phase-26 guide tests folded into `tests/it` (4e7506107; the integrator counts a moved test as moved since swarm bbeb0811d, and an empty branch no longer finishes its segment since 7af30ffbe); three Drafting tests moved by the docked strip (b16d0a9ce); the moonlit ambient floor dropped from `p27-lit-from-inside` (e4a1a4738); the fixture sections of checks phase-26/07 and phase-27/04, 05 (9cadd0024).
 - **Phase 28:** the plan and checks were the lead's (12-11 16:45, on the API credit). Operator work: check 04's own canvasRect bug and engine::arch_drag::handles (the active camera's handles with nothing selected, every kind resolved from a selection, a rotate handle named by its object; 320a1f7f6); `tests/it.rs` removed from p28-guide-14-furniture's branch (a second test target named `it`; a seat cannot delete files); swarm 4c2c5c0e5 (a failed test's panic comes first in the gate's feedback).
 
-## Planning lessons kept from the phase-18, phase-19, phase-22, phase-23, phase-24, phase-25, phase-26, phase-27 and phase-28 plans
+## Planning lessons kept from the phase-18, phase-19, phase-22, phase-23, phase-24, phase-25, phase-26, phase-27, phase-28 and phase-29 plans
 
 - **Phase 18** (20 packages as 35 segments, checks at d739bd4b1; the plan's text is this file at 709eb1250): open decisions were taken in the plan, not left to workers (the template is code; lengths are measured along wall faces; fillers never resize; moldings on solid faces only), and none was reopened. The fix rounds were features reported before they were meshed, and a demo script that did not replay. The checkpoint was then left pending for four weeks: write it when the checks pass.
 - **Phase 19** (19 packages in five waves, checks at 7de67d3fa; the plan's text is in this file's history): the last wave's UI package had no acceptance check and its own tests were its only judge (decision 67); it was redone as three narrow segments, each naming the pane function its tests call. The demo was planned on a small house against decision 48 and reached the showcase only two segments later (decisions 52, 68).
@@ -769,6 +769,7 @@ Every phase from 0 to 28 is now checkpointed. Phase 29, every picture shows its 
 - **Phase 26** (16 segments, checks at 21fef1350; the plan's text is this file at ae01f97f5): a survey of the code before planning reduced 13 typed choices to one cause and two tool faults. The interface chain in one file ran in order and the rule went on last, so no merge broke the guide test. What the plan missed: a required `see` on an object with no mesh (decisions 116, 117), and four check set-ups that were not legal uses of commands that already existed (decision 118). Both are the same omission: the lead did not run, on the tree as it stood, the parts of the gate and the checks that could already run. And the phase's own measure passed while 25 pictures were wrong: a rule enforced only where a section opts in is not a rule.
 - **Phase 27** (18 segments, checks at 3982f4411; planned by the operator while the lead's model was at its weekly limit): the staging held (additive driver features, then the sections, then the refusals last). What cost merges was content written before the rules it had to meet: a check's fixture sections must follow every guide rule, old and new, and a check that cannot run at plan time is re-run with the last segment's branch merged before that segment reaches the integrator. A plan never gives a worker a file move or rename (a seat cannot run `git mv`; the fold was an operator commit).
 - **Phase 28** (15 segments): the split held (rules, core, one file per kind, the UI, then the sections), but the joint between the core and the kind files was nobody's tested deliverable: each kind tested its own handles directly, and the acceptance checks were the first place the pieces met, after every segment they needed had merged. A plan that splits one function across a core and per-kind segments gives the dispatch an end-to-end test per kind. Every guide segment adds a mod line at the same spot in `tests/it/main.rs`; the catch-up merges dropped it.
+- **Phase 29** (34 segments, three fix cycles; planned by Fable from Qwen4's draft): every product fault the checks found after the plan's segments merged sat in the step right after the one the last fix unblocked (check 05: plan, then 3D colour, then the railing refusal), so each fix cycle was one small segment that the operator reproduced on the integration head first. A check that fails on its own set-up is revised in the fix cycle, never handed to a worker; a renderer-side fallback (a default colour, a swallowed error) passes every pick and visibility test and is caught only by a check that reads the picture or the history.
 
 ## Phase 27 plan
 
@@ -861,7 +862,7 @@ Every phase from 0 to 28 is now checkpointed. Phase 29, every picture shows its 
 
 ## Phase 29 plan
 
-## Phase 29: every picture shows its subject
+## Phase 29: every picture shows its subject (done 12-15)
 
 NOT RUN: this plan was made by reading the code; nothing was built. The checks have not been run against HEAD by the planner. Mechanisms marked (suspected) below are read from the code and must be confirmed by the segment's own test.
 
@@ -889,6 +890,21 @@ Camera height drag: target z follows within 0.06 m. Shading: south and west wall
 - The legibility targets of the re-shot sections (dimension text at least 10 px, schedule inside the plan, views filling the sheet picture) are instructions to the section authors and the operator's review, not machine rules.
 - The Library-filter leftover of section 28 is fixed in the section; there is no general rule for panel state other than the command line.
 - The guide test now renders every section; its wall time on lavapipe should be measured and recorded here after the phase.
+
+### Outcome
+
+- Done 12-15: 13/13 phase-29 checks at the checkpoint on 6191c0489; 39 segments merged (the plan's 34 and five from fix cycles), with
+  three upstream syncs. Every guide section was re-shot under decision 144's picture rules and replays clean.
+- Fix cycle 1 (operator): checks 06, 07 and 11 failed on their own steps (a hard-coded step index inside house(), a see
+  read one step late, a sample named into the drag rule's prefixes) and were revised; three segments made flat ground
+  draw no contours, let the plan pick and see a backsplash, and made a shot's panel rects [x, y, w, h].
+- Fix cycle 2 (operator): render3d drew an unpainted backsplash in its unknown-material grey, two levels off the lit
+  wall. `material_albedo` now answers `paint::default_colour("backsplash")`, so the 3D view and arch3d's default
+  cannot drift (one source of truth for default colours).
+- Fix cycle 3 (operator): `RailingM::close_run` turned the engine's refusal into "keep prompting", so the Railing tool
+  refused a second railing in silence. It now returns the error and the session echoes the sentence.
+- Still open: the guide test's wall time on lavapipe was not measured; the Railing tool prints "[Close]:" twice in
+  its prompt.
 
 ## Phase 30 plan
 
