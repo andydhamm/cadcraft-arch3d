@@ -556,11 +556,11 @@ mod tests {
         let w = 0.2;
         let p = TilePattern { shape: TileShape::Hexagon, tile: [w, w * 0.8], colours: vec![LIGHT], grout_width: 0.004, ..TilePattern::default() };
         let apothem = 3.0f64.sqrt() * 0.25 * w;
-        let centre = sample(&p, 0.0, 0.0);
+        let centre = sample(&p, 0.0, 0.0).map(|h| h.dist);
         assert!(centre.is_some(), "a hexagon covers the plane");
-        assert!((centre.unwrap().dist - apothem).abs() < 1e-12, "centre distance {}", centre.unwrap().dist);
-        let edge = sample(&p, 0.0, apothem);
+        assert!((centre.unwrap_or(f64::NAN) - apothem).abs() < 1e-12, "centre distance {}", centre.unwrap_or(f64::NAN));
+        let edge = sample(&p, 0.0, apothem).map(|h| h.dist);
         assert!(edge.is_some(), "the hexagon covers its own edge");
-        assert!(edge.unwrap().dist.abs() < 1e-12, "the hexagon's edge is where the joint starts");
+        assert!(edge.unwrap_or(f64::NAN).abs() < 1e-12, "the hexagon's edge is where the joint starts");
     }
 }
