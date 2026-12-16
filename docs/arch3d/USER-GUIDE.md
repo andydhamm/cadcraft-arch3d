@@ -1190,8 +1190,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 `door {"hardware": ...}` fits a hinged door with a set: either `{"handle": knob|lever|handleset|none, "function":
 passage|privacy|entry|dummy, "deadbolt", "hinges": 2 to 5, "finish": satin-nickel|chrome|brass|bronze|black}` or a
-door-set item id. The sets are `hardware:door-knob-passage`, `-knob-privacy`, `-lever-passage`, `-lever-privacy`,
-`-lever-entry`, `hardware:door-handleset` and `hardware:door-deadbolt`. `opening.edit {"id", "hardware": ...}` changes
+door-set item id. The sets are `hardware:door-passage-knob`, `-privacy-knob`, `-entry-knob`, `-passage-lever`,
+`-privacy-lever`, `-entry-lever`, `hardware:door-entry-handleset` and `hardware:door-deadbolt`. `opening.edit {"id", "hardware": ...}` changes
 or, with `null`, removes it. `schedule {"kind": "door"}` places the table, whose `hardware` column reads handle,
 function, deadbolt and hinges, and doors with different hardware get different rows.
 
@@ -1205,7 +1205,7 @@ round, square and T knobs, concealed and butt hinges, and magnetic and roller la
 cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points": [[0,0],[6,0],[6,4],[0,4],[0,0]], "thickness": 0.2, "height": 2.4, "exterior": true}' \
   --cmd 'door {"wall": "w1", "offset": 2.0, "width": 0.9, "hardware": {"handle": "lever", "function": "entry", "deadbolt": true, "hinges": 3, "finish": "satin-nickel"}}' \
-  --cmd 'door {"wall": "w0", "offset": 3.0, "hardware": "hardware:door-lever-entry"}' \
+  --cmd 'door {"wall": "w0", "offset": 3.0, "hardware": "hardware:door-entry-lever"}' \
   --cmd 'opening.edit {"id": "o1", "hardware": {"handle": "knob", "function": "privacy", "finish": "black"}}' \
   --cmd 'cabinet {"kind": "base", "wall": "w2", "offset": 1.0, "width": 0.6, "pull": "hardware:pull-bar-96", "hinge": "hardware:hinge-concealed", "latch": "hardware:latch-magnetic", "hardwareFinish": "brass"}' \
   --cmd 'schedule {"kind": "door", "at": [8, 0]}'

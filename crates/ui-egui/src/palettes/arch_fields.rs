@@ -180,12 +180,13 @@ fn fixture_kinds() -> Vec<String> {
 
 fn door_set_choices() -> Vec<String> {
     [
-        "hardware:door-knob-passage",
-        "hardware:door-knob-privacy",
-        "hardware:door-lever-passage",
-        "hardware:door-lever-privacy",
-        "hardware:door-lever-entry",
-        "hardware:door-handleset",
+        "hardware:door-passage-knob",
+        "hardware:door-privacy-knob",
+        "hardware:door-entry-knob",
+        "hardware:door-passage-lever",
+        "hardware:door-privacy-lever",
+        "hardware:door-entry-lever",
+        "hardware:door-entry-handleset",
         "hardware:door-deadbolt",
     ]
     .into_iter()
