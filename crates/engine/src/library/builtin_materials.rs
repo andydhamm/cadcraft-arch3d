@@ -35,3 +35,22 @@ pub fn items() -> Vec<ItemRecord> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_material_items_have_correct_properties() {
+        let items = items();
+        assert!(!items.is_empty());
+        for item in &items {
+            assert_eq!(item.kind, ItemKind::Material);
+            assert_eq!(item.category, "Materials");
+            assert!(!item.folder.is_empty());
+            assert_eq!(item.symbol_type, "material");
+            assert!(item.material.is_some());
+            assert_eq!(item.keywords.len(), 2);
+        }
+    }
+}
