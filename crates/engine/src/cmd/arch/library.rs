@@ -811,6 +811,37 @@ mod tests {
     }
 
     #[test]
+    fn installed_package_defaults_survive_reload() {
+        let dir = TempDir::new("library-install-defaults");
+        let user = dir.join("user-dir");
+        let mut s = session(&user);
+        let mut a = entry("pk:a", "a.glb");
+        if let Some(o) = a.as_object_mut() {
+            o.remove("licence");
+            o.remove("source");
+        }
+        let mut b = entry("pk:b", "b.glb");
+        b["licence"] = json!("LAL-1.3");
+        let src = catalog_folder(&dir, "pack", json!([]), &[("a.glb", glb([1.0, 1.0, 0.5])), ("b.glb", glb([0.8, 0.8, 0.5]))]);
+        let catalog = json!({"version": 1, "name": "Pack", "source": "https://example.org/pack", "licence": "CC-BY-4.0", "items": [a, b]});
+        let written = std::fs::write(src.join("catalog.json"), catalog.to_string());
+        assert!(written.is_ok(), "{written:?}");
+
+        let r = run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        assert_eq!(r["items"], json!(2), "{r}");
+        assert_eq!(r["licences"], json!({"CC-BY-4.0": 1, "LAL-1.3": 1}));
+
+        let r = run(&mut s, "library", json!({}));
+        let item = |id: &str| r["items"].as_array().and_then(|a| a.iter().find(|i| i["id"] == json!(id))).cloned().unwrap_or_default();
+        let a = item("pk:a");
+        assert_eq!((&a["licence"], &a["source"], &a["redistributable"]), (&json!("CC-BY-4.0"), &json!("https://example.org/pack"), &json!(true)));
+        assert_eq!(item("pk:b")["licence"], json!("LAL-1.3"));
+        let pack = r["catalogs"].as_array().and_then(|a| a.iter().find(|c| c["name"] == json!("installed:Pack"))).cloned().unwrap_or_default();
+        assert_eq!(pack["items"], json!(2), "{pack}");
+        assert_eq!(pack["licences"], json!({"CC-BY-4.0": 1, "LAL-1.3": 1}));
+    }
+
+    #[test]
     fn install_copies_and_validates_the_normal_map() {
         let dir = TempDir::new("library-install-normal");
         let user = dir.join("user-dir");
