@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-16 20:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 20:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 66 of 71 segments merged · 7 of 12 acceptance checks**
+**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 67 of 71 segments merged · 7 of 12 acceptance checks**
 
-18,295 workspace tests passing at the last merge · 2030 segments merged in all · 0 of 17 seats working
+18,299 workspace tests passing at the last merge · 2031 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -40,15 +40,14 @@ Updated 2026-12-16 20:00 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 7 / 12 | 79.6 h so far · expected done Dec 16 23:41–Dec 17 17:58 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 7 / 12 | 79.9 h so far · expected done Dec 16 22:59–Dec 17 15:34 UTC |
 
 ## Phase 30 segments
 
-66 merged, 5 merging, 1 replaced
+67 merged, 4 merging, 1 replaced
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p30-fix-lamp-copy-light-travels` | A lamp model's copy places a lit lamp; stock lamp models stay dark | merging | claude-sonnet-a |
 | `p30-fix-library-edit-light-kind` | Edit Library Item refuses a light kind other than point or spot | merging | claude-sonnet-a |
 | `p30-fix-copy-size-places-casework` | A resized fixture or cabinet copy places at the stock size: run_place drops the copy's size | merging | claude-sonnet-b |
 | `p30-fix-guide-29-keep-built-in-tile` | Guide section 29 leaves the built-in tile on the floor and paints its own tile pattern on a wall | merging | claude-sonnet-d |
@@ -58,6 +57,7 @@ Updated 2026-12-16 20:00 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 16 20:01 | `p30-fix-lamp-copy-light-travels` | merged | 18,299 pass | claude-sonnet-a |
 | Dec 16 19:39 | `p30-fix-mechanical-meshes-placed` | merged | 18,295 pass | claude-sonnet-d |
 | Dec 16 19:14 | `p30-fix-door-schedule-hardware-column` | merged | 18,292 pass | tturbo-mac |
 | Dec 16 18:51 | `p30-fix-installed-defaults-reload` | merged | 18,289 pass | claude-sonnet-b |
@@ -69,7 +69,6 @@ Updated 2026-12-16 20:00 UTC. This page and the card in the README are regenerat
 | Dec 16 16:33 | `p30-fix-library-add-cabinet-panic` | merged | 18,283 pass | mai-flash |
 | Dec 16 16:33 | `p30-fix-paint-hardware-pull` | merged | 18,283 pass | tturbo-mac |
 | Dec 16 16:33 | `p30-fix-switch-plate-faces` | merged | 18,283 pass | claude-sonnet-a |
-| Dec 16 16:33 | `harden-p30-cmd-material-new` | merged | 18,283 pass | qwen4-ws5 |
 
 ## Seats active in the last hour
 
@@ -89,6 +88,6 @@ Updated 2026-12-16 20:00 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 189 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | gate | 276 |
+| qwen4-ws1 | qwen4 | gate | 277 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1642 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 1073 |
