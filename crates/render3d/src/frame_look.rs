@@ -1091,6 +1091,36 @@ mod tests {
         assert_eq!(p.sun_intensity, 0.25, "the draw lights with the moon");
     }
 
+    /// The operator's first correction, pinned: `exposure_look` adds no ambient floor of its own on
+    /// a moonlit night (phase-19 check 03_sky meters one at exposure 22.6 and counts its stars).
+    /// The stand-in night ambient belongs to a frame with no sky, and never to a moonlit one.
+    #[test]
+    fn a_moonlit_frame_adds_no_ambient_floor() {
+        let scene = plane();
+        let camera = down_at([0.0, 0.0, 0.0]);
+        let mut look = cadcraft_doc::arch::Look::default();
+        look.sky.on = true;
+        let moonlit = Lighting { sun: None, moon: Some(([0.0, 0.0, 1.0], 0.25)), meter_night: true, look, ..Lighting::default() };
+        let mut meter = Meter::default();
+        let f = frame_look(&scene, &camera, (64, 48), &moonlit, false, &mut meter);
+        assert_eq!(f.ambient_lux, 0.0, "a moonlit night keeps the meter, never a floor");
+        assert!(f.exposure.is_finite() && f.exposure > 0.0, "{}", f.exposure);
+        // The same frame with the sky off is the old display ambient, unchanged.
+        let mut skyless = cadcraft_doc::arch::Look::default();
+        skyless.sky.on = false;
+        let want = crate::lights::NIGHT_AMBIENT * std::f32::consts::PI / crate::lights::DEFAULT_EXPOSURE;
+        let g = frame_look(
+            &scene,
+            &camera,
+            (64, 48),
+            &Lighting { sun: None, meter_night: false, look: skyless, ..Lighting::default() },
+            false,
+            &mut meter,
+        );
+        assert!(g.ambient_lux > 0.0);
+        assert!((g.ambient_lux - want).abs() < want * 1.0e-3, "{} vs {want}", g.ambient_lux);
+    }
+
     /// A moonlit frame's draw lights with the moon's lux alone: the look's sun intensity never
     /// reaches the draw, and the ambient the frame writes stays finite.
     #[test]
