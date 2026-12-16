@@ -7,7 +7,7 @@ use crate::cmd::CommandSpec;
 use crate::cmd::table::make_table;
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use cadcraft_doc::arch::{
-    ArchId, LAYER_SCHEDULE, LINK_SCHEDULE, MAX_SCHEDULE_ROWS, MAX_SCHEDULES, Schedule, ScheduleKind, link_tags, read_link, set_link,
+    ArchId, ArchModel, LAYER_SCHEDULE, LINK_SCHEDULE, MAX_SCHEDULE_ROWS, MAX_SCHEDULES, Schedule, ScheduleKind, link_tags, read_link, set_link,
 };
 use cadcraft_doc::{Drawing, EntityKind, Handle, Space, Table, TableStyle};
 use cadcraft_geom::Vec2;
@@ -19,7 +19,7 @@ pub fn run_schedule(s: &mut Session, params: &Value) -> Result<Value> {
     let kind_str = params.get("kind").and_then(Value::as_str).ok_or_else(|| EngineError::Other("kind is required".into()))?;
     let kind = ScheduleKind::from_key(kind_str).ok_or_else(|| EngineError::Other(format!("unknown kind: {kind_str}")))?;
 
-    let columns = parse_columns(params.get("columns"), kind)?;
+    let columns = parse_columns(params.get("columns"), kind, &s.doc()?.arch)?;
     let name = params.get("name").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| default_name(kind));
     if name.is_empty() || name.len() > 256 {
         return Err(EngineError::Other("name is empty or too long".into()));
@@ -91,7 +91,7 @@ pub fn run_schedule_edit(s: &mut Session, params: &Value) -> Result<Value> {
     let mut changed = false;
 
     if let Some(v) = params.get("columns") {
-        let cols = parse_columns(Some(v), schedule.kind)?;
+        let cols = parse_columns(Some(v), schedule.kind, &doc.arch)?;
         if cols != schedule.columns {
             schedule.columns = cols;
             changed = true;
@@ -369,7 +369,7 @@ fn table_differs(current: &Table, expected: &Table) -> bool {
     false
 }
 
-fn parse_columns(v: Option<&Value>, kind: ScheduleKind) -> Result<Vec<String>> {
+fn parse_columns(v: Option<&Value>, kind: ScheduleKind, model: &ArchModel) -> Result<Vec<String>> {
     if let Some(v) = v {
         let arr = v.as_array().ok_or_else(|| EngineError::Other("columns must be a list".into()))?;
         if arr.is_empty() {
@@ -388,7 +388,7 @@ fn parse_columns(v: Option<&Value>, kind: ScheduleKind) -> Result<Vec<String>> {
         }
         Ok(cols)
     } else {
-        Ok(cadcraft_arch::schedule::default_columns(kind).iter().map(|s| s.to_string()).collect())
+        Ok(cadcraft_arch::schedule::default_columns_for(model, kind))
     }
 }
 
@@ -1027,6 +1027,48 @@ mod tests {
         let schedule = doc.arch.schedules.iter().find(|s| s.id.0 == id_num).unwrap();
         assert_eq!(schedule.at[0], 0.0);
         assert_eq!(schedule.at[1], 0.0);
+    }
+
+    #[test]
+    #[test]
+    fn schedule_tool_door_schedule_lists_hardware_when_a_door_has_some() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[10,0],[10,10],[0,10],[0,0]]})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 5.0, "hardware": {"function": "entry"}})).unwrap();
+
+        s.start("schedule").unwrap();
+        s.input(Input::Point(Vec2::new(20.0, 9.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let schedules_len = s.doc().unwrap().arch.schedules.len();
+        assert_eq!(schedules_len, 1);
+        assert!(s.doc().unwrap().arch.schedules[0].columns.contains(&"hardware".to_string()));
+
+        // The row's last cell contains the hardware text.
+        let schedule = s.doc().unwrap().arch.schedules[0].clone();
+        let rows = cadcraft_arch::schedule::rows(&s.doc().unwrap().arch, &schedule);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].cells.last().unwrap().contains("entry"));
+
+        // A door without hardware does not get the column.
+        let mut s2 = Session::new();
+        s2.execute("wall", &json!({"points": [[0,0],[10,0],[10,10],[0,10],[0,0]]})).unwrap();
+        s2.execute("door", &json!({"wall": "w0", "offset": 5.0})).unwrap();
+        s2.start("schedule").unwrap();
+        s2.input(Input::Point(Vec2::new(20.0, 9.0))).unwrap();
+        s2.input(Input::Enter).unwrap();
+        let schedules2 = &s2.doc().unwrap().arch.schedules;
+        assert_eq!(
+            schedules2[0].columns,
+            cadcraft_arch::schedule::default_columns(ScheduleKind::Door).iter().map(|s| s.to_string()).collect::<Vec<_>>()
+        );
+
+        // Explicit columns are untouched.
+        let mut s3 = Session::new();
+        s3.execute("wall", &json!({"points": [[0,0],[10,0],[10,10],[0,10],[0,0]]})).unwrap();
+        s3.execute("door", &json!({"wall": "w0", "offset": 5.0, "hardware": {"function": "entry"}})).unwrap();
+        let res = s3.execute("schedule", &json!({"kind": "door", "columns": ["number", "width"]})).unwrap();
+        assert_eq!(res["columns"], json!(["number", "width"]));
     }
 
     #[test]

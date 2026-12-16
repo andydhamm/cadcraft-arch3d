@@ -7,7 +7,7 @@ use super::catalog::builtin;
 
 /// The built-in hardware records: the eleven cabinet items (kind Hardware, category Cabinet
 /// parts; pulls and knobs carry symbol type `pull` so everywhere that offers pulls offers them)
-/// and the seven door sets (category Doors and windows, folder `Door hardware`).
+/// and the eight door sets (category Doors and windows, folder `Door hardware`).
 pub fn items() -> Vec<ItemRecord> {
     let mut v = Vec::new();
     for (id, name, folder, size) in ITEMS {
@@ -57,7 +57,7 @@ mod tests {
     #[test]
     fn pull_items_are_offered_for_a_cabinet_pull() {
         let all = items();
-        assert_eq!(all.len(), 18);
+        assert_eq!(all.len(), 19);
         let q = query_for("cabinet/cb0/pull").expect("a pull query");
         let offered: Vec<&str> = all.iter().filter(|r| matches(r, &q)).map(|r| r.id.as_str()).collect();
         // Bar and cup pulls and all three knobs are offered; hinges, latches and door sets are not.
@@ -72,7 +72,7 @@ mod tests {
             assert_eq!(h.size, r.size);
             assert_eq!(r.kind, ItemKind::Hardware);
         }
-        let door = all.iter().find(|r| r.id == "hardware:door-handleset").expect("handleset");
+        let door = all.iter().find(|r| r.id == "hardware:door-entry-handleset").expect("handleset");
         assert_eq!((door.category.as_str(), door.folder.as_str()), ("Doors and windows", "Door hardware"));
     }
 }

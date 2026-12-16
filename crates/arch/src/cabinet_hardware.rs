@@ -23,20 +23,21 @@ pub const ITEMS: [(&str, &str, &str, [f64; 3]); 11] = [
 ];
 
 /// The door hardware sets: id and name.
-pub const DOOR_SETS: [(&str, &str); 7] = [
-    ("hardware:door-knob-passage", "Passage knob set"),
-    ("hardware:door-knob-privacy", "Privacy knob set"),
-    ("hardware:door-lever-passage", "Passage lever set"),
-    ("hardware:door-lever-privacy", "Privacy lever set"),
-    ("hardware:door-lever-entry", "Entry lever set"),
-    ("hardware:door-handleset", "Handleset"),
+pub const DOOR_SETS: [(&str, &str); 8] = [
+    ("hardware:door-passage-knob", "Passage knob set"),
+    ("hardware:door-privacy-knob", "Privacy knob set"),
+    ("hardware:door-entry-knob", "Entry knob set"),
+    ("hardware:door-passage-lever", "Passage lever set"),
+    ("hardware:door-privacy-lever", "Privacy lever set"),
+    ("hardware:door-entry-lever", "Entry lever set"),
+    ("hardware:door-entry-handleset", "Handleset"),
     ("hardware:door-deadbolt", "Deadbolt"),
 ];
 
 /// The default size of a door set's mesh (width x depth x height), `None` for an unknown id.
 pub fn door_set_size(id: &str) -> Option<[f64; 3]> {
     DOOR_SETS.iter().find(|(i, _)| *i == id)?;
-    Some(if id == "hardware:door-handleset" { [0.08, 0.07, 0.26] } else { [0.14, 0.07, 0.07] })
+    Some(if id == "hardware:door-entry-handleset" { [0.08, 0.07, 0.26] } else { [0.14, 0.07, 0.07] })
 }
 
 /// Sides of every cylinder.
@@ -192,17 +193,17 @@ fn door_shape(id: &str, [w, d, h]: [f64; 3]) -> Option<Builder> {
     let (y0, y1) = (-d / 2.0, d / 2.0);
     let rose = (w.min(h) / 2.0).min(0.03);
     match id {
-        "hardware:door-knob-passage" | "hardware:door-knob-privacy" => {
+        "hardware:door-passage-knob" | "hardware:door-privacy-knob" | "hardware:door-entry-knob" => {
             b.cylinder(1, [0.0, 0.0, h / 2.0], rose, y1 - 0.01_f64.min(d / 3.0), y1);
             b.cylinder(1, [0.0, 0.0, h / 2.0], rose * 0.3, y0 / 2.0, y1);
             b.cylinder(1, [0.0, 0.0, h / 2.0], rose * 0.8, y0, y0 / 2.0);
         }
-        "hardware:door-lever-passage" | "hardware:door-lever-privacy" | "hardware:door-lever-entry" => {
+        "hardware:door-passage-lever" | "hardware:door-privacy-lever" | "hardware:door-entry-lever" => {
             b.cylinder(1, [0.0, 0.0, h / 2.0], rose, y1 - 0.01_f64.min(d / 3.0), y1);
             b.cylinder(1, [0.0, 0.0, h / 2.0], rose * 0.3, y0 / 2.0, y1);
             b.boxed([-rose * 0.3, y0, h / 2.0 - rose * 0.2], [w / 2.0, y0 / 2.0, h / 2.0 + rose * 0.2]);
         }
-        "hardware:door-handleset" => {
+        "hardware:door-entry-handleset" => {
             b.boxed([-w / 2.0, y1 - 0.01_f64.min(d / 3.0), 0.0], [w / 2.0, y1, h]);
             b.boxed([-w * 0.12, y0, h * 0.25], [w * 0.12, y1, h * 0.8]);
             b.cylinder(1, [0.0, 0.0, h * 0.12], w * 0.18, y1 - 0.02_f64.min(d / 2.0), y1);
@@ -267,12 +268,12 @@ mod tests {
     #[test]
     fn eleven_cabinet_hardware_items_and_seven_door_sets_are_listed() {
         assert_eq!(ITEMS.len(), 11);
-        assert_eq!(DOOR_SETS.len(), 7);
+        assert_eq!(DOOR_SETS.len(), 8);
         let mut ids: Vec<&str> = ITEMS.iter().map(|i| i.0).chain(DOOR_SETS.iter().map(|d| d.0)).collect();
         assert!(ids.iter().all(|id| id.starts_with("hardware:")));
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), 18, "ids are unique");
+        assert_eq!(ids.len(), 19, "ids are unique");
         // Every listed item and door set has a mesh in the satin nickel finish.
         for (id, _, _, size) in ITEMS {
             let m = mesh(id, "satin-nickel", None).expect(id);
@@ -286,6 +287,34 @@ mod tests {
             assert!(!m.parts[0].indices.is_empty(), "{id}");
         }
         assert!(door_set_mesh("hardware:door-nothing", "chrome").is_none());
+    }
+
+    #[test]
+    fn door_set_ids_follow_the_contract() {
+        use cadcraft_doc::arch::{DoorFunction, DoorHandle};
+
+        let ids: Vec<&str> = DOOR_SETS.iter().map(|d| d.0).collect();
+        assert_eq!(
+            ids,
+            [
+                "hardware:door-passage-knob",
+                "hardware:door-privacy-knob",
+                "hardware:door-entry-knob",
+                "hardware:door-passage-lever",
+                "hardware:door-privacy-lever",
+                "hardware:door-entry-lever",
+                "hardware:door-entry-handleset",
+                "hardware:door-deadbolt",
+            ]
+        );
+        // Every set but the deadbolt reads `door-<function>-<handle>`, matching its name.
+        for (id, name) in DOOR_SETS.iter().filter(|d| d.0 != "hardware:door-deadbolt") {
+            let words = id.strip_prefix("hardware:door-").and_then(|w| w.split_once('-'));
+            let (function, handle) = words.expect(id);
+            assert_eq!(DoorFunction::parse(function).map(|f| f.key()), Some(function), "{id}");
+            assert_eq!(DoorHandle::parse(handle).map(|h| h.key()), Some(handle), "{id}");
+            assert!(name.to_lowercase().contains(handle), "{id}: {name}");
+        }
     }
 
     #[test]

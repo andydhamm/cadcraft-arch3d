@@ -76,8 +76,13 @@ fn text<'a>(cmd: &str, m: Option<&'a Map<String, Value>>, key: &str) -> Result<&
     }
 }
 
+/// A record as the replies spell it: its serde form, with a material's colours `#rrggbb`.
 fn record_json(r: &ItemRecord) -> Value {
-    serde_json::to_value(r).unwrap_or_default()
+    let mut v = serde_json::to_value(r).unwrap_or_default();
+    if let Some(spec) = &r.material {
+        v["material"] = super::materials_inspect::spec_json(spec);
+    }
+    v
 }
 
 /// What `library` replies for query `q`: all nine categories (their counts and icon items over
@@ -372,6 +377,22 @@ mod tests {
     }
 
     #[test]
+    fn library_material_records_spell_colours_hex() {
+        let dir = TempDir::new("library-material-hex");
+        let mut s = session(&dir);
+        let r = run(&mut s, "library", json!({}));
+        let materials: Vec<&Value> = r["items"].as_array().into_iter().flatten().filter(|i| i["kind"] == json!("material")).collect();
+        assert!(!materials.is_empty());
+        for i in materials {
+            assert!(i["material"]["colour"].as_str().is_some_and(|c| c.len() == 7 && c.starts_with('#')), "{i}");
+        }
+        let m = run(&mut s, "library.item", json!({"id": "material:tile-checker"}))["item"]["material"].clone();
+        assert_eq!(m["colour"], json!("#ffffff"), "{m}");
+        assert_eq!(m["pattern"]["colours"], json!(["#ffffff", "#dcdcdc"]), "{m}");
+        assert_eq!(m["pattern"]["grout"]["width"], json!(0.0), "{m}");
+    }
+
+    #[test]
     fn library_place_still_places_a_chair() {
         crate::library::testing::install_io();
         let mut s = Session::new();
@@ -440,7 +461,7 @@ mod tests {
         assert_eq!(ids(&r), ["sofa-chaise", "sofa-futon"]);
         assert_eq!(r["folders"], json!([{"name": "Sofas", "items": 2}]));
         let r = run(&mut s, "library", json!({"chips": [{"kind": "category", "value": "Doors and windows"}]}));
-        assert_eq!(r["folders"], json!([{"name": "Door hardware", "items": 7}, {"name": "Doors", "items": 5}, {"name": "Windows", "items": 10}]));
+        assert_eq!(r["folders"], json!([{"name": "Door hardware", "items": 8}, {"name": "Doors", "items": 5}, {"name": "Windows", "items": 10}]));
         // Results sorted by category order, folder, name, id.
         let r = run(&mut s, "library", json!({"chips": [{"kind": "style", "value": "shaker"}]}));
         assert_eq!(ids(&r), ["frontstyle:door-shaker", "frontstyle:drawer-shaker"]);
@@ -787,6 +808,37 @@ mod tests {
         let _ = std::fs::create_dir_all(&v2);
         let _ = std::fs::write(v2.join("catalog.json"), r#"{"version": 2, "items": []}"#);
         assert!(s.execute("library.install", &json!({"from": v2.to_string_lossy()})).is_err(), "version 2");
+    }
+
+    #[test]
+    fn installed_package_defaults_survive_reload() {
+        let dir = TempDir::new("library-install-defaults");
+        let user = dir.join("user-dir");
+        let mut s = session(&user);
+        let mut a = entry("pk:a", "a.glb");
+        if let Some(o) = a.as_object_mut() {
+            o.remove("licence");
+            o.remove("source");
+        }
+        let mut b = entry("pk:b", "b.glb");
+        b["licence"] = json!("LAL-1.3");
+        let src = catalog_folder(&dir, "pack", json!([]), &[("a.glb", glb([1.0, 1.0, 0.5])), ("b.glb", glb([0.8, 0.8, 0.5]))]);
+        let catalog = json!({"version": 1, "name": "Pack", "source": "https://example.org/pack", "licence": "CC-BY-4.0", "items": [a, b]});
+        let written = std::fs::write(src.join("catalog.json"), catalog.to_string());
+        assert!(written.is_ok(), "{written:?}");
+
+        let r = run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        assert_eq!(r["items"], json!(2), "{r}");
+        assert_eq!(r["licences"], json!({"CC-BY-4.0": 1, "LAL-1.3": 1}));
+
+        let r = run(&mut s, "library", json!({}));
+        let item = |id: &str| r["items"].as_array().and_then(|a| a.iter().find(|i| i["id"] == json!(id))).cloned().unwrap_or_default();
+        let a = item("pk:a");
+        assert_eq!((&a["licence"], &a["source"], &a["redistributable"]), (&json!("CC-BY-4.0"), &json!("https://example.org/pack"), &json!(true)));
+        assert_eq!(item("pk:b")["licence"], json!("LAL-1.3"));
+        let pack = r["catalogs"].as_array().and_then(|a| a.iter().find(|c| c["name"] == json!("installed:Pack"))).cloned().unwrap_or_default();
+        assert_eq!(pack["items"], json!(2), "{pack}");
+        assert_eq!(pack["licences"], json!({"CC-BY-4.0": 1, "LAL-1.3": 1}));
     }
 
     #[test]

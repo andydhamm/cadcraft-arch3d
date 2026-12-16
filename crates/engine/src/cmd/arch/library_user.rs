@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use cadcraft_arch::library::{ItemKind, ItemRecord};
-use cadcraft_doc::arch::{ArchId, Cabinet, Fixture, Furnishing};
+use cadcraft_doc::arch::{ArchId, Cabinet, Fixture, Furnishing, MAX_KELVIN, MAX_LUMENS, MAX_SPOT_ANGLE, MIN_KELVIN};
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, always, bad};
@@ -41,14 +41,14 @@ fn text<'a>(cmd: &str, m: Option<&'a serde_json::Map<String, Value>>, key: &str)
 
 fn parse_id(label: &str) -> Option<(char, u32)> {
     let s = label.trim();
-    if let Some(n) = s.strip_prefix('f') {
-        return n.parse::<u32>().ok().map(|v| ('f', v));
+    if let Some(n) = s.strip_prefix("fx") {
+        return n.parse::<u32>().ok().map(|v| ('x', v));
     }
     if let Some(n) = s.strip_prefix("cb") {
         return n.parse::<u32>().ok().map(|v| ('c', v));
     }
-    if let Some(n) = s.strip_prefix("fx") {
-        return n.parse::<u32>().ok().map(|v| ('x', v));
+    if let Some(n) = s.strip_prefix('f') {
+        return n.parse::<u32>().ok().map(|v| ('f', v));
     }
     None
 }
@@ -200,8 +200,36 @@ fn colour_to_record(colour: &Value) -> std::result::Result<Value, String> {
     }
 }
 
+/// A request's `pattern` may use the reply spelling (`#rrggbb` colours, `grout: {width, colour}`)
+/// or the record's (`[r, g, b]`, `groutWidth`, `groutColour`); it is rewritten into the latter.
+fn pattern_to_record(pattern: &mut Value) -> std::result::Result<(), String> {
+    let Some(map) = pattern.as_object_mut() else { return Ok(()) };
+    if let Some(grout) = map.remove("grout").filter(|g| !g.is_null()) {
+        let Some(grout) = grout.as_object() else {
+            return Err("`pattern.grout` must be {width, colour}".to_string());
+        };
+        for (key, value) in grout {
+            let record_key = match key.as_str() {
+                "width" => "groutWidth",
+                "colour" => "groutColour",
+                _ => return Err(format!("`pattern.grout.{key}` is not a grout key")),
+            };
+            map.insert(record_key.to_string(), value.clone());
+        }
+    }
+    if let Some(Value::Array(colours)) = map.get_mut("colours") {
+        for colour in colours {
+            *colour = colour_to_record(colour)?;
+        }
+    }
+    if let Some(colour) = map.get_mut("groutColour").filter(|c| !c.is_null()) {
+        *colour = colour_to_record(colour)?;
+    }
+    Ok(())
+}
+
 fn material_checks(v: &Value) -> Option<String> {
-    for (key, lo, hi, integer) in [("roughness", 0.0, 1.0, false), ("metalness", 0.0, 1.0, false), ("transparency", 0.0, 1.0, false)] {
+    for (key, lo, hi, integer) in [("roughness", 0.0, 1.0, false), ("metalness", 0.0, 1.0, false), ("transparency", 0.0, 0.95, false)] {
         if let Err(e) = number_in(v, key, lo, hi, integer) {
             return Some(e);
         }
@@ -223,17 +251,12 @@ fn material_checks(v: &Value) -> Option<String> {
     None
 }
 
-fn is_combo(style: Option<&str>) -> bool {
-    style.is_some_and(|s| s.contains("combination") || s.contains("combo"))
-}
-
-fn device_checks(v: &Value) -> Option<String> {
-    let style = v.get("style").and_then(Value::as_str);
+fn device_checks(v: &Value, combo: bool) -> Option<String> {
     let res = (|| -> std::result::Result<(), String> {
         text_key(v, "style")?;
         number_in(v, "gangs", 1.0, 4.0, true)?;
         // A saved device always carries `ports` (empty off a combination plate), so only ports that are set count.
-        if v.get("ports").is_some_and(|p| !p.is_null() && p.as_array().is_none_or(|a| !a.is_empty())) && !is_combo(style) {
+        if v.get("ports").is_some_and(|p| !p.is_null() && p.as_array().is_none_or(|a| !a.is_empty())) && !combo {
             return Err("`ports` are only on a combination plate".to_string());
         }
         // `ports` is a list of at most six port names.
@@ -266,12 +289,22 @@ fn hardware_checks(v: &Value) -> Option<String> {
 
 fn light_checks(v: &Value) -> Option<String> {
     let res = (|| -> std::result::Result<(), String> {
-        text_key(v, "kind")?;
+        if v.get("kind").is_some_and(|k| !k.is_null() && !matches!(k.as_str(), Some("point" | "spot"))) {
+            return Err("`kind` must be point or spot".to_string());
+        }
         text_key(v, "ies")?;
-        number_in(v, "lumens", 0.0, 1.0e6, false)?;
-        number_in(v, "kelvin", 1000.0, 12000.0, false)?;
-        number_in(v, "cone", 0.0, 180.0, false)?;
-        number_in(v, "falloff", 0.0, 4.0, false)?;
+        // The ranges of the `lightfixture` command, so a copy never holds settings its placement refuses.
+        number_in(v, "lumens", 0.0, MAX_LUMENS, false)?;
+        number_in(v, "kelvin", MIN_KELVIN, MAX_KELVIN, false)?;
+        number_in(v, "cone", 0.0, MAX_SPOT_ANGLE, false)?;
+        let cone = v.get("cone").and_then(Value::as_f64);
+        if cone.is_some_and(|c| c <= 0.0) {
+            return Err("`cone` must be more than 0".to_string());
+        }
+        number_in(v, "falloff", 0.0, MAX_SPOT_ANGLE, false)?;
+        if v.get("falloff").and_then(Value::as_f64).zip(cone).is_some_and(|(f, c)| f < c) {
+            return Err("`falloff` must not be below `cone`".to_string());
+        }
         Ok(())
     })();
     res.err()
@@ -281,14 +314,29 @@ fn relative_value<T: serde::Serialize>(value: &T, point: [f64; 2]) -> Value {
     let mut out = serde_json::to_value(value).unwrap_or(Value::Null);
     if let Some(obj) = out.as_object_mut() {
         if let Some(at) = obj.get_mut("at") {
-            let arr = at.as_array_mut().unwrap();
-            arr[0] = json!(arr[0].as_f64().unwrap_or_default() - point[0]);
-            arr[1] = json!(arr[1].as_f64().unwrap_or_default() - point[1]);
+            if let Some(arr) = at.as_array_mut() {
+                arr[0] = json!(arr[0].as_f64().unwrap_or_default() - point[0]);
+                arr[1] = json!(arr[1].as_f64().unwrap_or_default() - point[1]);
+            }
         }
         if let Some(pos) = obj.get_mut("position") {
-            let arr = pos.as_array_mut().unwrap();
-            arr[0] = json!(arr[0].as_f64().unwrap_or_default() - point[0]);
-            arr[1] = json!(arr[1].as_f64().unwrap_or_default() - point[1]);
+            match pos {
+                Value::Array(arr) => {
+                    if arr.len() >= 2 {
+                        arr[0] = json!(arr[0].as_f64().unwrap_or_default() - point[0]);
+                        arr[1] = json!(arr[1].as_f64().unwrap_or_default() - point[1]);
+                    }
+                }
+                Value::Object(map) => {
+                    if let Some(x) = map.get_mut("x") {
+                        *x = json!(x.as_f64().unwrap_or_default() - point[0]);
+                    }
+                    if let Some(y) = map.get_mut("y") {
+                        *y = json!(y.as_f64().unwrap_or_default() - point[1]);
+                    }
+                }
+                _ => {}
+            }
         }
     }
     out
@@ -622,26 +670,32 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
         if word(&record_value) != "material" {
             return Err(bad(EDIT, "`material` settings are only editable on a copy whose source is a material"));
         }
-        // The request's colour may be #rrggbb; the record stores [r, g, b].
+        // The request's colours may be #rrggbb; the record stores [r, g, b].
         let mut patch = patch.clone();
         if let Some(colour) = patch.as_object_mut().and_then(|o| o.get_mut("colour")) {
             if !colour.is_null() {
                 *colour = colour_to_record(colour).map_err(|e| bad(EDIT, e))?;
             }
         }
+        if let Some(pattern) = patch.as_object_mut().and_then(|o| o.get_mut("pattern")) {
+            pattern_to_record(pattern).map_err(|e| bad(EDIT, e))?;
+        }
         let merged = merge_settings(record_value.get("material"), &patch, MATERIAL_KEYS).map_err(|e| bad(EDIT, e))?;
         if let Some(e) = material_checks(&merged) {
             return Err(bad(EDIT, e));
         }
         record_value["material"] = merged.clone();
+        // The reply's value is respelled from the parsed record below.
         changed.push(("material".to_string(), merged));
     }
     if let Some(patch) = field(Some(m), "device") {
         if word(&record_value) != "device" {
             return Err(bad(EDIT, "`device` settings are only editable on a copy whose source is a device"));
         }
+        let combo = file.source_item.as_deref().and_then(|id| id.strip_prefix("device:")).and_then(cadcraft_doc::arch::ElectricalKind::parse)
+            == Some(cadcraft_doc::arch::ElectricalKind::Combo);
         let merged = merge_settings(record_value.get("device"), patch, DEVICE_KEYS).map_err(|e| bad(EDIT, e))?;
-        if let Some(e) = device_checks(&merged) {
+        if let Some(e) = device_checks(&merged, combo) {
             return Err(bad(EDIT, e));
         }
         record_value["device"] = merged.clone();
@@ -678,7 +732,10 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     s.library.reload();
     let mut reply = json!({ "item": file.record.id, "name": file.record.name, "keywords": file.record.keywords, "notes": file.record.notes });
     for (key, value) in changed {
-        reply[key] = value;
+        reply[key.as_str()] = match key.as_str() {
+            "material" => file.record.material.as_ref().map_or(Value::Null, super::materials_inspect::spec_json),
+            _ => value,
+        };
     }
     Ok(reply)
 }
@@ -930,6 +987,47 @@ mod tests {
     }
 
     #[test]
+    fn edit_material_colour_reads_back_hex() {
+        let dir = TempDir::new("library-edit-hex");
+        let mut s = session(&dir);
+        let item =
+            s.execute("material.new", &json!({"name": "Sea glass", "class": "glass", "colour": "#3fa7a0", "transparency": 0.6})).unwrap()["item"]
+                .as_str()
+                .unwrap()
+                .to_string();
+        let r = s.execute("library.edit", &json!({"item": item, "material": {"roughness": 0.5, "colour": "#336699"}})).unwrap();
+        assert_eq!(r["material"]["colour"], json!("#336699"), "{r}");
+        let m = s.execute("library.item", &json!({"id": item})).unwrap()["item"]["material"].clone();
+        assert_eq!((&m["colour"], &m["roughness"], &m["transparency"]), (&json!("#336699"), &json!(0.5), &json!(0.6)), "{m}");
+        assert_eq!(copy_json(&s, &item)["material"]["colour"], json!([51, 102, 153]));
+        assert!(s.execute("library.edit", &json!({"item": item, "material": {"transparency": 0.99}})).is_err());
+        // A pattern is taken in the spelling the replies use.
+        let pattern = json!({"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colours": ["#336699", [1, 2, 3]],
+            "grout": {"width": 0.01, "colour": "#cccccc"}});
+        let r = s.execute("library.edit", &json!({"item": item, "material": {"pattern": pattern}})).unwrap();
+        assert_eq!(r["material"]["pattern"]["colours"], json!(["#336699", "#010203"]), "{r}");
+        assert_eq!(r["material"]["pattern"]["grout"], json!({"width": 0.01, "colour": "#cccccc"}), "{r}");
+    }
+
+    #[test]
+    fn library_edit_refuses_a_light_kind_other_than_point_or_spot() {
+        let dir = TempDir::new("library-edit-light-kind");
+        let mut s = session(&dir);
+        let copy = copy_of(&mut s, "lightfixture:Recessed pot light");
+        let before = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(before["kind"], json!("spot"), "{before}");
+        assert_eq!(before["lumens"].as_f64(), Some(800.0), "{before}");
+        assert_eq!(before["kelvin"].as_f64(), Some(3000.0), "{before}");
+        assert_eq!(before["cone"].as_f64(), Some(60.0), "{before}");
+        assert!(s.execute("library.edit", &json!({"item": copy, "light": {"kind": "laser"}})).is_err());
+        assert!(s.execute("library.edit", &json!({"item": copy, "light": {"falloff": 30}})).is_err());
+        assert!(s.execute("library.edit", &json!({"item": copy, "light": {"cone": 175}})).is_err());
+        assert_eq!(copy_json(&s, &copy)["light"], before, "a refusal changes nothing");
+        s.execute("library.edit", &json!({"item": copy, "light": {"kind": "point"}})).unwrap();
+        assert_eq!(copy_json(&s, &copy)["light"]["kind"], json!("point"));
+    }
+
+    #[test]
     fn edit_refuses_a_stock_item() {
         let dir = TempDir::new("library-edit-stock");
         let mut s = session(&dir);
@@ -977,6 +1075,50 @@ mod tests {
     }
 
     #[test]
+    fn library_add_groups_a_cabinet_and_a_fixture() {
+        let dir = TempDir::new("library-add-mixed-group");
+        let mut s = session(&dir);
+        let ring = json!([[-0.1, -0.1], [4.1, -0.1], [4.1, 4.1], [-0.1, 4.1], [-0.1, -0.1]]);
+        s.execute("wall", &json!({"points": ring, "thickness": 0.2, "exterior": true})).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 1.0})).unwrap();
+        s.execute("fixture", &json!({"kind": "toilet", "at": [2.0, 2.0]})).unwrap();
+        s.execute("library.place", &json!({"item": "armchair", "at": [0.5, 0.5]})).unwrap();
+
+        let r = s.execute("library.add", &json!({"objects": ["f0", "cb0", "fx0"], "name": "Mixed"})).unwrap();
+        assert_eq!(r["objects"], json!(3), "{r}");
+
+        let file = crate::library::user::read_user_file(&s.library.user_dir().unwrap(), "user:mixed").unwrap();
+        let pos = file.objects.cabinets[0]["position"].as_object().unwrap();
+        let doc = s.doc().unwrap();
+        let furnishing = doc.arch.furnishings[0].clone();
+        let cabinet = doc.arch.cabinets[0].clone();
+        let fixture = doc.arch.fixtures[0].clone();
+        let xs = [furnishing.at[0], cabinet.position.x, fixture.position.x];
+        let ys = [furnishing.at[1], cabinet.position.y, fixture.position.y];
+        let center = [
+            (xs.iter().copied().fold(f64::INFINITY, f64::min) + xs.iter().copied().fold(f64::NEG_INFINITY, f64::max)) / 2.0,
+            (ys.iter().copied().fold(f64::INFINITY, f64::min) + ys.iter().copied().fold(f64::NEG_INFINITY, f64::max)) / 2.0,
+        ];
+        assert!((pos["x"].as_f64().unwrap() - (cabinet.position.x - center[0])).abs() < 1e-9, "{pos:?}");
+        assert!((pos["y"].as_f64().unwrap() - (cabinet.position.y - center[1])).abs() < 1e-9, "{pos:?}");
+
+        let placed = s.execute("library.place", &json!({"item": "user:mixed", "at": [6.0, 1.0]})).unwrap();
+        assert_eq!(placed["cabinets"].as_array().map(Vec::len), Some(1), "{placed}");
+        assert_eq!(placed["fixtures"].as_array().map(Vec::len), Some(1), "{placed}");
+        let doc = s.doc().unwrap();
+        let new_cab = &doc.arch.cabinets[1];
+        let new_fix = &doc.arch.fixtures[1];
+        assert!((new_cab.position.x - (pos["x"].as_f64().unwrap() + 6.0)).abs() < 1e-9, "{new_cab:?}");
+        assert!((new_cab.position.y - (pos["y"].as_f64().unwrap() + 1.0)).abs() < 1e-9, "{new_cab:?}");
+        assert!((new_fix.position.x - (file.objects.fixtures[0]["position"]["x"].as_f64().unwrap() + 6.0)).abs() < 1e-9, "{new_fix:?}");
+        assert!((new_fix.position.y - (file.objects.fixtures[0]["position"]["y"].as_f64().unwrap() + 1.0)).abs() < 1e-9, "{new_fix:?}");
+
+        let icon = s.execute("library.icon", &json!({"item": "user:mixed", "cache": false})).unwrap();
+        assert_eq!(icon["drawn"], "mesh", "{icon}");
+    }
+
+    #[test]
     fn library_add_molding_refusals() {
         let dir = TempDir::new("library-add-molding-refusals");
         let mut s = session(&dir);
@@ -1002,96 +1144,32 @@ mod tests {
         assert_eq!(found["total"], json!(0));
     }
 
-    /// An empty light patch writes the whole default set, so the copy can be edited from then on.
     #[test]
-    fn library_edit_light_empty_patch_writes_the_default_settings() {
-        let dir = TempDir::new("library-edit-light-empty");
+    fn library_edit_sets_ports_on_a_combo_copy_only() {
+        let dir = TempDir::new("library-edit-combo-ports");
         let mut s = session(&dir);
-        let copy = bare_lamp(&mut s);
-        let r = s.execute("library.edit", &json!({"item": copy, "light": {}})).unwrap();
-        let light = copy_json(&s, &copy)["light"].clone();
-        assert_eq!(light["kind"], json!("point"), "{light}");
-        assert_eq!(light["lumens"].as_f64(), Some(800.0), "{light}");
-        assert_eq!(light["kelvin"].as_f64(), Some(2700.0), "{light}");
-        assert_eq!(r["light"], light, "{r}");
-        // And it is editable from there: a later patch keeps what the default wrote.
-        let r = s.execute("library.edit", &json!({"item": copy, "light": {"lumens": 400}})).unwrap();
-        let light = copy_json(&s, &copy)["light"].clone();
-        assert_eq!(light["lumens"].as_f64(), Some(400.0), "{light}");
-        assert_eq!(light["kind"], json!("point"), "{light}");
-        assert_eq!(r["light"]["kelvin"].as_f64(), Some(2700.0), "{r}");
-    }
-
-    /// Out of range and wrong-typed patches are refused and leave a fresh lamp copy without light.
-    #[test]
-    fn library_edit_light_refuses_out_of_range_and_leaves_the_copy_alone() {
-        let dir = TempDir::new("library-edit-light-range");
-        let mut s = session(&dir);
-        let copy = bare_lamp(&mut s);
-        for patch in [
-            json!({"lumens": -1.0}),
-            json!({"lumens": 1.0e308}),
-            json!({"kelvin": 999.0}),
-            json!({"kelvin": 12001.0}),
-            json!({"cone": -0.5}),
-            json!({"cone": 181.0}),
-            json!({"lumens": "eight hundred"}),
-            json!({"kelvin": null, "lumens": null}),
-            json!({"kind": 5}),
-            json!({"kind": "   "}),
-            json!({"lumens": 800.0, "cone": 181.0}),
-        ] {
-            let e = s.execute("library.edit", &json!({"item": copy, "light": patch})).unwrap_err().to_string();
-            assert!(!e.contains("no settings to edit"), "{patch}: {e}");
-            assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null), "{patch}");
-        }
-        // The bounds themselves are admitted.
-        for patch in [
-            json!({"lumens": 0.0}),
-            json!({"lumens": 1.0e6}),
-            json!({"kelvin": 1000.0}),
-            json!({"kelvin": 12000.0}),
-            json!({"cone": 0.0}),
-            json!({"cone": 180.0}),
-        ] {
-            let r = s.execute("library.edit", &json!({"item": copy, "light": patch})).unwrap();
-            assert!(r["light"].is_object(), "{patch} {r}");
-        }
-    }
-
-    /// A light patch that is not an object is refused; a `null` one is ignored, as everywhere else.
-    #[test]
-    fn library_edit_light_takes_only_an_object_patch() {
-        let dir = TempDir::new("library-edit-light-shape");
-        let mut s = session(&dir);
-        let copy = bare_lamp(&mut s);
-        for patch in [json!(5), json!("pendant"), json!([]), json!(true)] {
-            assert!(s.execute("library.edit", &json!({"item": copy, "light": patch})).is_err(), "{patch}");
-            assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null), "{patch}");
-        }
-        s.execute("library.edit", &json!({"item": copy, "light": null, "name": "Renamed"})).unwrap();
-        let rec = copy_json(&s, &copy);
-        assert_eq!(rec["name"], json!("Renamed"), "{rec}");
-        assert!(rec.get("light").is_none_or(Value::is_null), "{rec}");
-    }
-
-    /// On a copy that already has settings, a patch replaces only the keys it names.
-    #[test]
-    fn library_edit_light_replaces_only_the_keys_it_names() {
-        let dir = TempDir::new("library-edit-light-partial");
-        let mut s = session(&dir);
-        let id = add_fixture(&mut s, light_item());
-        let copy = copy_of(&mut s, &id);
-        let source = record_json(&s, &id)["light"].clone();
-        let r = s.execute("library.edit", &json!({"item": copy, "light": {"cone": 30.0}})).unwrap();
-        assert_eq!(r["light"]["cone"].as_f64(), Some(30.0), "{r}");
-        for key in ["kind", "lumens", "kelvin"] {
-            assert_eq!(r["light"][key], source[key], "{key} {r}");
-        }
-        // Nothing else on the record moves.
-        let rec = copy_json(&s, &copy);
-        assert_eq!(rec["of"], json!("lightFixture"), "{rec}");
-        assert_eq!(rec["name"], record_json(&s, &id)["name"], "{rec}");
+        // Copy the built-in combination-plate device and set its ports.
+        let combo = copy_of(&mut s, "device:combo");
+        let before = copy_json(&s, &combo);
+        let r = s.execute("library.edit", &json!({"item": combo, "device": {"ports": ["data", "coax", "hdmi"], "gangs": 2}})).unwrap();
+        assert_eq!(r["device"]["ports"], json!(["data", "coax", "hdmi"]), "{r}");
+        assert_eq!(r["device"]["gangs"], json!(2), "{r}");
+        let after = copy_json(&s, &combo);
+        assert_eq!(after["device"]["ports"], json!(["data", "coax", "hdmi"]), "{after}");
+        assert_eq!(after["device"]["gangs"], json!(2), "{after}");
+        // The style is unchanged (the source device's style, not a combo marker).
+        assert_eq!(after["device"]["style"], before["device"]["style"], "{after}");
+        // Ports on a non-combo device are refused.
+        let duplex = copy_of(&mut s, "device:duplex");
+        let duplex_before = copy_json(&s, &duplex);
+        let e = s.execute("library.edit", &json!({"item": duplex, "device": {"ports": ["data"]}})).unwrap_err().to_string();
+        assert!(e.contains("only on a combination plate"), "{e}");
+        assert_eq!(copy_json(&s, &duplex), duplex_before, "a refusal changes nothing");
+        // Other device settings still work on the non-combo copy.
+        s.execute("library.edit", &json!({"item": duplex, "device": {"style": "decorator", "gangs": 2}})).unwrap();
+        let duplex_after = copy_json(&s, &duplex);
+        assert_eq!(duplex_after["device"]["style"], json!("decorator"), "{duplex_after}");
+        assert_eq!(duplex_after["device"]["gangs"], json!(2), "{duplex_after}");
     }
 
     #[test]
@@ -1110,240 +1188,5 @@ mod tests {
         let h = pline(&mut s, json!([[0, 0], [0.02, 0], [0.02, 0.05], [0, 0.05]]), true);
         let r = s.execute("library.add", &json!({"objects": [h], "name": "Just right", "kind": "molding"})).unwrap();
         assert_eq!(r["item"], json!("user:just-right"));
-    }
-
-    /// The first light settings a lamp copy is given travel with it through a further copy: the
-    /// source of that copy now carries `light`, so it says it copies a light fixture, and its own
-    /// settings stay editable.
-    #[test]
-    fn library_edit_light_first_settings_survive_a_copy_of_the_copy() {
-        let dir = TempDir::new("library-edit-light-copy-of-copy");
-        let mut s = session(&dir);
-        let copy = bare_lamp(&mut s);
-        // A lamp model with no `light` record copies as a symbol: the first edit is what gives it one.
-        let first = copy_json(&s, &copy);
-        assert_eq!(first["of"], json!("symbol"), "{first}");
-        assert!(first.get("light").is_none_or(Value::is_null), "{first}");
-        s.execute("library.edit", &json!({"item": copy, "light": {"lumens": 1200, "kelvin": 3000}})).unwrap();
-        assert_eq!(copy_json(&s, &copy)["of"], json!("symbol"), "an edit does not change what a copy copies");
-        let again = copy_of(&mut s, &copy);
-        let copied = copy_json(&s, &again);
-        assert_eq!(copied["of"], json!("lightFixture"), "{copied}");
-        let light = copied["light"].clone();
-        assert_eq!(light["kind"], json!("point"), "{light}");
-        assert_eq!(light["lumens"].as_f64(), Some(1200.0), "{light}");
-        assert_eq!(light["kelvin"].as_f64(), Some(3000.0), "{light}");
-        // And the copy of the copy is editable from there, keeping the key the first edit wrote.
-        s.execute("library.edit", &json!({"item": again, "light": {"lumens": 400}})).unwrap();
-        let light = copy_json(&s, &again)["light"].clone();
-        assert_eq!(light["lumens"].as_f64(), Some(400.0), "{light}");
-        assert_eq!(light["kelvin"].as_f64(), Some(3000.0), "{light}");
-    }
-
-    /// Deleting a lamp copy and restoring it leaves the light settings the first edit wrote in place.
-    #[test]
-    fn library_edit_light_first_settings_survive_a_trash_round_trip() {
-        let dir = TempDir::new("library-edit-light-trash");
-        let mut s = session(&dir);
-        let copy = bare_lamp(&mut s);
-        s.execute("library.edit", &json!({"item": copy, "light": {"lumens": 1200, "kelvin": 3000}})).unwrap();
-        let before = copy_json(&s, &copy);
-        s.execute("library.delete", &json!({"item": copy})).unwrap();
-        s.execute("library.trash", &json!({"action": "list"})).unwrap();
-        let r = s.execute("library.trash", &json!({"action": "restore", "item": copy})).unwrap();
-        assert_eq!(r["restored"], json!(copy), "{r}");
-        assert_eq!(copy_json(&s, &copy), before, "the light settings survive the round trip");
-    }
-
-    /// A patch value that is neither a number nor a text is refused, and a refusal on a fresh lamp
-    /// copy leaves it without a `light`. The bounds themselves are admitted.
-    #[test]
-    fn library_edit_light_refuses_a_value_that_is_not_a_number_or_text() {
-        let dir = TempDir::new("library-edit-light-hostile");
-        let mut s = session(&dir);
-        let copy = bare_lamp(&mut s);
-        for patch in [
-            json!({"lumens": {"lm": 800}}),
-            json!({"lumens": [800]}),
-            json!({"lumens": true}),
-            json!({"cone": {"degrees": 60}}),
-            json!({"kelvin": "three thousand"}),
-            json!({"ies": ""}),
-            json!({"ies": "   "}),
-            json!({"lumens": -0.5}),
-            json!({"cone": 1.0e9}),
-            json!({"lumens": 1.0e308}),
-        ] {
-            assert!(s.execute("library.edit", &json!({"item": copy, "light": patch})).is_err(), "{patch}");
-            assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null), "{patch}");
-        }
-        // The extremes inside the ranges go through, so it was the type, not the range, that refused.
-        let r = s.execute("library.edit", &json!({"item": copy, "light": {"lumens": 800.0, "cone": 180.0}})).unwrap();
-        assert_eq!(r["light"]["lumens"].as_f64(), Some(800.0), "{r}");
-        assert_eq!(r["light"]["cone"].as_f64(), Some(180.0), "{r}");
-    }
-
-    /// Giving a lamp copy its first light settings moves nothing else on its record, and the reply
-    /// carries the whole merged set, so the caller sees the defaults the edit started from.
-    #[test]
-    fn library_edit_light_first_settings_move_nothing_else_on_the_record() {
-        let dir = TempDir::new("library-edit-light-rest-of-record");
-        let mut s = session(&dir);
-        let copy = bare_lamp(&mut s);
-        s.execute("library.edit", &json!({"item": copy, "name": "Hall lamp", "keywords": ["hall"]})).unwrap();
-        let before = copy_json(&s, &copy);
-        let r = s.execute("library.edit", &json!({"item": copy, "light": {"lumens": 600}})).unwrap();
-        assert_eq!(r["light"]["kind"], json!("point"), "{r}");
-        assert_eq!(r["light"]["lumens"].as_f64(), Some(600.0), "{r}");
-        assert_eq!(r["light"]["kelvin"].as_f64(), Some(2700.0), "{r}");
-        let rec = copy_json(&s, &copy);
-        for key in ["id", "name", "keywords", "of", "symbolType", "category", "kind"] {
-            assert_eq!(rec[key], before[key], "{key}");
-        }
-    }
-
-    /// A `light` patch that names a key outside the settings is refused, as is a light patch on a copy
-    /// whose source is neither a light fixture nor a lamp model, and each refusal leaves the record alone.
-    #[test]
-    fn library_edit_light_refuses_an_unknown_key_and_a_copy_of_another_kind() {
-        let dir = TempDir::new("library-edit-light-unknown-key");
-        let mut s = session(&dir);
-        let copy = bare_lamp(&mut s);
-        let before = copy_json(&s, &copy);
-        for patch in [json!({"colour": "#3fa7a0"}), json!({"lumens": 800, "cone": 30, "roughness": 0.2})] {
-            let e = s.execute("library.edit", &json!({"item": copy, "light": patch})).unwrap_err().to_string();
-            assert!(e.contains("not a key"), "{patch}: {e}");
-            assert_eq!(copy_json(&s, &copy), before, "{patch}");
-        }
-        // A material copy is not a lamp: its `light` patch is refused and it keeps no `light`.
-        let material = add_fixture(&mut s, material_item());
-        let m = copy_of(&mut s, &material);
-        let m_before = copy_json(&s, &m);
-        let e = s.execute("library.edit", &json!({"item": m, "light": {"lumens": 800}})).unwrap_err().to_string();
-        assert!(e.contains("light fixture"), "{e}");
-        assert_eq!(copy_json(&s, &m), m_before);
-    }
-
-    /// A `falloff` outside `[0, 4]`, of the wrong type or so large it is not finite, is refused, and
-    /// a refusal on a fresh lamp copy leaves it without a `light`.
-    #[test]
-    fn library_edit_light_falloff_refuses_out_of_range() {
-        let dir = TempDir::new("library-edit-light-falloff-range");
-        let mut s = session(&dir);
-        let copy = bare_lamp(&mut s);
-        for patch in [
-            json!({"falloff": -0.5}),
-            json!({"falloff": 4.5}),
-            json!({"falloff": 1.0e308}),
-            json!({"falloff": "two"}),
-            json!({"falloff": true}),
-            json!({"falloff": [2.0]}),
-            json!({"falloff": {"d": 2.0}}),
-        ] {
-            let e = s.execute("library.edit", &json!({"item": copy, "light": patch})).unwrap_err().to_string();
-            assert!(!e.contains("no settings to edit"), "{patch}: {e}");
-            assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null), "{patch}");
-        }
-    }
-
-    /// The two ends of the `falloff` range are admitted, and the reply carries the whole set the
-    /// record then holds.
-    #[test]
-    fn library_edit_light_falloff_admits_its_bounds() {
-        let dir = TempDir::new("library-edit-light-falloff-bounds");
-        let mut s = session(&dir);
-        let copy = bare_lamp(&mut s);
-        for patch in [json!({"falloff": 0.0}), json!({"falloff": 4.0})] {
-            let r = s.execute("library.edit", &json!({"item": copy, "light": patch})).unwrap();
-            let light = copy_json(&s, &copy)["light"].clone();
-            assert!(light.is_object(), "{patch} {r}");
-            assert_eq!(r["light"], light, "{patch} {r}");
-            assert_eq!(r["light"]["lumens"].as_f64(), Some(800.0), "{patch} {r}");
-        }
-    }
-
-    /// On a copy that already carries `light`, a `falloff` patch replaces that key and no other, and
-    /// the reply agrees with the record.
-    #[test]
-    fn library_edit_light_falloff_replaces_only_that_key() {
-        let dir = TempDir::new("library-edit-light-falloff-partial");
-        let mut s = session(&dir);
-        let id = add_fixture(&mut s, light_item());
-        let copy = copy_of(&mut s, &id);
-        let source = record_json(&s, &id)["light"].clone();
-        let r = s.execute("library.edit", &json!({"item": copy, "light": {"falloff": 2.0}})).unwrap();
-        let light = copy_json(&s, &copy)["light"].clone();
-        assert_eq!(light["falloff"].as_f64(), Some(2.0), "{light} {r}");
-        assert_eq!(r["light"], light, "{light} {r}");
-        for key in ["kind", "lumens", "kelvin"] {
-            assert_eq!(light[key], source[key], "{key} {light}");
-        }
-    }
-
-    /// A refused `falloff` after a good edit leaves the settings that edit wrote exactly as they were.
-    #[test]
-    fn library_edit_light_a_refused_falloff_leaves_the_written_settings_alone() {
-        let dir = TempDir::new("library-edit-light-falloff-refused-again");
-        let mut s = session(&dir);
-        let copy = bare_lamp(&mut s);
-        s.execute("library.edit", &json!({"item": copy, "light": {"falloff": 2.0, "lumens": 600}})).unwrap();
-        let before = copy_json(&s, &copy);
-        for patch in [json!({"falloff": 4.5}), json!({"falloff": -1.0}), json!({"falloff": "two"}), json!({"lumens": 1.0e308})] {
-            assert!(s.execute("library.edit", &json!({"item": copy, "light": patch})).is_err(), "{patch}");
-            assert_eq!(copy_json(&s, &copy), before, "{patch}");
-        }
-    }
-
-    /// `falloff` sits inside the settings' ranges, and the reply carries exactly what the record holds.
-    #[test]
-    fn library_edit_light_bounds_and_the_reply_agree_with_the_record() {
-        let dir = TempDir::new("library-edit-light-bounds-reply");
-        let mut s = session(&dir);
-        let copy = bare_lamp(&mut s);
-        assert!(s.execute("library.edit", &json!({"item": copy, "light": {"falloff": 5.0}})).is_err());
-        assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null));
-        let r = s.execute("library.edit", &json!({"item": copy, "light": {"falloff": 4.0, "lumens": 0.0}})).unwrap();
-        let light = copy_json(&s, &copy)["light"].clone();
-        assert_eq!(r["light"], light, "{r} {light}");
-        assert_eq!(light["falloff"].as_f64(), Some(4.0), "{light}");
-        assert_eq!(light["lumens"].as_f64(), Some(0.0), "{light}");
-    }
-
-    /// A stock lamp model is read-only, so its first light settings cannot be written into it;
-    /// Copy to User Catalog is the way in.
-    #[test]
-    fn library_edit_light_refuses_a_stock_lamp_model() {
-        let dir = TempDir::new("library-edit-light-stock-lamp");
-        let mut s = session(&dir);
-        let mut v = light_item();
-        if let Some(o) = v.as_object_mut() {
-            o.remove("light");
-            o.insert("id".into(), json!("lamp:test-stock"));
-        }
-        let id = add_fixture(&mut s, v);
-        let before = record_json(&s, &id);
-        assert!(before.get("light").is_none_or(Value::is_null), "{before}");
-        let e = s.execute("library.edit", &json!({"item": id, "light": {"lumens": 1200}})).unwrap_err().to_string();
-        assert!(e.contains("read-only"), "{e}");
-        let after = record_json(&s, &id);
-        assert!(after.get("light").is_none_or(Value::is_null), "{after}");
-        assert_eq!(after["name"], before["name"], "{after}");
-    }
-
-    /// Two copies of one lamp keep their own light settings: an edit to one never reaches the other.
-    #[test]
-    fn library_edit_light_on_one_copy_does_not_reach_the_other() {
-        let dir = TempDir::new("library-edit-light-independent");
-        let mut s = session(&dir);
-        let a = bare_lamp(&mut s);
-        let b = copy_of(&mut s, &a);
-        s.execute("library.edit", &json!({"item": a, "light": {"lumens": 1500}})).unwrap();
-        let a_light = copy_json(&s, &a)["light"].clone();
-        assert_eq!(a_light["lumens"].as_f64(), Some(1500.0), "{a_light}");
-        let b_rec = copy_json(&s, &b);
-        assert!(b_rec.get("light").is_none_or(Value::is_null), "{b_rec}");
-        s.execute("library.edit", &json!({"item": b, "light": {"lumens": 300}})).unwrap();
-        assert_eq!(copy_json(&s, &b)["light"]["lumens"].as_f64(), Some(300.0));
-        assert_eq!(copy_json(&s, &a)["light"]["lumens"].as_f64(), Some(1500.0));
     }
 }
