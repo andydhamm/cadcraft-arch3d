@@ -266,17 +266,43 @@ fn normalize_group_objects(obj: &mut StoredObjects, anchor: [f64; 2]) {
     }
     for each in &mut obj.cabinets {
         if let Some(pos) = each.get_mut("position") {
-            if let Some(arr) = pos.as_array_mut() {
-                arr[0] = json!(arr[0].as_f64().unwrap_or_default() - anchor[0]);
-                arr[1] = json!(arr[1].as_f64().unwrap_or_default() - anchor[1]);
+            match pos {
+                Value::Array(arr) => {
+                    if arr.len() >= 2 {
+                        arr[0] = json!(arr[0].as_f64().unwrap_or_default() - anchor[0]);
+                        arr[1] = json!(arr[1].as_f64().unwrap_or_default() - anchor[1]);
+                    }
+                }
+                Value::Object(map) => {
+                    if let Some(x) = map.get_mut("x") {
+                        *x = json!(x.as_f64().unwrap_or_default() - anchor[0]);
+                    }
+                    if let Some(y) = map.get_mut("y") {
+                        *y = json!(y.as_f64().unwrap_or_default() - anchor[1]);
+                    }
+                }
+                _ => {}
             }
         }
     }
     for each in &mut obj.fixtures {
         if let Some(pos) = each.get_mut("position") {
-            if let Some(arr) = pos.as_array_mut() {
-                arr[0] = json!(arr[0].as_f64().unwrap_or_default() - anchor[0]);
-                arr[1] = json!(arr[1].as_f64().unwrap_or_default() - anchor[1]);
+            match pos {
+                Value::Array(arr) => {
+                    if arr.len() >= 2 {
+                        arr[0] = json!(arr[0].as_f64().unwrap_or_default() - anchor[0]);
+                        arr[1] = json!(arr[1].as_f64().unwrap_or_default() - anchor[1]);
+                    }
+                }
+                Value::Object(map) => {
+                    if let Some(x) = map.get_mut("x") {
+                        *x = json!(x.as_f64().unwrap_or_default() - anchor[0]);
+                    }
+                    if let Some(y) = map.get_mut("y") {
+                        *y = json!(y.as_f64().unwrap_or_default() - anchor[1]);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -300,9 +326,17 @@ fn group_anchor(obj: &StoredObjects) -> [f64; 2] {
         }
     }
     for each in &obj.cabinets {
-        if let Some(pos) = each.get("position").and_then(Value::as_array) {
-            let x = pos.get(0).and_then(Value::as_f64).unwrap_or_default();
-            let y = pos.get(1).and_then(Value::as_f64).unwrap_or_default();
+        let x = match each.get("position") {
+            Some(Value::Array(pos)) => pos.get(0).and_then(Value::as_f64).unwrap_or_default(),
+            Some(Value::Object(map)) => map.get("x").and_then(Value::as_f64).unwrap_or_default(),
+            _ => f64::NAN,
+        };
+        let y = match each.get("position") {
+            Some(Value::Array(pos)) => pos.get(1).and_then(Value::as_f64).unwrap_or_default(),
+            Some(Value::Object(map)) => map.get("y").and_then(Value::as_f64).unwrap_or_default(),
+            _ => f64::NAN,
+        };
+        if x.is_finite() && y.is_finite() {
             min_x = min_x.min(x);
             min_y = min_y.min(y);
             max_x = max_x.max(x);
@@ -311,9 +345,17 @@ fn group_anchor(obj: &StoredObjects) -> [f64; 2] {
         }
     }
     for each in &obj.fixtures {
-        if let Some(pos) = each.get("position").and_then(Value::as_array) {
-            let x = pos.get(0).and_then(Value::as_f64).unwrap_or_default();
-            let y = pos.get(1).and_then(Value::as_f64).unwrap_or_default();
+        let x = match each.get("position") {
+            Some(Value::Array(pos)) => pos.get(0).and_then(Value::as_f64).unwrap_or_default(),
+            Some(Value::Object(map)) => map.get("x").and_then(Value::as_f64).unwrap_or_default(),
+            _ => f64::NAN,
+        };
+        let y = match each.get("position") {
+            Some(Value::Array(pos)) => pos.get(1).and_then(Value::as_f64).unwrap_or_default(),
+            Some(Value::Object(map)) => map.get("y").and_then(Value::as_f64).unwrap_or_default(),
+            _ => f64::NAN,
+        };
+        if x.is_finite() && y.is_finite() {
             min_x = min_x.min(x);
             min_y = min_y.min(y);
             max_x = max_x.max(x);
