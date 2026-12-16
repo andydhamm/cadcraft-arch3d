@@ -9,6 +9,7 @@ use cadcraft_geom::{Vec2, Vec3};
 /// A low-voltage port kind on a combination plate.
 pub type PortKind = Port;
 
+use crate::solid::{Frame, push_profile};
 use crate::{MaterialDef, Mesh, Scene3d};
 
 /// The plate's standard size: width along the wall, depth proud of the face, height.
@@ -92,18 +93,53 @@ pub fn plate_meshes(d: &ElectricalDevice, place: Option<&cadcraft_arch::electric
     let mut mesh = Mesh::new(&plate_material(d.kind), d.id);
     mesh.push_prism(&ring, z0, z1);
 
-    // Build the per-gang features, then the low-voltage ports once for the whole device
+    // Build the per-gang features, then the low-voltage ports once for the whole device.
+    // A single low-voltage plate lists no ports, so it carries one jack of its own kind.
+    let own_port: Vec<Port> = own_port(d.kind).into_iter().collect();
+    let ports: &[Port] = if d.ports.is_empty() { &own_port } else { &d.ports };
     let gangs = d.gangs.max(1);
     for i in 0..gangs {
         let center_u = (i as f64 - (gangs as f64 - 1.0) / 2.0) * GANG_WIDTH;
         let center = base + place.along * center_u + place.normal * depth;
         build_gang_feature(&mut mesh, d, center, place, z0, z1, half_height);
     }
-    if !d.ports.is_empty() {
-        build_port_features(&mut mesh, d, base, place, depth, z0, z1, half_height);
-    }
+    build_port_features(&mut mesh, gangs, ports, base, place, depth, z0, z1, half_height);
 
     if mesh.indices.is_empty() { Vec::new() } else { vec![mesh] }
+}
+
+/// The jack a single-purpose low-voltage plate carries; `None` for every other kind.
+fn own_port(kind: ElectricalKind) -> Option<Port> {
+    match kind {
+        ElectricalKind::Data => Some(Port::Data),
+        ElectricalKind::Phone => Some(Port::Phone),
+        ElectricalKind::Coax => Some(Port::Coax),
+        ElectricalKind::Hdmi => Some(Port::Hdmi),
+        ElectricalKind::Usb => Some(Port::Usb),
+        _ => None,
+    }
+}
+
+/// A box face `width` along the wall and `height` high, centred on `center` (on the plate face)
+/// at `center_z`, standing `proud` of the plate.
+fn push_face(mesh: &mut Mesh, center: Vec2, place: &cadcraft_arch::electrical::DevicePlace, width: f64, height: f64, proud: f64, center_z: f64) {
+    let face = center + place.normal * proud;
+    let half = place.along * (width / 2.0);
+    let ring = [center - half, center + half, face + half, face - half];
+    mesh.push_prism(&ring, center_z - height / 2.0, center_z + height / 2.0);
+}
+
+/// A 16-sided round face of `diameter` lying on the plate face, standing `proud` of it.
+fn push_round_face(mesh: &mut Mesh, center: Vec2, place: &cadcraft_arch::electrical::DevicePlace, diameter: f64, proud: f64, center_z: f64) {
+    const SIDES: u32 = 16;
+    let Some(frame) = Frame::new(center, place.along, center_z) else {
+        return;
+    };
+    let ring: Vec<Vec2> =
+        (0..SIDES).map(|i| Vec2::polar(Vec2::new(0.0, 0.0), diameter / 2.0, std::f64::consts::TAU * f64::from(i) / f64::from(SIDES))).collect();
+    // The frame's `t` runs left of `along`, which is into the wall on one of its two sides.
+    let out = if frame.left().dot(place.normal) < 0.0 { -proud } else { proud };
+    push_profile(mesh, &ring, out.min(0.0), out.max(0.0), &frame);
 }
 
 /// Build the feature (switch lever, receptacle, jack, etc.) for one gang.
@@ -212,6 +248,12 @@ fn build_gang_feature(
                 }
             }
         }
+        k if k.is_switch() => match d.style {
+            // A small lever box, or a wide decorator rocker.
+            cadcraft_doc::arch::PlateStyle::Toggle => push_face(mesh, center, place, 0.010, 0.024, 0.010, center_z),
+            cadcraft_doc::arch::PlateStyle::Decorator => push_face(mesh, center, place, 0.033, 0.067, 0.003, center_z),
+        },
+        ElectricalKind::Outlet240 => push_round_face(mesh, center, place, 0.040, 0.001, center_z),
         // Low-voltage ports are built once for the whole device by `build_port_features`,
         // which spreads them over the gangs; a combo plate otherwise carries no switch face.
         _ => {}
@@ -242,7 +284,8 @@ fn push_decorator_receptacles(mesh: &mut Mesh, center: Vec2, place: &cadcraft_ar
 /// them that a 25 mm stack would run past the plate's top or bottom edge.
 fn build_port_features(
     mesh: &mut Mesh,
-    d: &ElectricalDevice,
+    gangs: u8,
+    ports: &[Port],
     base: Vec2,
     place: &cadcraft_arch::electrical::DevicePlace,
     depth: f64,
@@ -250,12 +293,10 @@ fn build_port_features(
     z1: f64,
     half_height: f64,
 ) {
-    let ports = &d.ports;
     if ports.is_empty() {
         return;
     }
     let center_z = (z0 + z1) / 2.0;
-    let gangs = d.gangs.max(1);
     // Rows share the ports: `per_gang` jacks in each bay.
     let per_gang = ports.len().div_ceil(gangs as usize);
     let room = (half_height - 0.006).max(0.0);
@@ -357,7 +398,7 @@ fn srgb_to_linear(c: [u8; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use cadcraft_arch::electrical::place_device;
-    use cadcraft_doc::arch::{ElectricalDevice, ElectricalKind, Port, WallSide};
+    use cadcraft_doc::arch::{ElectricalDevice, ElectricalKind, PlateStyle, Port, WallSide};
     use cadcraft_doc::{ArchId, ArchModel, Wall};
     use cadcraft_geom::{Vec2, Vec3};
 
@@ -1224,6 +1265,68 @@ mod tests {
             assert!(meshes[0].is_manifold(), "{gangs} gangs: the mesh is closed");
             assert_inside_plate(&d, &place);
         }
+    }
+
+    /// Every kind in both styles at every gang count is one closed mesh, inside its plate.
+    #[test]
+    fn every_kind_and_style_stays_inside_its_plate() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+
+        for kind in ElectricalKind::ALL {
+            for style in [PlateStyle::Toggle, PlateStyle::Decorator] {
+                for gangs in 1..=4u8 {
+                    let d = ElectricalDevice { wall: w, kind, style, gangs, side: WallSide::Left, offset: 1.5, height: 0.3, ..Default::default() };
+                    let place = place_device(&model, &d).unwrap();
+                    assert!(plate_meshes(&d, Some(&place))[0].is_manifold(), "{kind:?} {style:?} {gangs}: the mesh is closed");
+                    assert_inside_plate(&d, &place);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn switch_decorator_and_toggle_meshes_differ() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+
+        for kind in [ElectricalKind::SinglePole, ElectricalKind::ThreeWay, ElectricalKind::Dimmer] {
+            let toggle = ElectricalDevice { wall: w, kind, side: WallSide::Left, offset: 1.5, height: 1.2, ..Default::default() };
+            let decorator = ElectricalDevice { style: PlateStyle::Decorator, ..toggle.clone() };
+            let place = place_device(&model, &toggle).unwrap();
+            let mt = plate_meshes(&toggle, Some(&place));
+            let md = plate_meshes(&decorator, Some(&place));
+            assert_ne!(mt[0].positions, md[0].positions, "{kind:?}: the styles build different plates");
+
+            // The wall runs along +x, so the normal coordinate is y; positions are f32.
+            for (mesh, proud) in [(&mt[0], 0.016), (&md[0], 0.009)] {
+                let expected = f64::from((place.at.y + proud) as f32);
+                assert!((mesh.bounds().max[1] - expected).abs() < 1e-9, "{kind:?}: face stands {proud} proud of the wall");
+            }
+        }
+    }
+
+    #[test]
+    fn outlet_240_and_single_jack_outlets_have_a_face() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+        let build = |kind| {
+            let d = ElectricalDevice { wall: w, kind, side: WallSide::Left, offset: 1.5, height: 0.3, ..Default::default() };
+            let place = place_device(&model, &d).unwrap();
+            plate_meshes(&d, Some(&place)).remove(0)
+        };
+
+        // A combo with no ports is the bare plate prism.
+        let bare = build(ElectricalKind::Combo).positions.len();
+        let data = build(ElectricalKind::Data);
+        let coax = build(ElectricalKind::Coax);
+        for mesh in [&build(ElectricalKind::Outlet240), &data, &coax] {
+            assert!(mesh.positions.len() > bare, "{}: the plate carries a face", mesh.material);
+        }
+        assert_ne!(data.positions, coax.positions, "each jack is its own kind");
     }
 
     /// Five ports spread over one to three gangs each stay inside the plate.
