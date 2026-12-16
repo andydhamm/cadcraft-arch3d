@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-16 12:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 12:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 54 of 56 segments merged · 2 of 12 acceptance checks**
 
-18,165 workspace tests passing at the last merge · 2009 segments merged in all · 0 of 17 seats working
+18,191 workspace tests passing at the last merge · 2010 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -40,7 +40,7 @@ Updated 2026-12-16 12:00 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 71.6 h so far · expected done Dec 16 14:44–Dec 18 03:38 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 71.9 h so far · expected done Dec 16 14:59–Dec 18 03:53 UTC |
 
 ## Phase 30 segments
 
@@ -54,6 +54,7 @@ Updated 2026-12-16 12:00 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 16 12:12 | `harden-p30-docs-user-guide` | merged | 18,191 pass | qwen4-ws1 |
 | Dec 16 11:46 | `p30-guide-33-plumbing-mechanical` | refused | 18,167 pass | claude-sonnet-b |
 | Dec 16 10:56 | `harden-p30-library-local-filing` | merged | 18,165 pass | darwin-ws3 |
 | Dec 16 10:34 | `p30-guide-32b-lamp-and-lit-room` | merged | 18,162 pass | qwen4-ws1 |
@@ -65,7 +66,6 @@ Updated 2026-12-16 12:00 UTC. This page and the card in the README are regenerat
 | Dec 16 05:58 | `harden-p19-strip-render` | merged | 18,106 pass | qwen4-ws1 |
 | Dec 16 05:58 | `harden-p29-fix-railing-refusal-said` | merged | 18,106 pass | tturbo-mac2 |
 | Dec 16 05:58 | `harden-p23m-menu-shell` | merged | 18,106 pass | qwen4-ws1 |
-| Dec 16 05:58 | `harden-p30-cmd-paint-materials` | merged | 18,106 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -80,7 +80,7 @@ Updated 2026-12-16 12:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 292 |
 | claude-sonnet-c | sonnet | idle | 193 |
 | claude-sonnet-d | sonnet | gate | 223 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1981 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1982 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 188 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
