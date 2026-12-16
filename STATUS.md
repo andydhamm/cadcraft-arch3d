@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-16 15:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 15:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 56 of 70 segments merged · 2 of 12 acceptance checks**
 
-18,263 workspace tests passing at the last merge · 2019 segments merged in all · 0 of 17 seats working · PAUSED
+18,263 workspace tests passing at the last merge · 2019 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -40,29 +40,33 @@ Updated 2026-12-16 15:30 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 75.1 h so far · expected done Dec 17 10:42–Dec 19 03:35 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 75.4 h so far · expected done Dec 17 10:57–Dec 19 03:50 UTC |
 
 ## Phase 30 segments
 
-56 merged, 6 merging, 4 queued, 2 working, 2 gate, 1 replaced
+56 merged, 6 merging, 6 working, 1 replaced, 1 gate, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p30-fix-library-add-cabinet-panic` | library.add of a cabinet or fixture panics: stored positions are Vec2 objects, not arrays | merging | mai-flash |
 | `p30-fix-material-record-hex` | Library records and library.edit replies spell a material's colours #rrggbb (contract item 2) | merging | claude-sonnet-b |
 | `p30-fix-switch-plate-faces` | Switch plates build a toggle lever or a decorator rocker; 240v and single low-voltage outlets build their face | merging | claude-sonnet-a |
-| `p30-fix-door-hardware-ids` | Door hardware items use the contract ids hardware:door-<function>-<handle> and hardware:door-entry-handleset | working | claude-sonnet-c |
+| `p30-fix-door-hardware-ids` | Door hardware items use the contract ids hardware:door-<function>-<handle> and hardware:door-entry-handleset | gate | claude-sonnet-c |
 | `p30-fix-door-hardware-on-the-leaf` | Door hardware: every box is built (not collapsed by material) and sits on the leaf as built, so a probe at handleAt/deadboltAt/hingesAt finds 'hardware' | merging | claude-sonnet-d |
 | `p30-fix-paint-hardware-pull` | paint.object with a hardware pull or knob item swaps the cabinet pull | merging | tturbo-mac |
-| `p30-fix-lamp-copy-light-travels` | A lamp model's copy places a lit lamp; stock lamp models stay dark | working | mai-flash-b |
-| `p30-fix-library-edit-light-kind` | Edit Library Item refuses a light kind other than point or spot | gate | tturbo-mac2 |
-| `p30-fix-mechanical-meshes-placed` | Mechanical equipment is built where it stands, at its elevation, filling its box | gate | claude-sonnet-a |
+| `p30-fix-lamp-copy-light-travels` | A lamp model's copy places a lit lamp; stock lamp models stay dark | working | claude-sonnet-a |
+| `p30-fix-library-edit-light-kind` | Edit Library Item refuses a light kind other than point or spot | working | claude-sonnet-b |
+| `p30-fix-mechanical-meshes-placed` | Mechanical equipment is built where it stands, at its elevation, filling its box | working | claude-sonnet-d |
 | `p30-fix-edit-combo-ports` | library.edit refuses ports on a combination-plate copy: it reads the plate style, not the device kind | merging | tturbo-mac |
+| `p30-fix-copy-size-places-casework` | A resized fixture or cabinet copy places at the stock size: run_place drops the copy's size | working | darwin-ws3 |
+| `p30-fix-door-schedule-hardware-column` | A door schedule placed with the Schedule tool shows the Hardware column when a door has hardware | working | tturbo-mac |
+| `p30-fix-guide-29-keep-built-in-tile` | Guide section 29 leaves the built-in tile on the floor and paints its own tile pattern on a wall | working | tturbo-mac2 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 16 15:41 | `harden-p30-lamp-copy-light-edit` | refused | 0 pass | qwen4-ws5 |
 | Dec 16 14:33 | `harden-p30-arch3d-tile-pattern` | merged | 18,263 pass | qwen4-ws1 |
 | Dec 16 13:59 | `harden-p30-guide-33-plumbing-mechanical` | merged | 18,249 pass | qwen4-ws1 |
 | Dec 16 13:59 | `harden-p30-builtin-materials` | merged | 18,249 pass | tturbo-mac2 |
@@ -74,7 +78,6 @@ Updated 2026-12-16 15:30 UTC. This page and the card in the README are regenerat
 | Dec 16 12:33 | `harden-p30-render-io-devices` | merged | 18,201 pass | tturbo-mac2 |
 | Dec 16 12:12 | `harden-p30-docs-user-guide` | merged | 18,191 pass | qwen4-ws1 |
 | Dec 16 11:46 | `p30-guide-33-plumbing-mechanical` | refused | 18,167 pass | claude-sonnet-b |
-| Dec 16 10:56 | `harden-p30-library-local-filing` | merged | 18,165 pass | darwin-ws3 |
 
 ## Seats active in the last hour
 
@@ -85,15 +88,15 @@ Updated 2026-12-16 15:30 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | bonsai-ws5 | bonsai2-27b | held | 396 |
-| claude-sonnet-a | sonnet | gate | 283 |
-| claude-sonnet-b | sonnet | idle | 294 |
-| claude-sonnet-c | sonnet | agent | 193 |
-| claude-sonnet-d | sonnet | idle | 225 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1994 |
+| claude-sonnet-a | sonnet | agent | 283 |
+| claude-sonnet-b | sonnet | agent | 294 |
+| claude-sonnet-c | sonnet | gate | 193 |
+| claude-sonnet-d | sonnet | agent | 225 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1995 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | idle | 189 |
-| mai-flash-b | mai-code-1.1-flash | agent | 143 |
+| mai-flash | mai-code-1.1-flash | down | 189 |
+| mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | gate | 256 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1639 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1068 |
+| qwen4-ws1 | qwen4 | gate | 257 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1639 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1068 |
