@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-16 01:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 01:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 47 of 53 segments merged · 2 of 12 acceptance checks**
 
-17,941 workspace tests passing at the last merge · 1987 segments merged in all · 0 of 17 seats working
+17,947 workspace tests passing at the last merge · 1988 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -40,7 +40,7 @@ Updated 2026-12-16 01:15 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 60.9 h so far · expected done Dec 16 06:03–Dec 17 05:22 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 61.1 h so far · expected done Dec 16 07:15–Dec 17 11:15 UTC |
 
 ## Phase 30 segments
 
@@ -57,6 +57,7 @@ Updated 2026-12-16 01:15 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 16 01:21 | `harden-p30-arch3d-door-hardware` | merged | 17,947 pass | darwin-ws3 |
 | Dec 16 00:05 | `p30-render-io-devices` | refused | 17,945 pass | claude-sonnet-b |
 | Dec 15 22:43 | `upstream-sync-8a193eabb` | merged | 17,941 pass | mai-flash |
 | Dec 15 22:00 | `harden-p30-icon-core` | merged | 17,907 pass | darwin-ws3 |
@@ -68,7 +69,6 @@ Updated 2026-12-16 01:15 UTC. This page and the card in the README are regenerat
 | Dec 15 21:18 | `harden-p30-fixture-meshes-mechanical` | refused | 0 pass | qwen4-ws1 |
 | Dec 15 21:18 | `p30-icon-casework` | merged | 17,830 pass | mai-flash-esc |
 | Dec 15 19:51 | `p30-render-io-devices` | refused | 17,830 pass | claude-sonnet-b |
-| Dec 15 18:49 | `harden-p30-fixture-meshes-plumbing` | merged | 17,826 pass | tturbo-mac2 |
 
 ## Seats active in the last hour
 
@@ -88,6 +88,6 @@ Updated 2026-12-16 01:15 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 188 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | gate | 224 |
+| qwen4-ws1 | qwen4 | gate | 225 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1624 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1050 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1050 |
