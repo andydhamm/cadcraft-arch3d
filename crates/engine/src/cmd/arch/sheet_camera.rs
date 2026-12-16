@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cadcraft_arch3d::camera::{Camera, FullCamera, Orbit};
@@ -69,9 +71,13 @@ fn render_request_for_camera<'a>(doc: &'a cadcraft_doc::Drawing, saved: &'a Came
 /// The temporary PNG a sheet camera renders into. The web build has no renderer for it: an error there.
 #[cfg(not(target_arch = "wasm32"))]
 fn render_target(sheet_name: &str, number: &str) -> Result<PathBuf> {
+    // The clock alone can repeat for two renders at once, which would then share (and remove) one file.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+    let process = std::process::id();
     let mut path = std::env::temp_dir();
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-    path.push(format!("cadcraft-sheet-camera-{sheet_name}-{stamp}-{number}.png"));
+    path.push(format!("cadcraft-sheet-camera-{sheet_name}-{stamp}-{process}-{serial}-{number}.png"));
     Ok(path)
 }
 
