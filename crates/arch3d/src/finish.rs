@@ -682,7 +682,7 @@ mod tests {
         // The exterior mesh carries its own vertices (one per triangle corner), so the ones to read
         // are its own: every one of them lies on the right face.
         assert!(!outer.positions.is_empty(), "the exterior face has vertices");
-        for p in outer.positions {
+        for p in &outer.positions {
             let y = f64::from(p[1]);
             assert!((y + 0.1).abs() < 1e-4, "every exterior vertex lies on the right face, got y = {y}");
         }
