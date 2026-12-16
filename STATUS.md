@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-16 00:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 00:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 47 of 53 segments merged · 2 of 12 acceptance checks**
 
@@ -40,15 +40,15 @@ Updated 2026-12-16 00:15 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 59.9 h so far · expected done Dec 16 04:21–Dec 17 00:21 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 60.1 h so far · expected done Dec 16 04:55–Dec 17 02:27 UTC |
 
 ## Phase 30 segments
 
-47 merged, 2 queued, 2 merging, 1 gate, 1 escalate
+47 merged, 3 merging, 2 queued, 1 escalate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p30-render-io-devices` | New device symbols in the plan and in DXF | gate | claude-sonnet-d |
+| `p30-render-io-devices` | New device symbols in the plan and in DXF | merging | claude-sonnet-d |
 | `p30-guide-32-light-fixtures` | Guide section 32: light fixtures from the library, and your own | escalate |  |
 | `p30-guide-33-plumbing-mechanical` | Guide section 33: plumbing fixtures and mechanical equipment | merging | claude-sonnet-a |
 | `p30-guide-34-your-own-items` | Guide section 34: your own items | merging | claude-sonnet-b |
@@ -78,16 +78,16 @@ Updated 2026-12-16 00:15 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| bonsai-ws5 | bonsai2-27b | agent | 386 |
+| bonsai-ws5 | bonsai2-27b | agent | 388 |
 | claude-sonnet-a | sonnet | idle | 276 |
 | claude-sonnet-b | sonnet | idle | 289 |
 | claude-sonnet-c | sonnet | idle | 190 |
-| claude-sonnet-d | sonnet | gate | 222 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1957 |
+| claude-sonnet-d | sonnet | idle | 223 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1958 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 188 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | gate | 215 |
+| qwen4-ws1 | qwen4 | gate | 217 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1622 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1047 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1048 |
