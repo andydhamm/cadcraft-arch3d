@@ -1,7 +1,7 @@
 //! Placing a user copy of a stock light fixture: run the stock `lightfixture` command once with
 //! the copy's light settings in its parameters, so the placement is one undo step.
 
-use cadcraft_arch::library::ItemRecord;
+use cadcraft_arch::library::{ItemKind, ItemRecord};
 use serde_json::{Value, json};
 
 use crate::{Result, Session};
@@ -62,6 +62,20 @@ fn with_via(reply: Value) -> Value {
 
 /// The reply for placing `item` when it is a light, else `None`.
 pub(crate) fn place(session: &mut Session, item: &ItemRecord, p: &Value) -> Result<Option<Value>> {
+    if let Some((copy, Some(source))) = session.library.resolved(&item.id) {
+        if source.kind != ItemKind::LightFixture {
+            return Ok(None);
+        }
+        let Some(name) = source.id.strip_prefix("lightfixture:").filter(|n| !n.trim().is_empty()) else {
+            return Ok(None);
+        };
+        let mut params = p.as_object().cloned().unwrap_or_default();
+        params.insert("type".to_string(), json!(name));
+        apply_light_settings(&mut params, &copy);
+        let reply = session.execute("lightfixture", &Value::Object(params))?;
+        return Ok(Some(with_via(reply)));
+    }
+
     let Some(name) = stock_light_name(item) else {
         return Ok(None);
     };
@@ -123,6 +137,18 @@ mod tests {
         item.light = None;
         assert!(place(&mut session, &item, &json!({"at": [1.0, 2.0]})).expect("stock").is_none());
         assert!(session.doc().expect("doc").arch.lights.is_empty());
+    }
+
+    #[test]
+    fn placing_a_pendant_copy_places_a_pendant() {
+        crate::library::testing::install_io();
+        let dir = crate::temp_dir::TempDir::new("place-pendant-copy");
+        let mut session = crate::library::testing::session(&dir);
+        let copy = session.execute("library.copy", &json!({"item": "lightfixture:Pendant"})).expect("copy")["item"].clone();
+        session.execute("library.place", &json!({"item": copy, "at": [1.0, 2.0]})).expect("place");
+        let doc = session.doc().expect("doc");
+        assert_eq!(doc.arch.lights.len(), 1);
+        assert_eq!(doc.arch.lights[0].fixture, "Pendant");
     }
 
     #[test]
