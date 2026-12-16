@@ -76,8 +76,13 @@ fn text<'a>(cmd: &str, m: Option<&'a Map<String, Value>>, key: &str) -> Result<&
     }
 }
 
+/// A record as the replies spell it: its serde form, with a material's colours `#rrggbb`.
 fn record_json(r: &ItemRecord) -> Value {
-    serde_json::to_value(r).unwrap_or_default()
+    let mut v = serde_json::to_value(r).unwrap_or_default();
+    if let Some(spec) = &r.material {
+        v["material"] = super::materials_inspect::spec_json(spec);
+    }
+    v
 }
 
 /// What `library` replies for query `q`: all nine categories (their counts and icon items over
@@ -369,6 +374,22 @@ mod tests {
 
     fn ids(v: &Value) -> Vec<String> {
         v["items"].as_array().map(|a| a.iter().filter_map(|i| i["id"].as_str().map(String::from)).collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn library_material_records_spell_colours_hex() {
+        let dir = TempDir::new("library-material-hex");
+        let mut s = session(&dir);
+        let r = run(&mut s, "library", json!({}));
+        let materials: Vec<&Value> = r["items"].as_array().into_iter().flatten().filter(|i| i["kind"] == json!("material")).collect();
+        assert!(!materials.is_empty());
+        for i in materials {
+            assert!(i["material"]["colour"].as_str().is_some_and(|c| c.len() == 7 && c.starts_with('#')), "{i}");
+        }
+        let m = run(&mut s, "library.item", json!({"id": "material:tile-checker"}))["item"]["material"].clone();
+        assert_eq!(m["colour"], json!("#ffffff"), "{m}");
+        assert_eq!(m["pattern"]["colours"], json!(["#ffffff", "#dcdcdc"]), "{m}");
+        assert_eq!(m["pattern"]["grout"]["width"], json!(0.0), "{m}");
     }
 
     #[test]
