@@ -251,6 +251,11 @@ mod tests {
     use cadcraft_doc::{Room, Wall};
     use cadcraft_geom::Vec2;
 
+    /// A JSON object scalar, for a parameter that must be an array.
+    fn null_placeholder() -> Value {
+        Value::Number(serde_json::Number::from(3))
+    }
+
     fn user_files(dir: &std::path::Path) -> Vec<String> {
         let mut v: Vec<String> = std::fs::read_dir(dir.join("user"))
             .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
@@ -364,5 +369,117 @@ mod tests {
         s.execute("paint.material", &json!({"material": id, "target": "wall/w0/left", "scope": "component"})).unwrap();
         let paint = s.doc().unwrap().arch.paints.get("wall/w0/left").cloned().unwrap();
         assert_eq!(paint.material, Some(MaterialRef::Item(id)));
+    }
+
+    /// The record the command writes: the user-catalog item fields the spec names.
+    #[test]
+    fn material_new_keeps_the_user_item_fields_the_spec_names() {
+        let dir = TempDir::new("material-new-record");
+        let mut s = session(&dir);
+        let r = s.execute("material.new", &json!({"name": "Blue Plaster"})).unwrap();
+        let id = r["item"].as_str().unwrap().to_string();
+        let rec = s.library.item(&id).cloned().expect("the new item");
+        assert_eq!(rec.id, id);
+        assert_eq!(rec.name, "Blue Plaster");
+        assert_eq!(rec.category, Category::User.name());
+        assert_eq!(rec.folder, FOLDER);
+        assert_eq!(rec.kind, ItemKind::Material);
+        assert_eq!(rec.of.as_deref(), Some("material"));
+        assert_eq!(rec.catalog, "user");
+        assert_eq!(rec.source, "user");
+        assert_eq!(rec.author, "CADCraft");
+        assert_eq!(rec.licence, "CC0-1.0");
+        assert!(rec.redistributable);
+        assert!(!rec.read_only);
+        assert!(rec.file.is_none());
+        let spec = rec.material.as_ref().expect("the material");
+        assert_eq!(spec.name, "Blue Plaster");
+        assert!(spec.pattern.is_none());
+        assert!(spec.texture.is_none());
+        // The reply describes the material that was written, with no texture or pattern.
+        assert_eq!(r["material"]["class"], "other");
+        assert!(r["material"]["texture"].is_null());
+        assert!(r["material"]["pattern"].is_null());
+    }
+
+    /// An optional parameter given as `null` counts as absent, not as a bad value.
+    #[test]
+    fn material_new_takes_a_null_optional_parameter_as_absent() {
+        let dir = TempDir::new("material-new-null");
+        let mut s = session(&dir);
+        let r = s
+            .execute(
+                "material.new",
+                &json!({"name": "Nulls", "class": null, "colour": null, "texture": null, "size": null, \
+                        "roughness": null, "metalness": null, "transparency": null, "pattern": null}),
+            )
+            .unwrap();
+        let id = r["item"].as_str().unwrap().to_string();
+        assert_eq!(s.library.material_spec(&id).unwrap().class, "other");
+        assert_eq!(r["material"]["class"], "other");
+        assert!(r["material"]["texture"].is_null());
+        assert!(r["material"]["pattern"].is_null());
+    }
+
+    /// `#rrggbb` is accepted in either case; what is stored and replied is lower case.
+    #[test]
+    fn material_new_takes_uppercase_hex_and_replies_lowercase() {
+        let dir = TempDir::new("material-new-hex");
+        let mut s = session(&dir);
+        let pattern =
+            json!({"shape": "square", "layout": "grid", "tile": [0.2, 0.1], "colours": ["#AABBCC"], "grout": {"width": 0.01, "colour": "#DDEEFF"}});
+        let r = s
+            .execute("material.new", &json!({"name": "Upper Case", "colour": "#AABBCC", "pattern": pattern}))
+            .unwrap();
+        let id = r["item"].as_str().unwrap().to_string();
+        let spec = s.library.material_spec(&id).unwrap();
+        assert_eq!(spec.colour, [0xaa, 0xbb, 0xcc]);
+        assert_eq!(spec.class, "tile");
+        let pat = spec.pattern.as_ref().unwrap();
+        assert_eq!(pat.colours, vec![[0xaa, 0xbb, 0xcc]]);
+        assert_eq!(pat.grout_colour, [0xdd, 0xee, 0xff]);
+        assert_eq!(r["material"]["colour"], "#aabbcc");
+        assert_eq!(r["material"]["pattern"]["colours"], json!(["#aabbcc"]));
+        assert_eq!(r["material"]["pattern"]["grout"]["colour"], "#ddeeff");
+    }
+
+    /// The name limit is inclusive: 120 characters after trimming are taken, 121 refused.
+    #[test]
+    fn material_new_takes_a_name_of_the_longest_allowed_length() {
+        let dir = TempDir::new("material-new-longest");
+        let mut s = session(&dir);
+        let name = "n".repeat(120);
+        let r = s.execute("material.new", &json!({"name": name.clone()})).unwrap();
+        let id = r["item"].as_str().unwrap().to_string();
+        assert_eq!(s.library.material_spec(&id).unwrap().name, name);
+        assert_eq!(s.library.item(&id).expect("the item").name, name);
+        assert!(s.execute("material.new", &json!({"name": format!("{name}x")})).is_err());
+    }
+
+    /// Parameters of the wrong type, or malformed, are refused; nothing is written.
+    #[test]
+    fn material_new_refuses_wrong_types_and_leaves_the_library_alone() {
+        let dir = TempDir::new("material-new-types");
+        let mut s = session(&dir);
+        let cases = [
+            json!({"name": "A", "class": 5}),
+            json!({"name": "A", "colour": "#AABBCCDD"}),
+            json!({"name": "A", "colour": "#aabbcc "}),
+            json!({"name": "A", "roughness": "0.5"}),
+            json!({"name": "A", "size": [1.0, 1.0, 1.0]}),
+            json!({"name": "A", "size": null_placeholder()}),
+            json!({"name": "A", "texture": 7}),
+            json!({"name": "A", "pattern": "square"}),
+            json!({"name": "A", "pattern": {"shape": null, "layout": "grid", "tile": [0.1, 0.1], "colours": ["#000000"]}}),
+            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": null, "colours": ["#000000"]}}),
+            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colours": null}}),
+            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colours": ["#1234567"]}}),
+            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colours": ["#000000"], "grout": {"width": 0.01, "colour": "#12"}}}),
+            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colours": ["#000000"], "bogus": 1}}),
+        ];
+        for p in cases {
+            assert!(s.execute("material.new", &p).is_err(), "{p}");
+        }
+        assert!(user_files(&dir).is_empty(), "{:?}", user_files(&dir));
     }
 }
