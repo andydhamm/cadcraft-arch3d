@@ -1385,6 +1385,59 @@ mod tests {
         assert!(!face_carries(&model, &glass, (1.0, 1.1)));
     }
 
+    /// A glass face of a room ring carries no molding at all, through `room_runs`: a corner shower
+    /// enclosure is a room of its own, so the bath around it has an edge along its glass and base,
+    /// chair rail and crown all stop at it.
+    #[test]
+    fn glass_faces_carry_no_molding_in_a_whole_room_ring() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Level 1".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        let room_poly = vec![Vec2::new(0.1, 0.1), Vec2::new(4.1, 0.1), Vec2::new(4.1, 3.1), Vec2::new(0.1, 3.1)];
+        let room = Room {
+            polygon: room_poly,
+            room_type: RoomType::Living,
+            level: 0,
+            ceiling_height: Some(2.4),
+            moldings: vec![
+                RoomMolding {
+                    kind: MoldingKind::Base,
+                    profile: crate::molding_profile::default_profile(MoldingKind::Base),
+                    offset: 0.0,
+                    ..Default::default()
+                },
+                RoomMolding {
+                    kind: MoldingKind::Chair,
+                    profile: crate::molding_profile::default_profile(MoldingKind::Chair),
+                    offset: 0.9,
+                    ..Default::default()
+                },
+                RoomMolding {
+                    kind: MoldingKind::Crown,
+                    profile: crate::molding_profile::default_profile(MoldingKind::Crown),
+                    offset: 0.0,
+                    ..Default::default()
+                },
+            ],
+            ..Room::default()
+        };
+        model.push_room(room.clone());
+
+        model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(4.2, 0.0), thickness: 0.2, ..Wall::default() });
+        model.push_wall(Wall { start: Vec2::new(4.2, 0.0), end: Vec2::new(4.2, 3.2), thickness: 0.2, ..Wall::default() });
+        // The north face is glass: a shower enclosure's wall.
+        model.push_wall(Wall { start: Vec2::new(4.2, 3.2), end: Vec2::new(0.0, 3.2), thickness: 0.2, wall_type: "Glass".into(), ..Wall::default() });
+        model.push_wall(Wall { start: Vec2::new(0.0, 3.2), end: Vec2::new(0.0, 0.0), thickness: 0.2, ..Wall::default() });
+
+        let runs = room_runs(&model, &room);
+        // The ring is 14.0 m; the glass edge is one 4.0 m edge of it.
+        for kind in [MoldingKind::Base, MoldingKind::Chair, MoldingKind::Crown] {
+            let len: f64 = runs.iter().filter(|r| r.kind == kind).map(run_length).sum();
+            assert!((len - 10.0).abs() < 0.01, "{kind:?} ran {len} m, expected 10.0 m");
+        }
+        // Nothing runs along the glass face itself (y = 3.1).
+        assert!(runs.iter().all(|r| r.path.windows(2).all(|s| s[0].y < 3.05 || s[1].y < 3.05)), "{runs:?}");
+    }
+
     #[test]
     fn chain_joins_segments_and_closes_loops() {
         let segments = vec![

@@ -682,6 +682,27 @@ mod tests {
         assert_eq!(poché_gaps(&m, h), vec![(2.5, 4.5)], "{:?}", poché_gaps(&m, h));
     }
 
+    /// A niche never opens a through gap whatever its rough size says, and an opening with a
+    /// non-finite rough width is skipped rather than read: the gaps are the real openings only.
+    #[test]
+    fn poché_gaps_ignore_a_niche_and_a_hostile_neighbour() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+
+        let mut niche = Opening::new(h, 4.0, 0.6, 0.9, OpeningKind::Niche);
+        niche.rough_width = f64::NAN;
+        m.push_opening(niche);
+        let mut bad = Opening::new(h, 7.0, 0.9, 2.1, OpeningKind::Door);
+        bad.rough_width = f64::INFINITY;
+        m.push_opening(bad);
+        assert!(poché_gaps(&m, h).is_empty(), "a niche is not a gap and a hostile width is skipped");
+
+        m.push_opening(Opening::new(h, 7.0, 0.9, 2.1, OpeningKind::Door));
+        let gaps = poché_gaps(&m, h);
+        assert_eq!(gaps.len(), 1, "{gaps:?}");
+        assert!((gaps[0].0 - 6.49).abs() < 1e-9 && (gaps[0].1 - 7.51).abs() < 1e-9, "{gaps:?}");
+    }
+
     #[test]
     fn fixed_door_with_grille_symbol_has_no_swing_arc() {
         let mut m = ArchModel::default();

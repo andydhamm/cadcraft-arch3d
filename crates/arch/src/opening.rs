@@ -963,7 +963,9 @@ mod tests {
         assert!(place_opening(&model, flat.clone(), true).is_err(), "a zero height is refused");
         let below = Opening { sill: -0.1, ..flat };
         assert!(place_opening(&model, below, true).is_err(), "a negative sill is refused");
-        let hostile = Opening::new(host, f64::NAN, f64::INFINITY, f64::NAN, OpeningKind::Door);
+        // `Opening::new` clamps its own arguments, so a hostile opening has to be built field by
+        // field: the relaxed path must refuse it, never clamp it onto the short wall.
+        let hostile = Opening { offset: f64::NAN, width: f64::NAN, height: f64::NAN, ..Opening::new(host, 0.0, 0.3, 0.9, OpeningKind::Door) };
         assert!(place_opening(&model, hostile, true).is_err());
 
         // A real size still places on the short wall, at its physical bounds.
@@ -973,6 +975,25 @@ mod tests {
         let placed = place_opening(&model, niche, true).unwrap();
         assert!(placed.width > 0.0 && placed.height > 0.0);
         assert!(placed.offset >= 0.0 && placed.offset <= 0.5);
+    }
+
+    /// The relaxed path runs with numbers the size rules never saw. An opening carrying a
+    /// non-finite field is refused even on a wall long enough for its rough span, and a real
+    /// opening on the same wall still places untouched.
+    #[test]
+    fn the_relaxed_path_refuses_a_non_finite_opening_on_a_normal_wall() {
+        let mut model = ArchModel::default();
+        let host = wall(&mut model, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        model.walls.iter_mut().find(|w| w.id == host).map(|w| w.height = 2.5);
+
+        let hostile =
+            Opening { offset: f64::NAN, width: f64::NAN, height: f64::NAN, sill: f64::NAN, ..Opening::new(host, 2.0, 0.9, 2.1, OpeningKind::Door) };
+        assert!(place_opening(&model, hostile, true).is_err(), "a hostile opening is refused, never clamped");
+        let hostile_height = Opening { height: f64::NAN, ..Opening::new(host, 2.0, 0.9, 2.1, OpeningKind::Door) };
+        assert!(place_opening(&model, hostile_height, true).is_err());
+
+        let ok = place_opening(&model, Opening::new(host, 2.0, 0.9, 2.1, OpeningKind::Door), true).unwrap();
+        assert!((ok.offset - 2.0).abs() < 1e-9 && (ok.width - 0.9).abs() < 1e-9 && (ok.height - 2.1).abs() < 1e-12);
     }
 
     /// A frameless shower door's head is measured against the top of the glass, as a roof top's
