@@ -266,39 +266,21 @@ fn hardware_checks(v: &Value) -> Option<String> {
 
 fn light_checks(v: &Value) -> Option<String> {
     let res = (|| -> std::result::Result<(), String> {
-        // kind must be "point" or "spot" when present
-        match v.get("kind") {
-            None | Some(Value::Null) => Ok::<(), String>(()),
-            Some(Value::String(s)) if s == "point" || s == "spot" => Ok(()),
-            Some(_) => Err("`kind` must be point or spot".to_string()),
-        }?;
+        if v.get("kind").is_some_and(|k| !k.is_null() && !matches!(k.as_str(), Some("point" | "spot"))) {
+            return Err("`kind` must be point or spot".to_string());
+        }
         text_key(v, "ies")?;
-        number_in(v, "lumens", 0.0, MAX_LUMENS as f64, false)?;
-        number_in(v, "kelvin", MIN_KELVIN as f64, MAX_KELVIN as f64, false)?;
-        // cone, when a number, in (0, MAX_SPOT_ANGLE]
-        match v.get("cone") {
-            None | Some(Value::Null) => Ok(()),
-            Some(n) => {
-                let n = n.as_f64().filter(|n| n.is_finite()).ok_or_else(|| "`cone` must be a number".to_string())?;
-                if n <= 0.0 || n > MAX_SPOT_ANGLE as f64 {
-                    return Err(format!("`cone` must be between 0 and {MAX_SPOT_ANGLE}"));
-                }
-                Ok(())
-            }
-        }?;
-        // falloff, when a number, <= MAX_SPOT_ANGLE and >= cone when both are numbers
-        if let Some(n) = v.get("falloff") {
-            if !n.is_null() {
-                let f = n.as_f64().filter(|n| n.is_finite()).ok_or_else(|| "`falloff` must be a number".to_string())?;
-                if f < 0.0 || f > MAX_SPOT_ANGLE as f64 {
-                    return Err(format!("`falloff` must be between 0 and {MAX_SPOT_ANGLE}"));
-                }
-                if let Some(c) = v.get("cone").and_then(|c| c.as_f64()) {
-                    if f < c {
-                        return Err(format!("`falloff` must be >= `cone`"));
-                    }
-                }
-            }
+        // The ranges of the `lightfixture` command, so a copy never holds settings its placement refuses.
+        number_in(v, "lumens", 0.0, MAX_LUMENS, false)?;
+        number_in(v, "kelvin", MIN_KELVIN, MAX_KELVIN, false)?;
+        number_in(v, "cone", 0.0, MAX_SPOT_ANGLE, false)?;
+        let cone = v.get("cone").and_then(Value::as_f64);
+        if cone.is_some_and(|c| c <= 0.0) {
+            return Err("`cone` must be more than 0".to_string());
+        }
+        number_in(v, "falloff", 0.0, MAX_SPOT_ANGLE, false)?;
+        if v.get("falloff").and_then(Value::as_f64).zip(cone).is_some_and(|(f, c)| f < c) {
+            return Err("`falloff` must not be below `cone`".to_string());
         }
         Ok(())
     })();
