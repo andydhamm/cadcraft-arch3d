@@ -603,6 +603,46 @@ mod tests {
         assert!((both.directional_lux() - 0.5).abs() < 1e-6, "the moon's lux, not the look's: {}", both.directional_lux());
     }
 
+    /// A strip counts once against the drawn budget, casts no shadow and builds no map, alone and
+    /// beside pot lights.
+    #[test]
+    fn lit_frame_counts_a_strip_as_one_light_and_shadows_nothing() {
+        let Some(mut o) = off() else { return };
+        let strip = {
+            use cadcraft_arch3d::light::StripSample;
+            // 20 samples 0.2 m apart, one straight run.
+            let samples: Vec<StripSample> = (0..20)
+                .map(|k| StripSample {
+                    position: Vec3::new(k as f64 * 0.2, 0.0, 2.4),
+                    normal: Vec3::new(0.0, 0.0, -1.0),
+                    intensity: 1.0,
+                    ..Default::default()
+                })
+                .collect();
+            SceneLight {
+                kind: LightKind::Strip,
+                position: Vec3::new(2.0, 0.0, 2.4),
+                direction: Vec3::new(0.0, 0.0, -1.0),
+                color: [1.0; 3],
+                strip: Some(std::sync::Arc::new(samples)),
+                ..Default::default()
+            }
+        };
+        assert_eq!(crate::lights::strip_seg_count(&strip), 1, "one straight run");
+        let roomy = Lighting { budget: 8, ..Lighting::default() };
+        let Some(alone) = o.lit_frame(&scene(vec![strip.clone()]), 1, orbit(0.0), &roomy, false) else { return };
+        assert_eq!(alone.lights, 1, "a strip counts once against the budget");
+        assert_eq!(alone.shadowed, 0, "a strip is never shadowed in the raster");
+        assert_eq!(o.shadow_maps_built(), 0, "a strip builds no shadow map");
+        // Beside four pot lights the strip is still one drawn light and takes no shadow slot.
+        let mut with = four();
+        with.push(strip);
+        let Some(together) = o.lit_frame(&scene(with), 2, orbit(0.0), &roomy, false) else { return };
+        assert_eq!(together.lights, 5, "{:?}", together.lights);
+        assert_eq!(together.shadowed, 4, "the four pot lights, not the strip");
+        assert_eq!(o.shadowed_lights(), 4);
+    }
+
     /// A hostile exposure never reaches the directional lux: the frame's lux is finite and comes
     /// from the look's sun, not from the exposure scale.
     #[test]

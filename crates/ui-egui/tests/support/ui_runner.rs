@@ -144,7 +144,10 @@ impl UserLibrary {
     /// The folder for run `n` under `base`: emptied first (a crashed run, or a hand-made folder of
     /// the same name, leaves nothing behind) and created empty.
     fn under(base: std::path::PathBuf, n: u32) -> Result<Self, String> {
-        let dir = base.join(format!("cadcraft-ui-library-{}-{n}", std::process::id()));
+        // Each test file includes this module, so each has its own counter: the module path keeps
+        // two files' runs from sharing a folder when they run side by side.
+        let owner = module_path!().replace("::", "-");
+        let dir = base.join(format!("cadcraft-ui-library-{}-{owner}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| format!("the run's library folder cannot be made: {e}"))?;
         Ok(Self(dir))

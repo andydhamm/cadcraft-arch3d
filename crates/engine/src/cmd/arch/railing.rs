@@ -309,6 +309,11 @@ impl Interactive for RailingM {
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        if let Input::Enter = i {
+            if self.pts.is_empty() {
+                return Ok(Step::Continue);
+            }
+        }
         let closes = match i {
             Input::Enter => true,
             Input::Keyword(_) => true,
@@ -357,7 +362,13 @@ impl RailingM {
             return Ok(Step::Continue);
         }
         let params = self.build_params();
-        s.execute("railing", &params).map(|_| Step::Done)
+        match s.execute("railing", &params) {
+            Ok(_) => Ok(Step::Done),
+            Err(e) => {
+                self.pts.clear();
+                Err(e)
+            }
+        }
     }
 
     /// Build the JSON parameter object the JSON `railing` command accepts. Only the
@@ -828,5 +839,184 @@ mod tests {
         let rail = &s.doc().unwrap().arch.railings[0];
         assert_eq!(rail.host, RailingHost::Well);
         assert_eq!(rail.follows, None);
+    }
+
+    #[test]
+    fn railing_tool_says_why_for_coincident_points() {
+        let mut s = new_session();
+        s.start("railing").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let last = s.log.last().map(String::as_str).unwrap_or("");
+        assert!(last.contains("coincident"), "expected coincident points message, got: {last}");
+        assert!(s.running.is_some(), "tool should stay running after BadParams refusal");
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 0);
+    }
+
+    #[test]
+    fn railing_tool_stays_alive_after_refusal() {
+        let (mut s, _deck_id) = deck_session();
+        d_arch_push_auto_railing(&mut s);
+        s.start("railing").unwrap();
+        // First attempt: refused (edge already has a railing).
+        s.input(Input::Point(Vec2::new(10.0, 2.0))).unwrap();
+        s.input(Input::Point(Vec2::new(14.0, 2.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert_eq!(s.log.last().map(String::as_str), Some("That deck edge already has a railing."));
+        assert!(s.running.is_some());
+        // Continue the same run with a different edge; should succeed.
+        s.input(Input::Point(Vec2::new(14.0, 2.0))).unwrap();
+        s.input(Input::Point(Vec2::new(14.0, 4.9))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_none(), "tool should finish after successful railing");
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 2);
+    }
+
+    #[test]
+    fn railing_tool_enter_with_zero_points_continues_silently() {
+        let mut s = new_session();
+        s.start("railing").unwrap();
+        let log_len_before = s.log.len();
+        s.input(Input::Enter).unwrap();
+        assert!(s.running.is_some(), "tool should stay running");
+        assert_eq!(s.log.len(), log_len_before, "Enter with 0 points should not log anything");
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 0);
+    }
+
+    #[test]
+    fn railing_tool_click_near_first_refusal_says_why() {
+        let (mut s, _deck_id) = deck_session();
+        d_arch_push_auto_railing(&mut s);
+        s.start("railing").unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 2.0))).unwrap();
+        s.input(Input::Point(Vec2::new(14.0, 2.0))).unwrap();
+        // Click near the first point to close the path; refusal should be echoed.
+        s.input(Input::Point(Vec2::new(10.1, 2.0))).unwrap();
+        assert_eq!(s.log.last().map(String::as_str), Some("That deck edge already has a railing."));
+        assert!(s.running.is_some());
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
+    }
+
+    /// Push the auto deck railing along (10,2)-(14,2) used by several refusal tests.
+    fn d_arch_push_auto_railing(s: &mut Session) {
+        let d = s.doc_mut().unwrap();
+        let deck_id = d.arch.rooms.iter().find(|r| r.room_type == RoomType::Deck).unwrap().id;
+        d.arch.push_railing(Railing {
+            id: ArchId(0),
+            path: vec![Vec2::new(10.0, 2.0), Vec2::new(14.0, 2.0)],
+            level: 0,
+            host: RailingHost::Deck,
+            follows: Some(deck_id),
+            auto: true,
+            ..Railing::default()
+        });
+    }
+
+    #[test]
+    fn railing_refuses_path_with_inf() {
+        let mut s = new_session();
+        let r = s.execute(
+            "railing",
+            &json!({
+                "path": [[0.0, 0.0], [f64::INFINITY, 1.0]],
+            }),
+        );
+        assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 0);
+    }
+
+    #[test]
+    fn railing_refuses_negative_thickness() {
+        let mut s = new_session();
+        let r = s.execute(
+            "railing",
+            &json!({
+                "path": simple_path(),
+                "thickness": -0.01,
+            }),
+        );
+        assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 0);
+    }
+
+    #[test]
+    fn railing_tool_close_keyword_closes() {
+        let mut s = new_session();
+        s.start("railing").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Close".to_string())).unwrap();
+        assert!(s.running.is_none(), "Close keyword should finish the railing run");
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.railings.len(), 1);
+        assert_eq!(d.arch.railings[0].height, 0.914);
+    }
+
+    #[test]
+    fn railing_accepts_closed_path() {
+        let mut s = new_session();
+        let r = s.execute(
+            "railing",
+            &json!({
+                "path": [[0.0, 0.0], [3.0, 0.0], [3.0, 2.0], [0.0, 2.0], [0.0, 0.0]],
+            }),
+        );
+        assert!(r.is_ok());
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
+    }
+
+    #[test]
+    fn railing_tool_refusal_about_path_too_long() {
+        let mut s = new_session();
+        s.start("railing").unwrap();
+        // Click 513 points (one more than MAX_POINTS).
+        for i in 0..513 {
+            s.input(Input::Point(Vec2::new(i as f64, 0.0))).unwrap();
+        }
+        s.input(Input::Enter).unwrap();
+        let last = s.log.last().map(String::as_str).unwrap_or("");
+        assert!(last.contains("512"), "expected too-many-points message, got: {last}");
+        assert!(s.running.is_some(), "tool should stay running after refusal");
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 0);
+    }
+
+    #[test]
+    fn railing_tool_refusal_for_second_point_coincident_with_first() {
+        let mut s = new_session();
+        s.start("railing").unwrap();
+        // Click the same point twice, then Enter.
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let last = s.log.last().map(String::as_str).unwrap_or("");
+        assert!(last.contains("coincident"), "expected coincident points message, got: {last}");
+        assert!(s.running.is_some(), "tool should stay running after refusal");
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 0);
+    }
+
+    #[test]
+    fn railing_tool_refusal_message_preserved_across_multiple_refusals() {
+        let (mut s, _deck_id) = deck_session();
+        d_arch_push_auto_railing(&mut s);
+        s.start("railing").unwrap();
+        // First refusal: deck edge (10,2)-(14,2) already has a railing.
+        s.input(Input::Point(Vec2::new(10.0, 2.0))).unwrap();
+        s.input(Input::Point(Vec2::new(14.0, 2.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert_eq!(s.log.last().map(String::as_str), Some("That deck edge already has a railing."));
+        // Second refusal: coincident points.
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let last = s.log.last().map(String::as_str).unwrap_or("");
+        assert!(last.contains("coincident"), "expected coincident points message, got: {last}");
+        // Both messages should be in the log.
+        let has_deck_msg = s.log.iter().any(|l| l == "That deck edge already has a railing.");
+        let has_coincident_msg = s.log.iter().any(|l| l.contains("coincident"));
+        assert!(has_deck_msg, "deck edge message should be in log");
+        assert!(has_coincident_msg, "coincident points message should be in log");
+        assert!(s.running.is_some(), "tool should stay running after refusals");
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
     }
 }
