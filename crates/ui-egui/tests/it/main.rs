@@ -51,6 +51,9 @@ mod hidden_command_line;
 mod hidden_object_grips;
 mod insert_attrib_dialog;
 mod instant_modals;
+#[path = "../support/kept_gpu.rs"]
+mod kept_gpu;
+mod kept_gpu_device;
 mod keyboard_zoom;
 mod layer_list_keys;
 mod lisp_esc_at_prompt;
