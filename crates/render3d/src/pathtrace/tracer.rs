@@ -2246,7 +2246,8 @@ mod tests {
             let mut look = cadcraft_doc::arch::Look::default();
             look.sun.disc = deg;
             let mut f = GpuFrame { look: [1, 0, 0, 0], ..Default::default() };
-            frame_sun(&mut f, &Lighting { look, ..Lighting::default() });
+            // `lighting_for` carries the look's disc into the lighting; the frame reads that field.
+            frame_sun(&mut f, &Lighting { sun_disc_deg: deg as f32, look, ..Lighting::default() });
             let flag = super::super::scene_gpu::PHOTO_SUN_DISC;
             assert_ne!(f.flags & super::super::scene_gpu::FRAME_SUN, 0, "the sun is still a sun");
             (f.flags & flag, f.photo_f[1])
@@ -2265,6 +2266,21 @@ mod tests {
             let (flag, c) = disc(hostile);
             assert_eq!((flag, c), (0, 0.0), "{hostile} must not be a disc");
         }
+    }
+
+    /// The gradient sky is the look's, not the sun's: a look whose sun is below the horizon has no
+    /// sun in the frame and so no sky flag either (the environment package lights instead).
+    #[test]
+    fn frame_sun_sets_no_sky_when_the_sun_is_below_the_horizon() {
+        let mut look = cadcraft_doc::arch::Look::default();
+        assert!(look.sky.on, "the default look has a sky");
+        let lighting = crate::look::lighting_for(&look, Some([0.0, 0.0, -1.0]), 4);
+        let mut f = GpuFrame { look: [1, 0, 0, 0], ..Default::default() };
+        let mut aux = vec![1.0f32];
+        frame_lighting(&mut f, &mut aux, &lighting, None, &PathOptions::default());
+        assert_eq!(f.flags & FRAME_SUN, 0, "a sun below the horizon is no sun");
+        assert_eq!(f.flags & FRAME_SKY, 0, "and no gradient sky comes with it");
+        assert_eq!(f.sun_rgb, [0.0; 4]);
     }
 
     #[test]

@@ -65,21 +65,22 @@ fn run(session: &mut Session, params: &Value) -> Result<Value> {
     let sun_dir = effective_sun_dir(&doc.arch, &look, explicit);
     let sun = if params.get("sun").is_none() || !look.sun.on { SunChoice::Off } else { sun_dir.map_or(SunChoice::Default, SunChoice::Dir) };
 
+    // The path tracer's own keys are read whichever method runs, so a value outside its range is
+    // refused naming the key even when `method` is "direct" and would not use it.
+    let whole = |key: &str, lo: u64, hi: u64, def: u64| -> Result<u64> {
+        match params.get(key) {
+            None => Ok(def),
+            Some(val) => val
+                .as_u64()
+                .filter(|n| (lo..=hi).contains(n))
+                .ok_or_else(|| bad("illuminance", format!("`{key}` must be a whole number in {lo}..={hi}"))),
+        }
+    };
+    let spp = whole("spp", 1, 65536, 1024)?;
+    let bounces = whole("bounces", 0, 32, 4)?;
+    let seed = whole("seed", 0, 4294967295, 0)?;
+
     if method == "path" {
-        let whole = |key: &str, lo: u64, hi: u64, def: u64| -> Result<u64> {
-            match params.get(key) {
-                None => Ok(def),
-                Some(val) => val
-                    .as_u64()
-                    .filter(|n| (lo..=hi).contains(n))
-                    .ok_or_else(|| bad("illuminance", format!("`{key}` must be a whole number in {lo}..={hi}"))),
-            }
-        };
-
-        let spp = whole("spp", 1, 65536, 1024)?;
-        let bounces = whole("bounces", 0, 32, 4)?;
-        let seed = whole("seed", 0, 4294967295, 0)?;
-
         let path = PathParams {
             spp: spp as u32,
             bounces: bounces as u32,
@@ -500,6 +501,26 @@ mod tests {
         assert!(err.to_string().contains("path-traced illuminance needs the 3D renderer"), "error={err}");
         let err = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": "path", "seed": 4294967295u32})).unwrap_err();
         assert!(err.to_string().contains("path-traced illuminance needs the 3D renderer"), "error={err}");
+    }
+
+    /// The path tracer's own whole-number keys are validated for both methods: an out-of-range one
+    /// is refused naming the key even when the direct method would never use it.
+    #[test]
+    fn illuminance_refuses_out_of_range_path_keys_for_the_direct_method() {
+        let mut s = fresh_session();
+        let cases: Vec<(Value, &str)> = vec![
+            (json!({"spp": 0}), "spp"),
+            (json!({"spp": 65537}), "spp"),
+            (json!({"bounces": 33}), "bounces"),
+            (json!({"seed": 4294967296u64}), "seed"),
+        ];
+        for (v, key) in cases {
+            let mut p = json!({"point": [1.0, 1.0, 0.0]});
+            let merged = v.as_object().cloned().unwrap_or_default();
+            p.as_object_mut().map(|m| m.extend(merged));
+            let err = s.execute("illuminance", &p).unwrap_err().to_string();
+            assert!(err.contains(key), "{v}: {err}");
+        }
     }
 
     #[test]
