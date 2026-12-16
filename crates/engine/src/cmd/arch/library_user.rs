@@ -843,13 +843,16 @@ mod tests {
         fixture_record("device:test-switch", "Lighting and electrical", "device", "device", json!({"style": "decorator", "gangs": 2}))
     }
 
+    /// A lamp model as the sample set stores it: a `light` record whose `kind` and `falloff` are
+    /// inside the ranges `light_checks` admits (a spot's falloff is not below its cone), so an edit
+    /// of one key is judged against a record the command would itself accept.
     fn light_item() -> Value {
         fixture_record(
             "light:test-pendant",
             "Lighting and electrical",
             "light",
             "light",
-            json!({"kind": "pendant", "lumens": 800.0, "kelvin": 3000.0, "cone": 60.0, "falloff": 1.0}),
+            json!({"kind": "spot", "lumens": 800.0, "kelvin": 3000.0, "cone": 60.0, "falloff": 60.0}),
         )
     }
 
@@ -1301,5 +1304,69 @@ mod tests {
         let h = pline(&mut s, json!([[0, 0], [0.02, 0], [0.02, 0.05], [0, 0.05]]), true);
         let r = s.execute("library.add", &json!({"objects": [h], "name": "Just right", "kind": "molding"})).unwrap();
         assert_eq!(r["item"], json!("user:just-right"));
+    }
+
+    /// The first light settings a lamp copy is given travel on: a copy of that copy carries the whole
+    /// light object, and the record still says what kind it copies.
+    #[test]
+    fn library_edit_light_defaults_survive_a_copy_of_the_copy() {
+        let dir = TempDir::new("library-edit-light-copy-of-copy");
+        let mut s = session(&dir);
+        let lamp = bare_lamp(&mut s);
+        s.execute("library.edit", &json!({"item": lamp, "light": {"lumens": 1000, "kelvin": 3000}})).unwrap();
+        let written = copy_json(&s, &lamp)["light"].clone();
+        // A second session on the same folder reads exactly what was written.
+        let again = session(&dir);
+        assert_eq!(copy_json(&again, &lamp)["light"], written, "the file on disk is the reply");
+        let copy = copy_of(&mut s, &lamp);
+        let light = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(light["kind"], json!("point"), "{light}");
+        assert_eq!(light["lumens"].as_f64(), Some(1000.0), "{light}");
+        assert_eq!(light["kelvin"].as_f64(), Some(3000.0), "{light}");
+        // This fixture is a lamp model without a `light` record, so the copy says what it copies
+        // from the record's own kind, not from a settings object.
+        assert_eq!(copy_json(&s, &copy)["of"], json!("symbol"), "{copy_json(&s, &copy)}");
+    }
+
+    /// Values a light record cannot hold are refused, whatever key carries them, and none of them
+    /// writes a half-set light.
+    #[test]
+    fn library_edit_light_refuses_values_a_light_record_cannot_store() {
+        let dir = TempDir::new("library-edit-light-hostile");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        let patches = [
+            json!({"lumens": f64::MAX}),
+            json!({"kelvin": true}),
+            json!({"cone": {}}),
+            json!({"lumens": []}),
+            json!({"lumens": [1000]}),
+            json!({"cone": "sixty"}),
+        ];
+        for patch in patches {
+            let e = s.execute("library.edit", &json!({"item": copy, "light": patch})).unwrap_err().to_string();
+            assert!(!e.contains("no settings to edit"), "{patch}: {e}");
+            assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null), "{patch}");
+        }
+    }
+
+    /// A refusal inside a light patch leaves the whole edit alone: the name in the same request is
+    /// not written either, and the copy stays without a `light` until the whole request is admitted.
+    #[test]
+    fn library_edit_light_refusal_leaves_the_whole_edit_unchanged() {
+        let dir = TempDir::new("library-edit-light-atomic");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        let e = s.execute("library.edit", &json!({"item": copy, "name": "Renamed", "light": {"lumens": 500, "cone": 0.0}})).unwrap_err().to_string();
+        assert!(e.contains("cone"), "{e}");
+        let rec = copy_json(&s, &copy);
+        assert_ne!(rec["name"], json!("Renamed"), "{rec}");
+        assert!(rec.get("light").is_none_or(Value::is_null), "{rec}");
+        // The same edit with an admitted value writes both.
+        let r = s.execute("library.edit", &json!({"item": copy, "name": "Renamed", "light": {"lumens": 500}})).unwrap();
+        assert_eq!(r["name"], json!("Renamed"), "{r}");
+        assert_eq!(r["light"]["lumens"].as_f64(), Some(500.0), "{r}");
+        let rec = copy_json(&s, &copy);
+        assert_eq!((rec["name"].clone(), rec["light"]["lumens"].as_f64()), (json!("Renamed"), Some(500.0)), "{rec}");
     }
 }
