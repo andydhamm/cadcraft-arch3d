@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use cadcraft_arch::library::{ItemKind, ItemRecord};
-use cadcraft_doc::arch::{ArchId, Cabinet, Fixture, Furnishing};
+use cadcraft_doc::arch::{ArchId, Cabinet, Fixture, Furnishing, MAX_KELVIN, MAX_LUMENS, MAX_SPOT_ANGLE, MIN_KELVIN};
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, always, bad};
@@ -289,12 +289,22 @@ fn hardware_checks(v: &Value) -> Option<String> {
 
 fn light_checks(v: &Value) -> Option<String> {
     let res = (|| -> std::result::Result<(), String> {
-        text_key(v, "kind")?;
+        if v.get("kind").is_some_and(|k| !k.is_null() && !matches!(k.as_str(), Some("point" | "spot"))) {
+            return Err("`kind` must be point or spot".to_string());
+        }
         text_key(v, "ies")?;
-        number_in(v, "lumens", 0.0, 1.0e6, false)?;
-        number_in(v, "kelvin", 1000.0, 12000.0, false)?;
-        number_in(v, "cone", 0.0, 180.0, false)?;
-        if let Ok(()) = number_in(v, "falloff", 0.0, 4.0, false) {}
+        // The ranges of the `lightfixture` command, so a copy never holds settings its placement refuses.
+        number_in(v, "lumens", 0.0, MAX_LUMENS, false)?;
+        number_in(v, "kelvin", MIN_KELVIN, MAX_KELVIN, false)?;
+        number_in(v, "cone", 0.0, MAX_SPOT_ANGLE, false)?;
+        let cone = v.get("cone").and_then(Value::as_f64);
+        if cone.is_some_and(|c| c <= 0.0) {
+            return Err("`cone` must be more than 0".to_string());
+        }
+        number_in(v, "falloff", 0.0, MAX_SPOT_ANGLE, false)?;
+        if v.get("falloff").and_then(Value::as_f64).zip(cone).is_some_and(|(f, c)| f < c) {
+            return Err("`falloff` must not be below `cone`".to_string());
+        }
         Ok(())
     })();
     res.err()
@@ -997,6 +1007,24 @@ mod tests {
         let r = s.execute("library.edit", &json!({"item": item, "material": {"pattern": pattern}})).unwrap();
         assert_eq!(r["material"]["pattern"]["colours"], json!(["#336699", "#010203"]), "{r}");
         assert_eq!(r["material"]["pattern"]["grout"], json!({"width": 0.01, "colour": "#cccccc"}), "{r}");
+    }
+
+    #[test]
+    fn library_edit_refuses_a_light_kind_other_than_point_or_spot() {
+        let dir = TempDir::new("library-edit-light-kind");
+        let mut s = session(&dir);
+        let copy = copy_of(&mut s, "lightfixture:Recessed pot light");
+        let before = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(before["kind"], json!("spot"), "{before}");
+        assert_eq!(before["lumens"].as_f64(), Some(800.0), "{before}");
+        assert_eq!(before["kelvin"].as_f64(), Some(3000.0), "{before}");
+        assert_eq!(before["cone"].as_f64(), Some(60.0), "{before}");
+        assert!(s.execute("library.edit", &json!({"item": copy, "light": {"kind": "laser"}})).is_err());
+        assert!(s.execute("library.edit", &json!({"item": copy, "light": {"falloff": 30}})).is_err());
+        assert!(s.execute("library.edit", &json!({"item": copy, "light": {"cone": 175}})).is_err());
+        assert_eq!(copy_json(&s, &copy)["light"], before, "a refusal changes nothing");
+        s.execute("library.edit", &json!({"item": copy, "light": {"kind": "point"}})).unwrap();
+        assert_eq!(copy_json(&s, &copy)["light"]["kind"], json!("point"));
     }
 
     #[test]
