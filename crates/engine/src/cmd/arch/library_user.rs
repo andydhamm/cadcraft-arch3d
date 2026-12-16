@@ -1325,7 +1325,8 @@ mod tests {
         assert_eq!(light["kelvin"].as_f64(), Some(3000.0), "{light}");
         // This fixture is a lamp model without a `light` record, so the copy says what it copies
         // from the record's own kind, not from a settings object.
-        assert_eq!(copy_json(&s, &copy)["of"], json!("symbol"), "{copy_json(&s, &copy)}");
+        let copied = copy_json(&s, &copy);
+        assert_eq!(copied["of"], json!("symbol"), "{copied}");
     }
 
     /// Values a light record cannot hold are refused, whatever key carries them, and none of them
