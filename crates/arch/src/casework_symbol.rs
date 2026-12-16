@@ -374,6 +374,96 @@ mod tests {
     }
 
     #[test]
+    fn all_new_mechanical_fixture_kinds_produce_symbols() {
+        for kind in [
+            FixtureKind::WaterHeater,
+            FixtureKind::WaterHeaterTankless,
+            FixtureKind::Furnace,
+            FixtureKind::AirHandler,
+            FixtureKind::HeatPump,
+            FixtureKind::WaterSoftener,
+            FixtureKind::SumpPump,
+            FixtureKind::ElectricalPanel,
+        ] {
+            let f = fixture_defaults(kind);
+            let s = fixture_symbol(&f);
+            assert!(!s.is_empty(), "mechanical fixture {:?} should produce a symbol", kind);
+            assert!(s.iter().all(|r| !r.is_empty()), "fixture {:?} should have non-empty rings", kind);
+            assert!(s.iter().flatten().all(|p| p.is_finite()), "fixture {:?} should have finite points", kind);
+        }
+    }
+
+    #[test]
+    fn all_new_plumbing_fixture_kinds_produce_symbols() {
+        for kind in [
+            FixtureKind::UtilitySink,
+            FixtureKind::LaundrySink,
+            FixtureKind::FaucetBath,
+            FixtureKind::FaucetKitchen,
+            FixtureKind::FaucetBar,
+            FixtureKind::ShowerValve,
+            FixtureKind::TubFiller,
+        ] {
+            let f = fixture_defaults(kind);
+            let s = fixture_symbol(&f);
+            assert!(!s.is_empty(), "plumbing fixture {:?} should produce a symbol", kind);
+            assert!(s.iter().all(|r| !r.is_empty()), "fixture {:?} should have non-empty rings", kind);
+            assert!(s.iter().flatten().all(|p| p.is_finite()), "fixture {:?} should have finite points", kind);
+        }
+    }
+
+    #[test]
+    fn fixture_with_zero_width_is_degenerate_but_finite() {
+        let mut f = fixture_defaults(FixtureKind::Sink);
+        f.width = 0.0;
+        let s = fixture_symbol(&f);
+        assert!(!s.is_empty(), "zero-width fixture should still produce a symbol");
+        assert!(s.iter().flatten().all(|p| p.is_finite()), "all points should be finite");
+    }
+
+    #[test]
+    fn fixture_with_nan_position_has_no_symbol() {
+        let mut f = fixture_defaults(FixtureKind::Sink);
+        f.position = Vec2::new(f64::NAN, 0.0);
+        let s = fixture_symbol(&f);
+        assert!(s.is_empty(), "NaN position should produce no symbol");
+    }
+
+    #[test]
+    fn fixture_with_nan_width_has_no_symbol() {
+        let mut f = fixture_defaults(FixtureKind::Sink);
+        f.width = f64::NAN;
+        let s = fixture_symbol(&f);
+        assert!(s.is_empty(), "NaN width should produce no symbol");
+    }
+
+    #[test]
+    fn fixture_with_huge_values_is_finite() {
+        let mut f = fixture_defaults(FixtureKind::Sink);
+        f.position = Vec2::new(1e12, 1e12);
+        f.width = 1e6;
+        f.depth = 1e6;
+        let s = fixture_symbol(&f);
+        assert!(!s.is_empty(), "huge fixture should produce a symbol");
+        assert!(s.iter().flatten().all(|p| p.is_finite()), "all points should be finite");
+    }
+
+    #[test]
+    fn fixture_rotated_360_matches_unrotated() {
+        let mut f = fixture_defaults(FixtureKind::Sink);
+        f.rotation = 360.0;
+        let s_rot = fixture_symbol(&f);
+        let s_orig = fixture_symbol(&fixture_defaults(FixtureKind::Sink));
+        assert_eq!(s_rot.len(), s_orig.len(), "360-degree rotation should produce same number of rings");
+        for (r1, r2) in s_rot.iter().zip(s_orig.iter()) {
+            assert_eq!(r1.len(), r2.len(), "ring lengths should match");
+            for (p1, p2) in r1.iter().zip(r2.iter()) {
+                assert!(near(*p1, p2.x, p2.y), "360-degree rotation should match original");
+            }
+        }
+    }
+
+    #[test]
     fn cabinet_symbol_in_claimed_cabinet_drops_counter_ring() {
         use crate::countertop;
         let mut m = ArchModel::default();
