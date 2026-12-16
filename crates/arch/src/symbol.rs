@@ -643,7 +643,7 @@ mod tests {
         let s = opening_symbol(&m, &m.openings[idx]).unwrap();
         assert_eq!(s.polylines.len(), 3, "{:?}", s.polylines);
         let leaf = &s.polylines[0];
-        assert!((leaf.dist(leaf[1]) - 0.7).abs() < 1e-9, "the leaf spans the width: {leaf:?}");
+        assert!((leaf[0].dist(leaf[1]) - 0.7).abs() < 1e-9, "the leaf spans the width: {leaf:?}");
         let hinge = leaf[0];
         for arc in s.polylines.iter().skip(1) {
             assert_eq!(arc.len(), 17);
@@ -655,6 +655,31 @@ mod tests {
         // The two arcs leave the hinge in opposite directions across the wall.
         let ends: Vec<f64> = s.polylines.iter().skip(1).map(|a| a[16].y).collect();
         assert!(ends[0] * ends[1] < 0.0 || ends.iter().all(|y| *y == 0.0), "arc ends: {ends:?}");
+    }
+
+    /// Two rough spans that exactly touch merge into one gap, as overlapping ones do: the merge
+    /// rule is `s <= last.1`, so a boundary a script computes from the spans is not left as two
+    /// gaps touching at a point.
+    #[test]
+    fn poché_gaps_merge_spans_that_exactly_touch() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        for offset in [3.0, 4.0] {
+            let mut o = Opening::new(h, offset, 1.0, 2.0, OpeningKind::Window);
+            // The exact cut, so the spans are [2.5, 3.5] and [3.5, 4.5].
+            o.rough_width = 1.0;
+            m.push_opening(o);
+        }
+        let gaps = poché_gaps(&m, h);
+        assert_eq!(gaps.len(), 1, "touching spans merge into one gap: {gaps:?}");
+        assert!((gaps[0].0 - 2.5).abs() < 1e-12 && (gaps[0].1 - 4.5).abs() < 1e-12, "gap {:?} is not 2.5..4.5", gaps[0]);
+
+        // A hostile opening is skipped, and a niche leaves no gap at all.
+        let mut hostile = Opening::new(h, 6.0, 1.0, 2.0, OpeningKind::Window);
+        hostile.rough_width = f64::NAN;
+        m.push_opening(hostile);
+        m.push_opening(Opening { host: h, offset: 7.0, width: 0.6, kind: OpeningKind::Niche, ..Opening::default() });
+        assert_eq!(poché_gaps(&m, h), vec![(2.5, 4.5)], "{:?}", poché_gaps(&m, h));
     }
 
     #[test]

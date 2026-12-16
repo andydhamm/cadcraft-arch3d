@@ -960,7 +960,7 @@ mod tests {
         let short = Opening::new(host, 0.0, 0.3, -1.5, OpeningKind::Door);
         assert!(place_opening(&model, short, true).is_err(), "a negative height is refused");
         let flat = Opening::new(host, 0.0, 0.3, 0.0, OpeningKind::Door);
-        assert!(place_opening(&model, flat, true).is_err(), "a zero height is refused");
+        assert!(place_opening(&model, flat.clone(), true).is_err(), "a zero height is refused");
         let below = Opening { sill: -0.1, ..flat };
         assert!(place_opening(&model, below, true).is_err(), "a negative sill is refused");
         let hostile = Opening::new(host, f64::NAN, f64::INFINITY, f64::NAN, OpeningKind::Door);
@@ -1033,6 +1033,59 @@ mod tests {
         assert_eq!(e.0, "the wall is not 12 mm thicker than the niche");
         assert!(place_opening(&m, niche(h, 4.0, 0.0), false).is_err());
         assert!(place_opening(&m, niche(h, 4.0, f64::NAN), false).is_err());
+    }
+
+    /// The 12 mm rule is a limit, never a clamp: a wall exactly `depth + 12 mm` thick is accepted,
+    /// a millimetre less is refused with the one sentence, and a hostile depth is refused too.
+    #[test]
+    fn niche_backing_boundary_and_hostile_depths() {
+        let mut model = ArchModel::default();
+        let host = wall(&mut model, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.112);
+        let at = |depth| Opening {
+            host,
+            offset: 4.0,
+            width: 0.6,
+            height: 0.9,
+            sill: 1.0,
+            kind: OpeningKind::Niche,
+            style: "niche".into(),
+            depth,
+            ..Opening::default()
+        };
+        assert!(place_opening(&model, at(0.1), false).is_ok(), "a wall exactly 12 mm thicker than the recess is allowed");
+
+        let thin = wall(&mut model, Vec2::new(0.0, 5.0), Vec2::new(10.0, 5.0), 0.1119);
+        let e = place_opening(&model, Opening { host: thin, ..at(0.1) }, false).unwrap_err();
+        assert_eq!(e.0, "the wall is not 12 mm thicker than the niche");
+        // A hair over the limit is the same refusal, and a millimetre of depth over is refused too.
+        assert!(place_opening(&model, Opening { host: thin, ..at(0.0998) }, false).is_ok(), "0.0998 + 0.012 <= 0.1119 fits");
+        assert!(place_opening(&model, at(0.1001), false).is_err(), "0.1001 + 0.012 does not fit a 0.112 wall");
+
+        // Hostile depths are refused, never clamped and never panicked on.
+        for depth in [0.0, -0.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e308] {
+            assert!(place_opening(&model, at(depth), false).is_err(), "depth {depth} must be refused");
+        }
+    }
+
+    /// A shower door on a split wall needs the sill at or above the split: the boundary itself is
+    /// accepted, a millimetre below is the one refusal, and a non-finite split height proves
+    /// nothing, so it is refused too.
+    #[test]
+    fn a_shower_door_on_a_split_wall_needs_the_sill_at_or_above_the_glass() {
+        let mut model = ArchModel::default();
+        let glass = split_wall(&mut model, "Glass", 1.0);
+        let door = |host, sill| Opening { host, offset: 5.0, width: 0.7, height: 1.0, sill, style: "Shower".into(), ..Opening::default() };
+
+        assert!(place_opening(&model, door(glass, 1.0), false).is_ok(), "the sill exactly on the split is glass");
+        assert!(place_opening(&model, door(glass, 1.2), false).is_ok());
+        assert_eq!(place_opening(&model, door(glass, 0.999), false).unwrap_err().0, "a shower door goes in a glass wall");
+
+        // A split with no usable height cannot prove where the glass starts.
+        let unknown = split_wall(&mut model, "Glass", f64::NAN);
+        assert!(place_opening(&model, door(unknown, 1.2), false).is_err());
+        // A solid upper is not glass, whatever the sill says.
+        let solid = split_wall(&mut model, "Interior", 1.0);
+        assert!(place_opening(&model, door(solid, 1.2), false).is_err());
     }
 
     #[test]

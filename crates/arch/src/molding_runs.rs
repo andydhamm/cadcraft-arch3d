@@ -1039,6 +1039,28 @@ mod tests {
         assert!(!face_carries(&model, &inv, base) && face_carries(&model, &inv, (1.2, 1.3)));
     }
 
+    /// A pony wall whose lower part is glass carries nothing below its split; its solid upper
+    /// carries a band that lies wholly above it, and a band across the split needs both parts.
+    #[test]
+    fn a_split_wall_with_a_glass_lower_part_carries_nothing_below_the_split() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "L1".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        let w = Wall {
+            start: Vec2::ZERO,
+            end: Vec2::new(4.0, 0.0),
+            thickness: 0.1,
+            height: 2.4,
+            wall_type: "Glass".into(),
+            split: Some(cadcraft_doc::arch::WallSplit { height: 1.0, upper: "Interior".into(), upper_thickness: 0.1, ..Default::default() }),
+            ..Wall::default()
+        };
+        assert!(!face_carries(&model, &w, (0.0, 0.1)), "a glass lower part carries no base");
+        assert!(face_carries(&model, &w, (1.2, 1.3)), "the solid upper carries a band above the split");
+        assert!(!face_carries(&model, &w, (0.9, 1.2)), "a band across the split needs both parts solid");
+        assert!(face_carries(&model, &w, (2.3, 2.4)), "the solid upper carries the crown band");
+        assert!(!face_carries(&model, &w, (0.0, 2.4)), "a band over the whole wall needs both parts");
+    }
+
     #[test]
     fn crown_wraps_a_wall_soffit_to_15_2() {
         let mut model = ArchModel::default();
