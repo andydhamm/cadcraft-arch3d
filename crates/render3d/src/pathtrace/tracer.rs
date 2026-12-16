@@ -2250,7 +2250,8 @@ mod tests {
             frame_sun(&mut f, &Lighting { sun_disc_deg: deg as f32, look, ..Lighting::default() });
             let flag = super::super::scene_gpu::PHOTO_SUN_DISC;
             assert_ne!(f.flags & super::super::scene_gpu::FRAME_SUN, 0, "the sun is still a sun");
-            (f.flags & flag, f.photo_f[1])
+            // The disc is a photo flag (`frame_sun` writes `photo[0]`), not a frame flag.
+            (f.photo[0] & flag, f.photo_f[1])
         };
         let (off, zero) = disc(0.0);
         assert_eq!((off, zero), (0, 0.0), "no disc, no cosine");
@@ -2266,6 +2267,28 @@ mod tests {
             let (flag, c) = disc(hostile);
             assert_eq!((flag, c), (0, 0.0), "{hostile} must not be a disc");
         }
+    }
+
+    /// A radius that is not a disc leaves the frame's photo flags untouched: no `PHOTO_SUN_DISC` bit
+    /// and no cosine, at 0, at a negative and at every non-finite value. A finite positive one sets
+    /// both, with the cosine of half its (clamped) angular radius.
+    #[test]
+    fn frame_sun_never_sets_the_disc_bit_for_a_radius_that_is_not_a_disc() {
+        let flag = super::super::scene_gpu::PHOTO_SUN_DISC;
+        for deg in [0.0f64, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut look = cadcraft_doc::arch::Look::default();
+            look.sun.disc = deg;
+            let mut f = GpuFrame { look: [1, 0, 0, 0], ..Default::default() };
+            frame_sun(&mut f, &Lighting { sun_disc_deg: deg as f32, look, ..Lighting::default() });
+            assert_eq!(f.photo[0] & flag, 0, "{deg} is not a disc");
+            assert_eq!(f.photo_f[1], 0.0, "{deg} leaves no cosine");
+        }
+        let mut look = cadcraft_doc::arch::Look::default();
+        look.sun.disc = 0.53;
+        let mut f = GpuFrame { look: [1, 0, 0, 0], ..Default::default() };
+        frame_sun(&mut f, &Lighting { sun_disc_deg: 0.53, look, ..Lighting::default() });
+        assert_ne!(f.photo[0] & flag, 0, "0.53° is a disc");
+        assert!((f64::from(f.photo_f[1]) - (0.265f64.to_radians().cos())).abs() < 1e-6, "{}", f.photo_f[1]);
     }
 
     /// The gradient sky is the look's, not the sun's: a look whose sun is below the horizon has no

@@ -668,9 +668,41 @@ mod tests {
         assert!(sun_illuminance(&scene, huge_point, up, overhead, f64::MAX, false).is_finite());
         // A normal whose length overflows still normalises to a finite direction.
         assert!(sun_illuminance(&scene, huge_point, huge_normal, overhead, 100_000.0, false).is_finite());
-        // A direction whose length overflows is not a direction: nothing, not a NaN.
+        // A direction of enormous components is still a direction: its length normalises, so the
+        // answer stays finite and inside the sun's own lux rather than becoming 0 or a NaN.
         let huge_dir = Vec3::new(1e300, 1e300, 1e300);
-        assert_eq!(sun_illuminance(&scene, Vec3::ZERO, up, huge_dir, 100_000.0, false), 0.0);
+        let far = sun_illuminance(&scene, Vec3::ZERO, up, huge_dir, 100_000.0, false);
+        assert!(far.is_finite() && (0.0..=100_000.0).contains(&far), "{far}");
+    }
+
+    /// The sun is read as a direction, so its own length changes nothing: at every magnitude the
+    /// answer is `lux × max(0, n·s)`, never more than the lux and never a NaN.
+    #[test]
+    fn sun_illuminance_reads_the_direction_as_a_direction_at_any_length() {
+        let scene = open_scene();
+        let open = Vec3::new(5.0, 5.0, 0.0);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let want = 100_000.0 * up.dot(Vec3::new(0.6, 0.0, 0.8).normalized()).max(0.0);
+        for scale in [1e-6f64, 1.0, 1.0e6, 1.0e150, 1.0e300] {
+            let dir = Vec3::new(0.6 * scale, 0.0, 0.8 * scale);
+            let e = sun_illuminance(&scene, open, up, dir, 100_000.0, false);
+            assert!(e.is_finite() && (0.0..=100_000.0).contains(&e), "scale {scale}: {e}");
+            assert!((e - want).abs() < 1e-3, "scale {scale}: {e} vs {want}");
+        }
+    }
+
+    /// The same call twice gives the same number, a surface edge-on to the sun gets exactly nothing,
+    /// and a lux of 0 gets nothing however the surface faces.
+    #[test]
+    fn sun_illuminance_is_deterministic_and_exact_at_grazing_and_zero_lux() {
+        let scene = open_scene();
+        let open = Vec3::new(5.0, 5.0, 0.0);
+        let north = Vec3::new(0.0, 1.0, 0.0);
+        let overhead = Vec3::new(0.0, 0.0, 1.0);
+        assert_eq!(sun_illuminance(&scene, open, north, overhead, 100_000.0, false), 0.0);
+        assert_eq!(sun_illuminance(&scene, open, north, overhead, 100_000.0, false), 0.0, "the same call gives the same answer");
+        assert_eq!(sun_illuminance(&scene, open, north, north, 100_000.0, false), 100_000.0);
+        assert_eq!(sun_illuminance(&scene, open, north, north, 0.0, false), 0.0);
     }
 
     /// On open ground the answer is `lux × max(0, n·s)`: never more than the lux, exactly the
