@@ -365,6 +365,31 @@ fn push_rect(mesh: &mut Mesh, position: Vec2, rotation_deg: f64, x0: f64, x1: f6
     push_box(mesh, position, rotation_deg, x0, x1, y0, y1, z0, z1);
 }
 
+/// Move a mechanical mesh from the fixture's centred local box (x and y about the middle, z from
+/// the fixture's elevation) to world space: the back-edge frame of the plan symbol (y `0..d`),
+/// turned about `f.position` and raised by the level's floor. A placement past the range of a
+/// vertex coordinate yields an empty mesh.
+fn place_mechanical(model: &ArchModel, f: &Fixture, mut m: Mesh) -> Mesh {
+    let floor = level_elevation(model, f.level);
+    let (sin, cos) = f.rotation.to_radians().sin_cos();
+    for (p, uv) in m.positions.iter_mut().zip(&mut m.uvs) {
+        let x = f64::from(p[0]);
+        let y = f64::from(p[1]) + f.depth / 2.0;
+        let world = [f.position.x + x * cos - y * sin, f.position.y + x * sin + y * cos, f64::from(p[2]) + floor].map(|v| v as f32);
+        if !world.iter().all(|v| v.is_finite()) {
+            return Mesh::new(&m.material, f.id);
+        }
+        *p = world;
+        *uv = [world[0], world[2]];
+    }
+    let (sin, cos) = (sin as f32, cos as f32);
+    for n in &mut m.normals {
+        *n = [n[0] * cos - n[1] * sin, n[0] * sin + n[1] * cos, n[2]];
+    }
+    m.level_elevation = floor + f.elevation;
+    m
+}
+
 /// Mesh for a casework fixture.
 pub fn fixture_mesh(model: &ArchModel, f: &Fixture) -> Mesh {
     // New plumbing and mechanical kinds get their own meshers (return None until implemented).
@@ -377,7 +402,7 @@ pub fn fixture_mesh(model: &ArchModel, f: &Fixture) -> Mesh {
     }
     if f.kind.family() == cadcraft_doc::arch::FixtureFamily::Mechanical {
         if let Some(m) = crate::fixture_mechanical::mesh(model, f) {
-            return m;
+            return place_mechanical(model, f, m);
         }
     }
     let kind_name = match f.kind {
@@ -577,6 +602,42 @@ mod tests {
         assert!((b.max[0] - 0.4).abs() < 1e-6);
         assert!((b.max[1] - 0.55).abs() < 1e-6);
         assert!((b.max[2] - 0.934).abs() < 1e-6);
+    }
+
+    #[test]
+    fn mechanical_fixture_stands_where_it_is_placed() {
+        let furnace = Fixture {
+            id: ArchId(0),
+            kind: FixtureKind::Furnace,
+            level: 0,
+            position: Vec2::new(5.0, 3.0),
+            rotation: 0.0,
+            width: 0.45,
+            depth: 0.72,
+            height: 1.2,
+            elevation: 0.0,
+        };
+        let check = |model: &ArchModel, f: &Fixture, min: [f64; 3], max: [f64; 3]| {
+            let b = fixture_mesh(model, f).bounds();
+            for k in 0..3 {
+                assert!((b.min[k] - min[k]).abs() < 1e-6 && (b.max[k] - max[k]).abs() < 1e-6, "axis {k}: {b:?}");
+            }
+        };
+        let mut model = ArchModel::default();
+        check(&model, &furnace, [4.775, 3.0, 0.0], [5.225, 3.72, 1.2]);
+        let turned = Fixture { rotation: 90.0, ..furnace.clone() };
+        check(&model, &turned, [4.28, 2.775, 0.0], [5.0, 3.225, 1.2]);
+
+        model.levels = vec![
+            cadcraft_doc::arch::Level { index: 0, elevation: 0.0, ..Default::default() },
+            cadcraft_doc::arch::Level { index: 1, elevation: 3.0, ..Default::default() },
+        ];
+        let upstairs = Fixture { level: 1, elevation: 1.1, ..furnace.clone() };
+        check(&model, &upstairs, [4.775, 3.0, 4.1], [5.225, 3.72, 5.3]);
+        assert!((fixture_mesh(&model, &upstairs).level_elevation - 4.1).abs() < 1e-9);
+
+        let heater = Fixture { kind: FixtureKind::WaterHeater, position: Vec2::new(1.5, 1.5), width: 0.56, depth: 0.56, height: 1.5, ..furnace };
+        check(&model, &heater, [1.22, 1.5, 0.0], [1.78, 2.06, 1.5]);
     }
 
     #[test]
