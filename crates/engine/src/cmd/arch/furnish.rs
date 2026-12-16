@@ -202,11 +202,11 @@ fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
     };
     // A copy of a library item places as the item it copies, under the copy's name.
     let is_copy = item.kind == ItemKind::Group && item.id.starts_with("user:");
-    let item = resolve_copy(s, item)?;
-    if is_copy && req.size.is_none() && matches!(item.kind, ItemKind::Cabinet | ItemKind::Fixture) {
-        req.size = item.size;
+    let resolved = resolve_copy(s, item)?;
+    if is_copy && req.size.is_none() && matches!(resolved.kind, ItemKind::Cabinet | ItemKind::Fixture) {
+        req.size = resolved.size;
     }
-    place_record(s, &item, &req, m)
+    place_record(s, &resolved, &req, m)
 }
 
 /// A user item that is a copy of another item (no stored objects, a `source_item`) as the record it
@@ -1731,7 +1731,7 @@ mod tests {
     fn placing_a_resized_fixture_copy_uses_its_size() {
         let dir = std::env::temp_dir().join(format!("cadcraft_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap_or_default();
-        crate::library::user::set_user_dir(&dir);
+        crate::library::testing::install_io();
 
         let mut s = session();
         run(&mut s, "wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]] }));
