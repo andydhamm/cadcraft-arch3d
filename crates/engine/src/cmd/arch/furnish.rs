@@ -835,7 +835,8 @@ mod tests {
     /// the caller; the library's own test session sets the user folder up the way the app does.
     fn user_library_session(name: &str) -> (crate::temp_dir::TempDir, Session) {
         let dir = crate::temp_dir::TempDir::new(name);
-        (dir, crate::library::testing::session(&dir))
+        let s = crate::library::testing::session(&dir);
+        (dir, s)
     }
 
     /// The rows of `arch.inspect {cabinets: true}`.
@@ -1924,6 +1925,62 @@ mod tests {
         near(rows[0]["width"].as_f64().unwrap_or(0.0), 0.25, "width");
         near(rows[0]["depth"].as_f64().unwrap_or(0.0), 0.25, "depth");
         near(rows[0]["height"].as_f64().unwrap_or(0.0), 0.5, "height");
+    }
+
+    /// Every placement of a cabinet copy uses its edited size, and two undoes take both back.
+    #[test]
+    fn a_cabinet_copy_keeps_its_size_for_every_placement() {
+        let (_dir, mut s) = user_library_session("cabinet-copy-size-all-placements");
+        let copy = copied_item_id(&mut s, "cabinet:base", "Repeat Base");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.65, 0.92] }));
+        let before = s.state().map(|st| st.undo.len()).unwrap_or_default();
+
+        run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0] }));
+        run(&mut s, PLACE, json!({ "item": copy, "at": [3.0, 3.0] }));
+        assert_eq!(s.state().map(|st| st.undo.len()).unwrap_or_default(), before + 2, "each placement is one undo step");
+
+        let rows = cabinet_rows(&mut s);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        for row in &rows {
+            near(row["width"].as_f64().unwrap_or(0.0), 0.8, "width");
+            near(row["depth"].as_f64().unwrap_or(0.0), 0.65, "depth");
+            near(row["height"].as_f64().unwrap_or(0.0), 0.92, "height");
+        }
+        assert!(s.undo().is_ok() && s.undo().is_ok());
+        assert!(cabinet_rows(&mut s).is_empty());
+    }
+
+    /// A refused level leaves a copy with no cabinet, so it can still be placed where the level exists.
+    #[test]
+    fn a_copy_at_an_unknown_level_is_refused_and_places_afterwards() {
+        let (_dir, mut s) = user_library_session("cabinet-copy-size-unknown-level");
+        let copy = copied_item_id(&mut s, "cabinet:base", "Level Base");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.65, 0.92] }));
+
+        let e = refused(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0], "level": "Level 9" }));
+        assert!(e.contains("unknown level"), "{e}");
+        assert!(cabinet_rows(&mut s).is_empty());
+
+        let r = run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0] }));
+        assert_eq!(r["via"], "cabinet", "{r}");
+        let rows = cabinet_rows(&mut s);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        near(rows[0]["width"].as_f64().unwrap_or(0.0), 0.8, "width");
+        near(rows[0]["height"].as_f64().unwrap_or(0.0), 0.92, "height");
+    }
+
+    /// A symbol copy places at its source's size, under the copy's own name.
+    #[test]
+    fn a_symbol_copy_places_at_its_source_size_under_its_own_name() {
+        let (_dir, mut s) = user_library_session("symbol-copy-size");
+        let copy = copied_item_id(&mut s, "armchair", "Small Chair");
+
+        run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0] }));
+        let m = model(&s);
+        let f = m.furnishing(ArchId(0)).cloned().unwrap_or_default();
+        assert_eq!(f.item, copy, "the copy places as itself");
+        assert_eq!(f.size, record(&s, "armchair").size.unwrap_or_default(), "the copy's size is the source's");
+        assert!(m.symbols.values().any(|sym| sym.key == f.symbol), "its symbol is in the model");
     }
 
     #[test]
