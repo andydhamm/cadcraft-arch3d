@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-16 16:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 17:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 61 of 70 segments merged · 3 of 12 acceptance checks**
 
@@ -40,11 +40,11 @@ Updated 2026-12-16 16:45 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 3 / 12 | 76.4 h so far · expected done Dec 16 23:57–Dec 17 21:33 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 3 / 12 | 76.6 h so far · expected done Dec 17 00:12–Dec 17 21:48 UTC |
 
 ## Phase 30 segments
 
-61 merged, 4 merging, 4 gate, 1 replaced, 1 working
+61 merged, 5 merging, 3 working, 1 replaced, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -53,10 +53,10 @@ Updated 2026-12-16 16:45 UTC. This page and the card in the README are regenerat
 | `p30-fix-lamp-copy-light-travels` | A lamp model's copy places a lit lamp; stock lamp models stay dark | working | claude-sonnet-a |
 | `p30-fix-library-edit-light-kind` | Edit Library Item refuses a light kind other than point or spot | merging | claude-sonnet-b |
 | `p30-fix-mechanical-meshes-placed` | Mechanical equipment is built where it stands, at its elevation, filling its box | gate | claude-sonnet-d |
-| `p30-fix-copy-size-places-casework` | A resized fixture or cabinet copy places at the stock size: run_place drops the copy's size | gate | darwin-ws3 |
+| `p30-fix-copy-size-places-casework` | A resized fixture or cabinet copy places at the stock size: run_place drops the copy's size | working | darwin-ws3 |
 | `p30-fix-installed-defaults-reload` | An installed package's top-level licence and source still apply after the library reloads | merging | claude-sonnet-b |
-| `p30-fix-door-schedule-hardware-column` | A door schedule placed with the Schedule tool shows the Hardware column when a door has hardware | gate | tturbo-mac |
-| `p30-fix-guide-29-keep-built-in-tile` | Guide section 29 leaves the built-in tile on the floor and paints its own tile pattern on a wall | gate | tturbo-mac2 |
+| `p30-fix-door-schedule-hardware-column` | A door schedule placed with the Schedule tool shows the Hardware column when a door has hardware | merging | tturbo-mac |
+| `p30-fix-guide-29-keep-built-in-tile` | Guide section 29 leaves the built-in tile on the floor and paints its own tile pattern on a wall | working | tturbo-mac2 |
 
 ## Recent merges
 
@@ -84,15 +84,15 @@ Updated 2026-12-16 16:45 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | bonsai-ws5 | bonsai2-27b | held | 396 |
-| claude-sonnet-a | sonnet | agent | 284 |
+| claude-sonnet-a | sonnet | agent | 285 |
 | claude-sonnet-b | sonnet | idle | 296 |
 | claude-sonnet-c | sonnet | idle | 195 |
 | claude-sonnet-d | sonnet | gate | 226 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1998 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2000 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 189 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | gate | 263 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1640 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1069 |
+| qwen4-ws1 | qwen4 | agent | 264 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1641 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1070 |
