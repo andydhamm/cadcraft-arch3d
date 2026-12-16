@@ -205,3 +205,66 @@ fn guide_p30_32_plan_clicks_and_typed_values_are_sane() {
         assert!(v.is_finite() && v > 0.0 && v <= 100_000.0, "a typed value is a sane, finite number: {t}");
     }
 }
+
+/// Every shot has a unique name and a non-empty caption: no two pictures share a name, and no
+/// picture is captionless.
+#[test]
+fn guide_p30_32_shots_have_unique_names_and_captions() {
+    let steps = steps(&section());
+    let mut names = std::collections::HashSet::new();
+    for s in steps.iter().filter(|s| s.get("shot").is_some()) {
+        let name = s.get("shot").and_then(Value::as_str).unwrap_or("");
+        assert!(!name.is_empty(), "a shot has a name: {s}");
+        assert!(names.insert(name.to_string()), "shot names are unique: {name}");
+        let caption = s.get("caption").and_then(Value::as_str).unwrap_or("");
+        assert!(caption.len() >= 10, "a shot has a caption of at least 10 characters: {s}");
+    }
+}
+
+/// All setup steps come before any non-setup step: the house and room are built first, and no
+/// setup step is interleaved with the section's own steps.
+#[test]
+fn guide_p30_32_setup_steps_precede_all_others() {
+    let steps = steps(&section());
+    let last_setup = steps.iter().rposition(|s| s.get("setup").is_some());
+    let first_non_setup = steps.iter().position(|s| s.get("setup").is_none());
+    match (last_setup, first_non_setup) {
+        (Some(ls), Some(fn_)) => assert!(ls < fn_, "setup steps end at {ls}, non-setup begin at {fn_}"),
+        (None, None) => panic!("the section has no steps"),
+        _ => {}
+    }
+}
+
+/// The section ends on a shot, and that shot follows a see: the last picture is the lit room, and
+/// a see step proves its subject before it.
+#[test]
+fn guide_p30_32_section_ends_on_a_shot_after_a_see() {
+    let steps = steps(&section());
+    let last = steps.len() - 1;
+    assert!(steps[last].get("shot").is_some(), "the last step is a shot");
+    let last_see = steps.iter().rposition(|s| s.get("see").is_some());
+    assert!(last_see.is_some(), "a see step exists before the last shot");
+    assert!(last_see.unwrap() < last, "the last see comes before the last shot");
+}
+
+/// The known fault is documented in the section's notes: the placed lamp copy carries 800 lm
+/// instead of 1200 lm, and the section says so.
+#[test]
+fn guide_p30_32_fault_is_documented_in_notes() {
+    let section = section();
+    let notes = section.get("notes").and_then(Value::as_str).unwrap_or("");
+    assert!(notes.starts_with("FAULT:"), "the notes document the fault: {notes}");
+    assert!(notes.contains("800"), "the notes mention the 800 lm fault value: {notes}");
+}
+
+/// The placed lamp copy's fault value is expected: the section reads back 800 lm for the lamp's
+/// light, not the 1200 lm its editor saved.
+#[test]
+fn guide_p30_32_placed_lamp_fault_value_is_expected() {
+    let steps = steps(&section());
+    let expects = steps.iter().filter_map(|s| s.get("expect"));
+    let lamp_lumens = expects.clone().any(|e| {
+        e.get("at").and_then(Value::as_str) == Some("/reply/furnishings/0/light/lumens") && e.get("equals").and_then(Value::as_f64) == Some(800.0)
+    });
+    assert!(lamp_lumens, "the section expects 800 lm for the placed lamp copy's light");
+}
