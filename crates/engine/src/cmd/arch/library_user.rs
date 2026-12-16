@@ -103,9 +103,23 @@ fn bounding_center(doc: &cadcraft_doc::Drawing, refs: &[String]) -> Option<[f64;
     Some([(min_x + max_x) / 2.0, (min_y + max_y) / 2.0])
 }
 
-/// The JSON spelling of the kind a copy copies (decision 148): read from the record's own
-/// settings, so no per-variant match has to be kept in step with the enum.
+/// The JSON spelling of the kind a copy copies (decision 148): a copy of a copy carries forward
+/// what its source says it copies, and anything else is read from the record's own settings, so no
+/// per-variant match has to be kept in step with the enum.
 fn source_kind_word(rec: &ItemRecord) -> &'static str {
+    // Settings an edit gave a user copy do not change what that copy is: a lamp model edited into a
+    // light still copies as a lamp model, so placing code reads it against the same kind again.
+    if rec.id.starts_with("user:")
+        && let Some(of) = rec.of.as_deref()
+    {
+        return match of {
+            "device" => "device",
+            "hardware" => "hardware",
+            "lightFixture" => "lightFixture",
+            "material" => "material",
+            _ => "symbol",
+        };
+    }
     let v = serde_json::to_value(rec).unwrap_or(Value::Null);
     for (key, word) in [("device", "device"), ("hardware", "hardware"), ("light", "lightFixture"), ("material", "material")] {
         if v.get(key).is_some_and(|x| !x.is_null()) {
@@ -1369,5 +1383,87 @@ mod tests {
         assert_eq!(r["light"]["lumens"].as_f64(), Some(500.0), "{r}");
         let rec = copy_json(&s, &copy);
         assert_eq!((rec["name"].clone(), rec["light"]["lumens"].as_f64()), (json!("Renamed"), Some(500.0)), "{rec}");
+    }
+
+    /// Settings an edit wrote onto a lamp copy do not change what it copies, at any number of
+    /// levels: every copy still says it copies the lamp model, and carries the light settings on.
+    #[test]
+    fn library_edit_light_a_lamp_copy_still_says_what_it_copies_at_every_level() {
+        let dir = TempDir::new("library-edit-light-copy-word");
+        let mut s = session(&dir);
+        let lamp = bare_lamp(&mut s);
+        s.execute("library.edit", &json!({"item": lamp, "light": {"lumens": 1200}})).unwrap();
+        let first = copy_of(&mut s, &lamp);
+        let first_rec = copy_json(&s, &first);
+        assert_eq!(first_rec["of"], json!("symbol"), "{first_rec}");
+        assert_eq!(first_rec["light"]["lumens"].as_f64(), Some(1200.0), "{first_rec}");
+        let second = copy_of(&mut s, &first);
+        let rec = copy_json(&s, &second);
+        assert_eq!(rec["of"], json!("symbol"), "{rec}");
+        assert_eq!(rec["light"]["kind"].as_str(), Some("point"), "{rec}");
+        assert_eq!(rec["light"]["lumens"].as_f64(), Some(1200.0), "{rec}");
+    }
+
+    /// A spot's geometry, temperature and lumens travel through a reload and a later partial edit:
+    /// only the keys the request names are replaced.
+    #[test]
+    fn library_edit_light_a_spot_round_trips_through_a_reload() {
+        let dir = TempDir::new("library-edit-light-spot-round-trip");
+        let mut s = session(&dir);
+        let lamp = bare_lamp(&mut s);
+        s.execute(
+            "library.edit",
+            &json!({"item": lamp, "light": {"kind": "spot", "cone": 30.0, "falloff": 45.0, "lumens": 900.0, "kelvin": 2700.0}}),
+        )
+        .unwrap();
+        let again = session(&dir);
+        let written = copy_json(&again, &lamp)["light"].clone();
+        assert_eq!(written["kind"].as_str(), Some("spot"), "{written}");
+        assert_eq!(written["cone"].as_f64(), Some(30.0), "{written}");
+        assert_eq!(written["falloff"].as_f64(), Some(45.0), "{written}");
+        let r = again.execute("library.edit", &json!({"item": lamp, "light": {"lumens": 400.0}})).unwrap();
+        let light = copy_json(&again, &lamp)["light"].clone();
+        assert_eq!(
+            (light["kind"].as_str(), light["cone"].as_f64(), light["falloff"].as_f64(), light["lumens"].as_f64()),
+            (Some("spot"), Some(30.0), Some(45.0), Some(400.0)),
+            "{light}"
+        );
+        assert_eq!(r["light"]["falloff"].as_f64(), Some(45.0), "{r}");
+    }
+
+    /// A magnitude beyond the command's own range is refused like any other out-of-range value, so
+    /// a lamp copy is never left with a half-written light; an in-range value is still admitted.
+    #[test]
+    fn library_edit_light_refuses_extreme_magnitudes() {
+        let dir = TempDir::new("library-edit-light-extreme");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        for patch in
+            [json!({"lumens": 1e308}), json!({"lumens": -1e308}), json!({"kelvin": 1e308}), json!({"cone": 1e308}), json!({"falloff": -1e308})]
+        {
+            let e = s.execute("library.edit", &json!({"item": copy, "light": patch})).unwrap_err().to_string();
+            assert!(!e.contains("no settings to edit"), "{patch}: {e}");
+            assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null), "{patch}");
+        }
+        let r = s.execute("library.edit", &json!({"item": copy, "light": {"lumens": 500.0}})).unwrap();
+        let light = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(light["lumens"].as_f64(), Some(500.0), "{light}");
+        assert_eq!(r["light"]["lumens"].as_f64(), Some(500.0), "{r}");
+    }
+
+    /// A device copy of a copy still says it copies a device, and its settings are editable there:
+    /// carrying `of` forward does not demote a stock item's kind.
+    #[test]
+    fn library_edit_device_a_copy_of_a_copy_still_says_it_copies_a_device() {
+        let dir = TempDir::new("library-edit-device-copy-word");
+        let mut s = session(&dir);
+        let device = copy_of(&mut s, "device:duplex");
+        assert_eq!(copy_json(&s, &device)["of"], json!("device"), "{device}");
+        let again = copy_of(&mut s, &device);
+        let rec = copy_json(&s, &again);
+        assert_eq!(rec["of"], json!("device"), "{rec}");
+        let r = s.execute("library.edit", &json!({"item": again, "device": {"gangs": 3}})).unwrap();
+        assert_eq!(r["device"]["gangs"], json!(3), "{r}");
+        assert_eq!(copy_json(&s, &again)["device"]["gangs"], json!(3), "{r}");
     }
 }
