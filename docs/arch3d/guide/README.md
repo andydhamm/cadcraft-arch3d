@@ -105,7 +105,7 @@ with a JSON pointer in `"at"` and one or more tests: `equals`, `len`, `minLen`, 
 6. At least 3 `expect` steps, each right after the step it checks (several may follow one step).
 7. `title`, `summary` and `reference` are filled in; the folder is `NN-words-with-dashes`.
 8. The whole guide holds no gap: any step with a `gap` note is a problem line `<folder>: ...`.
-9. Each of the 28 planned sections has its `section.json`. The list of names is in the test file.
+9. Each of the 34 sections has its `section.json`. The lists of names are in the test file.
 10. A text step types a value: a number, a length, a name, a date, a time or coordinates. It makes no
     choice, in setup or outside it. The test refuses a `text` step that:
     - types JSON (an object, an array or a quoted string): a prompt asks for one value at a time;
@@ -144,6 +144,9 @@ The Architecture tools work with the mouse:
   Before an Electrical and Lighting tool use `{"scroll": [128, 600], "lines": -8}`; before a tool in
   Site and Terrain or any group after it use `"lines": -30`.
 - **Library items** are placed the same way: click the category tile, the item tile, then the plan.
+- **The Library has buttons for your own items.** **Copy to User Catalog**, in an item's details, makes a
+  copy you can change; **Edit Item**, on that copy, opens its form; **New Material**, at the top of the
+  Materials category and of the User catalog, opens the material editor.
 
 Each tool's clicks, in the order it asks. "Enter" is `{"key": "Enter"}`; names in square brackets
 are keywords.
@@ -161,8 +164,11 @@ are keywords.
 - **Door, Window, Garage Door:** click a wall, then click the place on it, or Enter to use the first
   click. After the first click: [Width/Height/Sill/Hinge/Swing].
 - **Edit Opening:** uses the selected door or window, otherwise click one; click
-  [Width/Height/Sill/Swing/Style] (a window also has [Grille]), type the value, Enter; Enter again
-  ends. [Grille] asks for the bars across and then the bars down.
+  [Width/Height/Sill/Swing/Style] (a window also has [Grille], a hinged door [Hardware]), type the
+  value or click its keyword, Enter; Enter again ends. [Grille] asks for the bars across and then the
+  bars down. [Hardware] offers [None/Passage/Privacy/Entry/Finish/Deadbolt/Hinges]; a function then
+  asks for the handle [Knob/Lever/Handleset], [Finish] for
+  [Satin-nickel/Chrome/Brass/Bronze/Black] and [Hinges] for [2/3/4/5].
 - **Move Opening:** click the door or window, click its new place, Enter. This click mode was not
   yet merged when this list was written; without it the click is refused.
 
@@ -211,8 +217,11 @@ are keywords.
 
 - **Light Fixture:** click inside a room for each light, Enter to end.
   [Recessed/Pendant/Sconce/Dome/Floor/LEd]
-- **Outlet:** click a wall for each outlet, Enter to end. [Duplex/GFCI/240V/Height]
-- **Switch:** click a wall for each switch, Enter to end. [Single-pole/Three-way/Dimmer/Height]
+- **Outlet:** click a wall for each outlet, Enter to end.
+  [Duplex/GFCI/240V/Data/Phone/Coax/HDMI/USB/Combo/Height/Style/Gangs]. [Style] asks for
+  [Toggle/Decorator]; [Combo] asks for its ports, [Data/Phone/Coax/HDMI/USB], then [Done].
+- **Switch:** click a wall for each switch, Enter to end.
+  [Single-pole/Three-way/Dimmer/Height/Style/Gangs]
 - **Light Set:** Enter for the default name, click each light or [All], Enter.
 - **Connection:** click a switch, click each light it works, Enter.
 - **Auto Outlets:** click inside a room or [All], Enter. [Spacing] states the spacing rule.
@@ -229,7 +238,7 @@ are keywords.
 **Dimensions and Schedules**
 
 - **Auto Exterior Dimensions:** runs at once.
-- **Schedule:** click where the table goes, Enter. [Door/Window/Cabinet/Room]
+- **Schedule:** click where the table goes, Enter. [Door/Window/Cabinet/Room/Electrical/Fixture]
 - **Drive Dimension:** click a dimension, type the new value, Enter.
 - **New Plan View:** Enter takes the default name. [Floor/Ceiling/Roof]
 
@@ -376,11 +385,16 @@ null>, "views": [<view ids>]}`.
 
 ## Sections 29 to 34
 
-Six more folders are allowed under `sections/` and are replayed under every rule when their `section.json`
-exists; none is required yet: `29-material-library` (the material library), `30-electrical-plates` (outlet,
-switch and plate devices), `31-door-and-cabinet-hardware` (handles, pulls and hinges), `32-light-fixtures`
-(light fixture items), `33-plumbing-and-mechanical` (plumbing and mechanical fixtures) and `34-your-own-items`
-(the reader's own library items). The driver gives every run an empty user library, so `user:` ids are stable.
-What a section teaches is never done in its setup. A `text` step may not type a library id, including ids
-starting `material:`, `device:`, `hardware:`, `fixture:`, `user:` or `local:`. The read-only `library` (with no
-`for` key) and `library.item` need no gap.
+The last six sections are required like the others: `29-material-library` (the material library),
+`30-electrical-plates` (outlet, switch and plate devices), `31-door-and-cabinet-hardware` (handles, pulls and
+hinges), `32-light-fixtures` (light fixture items), `33-plumbing-and-mechanical` (plumbing and mechanical
+fixtures) and `34-your-own-items` (the reader's own library items). The driver gives every run an empty user
+library, so `user:` ids are stable. A `text` step may not type a library id, including ids starting `material:`,
+`device:`, `hardware:`, `fixture:`, `user:` or `local:`. The read-only `library` (with no `for` key) and
+`library.item` need no gap.
+
+What a section teaches is never done in its setup. In these six, a setup step may not run `outlet`, `switch`,
+`electrical.edit`, `material.new`, `library.edit`, `library.copy`, `library.add`, `paint.material`,
+`paint.object`, `schedule`, `fixture`, `lightfixture`, `library.place`, `opening.edit`, `cabinet.edit`,
+`library.local` or `library.install`, nor `door` or `cabinet` with any of the params `hardware`, `pull`,
+`hinge`, `latch` or `hardwareFinish`. The problem line is `<folder>: setup runs <command>`.
