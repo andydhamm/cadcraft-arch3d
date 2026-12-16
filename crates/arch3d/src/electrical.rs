@@ -101,7 +101,9 @@ pub fn plate_meshes(d: &ElectricalDevice, place: Option<&cadcraft_arch::electric
     // A single low-voltage plate lists no ports, so it carries one jack of its own kind.
     let own_port: Vec<Port> = own_port(d.kind).into_iter().collect();
     let ports: &[Port] = if d.ports.is_empty() { &own_port } else { &d.ports };
-    let gangs = d.gangs.max(1);
+    // The plate body is `plate_size` wide, so the features are spread over the gangs that width
+    // carries: a count the data model does not carry builds no face off the plate.
+    let gangs = plate_gang_capacity(size[0]).min(d.gangs.max(1));
     for i in 0..gangs {
         let center_u = (i as f64 - (gangs as f64 - 1.0) / 2.0) * GANG_WIDTH;
         let center = base + place.along * center_u + place.normal * depth;
@@ -122,6 +124,15 @@ fn own_port(kind: ElectricalKind) -> Option<Port> {
         ElectricalKind::Usb => Some(Port::Usb),
         _ => None,
     }
+}
+
+/// How many gangs the plate's `width` carries at one gang bay each, never fewer than one.
+fn plate_gang_capacity(width: f64) -> u8 {
+    if !width.is_finite() {
+        return 1;
+    }
+    let bays = ((width - PLATE[0]).max(0.0) / GANG_WIDTH).round().max(0.0);
+    u8::try_from(bays as i64 + 1).unwrap_or(u8::MAX)
 }
 
 /// A box face `width` along the wall and `height` high, centred on `center` (on the plate face)
@@ -1640,5 +1651,72 @@ mod tests {
         let bounds = meshes[0].bounds();
         assert!(((bounds.max[0] - bounds.min[0]) - size[0]).abs() < 1e-4, "the widest plate spans its own width, not more");
         assert!(box_.contains(Vec3::new(place.at.x, place.at.y, place.z)));
+    }
+
+    /// The gang capacity is read off the plate's own width: one bay each, never fewer than one.
+    #[test]
+    fn plate_gang_capacity_counts_the_bays_a_width_holds() {
+        assert_eq!(plate_gang_capacity(PLATE[0]), 1, "one gang is the plate's own width");
+        assert_eq!(plate_gang_capacity(PLATE[0] + 3.0 * GANG_WIDTH), 4);
+        assert_eq!(plate_gang_capacity(PLATE[0] + 0.4 * GANG_WIDTH), 1, "less than half a bay holds no extra gang");
+        assert_eq!(plate_gang_capacity(0.0), 1, "a plate narrower than one bay holds one gang");
+        assert_eq!(plate_gang_capacity(-1.0), 1, "a negative width holds one gang");
+        assert_eq!(plate_gang_capacity(f64::NAN), 1, "a non-finite width holds one gang");
+        assert_eq!(plate_gang_capacity(f64::INFINITY), 1, "an infinite width holds one gang");
+    }
+
+    /// Every gang count the data model can store, including the widest, builds on its own plate.
+    #[test]
+    fn every_gang_count_builds_inside_its_own_plate() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(20.0, 0.0));
+
+        for gangs in 0..=u8::MAX {
+            let d = ElectricalDevice {
+                id: ArchId(0),
+                kind: ElectricalKind::Combo,
+                wall: w,
+                side: WallSide::Left,
+                offset: 10.0,
+                height: 1.2,
+                gangs,
+                ports: vec![Port::Data, Port::Coax],
+                ..Default::default()
+            };
+            let place = place_device(&model, &d).unwrap();
+            assert_inside_plate(&d, &place);
+        }
+    }
+
+    /// A request wider than the plate builds the plate the width carries, and nothing more.
+    #[test]
+    fn a_gang_count_past_the_plate_width_builds_nothing_more() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(20.0, 0.0));
+
+        let widest = ElectricalDevice {
+            id: ArchId(0),
+            kind: ElectricalKind::Gfci,
+            wall: w,
+            side: WallSide::Left,
+            offset: 10.0,
+            height: 1.2,
+            gangs: u8::MAX,
+            style: PlateStyle::Decorator,
+            ..Default::default()
+        };
+        let held = plate_gang_capacity(cadcraft_arch::electrical::plate_size(&widest)[0]);
+        assert!(held < u8::MAX, "the widest request is past what the plate carries");
+        let at_capacity = ElectricalDevice { gangs: held, ..widest.clone() };
+
+        let p_wide = place_device(&model, &widest).unwrap();
+        let p_cap = place_device(&model, &at_capacity).unwrap();
+        let m_wide = plate_meshes(&widest, Some(&p_wide));
+        let m_cap = plate_meshes(&at_capacity, Some(&p_cap));
+        assert_eq!(m_wide.len(), 1);
+        assert_eq!(m_wide[0].positions, m_cap[0].positions, "a request past the plate width adds no geometry");
+        assert_eq!(m_wide[0].indices, m_cap[0].indices);
     }
 }
