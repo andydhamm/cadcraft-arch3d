@@ -708,6 +708,108 @@ mod tests {
         assert!(msg.contains("Make a terrain first"), "Should say 'Make a terrain first'");
     }
 
+    /// The pad off means the house changes nothing in the site mesh either: a flat site draws no
+    /// contour line whether or not it carries a house.
+    #[test]
+    fn flat_site_with_a_house_and_the_pad_off_draws_no_contours() {
+        let mut s = Session::new();
+        s.execute(
+            "wall",
+            &json!({
+                "points": [[8.0, 5.0], [16.0, 5.0], [16.0, 13.0], [8.0, 13.0], [8.0, 5.0]],
+                "thickness": 0.2,
+                "height": 2.4,
+                "exterior": true
+            }),
+        )
+        .unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s.execute(
+            "terrain",
+            &json!({
+                "boundary": [[0.0, 0.0], [24.0, 0.0], [24.0, 18.0], [0.0, 18.0]],
+                "points": [[0.0, 0.0, 0.0], [24.0, 0.0, 0.0], [24.0, 18.0, 0.0], [0.0, 18.0, 0.0]],
+                "pad": false
+            }),
+        )
+        .unwrap();
+        let inspect = s.execute("arch.inspect", &json!({"terrain": true})).unwrap();
+        let count = inspect["terrain"]["contourLines"].as_u64().unwrap_or(0);
+        assert_eq!(count, 0, "a flat site with the pad off draws no contour line, got {count}");
+
+        let mark = s.log_mark();
+        s.start("terrain.contours").unwrap();
+        s.input(Input::Enter).unwrap();
+        let logs = s.log_since(mark);
+        let msg = logs.iter().find(|l| l.contains("contour")).cloned().unwrap_or_default();
+        assert!(msg.contains("No contour lines"), "Expected 'No contour lines' message, got: {msg}");
+    }
+
+    /// A house on sloped ground keeps every line it draws: the fix is about the ground under the
+    /// house being flush, not about the site going flat.
+    #[test]
+    fn sloped_site_with_a_house_still_draws_contours() {
+        let mut s = Session::new();
+        s.execute(
+            "wall",
+            &json!({
+                "points": [[8.0, 5.0], [16.0, 5.0], [16.0, 13.0], [8.0, 13.0], [8.0, 5.0]],
+                "thickness": 0.2,
+                "height": 2.4,
+                "exterior": true
+            }),
+        )
+        .unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s.execute(
+            "terrain",
+            &json!({
+                "boundary": [[0.0, 0.0], [24.0, 0.0], [24.0, 18.0], [0.0, 18.0]],
+                "points": [[0.0, 0.0, 0.0], [24.0, 0.0, 2.0], [24.0, 18.0, 2.0], [0.0, 18.0, 0.0]],
+                "pad": true
+            }),
+        )
+        .unwrap();
+        let inspect = s.execute("arch.inspect", &json!({"terrain": true})).unwrap();
+        let count = inspect["terrain"]["contourLines"].as_u64().unwrap_or(0);
+        assert!(count > 0, "a sloped site with a house draws contours, got {count}");
+
+        let contours = s.execute("terrain.contours", &json!({})).unwrap();
+        let minor = contours["minor"]["lines"].as_array().map_or(0, |a| a.len());
+        assert!(minor > 0, "the reply carries lines too");
+        let mark = s.log_mark();
+        s.start("terrain.contours").unwrap();
+        s.input(Input::Enter).unwrap();
+        let logs = s.log_since(mark);
+        let msg = logs.iter().find(|l| l.contains("contour")).cloned().unwrap_or_default();
+        assert!(msg.starts_with(&count.to_string()), "Message '{msg}' should start with count {count}");
+    }
+
+    /// An interval above the whole site's rise draws nothing, and the tool says so rather than
+    /// claiming lines it cannot draw.
+    #[test]
+    fn contours_tool_says_no_lines_when_the_interval_is_above_the_site() {
+        let mut s = Session::new();
+        s.execute(
+            "terrain",
+            &json!({
+                "boundary": [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]],
+                "points": [[0.0, 0.0, 0.0], [20.0, 0.0, 2.0], [20.0, 20.0, 2.0], [0.0, 20.0, 0.0]],
+                "contours": [5.0, 5.0]
+            }),
+        )
+        .unwrap();
+        let inspect = s.execute("arch.inspect", &json!({"terrain": true})).unwrap();
+        assert_eq!(inspect["terrain"]["contourLines"].as_u64().unwrap_or(1), 0);
+
+        let mark = s.log_mark();
+        s.start("terrain.contours").unwrap();
+        s.input(Input::Enter).unwrap();
+        let logs = s.log_since(mark);
+        let msg = logs.iter().find(|l| l.contains("contour")).cloned().unwrap_or_default();
+        assert!(msg.contains("No contour lines"), "Expected 'No contour lines', got: {msg}");
+    }
+
     #[test]
     fn flat_site_with_a_house_has_no_contours() {
         let mut s = Session::new();
