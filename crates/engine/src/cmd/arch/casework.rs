@@ -677,8 +677,14 @@ impl CaseworkM {
     }
 
     fn kind_from(&self, raw: &str) -> Option<&'static str> {
-        let l = raw.trim().to_ascii_lowercase();
-        if self.fixture { FIXTURE_KINDS.iter().map(|(n, _)| *n).find(|n| *n == l) } else { CABINET_KINDS.iter().map(|(n, _)| *n).find(|n| *n == l) }
+        // The prompt's keywords are CamelCase ("UtilitySink"); the kind names are hyphenated.
+        let squash = |s: &str| s.chars().filter(|c| *c != '-' && *c != ' ').collect::<String>().to_ascii_lowercase();
+        let l = squash(raw.trim());
+        if self.fixture {
+            FIXTURE_KINDS.iter().map(|(n, _)| *n).find(|n| squash(n) == l)
+        } else {
+            CABINET_KINDS.iter().map(|(n, _)| *n).find(|n| squash(n) == l)
+        }
     }
 }
 
