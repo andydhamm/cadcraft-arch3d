@@ -63,7 +63,7 @@ fn kind_of(item: &ItemRecord) -> Kind {
         Some("hardware") => Kind::Hardware,
         Some("lightFixture") => Kind::Light,
         Some("material") => Kind::Material,
-        _ if item.symbol_type == "light" && item.light.is_some() => Kind::Light,
+        _ if item.symbol_type == "light" => Kind::Light,
         _ => Kind::Plain,
     }
 }
@@ -182,19 +182,25 @@ fn changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
             }
         }
         Kind::Light => {
-            let old = item.light.clone().unwrap_or_default();
             let mut l = json!({});
-            if differs(st.lumens, old.lumens) {
+            if item.light.is_none() {
+                // A lamp copy without a light record: always give it lumens and kelvin.
                 l["lumens"] = json!(st.lumens);
-            }
-            if differs(st.kelvin, old.kelvin) {
                 l["kelvin"] = json!(st.kelvin);
-            }
-            if st.spot && differs(st.cone, old.cone.unwrap_or(60.0)) {
-                l["cone"] = json!(st.cone);
-            }
-            if st.ies != old.ies.clone().unwrap_or_default() && !st.ies.trim().is_empty() {
-                l["ies"] = json!(st.ies.trim());
+            } else {
+                let old = item.light.as_ref().unwrap();
+                if differs(st.lumens, old.lumens) {
+                    l["lumens"] = json!(st.lumens);
+                }
+                if differs(st.kelvin, old.kelvin) {
+                    l["kelvin"] = json!(st.kelvin);
+                }
+                if st.spot && differs(st.cone, old.cone.unwrap_or(60.0)) {
+                    l["cone"] = json!(st.cone);
+                }
+                if st.ies != old.ies.clone().unwrap_or_default() && !st.ies.trim().is_empty() {
+                    l["ies"] = json!(st.ies.trim());
+                }
             }
             if l.as_object().is_some_and(|o| !o.is_empty()) {
                 put(&mut p, "light", l);
@@ -418,5 +424,72 @@ mod tests {
             assert!(h.query_by_role_and_label(Role::RadioButton, l).is_some(), "radio {l} has no label");
         }
         assert!(h.query_by_role_and_label(Role::CheckBox, "USB").is_some());
+    }
+
+    /// A form over a user copy of a lamp model (symbol_type "light", no light record).
+    fn lamp_form() -> Harness<'static, Fixture> {
+        let mut app = user_app();
+        let v = json!({
+            "id": "lamp:test",
+            "name": "Lamp",
+            "category": "Lighting and electrical",
+            "folder": "Lighting",
+            "symbolType": "light",
+            "licence": "CC0-1.0",
+            "source": "test",
+            "author": "CADCraft",
+            "size": [0.3, 0.3, 0.8]
+        });
+        let rec: ItemRecord = serde_json::from_value(v).expect("a record");
+        app.session.library.add_user_item(rec);
+        let copy = app.run("library.copy", json!({"item": "lamp:test"})).expect("the copy");
+        let copy_id = copy["item"].as_str().expect("a copy id");
+        let item = app.session.library.item(copy_id).expect("the copy").clone();
+        let es = EditState::new(&item);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(420.0, 900.0))
+            .build_ui_state(|ui, (app, es, rec): &mut Fixture| edit_form(ui, app, rec, es), (app, es, item));
+        h.run_steps(3);
+        h
+    }
+
+    #[test]
+    fn a_lamp_copy_without_light_shows_the_light_fields() {
+        fn has(h: &Harness<'static, Fixture>, l: &str) -> bool {
+            h.query_all_by_label(l).next().is_some()
+        }
+        let h = lamp_form();
+        assert!(has(&h, "Lumens"), "no Lumens field");
+        assert!(has(&h, "Colour temperature (K)"), "no Colour temperature field");
+        assert!(!has(&h, "Beam angle"), "a lamp without a light has no beam angle");
+    }
+
+    #[test]
+    fn saving_a_lamp_copy_gives_it_light_settings() {
+        // Changed values
+        let mut h = lamp_form();
+        h.state_mut().1.lumens = 1200.0;
+        h.state_mut().1.kelvin = 3000.0;
+        h.get_by_label("Save").click();
+        h.run_steps(3);
+        let (app, es, rec) = h.state();
+        assert!(!es.open, "the form closes");
+        assert!(es.saved, "saved is set");
+        let item = app.session.library.item(&rec.id).expect("the item");
+        let light = item.light.as_ref().expect("the lamp now has a light");
+        assert_eq!(light.lumens, 1200.0, "lumens saved");
+        assert_eq!(light.kelvin, 3000.0, "kelvin saved");
+
+        // Default values (no change)
+        let mut h = lamp_form();
+        h.get_by_label("Save").click();
+        h.run_steps(3);
+        let (app, es, rec) = h.state();
+        assert!(!es.open, "the form closes");
+        assert!(es.saved, "saved is set");
+        let item = app.session.library.item(&rec.id).expect("the item");
+        let light = item.light.as_ref().expect("the lamp now has a light");
+        assert_eq!(light.lumens, 800.0, "default lumens saved");
+        assert_eq!(light.kelvin, 2700.0, "default kelvin saved");
     }
 }
