@@ -86,7 +86,7 @@ fn guide_p30_33_names_each_kind_by_keyword() {
     for kind in FIXTURE_KEYWORDS.iter() {
         assert!(clicked.iter().any(|k| k == kind), "the section clicks the keyword {kind}");
     }
-    assert!(clicked.iter().filter(|k| k == "Fixture").count() >= 1, "the schedule kind is chosen by the keyword Fixture");
+    assert!(clicked.iter().filter(|k| k.as_str() == "Fixture").count() >= 1, "the schedule kind is chosen by the keyword Fixture");
 }
 
 /// The 3D picture of the utility room is preceded by a `see` of the water heater and of the furnace,
