@@ -965,4 +965,58 @@ mod tests {
         assert!(r.is_ok());
         assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
     }
+
+    #[test]
+    fn railing_tool_refusal_about_path_too_long() {
+        let mut s = new_session();
+        s.start("railing").unwrap();
+        // Click 513 points (one more than MAX_POINTS).
+        for i in 0..513 {
+            s.input(Input::Point(Vec2::new(i as f64, 0.0))).unwrap();
+        }
+        s.input(Input::Enter).unwrap();
+        let last = s.log.last().map(String::as_str).unwrap_or("");
+        assert!(last.contains("512"), "expected too-many-points message, got: {last}");
+        assert!(s.running.is_some(), "tool should stay running after refusal");
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 0);
+    }
+
+    #[test]
+    fn railing_tool_refusal_for_second_point_coincident_with_first() {
+        let mut s = new_session();
+        s.start("railing").unwrap();
+        // Click the same point twice, then Enter.
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let last = s.log.last().map(String::as_str).unwrap_or("");
+        assert!(last.contains("coincident"), "expected coincident points message, got: {last}");
+        assert!(s.running.is_some(), "tool should stay running after refusal");
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 0);
+    }
+
+    #[test]
+    fn railing_tool_refusal_message_preserved_across_multiple_refusals() {
+        let (mut s, _deck_id) = deck_session();
+        d_arch_push_auto_railing(&mut s);
+        s.start("railing").unwrap();
+        // First refusal: deck edge (10,2)-(14,2) already has a railing.
+        s.input(Input::Point(Vec2::new(10.0, 2.0))).unwrap();
+        s.input(Input::Point(Vec2::new(14.0, 2.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert_eq!(s.log.last().map(String::as_str), Some("That deck edge already has a railing."));
+        // Second refusal: coincident points.
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let last = s.log.last().map(String::as_str).unwrap_or("");
+        assert!(last.contains("coincident"), "expected coincident points message, got: {last}");
+        // Both messages should be in the log.
+        let has_deck_msg = s.log.iter().any(|l| l == "That deck edge already has a railing.");
+        let has_coincident_msg = s.log.iter().any(|l| l.contains("coincident"));
+        assert!(has_deck_msg, "deck edge message should be in log");
+        assert!(has_coincident_msg, "coincident points message should be in log");
+        assert!(s.running.is_some(), "tool should stay running after refusals");
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
+    }
 }
