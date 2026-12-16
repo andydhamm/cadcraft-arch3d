@@ -733,4 +733,43 @@ mod tests {
             PlanView { name: "V".into(), annotation: AnnotationSet { layer: "A".repeat(256), ..Default::default() }, ..Default::default() };
         assert!(validate_plan_view(&long_layer, 1).is_err());
     }
+
+    /// Every template validates against one level, carries its own name into its layer state,
+    /// holds its rules inside the caps, and survives a JSON round trip unchanged.
+    #[test]
+    fn templates_round_trip_with_their_rules_inside_the_caps() {
+        let views = template_plan_views();
+        for v in &views {
+            assert_eq!(v.layers.name, v.name);
+            assert!(v.layers.layers.is_empty(), "{}", v.name);
+            assert!(v.layers.rules.len() <= MAX_LAYER_RULES, "{}", v.name);
+            for r in &v.layers.rules {
+                assert!(!r.pattern.trim().is_empty() && r.pattern.chars().count() <= MAX_LAYER_PATTERN, "{}: {:?}", v.name, r.pattern);
+            }
+            assert!(validate_plan_view(v, 1).is_ok(), "{}", v.name);
+        }
+        let text = serde_json::to_string(&views).unwrap();
+        assert!(text.contains("\"rules\""), "the templates' rules must be written: {text}");
+        let back: Vec<PlanView> = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, views);
+        assert!(is_template_plan_views(&back));
+    }
+
+    /// A view dropped for an invalid name takes its open tab and the active view with it: each fix
+    /// is one note, and the kept view's tab and name are left alone.
+    #[test]
+    fn repair_plan_views_clears_tabs_and_the_active_view_naming_a_dropped_view() {
+        let mut model = super::super::ArchModel::default();
+        model.plan_views.clear();
+        model.plan_views.push(PlanView { name: "Keep".into(), ..Default::default() });
+        model.plan_views.push(PlanView { name: "\u{7}".into(), ..Default::default() });
+        model.open_plan_views = vec!["Keep".into(), "\u{7}".into(), "Ghost".into()];
+        model.active_plan_view = Some("\u{7}".into());
+        let notes = repair_plan_views(&mut model);
+        assert_eq!(model.plan_views.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), vec!["Keep"], "{notes:?}");
+        assert_eq!(model.open_plan_views, vec!["Keep".to_string()], "{notes:?}");
+        assert_eq!(model.active_plan_view, None, "{notes:?}");
+        assert!(notes.iter().any(|n| n.contains("invalid name")), "{notes:?}");
+        assert_eq!(notes.len(), 3, "{notes:?}");
+    }
 }

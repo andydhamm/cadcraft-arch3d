@@ -6110,7 +6110,7 @@ mod tests {
         assert_eq!(v["label_area"], "standard");
         let back: Room = serde_json::from_value(v).unwrap();
         assert_eq!(back.label_area, LabelArea::Standard);
-        let back: Room = serde_json::from_value(serde_json::json!({ "polygon": [[{ "x": 0.0, "y": 0.0 }]] })).unwrap();
+        let back: Room = serde_json::from_value(serde_json::json!({ "polygon": [{ "x": 0.0, "y": 0.0 }] })).unwrap();
         assert_eq!(back.label_area, LabelArea::Interior);
     }
 

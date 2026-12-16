@@ -1359,4 +1359,22 @@ mod rule_tests {
         assert_eq!(n, 0);
         assert!(layers[0].on);
     }
+
+    /// A rule writes only the properties it sets (a default rule writes just its empty pattern),
+    /// each form round-trips, and a rule that sets a transparency alone reaches a layer the
+    /// snapshot does not name without touching whether it is on.
+    #[test]
+    fn layer_rule_writes_only_what_it_sets_and_reaches_unnamed_layers() {
+        let d = serde_json::to_value(LayerRule::default()).unwrap();
+        assert_eq!(d, serde_json::json!({ "pattern": "" }), "{d}");
+        let t = serde_json::to_value(rule("*", None, Some(90))).unwrap();
+        assert_eq!(t, serde_json::json!({ "pattern": "*", "transparency": 90 }), "{t}");
+        assert_eq!(serde_json::from_value::<LayerRule>(t).unwrap(), rule("*", None, Some(90)));
+        assert_eq!(serde_json::from_value::<LayerRule>(d).unwrap(), LayerRule::default());
+
+        let mut layers = vec![layer("A-WALL", false, false, 0)];
+        let st = LayerState { name: "s".into(), layers: Vec::new(), rules: vec![rule("*", None, Some(90))], ..Default::default() };
+        assert_eq!(st.apply(&mut layers), 1);
+        assert_eq!((layers[0].on, layers[0].transparency), (false, 90));
+    }
 }
