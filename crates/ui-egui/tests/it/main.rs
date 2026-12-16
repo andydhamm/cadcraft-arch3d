@@ -44,7 +44,7 @@ mod guide_p28_14_furniture;
 mod guide_p30_29;
 // p30-guide-30
 mod guide_p30_31;
-// p30-guide-32
+mod guide_p30_32;
 // p30-guide-33
 // p30-guide-34
 mod hidden_command_line;
