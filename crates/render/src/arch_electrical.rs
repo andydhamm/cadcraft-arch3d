@@ -46,11 +46,27 @@ pub(crate) fn push_electrical(d: &Drawing, list: &mut DisplayList, plotting: boo
         }
         let ink = ink_for(d, layer, if device.kind.is_switch() { Color::Index(2) } else { Color::Index(3) });
         let transparency = layer_transparency(d, layer);
-        for poly in cadcraft_arch::electrical::device_symbol(&d.arch, device) {
+        let polys = cadcraft_arch::electrical::device_symbol(&d.arch, device);
+        let mut drew = false;
+        for poly in polys {
             if poly.len() < 2 || !poly.iter().all(|p| p.is_finite()) {
                 continue;
             }
             push_polyline_with_transparency(list, electrical_handle(device.id), &ink, &poly, transparency);
+            drew = true;
+        }
+        if !drew {
+            let pos = switch_plan_position(d, device);
+            if pos.is_finite() {
+                let fallback = vec![
+                    pos + Vec2::new(-0.05, -0.05),
+                    pos + Vec2::new(0.05, -0.05),
+                    pos + Vec2::new(0.05, 0.05),
+                    pos + Vec2::new(-0.05, 0.05),
+                    pos + Vec2::new(-0.05, -0.05),
+                ];
+                push_polyline_with_transparency(list, electrical_handle(device.id), &ink, &fallback, transparency);
+            }
         }
     }
 
