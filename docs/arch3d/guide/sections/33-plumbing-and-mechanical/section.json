@@ -38,6 +38,7 @@
     {"run": "arch.inspect", "params": {"fixtures": true}},
     {"expect": {"at": "/reply/fixtures", "len": 5}},
     {"expect": {"at": "/reply/fixtures/0/kind", "equals": "utility-sink"}},
+    {"expect": {"at": "/reply/fixtures/0/symbol", "equals": "US"}},
     {"expect": {"at": "/reply/fixtures/2/symbol", "equals": "WH"}},
     {"expect": {"at": "/reply/fixtures/3/symbol", "equals": "F"}},
     {"expect": {"at": "/reply/fixtures/4/symbol", "equals": "EP"}},
