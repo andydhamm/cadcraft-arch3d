@@ -1111,4 +1111,169 @@ mod tests {
         let r = s.execute("library.add", &json!({"objects": [h], "name": "Just right", "kind": "molding"})).unwrap();
         assert_eq!(r["item"], json!("user:just-right"));
     }
+
+    /// The first light settings a lamp copy is given travel with it through a further copy: the
+    /// source of that copy now carries `light`, so it says it copies a light fixture, and its own
+    /// settings stay editable.
+    #[test]
+    fn library_edit_light_first_settings_survive_a_copy_of_the_copy() {
+        let dir = TempDir::new("library-edit-light-copy-of-copy");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        // A lamp model with no `light` record copies as a symbol: the first edit is what gives it one.
+        let first = copy_json(&s, &copy);
+        assert_eq!(first["of"], json!("symbol"), "{first}");
+        assert!(first.get("light").is_none_or(Value::is_null), "{first}");
+        s.execute("library.edit", &json!({"item": copy, "light": {"lumens": 1200, "kelvin": 3000}})).unwrap();
+        assert_eq!(copy_json(&s, &copy)["of"], json!("symbol"), "an edit does not change what a copy copies");
+        let again = copy_of(&mut s, &copy);
+        let copied = copy_json(&s, &again);
+        assert_eq!(copied["of"], json!("lightFixture"), "{copied}");
+        let light = copied["light"].clone();
+        assert_eq!(light["kind"], json!("point"), "{light}");
+        assert_eq!(light["lumens"].as_f64(), Some(1200.0), "{light}");
+        assert_eq!(light["kelvin"].as_f64(), Some(3000.0), "{light}");
+        // And the copy of the copy is editable from there, keeping the key the first edit wrote.
+        s.execute("library.edit", &json!({"item": again, "light": {"lumens": 400}})).unwrap();
+        let light = copy_json(&s, &again)["light"].clone();
+        assert_eq!(light["lumens"].as_f64(), Some(400.0), "{light}");
+        assert_eq!(light["kelvin"].as_f64(), Some(3000.0), "{light}");
+    }
+
+    /// Deleting a lamp copy and restoring it leaves the light settings the first edit wrote in place.
+    #[test]
+    fn library_edit_light_first_settings_survive_a_trash_round_trip() {
+        let dir = TempDir::new("library-edit-light-trash");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        s.execute("library.edit", &json!({"item": copy, "light": {"lumens": 1200, "kelvin": 3000}})).unwrap();
+        let before = copy_json(&s, &copy);
+        s.execute("library.delete", &json!({"item": copy})).unwrap();
+        s.execute("library.trash", &json!({"action": "list"})).unwrap();
+        let r = s.execute("library.trash", &json!({"action": "restore", "item": copy})).unwrap();
+        assert_eq!(r["restored"], json!(copy), "{r}");
+        assert_eq!(copy_json(&s, &copy), before, "the light settings survive the round trip");
+    }
+
+    /// A patch value that is neither a number nor a text is refused, and a refusal on a fresh lamp
+    /// copy leaves it without a `light`. The bounds themselves are admitted.
+    #[test]
+    fn library_edit_light_refuses_a_value_that_is_not_a_number_or_text() {
+        let dir = TempDir::new("library-edit-light-hostile");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        for patch in [
+            json!({"lumens": {"lm": 800}}),
+            json!({"lumens": [800]}),
+            json!({"lumens": true}),
+            json!({"cone": {"degrees": 60}}),
+            json!({"kelvin": "three thousand"}),
+            json!({"ies": ""}),
+            json!({"ies": "   "}),
+            json!({"lumens": -0.5}),
+            json!({"cone": 1.0e9}),
+            json!({"lumens": 1.0e308}),
+        ] {
+            assert!(s.execute("library.edit", &json!({"item": copy, "light": patch})).is_err(), "{patch}");
+            assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null), "{patch}");
+        }
+        // The extremes inside the ranges go through, so it was the type, not the range, that refused.
+        let r = s.execute("library.edit", &json!({"item": copy, "light": {"lumens": 800.0, "cone": 180.0}})).unwrap();
+        assert_eq!(r["light"]["lumens"].as_f64(), Some(800.0), "{r}");
+        assert_eq!(r["light"]["cone"].as_f64(), Some(180.0), "{r}");
+    }
+
+    /// Giving a lamp copy its first light settings moves nothing else on its record, and the reply
+    /// carries the whole merged set, so the caller sees the defaults the edit started from.
+    #[test]
+    fn library_edit_light_first_settings_move_nothing_else_on_the_record() {
+        let dir = TempDir::new("library-edit-light-rest-of-record");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        s.execute("library.edit", &json!({"item": copy, "name": "Hall lamp", "keywords": ["hall"]})).unwrap();
+        let before = copy_json(&s, &copy);
+        let r = s.execute("library.edit", &json!({"item": copy, "light": {"lumens": 600}})).unwrap();
+        assert_eq!(r["light"]["kind"], json!("point"), "{r}");
+        assert_eq!(r["light"]["lumens"].as_f64(), Some(600.0), "{r}");
+        assert_eq!(r["light"]["kelvin"].as_f64(), Some(2700.0), "{r}");
+        let rec = copy_json(&s, &copy);
+        for key in ["id", "name", "keywords", "of", "symbolType", "category", "kind"] {
+            assert_eq!(rec[key], before[key], "{key}");
+        }
+    }
+
+    /// A `light` patch that names a key outside the settings is refused, as is a light patch on a copy
+    /// whose source is neither a light fixture nor a lamp model, and each refusal leaves the record alone.
+    #[test]
+    fn library_edit_light_refuses_an_unknown_key_and_a_copy_of_another_kind() {
+        let dir = TempDir::new("library-edit-light-unknown-key");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        let before = copy_json(&s, &copy);
+        for patch in [json!({"colour": "#3fa7a0"}), json!({"lumens": 800, "cone": 30, "roughness": 0.2})] {
+            let e = s.execute("library.edit", &json!({"item": copy, "light": patch})).unwrap_err().to_string();
+            assert!(e.contains("not a key"), "{patch}: {e}");
+            assert_eq!(copy_json(&s, &copy), before, "{patch}");
+        }
+        // A material copy is not a lamp: its `light` patch is refused and it keeps no `light`.
+        let material = add_fixture(&mut s, material_item());
+        let m = copy_of(&mut s, &material);
+        let m_before = copy_json(&s, &m);
+        let e = s.execute("library.edit", &json!({"item": m, "light": {"lumens": 800}})).unwrap_err().to_string();
+        assert!(e.contains("light fixture"), "{e}");
+        assert_eq!(copy_json(&s, &m), m_before);
+    }
+
+    /// `falloff` sits inside the settings' ranges, and the reply carries exactly what the record holds.
+    #[test]
+    fn library_edit_light_bounds_and_the_reply_agree_with_the_record() {
+        let dir = TempDir::new("library-edit-light-bounds-reply");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        assert!(s.execute("library.edit", &json!({"item": copy, "light": {"falloff": 5.0}})).is_err());
+        assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null));
+        let r = s.execute("library.edit", &json!({"item": copy, "light": {"falloff": 4.0, "lumens": 0.0}})).unwrap();
+        let light = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(r["light"], light, "{r} {light}");
+        assert_eq!(light["falloff"].as_f64(), Some(4.0), "{light}");
+        assert_eq!(light["lumens"].as_f64(), Some(0.0), "{light}");
+    }
+
+    /// A stock lamp model is read-only, so its first light settings cannot be written into it;
+    /// Copy to User Catalog is the way in.
+    #[test]
+    fn library_edit_light_refuses_a_stock_lamp_model() {
+        let dir = TempDir::new("library-edit-light-stock-lamp");
+        let mut s = session(&dir);
+        let mut v = light_item();
+        if let Some(o) = v.as_object_mut() {
+            o.remove("light");
+            o.insert("id".into(), json!("lamp:test-stock"));
+        }
+        let id = add_fixture(&mut s, v);
+        let before = record_json(&s, &id);
+        assert!(before.get("light").is_none_or(Value::is_null), "{before}");
+        let e = s.execute("library.edit", &json!({"item": id, "light": {"lumens": 1200}})).unwrap_err().to_string();
+        assert!(e.contains("read-only"), "{e}");
+        let after = record_json(&s, &id);
+        assert!(after.get("light").is_none_or(Value::is_null), "{after}");
+        assert_eq!(after["name"], before["name"], "{after}");
+    }
+
+    /// Two copies of one lamp keep their own light settings: an edit to one never reaches the other.
+    #[test]
+    fn library_edit_light_on_one_copy_does_not_reach_the_other() {
+        let dir = TempDir::new("library-edit-light-independent");
+        let mut s = session(&dir);
+        let a = bare_lamp(&mut s);
+        let b = copy_of(&mut s, &a);
+        s.execute("library.edit", &json!({"item": a, "light": {"lumens": 1500}})).unwrap();
+        let a_light = copy_json(&s, &a)["light"].clone();
+        assert_eq!(a_light["lumens"].as_f64(), Some(1500.0), "{a_light}");
+        let b_rec = copy_json(&s, &b);
+        assert!(b_rec.get("light").is_none_or(Value::is_null), "{b_rec}");
+        s.execute("library.edit", &json!({"item": b, "light": {"lumens": 300}})).unwrap();
+        assert_eq!(copy_json(&s, &b)["light"]["lumens"].as_f64(), Some(300.0));
+        assert_eq!(copy_json(&s, &a)["light"]["lumens"].as_f64(), Some(1500.0));
+    }
 }
