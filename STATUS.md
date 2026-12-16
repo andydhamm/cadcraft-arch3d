@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-16 14:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 15:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 56 of 70 segments merged · 2 of 12 acceptance checks**
 
@@ -40,22 +40,23 @@ Updated 2026-12-16 14:45 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 74.4 h so far · expected done Dec 17 07:33–Dec 18 19:19 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 74.6 h so far · expected done Dec 17 07:48–Dec 18 19:34 UTC |
 
 ## Phase 30 segments
 
-56 merged, 7 working, 6 queued, 1 replaced, 1 gate
+56 merged, 6 working, 5 queued, 2 gate, 1 replaced, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p30-fix-library-add-cabinet-panic` | library.add of a cabinet or fixture panics: stored positions are Vec2 objects, not arrays | working | mai-flash |
 | `p30-fix-material-record-hex` | Library records and library.edit replies spell a material's colours #rrggbb (contract item 2) | working | claude-sonnet-b |
-| `p30-fix-switch-plate-faces` | Switch plates build a toggle lever or a decorator rocker; 240v and single low-voltage outlets build their face | gate | claude-sonnet-a |
+| `p30-fix-switch-plate-faces` | Switch plates build a toggle lever or a decorator rocker; 240v and single low-voltage outlets build their face | merging | claude-sonnet-a |
 | `p30-fix-door-hardware-ids` | Door hardware items use the contract ids hardware:door-<function>-<handle> and hardware:door-entry-handleset | working | claude-sonnet-c |
 | `p30-fix-door-hardware-on-the-leaf` | Door hardware: every box is built (not collapsed by material) and sits on the leaf as built, so a probe at handleAt/deadboltAt/hingesAt finds 'hardware' | working | claude-sonnet-d |
-| `p30-fix-paint-hardware-pull` | paint.object with a hardware pull or knob item swaps the cabinet pull | working | tturbo-mac |
+| `p30-fix-paint-hardware-pull` | paint.object with a hardware pull or knob item swaps the cabinet pull | gate | tturbo-mac |
 | `p30-fix-lamp-copy-light-travels` | A lamp model's copy places a lit lamp; stock lamp models stay dark | working | mai-flash-b |
-| `p30-fix-library-edit-light-kind` | Edit Library Item refuses a light kind other than point or spot | working | tturbo-mac2 |
+| `p30-fix-library-edit-light-kind` | Edit Library Item refuses a light kind other than point or spot | gate | tturbo-mac2 |
+| `p30-fix-mechanical-meshes-placed` | Mechanical equipment is built where it stands, at its elevation, filling its box | working | claude-sonnet-a |
 
 ## Recent merges
 
@@ -83,7 +84,7 @@ Updated 2026-12-16 14:45 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | bonsai-ws5 | bonsai2-27b | held | 396 |
-| claude-sonnet-a | sonnet | gate | 281 |
+| claude-sonnet-a | sonnet | agent | 282 |
 | claude-sonnet-b | sonnet | agent | 293 |
 | claude-sonnet-c | sonnet | agent | 193 |
 | claude-sonnet-d | sonnet | agent | 224 |
@@ -93,5 +94,5 @@ Updated 2026-12-16 14:45 UTC. This page and the card in the README are regenerat
 | mai-flash-b | mai-code-1.1-flash | agent | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
 | qwen4-ws1 | qwen4 | gate | 256 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1637 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1066 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1637 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1066 |
