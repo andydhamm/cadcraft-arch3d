@@ -75,6 +75,10 @@ pub fn plate_meshes(d: &ElectricalDevice, place: Option<&cadcraft_arch::electric
     let Some(place) = place else {
         return Vec::new();
     };
+    // A device whose placement carries a non-finite number builds nothing rather than NaN vertices.
+    if !place.at.is_finite() || !place.along.is_finite() || !place.normal.is_finite() || !place.z.is_finite() {
+        return Vec::new();
+    }
     let size = cadcraft_arch::electrical::plate_size(d);
     let half_width = size[0] / 2.0;
     let depth = PLATE[1];
@@ -1432,5 +1436,209 @@ mod tests {
         let md = plate_meshes(&duplex, Some(&pd));
         let mg = plate_meshes(&gfci, Some(&pg));
         assert!(mg[0].indices.len() > md[0].indices.len(), "GFCI adds its two buttons to the decorator outlet");
+    }
+
+    /// A switch style is built on every gang: one face per gang, the plate centred on the device,
+    /// and nothing leaves the plate.
+    #[test]
+    fn switch_faces_repeat_on_every_gang() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+
+        for kind in [ElectricalKind::SinglePole, ElectricalKind::ThreeWay, ElectricalKind::Dimmer] {
+            for style in [PlateStyle::Toggle, PlateStyle::Decorator] {
+                let mut previous = 0;
+                for gangs in 1..=3u8 {
+                    let d = ElectricalDevice {
+                        id: ArchId(0),
+                        kind,
+                        style,
+                        wall: w,
+                        side: WallSide::Left,
+                        offset: 1.5,
+                        height: 1.2,
+                        gangs,
+                        ..Default::default()
+                    };
+                    let place = place_device(&model, &d).unwrap();
+                    let meshes = plate_meshes(&d, Some(&place));
+                    assert_eq!(meshes.len(), 1, "{kind:?} {style:?} {gangs} gangs: one mesh");
+                    assert!(meshes[0].is_manifold(), "{kind:?} {style:?} {gangs} gangs: the mesh is closed");
+                    assert_inside_plate(&d, &place);
+
+                    let count = meshes[0].positions.len();
+                    assert!(count > previous, "{kind:?} {style:?}: {gangs} gangs build more than {} gangs", gangs - 1);
+                    previous = count;
+
+                    // The wall runs along +x, so the plate and its faces span it symmetrically.
+                    let bounds = meshes[0].bounds();
+                    let mid = (bounds.max[0] + bounds.min[0]) / 2.0;
+                    assert!((mid - place.at.x).abs() < 1e-6, "{kind:?} {style:?} {gangs} gangs: the face is centred on the device");
+                }
+            }
+        }
+    }
+
+    /// A single low-voltage outlet builds the jack of its own kind, which is the geometry the same
+    /// port builds on a combo plate, and no other kind's jack.
+    #[test]
+    fn single_low_voltage_outlets_build_their_own_jack() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+
+        let bare = {
+            let d = ElectricalDevice {
+                wall: w,
+                kind: ElectricalKind::Combo,
+                side: WallSide::Left,
+                offset: 1.5,
+                height: 0.3,
+                gangs: 1,
+                ..Default::default()
+            };
+            let place = place_device(&model, &d).unwrap();
+            plate_meshes(&d, Some(&place)).remove(0).positions
+        };
+        let kinds = [
+            (ElectricalKind::Data, Port::Data),
+            (ElectricalKind::Phone, Port::Phone),
+            (ElectricalKind::Coax, Port::Coax),
+            (ElectricalKind::Hdmi, Port::Hdmi),
+            (ElectricalKind::Usb, Port::Usb),
+        ];
+        let mut seen: Vec<_> = Vec::new();
+        for (kind, port) in kinds {
+            let d = ElectricalDevice { id: ArchId(0), kind, wall: w, side: WallSide::Left, offset: 1.5, height: 0.3, gangs: 1, ..Default::default() };
+            assert!(d.ports.is_empty(), "{kind:?}: a single low-voltage outlet lists no ports");
+            let place = place_device(&model, &d).unwrap();
+            let meshes = plate_meshes(&d, Some(&place));
+            assert_eq!(meshes.len(), 1);
+            assert!(meshes[0].positions.len() > bare.len(), "{kind:?}: the plate carries one jack of its own kind");
+            assert_inside_plate(&d, &place);
+            for other in &seen {
+                assert_ne!(meshes[0].positions, *other, "{kind:?}: every jack is its own kind");
+            }
+            seen.push(meshes[0].positions.clone());
+
+            // The own-kind jack is the port jack: the same geometry a combo plate builds.
+            let combo = ElectricalDevice { kind: ElectricalKind::Combo, ports: vec![port], ..d.clone() };
+            let combo_place = place_device(&model, &combo).unwrap();
+            assert_eq!(
+                plate_meshes(&combo, Some(&combo_place))[0].positions,
+                meshes[0].positions,
+                "{kind:?}: the own-kind jack is the matching port's jack"
+            );
+        }
+    }
+
+    /// A 240v outlet's round face is built on every gang, centred on the device, and differs from
+    /// every low-voltage jack.
+    #[test]
+    fn outlet_240_face_repeats_per_gang_and_differs_from_a_jack() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+        let build = |id, gangs| {
+            let d = ElectricalDevice {
+                id: ArchId(id),
+                kind: ElectricalKind::Outlet240,
+                wall: w,
+                side: WallSide::Left,
+                offset: 1.5,
+                height: 0.3,
+                gangs,
+                ..Default::default()
+            };
+            let place = place_device(&model, &d).unwrap();
+            let meshes = plate_meshes(&d, Some(&place));
+            assert_eq!(meshes.len(), 1);
+            assert!(meshes[0].is_manifold(), "{gangs} gangs: the mesh is closed");
+            assert_inside_plate(&d, &place);
+            let bounds = meshes[0].bounds();
+            let mid = (bounds.max[0] + bounds.min[0]) / 2.0;
+            assert!((mid - place.at.x).abs() < 1e-6, "{gangs} gangs: the face is centred on the device");
+            meshes[0].positions.clone()
+        };
+
+        let one = build(0, 1);
+        let two = build(1, 2);
+        assert!(two.len() > one.len(), "a 2-gang 240v plate carries two round faces");
+
+        let data = {
+            let d = ElectricalDevice {
+                id: ArchId(2),
+                kind: ElectricalKind::Data,
+                wall: w,
+                side: WallSide::Left,
+                offset: 1.5,
+                height: 0.3,
+                gangs: 1,
+                ..Default::default()
+            };
+            let place = place_device(&model, &d).unwrap();
+            plate_meshes(&d, Some(&place)).remove(0).positions
+        };
+        assert_ne!(one, data, "the 240v round face is not a low-voltage jack");
+    }
+
+    /// Garbage wall geometry is refused, or never reaches the mesh as a non-finite vertex.
+    #[test]
+    fn garbage_wall_geometry_never_reaches_the_mesh() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let cases = [
+            (Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
+            (Vec2::new(f64::NAN, 0.0), Vec2::new(4.0, 0.0)),
+            (Vec2::new(f64::INFINITY, 0.0), Vec2::new(4.0, 0.0)),
+        ];
+        for (n, (start, end)) in cases.iter().enumerate() {
+            let w = wall(&mut model, n as u32, *start, *end);
+            for kind in ElectricalKind::ALL {
+                let d = ElectricalDevice { id: ArchId(0), kind, wall: w, side: WallSide::Left, offset: 1.5, height: 0.3, ..Default::default() };
+                assert!(plate_meshes(&d, None).is_empty(), "{kind:?}: an unplaced device builds no mesh");
+                match place_device(&model, &d) {
+                    Err(_) => {}
+                    Ok(place) => {
+                        for mesh in plate_meshes(&d, Some(&place)) {
+                            for v in &mesh.positions {
+                                assert!(v.iter().all(|c| c.is_finite()), "{kind:?}: a non-finite vertex reached the mesh: {v:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The widest plate the data model can ask for still builds one closed mesh inside its own box.
+    #[test]
+    fn the_widest_plate_stays_inside_its_own_box() {
+        let mut model = ArchModel::default();
+        model.levels.push(cadcraft_doc::Level { index: 0, elevation: 0.0, ..Default::default() });
+        let w = wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
+        let d = ElectricalDevice {
+            id: ArchId(0),
+            kind: ElectricalKind::Duplex,
+            wall: w,
+            side: WallSide::Left,
+            offset: 1.5,
+            height: 0.3,
+            gangs: u8::MAX,
+            ..Default::default()
+        };
+
+        let place = place_device(&model, &d).unwrap();
+        let size = cadcraft_arch::electrical::plate_size(&d);
+        let box_ = plate_box(&d, &place, 0.0);
+        assert!((box_.half[0] * 2.0 - size[0]).abs() < 1e-12, "the box width is the plate width");
+        let meshes = plate_meshes(&d, Some(&place));
+        assert_eq!(meshes.len(), 1);
+        assert!(meshes[0].is_manifold(), "the widest plate is still one closed mesh");
+        assert_inside_plate(&d, &place);
+        let bounds = meshes[0].bounds();
+        assert!(((bounds.max[0] - bounds.min[0]) - size[0]).abs() < 1e-4, "the widest plate spans its own width, not more");
+        assert!(box_.contains(Vec3::new(place.at.x, place.at.y, place.z)));
     }
 }
