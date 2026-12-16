@@ -263,7 +263,7 @@ fn plan_replace(s: &mut Session, id: &str, target: &Surface, chosen: &[Surface])
         if chosen.iter().all(want) { Ok(()) } else { Err(bad(CMD, format!("`{}` is {what}, which does not fit {}", clip(id), target.key()))) }
     };
     match rec.kind {
-        ItemKind::Symbol if rec.symbol_type == "pull" => {
+        ItemKind::Symbol | ItemKind::Hardware if rec.symbol_type == "pull" => {
             fits(is_pull, "a pull")?;
             let mesh = s.library.symbol(id).map_err(|e| bad(CMD, e))?;
             Ok(Replace::Pull { id: rec.id, mesh })
@@ -1240,6 +1240,28 @@ mod tests {
         // The material should still be brick, and the tint should be wood's mean color.
         assert_eq!(p.material, Some(MaterialRef::Finish(Finish::Brick)));
         assert_eq!(p.tint, Some(finish_mean(Finish::Wood)));
+    }
+
+    #[test]
+    fn paint_object_with_a_hardware_knob_swaps_the_pull() {
+        let dir = TempDir::new("paint-hardware-knob");
+        let mut s = setup(&dir);
+        let r = run(&mut s, "paint.object", json!({"item": "hardware:knob-round", "target": "cabinet/cb0/pull", "scope": "object"}));
+        assert_eq!(r["replaced"], json!(["cabinet/cb0/pull"]));
+        assert_eq!(s.doc().unwrap().arch.cabinets[0].pull.as_deref(), Some("hardware:knob-round"));
+    }
+
+    #[test]
+    fn paint_object_with_a_hinge_item_is_refused() {
+        let dir = TempDir::new("paint-hardware-hinge");
+        let mut s = setup(&dir);
+        let before = s.doc().unwrap().arch.clone();
+        let depth = undo_depth(&s);
+        let r = s.execute("paint.object", &json!({"item": "hardware:hinge-butt", "target": "cabinet/cb0/pull", "scope": "object"}));
+        assert!(r.is_err());
+        assert!(r.unwrap_err().to_string().contains("hardware:hinge-butt"));
+        assert_eq!(s.doc().unwrap().arch, before);
+        assert_eq!(undo_depth(&s), depth);
     }
 
     #[test]
