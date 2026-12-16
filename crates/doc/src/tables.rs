@@ -1257,7 +1257,7 @@ mod rule_tests {
     fn electrical_template_rules_match_phase_15() {
         let tpl = crate::arch::template_plan_views();
         let v = tpl.iter().find(|v| v.name == "Electrical").cloned().unwrap_or_default();
-        assert_eq!(v.layers.rules.len(), 2);
+        assert_eq!(v.layers.rules.len(), 2, "Electrical template keeps the catch-all rule and the E-* rule (power, light and comm)");
         let mut layers = vec![layer("A-WALL", true, true, 0), layer("A-DOOR", false, true, 0), layer("E-POWR", false, true, 0)];
         v.layers.apply(&mut layers);
         assert_eq!((layers[0].on, layers[0].frozen, layers[0].transparency), (true, true, 70));

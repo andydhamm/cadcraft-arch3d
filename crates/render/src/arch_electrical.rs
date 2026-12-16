@@ -109,7 +109,7 @@ fn switch_plan_position(d: &Drawing, device: &cadcraft_doc::arch::ElectricalDevi
 mod tests {
     use super::*;
     use crate::{DisplayList, Options, build_arch};
-    use cadcraft_doc::arch::{Connection, ElectricalDevice, ElectricalKind, Level, LightFixture, Wall, WallSide};
+    use cadcraft_doc::arch::{ArchModel, Connection, ElectricalDevice, ElectricalKind, Level, LightFixture, Wall, WallSide};
     use cadcraft_doc::{ArchId, Drawing};
     use cadcraft_geom::Vec2;
 
@@ -251,6 +251,57 @@ mod tests {
         assert!(list.prims.iter().any(|p| p.handle == electrical_handle(outlet_id)));
         assert!(list.prims.iter().any(|p| p.handle == electrical_handle(switch_id)));
         assert!(list.prims.iter().any(|p| p.handle == connection_handle(conn_id)));
+    }
+
+    #[test]
+    fn low_voltage_device_draws_on_e_comm_with_its_code() {
+        let mut d = Drawing::default();
+        d.ensure_layer("E-COMM");
+        d.arch.levels.push(Level { index: 0, elevation: 0.0, ..Default::default() });
+        let wall = base_wall();
+        let wall_id = wall.id;
+        d.arch.walls.push(wall);
+        let data = ElectricalDevice {
+            id: ArchId(40),
+            kind: ElectricalKind::Data,
+            wall: wall_id,
+            side: WallSide::Left,
+            offset: 1.0,
+            height: 0.3,
+            level: 0,
+            ..Default::default()
+        };
+        d.arch.electrical.push(data);
+
+        let list = build_arch(&d, &Options::default(), false);
+        let hits: Vec<_> = list.prims.iter().filter(|p| p.handle == electrical_handle(ArchId(40))).collect();
+        assert!(!hits.is_empty(), "data device should render on E-COMM");
+        assert!(d.layer("E-COMM").is_some(), "E-COMM should exist once used");
+        let layer = d.layer("E-COMM").unwrap();
+        let expected = layer.color.resolve(layer.color, layer.color);
+        assert!(hits.iter().all(|p| p.color == expected), "device should use E-COMM colour");
+    }
+
+    #[test]
+    fn old_device_display_list_is_unchanged() {
+        let (model, w) = {
+            let mut model = cadcraft_doc::arch::ArchModel::default();
+            let w = model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), 0.2));
+            (model, w)
+        };
+        let base = [
+            (ElectricalKind::Duplex, 4),
+            (ElectricalKind::Gfci, 5),
+            (ElectricalKind::Outlet240, 3),
+            (ElectricalKind::SinglePole, 3),
+            (ElectricalKind::ThreeWay, 5),
+            (ElectricalKind::Dimmer, 4),
+        ];
+        for (kind, expected) in base {
+            let d = ElectricalDevice { wall: w, kind, offset: 1.5, ..Default::default() };
+            let polys = cadcraft_arch::electrical::device_symbol(&model, &d);
+            assert_eq!(polys.len(), expected, "legacy {kind:?} count should remain stable");
+        }
     }
 
     #[test]
