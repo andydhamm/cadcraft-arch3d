@@ -572,8 +572,10 @@ mod tests {
     /// it carries the finish's material, the wall's id and one UV per vertex.
     #[test]
     fn a_vertical_and_a_diagonal_wall_split_the_same_way() {
-        let ring = wall_ring(Vec2::new(0.0, 0.0), Vec2::new(4.0, 3.0), 0.2);
+        // The ring closes around the wall's own centre line: a face can only face outwards when it
+        // lies on the wall the splitter is asked about.
         for (start, end) in [(Vec2::new(1.0, 1.0), Vec2::new(1.0, 5.0)), (Vec2::new(0.0, 0.0), Vec2::new(4.0, 3.0))] {
+            let ring = wall_ring(start, end, 0.2);
             let wall = Wall { start, end, thickness: 0.2, height: 2.4, finish: Some(Finish::Brick), ..Default::default() };
             let mut mesh = Mesh::new("wall", ArchId(3));
             mesh.push_prism(&ring, 0.0, 2.4);
@@ -648,5 +650,107 @@ mod tests {
             on.walls[1].finish = None;
             assert_eq!(Scene3d::build(&on).digest(), before, "{}", finish.name());
         }
+    }
+
+    /// A ring with a collinear vertex on the finished face: both of that face's segments go to the
+    /// exterior mesh, every triangle lands in exactly one of the two meshes, and the exterior keeps
+    /// its part and its finish's material.
+    #[test]
+    fn split_exterior_face_keeps_a_collinear_ring_whole() {
+        let wall = Wall {
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(4.0, 0.0),
+            thickness: 0.2,
+            height: 2.4,
+            finish: Some(Finish::Brick),
+            ..Default::default()
+        };
+        // The right face (y = -thickness/2) carries two collinear segments.
+        let ring = vec![Vec2::new(0.0, -0.1), Vec2::new(2.0, -0.1), Vec2::new(4.0, -0.1), Vec2::new(4.0, 0.1), Vec2::new(0.0, 0.1)];
+        let mut mesh = Mesh::new("wall", ArchId(3));
+        mesh.push_prism(&ring, 0.0, 2.4);
+        let total = mesh.indices.len() / 3;
+        assert!(total > 0);
+
+        let (rest, outer) = split_exterior_face(&wall, mesh.clone());
+        let outer = outer.expect("the collinear face still faces outwards");
+        assert_eq!(rest.indices.len() / 3 + outer.indices.len() / 3, total);
+        assert_eq!(outer.material, "wall-brick");
+        assert_eq!(outer.object, ArchId(3));
+        assert_eq!(crate::probe::part_of(&outer), "wall");
+        assert!(outer.indices.len() / 3 > 2, "both segments of the face split: {}", outer.indices.len() / 3);
+        for tri in outer.indices.chunks_exact(3) {
+            for &i in tri {
+                let y = f64::from(mesh.positions[i as usize][1]);
+                assert!((y + 0.1).abs() < 1e-4, "every exterior triangle lies on the right face, got y = {y}");
+            }
+        }
+        let mut all = keys(&mesh);
+        let mut got = keys(&rest);
+        got.extend(keys(&outer));
+        all.sort();
+        got.sort();
+        assert_eq!(all, got);
+    }
+
+    /// A collapsed triangle (its three indices are one vertex) has no face normal to read: it stays
+    /// in the rest, and no triangle is lost or counted twice.
+    #[test]
+    fn split_exterior_face_leaves_a_degenerate_triangle_in_the_rest() {
+        let wall = Wall {
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(4.0, 0.0),
+            thickness: 0.2,
+            height: 2.4,
+            finish: Some(Finish::Siding),
+            ..Default::default()
+        };
+        let ring = vec![Vec2::new(0.0, -0.1), Vec2::new(4.0, -0.1), Vec2::new(4.0, 0.1), Vec2::new(0.0, 0.1)];
+        let mut mesh = Mesh::new("wall", ArchId(4));
+        mesh.push_prism(&ring, 0.0, 2.4);
+        let (clean_rest, clean_outer) = split_exterior_face(&wall, mesh.clone());
+        let clean_outer = clean_outer.expect("the box faces outwards");
+        assert_eq!(clean_rest.indices.len() / 3 + clean_outer.indices.len() / 3, mesh.indices.len() / 3);
+
+        mesh.indices.extend_from_slice(&[0, 0, 0]);
+        let (rest, outer) = split_exterior_face(&wall, mesh.clone());
+        let outer = outer.expect("the box still faces outwards beside the collapsed triangle");
+        assert_eq!(rest.indices.len() / 3 + outer.indices.len() / 3, mesh.indices.len() / 3, "every triangle lands once");
+        assert_eq!(rest.indices.len(), clean_rest.indices.len() + 3, "the collapsed triangle stays in the rest");
+        assert_eq!(outer.indices, clean_outer.indices);
+        assert_eq!(outer.material, "wall-siding");
+    }
+
+    /// A roof or a room floor without a finish comes back byte-identical, and with one it keeps its
+    /// object id, its triangles and its part while taking the finish's material and face UVs.
+    #[test]
+    fn cover_roof_and_finish_floor_with_and_without_a_finish() {
+        let ring = vec![Vec2::new(0.0, 0.0), Vec2::new(6.0, 0.0), Vec2::new(6.0, 4.0), Vec2::new(0.0, 4.0)];
+        let mut roof = Mesh::new("roof", ArchId(4));
+        roof.push_prism(&ring, 2.4, 2.6);
+        let mut floor = Mesh::new("floor", ArchId(5));
+        floor.push_prism(&ring, -0.3, 0.0);
+
+        let plain_roof = cover_roof(roof.clone(), None);
+        let plain_floor = finish_floor(floor.clone(), None);
+        for (a, b) in [(&plain_roof, &roof), (&plain_floor, &floor)] {
+            assert_eq!(a.material, b.material);
+            assert_eq!(a.object, b.object);
+            assert_eq!(a.positions, b.positions);
+            assert_eq!(a.uvs, b.uvs);
+            assert_eq!(a.indices, b.indices);
+        }
+
+        let covered = cover_roof(roof.clone(), Some(Finish::Shingles));
+        let wood = finish_floor(floor.clone(), Some(Finish::Wood));
+        for (m, want) in [(&covered, "roof-shingles"), (&wood, "floor-wood")] {
+            assert_eq!(m.material, want);
+            assert_eq!(m.object, roof.object);
+            assert_eq!(m.positions, roof.positions);
+            assert_eq!(m.indices, roof.indices);
+            assert_eq!(m.uvs.len(), m.positions.len());
+        }
+        assert_eq!(crate::probe::part_of(&covered), "roof");
+        assert_eq!(crate::probe::part_of(&wood), "floor");
     }
 }
