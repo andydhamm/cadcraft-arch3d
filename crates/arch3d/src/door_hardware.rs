@@ -127,6 +127,45 @@ mod tests {
         }
     }
 
+    /// The whole opening as the builder makes it: frame, casing, leaf, header and hardware.
+    fn full_door(w: &Wall, o: &Opening) -> Vec<Mesh> {
+        crate::openings::opening_meshes_with(&std::iter::once((w.id, w)).collect(), o, Some((0.0, 2.5)), None)
+    }
+
+    fn privacy_lever() -> DoorHardware {
+        DoorHardware { handle: DoorHandle::Lever, function: DoorFunction::Privacy, deadbolt: true, hinges: 3, finish: "brass".to_string() }
+    }
+
+    #[test]
+    fn probe_finds_hardware_in_the_full_door_scene() {
+        use cadcraft_doc::arch::Hinge;
+        let mut w = wall();
+        w.id = cadcraft_doc::ArchId(1);
+        for (recess, hinge) in [(0.0, Hinge::Left), (0.05, Hinge::Left), (0.0, Hinge::Right)] {
+            let mut o = opening();
+            o.recess = recess;
+            o.hinge = hinge;
+            o.hardware = Some(privacy_lever());
+            let scene = crate::Scene3d { meshes: full_door(&w, &o), ..Default::default() };
+            let layout = hw_layout(&w, &o, 0.0).unwrap();
+            assert_eq!(layout.hinges_at.len(), 3);
+            for point in [layout.handle_at.unwrap(), layout.deadbolt_at.unwrap()].into_iter().chain(layout.hinges_at) {
+                let part = crate::probe::probe(&scene, point).map(|hit| hit.part);
+                assert_eq!(part.as_deref(), Some("hardware"), "recess {recess}, {hinge:?}, at {point:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_hardware_box_is_built() {
+        let mut w = wall();
+        w.id = cadcraft_doc::ArchId(1);
+        let mut o = opening();
+        o.hardware = Some(privacy_lever());
+        let built = full_door(&w, &o).iter().filter(|m| m.material.starts_with("opening-hardware:")).count();
+        assert_eq!(built, hw_layout(&w, &o, 0.0).unwrap().boxes.len());
+    }
+
     #[test]
     fn hardware_meshes_are_closed() {
         let w = wall();
