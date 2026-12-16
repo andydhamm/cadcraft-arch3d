@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-16 02:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 02:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 47 of 53 segments merged · 2 of 12 acceptance checks**
+**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 48 of 53 segments merged · 2 of 12 acceptance checks**
 
-17,975 workspace tests passing at the last merge · 1989 segments merged in all · 0 of 17 seats working
+17,979 workspace tests passing at the last merge · 1990 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -40,15 +40,15 @@ Updated 2026-12-16 02:00 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 61.6 h so far · expected done Dec 16 08:24–Dec 17 15:30 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 61.9 h so far · expected done Dec 16 07:03–Dec 17 10:30 UTC |
 
 ## Phase 30 segments
 
-47 merged, 3 merging, 2 queued, 1 escalate
+48 merged, 2 merging, 1 working, 1 escalate, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p30-render-io-devices` | New device symbols in the plan and in DXF | merging | claude-sonnet-d |
+| `p30-guide-30-electrical-plates` | Guide section 30: plate styles, gangs, low-voltage outlets and combination plates | working | claude-sonnet-b |
 | `p30-guide-32-light-fixtures` | Guide section 32: light fixtures from the library, and your own | escalate |  |
 | `p30-guide-33-plumbing-mechanical` | Guide section 33: plumbing fixtures and mechanical equipment | merging | claude-sonnet-a |
 | `p30-guide-34-your-own-items` | Guide section 34: your own items | merging | claude-sonnet-b |
@@ -57,6 +57,7 @@ Updated 2026-12-16 02:00 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 16 02:12 | `p30-render-io-devices` | merged | 17,979 pass | claude-sonnet-d |
 | Dec 16 01:43 | `harden-p29-shader-registry` | merged | 17,975 pass | qwen4-ws1 |
 | Dec 16 01:21 | `harden-p30-arch3d-door-hardware` | merged | 17,947 pass | darwin-ws3 |
 | Dec 16 00:05 | `p30-render-io-devices` | refused | 17,945 pass | claude-sonnet-b |
@@ -68,7 +69,6 @@ Updated 2026-12-16 02:00 UTC. This page and the card in the README are regenerat
 | Dec 15 22:00 | `p29-fix-railing-refusal-said` | merged | 17,907 pass | claude-sonnet-d |
 | Dec 15 21:18 | `p30-guide-34-your-own-items` | refused | 0 pass | claude-sonnet-d |
 | Dec 15 21:18 | `harden-p30-fixture-meshes-mechanical` | refused | 0 pass | qwen4-ws1 |
-| Dec 15 21:18 | `p30-icon-casework` | merged | 17,830 pass | mai-flash-esc |
 
 ## Seats active in the last hour
 
@@ -78,9 +78,9 @@ Updated 2026-12-16 02:00 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| bonsai-ws5 | bonsai2-27b | idle | 391 |
+| bonsai-ws5 | bonsai2-27b | agent | 391 |
 | claude-sonnet-a | sonnet | idle | 276 |
-| claude-sonnet-b | sonnet | idle | 289 |
+| claude-sonnet-b | sonnet | agent | 289 |
 | claude-sonnet-c | sonnet | idle | 190 |
 | claude-sonnet-d | sonnet | idle | 223 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1959 |
@@ -88,6 +88,6 @@ Updated 2026-12-16 02:00 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 188 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | agent | 229 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1625 |
-| tturbo-mac2 | tturbo-ultraheretic | idle | 1051 |
+| qwen4-ws1 | qwen4 | gate | 230 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1626 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1051 |
