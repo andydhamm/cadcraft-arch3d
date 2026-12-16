@@ -1355,4 +1355,57 @@ mod tests {
         assert_eq!(t.cells.len(), 2);
         assert_eq!(t.cells[1].iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["No.", "Kind"]);
     }
+
+    /// The JSON path and the Schedule tool place the same door schedule: phase 30's five columns
+    /// plus `hardware` at the end, and the built TABLE carries the Hardware column.
+    #[test]
+    fn the_json_and_tool_paths_place_the_same_hardware_columns() {
+        let mut tool = session_with_a_hardware_door();
+        tool.start("schedule").unwrap();
+        tool.input(Input::Point(Vec2::new(20.0, 9.0))).unwrap();
+        tool.input(Input::Enter).unwrap();
+        let placed = tool.doc().unwrap().arch.schedules[0].columns.clone();
+        let want: Vec<String> = ["number", "count", "width", "height", "style", "hardware"].iter().map(|c| c.to_string()).collect();
+        assert_eq!(placed, want);
+
+        let mut json_path = session_with_a_hardware_door();
+        let res = json_path.execute("schedule", &json!({"kind": "door"})).unwrap();
+        assert_eq!(res["columns"], json!(want));
+        assert_eq!(res["rows"][0]["cells"].as_array().map(Vec::len), Some(want.len()));
+
+        let handle = Handle::parse_hex(res["table"].as_str().unwrap()).unwrap();
+        let cadcraft_doc::EntityKind::Table(t) = &json_path.doc().unwrap().entity(handle).unwrap().kind else { panic!("not a table") };
+        assert_eq!(t.cells[1].last().map(|c| c.text.as_str()), Some("Hardware"));
+        // A door without hardware keeps phase 21's five columns on both paths.
+        let mut plain = tool_with_a_door();
+        plain.start("schedule").unwrap();
+        plain.input(Input::Point(Vec2::new(20.0, 9.0))).unwrap();
+        plain.input(Input::Enter).unwrap();
+        let static_cols: Vec<String> = cadcraft_arch::schedule::default_columns(ScheduleKind::Door).iter().map(|c| c.to_string()).collect();
+        assert_eq!(plain.doc().unwrap().arch.schedules[0].columns, static_cols);
+    }
+
+    /// An explicit column list is the caller's choice: a later door with hardware rewrites the
+    /// table's rows but never adds a column to it, while the tool's own preview keeps showing the
+    /// columns it would place.
+    #[test]
+    fn an_explicit_column_list_survives_a_later_door_and_the_preview_does_not_adopt_it() {
+        let mut s = session_with_a_hardware_door();
+        let res = s.execute("schedule", &json!({"kind": "door", "columns": ["number", "width"]})).unwrap();
+        let handle = Handle::parse_hex(res["table"].as_str().unwrap()).unwrap();
+
+        // A second door with hardware: the stored list and the header stay as the caller chose.
+        s.execute("door", &json!({"wall": "w0", "offset": 7.0, "hardware": {"function": "entry"}})).unwrap();
+        assert_eq!(s.doc().unwrap().arch.schedules[0].columns, vec!["number".to_string(), "width".to_string()]);
+        let cadcraft_doc::EntityKind::Table(t) = &s.doc().unwrap().entity(handle).unwrap().kind else { panic!("not a table") };
+        assert_eq!(t.cells[1].iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["No.", "Width"]);
+        assert!(t.cells[2].iter().all(|c| c.text.len() <= 5), "the data row is as wide as the header");
+
+        // The preview reads the model-aware list, not the caller's.
+        let want: Vec<String> = ["number", "count", "width", "height", "style", "hardware"].iter().map(|c| c.to_string()).collect();
+        assert_eq!(
+            preview_header(&ScheduleM::default().preview(&s, Vec2::new(20.0, 9.0))),
+            want.iter().map(|c| cadcraft_arch::schedule::column_title(c).to_string()).collect::<Vec<_>>()
+        );
+    }
 }

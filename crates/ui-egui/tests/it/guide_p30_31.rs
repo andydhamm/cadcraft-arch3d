@@ -63,3 +63,25 @@ fn guide_p30_31_expects_the_hardware_column() {
     });
     assert!(hw_expect.is_some(), "the section must expect the hardware column in the door schedule");
 }
+
+/// The section's door schedule is judged in order: its kind, then its columns, then the shot of the
+/// table beside the house that proves the Hardware column is drawn.
+#[test]
+fn guide_p30_31_the_hardware_expect_sits_between_the_kind_and_the_shot() {
+    let section = section();
+    let steps = steps(&section);
+    let expect_at = |s: &Value| s.get("expect").and_then(|e| e.get("at")).and_then(Value::as_str).unwrap_or("").to_string();
+
+    let kind = steps.iter().position(|s| expect_at(s) == "/reply/schedules/0/kind").unwrap_or(usize::MAX);
+    let columns = steps.iter().position(|s| expect_at(s) == "/reply/schedules/0/columns").unwrap_or(usize::MAX);
+    let shot = steps.iter().rposition(|s| s.get("shot").is_some()).unwrap_or(usize::MAX);
+
+    assert_ne!(kind, usize::MAX, "the section expects the schedule's kind");
+    assert_ne!(columns, usize::MAX, "the section expects the schedule's columns");
+    assert_ne!(shot, usize::MAX, "the section holds a shot");
+    assert!(kind < columns && columns < shot, "the kind expect, the columns expect and the shot must run in that order: {kind}, {columns}, {shot}");
+
+    // The shot's caption says what the picture proves.
+    let caption = steps.iter().find(|s| s.get("shot").is_some()).and_then(|s| s.get("caption")).and_then(Value::as_str).unwrap_or("");
+    assert!(!caption.is_empty(), "the section's shot has a caption");
+}
