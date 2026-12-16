@@ -1729,10 +1729,7 @@ mod tests {
 
     #[test]
     fn placing_a_resized_fixture_copy_uses_its_size() {
-        let dir = std::env::temp_dir().join(format!("cadcraft_test_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap_or_default();
         crate::library::testing::install_io();
-
         let mut s = session();
         run(&mut s, "wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]] }));
         run(&mut s, "roomdetect", json!({}));
@@ -1766,8 +1763,6 @@ mod tests {
         assert_eq!(fx.len(), 2);
         let f = &fx[1];
         near(f["height"].as_f64().unwrap_or(0.0), 1.5, "stock height");
-
-        std::fs::remove_dir_all(&dir).unwrap_or_default();
     }
 
     #[test]
