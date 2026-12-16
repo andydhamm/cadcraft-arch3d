@@ -268,7 +268,7 @@ fn light_checks(v: &Value) -> Option<String> {
     let res = (|| -> std::result::Result<(), String> {
         // kind must be "point" or "spot" when present
         match v.get("kind") {
-            None | Some(Value::Null) => Ok(()),
+            None | Some(Value::Null) => Ok::<(), String>(()),
             Some(Value::String(s)) if s == "point" || s == "spot" => Ok(()),
             Some(_) => Err("`kind` must be point or spot".to_string()),
         }?;
