@@ -876,8 +876,8 @@ mod tests {
     #[test]
     fn railing_tool_enter_with_zero_points_continues_silently() {
         let mut s = new_session();
-        let log_len_before = s.log.len();
         s.start("railing").unwrap();
+        let log_len_before = s.log.len();
         s.input(Input::Enter).unwrap();
         assert!(s.running.is_some(), "tool should stay running");
         assert_eq!(s.log.len(), log_len_before, "Enter with 0 points should not log anything");
@@ -911,5 +911,58 @@ mod tests {
             auto: true,
             ..Railing::default()
         });
+    }
+
+    #[test]
+    fn railing_refuses_path_with_inf() {
+        let mut s = new_session();
+        let r = s.execute(
+            "railing",
+            &json!({
+                "path": [[0.0, 0.0], [f64::INFINITY, 1.0]],
+            }),
+        );
+        assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 0);
+    }
+
+    #[test]
+    fn railing_refuses_negative_thickness() {
+        let mut s = new_session();
+        let r = s.execute(
+            "railing",
+            &json!({
+                "path": simple_path(),
+                "thickness": -0.01,
+            }),
+        );
+        assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 0);
+    }
+
+    #[test]
+    fn railing_tool_close_keyword_closes() {
+        let mut s = new_session();
+        s.start("railing").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Close".to_string())).unwrap();
+        assert!(s.running.is_none(), "Close keyword should finish the railing run");
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.railings.len(), 1);
+        assert_eq!(d.arch.railings[0].height, 0.914);
+    }
+
+    #[test]
+    fn railing_accepts_closed_path() {
+        let mut s = new_session();
+        let r = s.execute(
+            "railing",
+            &json!({
+                "path": [[0.0, 0.0], [3.0, 0.0], [3.0, 2.0], [0.0, 2.0], [0.0, 0.0]],
+            }),
+        );
+        assert!(r.is_ok());
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
     }
 }
