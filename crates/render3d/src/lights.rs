@@ -176,6 +176,12 @@ pub fn strip_seg(run: &StripRun, scale: f64) -> StripSeg {
 pub fn strip_irradiance_cpu(segs: &[StripSeg], point: [f64; 3], normal: [f64; 3]) -> f64 {
     let mut total = 0.0;
     for s in segs {
+        // A non-finite candela per metre (samples that coincide, say) is packed as 0.0 in the
+        // raster's uniform, so the mirror answers the same: this segment lights nothing.
+        let cd = f64::from(s.a[3]);
+        if !cd.is_finite() {
+            continue;
+        }
         let pieces = f64::from(s.b[3]).round().clamp(1.0, f64::from(MAX_STRIP_PIECES)) as u32;
         let a = [f64::from(s.a[0]), f64::from(s.a[1]), f64::from(s.a[2])];
         let d = [f64::from(s.b[0]) - a[0], f64::from(s.b[1]) - a[1], f64::from(s.b[2]) - a[2]];
@@ -187,7 +193,7 @@ pub fn strip_irradiance_cpu(segs: &[StripSeg], point: [f64; 3], normal: [f64; 3]
             let d2 = dot(w, w).max(1e-8);
             let inv = 1.0 / d2.sqrt();
             let l = [w[0] * inv, w[1] * inv, w[2] * inv];
-            total += f64::from(s.a[3]) * piece_len * (-dot(ne, l)).max(0.0) * dot(normal, l).max(0.0) / d2;
+            total += cd * piece_len * (-dot(ne, l)).max(0.0) * dot(normal, l).max(0.0) / d2;
         }
     }
     total
@@ -814,6 +820,79 @@ mod tests {
         assert_eq!(pack_lights(&lights, &all, &[]).len() as u64, LIGHTS_UNIFORM_SIZE);
     }
 
+    /// A strip cannot be packed whole when its segments pass [`MAX_STRIP_SEGS`], so it is not
+    /// drawn at all; one at the cap is. A light that stays fits the WebGL2 uniform block.
+    #[test]
+    fn a_strip_past_the_segment_cap_is_dropped_and_one_at_the_cap_is_drawn() {
+        let strip = |runs: usize| {
+            let samples: Vec<StripSample> = (0..runs)
+                .map(|j| StripSample {
+                    position: Vec3::new(j as f64, 0.0, 2.4),
+                    normal: Vec3::new(0.0, 0.0, if j % 2 == 0 { -1.0 } else { 1.0 }),
+                    intensity: 1.0,
+                    ..Default::default()
+                })
+                .collect();
+            SceneLight {
+                kind: LightKind::Strip,
+                position: Vec3::new(0.0, 0.0, 2.4),
+                direction: Vec3::new(0.0, 0.0, -1.0),
+                color: [1.0; 3],
+                strip: Some(std::sync::Arc::new(samples)),
+                ..Default::default()
+            }
+        };
+        let eye = [0.0, 0.0, 1.0];
+        let at_cap = strip(MAX_STRIP_SEGS);
+        assert_eq!(strip_seg_count(&at_cap), MAX_STRIP_SEGS);
+        assert_eq!(select_drawn(&[at_cap.clone()], eye), vec![0], "a strip of exactly the cap is drawn");
+        assert_eq!(strip_seg_count(&strip(MAX_STRIP_SEGS + 1)), MAX_STRIP_SEGS + 1);
+        let over = strip(MAX_STRIP_SEGS + 1);
+        assert!(select_drawn(&[over.clone()], eye).is_empty(), "one segment too many is never packed");
+        // The pot light the cap pushed out still draws, and the uniform stays inside the limit.
+        let pot = spot_at(1, 1.0);
+        let drawn = select_drawn(&[over.clone(), pot.clone()], eye);
+        assert_eq!(drawn, vec![1], "the strip is dropped, the pot light stays");
+        let buf = pack_lights(&[over, pot], &drawn, &[]);
+        assert_eq!(read_u32(&buf, 0), 1);
+        assert!(LIGHTS_UNIFORM_SIZE <= 16_384, "the WebGL2 uniform block limit");
+        assert_eq!(buf.len() as u64, LIGHTS_UNIFORM_SIZE);
+        assert!(select_shadowed(&[at_cap], eye, 8).is_empty(), "a strip is never shadowed");
+    }
+
+    /// A strip whose samples are not finite still packs a finite uniform: `write_f32` replaces
+    /// every non-finite word, and the marker keeps the strip unshadowed in the raster.
+    #[test]
+    fn strip_with_non_finite_samples_packs_a_finite_uniform() {
+        let samples = vec![
+            StripSample { position: Vec3::new(f64::NAN, 0.0, 2.4), normal: Vec3::new(0.0, 0.0, -1.0), intensity: f64::NAN, ..Default::default() },
+            StripSample { position: Vec3::new(1.0, f64::INFINITY, 2.4), normal: Vec3::new(0.0, 0.0, -1.0), intensity: 1.0, ..Default::default() },
+            StripSample { position: Vec3::new(2.0, 0.0, 2.4), normal: Vec3::new(0.0, 0.0, -1.0), intensity: 1.0, ..Default::default() },
+        ];
+        let strip = SceneLight {
+            kind: LightKind::Strip,
+            position: Vec3::new(1.0, 0.0, 2.4),
+            direction: Vec3::new(0.0, 0.0, -1.0),
+            color: [1.0, 0.8, 0.6],
+            strip: Some(std::sync::Arc::new(samples)),
+            ..Default::default()
+        };
+        let runs = strip_runs(&strip);
+        assert!(!runs.is_empty() && runs.iter().all(|r| r.pieces >= 1), "{runs:?}");
+        let eye = [0.0, 0.0, 1.0];
+        let drawn = select_drawn(&[strip.clone()], eye);
+        assert_eq!(drawn, vec![0], "a strip counts once against the budget");
+        assert!(select_shadowed(&[strip.clone()], eye, 8).is_empty());
+        let buf = pack_lights(&[strip], &drawn, &[]);
+        assert_eq!(read_u32(&buf, 0), 1);
+        for at in (0..buf.len()).step_by(4) {
+            assert!(read_f32(&buf, at).is_finite(), "word at {at} is not finite");
+        }
+        assert_eq!(read_f32(&buf, 16 + 28), STRIP_MARKER, "the marker");
+        assert_eq!(read_f32(&buf, 16 + 48), -1.0, "never shadowed in the raster");
+        assert!(buf.len() as u64 <= 16_384, "the WebGL2 uniform block limit");
+    }
+
     #[test]
     fn strip_irradiance_cpu_matches_line_integral() {
         // Check 05's strip: 2 m of 500 lm/m at 2.4 m: 49.72 lx under its centre.
@@ -832,6 +911,74 @@ mod tests {
         let e = strip_irradiance_cpu(&s, [2.05, 2.0, 0.0], [0.0, 0.0, 1.0]);
         let point = 50.0 / std::f64::consts::PI / (2.4 * 2.4);
         assert!((e - point).abs() < point * 0.05, "{e} vs {point}");
+    }
+
+    /// A run the shader cannot sum — no segments, coincident ends, a piece count of zero or past its
+    /// cap, or an emitting normal that is not finite — answers a finite illuminance and never divides
+    /// by zero.
+    #[test]
+    fn strip_irradiance_cpu_of_a_degenerate_run_is_finite() {
+        let run = |pieces: u32| StripRun {
+            start: Vec3::new(0.0, 0.0, 2.4),
+            end: Vec3::new(2.0, 0.0, 2.4),
+            normal: Vec3::new(0.0, 0.0, -1.0),
+            cd_per_metre: 500.0 / std::f64::consts::PI,
+            pieces,
+        };
+        let (point, up) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        // No segments at all.
+        assert_eq!(strip_irradiance_cpu(&[], point, up), 0.0);
+        // Both ends coincident: the run has no length, so nothing lands on the floor.
+        let coincident = StripRun { end: run(14).start, ..run(14) };
+        assert_eq!(strip_irradiance_cpu(&[strip_seg(&coincident, 1.0)], point, up), 0.0);
+        // A piece count of zero is one piece of the whole run (the shader clamps it), not a divide.
+        assert_eq!(strip_irradiance_cpu(&[strip_seg(&run(0), 1.0)], point, up), strip_irradiance_cpu(&[strip_seg(&run(1), 1.0)], point, up));
+        // A piece count past the shader's cap is clamped and stays finite.
+        let lux = strip_irradiance_cpu(&[strip_seg(&run(u32::MAX), 1.0)], point, up);
+        assert!(lux.is_finite() && lux >= 0.0, "{lux}");
+        // A normal that is not finite has no emitting side, so the light never reaches the floor.
+        let tilted = StripRun { normal: Vec3::new(f64::NAN, 0.0, -1.0), ..run(14) };
+        assert_eq!(strip_irradiance_cpu(&[strip_seg(&tilted, 1.0)], point, up), 0.0);
+        // A real run lights the floor, and half the scale halves the illuminance.
+        let full = strip_irradiance_cpu(&[strip_seg(&run(14), 1.0)], point, up);
+        let half = strip_irradiance_cpu(&[strip_seg(&run(14), 0.5)], point, up);
+        assert!(full > 0.0 && (half - full * 0.5).abs() < full * 1e-6, "{full} vs {half}");
+    }
+
+    /// A strip's marker names its own segments in `strip_segs` (starting where the previous strip's
+    /// end is) and asks for no shadow, so the shader never reads past what was packed.
+    #[test]
+    fn strip_markers_name_their_own_segments_and_ask_for_no_shadow() {
+        let eye = [0.0, 0.0, 1.0];
+        let first = strip([0.0, 0.0], [3.0, 0.0], 2.4, 500.0);
+        let second = strip([0.0, 4.0], [3.0, 4.0], 2.4, 500.0);
+        let lights = vec![first, second];
+        let drawn = select_drawn(&lights, eye);
+        assert_eq!(drawn, vec![0, 1], "two strips are two drawn lights");
+        let slots = select_shadowed(&lights, eye, 8);
+        assert!(slots.is_empty(), "no slot is offered to a strip: {slots:?}");
+        // No slots at all: `select_shadowed` answers indices, and a strip takes none.
+        let buf = pack_lights(&lights, &drawn, &[]);
+        assert_eq!(read_u32(&buf, 0), 2, "{:?}", read_u32(&buf, 0));
+        let mut next = 0usize;
+        for (k, &i) in drawn.iter().enumerate() {
+            let base = 16 + 64 * k;
+            assert_eq!(read_f32(&buf, base + 28), STRIP_MARKER, "light {i} is a strip marker");
+            assert_eq!(read_f32(&buf, base + 48), -1.0, "a strip is never shadowed in the raster");
+            let (start, count) = (read_f32(&buf, base + 56), read_f32(&buf, base + 60));
+            assert!(start.is_finite() && count.is_finite(), "light {i}: {start}, {count}");
+            assert_eq!(count as usize, strip_seg_count(&lights[i]), "light {i} names its own segments");
+            assert_eq!(start as usize, next, "light {i} starts where the last strip ended");
+            assert!(start as usize + count as usize <= MAX_STRIP_SEGS, "light {i} names segments past the cap");
+            next += count as usize;
+        }
+        assert!(next <= MAX_STRIP_SEGS);
+        // Every word of the block stays inside the WebGL2 uniform limit and is finite.
+        assert!(buf.len() as u64 <= 16_384, "the WebGL2 uniform block limit");
+        for at in (0..buf.len()).step_by(4) {
+            let w = read_f32(&buf, at);
+            assert!(w.is_finite() || at < 16, "word at {at} is not finite");
+        }
     }
 
     #[test]
@@ -918,5 +1065,101 @@ mod tests {
         // drawn has 2 entries, but only index 0 is valid.
         let buf = pack_lights(&lights, &[0, 1], &[]);
         assert_eq!(read_u32(&buf, 0), 1, "count should be the number of lights actually packed");
+    }
+
+    /// A strip of kind `Strip` with no samples, or with an empty sample list, carries no strip
+    /// geometry: no runs and no segments, yet it is still one drawn light whose marker names zero
+    /// segments (so the shader's loop runs none of them) and it is never shadowed.
+    #[test]
+    fn a_light_without_strip_samples_has_no_segments() {
+        let bare = SceneLight {
+            kind: LightKind::Strip,
+            position: Vec3::new(1.0, 2.0, 2.4),
+            direction: Vec3::new(0.0, 0.0, -1.0),
+            color: [1.0; 3],
+            strip: None,
+            ..Default::default()
+        };
+        assert!(strip_runs(&bare).is_empty());
+        assert_eq!(strip_seg_count(&bare), 0);
+        let empty = SceneLight { strip: Some(std::sync::Arc::new(Vec::<StripSample>::new())), ..bare.clone() };
+        assert!(strip_runs(&empty).is_empty());
+        assert_eq!(strip_seg_count(&empty), 0);
+        // A light that is not a strip carries no segments whatever it holds.
+        let pot = SceneLight { kind: LightKind::Point, strip: empty.strip.clone(), ..Default::default() };
+        assert_eq!(strip_seg_count(&pot), 0, "only a strip light reads `strip`");
+
+        let eye = [1.0, 2.0, 1.0];
+        for l in [bare, empty] {
+            assert_eq!(select_drawn(&[l.clone()], eye), vec![0], "a strip with no segments still counts once");
+            assert!(select_shadowed(&[l.clone()], eye, 8).is_empty(), "a strip is never shadowed");
+            let buf = pack_lights(&[l], &[0], &[]);
+            assert_eq!(read_u32(&buf, 0), 1, "it is drawn as one light");
+            assert_eq!(read_f32(&buf, 16 + 28), STRIP_MARKER, "the marker");
+            assert_eq!(read_f32(&buf, 16 + 48), -1.0, "never shadowed in the raster");
+            assert_eq!((read_f32(&buf, 16 + 56), read_f32(&buf, 16 + 60)), (0.0, 0.0), "no segments named");
+            assert_eq!(buf.len() as u64, LIGHTS_UNIFORM_SIZE);
+        }
+    }
+
+    /// The uniform's segment keeps a run's two ends, its emitting normal and its piece count, and
+    /// the scale is only the candela per metre: the geometry and the pieces do not move.
+    #[test]
+    fn strip_seg_keeps_its_endpoints_normal_and_piece_count() {
+        let run = StripRun {
+            start: Vec3::new(1.0, 2.0, 2.4),
+            end: Vec3::new(3.0, 2.0, 2.4),
+            normal: Vec3::new(0.0, 0.0, -1.0),
+            cd_per_metre: 500.0 / std::f64::consts::PI,
+            pieces: 14,
+        };
+        let seg = strip_seg(&run, 1.0);
+        assert_eq!((seg.a[0], seg.a[1], seg.a[2], seg.a[3].is_finite()), (1.0, 2.0, 2.4, true));
+        assert!((seg.a[3] - (500.0 / std::f64::consts::PI) as f32).abs() < 1e-4, "{}", seg.a[3]);
+        assert_eq!((seg.b[0], seg.b[1], seg.b[2]), (3.0, 2.0, 2.4), "the end point");
+        assert_eq!(seg.b[3], 14.0, "the piece count");
+        assert_eq!((seg.n[0], seg.n[1], seg.n[2]), (0.0, 0.0, -1.0), "the emitting normal");
+        // Half the scale halves the candela per metre and leaves everything else where it was.
+        let half = strip_seg(&run, 0.5);
+        assert!((half.a[3] - seg.a[3] * 0.5).abs() < 1e-4, "{} vs {}", half.a[3], seg.a[3]);
+        assert_eq!((half.b[3], half.b[0], half.b[1], half.b[2], half.n[2]), (seg.b[3], seg.b[0], seg.b[1], seg.b[2], seg.n[2]));
+    }
+
+    /// Two samples at the same point make a run of no length: its candela per metre is an infinity,
+    /// which the uniform packs as 0.0, and the CPU mirror answers 0.0 instead of NaN. The strip is
+    /// still one drawn light with one segment, and every packed word stays finite.
+    #[test]
+    fn coincident_strip_samples_pack_a_finite_uniform_and_light_nothing() {
+        let sample = || StripSample {
+            position: Vec3::new(1.0, 2.0, 2.4),
+            normal: Vec3::new(0.0, 0.0, -1.0),
+            intensity: 500.0 / std::f64::consts::PI,
+            ..Default::default()
+        };
+        let strip = SceneLight {
+            kind: LightKind::Strip,
+            position: Vec3::new(1.0, 2.0, 2.4),
+            direction: Vec3::new(0.0, 0.0, -1.0),
+            color: [1.0; 3],
+            strip: Some(std::sync::Arc::new(vec![sample(), sample()])),
+            ..Default::default()
+        };
+        let runs = strip_runs(&strip);
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert_eq!(strip_seg_count(&strip), 1);
+        let eye = [1.0, 2.0, 1.0];
+        let drawn = select_drawn(&[strip.clone()], eye);
+        assert_eq!(drawn, vec![0], "a strip counts once whatever its samples do");
+        assert!(select_shadowed(&[strip.clone()], eye, 8).is_empty());
+        let buf = pack_lights(&[strip.clone()], &drawn, &[]);
+        assert_eq!(read_u32(&buf, 0), 1);
+        assert_eq!(read_f32(&buf, 16 + 28), STRIP_MARKER);
+        assert_eq!(read_f32(&buf, 16 + 48), -1.0, "never shadowed in the raster");
+        for at in (0..buf.len()).step_by(4) {
+            assert!(read_f32(&buf, at).is_finite() || at < 16, "word at {at} is not finite");
+        }
+        let segs: Vec<StripSeg> = runs.iter().map(|r| strip_seg(r, 1.0)).collect();
+        let lux = strip_irradiance_cpu(&segs, [1.0, 2.0, 0.0], [0.0, 0.0, 1.0]);
+        assert_eq!(lux, 0.0, "a run of no length lights nothing, and never NaN: {lux}");
     }
 }
