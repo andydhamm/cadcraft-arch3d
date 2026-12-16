@@ -66,13 +66,13 @@
     {"scroll": "Library", "to": "Cancel", "say": "Scroll down to the buttons under the fields."},
     {"label": "Save", "in": "Library", "say": "Click **Save**."},
     {"label": "Mosaic", "in": "Library", "index": 0, "say": "Click the **Mosaic** tile in the User Catalog. The painter takes it."},
-    {"see": "wall/w1/left", "click": true, "say": "In the 3D view, click the inside face of the east wall to paint it."},
+    {"see": "wall/w2/left", "click": true, "say": "In the 3D view, click the inside face of the north wall to paint it."},
     {"run": "arch.inspect", "params": {"surfaces": true}},
-    {"expect": {"at": "/reply/surfaces/2/surface", "equals": "wall/w1/left"}},
-    {"expect": {"at": "/reply/surfaces/2/material", "contains": "item:user:"}},
+    {"expect": {"at": "/reply/surfaces/4/surface", "equals": "wall/w2/left"}},
+    {"expect": {"at": "/reply/surfaces/4/material", "contains": "item:user:"}},
     {"expect": {"at": "/reply/surfaces/8/material", "contains": "item:material:"}},
     {"key": "Enter", "say": "Press **Enter** to finish painting."},
-    {"see": "wall/w1/left"},
-    {"shot": "mosaic-wall", "caption": "The inside of the east wall shows the tile pattern you made."}
+    {"see": "wall/w2/left"},
+    {"shot": "mosaic-wall", "caption": "The inside of the north wall shows the tile pattern you made."}
   ]
 }
