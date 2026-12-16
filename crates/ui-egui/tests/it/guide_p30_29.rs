@@ -81,3 +81,55 @@ fn guide_p30_29_material_library_replays_clean() -> Result<(), String> {
     }
     if breaks.is_empty() { Ok(()) } else { Err(breaks.join("\n")) }
 }
+
+/// The section ends with the built-in tile still on the floor and a user material on a wall:
+/// after the last `arch.inspect {surfaces}` there is an expect containing 'item:material:' and one
+/// containing 'item:user:', and no expect on surfaces/8 has 'item:user:' (the floor was not
+/// repainted with the Mosaic).
+#[test]
+fn guide_p30_29_ends_with_a_built_in_and_a_user_material() -> Result<(), String> {
+    let section = section()?;
+    let steps = section.get("steps").and_then(Value::as_array).ok_or("section 29 has no steps")?;
+
+    // Find the last arch.inspect with surfaces: true.
+    let mut last_inspect = None;
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("run").and_then(Value::as_str) == Some("arch.inspect") && step.get("params").and_then(|p| p.get("surfaces")).is_some() {
+            last_inspect = Some(i);
+        }
+    }
+    let last_inspect = last_inspect.ok_or("no arch.inspect {surfaces} step found")?;
+
+    // Collect expects after the last inspect.
+    let mut has_built_in = false;
+    let mut has_user = false;
+    let mut floor_repainted = false;
+    for step in &steps[last_inspect + 1..] {
+        if let Some(expect) = step.get("expect") {
+            let at = expect.get("at").and_then(Value::as_str).unwrap_or("");
+            if let Some(contains) = expect.get("contains").and_then(Value::as_str) {
+                if contains == "item:material:" {
+                    has_built_in = true;
+                }
+                if contains == "item:user:" {
+                    has_user = true;
+                    if at == "/reply/surfaces/8/material" {
+                        floor_repainted = true;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut breaks = Vec::new();
+    if !has_built_in {
+        breaks.push("no expect containing 'item:material:' after the last inspect".to_string());
+    }
+    if !has_user {
+        breaks.push("no expect containing 'item:user:' after the last inspect".to_string());
+    }
+    if floor_repainted {
+        breaks.push("floor (surfaces/8) was repainted with a user material; it should keep the built-in tile".to_string());
+    }
+    if breaks.is_empty() { Ok(()) } else { Err(breaks.join("\n")) }
+}
