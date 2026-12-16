@@ -89,4 +89,64 @@ mod tests {
         }
         assert!(prims_of(&build_arch(&d, &Options::default(), false), h).is_empty());
     }
+
+    /// Two soffits on two levels each draw under their own handle, and only the one on the shown
+    /// level draws.
+    #[test]
+    fn each_soffit_draws_under_its_own_handle_on_the_shown_level() {
+        let mut d = Drawing::default();
+        d.ensure_layer("A-CLNG");
+        d.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 3.0, ..Default::default() });
+        d.arch.push_soffit(Soffit {
+            level: 0,
+            polygon: vec![Vec2::new(1.0, 1.0), Vec2::new(5.0, 1.0), Vec2::new(5.0, 3.0), Vec2::new(1.0, 3.0)],
+            bottom: Some(2.1),
+            ..Default::default()
+        });
+        d.arch.push_soffit(Soffit {
+            level: 1,
+            polygon: vec![Vec2::new(1.0, 4.0), Vec2::new(5.0, 4.0), Vec2::new(5.0, 6.0), Vec2::new(1.0, 6.0)],
+            bottom: Some(4.9),
+            ..Default::default()
+        });
+        d.arch.plan_level = Some(0);
+        let list = build_arch(&d, &Options::default(), false);
+        assert!(!prims_of(&list, soffit_handle(ArchId(0))).is_empty(), "level 0 draws");
+        assert!(prims_of(&list, soffit_handle(ArchId(1))).is_empty(), "level 1 does not draw");
+        d.arch.plan_level = Some(1);
+        let list = build_arch(&d, &Options::default(), false);
+        assert!(prims_of(&list, soffit_handle(ArchId(0))).is_empty(), "level 0 does not draw");
+        assert!(!prims_of(&list, soffit_handle(ArchId(1))).is_empty(), "level 1 draws");
+    }
+
+    /// A stored soffit whose ring carries a non-finite point draws nothing and never reaches the
+    /// dash splitter with garbage.
+    #[test]
+    fn a_soffit_with_a_non_finite_ring_draws_nothing() {
+        let mut d = Drawing::default();
+        d.ensure_layer("A-CLNG");
+        d.arch.push_soffit(Soffit {
+            polygon: vec![Vec2::new(f64::NAN, 1.0), Vec2::new(5.0, 1.0), Vec2::new(5.0, 3.0), Vec2::new(1.0, 3.0)],
+            bottom: Some(2.1),
+            ..Default::default()
+        });
+        let h = soffit_handle(ArchId(0));
+        assert!(prims_of(&build_arch(&d, &Options::default(), false), h).is_empty());
+    }
+
+    /// A soffit that takes its bottom from `depth` rather than from a stored `bottom` is outlined
+    /// like any other.
+    #[test]
+    fn a_depth_only_soffit_is_outlined() {
+        let mut d = Drawing::default();
+        d.ensure_layer("A-CLNG");
+        d.arch.push_soffit(Soffit {
+            polygon: vec![Vec2::new(1.0, 1.0), Vec2::new(5.0, 1.0), Vec2::new(5.0, 3.0), Vec2::new(1.0, 3.0)],
+            depth: Some(0.3),
+            ..Default::default()
+        });
+        let h = soffit_handle(ArchId(0));
+        let prims = prims_of(&build_arch(&d, &Options::default(), false), h);
+        assert!(prims.len() > 4, "dashed: {}", prims.len());
+    }
 }
