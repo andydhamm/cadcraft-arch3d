@@ -637,6 +637,26 @@ mod tests {
         }
     }
 
+    /// The stubs hang below the body's bottom face, and everything under that face stays inside
+    /// the plan box, clear of its side faces.
+    #[test]
+    fn tankless_stubs_hang_below_and_stay_inside_the_plan_box() {
+        let model = ArchModel::default();
+        let (w, d, h, z) = (0.36, 0.23, 0.70, 1.20);
+        let Some(m) = mesh(&model, &make_fixture(FixtureKind::WaterHeaterTankless, w, d, h, z)) else {
+            assert!(false, "tankless built nothing");
+            return;
+        };
+        // The body is the only part that reaches the side faces of the box.
+        let body_bottom = m.positions.iter().filter(|v| (v[0] as f64).abs() > w / 2.0 - 1.0e-6).map(|v| v[2] as f64).fold(f64::MAX, f64::min);
+        assert!(body_bottom > z, "the body starts at {body_bottom}, leaving no room for the stubs");
+        let under: Vec<_> = m.positions.iter().filter(|v| (v[2] as f64) < body_bottom - 1.0e-6).collect();
+        assert!(!under.is_empty(), "nothing hangs below the body");
+        for v in under {
+            assert!((v[0] as f64).abs() < w / 2.0 && (v[1] as f64).abs() <= d / 2.0, "a stub leaves the plan box: {v:?}");
+        }
+    }
+
     /// A proud door slab is flush with the box's front face, and the collar, fan, posts and the
     /// cabinet behind it reach the box's own faces without passing through any of them.
     #[test]
