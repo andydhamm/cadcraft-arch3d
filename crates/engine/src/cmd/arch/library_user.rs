@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use cadcraft_arch::library::{ItemKind, ItemRecord};
-use cadcraft_doc::arch::{ArchId, Cabinet, Fixture, Furnishing};
+use cadcraft_doc::arch::{ArchId, Cabinet, Fixture, Furnishing, MAX_KELVIN, MAX_LUMENS, MAX_SPOT_ANGLE, MIN_KELVIN};
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, always, bad};
@@ -266,12 +266,40 @@ fn hardware_checks(v: &Value) -> Option<String> {
 
 fn light_checks(v: &Value) -> Option<String> {
     let res = (|| -> std::result::Result<(), String> {
-        text_key(v, "kind")?;
+        // kind must be "point" or "spot" when present
+        match v.get("kind") {
+            None | Some(Value::Null) => Ok(()),
+            Some(Value::String(s)) if s == "point" || s == "spot" => Ok(()),
+            Some(_) => Err("`kind` must be point or spot".to_string()),
+        }?;
         text_key(v, "ies")?;
-        number_in(v, "lumens", 0.0, 1.0e6, false)?;
-        number_in(v, "kelvin", 1000.0, 12000.0, false)?;
-        number_in(v, "cone", 0.0, 180.0, false)?;
-        if let Ok(()) = number_in(v, "falloff", 0.0, 4.0, false) {}
+        number_in(v, "lumens", 0.0, MAX_LUMENS as f64, false)?;
+        number_in(v, "kelvin", MIN_KELVIN as f64, MAX_KELVIN as f64, false)?;
+        // cone, when a number, in (0, MAX_SPOT_ANGLE]
+        match v.get("cone") {
+            None | Some(Value::Null) => Ok(()),
+            Some(n) => {
+                let n = n.as_f64().filter(|n| n.is_finite()).ok_or_else(|| "`cone` must be a number".to_string())?;
+                if n <= 0.0 || n > MAX_SPOT_ANGLE as f64 {
+                    return Err(format!("`cone` must be between 0 and {MAX_SPOT_ANGLE}"));
+                }
+                Ok(())
+            }
+        }?;
+        // falloff, when a number, <= MAX_SPOT_ANGLE and >= cone when both are numbers
+        if let Some(n) = v.get("falloff") {
+            if !n.is_null() {
+                let f = n.as_f64().filter(|n| n.is_finite()).ok_or_else(|| "`falloff` must be a number".to_string())?;
+                if f < 0.0 || f > MAX_SPOT_ANGLE as f64 {
+                    return Err(format!("`falloff` must be between 0 and {MAX_SPOT_ANGLE}"));
+                }
+                if let Some(c) = v.get("cone").and_then(|c| c.as_f64()) {
+                    if f < c {
+                        return Err(format!("`falloff` must be >= `cone`"));
+                    }
+                }
+            }
+        }
         Ok(())
     })();
     res.err()
@@ -927,6 +955,24 @@ mod tests {
         assert!(s.execute("library.edit", &json!({"item": m, "material": {"nonsense": 1}})).is_err());
         assert_eq!(copy_json(&s, &m), m_before, "a refusal changes nothing");
         assert_eq!(copy_json(&s, &id), before, "a refusal changes nothing");
+    }
+
+    #[test]
+    fn library_edit_refuses_a_light_kind_other_than_point_or_spot() {
+        let dir = TempDir::new("library-edit-light-kind");
+        let mut s = session(&dir);
+        let copy = copy_of(&mut s, "lightfixture:Recessed pot light");
+        let before = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(before["kind"], json!("spot"), "{before}");
+        assert_eq!(before["lumens"].as_f64(), Some(800.0), "{before}");
+        assert_eq!(before["kelvin"].as_f64(), Some(3000.0), "{before}");
+        assert_eq!(before["cone"].as_f64(), Some(60.0), "{before}");
+        assert!(s.execute("library.edit", &json!({"item": copy, "light": {"kind": "laser"}})).is_err());
+        assert!(s.execute("library.edit", &json!({"item": copy, "light": {"falloff": 30}})).is_err());
+        assert!(s.execute("library.edit", &json!({"item": copy, "light": {"cone": 175}})).is_err());
+        assert_eq!(copy_json(&s, &copy)["light"], before, "a refusal changes nothing");
+        s.execute("library.edit", &json!({"item": copy, "light": {"kind": "point"}})).unwrap();
+        assert_eq!(copy_json(&s, &copy)["light"]["kind"], json!("point"));
     }
 
     #[test]
