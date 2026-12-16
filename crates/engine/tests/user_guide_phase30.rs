@@ -562,3 +562,91 @@ fn phase_30_catalogs_text_blocks_hold_library_commands() {
     }
     assert!(lines >= 2, "the section should show the install and the local examples, found {lines}");
 }
+
+/// The example's own numbers lie inside the ranges the catalogs section states: 1 to 4 gangs, a
+/// port list of 1 to 6, hinges 2 to 5, and every length a positive finite number of metres.
+#[test]
+fn phase_30_example_numbers_are_inside_the_ranges_the_guide_states() {
+    let steps = example_steps();
+    let mut checked = 0;
+    for (command, params) in &steps {
+        let number = |key: &str| params.get(key).and_then(Value::as_f64);
+        if let Some(gangs) = number("gangs") {
+            checked += 1;
+            assert!((1.0..=4.0).contains(&gangs), "`{command}`: gangs {gangs} is outside the 1 to 4 the section gives");
+        }
+        if let Some(hinges) = params["hardware"]["hinges"].as_f64() {
+            checked += 1;
+            assert!((2.0..=5.0).contains(&hinges), "`{command}`: hinges {hinges} is outside the 2 to 5 the section gives");
+        }
+        if let Some(ports) = params.get("ports").and_then(Value::as_array) {
+            checked += 1;
+            assert!(!ports.is_empty() && ports.len() <= 6, "`{command}`: {} ports, the section allows 1 to 6", ports.len());
+        }
+        for key in ["offset", "width", "height", "depth", "sill"] {
+            if let Some(v) = number(key) {
+                checked += 1;
+                assert!(v.is_finite() && v > 0.0, "`{command}`: {key} is {v}, which must be a positive length in metres");
+            }
+        }
+    }
+    assert!(checked >= 6, "the example should carry the numbers this test judges, checked {checked}");
+}
+
+/// Every schedule kind the example places is one the catalogs section shows, and every kind the
+/// section shows is placed by the example: the two must not drift apart (decision 69).
+#[test]
+fn phase_30_catalogs_section_and_example_place_the_same_schedules() {
+    let section = guide_section("## The catalogs").join("\n");
+    let kinds: Vec<String> = example_steps()
+        .into_iter()
+        .filter(|(command, _)| command == "schedule")
+        .filter_map(|(_, params)| params.get("kind").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    assert!(!kinds.is_empty(), "the example places no schedule");
+    for kind in &kinds {
+        let shown = format!("schedule {{\"kind\": \"{kind}\"}}");
+        assert!(section.contains(&shown), "the catalogs section does not show `{shown}`");
+    }
+    for want in ["door", "electrical", "fixture"] {
+        assert!(kinds.iter().any(|k| k == want), "the example places no {want} schedule: {kinds:?}");
+    }
+}
+
+/// No `sh` block of the catalogs section reads or writes outside its own temporary folder: no home
+/// directory, no absolute path into the repository, and every block that writes a user item makes
+/// its folder with `mktemp -d`.
+#[test]
+fn phase_30_catalogs_blocks_write_only_to_their_own_temporary_folder() {
+    let shells: Vec<Vec<String>> =
+        fenced_blocks(&guide_section("## The catalogs")).into_iter().filter(|(language, _)| language == "sh").map(|(_, body)| body).collect();
+    assert!(!shells.is_empty(), "the catalogs section should have worked examples");
+    for (index, body) in shells.iter().enumerate() {
+        let text = body.join("\n");
+        for outside in ["~/", "$HOME", "/home/", "/tmp/", "../", "docs/arch3d/showcase/renders"] {
+            assert!(!text.contains(outside), "block {index} reaches outside its temporary folder ({outside}):\n{text}");
+        }
+        if text.contains("material.new") || text.contains("library.copy") || text.contains("library.edit") {
+            assert!(text.contains("mktemp -d"), "block {index} writes a user item with no temporary folder of its own:\n{text}");
+        }
+    }
+}
+
+/// `arch.inspect` is a read: run twice over one drawing it answers the same, since materials,
+/// devices and schedules are derived and never stored (decision 14).
+#[test]
+fn phase_30_inspect_is_a_read_and_answers_the_same_twice() {
+    let dir = std::env::temp_dir().join(format!("cadcraft-p30-inspect-{}", std::process::id()));
+    let mut session = session_with(&dir);
+    for (command, params) in example_steps() {
+        if let Err(error) = session.execute(&command, &params) {
+            let _ = fs::remove_dir_all(&dir);
+            panic!("step `{command}` failed: {error:?}");
+        }
+    }
+    let params = serde_json::json!({"materials": true, "electrical": true});
+    let first = session.execute("arch.inspect", &params);
+    let second = session.execute("arch.inspect", &params);
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(first, second, "arch.inspect is a read, so it answers the same twice");
+}
