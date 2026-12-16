@@ -138,8 +138,10 @@ fn shape(id: &str, [w, d, h]: [f64; 3]) -> Option<Builder> {
             let bar = (d / 2.0).min(0.012);
             b.boxed([-w / 2.0, y0, 0.0], [w / 2.0, y0 + bar, h]);
             let inset = (w / 2.0).min(0.015);
+            // No wider than the inset, so a tall pull's posts stay within its length.
+            let r = (h / 2.0).min(inset);
             for x in [-(w / 2.0 - inset), w / 2.0 - inset] {
-                b.cylinder(1, [x, 0.0, h / 2.0], h / 2.0, y0 + bar, y1);
+                b.cylinder(1, [x, 0.0, h / 2.0], r, y0 + bar, y1);
             }
         }
         "hardware:pull-cup" => {
@@ -342,5 +344,23 @@ mod tests {
         assert!(mesh("hardware:pull-cup", "gold-leaf", None).is_none());
         assert!(mesh("hardware:pull-cup", "chrome", Some([0.0, 0.02, 0.02])).is_none());
         assert!(mesh("hardware:pull-cup", "chrome", Some([f64::NAN, 0.02, 0.02])).is_none());
+    }
+
+    #[test]
+    fn bar_pull_fills_its_size_when_tall() {
+        let fills = |id: &str, finish: &str, size: Option<[f64; 3]>, want: [f64; 3]| {
+            let ext = mesh(id, finish, size).expect(id).extents();
+            for i in 0..3 {
+                assert!((ext[i] - want[i]).abs() < 1e-6, "{id} axis {i}: {} vs {}", ext[i], want[i]);
+            }
+        };
+        let tall = [0.2, 0.012, 0.035];
+        fills("hardware:pull-bar-128", "black", Some(tall), tall);
+        // Narrower than two post insets.
+        let narrow = [0.02, 0.03, 0.05];
+        fills("hardware:pull-bar-160", "chrome", Some(narrow), narrow);
+        for (id, _, _, listed) in ITEMS.into_iter().filter(|i| i.0.starts_with("hardware:pull-bar-")) {
+            fills(id, "satin-nickel", None, listed);
+        }
     }
 }
