@@ -46,9 +46,9 @@ fn guide_p30_32_light_fixtures_replays_clean() {
     }
 }
 
-/// The lamp half of the section: the Lamp tile is clicked in the Library, two items are copied to
-/// the user catalog, the copy is given a lumen and colour-temperature answer, it is placed, seen as
-/// `f0`, and proved by an expect on a `/light` path of `arch.inspect {furnishings: true}`.
+/// The lamp half of the section: the section leaves the User catalog filter, clicks the Lamp tile in
+/// the Library, copies it to the user catalog, gives the copy a lumen and colour-temperature answer,
+/// places it, sees it as `f0`, and proves its light from `arch.inspect`.
 #[test]
 fn guide_p30_32_lamp_copy_lights_the_room() {
     let steps = steps(&section());
@@ -61,6 +61,10 @@ fn guide_p30_32_lamp_copy_lights_the_room() {
     assert!(
         steps.iter().filter(|s| label("Copy to User Catalog")).count() >= 2,
         "the section copies both the fixture and the lamp to the user catalog"
+    );
+    assert!(
+        steps.iter().any(|s| label("category: User catalog ×") && s.get("in").and_then(Value::as_str) == Some("Library")),
+        "the section leaves the User catalog filter by clicking its chip"
     );
 
     let temp =
