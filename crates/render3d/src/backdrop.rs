@@ -1001,12 +1001,33 @@ mod tests {
         for fov in [10.0, 40.0, 120.0] {
             assert_eq!(sky_horizon(0.0, fov), 0.5, "fov {fov}");
         }
-        // 40 degrees down in a narrow view: the true horizon is far above the frame, so the band holds.
+        // 40 degrees down in a narrow view: the true horizon is far above the frame, so the band
+        // holds — faded to 20/25 of MIN_SKY, and never past it.
         let down = sky_horizon(-40.0, 10.0);
-        assert!(down > MIN_SKY - 1e-12 && down < 0.21, "looking down keeps the band: {down}");
+        assert!(down > 0.0 && down <= MIN_SKY + 1e-12, "looking down keeps the band: {down}");
+        assert!((down - MIN_SKY * 0.8).abs() < 1e-12, "the faded band: {down}");
         // The band fades to nothing at SKY_GONE_PITCH and beyond.
         assert_eq!(sky_horizon(-SKY_GONE_PITCH, 10.0), 0.0, "no sky at {SKY_GONE_PITCH} degrees down");
         assert_eq!(sky_horizon(-89.0, 10.0), 0.0, "no sky straight down");
+    }
+
+    /// Between the two pitches the forced band fades linearly with the view, and past `SKY_GONE_PITCH`
+    /// (and straight down) it is gone.
+    #[test]
+    fn sky_horizon_band_fades_linearly_between_the_two_pitches() {
+        let at = |pitch: f64| sky_horizon(pitch, 10.0);
+        assert!((at(-35.0) - MIN_SKY).abs() < 1e-12, "whole at SKY_FULL_PITCH: {}", at(-35.0));
+        assert!((at(-45.0) - 0.15).abs() < 1e-12, "0.6 of it: {}", at(-45.0));
+        assert!((at(-50.0) - 0.1).abs() < 1e-12, "0.4 of it: {}", at(-50.0));
+        assert_eq!(at(-60.0), 0.0, "gone at SKY_GONE_PITCH");
+        assert_eq!(at(-90.0), 0.0, "gone straight down");
+        let mut last = at(-60.0);
+        for pitch in (-60..=-35).step_by(1) {
+            let row = at(f64::from(pitch));
+            assert!(row >= last - 1e-12, "pitch {pitch}: {row} fell below {last}");
+            assert!(row <= MIN_SKY + 1e-12, "pitch {pitch}: {row} past the whole band");
+            last = row;
+        }
     }
 
     /// The sky row never leaves the picture and never moves the wrong way as the view pitches up.

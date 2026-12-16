@@ -18,7 +18,9 @@ pub fn lighting_for(look: &Look, sun_dir: Option<[f64; 3]>, budget: usize) -> Li
     } else {
         match sun_dir {
             None => Some(Light::DEFAULT),
-            Some(d) if d[2] > 0.0 => {
+            // Every component must be finite, not only the height: a NaN or infinite x or y would
+            // reach the frame's directional light as one.
+            Some(d) if d.iter().all(|v| v.is_finite()) && d[2] > 0.0 => {
                 Some(Light::from_sun(&Sun { dir: [d[0] as f32, d[1] as f32, d[2] as f32], ..Sun::default() }, Light::DEFAULT.ambient))
             }
             Some(_) => None,
@@ -251,6 +253,26 @@ mod tests {
         // A direction exactly on the horizon is not above it.
         let horizon = lighting_for(&Look::default(), Some([1.0, 0.0, 0.0]), 4);
         assert!(horizon.sun.is_none(), "a sun on the horizon is no sun");
+    }
+
+    /// Only the height decides whether a direction is a sun, so a non-finite horizontal component
+    /// is the hole: it is refused too, and a finite direction above the horizon still lights.
+    #[test]
+    fn lighting_for_rejects_a_direction_with_a_non_finite_horizontal_component() {
+        for dir in [
+            [1.0, f64::NAN, 1.0],
+            [f64::NAN, 1.0, 1.0],
+            [1.0, 1.0, f64::NAN],
+            [f64::INFINITY, 0.0, 1.0],
+            [0.0, f64::NEG_INFINITY, 1.0],
+            [f64::MAX, f64::MAX, 1.0],
+        ] {
+            let l = lighting_for(&Look::default(), Some(dir), 4);
+            assert!(l.sun.is_none(), "{dir:?} must be night");
+            assert!(!l.sun_shadow, "{dir:?} casts no shadow map");
+        }
+        let up = lighting_for(&Look::default(), Some([0.5, -0.5, 0.7071]), 4);
+        assert!(up.sun.is_some() && up.sun_shadow, "a finite direction above the horizon is a sun");
     }
 
     /// A look whose sky is off still carries its own sun switch, and `look`/`sun_dir` travel with
