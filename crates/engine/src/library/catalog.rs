@@ -549,6 +549,13 @@ pub fn entry_record_with_defaults(v: &Value, catalog: &str, top_licence: Option<
         return Err("the entry is not an object".into());
     }
     let mut r: ItemRecord = serde_json::from_value(v.clone()).map_err(|e| format!("the entry is unreadable: {e}"))?;
+    if v.get("light")
+        .and_then(|light| light.get("lumens"))
+        .and_then(Value::as_f64)
+        .is_none()
+    {
+        r.light = None;
+    }
     short("id", &r.id, true)?;
     if r.id.trim() != r.id {
         return Err("the id starts or ends with a space".into());
@@ -1521,6 +1528,38 @@ mod tests {
         assert_eq!(shower.size, Some([0.7, 0.01, 1.9]), "shower door must be 0.7 x 0.01 x 1.9");
         let hinged = items.iter().find(|r| r.id == "door:hinged").expect("door:hinged item");
         assert_eq!(hinged.size, Some([0.9, 0.2, 2.1]), "other doors must be 0.9 x 0.2 x 2.1");
+    }
+
+    #[test]
+    fn sample_light_source_geometry_is_not_light_settings() {
+        let base = json!({
+            "id": "sample:lamp-light-geometry",
+            "name": "Lamp",
+            "category": "Furniture",
+            "symbolType": "light",
+            "placement": "ceiling",
+            "file": "lamp.glb",
+            "source": "sample",
+            "licence": "CC0-1.0",
+            "author": "CADCraft",
+            "attribution": "test"
+        });
+        let mut source = base.clone();
+        source["light"] = json!({
+            "position": [0.0, 0.0, 0.36],
+            "diameter": 0.06,
+            "colour": "#888888"
+        });
+        let item = entry_record_with_defaults(&source, "sample", None, None).unwrap();
+        assert!(item.light.is_none(), "fixture geometry is not a light record");
+        let mut tuned = base;
+        tuned["light"] = json!({
+            "kind": "point",
+            "lumens": 1200.0,
+            "kelvin": 3000.0
+        });
+        let item = entry_record_with_defaults(&tuned, "sample", None, None).unwrap();
+        assert_eq!(item.light.as_ref().map(|l| l.lumens), Some(1200.0));
     }
 
     #[test]

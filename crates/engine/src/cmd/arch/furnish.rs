@@ -223,6 +223,7 @@ fn resolve_copy(s: &Session, item: ItemRecord) -> Result<ItemRecord> {
         .cloned()
         .ok_or_else(|| bad(PLACE, format!("`{}` is a copy of `{source}`, which is not in the library any more", item.id)))?;
     rec.name = item.name;
+    rec.light = item.light.clone().or(rec.light);
     if item.size.is_some() {
         rec.size = item.size;
     }
