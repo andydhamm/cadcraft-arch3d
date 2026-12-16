@@ -83,6 +83,11 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
     if !w.is_finite() || !h.is_finite() || !sill.is_finite() || !floor_z.is_finite() || !o.offset.is_finite() {
         return None;
     }
+    // A recess outside the finite range is refused too: `band_offset` would clamp it onto a wall
+    // face and report hardware for a door no command could have placed.
+    if !o.recess.is_finite() {
+        return None;
+    }
     // A zero-width opening has no place for hardware.
     if w <= 0.0 {
         return None;
@@ -477,7 +482,10 @@ mod tests {
         let mut o = opening("left");
         let mut h = hw();
         h.handle = DoorHandle::None;
+        // A deadbolt is asked for by its own flag or by the Entry function (decision 150), so a
+        // door with neither asks for no deadbolt and reports no deadbolt point.
         h.deadbolt = false;
+        h.function = DoorFunction::Passage;
         o.hardware = Some(h);
         let layout = layout(&w, &o, 0.0).expect("layout");
         assert!(layout.handle_at.is_none(), "no rose means no handle point");
@@ -539,6 +547,83 @@ mod tests {
                 assert!(b.along.is_finite());
             }
         }
+    }
+
+    /// A recess that is not finite is refused with the rest of the hostile inputs, while a huge
+    /// finite one is clamped into the wall band and still lays out.
+    #[test]
+    fn a_recess_outside_the_finite_range_takes_no_hardware() {
+        let w = wall();
+        let mut o = opening("left");
+        o.hardware = Some(hw());
+        for recess in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut bad = o.clone();
+            bad.recess = recess;
+            assert!(layout(&w, &bad, 0.0).is_none(), "recess {recess}");
+        }
+        let huge = o.clone();
+        let layout = layout(&w, &huge, 0.0).expect("a finite recess still lays out");
+        for b in &layout.boxes {
+            assert!(b.centre.is_finite() && b.half.iter().all(|h| h.is_finite()), "{b:?}");
+        }
+    }
+
+    /// A wall of zero thickness cannot hold its leaf in a band, so the band rule puts the leaf on
+    /// the centre line and every box stands off it there.
+    #[test]
+    fn a_zero_thickness_wall_puts_the_hardware_on_the_centre_line() {
+        let w = Wall { thickness: 0.0, ..wall() };
+        let mut o = opening("left");
+        o.frame_width = 0.06;
+        o.hardware = Some(Hardware { handle: DoorHandle::Knob, function: DoorFunction::Passage, deadbolt: true, hinges: 2, ..Hardware::default() });
+        let layout = layout(&w, &o, 0.0).expect("a zero-thickness wall still lays out");
+        for b in &layout.boxes {
+            assert!(b.centre.is_finite(), "{b:?}");
+            assert!(b.half.iter().all(|h| h.is_finite() && *h > 0.0), "{b:?}");
+            let across = b.centre.y.abs() < b.half[1] + LEAF_THICKNESS / 2.0 - 1e-9;
+            let along = (b.centre.x - o.offset).abs() < b.half[0] + (o.width / 2.0 - o.frame_width) - 1e-9;
+            assert!(!(across && along), "{b:?} enters the leaf");
+        }
+    }
+
+    /// A host wall whose ends coincide, or whose end carries a non-finite number, is degenerate:
+    /// there is no direction along the wall and so no place for hardware.
+    #[test]
+    fn a_degenerate_host_wall_takes_no_hardware() {
+        let mut o = opening("left");
+        o.hardware = Some(hw());
+        let coincident = Wall { end: Vec2::new(0.0, 0.0), ..wall() };
+        assert!(layout(&coincident, &o, 0.0).is_none(), "a zero-length wall has no direction");
+        for end in [f64::NAN, f64::INFINITY, -f64::INFINITY] {
+            let bad = Wall { end: Vec2::new(end, 0.0), ..wall() };
+            assert!(layout(&bad, &o, 0.0).is_none(), "end x {end}");
+            let bad_start = Wall { start: Vec2::new(0.0, end), ..wall() };
+            assert!(layout(&bad_start, &o, 0.0).is_none(), "start y {end}");
+        }
+    }
+
+    /// The deadbolt follows its own flag or the Entry function: a Passage door asks for no
+    /// deadbolt and reports no point, an Entry door always does.
+    #[test]
+    fn the_deadbolt_follows_its_own_flag_and_the_entry_function() {
+        let w = wall();
+        let mut o = opening("left");
+        let mut h = hw();
+        h.handle = DoorHandle::Knob;
+        h.deadbolt = false;
+        h.function = DoorFunction::Passage;
+        o.hardware = Some(h.clone());
+        let passage = layout(&w, &o, 0.0).expect("layout");
+        assert!(passage.deadbolt_at.is_none(), "a passage door asks for no deadbolt");
+        assert!(!passage.boxes.iter().any(|b| b.kind == HardwarePart::Deadbolt));
+
+        o.hardware = Some(h);
+        h.function = DoorFunction::Entry;
+        o.hardware = Some(h);
+        let entry = layout(&w, &o, 0.0).expect("layout");
+        let db = entry.deadbolt_at.expect("an entry door has a deadbolt");
+        assert!((db.z - 1.067).abs() < 1e-9, "deadbolt z: {}", db.z);
+        assert!(entry.boxes.iter().any(|b| b.kind == HardwarePart::Deadbolt));
     }
 
     #[test]

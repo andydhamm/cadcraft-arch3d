@@ -420,4 +420,38 @@ mod tests {
             assert_eq!(a.indices, b.indices);
         }
     }
+
+    /// A recess far outside the wall clamps the leaf into the wall band, so every box the layout
+    /// reports is still built, closed and finite.
+    #[test]
+    fn every_hardware_box_is_built_for_a_huge_recess() {
+        let mut w = wall();
+        w.id = cadcraft_doc::ArchId(1);
+        let mut o = opening();
+        o.recess = 1.0e9;
+        o.hardware = Some(privacy_lever());
+        let layout = hw_layout(&w, &o, 0.0).expect("a clamped recess still lays out");
+        let built = full_door(&w, &o);
+        let hardware: Vec<&Mesh> = built.iter().filter(|m| m.material.starts_with("opening-hardware:")).collect();
+        assert_eq!(hardware.len(), layout.boxes.len());
+        for m in &hardware {
+            assert!(m.is_manifold(), "{} must be closed", m.material);
+            for p in &m.positions {
+                assert!(p[0].is_finite() && p[1].is_finite() && p[2].is_finite(), "{} vertex {p:?}", m.material);
+            }
+        }
+    }
+
+    /// A host wall whose ends coincide has no direction, so its opening carries no hardware at
+    /// all and the rest of the opening is untouched.
+    #[test]
+    fn no_hardware_meshes_for_a_degenerate_host_wall() {
+        let mut w = wall();
+        w.id = cadcraft_doc::ArchId(1);
+        w.end = Vec2::new(0.0, 0.0);
+        let mut o = opening();
+        o.hardware = Some(privacy_lever());
+        assert!(hardware_meshes(&w, &o, 0.0).is_empty());
+        assert!(full_door(&w, &o).iter().all(|m| !m.material.starts_with("opening-hardware:")));
+    }
 }
