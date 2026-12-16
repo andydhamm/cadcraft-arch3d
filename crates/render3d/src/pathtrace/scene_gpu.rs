@@ -1583,6 +1583,7 @@ mod tests {
     #[test]
     fn strip_samples_that_are_not_finite_never_reach_the_packed_lights() {
         use cadcraft_arch3d::light::StripSample;
+        let down = Vec3::new(0.0, 0.0, -1.0);
         let bad = |position: Vec3, normal: Vec3, intensity: f64| SceneLight {
             kind: LightKind::Strip,
             position: Vec3::new(0.0, 0.0, 2.4),
@@ -1595,19 +1596,25 @@ mod tests {
             ..Default::default()
         };
         let hostile = vec![
-            bad(Vec3::new(f64::NAN, 0.0, 2.4), down(), 1.0),
+            bad(Vec3::new(f64::NAN, 0.0, 2.4), down, 1.0),
             bad(Vec3::new(0.0, 0.0, 2.4), Vec3::new(f64::NAN, 0.0, -1.0), 1.0),
-            bad(Vec3::new(0.0, 0.0, 2.4), down(), f64::NAN),
-            bad(Vec3::new(0.0, 0.0, 2.4), down(), f64::INFINITY),
-            bad(Vec3::new(1.0e300, 0.0, 2.4), down(), 1.0),
+            bad(Vec3::new(0.0, 0.0, 2.4), down, f64::NAN),
+            bad(Vec3::new(0.0, 0.0, 2.4), down, f64::INFINITY),
+            bad(Vec3::new(1.0e300, 0.0, 2.4), down, 1.0),
+            // The one clean fixture: its run must still pack.
+            bad(Vec3::new(0.0, 0.0, 2.4), down, 1.0),
         ];
-        let scene = scene_of(&hostile);
-        assert!(!scene.lights.is_empty(), "the fixture does produce runs to filter");
-        for l in &scene.lights {
+        // Every fixture does produce a run, so there is something to filter.
+        let runs: usize = hostile.iter().map(|l| crate::lights::strip_runs(l).len()).sum();
+        assert_eq!(runs, hostile.len(), "each fixture makes one run");
+        let gpu = build_gpu_scene(&Scene3d { lights: hostile, ..Default::default() }, false, None);
+        for l in &gpu.lights {
             assert!(l.position.iter().chain(&l.direction).chain(&l.axis).chain(&l.rgb).all(|v| v.is_finite()), "{l:?}");
             assert!(l.length.is_finite() && l.length > 0.0, "{l:?}");
-            assert_eq!(l.kind, super::scene_gpu::LIGHT_STRIP);
+            assert_eq!(l.kind, LIGHT_STRIP);
         }
+        // Only the clean fixture packs: the five hostile runs leave no light behind.
+        assert_eq!(gpu.lights.len(), 1, "{:?}", gpu.lights);
     }
 
     #[test]
