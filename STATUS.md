@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-16 10:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 10:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 53 of 56 segments merged · 2 of 12 acceptance checks**
+**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 54 of 56 segments merged · 2 of 12 acceptance checks**
 
-18,161 workspace tests passing at the last merge · 2007 segments merged in all · 0 of 17 seats working · PAUSED
+18,162 workspace tests passing at the last merge · 2008 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -40,21 +40,21 @@ Updated 2026-12-16 10:30 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 70.1 h so far · expected done Dec 16 15:18–Dec 18 11:15 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 70.4 h so far · expected done Dec 16 13:29–Dec 18 02:23 UTC |
 
 ## Phase 30 segments
 
-53 merged, 2 merging, 1 replaced, 1 queued
+54 merged, 1 replaced, 1 merging, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p30-guide-33-plumbing-mechanical` | Guide section 33: plumbing fixtures and mechanical equipment | merging | claude-sonnet-b |
-| `p30-guide-32b-lamp-and-lit-room` | Guide section 32, part 2: a lamp copy with its own light, and the room lit by all three | merging | qwen4-ws1 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 16 10:34 | `p30-guide-32b-lamp-and-lit-room` | merged | 18,162 pass | qwen4-ws1 |
 | Dec 16 08:36 | `p30-guide-33-plumbing-mechanical` | refused | 0 pass | claude-sonnet-a |
 | Dec 16 07:40 | `p30-lamp-copy-light-form` | merged | 18,161 pass | tturbo-mac |
 | Dec 16 06:47 | `harden-p29-fix-shot-panel-rects` | merged | 18,159 pass | darwin-ws3 |
@@ -66,7 +66,6 @@ Updated 2026-12-16 10:30 UTC. This page and the card in the README are regenerat
 | Dec 16 05:58 | `harden-p30-cmd-paint-materials` | merged | 18,106 pass | qwen4-ws1 |
 | Dec 16 05:58 | `p30-guide-32a-ceiling-fixtures` | merged | 18,106 pass | claude-sonnet-c |
 | Dec 16 05:58 | `p30-lamp-copy-light-edit` | merged | 18,106 pass | claude-sonnet-a |
-| Dec 16 05:34 | `harden-p30-fixture-meshes-mechanical` | merged | 18,070 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -86,6 +85,6 @@ Updated 2026-12-16 10:30 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 188 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | idle | 250 |
+| qwen4-ws1 | qwen4 | gate | 250 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1636 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 1064 |
