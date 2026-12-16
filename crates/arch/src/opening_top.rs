@@ -306,6 +306,42 @@ mod tests {
         assert!((f[2].y - 1.95).abs() < 1e-9);
     }
 
+    /// A niche and a shower door are cut exactly their own size: the Square arm takes its
+    /// allowance from [`ROUGH_ALLOWANCE`]-or-zero, so their rough outline is the finished one and
+    /// not 0.72 × 1.02. Every other opening keeps the whole allowance.
+    #[test]
+    fn a_niche_and_a_shower_door_are_cut_their_exact_size() {
+        use cadcraft_doc::arch::OpeningKind;
+
+        let niche = Opening {
+            kind: OpeningKind::Niche,
+            offset: 4.0,
+            width: 0.6,
+            height: 0.9,
+            sill: 1.0,
+            depth: 0.1,
+            style: "niche".into(),
+            ..Opening::default()
+        };
+        assert_eq!(
+            rough_outline(&niche, 1.0, None).unwrap_or_default(),
+            vec![Vec2::new(3.7, 1.0), Vec2::new(4.3, 1.0), Vec2::new(4.3, 1.9), Vec2::new(3.7, 1.9)]
+        );
+        assert_eq!(rough_outline(&niche, 1.0, None), finished_outline(&niche, 1.0, None));
+
+        let shower =
+            Opening { kind: OpeningKind::Door, style: "Shower".into(), offset: 2.0, width: 0.7, height: 1.9, sill: 0.0, ..Opening::default() };
+        let rough = rough_outline(&shower, 0.0, None).unwrap_or_default();
+        assert!((rough[2].x - 2.35).abs() < 1e-12 && (rough[2].y - 1.9).abs() < 1e-12, "{rough:?}");
+        assert_eq!(rough_outline(&shower, 0.0, None), finished_outline(&shower, 0.0, None));
+
+        // An ordinary hinged door still takes the whole 0.12 m allowance.
+        let door = Opening { kind: OpeningKind::Door, offset: 2.0, width: 0.7, height: 1.9, sill: 0.0, ..Opening::default() };
+        let cut = rough_outline(&door, 0.0, None).unwrap_or_default();
+        assert!((cut[2].x - (2.0 + 0.35 + R2)).abs() < 1e-12);
+        assert!((cut[2].y - (1.9 + ROUGH_ALLOWANCE)).abs() < 1e-12);
+    }
+
     #[test]
     fn segment_default_rise_is_width_over_6() {
         let mut o = win(OpeningTop::Segment, 3.0, 0.9, 1.2, 0.9);

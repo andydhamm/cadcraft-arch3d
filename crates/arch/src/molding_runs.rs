@@ -1039,6 +1039,28 @@ mod tests {
         assert!(!face_carries(&model, &inv, base) && face_carries(&model, &inv, (1.2, 1.3)));
     }
 
+    /// A pony wall whose lower part is glass carries nothing below its split; its solid upper
+    /// carries a band that lies wholly above it, and a band across the split needs both parts.
+    #[test]
+    fn a_split_wall_with_a_glass_lower_part_carries_nothing_below_the_split() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "L1".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        let w = Wall {
+            start: Vec2::ZERO,
+            end: Vec2::new(4.0, 0.0),
+            thickness: 0.1,
+            height: 2.4,
+            wall_type: "Glass".into(),
+            split: Some(cadcraft_doc::arch::WallSplit { height: 1.0, upper: "Interior".into(), upper_thickness: 0.1, ..Default::default() }),
+            ..Wall::default()
+        };
+        assert!(!face_carries(&model, &w, (0.0, 0.1)), "a glass lower part carries no base");
+        assert!(face_carries(&model, &w, (1.2, 1.3)), "the solid upper carries a band above the split");
+        assert!(!face_carries(&model, &w, (0.9, 1.2)), "a band across the split needs both parts solid");
+        assert!(face_carries(&model, &w, (2.3, 2.4)), "the solid upper carries the crown band");
+        assert!(!face_carries(&model, &w, (0.0, 2.4)), "a band over the whole wall needs both parts");
+    }
+
     #[test]
     fn crown_wraps_a_wall_soffit_to_15_2() {
         let mut model = ArchModel::default();
@@ -1315,6 +1337,105 @@ mod tests {
         // Chair should be 14.0 (closed ring)
         let chair_len: f64 = chair_runs.iter().map(|r| run_length(r)).sum();
         assert!((chair_len - 14.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn wall_z_span_refuses_missing_levels_and_non_finite_numbers() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Level 1".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        let plain = Wall { start: Vec2::ZERO, end: Vec2::new(4.0, 0.0), thickness: 0.1, height: 2.4, ..Wall::default() };
+        assert_eq!(wall_z_span(&model, &plain), Some((0.0, 2.4)));
+
+        // `to_ceiling` on a level that does not exist spans nothing.
+        let phantom = Wall { to_ceiling: true, base_level: 7, ..plain.clone() };
+        assert_eq!(wall_z_span(&model, &phantom), None);
+        // A spanning wall whose top level is missing falls back to its own height.
+        let spanning = Wall { top_level: Some(7), height: 2.0, ..plain.clone() };
+        assert_eq!(wall_z_span(&model, &spanning), Some((0.0, 2.0)));
+        // A zero-height wall spans nothing, and hostile numbers give None rather than a span.
+        assert_eq!(wall_z_span(&model, &Wall { height: 0.0, ..plain.clone() }), None);
+        assert_eq!(wall_z_span(&model, &Wall { height: f64::NAN, ..plain.clone() }), None);
+        let mut far = model.clone();
+        far.levels[0].elevation = f64::INFINITY;
+        assert_eq!(wall_z_span(&far, &plain), None);
+    }
+
+    #[test]
+    fn a_non_finite_band_or_split_height_carries_no_molding() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Level 1".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        let w = Wall { start: Vec2::ZERO, end: Vec2::new(4.0, 0.0), thickness: 0.1, height: 2.4, ..Wall::default() };
+
+        // A hostile band carries nothing whatever the wall says.
+        assert!(!face_carries(&model, &w, (f64::NAN, 1.0)));
+        assert!(!face_carries(&model, &w, (0.0, f64::INFINITY)));
+
+        // With no usable split height neither part can be proved solid, so nothing runs.
+        let split = Wall {
+            split: Some(cadcraft_doc::arch::WallSplit { height: f64::NAN, upper: "Glass".into(), upper_thickness: 0.01, ..Default::default() }),
+            ..w.clone()
+        };
+        assert!(!face_carries(&model, &split, (0.0, 0.1)));
+        assert!(!face_carries(&model, &split, (1.0, 1.1)));
+        assert!(!face_carries(&model, &split, (0.0, 2.4)));
+
+        // A glass wall carries nothing with or without a split.
+        let glass = Wall { wall_type: "Glass".into(), ..w.clone() };
+        assert!(!face_carries(&model, &glass, (0.0, 0.1)));
+        assert!(!face_carries(&model, &glass, (1.0, 1.1)));
+    }
+
+    /// A glass face of a room ring carries no molding at all, through `room_runs`: a corner shower
+    /// enclosure is a room of its own, so the bath around it has an edge along its glass and base,
+    /// chair rail and crown all stop at it.
+    #[test]
+    fn glass_faces_carry_no_molding_in_a_whole_room_ring() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Level 1".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        let room_poly = vec![Vec2::new(0.1, 0.1), Vec2::new(4.1, 0.1), Vec2::new(4.1, 3.1), Vec2::new(0.1, 3.1)];
+        let room = Room {
+            polygon: room_poly,
+            room_type: RoomType::Living,
+            level: 0,
+            ceiling_height: Some(2.4),
+            moldings: vec![
+                RoomMolding {
+                    kind: MoldingKind::Base,
+                    profile: crate::molding_profile::default_profile(MoldingKind::Base),
+                    offset: 0.0,
+                    ..Default::default()
+                },
+                RoomMolding {
+                    kind: MoldingKind::Chair,
+                    profile: crate::molding_profile::default_profile(MoldingKind::Chair),
+                    offset: 0.9,
+                    ..Default::default()
+                },
+                RoomMolding {
+                    kind: MoldingKind::Crown,
+                    profile: crate::molding_profile::default_profile(MoldingKind::Crown),
+                    offset: 0.0,
+                    ..Default::default()
+                },
+            ],
+            ..Room::default()
+        };
+        model.push_room(room.clone());
+
+        model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(4.2, 0.0), thickness: 0.2, ..Wall::default() });
+        model.push_wall(Wall { start: Vec2::new(4.2, 0.0), end: Vec2::new(4.2, 3.2), thickness: 0.2, ..Wall::default() });
+        // The north face is glass: a shower enclosure's wall.
+        model.push_wall(Wall { start: Vec2::new(4.2, 3.2), end: Vec2::new(0.0, 3.2), thickness: 0.2, wall_type: "Glass".into(), ..Wall::default() });
+        model.push_wall(Wall { start: Vec2::new(0.0, 3.2), end: Vec2::new(0.0, 0.0), thickness: 0.2, ..Wall::default() });
+
+        let runs = room_runs(&model, &room);
+        // The ring is 14.0 m; the glass edge is one 4.0 m edge of it.
+        for kind in [MoldingKind::Base, MoldingKind::Chair, MoldingKind::Crown] {
+            let len: f64 = runs.iter().filter(|r| r.kind == kind).map(run_length).sum();
+            assert!((len - 10.0).abs() < 0.01, "{kind:?} ran {len} m, expected 10.0 m");
+        }
+        // Nothing runs along the glass face itself (y = 3.1).
+        assert!(runs.iter().all(|r| r.path.windows(2).all(|s| s[0].y < 3.05 || s[1].y < 3.05)), "{runs:?}");
     }
 
     #[test]
