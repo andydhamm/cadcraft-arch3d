@@ -262,6 +262,57 @@ mod tests {
         assert!(s.execute("illuminance", &json!({"point": [1.0, 1.0]})).is_err());
     }
 
+    /// The direct reply always names the sun and the moon (0 when they are off or absent, which is
+    /// what phases 10 and 11 measured) and its `lux` is the sum of the contributions it reports.
+    #[test]
+    fn the_direct_reply_always_names_the_sun_and_the_moon() {
+        let mut s = fresh_session();
+        let r = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0]})).unwrap();
+        for key in ["lux", "sun", "moon", "lights", "direct", "contributions"] {
+            assert!(r.get(key).is_some(), "{key} is missing: {r}");
+        }
+        assert_eq!(r["direct"].as_bool(), Some(true), "{r}");
+        assert_eq!((r["sun"].as_f64(), r["moon"].as_f64()), (Some(0.0), Some(0.0)), "{r}");
+        let sum: f64 = r["contributions"].as_array().unwrap().iter().map(|c| c["lux"].as_f64().unwrap_or(f64::NAN)).sum();
+        assert!(sum.is_finite() && (r["lux"].as_f64().unwrap() - sum).abs() < 1e-9, "lux {r} is not the sum {sum}");
+    }
+
+    /// The normal is a direction: only its direction is read, so a twice-as-long normal gives the
+    /// same lux as a unit one, and a surface facing away from an overhead sun gets none of it.
+    #[test]
+    fn the_normal_is_a_direction_and_a_face_away_from_the_sun_gets_none() {
+        let mut s = column_session();
+        let sun = json!({"azimuth": 0, "elevation": 90});
+        let at = |s: &mut Session, normal: Vec<serde_json::Value>| {
+            s.execute("illuminance", &json!({"point": [5.0, 5.0, 0.0], "sun": sun, "normal": normal})).unwrap()
+        };
+        let up = at(&mut s, vec![json!(0.0), json!(0.0), json!(1.0)]);
+        assert!((up["sun"].as_f64().unwrap() - 100_000.0).abs() < 1.0, "{up}");
+        let twice = at(&mut s, vec![json!(0.0), json!(0.0), json!(2.0)]);
+        assert!((twice["sun"].as_f64().unwrap() - up["sun"].as_f64().unwrap()).abs() < 1e-6, "{twice}");
+        // The same direction with components large enough to overflow a raw dot product.
+        let huge = at(&mut s, vec![json!(1e300), json!(1e300), json!(1e300)]);
+        assert!((huge["lux"].as_f64().unwrap()).is_finite(), "{huge}");
+        let away = at(&mut s, vec![json!(0.0), json!(0.0), json!(-1.0)]);
+        assert_eq!((away["sun"].as_f64(), away["lux"].as_f64()), (Some(0.0), Some(0.0)), "{away}");
+    }
+
+    /// The path tracer's own keys are not the direct method's: given with `method: "direct"` they
+    /// change nothing and the reply still says it is direct.
+    #[test]
+    fn the_direct_method_ignores_the_path_tracers_own_keys() {
+        let mut s = fresh_session();
+        let plain = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0]})).unwrap();
+        let with = s
+            .execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "spp": 4096, "bounces": 12, "seed": 7, "denoise": false, "rt": true}))
+            .unwrap();
+        assert_eq!(with["direct"].as_bool(), Some(true), "{with}");
+        assert!((with["lux"].as_f64().unwrap() - plain["lux"].as_f64().unwrap()).abs() < 1e-12, "{with} vs {plain}");
+        assert_eq!(with["contributions"], plain["contributions"], "{with}");
+        // An out-of-range one of those keys is refused for the direct method too.
+        assert!(s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "bounces": 33})).is_err());
+    }
+
     #[test]
     fn illuminance_without_lights_is_zero() {
         let mut s = Session::empty();

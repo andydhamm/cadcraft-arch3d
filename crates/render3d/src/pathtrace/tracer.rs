@@ -2237,6 +2237,36 @@ mod tests {
         assert_eq!(f.sun_rgb, [0.0; 4]);
     }
 
+    /// The sun's disc is a look value carried into the frame as the cosine of half its angular
+    /// radius: 0° is no disc at all, a radius past 90° is clamped to 90°, and a non-finite or
+    /// negative one is not a disc (so nothing hostile reaches the kernel).
+    #[test]
+    fn frame_sun_carries_the_disc_cosine_and_drops_a_hostile_disc() {
+        let disc = |deg: f64| {
+            let mut look = cadcraft_doc::arch::Look::default();
+            look.sun.disc = deg;
+            let mut f = GpuFrame { look: [1, 0, 0, 0], ..Default::default() };
+            frame_sun(&mut f, &Lighting { look, ..Lighting::default() });
+            let flag = super::super::scene_gpu::PHOTO_SUN_DISC;
+            assert_ne!(f.flags & super::super::scene_gpu::FRAME_SUN, 0, "the sun is still a sun");
+            (f.flags & flag, f.photo_f[1])
+        };
+        let (off, zero) = disc(0.0);
+        assert_eq!((off, zero), (0, 0.0), "no disc, no cosine");
+        let (on, cos) = disc(0.53);
+        assert_ne!(on, 0, "a disc is a disc");
+        assert!((f64::from(cos) - (0.265f64.to_radians().cos())).abs() < 1e-6, "{cos}");
+        // A radius past 90° is the whole hemisphere's worth: clamped to 90°, cos 45°.
+        let (wide, cos90) = disc(180.0);
+        assert_ne!(wide, 0);
+        assert!((f64::from(cos90) - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6, "{cos90}");
+        // A negative or non-finite radius sets nothing.
+        for hostile in [f64::NAN, f64::INFINITY, -1.0] {
+            let (flag, c) = disc(hostile);
+            assert_eq!((flag, c), (0, 0.0), "{hostile} must not be a disc");
+        }
+    }
+
     #[test]
     fn sky_off_leaves_only_the_sun() {
         let mut look = cadcraft_doc::arch::Look::default();

@@ -575,6 +575,82 @@ mod tests {
         assert_eq!(sun_illuminance(&scene, Vec3::new(f64::NAN, 0.0, 0.0), up, s, 1e5, false), 0.0);
     }
 
+    /// A single 3 m wall on open ground: nothing but that wall to shadow or block a ray.
+    fn open_scene() -> crate::Scene3d {
+        let mut m = ArchModel::default();
+        let mut w = Wall::new(Vec2::new(0.0, 0.0), Vec2::new(0.2, 0.0), 0.2);
+        w.height = 3.0;
+        m.push_wall(w);
+        crate::build(&m)
+    }
+
+    /// The sun's own terms: a zero-length or non-finite direction, a zero-length normal and a zero
+    /// lux all give nothing, never a wrong number and never a crash.
+    #[test]
+    fn sun_illuminance_refuses_a_degenerate_direction_normal_or_lux() {
+        let scene = open_scene();
+        let open = Vec3::new(5.0, 5.0, 0.0);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        for bad in [Vec3::ZERO, Vec3::new(f64::NAN, 0.0, 1.0), Vec3::new(0.0, f64::INFINITY, 1.0), Vec3::new(0.0, 0.0, f64::NAN)] {
+            assert_eq!(sun_illuminance(&scene, open, up, bad, 1e5, false), 0.0, "{bad:?}");
+        }
+        // A zero-length normal is a surface with no orientation.
+        assert_eq!(sun_illuminance(&scene, open, Vec3::ZERO, up, 1e5, false), 0.0);
+        assert_eq!(sun_illuminance(&scene, open, up, Vec3::new(0.0, 0.0, 1.0), 0.0, false), 0.0);
+        assert_eq!(sun_illuminance(&scene, open, up, Vec3::new(0.0, 0.0, 1.0), f64::INFINITY, false), 0.0);
+        // A point at the light's own position is finite, not a NaN.
+        assert!(sun_illuminance(&scene, open, up, up, 1e5, false).is_finite());
+    }
+
+    /// On open ground the sun is `lux × cos`, never more than its lux, exactly linear in it, and
+    /// nothing at all from a sun on the horizon or pointing down.
+    #[test]
+    fn sun_illuminance_is_linear_in_lux_and_dark_at_and_below_the_horizon() {
+        let scene = open_scene();
+        let open = Vec3::new(5.0, 5.0, 0.0);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        for dir in [Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.6, 0.0, 0.8), Vec3::new(-0.3, -0.4, 0.86)] {
+            let dir = dir.normalized();
+            let full = sun_illuminance(&scene, open, up, dir, 100_000.0, false);
+            assert!(full.is_finite() && full >= 0.0 && full <= 100_000.0, "{dir:?} gives {full}");
+            let half = sun_illuminance(&scene, open, up, dir, 50_000.0, false);
+            assert!((half - full / 2.0).abs() < 1e-9, "{dir:?}: {half} vs {}", full / 2.0);
+            let want = 100_000.0 * up.dot(dir).max(0.0);
+            assert!((full - want).abs() < 1e-6, "{dir:?}: {full} vs {want}");
+        }
+        assert_eq!(sun_illuminance(&scene, open, up, Vec3::new(1.0, 0.0, 0.0), 1e5, false), 0.0, "on the horizon");
+        assert_eq!(sun_illuminance(&scene, open, up, Vec3::new(0.0, 0.0, -1.0), 1e5, false), 0.0, "below it");
+    }
+
+    /// A lamp's cone and falloff are clamped into a usable pair and a hostile one still gives a
+    /// finite spot: `cos_inner >= cos_outer` always, the default 60° cone when the value is not
+    /// usable, and a falloff below the cone lifted to the cone.
+    #[test]
+    fn a_hostile_lamp_cone_is_clamped_not_propagated() {
+        let lamp = |cone: Option<f64>, falloff: Option<f64>| {
+            let mut m = ArchModel::default();
+            m.push_furnishing(cadcraft_doc::arch::Furnishing {
+                item: "lamp".into(),
+                size: [0.4, 0.4, 1.0],
+                at: [2.0, 2.0],
+                light: Some(cadcraft_doc::arch::FurnishingLight { kind: "spot".into(), lumens: 1000.0, cone, falloff, ..Default::default() }),
+                ..Default::default()
+            });
+            scene_lights(&m).remove(0)
+        };
+        let hostile = lamp(Some(-10.0), Some(f64::NAN));
+        assert_eq!(hostile.kind, LightKind::Spot);
+        assert!(hostile.intensity.is_finite() && hostile.intensity > 0.0, "{}", hostile.intensity);
+        assert!(hostile.cos_inner >= hostile.cos_outer, "{} vs {}", hostile.cos_inner, hostile.cos_outer);
+        assert!((hostile.cos_inner - (30.0f64.to_radians().cos())).abs() < 1e-9, "the 60° cone stands in");
+        let wide = lamp(Some(200.0), Some(10.0));
+        assert!(wide.cos_inner >= wide.cos_outer);
+        assert!((wide.cos_inner - wide.cos_outer).abs() < 1e-12, "a falloff under the cone is lifted to it");
+        // A cone wider than 180° is capped, and a zero one falls back to the default.
+        let capped = lamp(Some(1e6), None);
+        assert!((capped.cos_inner - 1.0).abs() < 1e-9, "{}", capped.cos_inner);
+    }
+
     fn room() -> ArchModel {
         let mut m = ArchModel::default();
         let c = [(-0.1, -0.1), (4.1, -0.1), (4.1, 4.1), (-0.1, 4.1)];
