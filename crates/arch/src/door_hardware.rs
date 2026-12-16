@@ -617,7 +617,7 @@ mod tests {
         assert!(passage.deadbolt_at.is_none(), "a passage door asks for no deadbolt");
         assert!(!passage.boxes.iter().any(|b| b.kind == HardwarePart::Deadbolt));
 
-        o.hardware = Some(h);
+        o.hardware = Some(h.clone());
         h.function = DoorFunction::Entry;
         o.hardware = Some(h);
         let entry = layout(&w, &o, 0.0).expect("layout");
