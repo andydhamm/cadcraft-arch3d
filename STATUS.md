@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-16 13:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 13:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 55 of 56 segments merged · 2 of 12 acceptance checks**
 
@@ -40,15 +40,15 @@ Updated 2026-12-16 13:00 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 72.6 h so far · expected done Dec 16 14:12–Dec 17 21:49 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 72.9 h so far · expected done Dec 16 14:27–Dec 17 22:04 UTC |
 
 ## Phase 30 segments
 
-55 merged, 1 replaced, 1 working
+55 merged, 1 replaced, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p30-guide-require-sections` | The guide has 34 sections | working | claude-sonnet-b |
+| `p30-guide-require-sections` | The guide has 34 sections | gate | claude-sonnet-b |
 
 ## Recent merges
 
@@ -77,14 +77,14 @@ Updated 2026-12-16 13:00 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | bonsai-ws5 | bonsai2-27b | held | 396 |
 | claude-sonnet-a | sonnet | idle | 281 |
-| claude-sonnet-b | sonnet | agent | 292 |
+| claude-sonnet-b | sonnet | gate | 292 |
 | claude-sonnet-c | sonnet | idle | 193 |
 | claude-sonnet-d | sonnet | idle | 224 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1988 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1990 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 188 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | gate | 252 |
+| qwen4-ws1 | qwen4 | gate | 253 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1636 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 1065 |
