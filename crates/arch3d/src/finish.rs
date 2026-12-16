@@ -450,7 +450,7 @@ mod tests {
             got.sort();
             assert_eq!(all, got, "{}", finish.name());
             assert_eq!(crate::probe::part_of(&outer), "wall");
-            assert_eq!(crate::object_key(&outer), crate::ObjectKey { kind: crate::ObjectKind::Wall, id: ArchId(0) });
+            assert_eq!(crate::object_key(&outer), crate::ObjectKey::new(crate::ObjectKind::Wall, ArchId(0)));
         }
     }
 
@@ -470,7 +470,7 @@ mod tests {
         for (material, part, kind) in cases {
             let m = Mesh::new(material, ArchId(5));
             assert_eq!(crate::probe::part_of(&m), part, "{material}");
-            assert_eq!(crate::object_key(&m), crate::ObjectKey { kind, id: ArchId(5) }, "{material}");
+            assert_eq!(crate::object_key(&m), crate::ObjectKey::new(kind, ArchId(5)), "{material}");
         }
     }
 
@@ -510,14 +510,41 @@ mod tests {
     #[test]
     fn covering_and_floor_finish_rebuild_only_their_object() {
         use cadcraft_doc::arch::Level;
-        let mut model = ring(None);
-        model.levels.push(Level { index: 0, elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
-        model.rooms.push(Room {
+        // A roof on its own, with no room beside it: a room's ceiling is made from the roofs on its
+        // level, so a room in this model would rebuild with the roof whatever the covering said.
+        let mut roofs = ring(None);
+        roofs.levels.push(Level { index: 0, elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        roofs.roofs.push(shingle_roof());
+
+        let (mut cache, _) = SceneCache::new(&roofs);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&roofs).digest());
+        let mut next = roofs.clone();
+        next.roofs[0].covering = Some(Finish::Shingles);
+        let stats = cache.update(&next);
+        assert_eq!(stats.rebuilt, 1, "only the roof is rebuilt: {stats:?}");
+        assert_eq!(cache.scene().digest(), Scene3d::build(&next).digest());
+        assert!(cache.scene().meshes.iter().any(|m| m.material == "roof-shingles"));
+
+        // A room on its own: its floor finish rebuilds that room only.
+        let mut rooms = ring(None);
+        rooms.levels.push(Level { index: 0, elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        rooms.rooms.push(Room {
             id: ArchId(9),
             level: 0,
             polygon: vec![Vec2::new(0.5, 0.5), Vec2::new(5.5, 0.5), Vec2::new(5.5, 3.5), Vec2::new(0.5, 3.5)],
             ..Default::default()
         });
+        let (mut cache, _) = SceneCache::new(&rooms);
+        let mut next = rooms.clone();
+        next.rooms[0].floor_finish = Some(Finish::Wood);
+        let stats = cache.update(&next);
+        assert_eq!(stats.rebuilt, 1, "only the room is rebuilt: {stats:?}");
+        assert_eq!(cache.scene().digest(), Scene3d::build(&next).digest());
+        assert!(cache.scene().meshes.iter().any(|m| m.material == "floor-wood"));
+    }
+
+    /// A gable roof over the 6 × 4 ring the other tests use.
+    fn shingle_roof() -> Roof {
         let mut roof = Roof::default();
         roof.id = ArchId(20);
         roof.level = 0;
@@ -528,23 +555,98 @@ mod tests {
             eave_z: 2.4,
             ..Default::default()
         });
-        model.roofs.push(roof);
+        roof
+    }
 
-        let (mut cache, _) = SceneCache::new(&model);
-        assert_eq!(cache.scene().digest(), Scene3d::build(&model).digest());
+    /// A closed prism ring around a wall's centre line: the two faces are `thickness / 2` either
+    /// side of it, along the wall's right normal `(dy, -dx) / len`.
+    fn wall_ring(start: Vec2, end: Vec2, thickness: f64) -> Vec<Vec2> {
+        let (dx, dy) = (end.x - start.x, end.y - start.y);
+        let len = (dx * dx + dy * dy).sqrt();
+        let h = Vec2::new(dy / len, -dx / len) * (thickness / 2.0);
+        vec![start + h, end + h, end - h, start - h]
+    }
 
-        let mut next = model.clone();
-        next.roofs[0].covering = Some(Finish::Shingles);
-        let stats = cache.update(&next);
-        assert_eq!(stats.rebuilt, 1, "only the roof is rebuilt: {stats:?}");
-        assert_eq!(cache.scene().digest(), Scene3d::build(&next).digest());
-        assert!(cache.scene().meshes.iter().any(|m| m.material == "roof-shingles"));
+    /// A vertical wall (right normal +x) and a diagonal one split like a horizontal one: every
+    /// triangle lands in exactly one mesh, the face facing the right normal is the finished one, and
+    /// it carries the finish's material, the wall's id and one UV per vertex.
+    #[test]
+    fn a_vertical_and_a_diagonal_wall_split_the_same_way() {
+        let ring = wall_ring(Vec2::new(0.0, 0.0), Vec2::new(4.0, 3.0), 0.2);
+        for (start, end) in [(Vec2::new(1.0, 1.0), Vec2::new(1.0, 5.0)), (Vec2::new(0.0, 0.0), Vec2::new(4.0, 3.0))] {
+            let wall = Wall { start, end, thickness: 0.2, height: 2.4, finish: Some(Finish::Brick), ..Default::default() };
+            let mut mesh = Mesh::new("wall", ArchId(3));
+            mesh.push_prism(&ring, 0.0, 2.4);
+            let total = mesh.indices.len() / 3;
+            let (rest, outer) = split_exterior_face(&wall, mesh.clone());
+            let outer = outer.expect("a vertical and a diagonal wall face outwards");
+            assert_eq!(rest.indices.len() / 3 + outer.indices.len() / 3, total);
+            assert!(!outer.indices.is_empty());
+            assert_eq!(outer.material, "wall-brick");
+            assert_eq!(outer.object, ArchId(3));
+            assert_eq!(outer.uvs.len(), outer.positions.len());
+            let mut all = keys(&mesh);
+            let mut got = keys(&rest);
+            got.extend(keys(&outer));
+            all.sort();
+            got.sort();
+            assert_eq!(all, got);
+        }
+    }
 
-        let mut next = next.clone();
-        next.rooms[0].floor_finish = Some(Finish::Wood);
-        let stats = cache.update(&next);
-        assert_eq!(stats.rebuilt, 1, "only the room is rebuilt: {stats:?}");
-        assert_eq!(cache.scene().digest(), Scene3d::build(&next).digest());
-        assert!(cache.scene().meshes.iter().any(|m| m.material == "floor-wood"));
+    /// A mesh the splitter cannot read — a ring collapsed to one point, a vertex sent to NaN — loses
+    /// no triangle and panics on nothing: whatever it can read it splits, the rest comes back whole.
+    #[test]
+    fn split_exterior_face_survives_a_collapsed_ring_and_a_nan_vertex() {
+        let wall = Wall {
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(4.0, 0.0),
+            thickness: 0.2,
+            height: 2.4,
+            finish: Some(Finish::Brick),
+            ..Default::default()
+        };
+        // Four coincident points: no triangle can face outwards.
+        let mut collapsed = Mesh::new("wall", ArchId(4));
+        collapsed.push_prism(&vec![Vec2::new(1.0, 1.0); 4], 0.0, 2.4);
+        let (rest, outer) = split_exterior_face(&wall, collapsed.clone());
+        assert!(outer.is_none(), "a collapsed ring has no exterior face");
+        assert_eq!(rest.indices, collapsed.indices);
+        assert_eq!(rest.material, collapsed.material);
+        assert_eq!(rest.object, collapsed.object);
+
+        // A whole box with one vertex sent to NaN: that triangle cannot be read, so it stays in the
+        // rest, and every other triangle still lands in exactly one of the two meshes.
+        let mut mesh = Mesh::new("wall", ArchId(4));
+        mesh.push_prism(&wall_ring(Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), 0.2), 0.0, 2.4);
+        if let Some(p) = mesh.positions.first_mut() {
+            *p = [f64::NAN as f32, 0.0, 0.0];
+        }
+        let total = mesh.indices.len() / 3;
+        let (rest, outer) = split_exterior_face(&wall, mesh.clone());
+        let outer = outer.expect("the rest of the box still faces outwards");
+        assert_eq!(rest.indices.len() / 3 + outer.indices.len() / 3, total);
+        assert_eq!(outer.object, ArchId(4));
+        assert_eq!(outer.material, "wall-brick");
+    }
+
+    /// Nothing changes for an object without a finish: turning each wall finish on and off again
+    /// returns the very same scene digest, and while it is on only that wall carries the finished
+    /// material.
+    #[test]
+    fn toggling_every_wall_finish_returns_the_unchanged_scene() {
+        let plain = ring(None);
+        let before = Scene3d::build(&plain).digest();
+        for finish in [Finish::Brick, Finish::Siding, Finish::Wood] {
+            let mut on = plain.clone();
+            on.walls[1].finish = Some(finish);
+            let scene = Scene3d::build(&on);
+            let finished: Vec<&Mesh> = scene.meshes.iter().filter(|m| m.material == format!("wall-{}", finish.name())).collect();
+            assert_eq!(finished.len(), 1, "{}", finish.name());
+            assert_eq!(finished[0].object, ArchId(1));
+            assert_ne!(scene.digest(), before, "{}", finish.name());
+            on.walls[1].finish = None;
+            assert_eq!(Scene3d::build(&on).digest(), before, "{}", finish.name());
+        }
     }
 }
