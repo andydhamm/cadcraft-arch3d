@@ -41,14 +41,14 @@ fn text<'a>(cmd: &str, m: Option<&'a serde_json::Map<String, Value>>, key: &str)
 
 fn parse_id(label: &str) -> Option<(char, u32)> {
     let s = label.trim();
-    if let Some(n) = s.strip_prefix('f') {
-        return n.parse::<u32>().ok().map(|v| ('f', v));
+    if let Some(n) = s.strip_prefix("fx") {
+        return n.parse::<u32>().ok().map(|v| ('x', v));
     }
     if let Some(n) = s.strip_prefix("cb") {
         return n.parse::<u32>().ok().map(|v| ('c', v));
     }
-    if let Some(n) = s.strip_prefix("fx") {
-        return n.parse::<u32>().ok().map(|v| ('x', v));
+    if let Some(n) = s.strip_prefix('f') {
+        return n.parse::<u32>().ok().map(|v| ('f', v));
     }
     None
 }
@@ -281,14 +281,29 @@ fn relative_value<T: serde::Serialize>(value: &T, point: [f64; 2]) -> Value {
     let mut out = serde_json::to_value(value).unwrap_or(Value::Null);
     if let Some(obj) = out.as_object_mut() {
         if let Some(at) = obj.get_mut("at") {
-            let arr = at.as_array_mut().unwrap();
-            arr[0] = json!(arr[0].as_f64().unwrap_or_default() - point[0]);
-            arr[1] = json!(arr[1].as_f64().unwrap_or_default() - point[1]);
+            if let Some(arr) = at.as_array_mut() {
+                arr[0] = json!(arr[0].as_f64().unwrap_or_default() - point[0]);
+                arr[1] = json!(arr[1].as_f64().unwrap_or_default() - point[1]);
+            }
         }
         if let Some(pos) = obj.get_mut("position") {
-            let arr = pos.as_array_mut().unwrap();
-            arr[0] = json!(arr[0].as_f64().unwrap_or_default() - point[0]);
-            arr[1] = json!(arr[1].as_f64().unwrap_or_default() - point[1]);
+            match pos {
+                Value::Array(arr) => {
+                    if arr.len() >= 2 {
+                        arr[0] = json!(arr[0].as_f64().unwrap_or_default() - point[0]);
+                        arr[1] = json!(arr[1].as_f64().unwrap_or_default() - point[1]);
+                    }
+                }
+                Value::Object(map) => {
+                    if let Some(x) = map.get_mut("x") {
+                        *x = json!(x.as_f64().unwrap_or_default() - point[0]);
+                    }
+                    if let Some(y) = map.get_mut("y") {
+                        *y = json!(y.as_f64().unwrap_or_default() - point[1]);
+                    }
+                }
+                _ => {}
+            }
         }
     }
     out
@@ -974,6 +989,50 @@ mod tests {
         assert!(cadcraft_arch::molding_profile::validate_profile(&p.points).is_ok());
         // Without `kind` library.add still makes a group (here refused: no such object).
         assert!(s.execute("library.add", &json!({"objects": ["f9"], "name": "G"})).is_err());
+    }
+
+    #[test]
+    fn library_add_groups_a_cabinet_and_a_fixture() {
+        let dir = TempDir::new("library-add-mixed-group");
+        let mut s = session(&dir);
+        let ring = json!([[-0.1, -0.1], [4.1, -0.1], [4.1, 4.1], [-0.1, 4.1], [-0.1, -0.1]]);
+        s.execute("wall", &json!({"points": ring, "thickness": 0.2, "exterior": true})).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 1.0})).unwrap();
+        s.execute("fixture", &json!({"kind": "toilet", "at": [2.0, 2.0]})).unwrap();
+        s.execute("library.place", &json!({"item": "armchair", "at": [0.5, 0.5]})).unwrap();
+
+        let r = s.execute("library.add", &json!({"objects": ["f0", "cb0", "fx0"], "name": "Mixed"})).unwrap();
+        assert_eq!(r["objects"], json!(3), "{r}");
+
+        let file = crate::library::user::read_user_file(&s.library.user_dir().unwrap(), "user:mixed").unwrap();
+        let pos = file.objects.cabinets[0]["position"].as_object().unwrap();
+        let doc = s.doc().unwrap();
+        let furnishing = doc.arch.furnishings[0].clone();
+        let cabinet = doc.arch.cabinets[0].clone();
+        let fixture = doc.arch.fixtures[0].clone();
+        let xs = [furnishing.at[0], cabinet.position.x, fixture.position.x];
+        let ys = [furnishing.at[1], cabinet.position.y, fixture.position.y];
+        let center = [
+            (xs.iter().copied().fold(f64::INFINITY, f64::min) + xs.iter().copied().fold(f64::NEG_INFINITY, f64::max)) / 2.0,
+            (ys.iter().copied().fold(f64::INFINITY, f64::min) + ys.iter().copied().fold(f64::NEG_INFINITY, f64::max)) / 2.0,
+        ];
+        assert!((pos["x"].as_f64().unwrap() - (cabinet.position.x - center[0])).abs() < 1e-9, "{pos:?}");
+        assert!((pos["y"].as_f64().unwrap() - (cabinet.position.y - center[1])).abs() < 1e-9, "{pos:?}");
+
+        let placed = s.execute("library.place", &json!({"item": "user:mixed", "at": [6.0, 1.0]})).unwrap();
+        assert_eq!(placed["cabinets"].as_array().map(Vec::len), Some(1), "{placed}");
+        assert_eq!(placed["fixtures"].as_array().map(Vec::len), Some(1), "{placed}");
+        let doc = s.doc().unwrap();
+        let new_cab = &doc.arch.cabinets[1];
+        let new_fix = &doc.arch.fixtures[1];
+        assert!((new_cab.position.x - (pos["x"].as_f64().unwrap() + 6.0)).abs() < 1e-9, "{new_cab:?}");
+        assert!((new_cab.position.y - (pos["y"].as_f64().unwrap() + 1.0)).abs() < 1e-9, "{new_cab:?}");
+        assert!((new_fix.position.x - (file.objects.fixtures[0]["position"]["x"].as_f64().unwrap() + 6.0)).abs() < 1e-9, "{new_fix:?}");
+        assert!((new_fix.position.y - (file.objects.fixtures[0]["position"]["y"].as_f64().unwrap() + 1.0)).abs() < 1e-9, "{new_fix:?}");
+
+        let icon = s.execute("library.icon", &json!({"item": "user:mixed", "cache": false})).unwrap();
+        assert_eq!(icon["drawn"], "mesh", "{icon}");
     }
 
     #[test]
