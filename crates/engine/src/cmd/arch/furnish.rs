@@ -2109,8 +2109,13 @@ mod tests {
         run(&mut s, PLACE, json!({ "item": "cabinet:base", "at": [4.0, 3.0] }));
         let rows = cabinet_rows(&mut s);
         assert_eq!(rows.len(), 2, "{rows:?}");
-        assert!(rows[0]["width"].as_f64().unwrap_or(0.0) > 0.0, "{rows:?}");
-        near(rows[1]["width"].as_f64().unwrap_or(0.0), 0.8, "the copy's width on level 1");
+        // Rows come in cabinet id order, so the copy may be either row: pick it by its edited width.
+        let widened: Vec<_> = rows.iter().filter(|r| (r["width"].as_f64().unwrap_or(0.0) - 0.8).abs() < 1e-9).collect();
+        assert_eq!(widened.len(), 1, "exactly one cabinet carries the copy's width: {rows:?}");
+        near(widened[0]["depth"].as_f64().unwrap_or(0.0), 0.65, "the copy's depth on level 1");
+        near(widened[0]["height"].as_f64().unwrap_or(0.0), 0.92, "the copy's height on level 1");
+        let stock = rows.iter().find(|r| !std::ptr::eq(r, widened[0])).cloned().unwrap_or_default();
+        near(stock["width"].as_f64().unwrap_or(0.0), 0.6, "the stock cabinet keeps its own width");
     }
 
     /// An explicit `size` in the call wins over the copy's edited size, on a cabinet too.
@@ -2126,6 +2131,64 @@ mod tests {
         near(c.width, 0.9, "the call's width");
         near(c.depth, 0.6, "the call's depth");
         near(c.height, 0.8562, "the call's height");
+    }
+
+    /// A copy placed through the interactive tool places at its edited size too.
+    #[test]
+    fn an_interactive_placement_of_a_resized_copy_uses_its_edited_size() {
+        let (_dir, mut s) = user_library_session("cabinet-copy-interactive");
+        let copy = copied_item_id(&mut s, "cabinet:base", "Interactive Base");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.65, 0.92] }));
+
+        assert!(s.start(PLACE).is_ok());
+        assert!(s.input(Input::Text(copy.clone().into())).is_ok());
+        assert!(s.input(Input::Point(Vec2::new(1.0, 3.0))).is_ok());
+
+        let rows = cabinet_rows(&mut s);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        near(rows[0]["width"].as_f64().unwrap_or(0.0), 0.8, "the click places the copy's width");
+        near(rows[0]["height"].as_f64().unwrap_or(0.0), 0.92, "the click places the copy's height");
+    }
+
+    /// A rotated copy places at its edited size, the rotation and the click being separate answers.
+    #[test]
+    fn a_resized_copy_places_at_its_edited_size_when_rotated() {
+        let (_dir, mut s) = user_library_session("cabinet-copy-rotated");
+        let copy = copied_item_id(&mut s, "cabinet:base", "Rotated Base");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.65, 0.92] }));
+
+        let r = run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0], "rotation": 90 }));
+        assert_eq!(r["via"], "cabinet", "{r}");
+        let c = model(&s).cabinets.first().cloned().unwrap_or_default();
+        near(c.rotation, 90.0, "rotation");
+        near(c.width, 0.8, "the copy's width");
+        near(c.depth, 0.65, "the copy's depth");
+        near(c.height, 0.92, "the copy's height");
+    }
+
+    /// Placing a copy leaves the record it copies exactly as it was, so later placements are too.
+    #[test]
+    fn placing_a_copy_leaves_its_source_record_untouched() {
+        let (_dir, mut s) = user_library_session("copy-source-untouched");
+        let before = record(&s, "fixture:water-heater");
+        let copy = copied_item_id(&mut s, "fixture:water-heater", "Kept Source");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.6, 0.6, 1.8] }));
+
+        run(&mut s, PLACE, json!({ "item": copy, "at": [3.0, 3.0] }));
+        let after = record(&s, "fixture:water-heater");
+        assert_eq!(after.size, before.size, "the source's size is not taken from the copy");
+        assert_eq!(after.name, before.name, "the source keeps its own name");
+
+        // The copy still carries its own edited size for a second placement.
+        let rows = fixture_rows(&mut s);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        near(rows[0]["height"].as_f64().unwrap_or(0.0), 1.8, "the copy's height");
+
+        run(&mut s, PLACE, json!({ "item": "fixture:water-heater", "at": [6.0, 6.0] }));
+        let rows = fixture_rows(&mut s);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        near(rows[0]["height"].as_f64().unwrap_or(0.0), 1.8, "the copy's height");
+        near(rows[1]["height"].as_f64().unwrap_or(0.0), 1.5, "the stock height");
     }
 
     /// Two copies of one source keep their own edited sizes, side by side.
