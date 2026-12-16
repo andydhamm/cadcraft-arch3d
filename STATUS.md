@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-16 14:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 14:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 56 of 56 segments merged · 2 of 12 acceptance checks**
 
@@ -40,7 +40,7 @@ Updated 2026-12-16 14:00 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 73.6 h so far · expected done Dec 16 14:00–Dec 17 17:30 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 73.9 h so far · expected done Dec 16 14:15–Dec 17 21:11 UTC |
 
 ## Phase 30 segments
 
@@ -77,11 +77,11 @@ Updated 2026-12-16 14:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 293 |
 | claude-sonnet-c | sonnet | idle | 193 |
 | claude-sonnet-d | sonnet | idle | 224 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1994 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1994 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 188 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | agent | 254 |
+| qwen4-ws1 | qwen4 | gate | 256 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1636 |
 | tturbo-mac2 | tturbo-ultraheretic | agent | 1065 |
