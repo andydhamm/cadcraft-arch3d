@@ -236,7 +236,9 @@ fn arm(app: &mut CadApp, st: &mut State, id: &str) {
     app.pane3d.armed = None;
     // A running command does the work here, not the pane's own painter.
     app.pane3d.tool = crate::pane3d::PaintTool::Off;
-    if kind == "material" || kind == "finish" {
+    // A user copy of a material reports kind `group`, with the real kind in `of`.
+    let of = st.detail.as_ref().map_or("", |d| str_of(d, "of")).to_owned();
+    if kind == "material" || kind == "finish" || of == "material" || of == "finish" {
         give_painter(app, st, id);
         return;
     }
