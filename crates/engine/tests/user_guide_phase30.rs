@@ -661,7 +661,7 @@ fn phase_30_example_paints_only_surfaces_its_own_steps_made() {
             painted += 1;
         }
         if let Some(rest) = target.strip_prefix("electrical/") {
-            let index = object_number('l', rest).unwrap_or(usize::MAX);
+            let index = object_number('e', rest).unwrap_or(usize::MAX);
             assert!(index < devices, "`{command}` paints `{target}`, but only {devices} device(s) exist by then");
             painted += 1;
         }
@@ -738,6 +738,136 @@ fn phase_30_catalogs_section_covers_the_class_words_the_example_paints() {
         assert!(section.contains(word), "the catalogs section does not say the painter takes `{word}`");
         assert!(section.contains(word), "the class `{word}` is not listed by the section");
     }
+}
+
+/// Every `sh` block of the whole user guide, in order.
+fn guide_shells() -> Vec<Vec<String>> {
+    let lines: Vec<String> = guide().lines().map(|l| l.to_string()).collect();
+    fenced_blocks(&lines).into_iter().filter(|(language, _)| language == "sh").map(|(_, body)| body).collect()
+}
+
+/// Every `--cmd` step of the `sh` blocks of the `The catalogs` section, in the order they are written.
+fn guide_catalog_steps() -> Vec<Step> {
+    let shells: Vec<Vec<String>> =
+        fenced_blocks(&guide_section("## The catalogs")).into_iter().filter(|(language, _)| language == "sh").map(|(_, body)| body).collect();
+    let mut steps: Vec<Step> = Vec::new();
+    for body in shells {
+        for line in body.iter() {
+            steps.extend(cmd_steps(&line));
+        }
+    }
+    steps
+}
+
+/// The example's room is a room: its `wall` step is one closed run whose every segment is a finite
+/// positive length, and its walls are thick enough to poché. A degenerate run would draw no room
+/// and every later step of the example would then be judging nothing.
+#[test]
+fn phase_30_example_walls_are_a_closed_run_of_positive_segments() {
+    let walls: Vec<Value> = example_steps().into_iter().filter(|(command, _)| command == "wall").map(|(_, params)| params).collect();
+    assert!(!walls.is_empty(), "the example places no wall");
+    let mut checked = 0;
+    for params in &walls {
+        let points = match params.get("points").and_then(Value::as_array) {
+            Some(points) => points.clone(),
+            None => panic!("the example's wall step carries no points: {params}"),
+        };
+        assert!(points.len() >= 4, "a closed run needs at least four points: {params}");
+        assert_eq!(points.first(), points.last(), "the wall run does not close on its first point: {params}");
+        for pair in points.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            assert!(
+                a.is_array() && b.is_array(),
+                "a wall point is a pair, not {}: {params}",
+                if a.is_array() { format!("{b}") } else { format!("{a}") }
+            );
+            let a = a.as_array().unwrap_or_default();
+            let b = b.as_array().unwrap_or_default();
+            assert!(a.len() == 2 && b.len() == 2, "a wall point holds x and y: {params}");
+            let length = ((b[0].as_f64().unwrap_or(f64::NAN) - a[0].as_f64().unwrap_or(f64::NAN)).powi(2)
+                + (b[1].as_f64().unwrap_or(f64::NAN) - a[1].as_f64().unwrap_or(f64::NAN)).powi(2))
+            .sqrt();
+            checked += 1;
+            assert!(length.is_finite() && length > 0.0, "the example's wall has a segment of {length} m: {params}");
+        }
+        let thickness = match params.get("thickness").and_then(Value::as_f64) {
+            Some(thickness) => thickness,
+            None => panic!("the example's wall step carries no thickness: {params}"),
+        };
+        assert!(thickness.is_finite() && thickness > 0.0, "the example's wall is {thickness} m thick: {params}");
+    }
+    assert!(checked >= 4, "the example's wall should hold its segments, found {checked}");
+}
+
+/// Every command the example runs is one the user guide shows in a runnable `sh` block, so a reader
+/// who has read the guide can replay the example (decision 69).
+#[test]
+fn phase_30_example_steps_are_commands_the_guide_shows() {
+    let shells = guide_shells();
+    assert!(!shells.is_empty(), "the user guide should hold worked examples");
+    let mut checked = 0;
+    for (command, _) in example_steps() {
+        checked += 1;
+        let shown = shells.iter().flat_map(|body| body.iter()).any(|line| cmd_steps(line).iter().any(|step| step.command == command));
+        assert!(shown, "the user guide shows no runnable `{command}` example");
+    }
+    assert!(checked >= 8, "the example should hold its steps, found {checked}");
+}
+
+/// A guide block a reader pastes: balanced quotes on every line, one `--cmd` step per line, and a
+/// line continues with `\` only while another command follows it.
+#[test]
+fn phase_30_catalogs_guide_blocks_are_pasteable() {
+    let shells: Vec<Vec<String>> =
+        fenced_blocks(&guide_section("## The catalogs")).into_iter().filter(|(language, _)| language == "sh").map(|(_, body)| body).collect();
+    assert!(!shells.is_empty(), "the catalogs section should have worked examples");
+    let mut steps = 0;
+    for (index, body) in shells.iter().enumerate() {
+        let last = body.iter().rposition(|line| !line.trim().is_empty());
+        for (position, line) in body.iter().enumerate() {
+            assert_eq!(line.matches('\'').count() % 2, 0, "block {index}: unbalanced single quotes:\n{line}");
+            assert_eq!(line.matches('"').count() % 2, 0, "block {index}: unbalanced double quotes:\n{line}");
+            if !line.contains("--cmd") {
+                continue;
+            }
+            steps += 1;
+            assert!(!cmd_steps(line).is_empty(), "block {index}: a command line with no step of its own:\n{line}");
+            let is_last = last == Some(position);
+            let continues = line.trim_end().ends_with('\\');
+            assert!(!(is_last && continues), "block {index}: the last command line ends with a backslash:\n{line}");
+            assert!(is_last || continues, "block {index}: a command line does not continue:\n{line}");
+        }
+    }
+    assert!(steps >= 20, "the catalogs examples should hold their commands, found {steps}");
+}
+
+/// The example file and the section's own examples place the same room, the same decorator two-gang
+/// outlet, the same hardware door and the same water heater, so copying either gives the same
+/// drawing (decision 69).
+#[test]
+fn phase_30_example_places_what_the_section_shows() {
+    let shown = guide_catalog_steps();
+    assert!(!shown.is_empty(), "the catalogs section shows no commands");
+    let same = |command: &str, params: Value| shown.iter().any(|step| step.command == command && step.params == params);
+    assert!(
+        same("wall", serde_json::json!({"points": [[0,0],[6,0],[6,4],[0,4],[0,0]], "thickness": 0.2, "height": 2.4, "exterior": true})),
+        "the example's room is not the room the section draws"
+    );
+    assert!(
+        same("outlet", serde_json::json!({"kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left", "style": "decorator", "gangs": 2})),
+        "the example's outlet is not the decorator two-gang plate the section draws"
+    );
+    assert!(
+        same(
+            "door",
+            serde_json::json!({"wall": "w1", "offset": 2.0, "width": 0.9, "hardware": {"handle": "lever", "function": "entry", "deadbolt": true, "hinges": 3, "finish": "satin-nickel"}})
+        ),
+        "the example's door is not the hardware door the section draws"
+    );
+    assert!(
+        same("fixture", serde_json::json!({"kind": "water-heater", "at": [1.0, 3.0]})),
+        "the example's water heater is not the one the section draws"
+    );
 }
 
 /// `arch.inspect` is a read: run twice over one drawing it answers the same, since materials,
