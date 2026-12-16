@@ -147,16 +147,28 @@ mod tests {
     #[test]
     fn door_set_item_over_a_door_swaps_its_hardware() {
         let mut s = session();
-        let r = s.execute("library.place", &json!({ "item": "hardware:door-lever-passage", "at": [2.2, 0.3] })).unwrap();
+        let r = s.execute("library.place", &json!({ "item": "hardware:door-passage-lever", "at": [2.2, 0.3] })).unwrap();
         assert_eq!(r, json!({ "swapped": { "opening": "o0", "part": "hardware" } }));
         let doc = s.doc().unwrap();
         assert!(doc.arch.openings.iter().any(|o| o.hardware.is_some()));
     }
 
     #[test]
+    fn contract_door_set_item_over_a_door_swaps_its_hardware() {
+        use cadcraft_doc::arch::{DoorFunction, DoorHandle};
+
+        let mut s = session();
+        let r = s.execute("library.place", &json!({ "item": "hardware:door-passage-lever", "at": [2.2, 0.3] })).unwrap();
+        assert_eq!(r, json!({ "swapped": { "opening": "o0", "part": "hardware" } }));
+        let doc = s.doc().unwrap();
+        let hw = doc.arch.openings[0].hardware.clone().expect("hardware");
+        assert_eq!((hw.handle, hw.function, hw.deadbolt), (DoorHandle::Lever, DoorFunction::Passage, false));
+    }
+
+    #[test]
     fn door_set_item_away_from_doors_is_refused() {
         let mut s = session();
-        let e = s.execute("library.place", &json!({ "item": "hardware:door-lever-passage", "at": [8.0, 0.0] })).unwrap_err();
+        let e = s.execute("library.place", &json!({ "item": "hardware:door-passage-lever", "at": [8.0, 0.0] })).unwrap_err();
         assert_eq!(e.to_string(), "No door within 0.5 m of the click.");
     }
 

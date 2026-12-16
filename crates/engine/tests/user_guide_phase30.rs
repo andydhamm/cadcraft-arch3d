@@ -26,7 +26,7 @@ fn phase_30_guide_user_catalog_commands_run() {
         ("library.copy", serde_json::json!({"item": "hardware:pull-bar-96"})),
         ("library.edit", serde_json::json!({"item": "user:hardware-pull-bar-96", "name": "Brass pull", "hardware": {"finish": "brass"}})),
         ("arch.inspect", serde_json::json!({"materials": true})),
-        ("door", serde_json::json!({"wall": "w0", "offset": 3.0, "hardware": "hardware:door-lever-entry"})),
+        ("door", serde_json::json!({"wall": "w0", "offset": 3.0, "hardware": "hardware:door-entry-lever"})),
         ("door", serde_json::json!({"wall": "w2", "offset": 2.0})),
         ("opening.edit", serde_json::json!({"id": "o1", "hardware": {"handle": "knob", "function": "privacy", "finish": "black"}})),
         (
@@ -387,7 +387,7 @@ fn phase_30_catalogs_section_covers_the_spec() {
         // door and cabinet hardware
         "door {\"hardware\": ...}",
         "opening.edit",
-        "hardware:door-knob-passage",
+        "hardware:door-passage-knob",
         "hardware:door-deadbolt",
         "pull",
         "hinge",

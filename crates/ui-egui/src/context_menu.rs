@@ -187,12 +187,13 @@ pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
     {
         let hardware = [
             ("No Hardware", "none"),
-            ("Passage knob set", "hardware:door-knob-passage"),
-            ("Privacy knob set", "hardware:door-knob-privacy"),
-            ("Passage lever set", "hardware:door-lever-passage"),
-            ("Privacy lever set", "hardware:door-lever-privacy"),
-            ("Entry lever set", "hardware:door-lever-entry"),
-            ("Handleset", "hardware:door-handleset"),
+            ("Passage knob set", "hardware:door-passage-knob"),
+            ("Privacy knob set", "hardware:door-privacy-knob"),
+            ("Entry knob set", "hardware:door-entry-knob"),
+            ("Passage lever set", "hardware:door-passage-lever"),
+            ("Privacy lever set", "hardware:door-privacy-lever"),
+            ("Entry lever set", "hardware:door-entry-lever"),
+            ("Handleset", "hardware:door-entry-handleset"),
             ("Deadbolt", "hardware:door-deadbolt"),
         ];
         let children = hardware
@@ -759,7 +760,7 @@ mod arch_tests {
     /// The Hardware submenu of a hinged door: No Hardware plus the seven named sets, each one
     /// `opening.edit`, in the order the menu states them.
     #[test]
-    fn door_hardware_submenu_offers_no_hardware_and_the_seven_sets() {
+    fn door_hardware_submenu_offers_no_hardware_and_the_eight_sets() {
         let mut app = CadApp::new(Session::new(), crate::Services::default());
         app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
         app.run("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1, "style": "hinged" })).unwrap();
@@ -779,16 +780,17 @@ mod arch_tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(ids.len(), 8, "No Hardware and the seven door sets: {ids:?}");
+        assert_eq!(ids.len(), 9, "No Hardware and the eight door sets: {ids:?}");
         let none = ids.iter().find(|id| id.ends_with(":none")).expect("No Hardware");
         assert!(none.starts_with(&format!("{ARCH}hardware:opening:o0:")), "the clear entry is the door's own: {none}");
         for set in [
-            "hardware:door-knob-passage",
-            "hardware:door-knob-privacy",
-            "hardware:door-lever-passage",
-            "hardware:door-lever-privacy",
-            "hardware:door-lever-entry",
-            "hardware:door-handleset",
+            "hardware:door-passage-knob",
+            "hardware:door-privacy-knob",
+            "hardware:door-entry-knob",
+            "hardware:door-passage-lever",
+            "hardware:door-privacy-lever",
+            "hardware:door-entry-lever",
+            "hardware:door-entry-handleset",
             "hardware:door-deadbolt",
         ] {
             assert!(ids.iter().any(|id| id.ends_with(&format!(":{set}"))), "the menu names the set {set}");

@@ -1982,7 +1982,7 @@ mod hardware_tests {
         let mut s = with_wall();
         s.execute("door", &json!({"wall": "w0", "offset": 2.0, "hardware": {"handle": "knob", "function": "entry", "finish": "black"}})).unwrap();
         s.execute("door", &json!({"wall": "w0", "offset": 5.0, "hardware": "hardware:door-privacy-knob"})).unwrap();
-        s.execute("door", &json!({"wall": "w0", "offset": 8.0, "hardware": "hardware:door-lever-passage"})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 8.0, "hardware": "hardware:door-passage-lever"})).unwrap();
         let o = s.doc().unwrap().arch.openings.clone();
         let a = o[0].hardware.clone().expect("object hardware");
         assert_eq!((a.handle, a.function, a.deadbolt, a.hinges, a.finish.as_str()), (DoorHandle::Knob, DoorFunction::Entry, true, 3, "black"));
