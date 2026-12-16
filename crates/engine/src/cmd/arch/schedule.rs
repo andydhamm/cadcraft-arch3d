@@ -1040,15 +1040,13 @@ mod tests {
         s.input(Input::Point(Vec2::new(20.0, 9.0))).unwrap();
         s.input(Input::Enter).unwrap();
 
-        let schedules = &s.doc().unwrap().arch.schedules;
-        assert_eq!(schedules.len(), 1);
-        assert!(schedules[0].columns.contains(&"hardware".to_string()));
+        let schedules_len = s.doc().unwrap().arch.schedules.len();
+        assert_eq!(schedules_len, 1);
+        assert!(s.doc().unwrap().arch.schedules[0].columns.contains(&"hardware".to_string()));
 
         // The row's last cell contains the hardware text.
-        let res = s.execute("arch.inspect", &json!({"schedules": true})).unwrap();
-        // The schedule reply from the tool already ran; check via the stored schedule.
-        let schedule = &schedules[0];
-        let rows = cadcraft_arch::schedule::rows(&s.doc().unwrap().arch, schedule);
+        let schedule = s.doc().unwrap().arch.schedules[0].clone();
+        let rows = cadcraft_arch::schedule::rows(&s.doc().unwrap().arch, &schedule);
         assert_eq!(rows.len(), 1);
         assert!(rows[0].cells.last().unwrap().contains("entry"));
 
