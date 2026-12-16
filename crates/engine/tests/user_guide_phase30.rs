@@ -198,8 +198,9 @@ fn example_steps() -> Vec<(String, Value)> {
         .collect()
 }
 
-/// The example's JSONL is well formed: one request per line, the handshake first, ids 1..n, and
-/// every later request an `execute`.
+/// The example's JSONL is well formed: one request per line, the handshake first, ids 1..n, one
+/// `new_drawing` opening the metric drawing and every other call an `execute`. The MCP server's
+/// generic tools reach the scene beside `execute`; nothing else may hide in the file.
 #[test]
 fn phase_30_mcp_example_is_well_formed() {
     let example = example();
@@ -218,7 +219,13 @@ fn phase_30_mcp_example_is_well_formed() {
             assert_eq!(request["method"], serde_json::json!("initialize"), "line {index}");
         } else {
             assert_eq!(request["method"], serde_json::json!("tools/call"), "line {index}");
-            assert_eq!(request["params"]["name"], serde_json::json!("execute"), "line {index}");
+            let tool = request["params"]["name"].as_str().unwrap_or("");
+            if tool == "new_drawing" {
+                assert_eq!(index, 1, "the drawing is opened once, just after the handshake: {line}");
+                assert_eq!(request["params"]["arguments"]["metric"], serde_json::json!(true), "the example is metric: {line}");
+            } else {
+                assert_eq!(tool, "execute", "line {index}: {line}");
+            }
         }
     }
     let want: Vec<i64> = (1..=ids.len() as i64).collect();
@@ -346,4 +353,123 @@ fn phase_30_catalog_commands_refuse_bad_params() {
         assert!(session.execute(command, &params).is_err(), "`{command}` should refuse {params}");
     }
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// The spec's list of what the section has to teach. Each phrase below is a fact the section
+/// states; a section that drops one no longer describes the tree the spec asked for (decision 69).
+#[test]
+fn phase_30_catalogs_section_covers_the_spec() {
+    let section = guide_section("## The catalogs").join("\n");
+    for want in [
+        // materials: variants, classes, the painter's class words, `material.new`, the inspect
+        "variants",
+        "class",
+        "class word",
+        "material.new",
+        "roughness",
+        "metalness",
+        "transparency",
+        "tile",
+        "painted drawing",
+        "arch.inspect {\"materials\": true}",
+        // electrical plates: style, gangs, ports, the low-voltage kinds, the schedule, the target
+        "style",
+        "gangs",
+        "ports",
+        "data",
+        "phone",
+        "coax",
+        "hdmi",
+        "usb",
+        "combo",
+        "schedule {\"kind\": \"electrical\"}",
+        "electrical/el0",
+        // door and cabinet hardware
+        "door {\"hardware\": ...}",
+        "opening.edit",
+        "hardware:door-knob-passage",
+        "hardware:door-deadbolt",
+        "pull",
+        "hinge",
+        "latch",
+        "hardwareFinish",
+        // lights, plumbing and mechanical kinds, the user catalog
+        "library.copy",
+        "library.edit",
+        "lightfixture:",
+        "fixture {\"kind\"}",
+        "schedule {\"kind\": \"fixture\"}",
+        // catalogs, where the packages come from, and the licence rule
+        "library.install",
+        "library.local",
+        "category",
+        "folder",
+        "symbolType",
+        "dedupe",
+        "noRedistribution",
+        "release assets of the fork",
+        "tools/library/README.md",
+        "SimHome",
+        "never committed",
+    ] {
+        assert!(section.contains(want), "the catalogs section does not say `{want}`");
+    }
+}
+
+/// The spec: a block that writes user items sets `CADCRAFT_LIBRARY_USER_DIR` to a temp folder
+/// inside the block, so a pasted block cannot write into the reader's own catalog.
+#[test]
+fn phase_30_guide_blocks_that_write_user_items_set_the_user_dir() {
+    let shells: Vec<Vec<String>> =
+        fenced_blocks(&guide_section("## The catalogs")).into_iter().filter(|(language, _)| language == "sh").map(|(_, body)| body).collect();
+    assert!(!shells.is_empty(), "the catalogs section should have worked examples");
+    let writes_a_user_item = |body: &Vec<String>| {
+        let text = body.join("\n");
+        text.contains("material.new") || text.contains("library.copy") || text.contains("library.edit")
+    };
+    let mut checked = 0;
+    for (index, body) in shells.iter().enumerate() {
+        if !writes_a_user_item(body) {
+            continue;
+        }
+        checked += 1;
+        let text = body.join("\n");
+        assert!(
+            text.contains("export CADCRAFT_LIBRARY_USER_DIR="),
+            "block {index} writes a user item but sets no CADCRAFT_LIBRARY_USER_DIR:\n{text}"
+        );
+    }
+    assert!(checked >= 2, "the section should show two blocks that write user items, found {checked}");
+}
+
+/// The example runs the spec's steps in the spec's order: a room, a decorator two-gang outlet, a
+/// door with hardware, a water heater, a class-word paint, the three schedules and the inspect.
+/// Extra steps between them are allowed; a step out of order or missing is not.
+#[test]
+fn phase_30_example_runs_the_spec_steps_in_order() {
+    let commands: Vec<String> = example_steps().into_iter().map(|(command, _)| command).collect();
+    let want = ["wall", "roomdetect", "outlet", "door", "fixture", "paint.material", "schedule", "schedule", "schedule", "arch.inspect"];
+    let mut at = 0;
+    for command in &commands {
+        while at < want.len() && want[at] != *command {
+            at += 1;
+        }
+        assert!(at < want.len(), "`{command}` comes after the spec's last step {want:?}: {commands:?}");
+        at += 1;
+    }
+    assert_eq!(at, want.len(), "the example is missing steps of the spec: {commands:?}");
+}
+
+/// The example writes no user item: everything it places is built in, so a machine with an empty
+/// user catalog replays the same drawing (a painted drawing carries its own materials).
+#[test]
+fn phase_30_example_writes_no_user_items() {
+    let commands: Vec<String> = example_steps().into_iter().map(|(command, _)| command).collect();
+    assert!(!commands.is_empty(), "the example holds no steps");
+    for command in &commands {
+        assert!(
+            !matches!(command.as_str(), "library.copy" | "library.edit" | "material.new"),
+            "the example writes a user item with `{command}`, so it needs a catalog folder"
+        );
+    }
 }
