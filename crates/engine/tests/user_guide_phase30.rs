@@ -549,7 +549,7 @@ fn phase_30_catalogs_text_blocks_hold_library_commands() {
                 continue;
             }
             let Some((command, json)) = line.split_once(char::is_whitespace) else {
-                panic!("text block {index}: `{line}` is not `command {params}`");
+                panic!("text block {index}: `{line}` is not `command params`");
             };
             assert!(command.starts_with("library."), "text block {index}: `{command}` is not a library command");
             let params: Value = match serde_json::from_str(json.trim_end()) {
