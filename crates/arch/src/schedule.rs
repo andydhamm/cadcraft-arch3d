@@ -453,7 +453,7 @@ pub fn default_columns(kind: ScheduleKind) -> &'static [&'static str] {
 /// when any door in the model has hardware, so a schedule placed by the Schedule tool shows it.
 pub fn default_columns_for(model: &ArchModel, kind: ScheduleKind) -> Vec<String> {
     let mut cols: Vec<String> = default_columns(kind).iter().map(|s| s.to_string()).collect();
-    if kind == ScheduleKind::Door && model.openings.iter().any(|o| o.hardware.is_some()) {
+    if kind == ScheduleKind::Door && model.openings.iter().any(|o| o.hardware.is_some()) && !cols.iter().any(|c| c == "hardware") {
         cols.push("hardware".to_string());
     }
     cols
@@ -744,6 +744,64 @@ mod tests {
             default_columns_for(&model, ScheduleKind::Electrical),
             default_columns(ScheduleKind::Electrical).iter().map(|s| s.to_string()).collect::<Vec<_>>()
         );
+    }
+
+    /// `hardware` is appended once, at the end, for a door schedule alone, whatever the hardware's
+    /// function or finish; the other five kinds keep phase 21's lists.
+    #[test]
+    fn default_columns_for_adds_hardware_once_and_leaves_other_kinds_alone() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        for id in 0..2 {
+            opening_with_id(&mut model, id, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        }
+
+        let plain: Vec<String> = default_columns(ScheduleKind::Door).iter().map(|s| s.to_string()).collect();
+        assert_eq!(default_columns_for(&model, ScheduleKind::Door), plain);
+
+        model.openings[1].hardware = Some(DoorHardware { finish: "brass".into(), ..DoorHardware::default() });
+        let expect: Vec<String> = ["number", "count", "width", "height", "style", "hardware"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(default_columns_for(&model, ScheduleKind::Door), expect);
+        // A second door with hardware adds nothing more.
+        model.openings[0].hardware = Some(DoorHardware::default());
+        assert_eq!(default_columns_for(&model, ScheduleKind::Door), expect);
+
+        for kind in [ScheduleKind::Window, ScheduleKind::Cabinet, ScheduleKind::Room, ScheduleKind::Electrical, ScheduleKind::Fixture] {
+            assert_eq!(
+                default_columns_for(&model, kind),
+                default_columns(kind).iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                "{kind:?} gained a column"
+            );
+        }
+    }
+
+    /// The column reads the model's hardware, not the rows a door would get: a door no row would
+    /// number, and a door on another level than the schedule's, still add it exactly once.
+    #[test]
+    fn default_columns_for_reads_hardware_not_the_rows_a_door_would_get() {
+        let mut model = ArchModel::default();
+        model.levels =
+            vec![Level { index: 0, name: "Ground".into(), ..Level::default() }, Level { index: 1, name: "First".into(), ..Level::default() }];
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        // Over the 1e6 mm range and not finite: it would never be numbered.
+        let o = opening_with_id(&mut model, 0, 1, 1_000_000.001, f64::NAN, 0.0, OpeningKind::Door, "hinged");
+        assert!(numbers(&model).get(&(ArchKind::Opening, o)).is_none());
+
+        let plain: Vec<String> = default_columns(ScheduleKind::Door).iter().map(|s| s.to_string()).collect();
+        assert_eq!(default_columns_for(&model, ScheduleKind::Door), plain);
+
+        model.openings[0].hardware = Some(DoorHardware { finish: "satin-nickel".into(), ..DoorHardware::default() });
+        let got = default_columns_for(&model, ScheduleKind::Door);
+        assert_eq!(got.len(), plain.len() + 1);
+        assert_eq!(got.last().map(String::as_str), Some("hardware"));
+        // Still a list the door schedule allows, with nothing repeated.
+        assert!(validate_columns(ScheduleKind::Door, &got).is_ok());
+        let mut seen: Vec<&str> = Vec::with_capacity(got.len());
+        for col in &got {
+            assert!(!seen.contains(&col.as_str()), "column `{col}` is repeated");
+            seen.push(col.as_str());
+        }
     }
 
     #[test]

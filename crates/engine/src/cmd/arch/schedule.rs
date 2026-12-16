@@ -533,7 +533,7 @@ impl Interactive for ScheduleM {
         if !at.is_finite() {
             return Vec::new();
         }
-        let columns = cadcraft_arch::schedule::default_columns(self.kind).iter().map(|c| c.to_string()).collect();
+        let columns = cadcraft_arch::schedule::default_columns_for(&d.arch, self.kind);
         let schedule = Schedule { name: default_name(self.kind), kind: self.kind, columns, at: [at.x, at.y], ..Default::default() };
         let rows = cadcraft_arch::schedule::rows(&d.arch, &schedule);
         build_table(d, &schedule, &rows, at).map(|t| vec![EntityKind::Table(t)]).unwrap_or_default()
@@ -569,6 +569,21 @@ mod tests {
         s.execute("door", &json!({"wall": "w0", "offset": 5.0})).unwrap();
         s.start("schedule").unwrap();
         s
+    }
+
+    /// A session with a wall, one door that has hardware and no running tool.
+    fn session_with_a_hardware_door() -> Session {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[10,0],[10,10],[0,10],[0,0]]})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 5.0, "hardware": {"function": "entry"}})).unwrap();
+        s
+    }
+
+    /// The header cells of a tool preview table (row 0 is the title, row 1 the header).
+    fn preview_header(preview: &[EntityKind]) -> Vec<String> {
+        let Some(cadcraft_doc::EntityKind::Table(table)) = preview.first() else { panic!("the tool previewed no table") };
+        let Some(row) = table.cells.get(1) else { panic!("the preview table has no header row") };
+        row.iter().map(|c| c.text.clone()).collect()
     }
 
     #[test]
@@ -1027,6 +1042,73 @@ mod tests {
         let schedule = doc.arch.schedules.iter().find(|s| s.id.0 == id_num).unwrap();
         assert_eq!(schedule.at[0], 0.0);
         assert_eq!(schedule.at[1], 0.0);
+    }
+
+    /// The tool's rubber-band preview carries the same columns the schedule it places carries,
+    /// hardware or not: the preview reads `default_columns_for`, not the static list.
+    #[test]
+    fn schedule_tool_preview_shows_the_hardware_column_it_places() {
+        let s = session_with_a_hardware_door();
+        assert_eq!(preview_header(&ScheduleM::default().preview(&s, Vec2::new(20.0, 9.0))), ["No.", "Count", "Width", "Height", "Style", "Hardware"]);
+
+        let mut s = s;
+        s.start("schedule").unwrap();
+        s.input(Input::Point(Vec2::new(20.0, 9.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+
+        let doc = s.doc().unwrap();
+        let expect: Vec<String> = ["number", "count", "width", "height", "style", "hardware"].iter().map(|c| c.to_string()).collect();
+        assert_eq!(doc.arch.schedules[0].columns, expect);
+    }
+
+    /// With no hardware the preview keeps phase 21's five columns and the placed schedule agrees.
+    #[test]
+    fn schedule_tool_preview_matches_the_placed_columns_without_hardware() {
+        let mut s = tool_with_a_door();
+        let header = preview_header(&ScheduleM::default().preview(&s, Vec2::new(20.0, 9.0)));
+        let expect: Vec<String> = cadcraft_arch::schedule::default_columns(ScheduleKind::Door)
+            .iter()
+            .map(|c| cadcraft_arch::schedule::column_title(c).to_string())
+            .collect();
+        assert_eq!(header, expect);
+
+        s.input(Input::Point(Vec2::new(20.0, 9.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert_eq!(
+            s.doc().unwrap().arch.schedules[0].columns,
+            cadcraft_arch::schedule::default_columns(ScheduleKind::Door).iter().map(|c| c.to_string()).collect::<Vec<_>>()
+        );
+    }
+
+    /// An explicit `hardware` column is the caller's choice and reads empty without hardware;
+    /// the preview does not adopt it.
+    #[test]
+    fn an_explicit_hardware_column_is_allowed_and_reads_empty_without_hardware() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[10,0],[10,10],[0,10],[0,0]]})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 5.0})).unwrap();
+
+        let res = s.execute("schedule", &json!({"kind": "door", "columns": ["number", "hardware"]})).unwrap();
+        assert_eq!(res["columns"], json!(["number", "hardware"]));
+        assert_eq!(res["rows"][0]["cells"], json!(["D01", ""]));
+
+        assert_eq!(preview_header(&ScheduleM::default().preview(&s, Vec2::new(20.0, 9.0))).len(), 6);
+    }
+
+    /// Hostile column lists are refused and leave the drawing and the schedule set untouched.
+    #[test]
+    fn a_hostile_columns_list_is_refused_and_changes_nothing() {
+        let mut s = session_with_a_hardware_door();
+        let rev = s.state().unwrap().revision;
+
+        for columns in [json!("number"), json!(["number", 3]), json!(["number", ["width"]]), json!(["bogus"]), json!(["number", "number"]), json!([])]
+        {
+            let res = s.execute("schedule", &json!({"kind": "door", "columns": columns.clone()}));
+            assert!(res.is_err(), "{columns} was accepted");
+        }
+
+        assert_eq!(s.state().unwrap().revision, rev);
+        assert!(s.doc().unwrap().arch.schedules.is_empty());
     }
 
     #[test]

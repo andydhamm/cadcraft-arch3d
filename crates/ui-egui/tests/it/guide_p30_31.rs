@@ -38,6 +38,19 @@ fn guide_p30_31_door_and_cabinet_hardware_replays_clean() {
     }
 }
 
+/// The door-schedule shot's caption names the Hardware column and the section expects it once.
+#[test]
+fn guide_p30_31_door_schedule_shot_names_the_hardware_column() {
+    let section = section();
+    let steps = steps(&section);
+    let on_columns: Vec<&Value> =
+        steps.iter().filter(|s| s.get("expect").and_then(|e| e.get("at")).and_then(Value::as_str) == Some("/reply/schedules/0/columns")).collect();
+    assert_eq!(on_columns.len(), 1, "exactly one expect on the door schedule's columns");
+
+    let caption = steps.iter().rev().find(|s| s.get("shot").is_some()).and_then(|s| s.get("caption")).and_then(Value::as_str).unwrap_or("");
+    assert!(caption.contains("Hardware"), "the last shot's caption names the Hardware column: {caption}");
+}
+
 /// The section expects the door schedule to have the hardware column and has no notes key.
 #[test]
 fn guide_p30_31_expects_the_hardware_column() {
