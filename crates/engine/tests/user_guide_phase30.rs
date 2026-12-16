@@ -776,13 +776,9 @@ fn phase_30_example_walls_are_a_closed_run_of_positive_segments() {
         assert_eq!(points.first(), points.last(), "the wall run does not close on its first point: {params}");
         for pair in points.windows(2) {
             let (a, b) = (&pair[0], &pair[1]);
-            assert!(
-                a.is_array() && b.is_array(),
-                "a wall point is a pair, not {}: {params}",
-                if a.is_array() { format!("{b}") } else { format!("{a}") }
-            );
-            let a = a.as_array().unwrap_or_default();
-            let b = b.as_array().unwrap_or_default();
+            let (Some(a), Some(b)) = (a.as_array(), b.as_array()) else {
+                panic!("a wall point is a pair, not {a} and {b}: {params}");
+            };
             assert!(a.len() == 2 && b.len() == 2, "a wall point holds x and y: {params}");
             let length = ((b[0].as_f64().unwrap_or(f64::NAN) - a[0].as_f64().unwrap_or(f64::NAN)).powi(2)
                 + (b[1].as_f64().unwrap_or(f64::NAN) - a[1].as_f64().unwrap_or(f64::NAN)).powi(2))
