@@ -44,7 +44,25 @@ pub fn fits(o: &Opening) -> Result<(), String> {
     if o.kind == OpeningKind::Door && o.style == "hinged" { Ok(()) } else { Err("door hardware fits hinged doors".to_string()) }
 }
 
+/// Thickness of a hinged door leaf (matches `arch3d::openings`).
+const LEAF_THICKNESS: f64 = 0.045;
+
+/// A copy of `band_offset` in `arch3d::openings`: the centre offset `off` of a part of depth
+/// `depth`, clamped so the part stays inside a wall of thickness `wall_t`.
+fn band_offset(off: f64, depth: f64, wall_t: f64) -> f64 {
+    if !wall_t.is_finite() || !depth.is_finite() {
+        return off;
+    }
+    let min = -wall_t / 2.0 + depth / 2.0;
+    let max = wall_t / 2.0 - depth / 2.0;
+    if min > max { 0.0 } else { off.clamp(min, max) }
+}
+
 /// Compute the door hardware layout for a wall and opening.
+///
+/// Handle, deadbolt and turn boxes stand on the two faces of the leaf, outside it; the hinges sit
+/// in the gap between the jamb and the leaf's hinge edge. `handle_at` and `deadbolt_at` are the
+/// centres of the rose and deadbolt on the face towards the wall's left.
 ///
 /// Returns None when the opening has no hardware or does not fit.
 pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayout> {
@@ -63,8 +81,11 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
         return None;
     }
 
-    // Leaf thickness (matches arch3d::openings).
-    const LEAF_THICKNESS: f64 = 0.05;
+    // Centre of the leaf across the wall, where arch3d builds it.
+    let leaf_c = band_offset(o.recess - wall.thickness / 2.0 + LEAF_THICKNESS / 2.0, LEAF_THICKNESS, wall.thickness);
+    if !leaf_c.is_finite() || !o.frame_width.is_finite() {
+        return None;
+    }
 
     // Wall direction (unit), computed by hand so we only rely on field access and Vec2::new.
     let d = wall.end - wall.start;
@@ -97,23 +118,29 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
     let handle_pos_x = centre_x + dir.x * handle_x;
     let handle_pos_y = centre_y + dir.y * handle_x;
 
-    // handle_at is the centre of the rose on the first face (across = +LEAF_THICKNESS/2).
-    let handle_at = Vec3::new(handle_pos_x + across.x * (LEAF_THICKNESS / 2.0), handle_pos_y + across.y * (LEAF_THICKNESS / 2.0), handle_z);
+    // The centre of a box of half-depth `half_across` standing on a face of the leaf, outside it
+    // (`side` is +1 on the face towards the wall's left, -1 on the other).
+    let on_face = |side: f64, half_across: f64, z: f64| {
+        let off = leaf_c + side * (LEAF_THICKNESS / 2.0 + half_across);
+        Vec3::new(handle_pos_x + across.x * off, handle_pos_y + across.y * off, z)
+    };
+    const ROSE_HALF: [f64; 3] = [0.03, 0.006, 0.03];
+    const DEADBOLT_HALF: [f64; 3] = [0.03, 0.006, 0.03];
+
+    // handle_at is the centre of the rose on the + face.
+    let handle_at = on_face(1.0, ROSE_HALF[1], handle_z);
 
     // Deadbolt position (when deadbolt or function Entry).
     let has_deadbolt = hw.deadbolt || matches!(hw.function, DoorFunction::Entry);
     let deadbolt_z = bottom + 1.067;
-    let deadbolt_at = if has_deadbolt {
-        Some(Vec3::new(handle_pos_x + across.x * (LEAF_THICKNESS / 2.0), handle_pos_y + across.y * (LEAF_THICKNESS / 2.0), deadbolt_z))
-    } else {
-        None
-    };
+    let deadbolt_at = has_deadbolt.then(|| on_face(1.0, DEADBOLT_HALF[1], deadbolt_z));
 
-    // Hinges: on the hinge edge, centred on the leaf's hinge-side face.
+    // Hinges: in the gap between the jamb's inner face (w/2 - fw/2) and the leaf's hinge edge
+    // (w/2 - fw), across the middle of the leaf.
     let hinge_sign: f64 = if hinge_left { -1.0 } else { 1.0 };
-    let hinge_x = hinge_sign * (w / 2.0 - 0.012);
-    let hinge_pos_x = centre_x + dir.x * hinge_x;
-    let hinge_pos_y = centre_y + dir.y * hinge_x;
+    let hinge_x = hinge_sign * (w / 2.0 - 0.75 * o.frame_width);
+    let hinge_pos_x = centre_x + dir.x * hinge_x + across.x * leaf_c;
+    let hinge_pos_y = centre_y + dir.y * hinge_x + across.y * leaf_c;
 
     let n = hw.hinges as usize;
     let bottom_h = bottom + 0.25;
@@ -127,23 +154,18 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
         }
     }
 
-    // Build the boxes. The two leaf faces live at across = +/- LEAF_THICKNESS/2.
+    // Build the boxes; each face part stands outside its face of the leaf.
     let mut boxes: Vec<HardwareBox> = Vec::new();
-    let faces = [LEAF_THICKNESS / 2.0, -LEAF_THICKNESS / 2.0];
+    let sides = [1.0, -1.0];
+    let face_box = |side: f64, half: [f64; 3], z: f64, kind: HardwarePart| HardwareBox { centre: on_face(side, half[1], z), half, along: dir, kind };
 
     let handle_kind = hw.handle;
     let has_handle = !matches!(handle_kind, DoorHandle::None);
 
     // Rose: r 0.03, 0.006 across, on each face (for any handle kind).
     if has_handle {
-        let half_rose = [0.03, 0.006, 0.03];
-        for &face in &faces {
-            boxes.push(HardwareBox {
-                centre: Vec3::new(handle_pos_x + across.x * face, handle_pos_y + across.y * face, handle_z),
-                half: half_rose,
-                along: dir,
-                kind: HardwarePart::Rose,
-            });
+        for side in sides {
+            boxes.push(face_box(side, ROSE_HALF, handle_z, HardwarePart::Rose));
         }
     }
 
@@ -152,39 +174,19 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
     if has_handle {
         match handle_kind {
             DoorHandle::Knob => {
-                for &face in &faces {
-                    boxes.push(HardwareBox {
-                        centre: Vec3::new(handle_pos_x + across.x * face, handle_pos_y + across.y * face, handle_z),
-                        half: [0.025, 0.025, 0.025],
-                        along: dir,
-                        kind: HardwarePart::Grip,
-                    });
+                for side in sides {
+                    boxes.push(face_box(side, [0.025, 0.025, 0.025], handle_z, HardwarePart::Grip));
                 }
             }
             DoorHandle::Lever => {
-                for &face in &faces {
-                    boxes.push(HardwareBox {
-                        centre: Vec3::new(handle_pos_x + across.x * face, handle_pos_y + across.y * face, handle_z),
-                        half: [0.055, 0.01, 0.01],
-                        along: dir,
-                        kind: HardwarePart::Grip,
-                    });
+                for side in sides {
+                    boxes.push(face_box(side, [0.055, 0.01, 0.01], handle_z, HardwarePart::Grip));
                 }
             }
             DoorHandle::Handleset => {
-                // Plate on the outside face (first face), lever inside (second face).
-                boxes.push(HardwareBox {
-                    centre: Vec3::new(handle_pos_x + across.x * faces[0], handle_pos_y + across.y * faces[0], handle_z),
-                    half: [0.035, 0.01, 0.15],
-                    along: dir,
-                    kind: HardwarePart::Plate,
-                });
-                boxes.push(HardwareBox {
-                    centre: Vec3::new(handle_pos_x + across.x * faces[1], handle_pos_y + across.y * faces[1], handle_z),
-                    half: [0.055, 0.01, 0.01],
-                    along: dir,
-                    kind: HardwarePart::Grip,
-                });
+                // Plate on the outside face (the + face), lever inside (the - face).
+                boxes.push(face_box(1.0, [0.035, 0.01, 0.15], handle_z, HardwarePart::Plate));
+                boxes.push(face_box(-1.0, [0.055, 0.01, 0.01], handle_z, HardwarePart::Grip));
             }
             _ => {}
         }
@@ -192,29 +194,19 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
 
     // Deadbolt: 0.06 square, 0.012 across, on each face.
     if has_deadbolt {
-        for &face in &faces {
-            boxes.push(HardwareBox {
-                centre: Vec3::new(handle_pos_x + across.x * face, handle_pos_y + across.y * face, deadbolt_z),
-                half: [0.03, 0.006, 0.03],
-                along: dir,
-                kind: HardwarePart::Deadbolt,
-            });
+        for side in sides {
+            boxes.push(face_box(side, DEADBOLT_HALF, deadbolt_z, HardwarePart::Deadbolt));
         }
     }
 
     // Function Privacy adds a small turn button on the inside rose.
     if matches!(hw.function, DoorFunction::Privacy) && has_handle {
-        boxes.push(HardwareBox {
-            centre: Vec3::new(handle_pos_x + across.x * (LEAF_THICKNESS / 2.0), handle_pos_y + across.y * (LEAF_THICKNESS / 2.0), handle_z),
-            half: [0.012, 0.006, 0.012],
-            along: dir,
-            kind: HardwarePart::Grip,
-        });
+        boxes.push(face_box(1.0, [0.012, 0.006, 0.012], handle_z, HardwarePart::Grip));
     }
 
-    // Hinges: 0.09 tall, 0.03 along, 0.008 across.
+    // Hinges: 0.09 tall, 0.024 along, 0.008 across.
     for c in &hinges_at {
-        boxes.push(HardwareBox { centre: *c, half: [0.015, 0.004, 0.045], along: dir, kind: HardwarePart::Hinge });
+        boxes.push(HardwareBox { centre: *c, half: [0.012, 0.004, 0.045], along: dir, kind: HardwarePart::Hinge });
     }
 
     Some(DoorHardwareLayout { handle_at: Some(handle_at), deadbolt_at, hinges_at, boxes })
@@ -379,6 +371,33 @@ mod tests {
         let l_right = layout(&w, &o_right, 0.0).unwrap();
         assert!((l_left.handle_at.unwrap().x - l_right.handle_at.unwrap().x).abs() > 1e-9);
         assert!((l_left.hinges_at[0].x - l_right.hinges_at[0].x).abs() > 1e-9);
+    }
+
+    #[test]
+    fn hardware_boxes_stay_off_the_leaf() {
+        let w = wall();
+        for (side, recess, handle) in [("left", 0.0, DoorHandle::Lever), ("right", 0.05, DoorHandle::Knob), ("left", -0.05, DoorHandle::Handleset)] {
+            let mut o = opening(side);
+            o.frame_width = 0.06;
+            o.recess = recess;
+            o.hardware = Some(Hardware { handle, function: DoorFunction::Privacy, deadbolt: true, hinges: 3, ..Hardware::default() });
+            let layout = layout(&w, &o, 0.0).unwrap();
+            // The leaf as arch3d builds it: across the band c +/- 0.0225, along +/-(w/2 - fw).
+            let c = (recess - 0.1_f64 + 0.0225).clamp(-0.0775, 0.0775);
+            let edge = o.width / 2.0 - o.frame_width;
+            for b in &layout.boxes {
+                // The wall runs along x, so across is y.
+                let across = (b.centre.y - c).abs() < b.half[1] + 0.0225 - 1e-9;
+                let along = (b.centre.x - o.offset).abs() < b.half[0] + edge - 1e-9;
+                // A hinge is inside the leaf's band across, so it must clear it along.
+                assert!(!(across && along), "{side} {recess}: {b:?} enters the leaf");
+            }
+            assert_eq!(layout.hinges_at.len(), 3);
+            for hinge in &layout.hinges_at {
+                let from_centre = (hinge.x - o.offset).abs();
+                assert!(from_centre > edge && from_centre < o.width / 2.0 - o.frame_width / 2.0, "hinge at {from_centre}");
+            }
+        }
     }
 
     #[test]
