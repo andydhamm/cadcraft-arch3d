@@ -1586,7 +1586,7 @@ mod tests {
         sorted.sort();
         assert_eq!(ids, sorted, "the rows are in id order");
         for p in [json!({"materials": "yes"}), json!({"materials": 1}), json!({"materials": null}), json!({})] {
-            assert!(run(&mut s, "arch.inspect", p).get("materials").is_none(), "{p}");
+            assert!(run(&mut s, "arch.inspect", p.clone()).get("materials").is_none(), "{p}");
         }
     }
 
