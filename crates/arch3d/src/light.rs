@@ -575,6 +575,163 @@ mod tests {
         assert_eq!(sun_illuminance(&scene, Vec3::new(f64::NAN, 0.0, 0.0), up, s, 1e5, false), 0.0);
     }
 
+    /// A single 3 m wall on open ground: nothing but that wall to shadow or block a ray.
+    fn open_scene() -> crate::Scene3d {
+        let mut m = ArchModel::default();
+        let mut w = Wall::new(Vec2::new(0.0, 0.0), Vec2::new(0.2, 0.0), 0.2);
+        w.height = 3.0;
+        m.push_wall(w);
+        crate::build(&m)
+    }
+
+    /// The sun's own terms: a zero-length or non-finite direction, a zero-length normal and a zero
+    /// lux all give nothing, never a wrong number and never a crash.
+    #[test]
+    fn sun_illuminance_refuses_a_degenerate_direction_normal_or_lux() {
+        let scene = open_scene();
+        let open = Vec3::new(5.0, 5.0, 0.0);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        for bad in [Vec3::ZERO, Vec3::new(f64::NAN, 0.0, 1.0), Vec3::new(0.0, f64::INFINITY, 1.0), Vec3::new(0.0, 0.0, f64::NAN)] {
+            assert_eq!(sun_illuminance(&scene, open, up, bad, 1e5, false), 0.0, "{bad:?}");
+        }
+        // A zero-length normal is a surface with no orientation.
+        assert_eq!(sun_illuminance(&scene, open, Vec3::ZERO, up, 1e5, false), 0.0);
+        assert_eq!(sun_illuminance(&scene, open, up, Vec3::new(0.0, 0.0, 1.0), 0.0, false), 0.0);
+        assert_eq!(sun_illuminance(&scene, open, up, Vec3::new(0.0, 0.0, 1.0), f64::INFINITY, false), 0.0);
+        // A point at the light's own position is finite, not a NaN.
+        assert!(sun_illuminance(&scene, open, up, up, 1e5, false).is_finite());
+    }
+
+    /// On open ground the sun is `lux × cos`, never more than its lux, exactly linear in it, and
+    /// nothing at all from a sun on the horizon or pointing down.
+    #[test]
+    fn sun_illuminance_is_linear_in_lux_and_dark_at_and_below_the_horizon() {
+        let scene = open_scene();
+        let open = Vec3::new(5.0, 5.0, 0.0);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        for dir in [Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.6, 0.0, 0.8), Vec3::new(-0.3, -0.4, 0.86)] {
+            let dir = dir.normalized();
+            let full = sun_illuminance(&scene, open, up, dir, 100_000.0, false);
+            assert!(full.is_finite() && full >= 0.0 && full <= 100_000.0, "{dir:?} gives {full}");
+            let half = sun_illuminance(&scene, open, up, dir, 50_000.0, false);
+            assert!((half - full / 2.0).abs() < 1e-9, "{dir:?}: {half} vs {}", full / 2.0);
+            let want = 100_000.0 * up.dot(dir).max(0.0);
+            assert!((full - want).abs() < 1e-6, "{dir:?}: {full} vs {want}");
+        }
+        assert_eq!(sun_illuminance(&scene, open, up, Vec3::new(1.0, 0.0, 0.0), 1e5, false), 0.0, "on the horizon");
+        assert_eq!(sun_illuminance(&scene, open, up, Vec3::new(0.0, 0.0, -1.0), 1e5, false), 0.0, "below it");
+    }
+
+    /// A lamp's cone and falloff are clamped into a usable pair and a hostile one still gives a
+    /// finite spot: `cos_inner >= cos_outer` always, the default 60° cone when the value is not
+    /// usable, and a falloff below the cone lifted to the cone.
+    #[test]
+    fn a_hostile_lamp_cone_is_clamped_not_propagated() {
+        let lamp = |cone: Option<f64>, falloff: Option<f64>| {
+            let mut m = ArchModel::default();
+            m.push_furnishing(cadcraft_doc::arch::Furnishing {
+                item: "lamp".into(),
+                size: [0.4, 0.4, 1.0],
+                at: [2.0, 2.0],
+                light: Some(cadcraft_doc::arch::FurnishingLight { kind: "spot".into(), lumens: 1000.0, cone, falloff, ..Default::default() }),
+                ..Default::default()
+            });
+            scene_lights(&m).remove(0)
+        };
+        let hostile = lamp(Some(-10.0), Some(f64::NAN));
+        assert_eq!(hostile.kind, LightKind::Spot);
+        assert!(hostile.intensity.is_finite() && hostile.intensity > 0.0, "{}", hostile.intensity);
+        assert!(hostile.cos_inner >= hostile.cos_outer, "{} vs {}", hostile.cos_inner, hostile.cos_outer);
+        assert!((hostile.cos_inner - (30.0f64.to_radians().cos())).abs() < 1e-9, "the 60° cone stands in");
+        let wide = lamp(Some(200.0), Some(10.0));
+        assert!(wide.cos_inner >= wide.cos_outer);
+        assert!((wide.cos_inner - wide.cos_outer).abs() < 1e-12, "a falloff under the cone is lifted to it");
+        // A cone wider than 180° is capped at 180°, so its half angle is 90°: the cone is the whole
+        // lower hemisphere (cos 90°), and its inner and outer edges are still the same edge.
+        let capped = lamp(Some(1e6), None);
+        assert!(capped.cos_inner.abs() < 1e-9, "{}", capped.cos_inner);
+        assert!((capped.cos_inner - capped.cos_outer).abs() < 1e-12, "{} vs {}", capped.cos_inner, capped.cos_outer);
+    }
+
+    /// The sun's own terms with hostile magnitudes: a point a trillion metres out, a normal whose
+    /// length squares past the finite range, and a lux past it. Every answer is finite or 0, never
+    /// a NaN and never an infinity.
+    #[test]
+    fn sun_illuminance_stays_finite_with_huge_inputs() {
+        let scene = open_scene();
+        let huge_point = Vec3::new(1e12, 1e12, 0.0);
+        let huge_normal = Vec3::new(1e200, 0.0, 1e200);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let overhead = Vec3::new(0.0, 0.0, 1.0);
+        // A lux that is not finite is refused as 0; the largest finite one still gives a finite lux.
+        assert_eq!(sun_illuminance(&scene, huge_point, up, overhead, f64::INFINITY, false), 0.0);
+        assert!(sun_illuminance(&scene, huge_point, up, overhead, f64::MAX, false).is_finite());
+        // A normal whose length overflows still normalises to a finite direction.
+        assert!(sun_illuminance(&scene, huge_point, huge_normal, overhead, 100_000.0, false).is_finite());
+        // A direction of enormous components is still a direction: its length normalises, so the
+        // answer stays finite and inside the sun's own lux rather than becoming 0 or a NaN.
+        let huge_dir = Vec3::new(1e300, 1e300, 1e300);
+        let far = sun_illuminance(&scene, Vec3::ZERO, up, huge_dir, 100_000.0, false);
+        assert!(far.is_finite() && (0.0..=100_000.0).contains(&far), "{far}");
+    }
+
+    /// The sun is read as a direction, so its own length changes nothing: at every magnitude the
+    /// answer is `lux × max(0, n·s)`, never more than the lux and never a NaN.
+    #[test]
+    fn sun_illuminance_reads_the_direction_as_a_direction_at_any_length() {
+        let scene = open_scene();
+        let open = Vec3::new(5.0, 5.0, 0.0);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let want = 100_000.0 * up.dot(Vec3::new(0.6, 0.0, 0.8).normalized()).max(0.0);
+        for scale in [1e-6f64, 1.0, 1.0e6, 1.0e150, 1.0e300] {
+            let dir = Vec3::new(0.6 * scale, 0.0, 0.8 * scale);
+            let e = sun_illuminance(&scene, open, up, dir, 100_000.0, false);
+            assert!(e.is_finite() && (0.0..=100_000.0).contains(&e), "scale {scale}: {e}");
+            assert!((e - want).abs() < 1e-3, "scale {scale}: {e} vs {want}");
+        }
+    }
+
+    /// The same call twice gives the same number, a surface edge-on to the sun gets exactly nothing,
+    /// a sun on the surface's own normal above the horizon gets exactly the lux, a sun exactly on
+    /// the horizon is no sun at all, and a lux of 0 gets nothing however the surface faces.
+    #[test]
+    fn sun_illuminance_is_deterministic_and_exact_at_grazing_and_zero_lux() {
+        let scene = open_scene();
+        let open = Vec3::new(5.0, 5.0, 0.0);
+        let north = Vec3::new(0.0, 1.0, 0.0);
+        let overhead = Vec3::new(0.0, 0.0, 1.0);
+        assert_eq!(sun_illuminance(&scene, open, north, overhead, 100_000.0, false), 0.0);
+        assert_eq!(sun_illuminance(&scene, open, north, overhead, 100_000.0, false), 0.0, "the same call gives the same answer");
+        // A sun above the horizon along the surface's own normal is the whole lux, exactly and twice.
+        assert_eq!(sun_illuminance(&scene, open, overhead, overhead, 100_000.0, false), 100_000.0);
+        assert_eq!(sun_illuminance(&scene, open, overhead, overhead, 100_000.0, false), 100_000.0, "the same call gives the same answer");
+        // A sun exactly on the horizon is no sun: nothing at all, whichever way the surface faces.
+        assert_eq!(sun_illuminance(&scene, open, north, north, 100_000.0, false), 0.0);
+        assert_eq!(sun_illuminance(&scene, open, overhead, north, 100_000.0, false), 0.0);
+        // A lux of 0 gets nothing however the surface faces.
+        assert_eq!(sun_illuminance(&scene, open, overhead, overhead, 0.0, false), 0.0);
+    }
+
+    /// On open ground the answer is `lux × max(0, n·s)`: never more than the lux, exactly the
+    /// cosine of a slanted sun on a slanted surface, and nothing at all facing away from it.
+    #[test]
+    fn sun_illuminance_is_the_cosine_and_never_more_than_the_lux() {
+        let scene = open_scene();
+        let open = Vec3::new(5.0, 5.0, 0.0);
+        let lux = 100_000.0;
+        for n in [Vec3::new(0.0, 0.0, 1.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0)] {
+            for dir in [Vec3::new(0.0, 0.0, 1.0), Vec3::new(1.0, 0.0, 1.0), Vec3::new(-1.0, -1.0, 0.5)] {
+                let e = sun_illuminance(&scene, open, n, dir, lux, false);
+                assert!(e.is_finite() && e >= 0.0 && e <= lux + 1e-9, "{n:?} {dir:?}: {e}");
+                let want = lux * n.normalized().dot(dir.normalized()).max(0.0);
+                assert!((e - want).abs() < 1e-6, "{n:?} {dir:?}: {e} vs {want}");
+            }
+        }
+        // A surface facing away from the sun gets none of it, at any lux.
+        let away = sun_illuminance(&scene, open, Vec3::new(0.0, 0.0, -1.0), Vec3::new(0.0, 0.0, 1.0), lux, false);
+        assert_eq!(away, 0.0);
+    }
+
     fn room() -> ArchModel {
         let mut m = ArchModel::default();
         let c = [(-0.1, -0.1), (4.1, -0.1), (4.1, 4.1), (-0.1, 4.1)];

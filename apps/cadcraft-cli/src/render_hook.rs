@@ -398,12 +398,6 @@ fn render_one(req: &RenderRequest) -> Result<Value, String> {
     let lens = crate::render_photo::lens_view(&lighting);
     let maps_before = off.shadow_maps_built();
 
-    // The manual EV100 from the look, if any, used for exact echo in replies.
-    let manual_ev = match look.exposure {
-        ExposureSetting::Manual { ev100 } => Some(ev100),
-        _ => None,
-    };
-
     let mut final_mode: Option<&str> = None;
     let mut path_info = serde_json::Map::new();
     let mut exposure_info: Option<serde_json::Map<String, Value>> = None;
