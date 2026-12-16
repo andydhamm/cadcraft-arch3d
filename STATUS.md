@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-16 13:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 14:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 55 of 56 segments merged · 2 of 12 acceptance checks**
+**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 56 of 56 segments merged · 2 of 12 acceptance checks**
 
-18,231 workspace tests passing at the last merge · 2014 segments merged in all · 0 of 17 seats working
+18,249 workspace tests passing at the last merge · 2018 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -40,20 +40,21 @@ Updated 2026-12-16 13:45 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 73.4 h so far · expected done Dec 16 14:57–Dec 17 22:34 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 73.6 h so far · expected done Dec 16 14:00–Dec 17 17:30 UTC |
 
 ## Phase 30 segments
 
-55 merged, 1 replaced, 1 merging
+56 merged, 1 replaced
 
-| Segment | What | State | Seat |
-|---|---|---|---|
-| `p30-guide-require-sections` | The guide has 34 sections | merging | claude-sonnet-b |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 16 13:59 | `harden-p30-guide-33-plumbing-mechanical` | merged | 18,249 pass | qwen4-ws1 |
+| Dec 16 13:59 | `harden-p30-builtin-materials` | merged | 18,249 pass | tturbo-mac2 |
+| Dec 16 13:59 | `harden-p30-guide-32b-lamp-and-lit-room` | merged | 18,249 pass | qwen4-ws1 |
+| Dec 16 13:59 | `p30-guide-require-sections` | merged | 18,249 pass | claude-sonnet-b |
 | Dec 16 13:39 | `harden-p18-shower-niche-1` | merged | 18,231 pass | qwen4-ws1 |
 | Dec 16 13:18 | `harden-p27-lit-from-inside` | merged | 18,207 pass | qwen4-ws1 |
 | Dec 16 12:51 | `p30-guide-33-plumbing-mechanical` | merged | 18,202 pass | claude-sonnet-d |
@@ -62,10 +63,6 @@ Updated 2026-12-16 13:45 UTC. This page and the card in the README are regenerat
 | Dec 16 11:46 | `p30-guide-33-plumbing-mechanical` | refused | 18,167 pass | claude-sonnet-b |
 | Dec 16 10:56 | `harden-p30-library-local-filing` | merged | 18,165 pass | darwin-ws3 |
 | Dec 16 10:34 | `p30-guide-32b-lamp-and-lit-room` | merged | 18,162 pass | qwen4-ws1 |
-| Dec 16 08:36 | `p30-guide-33-plumbing-mechanical` | refused | 0 pass | claude-sonnet-a |
-| Dec 16 07:40 | `p30-lamp-copy-light-form` | merged | 18,161 pass | tturbo-mac |
-| Dec 16 06:47 | `harden-p29-fix-shot-panel-rects` | merged | 18,159 pass | darwin-ws3 |
-| Dec 16 06:21 | `p30-guide-33-plumbing-mechanical` | refused | 0 pass | claude-sonnet-a |
 
 ## Seats active in the last hour
 
@@ -80,11 +77,11 @@ Updated 2026-12-16 13:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 293 |
 | claude-sonnet-c | sonnet | idle | 193 |
 | claude-sonnet-d | sonnet | idle | 224 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1994 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1994 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 188 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | idle | 254 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1636 |
-| tturbo-mac2 | tturbo-ultraheretic | idle | 1065 |
+| qwen4-ws1 | qwen4 | agent | 254 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1636 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1065 |
