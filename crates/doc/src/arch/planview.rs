@@ -682,7 +682,7 @@ mod tests {
         model.open_plan_views = vec![" Roof Plan ".into(), "Nope".into(), "ROOF PLAN".into(), "  ".into()];
         model.active_plan_view = Some(" roof plan ".into());
         let notes = repair_plan_views(&mut model);
-        assert_eq!(model.open_plan_views, vec!["Roof Plan".into()], "{notes:?}");
+        assert_eq!(model.open_plan_views, vec!["Roof Plan".to_string()], "{notes:?}");
         assert_eq!(model.active_plan_view.as_deref(), Some(" roof plan "), "{notes:?}");
         assert_eq!(notes.len(), 3, "{notes:?}");
         // An active view that is not open at all is cleared.
