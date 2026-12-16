@@ -2129,13 +2129,15 @@ fn phase_30_rules_read_a_hostile_section_file() {
         let shown = section.to_string();
         // A hostile `steps` value is never read as a step: the breaks are exactly those of the same
         // section with its `steps` key taken off, plus one line for every entry that holds no kind.
+        // A setup step in a section with no `start` line adds the documented start break on top.
         let mut stripped = section.clone();
         if let Some(map) = stripped.as_object_mut() {
             map.remove("steps");
         }
         let base = rule_breaks(&stripped).len();
         let kindless = section_steps(&section).iter().filter(|s| kind_of(s).is_err()).count();
-        assert_eq!(rule_breaks(&section).len(), base + kindless, "{shown} reads breaks a hostile steps value invented");
+        let start = usize::from(start_break(&section));
+        assert_eq!(rule_breaks(&section).len(), base + kindless + start, "{shown} reads breaks a hostile steps value invented");
         assert!(gap_breaks(&section).is_empty(), "{shown} holds no gap step");
         assert_eq!(setup_breaks(name, &section), Vec::<String>::new(), "{shown} teaches nothing in setup");
         assert_eq!(setup_breaks("28-workspaces-and-panels", &section), Vec::<String>::new());
@@ -3843,4 +3845,77 @@ fn a_decorated_command_id_breaks_after_a_round_trip() {
     assert_eq!(setup_breaks(name, &again), before, "the round trip changed what the rule reads");
     // The same step outside setup is clean.
     assert!(setup_breaks(name, &json!({"steps": [{"run": " Schedule. "}]})).is_empty());
+}
+
+/// Whether the section carries a setup step and no `start` of at least 20 characters, the one rule
+/// break the setup steps of a section can add on their own.
+fn start_break(section: &Value) -> bool {
+    section_steps(section).iter().any(|s| s.get("setup") == Some(&Value::Bool(true))) && text_of(section, "start").chars().count() < 20
+}
+
+/// A hostile `steps` list invents no break beyond the documented ones: one line per entry that holds
+/// no step kind, plus the `start` line when a setup step is there and `start` is thin. A section that
+/// carries a `start` of at least 20 characters holds the same breaks minus that one.
+#[test]
+fn a_hostile_steps_list_invents_no_break_beyond_the_documented_ones() {
+    let name = "30-electrical-plates";
+    let section = json!({"steps": [null, 7, {"setup": true, "run": null}]});
+    assert_eq!(section_steps(&section).iter().filter(|s| kind_of(s).is_err()).count(), 2, "two entries hold no kind");
+    assert!(start_break(&section), "a setup step with no start line adds the start break");
+    let mut stripped = section.clone();
+    stripped.as_object_mut().expect("an object").remove("steps");
+    let base = rule_breaks(&stripped).len();
+    let kindless = section_steps(&section).iter().filter(|s| kind_of(s).is_err()).count();
+    let breaks = rule_breaks(&section);
+    assert_eq!(breaks.len(), base + kindless + usize::from(start_break(&section)), "{breaks:?}");
+    // A `start` of at least 20 characters takes the start break away and nothing else changes.
+    let with_start = json!({"start": "Start from a new home plan with nothing in it.", "steps": [null, 7, {"setup": true, "run": null}]});
+    assert!(!start_break(&with_start), "a full start line adds no break");
+    assert_eq!(rule_breaks(&with_start).len(), base + kindless, "{:?}", rule_breaks(&with_start));
+    // The taught command is still read out of such a list.
+    assert_eq!(setup_breaks(name, &json!({"steps": [{"setup": true, "run": "outlet"}]})), vec!["setup runs outlet".to_owned()]);
+}
+
+/// A hardware param is present whatever the value holds — null, zero, a huge finite number, a
+/// negative one, empty text, a list, an object, a boolean — while a `params` value that is not an
+/// object holds no hardware param at all, so `door` and `cabinet` stay clean.
+#[test]
+fn a_hardware_param_is_read_in_every_shape_of_its_value() {
+    let name = "31-door-and-cabinet-hardware";
+    for value in [json!(null), json!(0), json!(-1e308), json!(1e308), json!(""), json!([]), json!({}), json!(true), json!(false)] {
+        let shown = value.to_string();
+        for id in ["door", "cabinet"] {
+            for key in HARDWARE_PARAMS {
+                let step = json!({"run": id, "params": {key: value.clone()}, "setup": true});
+                assert_eq!(setup_breaks(name, &json!({"steps": [step]})), vec![format!("setup runs {id}")], "{key} = {shown}");
+            }
+        }
+    }
+    for params in [json!(null), json!(7), json!("pull"), json!([{"pull": 1}]), json!(true), json!(false), json!("")] {
+        let shown = params.to_string();
+        for id in ["door", "cabinet"] {
+            let step = json!({"run": id, "params": params.clone(), "setup": true});
+            assert_eq!(setup_breaks(name, &json!({"steps": [step]})), Vec::<String>::new(), "{shown} holds no params map");
+        }
+    }
+}
+
+/// The 34 required names survive a JSON text round trip unchanged, and every one of them is still
+/// known, well formed, and seen by the missing-section check when its folder is there.
+#[test]
+fn the_required_names_survive_a_round_trip_and_stay_known() {
+    let names: Vec<String> = PLANNED_SECTIONS.into_iter().chain(PHASE30_SECTIONS).map(str::to_owned).collect();
+    let text = serde_json::to_string(&names).expect("serialize the names");
+    let again: Vec<String> = serde_json::from_str(&text).expect("reparse the names");
+    assert_eq!(again, names, "a JSON round trip changed the required names");
+    assert_eq!(again.len(), 34);
+    let root = temp_dir::TempDir::new("round-trip-names");
+    for name in &again {
+        assert!(is_known_section(name) && is_section_name(name), "{name}");
+        std::fs::create_dir(root.join(name)).expect("make the section folder");
+    }
+    assert_eq!(missing_sections(&root), Vec::<&str>::new());
+    let one = root.join(&again[0]);
+    std::fs::remove_dir(&one).expect("remove one section folder");
+    assert_eq!(missing_sections(&root), vec![again[0].as_str()]);
 }
