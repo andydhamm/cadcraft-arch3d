@@ -46,6 +46,7 @@
     {"label": "Floor overview", "say": "In the 3D view, click **Floor overview** to look down into the utility room."},
     {"see": "fx2"},
     {"shot": "water-heater-3d", "caption": "The water heater against the east wall of the utility room, in 3D."},
+    {"run": "camera", "params": {"orbit": {"azimuth": 30, "elevation": 5}}, "say": "Orbit the camera slightly to frame the furnace."},
     {"see": "fx3"},
     {"shot": "furnace-3d", "caption": "The furnace beside the water heater, in 3D."},
     {"label": "3D View", "in": "status bar", "say": "In the status bar, click **3D View** to hide the 3D panel, so that the plan has room for the schedule."},
