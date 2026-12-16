@@ -829,6 +829,24 @@ mod tests {
         Session::new()
     }
 
+    /// A session with a temporary user library folder. The returned directory must be kept alive by
+    /// the caller.
+    fn user_library_session(name: &str) -> (crate::temp_dir::TempDir, Session) {
+        let dir = crate::temp_dir::TempDir::new(name);
+        install_io();
+        let mut s = Session::new();
+        s.library = crate::library::Library::with_user_dir(Some(dir.path().to_path_buf()));
+        (dir, s)
+    }
+
+    /// Copy a library item into the session's user catalog and return the copy's id.
+    fn copied_item_id(s: &mut Session, source: &str, name: &str) -> String {
+        let r = run(s, "library.copy", json!({ "item": source, "name": name }));
+        let id = r["item"].as_str().unwrap_or_default().to_string();
+        assert!(!id.is_empty(), "library.copy failed: {r}");
+        id
+    }
+
     fn run(s: &mut Session, cmd: &str, p: Value) -> Value {
         s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd} {p}: {e}"))
     }
@@ -1733,9 +1751,7 @@ mod tests {
 
     #[test]
     fn placing_a_resized_fixture_copy_uses_its_size() {
-        use crate::temp_dir::TempDir;
-        let dir = TempDir::new("p30-copy-size");
-        let mut s = crate::library::testing::session(&dir);
+        let (_dir, mut s) = user_library_session("p30-copy-size");
         run(&mut s, "wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]] }));
         run(&mut s, "roomdetect", json!({}));
 
@@ -1770,6 +1786,75 @@ mod tests {
         assert_eq!(fx.len(), 2);
         let f = &fx[1];
         near(f["height"].as_f64().unwrap_or(0.0), 1.5, "stock height");
+    }
+
+    #[test]
+    fn placing_a_resized_cabinet_copy_uses_its_size() {
+        let (_dir, mut s) = user_library_session("resized-cabinet-copy");
+        let copy = copied_item_id(&mut s, "cabinet:base", "My Base Cabinet");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.65, 0.92] }));
+
+        let r = run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0] }));
+        assert_eq!(r["via"], "cabinet", "{r}");
+
+        let v = run(&mut s, "arch.inspect", json!({ "cabinets": true }));
+        let cabinets = v["cabinets"].as_array().cloned().unwrap_or_default();
+        assert_eq!(cabinets.len(), 1, "{v}");
+        let c = &cabinets[0];
+        near(c["width"].as_f64().unwrap_or(0.0), 0.8, "cabinet copy width");
+        near(c["depth"].as_f64().unwrap_or(0.0), 0.65, "cabinet copy depth");
+        near(c["height"].as_f64().unwrap_or(0.0), 0.92, "cabinet copy height");
+    }
+
+    #[test]
+    fn an_explicit_size_wins_over_a_resized_casework_copy() {
+        let (_dir, mut s) = user_library_session("explicit-casework-copy-size");
+        let copy = copied_item_id(&mut s, "fixture:water-heater", "Explicit Heater");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.6, 0.6, 1.8] }));
+
+        let r = run(&mut s, PLACE, json!({ "item": copy, "at": [3.0, 3.0], "size": [0.55, 0.55, 1.35] }));
+        assert_eq!(r["via"], "fixture", "{r}");
+
+        let v = run(&mut s, "arch.inspect", json!({ "fixtures": true }));
+        let fixtures = v["fixtures"].as_array().cloned().unwrap_or_default();
+        assert_eq!(fixtures.len(), 1, "{v}");
+        let f = &fixtures[0];
+        near(f["width"].as_f64().unwrap_or(0.0), 0.55, "explicit width");
+        near(f["depth"].as_f64().unwrap_or(0.0), 0.55, "explicit depth");
+        near(f["height"].as_f64().unwrap_or(0.0), 1.35, "explicit height");
+    }
+
+    #[test]
+    fn placing_a_resized_casework_copy_is_one_undo_step() {
+        let (_dir, mut s) = user_library_session("resized-casework-copy-undo");
+        let copy = copied_item_id(&mut s, "fixture:water-heater", "Undo Heater");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.6, 0.6, 1.8] }));
+        let before = s.state().map(|st| st.undo.len()).unwrap_or_default();
+
+        let r = run(&mut s, PLACE, json!({ "item": copy, "at": [3.0, 3.0] }));
+        assert_eq!(r["via"], "fixture", "{r}");
+        assert_eq!(s.state().map(|st| st.undo.len()).unwrap_or_default(), before + 1, "placement adds one undo step");
+
+        assert!(s.undo().is_ok());
+        let v = run(&mut s, "arch.inspect", json!({ "fixtures": true }));
+        let fixtures = v["fixtures"].as_array().cloned().unwrap_or_default();
+        assert!(fixtures.is_empty(), "{v}");
+    }
+
+    #[test]
+    fn an_explicit_hostile_size_on_a_resized_copy_is_refused() {
+        let (_dir, mut s) = user_library_session("hostile-casework-copy-size");
+        let copy = copied_item_id(&mut s, "fixture:water-heater", "Hostile Heater");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.6, 0.6, 1.8] }));
+        let before = model(&s);
+        let undo_before = s.state().map(|st| st.undo.len()).unwrap_or_default();
+
+        for size in [[1e308, 0.6, 1.8], [0.0, 0.6, 1.8], [0.6, 0.0, 1.8], [0.6, 0.6, 100.001]] {
+            let e = refused(&mut s, PLACE, json!({ "item": copy, "at": [3.0, 3.0], "size": size }));
+            assert!(e.contains("`size` must be"), "{size:?}: {e}");
+            assert_eq!(model(&s), before, "{size:?} changed the model");
+        }
+        assert_eq!(s.state().map(|st| st.undo.len()).unwrap_or_default(), undo_before, "refusals made no undo step");
     }
 
     #[test]
