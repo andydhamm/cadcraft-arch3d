@@ -966,8 +966,8 @@ mod tests {
         assert!(!pull.parts[0].indices.is_empty());
         let knob = lib.symbol("hardware:knob-round").expect("a knob");
         assert_ne!(knob.extents(), pull.extents());
-        let set = lib.symbol("hardware:door-handleset").expect("a door set");
-        assert_eq!(set.parts[0].name, "hardware:door-handleset");
+        let set = lib.symbol("hardware:door-entry-handleset").expect("a door set");
+        assert_eq!(set.parts[0].name, "hardware:door-entry-handleset");
         // An id that looks like hardware but is not listed has no mesh.
         assert!(lib.symbol("hardware:nothing").is_err());
         // A built-in non-symbol is still not a 3D symbol.
