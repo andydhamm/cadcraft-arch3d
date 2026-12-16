@@ -451,11 +451,14 @@ fn phase_30_example_runs_the_spec_steps_in_order() {
     let want = ["wall", "roomdetect", "outlet", "door", "fixture", "paint.material", "schedule", "schedule", "schedule", "arch.inspect"];
     let mut at = 0;
     for command in &commands {
-        while at < want.len() && want[at] != *command {
+        if at == want.len() {
+            panic!("`{command}` comes after the spec's last step {want:?}: {commands:?}");
+        }
+        // A step the spec does not number (a second paint, an extra schedule) is skipped: the
+        // spec's own steps must all appear, in this order, and nothing may follow the last one.
+        if want[at] == *command {
             at += 1;
         }
-        assert!(at < want.len(), "`{command}` comes after the spec's last step {want:?}: {commands:?}");
-        at += 1;
     }
     assert_eq!(at, want.len(), "the example is missing steps of the spec: {commands:?}");
 }
@@ -472,4 +475,90 @@ fn phase_30_example_writes_no_user_items() {
             "the example writes a user item with `{command}`, so it needs a catalog folder"
         );
     }
+}
+
+/// Every number under `value` is finite; answers how many numbers it holds.
+fn finite_numbers(value: &Value) -> usize {
+    match value {
+        Value::Array(items) => items.iter().map(finite_numbers).sum(),
+        Value::Object(entries) => entries.values().map(finite_numbers).sum(),
+        Value::Number(n) if n.as_f64().is_some() => {
+            assert!(n.as_f64().is_some_and(f64::is_finite), "the example carries a non-finite number");
+            1
+        }
+        _ => 0,
+    }
+}
+
+/// The example is replayed by `cadcraft-cli mcp`, so its file is hostile input like any other: it
+/// carries no NaN and no Infinity, and every number in it is a finite one.
+#[test]
+fn phase_30_example_carries_only_finite_numbers() {
+    let text = example();
+    assert!(!text.contains("NaN"), "the example carries a NaN");
+    assert!(!text.contains("Infinity"), "the example carries an Infinity");
+    let mut numbers = 0;
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let request: Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(error) => panic!("bad JSON line `{line}`: {error}"),
+        };
+        numbers += finite_numbers(&request);
+    }
+    assert!(numbers >= 10, "the example should place real numbers, found {numbers}");
+}
+
+/// Every catalog `sh` block runs a metric drawing (`run --metric`, lengths in metres) and every
+/// `--cmd` step is a lowercase command id with a JSON object of params.
+#[test]
+fn phase_30_catalogs_guide_blocks_run_metric_with_lowercase_commands() {
+    let shells: Vec<Vec<String>> =
+        fenced_blocks(&guide_section("## The catalogs")).into_iter().filter(|(language, _)| language == "sh").map(|(_, body)| body).collect();
+    assert!(!shells.is_empty(), "the catalogs section should have worked examples");
+    let mut steps = 0;
+    for (index, body) in shells.iter().enumerate() {
+        let text = body.join("\n");
+        assert!(text.contains("-- run --metric"), "block {index} does not run a metric drawing:\n{text}");
+        for line in body {
+            for step in cmd_steps(line) {
+                steps += 1;
+                assert!(
+                    !step.command.is_empty() && step.command.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.'),
+                    "block {index}: `{}` is not a lowercase command id",
+                    step.command
+                );
+                assert!(step.params.is_object(), "block {index}: `{}` takes a JSON object of params, not {}", step.command, step.params);
+            }
+        }
+    }
+    assert!(steps >= 20, "the catalogs examples should hold their commands, found {steps}");
+}
+
+/// The examples that need a download or an external converter stay in `text` fences, and each of
+/// their lines is a `library.` command with a JSON object of params, so a reader can copy one.
+#[test]
+fn phase_30_catalogs_text_blocks_hold_library_commands() {
+    let texts: Vec<Vec<String>> =
+        fenced_blocks(&guide_section("## The catalogs")).into_iter().filter(|(language, _)| language == "text").map(|(_, body)| body).collect();
+    assert!(!texts.is_empty(), "the download examples belong in a text fence");
+    let mut lines = 0;
+    for (index, body) in texts.iter().enumerate() {
+        for line in body {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let Some((command, json)) = line.split_once(char::is_whitespace) else {
+                panic!("text block {index}: `{line}` is not `command {params}`");
+            };
+            assert!(command.starts_with("library."), "text block {index}: `{command}` is not a library command");
+            let params: Value = match serde_json::from_str(json.trim_end()) {
+                Ok(v) => v,
+                Err(error) => panic!("text block {index}: bad params `{json}`: {error}"),
+            };
+            assert!(params.is_object(), "text block {index}: `{command}` takes a JSON object of params");
+            lines += 1;
+        }
+    }
+    assert!(lines >= 2, "the section should show the install and the local examples, found {lines}");
 }
