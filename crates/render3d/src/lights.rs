@@ -814,6 +814,79 @@ mod tests {
         assert_eq!(pack_lights(&lights, &all, &[]).len() as u64, LIGHTS_UNIFORM_SIZE);
     }
 
+    /// A strip cannot be packed whole when its segments pass [`MAX_STRIP_SEGS`], so it is not
+    /// drawn at all; one at the cap is. A light that stays fits the WebGL2 uniform block.
+    #[test]
+    fn a_strip_past_the_segment_cap_is_dropped_and_one_at_the_cap_is_drawn() {
+        let strip = |runs: usize| {
+            let samples: Vec<StripSample> = (0..runs)
+                .map(|j| StripSample {
+                    position: Vec3::new(j as f64, 0.0, 2.4),
+                    normal: Vec3::new(0.0, 0.0, if j % 2 == 0 { -1.0 } else { 1.0 }),
+                    intensity: 1.0,
+                    ..Default::default()
+                })
+                .collect();
+            SceneLight {
+                kind: LightKind::Strip,
+                position: Vec3::new(0.0, 0.0, 2.4),
+                direction: Vec3::new(0.0, 0.0, -1.0),
+                color: [1.0; 3],
+                strip: Some(std::sync::Arc::new(samples)),
+                ..Default::default()
+            }
+        };
+        let eye = [0.0, 0.0, 1.0];
+        let at_cap = strip(MAX_STRIP_SEGS);
+        assert_eq!(strip_seg_count(&at_cap), MAX_STRIP_SEGS);
+        assert_eq!(select_drawn(&[at_cap.clone()], eye), vec![0], "a strip of exactly the cap is drawn");
+        assert_eq!(strip_seg_count(&strip(MAX_STRIP_SEGS + 1)), MAX_STRIP_SEGS + 1);
+        let over = strip(MAX_STRIP_SEGS + 1);
+        assert!(select_drawn(&[over.clone()], eye).is_empty(), "one segment too many is never packed");
+        // The pot light the cap pushed out still draws, and the uniform stays inside the limit.
+        let pot = spot_at(1, 1.0);
+        let drawn = select_drawn(&[over.clone(), pot.clone()], eye);
+        assert_eq!(drawn, vec![1], "the strip is dropped, the pot light stays");
+        let buf = pack_lights(&[over, pot], &drawn, &[]);
+        assert_eq!(read_u32(&buf, 0), 1);
+        assert!(LIGHTS_UNIFORM_SIZE <= 16_384, "the WebGL2 uniform block limit");
+        assert_eq!(buf.len() as u64, LIGHTS_UNIFORM_SIZE);
+        assert!(select_shadowed(&[at_cap], eye, 8).is_empty(), "a strip is never shadowed");
+    }
+
+    /// A strip whose samples are not finite still packs a finite uniform: `write_f32` replaces
+    /// every non-finite word, and the marker keeps the strip unshadowed in the raster.
+    #[test]
+    fn strip_with_non_finite_samples_packs_a_finite_uniform() {
+        let samples = vec![
+            StripSample { position: Vec3::new(f64::NAN, 0.0, 2.4), normal: Vec3::new(0.0, 0.0, -1.0), intensity: f64::NAN, ..Default::default() },
+            StripSample { position: Vec3::new(1.0, f64::INFINITY, 2.4), normal: Vec3::new(0.0, 0.0, -1.0), intensity: 1.0, ..Default::default() },
+            StripSample { position: Vec3::new(2.0, 0.0, 2.4), normal: Vec3::new(0.0, 0.0, -1.0), intensity: 1.0, ..Default::default() },
+        ];
+        let strip = SceneLight {
+            kind: LightKind::Strip,
+            position: Vec3::new(1.0, 0.0, 2.4),
+            direction: Vec3::new(0.0, 0.0, -1.0),
+            color: [1.0, 0.8, 0.6],
+            strip: Some(std::sync::Arc::new(samples)),
+            ..Default::default()
+        };
+        let runs = strip_runs(&strip);
+        assert!(!runs.is_empty() && runs.iter().all(|r| r.pieces >= 1), "{runs:?}");
+        let eye = [0.0, 0.0, 1.0];
+        let drawn = select_drawn(&[strip.clone()], eye);
+        assert_eq!(drawn, vec![0], "a strip counts once against the budget");
+        assert!(select_shadowed(&[strip.clone()], eye, 8).is_empty());
+        let buf = pack_lights(&[strip], &drawn, &[]);
+        assert_eq!(read_u32(&buf, 0), 1);
+        for at in (0..buf.len()).step_by(4) {
+            assert!(read_f32(&buf, at).is_finite(), "word at {at} is not finite");
+        }
+        assert_eq!(read_f32(&buf, 16 + 28), STRIP_MARKER, "the marker");
+        assert_eq!(read_f32(&buf, 16 + 48), -1.0, "never shadowed in the raster");
+        assert!(buf.len() as u64 <= 16_384, "the WebGL2 uniform block limit");
+    }
+
     #[test]
     fn strip_irradiance_cpu_matches_line_integral() {
         // Check 05's strip: 2 m of 500 lm/m at 2.4 m: 49.72 lx under its centre.

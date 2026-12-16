@@ -718,12 +718,18 @@ fn strip_gpu_lights(l: &SceneLight) -> Vec<GpuLight> {
             let clear = if normal.len() > 1e-6 { normal * (1.0 / normal.len()) * 0.007 } else { normal };
             // The 6 mm deep strip housing leaves a 6 mm half-width; moving the sampled line 7 mm
             // clear of the centreline keeps the 2 mm shader offset outside the housing.
+            let (position, direction, axis) = (f(r.start + clear), f(normal), f(along * (1.0 / length)));
+            // A run whose sample carries a non-finite coordinate, normal or intensity would reach
+            // the kernel as NaN or infinity and poison every pixel it lights, so it is left out.
+            if !(position.iter().chain(direction.iter()).chain(axis.iter()).all(|v| v.is_finite()) && r.cd_per_metre.is_finite()) {
+                return None;
+            }
             Some(GpuLight {
-                position: f(r.start + clear),
+                position,
                 kind: LIGHT_STRIP,
-                direction: f(r.normal),
+                direction,
                 rgb: colour.map(|c| (r.cd_per_metre * f64::from(c)) as f32),
-                axis: f(along * (1.0 / length)),
+                axis,
                 length: length as f32,
                 ..Default::default()
             })
@@ -1536,6 +1542,72 @@ mod tests {
         let mirror = material_for("mirror-x");
         assert_eq!((mirror.albedo, mirror.metallic, mirror.roughness, mirror.flags), ([0.95; 3], 1.0, 0.02, 0));
         assert_eq!(mirror.ior, 1.5);
+    }
+
+    /// A run whose sample carries a non-finite normal, intensity or coordinate packs no light at
+    /// all: the kernel would read a NaN and light nothing but noise. A good strip still packs.
+    #[test]
+    fn strip_runs_with_a_non_finite_normal_or_intensity_pack_no_light() {
+        use cadcraft_arch3d::light::StripSample;
+        let strip = |normal: Vec3, intensity: f64| SceneLight {
+            kind: LightKind::Strip,
+            position: Vec3::new(0.5, 0.0, 2.4),
+            direction: normal,
+            color: [1.0; 3],
+            strip: Some(Arc::new(vec![
+                StripSample { position: Vec3::new(0.0, 0.0, 2.4), normal, intensity, ..Default::default() },
+                StripSample { position: Vec3::new(1.0, 0.0, 2.4), normal, intensity, ..Default::default() },
+            ])),
+            ..Default::default()
+        };
+        let hostile = Scene3d {
+            lights: vec![
+                strip(Vec3::new(f64::NAN, 0.0, -1.0), 1.0),
+                strip(Vec3::new(0.0, 0.0, -1.0), f64::NAN),
+                strip(Vec3::new(0.0, 0.0, -1.0), f64::INFINITY),
+                strip(Vec3::new(0.0, 0.0, -1.0), 1.0),
+            ],
+            ..Default::default()
+        };
+        let gpu = build_gpu_scene(&hostile, false, None);
+        for l in &gpu.lights {
+            assert!(l.position.iter().chain(&l.direction).chain(&l.axis).chain(&l.rgb).all(|v| v.is_finite()), "{l:?}");
+            assert!(l.length.is_finite() && l.length > 0.0, "{l:?}");
+            assert_eq!(l.kind, LIGHT_STRIP);
+        }
+        assert!(gpu.lights.len() <= 1, "only the good strip packs: {:?}", gpu.lights);
+    }
+
+    /// A strip whose samples are not finite never reaches the packed lights: NaN in a `GpuLight` is a
+    /// NaN in every pixel it lights, so the run is left out instead.
+    #[test]
+    fn strip_samples_that_are_not_finite_never_reach_the_packed_lights() {
+        use cadcraft_arch3d::light::StripSample;
+        let bad = |position: Vec3, normal: Vec3, intensity: f64| SceneLight {
+            kind: LightKind::Strip,
+            position: Vec3::new(0.0, 0.0, 2.4),
+            direction: normal,
+            color: [1.0; 3],
+            strip: Some(Arc::new(vec![
+                StripSample { position, normal, intensity, ..Default::default() },
+                StripSample { position: Vec3::new(1.0, 0.0, 2.4), normal, intensity, ..Default::default() },
+            ])),
+            ..Default::default()
+        };
+        let hostile = vec![
+            bad(Vec3::new(f64::NAN, 0.0, 2.4), down(), 1.0),
+            bad(Vec3::new(0.0, 0.0, 2.4), Vec3::new(f64::NAN, 0.0, -1.0), 1.0),
+            bad(Vec3::new(0.0, 0.0, 2.4), down(), f64::NAN),
+            bad(Vec3::new(0.0, 0.0, 2.4), down(), f64::INFINITY),
+            bad(Vec3::new(1.0e300, 0.0, 2.4), down(), 1.0),
+        ];
+        let scene = scene_of(&hostile);
+        assert!(!scene.lights.is_empty(), "the fixture does produce runs to filter");
+        for l in &scene.lights {
+            assert!(l.position.iter().chain(&l.direction).chain(&l.axis).chain(&l.rgb).all(|v| v.is_finite()), "{l:?}");
+            assert!(l.length.is_finite() && l.length > 0.0, "{l:?}");
+            assert_eq!(l.kind, super::scene_gpu::LIGHT_STRIP);
+        }
     }
 
     #[test]
