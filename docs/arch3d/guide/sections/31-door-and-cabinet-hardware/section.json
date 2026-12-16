@@ -103,8 +103,8 @@
     {"run": "arch.inspect", "params": {"schedules": true}},
     {"expect": {"at": "/reply/schedules", "len": 1}},
     {"expect": {"at": "/reply/schedules/0/kind", "equals": "door"}},
+    {"expect": {"at": "/reply/schedules/0/columns", "contains": "hardware"}},
     {"see": "o0", "in": "plan"},
-    {"shot": "door-schedule", "caption": "The door schedule beside the house."}
-  ],
-  "notes": "FAULT: no interface path chooses the Hardware column of a door schedule: the Schedule tool's prompt offers only kinds and Properties has no schedule rows, so the section cannot expect that columns include hardware without a typed schedule.edit."
+    {"shot": "door-schedule", "caption": "The door schedule beside the house, with its Hardware column."}
+  ]
 }

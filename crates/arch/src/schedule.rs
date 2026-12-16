@@ -449,6 +449,16 @@ pub fn default_columns(kind: ScheduleKind) -> &'static [&'static str] {
     }
 }
 
+/// The default columns for a schedule, model-aware: a door schedule gains the `hardware` column
+/// when any door in the model has hardware, so a schedule placed by the Schedule tool shows it.
+pub fn default_columns_for(model: &ArchModel, kind: ScheduleKind) -> Vec<String> {
+    let mut cols: Vec<String> = default_columns(kind).iter().map(|s| s.to_string()).collect();
+    if kind == ScheduleKind::Door && model.openings.iter().any(|o| o.hardware.is_some()) {
+        cols.push("hardware".to_string());
+    }
+    cols
+}
+
 /// The human title for a column key; `""` for an unknown key.
 pub fn column_title(key: &str) -> &'static str {
     match key {
@@ -704,6 +714,36 @@ mod tests {
         let id = ArchId(id);
         model.cabinets.push(Cabinet { id, kind, level, width, depth, height, fronts, doors, drawers, ..Cabinet::default() });
         id
+    }
+
+    #[test]
+    fn default_door_columns_gain_hardware_only_when_a_door_has_some() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        opening_with_id(&mut model, 0, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        opening_with_id(&mut model, 1, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+
+        // No hardware: defaults unchanged.
+        let cols = default_columns_for(&model, ScheduleKind::Door);
+        assert_eq!(cols, default_columns(ScheduleKind::Door).iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(!cols.contains(&"hardware".to_string()));
+
+        // Give one door hardware: the column appears at the end.
+        model.openings[0].hardware = Some(DoorHardware::default());
+        let cols = default_columns_for(&model, ScheduleKind::Door);
+        assert!(cols.contains(&"hardware".to_string()));
+        assert_eq!(*cols.last().unwrap(), "hardware");
+
+        // Other kinds are unaffected.
+        assert_eq!(
+            default_columns_for(&model, ScheduleKind::Window),
+            default_columns(ScheduleKind::Window).iter().map(|s| s.to_string()).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            default_columns_for(&model, ScheduleKind::Electrical),
+            default_columns(ScheduleKind::Electrical).iter().map(|s| s.to_string()).collect::<Vec<_>>()
+        );
     }
 
     #[test]
