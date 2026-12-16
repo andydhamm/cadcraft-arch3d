@@ -1978,7 +1978,10 @@ mod tests {
         run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0] }));
         let m = model(&s);
         let f = m.furnishing(ArchId(0)).cloned().unwrap_or_default();
-        assert_eq!(f.item, copy, "the copy places as itself");
+        // A symbol copy places as the record it copies (its symbol file is looked up by that id),
+        // under the copy's own name.
+        assert_eq!(f.item, record(&s, "armchair").id, "the copy places as its source's record");
+        assert_eq!(f.name, record(&s, &copy).name, "under the copy's own name");
         assert_eq!(f.size, record(&s, "armchair").size.unwrap_or_default(), "the copy's size is the source's");
         assert!(m.symbols.values().any(|sym| sym.key == f.symbol), "its symbol is in the model");
     }
@@ -2069,5 +2072,84 @@ mod tests {
         }
         run(&mut s, EDIT, json!({ "id": "f0", "light": null }));
         assert!(model(&s).furnishings[0].light.is_none());
+    }
+
+    /// A record that is not a rewritten copy comes back as it is, whatever its kind.
+    #[test]
+    fn a_copy_with_no_source_places_as_the_record_it_is() {
+        let (_dir, s) = user_library_session("copy-with-no-source");
+        let mut rec =
+            ItemRecord { id: "user:plain".into(), name: "Plain".into(), kind: ItemKind::Group, licence: "CC0-1.0".into(), ..Default::default() };
+        let out = resolve_copy(&s, rec.clone()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((out.id.as_str(), out.name.as_str(), out.size.is_none()), ("user:plain", "Plain", true));
+        assert!(matches!(out.kind, ItemKind::Group), "its kind is kept");
+        // A stock item of any kind is never rewritten.
+        rec.id = "cabinet:base".into();
+        rec.kind = ItemKind::Cabinet;
+        rec.size = Some([0.6, 0.6, 0.9]);
+        let out = resolve_copy(&s, rec.clone()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((out.id.as_str(), out.size), (rec.id.as_str(), rec.size), "a stock record is untouched");
+    }
+
+    /// A copy placed on another level keeps its edited size, and the stock item does not.
+    #[test]
+    fn a_resized_copy_places_at_its_edited_size_on_another_level() {
+        let (_dir, mut s) = user_library_session("cabinet-copy-size-level");
+        let copy = copied_item_id(&mut s, "cabinet:base", "Level Base");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.65, 0.92] }));
+        run(&mut s, "level", json!({ "above": 0 }));
+
+        run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0], "level": 1 }));
+        let placed = model(&s).cabinets.first().cloned().unwrap_or_default();
+        assert_eq!(placed.level, 1, "the cabinet is on the level asked for");
+        near(placed.width, 0.8, "width");
+        near(placed.depth, 0.65, "depth");
+        near(placed.height, 0.92, "height");
+
+        run(&mut s, PLACE, json!({ "item": "cabinet:base", "at": [4.0, 3.0] }));
+        let rows = cabinet_rows(&mut s);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(rows[0]["width"].as_f64().unwrap_or(0.0) > 0.0, "{rows:?}");
+        near(rows[1]["width"].as_f64().unwrap_or(0.0), 0.8, "the copy's width on level 1");
+    }
+
+    /// An explicit `size` in the call wins over the copy's edited size, on a cabinet too.
+    #[test]
+    fn an_explicit_size_still_wins_over_a_resized_cabinet_copy() {
+        let (_dir, mut s) = user_library_session("cabinet-copy-explicit-size");
+        let copy = copied_item_id(&mut s, "cabinet:base", "Explicit Base");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.65, 0.92] }));
+
+        let r = run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0], "size": [0.9, 0.6, 0.8562] }));
+        assert_eq!(r["via"], "cabinet", "{r}");
+        let c = model(&s).cabinets.first().cloned().unwrap_or_default();
+        near(c.width, 0.9, "the call's width");
+        near(c.depth, 0.6, "the call's depth");
+        near(c.height, 0.8562, "the call's height");
+    }
+
+    /// Two copies of one source keep their own edited sizes, side by side.
+    #[test]
+    fn two_copies_of_one_source_place_at_their_own_sizes() {
+        let (_dir, mut s) = user_library_session("two-copies-two-sizes");
+        let small = copied_item_id(&mut s, "fixture:water-heater", "Small Heater");
+        let tall = copied_item_id(&mut s, "fixture:water-heater", "Tall Heater");
+        run(&mut s, "library.edit", json!({ "item": small, "size": [0.4, 0.4, 1.0] }));
+        run(&mut s, "library.edit", json!({ "item": tall, "size": [0.7, 0.7, 1.8] }));
+
+        let r = run(&mut s, PLACE, json!({ "item": small, "at": [2.0, 2.0] }));
+        assert_eq!(r["via"], "fixture", "{r}");
+        let r = run(&mut s, PLACE, json!({ "item": tall, "at": [5.0, 5.0] }));
+        assert_eq!(r["via"], "fixture", "{r}");
+
+        let rows = fixture_rows(&mut s);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0]["kind"], "water-heater", "{rows:?}");
+        assert_eq!(rows[1]["kind"], "water-heater", "{rows:?}");
+        near(rows[0]["width"].as_f64().unwrap_or(0.0), 0.4, "the small copy's width");
+        near(rows[0]["height"].as_f64().unwrap_or(0.0), 1.0, "the small copy's height");
+        near(rows[1]["width"].as_f64().unwrap_or(0.0), 0.7, "the tall copy's width");
+        near(rows[1]["height"].as_f64().unwrap_or(0.0), 1.8, "the tall copy's height");
+        assert!(rows[0]["height"] != rows[1]["height"], "the two copies keep their own sizes: {rows:?}");
     }
 }
