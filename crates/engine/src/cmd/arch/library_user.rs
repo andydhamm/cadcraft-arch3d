@@ -652,7 +652,8 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
         if word(&record_value) != "lightFixture" && symbol_type != "light" {
             return Err(bad(EDIT, "`light` settings are only editable on a copy whose source is a light fixture"));
         }
-        let merged = merge_settings(record_value.get("light"), patch, LIGHT_KEYS).map_err(|e| bad(EDIT, e))?;
+        let base = light_base(&record_value);
+        let merged = merge_settings(Some(&base), patch, LIGHT_KEYS).map_err(|e| bad(EDIT, e))?;
         if let Some(e) = light_checks(&merged) {
             return Err(bad(EDIT, e));
         }
@@ -669,6 +670,15 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
         reply[key] = value;
     }
     Ok(reply)
+}
+
+/// The light settings an edit starts from: the record's own, or the defaults (point, 800 lm,
+/// 2700 K) for a lamp model that has none yet.
+fn light_base(record: &Value) -> Value {
+    match record.get("light") {
+        Some(v) if !v.is_null() => v.clone(),
+        _ => serde_json::to_value(cadcraft_arch::library::LightSettings::default()).unwrap_or(Value::Null),
+    }
 }
 
 fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
@@ -823,6 +833,44 @@ mod tests {
         let copied = copy_json(&s, &copy);
         assert_eq!(copied["of"], json!("lightFixture"), "{copied}");
         assert_eq!(copied["light"], record_json(&s, &light_id)["light"], "{copied}");
+    }
+
+    /// A lamp model with `symbolType` light and no `light` record, like the sample lamps.
+    fn bare_lamp(s: &mut crate::Session) -> String {
+        let mut v = light_item();
+        if let Some(o) = v.as_object_mut() {
+            o.remove("light");
+            o.insert("id".into(), json!("lamp:test-bare"));
+        }
+        let id = add_fixture(s, v);
+        copy_of(s, &id)
+    }
+
+    #[test]
+    fn library_edit_gives_a_lamp_copy_its_first_light_settings() {
+        let dir = TempDir::new("library-edit-first-light");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null));
+        let r = s.execute("library.edit", &json!({"item": copy, "light": {"lumens": 1200, "kelvin": 3000}})).unwrap();
+        assert_eq!(r["light"]["lumens"].as_f64(), Some(1200.0), "{r}");
+        let light = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(light["kind"], json!("point"), "{light}");
+        assert_eq!(light["lumens"].as_f64(), Some(1200.0), "{light}");
+        assert_eq!(light["kelvin"].as_f64(), Some(3000.0), "{light}");
+        s.execute("library.edit", &json!({"item": copy, "light": {"lumens": 900}})).unwrap();
+        let light = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(light["lumens"].as_f64(), Some(900.0), "{light}");
+        assert_eq!(light["kelvin"].as_f64(), Some(3000.0), "{light}");
+    }
+
+    #[test]
+    fn a_refused_first_light_edit_leaves_the_lamp_copy_without_light() {
+        let dir = TempDir::new("library-edit-first-light-refused");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        assert!(s.execute("library.edit", &json!({"item": copy, "light": {"kelvin": 500}})).is_err());
+        assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null));
     }
 
     #[test]
