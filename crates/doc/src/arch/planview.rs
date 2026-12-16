@@ -393,7 +393,9 @@ pub fn repair_plan_views(model: &mut super::ArchModel) -> Vec<String> {
     model.open_plan_views = open;
 
     if let Some(active) = &model.active_plan_view {
-        if model.plan_view(active).is_none() || !model.open_plan_views.iter().any(|n| n.eq_ignore_ascii_case(active)) {
+        // The open tabs are matched on their trimmed spelling, as `plan_view` reads the active one.
+        let key = active.trim().to_ascii_lowercase();
+        if model.plan_view(active).is_none() || !model.open_plan_views.iter().any(|n| n.trim().to_ascii_lowercase() == key) {
             notes.push(format!("active plan view `{active}` cleared"));
             model.active_plan_view = None;
         }
@@ -549,5 +551,145 @@ mod tests {
         assert!(!text.contains("labelArea"), "default room label area should be skipped");
         let roundtrip: super::super::Room = serde_json::from_str(&text).unwrap();
         assert_eq!(roundtrip.label_area, crate::arch::LabelArea::Interior);
+    }
+
+    /// Every cap the spec states is accepted at its limit and refused one past it: the name, the
+    /// level, the rule count, the pattern length, a rule's transparency, the snapshot layer count,
+    /// the annotation and style names, the reference and a zoom whose width or height leaves
+    /// (0, 1e9] or whose centre is not finite.
+    #[test]
+    fn validate_plan_view_accepts_the_stated_limits() {
+        let mut v = PlanView { name: " View ".into(), ..Default::default() };
+        assert!(validate_plan_view(&v, 1).is_ok(), "a name of spaces around a word is valid");
+        v.name = "n".repeat(MAX_PLAN_VIEW_NAME);
+        assert!(validate_plan_view(&v, 1).is_ok());
+        v.name = "V".into();
+        v.level = Some(2);
+        assert!(validate_plan_view(&v, 3).is_ok(), "the last level index is in range");
+        v.level = Some(3);
+        assert!(validate_plan_view(&v, 3).is_err());
+        v.level = None;
+
+        // Exactly MAX_LAYER_RULES rules, the last one's pattern at MAX_LAYER_PATTERN characters.
+        v.layers.rules = (0..MAX_LAYER_RULES - 1).map(|i| rule(&format!("A-{i}"), Some(true), Some(90))).collect();
+        v.layers.rules.push(LayerRule { pattern: "p".repeat(MAX_LAYER_PATTERN), ..Default::default() });
+        assert!(validate_plan_view(&v, 1).is_ok());
+        v.layers.rules[0].transparency = Some(91);
+        assert!(validate_plan_view(&v, 1).is_err());
+        v.layers.rules[0].transparency = Some(90);
+        v.layers.rules[0].pattern = "   ".into();
+        assert!(validate_plan_view(&v, 1).is_err(), "a blank pattern is refused");
+        v.layers.rules[0].pattern = "A-0".into();
+        v.layers.rules.push(LayerRule { pattern: "one".into(), ..Default::default() });
+        assert!(validate_plan_view(&v, 1).is_err(), "one rule past the cap is refused");
+        v.layers.rules.truncate(MAX_LAYER_RULES);
+
+        // The snapshot's own cap.
+        v.layers.layers = vec![crate::Layer::new("A"); 4097];
+        assert!(validate_plan_view(&v, 1).is_err());
+        v.layers.layers.truncate(4096);
+        assert!(validate_plan_view(&v, 1).is_ok());
+
+        // Annotation layer and style names.
+        for c in ['<', '>', '/', '\\', '"', ':', ';', '?', '*', '|', ',', '=', '`'] {
+            let bad =
+                PlanView { name: "V".into(), annotation: AnnotationSet { layer: format!("A-{c}"), ..Default::default() }, ..Default::default() };
+            assert!(validate_plan_view(&bad, 1).is_err(), "{c}");
+        }
+        let mut styles =
+            PlanView { name: "V".into(), annotation: AnnotationSet { text_style: "t".repeat(256), ..Default::default() }, ..Default::default() };
+        assert!(validate_plan_view(&styles, 1).is_err());
+        styles.annotation.text_style = "t".repeat(255);
+        styles.annotation.dim_style = "d".repeat(255);
+        assert!(validate_plan_view(&styles, 1).is_ok());
+
+        // The reference display.
+        let mut r =
+            PlanView { name: "V".into(), reference: Some(ReferenceDisplay { level: 1, color: [1, 2, 3], transparency: 91 }), ..Default::default() };
+        assert!(validate_plan_view(&r, 1).is_err(), "reference transparency above 90");
+        r.reference = Some(ReferenceDisplay { level: 0, color: [0, 0, 0], transparency: 90 });
+        assert!(validate_plan_view(&r, 1).is_ok());
+
+        // The zoom.
+        for (w, h) in [(0.0, 1.0), (1.0, 0.0), (-1.0, 1.0), (1e9 + 1.0, 1.0), (1.0, 1e9 + 1.0), (f64::NAN, 1.0), (1.0, f64::INFINITY)] {
+            let z = PlanView { name: "V".into(), zoom: Some(ViewZoom { center: [0.0, 0.0], width: w, height: h }), ..Default::default() };
+            assert!(validate_plan_view(&z, 1).is_err(), "zoom {w} x {h}");
+        }
+        let z = PlanView { name: "V".into(), zoom: Some(ViewZoom { center: [0.0, 0.0], width: 1e9, height: 1e-9 }), ..Default::default() };
+        assert!(validate_plan_view(&z, 1).is_ok());
+    }
+
+    /// The seven templates validate against their own level count, carry their name as their layer
+    /// state's name, save no snapshot layer, and differ from the template set as soon as one field
+    /// of one view changes.
+    #[test]
+    fn template_views_validate_and_are_the_only_template_set() {
+        let views = template_plan_views();
+        let mut seen = HashSet::new();
+        for v in &views {
+            assert!(validate_plan_view(v, views.len()).is_ok(), "{}", v.name);
+            assert!(v.level.is_none() && v.reference.is_none() && v.zoom.is_none(), "{}", v.name);
+            assert!(v.layers.layers.is_empty(), "{}", v.name);
+            assert_eq!(v.layers.name, v.name);
+            assert!(v.annotation.text_style.is_empty() && v.annotation.dim_style.is_empty());
+            assert!(seen.insert(v.name.to_ascii_lowercase()), "repeated template name {}", v.name);
+        }
+        assert!(is_template_plan_views(&views));
+        assert!(is_template_plan_views(&template_plan_views()));
+        for i in 0..views.len() {
+            let mut edited = views.clone();
+            edited[i].labels.area = !edited[i].labels.area;
+            assert!(!is_template_plan_views(&edited), "view {i}");
+            let mut moved = views.clone();
+            moved[i].layers.rules[0].transparency = Some(1);
+            assert!(!is_template_plan_views(&moved), "view {i}");
+        }
+    }
+
+    /// Hostile views are dropped or refused, not clamped: a control-character or blank name, a
+    /// non-finite zoom, a duplicate name in another case (the first kept, its name as stored).
+    #[test]
+    fn repair_plan_views_drops_invalid_views_and_keeps_the_first_name() {
+        let mut model = super::super::ArchModel::default();
+        model.plan_views.clear();
+        model.plan_views.push(PlanView { name: " Alpha ".into(), ..Default::default() });
+        model.plan_views.push(PlanView { name: "ALPHA".into(), ..Default::default() });
+        model.plan_views.push(PlanView {
+            name: "Zoom".into(),
+            zoom: Some(ViewZoom { center: [0.0, 0.0], width: f64::NAN, height: 1.0 }),
+            ..Default::default()
+        });
+        model.plan_views.push(PlanView { name: "\u{7}".into(), ..Default::default() });
+        let notes = repair_plan_views(&mut model);
+        assert_eq!(model.plan_views.len(), 1, "{notes:?}");
+        assert_eq!(model.plan_views[0].name, " Alpha ", "a kept view's name is stored as it was");
+        assert!(notes.iter().any(|n| n.contains("Alpha") && n.contains("duplicate")), "{notes:?}");
+        assert!(notes.iter().any(|n| n.contains("Zoom")), "{notes:?}");
+        assert_eq!(notes.iter().filter(|n| n.contains("invalid name")).count(), 1, "{notes:?}");
+        // Repairing twice changes nothing more.
+        let again = repair_plan_views(&mut model);
+        assert!(again.is_empty(), "{again:?}");
+        assert_eq!(model.plan_views.len(), 1);
+    }
+
+    /// An open tab is stored trimmed and de-duplicated without regard to case; the active view is
+    /// matched on its trimmed spelling too, so a name stored with spaces around it stays active.
+    #[test]
+    fn open_and_active_plan_views_match_ignoring_surrounding_space() {
+        let mut model = super::super::ArchModel::default();
+        model.plan_views.clear();
+        model.plan_views.push(PlanView { name: "Roof Plan".into(), ..Default::default() });
+        model.open_plan_views = vec![" Roof Plan ".into(), "Nope".into(), "ROOF PLAN".into(), "  ".into()];
+        model.active_plan_view = Some(" roof plan ".into());
+        let notes = repair_plan_views(&mut model);
+        assert_eq!(model.open_plan_views, vec!["Roof Plan".into()], "{notes:?}");
+        assert_eq!(model.active_plan_view.as_deref(), Some(" roof plan "), "{notes:?}");
+        assert_eq!(notes.len(), 3, "{notes:?}");
+        // An active view that is not open at all is cleared.
+        model.active_plan_view = Some("Roof Plan ".into());
+        model.open_plan_views.clear();
+        let notes = repair_plan_views(&mut model);
+        assert!(model.active_plan_view.is_none());
+        assert!(notes.iter().any(|n| n.contains("active plan view")), "{notes:?}");
     }
 }
