@@ -632,6 +632,114 @@ fn phase_30_catalogs_blocks_write_only_to_their_own_temporary_folder() {
     }
 }
 
+/// The id part of an arch object's name, as a number: `w0` → 0, `el2` → 2. `None` when the text
+/// after `prefix` does not name one object by that letter.
+fn object_number(prefix: char, text: &str) -> Option<usize> {
+    let id = text.strip_prefix(prefix)?;
+    let digits: String = id.chars().skip_while(|c| !c.is_ascii_digit()).take_while(char::is_ascii_digit).collect();
+    digits.parse::<usize>().ok()
+}
+
+/// Every surface the example paints belongs to an object an earlier step of the example made: a
+/// `wall/w3` with one wall in the file, or an `electrical/el4` before the first outlet, is a step
+/// that could not have worked.
+#[test]
+fn phase_30_example_paints_only_surfaces_its_own_steps_made() {
+    let mut walls = 0usize;
+    let mut devices = 0usize;
+    let mut painted = 0usize;
+    for (command, params) in example_steps() {
+        match command.as_str() {
+            "wall" => walls += 1,
+            "outlet" | "switch" => devices += 1,
+            _ => {}
+        }
+        let Some(target) = params.get("target").and_then(Value::as_str) else { continue };
+        if let Some(rest) = target.strip_prefix("wall/") {
+            let index = object_number('w', rest).unwrap_or(usize::MAX);
+            assert!(index < walls, "`{command}` paints `{target}`, but only {walls} wall(s) exist by then");
+            painted += 1;
+        }
+        if let Some(rest) = target.strip_prefix("electrical/") {
+            let index = object_number('l', rest).unwrap_or(usize::MAX);
+            assert!(index < devices, "`{command}` paints `{target}`, but only {devices} device(s) exist by then");
+            painted += 1;
+        }
+    }
+    assert!(painted >= 1, "the example paints no named surface: it should show the target form");
+}
+
+/// A schedule is a table of what the drawing holds, so the example places every schedule after at
+/// least one object of its kind; a table made before its objects would be empty.
+#[test]
+fn phase_30_example_schedules_the_objects_it_places_first() {
+    let mut doors = 0usize;
+    let mut fixtures = 0usize;
+    let mut devices = 0usize;
+    let mut schedules = 0usize;
+    for (command, params) in example_steps() {
+        match command.as_str() {
+            "door" => doors += 1,
+            "fixture" => fixtures += 1,
+            "outlet" | "switch" => devices += 1,
+            _ => {}
+        }
+        if command != "schedule" {
+            continue;
+        }
+        schedules += 1;
+        let kind = params.get("kind").and_then(Value::as_str).unwrap_or("");
+        let made = match kind {
+            "door" => doors,
+            "fixture" => fixtures,
+            "electrical" => devices,
+            _ => 0,
+        };
+        assert!(made > 0, "the `{kind}` schedule is placed before the drawing holds any {kind}");
+    }
+    assert!(schedules >= 3, "the example should place its three schedules, found {schedules}");
+}
+
+/// Every fixture kind the example places is one the catalogs section lists, so a reader who follows
+/// the section can place what the example places (decision 69).
+#[test]
+fn phase_30_catalogs_section_lists_every_fixture_kind_the_example_places() {
+    let section = guide_section("## The catalogs").join("\n");
+    let mut found = 0;
+    for (command, params) in example_steps() {
+        if command != "fixture" {
+            continue;
+        }
+        found += 1;
+        let Some(kind) = params.get("kind").and_then(Value::as_str) else { continue };
+        assert!(section.contains(kind), "the catalogs section does not list the fixture kind `{kind}`");
+    }
+    assert!(found >= 1, "the example places no fixture");
+}
+
+/// The class words the example paints are class words the section says the painter takes, and each
+/// word names a class the section lists (decision 69).
+#[test]
+fn phase_30_catalogs_section_covers_the_class_words_the_example_paints() {
+    let section = guide_section("## The catalogs").join("\n");
+    let mut words: Vec<String> = Vec::new();
+    for (command, params) in example_steps() {
+        if command != "paint.material" {
+            continue;
+        }
+        let Some(material) = params.get("material").and_then(Value::as_str) else { continue };
+        // Only a class word is judged here: an item id and a `#rrggbb` colour are their own forms.
+        if material.chars().all(|c| c.is_ascii_lowercase() || c == '-') {
+            words.push(material.to_string());
+        }
+    }
+    assert!(!words.is_empty(), "the example paints no class word");
+    for word in &words {
+        assert!(section.contains(word), "the catalogs section does not say the painter takes `{word}`");
+        assert!(section.contains(word), "the class `{word}` is not listed by the section");
+    }
+}
+
 /// `arch.inspect` is a read: run twice over one drawing it answers the same, since materials,
 /// devices and schedules are derived and never stored (decision 14).
 #[test]
