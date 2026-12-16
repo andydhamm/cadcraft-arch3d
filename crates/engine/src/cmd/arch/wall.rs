@@ -3266,4 +3266,104 @@ mod menu_group_tests {
             }
         }
     }
+
+    /// The 18 commands the phase-23 menu shell places, with the path it gives each.
+    fn menu_table() -> Vec<(&'static str, &'static [&'static str])> {
+        vec![
+            ("wall", &["Architecture", "Walls", "Wall"]),
+            ("arch.wall.stretch", &["Architecture", "Walls", "Stretch Wall"]),
+            ("wall.split", &["Architecture", "Walls", "Split Wall"]),
+            ("niche", &["Architecture", "Walls", "Niche"]),
+            ("door", &["Architecture", "Doors and Windows", "Door"]),
+            ("window", &["Architecture", "Doors and Windows", "Window"]),
+            ("garagedoor", &["Architecture", "Doors and Windows", "Garage Door"]),
+            ("opening.edit", &["Architecture", "Doors and Windows", "Edit Opening"]),
+            ("room", &["Architecture", "Rooms and Levels", "Room"]),
+            ("roomdetect", &["Architecture", "Rooms and Levels", "Room Detect"]),
+            ("room.label", &["Architecture", "Rooms and Levels", "Room Label"]),
+            ("room.moldings", &["Architecture", "Rooms and Levels", "Room Moldings"]),
+            ("level", &["Architecture", "Rooms and Levels", "Level"]),
+            ("level.edit", &["Architecture", "Rooms and Levels", "Edit Level"]),
+            ("level.show", &["Architecture", "Rooms and Levels", "Show Level"]),
+            ("moldingline", &["Architecture", "Rooms and Levels", "Molding Line"]),
+            ("moldingline.edit", &["Architecture", "Rooms and Levels", "Edit Molding Line"]),
+            ("moldingline.delete", &["Architecture", "Rooms and Levels", "Delete Molding Line"]),
+        ]
+    }
+
+    /// The three groups the shell inserts.
+    const MENU_GROUPS: [&str; 3] = ["Walls", "Doors and Windows", "Rooms and Levels"];
+
+    /// Inserting a group must not have registered a command twice or dropped one: every id the
+    /// spec names is present in the registry exactly once, and building the registry twice gives
+    /// the same paths (the menu shell is deterministic).
+    #[test]
+    fn menu_group_table_ids_are_registered_exactly_once() {
+        let specs = crate::cmd::command_specs();
+        let again = crate::cmd::command_specs();
+        for (id, want) in menu_table() {
+            let count = specs.iter().filter(|c| c.id == id).count();
+            assert_eq!(count, 1, "`{id}` is registered {count} times");
+            let path = specs.iter().find(|c| c.id == id).map(|c| c.menu);
+            let same = again.iter().find(|c| c.id == id).map(|c| c.menu);
+            assert!(path.is_some() && path == same, "`{id}` must report {want:?} on every build");
+        }
+    }
+
+    /// Every path is three elements under `Architecture`: the group is the second element, one of
+    /// the three named groups, never blank or padded, and never the command element itself. An
+    /// empty or two-part path would put the command outside its menu group.
+    #[test]
+    fn menu_group_paths_are_three_elements_under_architecture() {
+        let specs = crate::cmd::command_specs();
+        for (id, want) in menu_table() {
+            let found = specs.iter().find(|c| c.id == id);
+            assert!(found.is_some(), "`{id}` is not registered");
+            let Some(c) = found else { continue };
+            let menu = c.menu;
+            assert_eq!(menu, &want[..], "menu path of {id}");
+            assert_eq!(menu.len(), 3, "`{id}` must have a group element: {menu:?}");
+            assert_eq!(menu[0], "Architecture", "`{id}`: {menu:?}");
+            assert!(MENU_GROUPS.contains(&menu[1]), "`{id}` group `{}` is not one of {MENU_GROUPS:?}", menu[1]);
+            for (i, element) in menu.iter().enumerate() {
+                assert!(!element.trim().is_empty(), "`{id}` path element {i} is blank: {menu:?}");
+            }
+            assert_ne!(menu[1], menu[2], "`{id}` repeats its group as its command element: {menu:?}");
+        }
+    }
+
+    /// One group per command leaf: no leaf of the 18 commands appears under two different groups,
+    /// so the menu cannot show the same command name twice from two parents.
+    #[test]
+    fn menu_group_leaves_belong_to_one_group_only() {
+        let specs = crate::cmd::command_specs();
+        let mut leaf_group: std::collections::BTreeMap<&'static str, &'static str> = std::collections::BTreeMap::new();
+        for (id, path) in menu_table() {
+            let (group, leaf) = (path[1], path[2]);
+            match leaf_group.insert(leaf, group) {
+                Some(other) => assert_eq!(other, group, "`{leaf}` sits under `{other}` and `{group}`"),
+                None => {}
+            }
+            let registered = specs.iter().find(|c| c.id == id).map(|c| c.menu);
+            let Some(registered) = registered else {
+                assert!(registered.is_some(), "`{id}` is not registered");
+                continue;
+            };
+            assert_eq!(registered[registered.len() - 1], leaf, "`{id}` leaf");
+            assert_eq!(registered[registered.len() - 2], group, "`{id}` group");
+        }
+    }
+
+    /// `wall.rs`'s own spec list carries the insertion: the module registers exactly one command
+    /// and it sits under `Architecture > Walls`.
+    #[test]
+    fn wall_module_registers_its_command_under_the_walls_group() {
+        let specs = super::specs();
+        assert_eq!(specs.len(), 1, "wall.rs registers {:?}", specs.iter().map(|c| c.id).collect::<Vec<_>>());
+        let found = specs.iter().find(|c| c.id == "wall");
+        assert!(found.is_some(), "`wall` is registered by wall.rs");
+        let Some(wall) = found else { return };
+        let want: &[&str] = &["Architecture", "Walls", "Wall"];
+        assert_eq!(wall.menu, want, "menu path of wall");
+    }
 }
