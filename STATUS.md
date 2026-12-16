@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-16 00:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 01:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 47 of 53 segments merged · 2 of 12 acceptance checks**
 
@@ -40,7 +40,7 @@ Updated 2026-12-16 00:45 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 60.4 h so far · expected done Dec 16 05:10–Dec 17 02:42 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 60.6 h so far · expected done Dec 16 05:48–Dec 17 05:07 UTC |
 
 ## Phase 30 segments
 
@@ -78,7 +78,7 @@ Updated 2026-12-16 00:45 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| bonsai-ws5 | bonsai2-27b | agent | 390 |
+| bonsai-ws5 | bonsai2-27b | idle | 391 |
 | claude-sonnet-a | sonnet | idle | 276 |
 | claude-sonnet-b | sonnet | idle | 289 |
 | claude-sonnet-c | sonnet | idle | 190 |
@@ -88,6 +88,6 @@ Updated 2026-12-16 00:45 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 188 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | gate | 218 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1622 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1048 |
+| qwen4-ws1 | qwen4 | gate | 221 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1623 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1049 |
