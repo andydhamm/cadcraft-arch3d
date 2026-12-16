@@ -907,6 +907,73 @@ mod tests {
         assert!((e - point).abs() < point * 0.05, "{e} vs {point}");
     }
 
+    /// A run the shader cannot sum — no segments, coincident ends, a piece count of zero or past its
+    /// cap, or an emitting normal that is not finite — answers a finite illuminance and never divides
+    /// by zero.
+    #[test]
+    fn strip_irradiance_cpu_of_a_degenerate_run_is_finite() {
+        let run = |pieces: u32| StripRun {
+            start: Vec3::new(0.0, 0.0, 2.4),
+            end: Vec3::new(2.0, 0.0, 2.4),
+            normal: Vec3::new(0.0, 0.0, -1.0),
+            cd_per_metre: 500.0 / std::f64::consts::PI,
+            pieces,
+        };
+        let (point, up) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        // No segments at all.
+        assert_eq!(strip_irradiance_cpu(&[], point, up), 0.0);
+        // Both ends coincident: the run has no length, so nothing lands on the floor.
+        let coincident = StripRun { end: run(14).start, ..run(14) };
+        assert_eq!(strip_irradiance_cpu(&[strip_seg(&coincident, 1.0)], point, up), 0.0);
+        // A piece count of zero is one piece of the whole run (the shader clamps it), not a divide.
+        assert_eq!(strip_irradiance_cpu(&[strip_seg(&run(0), 1.0)], point, up), strip_irradiance_cpu(&[strip_seg(&run(1), 1.0)], point, up));
+        // A piece count past the shader's cap is clamped and stays finite.
+        let lux = strip_irradiance_cpu(&[strip_seg(&run(u32::MAX), 1.0)], point, up);
+        assert!(lux.is_finite() && lux >= 0.0, "{lux}");
+        // A normal that is not finite has no emitting side, so the light never reaches the floor.
+        let tilted = StripRun { normal: Vec3::new(f64::NAN, 0.0, -1.0), ..run(14) };
+        assert_eq!(strip_irradiance_cpu(&[strip_seg(&tilted, 1.0)], point, up), 0.0);
+        // A real run lights the floor, and half the scale halves the illuminance.
+        let full = strip_irradiance_cpu(&[strip_seg(&run(14), 1.0)], point, up);
+        let half = strip_irradiance_cpu(&[strip_seg(&run(14), 0.5)], point, up);
+        assert!(full > 0.0 && (half - full * 0.5).abs() < full * 1e-6, "{full} vs {half}");
+    }
+
+    /// A strip's marker names its own segments in `strip_segs` (starting where the previous strip's
+    /// end is) and asks for no shadow, so the shader never reads past what was packed.
+    #[test]
+    fn strip_markers_name_their_own_segments_and_ask_for_no_shadow() {
+        let eye = [0.0, 0.0, 1.0];
+        let first = strip([0.0, 0.0], [3.0, 0.0], 2.4, 500.0);
+        let second = strip([0.0, 4.0], [3.0, 4.0], 2.4, 500.0);
+        let lights = vec![first, second];
+        let drawn = select_drawn(&lights, eye);
+        assert_eq!(drawn, vec![0, 1], "two strips are two drawn lights");
+        let slots = select_shadowed(&lights, eye, 8);
+        assert!(slots.is_empty(), "no slot is offered to a strip: {slots:?}");
+        let buf = pack_lights(&lights, &drawn, &slots);
+        assert_eq!(read_u32(&buf, 0), 2, "{:?}", read_u32(&buf, 0));
+        let mut next = 0usize;
+        for (k, &i) in drawn.iter().enumerate() {
+            let base = 16 + 64 * k;
+            assert_eq!(read_f32(&buf, base + 28), STRIP_MARKER, "light {i} is a strip marker");
+            assert_eq!(read_f32(&buf, base + 48), -1.0, "a strip is never shadowed in the raster");
+            let (start, count) = (read_f32(&buf, base + 56), read_f32(&buf, base + 60));
+            assert!(start.is_finite() && count.is_finite(), "light {i}: {start}, {count}");
+            assert_eq!(count as usize, strip_seg_count(&lights[i]), "light {i} names its own segments");
+            assert_eq!(start as usize, next, "light {i} starts where the last strip ended");
+            assert!(start as usize + count as usize <= MAX_STRIP_SEGS, "light {i} names segments past the cap");
+            next += count as usize;
+        }
+        assert!(next <= MAX_STRIP_SEGS);
+        // Every word of the block stays inside the WebGL2 uniform limit and is finite.
+        assert!(buf.len() as u64 <= 16_384, "the WebGL2 uniform block limit");
+        for at in (0..buf.len()).step_by(4) {
+            let w = read_f32(&buf, at);
+            assert!(w.is_finite() || at < 16, "word at {at} is not finite");
+        }
+    }
+
     #[test]
     fn empty_input_returns_empty() {
         let eye = [0.0, 0.0, 0.0];

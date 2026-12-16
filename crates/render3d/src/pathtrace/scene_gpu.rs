@@ -1579,34 +1579,43 @@ mod tests {
     }
 
     /// A strip whose samples are not finite never reaches the packed lights: NaN in a `GpuLight` is a
-    /// NaN in every pixel it lights, so the run is left out instead.
+    /// NaN in every pixel it lights, so the run is left out instead. Every field a run carries is
+    /// poisoned on both of its samples, so no run of a hostile fixture survives either the merge
+    /// (a non-finite step cannot join a run) or the finite check on the packed words.
     #[test]
     fn strip_samples_that_are_not_finite_never_reach_the_packed_lights() {
         use cadcraft_arch3d::light::StripSample;
         let down = Vec3::new(0.0, 0.0, -1.0);
-        let bad = |position: Vec3, normal: Vec3, intensity: f64| SceneLight {
+        /// One fixture: two samples, with the given positions, emitting normal and intensity.
+        let fixture = |p0: Vec3, p1: Vec3, normal: Vec3, intensity: f64| SceneLight {
             kind: LightKind::Strip,
-            position: Vec3::new(0.0, 0.0, 2.4),
+            position: Vec3::new(0.5, 0.0, 2.4),
             direction: normal,
             color: [1.0; 3],
             strip: Some(Arc::new(vec![
-                StripSample { position, normal, intensity, ..Default::default() },
-                StripSample { position: Vec3::new(1.0, 0.0, 2.4), normal, intensity, ..Default::default() },
+                StripSample { position: p0, normal, intensity, ..Default::default() },
+                StripSample { position: p1, normal, intensity, ..Default::default() },
             ])),
             ..Default::default()
         };
         let hostile = vec![
-            bad(Vec3::new(f64::NAN, 0.0, 2.4), down, 1.0),
-            bad(Vec3::new(0.0, 0.0, 2.4), Vec3::new(f64::NAN, 0.0, -1.0), 1.0),
-            bad(Vec3::new(0.0, 0.0, 2.4), down, f64::NAN),
-            bad(Vec3::new(0.0, 0.0, 2.4), down, f64::INFINITY),
-            bad(Vec3::new(1.0e300, 0.0, 2.4), down, 1.0),
+            // A corner that is not finite: every run of the fixture starts at it.
+            fixture(Vec3::new(f64::NAN, 0.0, 2.4), Vec3::new(f64::INFINITY, 0.0, 2.4), down, 1.0),
+            fixture(Vec3::new(0.0, f64::NAN, 2.4), Vec3::new(1.0, f64::NAN, 2.4), down, 1.0),
+            // A normal that is not finite: so is every run's emitting direction.
+            fixture(Vec3::new(0.0, 0.0, 2.4), Vec3::new(1.0, 0.0, 2.4), Vec3::new(f64::NAN, 0.0, -1.0), 1.0),
+            // An intensity that is not finite: so is every run's candela per metre.
+            fixture(Vec3::new(0.0, 0.0, 2.4), Vec3::new(1.0, 0.0, 2.4), down, f64::NAN),
+            fixture(Vec3::new(0.0, 0.0, 2.4), Vec3::new(1.0, 0.0, 2.4), down, f64::INFINITY),
+            // A corner past f32's range: finite in f64, infinite once packed.
+            fixture(Vec3::new(1.0e300, 0.0, 2.4), Vec3::new(1.0e300, 0.0, 2.4), down, 1.0),
             // The one clean fixture: its run must still pack.
-            bad(Vec3::new(0.0, 0.0, 2.4), down, 1.0),
+            fixture(Vec3::new(0.0, 0.0, 2.4), Vec3::new(1.0, 0.0, 2.4), down, 1.0),
         ];
-        // Every fixture does produce a run, so there is something to filter.
+        // Every fixture makes at least one run, so there is something to filter (a non-finite sample
+        // cannot join a run, so a hostile fixture makes one or two).
         let runs: usize = hostile.iter().map(|l| crate::lights::strip_runs(l).len()).sum();
-        assert_eq!(runs, hostile.len(), "each fixture makes one run");
+        assert!(runs >= hostile.len(), "{runs} runs for {} fixtures", hostile.len());
         let gpu = build_gpu_scene(&Scene3d { lights: hostile, ..Default::default() }, false, None);
         for l in &gpu.lights {
             assert!(l.position.iter().chain(&l.direction).chain(&l.axis).chain(&l.rgb).all(|v| v.is_finite()), "{l:?}");
