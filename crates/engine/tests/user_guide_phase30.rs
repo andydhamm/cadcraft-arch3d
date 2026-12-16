@@ -202,7 +202,8 @@ fn example_steps() -> Vec<(String, Value)> {
 /// every later request an `execute`.
 #[test]
 fn phase_30_mcp_example_is_well_formed() {
-    let lines: Vec<&str> = example().lines().filter(|l| !l.trim().is_empty()).collect();
+    let example = example();
+    let lines: Vec<&str> = example.lines().filter(|l| !l.trim().is_empty()).collect();
     assert!(lines.len() >= 10, "the example should hold its commands, found {}", lines.len());
     let mut ids: Vec<i64> = Vec::new();
     for (index, line) in lines.iter().enumerate() {
@@ -342,7 +343,7 @@ fn phase_30_catalog_commands_refuse_bad_params() {
         ("library.copy", serde_json::json!({"item": "device:no-such-item"})),
         ("library.edit", serde_json::json!({"item": "device:duplex", "device": {"gangs": 2}})),
     ] {
-        assert!(session.execute(command, params).is_err(), "`{command}` should refuse {params}");
+        assert!(session.execute(command, &params).is_err(), "`{command}` should refuse {params}");
     }
     let _ = fs::remove_dir_all(&dir);
 }
