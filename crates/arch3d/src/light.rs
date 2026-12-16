@@ -692,7 +692,8 @@ mod tests {
     }
 
     /// The same call twice gives the same number, a surface edge-on to the sun gets exactly nothing,
-    /// and a lux of 0 gets nothing however the surface faces.
+    /// a sun on the surface's own normal above the horizon gets exactly the lux, a sun exactly on
+    /// the horizon is no sun at all, and a lux of 0 gets nothing however the surface faces.
     #[test]
     fn sun_illuminance_is_deterministic_and_exact_at_grazing_and_zero_lux() {
         let scene = open_scene();
@@ -701,8 +702,14 @@ mod tests {
         let overhead = Vec3::new(0.0, 0.0, 1.0);
         assert_eq!(sun_illuminance(&scene, open, north, overhead, 100_000.0, false), 0.0);
         assert_eq!(sun_illuminance(&scene, open, north, overhead, 100_000.0, false), 0.0, "the same call gives the same answer");
-        assert_eq!(sun_illuminance(&scene, open, north, north, 100_000.0, false), 100_000.0);
-        assert_eq!(sun_illuminance(&scene, open, north, north, 0.0, false), 0.0);
+        // A sun above the horizon along the surface's own normal is the whole lux, exactly and twice.
+        assert_eq!(sun_illuminance(&scene, open, overhead, overhead, 100_000.0, false), 100_000.0);
+        assert_eq!(sun_illuminance(&scene, open, overhead, overhead, 100_000.0, false), 100_000.0, "the same call gives the same answer");
+        // A sun exactly on the horizon is no sun: nothing at all, whichever way the surface faces.
+        assert_eq!(sun_illuminance(&scene, open, north, north, 100_000.0, false), 0.0);
+        assert_eq!(sun_illuminance(&scene, open, overhead, north, 100_000.0, false), 0.0);
+        // A lux of 0 gets nothing however the surface faces.
+        assert_eq!(sun_illuminance(&scene, open, overhead, overhead, 0.0, false), 0.0);
     }
 
     /// On open ground the answer is `lux × max(0, n·s)`: never more than the lux, exactly the
