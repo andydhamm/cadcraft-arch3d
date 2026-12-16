@@ -793,7 +793,12 @@ mod tests {
         for part in [&yes, &no] {
             assert_eq!(part.material, "wall");
             assert_eq!(part.object, ArchId(3));
-            assert_eq!(part.level_elevation, mesh.level_elevation);
+            // `Mesh::new` leaves `level_elevation` NaN, and NaN is not equal to itself: compare the
+            // two as they are, so the field is checked whether it is set or not.
+            match (part.level_elevation, mesh.level_elevation) {
+                (a, b) if a.is_nan() && b.is_nan() => {}
+                (a, b) => assert_eq!(a, b, "level_elevation travels with the mesh"),
+            }
         }
 
         // An empty flag list takes nothing; a short one is capped by the mesh, never past it.
