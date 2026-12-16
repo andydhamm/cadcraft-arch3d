@@ -709,8 +709,8 @@ pub use native::*;
 mod native {
     use super::{
         Category, Installed, ItemKind, ItemRecord, LocalOptions, MAX_CATALOG_BYTES, MAX_INSTALLED, MAX_ITEM_FILE_BYTES, MAX_LOCAL_DEPTH,
-        MAX_LOCAL_FILES, MAX_SHORT, MAX_USER_FILES, Placement, Skipped, Value, catalog_data, catalog_entries, content_key, default_folder,
-        entry_label, entry_record, entry_record_with_defaults, extension, sanitised_name, user_record,
+        MAX_LOCAL_FILES, MAX_SHORT, MAX_USER_FILES, Placement, Skipped, Value, catalog_data, content_key, default_folder, entry_label,
+        entry_record_with_defaults, extension, sanitised_name, user_record,
     };
     use crate::capped_read::read_capped;
     use crate::library::LibraryIo;
@@ -750,7 +750,8 @@ mod native {
 
     /// The items of every catalog installed in `<user dir>/installed/`, by folder name. Entries
     /// whose file is missing are dropped. The .glb files were read when they were installed, so
-    /// they are not read again here.
+    /// they are not read again here. The catalog.json's top-level licence and source fill the
+    /// entries that have none of their own.
     pub fn installed_items(user_dir: &Path) -> Vec<ItemRecord> {
         let root = user_dir.join("installed");
         let Ok(names) = listing(&root) else { return Vec::new() };
@@ -758,16 +759,15 @@ mod native {
         for (name, _, _) in names.into_iter().filter(|(n, d, _)| *d && !n.is_empty() && !n.starts_with('.')).take(MAX_INSTALLED) {
             let dir = root.join(&name);
             let catalog = format!("installed:{name}");
-            let entries = match read_capped(&dir.join("catalog.json"), MAX_CATALOG_BYTES).map_err(|e| e.to_string()).and_then(|b| catalog_entries(&b))
-            {
-                Ok(e) => e,
+            let info = match read_capped(&dir.join("catalog.json"), MAX_CATALOG_BYTES).map_err(|e| e.to_string()).and_then(|b| catalog_data(&b)) {
+                Ok(d) => d,
                 Err(e) => {
                     log::warn!("library: {catalog}: {e}");
                     continue;
                 }
             };
-            for (i, v) in entries.iter().enumerate() {
-                match entry_record(v, &catalog) {
+            for (i, v) in info.items.iter().enumerate() {
+                match entry_record_with_defaults(v, &catalog, info.licence.as_deref(), info.source.as_deref()) {
                     Ok(r) if r.file.as_deref().is_some_and(|f| regular_file(&join_relative(&dir, f))) => out.push(r),
                     Ok(_) => log::warn!("library: {catalog} {}: the file is missing", entry_label(v, i)),
                     Err(e) => log::warn!("library: {catalog} {}: {e}", entry_label(v, i)),
@@ -1553,6 +1553,24 @@ mod tests {
         let item = entry_record_with_defaults(&rec, "installed:pkg", Some("CC0-1.0"), Some("https://example.org/pkg")).unwrap();
         assert_eq!(item.licence, "MIT");
         assert_eq!(item.source, "custom");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn installed_items_apply_top_level_defaults() {
+        let dir = crate::temp_dir::TempDir::new("library-installed-defaults");
+        let installed = dir.join("installed").join("x");
+        std::fs::create_dir_all(&installed).unwrap();
+        let catalog = json!({"version": 1, "licence": "CC-BY-4.0", "source": "https://example.org/pack", "items": [
+            {"id": "x:one", "name": "One", "category": "Furniture", "symbolType": "table", "placement": "floor", "file": "one.glb"}
+        ]});
+        std::fs::write(installed.join("catalog.json"), catalog.to_string()).unwrap();
+        std::fs::write(installed.join("one.glb"), crate::library::testing::glb([1.0, 1.0, 0.5])).unwrap();
+        let items = installed_items(&dir.join(""));
+        assert_eq!(ids(&items, "x:"), ["x:one"]);
+        assert_eq!(items[0].licence, "CC-BY-4.0");
+        assert_eq!(items[0].source, "https://example.org/pack");
+        assert!(items[0].redistributable);
     }
 
     #[test]
