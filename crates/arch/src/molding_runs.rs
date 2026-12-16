@@ -1318,6 +1318,52 @@ mod tests {
     }
 
     #[test]
+    fn wall_z_span_refuses_missing_levels_and_non_finite_numbers() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Level 1".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        let plain = Wall { start: Vec2::ZERO, end: Vec2::new(4.0, 0.0), thickness: 0.1, height: 2.4, ..Wall::default() };
+        assert_eq!(wall_z_span(&model, &plain), Some((0.0, 2.4)));
+
+        // `to_ceiling` on a level that does not exist spans nothing.
+        let phantom = Wall { to_ceiling: true, base_level: 7, ..plain };
+        assert_eq!(wall_z_span(&model, &phantom), None);
+        // A spanning wall whose top level is missing falls back to its own height.
+        let spanning = Wall { top_level: Some(7), height: 2.0, ..plain };
+        assert_eq!(wall_z_span(&model, &spanning), Some((0.0, 2.0)));
+        // A zero-height wall spans nothing, and hostile numbers give None rather than a span.
+        assert_eq!(wall_z_span(&model, &Wall { height: 0.0, ..plain }), None);
+        assert_eq!(wall_z_span(&model, &Wall { height: f64::NAN, ..plain }), None);
+        let mut far = model.clone();
+        far.levels[0].elevation = f64::INFINITY;
+        assert_eq!(wall_z_span(&far, &plain), None);
+    }
+
+    #[test]
+    fn a_non_finite_band_or_split_height_carries_no_molding() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Level 1".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        let w = Wall { start: Vec2::ZERO, end: Vec2::new(4.0, 0.0), thickness: 0.1, height: 2.4, ..Wall::default() };
+
+        // A hostile band carries nothing whatever the wall says.
+        assert!(!face_carries(&model, &w, (f64::NAN, 1.0)));
+        assert!(!face_carries(&model, &w, (0.0, f64::INFINITY)));
+
+        // With no usable split height neither part can be proved solid, so nothing runs.
+        let split = Wall {
+            split: Some(cadcraft_doc::arch::WallSplit { height: f64::NAN, upper: "Glass".into(), upper_thickness: 0.01, ..Default::default() }),
+            ..w
+        };
+        assert!(!face_carries(&model, &split, (0.0, 0.1)));
+        assert!(!face_carries(&model, &split, (1.0, 1.1)));
+        assert!(!face_carries(&model, &split, (0.0, 2.4)));
+
+        // A glass wall carries nothing with or without a split.
+        let glass = Wall { wall_type: "Glass".into(), ..w };
+        assert!(!face_carries(&model, &glass, (0.0, 0.1)));
+        assert!(!face_carries(&model, &glass, (1.0, 1.1)));
+    }
+
+    #[test]
     fn chain_joins_segments_and_closes_loops() {
         let segments = vec![
             (Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)),

@@ -591,6 +591,35 @@ mod tests {
     }
 
     #[test]
+    fn poché_gap_and_symbol_agree_for_a_frameless_shower_door() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.01);
+        let idx = opening_on(&mut m, h, 5.0, 0.7, OpeningKind::Door, "shower");
+        // The shower command writes the exact cut back into the rough size.
+        m.openings[idx].rough_width = 0.7;
+        m.openings[idx].rough_height = 1.9;
+
+        let gaps = poché_gaps(&m, h);
+        assert_eq!(gaps.len(), 1, "{gaps:?}");
+        assert!((gaps[0].0 - 4.65).abs() < 1e-9 && (gaps[0].1 - 5.35).abs() < 1e-9, "gap {:?} is not the exact cut", gaps[0]);
+
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        assert_eq!(s.polylines.len(), 3, "leaf and two arcs, no jambs: {:?}", s.polylines);
+        let leaf = &s.polylines[0];
+        assert!((leaf[1].x - leaf[0].x - 0.7).abs() < 1e-9, "the leaf line spans the width: {leaf:?}");
+        for arc in s.polylines.iter().skip(1) {
+            for p in arc {
+                assert!((p.dist(leaf[0]) - 0.7).abs() < 1e-6, "arc radius {} is not the width", p.dist(leaf[0]));
+            }
+        }
+
+        // A niche beside it leaves no through gap, whatever its rough size.
+        let n = opening_on(&mut m, h, 2.0, 0.6, OpeningKind::Niche, "niche");
+        assert!(opening_symbol(&m, &m.openings[n]).is_none());
+        assert_eq!(poché_gaps(&m, h).len(), 1, "a niche is not a through gap");
+    }
+
+    #[test]
     fn shower_symbol_has_two_swing_arcs() {
         let mut m = ArchModel::default();
         let h = test_wall(&mut m, Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.01);
