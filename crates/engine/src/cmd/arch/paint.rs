@@ -126,7 +126,13 @@ fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
                     by_class.ok_or_else(|| bad(CMD, format!("no library item `{}`", clip(&id))))?
                 }
             };
-            match rec.kind {
+            // A user copy of a material or finish is a group whose `of` names the real kind.
+            let kind = match (rec.kind, rec.of.as_deref()) {
+                (ItemKind::Group, Some("material")) => ItemKind::Material,
+                (ItemKind::Group, Some("finish")) => ItemKind::Finish,
+                (k, _) => k,
+            };
+            match kind {
                 ItemKind::Finish => {
                     let f = id
                         .strip_prefix("finish:")

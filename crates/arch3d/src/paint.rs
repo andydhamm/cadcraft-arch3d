@@ -734,4 +734,63 @@ mod tests {
         let def2 = ref_def(&model, &MaterialRef::Item("plain".to_string()));
         assert_eq!(def2.normal_texture, None);
     }
+
+    #[test]
+    fn spec_transparency_clamps_to_zero_and_one() {
+        let mut model = ArchModel::default();
+        let spec_high = MaterialSpec { transparency: 1.5, ..Default::default() };
+        let spec_low = MaterialSpec { transparency: -0.5, ..Default::default() };
+        model.materials.insert("high".to_string(), spec_high);
+        model.materials.insert("low".to_string(), spec_low);
+        let def_high = ref_def(&model, &MaterialRef::Item("high".to_string()));
+        let def_low = ref_def(&model, &MaterialRef::Item("low".to_string()));
+        assert_eq!(def_high.base_color[3], 0.0);
+        assert_eq!(def_low.base_color[3], 1.0);
+    }
+
+    #[test]
+    fn spec_invalid_pattern_falls_through_to_colour() {
+        let mut model = ArchModel::default();
+        let pattern = TilePattern { tile: [0.0, 0.3], colours: vec![[200, 30, 30], [30, 30, 200]], ..Default::default() };
+        let spec = MaterialSpec { pattern: Some(pattern), colour: [100, 150, 200], ..Default::default() };
+        model.materials.insert("bad".to_string(), spec);
+        let def = ref_def(&model, &MaterialRef::Item("bad".to_string()));
+        assert!(def.texture.is_none());
+        let l = srgb_to_linear([100, 150, 200]);
+        assert_eq!(def.base_color[..3], l);
+    }
+
+    #[test]
+    fn spec_invalid_texture_image_falls_through_to_colour() {
+        let mut model = ArchModel::default();
+        let mut img = ImageRgba::default();
+        img.width = 0;
+        img.height = 0;
+        model.images.insert("bad".to_string(), img);
+        let spec = MaterialSpec { texture: Some("bad".to_string()), colour: [50, 60, 70], ..Default::default() };
+        model.materials.insert("tex".to_string(), spec);
+        let def = ref_def(&model, &MaterialRef::Item("tex".to_string()));
+        assert!(def.texture.is_none());
+        let l = srgb_to_linear([50, 60, 70]);
+        assert_eq!(def.base_color[..3], l);
+    }
+
+    #[test]
+    fn spec_pattern_wins_over_texture() {
+        let mut model = ArchModel::default();
+        let pattern = TilePattern { tile: [0.3, 0.3], colours: vec![[200, 30, 30], [30, 30, 200]], ..Default::default() };
+        let key = format!("pattern:{}", pattern_key(&pattern));
+        let spec = MaterialSpec { pattern: Some(pattern), texture: Some("oak".to_string()), ..Default::default() };
+        model.materials.insert("both".to_string(), spec);
+        let def = ref_def(&model, &MaterialRef::Item("both".to_string()));
+        assert_eq!(def.texture.as_deref(), Some(key.as_str()));
+    }
+
+    #[test]
+    fn pattern_key_single_colour_is_stable() {
+        let p = TilePattern { colours: vec![[200, 30, 30]], ..Default::default() };
+        let (a, b) = (pattern_key(&p), pattern_key(&p));
+        assert_eq!(a, b);
+        assert!(!a.is_empty());
+    }
 }

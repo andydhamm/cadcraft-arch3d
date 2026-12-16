@@ -177,3 +177,76 @@ pub fn preview(_lib: &mut Library, item: &ItemRecord) -> Result<Option<Preview>,
     }
     Ok(None)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_item(id: &str) -> ItemRecord {
+        ItemRecord { id: id.to_string(), ..Default::default() }
+    }
+
+    #[test]
+    fn unknown_cabinet_kind_returns_none() {
+        let item = test_item("cabinet:unknown");
+        let result = preview(&mut Library::default(), &item);
+        assert!(result.is_ok(), "unknown cabinet kind should not error");
+        assert!(result.unwrap().is_none(), "unknown cabinet kind should return None");
+    }
+
+    #[test]
+    fn empty_id_returns_none() {
+        let item = test_item("");
+        let result = preview(&mut Library::default(), &item);
+        assert!(result.is_ok(), "empty id should not error");
+        assert!(result.unwrap().is_none(), "empty id should return None");
+    }
+
+    #[test]
+    fn non_casework_item_returns_none() {
+        let item = test_item("other:thing");
+        let result = preview(&mut Library::default(), &item);
+        assert!(result.is_ok(), "non-casework item should not error");
+        assert!(result.unwrap().is_none(), "non-casework item should return None");
+    }
+
+    #[test]
+    fn base_cabinet_has_preview() {
+        let item = test_item("cabinet:base");
+        let result = preview(&mut Library::default(), &item);
+        assert!(result.is_ok(), "base cabinet should not error");
+        assert!(result.unwrap().is_some(), "base cabinet should have a preview");
+    }
+
+    #[test]
+    fn unknown_fixture_kind_returns_none() {
+        let item = test_item("fixture:unknown");
+        let result = preview(&mut Library::default(), &item);
+        assert!(result.is_ok(), "unknown fixture kind should not error");
+        assert!(result.unwrap().is_none(), "unknown fixture kind should return None");
+    }
+
+    #[test]
+    fn unknown_front_style_returns_none() {
+        let item = test_item("frontstyle:door-unknown");
+        let result = preview(&mut Library::default(), &item);
+        assert!(result.is_ok(), "unknown front style should not error");
+        assert!(result.unwrap().is_none(), "unknown front style should return None");
+    }
+
+    #[test]
+    fn front_style_door_slab_has_preview() {
+        let item = test_item("frontstyle:door-slab");
+        let result = preview(&mut Library::default(), &item);
+        assert!(result.is_ok(), "door slab style should not error");
+        assert!(result.unwrap().is_some(), "door slab style should have a preview");
+    }
+
+    #[test]
+    fn appliance_has_preview() {
+        let item = test_item("appliance:refrigerator");
+        let result = preview(&mut Library::default(), &item);
+        assert!(result.is_ok(), "appliance should not error");
+        assert!(result.unwrap().is_some(), "appliance should have a preview");
+    }
+}

@@ -238,6 +238,46 @@ mod tests {
     }
 
     #[test]
+    fn fixture_with_nan_position_is_skipped_in_proxies() {
+        let mut d = Drawing::default();
+        let mut f = fixture_defaults(FixtureKind::Sink);
+        f.position = Vec2::new(f64::NAN, 0.0);
+        d.arch.push_fixture(f);
+        let p = proxy_casework_entities(&d.arch);
+        assert!(p.is_empty(), "fixture with NaN position should produce no proxy");
+    }
+
+    #[test]
+    fn fixture_with_nan_width_is_skipped_in_proxies() {
+        let mut d = Drawing::default();
+        let mut f = fixture_defaults(FixtureKind::Sink);
+        f.width = f64::NAN;
+        d.arch.push_fixture(f);
+        let p = proxy_casework_entities(&d.arch);
+        assert!(p.is_empty(), "fixture with NaN width should produce no proxy");
+    }
+
+    #[test]
+    fn fixture_with_huge_coordinates_is_written() {
+        let mut d = Drawing::default();
+        let mut f = fixture_defaults(FixtureKind::Sink);
+        f.position = Vec2::new(1e12, 1e12);
+        d.arch.push_fixture(f);
+        let p = proxy_casework_entities(&d.arch);
+        assert!(!p.is_empty(), "fixture at huge coordinates should produce a proxy");
+    }
+
+    #[test]
+    fn zero_width_fixture_produces_proxy() {
+        let mut d = Drawing::default();
+        let mut f = fixture_defaults(FixtureKind::Sink);
+        f.width = 0.0;
+        d.arch.push_fixture(f);
+        let p = proxy_casework_entities(&d.arch);
+        assert!(!p.is_empty(), "zero-width fixture should produce a proxy");
+    }
+
+    #[test]
     fn dxf_proxy_countertop_with_arc_edge() {
         use cadcraft_doc::arch::{CounterEdge, Countertop};
         let mut d = Drawing::default();

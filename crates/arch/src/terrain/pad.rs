@@ -29,6 +29,14 @@ pub struct PadRegion {
     pub margin: f64,
 }
 
+impl PadRegion {
+    /// A region over `ring`, grading the ground to `elevation` with a flat apron of `margin`
+    /// metres beyond the ring (0 for a straight cut).
+    pub fn new(kind: PadKind, ring: Vec<Vec2>, elevation: f64, margin: f64) -> Self {
+        Self { kind, ring, elevation, margin }
+    }
+}
+
 /// The one height of a terrain with no slope: its default elevation when every elevation point and
 /// every elevation line is at that height too and no modifier shapes it; `None` for any other site.
 fn flat_ground(terrain: &Terrain) -> Option<f64> {
@@ -956,5 +964,158 @@ mod tests {
         // The apron should be 12 + 1.2 = 13.2m wide
         let (min_x, max_x) = apron.ring.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.x), hi.max(p.x)));
         assert!((max_x - min_x - 13.2).abs() < 1e-9, "apron width {}", max_x - min_x);
+    }
+
+    /// A non-finite floor structure cannot be subtracted, so the pad falls back to the level's own
+    /// elevation instead of poisoning the region (and, through the mesh, the site's contours).
+    #[test]
+    fn a_first_floor_with_a_non_finite_structure_is_cut_at_its_own_elevation() {
+        let mut model = make_house_model();
+        model.levels[1].structure = f64::NAN;
+        let regions = pad_regions(&model);
+        assert_eq!(regions.len(), 2, "{regions:?}");
+        assert_eq!((regions[0].kind, regions[0].elevation, regions[0].margin), (PadKind::Cut, 0.0, 0.0));
+        // Inside the footprint the ground is cut down to the level's own elevation; outside it is
+        // untouched, with no margin and no slope.
+        // The cut on its own: the basement under the same footprint is judged by its own test.
+        assert!((grade(&regions[..1], 20.0, 15.0, 0.4) - 0.0).abs() < 1e-9, "inside");
+        assert!((grade(&regions, 20.0, 1.0, 0.4) - 0.4).abs() < 1e-9, "outside");
+    }
+
+    /// One non-finite ground elevation means the site is not flat ground, so the first floor keeps
+    /// its raised pad with its margin rather than the straight cut.
+    #[test]
+    fn non_finite_ground_points_are_not_flat_ground() {
+        let mut model = make_house_model();
+        model.terrain.as_mut().unwrap().points = vec![cadcraft_geom::Vec3::new(0.0, 0.0, f64::NAN)];
+        let regions = pad_regions(&model);
+        assert_eq!(regions[0].kind, PadKind::Pad, "{regions:?}");
+        assert!((regions[0].elevation + 0.3).abs() < 1e-9, "{}", regions[0].elevation);
+        assert_eq!(regions[0].margin, Terrain::default().pad_margin);
+    }
+
+    /// An empty ring is skipped and a two-point ring has no inside, only a distance: the 1:2 slope
+    /// still runs from it, and nothing panics on a saved drawing that holds either.
+    #[test]
+    fn apply_pads_survives_empty_and_degenerate_rings() {
+        let empty = PadRegion { kind: PadKind::Pad, ring: Vec::new(), elevation: -0.3, margin: 0.3 };
+        let z = apply_pads(&[empty], Vec2::new(20.0, 15.0), Vec2::new(20.0, 15.0), 0.5);
+        assert!((z - 0.5).abs() < 1e-9, "an empty ring changes nothing, got {z}");
+
+        let line = PadRegion { kind: PadKind::Pad, ring: vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0)], elevation: -0.3, margin: 0.0 };
+        // 0.5 m from the segment: z = min(0.4, -0.3 + 0.5 * 0.5).
+        let z = apply_pads(&[line], Vec2::new(1.0, 0.5), Vec2::new(1.0, 0.5), 0.4);
+        assert!((z + 0.05).abs() < 1e-9, "degenerate ring slope, got {z}");
+    }
+
+    /// A straight cut leaves the ground exactly where it was: no margin, no slope, at any distance
+    /// from the footprint, however close (the pad's 1:2 grading must not leak into a cut).
+    #[test]
+    fn a_cut_leaves_the_ground_around_the_house_flat() {
+        let model = make_house_model();
+        let regions = pad_regions(&model);
+        assert_eq!((regions[0].kind, regions[0].elevation, regions[0].margin), (PadKind::Cut, -0.3, 0.0));
+        let ring = regions[0].ring.clone();
+        let (min_x, min_y) = ring.iter().fold((f64::MAX, f64::MAX), |(x, y), p| (x.min(p.x), y.min(p.y)));
+        // Above the cut inside, the ground is pulled down to it.
+        assert!((grade(&regions[..1], 20.0, 15.0, 0.9) + 0.3).abs() < 1e-9, "inside");
+        // Outside, at every distance, the ground keeps its own height.
+        for d in [1e-3, 0.05, 0.3, 1.5, 40.0] {
+            assert!((grade(&regions, min_x - d, 15.0, 0.9) - 0.9).abs() < 1e-9, "{d} m west");
+            assert!((grade(&regions, 20.0, min_y - d, 0.9) - 0.9).abs() < 1e-9, "{d} m south");
+        }
+    }
+
+    /// A first floor whose underside is above the flat ground is not at grade, so it keeps a raised
+    /// pad with its margin, and the ground grades back to itself at 1:2 beyond it.
+    #[test]
+    fn a_floor_above_grade_keeps_its_raised_pad_and_margin() {
+        let mut model = make_house_model();
+        model.terrain.as_mut().unwrap().default_elevation = -1.0;
+        let regions = pad_regions(&model);
+        assert_eq!(regions[0].kind, PadKind::Pad, "{regions:?}");
+        assert!((regions[0].elevation + 0.3).abs() < 1e-9, "{}", regions[0].elevation);
+        assert!((regions[0].margin - Terrain::default().pad_margin).abs() < 1e-9, "{}", regions[0].margin);
+        let (min_x, _min_y) = regions[0].ring.iter().fold((f64::MAX, f64::MAX), |(x, y), p| (x.min(p.x), y.min(p.y)));
+        let outside = min_x - regions[0].margin - 0.5;
+        // 0.5 m past the margin: s = 0.5, so -0.3 + 0.5 * 0.5 = -0.05.
+        let z = grade(&regions, outside, 15.0, 0.0);
+        assert!((z + 0.05).abs() < 1e-9, "{z}");
+    }
+
+    /// A non-finite margin falls back to zero: the pad is flat on its own ring and the slope runs
+    /// from there, instead of poisoning the point's elevation.
+    #[test]
+    fn apply_pads_survives_a_non_finite_margin() {
+        let region = PadRegion {
+            kind: PadKind::Pad,
+            ring: vec![Vec2::new(14.9, 11.0), Vec2::new(25.1, 11.0), Vec2::new(25.1, 19.0), Vec2::new(14.9, 19.0)],
+            elevation: -0.3,
+            margin: f64::NAN,
+        };
+        // 0.5 m from the ring with a margin of 0: s = 0.5, so -0.3 + 0.5 * 0.5 = -0.05.
+        let z = apply_pads(&[region], Vec2::new(14.4, 15.0), Vec2::new(14.4, 15.0), 0.0);
+        assert!((z + 0.05).abs() < 1e-9, "{z}");
+    }
+
+    /// Two cuts over one footprint (a first floor at grade and a basement under it): the ground
+    /// inside answers the deeper of the two, and outside it keeps its own height.
+    #[test]
+    fn a_cut_over_a_basement_under_one_footprint_cuts_to_the_deeper_elevation() {
+        let model = make_house_model();
+        let regions = pad_regions(&model);
+        assert_eq!(regions.len(), 2, "{regions:?}");
+        assert!(matches!(regions[0].kind, PadKind::Cut));
+        assert!(matches!(regions[1].kind, PadKind::Basement));
+        // Both rings cover the house, so the point takes the deeper of the two.
+        let deepest = regions.iter().map(|r| r.elevation).fold(f64::MAX, f64::min);
+        assert!((grade(&regions, 20.0, 15.0, 0.9) - deepest).abs() < 1e-9, "{}", grade(&regions, 20.0, 15.0, 0.9));
+        // Outside every footprint the ground is untouched, however deep the cut is.
+        assert!((grade(&regions, 20.0, 1.0, 0.9) - 0.9).abs() < 1e-9);
+    }
+
+    /// A first floor at grade whose structure is not a number is cut at its own elevation, judged
+    /// with no basement under it: inside it is that height, outside the ground keeps its own.
+    #[test]
+    fn a_floor_at_grade_with_a_non_finite_structure_and_no_basement_is_cut_at_its_own_elevation() {
+        let mut model = make_house_model();
+        model.levels[1].structure = f64::NAN;
+        model.levels.retain(|l| l.index == 1);
+        model.walls.retain(|w| w.base_level == 1);
+        let regions = pad_regions(&model);
+        assert_eq!(regions.len(), 1, "{regions:?}");
+        assert_eq!((regions[0].kind, regions[0].elevation, regions[0].margin), (PadKind::Cut, 0.0, 0.0));
+        assert!((grade(&regions, 20.0, 15.0, 0.4)).abs() < 1e-9, "inside");
+        assert!((grade(&regions, 20.0, 1.0, 0.4) - 0.4).abs() < 1e-9, "outside");
+    }
+
+    /// A cut whose elevation is the smallest finite number pulls the ground down to it and stays
+    /// finite; a non-finite elevation falls back to the ground instead of poisoning the point.
+    #[test]
+    fn apply_pads_stays_finite_with_a_huge_and_a_non_finite_cut() {
+        let ring = vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0), Vec2::new(0.0, 10.0)];
+        let huge = PadRegion { kind: PadKind::Cut, ring: ring.clone(), elevation: f64::MIN, margin: 0.0 };
+        let z = apply_pads(&[huge.clone()], Vec2::new(5.0, 5.0), Vec2::new(5.0, 5.0), 0.5);
+        assert!(z.is_finite() && z <= -1e300, "inside the huge cut: {z}");
+        let outside = apply_pads(&[huge], Vec2::new(50.0, 50.0), Vec2::new(50.0, 50.0), 0.5);
+        assert!((outside - 0.5).abs() < 1e-9);
+
+        let nan = PadRegion { kind: PadKind::Cut, ring, elevation: f64::NAN, margin: 0.0 };
+        let z = apply_pads(&[nan], Vec2::new(5.0, 5.0), Vec2::new(5.0, 5.0), 0.5);
+        assert!((z - 0.5).abs() < 1e-9, "a non-finite cut leaves the ground: {z}");
+    }
+
+    /// A cut whose ring is collinear (zero area) encloses nothing and is off the point, so it cuts
+    /// nothing rather than guessing an inside.
+    #[test]
+    fn a_collinear_cut_ring_cuts_nothing() {
+        let cut = PadRegion {
+            kind: PadKind::Cut,
+            ring: vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(20.0, 0.0)],
+            elevation: -1.0,
+            margin: 0.0,
+        };
+        let z = apply_pads(&[cut], Vec2::new(5.0, 5.0), Vec2::new(5.0, 5.0), 0.75);
+        assert!((z - 0.75).abs() < 1e-9, "{z}");
     }
 }
