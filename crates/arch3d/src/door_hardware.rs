@@ -272,6 +272,81 @@ mod tests {
         }
     }
 
+    /// Every handle kind builds every box in the layout as its own mesh, so the probe's crossing
+    /// parity is per box and the built count never collapses by material.
+    #[test]
+    fn every_hardware_box_is_built_for_every_handle_kind() {
+        let mut w = wall();
+        w.id = cadcraft_doc::ArchId(1);
+        for handle in [DoorHandle::Knob, DoorHandle::Lever, DoorHandle::Handleset] {
+            let mut o = opening();
+            o.hardware = Some(DoorHardware { handle, function: DoorFunction::Passage, deadbolt: false, hinges: 2, finish: "brass".to_string() });
+            let layout = hw_layout(&w, &o, 0.0).expect("a hinged door takes hardware");
+            let built = full_door(&w, &o).iter().filter(|m| m.material.starts_with("opening-hardware:")).count();
+            assert_eq!(built, layout.boxes.len());
+            assert!(layout.boxes.len() >= 2, "a handle kind built nothing");
+        }
+    }
+
+    /// A handleset door puts its plate on the outside face and its lever on the inside one, and the
+    /// probe answers `hardware` at all four points in the full opening.
+    #[test]
+    fn probe_finds_hardware_for_a_handleset_door() {
+        let mut w = wall();
+        w.id = cadcraft_doc::ArchId(1);
+        let mut o = opening();
+        o.recess = 0.05;
+        o.hinge = cadcraft_doc::arch::Hinge::Right;
+        o.hardware = Some(DoorHardware {
+            handle: DoorHandle::Handleset,
+            function: DoorFunction::Entry,
+            deadbolt: true,
+            hinges: 2,
+            finish: "brass".to_string(),
+        });
+        let scene = crate::Scene3d { meshes: full_door(&w, &o), ..Default::default() };
+        let layout = hw_layout(&w, &o, 0.0).expect("layout");
+        for point in [layout.handle_at.expect("a handleset has a handle"), layout.deadbolt_at.expect("an entry door has a deadbolt")]
+            .into_iter()
+            .chain(layout.hinges_at)
+        {
+            let hit = crate::probe::probe(&scene, point);
+            assert_eq!(hit.map(|h| h.part).as_deref(), Some("hardware"), "at {point:?}");
+        }
+    }
+
+    /// A wall whose thickness is not finite takes no hardware at all, and the opening's meshes
+    /// carry none either.
+    #[test]
+    fn no_hardware_meshes_for_a_hostile_wall() {
+        let mut w = wall();
+        w.id = cadcraft_doc::ArchId(1);
+        w.thickness = f64::NAN;
+        let mut o = opening();
+        o.hardware = Some(privacy_lever());
+        assert!(hardware_meshes(&w, &o, 0.0).is_empty());
+        assert!(full_door(&w, &o).iter().all(|m| !m.material.starts_with("opening-hardware:")));
+    }
+
+    /// The hinge cap in the layout reaches the built meshes: an absurd count builds `MAX_HINGES`
+    /// hinges and nothing else is dropped.
+    #[test]
+    fn the_hinge_cap_reaches_the_built_meshes() {
+        let mut w = wall();
+        w.id = cadcraft_doc::ArchId(1);
+        let mut o = opening();
+        let mut hw = privacy_lever();
+        hw.hinges = 100;
+        o.hardware = Some(hw);
+        let layout = hw_layout(&w, &o, 0.0).expect("layout");
+        assert_eq!(layout.hinges_at.len(), cadcraft_arch::door_hardware::MAX_HINGES);
+        let built = full_door(&w, &o);
+        assert_eq!(built.iter().filter(|m| m.material.starts_with("opening-hardware:")).count(), layout.boxes.len());
+        for mesh in built.iter().filter(|m| m.material.starts_with("opening-hardware:")) {
+            assert!(mesh.is_manifold(), "{} must be closed", mesh.material);
+        }
+    }
+
     #[test]
     fn hardware_meshes_are_deterministic() {
         let w = wall();

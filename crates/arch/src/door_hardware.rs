@@ -33,8 +33,11 @@ pub enum HardwarePart {
 /// The layout of all hardware on a door.
 #[derive(Debug, Clone)]
 pub struct DoorHardwareLayout {
+    /// Centre of the rose on the face towards the wall's left. `None` when the item asks for no
+    /// handle, because then there is no rose to name a point on.
     pub handle_at: Option<Vec3>,
     pub deadbolt_at: Option<Vec3>,
+    /// At most [`MAX_HINGES`] points, spread over the leaf's hinge edge.
     pub hinges_at: Vec<Vec3>,
     pub boxes: Vec<HardwareBox>,
 }
@@ -46,6 +49,10 @@ pub fn fits(o: &Opening) -> Result<(), String> {
 
 /// Thickness of a hinged door leaf (matches `arch3d::openings`).
 const LEAF_THICKNESS: f64 = 0.045;
+
+/// The most hinge boxes one door layout reports. A door leaf takes two or three; the count is
+/// asked for, and an absurd one is capped so hostile data cannot drive one mesh per hinge.
+pub const MAX_HINGES: usize = 8;
 
 /// A copy of `band_offset` in `arch3d::openings`: the centre offset `off` of a part of depth
 /// `depth`, clamped so the part stays inside a wall of thickness `wall_t`.
@@ -73,7 +80,7 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
     let w = o.width;
     let h = o.height;
     let sill = o.sill;
-    if !w.is_finite() || !h.is_finite() || !sill.is_finite() || !floor_z.is_finite() {
+    if !w.is_finite() || !h.is_finite() || !sill.is_finite() || !floor_z.is_finite() || !o.offset.is_finite() {
         return None;
     }
     // A zero-width opening has no place for hardware.
@@ -127,8 +134,10 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
     const ROSE_HALF: [f64; 3] = [0.03, 0.006, 0.03];
     const DEADBOLT_HALF: [f64; 3] = [0.03, 0.006, 0.03];
 
-    // handle_at is the centre of the rose on the + face.
-    let handle_at = on_face(1.0, ROSE_HALF[1], handle_z);
+    // A handle kind of `None` builds no rose, so there is no handle point to report.
+    let handle_kind = hw.handle;
+    let has_handle = !matches!(handle_kind, DoorHandle::None);
+    let handle_at = has_handle.then(|| on_face(1.0, ROSE_HALF[1], handle_z));
 
     // Deadbolt position (when deadbolt or function Entry).
     let has_deadbolt = hw.deadbolt || matches!(hw.function, DoorFunction::Entry);
@@ -142,7 +151,7 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
     let hinge_pos_x = centre_x + dir.x * hinge_x + across.x * leaf_c;
     let hinge_pos_y = centre_y + dir.y * hinge_x + across.y * leaf_c;
 
-    let n = hw.hinges as usize;
+    let n = (hw.hinges as usize).clamp(0, MAX_HINGES);
     let bottom_h = bottom + 0.25;
     let top_h = bottom + h - 0.18;
     let mut hinges_at: Vec<Vec3> = Vec::new();
@@ -158,9 +167,6 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
     let mut boxes: Vec<HardwareBox> = Vec::new();
     let sides = [1.0, -1.0];
     let face_box = |side: f64, half: [f64; 3], z: f64, kind: HardwarePart| HardwareBox { centre: on_face(side, half[1], z), half, along: dir, kind };
-
-    let handle_kind = hw.handle;
-    let has_handle = !matches!(handle_kind, DoorHandle::None);
 
     // Rose: r 0.03, 0.006 across, on each face (for any handle kind).
     if has_handle {
@@ -396,6 +402,141 @@ mod tests {
             for hinge in &layout.hinges_at {
                 let from_centre = (hinge.x - o.offset).abs();
                 assert!(from_centre > edge && from_centre < o.width / 2.0 - o.frame_width / 2.0, "hinge at {from_centre}");
+            }
+        }
+    }
+
+    /// A door whose recess, wall thickness or offset carries a non-finite number takes no hardware
+    /// at all: a NaN centre would otherwise leak into every point, which `arch3d` then drops one
+    /// box at a time and the built mesh count stops agreeing with `boxes.len()`.
+    #[test]
+    fn non_finite_geometry_returns_none() {
+        let w = wall();
+        let mut o = opening("left");
+        o.hardware = Some(hw());
+        for offset in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut bad = o.clone();
+            bad.offset = offset;
+            assert!(layout(&w, &bad, 0.0).is_none(), "offset {offset}");
+        }
+        for recess in [f64::NAN, f64::INFINITY] {
+            let mut bad = o.clone();
+            bad.recess = recess;
+            assert!(layout(&w, &bad, 0.0).is_none(), "recess {recess}");
+        }
+        let thin = Wall { thickness: f64::NAN, ..wall() };
+        assert!(layout(&thin, &o, 0.0).is_none(), "wall of unknown thickness");
+    }
+
+    /// A wall thinner than the leaf cannot hold it in a band, so `band_offset` puts the leaf on the
+    /// wall's centre line; the hardware stands off the leaf there too.
+    #[test]
+    fn hardware_boxes_stay_off_the_leaf_in_a_thin_wall() {
+        let w = Wall { thickness: 0.03, ..wall() };
+        let mut o = opening("left");
+        o.frame_width = 0.06;
+        o.hardware = Some(Hardware { handle: DoorHandle::Lever, function: DoorFunction::Passage, deadbolt: true, hinges: 2, ..Hardware::default() });
+        let layout = layout(&w, &o, 0.0).expect("a lever door on a 0.03 wall still takes hardware");
+        // The leaf is clamped onto the centre line: across +/- LEAF_THICKNESS / 2 at c = 0.
+        let c = band_offset(o.recess - w.thickness / 2.0 + LEAF_THICKNESS / 2.0, LEAF_THICKNESS, w.thickness);
+        let edge = o.width / 2.0 - o.frame_width;
+        for b in &layout.boxes {
+            let across = (b.centre.y - c).abs() < b.half[1] + LEAF_THICKNESS / 2.0 - 1e-9;
+            let along = (b.centre.x - o.offset).abs() < b.half[0] + edge - 1e-9;
+            assert!(!(across && along), "{b:?} enters the leaf");
+        }
+        for hinge in &layout.hinges_at {
+            let from_centre = (hinge.x - o.offset).abs();
+            assert!(from_centre > edge, "hinge at {from_centre} is on the leaf");
+        }
+        assert_eq!(layout.hinges_at.len(), 2);
+    }
+
+    /// The plan limit: on a 0.9 m leaf the handle sits 0.78 to 0.90 m from the hinge line.
+    #[test]
+    fn handle_to_hinge_span_is_within_the_plan_limits() {
+        let w = wall();
+        let mut o = opening("left");
+        o.frame_width = 0.06;
+        o.hardware = Some(hw());
+        let layout = layout(&w, &o, 0.0).expect("layout");
+        let handle = layout.handle_at.expect("a knob door has a handle");
+        let hinge_line = o.offset - (o.width / 2.0 - 0.75 * o.frame_width);
+        let span = (handle.x - hinge_line).abs();
+        assert!((0.78..0.90).contains(&span), "handle to hinge {span}");
+        // The deadbolt stands over the handle, in the same column.
+        let db = layout.deadbolt_at.expect("an entry door has a deadbolt");
+        assert!((db.x - handle.x).abs() < 1e-9 && (db.z - handle.z - 0.153).abs() < 1e-9);
+    }
+
+    /// A handle kind of `None` builds no rose and no deadbolt-less box on the faces, so the layout
+    /// reports no handle point rather than a point no box covers.
+    #[test]
+    fn a_none_handle_builds_no_rose_and_no_handle_point() {
+        let w = wall();
+        let mut o = opening("left");
+        let mut h = hw();
+        h.handle = DoorHandle::None;
+        h.deadbolt = false;
+        o.hardware = Some(h);
+        let layout = layout(&w, &o, 0.0).expect("layout");
+        assert!(layout.handle_at.is_none(), "no rose means no handle point");
+        assert!(layout.deadbolt_at.is_none());
+        assert!(!layout.boxes.iter().any(|b| b.kind == HardwarePart::Rose || b.kind == HardwarePart::Grip));
+        assert_eq!(layout.boxes.iter().filter(|b| b.kind == HardwarePart::Hinge).count(), 3);
+    }
+
+    /// An absurd hinge count is capped, so hostile data cannot build one mesh per hinge.
+    #[test]
+    fn an_absurd_hinge_count_is_capped() {
+        let w = wall();
+        let mut o = opening("left");
+        let mut h = hw();
+        h.hinges = 100;
+        o.hardware = Some(h);
+        let layout = layout(&w, &o, 0.0).expect("layout");
+        assert_eq!(layout.hinges_at.len(), MAX_HINGES);
+        assert_eq!(layout.boxes.iter().filter(|b| b.kind == HardwarePart::Hinge).count(), MAX_HINGES);
+        // The spread is unchanged: the first and last sit on the two limits.
+        assert!((layout.hinges_at[0].z - 0.25).abs() < 1e-9);
+        assert!((layout.hinges_at[MAX_HINGES - 1].z - (o.height - 0.18)).abs() < 1e-9);
+    }
+
+    /// A door too short for its hinge spread, and a door asking for one hinge, get no hinges.
+    #[test]
+    fn a_short_door_and_a_single_hinge_get_no_hinges() {
+        let w = wall();
+        let mut short = opening("left");
+        short.height = 0.3;
+        short.hardware = Some(hw());
+        let layout = layout(&w, &short, 0.0).expect("layout");
+        assert!(layout.hinges_at.is_empty(), "0.25 .. 0.12 is no span");
+        assert_eq!(layout.boxes.iter().filter(|b| b.kind == HardwarePart::Hinge).count(), 0);
+
+        let mut one = opening("left");
+        let mut h = hw();
+        h.hinges = 1;
+        one.hardware = Some(h);
+        let layout = layout(&w, &one, 0.0).expect("layout");
+        assert!(layout.hinges_at.is_empty(), "one hinge is not a spread");
+        assert!(layout.handle_at.is_some(), "the rose stands whatever the hinges");
+    }
+
+    /// Every box the layout reports is finite, whatever recess and frame width the door carries.
+    #[test]
+    fn every_box_is_finite_for_a_range_of_doors() {
+        let w = wall();
+        for (recess, fw, handle) in [(0.0, 0.0, DoorHandle::Knob), (0.05, 0.06, DoorHandle::Lever), (-0.05, 0.12, DoorHandle::Handleset)] {
+            let mut o = opening("left");
+            o.recess = recess;
+            o.frame_width = fw;
+            o.hardware = Some(Hardware { handle, function: DoorFunction::Privacy, deadbolt: true, hinges: 3, ..Hardware::default() });
+            let layout = layout(&w, &o, 0.0).expect("layout");
+            assert!(!layout.boxes.is_empty());
+            for b in &layout.boxes {
+                assert!(b.centre.is_finite(), "{b:?}");
+                assert!(b.half.iter().all(|h| h.is_finite() && *h > 0.0), "{b:?}");
+                assert!(b.along.is_finite());
             }
         }
     }
