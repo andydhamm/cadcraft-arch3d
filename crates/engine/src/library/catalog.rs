@@ -549,11 +549,8 @@ pub fn entry_record_with_defaults(v: &Value, catalog: &str, top_licence: Option<
         return Err("the entry is not an object".into());
     }
     let mut r: ItemRecord = serde_json::from_value(v.clone()).map_err(|e| format!("the entry is unreadable: {e}"))?;
-    if v.get("light")
-        .and_then(|light| light.get("lumens"))
-        .and_then(Value::as_f64)
-        .is_none()
-    {
+    // A `light` without `lumens` is the lamp model's source geometry, not light settings.
+    if v.get("light").and_then(|light| light.get("lumens")).and_then(Value::as_f64).is_none() {
         r.light = None;
     }
     short("id", &r.id, true)?;

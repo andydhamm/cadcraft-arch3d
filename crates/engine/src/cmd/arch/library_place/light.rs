@@ -140,6 +140,18 @@ mod tests {
     }
 
     #[test]
+    fn placing_a_pendant_copy_places_a_pendant() {
+        crate::library::testing::install_io();
+        let dir = crate::temp_dir::TempDir::new("place-pendant-copy");
+        let mut session = crate::library::testing::session(&dir);
+        let copy = session.execute("library.copy", &json!({"item": "lightfixture:Pendant"})).expect("copy")["item"].clone();
+        session.execute("library.place", &json!({"item": copy, "at": [1.0, 2.0]})).expect("place");
+        let doc = session.doc().expect("doc");
+        assert_eq!(doc.arch.lights.len(), 1);
+        assert_eq!(doc.arch.lights[0].fixture, "Pendant");
+    }
+
+    #[test]
     fn one_undo_removes_the_placed_copy() {
         let mut session = Session::new();
         place(&mut session, &copy(), &json!({"at": [1.0, 2.0]})).expect("place").expect("reply");

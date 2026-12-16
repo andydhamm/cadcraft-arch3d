@@ -206,7 +206,8 @@ fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// A user item that is a copy of another item (no stored objects, a `source_item`) as the record it
-/// places: the source's record with the copy's `name` and `size`. Any other item comes back as it is.
+/// places: the source's record with the copy's `name`, `size` and `light`. Any other item comes back
+/// as it is.
 fn resolve_copy(s: &Session, item: ItemRecord) -> Result<ItemRecord> {
     if item.kind != ItemKind::Group || !item.id.starts_with("user:") {
         return Ok(item);
@@ -1744,6 +1745,33 @@ mod tests {
         assert_eq!(at.len(), 3, "{v}");
         near(at[0].as_f64().unwrap_or(f64::NAN), 2.0, "x");
         near(at[2].as_f64().unwrap_or(f64::NAN), lights[0].position.z, "z");
+    }
+
+    #[test]
+    fn placing_a_lamp_copy_makes_a_lit_lamp() {
+        let dir = crate::temp_dir::TempDir::new("furnish-lamp-copy");
+        let mut s = crate::library::testing::session(&dir);
+        let ring = json!([[-0.1, -0.1], [4.1, -0.1], [4.1, 4.1], [-0.1, 4.1], [-0.1, -0.1]]);
+        run(&mut s, "wall", json!({ "points": ring, "thickness": 0.2, "exterior": true }));
+        run(&mut s, "roomdetect", json!({}));
+        let copy = run(&mut s, "library.copy", json!({ "item": "light-pendant" }))["item"].clone();
+        run(&mut s, "library.edit", json!({ "item": copy, "light": { "lumens": 1200 } }));
+        run(&mut s, PLACE, json!({ "item": copy, "at": [2.0, 2.0] }));
+        let m = model(&s);
+        assert_eq!(m.furnishings.len(), 1);
+        assert_eq!(m.furnishings[0].light.as_ref().map(|l| l.lumens), Some(1200.0));
+        assert!(m.lights.is_empty(), "the lamp model is placed, not a stock fixture");
+        assert_eq!(cadcraft_arch3d::light::scene_lights(&m).len(), 1);
+    }
+
+    #[test]
+    fn a_stock_lamp_model_carries_no_light() {
+        let mut s = room();
+        run(&mut s, PLACE, json!({ "item": "light-pendant", "at": [2.0, 2.0] }));
+        let m = model(&s);
+        assert_eq!(m.furnishings.len(), 1);
+        assert!(m.furnishings[0].light.is_none());
+        assert!(cadcraft_arch3d::light::scene_lights(&m).is_empty());
     }
 
     #[test]
