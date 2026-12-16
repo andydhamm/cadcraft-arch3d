@@ -3943,7 +3943,9 @@ fn a_start_break_is_read_only_from_a_setup_step_that_holds_a_kind() {
 
 /// The documented break count holds for every shape of a hostile `steps` list: the base breaks of
 /// the section without it, one line per entry that holds no kind, and the start line only when a
-/// setup step that holds a kind is there.
+/// setup step that holds a kind is there. An entry that *holds* a kind carries the breaks of its own
+/// documented rule (a `text` step, say, needs a `say`), so every list here holds entries that add no
+/// break beyond the kindless line.
 #[test]
 fn the_documented_breaks_hold_for_a_hostile_steps_list_of_every_shape() {
     let lists = [
@@ -3951,7 +3953,7 @@ fn the_documented_breaks_hold_for_a_hostile_steps_list_of_every_shape() {
         json!([{"setup": true}, {"setup": null}, {"setup": 0}]),
         json!([{"setup": true, "run": "home.new"}, {"label": "Door", "say": "Click **Door** in the tool set."}]),
         json!([{"shot": "one", "caption": "A caption of twelve characters."}, {"key": "Escape"}]),
-        json!([{"text": "2.4"}]),
+        json!([{"text": "2.4", "say": "Type the answer, then press Enter."}]),
         json!([{"run": "arch.inspect", "params": {}}]),
         json!([{"setup": true, "run": null}, {"setup": true, "run": 7}]),
         json!([{"setup": true, "params": 7}, {"setup": true, "params": null}]),
@@ -3984,8 +3986,90 @@ fn the_start_line_is_measured_in_characters_after_trimming() {
     let thin = section(json!("x".repeat(19)));
     let full = section(json!("x".repeat(20)));
     assert_eq!(rule_breaks(&thin).len(), rule_breaks(&full).len() + 1, "the thin start adds exactly one line");
+    // The thin start adds the start line and nothing else: taken that line out, the two lists are the
+    // same, in the same order, and no other line changed.
+    let start = "a section with \"setup\" steps says in \"start\" what the reader begins with (at least 20 characters)".to_owned();
+    let thin_breaks = rule_breaks(&thin);
+    assert!(thin_breaks.iter().any(|b| *b == start), "the thin section reports the start line");
+    assert_eq!(thin_breaks.iter().filter(|b| *b != &start).cloned().collect::<Vec<String>>(), rule_breaks(&full));
+}
+
+/// A setup step of a phase-30 section holds one `setup runs <command>` problem per step, not one per
+/// offending hardware param, and a script setup step reports one line per command it hides, in file
+/// order. A step the reader does is never read.
+#[test]
+fn a_phase_30_setup_step_reports_one_problem_per_step_and_per_script_command() {
+    let name = "31-door-and-cabinet-hardware";
+    let step = json!({"run": "door", "params": {"hardware": "brass", "pull": "cup", "hinge": "left"}, "setup": true});
+    assert_eq!(setup_breaks(name, &json!({"steps": [step]})), vec!["setup runs door".to_owned()]);
+    let script = json!({"steps": [{"setup": true, "control": "cmdline.script", "params": {"text": "outlet\nswitch\nfixture\n"}}]});
     assert_eq!(
-        rule_breaks(&thin),
-        rule_breaks(&full).iter().cloned().chain([String::new()]).take(rule_breaks(&full).len()).collect::<Vec<String>>()[..rule_breaks(&full).len()]
+        setup_breaks("30-electrical-plates", &script),
+        vec!["setup runs outlet".to_owned(), "setup runs switch".to_owned(), "setup runs fixture".to_owned()]
     );
+    let section = json!({"steps": [
+        {"setup": true, "run": "outlet"},
+        {"setup": true, "run": "library.local"},
+        {"run": "outlet"},
+        {"setup": true, "run": "outlet"},
+    ]});
+    assert_eq!(
+        setup_breaks("30-electrical-plates", &section),
+        vec!["setup runs outlet".to_owned(), "setup runs library.local".to_owned(), "setup runs outlet".to_owned()],
+        "the problems are per setup step, in file order"
+    );
+}
+
+/// A `cmdline.script` setup step reads its commands with Windows line endings, indentation and blank
+/// lines, and every id is trimmed, stripped of its command-line decoration and resolved, so the same
+/// command is found whichever way the script wrote it. An empty script names no command.
+#[test]
+fn a_script_step_reads_commands_with_windows_line_endings_and_padding() {
+    let name = "30-electrical-plates";
+    let script =
+        json!({"steps": [{"setup": true, "control": "cmdline.script", "params": {"text": "  OUTLET \r\n\r\n--switch\r\n\t\nlibrary.local\r"}}]});
+    assert_eq!(
+        setup_breaks(name, &script),
+        vec!["setup runs outlet".to_owned(), "setup runs switch".to_owned(), "setup runs library.local".to_owned()]
+    );
+    for text in ["", "\r\n", "\t \r\n", "\n\n", "\u{0}"] {
+        let step = json!({"setup": true, "control": "cmdline.script", "params": {"text": text}});
+        assert_eq!(setup_breaks(name, &json!({"steps": [step]})), Vec::<String>::new(), "{text:?} names no command");
+    }
+}
+
+/// A `control` step names a command only through a text `command` or `id`: a `command` that is not
+/// text is never read past for an `id`, and a blank, a non-text or a missing id names no command at
+/// all.
+#[test]
+fn a_control_step_names_a_command_only_through_a_text_command_or_id() {
+    let name = "30-electrical-plates";
+    let in_setup = |params: Value| setup_breaks(name, &json!({"steps": [{"setup": true, "control": "engine.execute", "params": params}]}));
+    assert_eq!(in_setup(json!({"id": "outlet"})), vec!["setup runs outlet".to_owned()]);
+    assert_eq!(in_setup(json!({"command": "switch", "params": {}})), vec!["setup runs switch".to_owned()]);
+    for params in [
+        json!({"command": 7, "id": "outlet"}),
+        json!({"command": null, "id": "outlet"}),
+        json!({"command": [], "id": "outlet"}),
+        json!({"command": "", "id": "outlet"}),
+        json!({"id": 7}),
+        json!({"id": []}),
+        json!({}),
+    ] {
+        let shown = params.to_string();
+        assert_eq!(in_setup(params), Vec::<String>::new(), "{shown} names no command");
+    }
+}
+
+/// A phase-30 script setup step survives a JSON text round trip with the same problems: the rule reads
+/// the file's meaning, and not the text it was written in.
+#[test]
+fn a_phase_30_script_step_round_trips_with_its_problems() {
+    let name = "32-light-fixtures";
+    let section = json!({"steps": [{"setup": true, "control": "cmdline.script", "params": {"text": "  LIGHTFIXTURE\r\n_outlet\r\n"}}]});
+    let before = setup_breaks(name, &section);
+    assert_eq!(before, vec!["setup runs lightfixture".to_owned(), "setup runs outlet".to_owned()]);
+    let text = serde_json::to_string(&section).expect("serialize the section");
+    let again: Value = serde_json::from_str(&text).expect("the section reparses");
+    assert_eq!(setup_breaks(name, &again), before, "the round trip changed what the rule reads");
 }
