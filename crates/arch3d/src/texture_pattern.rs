@@ -295,4 +295,139 @@ mod tests {
         let img = pattern_image(&p);
         assert!(img.width > img.height);
     }
+
+    /// Every pixel of `img` is one of `p`'s colours (within `tol`, for the plank shading) or the
+    /// grout colour, opaque: nothing is left uninitialised and no layout invents a colour.
+    fn pixels_are_known(img: &ImageRgba, p: &TilePattern, tol: u8) {
+        let near = |v: [u8; 3], c: [u8; 3]| (0..3).all(|i| v[i].abs_diff(c[i]) <= tol);
+        let known = |v: [u8; 3]| (0..3).all(|i| v[i] == p.grout_colour[i]) || p.colours.iter().any(|c| near(v, *c));
+        assert!(!img.rgba.is_empty(), "empty picture");
+        assert_eq!(img.rgba.len(), (img.width * img.height * 4) as usize, "ragged picture");
+        for y in 0..img.height {
+            for x in 0..img.width {
+                let v = px(img, x, y);
+                assert!(known(v), "unknown pixel {} at {},{}", v[0], x, y);
+            }
+        }
+    }
+
+    #[test]
+    fn every_pixel_is_a_tile_colour_or_the_grout() {
+        let shapes = [TileShape::Square, TileShape::Hexagon, TileShape::Plank];
+        let layouts = [TileLayout::Grid, TileLayout::Brick, TileLayout::Third, TileLayout::Herringbone];
+        for shape in shapes {
+            for layout in layouts {
+                let p = TilePattern {
+                    shape,
+                    layout,
+                    tile: [0.25, 0.2],
+                    colours: vec![LIGHT, DARK],
+                    grout_width: 0.008,
+                    grout_colour: GROUT,
+                    ..TilePattern::default()
+                };
+                let img = pattern_image(&p);
+                // A plank's colour is shaded by up to 6 %, every other pattern's is exact.
+                let tol = if shape == TileShape::Plank { 14 } else { 0 };
+                pixels_are_known(&img, &p, tol);
+                for a in img.rgba.chunks(4) {
+                    assert_eq!(a[3], 255, "{shape:?} {layout:?}: a pixel is not opaque");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn plank_shading_exists_and_stays_within_six_percent() {
+        let p = TilePattern {
+            shape: TileShape::Plank,
+            layout: TileLayout::Grid,
+            tile: [0.2, 0.1],
+            colours: vec![LIGHT],
+            grout_width: 0.0,
+            grout_colour: GROUT,
+            ..TilePattern::default()
+        };
+        let img = pattern_image(&p);
+        assert_eq!(img.width, LONG_SIDE);
+        let bound = (f64::from(LIGHT[0]) * 0.06).ceil() as u8 + 1;
+        let mut shades: std::collections::BTreeSet<[u8; 3]> = std::collections::BTreeSet::new();
+        for y in 0..img.height {
+            for x in 0..img.width {
+                let v = px(&img, x, y);
+                for i in 0..3 {
+                    assert!(v[i].abs_diff(LIGHT[i]) <= bound, "plank shade {} is past +-6 % of {}", v[i], LIGHT[i]);
+                }
+                shades.insert(v);
+            }
+        }
+        assert!(shades.len() > 1, "every plank drew the same colour: no variation");
+    }
+
+    #[test]
+    fn hexagons_ignore_the_layout() {
+        let layouts = [TileLayout::Grid, TileLayout::Brick, TileLayout::Third, TileLayout::Herringbone];
+        for layout in layouts {
+            let p = TilePattern {
+                shape: TileShape::Hexagon,
+                layout,
+                tile: [0.2, 0.15],
+                colours: vec![LIGHT, DARK],
+                grout_width: 0.004,
+                ..TilePattern::default()
+            };
+            let grid = TilePattern { layout: TileLayout::Grid, ..p.clone() };
+            assert_eq!(pattern_image(&p), pattern_image(&grid), "{layout:?} must draw the same hexagons");
+        }
+    }
+
+    #[test]
+    fn image_sides_follow_the_repeats_proportion() {
+        // A repeat four times wider than tall: 512 across the long side, a quarter of it down.
+        let p = TilePattern { tile: [2.0, 0.5], colours: vec![LIGHT], grout_width: 0.0, ..TilePattern::default() };
+        let img = pattern_image(&p);
+        assert_eq!(img.width, LONG_SIDE);
+        assert_eq!(img.height, 128, "512 * 0.5 / 2.0");
+    }
+
+    #[test]
+    fn pattern_key_covers_every_field() {
+        let p = checker();
+        let key = pattern_key(&p);
+        assert_eq!(key.len(), 16, "{key}");
+        assert!(key.chars().all(|c| c.is_ascii_hexdigit()), "{key}");
+        assert_eq!(key, pattern_key(&checker()), "the key is not stable");
+        assert_ne!(key, pattern_key(&TilePattern { shape: TileShape::Hexagon, ..p.clone() }), "shape");
+        assert_ne!(key, pattern_key(&TilePattern { layout: TileLayout::Brick, ..p.clone() }), "layout");
+        assert_ne!(key, pattern_key(&TilePattern { tile: [0.31, 0.3], ..p.clone() }), "tile");
+        assert_ne!(key, pattern_key(&TilePattern { colours: vec![DARK, LIGHT], ..p.clone() }), "colour order");
+        assert_ne!(key, pattern_key(&TilePattern { grout_width: 0.005, ..p.clone() }), "grout width");
+        assert_ne!(key, pattern_key(&TilePattern { grout_colour: [1, 2, 3], ..p.clone() }), "grout colour");
+    }
+
+    #[test]
+    fn hostile_patterns_give_either_nothing_or_a_bounded_image() {
+        let patterns = [
+            TilePattern { tile: [-1.0, 1.0], ..TilePattern::default() },
+            TilePattern { tile: [0.0, 0.0], ..TilePattern::default() },
+            TilePattern { tile: [1e9, 1e-9], ..TilePattern::default() },
+            TilePattern { tile: [f64::NAN, 1.0], ..TilePattern::default() },
+            TilePattern { grout_width: -0.01, ..TilePattern::default() },
+            TilePattern { grout_width: 10.0, ..TilePattern::default() },
+            TilePattern { colours: Vec::new(), ..TilePattern::default() },
+            TilePattern { colours: vec![LIGHT; 4], grout_width: 0.5, ..TilePattern::default() },
+        ];
+        for p in patterns {
+            let img = pattern_image(&p);
+            if img == ImageRgba::default() {
+                continue;
+            }
+            assert!(img.width >= MIN_SIDE && img.width <= LONG_SIDE, "width {}", img.width);
+            assert!(img.height >= MIN_SIDE && img.height <= LONG_SIDE, "height {}", img.height);
+            assert_eq!(img.rgba.len(), (img.width * img.height * 4) as usize, "ragged picture");
+            for a in img.rgba.chunks(4) {
+                assert_eq!(a[3], 255);
+            }
+        }
+    }
 }
