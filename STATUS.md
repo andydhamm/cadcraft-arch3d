@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-16 06:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 06:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 52 of 56 segments merged · 2 of 12 acceptance checks**
 
-18,106 workspace tests passing at the last merge · 2004 segments merged in all · 0 of 17 seats working
+18,138 workspace tests passing at the last merge · 2005 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -40,21 +40,23 @@ Updated 2026-12-16 06:15 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 65.9 h so far · expected done Dec 16 10:05–Dec 17 13:00 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 66.1 h so far · expected done Dec 16 10:20–Dec 17 13:15 UTC |
 
 ## Phase 30 segments
 
-52 merged, 2 queued, 1 replaced, 1 merging, 1 gate
+52 merged, 2 queued, 1 replaced, 1 gate, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p30-guide-33-plumbing-mechanical` | Guide section 33: plumbing fixtures and mechanical equipment | merging | claude-sonnet-a |
-| `p30-lamp-copy-light-form` | Edit Item shows Lumens and Colour temperature for a lamp copy that has no light yet | gate | tturbo-mac |
+| `p30-guide-33-plumbing-mechanical` | Guide section 33: plumbing fixtures and mechanical equipment | gate | claude-sonnet-a |
+| `p30-lamp-copy-light-form` | Edit Item shows Lumens and Colour temperature for a lamp copy that has no light yet | merging | tturbo-mac |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 16 06:21 | `p30-guide-33-plumbing-mechanical` | refused | 0 pass | claude-sonnet-a |
+| Dec 16 06:21 | `harden-p30-ui-material-editor` | merged | 18,138 pass | darwin-ws3 |
 | Dec 16 05:58 | `harden-p19-strip-render` | merged | 18,106 pass | qwen4-ws1 |
 | Dec 16 05:58 | `harden-p29-fix-railing-refusal-said` | merged | 18,106 pass | tturbo-mac2 |
 | Dec 16 05:58 | `harden-p23m-menu-shell` | merged | 18,106 pass | qwen4-ws1 |
@@ -65,8 +67,6 @@ Updated 2026-12-16 06:15 UTC. This page and the card in the README are regenerat
 | Dec 16 05:09 | `p30-guide-33-plumbing-mechanical` | refused | 0 pass | darwin-ws3 |
 | Dec 16 05:09 | `p30-guide-30-electrical-plates` | merged | 18,044 pass | claude-sonnet-b |
 | Dec 16 03:21 | `harden-p30-fixture-plan-symbols` | merged | 18,043 pass | tturbo-mac2 |
-| Dec 16 03:21 | `harden-p30-icon-casework` | merged | 18,043 pass | tturbo-mac2 |
-| Dec 16 03:21 | `harden-p29-fix-backsplash-colour-3d` | merged | 18,043 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -77,7 +77,7 @@ Updated 2026-12-16 06:15 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | bonsai-ws5 | bonsai2-27b | held | 396 |
-| claude-sonnet-a | sonnet | idle | 279 |
+| claude-sonnet-a | sonnet | gate | 279 |
 | claude-sonnet-b | sonnet | idle | 291 |
 | claude-sonnet-c | sonnet | idle | 193 |
 | claude-sonnet-d | sonnet | idle | 223 |
@@ -87,5 +87,5 @@ Updated 2026-12-16 06:15 UTC. This page and the card in the README are regenerat
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
 | qwen4-ws1 | qwen4 | gate | 241 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1633 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1060 |
+| tturbo-mac | tturbo-ultraheretic | idle | 1634 |
+| tturbo-mac2 | tturbo-ultraheretic | idle | 1061 |
