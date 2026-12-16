@@ -738,6 +738,14 @@ mod tests {
         s.state().unwrap().undo.len()
     }
 
+    /// The ids `arch.inspect {materials: true}` lists, in the order it lists them.
+    fn material_ids(s: &mut Session) -> Vec<String> {
+        run(s, "arch.inspect", json!({"materials": true}))["materials"]
+            .as_array()
+            .map(|rows| rows.iter().filter_map(|r| r["id"].as_str().map(str::to_string)).collect())
+            .unwrap_or_default()
+    }
+
     #[test]
     fn paint_room_scope_takes_like_materials_in_the_room() {
         let dir = TempDir::new("paint-room");
@@ -1482,6 +1490,121 @@ mod tests {
         assert_eq!(rows[0]["class"], "glass");
         assert!(rows[1]["colour"].as_str().is_some_and(|c| c.starts_with('#') && c.len() == 7));
         assert!(rows[0]["texture"].is_null() && rows[0]["pattern"].is_null());
+    }
+
+    /// A spec no surface uses any more stays in the drawing (the spec allows it), and one undo
+    /// takes the paint and the spec back together.
+    #[test]
+    fn a_spec_no_surface_uses_any_more_stays_in_the_drawing() {
+        let dir = TempDir::new("paint-spec-left-behind");
+        let mut s = setup(&dir);
+        paint(&mut s, "material:glass-clear", "wall/w0/right", "component");
+        assert_eq!(material(&s, "wall/w0/right"), Some(MaterialRef::Item("material:glass-clear".into())));
+        // The same surface painted with a finish keeps the item's spec behind it.
+        paint(&mut s, "brick", "wall/w0/right", "component");
+        assert_eq!(material(&s, "wall/w0/right"), Some(MaterialRef::Finish(Finish::Brick)));
+        assert_eq!(material_ids(&mut s), ["material:glass-clear"]);
+        // `arch.inspect` is read-only: it records no undo step of its own.
+        let depth = undo_depth(&s);
+        run(&mut s, "arch.inspect", json!({"materials": true}));
+        assert_eq!(undo_depth(&s), depth);
+        run(&mut s, "undo", json!({}));
+        assert_eq!(material(&s, "wall/w0/right"), Some(MaterialRef::Item("material:glass-clear".into())));
+        assert_eq!(material_ids(&mut s), Vec::<String>::new());
+    }
+
+    /// A stored spec carrying hostile numbers is reported as `null` wherever serde_json cannot hold
+    /// the value; every key is still present, the colour is still a hex string, and reading bumps no
+    /// revision.
+    #[test]
+    fn inspect_materials_reports_hostile_spec_numbers_as_null() {
+        let dir = TempDir::new("paint-materials-hostile");
+        let mut s = setup(&dir);
+        paint(&mut s, "material:glass-clear", "wall/w0/right", "component");
+        {
+            let d = s.doc_mut().unwrap();
+            let spec = d.arch.materials.get_mut("material:glass-clear").unwrap();
+            spec.roughness = f64::NAN;
+            spec.metalness = f64::INFINITY;
+            spec.transparency = f64::NEG_INFINITY;
+            spec.colour = [255, 255, 255];
+        }
+        let before = s.doc().unwrap().arch_revision;
+        let r = run(&mut s, "arch.inspect", json!({"materials": true}));
+        let rows = r["materials"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{r}");
+        let row = &rows[0];
+        assert!(row["roughness"].is_null(), "NaN roughness must report null: {row}");
+        assert!(row["metalness"].is_null(), "infinite metalness must report null: {row}");
+        assert!(row["transparency"].is_null(), "negative infinite transparency must report null: {row}");
+        assert_eq!(row["colour"], "#ffffff");
+        assert_eq!(row["id"], "material:glass-clear");
+        assert_eq!(s.doc().unwrap().arch_revision, before, "arch.inspect must not bump the revision");
+    }
+
+    /// Every class word stores the first material of its class, once each; painting the same class
+    /// word on another surface adds no spec of its own.
+    #[test]
+    fn class_words_store_one_spec_each_and_repeat_painting_adds_none() {
+        let dir = TempDir::new("paint-class-words");
+        let mut s = setup(&dir);
+        for (word, target) in [("glass", "wall/w0/right"), ("stone", "wall/w1/right"), ("metal", "wall/w0/left")] {
+            let r = paint(&mut s, word, target, "component");
+            assert!(r["material"].as_str().is_some_and(|k| k.starts_with("item:")), "{word} painted {r}");
+        }
+        let ids = material_ids(&mut s);
+        assert_eq!(ids.len(), 3, "{ids:?}");
+        paint(&mut s, "glass", "wall/w1/left", "component");
+        assert_eq!(material_ids(&mut s), ids, "a repeated class word stores no new spec");
+    }
+
+    /// An item named by its key and the same item named by its `item:` form are one material: one
+    /// spec, and both surfaces carry it.
+    #[test]
+    fn an_item_and_its_item_key_form_store_one_spec() {
+        let dir = TempDir::new("paint-material-two-forms");
+        let mut s = setup(&dir);
+        paint(&mut s, "material:wood-oak", "wall/w0/right", "component");
+        paint(&mut s, "item:material-oak", "wall/w1/right", "component");
+        assert_eq!(material(&s, "wall/w0/right"), Some(MaterialRef::Item("material:wood-oak".into())));
+        assert_eq!(material(&s, "wall/w1/right"), Some(MaterialRef::Item("material:wood-oak".into())));
+        assert_eq!(material_ids(&mut s), ["material:wood-oak"]);
+    }
+
+    /// The rows are in id order whatever order they were painted in, and a `materials` value that is
+    /// not a boolean asks for nothing.
+    #[test]
+    fn inspect_materials_lists_ids_in_order_and_ignores_a_non_boolean_flag() {
+        let dir = TempDir::new("paint-materials-order");
+        let mut s = setup(&dir);
+        for id in ["material:wood-oak", "material:metal-brass", "material:glass-clear", "material:stone-granite"] {
+            paint(&mut s, id, "wall/w0/right", "component");
+        }
+        let ids = material_ids(&mut s);
+        assert_eq!(ids.len(), 4, "{ids:?}");
+        let mut sorted = ids.clone();
+        sorted.sort();
+        assert_eq!(ids, sorted, "the rows are in id order");
+        for p in [json!({"materials": "yes"}), json!({"materials": 1}), json!({"materials": null}), json!({})] {
+            assert!(run(&mut s, "arch.inspect", p).get("materials").is_none(), "{p}");
+        }
+    }
+
+    /// A hostile material string is refused, its id is clipped in the message, and nothing changes.
+    #[test]
+    fn an_unknown_material_is_refused_with_a_clipped_message() {
+        let dir = TempDir::new("paint-material-clip");
+        let mut s = setup(&dir);
+        let before = s.doc().unwrap().arch.clone();
+        let depth = undo_depth(&s);
+        let e = s
+            .execute("paint.material", &json!({"material": "x".repeat(5000), "target": "wall/w0/right", "scope": "component"}))
+            .unwrap_err()
+            .to_string();
+        assert!(!e.contains(&"x".repeat(129)), "the quoted id is clipped to 128 characters: {e}");
+        assert!(e.len() < 400, "the message stays short: {e}");
+        assert_eq!(s.doc().unwrap().arch, before);
+        assert_eq!(undo_depth(&s), depth);
     }
 
     /// Two rooms side by side, each with a wall and a device inside it.
