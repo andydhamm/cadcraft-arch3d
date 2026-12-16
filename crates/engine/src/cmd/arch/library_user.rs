@@ -271,7 +271,7 @@ fn light_checks(v: &Value) -> Option<String> {
         number_in(v, "lumens", 0.0, 1.0e6, false)?;
         number_in(v, "kelvin", 1000.0, 12000.0, false)?;
         number_in(v, "cone", 0.0, 180.0, false)?;
-        if let Ok(()) = number_in(v, "falloff", 0.0, 4.0, false) {}
+        number_in(v, "falloff", 0.0, 4.0, false)?;
         Ok(())
     })();
     res.err()
@@ -1222,6 +1222,76 @@ mod tests {
         let e = s.execute("library.edit", &json!({"item": m, "light": {"lumens": 800}})).unwrap_err().to_string();
         assert!(e.contains("light fixture"), "{e}");
         assert_eq!(copy_json(&s, &m), m_before);
+    }
+
+    /// A `falloff` outside `[0, 4]`, of the wrong type or so large it is not finite, is refused, and
+    /// a refusal on a fresh lamp copy leaves it without a `light`.
+    #[test]
+    fn library_edit_light_falloff_refuses_out_of_range() {
+        let dir = TempDir::new("library-edit-light-falloff-range");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        for patch in [
+            json!({"falloff": -0.5}),
+            json!({"falloff": 4.5}),
+            json!({"falloff": 1.0e308}),
+            json!({"falloff": "two"}),
+            json!({"falloff": true}),
+            json!({"falloff": [2.0]}),
+            json!({"falloff": {"d": 2.0}}),
+        ] {
+            let e = s.execute("library.edit", &json!({"item": copy, "light": patch})).unwrap_err().to_string();
+            assert!(!e.contains("no settings to edit"), "{patch}: {e}");
+            assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null), "{patch}");
+        }
+    }
+
+    /// The two ends of the `falloff` range are admitted, and the reply carries the whole set the
+    /// record then holds.
+    #[test]
+    fn library_edit_light_falloff_admits_its_bounds() {
+        let dir = TempDir::new("library-edit-light-falloff-bounds");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        for patch in [json!({"falloff": 0.0}), json!({"falloff": 4.0})] {
+            let r = s.execute("library.edit", &json!({"item": copy, "light": patch})).unwrap();
+            let light = copy_json(&s, &copy)["light"].clone();
+            assert!(light.is_object(), "{patch} {r}");
+            assert_eq!(r["light"], light, "{patch} {r}");
+            assert_eq!(r["light"]["lumens"].as_f64(), Some(800.0), "{patch} {r}");
+        }
+    }
+
+    /// On a copy that already carries `light`, a `falloff` patch replaces that key and no other, and
+    /// the reply agrees with the record.
+    #[test]
+    fn library_edit_light_falloff_replaces_only_that_key() {
+        let dir = TempDir::new("library-edit-light-falloff-partial");
+        let mut s = session(&dir);
+        let id = add_fixture(&mut s, light_item());
+        let copy = copy_of(&mut s, &id);
+        let source = record_json(&s, &id)["light"].clone();
+        let r = s.execute("library.edit", &json!({"item": copy, "light": {"falloff": 2.0}})).unwrap();
+        let light = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(light["falloff"].as_f64(), Some(2.0), "{light} {r}");
+        assert_eq!(r["light"], light, "{light} {r}");
+        for key in ["kind", "lumens", "kelvin"] {
+            assert_eq!(light[key], source[key], "{key} {light}");
+        }
+    }
+
+    /// A refused `falloff` after a good edit leaves the settings that edit wrote exactly as they were.
+    #[test]
+    fn library_edit_light_a_refused_falloff_leaves_the_written_settings_alone() {
+        let dir = TempDir::new("library-edit-light-falloff-refused-again");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        s.execute("library.edit", &json!({"item": copy, "light": {"falloff": 2.0, "lumens": 600}})).unwrap();
+        let before = copy_json(&s, &copy);
+        for patch in [json!({"falloff": 4.5}), json!({"falloff": -1.0}), json!({"falloff": "two"}), json!({"lumens": 1.0e308})] {
+            assert!(s.execute("library.edit", &json!({"item": copy, "light": patch})).is_err(), "{patch}");
+            assert_eq!(copy_json(&s, &copy), before, "{patch}");
+        }
     }
 
     /// `falloff` sits inside the settings' ranges, and the reply carries exactly what the record holds.
