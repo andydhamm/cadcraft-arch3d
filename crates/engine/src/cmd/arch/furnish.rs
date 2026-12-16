@@ -1731,8 +1731,7 @@ mod tests {
 
     #[test]
     fn placing_a_resized_fixture_copy_uses_its_size() {
-        crate::library::testing::install_io();
-        let mut s = session();
+        let mut s = crate::library::testing::session();
         run(&mut s, "wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]] }));
         run(&mut s, "roomdetect", json!({}));
 
