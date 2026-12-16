@@ -223,17 +223,12 @@ fn material_checks(v: &Value) -> Option<String> {
     None
 }
 
-fn is_combo(style: Option<&str>) -> bool {
-    style.is_some_and(|s| s.contains("combination") || s.contains("combo"))
-}
-
-fn device_checks(v: &Value) -> Option<String> {
-    let style = v.get("style").and_then(Value::as_str);
+fn device_checks(v: &Value, combo: bool) -> Option<String> {
     let res = (|| -> std::result::Result<(), String> {
         text_key(v, "style")?;
         number_in(v, "gangs", 1.0, 4.0, true)?;
         // A saved device always carries `ports` (empty off a combination plate), so only ports that are set count.
-        if v.get("ports").is_some_and(|p| !p.is_null() && p.as_array().is_none_or(|a| !a.is_empty())) && !is_combo(style) {
+        if v.get("ports").is_some_and(|p| !p.is_null() && p.as_array().is_none_or(|a| !a.is_empty())) && !combo {
             return Err("`ports` are only on a combination plate".to_string());
         }
         // `ports` is a list of at most six port names.
@@ -655,8 +650,10 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
         if word(&record_value) != "device" {
             return Err(bad(EDIT, "`device` settings are only editable on a copy whose source is a device"));
         }
+        let combo = file.source_item.as_deref().and_then(|id| id.strip_prefix("device:")).and_then(cadcraft_doc::arch::ElectricalKind::parse)
+            == Some(cadcraft_doc::arch::ElectricalKind::Combo);
         let merged = merge_settings(record_value.get("device"), patch, DEVICE_KEYS).map_err(|e| bad(EDIT, e))?;
-        if let Some(e) = device_checks(&merged) {
+        if let Some(e) = device_checks(&merged, combo) {
             return Err(bad(EDIT, e));
         }
         record_value["device"] = merged.clone();
@@ -1059,6 +1056,34 @@ mod tests {
         }
         let found = s.execute("library", &json!({"chips": [{"kind": "category", "value": "User catalog"}]})).unwrap();
         assert_eq!(found["total"], json!(0));
+    }
+
+    #[test]
+    fn library_edit_sets_ports_on_a_combo_copy_only() {
+        let dir = TempDir::new("library-edit-combo-ports");
+        let mut s = session(&dir);
+        // Copy the built-in combination-plate device and set its ports.
+        let combo = copy_of(&mut s, "device:combo");
+        let before = copy_json(&s, &combo);
+        let r = s.execute("library.edit", &json!({"item": combo, "device": {"ports": ["data", "coax", "hdmi"], "gangs": 2}})).unwrap();
+        assert_eq!(r["device"]["ports"], json!(["data", "coax", "hdmi"]), "{r}");
+        assert_eq!(r["device"]["gangs"], json!(2), "{r}");
+        let after = copy_json(&s, &combo);
+        assert_eq!(after["device"]["ports"], json!(["data", "coax", "hdmi"]), "{after}");
+        assert_eq!(after["device"]["gangs"], json!(2), "{after}");
+        // The style is unchanged (the source device's style, not a combo marker).
+        assert_eq!(after["device"]["style"], before["device"]["style"], "{after}");
+        // Ports on a non-combo device are refused.
+        let duplex = copy_of(&mut s, "device:duplex");
+        let duplex_before = copy_json(&s, &duplex);
+        let e = s.execute("library.edit", &json!({"item": duplex, "device": {"ports": ["data"]}})).unwrap_err().to_string();
+        assert!(e.contains("only on a combination plate"), "{e}");
+        assert_eq!(copy_json(&s, &duplex), duplex_before, "a refusal changes nothing");
+        // Other device settings still work on the non-combo copy.
+        s.execute("library.edit", &json!({"item": duplex, "device": {"style": "decorator", "gangs": 2}})).unwrap();
+        let duplex_after = copy_json(&s, &duplex);
+        assert_eq!(duplex_after["device"]["style"], json!("decorator"), "{duplex_after}");
+        assert_eq!(duplex_after["device"]["gangs"], json!(2), "{duplex_after}");
     }
 
     #[test]
