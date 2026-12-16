@@ -266,7 +266,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn eleven_cabinet_hardware_items_and_eight_door_sets_are_listed() {
+    fn eleven_cabinet_hardware_items_and_seven_door_sets_are_listed() {
         assert_eq!(ITEMS.len(), 11);
         assert_eq!(DOOR_SETS.len(), 8);
         let mut ids: Vec<&str> = ITEMS.iter().map(|i| i.0).chain(DOOR_SETS.iter().map(|d| d.0)).collect();

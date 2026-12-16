@@ -760,7 +760,7 @@ mod arch_tests {
     /// The Hardware submenu of a hinged door: No Hardware plus the seven named sets, each one
     /// `opening.edit`, in the order the menu states them.
     #[test]
-    fn door_hardware_submenu_offers_no_hardware_and_the_eight_sets() {
+    fn door_hardware_submenu_offers_no_hardware_and_the_seven_sets() {
         let mut app = CadApp::new(Session::new(), crate::Services::default());
         app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
         app.run("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1, "style": "hinged" })).unwrap();
