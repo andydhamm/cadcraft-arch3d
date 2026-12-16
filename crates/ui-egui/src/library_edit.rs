@@ -107,8 +107,14 @@ impl EditState {
     }
 }
 
+/// Whether the form's `a` differs from the record's `b` by more than a rounding step. A
+/// non-finite form value is never a change (NaN compares false, and Infinity must not reach the
+/// library); a non-finite record value is a change, so the record's bad number is replaced.
 fn differs(a: f64, b: f64) -> bool {
-    (a - b).abs() > 1e-9
+    if !a.is_finite() {
+        return false;
+    }
+    !b.is_finite() || (a - b).abs() > 1e-9
 }
 
 /// A labelled row: the label, then the control, which carries the label as its accessible name.
@@ -175,6 +181,10 @@ fn changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
             let cur = old.size.or(item.size);
             if differs(st.length, cur.map_or(0.0, |s| s[0])) {
                 let [_, y, z] = cur.unwrap_or([st.length, 0.05, 0.05]);
+                // The record's other axes travel with the new length; one that is not finite
+                // (a hostile record) is not written back.
+                let y = if y.is_finite() { y } else { 0.05 };
+                let z = if z.is_finite() { z } else { 0.05 };
                 h["size"] = json!([st.length, y, z]);
             }
             if h.as_object().is_some_and(|o| !o.is_empty()) {
@@ -356,6 +366,107 @@ mod tests {
             .build_ui_state(|ui, (app, es, rec): &mut Fixture| edit_form(ui, app, rec, es), (app, es, rec));
         h.run_steps(3);
         h
+    }
+
+    /// A user copy of a device item, as the form sees it.
+    fn device_rec() -> ItemRecord {
+        serde_json::from_value(json!({
+            "id": "device:sw", "name": "Switch", "category": "Lighting and electrical", "folder": "Fixtures",
+            "symbolType": "device", "licence": "CC0-1.0", "source": "test", "author": "CADCraft",
+            "device": {"style": "toggle", "gangs": 1}
+        }))
+        .expect("a record")
+    }
+
+    /// A user copy of a hardware item whose size is `size`, as the form sees it.
+    fn hardware_rec(size: [f64; 3]) -> ItemRecord {
+        let mut rec: ItemRecord = serde_json::from_value(json!({
+            "id": "hardware:sw", "name": "Handle", "category": "Lighting and electrical", "folder": "Fixtures",
+            "symbolType": "knob", "licence": "CC0-1.0", "source": "test", "author": "CADCraft",
+            "size": [1.0, 0.05, 0.05], "hardware": {"finish": "chrome"}
+        }))
+        .expect("a record");
+        rec.size = Some(size);
+        rec
+    }
+
+    #[test]
+    fn changes_reports_only_the_fields_that_changed() {
+        let item = device_rec();
+        let mut st = EditState::new(&item);
+        assert_eq!(changes(&item, &st), None, "an untouched form changes nothing");
+        st.gangs = 2;
+        assert_eq!(changes(&item, &st), Some(json!({"item": "device:sw", "device": {"gangs": 2}})), "only the changed field is sent");
+        // A name alone carries only the name, never the whole record back.
+        let mut st = EditState::new(&item);
+        st.name = "Decorator switch".into();
+        assert_eq!(changes(&item, &st), Some(json!({"item": "device:sw", "name": "Decorator switch"})));
+        // A style change on a device sends the style with the new name's item id.
+        let mut st = EditState::new(&item);
+        st.style = "decorator".into();
+        assert_eq!(changes(&item, &st), Some(json!({"item": "device:sw", "device": {"style": "decorator"}})));
+    }
+
+    #[test]
+    fn changes_ignores_a_non_finite_number() {
+        // NaN, the infinities and a huge value: the form must never write one of them.
+        let item = hardware_rec([1.0, 0.05, 0.05]);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX] {
+            let mut st = EditState::new(&item);
+            st.name = item.name.clone();
+            st.finish = item.hardware.as_ref().map_or(String::new(), |h| h.finish.clone());
+            st.length = bad;
+            st.size = Some([bad, bad, bad]);
+            assert_eq!(changes(&item, &st), None, "{bad} was written to the library");
+            // A finite value still gets through after a non-finite one.
+            let mut st = EditState::new(&item);
+            st.length = bad;
+            st.size = Some([bad, 0.05, 0.05]);
+            st.finish = "brass".into();
+            assert!(changes(&item, &st).is_none(), "{bad} length with a changed finish sends only the finish");
+        }
+        // The other kinds' numbers are held to the same rule.
+        let lamp: ItemRecord = serde_json::from_value(json!({
+            "id": "light:n", "name": "Lamp", "category": "Lighting and electrical", "folder": "Fixtures",
+            "symbolType": "light", "licence": "CC0-1.0", "source": "test", "author": "CADCraft",
+            "light": {"kind": "spot", "lumens": 800.0, "kelvin": 3000.0, "cone": 40.0}
+        }))
+        .expect("a record");
+        let mut st = EditState::new(&lamp);
+        st.lumens = f64::NAN;
+        st.kelvin = f64::INFINITY;
+        st.cone = f64::NEG_INFINITY;
+        assert_eq!(changes(&lamp, &st), None, "a non-finite light setting is not written");
+    }
+
+    #[test]
+    fn changes_normalises_keywords() {
+        let item = device_rec();
+        let mut st = EditState::new(&item);
+        st.keywords = " oak ,  , pine ".into();
+        assert_eq!(changes(&item, &st), Some(json!({"item": "device:sw", "keywords": ["oak", "pine"]})), "the words are trimmed and empties dropped");
+        // An empty or blank keyword list on an item without keywords is not a change.
+        let mut st = EditState::new(&item);
+        st.keywords = " , ".into();
+        assert_eq!(changes(&item, &st), None, "an empty keyword list is not a change");
+        // The trimmed form of what is already stored is not a change either.
+        let mut st = EditState::new(&item);
+        st.keywords = item.keywords.join(", ");
+        assert_eq!(changes(&item, &st), None);
+    }
+
+    #[test]
+    fn changes_keeps_the_finite_axes_of_a_size() {
+        // A record whose second axis is not finite: the new length travels with finite axes.
+        let item = hardware_rec([1.0, f64::INFINITY, 0.05]);
+        let mut st = EditState::new(&item);
+        st.length = 2.0;
+        let p = changes(&item, &st).expect("the length changed");
+        let size = p["hardware"]["size"].as_array().expect("the size");
+        assert_eq!(size.len(), 3);
+        assert_eq!(size[0].as_f64(), Some(2.0), "the new length is kept");
+        assert_eq!(size[1].as_f64(), Some(0.05), "a non-finite axis is not written back");
+        assert_eq!(size[2].as_f64(), Some(0.05), "the third axis is kept");
     }
 
     #[test]
