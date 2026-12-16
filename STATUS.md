@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-16 21:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 21:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 69 of 71 segments merged · 9 of 12 acceptance checks**
+**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 70 of 71 segments merged · 9 of 12 acceptance checks**
 
-18,301 workspace tests passing at the last merge · 2033 segments merged in all · 0 of 17 seats working
+18,302 workspace tests passing at the last merge · 2034 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -40,21 +40,22 @@ Updated 2026-12-16 21:15 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 9 / 12 | 80.9 h so far · expected done Dec 16 22:27–Dec 17 12:17 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 9 / 12 | 81.1 h so far · expected done Dec 16 22:04–Dec 17 10:46 UTC |
 
 ## Phase 30 segments
 
-69 merged, 2 merging, 1 replaced
+70 merged, 1 replaced, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p30-fix-copy-size-places-casework` | A resized fixture or cabinet copy places at the stock size: run_place drops the copy's size | merging | claude-sonnet-b |
 | `upstream-sync-452dd4f78` | merge upstream upstream/main up to 452dd4f78 (15 commits) | merging | tturbo-mac2 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 16 21:25 | `harden-p30-doc-electrical-plates` | refused | 0 pass | qwen4-ws1 |
+| Dec 16 21:25 | `p30-fix-copy-size-places-casework` | merged | 18,302 pass | claude-sonnet-b |
 | Dec 16 21:08 | `p30-fix-library-edit-light-kind` | merged | 18,301 pass | claude-sonnet-a |
 | Dec 16 20:47 | `p30-fix-guide-29-keep-built-in-tile` | merged | 18,300 pass | claude-sonnet-d |
 | Dec 16 20:01 | `p30-fix-lamp-copy-light-travels` | merged | 18,299 pass | claude-sonnet-a |
@@ -65,8 +66,6 @@ Updated 2026-12-16 21:15 UTC. This page and the card in the README are regenerat
 | Dec 16 17:33 | `p30-fix-library-edit-light-kind` | refused | 0 pass | claude-sonnet-b |
 | Dec 16 17:33 | `p30-fix-material-record-hex` | merged | 18,285 pass | claude-sonnet-b |
 | Dec 16 16:33 | `p30-fix-edit-combo-ports` | merged | 18,283 pass | tturbo-mac |
-| Dec 16 16:33 | `p30-fix-door-hardware-on-the-leaf` | merged | 18,283 pass | claude-sonnet-d |
-| Dec 16 16:33 | `p30-fix-library-add-cabinet-panic` | merged | 18,283 pass | mai-flash |
 
 ## Seats active in the last hour
 
@@ -86,6 +85,6 @@ Updated 2026-12-16 21:15 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 189 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | idle | 278 |
+| qwen4-ws1 | qwen4 | gate | 279 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1643 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 1073 |
