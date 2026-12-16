@@ -201,7 +201,7 @@ fn guide_p30_32_plan_clicks_and_typed_values_are_sane() {
     }
     for s in steps.iter().filter(|s| s.get("text").is_some()) {
         let t = s.get("text").and_then(Value::as_str).unwrap_or("");
-        let v = t.parse::<f64>().unwrap_or_else(|| panic!("a typed value is a number: {t}"));
+        let v = t.parse::<f64>().unwrap_or_else(|_| panic!("a typed value is a number: {t}"));
         assert!(v.is_finite() && v > 0.0 && v <= 100_000.0, "a typed value is a sane, finite number: {t}");
     }
 }
