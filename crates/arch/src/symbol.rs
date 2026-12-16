@@ -632,6 +632,31 @@ mod tests {
         assert!(arcs.iter().any(|a| a[16].y > 0.5) && arcs.iter().any(|a| a[16].y < -0.5));
     }
 
+    /// A frameless shower door draws its leaf and one exact quarter circle on each side of the
+    /// wall, whatever the offset it was handed: a hostile offset falls back to the wall's start
+    /// and every arc point sits one finished width from the hinge.
+    #[test]
+    fn shower_arcs_are_exact_quarter_circles_of_the_width() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.01);
+        let idx = opening_on(&mut m, h, f64::NAN, 0.7, OpeningKind::Door, "Shower");
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        assert_eq!(s.polylines.len(), 3, "{:?}", s.polylines);
+        let leaf = &s.polylines[0];
+        assert!((leaf.dist(leaf[1]) - 0.7).abs() < 1e-9, "the leaf spans the width: {leaf:?}");
+        let hinge = leaf[0];
+        for arc in s.polylines.iter().skip(1) {
+            assert_eq!(arc.len(), 17);
+            for p in arc {
+                assert!(p.is_finite(), "arc point is not finite");
+                assert!((p.dist(hinge) - 0.7).abs() < 1e-9, "arc radius {} is not the width", p.dist(hinge));
+            }
+        }
+        // The two arcs leave the hinge in opposite directions across the wall.
+        let ends: Vec<f64> = s.polylines.iter().skip(1).map(|a| a[16].y).collect();
+        assert!(ends[0] * ends[1] < 0.0 || ends.iter().all(|y| *y == 0.0), "arc ends: {ends:?}");
+    }
+
     #[test]
     fn fixed_door_with_grille_symbol_has_no_swing_arc() {
         let mut m = ArchModel::default();

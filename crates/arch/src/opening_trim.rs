@@ -4,14 +4,11 @@ use cadcraft_doc::arch::{ArchModel, Opening, OpeningKind, OpeningSides, Side};
 
 /// Whether the opening's casing is built on the given face of its host wall.
 ///
-/// The casing is built when `casing_width` is finite and positive, and on the face
-/// matching `side` in `casing_sides` (default RIGHT: the wall's right face, the
-/// exterior of a counter-clockwise ring).
+/// The face is the one named in `casing_sides` (default RIGHT: the wall's right face, the
+/// exterior of a counter-clockwise ring). The width itself is passed through as it is — a
+/// zero width adds nothing and a non-finite one reaches the caller, whose finiteness
+/// guard refuses it (`trim_interval`); nothing here clamps.
 pub fn casing_on_face(o: &Opening, side: Side) -> bool {
-    let c = o.casing_width;
-    if !c.is_finite() || c <= 0.0 {
-        return false;
-    }
     match side {
         Side::Left => o.casing_sides.left,
         Side::Right => o.casing_sides.right,
@@ -149,6 +146,31 @@ mod tests {
             assert!(trim_interval(&model, &hostile, Side::Left).is_none());
             assert!(trim_interval(&model, &hostile, Side::Right).is_none());
         }
+    }
+
+    /// A non-finite casing width is not clamped to zero: `trim_height` hands the caller the
+    /// value it was given (so a NaN stays a NaN and a caller that sums can see it) and
+    /// `trim_interval` refuses the opening outright.
+    #[test]
+    fn a_non_finite_casing_width_reaches_the_caller() {
+        let mut model = ArchModel::default();
+        let w = model.push_wall(Wall { start: Vec2::ZERO, end: Vec2::new(10.0, 0.0), thickness: 0.2, ..Wall::default() });
+        let nan = Opening { host: w, width: 0.9, height: 2.1, casing_width: f64::NAN, ..Opening::default() };
+        assert!(trim_height(&nan, Side::Right).is_nan());
+        assert!(trim_height(&nan, Side::Left).is_nan());
+        assert!(trim_interval(&model, &nan, Side::Right).is_none());
+        assert!(trim_interval(&model, &nan, Side::Left).is_none());
+
+        let inf = Opening { host: w, casing_width: f64::INFINITY, ..Opening::default() };
+        assert!(trim_interval(&model, &inf, Side::Right).is_none());
+        assert!(trim_interval(&model, &inf, Side::Left).is_none());
+
+        // A zero-width casing adds nothing on either face, whatever the sides say.
+        let both = Opening { host: w, casing_width: 0.0, casing_sides: OpeningSides::BOTH, ..Opening::default() };
+        assert!((trim_height(&both, Side::Left) - 2.1).abs() < 1e-12);
+        assert!((trim_height(&both, Side::Right) - 2.1).abs() < 1e-12);
+        let (s0, s1) = trim_interval(&model, &both, Side::Left).unwrap();
+        assert!((s1 - s0 - (0.9 + 0.06)).abs() < 1e-12, "trim {s0}..{s1}");
     }
 
     #[test]
