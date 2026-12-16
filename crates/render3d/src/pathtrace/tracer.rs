@@ -2237,6 +2237,75 @@ mod tests {
         assert_eq!(f.sun_rgb, [0.0; 4]);
     }
 
+    /// The sun's disc is a look value carried into the frame as the cosine of half its angular
+    /// radius: 0° is no disc at all, a radius past 90° is clamped to 90°, and a non-finite or
+    /// negative one is not a disc (so nothing hostile reaches the kernel).
+    #[test]
+    fn frame_sun_carries_the_disc_cosine_and_drops_a_hostile_disc() {
+        let disc = |deg: f64| {
+            let mut look = cadcraft_doc::arch::Look::default();
+            look.sun.disc = deg;
+            let mut f = GpuFrame { look: [1, 0, 0, 0], ..Default::default() };
+            // `lighting_for` carries the look's disc into the lighting; the frame reads that field.
+            frame_sun(&mut f, &Lighting { sun_disc_deg: deg as f32, look, ..Lighting::default() });
+            let flag = super::super::scene_gpu::PHOTO_SUN_DISC;
+            assert_ne!(f.flags & super::super::scene_gpu::FRAME_SUN, 0, "the sun is still a sun");
+            // The disc is a photo flag (`frame_sun` writes `photo[0]`), not a frame flag.
+            (f.photo[0] & flag, f.photo_f[1])
+        };
+        let (off, zero) = disc(0.0);
+        assert_eq!((off, zero), (0, 0.0), "no disc, no cosine");
+        let (on, cos) = disc(0.53);
+        assert_ne!(on, 0, "a disc is a disc");
+        assert!((f64::from(cos) - (0.265f64.to_radians().cos())).abs() < 1e-6, "{cos}");
+        // A radius past 90° is the whole hemisphere's worth: clamped to 90°, cos 45°.
+        let (wide, cos90) = disc(180.0);
+        assert_ne!(wide, 0);
+        assert!((f64::from(cos90) - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6, "{cos90}");
+        // A negative or non-finite radius sets nothing.
+        for hostile in [f64::NAN, f64::INFINITY, -1.0] {
+            let (flag, c) = disc(hostile);
+            assert_eq!((flag, c), (0, 0.0), "{hostile} must not be a disc");
+        }
+    }
+
+    /// A radius that is not a disc leaves the frame's photo flags untouched: no `PHOTO_SUN_DISC` bit
+    /// and no cosine, at 0, at a negative and at every non-finite value. A finite positive one sets
+    /// both, with the cosine of half its (clamped) angular radius.
+    #[test]
+    fn frame_sun_never_sets_the_disc_bit_for_a_radius_that_is_not_a_disc() {
+        let flag = super::super::scene_gpu::PHOTO_SUN_DISC;
+        for deg in [0.0f64, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut look = cadcraft_doc::arch::Look::default();
+            look.sun.disc = deg;
+            let mut f = GpuFrame { look: [1, 0, 0, 0], ..Default::default() };
+            frame_sun(&mut f, &Lighting { sun_disc_deg: deg as f32, look, ..Lighting::default() });
+            assert_eq!(f.photo[0] & flag, 0, "{deg} is not a disc");
+            assert_eq!(f.photo_f[1], 0.0, "{deg} leaves no cosine");
+        }
+        let mut look = cadcraft_doc::arch::Look::default();
+        look.sun.disc = 0.53;
+        let mut f = GpuFrame { look: [1, 0, 0, 0], ..Default::default() };
+        frame_sun(&mut f, &Lighting { sun_disc_deg: 0.53, look, ..Lighting::default() });
+        assert_ne!(f.photo[0] & flag, 0, "0.53° is a disc");
+        assert!((f64::from(f.photo_f[1]) - (0.265f64.to_radians().cos())).abs() < 1e-6, "{}", f.photo_f[1]);
+    }
+
+    /// The gradient sky is the look's, not the sun's: a look whose sun is below the horizon has no
+    /// sun in the frame and so no sky flag either (the environment package lights instead).
+    #[test]
+    fn frame_sun_sets_no_sky_when_the_sun_is_below_the_horizon() {
+        let mut look = cadcraft_doc::arch::Look::default();
+        assert!(look.sky.on, "the default look has a sky");
+        let lighting = crate::look::lighting_for(&look, Some([0.0, 0.0, -1.0]), 4);
+        let mut f = GpuFrame { look: [1, 0, 0, 0], ..Default::default() };
+        let mut aux = vec![1.0f32];
+        frame_lighting(&mut f, &mut aux, &lighting, None, &PathOptions::default());
+        assert_eq!(f.flags & FRAME_SUN, 0, "a sun below the horizon is no sun");
+        assert_eq!(f.flags & FRAME_SKY, 0, "and no gradient sky comes with it");
+        assert_eq!(f.sun_rgb, [0.0; 4]);
+    }
+
     #[test]
     fn sky_off_leaves_only_the_sun() {
         let mut look = cadcraft_doc::arch::Look::default();
