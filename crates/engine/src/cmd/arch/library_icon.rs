@@ -636,4 +636,116 @@ mod tests {
         let flat = run_library_icon(&mut s, &json!({"category": "User catalog", "cache": false})).unwrap();
         assert_ne!(a["png"], flat["png"]);
     }
+
+    #[test]
+    fn icon_hash_changes_with_size() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let base = run_library_icon(&mut s, &json!({"item": "door:hinged", "size": 128, "cache": false})).unwrap();
+        let small = run_library_icon(&mut s, &json!({"item": "door:hinged", "size": 64, "cache": false})).unwrap();
+        assert_ne!(base["hash"], small["hash"]);
+    }
+
+    #[test]
+    fn icon_hash_changes_with_yaw() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let base = run_library_icon(&mut s, &json!({"item": "door:hinged", "yaw": -30.0, "cache": false})).unwrap();
+        let turned = run_library_icon(&mut s, &json!({"item": "door:hinged", "yaw": 0.0, "cache": false})).unwrap();
+        assert_ne!(base["hash"], turned["hash"]);
+    }
+
+    #[test]
+    fn icon_hash_changes_with_pitch() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let base = run_library_icon(&mut s, &json!({"item": "door:hinged", "pitch": 25.0, "cache": false})).unwrap();
+        let raised = run_library_icon(&mut s, &json!({"item": "door:hinged", "pitch": 45.0, "cache": false})).unwrap();
+        assert_ne!(base["hash"], raised["hash"]);
+    }
+
+    #[test]
+    fn icon_refuses_invalid_view_params() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        // Size too small
+        let err = run_library_icon(&mut s, &json!({"item": "door:hinged", "size": 10, "cache": false})).unwrap_err();
+        assert!(err.to_string().contains("size"), "Expected size error, got: {err}");
+
+        // Size too large
+        let err = run_library_icon(&mut s, &json!({"item": "door:hinged", "size": 1000, "cache": false})).unwrap_err();
+        assert!(err.to_string().contains("size"), "Expected size error, got: {err}");
+
+        // Pitch out of range
+        let err = run_library_icon(&mut s, &json!({"item": "door:hinged", "pitch": 100.0, "cache": false})).unwrap_err();
+        assert!(err.to_string().contains("pitch"), "Expected pitch error, got: {err}");
+
+        // Zoom out of range
+        let err = run_library_icon(&mut s, &json!({"item": "door:hinged", "zoom": 10.0, "cache": false})).unwrap_err();
+        assert!(err.to_string().contains("zoom"), "Expected zoom error, got: {err}");
+    }
+
+    #[test]
+    fn icon_material_without_spec_uses_image() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        // Find a material item that has an image but no spec (if any exist in sample set)
+        // Or just test that a material with a spec renders as 'material'
+        let material_ids: Vec<String> =
+            s.library.items().iter().filter(|r| r.kind == ItemKind::Material && r.material.is_some()).map(|r| r.id.clone()).collect();
+        for id in material_ids {
+            let r = run_library_icon(&mut s, &json!({"item": id, "cache": false})).unwrap();
+            assert_eq!(r["drawn"], "material", "Material with spec should be drawn as material");
+        }
+
+        // Test a material without a spec but with a file (if any)
+        // The logic falls back to lib.image() which might fail if no readers, but testing::install_io sets them up.
+        // If we find one without spec:
+        let no_spec_ids: Vec<String> = s
+            .library
+            .items()
+            .iter()
+            .filter(|r| r.kind == ItemKind::Material && r.material.is_none() && r.file.is_some())
+            .map(|r| r.id.clone())
+            .collect();
+        for id in no_spec_ids {
+            let r = run_library_icon(&mut s, &json!({"item": id, "cache": false})).unwrap();
+            assert_eq!(r["drawn"], "material", "Material with file should be drawn as material");
+        }
+    }
+
+    #[test]
+    fn icon_backdrop_color_is_solid() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        // backdrop:colour is a known built-in
+        let r = run_library_icon(&mut s, &json!({"item": "backdrop:colour", "cache": false})).unwrap();
+        assert_eq!(r["drawn"], "image", "Backdrop colour should be drawn as image");
+        assert!(r["png"].as_str().is_some_and(|p| !p.is_empty()));
+    }
+
+    #[test]
+    fn icon_molding_is_mesh_and_deterministic() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let id = "molding:crown";
+        let r1 = run_library_icon(&mut s, &json!({"item": id, "cache": false})).unwrap();
+        let r2 = run_library_icon(&mut s, &json!({"item": id, "cache": false})).unwrap();
+        assert_eq!(r1["drawn"], "mesh", "Molding should be drawn as mesh");
+        assert_eq!(r1["png"], r2["png"], "Molding icon should be deterministic");
+        assert!(r1["png"].as_str().is_some_and(|p| !p.is_empty()));
+    }
+
+    #[test]
+    fn icon_symbol_is_mesh() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        // Find a symbol item
+        let symbol_ids: Vec<String> = s.library.items().iter().filter(|r| r.kind == ItemKind::Symbol).map(|r| r.id.clone()).take(1).collect();
+        if let Some(id) = symbol_ids.first() {
+            let r = run_library_icon(&mut s, &json!({"item": id, "cache": false})).unwrap();
+            assert_eq!(r["drawn"], "mesh", "Symbol should be drawn as mesh");
+            assert!(r["png"].as_str().is_some_and(|p| !p.is_empty()));
+        }
+    }
 }

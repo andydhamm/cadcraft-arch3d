@@ -350,16 +350,14 @@ impl RailingM {
     }
 
     /// Run the `railing` command over the collected path. The machine ends on
-    /// success and stays alive at its last point if the command refuses the path.
+    /// success. If the command refuses the path its message is returned, so the
+    /// session echoes why, and the tool stays alive at its last point.
     fn close_run(&mut self, s: &mut Session) -> Result<Step> {
         if self.pts.len() < 2 {
             return Ok(Step::Continue);
         }
         let params = self.build_params();
-        match s.execute("railing", &params) {
-            Ok(_) => Ok(Step::Done),
-            Err(_) => Ok(Step::Continue),
-        }
+        s.execute("railing", &params).map(|_| Step::Done)
     }
 
     /// Build the JSON parameter object the JSON `railing` command accepts. Only the
@@ -547,6 +545,37 @@ mod tests {
             _ => unreachable!(),
         };
         assert_eq!(msg, "That deck edge already has a railing.");
+        assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
+    }
+
+    #[test]
+    fn railing_tool_says_why_it_refuses_a_path() {
+        let mut s = new_session();
+        let d = s.doc_mut().unwrap();
+        d.arch.levels = vec![Level { index: 0, elevation: 0.0, ..Level::default() }];
+        let deck_id = d.arch.push_room(cadcraft_doc::arch::Room {
+            id: ArchId(0),
+            level: 0,
+            room_type: RoomType::Deck,
+            polygon: vec![Vec2::new(10.0, 2.0), Vec2::new(14.0, 2.0), Vec2::new(14.0, 4.9), Vec2::new(10.0, 4.9)],
+            deck_height: Some(0.9),
+            ..cadcraft_doc::arch::Room::default()
+        });
+        d.arch.push_railing(Railing {
+            id: ArchId(0),
+            path: vec![Vec2::new(10.0, 2.0), Vec2::new(14.0, 2.0)],
+            level: 0,
+            host: RailingHost::Deck,
+            follows: Some(deck_id),
+            auto: true,
+            ..Railing::default()
+        });
+        s.start("railing").unwrap();
+        s.input(Input::Point(Vec2::new(10.0, 2.0))).unwrap();
+        s.input(Input::Point(Vec2::new(14.0, 2.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert_eq!(s.log.last().map(String::as_str), Some("That deck edge already has a railing."));
+        assert!(s.running.is_some());
         assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
     }
 
