@@ -112,10 +112,16 @@ fn sample(p: &TilePattern, x: f64, y: f64) -> Option<Hit> {
         TileLayout::Herringbone => herringbone_sample(w, h, n, x, y),
         layout => {
             let row = (y / h).floor() as i64;
-            let (off, row_period) = match layout {
-                TileLayout::Brick => (if row.rem_euclid(2) == 1 { w * 0.5 } else { 0.0 }, 2),
-                TileLayout::Third => (row.rem_euclid(3) as f64 * w / 3.0, 3),
-                _ => (0.0, n),
+            let off = match layout {
+                TileLayout::Brick => {
+                    if row.rem_euclid(2) == 1 {
+                        w * 0.5
+                    } else {
+                        0.0
+                    }
+                }
+                TileLayout::Third => row.rem_euclid(3) as f64 * w / 3.0,
+                _ => 0.0,
             };
             let col = ((x - off) / w).floor() as i64;
             let lx = x - off - col as f64 * w;
@@ -125,7 +131,9 @@ fn sample(p: &TilePattern, x: f64, y: f64) -> Option<Hit> {
                 TileLayout::Grid => (col + row).rem_euclid(n),
                 _ => col.rem_euclid(n),
             };
-            Some(Hit { colour: colour as usize, id: (col.rem_euclid(n), row.rem_euclid(row_period), 0), dist })
+            // The identity is the plank's own column and row: the colour it cycles to must
+            // not collapse the index (one colour would give every plank the same shade).
+            Some(Hit { colour: colour as usize, id: (col, row, 0), dist })
         }
     }
 }
@@ -339,11 +347,12 @@ mod tests {
 
     #[test]
     fn plank_shading_exists_and_stays_within_six_percent() {
+        // Two colours, so the repeat spans more than one plank and there is a variation to see.
         let p = TilePattern {
             shape: TileShape::Plank,
             layout: TileLayout::Grid,
             tile: [0.2, 0.1],
-            colours: vec![LIGHT],
+            colours: vec![LIGHT, LIGHT],
             grout_width: 0.0,
             grout_colour: GROUT,
             ..TilePattern::default()
@@ -362,6 +371,71 @@ mod tests {
             }
         }
         assert!(shades.len() > 1, "every plank drew the same colour: no variation");
+    }
+
+    /// A plank's index is its own column and row, not the colour it cycles to: a
+    /// single-colour pattern still gives every plank its own identity and its own shade.
+    #[test]
+    fn plank_index_follows_the_plank_not_the_colour_count() {
+        let p = TilePattern {
+            shape: TileShape::Plank,
+            layout: TileLayout::Grid,
+            tile: [0.2, 0.1],
+            colours: vec![LIGHT],
+            grout_width: 0.0,
+            grout_colour: GROUT,
+            ..TilePattern::default()
+        };
+        let ids: Vec<(i64, i64, i64)> =
+            [(0.05, 0.05), (0.25, 0.05), (0.05, 0.15), (0.25, 0.15)].into_iter().filter_map(|(x, y)| sample(&p, x, y).map(|h| h.id)).collect();
+        assert_eq!(ids.len(), 4, "{ids:?}");
+        let unique: std::collections::BTreeSet<(i64, i64, i64)> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), 4, "planks must each have their own index: {ids:?}");
+        let shades: std::collections::BTreeSet<f64> = ids.iter().copied().map(plank_factor).collect();
+        assert_eq!(shades.len(), 4, "every plank index shades differently: {shades:?}");
+    }
+
+    /// Grid colours by (column + row) mod n, measured on the lattice rather than in pixels.
+    #[test]
+    fn grid_colour_cycles_by_column_and_row() {
+        let p = TilePattern { layout: TileLayout::Grid, tile: [0.3, 0.3], colours: vec![LIGHT, DARK], grout_width: 0.0, ..TilePattern::default() };
+        let colour = |x: f64, y: f64| sample(&p, x, y).map(|h| h.colour);
+        assert_eq!(colour(0.05, 0.05), Some(0), "(0 + 0) mod 2");
+        assert_eq!(colour(0.35, 0.05), Some(1), "(1 + 0) mod 2");
+        assert_eq!(colour(0.05, 0.35), Some(1), "(0 + 1) mod 2");
+        assert_eq!(colour(0.35, 0.35), Some(0), "(1 + 1) mod 2");
+        assert_eq!(colour(0.95, 0.65), Some(1), "(3 + 2) mod 2");
+    }
+
+    /// Brick offsets every other course by half a tile, so a point just past a joint in an
+    /// even course lies mid-tile in the next one, and vice versa.
+    #[test]
+    fn brick_joint_moves_half_a_tile_on_odd_courses() {
+        let p = TilePattern { layout: TileLayout::Brick, tile: [0.3, 0.15], colours: vec![LIGHT, DARK], grout_width: 0.04, ..TilePattern::default() };
+        let half_joint = 0.02;
+        let dist = |x: f64, y: f64| sample(&p, x, y).map(|h| h.dist);
+        assert!(dist(0.31, 0.05).is_some_and(|d| d < half_joint), "even course: the joint is at x = 0.3");
+        assert!(dist(0.31, 0.2).is_some_and(|d| d > half_joint), "odd course: that point is mid-tile");
+        assert!(dist(0.16, 0.2).is_some_and(|d| d < half_joint), "odd course: the joint moved to x = 0.15");
+        assert!(dist(0.16, 0.05).is_some_and(|d| d > half_joint), "even course: that point is mid-tile");
+    }
+
+    /// A wider joint eats into the tiles, so the share of tile pixels falls as `grout_width`
+    /// grows, while the repeat's pixel size stays put.
+    #[test]
+    fn wider_grout_covers_less_tile() {
+        let share = |grout_width: f64| {
+            let p = TilePattern { tile: [0.3, 0.3], colours: vec![LIGHT, DARK], grout_width, grout_colour: GROUT, ..TilePattern::default() };
+            let img = pattern_image(&p);
+            let total = (img.width * img.height) as f64;
+            let grout = (0..img.height).flat_map(|y| (0..img.width).map(move |x| (x, y))).filter(|&(x, y)| px(&img, x, y) == GROUT).count() as f64;
+            (img.width, img.height, 1.0 - grout / total)
+        };
+        let (w1, h1, narrow) = share(0.002);
+        let (w2, h2, wide) = share(0.03);
+        assert_eq!((w1, h1), (w2, h2), "the joint must not change the repeat's size");
+        assert!(narrow > 0.8, "a 2 mm joint leaves {narrow} tile");
+        assert!(wide < narrow, "a 30 mm joint leaves {wide} tile, past {narrow}");
     }
 
     #[test]
