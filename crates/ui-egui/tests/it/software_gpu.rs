@@ -7,7 +7,8 @@
 use std::ops::Deref;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// A render state on egui_kittest's software-first adapter, made in this process's GPU turn.
+/// A render state on egui_kittest's software-first adapter, made in this process's GPU turn, on the
+/// device `kept_gpu` keeps for the process (the Vulkan loader race).
 /// Fields drop in order: the render state before the turn. Make it before the app, harness or
 /// pipelines that use its device, so they drop first and no other test draws while it lives. A
 /// canvas rebuild cancelled on a worker thread is not waited for: it may still create vertex
@@ -23,7 +24,7 @@ pub fn render_state() -> SoftwareGpu {
     static TURN: Mutex<()> = Mutex::new(());
     // A test that failed in its turn has dropped its render state by the time the turn is free.
     let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-    let rs = egui_kittest::wgpu::create_render_state(egui_kittest::wgpu::default_wgpu_setup(), Default::default());
+    let rs = crate::kept_gpu::render_state(Default::default());
     SoftwareGpu { rs, _turn: turn }
 }
 

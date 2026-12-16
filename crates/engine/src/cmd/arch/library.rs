@@ -1081,6 +1081,69 @@ mod tests {
     }
 
     #[test]
+    fn local_invalid_placement_refused() {
+        let dir = TempDir::new("library-local-placement");
+        let user = dir.join("user-dir");
+        let root = dir.join("models");
+        let _ = std::fs::create_dir_all(&root);
+        std::fs::write(root.join("chair.glb"), glb([0.5, 0.5, 0.9])).unwrap();
+        let mut s = session(&user);
+        let path = root.to_string_lossy().into_owned();
+
+        // Invalid placement
+        let e = s.execute("library.local", &json!({"path": path, "licence": "CC0-1.0", "placement": "orbit"}));
+        assert!(e.is_err(), "invalid placement accepted");
+        let msg = e.unwrap_err().to_string();
+        assert!(msg.contains("placement"), "{msg}");
+
+        // Valid placements
+        for p in ["floor", "wall", "ceiling", "counter", "in-cabinet"] {
+            let r = s.execute("library.local", &json!({"path": path, "licence": "CC0-1.0", "placement": p}));
+            assert!(r.is_ok(), "valid placement {p} refused: {r:?}");
+        }
+    }
+
+    #[test]
+    fn local_folder_category_override() {
+        let dir = TempDir::new("library-local-folder-cat");
+        let user = dir.join("user-dir");
+        let root = dir.join("models");
+        // Create a folder named "Plants" inside the root
+        let plants_dir = root.join("Plants");
+        let _ = std::fs::create_dir_all(&plants_dir);
+        std::fs::write(plants_dir.join("fern.glb"), glb([0.4, 0.4, 0.6])).unwrap();
+
+        let mut s = session(&user);
+        // Pass category "Furniture", but the folder is "Plants"
+        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "category": "Furniture"}));
+        assert_eq!(r["items"], json!(1));
+
+        let item = s.library.item("local:Plants/fern").unwrap();
+        // The first folder "Plants" should win over the param "Furniture"
+        assert_eq!(item.category, "Plants", "folder name should override category param");
+    }
+
+    #[test]
+    fn local_symbol_type_pull_places() {
+        let dir = TempDir::new("library-local-pull-place");
+        let user = dir.join("user-dir");
+        let root = dir.join("models");
+        let _ = std::fs::create_dir_all(&root);
+        std::fs::write(root.join("pull.glb"), glb([0.1, 0.02, 0.02])).unwrap();
+
+        let mut s = session(&user);
+        run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "symbolType": "pull"}));
+
+        // Place a cabinet to attach the pull to
+        run(&mut s, "wall", json!({"points": [[0.0, 0.0], [5.0, 0.0]]}));
+        run(&mut s, "cabinet", json!({"kind": "base", "at": [1.0, 1.0]}));
+
+        // Place the pull
+        let r = s.execute("library.place", &json!({"item": "local:pull", "at": [1.0, 1.0]}));
+        assert!(r.is_ok(), "placing a local pull failed: {r:?}");
+    }
+
+    #[test]
     fn local_needs_a_licence() {
         let dir = TempDir::new("library-local-licence");
         let user = dir.join("user-dir");

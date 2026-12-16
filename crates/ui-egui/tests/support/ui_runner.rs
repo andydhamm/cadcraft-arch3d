@@ -11,6 +11,8 @@
 //! at the target's projected centre strikes it in the 3D view as it is now. Answers with that
 //! method's reply when it is visible; otherwise the step fails with an error saying the target is
 //! `not visible`, and what the pick struck.
+#[path = "kept_gpu.rs"]
+mod kept_gpu;
 use cadcraft_engine::Session;
 use cadcraft_ui_egui::control::{self, ControlRequest, Outcome};
 use cadcraft_ui_egui::{CadApp, Services, UiState, workspace_file};
@@ -21,13 +23,10 @@ use serde_json::{Value, json};
 type App = Harness<'static, CadApp>;
 
 /// A software-or-hardware wgpu render state on the primary backends (Vulkan/Metal/DX12).
-/// A fresh one per run: kittest refuses a render state that has been used before.
+/// A fresh one per run: kittest refuses a render state that has been used before. Its device is
+/// kept for the process (the Vulkan loader race, see `kept_gpu`).
 fn render_state() -> egui_wgpu::RenderState {
-    let mut setup = egui_kittest::wgpu::default_wgpu_setup();
-    if let egui_wgpu::WgpuSetup::CreateNew(create) = &mut setup {
-        create.instance_descriptor.backends = egui_wgpu::wgpu::Backends::PRIMARY;
-    }
-    egui_kittest::wgpu::create_render_state(setup, Default::default())
+    kept_gpu::render_state(Default::default())
 }
 
 /// How the app starts, the script's `launch` key.
