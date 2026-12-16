@@ -1092,7 +1092,13 @@ mod tests {
         assert_eq!(res["columns"], json!(["number", "hardware"]));
         assert_eq!(res["rows"][0]["cells"], json!(["D01", ""]));
 
-        assert_eq!(preview_header(&ScheduleM::default().preview(&s, Vec2::new(20.0, 9.0))).len(), 6);
+        // The preview carries the columns the tool places (phase 21's five, with no hardware to
+        // show), not the caller's explicit list.
+        let expect: Vec<String> = cadcraft_arch::schedule::default_columns(ScheduleKind::Door)
+            .iter()
+            .map(|c| cadcraft_arch::schedule::column_title(c).to_string())
+            .collect();
+        assert_eq!(preview_header(&ScheduleM::default().preview(&s, Vec2::new(20.0, 9.0))), expect);
     }
 
     /// Hostile column lists are refused and leave the drawing and the schedule set untouched.
