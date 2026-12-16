@@ -1728,6 +1728,43 @@ mod tests {
     }
 
     #[test]
+    fn placing_a_resized_fixture_copy_uses_its_size() {
+        let mut s = session();
+        run(&mut s, "wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]] }));
+        run(&mut s, "roomdetect", json!({}));
+
+        // Copy the stock fixture
+        let r = run(&mut s, "library.copy", json!({ "item": "fixture:water-heater", "name": "My Heater" }));
+        let copy_id = r["id"].as_str().unwrap_or_default().to_string();
+        assert!(copy_id.starts_with("user:"));
+
+        // Edit the copy's size
+        run(&mut s, "library.edit", json!({ "item": copy_id, "size": [0.6, 0.6, 1.8] }));
+
+        // Place the copy
+        let r = run(&mut s, PLACE, json!({ "item": copy_id, "at": [3.0, 3.0] }));
+        assert_eq!(r["via"], "fixture");
+
+        // Check the placed fixture's dimensions
+        let v = run(&mut s, "arch.inspect", json!({ "fixtures": true }));
+        let fx = v["fixtures"].as_array().cloned().unwrap_or_default();
+        assert_eq!(fx.len(), 1);
+        let f = &fx[0];
+        assert_eq!(f["kind"], "water-heater");
+        near(f["width"].as_f64().unwrap_or(0.0), 0.6, "width");
+        near(f["depth"].as_f64().unwrap_or(0.0), 0.6, "depth");
+        near(f["height"].as_f64().unwrap_or(0.0), 1.8, "height");
+
+        // Placing the stock item still uses stock size
+        run(&mut s, PLACE, json!({ "item": "fixture:water-heater", "at": [5.0, 5.0] }));
+        let v = run(&mut s, "arch.inspect", json!({ "fixtures": true }));
+        let fx = v["fixtures"].as_array().cloned().unwrap_or_default();
+        assert_eq!(fx.len(), 2);
+        let f = &fx[1];
+        near(f["height"].as_f64().unwrap_or(0.0), 1.5, "stock height");
+    }
+
+    #[test]
     fn placing_a_symbol_with_light_settings_adds_a_scene_light() {
         let mut s = session();
         let mut lamp = record(&s, "armchair");
