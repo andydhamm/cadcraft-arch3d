@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-16 21:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 22:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 70 of 71 segments merged · 9 of 12 acceptance checks**
+**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 71 of 74 segments merged · 9 of 12 acceptance checks**
 
-18,302 workspace tests passing at the last merge · 2034 segments merged in all · 0 of 17 seats working
+18,350 workspace tests passing at the last merge · 2035 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -40,20 +40,24 @@ Updated 2026-12-16 21:45 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 9 / 12 | 81.4 h so far · expected done Dec 16 22:18–Dec 17 11:01 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 9 / 12 | 81.6 h so far · expected done Dec 16 23:36–Dec 17 09:12 UTC |
 
 ## Phase 30 segments
 
-70 merged, 1 replaced, 1 merging
+71 merged, 3 working, 1 replaced
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-452dd4f78` | merge upstream upstream/main up to 452dd4f78 (15 commits) | merging | tturbo-mac2 |
+| `p30-fix-icons-strip-light-and-round-shrubs` | The LED strip icon and the round shrub icons pass the icon rules | working | claude-sonnet-b |
+| `p30-fix-bar-pull-fills-its-size` | A bar pull given a tall size is longer than its size: the end posts overhang the bar | working | claude-sonnet-a |
+| `upstream-sync-39af969df` | merge upstream upstream/main up to 39af969df (7 commits) | working | tturbo-mac |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 16 21:56 | `harden-p30-lamp-copy-light-edit` | refused | 0 pass | qwen4-ws5 |
+| Dec 16 21:56 | `upstream-sync-452dd4f78` | merged | 18,350 pass | tturbo-mac2 |
 | Dec 16 21:25 | `harden-p30-doc-electrical-plates` | refused | 0 pass | qwen4-ws1 |
 | Dec 16 21:25 | `p30-fix-copy-size-places-casework` | merged | 18,302 pass | claude-sonnet-b |
 | Dec 16 21:08 | `p30-fix-library-edit-light-kind` | merged | 18,301 pass | claude-sonnet-a |
@@ -64,8 +68,6 @@ Updated 2026-12-16 21:45 UTC. This page and the card in the README are regenerat
 | Dec 16 18:51 | `p30-fix-installed-defaults-reload` | merged | 18,289 pass | claude-sonnet-b |
 | Dec 16 18:23 | `p30-fix-door-hardware-ids` | merged | 18,287 pass | claude-sonnet-c |
 | Dec 16 17:33 | `p30-fix-library-edit-light-kind` | refused | 0 pass | claude-sonnet-b |
-| Dec 16 17:33 | `p30-fix-material-record-hex` | merged | 18,285 pass | claude-sonnet-b |
-| Dec 16 16:33 | `p30-fix-edit-combo-ports` | merged | 18,283 pass | tturbo-mac |
 
 ## Seats active in the last hour
 
@@ -76,8 +78,8 @@ Updated 2026-12-16 21:45 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | bonsai-ws5 | bonsai2-27b | held | 396 |
-| claude-sonnet-a | sonnet | idle | 287 |
-| claude-sonnet-b | sonnet | idle | 297 |
+| claude-sonnet-a | sonnet | agent | 287 |
+| claude-sonnet-b | sonnet | agent | 297 |
 | claude-sonnet-c | sonnet | idle | 195 |
 | claude-sonnet-d | sonnet | idle | 228 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2014 |
@@ -85,6 +87,6 @@ Updated 2026-12-16 21:45 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 189 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | gate | 279 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1643 |
+| qwen4-ws1 | qwen4 | gate | 280 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1643 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 1073 |
