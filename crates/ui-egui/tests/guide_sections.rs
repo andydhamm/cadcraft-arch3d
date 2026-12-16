@@ -3848,9 +3848,12 @@ fn a_decorated_command_id_breaks_after_a_round_trip() {
 }
 
 /// Whether the section carries a setup step and no `start` of at least 20 characters, the one rule
-/// break the setup steps of a section can add on their own.
+/// break the setup steps of a section can add on their own. Only a setup step that holds a step kind
+/// counts: `rule_breaks` judges the kind first and reports a step with no kind on its own, so such a
+/// step adds no start line.
 fn start_break(section: &Value) -> bool {
-    section_steps(section).iter().any(|s| s.get("setup") == Some(&Value::Bool(true))) && text_of(section, "start").chars().count() < 20
+    section_steps(section).iter().any(|s| kind_of(s).is_ok() && s.get("setup") == Some(&Value::Bool(true)))
+        && text_of(section, "start").chars().count() < 20
 }
 
 /// A hostile `steps` list invents no break beyond the documented ones: one line per entry that holds
@@ -3918,4 +3921,71 @@ fn the_required_names_survive_a_round_trip_and_stay_known() {
     let one = root.join(&again[0]);
     std::fs::remove_dir(&one).expect("remove one section folder");
     assert_eq!(missing_sections(&root), vec![again[0].as_str()]);
+}
+
+/// A start break is read from a setup step that holds a step kind. `rule_breaks` judges the kind
+/// first and reports a step with no kind on its own, so such a step never adds the start line.
+#[test]
+fn a_start_break_is_read_only_from_a_setup_step_that_holds_a_kind() {
+    assert!(!start_break(&json!({"steps": [{"setup": true}]})), "a step with no kind is not a setup step");
+    assert!(!start_break(&json!({"steps": [null, 7, "outlet", {}, {"setup": true}]})));
+    assert!(!start_break(&json!({"steps": [{"setup": null}, {"setup": 0}, {"setup": []}]})), "only a setup of true is a setup");
+    assert!(!start_break(&json!({"steps": [{"setup": true, "params": 7}, {"setup": true, "params": null}]})));
+    let setup = json!({"steps": [{"label": "Door", "setup": true, "say": "Click **Door** in the tool set."}]});
+    assert!(start_break(&setup));
+    assert!(start_break(&json!({"steps": [{"run": "home.new", "setup": true}]})));
+    // A step carries its kind whatever its value holds, so the setup step still counts.
+    assert!(start_break(&json!({"steps": [{"run": null, "setup": true}]})));
+    assert!(start_break(&json!({"steps": [{"setup": true, "run": 7}]})));
+    // The same setup step with a full `start` line reads no break whatever its kind.
+    assert!(!start_break(&json!({"start": "Start from a new home plan with nothing in it.", "steps": setup["steps"].clone()})));
+}
+
+/// The documented break count holds for every shape of a hostile `steps` list: the base breaks of
+/// the section without it, one line per entry that holds no kind, and the start line only when a
+/// setup step that holds a kind is there.
+#[test]
+fn the_documented_breaks_hold_for_a_hostile_steps_list_of_every_shape() {
+    let lists = [
+        json!([null, 7, "outlet", {}, {"setup": true}]),
+        json!([{"setup": true}, {"setup": null}, {"setup": 0}]),
+        json!([{"setup": true, "run": "home.new"}, {"label": "Door", "say": "Click **Door** in the tool set."}]),
+        json!([{"shot": "one", "caption": "A caption of twelve characters."}, {"key": "Escape"}]),
+        json!([{"text": "2.4"}]),
+        json!([{"run": "arch.inspect", "params": {}}]),
+        json!([{"setup": true, "run": null}, {"setup": true, "run": 7}]),
+        json!([{"setup": true, "params": 7}, {"setup": true, "params": null}]),
+    ];
+    for steps in lists {
+        let section = json!({"steps": steps});
+        let shown = section.to_string();
+        let mut stripped = section.clone();
+        stripped.as_object_mut().expect("an object").remove("steps");
+        let base = rule_breaks(&stripped).len();
+        let kindless = section_steps(&section).iter().filter(|s| kind_of(s).is_err()).count();
+        let start = usize::from(start_break(&section));
+        assert_eq!(rule_breaks(&section).len(), base + kindless + start, "{shown} reads breaks a hostile steps value invented");
+    }
+}
+
+/// The start line is measured in characters after trimming: nineteen are thin, twenty are enough, a
+/// multibyte start counts its characters and not its bytes, and a start of spaces trims to nothing.
+/// The thin case adds exactly one line over the same section with a full start line.
+#[test]
+fn the_start_line_is_measured_in_characters_after_trimming() {
+    let steps = json!([{"run": "home.new", "setup": true}]);
+    let section = |start: Value| json!({"start": start, "steps": steps});
+    assert!(start_break(&section(json!("x".repeat(19)))), "nineteen characters are thin");
+    assert!(!start_break(&section(json!("x".repeat(20)))), "twenty characters are enough");
+    assert!(!start_break(&section(json!("é".repeat(20)))), "twenty multibyte characters are twenty characters");
+    assert!(!start_break(&section(json!("Start\t\nfrom a new home plan, empty inside.".to_owned()))));
+    assert!(start_break(&section(json!(" ".repeat(30)))), "a start of spaces trims to nothing");
+    assert!(start_break(&section(json!(""))));
+    let thin = section(json!("x".repeat(19)));
+    let full = section(json!("x".repeat(20)));
+    assert_eq!(rule_breaks(&thin).len(), rule_breaks(&full).len() + 1, "the thin start adds exactly one line");
+    assert_eq!(
+        rule_breaks(&thin),
+        rule_breaks(&full).iter().cloned().chain([String::new()]).take(rule_breaks(&full).len()).collect::<Vec<String>>()[..rule_breaks(&full).len()]
+    );
 }
