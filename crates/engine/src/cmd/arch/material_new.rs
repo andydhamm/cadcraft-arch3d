@@ -410,8 +410,10 @@ mod tests {
         let r = s
             .execute(
                 "material.new",
-                &json!({"name": "Nulls", "class": null, "colour": null, "texture": null, "size": null, \
-                        "roughness": null, "metalness": null, "transparency": null, "pattern": null}),
+                &json!({
+                    "name": "Nulls", "class": null, "colour": null, "texture": null, "size": null,
+                    "roughness": null, "metalness": null, "transparency": null, "pattern": null,
+                }),
             )
             .unwrap();
         let id = r["item"].as_str().unwrap().to_string();
@@ -428,9 +430,7 @@ mod tests {
         let mut s = session(&dir);
         let pattern =
             json!({"shape": "square", "layout": "grid", "tile": [0.2, 0.1], "colours": ["#AABBCC"], "grout": {"width": 0.01, "colour": "#DDEEFF"}});
-        let r = s
-            .execute("material.new", &json!({"name": "Upper Case", "colour": "#AABBCC", "pattern": pattern}))
-            .unwrap();
+        let r = s.execute("material.new", &json!({"name": "Upper Case", "colour": "#AABBCC", "pattern": pattern})).unwrap();
         let id = r["item"].as_str().unwrap().to_string();
         let spec = s.library.material_spec(&id).unwrap();
         assert_eq!(spec.colour, [0xaa, 0xbb, 0xcc]);
@@ -481,5 +481,82 @@ mod tests {
             assert!(s.execute("material.new", &p).is_err(), "{p}");
         }
         assert!(user_files(&dir).is_empty(), "{:?}", user_files(&dir));
+    }
+
+    /// Every class the document lists is taken as it is, and the reply names all eight keys.
+    #[test]
+    fn material_new_accepts_every_listed_class() {
+        let dir = TempDir::new("material-new-classes");
+        let mut s = session(&dir);
+        for class in MATERIAL_CLASSES.iter().copied() {
+            let r = s.execute("material.new", &json!({"name": format!("M {class}"), "class": class})).unwrap();
+            let id = r["item"].as_str().unwrap().to_string();
+            assert_eq!(s.library.material_spec(&id).unwrap().class, class);
+            assert_eq!(r["material"]["class"], json!(class));
+            for key in ["class", "colour", "texture", "size", "roughness", "metalness", "transparency", "pattern"] {
+                assert!(r["material"].get(key).is_some(), "the reply lacks `{key}`");
+            }
+        }
+        assert_eq!(user_files(&dir).len(), MATERIAL_CLASSES.len());
+    }
+
+    /// Parameters that are not an object, or a name of the wrong type, write nothing.
+    #[test]
+    fn material_new_refuses_parameters_that_are_not_an_object() {
+        let dir = TempDir::new("material-new-params");
+        let mut s = session(&dir);
+        let cases = [json!("material.new"), json!([{"name": "A"}]), json!(7), json!(null), json!({"name": 5})];
+        for p in cases {
+            assert!(s.execute("material.new", &p).is_err(), "{p}");
+        }
+        assert!(user_files(&dir).is_empty(), "{:?}", user_files(&dir));
+    }
+
+    /// A texture file the image readers cannot decode is refused, and nothing is written.
+    #[test]
+    fn material_new_refuses_a_texture_file_that_is_not_an_image() {
+        let dir = TempDir::new("material-new-junk");
+        let mut s = session(&dir);
+        let elsewhere = TempDir::new("material-new-junk-src");
+        let src = elsewhere.join("junk.png");
+        std::fs::write(&src, b"this is not an image at all").unwrap();
+        assert!(s.execute("material.new", &json!({"name": "Junk", "texture": src.to_string_lossy()})).is_err());
+        assert!(user_files(&dir).is_empty(), "{:?}", user_files(&dir));
+    }
+
+    /// A texture file over the 16 MiB cap is refused before it is decoded.
+    #[test]
+    fn material_new_refuses_a_texture_file_over_the_size_cap() {
+        let dir = TempDir::new("material-new-big");
+        let mut s = session(&dir);
+        let elsewhere = TempDir::new("material-new-big-src");
+        let src = elsewhere.join("big.png");
+        std::fs::write(&src, vec![0u8; 16 * 1024 * 1024 + 1]).unwrap();
+        assert!(s.execute("material.new", &json!({"name": "Big", "texture": src.to_string_lossy()})).is_err());
+        assert!(user_files(&dir).is_empty(), "{:?}", user_files(&dir));
+    }
+
+    /// A pattern, with a grout width but no grout colour, survives the round trip through the
+    /// library and the reply.
+    #[test]
+    fn material_new_round_trips_a_pattern_through_the_library() {
+        let dir = TempDir::new("material-new-round-trip");
+        let mut s = session(&dir);
+        let pattern = json!({
+            "shape": "square", "layout": "grid", "tile": [0.3, 0.15],
+            "colours": ["#112233"], "grout": {"width": 0.005},
+        });
+        let r = s.execute("material.new", &json!({"name": "Round Trip Tile", "pattern": pattern})).unwrap();
+        let id = r["item"].as_str().unwrap().to_string();
+        s.library.reload();
+        let pat = s.library.material_spec(&id).unwrap().pattern.expect("the pattern");
+        assert_eq!(pat.tile, [0.3, 0.15]);
+        assert_eq!(pat.colours, vec![[0x11, 0x22, 0x33]]);
+        assert_eq!(pat.grout_width, 0.005);
+        assert_eq!(r["material"]["pattern"]["tile"], json!([0.3, 0.15]));
+        assert_eq!(r["material"]["pattern"]["colours"], json!(["#112233"]));
+        // The grout colour defaults to a #rrggbb string when it is not given.
+        let grout = r["material"]["pattern"]["grout"]["colour"].as_str().expect("the grout colour");
+        assert!(grout.starts_with('#') && grout.len() == 7, "{grout}");
     }
 }
