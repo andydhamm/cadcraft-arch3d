@@ -66,5 +66,8 @@ mat, p, _ = pbr(j, 'wall-w2-left')
 if p.get('metallicFactor', 1.0) < 0.9:
     fail('the metal face must be metallic: ' + json.dumps(p)[:300])
 words = ['brick', 'siding', 'wood', 'stone', 'glass', 'metal', 'plaster', 'drywall', 'tile', 'carpet', 'concrete']
-go(ROOM + [cmd('paint.material', {'material': w, 'target': 'wall/w3/left', 'scope': 'component'}) for w in words], 'every word the Material Painter offers')
+# Plaster fits only ceilings and carpet only floors (phase 13's finish rules, finish_fits in crates/arch/src/paint.rs), so
+# each word is painted on a surface it fits (operator 12-16: the painter refuses plaster and carpet on a wall by design).
+fits = {'plaster': 'room/r0/ceiling', 'carpet': 'room/r0/floor'}
+go(ROOM + [cmd('paint.material', {'material': w, 'target': fits.get(w, 'wall/w3/left'), 'scope': 'component'}) for w in words], 'every word the Material Painter offers')
 print('PASS 02')
