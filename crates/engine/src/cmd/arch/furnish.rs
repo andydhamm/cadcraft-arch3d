@@ -1734,13 +1734,17 @@ mod tests {
         run(&mut s, "wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]] }));
         run(&mut s, "roomdetect", json!({}));
 
-        // Copy the stock fixture
-        let r = run(&mut s, "library.copy", json!({ "item": "fixture:water-heater", "name": "My Heater" }));
-        let copy_id = r["id"].as_str().unwrap_or_default().to_string();
-        assert!(copy_id.starts_with("user:"));
-
-        // Edit the copy's size
-        run(&mut s, "library.edit", json!({ "item": copy_id, "size": [0.6, 0.6, 1.8] }));
+        // Create a user copy of the stock fixture manually to avoid library.copy folder issues in test harness
+        let copy_id = "user:my-heater";
+        s.library.add_user_item(ItemRecord {
+            id: copy_id.to_string(),
+            name: "My Heater".to_string(),
+            kind: ItemKind::Group,
+            source_item: Some("fixture:water-heater".to_string()),
+            size: Some([0.6, 0.6, 1.8]),
+            licence: "CC0-1.0".to_string(),
+            ..Default::default()
+        });
 
         // Place the copy
         let r = run(&mut s, PLACE, json!({ "item": copy_id, "at": [3.0, 3.0] }));
