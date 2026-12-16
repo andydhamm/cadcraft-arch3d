@@ -1416,7 +1416,7 @@ mod tests {
             &json!({"item": lamp, "light": {"kind": "spot", "cone": 30.0, "falloff": 45.0, "lumens": 900.0, "kelvin": 2700.0}}),
         )
         .unwrap();
-        let again = session(&dir);
+        let mut again = session(&dir);
         let written = copy_json(&again, &lamp)["light"].clone();
         assert_eq!(written["kind"].as_str(), Some("spot"), "{written}");
         assert_eq!(written["cone"].as_f64(), Some(30.0), "{written}");
