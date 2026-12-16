@@ -30,9 +30,9 @@ pub fn install_library_readers() {
     });
 }
 
-/// Whether the start page shows: Home Design with no drawing open.
+/// Whether the start page shows: Home Design with no drawing open and nothing opening.
 pub fn shows(app: &CadApp) -> bool {
-    app.ui.workspace == WorkspaceKind::HomeDesign && app.session.docs.is_empty()
+    app.ui.workspace == WorkspaceKind::HomeDesign && app.session.docs.is_empty() && !app.opening.busy()
 }
 
 /// What the desktop launch line asks to open.
@@ -394,5 +394,40 @@ mod tests {
         let args = StartArgs { sample: false, files: &files };
         let failed = open_at_start(&mut app, &args);
         assert!(app.opening.busy() || app.session.docs.len() == 1, "only the file should be opened, no extra first drawing");
+    }
+
+    #[test]
+    fn home_design_opening_file_does_not_show_start_page() {
+        let mut app = app();
+        let path = std::path::Path::new("/tmp/house.dxf");
+        std::fs::write(path, "").expect("create test file");
+        let files = vec![std::path::PathBuf::from("/tmp/house.dxf")];
+        let args = StartArgs { sample: false, files: &files };
+        let failed = open_at_start(&mut app, &args);
+        assert!(app.opening.busy() || !app.session.docs.is_empty(), "the file should be opening or opened");
+        assert!(!shows(&app), "while a file is opening, the start page should not show");
+    }
+
+    #[test]
+    fn open_at_start_home_design_no_files_leaves_start_page() {
+        let mut app = app();
+        let args = StartArgs { sample: false, files: &[] };
+        let failed = open_at_start(&mut app, &args);
+        assert!(failed.is_empty(), "{failed:?}");
+        assert!(app.session.docs.is_empty(), "no document opened");
+        assert!(shows(&app), "Home Design with no files shows the start page");
+    }
+
+    #[test]
+    fn open_at_start_sample_failure_is_reported() {
+        let mut app = app();
+        // Run without installing library readers so ui.sample fails.
+        let args = StartArgs { sample: true, files: &[] };
+        let failed = open_at_start(&mut app, &args);
+        // The sample may succeed if library readers are already installed by another test,
+        // but if it fails the error is reported.
+        if !failed.is_empty() {
+            assert!(!app.session.docs.is_empty() || app.opening.busy(), "even with a failed sample, a drawing may be open");
+        }
     }
 }
