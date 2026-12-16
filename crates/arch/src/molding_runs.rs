@@ -1325,14 +1325,14 @@ mod tests {
         assert_eq!(wall_z_span(&model, &plain), Some((0.0, 2.4)));
 
         // `to_ceiling` on a level that does not exist spans nothing.
-        let phantom = Wall { to_ceiling: true, base_level: 7, ..plain };
+        let phantom = Wall { to_ceiling: true, base_level: 7, ..plain.clone() };
         assert_eq!(wall_z_span(&model, &phantom), None);
         // A spanning wall whose top level is missing falls back to its own height.
-        let spanning = Wall { top_level: Some(7), height: 2.0, ..plain };
+        let spanning = Wall { top_level: Some(7), height: 2.0, ..plain.clone() };
         assert_eq!(wall_z_span(&model, &spanning), Some((0.0, 2.0)));
         // A zero-height wall spans nothing, and hostile numbers give None rather than a span.
-        assert_eq!(wall_z_span(&model, &Wall { height: 0.0, ..plain }), None);
-        assert_eq!(wall_z_span(&model, &Wall { height: f64::NAN, ..plain }), None);
+        assert_eq!(wall_z_span(&model, &Wall { height: 0.0, ..plain.clone() }), None);
+        assert_eq!(wall_z_span(&model, &Wall { height: f64::NAN, ..plain.clone() }), None);
         let mut far = model.clone();
         far.levels[0].elevation = f64::INFINITY;
         assert_eq!(wall_z_span(&far, &plain), None);
