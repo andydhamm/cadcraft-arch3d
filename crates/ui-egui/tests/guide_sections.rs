@@ -1960,6 +1960,112 @@ fn setup_may_not_do_what_a_phase_30_section_teaches() {
     }
 }
 
+/// The phase-30 setup rule reads a command from every form a setup step can use, and only from
+/// those forms. Each form that names a taught command is one `setup runs <command>` problem; a form
+/// that names no command, or names another command, is clean.
+#[test]
+fn phase_30_setup_rule_reads_every_command_form() {
+    let name = "30-electrical-plates";
+    for id in TAUGHT_COMMANDS {
+        for base in [
+            json!({"run": id}),
+            json!({"control": "engine.execute", "params": {"command": id}}),
+            json!({"control": "command", "params": {"command": id}}),
+            json!({"control": "ui.menu.invoke", "params": {"command": id}}),
+            json!({"control": "engine.execute", "params": {"id": id}}),
+            json!({"control": "cmdline.input", "params": {"text": id}}),
+            json!({"control": "cmdline.script", "params": {"text": format!("{id}\n")}}),
+        ] {
+            let mut step = base;
+            step["setup"] = json!(true);
+            let shown = step.to_string();
+            assert_eq!(setup_breaks(name, &json!({"steps": [step]})), vec![format!("setup runs {id}")], "{shown}");
+        }
+    }
+    for base in [
+        json!({"run": "arch.inspect"}),
+        json!({"control": "cmdline.input", "params": {"text": ""}}),
+        json!({"control": "cmdline.script", "params": {"text": "\n\n"}}),
+        json!({"control": "engine.execute", "params": {"command": 7}}),
+        json!({"control": "unknown", "params": {"command": "outlet"}}),
+    ] {
+        let mut step = base;
+        step["setup"] = json!(true);
+        let shown = step.to_string();
+        assert_eq!(setup_breaks(name, &json!({"steps": [step]})), Vec::<String>::new(), "{shown}");
+    }
+}
+
+/// The phase-30 setup rule treats a hardware param as present when the key exists, whatever its
+/// value, and only on `door` and `cabinet`. Hostile params and other commands stay clean.
+#[test]
+fn phase_30_setup_rule_counts_present_hardware_params() {
+    let name = "31-door-and-cabinet-hardware";
+    for id in ["door", "cabinet"] {
+        for key in HARDWARE_PARAMS {
+            for value in [json!(null), json!(0), json!("x"), json!([]), json!({"kind": "brass"})] {
+                let mut params = serde_json::Map::new();
+                params.insert(key.to_owned(), value);
+                let step = json!({"run": id, "params": params, "setup": true});
+                let shown = step.to_string();
+                assert_eq!(setup_breaks(name, &json!({"steps": [step]})), vec![format!("setup runs {id}")], "{shown}");
+            }
+        }
+    }
+    let plain = json!({"run": "door", "params": {"width": 0.9}, "setup": true});
+    assert_eq!(setup_breaks(name, &json!({"steps": [plain]})), Vec::<String>::new());
+    let other = json!({"run": "window", "params": {"hardware": "x"}, "setup": true});
+    assert_eq!(setup_breaks(name, &json!({"steps": [other]})), Vec::<String>::new());
+    for params in [json!(null), json!([]), json!("hardware")] {
+        let step = json!({"run": "outlet", "params": params, "setup": true});
+        assert_eq!(setup_breaks(name, &json!({"steps": [step]})), vec!["setup runs outlet".to_owned()]);
+    }
+}
+
+/// The 34 required names are exact, unique and well formed, and the missing-section check sees
+/// every one of them when no folder holds a `section.json`.
+#[test]
+fn phase_30_required_names_are_unique_well_formed_and_all_checked() {
+    let names: Vec<&str> = PLANNED_SECTIONS.into_iter().chain(PHASE30_SECTIONS).collect();
+    assert_eq!(names.len(), 34);
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), 34);
+    for name in names {
+        assert!(is_section_name(name), "{name}");
+        assert!(is_known_section(name), "{name}");
+    }
+    let root = temp_dir::TempDir::new("phase30-missing");
+    assert_eq!(missing_sections(&root).len(), 34);
+    let one = root.join("01-first-floor-plan");
+    std::fs::create_dir(&one).expect("make one section folder");
+    let missing = missing_sections(&root);
+    assert_eq!(missing.len(), 33);
+    assert!(!missing.contains(&"01-first-floor-plan"));
+    for name in PHASE30_SECTIONS {
+        assert!(missing.contains(&name), "{name} is still missing");
+    }
+}
+
+/// The phase-30 setup rule applies only to the six phase-30 folders, and it catches a setup step
+/// even when its command is hidden in a multi-line script. Other folders and non-setup steps are clean.
+#[test]
+fn phase_30_setup_rule_is_folder_specific_and_reads_script_lines() {
+    let phase = "29-material-library";
+    let planned = "28-workspaces-and-panels";
+    let script = json!({"steps": [{"setup": true, "control": "cmdline.script", "params": {"text": "outlet\n\nswitch\n"}}]});
+    assert_eq!(setup_breaks(phase, &script), vec!["setup runs outlet".to_owned(), "setup runs switch".to_owned()]);
+    assert_eq!(setup_breaks(planned, &script), Vec::<String>::new());
+    let outside = json!({"steps": [{"run": "outlet"}]});
+    assert_eq!(setup_breaks(phase, &outside), Vec::<String>::new());
+    for flag in [json!("true"), json!(1), json!([]), json!(null)] {
+        let shown = flag.to_string();
+        let step = json!({"run": "outlet", "setup": flag});
+        assert_eq!(setup_breaks(phase, &json!({"steps": [step]})), Vec::<String>::new(), "{shown}");
+    }
+}
+
 #[test]
 fn the_guide_holds_at_most_six_gaps() {
     // The limit was six; MAX_GAPS is now 0, so the guide holds no gap.
