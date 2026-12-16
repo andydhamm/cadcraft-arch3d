@@ -136,16 +136,16 @@ mod tests {
         assert!(trim_interval(&model, &o, Side::Right).is_none());
         assert!((trim_height(&o, Side::Left) - 0.9).abs() < 1e-9, "a niche's trim height is its own height");
 
-        let right = Opening { face: Some(Side::Right), ..o };
+        let right = Opening { face: Some(Side::Right), ..o.clone() };
         let (s0, s1) = trim_interval(&model, &right, Side::Right).unwrap();
         assert!((s0 - 3.7).abs() < 1e-9 && (s1 - 4.3).abs() < 1e-9);
         assert!(trim_interval(&model, &right, Side::Left).is_none());
 
         // Hostile numbers: a zero-width niche trims to a point, and non-finite input gives None.
-        let zero = Opening { width: 0.0, ..o };
+        let zero = Opening { width: 0.0, ..o.clone() };
         let (s0, s1) = trim_interval(&model, &zero, Side::Left).unwrap();
         assert!((s1 - s0).abs() < 1e-12);
-        for hostile in [Opening { width: f64::NAN, ..o }, Opening { offset: f64::INFINITY, ..o }] {
+        for hostile in [Opening { width: f64::NAN, ..o.clone() }, Opening { offset: f64::INFINITY, ..o.clone() }] {
             assert!(trim_interval(&model, &hostile, Side::Left).is_none());
             assert!(trim_interval(&model, &hostile, Side::Right).is_none());
         }

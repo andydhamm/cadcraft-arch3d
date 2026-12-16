@@ -874,28 +874,31 @@ mod tests {
         assert_eq!(err.0, "a shower door goes in a glass wall");
     }
 
+    /// A split wall whose upper part is `upper`, with the given split height.
+    fn split_wall(model: &mut ArchModel, upper: &str, split_height: f64) -> ArchId {
+        model.push_wall(Wall {
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(10.0, 0.0),
+            thickness: 0.1,
+            height: 2.4,
+            wall_type: "Interior".into(),
+            split: Some(cadcraft_doc::arch::WallSplit { height: split_height, upper: upper.into(), upper_thickness: 0.01, ..Default::default() }),
+            ..Wall::default()
+        })
+    }
+
     #[test]
     fn a_split_wall_with_no_usable_split_height_refuses_a_shower_door() {
         let mut model = ArchModel::default();
-        let mk = |upper: &str| {
-            model.push_wall(Wall {
-                start: Vec2::new(0.0, 0.0),
-                end: Vec2::new(10.0, 0.0),
-                thickness: 0.1,
-                height: 2.4,
-                wall_type: "Interior".into(),
-                split: Some(cadcraft_doc::arch::WallSplit { height: f64::NAN, upper: upper.into(), upper_thickness: 0.01, ..Default::default() }),
-                ..Wall::default()
-            })
-        };
         let door = |host| Opening { host, offset: 5.0, width: 0.7, height: 1.4, sill: 1.2, style: "Shower".into(), ..Opening::default() };
 
         // Decided, never panicked on: with no split height the upper part cannot be proved to
         // start at or below the sill, so the door is refused with the one sentence.
-        let glass = mk("Glass");
+        let glass = split_wall(&mut model, "Glass", f64::NAN);
         assert_eq!(place_opening(&model, door(glass), false).unwrap_err().0, "a shower door goes in a glass wall");
         // A solid upper is not glass either, so it is refused the same way.
-        assert!(place_opening(&model, door(mk("Interior")), false).is_err());
+        let solid = split_wall(&mut model, "Interior", f64::NAN);
+        assert!(place_opening(&model, door(solid), false).is_err());
         // A plain glass wall in the same model is still accepted.
         let plain_glass = glass_wall(&mut model, 0.01);
         assert!(place_opening(&model, door(plain_glass), false).is_ok());
@@ -905,13 +908,12 @@ mod tests {
     fn a_niche_keeps_the_rough_span_and_overlap_rules() {
         let mut model = ArchModel::default();
         let w = wall(&mut model, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
-        let niche = |offset| validate_placement(&model, w, offset, 0.6, 1.0, 0.9, OpeningKind::Niche, "niche", None);
 
         // The rough span (0.6 + 0.12) needs min_segment on each side: min offset 0.51.
-        assert!(niche(0.5).is_err(), "offset 0.5 leaves no segment");
-        assert!(niche(0.51).is_ok(), "offset 0.51 is exactly the limit");
-        assert!(niche(10.0 - 0.51).is_ok());
-        assert!(niche(10.0 - 0.5).is_err());
+        assert!(validate_placement(&model, w, 0.5, 0.6, 1.0, 0.9, OpeningKind::Niche, "niche", None).is_err(), "offset 0.5 leaves no segment");
+        assert!(validate_placement(&model, w, 0.51, 0.6, 1.0, 0.9, OpeningKind::Niche, "niche", None).is_ok(), "offset 0.51 is exactly the limit");
+        assert!(validate_placement(&model, w, 10.0 - 0.51, 0.6, 1.0, 0.9, OpeningKind::Niche, "niche", None).is_ok());
+        assert!(validate_placement(&model, w, 10.0 - 0.5, 0.6, 1.0, 0.9, OpeningKind::Niche, "niche", None).is_err());
 
         // Overlaps like any other opening, and a sill above the header is refused.
         let placed = place_opening(
@@ -931,8 +933,8 @@ mod tests {
         )
         .unwrap();
         model.push_opening(placed);
-        assert!(niche(5.5).is_err(), "a niche 0.5 from another overlaps");
-        assert!(niche(6.0).is_ok());
+        assert!(validate_placement(&model, w, 5.5, 0.6, 1.0, 0.9, OpeningKind::Niche, "niche", None).is_err(), "a niche 0.5 from another overlaps");
+        assert!(validate_placement(&model, w, 6.0, 0.6, 1.0, 0.9, OpeningKind::Niche, "niche", None).is_ok());
         assert!(validate_placement(&model, w, 2.0, 0.6, 2.0, 0.9, OpeningKind::Niche, "niche", None).is_err());
         // Hostile numbers are refused, never clamped.
         assert!(validate_placement(&model, w, f64::NAN, 0.6, 1.0, 0.9, OpeningKind::Niche, "niche", None).is_err());

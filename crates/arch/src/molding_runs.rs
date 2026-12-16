@@ -1351,14 +1351,14 @@ mod tests {
         // With no usable split height neither part can be proved solid, so nothing runs.
         let split = Wall {
             split: Some(cadcraft_doc::arch::WallSplit { height: f64::NAN, upper: "Glass".into(), upper_thickness: 0.01, ..Default::default() }),
-            ..w
+            ..w.clone()
         };
         assert!(!face_carries(&model, &split, (0.0, 0.1)));
         assert!(!face_carries(&model, &split, (1.0, 1.1)));
         assert!(!face_carries(&model, &split, (0.0, 2.4)));
 
         // A glass wall carries nothing with or without a split.
-        let glass = Wall { wall_type: "Glass".into(), ..w };
+        let glass = Wall { wall_type: "Glass".into(), ..w.clone() };
         assert!(!face_carries(&model, &glass, (0.0, 0.1)));
         assert!(!face_carries(&model, &glass, (1.0, 1.1)));
     }
