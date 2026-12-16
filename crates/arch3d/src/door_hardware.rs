@@ -347,6 +347,64 @@ mod tests {
         }
     }
 
+    /// Whatever the host wall's thickness and the door's recess, the full opening builds every box
+    /// and a probe at the handle, the deadbolt and every hinge answers `hardware`.
+    #[test]
+    fn hardware_is_found_for_every_wall_thickness_and_recess() {
+        use cadcraft_doc::arch::Hinge;
+        for (thickness, recess, hinge) in
+            [(0.2, 0.0, Hinge::Left), (0.2, 0.05, Hinge::Right), (0.3, 0.0, Hinge::Left), (0.25, -0.05, Hinge::Right), (0.15, 0.0, Hinge::Left)]
+        {
+            let mut w = wall();
+            w.id = cadcraft_doc::ArchId(1);
+            w.thickness = thickness;
+            let mut o = opening();
+            o.host = w.id;
+            o.recess = recess;
+            o.hinge = hinge;
+            o.hardware = Some(privacy_lever());
+            let built = full_door(&w, &o);
+            let layout = hw_layout(&w, &o, 0.0).expect("a hinged door takes hardware");
+            let meshes = built.iter().filter(|m| m.material.starts_with("opening-hardware:")).count();
+            assert_eq!(meshes, layout.boxes.len(), "thickness {thickness}, recess {recess}, {hinge:?}");
+            let scene = crate::Scene3d { meshes: built, ..Default::default() };
+            let points =
+                [layout.handle_at.expect("a lever door has a handle"), layout.deadbolt_at.expect("a deadbolt")].into_iter().chain(layout.hinges_at);
+            for point in points {
+                let part = crate::probe::probe(&scene, point).map(|hit| hit.part);
+                assert_eq!(part.as_deref(), Some("hardware"), "thickness {thickness}, recess {recess}, {hinge:?}, at {point:?}");
+            }
+        }
+    }
+
+    /// Every box of every layout is built as its own closed mesh, and the hinge count the meshes
+    /// carry is the capped one, whatever the leaf's width and the asked-for hinge count.
+    #[test]
+    fn every_hardware_box_is_built_for_a_range_of_doors() {
+        let mut w = wall();
+        w.id = cadcraft_doc::ArchId(1);
+        for (width, hinges) in [(0.7, 2), (0.9, 3), (1.2, 8), (1.8, 12)] {
+            let mut o = opening();
+            o.width = width;
+            o.height = 2.1;
+            o.hardware = Some(DoorHardware {
+                handle: DoorHandle::Handleset,
+                function: DoorFunction::Entry,
+                deadbolt: true,
+                hinges,
+                finish: "brass".to_string(),
+            });
+            let layout = hw_layout(&w, &o, 0.0).expect("layout");
+            assert_eq!(layout.hinges_at.len(), hinges.min(cadcraft_arch::door_hardware::MAX_HINGES), "width {width}, hinges {hinges}");
+            let built = full_door(&w, &o);
+            let hardware: Vec<&Mesh> = built.iter().filter(|m| m.material.starts_with("opening-hardware:")).collect();
+            assert_eq!(hardware.len(), layout.boxes.len(), "width {width}, hinges {hinges}");
+            for m in &hardware {
+                assert!(m.is_manifold(), "{} at width {width} must be closed", m.material);
+            }
+        }
+    }
+
     #[test]
     fn hardware_meshes_are_deterministic() {
         let w = wall();

@@ -215,7 +215,7 @@ pub fn layout(wall: &Wall, o: &Opening, floor_z: f64) -> Option<DoorHardwareLayo
         boxes.push(HardwareBox { centre: *c, half: [0.012, 0.004, 0.045], along: dir, kind: HardwarePart::Hinge });
     }
 
-    Some(DoorHardwareLayout { handle_at: Some(handle_at), deadbolt_at, hinges_at, boxes })
+    Some(DoorHardwareLayout { handle_at, deadbolt_at, hinges_at, boxes })
 }
 
 #[cfg(test)]
@@ -517,9 +517,9 @@ mod tests {
         let mut h = hw();
         h.hinges = 1;
         one.hardware = Some(h);
-        let layout = layout(&w, &one, 0.0).expect("layout");
-        assert!(layout.hinges_at.is_empty(), "one hinge is not a spread");
-        assert!(layout.handle_at.is_some(), "the rose stands whatever the hinges");
+        let single = layout(&w, &one, 0.0).expect("layout");
+        assert!(single.hinges_at.is_empty(), "one hinge is not a spread");
+        assert!(single.handle_at.is_some(), "the rose stands whatever the hinges");
     }
 
     /// Every box the layout reports is finite, whatever recess and frame width the door carries.
@@ -581,6 +581,101 @@ mod tests {
                 "hinge {} not in box",
                 i
             );
+        }
+    }
+
+    /// The plan limit — the handle 0.78 to 0.90 m from the hinge line on a 0.9 m leaf — holds for
+    /// every frame width a door may carry and on both hinge sides, since the span is
+    /// `w - 0.06 - 0.75 * frame_width`. The deadbolt stands in the same column on both sides.
+    #[test]
+    fn handle_to_hinge_span_stays_in_the_plan_limits_across_frame_widths() {
+        let w = wall();
+        for frame_width in [0.0, 0.02, 0.04, 0.06] {
+            for hinge_side in ["left", "right"] {
+                let mut o = opening(hinge_side);
+                o.frame_width = frame_width;
+                o.hardware = Some(hw());
+                let layout = layout(&w, &o, 0.0).expect("layout");
+                let handle = layout.handle_at.expect("a knob door has a handle");
+                let from_hinge_line = o.width / 2.0 - 0.75 * frame_width;
+                let hinge_line = if hinge_side == "left" { o.offset - from_hinge_line } else { o.offset + from_hinge_line };
+                let span = (handle.x - hinge_line).abs();
+                assert!((0.78..0.90).contains(&span), "frame width {frame_width}, {hinge_side}: span {span}");
+                let db = layout.deadbolt_at.expect("an entry door has a deadbolt");
+                assert!((db.x - handle.x).abs() < 1e-9 && (db.z - handle.z - 0.153).abs() < 1e-9, "frame width {frame_width}, {hinge_side}");
+            }
+        }
+    }
+
+    /// Huge and tiny numbers keep the invariant: whatever the wall's thickness, the leaf's recess
+    /// and the size of the opening, every box is finite with positive half-extents, the handle and
+    /// deadbolt keep their heights above the level floor, and no box enters the leaf.
+    #[test]
+    fn boxes_stay_off_the_leaf_for_huge_and_tiny_numbers() {
+        // (wall thickness, opening width, frame width, recess, floor elevation)
+        let cases = [(0.2, 1.0e6, 0.06, 0.0, 0.0), (0.2, 0.9, 0.06, 0.0, 1.0e9), (1.0e-6, 0.9, 0.06, 0.0, 0.0), (10.0, 0.9, 0.06, 0.0, -1.0e6)];
+        for (thickness, width, frame_width, recess, floor_z) in cases {
+            let w = Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(40.0, 0.0), thickness, ..Wall::default() };
+            let mut o = opening("left");
+            o.width = width;
+            o.frame_width = frame_width;
+            o.recess = recess;
+            o.hardware =
+                Some(Hardware { handle: DoorHandle::Lever, function: DoorFunction::Privacy, deadbolt: true, hinges: 3, ..Hardware::default() });
+            let layout = layout(&w, &o, floor_z).expect("a large door still takes hardware");
+            let handle = layout.handle_at.expect("a lever door has a handle");
+            let db = layout.deadbolt_at.expect("a deadbolt is asked for");
+            assert!((handle.z - (floor_z + 0.914)).abs() < 1e-6, "thickness {thickness}, width {width}: handle z {}", handle.z);
+            assert!((db.z - (floor_z + 1.067)).abs() < 1e-6, "thickness {thickness}, width {width}: deadbolt z {}", db.z);
+
+            let c = band_offset(recess - thickness / 2.0 + LEAF_THICKNESS / 2.0, LEAF_THICKNESS, thickness);
+            let edge = width / 2.0 - frame_width;
+            let jamb_inner = width / 2.0 - frame_width / 2.0;
+            for b in &layout.boxes {
+                assert!(b.centre.is_finite(), "{b:?}");
+                assert!(b.half.iter().all(|h| h.is_finite() && *h > 0.0), "{b:?}");
+                assert!(b.along.is_finite() && (b.along.len() - 1.0).abs() < 1e-9, "{b:?}");
+                let across = (b.centre.y - c).abs() < b.half[1] + LEAF_THICKNESS / 2.0 - 1e-9;
+                let along = (b.centre.x - o.offset).abs() < b.half[0] + edge - 1e-9;
+                assert!(!(across && along), "thickness {thickness}, width {width}, recess {recess}: {b:?} enters the leaf");
+            }
+            for hinge in &layout.hinges_at {
+                let from_centre = (hinge.x - o.offset).abs();
+                assert!(from_centre > edge && from_centre < jamb_inner, "thickness {thickness}, width {width}: hinge at {from_centre}");
+                assert!(hinge.z.is_finite() && (hinge.z - floor_z).abs() > 0.1, "thickness {thickness}, width {width}: hinge at {}", hinge.z);
+            }
+        }
+    }
+
+    /// The layout is a pure function of its inputs: the same wall, opening and elevation give the
+    /// same boxes and points, whatever else the drawing holds.
+    #[test]
+    fn layout_is_a_pure_function_of_its_inputs() {
+        let w = wall();
+        let mut o = opening("right");
+        o.frame_width = 0.06;
+        o.hardware =
+            Some(Hardware { handle: DoorHandle::Handleset, function: DoorFunction::Entry, deadbolt: true, hinges: 3, ..Hardware::default() });
+        let first = layout(&w, &o, 1.5).expect("layout");
+        let second = layout(&w, &o, 1.5).expect("layout");
+        assert_eq!(first.handle_at, second.handle_at);
+        assert_eq!(first.deadbolt_at, second.deadbolt_at);
+        assert_eq!(first.hinges_at, second.hinges_at);
+        assert_eq!(first.boxes.len(), second.boxes.len());
+        for (a, b) in first.boxes.iter().zip(&second.boxes) {
+            assert_eq!(a.kind, b.kind);
+            assert_eq!(a.centre, b.centre);
+            assert_eq!(a.half, b.half);
+            assert_eq!(a.along, b.along);
+        }
+        // A different elevation moves every point by the same amount and nothing else.
+        let up = layout(&w, &o, 2.5).expect("layout");
+        assert_eq!(up.boxes.len(), first.boxes.len());
+        for (a, b) in first.boxes.iter().zip(&up.boxes) {
+            assert_eq!(a.kind, b.kind);
+            assert_eq!(a.centre.x, b.centre.x);
+            assert_eq!(a.centre.y, b.centre.y);
+            assert!((b.centre.z - a.centre.z - 1.0).abs() < 1e-9, "z moved by {}", b.centre.z - a.centre.z);
         }
     }
 }
