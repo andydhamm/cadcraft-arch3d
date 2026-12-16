@@ -770,6 +770,90 @@ mod tests {
         assert_eq!(model.open_plan_views, vec!["Keep".to_string()], "{notes:?}");
         assert_eq!(model.active_plan_view, None, "{notes:?}");
         assert!(notes.iter().any(|n| n.contains("invalid name")), "{notes:?}");
-        assert_eq!(notes.len(), 3, "{notes:?}");
+        // One note per fix: the view dropped, its tab dropped, the unknown tab dropped and the
+        // active view cleared.
+        assert_eq!(notes.len(), 4, "{notes:?}");
+    }
+
+    /// `PlanKind`'s key spelling round trips through `from_key`, which also takes the snake_case
+    /// alias a file or a script may hold; an unknown, empty or differently cased key is `None`.
+    #[test]
+    fn plan_kind_keys_round_trip_and_from_key_takes_the_alias() {
+        assert_eq!(PlanKind::Floor.key(), "floor");
+        assert_eq!(PlanKind::ReflectedCeiling.key(), "reflectedCeiling");
+        assert_eq!(PlanKind::Roof.key(), "roof");
+        assert_eq!(PlanKind::default(), PlanKind::Floor);
+        for k in [PlanKind::Floor, PlanKind::ReflectedCeiling, PlanKind::Roof] {
+            assert_eq!(PlanKind::from_key(k.key()), Some(k), "{k:?}");
+        }
+        assert_eq!(PlanKind::from_key("reflected_ceiling"), Some(PlanKind::ReflectedCeiling));
+        assert_eq!(PlanKind::from_key("  roof  "), None, "from_key reads the key as given");
+        assert!(PlanKind::from_key("Floor").is_none() && PlanKind::from_key("").is_none());
+        // The serialized form is the key, so a view written and read back keeps its kind.
+        let json = serde_json::to_value(PlanKind::ReflectedCeiling).unwrap();
+        assert_eq!(json, "reflectedCeiling");
+        assert_eq!(serde_json::from_value::<PlanKind>(json).unwrap(), PlanKind::ReflectedCeiling);
+    }
+
+    /// The plan with no view open draws exactly what the defaults say (room name only), and every
+    /// default and every template stays inside the caps the spec states.
+    #[test]
+    fn the_plan_with_no_view_open_draws_as_room_label_show_defaults() {
+        let show = RoomLabelShow::default();
+        assert!(show.name && !show.area && !show.dimensions && !show.ceiling && !show.numbers);
+        let anno = AnnotationSet::default();
+        assert!(anno.layer.is_empty() && anno.text_style.is_empty() && anno.dim_style.is_empty());
+        let r = ReferenceDisplay::default();
+        assert_eq!((r.level, r.color, r.transparency), (0, [180, 180, 180], 50));
+        let z = ViewZoom::default();
+        assert_eq!((z.center, z.width, z.height), ([0.0, 0.0], 1.0, 1.0));
+        assert!(validate_plan_view(&PlanView { name: "V".into(), zoom: Some(z), ..Default::default() }, 1).is_ok());
+
+        let v = PlanView::default();
+        assert_eq!(v.kind, PlanKind::Floor);
+        assert!(v.name.is_empty() && v.level.is_none() && v.reference.is_none() && v.zoom.is_none());
+        assert!(v.layers.layers.is_empty() && v.layers.rules.is_empty());
+        assert!(validate_plan_view(&v, 1).is_err(), "a default view has no name");
+
+        for t in template_plan_views() {
+            assert!(t.layers.name == t.name && t.layers.layers.is_empty(), "{}", t.name);
+            assert!(t.level.is_none() && t.reference.is_none() && t.zoom.is_none());
+            assert!(t.annotation.text_style.is_empty() && t.annotation.dim_style.is_empty(), "{}", t.name);
+            for rule in &t.layers.rules {
+                assert!(!rule.pattern.is_empty() && rule.pattern.chars().count() <= MAX_LAYER_PATTERN, "{}", t.name);
+                assert!(rule.transparency.is_none_or(|t| t <= 90), "{}", t.name);
+            }
+            assert!(validate_plan_view(&t, 1).is_ok(), "{}", t.name);
+        }
+    }
+
+    /// A view whose level and whose reference level are out of range is reset (level `None`, the
+    /// reference to its default) with one note each, keeps its open tab and stays active, and a
+    /// second repair pass has nothing left to do.
+    #[test]
+    fn repair_plan_views_resets_an_out_of_range_level_and_reference() {
+        let mut model = super::super::ArchModel::default();
+        assert_eq!(model.levels.len(), 1, "the default model holds one level");
+        model.plan_views.clear();
+        model.plan_views.push(PlanView {
+            name: "High".into(),
+            level: Some(3),
+            reference: Some(ReferenceDisplay { level: 2, color: [1, 2, 3], transparency: 10 }),
+            ..Default::default()
+        });
+        model.open_plan_views = vec!["High".into()];
+        model.active_plan_view = Some("High".into());
+        let notes = repair_plan_views(&mut model);
+        assert_eq!(model.plan_views.len(), 1, "{notes:?}");
+        assert!(model.plan_views[0].level.is_none(), "{notes:?}");
+        assert_eq!(model.plan_views[0].reference, Some(ReferenceDisplay::default()), "{notes:?}");
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes.iter().any(|n| n.contains("level reset to `any`")), "{notes:?}");
+        assert!(notes.iter().any(|n| n.contains("reference level reset")), "{notes:?}");
+        assert_eq!(model.open_plan_views, vec!["High".to_string()], "{notes:?}");
+        assert_eq!(model.active_plan_view.as_deref(), Some("High"), "{notes:?}");
+        // Repairing twice changes nothing more.
+        assert!(repair_plan_views(&mut model).is_empty());
+        assert_eq!(model.plan_views.len(), 1);
     }
 }
