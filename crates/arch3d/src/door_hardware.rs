@@ -15,6 +15,9 @@ use crate::Mesh;
 ///
 /// `material` is `opening-hardware:<finish>` so the probe classifies it as the `hardware` part and
 /// the render pipeline can look up the finish colour in `Scene3d::materials`.
+///
+/// Returns an empty vector if the opening has no hardware, is not a hinged door, the layout fails,
+/// or the finish colour is unknown.
 pub fn hardware_meshes(wall: &Wall, o: &Opening, floor_z: f64) -> Vec<Mesh> {
     let Some(hw) = o.hardware.as_ref() else { return Vec::new() };
     if o.kind != OpeningKind::Door || o.style != "hinged" {
@@ -28,6 +31,10 @@ pub fn hardware_meshes(wall: &Wall, o: &Opening, floor_z: f64) -> Vec<Mesh> {
     let material = format!("opening-hardware:{}", hw.finish);
     let mut out = Vec::new();
     for box_ in layout.boxes {
+        // Reject non-finite geometry early to avoid emitting invalid meshes.
+        if !box_.centre.is_finite() || !box_.half.iter().all(|h| h.is_finite()) || !box_.along.is_finite() {
+            continue;
+        }
         let mut mesh = Mesh::new(&material, o.id);
         mesh.level_elevation = floor_z;
         push_box(&mut mesh, box_.centre, box_.half, box_.along);
@@ -39,6 +46,10 @@ pub fn hardware_meshes(wall: &Wall, o: &Opening, floor_z: f64) -> Vec<Mesh> {
 }
 
 fn push_box(mesh: &mut Mesh, centre: Vec3, half: [f64; 3], along: Vec2) {
+    // Ensure the direction vector is valid before use.
+    if !along.is_finite() || along.len() < 1e-12 {
+        return;
+    }
     let across = Vec2::new(-along.y, along.x);
     let x = Vec3::new(along.x, along.y, 0.0);
     let y = Vec3::new(across.x, across.y, 0.0);
@@ -46,6 +57,15 @@ fn push_box(mesh: &mut Mesh, centre: Vec3, half: [f64; 3], along: Vec2) {
     let p1 = centre - x * half[0] + y * half[1];
     let p2 = centre - x * half[0] - y * half[1];
     let p3 = centre + x * half[0] - y * half[1];
+
+    // Check for non-finite results from arithmetic (overflow/NaN propagation)
+    if !(p0.is_finite() && p1.is_finite() && p2.is_finite() && p3.is_finite()) {
+        return;
+    }
+    if !(centre.z - half[2]).is_finite() || !(centre.z + half[2]).is_finite() {
+        return;
+    }
+
     mesh.push_prism(
         &[Vec2::new(p0.x, p0.y), Vec2::new(p1.x, p1.y), Vec2::new(p2.x, p2.y), Vec2::new(p3.x, p3.y)],
         centre.z - half[2],
@@ -158,5 +178,74 @@ mod tests {
         let changed = cache.update(&edited);
         assert!(changed.rebuilt > 0, "changing hardware should rebuild the opening");
         assert_eq!(cache.scene().digest(), crate::Scene3d::build(&edited).digest());
+    }
+
+    #[test]
+    fn hardware_meshes_empty_for_non_door() {
+        let w = wall();
+        let mut o = opening();
+        o.kind = cadcraft_doc::arch::OpeningKind::Window;
+        o.hardware = Some(hardware());
+        assert!(hardware_meshes(&w, &o, 0.0).is_empty());
+    }
+
+    #[test]
+    fn hardware_meshes_empty_for_non_hinged_door() {
+        let w = wall();
+        let mut o = opening();
+        o.style = "sliding".to_string();
+        o.hardware = Some(hardware());
+        assert!(hardware_meshes(&w, &o, 0.0).is_empty());
+    }
+
+    #[test]
+    fn hardware_meshes_empty_for_unknown_finish() {
+        let w = wall();
+        let mut o = opening();
+        let mut hw = hardware();
+        hw.finish = "unknown-finish".to_string();
+        o.hardware = Some(hw);
+        assert!(hardware_meshes(&w, &o, 0.0).is_empty());
+    }
+
+    #[test]
+    fn hardware_meshes_handles_nan_floor_z() {
+        let w = wall();
+        let mut o = opening();
+        o.hardware = Some(hardware());
+        // Layout might fail or produce NaN, but hardware_meshes should not panic.
+        let meshes = hardware_meshes(&w, &o, f64::NAN);
+        // Depending on layout implementation, this might be empty or contain meshes with NaN.
+        // But push_box now guards against non-finite, so meshes should be empty or valid.
+        for m in &meshes {
+            assert!(m.positions.iter().all(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite()));
+        }
+    }
+
+    #[test]
+    fn hardware_meshes_handles_infinite_floor_z() {
+        let w = wall();
+        let mut o = opening();
+        o.hardware = Some(hardware());
+        let meshes = hardware_meshes(&w, &o, f64::INFINITY);
+        for m in &meshes {
+            assert!(m.positions.iter().all(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite()));
+        }
+    }
+
+    #[test]
+    fn hardware_meshes_are_deterministic() {
+        let w = wall();
+        let mut o = opening();
+        o.hardware = Some(hardware());
+        let m1 = hardware_meshes(&w, &o, 0.0);
+        let m2 = hardware_meshes(&w, &o, 0.0);
+        assert_eq!(m1.len(), m2.len());
+        for (a, b) in m1.iter().zip(m2.iter()) {
+            assert_eq!(a.material, b.material);
+            assert_eq!(a.positions, b.positions);
+            assert_eq!(a.normals, b.normals);
+            assert_eq!(a.indices, b.indices);
+        }
     }
 }
