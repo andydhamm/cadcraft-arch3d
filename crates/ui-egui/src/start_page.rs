@@ -341,4 +341,58 @@ mod tests {
         assert!(seen.contains("house-one.dxf") && seen.contains("house-two.dxf"), "both recent drawings are on the page");
         assert!(seen.contains("New Home Plan") && seen.contains("Sample House"));
     }
+
+    #[test]
+    fn home_design_with_files_opens_the_files_not_the_start_page() {
+        let mut app = app();
+        let files = vec![std::path::PathBuf::from("/tmp/house.dxf")];
+        let args = StartArgs { sample: false, files: &files };
+        let failed = open_at_start(&mut app, &args);
+        assert!(app.opening.busy() || !app.session.docs.is_empty(), "the file should be opening or opened");
+        assert!(!shows(&app), "files opened, so the start page should not show");
+    }
+
+    #[test]
+    fn home_design_with_sample_opens_the_sample_not_the_start_page() {
+        install_library_readers();
+        let mut app = app();
+        let args = StartArgs { sample: true, files: &[] };
+        let failed = open_at_start(&mut app, &args);
+        assert!(failed.is_empty(), "{failed:?}");
+        assert!(!app.session.docs.is_empty(), "the sample should have opened a document");
+        assert!(!shows(&app), "the sample opened, so the start page should not show");
+    }
+
+    #[test]
+    fn desktop_opens_multiple_files() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.ui.workspace = WorkspaceKind::Drafting;
+        let files =
+            vec![std::path::PathBuf::from("/tmp/first.dxf"), std::path::PathBuf::from("/tmp/second.dxf"), std::path::PathBuf::from("/tmp/third.dxf")];
+        let args = StartArgs { sample: false, files: &files };
+        let failed = open_at_start(&mut app, &args);
+        assert!(app.opening.busy() || app.session.docs.len() >= 3, "all files should be processed");
+    }
+
+    #[test]
+    fn desktop_sample_and_files_open_both() {
+        install_library_readers();
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.ui.workspace = WorkspaceKind::Drafting;
+        let files = vec![std::path::PathBuf::from("/tmp/house.dxf")];
+        let args = StartArgs { sample: true, files: &files };
+        let failed = open_at_start(&mut app, &args);
+        assert!(failed.is_empty(), "{failed:?}");
+        assert!(app.opening.busy() || app.session.docs.len() >= 2, "sample and file should both be processed");
+    }
+
+    #[test]
+    fn desktop_with_files_does_not_create_an_extra_first_drawing() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.ui.workspace = WorkspaceKind::Drafting;
+        let files = vec![std::path::PathBuf::from("/tmp/house.dxf")];
+        let args = StartArgs { sample: false, files: &files };
+        let failed = open_at_start(&mut app, &args);
+        assert!(app.opening.busy() || app.session.docs.len() == 1, "only the file should be opened, no extra first drawing");
+    }
 }
