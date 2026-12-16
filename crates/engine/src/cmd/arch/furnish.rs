@@ -1733,12 +1733,12 @@ mod tests {
     fn placing_a_resized_fixture_copy_uses_its_size() {
         use crate::temp_dir::TempDir;
         let dir = TempDir::new("p30-copy-size");
-        let mut s = crate::library::testing::session(dir.path_str("test"));
+        let mut s = crate::library::testing::session(&dir);
         run(&mut s, "wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]] }));
         run(&mut s, "roomdetect", json!({}));
 
         // Create a user copy of the stock fixture using library.copy
-        let copy_id = run(&mut s, "library.copy", json!({ "item": "fixture:water-heater", "name": "My Heater" }))["id"]
+        let copy_id = run(&mut s, "library.copy", json!({ "item": "fixture:water-heater", "name": "My Heater" }))["item"]
             .as_str()
             .unwrap_or_default()
             .to_string();
