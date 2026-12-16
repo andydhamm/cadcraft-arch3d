@@ -309,6 +309,11 @@ impl Interactive for RailingM {
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        if let Input::Enter = i {
+            if self.pts.is_empty() {
+                return Ok(Step::Continue);
+            }
+        }
         let closes = match i {
             Input::Enter => true,
             Input::Keyword(_) => true,
