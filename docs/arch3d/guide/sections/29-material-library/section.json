@@ -1,6 +1,6 @@
 {
   "title": "Materials from the library and the material editor",
-  "summary": "Browse the Library's Materials, paint the floor with a built-in tile, make a glass material and a tile pattern of your own in the material editor, and paint two inside walls with them.",
+  "summary": "Browse the Library's Materials, paint the floor with a built-in tile, make a glass material and a tile pattern of your own in the material editor, and paint an inside wall with each in turn.",
   "reference": "Chief Architect X18 Reference Manual: Materials and the material library (CHIEF-REFERENCE.md sections 6.3 and 7.2)",
   "start": "An 8 m square house with four exterior walls, one detected room, and the plan and the 3D view side by side.",
   "measurement": "metric",
@@ -66,13 +66,13 @@
     {"scroll": "Library", "to": "Cancel", "say": "Scroll down to the buttons under the fields."},
     {"label": "Save", "in": "Library", "say": "Click **Save**."},
     {"label": "Mosaic", "in": "Library", "index": 0, "say": "Click the **Mosaic** tile in the User Catalog. The painter takes it."},
-    {"see": "wall/w2/left", "click": true, "say": "In the 3D view, click the inside face of the north wall to paint it."},
+    {"see": "wall/w3/left", "click": true, "say": "In the 3D view, click the inside face of the west wall again. The tile pattern replaces the glass."},
     {"run": "arch.inspect", "params": {"surfaces": true}},
-    {"expect": {"at": "/reply/surfaces/4/surface", "equals": "wall/w2/left"}},
-    {"expect": {"at": "/reply/surfaces/4/material", "contains": "item:user:"}},
+    {"expect": {"at": "/reply/surfaces/6/surface", "equals": "wall/w3/left"}},
+    {"expect": {"at": "/reply/surfaces/6/material", "contains": "item:user:"}},
     {"expect": {"at": "/reply/surfaces/8/material", "contains": "item:material:"}},
-    {"key": "Enter", "say": "Press **Enter** to finish painting."},
-    {"see": "wall/w2/left"},
-    {"shot": "mosaic-wall", "caption": "The inside of the north wall shows the tile pattern you made."}
+    {"key": "Escape", "say": "Press **Esc** to finish painting."},
+    {"see": "wall/w3/left"},
+    {"shot": "mosaic-wall", "caption": "The inside of the west wall now shows the tile pattern you made."}
   ]
 }

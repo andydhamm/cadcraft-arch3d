@@ -84,8 +84,8 @@ fn guide_p30_29_material_library_replays_clean() -> Result<(), String> {
 
 /// The section ends with the built-in tile still on the floor and a user material on a wall:
 /// after the last `arch.inspect {surfaces}` there is an expect containing 'item:material:' and one
-/// containing 'item:user:', and no expect on surfaces/8 has 'item:user:' (the floor was not
-/// repainted with the Mosaic).
+/// containing 'item:user:', no expect on surfaces/8 has 'item:user:', and no plan click or 3D click
+/// paints the floor again after the Hex grey tile's one.
 #[test]
 fn guide_p30_29_ends_with_a_built_in_and_a_user_material() -> Result<(), String> {
     let section = section()?;
@@ -121,7 +121,16 @@ fn guide_p30_29_ends_with_a_built_in_and_a_user_material() -> Result<(), String>
         }
     }
 
+    // The plan click that follows the Hex grey tile paints the floor; nothing later may.
+    let tile = steps.iter().position(|s| s.get("label").and_then(Value::as_str) == Some("Hex grey tile")).ok_or("no step takes the Hex grey tile")?;
+    let after = &steps[tile + 1..];
+    let plan_clicks = after.iter().filter(|s| s.get("plan").is_some()).count();
+    let floor_clicks = after.iter().filter(|s| s.get("click").is_some() && s.get("see").and_then(Value::as_str) == Some("room/r0/floor")).count();
+
     let mut breaks = Vec::new();
+    if plan_clicks != 1 || floor_clicks != 0 {
+        breaks.push(format!("the floor is painted again: {plan_clicks} plan clicks and {floor_clicks} 3D floor clicks after the tile"));
+    }
     if !has_built_in {
         breaks.push("no expect containing 'item:material:' after the last inspect".to_string());
     }
