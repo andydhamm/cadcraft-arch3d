@@ -395,7 +395,7 @@ mod tests {
                 finish: "brass".to_string(),
             });
             let layout = hw_layout(&w, &o, 0.0).expect("layout");
-            assert_eq!(layout.hinges_at.len(), hinges.min(cadcraft_arch::door_hardware::MAX_HINGES), "width {width}, hinges {hinges}");
+            assert_eq!(layout.hinges_at.len(), hinges.min(cadcraft_arch::door_hardware::MAX_HINGES as u8) as usize, "width {width}, hinges {hinges}");
             let built = full_door(&w, &o);
             let hardware: Vec<&Mesh> = built.iter().filter(|m| m.material.starts_with("opening-hardware:")).collect();
             assert_eq!(hardware.len(), layout.boxes.len(), "width {width}, hinges {hinges}");

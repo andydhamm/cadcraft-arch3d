@@ -509,9 +509,9 @@ mod tests {
         let mut short = opening("left");
         short.height = 0.3;
         short.hardware = Some(hw());
-        let layout = layout(&w, &short, 0.0).expect("layout");
-        assert!(layout.hinges_at.is_empty(), "0.25 .. 0.12 is no span");
-        assert_eq!(layout.boxes.iter().filter(|b| b.kind == HardwarePart::Hinge).count(), 0);
+        let short_layout = layout(&w, &short, 0.0).expect("layout");
+        assert!(short_layout.hinges_at.is_empty(), "0.25 .. 0.12 is no span");
+        assert_eq!(short_layout.boxes.iter().filter(|b| b.kind == HardwarePart::Hinge).count(), 0);
 
         let mut one = opening("left");
         let mut h = hw();
