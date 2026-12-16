@@ -37,3 +37,16 @@ fn guide_p30_31_door_and_cabinet_hardware_replays_clean() {
         }
     }
 }
+
+/// The section expects the door schedule to have the hardware column and has no notes key.
+#[test]
+fn guide_p30_31_expects_the_hardware_column() {
+    let section = section();
+    assert!(section.get("notes").is_none(), "the notes key should be removed");
+    let steps = steps(&section);
+    let hw_expect = steps.iter().find(|s| {
+        s.get("expect").and_then(|e| e.get("at")).and_then(Value::as_str) == Some("/reply/schedules/0/columns")
+            && s.get("expect").and_then(|e| e.get("contains")).and_then(Value::as_str) == Some("hardware")
+    });
+    assert!(hw_expect.is_some(), "the section must expect the hardware column in the door schedule");
+}
