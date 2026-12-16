@@ -631,7 +631,9 @@ impl Library {
         let of = rec
             .filter(|r| r.catalog == "user")
             .and_then(|r| [r.of.as_deref(), Some(r.source.as_str())].into_iter().flatten().find(|s| s.starts_with("hardware:")));
-        let base = if id.starts_with("hardware:") { id } else { of? };
+        // A copy made with Copy to User Catalog names its source only in its file.
+        let copied = if of.is_none() && id.starts_with("user:") { self.resolved(id).and_then(|(_, src)| src).map(|s| s.id) } else { None };
+        let base = if id.starts_with("hardware:") { id } else { of.or(copied.as_deref().filter(|s| s.starts_with("hardware:")))? };
         // A door set has no size of its own to change: its icon mesh is fixed.
         let mesh = if hw::DOOR_SETS.iter().any(|(d, _)| *d == base) { hw::door_set_mesh(base, finish) } else { hw::mesh(base, finish, size) };
         Some(mesh.ok_or_else(|| format!("`{id}` has no hardware mesh for finish `{finish}` and this size")))
@@ -644,12 +646,14 @@ impl Library {
             return Ok(i.clone());
         }
         let r = self.item(id).ok_or_else(|| format!("no library item `{id}`"))?;
-        let side = match r.kind {
+        // A user copy of a material is a group whose `of` says so.
+        let kind = if r.kind == ItemKind::Group && r.of.as_deref() == Some("material") { ItemKind::Material } else { r.kind };
+        let side = match kind {
             ItemKind::Material => 256,
             ItemKind::Backdrop if r.file.is_some() => 1024,
             _ => return Err(format!("`{id}` is not an image")),
         };
-        let img = if r.kind == ItemKind::Material && r.file.is_none() {
+        let img = if kind == ItemKind::Material && r.file.is_none() {
             let spec = r.material.as_ref().ok_or_else(|| format!("`{id}` has no material spec"))?;
             Self::material_image(spec)
         } else {

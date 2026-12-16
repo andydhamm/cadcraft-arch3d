@@ -212,6 +212,36 @@ mod tests {
     }
 
     #[test]
+    fn fixture_on_hidden_level_does_not_draw() {
+        use cadcraft_doc::arch::FixtureKind;
+        let mut d = Drawing::default();
+        d.ensure_layer("P-FLOR-FIXT");
+        let mut f = fixture_defaults(FixtureKind::Sink);
+        f.level = 1;
+        d.arch.push_fixture(f);
+        let mut list = DisplayList::default();
+        push_casework(&mut d, &mut list, false);
+        assert!(
+            list.prims.iter().filter(|p| p.handle == fixture_handle(ArchId(1))).count() == 0,
+            "fixture on level 1 should not draw when showing level 0"
+        );
+    }
+
+    #[test]
+    fn fixture_on_off_layer_does_not_draw() {
+        use cadcraft_doc::arch::FixtureKind;
+        let mut d = Drawing::default();
+        d.ensure_layer("P-FLOR-FIXT");
+        d.arch.push_fixture(fixture_defaults(FixtureKind::Sink));
+        if let Some(l) = d.layers.iter_mut().find(|l| l.name == "P-FLOR-FIXT") {
+            l.on = false;
+        }
+        let mut list = DisplayList::default();
+        push_casework(&mut d, &mut list, false);
+        assert!(list.prims.iter().filter(|p| p.handle == fixture_handle(ArchId(1))).count() == 0, "fixture on off layer should not draw");
+    }
+
+    #[test]
     fn casework_draws_on_its_layers_with_handles() {
         let mut d = Drawing::default();
         let mut c = cabinet_defaults(CabinetKind::Base);

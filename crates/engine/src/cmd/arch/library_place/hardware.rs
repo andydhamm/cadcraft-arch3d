@@ -1,6 +1,6 @@
 //! Placing a hardware item: a door set clicked over a door goes onto it, a hinge or latch clicked
-//! over a cabinet goes onto the cabinet, and so does a built-in pull or knob. A user's own pull
-//! keeps its swap in `library.place`.
+//! over a cabinet goes onto the cabinet, and so does a built-in pull or knob or a user's copy of
+//! one (a `user:` id).
 
 use cadcraft_arch::library::ItemRecord;
 use cadcraft_doc::arch::{cabinet_label, opening_label};
@@ -109,9 +109,18 @@ pub(crate) fn place(s: &mut Session, item: &ItemRecord, p: &Value) -> Result<Opt
             s.execute("opening.edit", &json!({ "id": label, "hardware": item.id }))?;
             Ok(Some(json!({ "swapped": { "opening": label, "part": "hardware" } })))
         }
-        // A built-in pull or knob is a hardware item; a user's own pull is a symbol and keeps the
-        // swap in `library.place`.
-        part @ ("pull" | "hinge" | "latch") if part != "pull" || item.kind == cadcraft_arch::library::ItemKind::Hardware => {
+        // A built-in pull or knob (a Hardware item) goes on the cabinet under the click, and so does a user's copy
+        // of one (a `user:` id).
+        part @ ("pull" | "knob") if item.kind == cadcraft_arch::library::ItemKind::Hardware || item.id.starts_with("user:") => {
+            let at = point_at(p)?;
+            let doc = s.doc()?;
+            let level = level_for(&doc, p)?;
+            let id = cabinet_at(&doc, at, level).ok_or_else(|| refuse(format!("A {part} goes on a cabinet: no cabinet under the click.")))?;
+            let label = cabinet_label(id);
+            s.execute("cabinet.edit", &json!({ "id": label, "pull": item.id }))?;
+            Ok(Some(json!({ "swapped": { "cabinet": label, "part": "pull" } })))
+        }
+        part @ ("hinge" | "latch") => {
             let at = point_at(p)?;
             let doc = s.doc()?;
             let level = level_for(&doc, p)?;
