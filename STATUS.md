@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-16 03:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 03:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 48 of 56 segments merged · 2 of 12 acceptance checks**
+**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 49 of 56 segments merged · 2 of 12 acceptance checks**
 
-17,979 workspace tests passing at the last merge · 1990 segments merged in all · 0 of 17 seats working
+18,043 workspace tests passing at the last merge · 1996 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -40,36 +40,35 @@ Updated 2026-12-16 03:15 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 62.9 h so far · expected done Dec 16 10:56–Dec 17 16:00 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 63.1 h so far · expected done Dec 16 09:36–Dec 17 11:32 UTC |
 
 ## Phase 30 segments
 
-48 merged, 3 queued, 2 gate, 2 working, 1 replaced, 1 merging
+49 merged, 3 queued, 2 merging, 2 gate, 1 replaced
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p30-guide-30-electrical-plates` | Guide section 30: plate styles, gangs, low-voltage outlets and combination plates | gate | claude-sonnet-b |
-| `p30-guide-33-plumbing-mechanical` | Guide section 33: plumbing fixtures and mechanical equipment | gate | darwin-ws3 |
-| `p30-guide-34-your-own-items` | Guide section 34: your own items | merging | claude-sonnet-b |
-| `p30-lamp-copy-light-edit` | library.edit gives a lamp copy its first light settings | working | claude-sonnet-a |
-| `p30-guide-32a-ceiling-fixtures` | Guide section 32, part 1: a ceiling fixture from the Library, and a brighter copy of it | working | claude-sonnet-c |
+| `p30-guide-30-electrical-plates` | Guide section 30: plate styles, gangs, low-voltage outlets and combination plates | merging | claude-sonnet-b |
+| `p30-guide-33-plumbing-mechanical` | Guide section 33: plumbing fixtures and mechanical equipment | merging | darwin-ws3 |
+| `p30-lamp-copy-light-edit` | library.edit gives a lamp copy its first light settings | gate | claude-sonnet-a |
+| `p30-guide-32a-ceiling-fixtures` | Guide section 32, part 1: a ceiling fixture from the Library, and a brighter copy of it | gate | claude-sonnet-c |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 16 03:21 | `harden-p30-fixture-plan-symbols` | merged | 18,043 pass | tturbo-mac2 |
+| Dec 16 03:21 | `harden-p30-icon-casework` | merged | 18,043 pass | tturbo-mac2 |
+| Dec 16 03:21 | `harden-p29-fix-backsplash-colour-3d` | merged | 18,043 pass | qwen4-ws1 |
+| Dec 16 03:21 | `harden-p30-arch3d-material-spec` | merged | 18,043 pass | tturbo-mac2 |
+| Dec 16 03:21 | `harden-p29-fix-flat-site-contours` | merged | 18,043 pass | qwen4-ws1 |
+| Dec 16 03:21 | `p30-guide-34-your-own-items` | merged | 18,043 pass | claude-sonnet-b |
 | Dec 16 02:47 | `p30-guide-33-plumbing-mechanical` | refused | 17,980 pass | claude-sonnet-a |
 | Dec 16 02:12 | `p30-render-io-devices` | merged | 17,979 pass | claude-sonnet-d |
 | Dec 16 01:43 | `harden-p29-shader-registry` | merged | 17,975 pass | qwen4-ws1 |
 | Dec 16 01:21 | `harden-p30-arch3d-door-hardware` | merged | 17,947 pass | darwin-ws3 |
 | Dec 16 00:05 | `p30-render-io-devices` | refused | 17,945 pass | claude-sonnet-b |
 | Dec 15 22:43 | `upstream-sync-8a193eabb` | merged | 17,941 pass | mai-flash |
-| Dec 15 22:00 | `harden-p30-icon-core` | merged | 17,907 pass | darwin-ws3 |
-| Dec 15 22:00 | `p30-docs-user-guide` | merged | 17,907 pass | claude-sonnet-a |
-| Dec 15 22:00 | `p30-guide-29-material-library` | merged | 17,907 pass | claude-sonnet-a |
-| Dec 15 22:00 | `harden-p30-io-material-roundtrip` | merged | 17,907 pass | qwen4-ws1 |
-| Dec 15 22:00 | `p29-fix-railing-refusal-said` | merged | 17,907 pass | claude-sonnet-d |
-| Dec 15 21:18 | `p30-guide-34-your-own-items` | refused | 0 pass | claude-sonnet-d |
 
 ## Seats active in the last hour
 
@@ -80,15 +79,15 @@ Updated 2026-12-16 03:15 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | bonsai-ws5 | bonsai2-27b | gate | 395 |
-| claude-sonnet-a | sonnet | agent | 276 |
-| claude-sonnet-b | sonnet | gate | 290 |
-| claude-sonnet-c | sonnet | agent | 190 |
+| claude-sonnet-a | sonnet | gate | 276 |
+| claude-sonnet-b | sonnet | idle | 291 |
+| claude-sonnet-c | sonnet | gate | 192 |
 | claude-sonnet-d | sonnet | idle | 223 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 1960 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 1961 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 188 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | gate | 231 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1628 |
-| tturbo-mac2 | tturbo-ultraheretic | idle | 1053 |
+| qwen4-ws1 | qwen4 | gate | 234 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1629 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1053 |
