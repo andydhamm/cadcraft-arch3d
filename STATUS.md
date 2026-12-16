@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-16 08:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 08:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 53 of 56 segments merged · 2 of 12 acceptance checks**
 
@@ -40,21 +40,22 @@ Updated 2026-12-16 08:30 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 68.1 h so far · expected done Dec 16 11:42–Dec 17 17:00 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 2 / 12 | 68.4 h so far · expected done Dec 16 11:57–Dec 17 17:15 UTC |
 
 ## Phase 30 segments
 
-53 merged, 2 merging, 1 replaced, 1 queued
+53 merged, 1 replaced, 1 gate, 1 queued, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p30-guide-33-plumbing-mechanical` | Guide section 33: plumbing fixtures and mechanical equipment | merging | claude-sonnet-a |
+| `p30-guide-33-plumbing-mechanical` | Guide section 33: plumbing fixtures and mechanical equipment | gate | claude-sonnet-b |
 | `p30-guide-32b-lamp-and-lit-room` | Guide section 32, part 2: a lamp copy with its own light, and the room lit by all three | merging | qwen4-ws1 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 16 08:36 | `p30-guide-33-plumbing-mechanical` | refused | 0 pass | claude-sonnet-a |
 | Dec 16 07:40 | `p30-lamp-copy-light-form` | merged | 18,161 pass | tturbo-mac |
 | Dec 16 06:47 | `harden-p29-fix-shot-panel-rects` | merged | 18,159 pass | darwin-ws3 |
 | Dec 16 06:21 | `p30-guide-33-plumbing-mechanical` | refused | 0 pass | claude-sonnet-a |
@@ -66,7 +67,6 @@ Updated 2026-12-16 08:30 UTC. This page and the card in the README are regenerat
 | Dec 16 05:58 | `p30-guide-32a-ceiling-fixtures` | merged | 18,106 pass | claude-sonnet-c |
 | Dec 16 05:58 | `p30-lamp-copy-light-edit` | merged | 18,106 pass | claude-sonnet-a |
 | Dec 16 05:34 | `harden-p30-fixture-meshes-mechanical` | merged | 18,070 pass | qwen4-ws1 |
-| Dec 16 05:09 | `p30-guide-33-plumbing-mechanical` | refused | 0 pass | darwin-ws3 |
 
 ## Seats active in the last hour
 
@@ -78,7 +78,7 @@ Updated 2026-12-16 08:30 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | bonsai-ws5 | bonsai2-27b | held | 396 |
 | claude-sonnet-a | sonnet | idle | 281 |
-| claude-sonnet-b | sonnet | idle | 291 |
+| claude-sonnet-b | sonnet | gate | 291 |
 | claude-sonnet-c | sonnet | idle | 193 |
 | claude-sonnet-d | sonnet | idle | 223 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 1974 |
