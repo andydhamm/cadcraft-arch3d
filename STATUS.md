@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-16 23:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-16 23:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 71 of 74 segments merged · 9 of 12 acceptance checks**
 
-18,350 workspace tests passing at the last merge · 2035 segments merged in all · 0 of 17 seats working
+18,350 workspace tests passing at the last merge · 2035 segments merged in all · 0 of 17 seats working · PAUSED
 
 ## Phases
 
@@ -40,7 +40,7 @@ Updated 2026-12-16 23:15 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 9 / 12 | 82.9 h so far · expected done Dec 17 00:56–Dec 17 11:06 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 9 / 12 | 83.1 h so far · expected done Dec 17 01:12–Dec 17 11:22 UTC |
 
 ## Phase 30 segments
 
@@ -82,11 +82,11 @@ Updated 2026-12-16 23:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 298 |
 | claude-sonnet-c | sonnet | idle | 195 |
 | claude-sonnet-d | sonnet | idle | 228 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2015 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2016 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 189 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
 | qwen4-ws1 | qwen4 | idle | 286 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1643 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1644 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 1073 |
