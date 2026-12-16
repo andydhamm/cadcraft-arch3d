@@ -2138,12 +2138,15 @@ mod tests {
         }
     }
 
-    /// An edit that names a light and no size leaves a cabinet copy at the stock size.
+    /// An edit that names a field other than the size leaves a cabinet copy at the stock size.
     #[test]
     fn a_cabinet_copy_whose_edit_names_only_a_light_places_at_the_stock_size() {
         let (_dir, mut s) = user_library_session("cabinet-copy-light-only");
         let copy = copied_item_id(&mut s, "cabinet:base", "Lit Base");
-        run(&mut s, "library.edit", json!({ "item": copy, "light": { "lumens": 800 } }));
+        // A cabinet's source carries no light settings, so only a light fixture's copy may take one
+        // (`library.edit` refuses `light` otherwise). The copy is edited by name instead, which
+        // proves the same rule: an edit that names no size leaves it at the stock size.
+        run(&mut s, "library.edit", json!({ "item": copy, "name": "Lit Base renamed" }));
         let stock = {
             run(&mut s, PLACE, json!({ "item": "cabinet:base", "at": [1.0, 3.0] }));
             cabinet_rows(&mut s)
@@ -2154,7 +2157,7 @@ mod tests {
         let rows = cabinet_rows(&mut s);
         assert_eq!(rows.len(), 2, "{rows:?}");
         for key in ["width", "depth", "height"] {
-            assert_eq!(rows[0][key], rows[1][key], "{key}: a light edit does not change the size");
+            assert_eq!(rows[0][key], rows[1][key], "{key}: an edit that names no size does not change it");
         }
     }
 
