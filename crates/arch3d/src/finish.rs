@@ -100,8 +100,12 @@ pub fn finish_floor(mesh: Mesh, finish: Option<Finish>) -> Mesh {
 
 /// A room's floor mesh: its own floor finish if it fits floors, else the floor of its room type's
 /// template ([`cadcraft_arch::room_finish::template`]). A structural slab (material `slab`) takes
-/// only an explicit finish, never the template.
+/// only an explicit finish, never the template. A deck's boards keep their own material: a deck
+/// room takes no floor finish, so nothing renames its `deck` mesh.
 pub fn room_floor(mesh: Mesh, room: &cadcraft_doc::arch::Room) -> Mesh {
+    if mesh.material.starts_with("deck") {
+        return mesh;
+    }
     let template = (mesh.material == "floor").then(|| cadcraft_arch::room_finish::template(room.room_type).floor);
     finish_floor(mesh, room.floor_finish.filter(|f| f.for_floors()).or(template))
 }
@@ -378,5 +382,169 @@ mod tests {
         let back = cache.update(&next);
         assert_eq!(back.rebuilt, 1);
         assert_eq!(cache.scene().digest(), Scene3d::build(&model).digest());
+    }
+
+    /// A wall the splitter cannot read — zero length, a NaN coordinate, no thickness, a huge
+    /// thickness — leaves its mesh exactly as it was rather than guessing at a face. So does an
+    /// empty mesh, which has no triangle to face outwards.
+    #[test]
+    fn split_exterior_face_survives_hostile_walls() {
+        let good = Wall {
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(6.0, 0.0),
+            thickness: 0.2,
+            height: 2.4,
+            finish: Some(Finish::Brick),
+            ..Default::default()
+        };
+        let ring = vec![Vec2::new(0.0, -0.1), Vec2::new(6.0, -0.1), Vec2::new(6.0, 0.1), Vec2::new(0.0, 0.1)];
+        let mut mesh = Mesh::new("wall", ArchId(1));
+        mesh.push_prism(&ring, 0.0, 2.4);
+        assert!(!mesh.positions.is_empty(), "the test mesh has triangles");
+
+        let hostile = [
+            Wall { end: good.start, ..good.clone() },
+            Wall { start: Vec2::new(f64::NAN, 0.0), ..good.clone() },
+            Wall { end: Vec2::new(f64::NAN, 1.0), ..good.clone() },
+            Wall { thickness: 0.0, ..good.clone() },
+            Wall { thickness: f64::NAN, ..good.clone() },
+            Wall { thickness: 1e300, ..good.clone() },
+        ];
+        for wall in hostile {
+            let (rest, outer) = split_exterior_face(&wall, mesh.clone());
+            assert!(outer.is_none(), "a wall the splitter cannot read splits nothing");
+            assert_eq!(rest.indices, mesh.indices, "the whole mesh comes back");
+            assert_eq!(rest.material, mesh.material);
+            assert_eq!(rest.object, mesh.object);
+        }
+
+        let (rest, outer) = split_exterior_face(&good, Mesh::new("wall", ArchId(1)));
+        assert!(outer.is_none(), "an empty mesh has no exterior face");
+        assert!(rest.indices.is_empty());
+    }
+
+    /// The split conserves every triangle for each wall finish, and the exterior mesh takes the
+    /// finish's own material name, its object id and face-aligned UVs; its part and owner are the
+    /// wall's.
+    #[test]
+    fn split_exterior_face_keeps_every_triangle_for_every_wall_finish() {
+        let model = ring(None);
+        let scene = Scene3d::build(&model);
+        let mesh = scene.meshes.iter().find(|m| m.object == ArchId(0) && m.material == "wall").cloned().expect("wall mesh");
+        let total = mesh.indices.len() / 3;
+        assert!(total > 0);
+        let mut all = keys(&mesh);
+        for finish in [Finish::Brick, Finish::Siding, Finish::Wood] {
+            let mut wall = model.walls[0].clone();
+            wall.finish = Some(finish);
+            let (rest, outer) = split_exterior_face(&wall, mesh.clone());
+            let outer = outer.expect("a wall finish faces a wall");
+            assert_eq!(rest.indices.len() / 3 + outer.indices.len() / 3, total, "{}", finish.name());
+            assert!(!outer.indices.is_empty());
+            assert_eq!(outer.material, format!("wall-{}", finish.name()));
+            assert_eq!(outer.object, ArchId(0));
+            assert_eq!(outer.uvs.len(), outer.positions.len(), "{}", finish.name());
+            let mut got = keys(&rest);
+            got.extend(keys(&outer));
+            all.sort();
+            got.sort();
+            assert_eq!(all, got, "{}", finish.name());
+            assert_eq!(crate::probe::part_of(&outer), "wall");
+            assert_eq!(crate::object_key(&outer), crate::ObjectKey { kind: crate::ObjectKind::Wall, id: ArchId(0) });
+        }
+    }
+
+    /// A finished face keeps its part and its owner whatever finish gave the name, so the scene
+    /// counts and the incremental rebuild put it back with its wall, roof or room.
+    #[test]
+    fn finished_materials_keep_their_part_and_owner() {
+        let cases: [(&str, &str, crate::ObjectKind); 7] = [
+            ("wall-brick", "wall", crate::ObjectKind::Wall),
+            ("wall-siding", "wall", crate::ObjectKind::Wall),
+            ("wall-wood", "wall", crate::ObjectKind::Wall),
+            ("roof-shingles", "roof", crate::ObjectKind::Roof),
+            ("roof-wood", "roof", crate::ObjectKind::Roof),
+            ("floor-wood", "floor", crate::ObjectKind::Room),
+            ("floor-tile", "floor", crate::ObjectKind::Room),
+        ];
+        for (material, part, kind) in cases {
+            let m = Mesh::new(material, ArchId(5));
+            assert_eq!(crate::probe::part_of(&m), part, "{material}");
+            assert_eq!(crate::object_key(&m), crate::ObjectKey { kind, id: ArchId(5) }, "{material}");
+        }
+    }
+
+    /// A deck room's boards keep their material: a deck takes no floor finish, and a deck's own
+    /// mesh is not a floor.
+    #[test]
+    fn a_deck_room_takes_no_floor_finish() {
+        use cadcraft_doc::arch::RoomType;
+        let ring = vec![Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(4.0, 3.0), Vec2::new(0.0, 3.0)];
+        let mut boards = Mesh::new("deck", ArchId(2));
+        boards.push_prism(&ring, 0.85, 0.9);
+        for finish in [Some(Finish::Wood), Some(Finish::Tile), None] {
+            let room = Room {
+                id: ArchId(2),
+                polygon: ring.clone(),
+                room_type: RoomType::Deck,
+                deck_height: Some(0.9),
+                floor_finish: finish,
+                ..Default::default()
+            };
+            let out = room_floor(boards.clone(), &room);
+            assert_eq!(out.material, "deck", "a deck keeps its boards");
+            assert_eq!(out.object, ArchId(2));
+            assert_eq!(out.indices, boards.indices);
+        }
+        // A structural slab takes an explicit finish and never the type's template.
+        let mut slab = Mesh::new("slab", ArchId(3));
+        slab.push_prism(&ring, -0.3, 0.0);
+        let living = Room { id: ArchId(3), polygon: ring.clone(), room_type: cadcraft_doc::arch::RoomType::Living, ..Default::default() };
+        assert_eq!(room_floor(slab.clone(), &living).material, "slab", "no template on a slab");
+        let painted = Room { floor_finish: Some(Finish::Tile), ..living };
+        assert_eq!(room_floor(slab, &painted).material, "floor-tile", "an explicit finish still takes the slab");
+    }
+
+    /// A roof covering and a room floor finish are inputs of their own object's part, so each
+    /// rebuilds that object alone and the cached scene still equals a full build.
+    #[test]
+    fn covering_and_floor_finish_rebuild_only_their_object() {
+        use cadcraft_doc::arch::Level;
+        let mut model = ring(None);
+        model.levels.push(Level { index: 0, elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        model.rooms.push(Room {
+            id: ArchId(9),
+            level: 0,
+            polygon: vec![Vec2::new(0.5, 0.5), Vec2::new(5.5, 0.5), Vec2::new(5.5, 3.5), Vec2::new(0.5, 3.5)],
+            ..Default::default()
+        });
+        let mut roof = Roof::default();
+        roof.id = ArchId(20);
+        roof.level = 0;
+        roof.planes.push(RoofPlane {
+            ring: vec![Vec2::new(0.0, 0.0), Vec2::new(6.0, 0.0), Vec2::new(6.0, 4.0), Vec2::new(0.0, 4.0)],
+            base_edge: [0.0, 0.0, 6.0, 0.0],
+            slope: 0.5,
+            eave_z: 2.4,
+            ..Default::default()
+        });
+        model.roofs.push(roof);
+
+        let (mut cache, _) = SceneCache::new(&model);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&model).digest());
+
+        let mut next = model.clone();
+        next.roofs[0].covering = Some(Finish::Shingles);
+        let stats = cache.update(&next);
+        assert_eq!(stats.rebuilt, 1, "only the roof is rebuilt: {stats:?}");
+        assert_eq!(cache.scene().digest(), Scene3d::build(&next).digest());
+        assert!(cache.scene().meshes.iter().any(|m| m.material == "roof-shingles"));
+
+        let mut next = next.clone();
+        next.rooms[0].floor_finish = Some(Finish::Wood);
+        let stats = cache.update(&next);
+        assert_eq!(stats.rebuilt, 1, "only the room is rebuilt: {stats:?}");
+        assert_eq!(cache.scene().digest(), Scene3d::build(&next).digest());
+        assert!(cache.scene().meshes.iter().any(|m| m.material == "floor-wood"));
     }
 }
