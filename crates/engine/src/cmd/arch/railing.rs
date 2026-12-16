@@ -357,7 +357,13 @@ impl RailingM {
             return Ok(Step::Continue);
         }
         let params = self.build_params();
-        s.execute("railing", &params).map(|_| Step::Done)
+        match s.execute("railing", &params) {
+            Ok(_) => Ok(Step::Done),
+            Err(e) => {
+                self.pts.clear();
+                Err(e)
+            }
+        }
     }
 
     /// Build the JSON parameter object the JSON `railing` command accepts. Only the
