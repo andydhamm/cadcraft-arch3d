@@ -606,17 +606,8 @@ mod tests {
 
     #[test]
     fn mechanical_fixture_stands_where_it_is_placed() {
-        let furnace = Fixture {
-            id: ArchId(0),
-            kind: FixtureKind::Furnace,
-            level: 0,
-            position: Vec2::new(5.0, 3.0),
-            rotation: 0.0,
-            width: 0.45,
-            depth: 0.72,
-            height: 1.2,
-            elevation: 0.0,
-        };
+        let furnace =
+            Fixture { kind: FixtureKind::Furnace, position: Vec2::new(5.0, 3.0), width: 0.45, depth: 0.72, height: 1.2, ..Fixture::default() };
         let check = |model: &ArchModel, f: &Fixture, min: [f64; 3], max: [f64; 3]| {
             let b = fixture_mesh(model, f).bounds();
             for k in 0..3 {
