@@ -1492,8 +1492,9 @@ mod tests {
         assert!(rows[0]["texture"].is_null() && rows[0]["pattern"].is_null());
     }
 
-    /// A spec no surface uses any more stays in the drawing (the spec allows it), and one undo
-    /// takes the paint and the spec back together.
+    /// A spec no surface uses any more stays in the drawing (the spec allows it), and the undo
+    /// steps take the paint and the spec back together: one undo returns to the item's paint with
+    /// its spec still in the drawing, and the next takes both away.
     #[test]
     fn a_spec_no_surface_uses_any_more_stays_in_the_drawing() {
         let dir = TempDir::new("paint-spec-left-behind");
@@ -1508,8 +1509,13 @@ mod tests {
         let depth = undo_depth(&s);
         run(&mut s, "arch.inspect", json!({"materials": true}));
         assert_eq!(undo_depth(&s), depth);
+        // Each paint is its own undo step: the first returns to the item's paint, spec and all.
         run(&mut s, "undo", json!({}));
         assert_eq!(material(&s, "wall/w0/right"), Some(MaterialRef::Item("material:glass-clear".into())));
+        assert_eq!(material_ids(&mut s), ["material:glass-clear"]);
+        // The next takes the paint and the spec back together.
+        run(&mut s, "undo", json!({}));
+        assert!(material(&s, "wall/w0/right").is_none());
         assert_eq!(material_ids(&mut s), Vec::<String>::new());
     }
 
@@ -1558,17 +1564,18 @@ mod tests {
         assert_eq!(material_ids(&mut s), ids, "a repeated class word stores no new spec");
     }
 
-    /// An item named by its key and the same item named by its `item:` form are one material: one
-    /// spec, and both surfaces carry it.
+    /// An item named by its id and the same item named by its `item:` key form are one material:
+    /// one spec, one image, and both surfaces carry it.
     #[test]
     fn an_item_and_its_item_key_form_store_one_spec() {
         let dir = TempDir::new("paint-material-two-forms");
         let mut s = setup(&dir);
         paint(&mut s, "material:wood-oak", "wall/w0/right", "component");
-        paint(&mut s, "item:material-oak", "wall/w1/right", "component");
+        paint(&mut s, "item:material:wood-oak", "wall/w1/right", "component");
         assert_eq!(material(&s, "wall/w0/right"), Some(MaterialRef::Item("material:wood-oak".into())));
         assert_eq!(material(&s, "wall/w1/right"), Some(MaterialRef::Item("material:wood-oak".into())));
         assert_eq!(material_ids(&mut s), ["material:wood-oak"]);
+        assert_eq!(s.doc().unwrap().arch.images.len(), 1);
     }
 
     /// The rows are in id order whatever order they were painted in, and a `materials` value that is
@@ -1671,5 +1678,43 @@ mod tests {
         assert!(full.meshes.iter().any(|m| m.material == "paint:electrical/el0"), "painted plate");
         assert!(full.meshes.iter().any(|m| m.material.starts_with("electrical:")), "unpainted plate keeps plate_material");
         assert!(full.materials.contains_key("paint:electrical/el0"));
+    }
+
+    /// Before any library material is painted the drawing holds no spec: `{materials: true}`
+    /// answers an empty array, and without the flag the key is absent altogether.
+    #[test]
+    fn inspect_materials_is_empty_until_a_library_material_is_painted() {
+        let dir = TempDir::new("p30-materials-empty");
+        let mut s = setup(&dir);
+        assert!(run(&mut s, "arch.inspect", json!({})).get("materials").is_none(), "no flag, no key");
+        assert_eq!(run(&mut s, "arch.inspect", json!({"materials": true}))["materials"], json!([]), "flag, no specs");
+        // A finish and a colour are not specs either, whatever they paint.
+        paint(&mut s, "brick", "wall/w0/right", "component");
+        paint(&mut s, "#c04020", "wall/w1/right", "component");
+        assert_eq!(material(&s, "wall/w0/right"), Some(MaterialRef::Finish(Finish::Brick)));
+        assert_eq!(material(&s, "wall/w1/right"), Some(MaterialRef::Colour([0xc0, 0x40, 0x20])));
+        assert_eq!(material_ids(&mut s), Vec::<String>::new());
+        assert_eq!(run(&mut s, "arch.inspect", json!({"materials": true}))["materials"], json!([]));
+    }
+
+    /// One library material painted on two device plates stores one spec for both, and the undo
+    /// steps take the paint and the spec back together.
+    #[test]
+    fn painting_two_plates_with_a_library_material_stores_one_spec() {
+        let dir = TempDir::new("p30-materials-two-plates");
+        let mut s = electrical_setup(&dir);
+        let r = paint(&mut s, "material:glass-clear", "electrical/el0", "component");
+        assert_eq!(r["material"], "item:material:glass-clear");
+        assert_eq!(r["painted"], json!(["electrical/el0"]));
+        let depth = undo_depth(&s);
+        paint(&mut s, "material:glass-clear", "electrical/el1", "component");
+        assert_eq!(material_ids(&mut s), ["material:glass-clear"], "the second plate reuses the stored spec");
+        assert_eq!(undo_depth(&s), depth + 1);
+        run(&mut s, "undo", json!({}));
+        run(&mut s, "undo", json!({}));
+        assert_eq!(undo_depth(&s), depth - 1);
+        assert!(material(&s, "electrical/el0").is_none(), "the paint is undone");
+        assert!(material(&s, "electrical/el1").is_none(), "the paint is undone");
+        assert!(s.doc().unwrap().arch.materials.is_empty(), "the spec is undone with the paint");
     }
 }
