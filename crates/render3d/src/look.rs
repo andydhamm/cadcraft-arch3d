@@ -182,6 +182,21 @@ mod tests {
         assert!(sun_up.moon.is_none(), "a sun above the horizon outranks the moon");
     }
 
+    /// A sun never casts a shadow map without a direction to cast it from, and a direction at or
+    /// below the horizon is no sun at all whatever `shadows` says.
+    #[test]
+    fn lighting_for_never_casts_a_shadow_without_a_direction() {
+        let mut look = cadcraft_doc::arch::Look::default();
+        look.sun.shadows = true;
+        let l = lighting_for(&look, None, 8);
+        assert!(l.sun.is_some(), "the default light stands in without a direction");
+        assert!(!l.sun_shadow, "no direction, no shadow map");
+        let down = lighting_for(&look, Some([0.0, 0.0, -1.0]), 8);
+        assert!(down.sun.is_none() && !down.sun_shadow, "below the horizon: no sun and no shadow");
+        let up = lighting_for(&look, Some([0.0, 0.0, 1.0]), 8);
+        assert!(up.sun.is_some() && up.sun_shadow, "above the horizon with cast shadows on");
+    }
+
     /// A NaN sun direction is treated as night (no sun).
     #[test]
     fn lighting_for_nan_sun_direction_is_night() {

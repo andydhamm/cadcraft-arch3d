@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use cadcraft_arch::library::{ItemKind, ItemRecord};
-use cadcraft_doc::arch::{ArchId, Cabinet, Fixture, Furnishing};
+use cadcraft_doc::arch::{ArchId, Cabinet, Fixture, Furnishing, MAX_KELVIN, MAX_LUMENS, MAX_SPOT_ANGLE, MIN_KELVIN};
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, always, bad};
@@ -41,14 +41,14 @@ fn text<'a>(cmd: &str, m: Option<&'a serde_json::Map<String, Value>>, key: &str)
 
 fn parse_id(label: &str) -> Option<(char, u32)> {
     let s = label.trim();
-    if let Some(n) = s.strip_prefix('f') {
-        return n.parse::<u32>().ok().map(|v| ('f', v));
+    if let Some(n) = s.strip_prefix("fx") {
+        return n.parse::<u32>().ok().map(|v| ('x', v));
     }
     if let Some(n) = s.strip_prefix("cb") {
         return n.parse::<u32>().ok().map(|v| ('c', v));
     }
-    if let Some(n) = s.strip_prefix("fx") {
-        return n.parse::<u32>().ok().map(|v| ('x', v));
+    if let Some(n) = s.strip_prefix('f') {
+        return n.parse::<u32>().ok().map(|v| ('f', v));
     }
     None
 }
@@ -200,8 +200,36 @@ fn colour_to_record(colour: &Value) -> std::result::Result<Value, String> {
     }
 }
 
+/// A request's `pattern` may use the reply spelling (`#rrggbb` colours, `grout: {width, colour}`)
+/// or the record's (`[r, g, b]`, `groutWidth`, `groutColour`); it is rewritten into the latter.
+fn pattern_to_record(pattern: &mut Value) -> std::result::Result<(), String> {
+    let Some(map) = pattern.as_object_mut() else { return Ok(()) };
+    if let Some(grout) = map.remove("grout").filter(|g| !g.is_null()) {
+        let Some(grout) = grout.as_object() else {
+            return Err("`pattern.grout` must be {width, colour}".to_string());
+        };
+        for (key, value) in grout {
+            let record_key = match key.as_str() {
+                "width" => "groutWidth",
+                "colour" => "groutColour",
+                _ => return Err(format!("`pattern.grout.{key}` is not a grout key")),
+            };
+            map.insert(record_key.to_string(), value.clone());
+        }
+    }
+    if let Some(Value::Array(colours)) = map.get_mut("colours") {
+        for colour in colours {
+            *colour = colour_to_record(colour)?;
+        }
+    }
+    if let Some(colour) = map.get_mut("groutColour").filter(|c| !c.is_null()) {
+        *colour = colour_to_record(colour)?;
+    }
+    Ok(())
+}
+
 fn material_checks(v: &Value) -> Option<String> {
-    for (key, lo, hi, integer) in [("roughness", 0.0, 1.0, false), ("metalness", 0.0, 1.0, false), ("transparency", 0.0, 1.0, false)] {
+    for (key, lo, hi, integer) in [("roughness", 0.0, 1.0, false), ("metalness", 0.0, 1.0, false), ("transparency", 0.0, 0.95, false)] {
         if let Err(e) = number_in(v, key, lo, hi, integer) {
             return Some(e);
         }
@@ -223,17 +251,12 @@ fn material_checks(v: &Value) -> Option<String> {
     None
 }
 
-fn is_combo(style: Option<&str>) -> bool {
-    style.is_some_and(|s| s.contains("combination") || s.contains("combo"))
-}
-
-fn device_checks(v: &Value) -> Option<String> {
-    let style = v.get("style").and_then(Value::as_str);
+fn device_checks(v: &Value, combo: bool) -> Option<String> {
     let res = (|| -> std::result::Result<(), String> {
         text_key(v, "style")?;
         number_in(v, "gangs", 1.0, 4.0, true)?;
         // A saved device always carries `ports` (empty off a combination plate), so only ports that are set count.
-        if v.get("ports").is_some_and(|p| !p.is_null() && p.as_array().is_none_or(|a| !a.is_empty())) && !is_combo(style) {
+        if v.get("ports").is_some_and(|p| !p.is_null() && p.as_array().is_none_or(|a| !a.is_empty())) && !combo {
             return Err("`ports` are only on a combination plate".to_string());
         }
         // `ports` is a list of at most six port names.
@@ -266,12 +289,22 @@ fn hardware_checks(v: &Value) -> Option<String> {
 
 fn light_checks(v: &Value) -> Option<String> {
     let res = (|| -> std::result::Result<(), String> {
-        text_key(v, "kind")?;
+        if v.get("kind").is_some_and(|k| !k.is_null() && !matches!(k.as_str(), Some("point" | "spot"))) {
+            return Err("`kind` must be point or spot".to_string());
+        }
         text_key(v, "ies")?;
-        number_in(v, "lumens", 0.0, 1.0e6, false)?;
-        number_in(v, "kelvin", 1000.0, 12000.0, false)?;
-        number_in(v, "cone", 0.0, 180.0, false)?;
-        if let Ok(()) = number_in(v, "falloff", 0.0, 4.0, false) {}
+        // The ranges of the `lightfixture` command, so a copy never holds settings its placement refuses.
+        number_in(v, "lumens", 0.0, MAX_LUMENS, false)?;
+        number_in(v, "kelvin", MIN_KELVIN, MAX_KELVIN, false)?;
+        number_in(v, "cone", 0.0, MAX_SPOT_ANGLE, false)?;
+        let cone = v.get("cone").and_then(Value::as_f64);
+        if cone.is_some_and(|c| c <= 0.0) {
+            return Err("`cone` must be more than 0".to_string());
+        }
+        number_in(v, "falloff", 0.0, MAX_SPOT_ANGLE, false)?;
+        if v.get("falloff").and_then(Value::as_f64).zip(cone).is_some_and(|(f, c)| f < c) {
+            return Err("`falloff` must not be below `cone`".to_string());
+        }
         Ok(())
     })();
     res.err()
@@ -281,14 +314,29 @@ fn relative_value<T: serde::Serialize>(value: &T, point: [f64; 2]) -> Value {
     let mut out = serde_json::to_value(value).unwrap_or(Value::Null);
     if let Some(obj) = out.as_object_mut() {
         if let Some(at) = obj.get_mut("at") {
-            let arr = at.as_array_mut().unwrap();
-            arr[0] = json!(arr[0].as_f64().unwrap_or_default() - point[0]);
-            arr[1] = json!(arr[1].as_f64().unwrap_or_default() - point[1]);
+            if let Some(arr) = at.as_array_mut() {
+                arr[0] = json!(arr[0].as_f64().unwrap_or_default() - point[0]);
+                arr[1] = json!(arr[1].as_f64().unwrap_or_default() - point[1]);
+            }
         }
         if let Some(pos) = obj.get_mut("position") {
-            let arr = pos.as_array_mut().unwrap();
-            arr[0] = json!(arr[0].as_f64().unwrap_or_default() - point[0]);
-            arr[1] = json!(arr[1].as_f64().unwrap_or_default() - point[1]);
+            match pos {
+                Value::Array(arr) => {
+                    if arr.len() >= 2 {
+                        arr[0] = json!(arr[0].as_f64().unwrap_or_default() - point[0]);
+                        arr[1] = json!(arr[1].as_f64().unwrap_or_default() - point[1]);
+                    }
+                }
+                Value::Object(map) => {
+                    if let Some(x) = map.get_mut("x") {
+                        *x = json!(x.as_f64().unwrap_or_default() - point[0]);
+                    }
+                    if let Some(y) = map.get_mut("y") {
+                        *y = json!(y.as_f64().unwrap_or_default() - point[1]);
+                    }
+                }
+                _ => {}
+            }
         }
     }
     out
@@ -622,26 +670,32 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
         if word(&record_value) != "material" {
             return Err(bad(EDIT, "`material` settings are only editable on a copy whose source is a material"));
         }
-        // The request's colour may be #rrggbb; the record stores [r, g, b].
+        // The request's colours may be #rrggbb; the record stores [r, g, b].
         let mut patch = patch.clone();
         if let Some(colour) = patch.as_object_mut().and_then(|o| o.get_mut("colour")) {
             if !colour.is_null() {
                 *colour = colour_to_record(colour).map_err(|e| bad(EDIT, e))?;
             }
         }
+        if let Some(pattern) = patch.as_object_mut().and_then(|o| o.get_mut("pattern")) {
+            pattern_to_record(pattern).map_err(|e| bad(EDIT, e))?;
+        }
         let merged = merge_settings(record_value.get("material"), &patch, MATERIAL_KEYS).map_err(|e| bad(EDIT, e))?;
         if let Some(e) = material_checks(&merged) {
             return Err(bad(EDIT, e));
         }
         record_value["material"] = merged.clone();
+        // The reply's value is respelled from the parsed record below.
         changed.push(("material".to_string(), merged));
     }
     if let Some(patch) = field(Some(m), "device") {
         if word(&record_value) != "device" {
             return Err(bad(EDIT, "`device` settings are only editable on a copy whose source is a device"));
         }
+        let combo = file.source_item.as_deref().and_then(|id| id.strip_prefix("device:")).and_then(cadcraft_doc::arch::ElectricalKind::parse)
+            == Some(cadcraft_doc::arch::ElectricalKind::Combo);
         let merged = merge_settings(record_value.get("device"), patch, DEVICE_KEYS).map_err(|e| bad(EDIT, e))?;
-        if let Some(e) = device_checks(&merged) {
+        if let Some(e) = device_checks(&merged, combo) {
             return Err(bad(EDIT, e));
         }
         record_value["device"] = merged.clone();
@@ -678,7 +732,10 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     s.library.reload();
     let mut reply = json!({ "item": file.record.id, "name": file.record.name, "keywords": file.record.keywords, "notes": file.record.notes });
     for (key, value) in changed {
-        reply[key] = value;
+        reply[key.as_str()] = match key.as_str() {
+            "material" => file.record.material.as_ref().map_or(Value::Null, super::materials_inspect::spec_json),
+            _ => value,
+        };
     }
     Ok(reply)
 }
@@ -930,6 +987,47 @@ mod tests {
     }
 
     #[test]
+    fn edit_material_colour_reads_back_hex() {
+        let dir = TempDir::new("library-edit-hex");
+        let mut s = session(&dir);
+        let item =
+            s.execute("material.new", &json!({"name": "Sea glass", "class": "glass", "colour": "#3fa7a0", "transparency": 0.6})).unwrap()["item"]
+                .as_str()
+                .unwrap()
+                .to_string();
+        let r = s.execute("library.edit", &json!({"item": item, "material": {"roughness": 0.5, "colour": "#336699"}})).unwrap();
+        assert_eq!(r["material"]["colour"], json!("#336699"), "{r}");
+        let m = s.execute("library.item", &json!({"id": item})).unwrap()["item"]["material"].clone();
+        assert_eq!((&m["colour"], &m["roughness"], &m["transparency"]), (&json!("#336699"), &json!(0.5), &json!(0.6)), "{m}");
+        assert_eq!(copy_json(&s, &item)["material"]["colour"], json!([51, 102, 153]));
+        assert!(s.execute("library.edit", &json!({"item": item, "material": {"transparency": 0.99}})).is_err());
+        // A pattern is taken in the spelling the replies use.
+        let pattern = json!({"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colours": ["#336699", [1, 2, 3]],
+            "grout": {"width": 0.01, "colour": "#cccccc"}});
+        let r = s.execute("library.edit", &json!({"item": item, "material": {"pattern": pattern}})).unwrap();
+        assert_eq!(r["material"]["pattern"]["colours"], json!(["#336699", "#010203"]), "{r}");
+        assert_eq!(r["material"]["pattern"]["grout"], json!({"width": 0.01, "colour": "#cccccc"}), "{r}");
+    }
+
+    #[test]
+    fn library_edit_refuses_a_light_kind_other_than_point_or_spot() {
+        let dir = TempDir::new("library-edit-light-kind");
+        let mut s = session(&dir);
+        let copy = copy_of(&mut s, "lightfixture:Recessed pot light");
+        let before = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(before["kind"], json!("spot"), "{before}");
+        assert_eq!(before["lumens"].as_f64(), Some(800.0), "{before}");
+        assert_eq!(before["kelvin"].as_f64(), Some(3000.0), "{before}");
+        assert_eq!(before["cone"].as_f64(), Some(60.0), "{before}");
+        assert!(s.execute("library.edit", &json!({"item": copy, "light": {"kind": "laser"}})).is_err());
+        assert!(s.execute("library.edit", &json!({"item": copy, "light": {"falloff": 30}})).is_err());
+        assert!(s.execute("library.edit", &json!({"item": copy, "light": {"cone": 175}})).is_err());
+        assert_eq!(copy_json(&s, &copy)["light"], before, "a refusal changes nothing");
+        s.execute("library.edit", &json!({"item": copy, "light": {"kind": "point"}})).unwrap();
+        assert_eq!(copy_json(&s, &copy)["light"]["kind"], json!("point"));
+    }
+
+    #[test]
     fn edit_refuses_a_stock_item() {
         let dir = TempDir::new("library-edit-stock");
         let mut s = session(&dir);
@@ -977,6 +1075,50 @@ mod tests {
     }
 
     #[test]
+    fn library_add_groups_a_cabinet_and_a_fixture() {
+        let dir = TempDir::new("library-add-mixed-group");
+        let mut s = session(&dir);
+        let ring = json!([[-0.1, -0.1], [4.1, -0.1], [4.1, 4.1], [-0.1, 4.1], [-0.1, -0.1]]);
+        s.execute("wall", &json!({"points": ring, "thickness": 0.2, "exterior": true})).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 1.0})).unwrap();
+        s.execute("fixture", &json!({"kind": "toilet", "at": [2.0, 2.0]})).unwrap();
+        s.execute("library.place", &json!({"item": "armchair", "at": [0.5, 0.5]})).unwrap();
+
+        let r = s.execute("library.add", &json!({"objects": ["f0", "cb0", "fx0"], "name": "Mixed"})).unwrap();
+        assert_eq!(r["objects"], json!(3), "{r}");
+
+        let file = crate::library::user::read_user_file(&s.library.user_dir().unwrap(), "user:mixed").unwrap();
+        let pos = file.objects.cabinets[0]["position"].as_object().unwrap();
+        let doc = s.doc().unwrap();
+        let furnishing = doc.arch.furnishings[0].clone();
+        let cabinet = doc.arch.cabinets[0].clone();
+        let fixture = doc.arch.fixtures[0].clone();
+        let xs = [furnishing.at[0], cabinet.position.x, fixture.position.x];
+        let ys = [furnishing.at[1], cabinet.position.y, fixture.position.y];
+        let center = [
+            (xs.iter().copied().fold(f64::INFINITY, f64::min) + xs.iter().copied().fold(f64::NEG_INFINITY, f64::max)) / 2.0,
+            (ys.iter().copied().fold(f64::INFINITY, f64::min) + ys.iter().copied().fold(f64::NEG_INFINITY, f64::max)) / 2.0,
+        ];
+        assert!((pos["x"].as_f64().unwrap() - (cabinet.position.x - center[0])).abs() < 1e-9, "{pos:?}");
+        assert!((pos["y"].as_f64().unwrap() - (cabinet.position.y - center[1])).abs() < 1e-9, "{pos:?}");
+
+        let placed = s.execute("library.place", &json!({"item": "user:mixed", "at": [6.0, 1.0]})).unwrap();
+        assert_eq!(placed["cabinets"].as_array().map(Vec::len), Some(1), "{placed}");
+        assert_eq!(placed["fixtures"].as_array().map(Vec::len), Some(1), "{placed}");
+        let doc = s.doc().unwrap();
+        let new_cab = &doc.arch.cabinets[1];
+        let new_fix = &doc.arch.fixtures[1];
+        assert!((new_cab.position.x - (pos["x"].as_f64().unwrap() + 6.0)).abs() < 1e-9, "{new_cab:?}");
+        assert!((new_cab.position.y - (pos["y"].as_f64().unwrap() + 1.0)).abs() < 1e-9, "{new_cab:?}");
+        assert!((new_fix.position.x - (file.objects.fixtures[0]["position"]["x"].as_f64().unwrap() + 6.0)).abs() < 1e-9, "{new_fix:?}");
+        assert!((new_fix.position.y - (file.objects.fixtures[0]["position"]["y"].as_f64().unwrap() + 1.0)).abs() < 1e-9, "{new_fix:?}");
+
+        let icon = s.execute("library.icon", &json!({"item": "user:mixed", "cache": false})).unwrap();
+        assert_eq!(icon["drawn"], "mesh", "{icon}");
+    }
+
+    #[test]
     fn library_add_molding_refusals() {
         let dir = TempDir::new("library-add-molding-refusals");
         let mut s = session(&dir);
@@ -1000,6 +1142,34 @@ mod tests {
         }
         let found = s.execute("library", &json!({"chips": [{"kind": "category", "value": "User catalog"}]})).unwrap();
         assert_eq!(found["total"], json!(0));
+    }
+
+    #[test]
+    fn library_edit_sets_ports_on_a_combo_copy_only() {
+        let dir = TempDir::new("library-edit-combo-ports");
+        let mut s = session(&dir);
+        // Copy the built-in combination-plate device and set its ports.
+        let combo = copy_of(&mut s, "device:combo");
+        let before = copy_json(&s, &combo);
+        let r = s.execute("library.edit", &json!({"item": combo, "device": {"ports": ["data", "coax", "hdmi"], "gangs": 2}})).unwrap();
+        assert_eq!(r["device"]["ports"], json!(["data", "coax", "hdmi"]), "{r}");
+        assert_eq!(r["device"]["gangs"], json!(2), "{r}");
+        let after = copy_json(&s, &combo);
+        assert_eq!(after["device"]["ports"], json!(["data", "coax", "hdmi"]), "{after}");
+        assert_eq!(after["device"]["gangs"], json!(2), "{after}");
+        // The style is unchanged (the source device's style, not a combo marker).
+        assert_eq!(after["device"]["style"], before["device"]["style"], "{after}");
+        // Ports on a non-combo device are refused.
+        let duplex = copy_of(&mut s, "device:duplex");
+        let duplex_before = copy_json(&s, &duplex);
+        let e = s.execute("library.edit", &json!({"item": duplex, "device": {"ports": ["data"]}})).unwrap_err().to_string();
+        assert!(e.contains("only on a combination plate"), "{e}");
+        assert_eq!(copy_json(&s, &duplex), duplex_before, "a refusal changes nothing");
+        // Other device settings still work on the non-combo copy.
+        s.execute("library.edit", &json!({"item": duplex, "device": {"style": "decorator", "gangs": 2}})).unwrap();
+        let duplex_after = copy_json(&s, &duplex);
+        assert_eq!(duplex_after["device"]["style"], json!("decorator"), "{duplex_after}");
+        assert_eq!(duplex_after["device"]["gangs"], json!(2), "{duplex_after}");
     }
 
     #[test]

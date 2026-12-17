@@ -193,7 +193,7 @@ fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(reply);
     }
     let doc = s.doc()?;
-    let req = Request {
+    let mut req = Request {
         at: point(PLACE, m, "at")?.ok_or_else(|| bad(PLACE, "`at` is required"))?,
         rotation: finite(PLACE, m, "rotation")?,
         level: level(PLACE, doc, m)?,
@@ -201,12 +201,19 @@ fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
         size: size(PLACE, m)?,
     };
     // A copy of a library item places as the item it copies, under the copy's name.
-    let item = resolve_copy(s, item)?;
-    place_record(s, &item, &req, m)
+    let is_copy = item.kind == ItemKind::Group && item.id.starts_with("user:");
+    let resolved = resolve_copy(s, item)?;
+    // If the item was a copy and no size was given, use the size from the resolved record
+    // (which carries the copy's edited size).
+    if is_copy && req.size.is_none() && matches!(resolved.kind, ItemKind::Cabinet | ItemKind::Fixture) {
+        req.size = resolved.size;
+    }
+    place_record(s, &resolved, &req, m)
 }
 
 /// A user item that is a copy of another item (no stored objects, a `source_item`) as the record it
-/// places: the source's record with the copy's `name` and `size`. Any other item comes back as it is.
+/// places: the source's record with the copy's `name`, `size` and `light`. Any other item comes back
+/// as it is.
 fn resolve_copy(s: &Session, item: ItemRecord) -> Result<ItemRecord> {
     if item.kind != ItemKind::Group || !item.id.starts_with("user:") {
         return Ok(item);
@@ -223,6 +230,7 @@ fn resolve_copy(s: &Session, item: ItemRecord) -> Result<ItemRecord> {
         .cloned()
         .ok_or_else(|| bad(PLACE, format!("`{}` is a copy of `{source}`, which is not in the library any more", item.id)))?;
     rec.name = item.name;
+    rec.light = item.light.clone().or(rec.light);
     if item.size.is_some() {
         rec.size = item.size;
     }
@@ -1724,6 +1732,47 @@ mod tests {
     }
 
     #[test]
+    fn placing_a_resized_fixture_copy_uses_its_size() {
+        use crate::temp_dir::TempDir;
+        let dir = TempDir::new("p30-copy-size");
+        let mut s = crate::library::testing::session(&dir);
+        run(&mut s, "wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]] }));
+        run(&mut s, "roomdetect", json!({}));
+
+        // Create a user copy of the stock fixture using library.copy
+        let copy_id = run(&mut s, "library.copy", json!({ "item": "fixture:water-heater", "name": "My Heater" }))["item"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        assert!(!copy_id.is_empty(), "library.copy failed");
+
+        // Edit the copy's size
+        run(&mut s, "library.edit", json!({ "item": copy_id, "size": [0.6, 0.6, 1.8] }));
+
+        // Place the copy
+        let r = run(&mut s, PLACE, json!({ "item": copy_id, "at": [3.0, 3.0] }));
+        assert_eq!(r["via"], "fixture");
+
+        // Check the placed fixture's dimensions
+        let v = run(&mut s, "arch.inspect", json!({ "fixtures": true }));
+        let fx = v["fixtures"].as_array().cloned().unwrap_or_default();
+        assert_eq!(fx.len(), 1);
+        let f = &fx[0];
+        assert_eq!(f["kind"], "water-heater");
+        near(f["width"].as_f64().unwrap_or(0.0), 0.6, "width");
+        near(f["depth"].as_f64().unwrap_or(0.0), 0.6, "depth");
+        near(f["height"].as_f64().unwrap_or(0.0), 1.8, "height");
+
+        // Placing the stock item still uses stock size
+        run(&mut s, PLACE, json!({ "item": "fixture:water-heater", "at": [5.0, 5.0] }));
+        let v = run(&mut s, "arch.inspect", json!({ "fixtures": true }));
+        let fx = v["fixtures"].as_array().cloned().unwrap_or_default();
+        assert_eq!(fx.len(), 2);
+        let f = &fx[1];
+        near(f["height"].as_f64().unwrap_or(0.0), 1.5, "stock height");
+    }
+
+    #[test]
     fn placing_a_symbol_with_light_settings_adds_a_scene_light() {
         let mut s = session();
         let mut lamp = record(&s, "armchair");
@@ -1743,6 +1792,33 @@ mod tests {
         assert_eq!(at.len(), 3, "{v}");
         near(at[0].as_f64().unwrap_or(f64::NAN), 2.0, "x");
         near(at[2].as_f64().unwrap_or(f64::NAN), lights[0].position.z, "z");
+    }
+
+    #[test]
+    fn placing_a_lamp_copy_makes_a_lit_lamp() {
+        let dir = crate::temp_dir::TempDir::new("furnish-lamp-copy");
+        let mut s = crate::library::testing::session(&dir);
+        let ring = json!([[-0.1, -0.1], [4.1, -0.1], [4.1, 4.1], [-0.1, 4.1], [-0.1, -0.1]]);
+        run(&mut s, "wall", json!({ "points": ring, "thickness": 0.2, "exterior": true }));
+        run(&mut s, "roomdetect", json!({}));
+        let copy = run(&mut s, "library.copy", json!({ "item": "light-pendant" }))["item"].clone();
+        run(&mut s, "library.edit", json!({ "item": copy, "light": { "lumens": 1200 } }));
+        run(&mut s, PLACE, json!({ "item": copy, "at": [2.0, 2.0] }));
+        let m = model(&s);
+        assert_eq!(m.furnishings.len(), 1);
+        assert_eq!(m.furnishings[0].light.as_ref().map(|l| l.lumens), Some(1200.0));
+        assert!(m.lights.is_empty(), "the lamp model is placed, not a stock fixture");
+        assert_eq!(cadcraft_arch3d::light::scene_lights(&m).len(), 1);
+    }
+
+    #[test]
+    fn a_stock_lamp_model_carries_no_light() {
+        let mut s = room();
+        run(&mut s, PLACE, json!({ "item": "light-pendant", "at": [2.0, 2.0] }));
+        let m = model(&s);
+        assert_eq!(m.furnishings.len(), 1);
+        assert!(m.furnishings[0].light.is_none());
+        assert!(cadcraft_arch3d::light::scene_lights(&m).is_empty());
     }
 
     #[test]

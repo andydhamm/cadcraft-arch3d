@@ -365,6 +365,44 @@ mod tests {
     }
 
     #[test]
+    fn no_builtin_icon_is_a_bare_disc_or_nearly_empty() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let items: Vec<ItemRecord> = s.library.items().iter().filter(|r| r.catalog == "builtin").cloned().collect();
+        assert!(!items.is_empty());
+        for item in items {
+            let id = &item.id;
+            let (img, _) = render_item_icon(&mut s.library, &item, &IconView::default()).unwrap_or_else(|e| panic!("{id}: {e}"));
+            assert_eq!((img.width, img.height), (128, 128), "{id}");
+            let overlap = cadcraft_arch3d::icon::disc_overlap(&img);
+            assert!(overlap <= 0.9, "{id}: the icon is the placeholder sphere (overlap {overlap})");
+            let opaque: Vec<&[u8]> = img.rgba.chunks(4).filter(|p| p.get(3).is_some_and(|a| *a > 127)).collect();
+            assert!(opaque.len() >= 300, "{id}: the icon is nearly empty ({} opaque pixels)", opaque.len());
+            if item.kind != ItemKind::Backdrop {
+                let colours: std::collections::BTreeSet<&[u8]> = opaque.iter().filter_map(|p| p.get(..3)).collect();
+                assert!(colours.len() >= 2, "{id}: the icon has one colour");
+            }
+        }
+    }
+
+    #[test]
+    fn a_shrub_icon_stands_on_soil() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let item = s.library.item("plant:Boxwood").unwrap().clone();
+        let preview = item_preview(&mut s.library, &item).unwrap().unwrap();
+        let soil = preview.meshes.iter().find(|m| m.material == "plant-soil").expect("the shrub stands on soil");
+        assert!(soil.bounds().max[2].abs() <= 1e-6, "the soil's top is at the ground");
+        assert!(preview.meshes.iter().all(|m| m.material.starts_with("plant-")));
+        assert!(preview.materials.contains_key("plant-soil"));
+        for id in ["plant:Boxwood", "plant:Common Lilac"] {
+            let item = s.library.item(id).unwrap().clone();
+            let (img, _) = render_item_icon(&mut s.library, &item, &IconView::default()).unwrap();
+            assert!(cadcraft_arch3d::icon::disc_overlap(&img) <= 0.9, "{id}");
+        }
+    }
+
+    #[test]
     fn icon_reply_says_how_it_was_drawn() {
         crate::library::testing::install_io();
         let mut s = crate::Session::new();

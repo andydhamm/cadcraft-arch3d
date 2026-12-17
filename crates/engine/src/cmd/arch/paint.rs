@@ -263,7 +263,7 @@ fn plan_replace(s: &mut Session, id: &str, target: &Surface, chosen: &[Surface])
         if chosen.iter().all(want) { Ok(()) } else { Err(bad(CMD, format!("`{}` is {what}, which does not fit {}", clip(id), target.key()))) }
     };
     match rec.kind {
-        ItemKind::Symbol if rec.symbol_type == "pull" => {
+        ItemKind::Symbol | ItemKind::Hardware if rec.symbol_type == "pull" => {
             fits(is_pull, "a pull")?;
             let mesh = s.library.symbol(id).map_err(|e| bad(CMD, e))?;
             Ok(Replace::Pull { id: rec.id, mesh })
@@ -1240,6 +1240,94 @@ mod tests {
         // The material should still be brick, and the tint should be wood's mean color.
         assert_eq!(p.material, Some(MaterialRef::Finish(Finish::Brick)));
         assert_eq!(p.tint, Some(finish_mean(Finish::Wood)));
+    }
+
+    #[test]
+    fn paint_object_with_a_hardware_knob_swaps_the_pull() {
+        let dir = TempDir::new("paint-hardware-knob");
+        let mut s = setup(&dir);
+        let r = run(&mut s, "paint.object", json!({"item": "hardware:knob-round", "target": "cabinet/cb0/pull", "scope": "object"}));
+        assert_eq!(r["replaced"], json!(["cabinet/cb0/pull"]));
+        assert_eq!(s.doc().unwrap().arch.cabinets[0].pull.as_deref(), Some("hardware:knob-round"));
+    }
+
+    #[test]
+    fn paint_object_with_a_hinge_item_is_refused() {
+        let dir = TempDir::new("paint-hardware-hinge");
+        let mut s = setup(&dir);
+        let before = s.doc().unwrap().arch.clone();
+        let depth = undo_depth(&s);
+        let r = s.execute("paint.object", &json!({"item": "hardware:hinge-butt", "target": "cabinet/cb0/pull", "scope": "object"}));
+        assert!(r.is_err());
+        assert!(r.unwrap_err().to_string().contains("hardware:hinge-butt"));
+        assert_eq!(s.doc().unwrap().arch, before);
+        assert_eq!(undo_depth(&s), depth);
+    }
+
+    #[test]
+    fn paint_object_with_a_hardware_knob_room_scope_replaces_like_pulls() {
+        let dir = TempDir::new("paint-hardware-room-scope");
+        let mut s = setup(&dir);
+        let depth = undo_depth(&s);
+        // cb0 and cb1 are in room 0, cb2 is in room 1.
+        let r = run(&mut s, "paint.object", json!({"item": "hardware:knob-round", "target": "cabinet/cb0/pull", "scope": "room"}));
+        assert_eq!(r["replaced"], json!(["cabinet/cb0/pull", "cabinet/cb1/pull"]));
+        let pulls: Vec<_> = s.doc().unwrap().arch.cabinets.iter().map(|c| c.pull.clone().unwrap_or_default()).collect();
+        assert_eq!(pulls, ["hardware:knob-round", "hardware:knob-round", "own:pull-bar-128"]);
+        assert_eq!(undo_depth(&s), depth + 1);
+    }
+
+    #[test]
+    fn paint_object_with_a_hardware_knob_plan_scope_replaces_all_pulls() {
+        let dir = TempDir::new("paint-hardware-plan-scope");
+        let mut s = setup(&dir);
+        let depth = undo_depth(&s);
+        let r = run(&mut s, "paint.object", json!({"item": "hardware:knob-round", "target": "cabinet/cb0/pull", "scope": "plan"}));
+        assert_eq!(r["replaced"], json!(["cabinet/cb0/pull", "cabinet/cb1/pull", "cabinet/cb2/pull"]));
+        let pulls: Vec<_> = s.doc().unwrap().arch.cabinets.iter().map(|c| c.pull.clone().unwrap_or_default()).collect();
+        assert_eq!(pulls, ["hardware:knob-round", "hardware:knob-round", "hardware:knob-round"]);
+        assert_eq!(undo_depth(&s), depth + 1);
+    }
+
+    #[test]
+    fn paint_object_with_a_hardware_knob_undo_restores_old_pull() {
+        let dir = TempDir::new("paint-hardware-undo");
+        let mut s = setup(&dir);
+        let before = s.doc().unwrap().arch.clone();
+        let depth = undo_depth(&s);
+        run(&mut s, "paint.object", json!({"item": "hardware:knob-round", "target": "cabinet/cb0/pull", "scope": "object"}));
+        assert_eq!(s.doc().unwrap().arch.cabinets[0].pull.as_deref(), Some("hardware:knob-round"));
+        assert_eq!(undo_depth(&s), depth + 1);
+        run(&mut s, "undo", json!({}));
+        assert_eq!(s.doc().unwrap().arch, before);
+        assert_eq!(s.doc().unwrap().arch.cabinets[0].pull.as_deref(), Some("own:pull-bar-128"));
+        assert_eq!(undo_depth(&s), depth);
+    }
+
+    #[test]
+    fn paint_object_with_a_hardware_knob_on_front_is_refused() {
+        let dir = TempDir::new("paint-hardware-wrong-surface");
+        let mut s = setup(&dir);
+        let before = s.doc().unwrap().arch.clone();
+        let depth = undo_depth(&s);
+        let r = s.execute("paint.object", &json!({"item": "hardware:knob-round", "target": "cabinet/cb0/front", "scope": "object"}));
+        assert!(r.is_err());
+        assert!(r.unwrap_err().to_string().contains("cabinet/cb0/front"));
+        assert_eq!(s.doc().unwrap().arch, before);
+        assert_eq!(undo_depth(&s), depth);
+    }
+
+    #[test]
+    fn paint_object_with_a_hardware_knob_on_missing_cabinet_is_refused() {
+        let dir = TempDir::new("paint-hardware-missing-cabinet");
+        let mut s = setup(&dir);
+        let before = s.doc().unwrap().arch.clone();
+        let depth = undo_depth(&s);
+        let r = s.execute("paint.object", &json!({"item": "hardware:knob-round", "target": "cabinet/cb9/pull", "scope": "object"}));
+        assert!(r.is_err());
+        assert!(r.unwrap_err().to_string().contains("cabinet/cb9/pull"));
+        assert_eq!(s.doc().unwrap().arch, before);
+        assert_eq!(undo_depth(&s), depth);
     }
 
     #[test]

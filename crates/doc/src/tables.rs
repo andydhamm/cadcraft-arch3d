@@ -1293,6 +1293,42 @@ mod rule_tests {
         assert!(!wildcard_match("A?", "A"));
     }
 
+    /// A default state is a full mask with no rules, and its JSON has no `rules` key; a payload
+    /// written before rules existed loads with the defaults.
+    #[test]
+    fn layer_state_default_is_a_full_mask_without_rules() {
+        let st = LayerState::default();
+        assert_eq!(st.mask, LayerState::ALL);
+        assert_eq!(LayerState::ALL, 2047);
+        assert!(st.rules.is_empty() && st.name.is_empty() && st.layers.is_empty());
+        let v = serde_json::to_value(&st).unwrap();
+        assert!(v.get("rules").is_none(), "{v}");
+        assert_eq!(v["mask"], 2047);
+        assert_eq!(serde_json::from_value::<LayerState>(v).unwrap(), st);
+        let old: LayerState = serde_json::from_value(serde_json::json!({ "name": "n", "layers": [] })).unwrap();
+        assert_eq!((old.name.as_str(), old.mask, old.rules.len()), ("n", LayerState::ALL, 0));
+    }
+
+    /// Only the first [`MAX_LAYER_RULES`] rules are read, so a state that holds more cannot reach a
+    /// layer through a rule past the cap; within them the last matching rule wins.
+    #[test]
+    fn apply_rules_reads_only_the_first_max_layer_rules() {
+        let mut layers = vec![layer("A-0256", true, false, 0)];
+        let rules: Vec<LayerRule> = (0..MAX_LAYER_RULES).map(|i| rule(&format!("A-{i:04}"), Some(false), None)).collect();
+        let capped = LayerState { name: "s".into(), layers: Vec::new(), rules: rules.clone(), ..Default::default() };
+        assert_eq!(capped.apply(&mut layers), 0, "the first MAX_LAYER_RULES rules do not match A-0256");
+        assert!(layers[0].on && layers[0].transparency == 0);
+        let over = LayerState { name: "s".into(), layers: Vec::new(), rules, ..Default::default() };
+        assert_eq!(over.apply(&mut layers), 0, "a rule past the cap is never read");
+
+        // The last matching rule of the first MAX_LAYER_RULES wins.
+        let mut last = vec![rule("A-*", None, Some(10)), rule("A-0256", None, Some(20))];
+        last.extend((0..MAX_LAYER_RULES).map(|i| rule(&format!("B-{i}"), Some(false), None)));
+        let st = LayerState { name: "s".into(), layers: Vec::new(), rules: last, ..Default::default() };
+        assert_eq!(st.apply(&mut layers), 1);
+        assert_eq!(layers[0].transparency, 20);
+    }
+
     #[test]
     fn layer_state_apply_edge_cases() {
         // Empty rules: only snapshot applies.
@@ -1322,5 +1358,23 @@ mod rule_tests {
         let n = st.apply(&mut layers);
         assert_eq!(n, 0);
         assert!(layers[0].on);
+    }
+
+    /// A rule writes only the properties it sets (a default rule writes just its empty pattern),
+    /// each form round-trips, and a rule that sets a transparency alone reaches a layer the
+    /// snapshot does not name without touching whether it is on.
+    #[test]
+    fn layer_rule_writes_only_what_it_sets_and_reaches_unnamed_layers() {
+        let d = serde_json::to_value(LayerRule::default()).unwrap();
+        assert_eq!(d, serde_json::json!({ "pattern": "" }), "{d}");
+        let t = serde_json::to_value(rule("*", None, Some(90))).unwrap();
+        assert_eq!(t, serde_json::json!({ "pattern": "*", "transparency": 90 }), "{t}");
+        assert_eq!(serde_json::from_value::<LayerRule>(t).unwrap(), rule("*", None, Some(90)));
+        assert_eq!(serde_json::from_value::<LayerRule>(d).unwrap(), LayerRule::default());
+
+        let mut layers = vec![layer("A-WALL", false, false, 0)];
+        let st = LayerState { name: "s".into(), layers: Vec::new(), rules: vec![rule("*", None, Some(90))], ..Default::default() };
+        assert_eq!(st.apply(&mut layers), 1);
+        assert_eq!((layers[0].on, layers[0].transparency), (false, 90));
     }
 }

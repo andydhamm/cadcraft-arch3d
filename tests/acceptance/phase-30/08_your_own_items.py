@@ -37,9 +37,11 @@ if (it[u_tile].get('material') or {}).get('colour') != '#336699' or (it[u_tile].
 if (items[tile[0]].get('material') or {}).get('colour') == '#336699' or it[tile[0]].get('material') != items[tile[0]].get('material'):
     fail('editing the copy must leave the stock tile as it was')
 tmp = tempfile.mkdtemp()
+# The cabinet has one door ('fronts': 'doors'), so its pull node holds one pull: a base cabinet's default drawer over a
+# door has a pull on each front, all in the one node 'cabinet-cb0-pull' (phase 14) (operator 12-16).
 rr, (j, binc) = export_glb(ROOM + [cmd('library.place', {'item': u_dev, 'at': [1.0, 0.1]}), cmd('library.place', {'item': u_combo, 'at': [2.0, 0.1]}),
                                    cmd('library.place', {'item': u_wh, 'at': [3.0, 3.0]}),
-                                   cmd('cabinet', {'kind': 'base', 'wall': 'w2', 'offset': 2.0, 'width': 0.6, 'pull': u_pull}),
+                                   cmd('cabinet', {'kind': 'base', 'wall': 'w2', 'offset': 2.0, 'width': 0.6, 'fronts': 'doors', 'pull': u_pull}),
                                    cmd('paint.material', {'material': u_tile, 'target': 'room/r0/floor', 'scope': 'component'}), INSPECT30], tmp)
 insp = inspected(rr)
 el = sorted(rows_of(insp, 'electrical').values(), key=lambda r: r.get('id'))

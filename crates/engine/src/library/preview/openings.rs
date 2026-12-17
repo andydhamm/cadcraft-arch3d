@@ -2,9 +2,10 @@
 //!
 //! A door or window is built into one straight wall, 2.4 m long, 0.2 thick and 2.4 high, at the
 //! middle; only the opening's own meshes are kept, not the wall. A plant is planted alone at 60 %
-//! of the years its species takes to mature.
+//! of the years its species takes to mature, on a square of soil a little wider than its spread.
 
 use cadcraft_arch::library::{ItemKind, ItemRecord};
+use cadcraft_arch3d::{MaterialDef, Mesh};
 use cadcraft_doc::arch::{ArchId, ArchModel, Level, Opening, OpeningKind, Plant, Wall};
 use cadcraft_geom::Vec2;
 
@@ -58,7 +59,7 @@ fn opening_preview(item: &ItemRecord) -> Result<Preview, String> {
     }
     model.push_opening(opening);
 
-    let prefix = |m: &cadcraft_arch3d::Mesh| ["door-", "window-", "garage-", "cased-"].iter().any(|p| m.material.starts_with(p));
+    let prefix = |m: &Mesh| ["door-", "window-", "garage-", "cased-"].iter().any(|p| m.material.starts_with(p));
     let preview = scene_preview(&model, &prefix);
     if preview.meshes.is_empty() {
         return Err(format!("`{}` has no opening meshes", item.id));
@@ -72,9 +73,26 @@ fn plant_preview(item: &ItemRecord) -> Result<Preview, String> {
     let species = cadcraft_arch::plant::find_species(&model, name).ok_or_else(|| format!("`{}` names no plant species", item.id))?;
     let age = species.years_to_mature * PLANT_AGE_SHARE;
     model.plants.push(Plant { id: ArchId(0), species: species.name.clone(), position: Vec2::new(0.0, 0.0), age, planted_height: None });
-    let preview = scene_preview(&model, &|m| m.material.starts_with("plant-"));
+    let mut preview = scene_preview(&model, &|m| m.material.starts_with("plant-"));
     if preview.meshes.is_empty() {
         return Err(format!("`{}` has no plant meshes", item.id));
     }
+    let spread = model.plants.first().map_or(0.0, |plant| cadcraft_arch::plant::plant_size(&species, plant).1);
+    add_soil(&mut preview, spread);
     Ok(preview)
+}
+
+/// A square slab of soil under a plant of this `spread`, its top at z 0. Without it a round shrub
+/// is a bare ball.
+fn add_soil(preview: &mut Preview, spread: f64) {
+    let side = 1.2 * spread;
+    let half = side / 2.0;
+    let ring = [Vec2::new(-half, -half), Vec2::new(half, -half), Vec2::new(half, half), Vec2::new(-half, half)];
+    let thickness = (0.02 * side).max(0.01);
+    let mut soil = Mesh::new("plant-soil", ArchId(0));
+    soil.push_prism(&ring, -thickness, 0.0);
+    preview.meshes.push(soil);
+    // sRGB 110, 84, 60.
+    let def = MaterialDef { base_color: [0.1559, 0.0887, 0.0452, 1.0], metallic: 0.0, roughness: 1.0, ..MaterialDef::default() };
+    preview.materials.insert("plant-soil".to_string(), def);
 }
