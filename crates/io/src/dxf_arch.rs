@@ -3460,18 +3460,30 @@ mod tests {
     /// label and no note, even when its style names nothing in the table.
     #[test]
     fn type_openings_leaves_a_typed_opening_alone() {
-        use cadcraft_doc::arch::opening_type::default_type;
         let mut m = ArchModel::default();
         let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
         let mut o = Opening::new(w, 1.0, 0.9, 2.1, OpeningKind::Door);
-        o.style = "portal".into();
-        o.door_type = Some(default_type(OpeningKind::Door));
+        o.style = "hinged".into();
         m.push_opening(o);
 
+        // Typed through the table, the only route the load path has.
+        assert!(type_openings(&mut m).is_empty(), "{:?}", type_openings(&mut m));
+        assert!(m.openings[0].door_type.is_some(), "a known style was left untyped");
+        let typed_style = m.openings[0].style.clone();
+
+        // Once it carries a type, a style it does not know changes nothing at all.
+        m.openings[0].style = "portal".into();
         let before = m.clone();
         let notes = type_openings(&mut m);
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(m, before, "a typed opening must not change");
+        assert_eq!(m.openings[0].style, "portal", "a typed opening's style was rewritten");
+
+        // A typed opening keeps the type the table gave it for the known style.
+        m.openings[0].style = typed_style;
+        let once = m.clone();
+        assert!(type_openings(&mut m).is_empty(), "{:?}", type_openings(&mut m));
+        assert_eq!(m, once, "re-typing a typed opening changed the model");
     }
 
     /// Hostile widths and styles: the migration never panics, always ends with a type, keeps a
