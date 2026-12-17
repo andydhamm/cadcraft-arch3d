@@ -60,14 +60,12 @@ const SASH_STYLES: [&str; 8] = ["single-hung", "double-hung", "slider", "casemen
 
 /// The operation the 3D builder uses.
 ///
-/// A window whose style names one of [`SASH_STYLES`] reads its operation through the document
-/// accessor, which infers a type from the style when the opening stores none, so a window built by
-/// a command and the same window read back from a drawing build identically. Every other style text
-/// stays plain glass, so older drawings keep their phase-17 shape whatever type a load migration
-/// stored on them.
+/// A window whose style names one of [`SASH_STYLES`] and whose opening carries a window type reads
+/// its operation through the document accessor. Every other style text, and every untyped legacy
+/// window, stays plain glass so older drawings keep their phase-17 shape.
 fn builder_operation(o: &Opening) -> WindowOperation {
     let style = o.style.trim();
-    if !SASH_STYLES.iter().any(|s| style.eq_ignore_ascii_case(s)) {
+    if o.window_type.is_none() || !SASH_STYLES.iter().any(|s| style.eq_ignore_ascii_case(s)) {
         return WindowOperation::Fixed;
     }
     match o.opening_type() {
