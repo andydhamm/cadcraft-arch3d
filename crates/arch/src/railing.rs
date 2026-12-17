@@ -805,6 +805,19 @@ mod tests {
         let b = built_path(&p, 0.5);
         assert_eq!(b, vec![v(0.0, 0.5), v(5.0, 0.5), v(10.0, 0.5)]);
         assert_eq!(built_path(&p, 0.0), p.to_vec());
-        assert!(built_path(&p, -0.5).iter().all(|q| q.y.abs() + 0.5 < 1e-12));
+        // A negative inset is the right of travel, so the points land below the line.
+        assert!(built_path(&p, -0.5).iter().all(|q| (q.y + 0.5).abs() < 1e-12));
+    }
+
+    /// A ring of huge but finite coordinates: every built point is finite, the ring closes, and an
+    /// inset of 0 returns the path itself.
+    #[test]
+    fn built_path_of_a_huge_ring_is_finite_and_closes() {
+        let ring = [v(1e300, 0.0), v(2e300, 0.0), v(2e300, 1e300), v(1e300, 1e300), v(1e300, 0.0)];
+        let b = built_path(&ring, 0.5);
+        assert_eq!(b.len(), 5, "{b:?}");
+        assert!(b.iter().all(|p| p.is_finite()), "{b:?}");
+        assert_eq!(b.first(), b.last());
+        assert_eq!(built_path(&ring, 0.0), ring.to_vec());
     }
 }

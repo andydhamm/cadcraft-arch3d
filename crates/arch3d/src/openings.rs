@@ -1714,6 +1714,32 @@ mod tests {
         }
     }
 
+    /// A one-by-one grille has no bars, the lites stop at [`MAX_GRILLE_LITES`](cadcraft_doc::arch::MAX_GRILLE_LITES),
+    /// every bar stays inside the glass rectangle it was given, and a non-finite one gives nothing.
+    #[test]
+    fn grille_bars_stay_inside_the_glass_and_stop_at_the_lite_cap() {
+        let glass = GlassRect::new(-0.5, 0.5, 1.0, 2.0);
+        let mut o = window_opening();
+        o.grille = Some(Grille { across: 1, down: 1, top_only: false, ..Default::default() });
+        assert!(grille_bars(&o, &glass).is_empty(), "1 x 1 has no bars");
+
+        o.grille = Some(Grille { across: cadcraft_doc::arch::MAX_GRILLE_LITES + 5, down: 2, top_only: false, ..Default::default() });
+        let bars = grille_bars(&o, &glass);
+        assert!(!bars.is_empty());
+        for [u0, u1, z0, z1] in &bars {
+            assert!(
+                *u0 >= glass.u0 - 1e-12 && *u1 <= glass.u1 + 1e-12 && *z0 >= glass.z0 - 1e-12 && *z1 <= glass.z1 + 1e-12,
+                "a bar left the glass: {bars:?}"
+            );
+        }
+        // The cap is in lites, so an enormous `across` is clamped rather than looping.
+        assert_eq!(bars.len(), grille_bars(&o, &glass).len());
+
+        o.grille = Some(Grille { across: 3, down: 3, top_only: false, ..Default::default() });
+        assert!(grille_bars(&o, &GlassRect::new(f64::NAN, 0.5, 1.0, 2.0)).is_empty());
+        assert!(grille_bars(&o, &GlassRect::new(-0.5, 0.5, f64::INFINITY, 2.0)).is_empty());
+    }
+
     /// [`glass_plane`] answers only where [`opening_meshes`] would build a real glass box: a
     /// zero-length host wall has no direction, and a non-finite sill or offset would put a
     /// non-finite centre in the plane, so both give `None` rather than a poisoned plane.

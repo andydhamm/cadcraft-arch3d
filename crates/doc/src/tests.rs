@@ -1792,10 +1792,10 @@ fn grille_writes_only_when_set_and_round_trips() {
 }
 
 /// `OpeningSides` travels as a pair of booleans: every spelling round-trips, the two extremes are
-/// exactly the `name()` pair, and a payload naming no side is [`OpeningSides::NONE`].
+/// exactly the `name()` pair, and a payload naming no side takes the default (right only).
 #[test]
 fn opening_sides_round_trip_as_a_pair_of_booleans() {
-    let left_only = OpeningSides { left: true, right: false };
+    let left_only = OpeningSides { left: true, ..OpeningSides::NONE };
     for s in [OpeningSides::BOTH, OpeningSides::RIGHT, OpeningSides::NONE, left_only] {
         let v = serde_json::to_value(s).unwrap();
         let back: OpeningSides = serde_json::from_value(v).unwrap();
@@ -1805,7 +1805,7 @@ fn opening_sides_round_trip_as_a_pair_of_booleans() {
     assert_eq!(serde_json::to_value(OpeningSides::NONE).unwrap(), serde_json::json!({ "left": false, "right": false }));
     assert_eq!(serde_json::to_value(left_only).unwrap(), serde_json::json!({ "left": true, "right": false }));
     let back: OpeningSides = serde_json::from_value(serde_json::json!({})).unwrap();
-    assert_eq!(back, OpeningSides::NONE);
+    assert_eq!(back, OpeningSides::RIGHT, "a payload naming no side takes the struct default");
     // An opening's own sides round-trip with it.
     let mut o = Opening::new(ArchId(0), 1.0, 0.9, 1.2, OpeningKind::Window);
     o.sill_sides = left_only;
@@ -1814,6 +1814,27 @@ fn opening_sides_round_trip_as_a_pair_of_booleans() {
     assert_eq!(v["sill_sides"], serde_json::json!({ "left": true, "right": false }));
     let back: Opening = serde_json::from_value(v).unwrap();
     assert_eq!((back.sill_sides, back.casing_sides), (left_only, OpeningSides::NONE));
+}
+
+/// A payload naming only some of the phase-17 fields keeps the rest at their defaults: the named
+/// ones carry their value, and an unmentioned key reads as the default it serializes with.
+#[test]
+fn partial_payloads_keep_the_other_phase17_defaults() {
+    let o: Opening = serde_json::from_str(r#"{"top":"roof","grille":{"across":3}}"#).unwrap();
+    assert_eq!(o.top, OpeningTop::Roof);
+    assert_eq!(o.grille.map(|g| (g.across, g.down, g.top_only)), Some((3, 1, false)));
+    assert_eq!(o.top_rise, 0.0);
+    assert_eq!(o.roof_offset, 0.15);
+    assert_eq!(o.sill_sides, OpeningSides::RIGHT);
+    assert_eq!(o.casing_sides, OpeningSides::RIGHT);
+
+    let r: Room = serde_json::from_str(r#"{"deck_rails":["off","on"]}"#).unwrap();
+    assert_eq!(r.deck_rails, vec![RailSetting::Off, RailSetting::On]);
+    assert_eq!(r.deck_boards, None);
+
+    let s: Stair = serde_json::from_str(r#"{"rail_left":"on","underside":0.5}"#).unwrap();
+    assert_eq!((s.rail_left, s.rail_right, s.underside), (RailSetting::On, RailSetting::Auto, 0.5));
+    assert_eq!((s.open_risers, s.stringers, s.plan_cut), (false, Stringers::Two, 1.2));
 }
 
 /// The phase-17 room and railing fields write nothing at their defaults and carry their value once
