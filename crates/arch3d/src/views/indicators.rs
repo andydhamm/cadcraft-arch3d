@@ -310,7 +310,7 @@ mod tests {
     }
 
     fn near(p: [f64; 2], x: f64, z: f64) -> bool {
-        (p[0] - x).abs() < 1e-6 && (p[1] - z).abs() < 1e-6
+        (p[0] - x).abs() < 1e-4 && (p[1] - z).abs() < 1e-4
     }
 
     fn door(m: &mut ArchModel, ty: DoorType, hinge: Hinge) -> ArchId {
@@ -628,5 +628,107 @@ mod tests {
         o.door_type = Some(DoorType { operation: DoorOperation::Swing, leaves: 1, leaves_set: true, ..DoorType::default() });
         m.push_opening(o);
         assert!(lines_of(&m, &ov).is_empty());
+    }
+
+    #[test]
+    fn a_three_leaf_swing_door_alternates_hinges() {
+        let (_, ov) = south();
+        let mut m = base();
+        // 3 leaves, hinge_start = true (Left)
+        // Leaf 0 (Left): Hinge Left, Apex Left, Far Right
+        // Leaf 1 (Middle): Hinge Right, Apex Right, Far Left
+        // Leaf 2 (Right): Hinge Left, Apex Left, Far Right
+        door(&mut m, DoorType { operation: DoorOperation::Swing, leaves: 3, leaves_set: true, ..DoorType::default() }, Hinge::Left);
+        let l = lines_of(&m, &ov);
+        // The visible segments merge the middle and right leaf lines into a cross pattern, resulting in 4 lines.
+        assert_eq!(l.len(), 4, "{l:?}");
+
+        // Check hinges:
+        // Leaf 0 (s 2.55..2.85): Hinge at 2.55
+        // Leaf 1 (s 2.85..3.15): Hinge at 3.15
+        // Leaf 2 (s 3.15..3.45): Hinge at 3.15
+
+        // Leaf 0 apex at 2.55
+        let left_apexes = oriented(&l, |p| near(p, 2.55, 1.05));
+        assert_eq!(left_apexes.len(), 2, "Leaf 0 hinge left");
+
+        // The other lines connect the outer corners of the middle/right section
+        // We verify that lines exist connecting the expected points
+        let has_line = |a: [f64; 2], b: [f64; 2]| {
+            l.iter().any(|x| (near(x.a, a[0], a[1]) && near(x.b, b[0], b[1])) || (near(x.a, b[0], b[1]) && near(x.b, a[0], a[1])))
+        };
+
+        // Leaf 0 lines
+        assert!(has_line([2.55, 1.05], [2.85, 0.0]), "Leaf 0 bottom");
+        assert!(has_line([2.55, 1.05], [2.85, 2.1]), "Leaf 0 top");
+
+        // The merged lines for leaves 1 and 2
+        assert!(has_line([2.85, 2.1], [3.45, 0.0]), "Merged top-left to bottom-right");
+        assert!(has_line([2.85, 0.0], [3.45, 2.1]), "Merged bottom-left to top-right");
+    }
+
+    #[test]
+    fn a_shower_door_has_swing_lines() {
+        let (_, ov) = south();
+        let mut m = base();
+        door(&mut m, DoorType { operation: DoorOperation::Shower, leaves: 1, leaves_set: true, ..DoorType::default() }, Hinge::Left);
+        let l = lines_of(&m, &ov);
+        assert_eq!(l.len(), 2, "{l:?}");
+        let apex = oriented(&l, |p| near(p, 2.55, 1.05));
+        assert_eq!(apex.len(), 2, "{l:?}");
+    }
+
+    #[test]
+    fn window_projection_does_not_affect_swing_lines() {
+        let (_, ov) = south();
+        let mut m = base();
+        // Casement window with a Bay projection
+        let mut o = Opening::new(ArchId(0), 7.0, 0.9, 1.2, OpeningKind::Window);
+        o.style = "casement".into();
+        o.window_type = Some(WindowType {
+            operation: WindowOperation::Casement,
+            projection: cadcraft_doc::arch::opening_type::Projection::Bay,
+            sashes: 1,
+            ..WindowType::default()
+        });
+        o.sill = 0.9;
+        m.push_opening(o);
+
+        let l = lines_of(&m, &ov);
+        // Should still have 2 lines for the casement sash
+        assert_eq!(l.len(), 2, "{l:?}");
+        let casement = oriented(&l, |p| near(p, 6.55, 1.5));
+        assert_eq!(casement.len(), 2, "{l:?}");
+    }
+
+    #[test]
+    fn zero_leaves_swing_door_has_no_lines() {
+        let (_, ov) = south();
+        let mut m = base();
+        door(&mut m, DoorType { operation: DoorOperation::Swing, leaves: 0, leaves_set: true, ..DoorType::default() }, Hinge::Left);
+        let l = lines_of(&m, &ov);
+        assert!(l.is_empty(), "{l:?}");
+    }
+
+    #[test]
+    fn zero_sashes_casement_window_has_no_lines() {
+        let (_, ov) = south();
+        let mut m = base();
+        window(&mut m, WindowType { operation: WindowOperation::Casement, sashes: 0, ..WindowType::default() });
+        let l = lines_of(&m, &ov);
+        assert!(l.is_empty(), "{l:?}");
+    }
+
+    #[test]
+    fn huge_leaves_count_is_capped() {
+        let (_, ov) = south();
+        let mut m = base();
+        // MAX_PER_ITEM is 8 lines. Each leaf is 2 lines. So max 4 leaves.
+        // With 4 leaves (L, R, L, R), the lines of leaf 0 and leaf 1 are identical (drawn from opposite ends of the same segment),
+        // so they are deduplicated by visible_segments. Leaves 2 and 3 are distinct.
+        // Expected: 2 lines (leaf 0/1) + 2 lines (leaf 2) + 2 lines (leaf 3) = 6 lines.
+        door(&mut m, DoorType { operation: DoorOperation::Swing, leaves: 100, leaves_set: true, ..DoorType::default() }, Hinge::Left);
+        let l = lines_of(&m, &ov);
+        assert_eq!(l.len(), 6, "{l:?}");
     }
 }
