@@ -294,9 +294,19 @@ mod tests {
         indicator_lines(m, &crate::build(m), &ArchView::default(), ov)
     }
 
-    /// Each line as `(apex, far end)` where the apex is the end `apex` accepts (lines come back in either order).
+    /// Each line whose apex the predicate accepts, as `(apex, far end)`; lines come back in either order.
     fn oriented(l: &[ViewLine], apex: impl Fn([f64; 2]) -> bool) -> Vec<([f64; 2], [f64; 2])> {
-        l.iter().map(|x| if apex(x.a) { (x.a, x.b) } else { (x.b, x.a) }).collect()
+        l.iter()
+            .filter_map(|x| {
+                if apex(x.a) {
+                    Some((x.a, x.b))
+                } else if apex(x.b) {
+                    Some((x.b, x.a))
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
 
     fn near(p: [f64; 2], x: f64, z: f64) -> bool {
@@ -329,6 +339,7 @@ mod tests {
             assert_eq!(l.len(), 2, "{l:?}");
             assert!(l.iter().all(|x| x.kind == ArchKind::Opening));
             let o = oriented(&l, |p| near(p, jamb, 1.05));
+            assert_eq!(o.len(), 2, "{l:?}");
             for (a, b) in &o {
                 assert!(near(*a, jamb, 1.05), "apex {a:?}");
                 assert!((b[0] - far).abs() < 1e-6);
@@ -436,12 +447,16 @@ mod tests {
         window(&mut m, WindowType { operation: WindowOperation::Casement, ..WindowType::default() });
         let l = lines_of(&m, &ov);
         assert_eq!(l.len(), 2, "{l:?}");
-        assert!(oriented(&l, |p| near(p, 6.55, 1.5)).iter().all(|x| near(x.0, 6.55, 1.5) && (x.1[0] - 7.45).abs() < 1e-6));
+        let casement = oriented(&l, |p| near(p, 6.55, 1.5));
+        assert_eq!(casement.len(), 2, "{l:?}");
+        assert!(casement.iter().all(|x| near(x.0, 6.55, 1.5) && (x.1[0] - 7.45).abs() < 1e-6), "{l:?}");
         let mut m = base();
         window(&mut m, WindowType { operation: WindowOperation::Awning, ..WindowType::default() });
         let l = lines_of(&m, &ov);
-        assert_eq!(l.len(), 2);
-        assert!(oriented(&l, |p| near(p, 7.0, 2.1)).iter().all(|x| near(x.0, 7.0, 2.1) && (x.1[1] - 0.9).abs() < 1e-6));
+        assert_eq!(l.len(), 2, "{l:?}");
+        let awning = oriented(&l, |p| near(p, 7.0, 2.1));
+        assert_eq!(awning.len(), 2, "{l:?}");
+        assert!(awning.iter().all(|x| near(x.0, 7.0, 2.1) && (x.1[1] - 0.9).abs() < 1e-6), "{l:?}");
     }
 
     #[test]
@@ -482,7 +497,9 @@ mod tests {
         window(&mut m, WindowType { operation: WindowOperation::Hopper, ..WindowType::default() });
         let l = lines_of(&m, &ov);
         assert_eq!(l.len(), 2, "{l:?}");
-        assert!(oriented(&l, |p| near(p, 7.0, 0.9)).iter().all(|x| near(x.0, 7.0, 0.9) && (x.1[1] - 2.1).abs() < 1e-6));
+        let sill = oriented(&l, |p| near(p, 7.0, 0.9));
+        assert_eq!(sill.len(), 2, "{l:?}");
+        assert!(sill.iter().all(|x| near(x.0, 7.0, 0.9) && (x.1[1] - 2.1).abs() < 1e-6), "{l:?}");
     }
 
     #[test]
@@ -497,7 +514,9 @@ mod tests {
         m.push_opening(o);
         let l = lines_of(&m, &ov);
         assert_eq!(l.len(), 2, "{l:?}");
-        assert!(oriented(&l, |p| near(p, 6.55, 1.5)).iter().all(|x| near(x.0, 6.55, 1.5) && (x.1[0] - 7.45).abs() < 1e-6));
+        let casement = oriented(&l, |p| near(p, 6.55, 1.5));
+        assert_eq!(casement.len(), 2, "{l:?}");
+        assert!(casement.iter().all(|x| near(x.0, 6.55, 1.5) && (x.1[0] - 7.45).abs() < 1e-6), "{l:?}");
     }
 
     #[test]
@@ -540,7 +559,9 @@ mod tests {
         let l = lines_of(&m, &ov);
         assert_eq!(l.len(), 2, "{l:?}");
         // Apex at bottom centre (s=7.0, z=0.9), ends at top corners.
-        assert!(oriented(&l, |p| near(p, 7.0, 0.9)).iter().all(|x| near(x.0, 7.0, 0.9) && (x.1[1] - 2.1).abs() < 1e-6));
+        let sill = oriented(&l, |p| near(p, 7.0, 0.9));
+        assert_eq!(sill.len(), 2, "{l:?}");
+        assert!(sill.iter().all(|x| near(x.0, 7.0, 0.9) && (x.1[1] - 2.1).abs() < 1e-6), "{l:?}");
     }
 
     #[test]
