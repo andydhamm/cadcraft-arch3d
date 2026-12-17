@@ -81,13 +81,17 @@ fn align4(buf: &mut Vec<u8>) {
     }
 }
 
-/// The finish of a finished-face material `wall-<f>`, `roof-<f>` or `floor-<f>`, or of the deck
-/// boards' `deck` (Wood).
+/// The finish of a finished-face material `wall-<f>`, `roof-<f>`, `floor-<f>` or a bay window's
+/// roof `window-roof-<f>` (finished like the house roof), or of the deck boards' `deck` (Wood).
 pub(crate) fn finish_of(material: &str) -> Option<Finish> {
     if let Some(f) = cadcraft_arch3d::texture::board_finish(material) {
         return Some(f);
     }
-    let rest = material.strip_prefix("wall-").or_else(|| material.strip_prefix("roof-")).or_else(|| material.strip_prefix("floor-"))?;
+    let rest = material
+        .strip_prefix("wall-")
+        .or_else(|| material.strip_prefix("roof-"))
+        .or_else(|| material.strip_prefix("floor-"))
+        .or_else(|| material.strip_prefix("window-roof-"))?;
     Finish::parse(rest)
 }
 
@@ -414,7 +418,7 @@ fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
             *idx
         } else {
             let def = scene.materials.get(&m.material);
-            let is_roof = m.material == "roof";
+            let is_roof = m.material == "roof" || m.material == "window-roof";
             let rgb = base_color_for(&m.material);
             let is_glass = m.material.contains("glass");
             let mut mat = json!({
@@ -761,7 +765,7 @@ fn base_factor(base: [f32; 4], tint: [f32; 4]) -> [f64; 4] {
 /// Linear 0..=1 RGBA of material `name`, as the GLB's base colour factor shows it (roof albedo,
 /// glass at 0.35 alpha).
 pub(crate) fn material_rgba(name: &str) -> [f64; 4] {
-    if name == "roof" {
+    if name == "roof" || name == "window-roof" {
         return [ROOF_ALBEDO[0], ROOF_ALBEDO[1], ROOF_ALBEDO[2], 1.0];
     }
     let rgb = base_color_for(name);
@@ -851,6 +855,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn window_roof_exports_with_the_roof_finish() {
+        for f in Finish::ALL {
+            let name = f.name();
+            assert!(finish_of(&format!("roof-{name}")).is_some());
+            assert_eq!(finish_of(&format!("window-roof-{name}")), finish_of(&format!("roof-{name}")));
+        }
+        assert_eq!(finish_of("window-roof"), None);
+        assert_eq!(finish_of("window-roof-"), None);
+        assert_eq!(finish_of("window-roof-nonsense"), None);
+        assert_eq!(material_rgba("window-roof"), material_rgba("roof"));
+    }
+
+    #[test]
+    fn new_opening_parts_keep_the_opening_node_names() {
+        let materials = ["window-sash", "window-mullion", "window-seat", "window-headboard", "window-roof-shingles"];
+        let mut scene = scene_with(0);
+        for material in materials {
+            let mut m = wall_mesh();
+            m.material = material.to_string();
+            m.object = ArchId(3);
+            scene.meshes.push(m);
+        }
+        let mut roof = wall_mesh();
+        roof.material = "roof-shingles".to_string();
+        roof.object = ArchId(0);
+        scene.meshes.push(roof);
+        let mut expected: Vec<String> = materials.iter().map(|m| format!("{m}-o3")).collect();
+        expected.push("roof-r0p0".to_string());
+        assert_eq!(node_names(&scene), expected);
+    }
+
+    #[test]
     #[test]
     fn paint_node_names_for_countertop_and_backsplash() {
         assert_eq!(paint_node_name("paint:countertop/ct3", ArchId(3)), "countertop-ct3");
