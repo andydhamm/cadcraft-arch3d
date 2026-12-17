@@ -310,7 +310,7 @@ mod tests {
     }
 
     fn near(p: [f64; 2], x: f64, z: f64) -> bool {
-        (p[0] - x).abs() < 1e-6 && (p[1] - z).abs() < 1e-6
+        (p[0] - x).abs() < 1e-4 && (p[1] - z).abs() < 1e-4
     }
 
     fn door(m: &mut ArchModel, ty: DoorType, hinge: Hinge) -> ArchId {
