@@ -470,13 +470,16 @@ pub fn parse_mark(s: &str) -> Result<ParsedMark, MarkError> {
         let Some(operation) = WindowOperation::from_digit(at(0)) else { return Err(bad_code(0, "window operation", 8)) };
         let Some(projection) = Projection::from_digit(at(1)) else { return Err(bad_code(1, "projection", 3)) };
         let sashes = at(2);
-        // Projection sash constraints map to the projection digit (2), not the sashes digit (3).
+        // Bay and bow sash constraints report the sashes digit (3); box reports the projection digit (2).
         match projection {
-            Projection::Bay | Projection::Box if sashes != 3 => {
-                return Err(err(2, "projection", format!("is {}; a bay or box window has exactly 3 sashes", sashes)));
+            Projection::Bay if sashes != 3 => {
+                return Err(err(3, "sashes", format!("is {}; a bay window has exactly 3 sashes", sashes)));
+            }
+            Projection::Box if sashes != 3 => {
+                return Err(err(2, "projection", format!("is {}; a box window has exactly 3 sashes", sashes)));
             }
             Projection::Bow if !(4..=9).contains(&sashes) => {
-                return Err(err(2, "projection", format!("is {}; a bow window has 4 to 9 sashes", sashes)));
+                return Err(err(3, "sashes", format!("is {}; a bow window has 4 to 9 sashes", sashes)));
             }
             _ => {}
         }
@@ -1220,5 +1223,114 @@ mod tests {
         assert_eq!(e.map(|e| (e.digit, e.field)), Some((3, "sashes")));
         // W20201: DoubleHung, Flat, 2 sashes -> valid
         assert!(parse_mark("W20201").is_ok());
+    }
+
+    #[test]
+    fn parse_mark_bow_window_sashes() {
+        // Bow with 3 sashes (one below lower bound) is invalid, error on digit 3 (sashes)
+        let e = parse_mark("W73301").err();
+        assert_eq!(e.as_ref().map(|e| (e.digit, e.field)), Some((3, "sashes")));
+        // Bow with 0 sashes is invalid, error on digit 3 (sashes)
+        let e = parse_mark("W73001").err();
+        assert_eq!(e.as_ref().map(|e| (e.digit, e.field)), Some((3, "sashes")));
+        // Bow with 4 sashes (lower bound) is valid
+        let bow4 = WindowType { projection: Projection::Bow, sashes: 4, ..WindowType::default() };
+        let m4 = window_mark(&bow4);
+        let parsed4 = parse_mark(&m4);
+        assert!(parsed4.is_ok(), "{m4}: {}", parsed4.err().map(|e| e.to_string()).unwrap_or_default());
+        // Bow with 9 sashes (upper bound) is valid
+        let bow9 = WindowType { projection: Projection::Bow, sashes: 9, ..WindowType::default() };
+        let m9 = window_mark(&bow9);
+        let parsed9 = parse_mark(&m9);
+        assert!(parsed9.is_ok(), "{m9}: {}", parsed9.err().map(|e| e.to_string()).unwrap_or_default());
+        // Bow with 10 sashes can't be represented in a mark (single digit), but check() rejects it
+        let bow10 = WindowType { projection: Projection::Bow, sashes: 10, ..WindowType::default() };
+        assert!(bow10.check().is_err());
+    }
+
+    #[test]
+    fn parse_mark_door_leaves_set_true() {
+        let parsed = parse_mark("D112101");
+        assert!(parsed.is_ok());
+        match parsed {
+            Ok(ParsedMark::Door { ty, .. }) => assert!(ty.leaves_set),
+            _ => assert!(false, "expected door"),
+        }
+    }
+
+    #[test]
+    fn parse_mark_window_default_projection_depth() {
+        let parsed = parse_mark("W70101");
+        assert!(parsed.is_ok());
+        match parsed {
+            Ok(ParsedMark::Window { ty }) => {
+                assert_eq!(ty.projection_depth, 0.6);
+                assert_eq!(ty.side_angle, 45.0);
+            }
+            _ => assert!(false, "expected window"),
+        }
+    }
+
+    #[test]
+    fn location_error_exterior_mark_on_interior_wall() {
+        assert_eq!(location_error("D012101", "w3", false), "mark `D012101`: digit 1 (location) is 0 (exterior) but wall w3 is interior");
+    }
+
+    #[test]
+    fn door_mark_all_operations() {
+        for op in DoorOperation::ALL {
+            let t = dt(op, 1, LeafKind::Slab, 5);
+            let m = door_mark(&t, true);
+            assert_eq!(m.len(), 7, "{:?} mark length", op);
+            assert_eq!(m.chars().next(), Some('D'));
+            // The operation digit is the third character (index 2)
+            let op_digit = m.chars().nth(2).unwrap().to_digit(10).unwrap();
+            assert_eq!(op_digit as u8, op.digit(), "{:?} operation digit", op);
+        }
+    }
+
+    #[test]
+    fn window_mark_all_operations() {
+        for op in WindowOperation::ALL {
+            let t = WindowType { operation: op, ..WindowType::default() };
+            let m = window_mark(&t);
+            assert_eq!(m.len(), 6, "{:?} mark length", op);
+            assert_eq!(m.chars().next(), Some('W'));
+            // The operation digit is the second character (index 1)
+            let op_digit = m.chars().nth(1).unwrap().to_digit(10).unwrap();
+            assert_eq!(op_digit as u8, op.digit(), "{:?} operation digit", op);
+        }
+    }
+
+    #[test]
+    fn window_mark_all_projections() {
+        for proj in Projection::ALL {
+            let sashes = match proj {
+                Projection::Flat => 1,
+                Projection::Bay | Projection::Box => 3,
+                Projection::Bow => 5,
+            };
+            let t = WindowType { projection: proj, sashes, ..WindowType::default() };
+            let m = window_mark(&t);
+            assert_eq!(m.len(), 6, "{:?} mark length", proj);
+            assert_eq!(m.chars().next(), Some('W'));
+            // The projection digit is the third character (index 2)
+            let proj_digit = m.chars().nth(2).unwrap().to_digit(10).unwrap();
+            assert_eq!(proj_digit as u8, proj.digit(), "{:?} projection digit", proj);
+        }
+    }
+
+    #[test]
+    fn door_mark_style_zero() {
+        let t = dt(DoorOperation::Swing, 1, LeafKind::Slab, 0);
+        assert_eq!(door_mark(&t, true), "D011100");
+        let t = dt(DoorOperation::Swing, 1, LeafKind::Slab, 0);
+        assert_eq!(door_mark(&t, false), "D111100");
+    }
+
+    #[test]
+    fn window_mark_style_zero() {
+        let t = WindowType { style_no: 0, ..WindowType::default() };
+        assert_eq!(window_mark(&t), "W70100");
     }
 }
