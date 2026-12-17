@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-17 08:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 09:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 6 of 32 segments merged · 1 of 15 acceptance checks**
 
@@ -41,11 +41,11 @@ Updated 2026-12-17 08:45 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 1 / 15 | 2.8 h so far · expected done Dec 17 19:50–Dec 18 15:52 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 1 / 15 | 3.0 h so far · expected done Dec 17 21:05–Dec 18 18:55 UTC |
 
 ## Phase 31 segments
 
-20 queued, 6 merged, 4 merging, 2 gate, 1 replaced
+20 queued, 6 merged, 6 merging, 1 replaced
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -53,8 +53,8 @@ Updated 2026-12-17 08:45 UTC. This page and the card in the README are regenerat
 | `p31-style-table` | One exact table from style names to types | merging | claude-sonnet-c |
 | `p31-marks` | Marks: D/W codes read back exactly | merging | claude-sonnet-d |
 | `p31-leaf-construction` | Door leaves built as slab, panelled, glazed, half-glazed | merging | claude-sonnet-a |
-| `p31-sink-base` | Placing a sink makes a sink base; cabinets report their codes | gate | claude-sonnet-b |
-| `p31-part-names-owner` | Incremental owner and sort rank of the new opening parts | gate | claude-sonnet-c |
+| `p31-sink-base` | Placing a sink makes a sink base; cabinets report their codes | merging | claude-sonnet-b |
+| `p31-part-names-owner` | Incremental owner and sort rank of the new opening parts | merging | claude-sonnet-c |
 
 ## Recent merges
 
@@ -83,14 +83,14 @@ Updated 2026-12-17 08:45 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | bonsai-ws5 | bonsai2-27b | held | 396 |
 | claude-sonnet-a | sonnet | idle | 292 |
-| claude-sonnet-b | sonnet | gate | 301 |
-| claude-sonnet-c | sonnet | gate | 199 |
+| claude-sonnet-b | sonnet | idle | 302 |
+| claude-sonnet-c | sonnet | idle | 200 |
 | claude-sonnet-d | sonnet | idle | 230 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2032 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2033 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
 | qwen4-ws1 | qwen4 | idle | 317 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1657 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1086 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1086 |
