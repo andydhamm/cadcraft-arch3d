@@ -1673,7 +1673,7 @@ mod tests {
         assert_eq!(r["material"]["pattern"]["colours"], json!(["#ff0000", "#00ff00"]), "{r}");
         assert_eq!(r["material"]["pattern"]["grout"]["colour"], json!("#0000ff"), "{r}");
         // Reload the library and verify the hex spelling is preserved.
-        let again = session(&dir);
+        let mut again = session(&dir);
         let m = again.execute("library.item", &json!({"id": item})).unwrap()["item"]["material"].clone();
         assert_eq!(m["pattern"]["colours"], json!(["#ff0000", "#00ff00"]), "{m}");
         assert_eq!(m["pattern"]["grout"]["colour"], json!("#0000ff"), "{m}");
