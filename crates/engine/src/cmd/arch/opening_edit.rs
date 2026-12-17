@@ -1958,16 +1958,18 @@ mod tests {
     }
 
     /// Only a field changed *without* a style renames the style: a caller who gives a style and a
-    /// type field together keeps the style it asked for, and the type it asked for is stored.
+    /// type field together keeps the style it asked for, and the type it asked for is stored. A
+    /// pocket door's operation is `sliding`, whose canonical style is `sliding` (pinned by
+    /// `edit_operation_resets_the_style_name`), so this is the case where the two disagree.
     #[test]
     fn a_given_style_is_kept_when_a_type_field_also_changes() {
-        let mut s = with_window();
-        let r = s.execute("opening.edit", &json!({"id": "o0", "style": "casement", "operation": "single-hung"})).unwrap();
-        assert_eq!(r["style"], json!("casement"));
-        assert_eq!(r["operation"], json!("single-hung"));
+        let mut s = with_door();
+        let r = s.execute("opening.edit", &json!({"id": "o0", "style": "pocket", "operation": "sliding"})).unwrap();
+        assert_eq!(r["style"], json!("pocket"), "the style the caller gave is kept");
+        assert_eq!(r["operation"], json!("sliding"));
         let o = s.doc().unwrap().arch.openings[0].clone();
-        assert_eq!(o.style, "casement");
-        assert_eq!(o.window_type().map(|w| w.operation), WindowOperation::parse("single-hung"));
+        assert_eq!(o.style, "pocket");
+        assert_eq!(o.door_type().map(|d| d.operation), Some(DoorOperation::Sliding));
     }
 
     /// A mark is for one kind of opening: a window mark on a door and a door mark on a window are
@@ -2014,5 +2016,50 @@ mod tests {
         assert!(r["sashes"].is_null(), "a door has no sash count: {r}");
         assert!(r["projection"].is_null(), "a door has no projection: {r}");
         assert_eq!(r["label"], json!(""));
+    }
+
+    /// A style change re-reads the table, so a casement window carries one sash; asking for a hung
+    /// operation on it is refused by the type's own rule (a hung window has an even number of
+    /// sashes) and the edit is refused, never clamped, and changes nothing on the drawing.
+    #[test]
+    fn a_hung_operation_on_a_casement_is_refused() {
+        let mut s = with_window();
+        let before = s.doc().unwrap().arch.openings[0].clone();
+        let e = s.execute("opening.edit", &json!({"id": "o0", "style": "casement", "operation": "single-hung"})).unwrap_err();
+        assert!(matches!(e, EngineError::BadParams { .. }), "{e:?}");
+        assert_eq!(s.doc().unwrap().arch.openings[0], before, "a refused type edit changes nothing");
+    }
+
+    /// The whole-number type params read their JSON kind: a string, an object, a bool or an array
+    /// is refused by its own field's message, and a refusal changes nothing.
+    #[test]
+    fn edit_refuses_a_whole_number_param_of_the_wrong_kind() {
+        for (key, value) in [("leaves", json!("2")), ("sashes", json!({})), ("styleNumber", json!(true)), ("leaves", json!([]))] {
+            let mut s = with_window();
+            let before = s.doc().unwrap().arch.openings[0].clone();
+            let mut params = serde_json::Map::new();
+            params.insert("id".to_string(), json!("o0"));
+            params.insert((*key).to_string(), value.clone());
+            let e = s.execute("opening.edit", &Value::Object(params)).unwrap_err();
+            assert!(matches!(e, EngineError::BadParams { .. }), "`{key}` = {value} must be refused, got {e:?}");
+            assert_eq!(s.doc().unwrap().arch.openings[0], before, "`{key}` = {value} must change nothing");
+        }
+    }
+
+    /// A label is free text and is trimmed; a label and a type field together are one edit and one
+    /// undo step, and the stored type is the one the field asked for.
+    #[test]
+    fn a_label_and_a_type_change_are_one_undo_step() {
+        let mut s = with_window();
+        let before = s.doc().unwrap().arch.openings[0].clone();
+        let r = s.execute("opening.edit", &json!({"id": "o0", "label": "  North  ", "operation": "double-hung"})).unwrap();
+        assert_eq!(r["label"], json!("North"), "a label is trimmed");
+        assert_eq!(r["operation"], json!("double-hung"));
+        let o = s.doc().unwrap().arch.openings[0].clone();
+        assert_eq!(o.label.as_deref(), Some("North"));
+        assert_eq!(o.window_type().map(|w| w.operation), WindowOperation::parse("double-hung"));
+        assert_ne!(o, before, "the type is stored");
+        assert_eq!(s.undo().expect("undo"), Some("Edit Opening".to_string()));
+        assert_eq!(s.doc().unwrap().arch.openings[0], before, "one undo step takes both back");
     }
 }
