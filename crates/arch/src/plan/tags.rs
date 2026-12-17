@@ -472,6 +472,59 @@ mod tests {
         assert!((mark.at.y - (number.at.y - 0.25)).abs() < 1e-9, "cabinet mark is 0.25 m below the number: {}", mark.at.y);
     }
 
+    /// With numbers off the mark takes the number's spot; with both on it sits further out, 0.25 m
+    /// from the wall for an opening and 0.25 m below the number for a cabinet.
+    #[test]
+    fn marks_take_the_numbers_spot_when_numbers_are_off() {
+        let model = test_model();
+        let mut marks = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut marks);
+        let mut both = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut both);
+        let of = |out: &PlanAnnotation, layer: &str, kind: PlanLabelKind| {
+            out.labels.iter().find(|l| l.layer == layer && l.kind == kind).copied().expect("label")
+        };
+
+        let door_mark = of(&marks, LAYER_DOOR_TAG, PlanLabelKind::TypeMark);
+        let door_number = of(&both, LAYER_DOOR_TAG, PlanLabelKind::ScheduleNumber);
+        assert!((door_mark.at.y - door_number.at.y).abs() < 1e-9, "an opening's mark takes the number's spot when numbers are off");
+
+        let cab_mark = of(&marks, LAYER_CASE_TAG, PlanLabelKind::TypeMark);
+        let cab_number = of(&both, LAYER_CASE_TAG, PlanLabelKind::ScheduleNumber);
+        assert!((cab_mark.at.y - cab_number.at.y).abs() < 1e-9, "a cabinet's mark takes the number's spot when numbers are off");
+        assert!((of(&both, LAYER_DOOR_TAG, PlanLabelKind::TypeMark).at.y - door_number.at.y + 0.25).abs() < 1e-9);
+        assert!((cab_mark.at.y - cab_number.at.y + 0.25).abs() < 1e-9, "a cabinet's mark is 0.25 m below the number when both are on");
+    }
+
+    /// Marks follow the level filter exactly as numbers do: only the shown level's objects are
+    /// tagged, and an object of another level is left out.
+    #[test]
+    fn marks_respect_the_level_filter() {
+        let model = test_model();
+        let marks_of = |level: Option<u32>| {
+            let mut out = PlanAnnotation::default();
+            schedule_labels(&model, level, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+            out.labels.iter().filter(|l| l.kind == PlanLabelKind::TypeMark).cloned().collect::<Vec<_>>()
+        };
+        let upper = marks_of(Some(1));
+        assert_eq!(upper.len(), 1, "{:?}", upper.iter().map(|l| &l.text).collect::<Vec<_>>());
+        assert_eq!(upper[0].handle, opening_handle(ArchId(2)), "the door of wall 1 is the one tagged on level 1");
+        assert!(!marks_of(Some(0)).iter().any(|l| l.handle == opening_handle(ArchId(2))), "a level-1 door is not tagged on level 0");
+        assert_eq!(marks_of(None).len(), 4, "every level at once tags the three openings and the cabinet");
+    }
+
+    /// An opening whose offset overflows puts its mark off to infinity: nothing is drawn for it,
+    /// never a label at an infinite point.
+    #[test]
+    fn an_overflowing_opening_offset_draws_no_mark() {
+        let mut model = test_model();
+        model.openings[0].offset = f64::MAX;
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut out);
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(0))), "an overflowing offset draws no label");
+        assert!(out.labels.iter().all(|l| l.at.is_finite()), "every drawn label lies at a finite point");
+    }
+
     #[test]
     fn cabinet_labels_with_overflowed_positions_are_skipped() {
         let mut model = test_model();

@@ -40,7 +40,10 @@ pub struct AnnotationSet {
     pub dim_style: String,
 }
 
+/// Which plan labels a view draws. Every flag has a default, so a partial object reads as the
+/// defaults for the fields it leaves out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RoomLabelShow {
     pub name: bool,
     pub area: bool,
@@ -873,6 +876,38 @@ mod tests {
 
         let shown = serde_json::from_value::<RoomLabelShow>(json!({ "name": true, "marks": true })).unwrap();
         assert!(shown.marks);
+    }
+
+    /// A label show reads from a partial object: the fields it leaves out take their defaults, and
+    /// one that names nothing at all is the default show.
+    #[test]
+    fn room_label_show_reads_a_partial_object_with_defaults() {
+        let show: RoomLabelShow = serde_json::from_value(json!({ "marks": true })).unwrap();
+        assert!(show.marks, "the named flag is read");
+        assert!(!show.name && !show.area && !show.dimensions && !show.ceiling && !show.numbers);
+        let empty: RoomLabelShow = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(empty, RoomLabelShow::default());
+    }
+
+    /// A show with marks on round trips unchanged and writes `marks` (the one field it does not
+    /// skip when on).
+    #[test]
+    fn room_label_show_with_marks_round_trips() {
+        let show = RoomLabelShow { marks: true, ..Default::default() };
+        let json = serde_json::to_value(show).unwrap();
+        assert_eq!(json["marks"], json!(true));
+        assert_eq!(serde_json::from_value::<RoomLabelShow>(json).unwrap(), show);
+    }
+
+    /// A view that asks for marks keeps them through a save and a load, and its numbers stay off.
+    #[test]
+    fn a_view_with_marks_round_trips_through_the_model_payload() {
+        let mut model = super::super::ArchModel::default();
+        model.plan_views.push(PlanView { name: "Marks".into(), labels: RoomLabelShow { marks: true, ..Default::default() }, ..Default::default() });
+        let back: super::super::ArchModel = serde_json::from_str(&serde_json::to_string(&model).unwrap()).unwrap();
+        let view = back.plan_view("Marks").unwrap();
+        assert!(view.labels.marks);
+        assert!(!view.labels.numbers && !view.labels.name && !view.labels.area);
     }
 
     #[test]
