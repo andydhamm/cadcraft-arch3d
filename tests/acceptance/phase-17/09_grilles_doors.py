@@ -24,7 +24,7 @@ if not parts_of(rr).get('grille'):
 print(f"ok: 2 x 2 grille on the plane through {c}: bars at the centre lines, glass in the lites")
 
 # (b) The top part only.
-TOP = window4(grille={"across": 2, "down": 2, "part": "top"})
+TOP = window4(style="fixed", grille={"across": 2, "down": 2, "part": "top"})
 P = [at(c, a, 0, 0.05), at(c, a, 0, -0.2), at(c, a, 0.15, 0.27), at(c, a, 0.15, 0.1)]
 rr = run_ok(HOUSE + [TOP, probe_cmd(P)], "a top-part grille")
 expect_hits(rr, [(P[0], 'grille'), (P[1], 'glass'), (P[2], 'grille'), (P[3], 'glass')],

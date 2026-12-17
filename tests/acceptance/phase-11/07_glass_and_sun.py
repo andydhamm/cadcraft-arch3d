@@ -20,7 +20,7 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p11lib.inc')
 tmp = tempfile.mkdtemp()
 SUN = {"date": "2026-06-21", "time": "12:00"}
 CAM = {"kind": "full", "eye": [3.6, 3.6, 1.6], "target": [1.8, 1.0, 0.3], "fov": 80}
-PATCH = [[1.6, 0.68, 0.0], [2.0, 0.68, 0.0], [2.4, 0.68, 0.0]]
+PATCH = [[1.6, 0.68, 0.0], [1.64, 0.68, 0.0], [2.4, 0.68, 0.0]]
 SHADE = [1.0, 3.2, 0.0]
 setup = room_cmds() + [cmd('window', {"wall": "w0", "offset": 2.1, "width": 1.6, "sill": 0.9, "height": 1.2}),
                        cmd('site', {"latitude": 51.05, "longitude": -114.07, "trueNorth": 0})]

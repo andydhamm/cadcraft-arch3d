@@ -103,7 +103,7 @@ def window4(**extra):
 
 
 WINDOW4 = window4()
-GRILLE22 = window4(grille={"across": 2, "down": 2})
+GRILLE22 = window4(style="fixed", grille={"across": 2, "down": 2})
 INSPECT17 = cmd('arch.inspect', {"walls": True, "rooms": True, "levels": True, "openings": True, "stairs": True,
                                  "railings": True, "roofs": True, "furnishings": True, "decks": True})
 INSPECT17_SYM = cmd('arch.inspect', {"walls": True, "rooms": True, "levels": True, "openings": True, "stairs": True,
