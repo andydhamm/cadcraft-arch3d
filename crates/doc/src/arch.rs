@@ -163,7 +163,9 @@ pub fn handle_json(h: Handle) -> String {
 /// belongs to; unknown parts are walls.
 pub fn part_handle(id: ArchId, part: &str) -> Handle {
     match part {
-        "leaf" | "frame" | "casing" | "glass" | "sill" | "header" | "grille" | "hardware" => opening_handle(id),
+        "leaf" | "frame" | "casing" | "glass" | "sill" | "header" | "grille" | "hardware" | "sash" | "mullion" | "seat" | "headboard" => {
+            opening_handle(id)
+        }
         "floor" | "ceiling" | "deck" | "slab" | "ledger" | "joist" | "rim" | "beam" => room_handle(id),
         "roof" => roof_handle(id),
         "stair" | "tread" | "riser" | "stringer" | "skirt" => stair_handle(id),
@@ -5454,6 +5456,34 @@ mod tests {
         assert_eq!(part_handle(ArchId(2), "footing"), foundation_handle(ArchId(2)));
         assert_eq!(part_handle(ArchId(2), "foundation"), foundation_handle(ArchId(2)));
         assert_eq!(part_handle(ArchId(2), "slab"), room_handle(ArchId(2)));
+    }
+
+    /// `part_of` names the phase-31 opening parts, so [`part_handle`] must send each of them to the
+    /// opening's proxy handle: an unknown part is a wall's, and these four are not unknown.
+    #[test]
+    fn part_handle_maps_the_phase31_opening_parts() {
+        let id = ArchId(4);
+        for part in ["sash", "mullion", "seat", "headboard"] {
+            assert_eq!(part_handle(id, part), opening_handle(id), "{part}");
+        }
+        // The older opening parts keep their handle, and a part no kind names is still a wall's.
+        assert_eq!(part_handle(id, "glass"), opening_handle(id));
+        assert_eq!(part_handle(id, "wall"), arch_handle(id));
+        assert_eq!(part_handle(id, ""), arch_handle(id));
+    }
+
+    /// Every part [`ArchKind::from_part`] calls an opening is owned by the opening's proxy handle,
+    /// so the two tables cannot disagree about who owns a mesh (decision 51).
+    #[test]
+    fn from_part_and_part_handle_agree_on_the_owner_of_every_opening_part() {
+        let id = ArchId(9);
+        let parts = ["sash", "mullion", "seat", "headboard", "leaf", "frame", "casing", "glass", "sill", "header", "grille", "hardware"];
+        for part in parts {
+            assert_eq!(ArchKind::from_part(part), ArchKind::Opening, "{part}");
+            assert_eq!(part_handle(id, part), ArchKind::Opening.handle(id), "{part}");
+            assert!(is_opening_handle(part_handle(id, part)), "{part}");
+            assert_ne!(part_handle(id, part), arch_handle(id), "{part}");
+        }
     }
 
     #[test]

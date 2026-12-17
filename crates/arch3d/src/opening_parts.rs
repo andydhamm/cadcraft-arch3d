@@ -149,6 +149,16 @@ mod tests {
         }
     }
 
+    /// The leaf count the door type carries, however wide it is.
+    fn set_leaves(o: &mut Opening, n: usize) {
+        let Some(mut dt) = o.door_type() else { return };
+        let Ok(n) = n.try_into() else { return };
+        dt.leaves = n;
+        o.door_type = Some(dt);
+    }
+
+    /// The leaf boxes of an opening on the wall of the fixture (which runs along +x at y = 0), so
+    /// `centre[0]` is the position along the wall and `centre[1]` the offset from its centre plane.
     fn scene_with(m: &ArchModel, o: Opening) -> Scene3d {
         let mut m = m.clone();
         m.openings.push(o);
@@ -200,6 +210,105 @@ mod tests {
         // A slab bifold has no glass.
         let bifold = opening(OpeningKind::Door, "bifold", 0.9, 2.1, 0.0);
         assert!(panes(&m, &bifold).is_empty());
+    }
+
+    #[test]
+    fn a_four_leaf_bifold_has_four_leaves_with_gaps() {
+        let m = model();
+        let mut o = opening(OpeningKind::Door, "bifold", 1.8, 2.1, 0.0);
+        set_leaves(&mut o, 4);
+        let boxes = leaf_boxes(&m, &o);
+        assert_eq!(boxes.len(), 4, "a four-leaf bifold has four leaves");
+        let scene = scene_with(&m, o.clone());
+        for (i, b) in boxes.iter().enumerate() {
+            assert!(b.centre[0].is_finite() && b.centre[2].is_finite(), "leaf {i}");
+            let hit = probe(&scene, cadcraft_geom::Vec3::new(b.centre[0], b.centre[1], b.centre[2]));
+            assert_eq!(hit.map(|h| h.part).as_deref(), Some("leaf"), "leaf {i} probes");
+        }
+        for (a, b) in boxes.iter().zip(boxes.iter().skip(1)) {
+            assert_eq!(a.normal, b.normal, "a bifold's leaves fold on one plane");
+            assert_eq!(a.centre[1], boxes[0].centre[1], "a bifold's leaves stay on one plane");
+            assert!((a.width - b.width).abs() < 1e-9, "bifold leaves are equal");
+            let step = b.centre[0] - a.centre[0];
+            let gap = step - (a.width + b.width) / 2.0;
+            assert!((gap - crate::openings::DOOR_LEAF_GAP).abs() < 1e-9, "bifold leaf gap {gap}");
+        }
+    }
+
+    #[test]
+    fn sliding_leaves_run_on_two_tracks() {
+        let m = model();
+        let mut o = opening(OpeningKind::Door, "sliding", 1.8, 2.1, 0.0);
+        set_leaves(&mut o, 4);
+        let boxes = leaf_boxes(&m, &o);
+        assert_eq!(boxes.len(), 4, "a four-leaf slider has four leaves");
+        let t = boxes[0].thickness;
+        let step = t + crate::openings::SLIDING_TRACK_GAP;
+        let half_band = 0.3 / 2.0;
+        for (k, b) in boxes.iter().enumerate() {
+            let track = b.centre[1] - boxes[0].centre[1];
+            let off_track = track.abs().min((track - step).abs());
+            assert!(off_track < 1e-9, "leaf {k} is on neither track: {}", b.centre[1]);
+            assert!((b.centre[1].abs() + t / 2.0) <= half_band + 1e-9, "leaf {k} left the wall band: {}", b.centre[1]);
+        }
+        for (k, b) in boxes.iter().enumerate().skip(1) {
+            let expected = if k % 2 == 0 { boxes[0].centre[1] } else { boxes[0].centre[1] + step };
+            assert!((b.centre[1] - expected).abs() < 1e-9, "leaf {k} is on the wrong track");
+        }
+    }
+
+    #[test]
+    fn a_pocket_pair_has_one_leaf_each_side() {
+        let m = model();
+        let mut o = opening(OpeningKind::Door, "pocket", 1.8, 2.1, 0.0);
+        set_leaves(&mut o, 2);
+        let boxes = leaf_boxes(&m, &o);
+        assert_eq!(boxes.len(), 2, "a pocket pair has two leaves");
+        let centre = o.offset;
+        for (k, b) in boxes.iter().enumerate() {
+            let side = if b.centre[0] < centre { -1.0 } else { 1.0 };
+            assert_eq!(side, if k == 0 { -1.0 } else { 1.0 }, "pocket leaf {k} is on the wrong side");
+            assert_eq!(b.normal, boxes[0].normal, "a pocket pair closes on one plane");
+        }
+        assert!((boxes[1].centre[0] - boxes[0].centre[0] - boxes[0].width).abs() >= crate::openings::DOOR_LEAF_GAP - 1e-9);
+    }
+
+    #[test]
+    fn leaf_boxes_match_the_built_leaves() {
+        let m = model();
+        let wm: std::collections::BTreeMap<cadcraft_doc::ArchId, &cadcraft_doc::Wall> = m.walls.iter().map(|w| (w.id, w)).collect();
+        for (style, n) in [("sliding", 4usize), ("bifold", 4), ("pocket", 2), ("hinged", 1), ("french", 2)] {
+            let mut o = opening(OpeningKind::Door, style, 1.8, 2.1, 0.0);
+            set_leaves(&mut o, n);
+            let boxes = leaf_boxes(&m, &o);
+            assert_eq!(boxes.len(), n, "{style}");
+            let meshes = crate::openings::opening_meshes(&wm, &o, None);
+            match meshes.iter().find(|x| x.material == "door-leaf") {
+                Some(leaf) => assert_eq!(leaf.triangle_count(), boxes.len() * 12, "{style} leaf solids"),
+                None => assert!(boxes.is_empty(), "{style} built a leaf mesh"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_glazed_sliding_leaf_shows_its_glass() {
+        let m = model();
+        let mut o = opening(OpeningKind::Door, "sliding", 1.8, 2.1, 0.0);
+        set_leaves(&mut o, 2);
+        let Some(mut dt) = o.door_type() else { return };
+        dt.leaf = LeafKind::Glazed;
+        o.door_type = Some(dt);
+        let panes = panes(&m, &o);
+        assert_eq!(panes.len(), 1, "a glazed sliding leaf carries glass");
+        let wm: std::collections::BTreeMap<cadcraft_doc::ArchId, &cadcraft_doc::Wall> = m.walls.iter().map(|w| (w.id, w)).collect();
+        let meshes = crate::openings::opening_meshes(&wm, &o, None);
+        assert!(meshes.iter().any(|x| x.material == "door-glass"), "the glass is built");
+        assert!(meshes.iter().any(|x| x.material == "door-leaf"), "the leaves are built");
+        // The pane is not buried behind an opaque slab: no leaf covers it in depth.
+        let gy = panes[0].centre[1];
+        for b in leaf_boxes(&m, &o) {
+            assert!((b.centre[1] - gy).abs() > b.thickness / 2.0, "the glass is behind a leaf");
+        }
     }
 
     #[test]

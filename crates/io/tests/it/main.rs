@@ -6,6 +6,7 @@ mod annotative_block_contexts;
 mod annotative_orientation;
 mod annotative_roundtrip;
 mod annotative_text_contexts;
+mod arch_types_on_load;
 mod assoc_array_roundtrip;
 mod assoc_dependency_prune;
 mod attdef_insert_dwg;
