@@ -18,7 +18,8 @@ pub fn preview(_lib: &mut Library, item: &ItemRecord) -> Result<Option<Preview>,
     let Some(ty) = find_type(name) else { return Ok(None) };
     let mut fixture = fixture_from_type(ArchId(0), &ty, Vec2::ZERO);
     if fixture.shape == FixtureShape::Strip {
-        fixture.path = vec![Vec2::new(-0.3, 0.0), Vec2::new(0.3, 0.0)];
+        // Short enough that the thin housing still has some width in the icon.
+        fixture.path = vec![Vec2::new(-0.06, 0.0), Vec2::new(0.06, 0.0)];
     }
     let z = if fixture.shape == FixtureShape::FloorLamp { 1.5 } else { 0.0 };
     let meshes = fixture_housing(&fixture, Some(Vec3::new(0.0, 0.0, z)));
@@ -78,6 +79,19 @@ mod tests {
             item.id = format!("lightfixture:{name}");
             assert!(preview(&mut lib, &item).expect("an unknown name should not fail").is_none(), "no fixture type answers {name:?}");
         }
+    }
+
+    /// The strip is shown as a short run: a long one is a hairline in the icon.
+    #[test]
+    fn the_strip_preview_is_a_short_run() {
+        let mut lib = library();
+        let item = lib.item("lightfixture:LED strip").cloned().expect("the library has the LED strip");
+        let p = preview(&mut lib, &item).expect("preview").expect("the strip has a picture");
+        assert!(!p.meshes.is_empty());
+        let bounds: Vec<_> = p.meshes.iter().map(|m| m.bounds()).collect();
+        let lo = bounds.iter().map(|b| b.min[0]).fold(f64::INFINITY, f64::min);
+        let hi = bounds.iter().map(|b| b.max[0]).fold(f64::NEG_INFINITY, f64::max);
+        assert!(hi - lo <= 0.15, "the run spans {} m", hi - lo);
     }
 
     /// Two previews of the same item are the same picture: the icon must not depend on how often
