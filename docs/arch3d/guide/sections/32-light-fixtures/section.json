@@ -5,7 +5,7 @@
   "start": "An 8 m square house with four exterior walls, one detected room, and the plan and the 3D view side by side. There is no light yet.",
   "measurement": "metric",
   "rules": 29,
-  "notes": "FAULT: the placed lamp copy carries 800 lm instead of the 1200 lm its item editor saved; the light settings are not transferred from the user catalog copy to the placed furnishing.",
+  "notes": "The placed lamp copy carries the 1200 lm its item editor saved; the light settings transfer from the user catalog copy to the placed furnishing.",
   "steps": [
     {"run": "home.new", "setup": true},
     {"key": "Escape", "setup": true},
@@ -90,7 +90,7 @@
     {"expect": {"at": "/reply/items/1/light/lumens", "equals": 1600}},
     {"run": "arch.inspect", "params": {"furnishings": true}},
     {"expect": {"at": "/reply/furnishings", "len": 1}},
-    {"expect": {"at": "/reply/furnishings/0/light/lumens", "equals": 800}},
+    {"expect": {"at": "/reply/furnishings/0/light/lumens", "equals": 1200}},
     {"run": "arch.inspect", "params": {"lights": true}},
     {"expect": {"at": "/reply/lights", "len": 2}},
     {"expect": {"at": "/reply/lights/1/lumens", "equals": 1600}},
