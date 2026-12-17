@@ -19,6 +19,27 @@ use cadcraft_geom::Vec3;
 /// (small architectural meshes) exact.
 pub(crate) const MAX_PROBE_TRIANGLES: usize = 1_000_000;
 
+/// The part of an opening's extra mesh (`window-sash`, `door-mullion`, `window-seat`,
+/// `window-headboard`, `window-roof[-finish]`), given the lower-case material.
+fn opening_extra_part(m: &str) -> Option<&'static str> {
+    let (rest, window) =
+        if let Some(r) = m.strip_prefix("window-") { (r, true) } else { (m.strip_prefix("door-").or_else(|| m.strip_prefix("garage-"))?, false) };
+    let word = |w: &str| rest == w || rest.strip_prefix(w).is_some_and(|r| r.starts_with('-'));
+    if word("sash") {
+        Some("sash")
+    } else if word("mullion") {
+        Some("mullion")
+    } else if window && word("seat") {
+        Some("seat")
+    } else if window && word("headboard") {
+        Some("headboard")
+    } else if window && word("roof") {
+        Some("roof")
+    } else {
+        None
+    }
+}
+
 /// Classify a mesh by its material name.
 ///
 /// Performs a case-insensitive substring match against a fixed priority
@@ -43,6 +64,10 @@ pub fn part_of(mesh: &Mesh) -> &'static str {
     }
     if let Some(key) = m.strip_prefix("paint:") {
         return Surface::parse(key).map_or("wall", |s| unpainted_part(&s));
+    }
+    // Phase 31: sash, mullion, seat, headboard and bay roof meshes of an opening.
+    if let Some(part) = opening_extra_part(&m) {
+        return part;
     }
     // Site parts first (phase 9): a path's own material could be any word.
     if m == "terrain" {
@@ -331,6 +356,7 @@ pub fn mesh_label(mesh: &Mesh) -> String {
         || m.contains("sill")
         || m.contains("header")
         || m.contains("hardware")
+        || opening_extra_part(&m).is_some()
     {
         cadcraft_doc::arch::opening_label(mesh.object)
     } else {
@@ -370,6 +396,8 @@ pub fn arch_kind(mesh: &Mesh) -> cadcraft_doc::arch::ArchKind {
         ArchKind::Backsplash
     } else if m == "deck" || m.starts_with("deck-") {
         ArchKind::Room
+    } else if opening_extra_part(&m).is_some() {
+        ArchKind::Opening
     } else {
         ArchKind::from_part(part_of(mesh))
     }
@@ -624,6 +652,49 @@ mod tests {
 
     fn named(material: &str, id: u32) -> Mesh {
         Mesh::new(material, ArchId(id))
+    }
+
+    #[test]
+    fn sash_and_mullion_probe_as_their_parts() {
+        use cadcraft_doc::arch::ArchKind;
+        for p in ["window", "door", "garage"] {
+            for part in ["sash", "mullion"] {
+                let m = named(&format!("{p}-{part}"), 7);
+                assert_eq!(part_of(&m), part, "{p}-{part}");
+                assert_eq!(arch_kind(&m), ArchKind::Opening, "{p}-{part}");
+                assert_eq!(mesh_label(&m), cadcraft_doc::arch::opening_label(ArchId(7)), "{p}-{part}");
+            }
+        }
+        for (mat, part) in [("window-frame", "frame"), ("window-glass", "glass"), ("window-sill", "sill"), ("door-leaf", "leaf")] {
+            assert_eq!(part_of(&named(mat, 1)), part, "{mat}");
+        }
+    }
+
+    #[test]
+    fn window_seat_and_headboard_are_opening_parts() {
+        use cadcraft_doc::arch::ArchKind;
+        for part in ["seat", "headboard"] {
+            let m = named(&format!("window-{part}"), 4);
+            assert_eq!(part_of(&m), part);
+            assert_eq!(arch_kind(&m), ArchKind::Opening);
+            assert_eq!(mesh_label(&m), cadcraft_doc::arch::opening_label(ArchId(4)));
+        }
+    }
+
+    #[test]
+    fn bay_roof_probes_as_roof_but_belongs_to_its_window() {
+        use cadcraft_doc::arch::ArchKind;
+        for mat in ["window-roof", "window-roof-shingles"] {
+            let m = named(mat, 5);
+            assert_eq!(part_of(&m), "roof", "{mat}");
+            assert_eq!(arch_kind(&m), ArchKind::Opening, "{mat}");
+            assert_eq!(mesh_label(&m), cadcraft_doc::arch::opening_label(ArchId(5)), "{mat}");
+        }
+        for mat in ["roof", "roof-shingles"] {
+            let m = named(mat, 5);
+            assert_eq!(part_of(&m), "roof", "{mat}");
+            assert_eq!(arch_kind(&m), ArchKind::Roof, "{mat}");
+        }
     }
 
     #[test]
