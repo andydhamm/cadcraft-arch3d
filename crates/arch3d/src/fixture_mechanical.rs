@@ -1061,4 +1061,51 @@ mod tests {
         assert_eq!(m.uvs.len(), m.positions.len());
         assert_eq!(m.indices.len(), 12 * ring.len() - 12);
     }
+
+    /// A fixture with zero or negative dimensions is refused, as it cannot form a solid.
+    #[test]
+    fn zero_and_negative_dimensions_are_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let cases = [(0.0, 0.5, 1.0), (0.5, 0.0, 1.0), (0.5, 0.5, 0.0), (-0.1, 0.5, 1.0), (0.5, -0.1, 1.0), (0.5, 0.5, -0.1)];
+            for (w, d, h) in cases {
+                let f = make_fixture(kind, w, d, h, 0.0);
+                assert!(mesh(&model, &f).is_none(), "{kind:?} at {w} x {d} x {h} should be refused");
+            }
+        }
+    }
+
+    /// A fixture with non-finite dimensions is refused, preventing NaN or Infinity from entering the mesh.
+    #[test]
+    fn non_finite_dimensions_are_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let cases = [
+                (f64::NAN, 0.5, 1.0),
+                (0.5, f64::NAN, 1.0),
+                (0.5, 0.5, f64::NAN),
+                (f64::INFINITY, 0.5, 1.0),
+                (0.5, f64::INFINITY, 1.0),
+                (0.5, 0.5, f64::INFINITY),
+                (f64::NEG_INFINITY, 0.5, 1.0),
+            ];
+            for (w, d, h) in cases {
+                let f = make_fixture(kind, w, d, h, 0.0);
+                assert!(mesh(&model, &f).is_none(), "{kind:?} at {w} x {d} x {h} should be refused");
+            }
+        }
+    }
+
+    /// Huge dimensions that would cause overflow in mesh generation are refused.
+    #[test]
+    fn huge_dimensions_are_refused() {
+        let model = ArchModel::default();
+        let big = 1.0e308;
+        for kind in ALL_KINDS {
+            let f = make_fixture(kind, big, big, big, 0.0);
+            // The mesh function should either return None or produce a mesh with no non-finite vertices.
+            // Given the checks in `mesh`, it should return None for these extreme values.
+            assert!(mesh(&model, &f).is_none(), "{kind:?} at huge dimensions should be refused");
+        }
+    }
 }

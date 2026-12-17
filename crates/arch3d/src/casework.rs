@@ -1281,4 +1281,106 @@ mod tests {
         let pull = mesh_named(&meshes, "pull:bar:0");
         assert!(pull.is_some(), "pull should be placed even on a small front");
     }
+
+    #[test]
+    fn mechanical_fixture_stands_where_it_is_placed() {
+        let mut model = ArchModel::default();
+        // Add a level to ensure elevation logic is tested
+        model.levels = vec![
+            cadcraft_doc::arch::Level { index: 0, elevation: 0.0, ..Default::default() },
+            cadcraft_doc::arch::Level { index: 1, elevation: 3.0, ..Default::default() },
+        ];
+
+        // Test Furnace at level 0, position (5, 3), rotation 0
+        let furnace = Fixture {
+            id: ArchId(0),
+            kind: FixtureKind::Furnace,
+            level: 0,
+            position: Vec2::new(5.0, 3.0),
+            rotation: 0.0,
+            width: 0.45,
+            depth: 0.72,
+            height: 1.20,
+            elevation: 0.0,
+            ..Fixture::default()
+        };
+        let mesh = fixture_mesh(&model, &furnace);
+        let b = mesh.bounds();
+        // Position (5, 3) is the center of the back edge? No, position is center of the back edge in plan.
+        // The mesh builder places it such that y goes from 0 to depth.
+        // So y should be 3.0 to 3.72. x should be 5.0 - 0.225 to 5.0 + 0.225.
+        assert!((b.min[0] - 4.775).abs() < 1e-6, "min x {}", b.min[0]);
+        assert!((b.max[0] - 5.225).abs() < 1e-6, "max x {}", b.max[0]);
+        assert!((b.min[1] - 3.0).abs() < 1e-6, "min y {}", b.min[1]);
+        assert!((b.max[1] - 3.72).abs() < 1e-6, "max y {}", b.max[1]);
+        assert!((b.min[2] - 0.0).abs() < 1e-6, "min z {}", b.min[2]);
+        assert!((b.max[2] - 1.20).abs() < 1e-6, "max z {}", b.max[2]);
+
+        // Test Furnace at level 0, position (5, 3), rotation 90
+        let furnace_rot = Fixture {
+            id: ArchId(1),
+            kind: FixtureKind::Furnace,
+            level: 0,
+            position: Vec2::new(5.0, 3.0),
+            rotation: 90.0,
+            width: 0.45,
+            depth: 0.72,
+            height: 1.20,
+            elevation: 0.0,
+            ..Fixture::default()
+        };
+        let mesh_rot = fixture_mesh(&model, &furnace_rot);
+        let b_rot = mesh_rot.bounds();
+        // Rotation 90: x becomes -y, y becomes x.
+        // Original local: x [-0.225, 0.225], y [0, 0.72].
+        // Rotated: x [-0.72, 0], y [-0.225, 0.225].
+        // World: x [5-0.72, 5+0], y [3-0.225, 3+0.225].
+        assert!((b_rot.min[0] - 4.28).abs() < 1e-6, "rot min x {}", b_rot.min[0]);
+        assert!((b_rot.max[0] - 5.0).abs() < 1e-6, "rot max x {}", b_rot.max[0]);
+        assert!((b_rot.min[1] - 2.775).abs() < 1e-6, "rot min y {}", b_rot.min[1]);
+        assert!((b_rot.max[1] - 3.225).abs() < 1e-6, "rot max y {}", b_rot.max[1]);
+
+        // Test Furnace at level 1, elevation 1.1
+        let furnace_up = Fixture {
+            id: ArchId(2),
+            kind: FixtureKind::Furnace,
+            level: 1,
+            position: Vec2::new(5.0, 3.0),
+            rotation: 0.0,
+            width: 0.45,
+            depth: 0.72,
+            height: 1.20,
+            elevation: 1.1,
+            ..Fixture::default()
+        };
+        let mesh_up = fixture_mesh(&model, &furnace_up);
+        let b_up = mesh_up.bounds();
+        // Level 1 elevation is 3.0. Fixture elevation is 1.1.
+        // z should be 3.0 + 1.1 = 4.1 to 4.1 + 1.2 = 5.3.
+        assert!((b_up.min[2] - 4.1).abs() < 1e-6, "up min z {}", b_up.min[2]);
+        assert!((b_up.max[2] - 5.3).abs() < 1e-6, "up max z {}", b_up.max[2]);
+        assert!((mesh_up.level_elevation - 4.1).abs() < 1e-9, "level_elevation {}", mesh_up.level_elevation);
+
+        // Test WaterHeater at (1.5, 1.5)
+        let heater = Fixture {
+            id: ArchId(3),
+            kind: FixtureKind::WaterHeater,
+            level: 0,
+            position: Vec2::new(1.5, 1.5),
+            rotation: 0.0,
+            width: 0.56,
+            depth: 0.56,
+            height: 1.5,
+            elevation: 0.0,
+            ..Fixture::default()
+        };
+        let mesh_heater = fixture_mesh(&model, &heater);
+        let b_heater = mesh_heater.bounds();
+        // Water heater is a cylinder centered at position.
+        // x [1.5 - 0.28, 1.5 + 0.28], y [1.5 - 0.28, 1.5 + 0.28]
+        assert!((b_heater.min[0] - 1.22).abs() < 1e-6, "heater min x {}", b_heater.min[0]);
+        assert!((b_heater.max[0] - 1.78).abs() < 1e-6, "heater max x {}", b_heater.max[0]);
+        assert!((b_heater.min[1] - 1.22).abs() < 1e-6, "heater min y {}", b_heater.min[1]);
+        assert!((b_heater.max[1] - 1.78).abs() < 1e-6, "heater max y {}", b_heater.max[1]);
+    }
 }
