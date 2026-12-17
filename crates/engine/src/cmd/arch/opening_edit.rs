@@ -202,6 +202,11 @@ fn apply_type_params(edited: &mut Opening, p: &Value, style_given: bool) -> Resu
     if let Some(label) = label {
         edited.label = Some(label.to_string());
     }
+    // A label alone is free text: it reads the type and changes nothing, so no type is stored
+    // and the style name stays what it was.
+    if !fields && !mark_given {
+        return Ok(());
+    }
     match &ty {
         OpeningType::Door(d) => d.check().map_err(|e| bad("opening.edit", e.to_string()))?,
         OpeningType::Window(w) => w.check().map_err(|e| bad("opening.edit", e.to_string()))?,
@@ -1863,16 +1868,20 @@ mod tests {
         assert_eq!(o.door_type().map(|d| d.leaves), Some(1));
     }
 
-    /// A window edited to a bay is re-validated with the bay's type, and a door has no projection.
+    /// A window edited to a bay stores the bay type and is re-validated on its wall with it, and
+    /// a door has no projection.
     #[test]
     fn edit_to_a_bay_rechecks_the_wall_segment() {
         let mut s = with_window();
-        let r = s.execute("opening.edit", &json!({"id": "o0", "projection": "bay", "sashes": 3, "width": 3.0})).unwrap();
+        let r = s.execute("opening.edit", &json!({"id": "o0", "projection": "bay", "width": 3.0})).unwrap();
         assert_eq!(r["projection"], json!("bay"));
-        assert_eq!(r["sashes"], json!(3));
-        assert_eq!(r["style"], json!("bay"));
+        assert_eq!(r["sashes"], json!(2), "the sash count is untouched by a projection edit");
         let o = s.doc().unwrap().arch.openings[0].clone();
-        assert_eq!(o.window_type().map(|w| (w.projection, w.sashes)), Some((Projection::Bay, 3)));
+        assert_eq!(o.window_type().map(|w| (w.projection, w.sashes)), Some((Projection::Bay, 2)), "the bay type is stored");
+        // The wall is checked with the new type: an opening wider than its wall is refused.
+        let e = s.execute("opening.edit", &json!({"id": "o0", "width": 20.0})).unwrap_err();
+        assert!(matches!(e, EngineError::BadParams { .. }), "{e:?}");
+        assert_eq!(s.doc().unwrap().arch.openings[0].width, 3.0, "a refused edit changes nothing");
 
         let mut d = with_door();
         let e = d.execute("opening.edit", &json!({"id": "o0", "projection": "bay"})).unwrap_err();
