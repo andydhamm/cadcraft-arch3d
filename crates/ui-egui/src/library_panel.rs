@@ -1240,7 +1240,48 @@ pub(crate) mod tests {
         // Hostile: a number for the text, a chip that is not an object at all.
         adopt(&mut st, json!({"query": {"text": 7, "chips": [42]}}));
         assert_eq!(st.text, "");
-        assert_eq!(st.chips, vec![("", "")]);
+        assert_eq!(st.chips, vec![(String::new(), String::new())]);
+    }
+
+    /// A record whose tags, size and settings hold values of the wrong type or none at all: the
+    /// details' lines come out empty (or without invented numbers) rather than panicking.
+    #[test]
+    fn hostile_details_fields_give_no_invented_line() {
+        let item = json!({
+            "tags": [1, null, {"a": 1}],
+            "size": {"0": 1},
+            "material": {"roughness": null},
+            "light": {"lumens": null, "kelvin": null, "cone": null},
+            "hardware": {"finish": 7, "size": [null]}
+        });
+        assert!(!is_favorite(&item), "a tag that is not a string is never the Favorites tag");
+        assert_eq!(size_text(&item), "", "a size that is not three numbers is no size");
+        let settings = settings_text(&item);
+        assert!(!settings.contains("NaN") && !settings.contains("null") && !settings.contains("inf"), "{settings}");
+    }
+
+    /// The material editor opens only on a user material: an unknown id and a stock item are both
+    /// refused with a message, and `None` asks for a new material.
+    #[test]
+    fn editing_an_unknown_item_is_refused_with_an_error() {
+        let app = app();
+        assert!(editor_for(&app, None).is_ok(), "None asks for a new material");
+        let missing = editor_for(&app, Some("no-such-item")).expect_err("a missing item is refused");
+        assert!(!missing.is_empty(), "the refusal says why");
+        let finish = app.session.library.items().iter().find(|i| i.id.starts_with("finish:")).expect("a built-in finish").id.clone();
+        assert!(editor_for(&app, Some(&finish)).is_err(), "a read-only item is not edited");
+    }
+
+    /// A fresh panel state carries no query, no selection, no error and no open form, so the first
+    /// frame of the Library panel draws its controls and nothing else.
+    #[test]
+    fn a_fresh_panel_state_has_no_query_and_no_selection() {
+        let st = State::default();
+        assert!(st.reply.is_none() && st.selected.is_none() && st.detail.is_none());
+        assert!(st.text.is_empty() && st.chips.is_empty() && st.filters.is_empty() && st.note.is_empty());
+        assert!(!st.list_mode && !st.filters_loaded && st.edit.is_none() && st.editor.is_none());
+        assert!(st.yaw == 0.0 && st.pitch == 0.0 && st.zoom == 0.0, "the preview resets itself on first use");
+        assert!(chip_kind_index(st.chip_kind) < CHIP_KINDS.len());
     }
 
     /// The chip menu's kind index is kept inside the table: a state holding one out of range shows
