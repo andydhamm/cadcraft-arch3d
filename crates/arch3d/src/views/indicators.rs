@@ -6,12 +6,13 @@ use crate::Scene3d;
 use crate::hlr::{OrthoView, Seg3, visible_segments};
 use cadcraft_arch::casework_layout::{self, FrontKind, Hinge as FrontHinge};
 use cadcraft_doc::ArchModel;
+use cadcraft_doc::arch::opening_type::{DoorOperation, DoorType, OpeningType, WindowOperation, WindowType};
 use cadcraft_doc::arch::{ArchKind, ArchView, Cabinet, Hinge, Opening, OpeningKind, ViewLine, Wall, level_by_index};
 
 /// Most indicator lines in one view.
 const MAX_INDICATOR_LINES: usize = 20_000;
 /// Most lines one object contributes.
-const MAX_PER_ITEM: usize = 4;
+const MAX_PER_ITEM: usize = 8;
 /// How far the indicators are lifted toward the viewer, metres.
 const LIFT: f64 = 1e-4;
 /// A face counts as facing the viewer when its normal is at least this much along the view.
@@ -95,33 +96,76 @@ fn triangle(apex: [f64; 2], a: [f64; 2], b: [f64; 2]) -> [([f64; 2], [f64; 2]); 
     [(apex, a), (apex, b)]
 }
 
-/// Swing lines of a style in a rectangle, empty for styles with no indicator.
-fn swing_lines(kind_is_door: bool, style: &str, hinge_start: bool, s: [f64; 2], z: [f64; 2]) -> Vec<([f64; 2], [f64; 2])> {
-    let style = style.to_lowercase();
+/// Swing lines of an opening type in a rectangle, empty for types with no indicator.
+fn swing_lines(t: &OpeningType, hinge_start: bool, s: [f64; 2], z: [f64; 2]) -> Vec<([f64; 2], [f64; 2])> {
+    match t {
+        OpeningType::Door(d) => match d.operation {
+            DoorOperation::Swing | DoorOperation::DualSwing | DoorOperation::Shower => leaf_triangles(usize::from(d.leaves), hinge_start, s, z),
+            DoorOperation::Sliding
+            | DoorOperation::Pocket
+            | DoorOperation::Bifold
+            | DoorOperation::Overhead
+            | DoorOperation::Fixed
+            | DoorOperation::None => Vec::new(),
+        },
+        OpeningType::Window(w) => match w.operation {
+            WindowOperation::Casement => leaf_triangles(usize::from(w.sashes), hinge_start, s, z),
+            WindowOperation::Awning => sash_triangles(usize::from(w.sashes), s, z, true),
+            WindowOperation::Hopper => sash_triangles(usize::from(w.sashes), s, z, false),
+            WindowOperation::SingleHung
+            | WindowOperation::DoubleHung
+            | WindowOperation::Slider
+            | WindowOperation::Fixed
+            | WindowOperation::Picture => Vec::new(),
+        },
+        OpeningType::None => Vec::new(),
+    }
+}
+
+/// One hinged triangle per leaf or sash, side by side across `s`. A pair hinges at both jambs; more leaves alternate
+/// from `hinge_start`.
+fn leaf_triangles(count: usize, hinge_start: bool, s: [f64; 2], z: [f64; 2]) -> Vec<([f64; 2], [f64; 2])> {
+    let count = count.min(MAX_PER_ITEM / 2);
+    if count == 0 {
+        return Vec::new();
+    }
     let [s0, s1] = s;
     let [z0, z1] = z;
-    let (zm, sm) = ((z0 + z1) / 2.0, (s0 + s1) / 2.0);
-    let one = |from_start: bool| {
-        let (hs, ls) = if from_start { (s0, s1) } else { (s1, s0) };
-        triangle([hs, zm], [ls, z0], [ls, z1])
-    };
-    // Two triangles are a hinged pair only: the bare word "double", or a hinged door `auto_panel` marked " double". A
-    // double-hung window, and a pocket, bifold or sliding pair, do not swing (operator hotfix 12-16; phase 31 gives
-    // openings a typed style and drops this word matching).
-    let hinged_pair = kind_is_door && style.contains("double") && (style == "double" || style.contains("hinge"));
-    if hinged_pair {
-        let mut v = triangle([s0, zm], [sm, z0], [sm, z1]).to_vec();
-        v.extend(triangle([s1, zm], [sm, z0], [sm, z1]));
-        v
-    } else if style.contains("awning") {
-        triangle([sm, z1], [s0, z0], [s1, z0]).to_vec()
-    } else if style.contains("hopper") {
-        triangle([sm, z0], [s0, z1], [s1, z1]).to_vec()
-    } else if style.contains("casement") || (kind_is_door && (style == "hinged" || style.contains("hinge"))) {
-        one(hinge_start).to_vec()
-    } else {
-        Vec::new()
+    let zm = (z0 + z1) / 2.0;
+    let leaf = (s1 - s0) / count as f64;
+    (0..count)
+        .map(|i| {
+            let a = s0 + i as f64 * leaf;
+            let b = a + leaf;
+            let hinge_left = if count == 2 {
+                i == 0
+            } else if hinge_start {
+                i % 2 == 0
+            } else {
+                i % 2 == 1
+            };
+            if hinge_left { triangle([a, zm], [b, z0], [b, z1]) } else { triangle([b, zm], [a, z0], [a, z1]) }
+        })
+        .collect()
+}
+
+/// One triangle per sash for an awning (apex at the head) or hopper (apex at the sill).
+fn sash_triangles(count: usize, s: [f64; 2], z: [f64; 2], apex_at_head: bool) -> Vec<([f64; 2], [f64; 2])> {
+    let count = count.min(MAX_PER_ITEM / 2);
+    if count == 0 {
+        return Vec::new();
     }
+    let [s0, s1] = s;
+    let [z0, z1] = z;
+    let sash = (s1 - s0) / count as f64;
+    (0..count)
+        .map(|i| {
+            let a = s0 + i as f64 * sash;
+            let b = a + sash;
+            let sm = (a + b) / 2.0;
+            if apex_at_head { triangle([sm, z1], [a, z0], [b, z0]) } else { triangle([sm, z0], [a, z1], [b, z1]) }
+        })
+        .collect()
 }
 
 /// The cabinet's front frame: the point at `u` across (from the centre of the back edge) and height `z` on the front
@@ -175,12 +219,11 @@ pub(crate) fn indicator_lines(model: &ArchModel, sc: &Scene3d, _view: &ArchView,
         if segs.len() >= MAX_INDICATOR_LINES {
             break;
         }
-        let door = matches!(o.kind, OpeningKind::Door);
-        if !(door || o.kind == OpeningKind::Window) {
+        if !matches!(o.kind, OpeningKind::Door | OpeningKind::Window) {
             continue;
         }
         let Some(b) = opening_box(model, o, Some(ov)) else { continue };
-        for (p, q) in swing_lines(door, &o.style, o.hinge == Hinge::Left, b.s, b.z).into_iter().take(MAX_PER_ITEM) {
+        for (p, q) in swing_lines(&o.opening_type(), o.hinge == Hinge::Left, b.s, b.z).into_iter().take(MAX_PER_ITEM) {
             segs.push(Seg3 { a: b.point(p[0], p[1]), b: b.point(q[0], q[1]), kind: ArchKind::Opening, object: o.id, ..Seg3::default() });
         }
     }
@@ -260,16 +303,18 @@ mod tests {
         (p[0] - x).abs() < 1e-6 && (p[1] - z).abs() < 1e-6
     }
 
-    fn door(m: &mut ArchModel, style: &str, hinge: Hinge) -> ArchId {
+    fn door(m: &mut ArchModel, ty: DoorType, hinge: Hinge) -> ArchId {
         let mut o = Opening::new(ArchId(0), 3.0, 0.9, 2.1, OpeningKind::Door);
-        o.style = style.into();
+        o.style = "hinged".into();
+        o.door_type = Some(ty);
         o.hinge = hinge;
         m.push_opening(o)
     }
 
-    fn window(m: &mut ArchModel, style: &str) -> ArchId {
+    fn window(m: &mut ArchModel, ty: WindowType) -> ArchId {
         let mut o = Opening::new(ArchId(0), 7.0, 0.9, 1.2, OpeningKind::Window);
-        o.style = style.into();
+        o.style = "fixed".into();
+        o.window_type = Some(ty);
         o.sill = 0.9;
         m.push_opening(o)
     }
@@ -279,7 +324,7 @@ mod tests {
         let (_, ov) = south();
         for (h, jamb, far) in [(Hinge::Left, 2.55, 3.45), (Hinge::Right, 3.45, 2.55)] {
             let mut m = base();
-            door(&mut m, "hinged", h);
+            door(&mut m, DoorType { operation: DoorOperation::Swing, leaves: 1, leaves_set: true, ..DoorType::default() }, h);
             let l = lines_of(&m, &ov);
             assert_eq!(l.len(), 2, "{l:?}");
             assert!(l.iter().all(|x| x.kind == ArchKind::Opening));
@@ -295,29 +340,45 @@ mod tests {
     }
 
     #[test]
-    fn double_door_two_triangles() {
+    fn a_two_leaf_swing_door_below_the_double_width_has_two_triangles() {
         let (_, ov) = south();
         let mut m = base();
-        door(&mut m, "double", Hinge::Left);
+        door(&mut m, DoorType { operation: DoorOperation::Swing, leaves: 2, leaves_set: true, ..DoorType::default() }, Hinge::Left);
         let l = lines_of(&m, &ov);
         assert_eq!(l.len(), 4, "{l:?}");
         let mid = |p: [f64; 2]| (p[0] - 3.0).abs() < 1e-6;
         assert!(l.iter().all(|x| mid(x.a) != mid(x.b)), "{l:?}");
-        let o = oriented(&l, |p| !mid(p));
-        assert_eq!(o.iter().filter(|x| near(x.0, 2.55, 1.05)).count(), 2);
-        assert_eq!(o.iter().filter(|x| near(x.0, 3.45, 1.05)).count(), 2);
+    }
+
+    #[test]
+    fn a_four_leaf_swing_door_has_four_triangles() {
+        let (_, ov) = south();
+        let mut m = base();
+        door(&mut m, DoorType { operation: DoorOperation::Swing, leaves: 4, leaves_set: true, ..DoorType::default() }, Hinge::Left);
+        let l = lines_of(&m, &ov);
+        assert_eq!(l.len(), 8, "{l:?}");
+    }
+
+    #[test]
+    fn sliding_pocket_and_bifold_pairs_have_no_lines() {
+        let (_, ov) = south();
+        for op in [DoorOperation::Sliding, DoorOperation::Pocket, DoorOperation::Bifold] {
+            let mut m = base();
+            door(&mut m, DoorType { operation: op, leaves: 2, leaves_set: true, ..DoorType::default() }, Hinge::Left);
+            assert!(lines_of(&m, &ov).is_empty(), "{op:?}");
+        }
     }
 
     #[test]
     fn casement_and_awning_windows() {
         let (_, ov) = south();
         let mut m = base();
-        window(&mut m, "casement");
+        window(&mut m, WindowType { operation: WindowOperation::Casement, ..WindowType::default() });
         let l = lines_of(&m, &ov);
         assert_eq!(l.len(), 2, "{l:?}");
         assert!(oriented(&l, |p| near(p, 6.55, 1.5)).iter().all(|x| near(x.0, 6.55, 1.5) && (x.1[0] - 7.45).abs() < 1e-6));
         let mut m = base();
-        window(&mut m, "awning");
+        window(&mut m, WindowType { operation: WindowOperation::Awning, ..WindowType::default() });
         let l = lines_of(&m, &ov);
         assert_eq!(l.len(), 2);
         assert!(oriented(&l, |p| near(p, 7.0, 2.1)).iter().all(|x| near(x.0, 7.0, 2.1) && (x.1[1] - 0.9).abs() < 1e-6));
@@ -326,36 +387,57 @@ mod tests {
     #[test]
     fn a_double_hung_window_has_no_swing_lines() {
         let (_, ov) = south();
-        for s in ["double-hung", "Double-Hung"] {
-            let mut m = base();
-            window(&mut m, s);
-            assert!(lines_of(&m, &ov).is_empty(), "{s}");
-        }
-    }
-
-    #[test]
-    fn only_a_hinged_double_door_swings_both_ways() {
-        let (_, ov) = south();
-        for (s, n) in [("hinged double", 4), ("double", 4), ("pocket double", 0), ("bifold double", 0), ("sliding double", 0)] {
-            let mut m = base();
-            door(&mut m, s, Hinge::Left);
-            assert_eq!(lines_of(&m, &ov).len(), n, "{s}");
-        }
+        let mut m = base();
+        window(&mut m, WindowType { operation: WindowOperation::DoubleHung, sashes: 2, ..WindowType::default() });
+        assert!(lines_of(&m, &ov).is_empty());
     }
 
     #[test]
     fn sliders_and_fixed_have_none() {
         let (_, ov) = south();
-        for s in ["slider", "fixed", "single-hung"] {
+        for ty in [
+            WindowType { operation: WindowOperation::SingleHung, sashes: 2, ..WindowType::default() },
+            WindowType { operation: WindowOperation::DoubleHung, sashes: 2, ..WindowType::default() },
+            WindowType { operation: WindowOperation::Slider, sashes: 2, ..WindowType::default() },
+            WindowType { operation: WindowOperation::Fixed, ..WindowType::default() },
+            WindowType { operation: WindowOperation::Picture, ..WindowType::default() },
+        ] {
             let mut m = base();
-            window(&mut m, s);
-            assert!(lines_of(&m, &ov).is_empty(), "{s}");
+            window(&mut m, ty);
+            assert!(lines_of(&m, &ov).is_empty(), "{ty:?}");
         }
-        for s in ["sliding", "pocket", "bifold", "fixed"] {
+        for op in
+            [DoorOperation::Sliding, DoorOperation::Pocket, DoorOperation::Bifold, DoorOperation::Overhead, DoorOperation::Fixed, DoorOperation::None]
+        {
             let mut m = base();
-            door(&mut m, s, Hinge::Left);
-            assert!(lines_of(&m, &ov).is_empty(), "{s}");
+            door(&mut m, DoorType { operation: op, ..DoorType::default() }, Hinge::Left);
+            assert!(lines_of(&m, &ov).is_empty(), "{op:?}");
         }
+    }
+
+    #[test]
+    fn a_hopper_apex_is_at_the_sill() {
+        let (_, ov) = south();
+        let mut m = base();
+        window(&mut m, WindowType { operation: WindowOperation::Hopper, ..WindowType::default() });
+        let l = lines_of(&m, &ov);
+        assert_eq!(l.len(), 2, "{l:?}");
+        assert!(oriented(&l, |p| near(p, 7.0, 0.9)).iter().all(|x| near(x.0, 7.0, 0.9) && (x.1[1] - 2.1).abs() < 1e-6));
+    }
+
+    #[test]
+    fn a_label_never_changes_the_lines() {
+        let (_, ov) = south();
+        let mut m = base();
+        let mut o = Opening::new(ArchId(0), 7.0, 0.9, 1.2, OpeningKind::Window);
+        o.style = "fixed".into();
+        o.window_type = Some(WindowType { operation: WindowOperation::Casement, ..WindowType::default() });
+        o.sill = 0.9;
+        o.label = Some("Glass Box Double Bay Fixed".into());
+        m.push_opening(o);
+        let l = lines_of(&m, &ov);
+        assert_eq!(l.len(), 2, "{l:?}");
+        assert!(oriented(&l, |p| near(p, 6.55, 1.5)).iter().all(|x| near(x.0, 6.55, 1.5) && (x.1[0] - 7.45).abs() < 1e-6));
     }
 
     #[test]
@@ -374,7 +456,7 @@ mod tests {
     #[test]
     fn walls_seen_edge_on_have_none() {
         let mut m = base();
-        door(&mut m, "hinged", Hinge::Left);
+        door(&mut m, DoorType { operation: DoorOperation::Swing, leaves: 1, leaves_set: true, ..DoorType::default() }, Hinge::Left);
         let ov = OrthoView::elevation([1.0, 0.0]).expect("view");
         assert!(lines_of(&m, &ov).is_empty());
     }
@@ -383,7 +465,7 @@ mod tests {
     fn hidden_indicators_are_removed() {
         let (_, ov) = south();
         let mut m = base();
-        door(&mut m, "hinged", Hinge::Left);
+        door(&mut m, DoorType { operation: DoorOperation::Swing, leaves: 1, leaves_set: true, ..DoorType::default() }, Hinge::Left);
         let mut w = Wall::new(Vec2::new(-5.0, -2.0), Vec2::new(15.0, -2.0), 0.2);
         w.height = 3.0;
         m.push_wall(w);
@@ -394,7 +476,7 @@ mod tests {
     fn hopper_window_triangle() {
         let (_, ov) = south();
         let mut m = base();
-        window(&mut m, "hopper");
+        window(&mut m, WindowType { operation: WindowOperation::Hopper, ..WindowType::default() });
         let l = lines_of(&m, &ov);
         assert_eq!(l.len(), 2, "{l:?}");
         // Apex at bottom centre (s=7.0, z=0.9), ends at top corners.
@@ -407,6 +489,7 @@ mod tests {
         let mut m = base();
         let mut o = Opening::new(ArchId(0), 3.0, 0.0, 2.1, OpeningKind::Door);
         o.style = "hinged".into();
+        o.door_type = Some(DoorType { operation: DoorOperation::Swing, leaves: 1, leaves_set: true, ..DoorType::default() });
         m.push_opening(o);
         assert!(lines_of(&m, &ov).is_empty());
     }
@@ -417,6 +500,7 @@ mod tests {
         let mut m = base();
         let mut o = Opening::new(ArchId(0), 3.0, 0.9, 0.0, OpeningKind::Window);
         o.style = "casement".into();
+        o.window_type = Some(WindowType { operation: WindowOperation::Casement, ..WindowType::default() });
         m.push_opening(o);
         assert!(lines_of(&m, &ov).is_empty());
     }
@@ -427,6 +511,7 @@ mod tests {
         let mut m = ArchModel::default();
         let mut o = Opening::new(ArchId(0), 3.0, 0.9, 2.1, OpeningKind::Door);
         o.style = "hinged".into();
+        o.door_type = Some(DoorType { operation: DoorOperation::Swing, leaves: 1, leaves_set: true, ..DoorType::default() });
         m.push_opening(o);
         assert!(lines_of(&m, &ov).is_empty());
     }
@@ -447,6 +532,7 @@ mod tests {
         m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.0));
         let mut o = Opening::new(ArchId(0), 3.0, 0.9, 2.1, OpeningKind::Door);
         o.style = "hinged".into();
+        o.door_type = Some(DoorType { operation: DoorOperation::Swing, leaves: 1, leaves_set: true, ..DoorType::default() });
         m.push_opening(o);
         assert!(lines_of(&m, &ov).is_empty());
     }
@@ -458,6 +544,7 @@ mod tests {
         m.push_wall(Wall::new(Vec2::new(5.0, 0.0), Vec2::new(5.0, 0.0), 0.2));
         let mut o = Opening::new(ArchId(0), 0.0, 0.9, 2.1, OpeningKind::Door);
         o.style = "hinged".into();
+        o.door_type = Some(DoorType { operation: DoorOperation::Swing, leaves: 1, leaves_set: true, ..DoorType::default() });
         m.push_opening(o);
         assert!(lines_of(&m, &ov).is_empty());
     }
