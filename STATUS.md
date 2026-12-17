@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-17 01:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 01:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 73 of 75 segments merged · 11 of 12 acceptance checks**
+**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 74 of 76 segments merged · 11 of 12 acceptance checks**
 
-18,455 workspace tests passing at the last merge · 2044 segments merged in all · 0 of 17 seats working
+18,456 workspace tests passing at the last merge · 2045 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -40,21 +40,22 @@ Updated 2026-12-17 01:30 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 11 / 12 | 85.1 h so far · expected done Dec 17 02:34–Dec 17 08:53 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 11 / 12 | 85.4 h so far · expected done Dec 17 02:46–Dec 17 08:45 UTC |
 
 ## Phase 30 segments
 
-73 merged, 2 merging, 1 replaced
+74 merged, 1 replaced, 1 merging, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-39af969df` | merge upstream upstream/main up to 39af969df (7 commits) | merging | claude-sonnet-c |
 | `p30-fix-window-icons-show-their-style` | Each window style's icon shows its style | merging | claude-sonnet-a |
+| `upstream-sync-35b469e5b` | merge upstream upstream/main up to 35b469e5b (11 commits) | gate | qwen4-ws5 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 17 01:41 | `upstream-sync-39af969df` | merged | 18,456 pass | claude-sonnet-c |
 | Dec 17 01:23 | `harden-p30-guide-32a-ceiling-fixtures` | refused | 18,458 pass, 2 fail | tturbo-mac |
 | Dec 17 00:52 | `harden-p30-ui-library-copy-edit` | merged | 18,455 pass | qwen4-ws5 |
 | Dec 17 00:20 | `harden-p30-hardware-items` | refused | 0 pass | tturbo-mac2 |
@@ -66,7 +67,6 @@ Updated 2026-12-17 01:30 UTC. This page and the card in the README are regenerat
 | Dec 17 00:20 | `p30-fix-bar-pull-fills-its-size` | merged | 18,446 pass | claude-sonnet-a |
 | Dec 17 00:00 | `harden-p29-desktop-start` | merged | 18,373 pass | tturbo-mac |
 | Dec 16 23:34 | `harden-p19-sun-2` | merged | 18,365 pass | qwen4-ws1 |
-| Dec 16 22:39 | `harden-p29-paint-texture-once` | refused | 18,381 pass | darwin-ws3 |
 
 ## Seats active in the last hour
 
@@ -87,5 +87,5 @@ Updated 2026-12-17 01:30 UTC. This page and the card in the README are regenerat
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
 | qwen4-ws1 | qwen4 | idle | 293 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1645 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1074 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1646 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1075 |
