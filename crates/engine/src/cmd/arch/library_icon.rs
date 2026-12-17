@@ -849,4 +849,18 @@ mod tests {
             assert!(r["png"].as_str().is_some_and(|p| !p.is_empty()));
         }
     }
+
+    /// A window icon served from the cache is the picture that was drawn for it, marks and all.
+    #[test]
+    fn a_window_icon_is_the_same_picture_from_the_cache() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let fresh = drawn(&mut s, "window:double-hung");
+        let first = run_library_icon(&mut s, &json!({"item": "window:double-hung", "cache": true})).unwrap();
+        let again = run_library_icon(&mut s, &json!({"item": "window:double-hung", "cache": true})).unwrap();
+        assert_eq!(first["cached"], false);
+        assert_eq!(again["cached"], true);
+        assert_eq!(again["drawn"], "mesh");
+        assert_eq!(again["png"], fresh["png"]);
+    }
 }

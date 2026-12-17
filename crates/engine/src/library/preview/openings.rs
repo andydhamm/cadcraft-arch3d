@@ -373,7 +373,7 @@ mod tests {
             let mut item = s.library.item(id).unwrap().clone();
             for size in sizes {
                 item.size = Some(size);
-                let preview = preview(&mut s.library, &item).expect("a preview of a hostile size");
+                let preview = preview(&mut s.library, &item).expect("a preview of a hostile size").expect("a hostile size still has a picture");
                 assert!(!preview.meshes.is_empty(), "{id} {size:?}: no meshes");
                 for mesh in &preview.meshes {
                     let bounds = mesh.bounds();
@@ -459,5 +459,99 @@ mod tests {
         let side = bounds.max[0] - bounds.min[0];
         assert!(side > 0.0, "soil has zero width");
         assert!(side < 10.0, "soil is unreasonably large: {} m", side);
+    }
+
+    /// Every style's marks stay on the glass of any legal size, and no mark is a zero-length stroke
+    /// or a bar that is not ordered.
+    #[test]
+    fn style_marks_are_finite_and_within_the_glass_for_every_style() {
+        let glass = [-3.0, 3.0, 0.5, 2.5];
+        let [left, right, bottom, top] = glass;
+        for style in WINDOW_STYLES {
+            let marks = style_marks(style, glass);
+            assert_eq!(!marks.is_empty(), !matches!(style, "picture" | "fixed"), "{style}");
+            for mark in &marks {
+                match *mark {
+                    Mark::Bar { u0, u1, z0, z1 } => {
+                        assert!(u0 >= left && u1 <= right && z0 >= bottom && z1 <= top, "{style}: the bar leaves the glass");
+                        assert!(u1 > u0 && z1 > z0, "{style}: the bar is not ordered");
+                    }
+                    Mark::Line { a, b } => {
+                        assert!(a[0] >= left && a[0] <= right && b[0] >= left && b[0] <= right, "{style}: the line leaves the glass sideways");
+                        assert!(a[1] >= bottom && a[1] <= top && b[1] >= bottom && b[1] <= top, "{style}: the line leaves the glass vertically");
+                        assert!(a != b, "{style}: a zero-length line");
+                    }
+                }
+            }
+        }
+    }
+
+    /// An arrow's head is a fixed size however long its shaft is, and every one of its three marks
+    /// stays finite.
+    #[test]
+    fn an_arrow_head_is_the_same_size_however_long_its_shaft() {
+        let head_lengths = |marks: [Mark; 3]| {
+            marks
+                .iter()
+                .skip(1)
+                .map(|m| match *m {
+                    Mark::Line { a, b } => ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt(),
+                    Mark::Bar { .. } => f64::NAN,
+                })
+                .collect::<Vec<f64>>()
+        };
+        let short = arrow([0.0, 0.0], [0.1, 0.0]);
+        let long = arrow([0.0, 0.0], [5.0, 0.0]);
+        for (a, b) in head_lengths(short).iter().zip(head_lengths(long)) {
+            assert!((a - b).abs() < 1e-12, "the head grows with the shaft: {a} against {b}");
+            assert!((a - MARK_HEAD * std::f64::consts::SQRT_2).abs() < 1e-9, "head stroke {a}");
+        }
+        let Mark::Line { a, b } = short[0] else { panic!("the first mark is the shaft") };
+        assert_eq!(a, [0.0, 0.0]);
+        assert_eq!(b, [0.1, 0.0]);
+        for mark in &long {
+            let Mark::Line { a: start, .. } = *mark else { panic!("an arrow mark is not a line") };
+            assert!(start.iter().all(|v| v.is_finite()));
+        }
+        for mark in &long[1..] {
+            let Mark::Line { a: start, .. } = *mark else { panic!("a head stroke is not a line") };
+            assert_eq!(start, [5.0, 0.0], "a head stroke does not start at the tip");
+        }
+    }
+
+    /// A stroke is six closed faces of finite vertices, spanning exactly the depth it is given.
+    #[test]
+    fn a_stroke_is_six_faces_spanning_its_depth() {
+        let mut mesh = Mesh::new("window-mark", ArchId(0));
+        push_stroke(&mut mesh, [0.0, 0.0], [1.0, 2.0], -0.011, 0.011);
+        assert_eq!(mesh.positions.len(), 24, "six quads of four corners");
+        assert_eq!(mesh.normals.len(), 24);
+        assert_eq!(mesh.uvs.len(), 24);
+        assert_eq!(mesh.indices.len(), 36, "six quads of two triangles");
+        assert!(mesh.positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
+        assert!(mesh.normals.iter().all(|n| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1.0).abs() < 1e-5));
+        let (min_y, max_y) = mesh.positions.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p[1] as f64), hi.max(p[1] as f64)));
+        assert!((min_y + 0.011).abs() < 1e-6, "the stroke starts at {min_y}");
+        assert!((max_y - 0.011).abs() < 1e-6, "the stroke ends at {max_y}");
+    }
+
+    /// Every built-in door and window previews as an opening of its own meshes inside the preview
+    /// wall, and the wall itself is never in the picture.
+    #[test]
+    fn every_builtin_opening_item_previews_inside_its_wall() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let items: Vec<ItemRecord> = s.library.items().iter().filter(|r| r.kind == ItemKind::Door || r.kind == ItemKind::Window).cloned().collect();
+        assert!(items.len() >= 10, "the library should have doors and windows");
+        for item in &items {
+            let p = preview(&mut s.library, item).expect("a preview").expect("a picture");
+            assert!(!p.meshes.is_empty(), "{}: no meshes", item.id);
+            assert!(p.meshes.iter().all(|m| !m.material.starts_with("wall")), "{}: the wall is in the picture", item.id);
+            for mesh in &p.meshes {
+                let bounds = mesh.bounds();
+                assert!(bounds.min[0] >= -WALL_LENGTH && bounds.max[0] <= WALL_LENGTH, "{}: {} leaves the wall", item.id, mesh.material);
+                assert!(bounds.max[2] <= WALL_HEIGHT + 1e-3, "{}: {} is above the wall", item.id, mesh.material);
+            }
+        }
     }
 }
