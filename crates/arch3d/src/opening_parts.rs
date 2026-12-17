@@ -7,7 +7,7 @@ use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{Opening, OpeningKind};
 use cadcraft_geom::Vec2;
 
-use crate::openings::{glass_plane, has_glass, leaf_parts};
+use crate::openings::{has_glass, leaf_parts};
 
 /// One glass pane of an opening, in model coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]

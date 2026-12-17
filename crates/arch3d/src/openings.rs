@@ -709,6 +709,11 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
     // Door hardware comes last, one closed mesh per box: every box has the same material, and the
     // boxes overlap, so merging them would break the probe's crossing parity.
     ordered.extend(crate::door_hardware::hardware_meshes(wall, o, base));
+
+    // Keep every consumer on the same finite component set. Full and incremental scene builds
+    // filter after construction, but direct mesh producers (views, probes and save catch-up) must
+    // not see a partial opening whose hostile or overflowing sash box was silently kept.
+    ordered.retain(|m| !m.positions.is_empty() && crate::mesh_is_finite(m));
     ordered
 }
 
