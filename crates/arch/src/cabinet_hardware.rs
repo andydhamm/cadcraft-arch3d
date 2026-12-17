@@ -363,4 +363,75 @@ mod tests {
             fills(id, "satin-nickel", None, listed);
         }
     }
+
+    #[test]
+    fn bar_pull_fills_size_at_height_boundary() {
+        // At h = 2 * inset (0.03), the post radius switches from h/2 to inset.
+        // The mesh must still fill the size exactly at this boundary.
+        let fills = |id: &str, size: Option<[f64; 3]>, want: [f64; 3]| {
+            let ext = mesh(id, "chrome", size).expect(id).extents();
+            for i in 0..3 {
+                assert!((ext[i] - want[i]).abs() < 1e-6, "{id} axis {i}: {} vs {}", ext[i], want[i]);
+            }
+        };
+        // Exactly at the boundary: h = 2 * 0.015 = 0.03.
+        fills("hardware:pull-bar-128", Some([0.2, 0.012, 0.03]), [0.2, 0.012, 0.03]);
+        // Just below the boundary: h/2 < inset, radius = h/2.
+        fills("hardware:pull-bar-96", Some([0.15, 0.012, 0.028]), [0.15, 0.012, 0.028]);
+        // Just above the boundary: h/2 > inset, radius = inset.
+        fills("hardware:pull-bar-160", Some([0.25, 0.012, 0.032]), [0.25, 0.012, 0.032]);
+    }
+
+    #[test]
+    fn bar_pull_fills_size_at_width_boundary() {
+        // At w = 2 * 0.015 = 0.03, the inset switches from w/2 to 0.015.
+        // Narrower than that, inset = w/2 and posts meet at the centre.
+        let fills = |id: &str, size: Option<[f64; 3]>, want: [f64; 3]| {
+            let ext = mesh(id, "chrome", size).expect(id).extents();
+            for i in 0..3 {
+                assert!((ext[i] - want[i]).abs() < 1e-6, "{id} axis {i}: {} vs {}", ext[i], want[i]);
+            }
+        };
+        // Exactly at the width boundary: w = 0.03.
+        fills("hardware:pull-bar-128", Some([0.03, 0.012, 0.035]), [0.03, 0.012, 0.035]);
+        // Narrower: inset = w/2, posts touch at the centre.
+        fills("hardware:pull-bar-96", Some([0.025, 0.012, 0.035]), [0.025, 0.012, 0.035]);
+        // Wider: inset = 0.015.
+        fills("hardware:pull-bar-160", Some([0.1, 0.012, 0.035]), [0.1, 0.012, 0.035]);
+    }
+
+    #[test]
+    fn bar_pull_rejects_out_of_range_sizes() {
+        let id = "hardware:pull-bar-128";
+        // Negative on any axis.
+        assert!(mesh(id, "chrome", Some([-0.1, 0.012, 0.012])).is_none());
+        assert!(mesh(id, "chrome", Some([0.1, -0.012, 0.012])).is_none());
+        assert!(mesh(id, "chrome", Some([0.1, 0.012, -0.012])).is_none());
+        // Larger than MAX_SIZE on any axis.
+        assert!(mesh(id, "chrome", Some([5.1, 0.012, 0.012])).is_none());
+        assert!(mesh(id, "chrome", Some([0.1, 5.1, 0.012])).is_none());
+        assert!(mesh(id, "chrome", Some([0.1, 0.012, 5.1])).is_none());
+        // Infinity on any axis.
+        assert!(mesh(id, "chrome", Some([f64::INFINITY, 0.012, 0.012])).is_none());
+        assert!(mesh(id, "chrome", Some([0.1, f64::INFINITY, 0.012])).is_none());
+        assert!(mesh(id, "chrome", Some([0.1, 0.012, f64::INFINITY])).is_none());
+        // Exactly MAX_SIZE is allowed.
+        assert!(mesh(id, "chrome", Some([5.0, 0.012, 0.012])).is_some());
+    }
+
+    #[test]
+    fn bar_pull_extremes_fill_their_size() {
+        let fills = |id: &str, size: [f64; 3]| {
+            let ext = mesh(id, "chrome", Some(size)).expect(id).extents();
+            for i in 0..3 {
+                assert!((ext[i] - size[i]).abs() < 1e-6, "{id} axis {i}: {} vs {}", ext[i], size[i]);
+            }
+        };
+        // Very large pull.
+        fills("hardware:pull-bar-160", [4.0, 0.1, 0.5]);
+        // Very small pull (but above the zero threshold).
+        fills("hardware:pull-bar-96", [0.05, 0.005, 0.01]);
+        // Deep pull: the bar box caps at 0.012, posts fill the rest.
+        fills("hardware:pull-bar-128", [0.2, 0.08, 0.04]);
+    }
 }
