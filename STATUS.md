@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-17 19:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 19:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 31 of 31: Doors, windows and cabinets know what they are — 25 of 34 segments merged · 3 of 15 acceptance checks**
+**Phase 31 of 31: Doors, windows and cabinets know what they are — 26 of 34 segments merged · 3 of 15 acceptance checks**
 
-19,056 workspace tests passing at the last merge · 2110 segments merged in all · 0 of 19 seats working
+19,098 workspace tests passing at the last merge · 2113 segments merged in all · 0 of 19 seats working · PAUSED
 
 ## Phases
 
@@ -41,22 +41,24 @@ Updated 2026-12-17 19:30 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 3 / 15 | 13.5 h so far · expected done Dec 17 23:06–Dec 18 11:51 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 3 / 15 | 13.8 h so far · expected done Dec 17 22:49–Dec 18 10:51 UTC |
 
 ## Phase 31 segments
 
-25 merged, 6 queued, 2 replaced, 1 working, 1 escalate, 1 merging
+26 merged, 6 queued, 2 replaced, 1 gate, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p31-window-sashes` | Window sashes: frames, meeting rails and stiles, mullions | working | qwen4-ws1 |
-| `p31-plan-tag-mark` | Plan tags show the mark, the number, or both | escalate |  |
-| `p31-cmd-type-params-defaults` | captured door and window defaults keep the type and label | merging | qwen4-ws1 |
+| `p31-window-sashes` | Window sashes: frames, meeting rails and stiles, mullions | gate | qwen4-ws1 |
+| `p31-library-types` | The library offers types; items carry their fields and marks | working | tturbo-mac |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 17 19:34 | `harden-p31-part-names-render3d` | merged | 19,098 pass | qwen4-ws5 |
+| Dec 17 19:34 | `harden-p31-marks` | merged | 19,098 pass | tturbo-mac2 |
+| Dec 17 19:34 | `p31-cmd-type-params-defaults` | merged | 19,098 pass | qwen4-ws1 |
 | Dec 17 19:08 | `upstream-sync-4a6cf5f52` | merged | 19,056 pass | qwen4-ws2 |
 | Dec 17 18:39 | `p31-cmd-type-params-impl` | merged | 19,004 pass | qwen4-ws1 |
 | Dec 17 17:52 | `harden-p30-library-copy-edit` | merged | 18,997 pass | tturbo-mac |
@@ -66,9 +68,6 @@ Updated 2026-12-17 19:30 UTC. This page and the card in the README are regenerat
 | Dec 17 16:33 | `p31-inspect-types` | merged | 18,972 pass | qwen4-ws1 |
 | Dec 17 16:33 | `p31-schedule-type` | merged | 18,972 pass | qwen4-ws5 |
 | Dec 17 16:01 | `p31-plan-symbols-from-type` | merged | 18,961 pass | qwen4-ws5 |
-| Dec 17 15:32 | `harden-p1-arch-handles` | merged | 18,955 pass | qwen4-ws1 |
-| Dec 17 15:32 | `p31-opening-edit-types` | merged | 18,955 pass | qwen4-ws1 |
-| Dec 17 15:03 | `harden-p31-ifc-operation` | merged | 18,944 pass | qwen4-ws5 |
 
 ## Seats active in the last hour
 
@@ -83,13 +82,13 @@ Updated 2026-12-17 19:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2065 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2066 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | agent | 373 |
-| qwen4-ws2 | qwen4 | agent | 15 |
-| qwen4-ws5 | qwen4 | gate | 115 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1673 |
-| tturbo-mac2 | tturbo-ultraheretic | idle | 1111 |
+| qwen4-ws1 | qwen4 | gate | 374 |
+| qwen4-ws2 | qwen4 | gate | 15 |
+| qwen4-ws5 | qwen4 | idle | 116 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1673 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1111 |
