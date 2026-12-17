@@ -1344,4 +1344,18 @@ mod tests {
         let mesh = scene.meshes.iter().find(|m| m.object == hit.object && m.material == "light-lens-lit");
         assert!(mesh.is_some(), "hit mesh is not light-lens-lit");
     }
+
+    /// A strip whose path reaches past f32's range builds no housing at all: every box coordinate
+    /// leaves the float range, so each prism is refused and the fixture draws nothing rather than a
+    /// mesh with a non-finite vertex.
+    #[test]
+    fn a_strip_path_past_the_float_range_builds_no_housing() {
+        let mut m = ArchModel::default();
+        let t = cadcraft_arch::light::find_type("LED strip").unwrap_or_else(|| cadcraft_arch::light::catalogue().remove(0));
+        let mut f = cadcraft_arch::light::fixture_from_type(ArchId(1), &t, Vec2::new(1.0e39, 1.0e39));
+        f.path = vec![Vec2::new(1.0e39, 1.0e39), Vec2::new(2.0e39, 1.0e39)];
+        f.height = Some(2.4);
+        m.lights.push(f);
+        assert!(fixture_meshes(&m).is_empty(), "no finite box, so no housing");
+    }
 }

@@ -63,6 +63,10 @@ fn strip_symbol(f: &LightFixture) -> Vec<Vec<Vec2>> {
     if f.facing == StripFacing::Out {
         const TICK_LEN: f64 = 0.02;
         const TICK_SPACING: f64 = 0.3;
+        /// Most ticks one segment draws. A path is drawn before it is validated, so a segment past
+        /// the legal 100 m would ask for millions of ticks (and `as usize` saturates past any
+        /// memory); a legal segment needs at most 334.
+        const MAX_TICKS: f64 = 4096.0;
         let mut segments: Vec<(Vec2, Vec2)> = f.path.windows(2).map(|w| (w[0], w[1])).collect();
         if f.closed && f.path.len() > 2 {
             segments.push((f.path[f.path.len() - 1], f.path[0]));
@@ -74,8 +78,11 @@ fn strip_symbol(f: &LightFixture) -> Vec<Vec<Vec2>> {
             if !seg_len.is_finite() || seg_len < 0.01 {
                 continue;
             }
-            let count = (seg_len / TICK_SPACING).ceil() as usize;
-            for k in 1..=count {
+            let count = (seg_len / TICK_SPACING).ceil();
+            if !(count.is_finite() && count <= MAX_TICKS) {
+                continue;
+            }
+            for k in 1..=count as usize {
                 let t = (k as f64) * TICK_SPACING / seg_len;
                 if t >= 1.0 {
                     break;
@@ -477,6 +484,23 @@ mod tests {
         assert!(near(s[0][1], 4.7, 3.3));
         assert!(near(s[0][2], 4.7, 2.7));
         assert!(near(s[0][3], 5.3, 2.7));
+    }
+
+    /// A path no legal command could have stored (a segment far past [`crate::light::MAX_STRIP_LENGTH`])
+    /// still draws its path and no ticks: the tick count of a very long segment is capped, so the
+    /// symbol is quick and finite rather than a loop bound past memory.
+    #[test]
+    fn strip_symbol_caps_its_ticks_on_a_segment_past_the_legal_length() {
+        let mut f = make(0, FixtureShape::Strip);
+        f.facing = StripFacing::Out;
+        f.path = vec![Vec2::new(0.0, 0.0), Vec2::new(1.0e6, 0.0)];
+        let symbol = plan_symbol(&f);
+        assert_eq!(symbol.len(), 1, "the path and nothing else");
+        assert_eq!(symbol[0], f.path);
+        assert!(all_finite(&symbol[0]));
+        // A legal segment on the same fixture still ticks.
+        f.path = vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)];
+        assert_eq!(plan_symbol(&f).len(), 4, "the path and three ticks");
     }
 
     /// A zero-length segment carries no tick, and a closed ring's ticks run on the emitting (right)

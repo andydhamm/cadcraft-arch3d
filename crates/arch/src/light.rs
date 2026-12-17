@@ -781,10 +781,12 @@ mod tests {
         assert!(strip_length(&huge) > MAX_STRIP_LENGTH, "{}", strip_length(&huge));
         assert!(strip_samples(&ArchModel::default(), &huge).is_empty());
         assert!(validate_fixture(&huge).unwrap_err().contains("length"));
-        // A coordinate past f64's usable range gives no finite length either.
-        let far = strip(&[(0.0, 0.0), (1e308, 1e308)], StripFacing::Down);
-        assert!(strip_length(&far).is_infinite(), "{}", strip_length(&far));
+        // Two coordinates at the top of the range overflow the distance to infinity, so the path
+        // carries no length at all, samples nothing and is still refused by its length.
+        let far = strip(&[(0.0, 0.0), (1.7e308, 1.7e308)], StripFacing::Down);
+        assert_eq!(strip_length(&far), 0.0, "{}", strip_length(&far));
         assert!(strip_samples(&ArchModel::default(), &far).is_empty());
+        assert!(validate_fixture(&far).unwrap_err().contains("length"));
         // A non-finite coordinate carries no length and is refused by name.
         let nan = strip(&[(0.0, 0.0), (f64::NAN, 1.0)], StripFacing::Down);
         assert_eq!(strip_length(&nan), 0.0);
@@ -1387,26 +1389,33 @@ mod tests {
         assert!(height.is_finite());
     }
 
-    /// A path past [`MAX_STRIP_LENGTH`] keeps the length it has and samples nothing; a coordinate
-    /// whose square leaves f64's range has no finite length at all; one finite and one past it give
-    /// the whole path no samples. Every case is refused by name and never yields a NaN.
+    /// A path past [`MAX_STRIP_LENGTH`] keeps the length it has and samples nothing; coordinates at
+    /// the top of f64's range give a length far past it (finite, the distance being taken by hypot)
+    /// or one that overflows to infinity, which carries no length at all. Every case is refused by
+    /// name and never yields a NaN.
     #[test]
     fn a_strip_past_the_cap_or_past_f64_range_keeps_its_length_and_samples_nothing() {
         let over = strip(&[(0.0, 0.0), (1.0e3, 0.0)], StripFacing::Down);
         assert!((strip_length(&over) - 1.0e3).abs() < 1e-9, "{}", strip_length(&over));
         assert!(strip_samples(&ArchModel::default(), &over).is_empty());
         assert!(validate_fixture(&over).unwrap_err().contains("length"));
-        // The squares of these overflow to infinity, so the length is not finite either.
-        for far in [strip(&[(0.0, 0.0), (1.0e300, 1.0e300)], StripFacing::Down), strip(&[(0.0, 0.0), (1.0e308, 1.0e308)], StripFacing::Down)] {
+        // Each is past the cap or past the top of the range: no samples, refused by name.
+        for far in [
+            strip(&[(0.0, 0.0), (1.0e300, 1.0e300)], StripFacing::Down),
+            strip(&[(0.0, 0.0), (1.0e308, 1.0e308)], StripFacing::Down),
+            strip(&[(0.0, 0.0), (1.7e308, 1.7e308)], StripFacing::Down),
+        ] {
             let len = strip_length(&far);
-            assert!(!len.is_finite() || len > MAX_STRIP_LENGTH, "{len}");
-            assert!(len.is_nan(), "a length is never a NaN: {len}");
+            // 0.0 is "no length at all" (the distance overflowed); any other length is past the cap.
+            assert!(len == 0.0 || len > MAX_STRIP_LENGTH, "{len}");
+            assert!(!len.is_nan(), "a length is never a NaN: {len}");
             assert!(strip_samples(&ArchModel::default(), &far).is_empty());
             assert!(validate_fixture(&far).unwrap_err().contains("finite") || validate_fixture(&far).unwrap_err().contains("length"));
         }
-        // One good segment does not rescue the path: `strip_length` of the whole is not finite.
+        // One good segment does not rescue the path: the whole is refused and samples nothing.
         let mixed = strip(&[(0.0, 0.0), (2.0, 0.0), (1.0e308, 1.0e308)], StripFacing::Down);
-        assert!(!strip_length(&mixed).is_finite(), "{}", strip_length(&mixed));
+        let mixed_len = strip_length(&mixed);
+        assert!(!mixed_len.is_finite() || mixed_len > MAX_STRIP_LENGTH, "{}", mixed_len);
         assert!(strip_samples(&ArchModel::default(), &mixed).is_empty());
         // A path exactly at the cap does sample, and its lumens total what the path carries.
         let at_cap = strip(&[(0.0, 0.0), (MAX_STRIP_LENGTH, 0.0)], StripFacing::Down);
@@ -1539,5 +1548,44 @@ mod tests {
         let mut given = inside.clone();
         given.height = Some(1.2);
         assert!(strip_samples(&model, &given).iter().all(|(p, _, _)| (p.z - 1.2).abs() < 1e-9));
+    }
+
+    /// A strip whose points are finite but whose distance overflows f64 carries no length at all:
+    /// its samples are empty, it is refused by its path length, and one overflowing segment takes
+    /// the whole path's length with it.
+    #[test]
+    fn a_strip_past_the_top_of_the_range_carries_no_length() {
+        let overflowing = strip(&[(0.0, 0.0), (1.7e308, 1.7e308)], StripFacing::Down);
+        assert_eq!(strip_length(&overflowing), 0.0);
+        assert!(strip_samples(&ArchModel::default(), &overflowing).is_empty());
+        let err = validate_fixture(&overflowing).unwrap_err();
+        assert!(err.contains("length"), "{err}");
+        // The good segment does not rescue the path: the overflowing one is the whole path's length.
+        let mixed = strip(&[(0.0, 0.0), (1.0, 0.0), (1.7e308, 1.7e308)], StripFacing::Down);
+        assert_eq!(strip_length(&mixed), 0.0);
+        assert!(strip_samples(&ArchModel::default(), &mixed).is_empty());
+        assert!(validate_fixture(&mixed).unwrap_err().contains("length"));
+    }
+
+    /// A strip's output at the caps of its range: 0 and the maximum lumens per metre are both
+    /// valid, the maximum gives lumens per metre × the whole length, and one past the cap is
+    /// refused by name.
+    #[test]
+    fn strip_output_at_and_past_the_lumens_per_metre_cap() {
+        let f = strip(&[(0.0, 0.0), (2.0, 0.0)], StripFacing::Down);
+        let maxed = LightFixture { lumens_per_metre: MAX_LUMENS_PER_METRE, ..f.clone() };
+        assert_eq!(validate_fixture(&maxed), Ok(()));
+        assert!((intensity_cd(&maxed) - MAX_LUMENS_PER_METRE / std::f64::consts::PI).abs() < 1e-9);
+        let samples = strip_samples(&ArchModel::default(), &maxed);
+        assert_eq!(samples.len(), 14, "2 m in 14 pieces");
+        let total: f64 = samples.iter().map(|s| s.2).sum();
+        assert!((total - MAX_LUMENS_PER_METRE * 2.0).abs() < 1e-6, "{total}");
+        // A strip that emits nothing is still a valid strip with finite samples.
+        let dark = LightFixture { lumens_per_metre: 0.0, ..f.clone() };
+        assert_eq!(validate_fixture(&dark), Ok(()));
+        assert!(strip_samples(&ArchModel::default(), &dark).iter().all(|(_, _, l)| *l == 0.0));
+        let over = LightFixture { lumens_per_metre: MAX_LUMENS_PER_METRE + 1.0, ..f };
+        let err = validate_fixture(&over).unwrap_err();
+        assert!(err.contains("lumensPerMetre") && err.contains("10000"), "{err}");
     }
 }
