@@ -888,6 +888,50 @@ mod tests {
         assert!((lights[3].intensity - base[3].intensity).abs() < 1e-9);
     }
 
+    /// A strip of 0 lm/m is a valid fixture that emits nothing: its samples carry 0 cd, its light
+    /// is still in the scene (one per light) and every illuminance is exactly 0, never a NaN.
+    #[test]
+    fn a_strip_of_zero_lumens_per_metre_lights_nothing() {
+        let m = strip_room(0.0, cadcraft_doc::arch::StripFacing::Down);
+        let lights = scene_lights(&m);
+        assert_eq!(lights.len(), 1);
+        assert_eq!(lights[0].kind, LightKind::Strip);
+        assert!(lights[0].strip.as_ref().is_some_and(|v| !v.is_empty()));
+        assert_eq!(direct_illuminance(&lights[0], Vec3::new(2.0, 2.0, 0.0), up()), 0.0);
+        let r = illuminance(&crate::build(&m), Vec3::new(2.0, 2.0, 0.0), up());
+        assert_eq!(r.lux, 0.0);
+        assert_eq!(r.per_light.len(), 1);
+        assert_eq!(r.per_light[0].1, 0.0);
+    }
+
+    /// A light set's brightness reaches a strip through its samples: half brightness halves every
+    /// sample's candela and the illuminance under it, and a brightness of 0 leaves every sample at
+    /// 0 cd, so the strip is in the scene and lights nothing.
+    #[test]
+    fn strip_sample_intensity_follows_brightness() {
+        let m = strip_room(500.0, cadcraft_doc::arch::StripFacing::Down);
+        let point = Vec3::new(2.0, 2.0, 0.0);
+        let base = scene_lights(&m);
+        let full = direct_illuminance(&base[0], point, up());
+        assert!(full > 0.0, "{full}");
+        let dim = BTreeMap::from([("lf0".to_string(), LightState { brightness: 0.5, ..Default::default() })]);
+        let half = scene_lights_with(&m, &dim);
+        assert!((half[0].intensity - base[0].intensity * 0.5).abs() < 1e-9);
+        let pieces = |l: &SceneLight| l.strip.iter().flat_map(|v| v.iter().copied()).collect::<Vec<StripSample>>();
+        let (a, b) = (pieces(&half[0]), pieces(&base[0]));
+        assert_eq!(a.len(), b.len(), "{a:?} vs {b:?}");
+        for (x, y) in a.iter().zip(&b) {
+            assert!((x.intensity - y.intensity * 0.5).abs() < 1e-12, "{x:?} vs {y:?}");
+        }
+        let e = direct_illuminance(&half[0], point, up());
+        assert!((e - full / 2.0).abs() < full * 1e-9, "{e} vs {}", full / 2.0);
+        let off = BTreeMap::from([("lf0".to_string(), LightState { brightness: 0.0, ..Default::default() })]);
+        let dark = scene_lights_with(&m, &off);
+        let dark0 = &dark[0];
+        assert!(dark0.strip.iter().flat_map(|v| v.iter()).all(|s| s.intensity == 0.0), "{dark0:?}");
+        assert_eq!(direct_illuminance(&dark0, point, up()), 0.0);
+    }
+
     fn up() -> Vec3 {
         Vec3::new(0.0, 0.0, 1.0)
     }
@@ -1481,5 +1525,36 @@ mod tests {
         // Just outside 30°: should be 0
         let just_outside = Vec3::new(31f64.to_radians().sin(), 0.0, -31f64.to_radians().cos());
         assert_eq!(light.intensity_toward(just_outside), 0.0, "just outside should be 0");
+    }
+
+    /// A strip's samples are Lambertian pieces: a surface lying exactly on one has no distance to
+    /// divide by and gets nothing, a zero-intensity piece contributes nothing, and a normal that is
+    /// not finite or not unit-oriented gives nothing at all. The total is always finite.
+    #[test]
+    fn strip_illuminance_of_a_degenerate_sample_is_finite() {
+        let at = Vec3::new(1.0, 2.0, 2.4);
+        let samples = vec![
+            StripSample { position: at, normal: Vec3::new(0.0, 0.0, -1.0), intensity: 500.0 / std::f64::consts::PI },
+            StripSample { position: Vec3::new(3.0, 2.0, 2.4), normal: Vec3::new(0.0, 0.0, -1.0), intensity: 0.0 },
+        ];
+        let light = SceneLight {
+            kind: LightKind::Strip,
+            position: at,
+            direction: Vec3::new(0.0, 0.0, -1.0),
+            color: [1.0; 3],
+            strip: Some(std::sync::Arc::new(samples)),
+            ..Default::default()
+        };
+        // On the sample itself: nothing, never a division by zero.
+        assert_eq!(direct_illuminance(&light, at, up()), 0.0);
+        // A surface with no orientation, or one whose normal is not finite, takes no light.
+        assert_eq!(direct_illuminance(&light, Vec3::new(1.0, 2.0, 0.0), Vec3::ZERO), 0.0);
+        assert_eq!(direct_illuminance(&light, Vec3::new(1.0, 2.0, 0.0), Vec3::new(f64::NAN, 0.0, 1.0)), 0.0);
+        assert_eq!(direct_illuminance(&light, Vec3::new(f64::INFINITY, 0.0, 0.0), up()), 0.0);
+        // Under it the light is positive and finite, and never more than its pieces can give.
+        let e = direct_illuminance(&light, Vec3::new(1.0, 2.0, 0.0), up());
+        assert!(e.is_finite() && e > 0.0, "{e}");
+        // Above the emitting face (the samples point down) there is nothing.
+        assert_eq!(direct_illuminance(&light, Vec3::new(1.0, 2.0, 3.0), up()), 0.0);
     }
 }

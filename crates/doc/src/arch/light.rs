@@ -335,6 +335,28 @@ mod tests {
         assert_eq!(serde_json::to_string(&f).map(|s| s.contains("height")).ok(), Some(false));
     }
 
+    /// A strip at the caps of every limit (the largest legal path, the largest lumens per metre,
+    /// closed, facing out, on a tray) survives JSON unchanged, so an older reader's defaults are the
+    /// only thing an old drawing relies on.
+    #[test]
+    fn a_strip_at_every_cap_round_trips_through_json() {
+        let path: Vec<Vec2> = (0..MAX_STRIP_POINTS).map(|k| Vec2::new(k as f64 * 0.02, 0.0)).collect();
+        let strip = LightFixture {
+            kind: LightKind::Strip,
+            shape: FixtureShape::Strip,
+            path,
+            closed: true,
+            lumens_per_metre: MAX_LUMENS_PER_METRE,
+            facing: StripFacing::Out,
+            height: Some(2.4),
+            tray: Some(ArchId(7)),
+            ..LightFixture::new(ArchId(3), "LED strip", Vec2::new(0.0, 0.0))
+        };
+        let text = serde_json::to_string(&strip).unwrap_or_default();
+        let back: Result<LightFixture, _> = serde_json::from_str(&text);
+        assert_eq!(back.ok(), Some(strip));
+    }
+
     #[test]
     fn light_brightness_defaults_to_one() {
         let json = r#"{"id":0,"fixture":"Pendant","shape":"pendant","kind":"point","mount":"ceiling","position":{"x":1.0,"y":2.0},"lumens":1100.0,"kelvin":2700.0}"#;

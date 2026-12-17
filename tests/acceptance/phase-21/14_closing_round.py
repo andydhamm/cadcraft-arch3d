@@ -92,7 +92,7 @@ RING = cmd('wall', {"points": [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]], "thick
 WINDOW = cmd('window', {"wall": "w0", "offset": 6.0, "width": 1.2, "height": 1.2, "sill": 1.0})     # x = 6 on y = 0
 DOOR = cmd('door', {"wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1})                      # x = 3 on y = 0
 ELEVATIONS = (0.0, 1.5, -1.2)
-GLASS = {e: [6.0, -0.05, e + 1.6] for e in ELEVATIONS}
+GLASS = {e: [5.73, -0.05, e + 1.6] for e in ELEVATIONS}
 # Within 0.15 m of the window's rough opening (x 5.34..6.66, z E + 1.0..E + 2.32) or the door's (x 2.49..3.51, to E + 2.22).
 near_openings = lambda e: (lambda x, z: (5.25 <= x <= 6.75 and e + 0.85 <= z <= e + 2.35) or (2.4 <= x <= 3.6 and z <= e + 2.35))
 wall_z, glass_at = {}, {}

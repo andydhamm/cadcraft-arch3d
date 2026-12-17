@@ -810,7 +810,7 @@ fn run_trash(s: &mut Session, p: &Value) -> Result<Value> {
 mod tests {
     use crate::library::testing::session;
     use crate::temp_dir::TempDir;
-    use cadcraft_doc::arch::{MAX_LUMENS, MAX_SPOT_ANGLE, MIN_KELVIN};
+    use cadcraft_doc::arch::{MAX_KELVIN, MAX_LUMENS, MAX_SPOT_ANGLE, MIN_KELVIN};
     use serde_json::{Value, json};
 
     /// A record as JSON, whatever the settings types look like.
@@ -1465,5 +1465,158 @@ mod tests {
         let r = s.execute("library.edit", &json!({"item": again, "device": {"gangs": 3}})).unwrap();
         assert_eq!(r["device"]["gangs"], json!(3), "{r}");
         assert_eq!(copy_json(&s, &again)["device"]["gangs"], json!(3), "{r}");
+    }
+
+    /// `kind` is one of two keywords, not free text: every shape a request can carry is refused
+    /// unless it is one of those names, whatever case or spacing it uses, and the copy keeps the
+    /// light it had.
+    #[test]
+    fn library_edit_light_kind_takes_only_the_two_keywords() {
+        let dir = TempDir::new("library-edit-light-kind-shapes");
+        let mut s = session(&dir);
+        let copy = copy_of(&mut s, "lightfixture:Recessed pot light");
+        let before = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(before["kind"], json!("spot"), "{before}");
+        for kind in
+            [json!("laser"), json!("Point"), json!("SPOT"), json!(""), json!("  "), json!("spot light"), json!(5), json!(true), json!([]), json!({})]
+        {
+            let patch = json!({"kind": kind});
+            let e = s.execute("library.edit", &json!({"item": copy, "light": patch.clone()})).unwrap_err().to_string();
+            assert!(e.contains("kind"), "{patch}: {e}");
+            assert_eq!(copy_json(&s, &copy)["light"], before, "{patch}");
+        }
+        // The two keywords are still admitted, unchanged by any of the refusals above.
+        for kind in ["spot", "point"] {
+            s.execute("library.edit", &json!({"item": copy, "light": {"kind": kind}})).unwrap();
+            assert_eq!(copy_json(&s, &copy)["light"]["kind"], json!(kind), "{kind}");
+        }
+    }
+
+    /// The ranges are the lightfixture command's own, and their edges are admitted: the last value
+    /// inside each is written, the next one out is refused and changes nothing.
+    #[test]
+    fn library_edit_light_admits_the_bounds_and_refuses_past_them() {
+        let dir = TempDir::new("library-edit-light-bounds");
+        let mut s = session(&dir);
+        let copy = copy_of(&mut s, "lightfixture:Recessed pot light");
+        let r = s
+            .execute(
+                "library.edit",
+                &json!({"item": copy, "light": {"lumens": MAX_LUMENS, "kelvin": MIN_KELVIN, "cone": MAX_SPOT_ANGLE, "falloff": MAX_SPOT_ANGLE}}),
+            )
+            .unwrap();
+        let light = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(
+            (light["lumens"].as_f64(), light["kelvin"].as_f64(), light["cone"].as_f64(), light["falloff"].as_f64()),
+            (Some(MAX_LUMENS), Some(MIN_KELVIN), Some(MAX_SPOT_ANGLE), Some(MAX_SPOT_ANGLE)),
+            "{light}"
+        );
+        assert_eq!(r["light"], light, "{r}");
+        for patch in [
+            json!({"lumens": MAX_LUMENS + 1.0}),
+            json!({"kelvin": MAX_KELVIN + 1.0}),
+            json!({"lumens": -1.0}),
+            json!({"kelvin": MIN_KELVIN - 1.0}),
+            json!({"cone": MAX_SPOT_ANGLE + 1.0}),
+            json!({"falloff": MAX_SPOT_ANGLE + 1.0}),
+        ] {
+            let before = copy_json(&s, &copy)["light"].clone();
+            assert!(s.execute("library.edit", &json!({"item": copy, "light": patch.clone()})).is_err(), "{patch}");
+            assert_eq!(copy_json(&s, &copy)["light"], before, "{patch}");
+        }
+    }
+
+    /// The falloff rule is judged against the cone already stored in the copy, not against a cone the
+    /// request happens to name: widening the cone re-raises the bar, and a narrower one still admits
+    /// the falloff that is above it.
+    #[test]
+    fn library_edit_light_the_falloff_rule_follows_the_cone_already_stored() {
+        let dir = TempDir::new("library-edit-light-falloff-follows-cone");
+        let mut s = session(&dir);
+        let copy = copy_of(&mut s, "lightfixture:Recessed pot light");
+        s.execute("library.edit", &json!({"item": copy, "light": {"cone": 120.0, "falloff": 120.0}})).unwrap();
+        let before = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(before["cone"].as_f64(), Some(120.0), "{before}");
+        // A falloff below the stored cone is refused even though the request names no cone.
+        let e = s.execute("library.edit", &json!({"item": copy, "light": {"falloff": 119.0}})).unwrap_err().to_string();
+        assert!(e.contains("falloff"), "{e}");
+        assert_eq!(copy_json(&s, &copy)["light"], before);
+        let r = s.execute("library.edit", &json!({"item": copy, "light": {"falloff": 130.0}})).unwrap();
+        let light = copy_json(&s, &copy)["light"].clone();
+        assert_eq!((light["cone"].as_f64(), light["falloff"].as_f64()), (Some(120.0), Some(130.0)), "{light}");
+        assert_eq!(r["light"]["falloff"].as_f64(), Some(130.0), "{r}");
+        // A narrower cone under that falloff is admitted: falloff must not be *below* the cone.
+        s.execute("library.edit", &json!({"item": copy, "light": {"cone": 45.0}})).unwrap();
+        let light = copy_json(&s, &copy)["light"].clone();
+        assert_eq!((light["cone"].as_f64(), light["falloff"].as_f64()), (Some(45.0), Some(130.0)), "{light}");
+    }
+
+    /// A patch is judged as one object: an admitted key beside a refused one writes neither, at any
+    /// position in the patch, and the copy keeps the light it had.
+    #[test]
+    fn library_edit_light_a_refusal_never_leaves_a_half_written_light() {
+        let dir = TempDir::new("library-edit-light-atomic-patch");
+        let mut s = session(&dir);
+        let copy = copy_of(&mut s, "lightfixture:Recessed pot light");
+        let before = copy_json(&s, &copy)["light"].clone();
+        let patches = [
+            json!({"lumens": 1500.0, "kind": "laser"}),
+            json!({"kind": "laser", "lumens": 1500.0}),
+            json!({"kind": "spot", "lumens": -1.0}),
+            json!({"lumens": MAX_LUMENS + 1.0, "cone": 90.0}),
+            json!({"cone": 0.0, "lumens": 1500.0}),
+        ];
+        for patch in patches {
+            assert!(s.execute("library.edit", &json!({"item": copy, "light": patch.clone()})).is_err(), "{patch}");
+            assert_eq!(copy_json(&s, &copy)["light"], before, "{patch}");
+        }
+        // The same patch without the refused key is admitted whole.
+        let r = s.execute("library.edit", &json!({"item": copy, "light": {"lumens": 1500.0}})).unwrap();
+        assert_eq!(r["light"]["lumens"].as_f64(), Some(1500.0), "{r}");
+    }
+
+    /// `ies` is a file name or nothing: a non-string, an empty one and a blank one are refused, and
+    /// the copy keeps the light it had.
+    #[test]
+    fn library_edit_light_refuses_an_ies_setting_that_is_not_a_file_name() {
+        let dir = TempDir::new("library-edit-light-ies");
+        let mut s = session(&dir);
+        let copy = copy_of(&mut s, "lightfixture:Recessed pot light");
+        let before = copy_json(&s, &copy)["light"].clone();
+        for ies in [json!(5), json!(true), json!([]), json!(["IES"]), json!(""), json!("   ")] {
+            let e = s.execute("library.edit", &json!({"item": copy, "light": {"ies": ies.clone()}})).unwrap_err().to_string();
+            assert!(e.contains("ies"), "{ies}: {e}");
+            assert_eq!(copy_json(&s, &copy)["light"], before, "{ies}");
+        }
+        // A name is admitted and travels with the rest of the light.
+        s.execute("library.edit", &json!({"item": copy, "light": {"lumens": 1500.0}})).unwrap();
+        let light = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(light["lumens"].as_f64(), Some(1500.0), "{light}");
+    }
+
+    /// A light edit writes the copy alone: the item it was copied from is untouched, and what the
+    /// reply reports is what the file holds after a reload.
+    #[test]
+    fn library_edit_light_writes_the_copy_alone_and_reports_what_it_held() {
+        let dir = TempDir::new("library-edit-light-copy-alone");
+        let mut s = session(&dir);
+        let source = record_json(&s, "lightfixture:Recessed pot light");
+        let copy = copy_of(&mut s, "lightfixture:Recessed pot light");
+        let r = s
+            .execute(
+                "library.edit",
+                &json!({"item": copy, "light": {"kind": "spot", "lumens": 1600.0, "kelvin": 3500.0, "cone": 40.0, "falloff": 55.0}}),
+            )
+            .unwrap();
+        let light = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(r["light"], light, "{r}");
+        assert_eq!(
+            (light["kind"].as_str(), light["lumens"].as_f64(), light["kelvin"].as_f64(), light["cone"].as_f64(), light["falloff"].as_f64()),
+            (Some("spot"), Some(1600.0), Some(3500.0), Some(40.0), Some(55.0)),
+            "{light}"
+        );
+        let again = session(&dir);
+        assert_eq!(copy_json(&again, &copy)["light"], light, "the file on disk is the reply");
+        assert_eq!(record_json(&again, "lightfixture:Recessed pot light"), source, "the source is untouched");
     }
 }

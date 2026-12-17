@@ -21,7 +21,7 @@ def pick(camera, **k):
 
 
 rows = run_ok(SET + [cmd('arch.inspect', {"rooms": True, "openings": True}),
-                     pick(SOUTH), pick(SOUTH, cutaway=True), pick(INSIDE, cutaway=True),
+                     pick(SOUTH, pixel=[93, 75]), pick(SOUTH, cutaway=True), pick(INSIDE, cutaway=True),
                      pick(ABOVE), pick(ABOVE, clip=CLIP), pick(CLOSE), pick(CLOSE, nearClip=1.0),
                      cmd('camera', {"save": "south", "kind": "full", "eye": [3.0, -8], "eyeHeight": 1.5,
                                     "target": [3.0, 0, 1.5], "fov": 40}),
