@@ -87,7 +87,7 @@ pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (V
         }
         return (boxes, vec![pane]);
     }
-    let op = o.window_type().operation;
+    let op = o.window_type().map(|w| w.operation).unwrap_or(WindowOperation::Fixed);
     let mut boxes = Vec::new();
     let mut panes = Vec::new();
 
