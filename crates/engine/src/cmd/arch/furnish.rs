@@ -829,6 +829,34 @@ mod tests {
         Session::new()
     }
 
+    /// A session with a temporary user library folder. The returned directory must be kept alive by
+    /// the caller.
+    /// A session with a temporary user library folder. The returned directory must be kept alive by
+    /// the caller; the library's own test session sets the user folder up the way the app does.
+    fn user_library_session(name: &str) -> (crate::temp_dir::TempDir, Session) {
+        let dir = crate::temp_dir::TempDir::new(name);
+        let s = crate::library::testing::session(&dir);
+        (dir, s)
+    }
+
+    /// The rows of `arch.inspect {cabinets: true}`.
+    fn cabinet_rows(s: &mut Session) -> Vec<Value> {
+        run(s, "arch.inspect", json!({ "cabinets": true }))["cabinets"].as_array().cloned().unwrap_or_default()
+    }
+
+    /// The rows of `arch.inspect {fixtures: true}`.
+    fn fixture_rows(s: &mut Session) -> Vec<Value> {
+        run(s, "arch.inspect", json!({ "fixtures": true }))["fixtures"].as_array().cloned().unwrap_or_default()
+    }
+
+    /// Copy a library item into the session's user catalog and return the copy's id.
+    fn copied_item_id(s: &mut Session, source: &str, name: &str) -> String {
+        let r = run(s, "library.copy", json!({ "item": source, "name": name }));
+        let id = r["item"].as_str().unwrap_or_default().to_string();
+        assert!(!id.is_empty(), "library.copy failed: {r}");
+        id
+    }
+
     fn run(s: &mut Session, cmd: &str, p: Value) -> Value {
         s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd} {p}: {e}"))
     }
@@ -1733,9 +1761,7 @@ mod tests {
 
     #[test]
     fn placing_a_resized_fixture_copy_uses_its_size() {
-        use crate::temp_dir::TempDir;
-        let dir = TempDir::new("p30-copy-size");
-        let mut s = crate::library::testing::session(&dir);
+        let (_dir, mut s) = user_library_session("p30-copy-size");
         run(&mut s, "wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]] }));
         run(&mut s, "roomdetect", json!({}));
 
@@ -1770,6 +1796,210 @@ mod tests {
         assert_eq!(fx.len(), 2);
         let f = &fx[1];
         near(f["height"].as_f64().unwrap_or(0.0), 1.5, "stock height");
+    }
+
+    #[test]
+    fn placing_a_resized_cabinet_copy_uses_its_size() {
+        let (_dir, mut s) = user_library_session("resized-cabinet-copy");
+        let copy = copied_item_id(&mut s, "cabinet:base", "My Base Cabinet");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.65, 0.92] }));
+
+        let r = run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0] }));
+        assert_eq!(r["via"], "cabinet", "{r}");
+
+        let v = run(&mut s, "arch.inspect", json!({ "cabinets": true }));
+        let cabinets = v["cabinets"].as_array().cloned().unwrap_or_default();
+        assert_eq!(cabinets.len(), 1, "{v}");
+        let c = &cabinets[0];
+        near(c["width"].as_f64().unwrap_or(0.0), 0.8, "cabinet copy width");
+        near(c["depth"].as_f64().unwrap_or(0.0), 0.65, "cabinet copy depth");
+        near(c["height"].as_f64().unwrap_or(0.0), 0.92, "cabinet copy height");
+    }
+
+    #[test]
+    fn an_explicit_size_wins_over_a_resized_casework_copy() {
+        let (_dir, mut s) = user_library_session("explicit-casework-copy-size");
+        let copy = copied_item_id(&mut s, "fixture:water-heater", "Explicit Heater");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.6, 0.6, 1.8] }));
+
+        let r = run(&mut s, PLACE, json!({ "item": copy, "at": [3.0, 3.0], "size": [0.55, 0.55, 1.35] }));
+        assert_eq!(r["via"], "fixture", "{r}");
+
+        let v = run(&mut s, "arch.inspect", json!({ "fixtures": true }));
+        let fixtures = v["fixtures"].as_array().cloned().unwrap_or_default();
+        assert_eq!(fixtures.len(), 1, "{v}");
+        let f = &fixtures[0];
+        near(f["width"].as_f64().unwrap_or(0.0), 0.55, "explicit width");
+        near(f["depth"].as_f64().unwrap_or(0.0), 0.55, "explicit depth");
+        near(f["height"].as_f64().unwrap_or(0.0), 1.35, "explicit height");
+    }
+
+    #[test]
+    fn placing_a_resized_casework_copy_is_one_undo_step() {
+        let (_dir, mut s) = user_library_session("resized-casework-copy-undo");
+        let copy = copied_item_id(&mut s, "fixture:water-heater", "Undo Heater");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.6, 0.6, 1.8] }));
+        let before = s.state().map(|st| st.undo.len()).unwrap_or_default();
+
+        let r = run(&mut s, PLACE, json!({ "item": copy, "at": [3.0, 3.0] }));
+        assert_eq!(r["via"], "fixture", "{r}");
+        assert_eq!(s.state().map(|st| st.undo.len()).unwrap_or_default(), before + 1, "placement adds one undo step");
+
+        assert!(s.undo().is_ok());
+        let v = run(&mut s, "arch.inspect", json!({ "fixtures": true }));
+        let fixtures = v["fixtures"].as_array().cloned().unwrap_or_default();
+        assert!(fixtures.is_empty(), "{v}");
+    }
+
+    /// A cabinet copy places with its edited size, and one undo step takes it back.
+    #[test]
+    fn a_cabinet_copy_places_with_its_edited_size_and_undoes_in_one_step() {
+        let (_dir, mut s) = user_library_session("cabinet-copy-size-undo");
+        let copy = copied_item_id(&mut s, "cabinet:base", "Undo Base");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.65, 0.92] }));
+        let before = s.state().map(|st| st.undo.len()).unwrap_or_default();
+
+        let r = run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0] }));
+        assert_eq!(r["via"], "cabinet", "{r}");
+        assert_eq!(s.state().map(|st| st.undo.len()).unwrap_or_default(), before + 1, "placement adds one undo step");
+        let rows = cabinet_rows(&mut s);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        near(rows[0]["width"].as_f64().unwrap_or(0.0), 0.8, "width");
+        near(rows[0]["depth"].as_f64().unwrap_or(0.0), 0.65, "depth");
+        near(rows[0]["height"].as_f64().unwrap_or(0.0), 0.92, "height");
+
+        assert!(s.undo().is_ok());
+        assert!(cabinet_rows(&mut s).is_empty());
+    }
+
+    /// A copy whose size was never edited places exactly at its source's size.
+    #[test]
+    fn a_cabinet_copy_with_no_size_edit_places_at_the_stock_size() {
+        let (_dir, mut s) = user_library_session("cabinet-copy-size-untouched");
+        let copy = copied_item_id(&mut s, "cabinet:base", "Untouched Base");
+
+        run(&mut s, PLACE, json!({ "item": "cabinet:base", "at": [1.0, 3.0] }));
+        let stock = cabinet_rows(&mut s);
+        assert_eq!(stock.len(), 1, "{stock:?}");
+        assert!(stock[0]["width"].as_f64().unwrap_or(0.0) > 0.0, "{stock:?}");
+
+        run(&mut s, PLACE, json!({ "item": copy, "at": [4.0, 3.0] }));
+        let rows = cabinet_rows(&mut s);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        for key in ["width", "depth", "height"] {
+            assert_eq!(rows[0][key], rows[1][key], "{key}: the copy places at the stock size");
+        }
+    }
+
+    /// A refused size leaves the copy untouched, so it can still be placed at its edited size.
+    #[test]
+    fn a_refused_size_on_a_copy_leaves_it_placeable_at_its_edited_size() {
+        let (_dir, mut s) = user_library_session("cabinet-copy-size-refused");
+        let copy = copied_item_id(&mut s, "cabinet:base", "Refused Base");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.65, 0.92] }));
+        let before = model(&s);
+
+        let e = refused(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0], "size": [0.0, 0.65, 0.92] }));
+        assert!(e.contains("`size` must be"), "{e}");
+        assert_eq!(model(&s), before, "the refusal changed the model");
+
+        let r = run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0] }));
+        assert_eq!(r["via"], "cabinet", "{r}");
+        let rows = cabinet_rows(&mut s);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        near(rows[0]["width"].as_f64().unwrap_or(0.0), 0.8, "width");
+    }
+
+    /// A small edited size on a fixture copy is placed as given (the range's lower edge is admitted).
+    #[test]
+    fn a_fixture_copy_places_at_a_small_edited_size() {
+        let (_dir, mut s) = user_library_session("fixture-copy-size-small");
+        let copy = copied_item_id(&mut s, "fixture:water-heater", "Small Heater");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.25, 0.25, 0.5] }));
+
+        let r = run(&mut s, PLACE, json!({ "item": copy, "at": [3.0, 3.0] }));
+        assert_eq!(r["via"], "fixture", "{r}");
+        let rows = fixture_rows(&mut s);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["kind"], "water-heater", "{rows:?}");
+        near(rows[0]["width"].as_f64().unwrap_or(0.0), 0.25, "width");
+        near(rows[0]["depth"].as_f64().unwrap_or(0.0), 0.25, "depth");
+        near(rows[0]["height"].as_f64().unwrap_or(0.0), 0.5, "height");
+    }
+
+    /// Every placement of a cabinet copy uses its edited size, and two undoes take both back.
+    #[test]
+    fn a_cabinet_copy_keeps_its_size_for_every_placement() {
+        let (_dir, mut s) = user_library_session("cabinet-copy-size-all-placements");
+        let copy = copied_item_id(&mut s, "cabinet:base", "Repeat Base");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.65, 0.92] }));
+        let before = s.state().map(|st| st.undo.len()).unwrap_or_default();
+
+        run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0] }));
+        run(&mut s, PLACE, json!({ "item": copy, "at": [3.0, 3.0] }));
+        assert_eq!(s.state().map(|st| st.undo.len()).unwrap_or_default(), before + 2, "each placement is one undo step");
+
+        let rows = cabinet_rows(&mut s);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        for row in &rows {
+            near(row["width"].as_f64().unwrap_or(0.0), 0.8, "width");
+            near(row["depth"].as_f64().unwrap_or(0.0), 0.65, "depth");
+            near(row["height"].as_f64().unwrap_or(0.0), 0.92, "height");
+        }
+        assert!(s.undo().is_ok() && s.undo().is_ok());
+        assert!(cabinet_rows(&mut s).is_empty());
+    }
+
+    /// A refused level leaves a copy with no cabinet, so it can still be placed where the level exists.
+    #[test]
+    fn a_copy_at_an_unknown_level_is_refused_and_places_afterwards() {
+        let (_dir, mut s) = user_library_session("cabinet-copy-size-unknown-level");
+        let copy = copied_item_id(&mut s, "cabinet:base", "Level Base");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.65, 0.92] }));
+
+        let e = refused(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0], "level": "Level 9" }));
+        assert!(e.contains("unknown level"), "{e}");
+        assert!(cabinet_rows(&mut s).is_empty());
+
+        let r = run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0] }));
+        assert_eq!(r["via"], "cabinet", "{r}");
+        let rows = cabinet_rows(&mut s);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        near(rows[0]["width"].as_f64().unwrap_or(0.0), 0.8, "width");
+        near(rows[0]["height"].as_f64().unwrap_or(0.0), 0.92, "height");
+    }
+
+    /// A symbol copy places at its source's size, under the copy's own name.
+    #[test]
+    fn a_symbol_copy_places_at_its_source_size_under_its_own_name() {
+        let (_dir, mut s) = user_library_session("symbol-copy-size");
+        let copy = copied_item_id(&mut s, "armchair", "Small Chair");
+
+        run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0] }));
+        let m = model(&s);
+        let f = m.furnishing(ArchId(0)).cloned().unwrap_or_default();
+        // A symbol copy places as the record it copies (its symbol file is looked up by that id),
+        // under the copy's own name.
+        assert_eq!(f.item, record(&s, "armchair").id, "the copy places as its source's record");
+        assert_eq!(f.name, record(&s, &copy).name, "under the copy's own name");
+        assert_eq!(f.size, record(&s, "armchair").size.unwrap_or_default(), "the copy's size is the source's");
+        assert!(m.symbols.values().any(|sym| sym.key == f.symbol), "its symbol is in the model");
+    }
+
+    #[test]
+    fn an_explicit_hostile_size_on_a_resized_copy_is_refused() {
+        let (_dir, mut s) = user_library_session("hostile-casework-copy-size");
+        let copy = copied_item_id(&mut s, "fixture:water-heater", "Hostile Heater");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.6, 0.6, 1.8] }));
+        let before = model(&s);
+        let undo_before = s.state().map(|st| st.undo.len()).unwrap_or_default();
+
+        for size in [[1e308, 0.6, 1.8], [0.0, 0.6, 1.8], [0.6, 0.0, 1.8], [0.6, 0.6, 100.001]] {
+            let e = refused(&mut s, PLACE, json!({ "item": copy, "at": [3.0, 3.0], "size": size }));
+            assert!(e.contains("`size` must be"), "{size:?}: {e}");
+            assert_eq!(model(&s), before, "{size:?} changed the model");
+        }
+        assert_eq!(s.state().map(|st| st.undo.len()).unwrap_or_default(), undo_before, "refusals made no undo step");
     }
 
     #[test]
@@ -1842,5 +2072,212 @@ mod tests {
         }
         run(&mut s, EDIT, json!({ "id": "f0", "light": null }));
         assert!(model(&s).furnishings[0].light.is_none());
+    }
+
+    /// A record that is not a rewritten copy comes back as it is, whatever its kind.
+    #[test]
+    fn a_copy_with_no_source_places_as_the_record_it_is() {
+        let (_dir, s) = user_library_session("copy-with-no-source");
+        let mut rec =
+            ItemRecord { id: "user:plain".into(), name: "Plain".into(), kind: ItemKind::Group, licence: "CC0-1.0".into(), ..Default::default() };
+        let out = resolve_copy(&s, rec.clone()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((out.id.as_str(), out.name.as_str(), out.size.is_none()), ("user:plain", "Plain", true));
+        assert!(matches!(out.kind, ItemKind::Group), "its kind is kept");
+        // A stock item of any kind is never rewritten.
+        rec.id = "cabinet:base".into();
+        rec.kind = ItemKind::Cabinet;
+        rec.size = Some([0.6, 0.6, 0.9]);
+        let out = resolve_copy(&s, rec.clone()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((out.id.as_str(), out.size), (rec.id.as_str(), rec.size), "a stock record is untouched");
+    }
+
+    /// A copy placed on another level keeps its edited size, and the stock item does not.
+    #[test]
+    fn a_resized_copy_places_at_its_edited_size_on_another_level() {
+        let (_dir, mut s) = user_library_session("cabinet-copy-size-level");
+        let copy = copied_item_id(&mut s, "cabinet:base", "Level Base");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.65, 0.92] }));
+        run(&mut s, "level", json!({ "above": 0 }));
+
+        run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0], "level": 1 }));
+        let placed = model(&s).cabinets.first().cloned().unwrap_or_default();
+        assert_eq!(placed.level, 1, "the cabinet is on the level asked for");
+        near(placed.width, 0.8, "width");
+        near(placed.depth, 0.65, "depth");
+        near(placed.height, 0.92, "height");
+
+        run(&mut s, PLACE, json!({ "item": "cabinet:base", "at": [4.0, 3.0] }));
+        let rows = cabinet_rows(&mut s);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        // Rows come in cabinet id order, so the copy may be either row: pick it by its edited width.
+        let widened: Vec<_> = rows.iter().filter(|r| (r["width"].as_f64().unwrap_or(0.0) - 0.8).abs() < 1e-9).collect();
+        assert_eq!(widened.len(), 1, "exactly one cabinet carries the copy's width: {rows:?}");
+        near(widened[0]["depth"].as_f64().unwrap_or(0.0), 0.65, "the copy's depth on level 1");
+        near(widened[0]["height"].as_f64().unwrap_or(0.0), 0.92, "the copy's height on level 1");
+        let stock = rows.iter().find(|r| (r["width"].as_f64().unwrap_or(0.0) - 0.8).abs() >= 1e-9).cloned().unwrap_or_default();
+        near(stock["width"].as_f64().unwrap_or(0.0), 0.6, "the stock cabinet keeps its own width");
+        assert_eq!(rows.len(), widened.len() + 1, "the widened row is the copy: {rows:?}");
+    }
+
+    /// A fixture copy whose size was never edited places at the stock size.
+    #[test]
+    fn a_fixture_copy_with_no_size_edit_places_at_the_stock_size() {
+        let (_dir, mut s) = user_library_session("fixture-copy-size-untouched");
+        let copy = copied_item_id(&mut s, "fixture:water-heater", "Untouched Heater");
+
+        run(&mut s, PLACE, json!({ "item": "fixture:water-heater", "at": [3.0, 3.0] }));
+        let stock = fixture_rows(&mut s);
+        assert_eq!(stock.len(), 1, "{stock:?}");
+        near(stock[0]["height"].as_f64().unwrap_or(0.0), 1.5, "the stock height");
+
+        run(&mut s, PLACE, json!({ "item": copy, "at": [6.0, 6.0] }));
+        let rows = fixture_rows(&mut s);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        for key in ["width", "depth", "height"] {
+            assert_eq!(rows[0][key], rows[1][key], "{key}: the copy places at the stock size");
+        }
+    }
+
+    /// An edit that names a field other than the size leaves a cabinet copy at the stock size.
+    #[test]
+    fn a_cabinet_copy_whose_edit_names_only_a_light_places_at_the_stock_size() {
+        let (_dir, mut s) = user_library_session("cabinet-copy-light-only");
+        let copy = copied_item_id(&mut s, "cabinet:base", "Lit Base");
+        // A cabinet's source carries no light settings, so only a light fixture's copy may take one
+        // (`library.edit` refuses `light` otherwise). The copy is edited by name instead, which
+        // proves the same rule: an edit that names no size leaves it at the stock size.
+        run(&mut s, "library.edit", json!({ "item": copy, "name": "Lit Base renamed" }));
+        let stock = {
+            run(&mut s, PLACE, json!({ "item": "cabinet:base", "at": [1.0, 3.0] }));
+            cabinet_rows(&mut s)
+        };
+        assert_eq!(stock.len(), 1, "{stock:?}");
+
+        run(&mut s, PLACE, json!({ "item": copy, "at": [4.0, 3.0] }));
+        let rows = cabinet_rows(&mut s);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        for key in ["width", "depth", "height"] {
+            assert_eq!(rows[0][key], rows[1][key], "{key}: an edit that names no size does not change it");
+        }
+    }
+
+    /// A symbol copy places at its edited size, through the same copy resolution.
+    #[test]
+    fn a_symbol_copy_places_at_its_edited_size() {
+        let (_dir, mut s) = user_library_session("symbol-copy-edited-size");
+        let copy = copied_item_id(&mut s, "armchair", "Big Chair");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.7, 1.0] }));
+
+        run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0] }));
+        let m = model(&s);
+        let f = m.furnishing(ArchId(0)).cloned().unwrap_or_default();
+        near(f.size[0], 0.8, "the copy's edited width");
+        near(f.size[1], 0.7, "the copy's edited depth");
+        near(f.size[2], 1.0, "the copy's edited height");
+
+        // The stock item still places at its own size, and one undo step takes both back.
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [4.0, 3.0] }));
+        let stock = model(&s).furnishing(ArchId(1)).cloned().unwrap_or_default();
+        assert_eq!(stock.size, record(&s, "armchair").size.unwrap_or_default(), "{stock:?}");
+        assert!(s.undo().is_ok() && s.undo().is_ok());
+        assert!(model(&s).furnishings.is_empty());
+    }
+
+    /// An explicit `size` in the call wins over the copy's edited size, on a cabinet too.
+    #[test]
+    fn an_explicit_size_still_wins_over_a_resized_cabinet_copy() {
+        let (_dir, mut s) = user_library_session("cabinet-copy-explicit-size");
+        let copy = copied_item_id(&mut s, "cabinet:base", "Explicit Base");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.65, 0.92] }));
+
+        let r = run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0], "size": [0.9, 0.6, 0.8562] }));
+        assert_eq!(r["via"], "cabinet", "{r}");
+        let c = model(&s).cabinets.first().cloned().unwrap_or_default();
+        near(c.width, 0.9, "the call's width");
+        near(c.depth, 0.6, "the call's depth");
+        near(c.height, 0.8562, "the call's height");
+    }
+
+    /// A copy placed through the interactive tool places at its edited size too.
+    #[test]
+    fn an_interactive_placement_of_a_resized_copy_uses_its_edited_size() {
+        let (_dir, mut s) = user_library_session("cabinet-copy-interactive");
+        let copy = copied_item_id(&mut s, "cabinet:base", "Interactive Base");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.65, 0.92] }));
+
+        assert!(s.start(PLACE).is_ok());
+        assert!(s.input(Input::Text(copy.clone().into())).is_ok());
+        assert!(s.input(Input::Point(Vec2::new(1.0, 3.0))).is_ok());
+
+        let rows = cabinet_rows(&mut s);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        near(rows[0]["width"].as_f64().unwrap_or(0.0), 0.8, "the click places the copy's width");
+        near(rows[0]["height"].as_f64().unwrap_or(0.0), 0.92, "the click places the copy's height");
+    }
+
+    /// A rotated copy places at its edited size, the rotation and the click being separate answers.
+    #[test]
+    fn a_resized_copy_places_at_its_edited_size_when_rotated() {
+        let (_dir, mut s) = user_library_session("cabinet-copy-rotated");
+        let copy = copied_item_id(&mut s, "cabinet:base", "Rotated Base");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.8, 0.65, 0.92] }));
+
+        let r = run(&mut s, PLACE, json!({ "item": copy, "at": [1.0, 3.0], "rotation": 90 }));
+        assert_eq!(r["via"], "cabinet", "{r}");
+        let c = model(&s).cabinets.first().cloned().unwrap_or_default();
+        near(c.rotation, 90.0, "rotation");
+        near(c.width, 0.8, "the copy's width");
+        near(c.depth, 0.65, "the copy's depth");
+        near(c.height, 0.92, "the copy's height");
+    }
+
+    /// Placing a copy leaves the record it copies exactly as it was, so later placements are too.
+    #[test]
+    fn placing_a_copy_leaves_its_source_record_untouched() {
+        let (_dir, mut s) = user_library_session("copy-source-untouched");
+        let before = record(&s, "fixture:water-heater");
+        let copy = copied_item_id(&mut s, "fixture:water-heater", "Kept Source");
+        run(&mut s, "library.edit", json!({ "item": copy, "size": [0.6, 0.6, 1.8] }));
+
+        run(&mut s, PLACE, json!({ "item": copy, "at": [3.0, 3.0] }));
+        let after = record(&s, "fixture:water-heater");
+        assert_eq!(after.size, before.size, "the source's size is not taken from the copy");
+        assert_eq!(after.name, before.name, "the source keeps its own name");
+
+        // The copy still carries its own edited size for a second placement.
+        let rows = fixture_rows(&mut s);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        near(rows[0]["height"].as_f64().unwrap_or(0.0), 1.8, "the copy's height");
+
+        run(&mut s, PLACE, json!({ "item": "fixture:water-heater", "at": [6.0, 6.0] }));
+        let rows = fixture_rows(&mut s);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        near(rows[0]["height"].as_f64().unwrap_or(0.0), 1.8, "the copy's height");
+        near(rows[1]["height"].as_f64().unwrap_or(0.0), 1.5, "the stock height");
+    }
+
+    /// Two copies of one source keep their own edited sizes, side by side.
+    #[test]
+    fn two_copies_of_one_source_place_at_their_own_sizes() {
+        let (_dir, mut s) = user_library_session("two-copies-two-sizes");
+        let small = copied_item_id(&mut s, "fixture:water-heater", "Small Heater");
+        let tall = copied_item_id(&mut s, "fixture:water-heater", "Tall Heater");
+        run(&mut s, "library.edit", json!({ "item": small, "size": [0.4, 0.4, 1.0] }));
+        run(&mut s, "library.edit", json!({ "item": tall, "size": [0.7, 0.7, 1.8] }));
+
+        let r = run(&mut s, PLACE, json!({ "item": small, "at": [2.0, 2.0] }));
+        assert_eq!(r["via"], "fixture", "{r}");
+        let r = run(&mut s, PLACE, json!({ "item": tall, "at": [5.0, 5.0] }));
+        assert_eq!(r["via"], "fixture", "{r}");
+
+        let rows = fixture_rows(&mut s);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0]["kind"], "water-heater", "{rows:?}");
+        assert_eq!(rows[1]["kind"], "water-heater", "{rows:?}");
+        near(rows[0]["width"].as_f64().unwrap_or(0.0), 0.4, "the small copy's width");
+        near(rows[0]["height"].as_f64().unwrap_or(0.0), 1.0, "the small copy's height");
+        near(rows[1]["width"].as_f64().unwrap_or(0.0), 0.7, "the tall copy's width");
+        near(rows[1]["height"].as_f64().unwrap_or(0.0), 1.8, "the tall copy's height");
+        assert!(rows[0]["height"] != rows[1]["height"], "the two copies keep their own sizes: {rows:?}");
     }
 }

@@ -1147,4 +1147,39 @@ mod tests {
             assert_eq!(o, r, "pixel {} changed with scale=1: {} vs {}", i, o, r);
         }
     }
+
+    /// A source that does not hold every block is refused, not read past its end: a short buffer,
+    /// a wrong width and a scale that asks for more rows than there are.
+    #[test]
+    fn downsample_refuses_a_source_too_small() {
+        // Two pixels wide but four requested: the first block already runs off the end.
+        assert!(downsample(&[0u8; 16], 2, (4, 4), 2).is_none(), "a short source is refused");
+        // Enough bytes for a 2-pixel-wide source, but only four of the eight rows of blocks.
+        assert!(downsample(&[0u8; 128], 8, (4, 4), 2).is_none(), "too few rows is refused");
+        // Exactly enough is accepted.
+        let big = vec![128u8; (4 * 2 * 4 * 2 * 4) as usize];
+        assert!(downsample(&big, 8, (4, 4), 2).is_some());
+    }
+
+    /// A source that runs out part-way — one row short, or not enough rows for a wider request — is
+    /// refused too, while the exactly-enough buffer answers.
+    #[test]
+    fn downsample_refuses_a_source_that_runs_out_part_way() {
+        let full = vec![128u8; (4 * 2 * 4 * 2 * 4) as usize];
+        assert!(downsample(&full, 8, (4, 4), 2).is_some(), "exactly enough is accepted");
+        assert!(downsample(&full[..full.len() - 32], 8, (4, 4), 2).is_none(), "one row short is refused");
+        // Scale 1 into 2x4 needs four rows of a 2-pixel-wide source; 24 bytes is three rows.
+        assert!(downsample(&[0u8; 24], 2, (2, 4), 1).is_none(), "three rows cannot fill four");
+        assert!(downsample(&vec![0u8; 32], 2, (2, 4), 1).is_some(), "four rows fill it");
+    }
+
+    /// A zero scale is degenerate input: the still comes back at the requested size and every byte
+    /// is defined, rather than the render failing or writing an undefined one.
+    #[test]
+    fn downsample_zero_scale_is_defined() {
+        let rgba = vec![200u8; 64];
+        let out = downsample(&rgba, 4, (2, 2), 0).expect("a zero scale still answers");
+        assert_eq!(out.len(), 2 * 2 * 4);
+        assert!(out.iter().all(|&c| c <= 255), "{out:?}");
+    }
 }

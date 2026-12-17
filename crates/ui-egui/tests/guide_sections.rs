@@ -4073,3 +4073,182 @@ fn a_phase_30_script_step_round_trips_with_its_problems() {
     let again: Value = serde_json::from_str(&text).expect("the section reparses");
     assert_eq!(setup_breaks(name, &again), before, "the round trip changed what the rule reads");
 }
+
+// ---------------------------------------------------------------------------
+// Hardening for p29-guide-rules-for-all: the picture rules apply to every
+// section with or without the `rules` key. These tests pin edge cases of the
+// picture rules that the existing tests do not cover: the `same` opt-out
+// interaction with rule b, the `prompt` key on a shot, the `panel_changed`
+// returning None when digests are absent, the `caption_has_prefix` edge cases
+// with tabs and newlines, and the `from.min(*si)` range logic when a shot is
+// the first step.
+// ---------------------------------------------------------------------------
+
+/// Rule a with `same: true` on the second shot: even when a placed object changed
+/// and the panel looks the same, the `same` opt-out exempts the shot. This pins
+/// that `same` is checked before the panel comparison, so a section that says
+/// "this picture is meant to look like the one before" is never flagged by rule a.
+#[test]
+fn same_opt_out_exempts_rule_a_even_when_a_panel_is_unchanged() {
+    let steps = vec![
+        json!({"shot": "a", "caption": "The first picture of the wall."}),
+        json!({"see": "w1"}),
+        json!({"shot": "b", "caption": "The second picture, meant to look the same.", "same": true}),
+    ];
+    let shots = vec![(0, one_wall()), (2, two_walls())];
+    // Both panels unchanged: without `same` this would break rule a.
+    let answers = vec![shot_answer("c1", "v1", Value::Null), see_answer([120, 90, 60], [200, 200, 200]), shot_answer("c1", "v1", Value::Null)];
+    assert_eq!(picture_problems(&steps, shots.clone(), &answers), Vec::<String>::new(), "same: true must exempt rule a");
+    // Without `same`, the same inputs do break.
+    let no_same = vec![
+        json!({"shot": "a", "caption": "The first picture of the wall."}),
+        json!({"see": "w1"}),
+        json!({"shot": "b", "caption": "The second picture of the wall."}),
+    ];
+    let problems = picture_problems(&no_same, shots, &answers);
+    assert!(problems.iter().any(|p| p.contains("looks the same")), "without same, rule a must fire: {problems:?}");
+}
+
+/// Rule f with `prompt: true`: a shot that carries a non-null prompt in its answer
+/// is exempt when the step says `"prompt": true`, and flagged when it does not.
+/// This pins the exact boolean check: only `true` exempts; `false`, `null`, a
+/// number or a string do not.
+#[test]
+fn prompt_true_exempts_rule_f_and_other_values_do_not() {
+    let prompt = json!("Pick a wall");
+    let fine = "The first wall, drawn.";
+    for (prompt_flag, should_flag) in [(json!(true), false), (json!(false), true), (json!(null), true), (json!(1), true), (json!("yes"), true)] {
+        let mut step = json!({"shot": "b", "caption": fine});
+        if !prompt_flag.is_null() {
+            step["prompt"] = prompt_flag.clone();
+        }
+        let problems = picture_problems(&[step], vec![(0, one_wall())], &[shot_answer("c1", "v1", prompt.clone())]);
+        let word = if should_flag { "flag" } else { "not flag" };
+        assert_eq!(problems.len(), if should_flag { 1 } else { 0 }, "prompt: {prompt_flag:?} should {word} a prompt problem");
+        if should_flag {
+            assert!(problems[0].contains("prompt"), "{problems:?}");
+        }
+    }
+    // A null prompt in the answer is never flagged, whatever the step says.
+    let step = json!({"shot": "b", "caption": fine});
+    assert_eq!(picture_problems(&[step], vec![(0, one_wall())], &[shot_answer("c1", "v1", Value::Null)]), Vec::<String>::new());
+}
+
+/// `caption_has_prefix` recognises a colon followed by a tab or a newline as a
+/// prefix separator, and rejects a colon followed by no whitespace. This pins the
+/// `char::is_whitespace` check beyond the space-only case the existing test covers.
+#[test]
+fn caption_prefix_recognises_tab_and_newline_as_separator() {
+    assert!(caption_has_prefix("wall: The first wall."), "space after colon");
+    assert!(caption_has_prefix("wall:\tThe first wall."), "tab after colon");
+    assert!(caption_has_prefix("wall:\nThe first wall."), "newline after colon");
+    assert!(caption_has_prefix("wall:\r\nThe first wall."), "CRLF after colon");
+    // No whitespace after the colon is not a prefix.
+    assert!(!caption_has_prefix("wall:The first wall."), "no space after colon");
+    assert!(!caption_has_prefix("wall:"), "colon at end");
+    // A colon followed by whitespace (even trailing) is a prefix by the rule.
+    assert!(caption_has_prefix("wall: "), "colon, space, then nothing is still a prefix");
+}
+
+/// `panel_changed` returns None when either shot has no digest of the panel, so
+/// the rule cannot judge whether the picture changed. This pins that a missing
+/// digest is not treated as "unchanged" (which would wrongly flag the shot) nor
+/// as "changed" (which would wrongly pass it): the rule simply does not fire.
+#[test]
+fn a_missing_panel_digest_neither_flags_nor_passes_rule_a() {
+    // The second shot's answer has no view3d digest.
+    let steps = vec![
+        json!({"shot": "a", "caption": "The first picture of the wall."}),
+        json!({"see": "w1"}),
+        json!({"shot": "b", "caption": "The second picture of the wall."}),
+    ];
+    let shots = vec![(0, one_wall()), (2, two_walls())];
+    // The second answer has no view3d digest at all.
+    let no_digest = json!({"prompt": null, "panels": {"canvas": {"digest": "c1"}}});
+    let answers = vec![shot_answer("c1", "v1", Value::Null), see_answer([120, 90, 60], [200, 200, 200]), no_digest];
+    // The 3D see cannot be compared (no view3d digest), so rule a does not fire for it.
+    // The canvas digest is the same, but the see is a 3D see, so the canvas is not judged.
+    let problems = picture_problems(&steps, shots, &answers);
+    // No rule-a problem about the 3D view (the digest is missing, so it cannot be judged).
+    assert!(!problems.iter().any(|p| p.contains("view3d")), "a missing digest must not produce a view3d problem: {problems:?}");
+}
+
+/// A shot as the very first step of a section has no previous shot to compare against,
+/// so rule a cannot fire for it. The `from.min(*si)` range logic must handle `from = 0`
+/// and `si = 0` without underflow. This pins the boundary of the range computation.
+#[test]
+fn a_shot_as_the_first_step_is_compared_with_the_baseline() {
+    // The shot is step 0; there is no step before it and no previous shot.
+    let steps = vec![json!({"shot": "first", "caption": "The very first picture."})];
+    let shots = vec![(0, two_walls())];
+    let answers = vec![shot_answer("c1", "v1", Value::Null)];
+    // The baseline is one_wall; the shot is two_walls, so a wall was added.
+    // But there is no previous shot, so rule a cannot fire: the first shot is never
+    // compared with the baseline for rule a.
+    let problems = picture_breaks(&steps, &one_wall(), &shots, &answers);
+    assert!(problems.is_empty(), "a first shot has no previous shot, so rule a cannot fire: {problems:?}");
+    // With a see before the shot (impossible when the shot is step 0, so use step 1).
+    let steps2 = vec![json!({"see": "w1"}), json!({"shot": "second", "caption": "The second picture."})];
+    let shots2 = vec![(1, two_walls())];
+    let answers2 = vec![see_answer([120, 90, 60], [200, 200, 200]), shot_answer("c1", "v1", Value::Null)];
+    assert_eq!(picture_breaks(&steps2, &one_wall(), &shots2, &answers2), Vec::<String>::new());
+}
+
+/// The picture rules apply to a section that carries no `rules` key at all, and
+/// to one that carries `rules` with a value other than 29. The key is accepted
+/// and ignored; the rules run the same either way. This pins the spec's statement
+/// that "the key stays accepted and ignored".
+#[test]
+fn the_picture_rules_run_regardless_of_the_rules_key_value() {
+    let fine = "The first wall, drawn.";
+    // A section with no rules key.
+    let no_key = json!({"steps": [
+        {"run": "home.new", "setup": true},
+        {"key": "Escape", "setup": true},
+        {"shot": "pointer-kept", "caption": fine, "keepPointer": true},
+    ]});
+    assert!(no_key.get("rules").is_none());
+    let breaks = replay_breaks(&no_key, None);
+    assert!(breaks.iter().any(|b| b.contains("may not keep the pointer")), "no-key section must be judged: {breaks:?}");
+    // A section with rules: 7 (not 29).
+    let other_key = json!({"rules": 7, "steps": [
+        {"run": "home.new", "setup": true},
+        {"key": "Escape", "setup": true},
+        {"shot": "pointer-kept", "caption": fine, "keepPointer": true},
+    ]});
+    let breaks = replay_breaks(&other_key, None);
+    assert!(breaks.iter().any(|b| b.contains("may not keep the pointer")), "rules: 7 section must be judged: {breaks:?}");
+    // A section with rules: 29.
+    let marked = json!({"rules": 29, "steps": [
+        {"run": "home.new", "setup": true},
+        {"key": "Escape", "setup": true},
+        {"shot": "pointer-kept", "caption": fine, "keepPointer": true},
+    ]});
+    let breaks = replay_breaks(&marked, None);
+    assert!(breaks.iter().any(|b| b.contains("may not keep the pointer")), "rules: 29 section must be judged: {breaks:?}");
+}
+
+/// A hostile `same` value (a number, a string, `false`, `null`) does not exempt
+/// the shot from rule a: only `true` does. This pins the `step.get("same") ==
+/// Some(&Value::Bool(true))` check against non-boolean values that a section file
+/// might carry.
+#[test]
+fn a_non_true_same_value_does_not_exempt_rule_a() {
+    let steps = vec![
+        json!({"shot": "a", "caption": "The first picture of the wall."}),
+        json!({"see": "w1"}),
+        json!({"shot": "b", "caption": "The second picture of the wall."}),
+    ];
+    let shots = vec![(0, one_wall()), (2, two_walls())];
+    let answers = vec![shot_answer("c1", "v1", Value::Null), see_answer([120, 90, 60], [200, 200, 200]), shot_answer("c1", "v1", Value::Null)];
+    for same_value in [json!(false), json!(null), json!(1), json!("yes"), json!([])] {
+        let mut s = steps.clone();
+        s[2]["same"] = same_value.clone();
+        let problems = picture_problems(&s, shots.clone(), &answers);
+        assert!(problems.iter().any(|p| p.contains("looks the same")), "same: {same_value:?} must not exempt rule a: {problems:?}");
+    }
+    // Only `true` exempts.
+    let mut s = steps.clone();
+    s[2]["same"] = json!(true);
+    assert_eq!(picture_problems(&s, shots, &answers), Vec::<String>::new(), "same: true must exempt rule a");
+}

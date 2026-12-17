@@ -740,4 +740,84 @@ mod tests {
         // 512 points is within the cap and inside the deck.
         assert_eq!(deck_under_path(&m, 0, &pts[..512]), Some(ArchId(0)));
     }
+
+    /// A collinear path carrying a coincident vertex, and a segment far longer than any real deck
+    /// drawn at a matching spacing: every post is finite, the vertices are kept, and no bay is
+    /// invented on a segment that is exactly one bay long.
+    #[test]
+    fn post_points_keeps_the_vertices_and_adds_no_bay_where_there_is_one() {
+        // The middle vertex is repeated, so the second segment has no direction and contributes
+        // nothing but that vertex again.
+        let path = [v(0.0, 0.0), v(10.0, 0.0), v(10.0, 0.0), v(20.0, 0.0)];
+        let p = post_points(&path, 10.0);
+        assert!(p.iter().all(|q| q.x.is_finite() && q.y.is_finite()), "{p:?}");
+        assert_eq!(p.first(), Some(&v(0.0, 0.0)));
+        assert_eq!(p.last(), Some(&v(20.0, 0.0)));
+        assert!(p.contains(&v(10.0, 0.0)));
+        // 10 m at 10 m is one bay, so the only posts are the vertices' own.
+        assert_eq!(p.len(), 4, "no bay point was invented: {p:?}");
+
+        // A segment whose length is astronomically large still gives exactly its two vertices when
+        // the spacing is as large, and never overflows into a non-finite post.
+        let far = post_points(&[v(0.0, 0.0), v(1e308, 0.0)], 1e308);
+        assert_eq!(far, vec![v(0.0, 0.0), v(1e308, 0.0)]);
+    }
+
+    /// A path whose first and last points are equal but with only three points is *not* a closed
+    /// ring (a ring needs at least four), so it is offset as an open path; `inset` 0 returns the
+    /// path itself, and hostile insets and paths give nothing.
+    #[test]
+    fn built_path_offers_a_three_point_ring_as_an_open_path() {
+        let ring = [v(0.0, 0.0), v(4.0, 0.0), v(0.0, 0.0)];
+        assert_eq!(built_path(&ring, 0.0), ring.to_vec(), "no inset returns the path");
+        let b = built_path(&ring, 0.5);
+        assert_eq!(b.len(), 3, "{b:?}");
+        assert!(b.iter().all(|p| p.x.is_finite() && p.y.is_finite()), "{b:?}");
+        assert!(built_path(&ring, f64::NAN).is_empty());
+        assert!(built_path(&ring, f64::INFINITY).is_empty());
+        assert!(built_path(&[], 0.5).is_empty());
+        assert!(built_path(&[v(1.0, 1.0)], 0.5).is_empty());
+    }
+
+    /// A spacing far larger than any path is finite and gives the vertices only: the bay count is
+    /// under one, so no interior point is invented and nothing overflows to a non-finite post.
+    #[test]
+    fn post_points_with_a_huge_spacing_gives_the_vertices_only() {
+        let path = [v(0.0, 0.0), v(10.0, 0.0), v(10.0, 5.0)];
+        let p = post_points(&path, 1e308);
+        assert_eq!(p, vec![v(0.0, 0.0), v(10.0, 0.0), v(10.0, 5.0)]);
+        assert!(p.iter().all(|q| q.x.is_finite() && q.y.is_finite()));
+    }
+
+    /// A segment of zero length contributes nothing but its own vertex: the first point is pushed
+    /// once as the start, and the coincident end once as that segment's end.
+    #[test]
+    fn post_points_of_a_zero_length_segment_gives_two_points() {
+        let p = post_points(&[v(2.0, 3.0), v(2.0, 3.0)], 1.0);
+        assert_eq!(p, vec![v(2.0, 3.0), v(2.0, 3.0)]);
+    }
+
+    /// A collinear path is offset sideways as one piece (its mitre is the shared normal), and
+    /// `inset` 0 returns the path itself.
+    #[test]
+    fn built_path_offsets_a_collinear_path_sideways() {
+        let p = [v(0.0, 0.0), v(5.0, 0.0), v(10.0, 0.0)];
+        let b = built_path(&p, 0.5);
+        assert_eq!(b, vec![v(0.0, 0.5), v(5.0, 0.5), v(10.0, 0.5)]);
+        assert_eq!(built_path(&p, 0.0), p.to_vec());
+        // A negative inset is the right of travel, so the points land below the line.
+        assert!(built_path(&p, -0.5).iter().all(|q| (q.y + 0.5).abs() < 1e-12));
+    }
+
+    /// A ring of huge but finite coordinates: every built point is finite, the ring closes, and an
+    /// inset of 0 returns the path itself.
+    #[test]
+    fn built_path_of_a_huge_ring_is_finite_and_closes() {
+        let ring = [v(1e300, 0.0), v(2e300, 0.0), v(2e300, 1e300), v(1e300, 1e300), v(1e300, 0.0)];
+        let b = built_path(&ring, 0.5);
+        assert_eq!(b.len(), 5, "{b:?}");
+        assert!(b.iter().all(|p| p.is_finite()), "{b:?}");
+        assert_eq!(b.first(), b.last());
+        assert_eq!(built_path(&ring, 0.0), ring.to_vec());
+    }
 }

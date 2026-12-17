@@ -381,8 +381,9 @@ pub struct Pane3d {
     drop: Option<egui::Pos2>,
     /// `view3d.blank`: draw the frame without the scene's meshes. Not saved; off at start.
     pub blank: bool,
-    /// The scene with its meshes left out, for the blank frame, and the scene it was made from.
-    blank_scene: Option<(usize, Arc<cadcraft_render3d::Scene3d>)>,
+    /// The scene with its meshes left out, for the blank frame, and the scene it was made from
+    /// (held weakly: a later scene may take the address of one that is gone).
+    blank_scene: Option<(std::sync::Weak<cadcraft_render3d::Scene3d>, Arc<cadcraft_render3d::Scene3d>)>,
 }
 
 /// The state of the 3D view the drop helpers read.
@@ -548,9 +549,10 @@ impl Pane3d {
             self.blank_scene = None;
             return scene;
         }
-        let from = Arc::as_ptr(&scene) as usize;
+        // The held scene is compared by identity, not by address: another scene can be allocated
+        // where one that was dropped stood, and would then draw the previous scene's blank frame.
         if let Some((held, blank)) = &self.blank_scene
-            && *held == from
+            && held.upgrade().is_some_and(|previous| Arc::ptr_eq(&previous, &scene))
         {
             return blank.clone();
         }
@@ -562,7 +564,7 @@ impl Pane3d {
             materials: scene.materials.clone(),
             ..Default::default()
         });
-        self.blank_scene = Some((from, blank.clone()));
+        self.blank_scene = Some((Arc::downgrade(&scene), blank.clone()));
         blank
     }
 
@@ -1248,6 +1250,20 @@ impl Pane3d {
             None => {
                 self.site = None;
                 self.saved_cameras.clear();
+                // Nothing of the drawing may stay: its active camera, the overview's memory of the
+                // one before it, the plan level the sun and clip boxes are read at, and the flag
+                // that shows the default sky.
+                self.loaded_camera = None;
+                self.before_overview = None;
+                self.orbit_target = None;
+                self.orbit_fov = None;
+                self.framed = false;
+                self.plan_level = None;
+                self.sun_angles.clear();
+                self.floor_z = 0.0;
+                self.default_sky = false;
+                self.lighting = cadcraft_render3d::Lighting::default();
+                self.lighting_inputs = None;
                 self.view = cadcraft_engine::ViewLook::default();
                 self.moon_dir = None;
                 self.environment = None;
@@ -2374,6 +2390,11 @@ pub fn apply_pick(pane: &mut Pane3d, session: &mut cadcraft_engine::Session) -> 
         }
     }
     let missed = std::mem::take(&mut pane.missed);
+    // A click that struck nothing leaves no earlier pick behind: what it clears is the selection,
+    // not whatever an earlier click in the pane was still holding.
+    if missed {
+        pane.picked = None;
+    }
     let Some(h) = pane.take_picked() else {
         // A click on nothing, with no tool armed, clears the selection like a click on empty plan.
         if missed && pane.tool == PaintTool::Off && !placing && !painting {
@@ -7837,5 +7858,131 @@ mod tests {
         assert!(pane.orbit.distance.is_finite(), "distance {:?} over an empty scene", pane.orbit.distance);
         assert!(pane.orbit.distance >= cadcraft_render3d::camera::MIN_DISTANCE);
         assert!(pane.orbit_target.is_none_or(|t| t.is_finite()), "{:?}", pane.orbit_target);
+    }
+
+    /// Two clicks in the pane, through the app's own path (`click_pixel` + [`apply_pick`]): the
+    /// first strikes a wall, the second the sky. The second click clears the selection — it must not
+    /// fall back on the handle the first click left pending.
+    #[test]
+    fn a_second_click_on_nothing_clears_what_the_first_click_picked() {
+        let (mut pane, mut session) = house_pane();
+        let (_, size) = front_camera();
+        let wall = cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(0));
+        session.set_selection(vec![wall]);
+        pane.click_pixel(size, [240.0, 160.0]);
+        assert!(apply_pick(&mut pane, &mut session).is_some(), "the first click struck an object");
+        assert_eq!(sel_handles(&session).len(), 1);
+        pane.click_pixel(size, [240.0, 4.0]);
+        assert!(apply_pick(&mut pane, &mut session).is_none(), "a click on nothing has no handle to apply");
+        assert!(session.selection().is_empty(), "the selection is cleared, not the earlier pick: {:?}", sel_handles(&session));
+        assert_eq!(pane.highlighted_ids().len(), 0);
+    }
+
+    /// A cleared pane (no open drawing, [`Pane3d::clear_doc`]) keeps nothing of the drawing it last
+    /// showed: no active camera to reset, no plan level, no default sky, no lighting of its own —
+    /// and a drawing synced afterwards is loaded and lit afresh.
+    #[test]
+    fn clearing_the_pane_forgets_the_drawing_camera_and_look() {
+        let mut arch = house();
+        arch.site = Some(cadcraft_doc::arch::SiteLocation { latitude: 51.05, true_north: 30.0, ..Default::default() });
+        arch.set_camera(cadcraft_doc::arch::Camera3d {
+            name: "front".into(),
+            kind: cadcraft_doc::arch::CameraKind::Orbit,
+            azimuth_deg: Some(20.0),
+            elevation_deg: Some(15.0),
+            distance: Some(12.0),
+            ..Default::default()
+        })
+        .expect("the saved camera");
+        arch.active_camera = Some("front".into());
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&arch)));
+        assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("front"));
+        assert!(pane.lighting().sun.is_some(), "the site has a sun by day");
+
+        assert!(pane.sync(2, None), "no drawing clears the scene");
+        assert!(pane.loaded_camera.is_none(), "a cleared pane loads no drawing camera");
+        assert!(pane.before_overview.is_none() && pane.orbit_target.is_none() && pane.orbit_fov.is_none());
+        assert!(pane.sun_angles.is_empty() && pane.plan_level.is_none() && pane.floor_z == 0.0);
+        assert!(!pane.default_sky, "a drawing-less pane keeps no default sky");
+        assert_eq!(pane.lighting(), cadcraft_render3d::Lighting::default());
+        assert!(pane.reset_camera_command().is_none(), "no camera of the drawing is left to reset");
+
+        assert!(pane.sync(3, Some(&arch)), "the drawing comes back");
+        assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("front"));
+        assert!(pane.lighting().sun.is_some(), "and is lit again");
+    }
+
+    /// The blank frame follows the scene it is asked for: a scene replaced by another one (the next
+    /// drawing, or a rebuild) is blanked in its own right, and its meshes come back with the flag.
+    #[test]
+    fn the_blank_frame_follows_the_scene_it_is_asked_for() {
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&house())));
+        let first = pane.scene.clone().expect("scene");
+        pane.blank = true;
+        let blank_first = pane.frame_scene(first.clone());
+        assert!(blank_first.meshes.is_empty());
+
+        let mut other = cadcraft_doc::ArchModel::default();
+        let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)];
+        for i in 0..4 {
+            other.push_wall(cadcraft_doc::Wall {
+                start: cadcraft_geom::Vec2::new(corners[i].0, corners[i].1),
+                end: cadcraft_geom::Vec2::new(corners[(i + 1) % 4].0, corners[(i + 1) % 4].1),
+                thickness: 0.2,
+                height: 2.7,
+                ..Default::default()
+            });
+        }
+        assert!(pane.sync(2, Some(&other)));
+        let second = pane.scene.clone().expect("scene");
+        assert!(!std::sync::Arc::ptr_eq(&first, &second), "the scene is the new one");
+        let blank_second = pane.frame_scene(second.clone());
+        assert!(blank_second.meshes.is_empty(), "the new scene is blanked too");
+        assert!(!std::sync::Arc::ptr_eq(&blank_first, &blank_second), "each scene keeps its own blank frame");
+
+        pane.blank = false;
+        assert!(!pane.frame_scene(second).meshes.is_empty(), "and the meshes come back");
+    }
+
+    /// Hostile plan: a zero-length wall, two coincident ones and a collinear run. The scene still
+    /// builds with finite bounds, every pixel of a view over it picks safely, and a click on nothing
+    /// leaves a session with no selection in one.
+    #[test]
+    fn a_degenerate_plan_builds_and_picks_without_a_crash() {
+        let mut arch = cadcraft_doc::ArchModel::default();
+        arch.push_wall(cadcraft_doc::Wall {
+            start: cadcraft_geom::Vec2::new(2.0, 2.0),
+            end: cadcraft_geom::Vec2::new(2.0, 2.0),
+            thickness: 0.2,
+            height: 2.7,
+            ..Default::default()
+        });
+        for x in [0.0, 4.0] {
+            arch.push_wall(cadcraft_doc::Wall {
+                start: cadcraft_geom::Vec2::new(x, 0.0),
+                end: cadcraft_geom::Vec2::new(x + 4.0, 0.0),
+                thickness: 0.2,
+                height: 2.7,
+                ..Default::default()
+            });
+        }
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&arch)), "a degenerate plan still builds");
+        let scene = pane.scene().expect("scene");
+        assert!(scene.bounds.min.iter().all(|v| v.is_finite()) && scene.bounds.max.iter().all(|v| v.is_finite()), "{:?}", scene.bounds);
+        let size = (64u32, 48u32);
+        let mut struck = 0usize;
+        for y in 0..size.1 {
+            for x in 0..size.0 {
+                struck += usize::from(pane.pick_handle_at(size, [x as f32, y as f32]).is_some());
+            }
+        }
+        assert!(struck < usize::try_from(size.0 * size.1).expect("pixel count"), "some pixels of the view strike nothing");
+        let mut session = Session::new();
+        pane.click_pixel(size, [0.0, 0.0]);
+        assert!(apply_pick(&mut pane, &mut session).is_none(), "a click on nothing applies nothing");
+        assert!(session.selection().is_empty());
     }
 }
