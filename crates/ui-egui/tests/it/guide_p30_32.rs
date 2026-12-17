@@ -324,8 +324,8 @@ fn guide_p30_32_first_fixture_placement_is_verified() {
             && s.get("params").and_then(|p| p.get("lights")).and_then(Value::as_bool) == Some(true)
     });
     let expect_one = steps.iter().position(|s| {
-        s.get("expect").and_then(|e| e.get("at").and_then(Value::as_str) == Some("/reply/lights")).is_some()
-            && s.get("expect").and_then(|e| e.get("len").and_then(Value::as_u64) == Some(1)).is_some()
+        s.get("expect").and_then(|e| Some(e.get("at").and_then(Value::as_str) == Some("/reply/lights"))).is_some()
+            && s.get("expect").and_then(|e| Some(e.get("len").and_then(Value::as_u64) == Some(1))).is_some()
     });
 
     assert!(place.is_some(), "the section places the first fixture at (12, 9)");
@@ -356,12 +356,12 @@ fn guide_p30_32_copy_edit_place_workflow_is_complete() {
             .is_some_and(|p| p.first().and_then(Value::as_f64) == Some(10.6) && p.get(1).and_then(Value::as_f64) == Some(7.6))
     });
     let expect_two = steps.iter().position(|s| {
-        s.get("expect").and_then(|e| e.get("at").and_then(Value::as_str) == Some("/reply/lights")).is_some()
-            && s.get("expect").and_then(|e| e.get("len").and_then(Value::as_u64) == Some(2)).is_some()
+        s.get("expect").and_then(|e| Some(e.get("at").and_then(Value::as_str) == Some("/reply/lights"))).is_some()
+            && s.get("expect").and_then(|e| Some(e.get("len").and_then(Value::as_u64) == Some(2))).is_some()
     });
     let expect_1600 = steps.iter().position(|s| {
-        s.get("expect").and_then(|e| e.get("at").and_then(Value::as_str) == Some("/reply/lights/1/lumens")).is_some()
-            && s.get("expect").and_then(|e| e.get("equals").and_then(Value::as_f64) == Some(1600.0)).is_some()
+        s.get("expect").and_then(|e| Some(e.get("at").and_then(Value::as_str) == Some("/reply/lights/1/lumens"))).is_some()
+            && s.get("expect").and_then(|e| Some(e.get("equals").and_then(Value::as_f64) == Some(1600.0))).is_some()
     });
 
     assert!(copy.is_some(), "the section copies the fixture to User Catalog");
