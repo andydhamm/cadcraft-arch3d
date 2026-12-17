@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-17 18:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 18:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 31 of 31: Doors, windows and cabinets know what they are — 23 of 34 segments merged · 2 of 15 acceptance checks**
+**Phase 31 of 31: Doors, windows and cabinets know what they are — 24 of 34 segments merged · 3 of 15 acceptance checks**
 
-18,997 workspace tests passing at the last merge · 2108 segments merged in all · 0 of 19 seats working
+19,004 workspace tests passing at the last merge · 2109 segments merged in all · 0 of 19 seats working
 
 ## Phases
 
@@ -41,23 +41,24 @@ Updated 2026-12-17 18:30 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 12.5 h so far · expected done Dec 17 23:18–Dec 18 13:42 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 3 / 15 | 12.8 h so far · expected done Dec 17 22:55–Dec 18 12:28 UTC |
 
 ## Phase 31 segments
 
-23 merged, 7 queued, 2 replaced, 2 merging, 1 gate, 1 working
+24 merged, 6 queued, 2 replaced, 1 escalate, 1 working, 1 merging, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p31-window-sashes` | Window sashes: frames, meeting rails and stiles, mullions | gate | qwen4-ws5 |
+| `p31-window-sashes` | Window sashes: frames, meeting rails and stiles, mullions | escalate |  |
 | `p31-plan-tag-mark` | Plan tags show the mark, the number, or both | working | tturbo-mac |
 | `upstream-sync-4a6cf5f52` | merge upstream upstream/main up to 4a6cf5f52 (28 commits) | merging | qwen4-ws2 |
-| `p31-cmd-type-params-impl` | door, window and garagedoor take types, marks and labels (opening.rs) | merging | qwen4-ws1 |
+| `p31-cmd-type-params-defaults` | captured door and window defaults keep the type and label | gate | qwen4-ws1 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 17 18:39 | `p31-cmd-type-params-impl` | merged | 19,004 pass | qwen4-ws1 |
 | Dec 17 17:52 | `harden-p30-library-copy-edit` | merged | 18,997 pass | tturbo-mac |
 | Dec 17 17:52 | `harden-p31-schedule-type` | merged | 18,997 pass | qwen4-ws1 |
 | Dec 17 17:19 | `harden-p1-ui-pane` | merged | 18,986 pass | qwen4-ws1 |
@@ -69,7 +70,6 @@ Updated 2026-12-17 18:30 UTC. This page and the card in the README are regenerat
 | Dec 17 15:32 | `p31-opening-edit-types` | merged | 18,955 pass | qwen4-ws1 |
 | Dec 17 15:03 | `harden-p31-ifc-operation` | merged | 18,944 pass | qwen4-ws5 |
 | Dec 17 15:03 | `harden-p31-load-migration` | merged | 18,944 pass | qwen4-ws1 |
-| Dec 17 15:03 | `harden-p14-ui-library-place` | merged | 18,944 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -84,13 +84,13 @@ Updated 2026-12-17 18:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2059 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2060 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 365 |
-| qwen4-ws2 | qwen4 | gate | 3 |
-| qwen4-ws5 | qwen4 | gate | 110 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1670 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1110 |
+| qwen4-ws1 | qwen4 | gate | 368 |
+| qwen4-ws2 | qwen4 | agent | 9 |
+| qwen4-ws5 | qwen4 | gate | 112 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1671 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1110 |
