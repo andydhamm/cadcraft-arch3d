@@ -690,6 +690,61 @@ mod tests {
         assert_eq!(strip_samples(&model, &line)[0].1, Vec3::new(0.0, -1.0, 0.0));
     }
 
+    /// A closed 2 × 2 m ring facing out: 14 pieces a side, the whole 500 lm/m × 8 m of it, every
+    /// sample at the height and every emitting normal horizontal.
+    #[test]
+    fn strip_closed_ring_samples_total_its_perimeter() {
+        let mut f = strip(&[(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)], StripFacing::Out);
+        f.closed = true;
+        assert_eq!(validate_fixture(&f), Ok(()));
+        let samples = strip_samples(&ArchModel::default(), &f);
+        // 2 m a side: ceil(2 / 0.15) = 14 pieces each, four sides round the ring.
+        assert_eq!(samples.len(), 56);
+        let total: f64 = samples.iter().map(|s| s.2).sum();
+        assert!((total - 4000.0).abs() < 1e-6, "{total}");
+        for (p, n, _) in &samples {
+            assert!((p.z - 2.4).abs() < 1e-12, "{p:?}");
+            assert!(p.is_finite() && (n.z).abs() < 1e-12 && (n.len() - 1.0).abs() < 1e-9, "{p:?} {n:?}");
+        }
+        // A height on another level carries its elevation.
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 1, elevation: 2.7, ceiling_height: 2.4, ..Level::default() });
+        f.level = 1;
+        assert!((strip_samples(&model, &f)[0].0.z - (2.7 + 2.4)).abs() < 1e-12);
+    }
+
+    /// The strip's refusals on hostile paths: a repeated closing point is a zero-length segment, a
+    /// path past the length cap is refused by its length, and a non-finite coordinate carries
+    /// neither a length nor any samples — never a NaN.
+    #[test]
+    fn strip_refuses_a_duplicated_closing_point_and_an_over_long_path() {
+        let mut dup = strip(&[(0.0, 0.0), (2.0, 0.0), (0.0, 0.0)], StripFacing::Down);
+        dup.closed = true;
+        let err = validate_fixture(&dup).unwrap_err();
+        assert!(err.contains("0.01"), "{err}");
+        // Two points on the limits: 0.01 m apart and 0.05 m long.
+        let ok = strip(&[(0.0, 0.0), (0.05, 0.0)], StripFacing::Down);
+        assert!(validate_fixture(&ok).is_ok(), "{}", validate_fixture(&ok).unwrap_err());
+        // Past the 100 m cap: no length, no samples, and the refusal names the length.
+        let huge = strip(&[(0.0, 0.0), (1e300, 1e300)], StripFacing::Down);
+        assert_eq!(strip_length(&huge), 0.0);
+        assert!(strip_samples(&ArchModel::default(), &huge).is_empty());
+        assert!(validate_fixture(&huge).unwrap_err().contains("length"));
+        // A coordinate past f64's usable range gives no finite length either.
+        let far = strip(&[(0.0, 0.0), (1e308, 1e308)], StripFacing::Down);
+        assert!(strip_samples(&ArchModel::default(), &far).is_empty());
+        // A non-finite coordinate carries no length and is refused by name.
+        let nan = strip(&[(0.0, 0.0), (f64::NAN, 1.0)], StripFacing::Down);
+        assert_eq!(strip_length(&nan), 0.0);
+        assert!(strip_samples(&ArchModel::default(), &nan).is_empty());
+        assert!(validate_fixture(&nan).unwrap_err().contains("finite"));
+        // Zero lumens per metre is a valid strip that emits nothing.
+        let mut dim = strip(&[(0.0, 0.0), (2.0, 0.0)], StripFacing::Down);
+        dim.lumens_per_metre = 0.0;
+        assert_eq!(validate_fixture(&dim), Ok(()));
+        assert!(strip_samples(&ArchModel::default(), &dim).iter().all(|s| s.2 == 0.0));
+    }
+
     #[test]
     fn the_pot_light_is_800_lumens_in_a_60_degree_cone() {
         let t = find_type(" recessed POT light ").unwrap_or_else(|| catalogue().remove(1));

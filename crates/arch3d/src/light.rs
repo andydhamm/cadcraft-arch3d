@@ -888,6 +888,22 @@ mod tests {
         assert!((lights[3].intensity - base[3].intensity).abs() < 1e-9);
     }
 
+    /// A strip of 0 lm/m is a valid fixture that emits nothing: its samples carry 0 cd, its light
+    /// is still in the scene (one per light) and every illuminance is exactly 0, never a NaN.
+    #[test]
+    fn a_strip_of_zero_lumens_per_metre_lights_nothing() {
+        let m = strip_room(0.0, cadcraft_doc::arch::StripFacing::Down);
+        let lights = scene_lights(&m);
+        assert_eq!(lights.len(), 1);
+        assert_eq!(lights[0].kind, LightKind::Strip);
+        assert!(lights[0].strip.as_ref().is_some_and(|v| !v.is_empty()));
+        assert_eq!(direct_illuminance(&lights[0], Vec3::new(2.0, 2.0, 0.0), up()), 0.0);
+        let r = illuminance(&crate::build(&m), Vec3::new(2.0, 2.0, 0.0), up());
+        assert_eq!(r.lux, 0.0);
+        assert_eq!(r.per_light.len(), 1);
+        assert_eq!(r.per_light[0].1, 0.0);
+    }
+
     fn up() -> Vec3 {
         Vec3::new(0.0, 0.0, 1.0)
     }

@@ -53,7 +53,9 @@ fn strip_symbol(f: &LightFixture) -> Vec<Vec<Vec2>> {
     }
     let mut polys: Vec<Vec<Vec2>> = Vec::new();
     let mut path_poly = f.path.clone();
-    if f.closed {
+    // A closed path closes only from three points, as `crate::light::strip_segments` and the
+    // housing's segments do: two points closed would be a ring with no area.
+    if f.closed && f.path.len() > 2 {
         path_poly.push(f.path[0].clone());
     }
     polys.push(path_poly);
@@ -152,6 +154,23 @@ mod tests {
         f.path = vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0)];
         assert_eq!(plan_symbol(&f)[0].len(), 4);
         assert!(plan_symbol(&LightFixture { path: vec![Vec2::new(0.0, 0.0)], ..f }).is_empty());
+    }
+
+    /// A closed path of two points is not a ring: the symbol is the path itself, exactly as the
+    /// model's own segments and the housing are (a closed path closes from three points).
+    #[test]
+    fn strip_symbol_closes_a_ring_from_three_points_only() {
+        let mut f = make(0, FixtureShape::Strip);
+        f.path = vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0)];
+        f.closed = true;
+        assert_eq!(plan_symbol(&f), vec![f.path.clone()]);
+        f.path.push(Vec2::new(2.0, 2.0));
+        let ring = plan_symbol(&f);
+        assert_eq!(ring[0].len(), 4);
+        assert_eq!(ring[0].first(), ring[0].last());
+        // Facing out adds ticks, never a closing point of its own.
+        f.facing = StripFacing::Out;
+        assert_eq!(plan_symbol(&f)[0].len(), 4);
     }
 
     fn make(id: u32, shape: FixtureShape) -> LightFixture {

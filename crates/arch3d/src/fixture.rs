@@ -150,7 +150,10 @@ pub fn strip_mesh_z(model: &ArchModel, f: &LightFixture, zp: f64) -> f64 {
     if !a.is_finite() || !b.is_finite() {
         return zp;
     }
-    let c = Vec2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+    // The room under the fixture's light point: `light_point` reads `f.position` (the path's
+    // midpoint), so a long strip is placed by the same point as its own light, not by its first
+    // segment. A position that is not finite falls back to that segment's midpoint.
+    let c = if f.position.is_finite() { f.position } else { Vec2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0) };
 
     for room in model.rooms.iter().filter(|r| r.level == f.level) {
         if room.polygon.len() < 3 {
@@ -1251,6 +1254,31 @@ mod tests {
         f.height = Some(2.379);
         let zp = strip_mesh_z(&m, &f, 2.379);
         assert!((zp - 2.379).abs() < 1e-9, "just below: {}", zp);
+    }
+
+    /// A long strip crossing a room hangs from that room's ceiling underside: the room is the one
+    /// under the fixture's light point, not under its first segment.
+    #[test]
+    fn strip_mesh_z_reads_the_room_under_the_fixture_not_its_first_segment() {
+        let mut m = ArchModel::default();
+        m.levels.push(Level { index: 0, elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        let ring = [(0.0, 0.0), (6.0, 0.0), (6.0, 6.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        m.rooms.push(Room { id: ArchId(1), polygon: ring, ..Default::default() });
+
+        let t = cadcraft_arch::light::find_type("LED strip").unwrap_or_else(|| cadcraft_arch::light::catalogue().remove(0));
+        // The first segment's midpoint (−1.5, 3) is outside the room, the position (3, 3) is inside.
+        let mut f = cadcraft_arch::light::fixture_from_type(ArchId(1), &t, Vec2::new(3.0, 3.0));
+        f.path = vec![Vec2::new(-6.0, 3.0), Vec2::new(3.0, 3.0), Vec2::new(12.0, 3.0)];
+        f.height = Some(2.4);
+        let zp = strip_mesh_z(&m, &f, 2.4);
+        assert!((zp - 2.38).abs() < 1e-9, "hung from the underside: {zp}");
+        // Outside every room the height stands, and a non-finite position falls back to the first
+        // segment's midpoint instead of hanging nowhere.
+        let out = cadcraft_arch::light::fixture_from_type(ArchId(2), &t, Vec2::new(20.0, 20.0));
+        assert!((strip_mesh_z(&m, &out, 2.4) - 2.4).abs() < 1e-9);
+        let mut hostile = f.clone();
+        hostile.position = Vec2::new(f64::NAN, f64::NAN);
+        assert!((strip_mesh_z(&m, &hostile, 2.4) - 2.38).abs() < 1e-9, "the fallback midpoint (−1.5, 3) is outside, so it stands");
     }
 
     #[test]
