@@ -348,4 +348,113 @@ mod tests {
         let text = export(&m);
         assert_eq!(text.matches("=IFCOPENINGELEMENT(").count(), 1, "{text}");
     }
+
+    #[test]
+    fn door_operation_does_not_read_style_words() {
+        let mut m = ArchModel::default();
+        let host = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(8.0, 0.0), thickness: 0.2, height: 2.4, ..Wall::default() });
+        let mut o =
+            Opening { host, offset: 4.0, width: 0.9, height: 2.1, kind: OpeningKind::Door, style: "double swing".to_string(), ..Opening::default() };
+        o.set_type(OpeningType::Door(DoorType { operation: DoorOperation::Fixed, leaves: 1, leaf: LeafKind::Slab, style_no: 1, leaves_set: true }));
+        m.push_opening(o);
+        let text = export(&m);
+        assert!(text.contains(".DOOR.,.USERDEFINED.,$);"), "{text}");
+        assert!(!text.contains(".SINGLE_SWING_LEFT."), "{text}");
+    }
+
+    #[test]
+    fn window_partitioning_does_not_read_style_words() {
+        let mut m = ArchModel::default();
+        let host = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(8.0, 0.0), thickness: 0.2, height: 2.4, ..Wall::default() });
+        let mut o = Opening {
+            host,
+            offset: 4.0,
+            width: 1.2,
+            height: 1.1,
+            sill: 0.9,
+            kind: OpeningKind::Window,
+            style: "single hung".to_string(),
+            ..Opening::default()
+        };
+        o.set_type(OpeningType::Window(WindowType { operation: WindowOperation::Slider, sashes: 2, ..WindowType::default() }));
+        m.push_opening(o);
+        let text = export(&m);
+        assert!(text.contains(".WINDOW.,.DOUBLE_PANEL_VERTICAL.,$);"), "{text}");
+        assert!(!text.contains(".DOUBLE_PANEL_HORIZONTAL."), "{text}");
+    }
+
+    #[test]
+    fn door_operation_none_is_not_defined_for_any_leaf_count() {
+        for leaves in [0, 1, 2, 3] {
+            let mut m = ArchModel::default();
+            let host = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(8.0, 0.0), thickness: 0.2, height: 2.4, ..Wall::default() });
+            let mut o = Opening { host, offset: 4.0, width: 0.9, height: 2.1, kind: OpeningKind::Door, hinge: Hinge::Right, ..Opening::default() };
+            o.set_type(OpeningType::None);
+            m.push_opening(o);
+            let text = export(&m);
+            assert!(text.contains(".DOOR.,.NOTDEFINED.,$);"), "leaves {leaves}: {text}");
+        }
+    }
+
+    #[test]
+    fn large_leaf_counts_use_double_door_operation_values() {
+        use DoorOperation::*;
+        let cases = [
+            (Swing, "DOUBLE_DOOR_SINGLE_SWING"),
+            (DualSwing, "DOUBLE_DOOR_DOUBLE_SWING"),
+            (Sliding, "DOUBLE_DOOR_SLIDING"),
+            (Bifold, "DOUBLE_DOOR_FOLDING"),
+        ];
+        for (op, want) in cases {
+            let text = door_with(op, 255, Hinge::Right);
+            assert!(text.contains(&format!(".DOOR.,.{want}.,$);")), "{op:?}: {text}");
+        }
+    }
+
+    #[test]
+    fn special_door_operations_ignore_leaf_count_and_hinge() {
+        let text = door_with(DoorOperation::Shower, 3, Hinge::Right);
+        assert!(text.contains(".DOOR.,.SINGLE_SWING_RIGHT.,$);"), "{text}");
+        let text = door_with(DoorOperation::Overhead, 255, Hinge::Right);
+        assert!(text.contains(".DOOR.,.ROLLINGUP.,$);"), "{text}");
+        let text = door_with(DoorOperation::Fixed, 2, Hinge::Left);
+        assert!(text.contains(".DOOR.,.USERDEFINED.,$);"), "{text}");
+    }
+
+    #[test]
+    fn window_partitioning_more_than_three_sashes_is_user_defined() {
+        for sashes in [4, 255] {
+            let mut m = ArchModel::default();
+            let host = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(8.0, 0.0), thickness: 0.2, height: 2.4, ..Wall::default() });
+            let mut o = Opening { host, offset: 4.0, width: 1.2, height: 1.1, sill: 0.9, kind: OpeningKind::Window, ..Opening::default() };
+            o.set_type(OpeningType::Window(WindowType { operation: WindowOperation::Slider, sashes, ..WindowType::default() }));
+            m.push_opening(o);
+            let text = export(&m);
+            assert!(text.contains(".WINDOW.,.USERDEFINED.,$);"), "sashes {sashes}: {text}");
+        }
+    }
+
+    #[test]
+    fn window_partitioning_single_sash_is_single_panel_for_hung_operations() {
+        for operation in [WindowOperation::SingleHung, WindowOperation::DoubleHung] {
+            let mut m = ArchModel::default();
+            let host = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(8.0, 0.0), thickness: 0.2, height: 2.4, ..Wall::default() });
+            let mut o = Opening { host, offset: 4.0, width: 1.2, height: 1.1, sill: 0.9, kind: OpeningKind::Window, ..Opening::default() };
+            o.set_type(OpeningType::Window(WindowType { operation, sashes: 1, ..WindowType::default() }));
+            m.push_opening(o);
+            let text = export(&m);
+            assert!(text.contains(".WINDOW.,.SINGLE_PANEL.,$);"), "{operation:?}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_zero_length_wall_is_skipped_with_its_openings() {
+        let mut m = ArchModel::default();
+        let host = m.push_wall(Wall { start: Vec2::new(1.0, 1.0), end: Vec2::new(1.0, 1.0), thickness: 0.2, height: 2.4, ..Wall::default() });
+        m.push_opening(Opening { host, offset: 4.0, width: 1.0, height: 2.1, sill: 0.0, kind: OpeningKind::Door, ..Opening::default() });
+        let text = export(&m);
+        assert_eq!(text.matches("=IFCOPENINGELEMENT(").count(), 0, "{text}");
+        assert_eq!(text.matches("=IFCDOOR(").count(), 0, "{text}");
+        assert_eq!(text.matches("=IFCRELFILLSELEMENT(").count(), 0, "{text}");
+    }
 }
