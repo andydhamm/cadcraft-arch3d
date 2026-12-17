@@ -8007,4 +8007,69 @@ mod tests {
         assert!(crate::context_menu::arch_entries(&app).is_empty(), "and the menu has no arch entries");
         assert!(crate::context_menu::entries(&app).iter().flatten().any(|e| matches!(e, crate::menus::Entry::Item { id, .. } if id == "options")));
     }
+
+    /// The wall side of a picked face is worked out from the face normal against the wall's
+    /// direction. A face that is not one of the two sides — the top, an end, a non-finite normal or
+    /// a wall with no direction at all — gives up no surface rather than a side chosen by a NaN or
+    /// an overflowing comparison.
+    #[test]
+    fn surface_of_rejects_a_degenerate_or_non_finite_normal() {
+        let model = single_wall();
+        let w = model.walls.first().map(|w| w.id).expect("a wall");
+        // The top of the wall and its ends belong to no side.
+        assert_eq!(surface_of(&model, w, "wall", "wall", [0.0, 0.0, 1.0]), None);
+        assert_eq!(surface_of(&model, w, "wall", "wall", [0.0, 0.0, -1.0]), None);
+        assert_eq!(surface_of(&model, w, "wall", "wall", [1.0, 0.0, 0.0]), None);
+        // A normal that is not a number gives up the side instead of comparing NaN.
+        assert_eq!(surface_of(&model, w, "wall", "wall", [f64::NAN, 1.0, 0.0]), None);
+        assert_eq!(surface_of(&model, w, "wall", "wall", [f64::INFINITY, 0.0, 0.0]), None);
+        // One of a magnitude no drawing can carry does not overflow: the left side still reads.
+        assert!(surface_of(&model, w, "wall", "wall", [0.0, 1e300, 0.0]).is_some());
+        // A zero-length wall has no direction, so no side of it can be told.
+        let mut flat = cadcraft_doc::ArchModel::default();
+        flat.push_wall(cadcraft_doc::Wall {
+            start: cadcraft_geom::Vec2::new(2.0, 2.0),
+            end: cadcraft_geom::Vec2::new(2.0, 2.0),
+            thickness: 0.2,
+            height: 2.7,
+            ..Default::default()
+        });
+        let id = flat.walls.first().map(|w| w.id).expect("the wall");
+        assert_eq!(surface_of(&flat, id, "wall", "wall", [0.0, 1.0, 0.0]), None);
+    }
+
+    /// The pane disarms a library item of its own accord when `library.place` is not the running
+    /// command: a click in it then selects (or nothing) rather than placing the item somewhere the
+    /// engine is not asking for.
+    #[test]
+    fn an_armed_item_is_disarmed_when_no_placement_runs() {
+        let mut pane = Pane3d::new();
+        let mut session = Session::new();
+        pane.armed = Some("chair-dining-wood".into());
+        pane.click = Some(wall_click([0.0, 1.0, 0.0]));
+        assert!(apply_pick(&mut pane, &mut session).is_none(), "nothing was picked or placed");
+        assert!(pane.armed.is_none(), "the pane disarms what no command asked for");
+        assert!(session.selection().is_empty(), "and the selection is left alone");
+    }
+
+    /// `floor_point` falls back on a pixels-per-point it never got a sane value for (zero,
+    /// negative, infinite or NaN, as an unsized or hidden panel can hand it): the point is read as
+    /// if the pane drew at 1 px per point rather than as nothing.
+    #[test]
+    fn floor_point_falls_back_on_a_non_finite_pixels_per_point() {
+        let rect = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(800.0, 600.0));
+        let at = egui::pos2(500.0, 400.0);
+        let read = |ppp: f32| {
+            let mut pane = Pane3d::new();
+            pane.last_rect = Some(rect);
+            pane.orbit.elevation = 0.2;
+            pane.ppp = ppp;
+            floor_point(&pane, at)
+        };
+        let plain = read(1.0);
+        assert!(plain.is_some(), "the middle of the view looks at the floor");
+        for ppp in [0.0, f32::NAN, f32::INFINITY, -1.0] {
+            assert_eq!(read(ppp), plain, "{ppp} falls back on 1 px per point");
+        }
+    }
 }
