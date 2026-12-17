@@ -394,7 +394,8 @@ fn guide_p30_30_sees_name_a_wall_in_the_plan_and_a_device_in_3d() {
         let target = s.get("see").and_then(Value::as_str).unwrap_or("");
         assert!(!target.is_empty(), "a see names its target: {s}");
         let head: String = target.chars().take_while(|c: &char| !c.is_ascii_digit()).collect();
-        let tail: String = target.chars().skip_while(|c: &char| c.is_ascii_digit()).collect();
+        // the kind is the letters, the index the digits that follow them (`w3` -> `w`, `3`).
+        let tail: String = target.chars().skip_while(|c: &char| !c.is_ascii_digit()).collect();
         assert!(!head.is_empty() && !tail.is_empty(), "a see names a kind and an index: {target}");
         let index: u64 = tail.parse().unwrap_or_else(|_| panic!("a see's index is a number: {target}"));
         assert!(index < 4, "the section places four devices at most: {target}");
@@ -504,5 +505,110 @@ fn guide_p30_30_clicks_all_four_inner_faces_of_the_house() {
     assert!(on_face >= 4, "at least four clicks land on an inner wall face: {on_face}");
     for (face, hits) in ["south", "east", "north", "west"].iter().zip(faces) {
         assert!(hits >= 1, "no plate is placed on the {face} face: {faces:?}");
+    }
+}
+
+/// Splits a `see` target into the kind of letters that open it and the digits that close it, and
+/// checks the two halves spell the target back. A wall (`w3`) and a device (`el1`) are read the
+/// same way; this is the parse the first round of this file got wrong for a wall target.
+fn split_target(target: &str) -> (String, u64) {
+    let head: String = target.chars().take_while(|c: &char| !c.is_ascii_digit()).collect();
+    let tail: String = target.chars().skip_while(|c: &char| !c.is_ascii_digit()).collect();
+    assert!(!head.is_empty(), "a see names a kind and an index: {target}");
+    assert!(!tail.is_empty(), "a see names a kind and an index: {target}");
+    let index: u64 = tail.parse().unwrap_or_else(|_| panic!("a see's index is a number: {target}"));
+    assert_eq!(format!("{head}{index}"), target, "a see's kind and index put its target back");
+    (head, index)
+}
+
+/// Whether an `expect` step pins the string `value` at `at`.
+fn pins_at(step: &Value, at: &str, value: &str) -> bool {
+    step.get("expect")
+        .and_then(|e| e.get("at").and_then(Value::as_str) == Some(at).then_some(e))
+        .and_then(|e| e.get("equals").and_then(Value::as_str))
+        == Some(value)
+}
+
+/// Every `see` target is a kind of letters and an index of digits that spell it back, so a plan wall
+/// (`w0` to `w3`) and a device (`el0` to `el3`) are read the same way and no target carries a stray
+/// character. Regression test for the parse that read a wall's index from its whole name.
+#[test]
+fn guide_p30_30_see_targets_split_into_a_kind_and_an_index() {
+    let section = section();
+    let steps = steps(&section);
+    let mut targets = 0;
+    for s in steps.iter().filter(|s| s.get("see").is_some()) {
+        let target = s.get("see").and_then(Value::as_str).unwrap_or("");
+        assert!(!target.is_empty(), "a see names its target: {s}");
+        let (head, index) = split_target(target);
+        assert!(head.chars().all(|c| c.is_ascii_alphabetic()), "a see's kind is letters: {target}");
+        assert!(["w", "el"].contains(&head.as_str()), "a see names a wall or a device: {target}");
+        assert!(index < 4, "the section places four devices and draws four walls at most: {target}");
+        targets += 1;
+    }
+    assert!(targets >= 4, "every picture of the section proves its subject, got {targets} sees");
+}
+
+/// The Properties edit is a round trip on one device: the Style list is opened where it shows
+/// **toggle**, **decorator** is chosen from it, only then is the device read again — and the gangs
+/// the Switch tool set are read again with the change and are not edited by it.
+#[test]
+fn guide_p30_30_the_properties_style_change_is_a_round_trip_on_one_device() {
+    let section = section();
+    let steps = steps(&section);
+    let read_toggle = steps
+        .iter()
+        .position(|s| pins_at(s, "/reply/electrical/1/style", "toggle"))
+        .unwrap_or_else(|| panic!("the section reads the switch's style before it changes it"));
+    let read_decorator = steps
+        .iter()
+        .position(|s| pins_at(s, "/reply/electrical/1/style", "decorator"))
+        .unwrap_or_else(|| panic!("the section reads the switch's style after it changes it"));
+    assert!(read_toggle < read_decorator, "the style is read before and after the change");
+    let between = &steps[read_toggle..read_decorator];
+    let open = between.iter().position(|s| s.get("label").and_then(Value::as_str) == Some("toggle"));
+    let choose = between.iter().position(|s| s.get("label").and_then(Value::as_str) == Some("decorator"));
+    assert!(open.is_some() && choose.is_some(), "the Style list is opened and decorator is chosen: {between:?}");
+    assert!(open < choose, "the list is opened where it shows toggle before decorator is chosen");
+    let gangs = between
+        .iter()
+        .chain(steps[read_decorator..].iter())
+        .filter_map(|s| s.get("expect"))
+        .filter(|e| e.get("at").and_then(Value::as_str) == Some("/reply/electrical/1/gangs"))
+        .count();
+    assert!(gangs >= 1, "the changed device's gangs are read from the reply: {gangs}");
+}
+
+/// The combination plate's ports are the ports the section clicks: every port keyword between
+/// **Combo** and **Done** is one port, there are at least two of them (the spec's minimum), and the
+/// length the section pins on `/reply/electrical/3/ports` is that count.
+#[test]
+fn guide_p30_30_the_port_keywords_count_matches_the_pinned_port_count() {
+    let section = section();
+    let steps = steps(&section);
+    let keyword = |i: usize| steps.get(i).and_then(|s| s.get("keyword")).and_then(Value::as_str).map(str::to_string);
+    let combo = steps
+        .iter()
+        .position(|s| s.get("keyword").and_then(Value::as_str) == Some("Combo"))
+        .unwrap_or_else(|| panic!("the section starts a combination plate"));
+    let done = steps
+        .iter()
+        .position(|s| s.get("keyword").and_then(Value::as_str) == Some("Done"))
+        .unwrap_or_else(|| panic!("the section closes the port list"));
+    assert!(combo < done, "Done comes after the plate is started: {combo} < {done}");
+    let ports: Vec<String> = (combo + 1..done).filter_map(keyword).collect();
+    assert!(ports.len() >= 2, "the spec asks for at least two ports, got {ports:?}");
+    for p in ports.iter() {
+        assert_ne!(p, "Done", "Done ends the list and is not a port: {ports:?}");
+    }
+    let counts: Vec<u64> = steps
+        .iter()
+        .filter_map(|s| s.get("expect"))
+        .filter(|e| e.get("at").and_then(Value::as_str) == Some("/reply/electrical/3/ports"))
+        .filter_map(|e| e.get("len").and_then(Value::as_u64))
+        .collect();
+    assert!(!counts.is_empty(), "the combination plate's ports are counted in the reply");
+    for count in counts {
+        assert_eq!(count, ports.len() as u64, "the ports clicked are the ports reported: {ports:?}");
     }
 }
