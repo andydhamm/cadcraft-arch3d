@@ -720,7 +720,7 @@ mod tests {
         let total: f64 = samples.iter().map(|s| s.2).sum();
         assert!((total - 500.0 * strip_length(&f)).abs() < 1e-9, "{total}");
         for (p, n, _) in &samples {
-            assert!(p.is_finite() && (n - Vec3::new(0.0, 0.0, -1.0)).len() < 1e-12, "{p:?} {n:?}");
+            assert!(p.is_finite() && (*n - Vec3::new(0.0, 0.0, -1.0)).len() < 1e-12, "{p:?} {n:?}");
         }
     }
 
@@ -1414,5 +1414,82 @@ mod tests {
         let samples = strip_samples(&ArchModel::default(), &at_cap);
         assert!(!samples.is_empty());
         assert!((samples.iter().map(|s| s.2).sum::<f64>() - 500.0 * MAX_STRIP_LENGTH).abs() < 1e-6);
+    }
+
+    /// A path holding the largest legal number of points is valid, samples every segment (one
+    /// piece each, every segment far under the sample spacing) and carries lumens per metre × its
+    /// whole length.
+    #[test]
+    fn strip_samples_at_the_point_cap_total_their_length() {
+        let pairs: Vec<(f64, f64)> = (0..MAX_STRIP_POINTS).map(|k| (k as f64 * 0.02, 0.0)).collect();
+        let f = strip(&pairs, StripFacing::Down);
+        assert_eq!(validate_fixture(&f), Ok(()));
+        let len = strip_length(&f);
+        assert!((len - (MAX_STRIP_POINTS - 1) as f64 * 0.02).abs() < 1e-9, "{len}");
+        let samples = strip_samples(&ArchModel::default(), &f);
+        assert_eq!(samples.len(), MAX_STRIP_POINTS - 1, "one piece a segment");
+        let total: f64 = samples.iter().map(|s| s.2).sum();
+        assert!((total - 500.0 * len).abs() < 1e-6, "{total} vs {}", 500.0 * len);
+        assert!(samples.iter().all(|(p, n, l)| p.is_finite() && n.is_finite() && l.is_finite()));
+        // One point past the cap is refused by its path length, and samples nothing.
+        let too_many = strip(
+            &pairs.iter().chain(std::iter::once(&(pairs[pairs.len() - 1].0 + 0.02, 0.0))).cloned().collect::<Vec<(f64, f64)>>(),
+            StripFacing::Down,
+        );
+        assert!(validate_fixture(&too_many).unwrap_err().contains("path"));
+        assert!(strip_samples(&ArchModel::default(), &too_many).is_empty());
+    }
+
+    /// An out-facing zigzag: every piece emits along the unit horizontal right of *its own* segment
+    /// (+x emits −y, +y emits +x, −x emits +y), and no normal is ever vertical.
+    #[test]
+    fn out_facing_normals_are_unit_and_right_of_a_zigzag_segment() {
+        let model = ArchModel::default();
+        let f = strip(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], StripFacing::Out);
+        let samples = strip_samples(&model, &f);
+        assert!(!samples.is_empty());
+        for (p, n, _) in &samples {
+            assert!(p.is_finite() && n.is_finite(), "{p:?} {n:?}");
+            assert!((n.len() - 1.0).abs() < 1e-9, "a unit normal: {n:?}");
+            assert!(n.z.abs() < 1e-12, "horizontal: {n:?}");
+            // Which side of the ring each segment is on, and so which way it emits.
+            let want = if p.y.abs() < 1e-12 {
+                Vec3::new(0.0, -1.0, 0.0)
+            } else if (p.y - 1.0).abs() < 1e-12 {
+                Vec3::new(0.0, 1.0, 0.0)
+            } else {
+                assert!((p.x - 1.0).abs() < 1e-12, "{p:?}");
+                Vec3::new(1.0, 0.0, 0.0)
+            };
+            assert!((*n - want).len() < 1e-9, "{p:?} {n:?}");
+        }
+    }
+
+    /// A strip with no stored height sits at the ceiling of the room under its position, at the
+    /// level's own ceiling outside every room, and an explicit height wins over both.
+    #[test]
+    fn strip_samples_read_the_room_ceiling_when_no_height_is_given() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, elevation: 0.0, ceiling_height: 2.4, ..Level::default() });
+        model.rooms.push(Room {
+            level: 0,
+            polygon: vec![Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(4.0, 4.0), Vec2::new(0.0, 4.0)],
+            ceiling_height: Some(3.0),
+            ..Room::default()
+        });
+        let mut inside = strip(&[(1.0, 1.0), (3.0, 1.0)], StripFacing::Down);
+        inside.height = None;
+        inside.position = Vec2::new(2.0, 1.0);
+        let samples = strip_samples(&model, &inside);
+        assert!(!samples.is_empty());
+        assert!(samples.iter().all(|(p, _, _)| (p.z - 3.0).abs() < 1e-9, "{samples:?}"));
+        // Outside every room the level's ceiling height stands.
+        let mut outside = inside.clone();
+        outside.position = Vec2::new(7.0, 1.0);
+        assert!(strip_samples(&model, &outside).iter().all(|(p, _, _)| (p.z - 2.4).abs() < 1e-9));
+        // An explicit height wins over the room's.
+        let mut given = inside.clone();
+        given.height = Some(1.2);
+        assert!(strip_samples(&model, &given).iter().all(|(p, _, _)| (p.z - 1.2).abs() < 1e-9));
     }
 }
