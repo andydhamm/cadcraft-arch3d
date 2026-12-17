@@ -120,38 +120,12 @@ fn panels_of(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
 /// coordinates. `prefix` is the material prefix (usually "window").
 /// `glass_off` is the glass plane offset from the wall center.
 ///
-/// Returns (boxes, panes). If the opening has no `window_type`, returns a single
-/// glass pane with no sash frame (the phase-17 behavior).
+/// The operation is always read through [`Opening::opening_type`], which infers a type from the
+/// style when the opening stores none, so a window built by a command and the same window read back
+/// from a drawing build identically (a deferred view and a fresh one cannot differ).
+///
+/// Returns (boxes, panes).
 pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (Vec<SashBox>, Vec<SashPane>) {
-    // No stored window_type: plain glass pane, no sash frame (backward compatible). The accessor can
-    // infer a type from the style, so only the stored field keeps phase-17 windows unchanged.
-    if o.window_type.is_none() {
-        let pane = SashPane {
-            centre_u: (glass.u0 + glass.u1) / 2.0,
-            centre_z: (glass.z0 + glass.z1) / 2.0,
-            width: glass.u1 - glass.u0,
-            height: glass.z1 - glass.z0,
-            off: glass_off,
-        };
-        // The bars go in before the glass, as [`crate::openings`] has always built them, so a probe
-        // on the pane counts the grille before the pane.
-        let mut boxes = Vec::new();
-        if o.grille.is_some() {
-            for [u0, u1, z0, z1] in grille_bars(o, glass) {
-                boxes.push(SashBox { material: format!("{}-grille", prefix), u0, u1, z0, z1, off: glass_off, depth: 0.02 });
-            }
-        }
-        boxes.push(SashBox {
-            material: format!("{}-glass", prefix),
-            u0: glass.u0,
-            u1: glass.u1,
-            z0: glass.z0,
-            z1: glass.z1,
-            off: glass_off,
-            depth: GLASS_T,
-        });
-        return (boxes, vec![pane]);
-    }
     // Fixed and picture windows: the glass is set straight in the frame, with no sash members.
     let operation = match o.opening_type() {
         OpeningType::Window(w) => w.operation,
