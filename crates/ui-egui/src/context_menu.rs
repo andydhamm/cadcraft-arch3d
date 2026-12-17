@@ -228,9 +228,13 @@ pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
         out.push(item("Delete", "delete"));
     }
     if prefix == "furnishing" {
-        // Move and Rotate start the interactive tools, acting on the selection.
-        out.push(item("Move", "move"));
-        out.push(item("Rotate", "rotate"));
+        // Move and Rotate start the interactive tools, acting on the selection. A tool that is
+        // not registered leaves no entry behind: an entry is never shown disabled.
+        for (label, command) in [("Move", "move"), ("Rotate", "rotate")] {
+            if find_command(command).is_some() {
+                out.push(item(label, command));
+            }
+        }
     }
     out
 }
@@ -732,6 +736,15 @@ mod arch_tests {
         CadApp::new(s, crate::Services::default())
     }
 
+    /// The id of the entry labelled `label`, looking inside submenus too.
+    fn find_entry(groups: &[Vec<Entry>], label: &str) -> Option<String> {
+        groups.iter().flatten().find_map(|e| match e {
+            Entry::Item { label: l, id, .. } if l == label => Some(id.clone()),
+            Entry::Sub { children, .. } => find_entry(&[children.clone()], label),
+            _ => None,
+        })
+    }
+
     #[test]
     fn door_context_menu_sets_a_hardware_set() {
         let mut app = CadApp::new(Session::new(), crate::Services::default());
@@ -947,6 +960,227 @@ mod arch_tests {
             })
             .collect();
         assert!(!labels.iter().any(|label| label == "Gable End"), "door: no Gable End entry: {labels:?}");
+    }
+
+    /// A wall's own entries: the `arch:` id shape, the order (Gable End between Edit and Delete)
+    /// and the kinds a wall does not support (Set as Default, Replace from Library, Hardware).
+    #[test]
+    fn wall_arch_entries_carry_the_id_shape_and_leave_unsupported_kinds_out() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::arch_handle(ArchId(0))]);
+
+        let ids: Vec<String> = arch_entries(&app)
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Item { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert!(!ids.is_empty(), "a wall has entries: {ids:?}");
+        assert!(ids.iter().all(|id| id.starts_with(ARCH)), "every one is the menu's own: {ids:?}");
+        // An id is `<ARCH><op>:<prefix>:<arch id>`, so an entry is found by its operation's lead.
+        let op = |id: &str, op: &str| id.starts_with(&format!("{ARCH}{op}:wall:"));
+        // A wall's Gable End is its own entry, and it names the wall.
+        let gable: Vec<String> = ids.iter().filter(|id| op(id, "gable")).cloned().collect();
+        assert_eq!(gable, vec![format!("{ARCH}gable:wall:w0")], "the wall's gable entry names it: {ids:?}");
+        // The wall registers no `wall.edit` and no `wall.delete`, and it is neither saved as the
+        // drawing's default nor placed from the library: an entry whose kind does not support it is
+        // left out, never shown disabled (the spec).
+        for absent in ["edit", "delete", "default", "replace", "hardware"] {
+            assert!(!ids.iter().any(|id| op(id, absent)), "the wall has no {absent} entry: {ids:?}");
+        }
+    }
+
+    /// The menu is the drawing's own whenever the selection is not exactly one arch object: two
+    /// arch objects, an arch object and a drawing entity, or a drawing entity alone.
+    #[test]
+    fn more_than_one_selected_object_leaves_no_arch_entries() {
+        let mut app = app_with_cabinet();
+        let wall = cadcraft_doc::arch::arch_handle(ArchId(0));
+        let cabinet = cadcraft_doc::arch::cabinet_handle(ArchId(0));
+        let line = app.session.doc().ok().and_then(|d| d.model.handles().first().copied());
+        assert!(line.is_some(), "the segment's line exists");
+        for selection in [vec![wall, cabinet], vec![cabinet, wall], vec![cabinet, line.expect("a line")]] {
+            let selection = selection.clone();
+            app.session.set_selection(selection.clone());
+            assert!(arch_entries(&app).is_empty(), "not one object: {selection:?}");
+            let groups = entries(&app);
+            assert!(!groups.iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id.starts_with(ARCH))));
+            assert!(groups.iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id == "options")), "today's entries remain");
+        }
+    }
+
+    /// Hostile handles: one below the base, one past every kind's offset range, the maximum value
+    /// and zero. None of them is an arch object, so none gets an entry.
+    #[test]
+    fn a_handle_outside_the_arch_ranges_carries_no_arch_entries() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
+        let base = cadcraft_doc::arch::ARCH_HANDLE_BASE;
+        let outside = [
+            cadcraft_doc::Handle(base - 1),
+            cadcraft_doc::Handle(base + 0x000F_0000),
+            cadcraft_doc::Handle(base + 0x8000 * 40),
+            cadcraft_doc::Handle(u64::MAX),
+            cadcraft_doc::Handle(0),
+        ];
+        for h in outside {
+            assert!(arch_object(h).is_none(), "no arch object for {h:?}");
+            app.session.set_selection(vec![h]);
+            assert!(arch_entries(&app).is_empty(), "no arch entries for {h:?}");
+        }
+        // The base handle itself is a wall, and is the one of these that is.
+        let wall = cadcraft_doc::Handle(base);
+        assert_eq!(arch_object(wall), Some(("wall", "w0".to_string())));
+        app.session.set_selection(vec![wall]);
+        let ids: Vec<String> = arch_entries(&app)
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Item { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect();
+        // The base handle is wall w0, and the wall's one entry is its Gable End toggle.
+        assert_eq!(ids, vec![format!("{ARCH}gable:wall:w0")], "the base handle's entries: {ids:?}");
+    }
+
+    /// Every arch kind is resolved at its own handle offset, and the wall owns the whole range below
+    /// the first kind's offset. A handle one below an offset belongs to the kind below it.
+    #[test]
+    fn arch_object_resolves_every_kind_at_its_own_handle_offset() {
+        use cadcraft_doc::arch as a;
+        let kinds = arch_kinds();
+        assert!(!kinds.is_empty(), "the table names the arch kinds");
+        for (is, offset, prefix, label) in &kinds {
+            let h = cadcraft_doc::Handle(a::ARCH_HANDLE_BASE + offset);
+            assert!(is(h), "{prefix} must own its base handle");
+            assert_eq!(arch_object(h), Some((*prefix, label(cadcraft_doc::ArchId(0)))), "{prefix} at {h:?}");
+            if *offset > 0 {
+                let below = cadcraft_doc::Handle(a::ARCH_HANDLE_BASE + (offset - 1));
+                assert_ne!(arch_object(below).map(|(p, _)| p), Some(*prefix), "{prefix} reaches below its offset");
+            }
+        }
+        // The wall is everything from the base up to the first kind's offset.
+        assert_eq!(arch_object(cadcraft_doc::Handle(a::ARCH_HANDLE_BASE)).map(|(p, _)| p), Some("wall"));
+        let first = kinds.first().expect("a kind").1;
+        assert!(first > 0, "the first kind sits above the wall's range: {first:#x}");
+        let last = cadcraft_doc::Handle(a::ARCH_HANDLE_BASE + first - 1);
+        assert_eq!(arch_object(last).map(|(p, _)| p), Some("wall"), "{last:?} is the wall's last handle");
+    }
+
+    /// The spec: an entry a kind does not support is left out, never shown disabled. So every item of
+    /// a selected arch object's entries is enabled with a non-empty label, no id is repeated, and
+    /// only the Gable End toggle carries a tick.
+    #[test]
+    fn arch_entries_are_never_shown_disabled() {
+        let mut cabinet = app_with_cabinet();
+        cabinet.session.set_selection(vec![cadcraft_doc::arch::cabinet_handle(ArchId(0))]);
+        let mut wall = CadApp::new(Session::new(), crate::Services::default());
+        wall.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
+        wall.session.set_selection(vec![cadcraft_doc::arch::arch_handle(ArchId(0))]);
+        let mut door = CadApp::new(Session::new(), crate::Services::default());
+        door.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], "closed": true })).unwrap();
+        door.run("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1, "style": "hinged" })).unwrap();
+        door.session.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        let gable = crate::i18n::t("Gable End");
+
+        for (kind, entries) in [("cabinet", arch_entries(&cabinet)), ("wall", arch_entries(&wall)), ("door", arch_entries(&door))] {
+            assert!(!entries.is_empty(), "{kind} has entries");
+            let mut ids: Vec<String> = Vec::new();
+            for e in &entries {
+                match e {
+                    Entry::Item { label, id, enabled, checked, .. } => {
+                        assert!(*enabled, "{kind}: {label} is offered, so it must be enabled");
+                        assert!(!label.is_empty(), "{kind}: every entry is labelled");
+                        assert_eq!(checked.as_ref().map(|_| label.as_str()), (label == gable).then_some(gable), "{kind}: only {gable} takes a tick");
+                        ids.push(id.clone());
+                    }
+                    Entry::Sub { label, children } => {
+                        assert!(!label.is_empty(), "{kind}");
+                        assert!(!children.is_empty(), "{kind}: the {label} submenu is not empty");
+                    }
+                }
+            }
+            let count = ids.len();
+            ids.sort();
+            ids.dedup();
+            assert_eq!(ids.len(), count, "{kind}: no id is offered twice: {ids:?}");
+        }
+    }
+
+    /// `arch.default` through the menu, and undo: Set as Default is one undo step like the kind's own
+    /// commands, so the drawing's default for the kind goes back to what it was.
+    #[test]
+    fn set_as_default_round_trips_through_undo() {
+        let mut app = app_with_cabinet();
+        app.session.set_selection(vec![cadcraft_doc::arch::cabinet_handle(ArchId(0))]);
+        assert!(app.session.doc().unwrap().arch.defaults.is_empty(), "no default yet");
+        let default = id_of(&app, "Set as Default").expect("Set as Default");
+        choose(&mut app, &default);
+        assert!(app.session.doc().unwrap().arch.defaults.contains_key("cabinet.base"), "the cabinet's kind is now the default");
+        app.session.execute("undo", &json!({})).unwrap();
+        assert!(app.session.doc().unwrap().arch.defaults.is_empty(), "undo clears the default");
+    }
+
+    /// A malformed or half-formed arch id runs nothing and changes nothing: it must not panic and
+    /// must not delete, edit or replace.
+    #[test]
+    fn a_malformed_arch_id_runs_nothing() {
+        let mut app = app_with_cabinet();
+        let before = app.session.doc().unwrap().arch.cabinets.len();
+        for id in [
+            "arch:",
+            "arch:delete:wall",
+            "arch:edit:wall",
+            "arch:hardware:opening:o0",
+            "arch:replace:furnishing",
+            "arch:bogus:cabinet:cb0",
+            "arch:delete:cabinet",
+        ] {
+            choose(&mut app, id);
+        }
+        assert_eq!(app.session.doc().unwrap().arch.cabinets.len(), before, "no cabinet was deleted");
+        assert!(app.session.doc().unwrap().arch.furnishings.is_empty(), "nothing was replaced");
+    }
+
+    /// Delete through the menu, undo, and the entries come back: the round trip the spec's
+    /// "the kind's delete command" asks for.
+    #[test]
+    fn arch_delete_round_trips_through_undo() {
+        let mut app = app_with_cabinet();
+        app.session.set_selection(vec![cadcraft_doc::arch::cabinet_handle(ArchId(0))]);
+        let delete = id_of(&app, "Delete").expect("Delete");
+        choose(&mut app, &delete);
+        assert!(app.session.doc().unwrap().arch.cabinets.is_empty(), "the cabinet is gone");
+        assert!(app.session.selection().is_empty(), "and no longer selected");
+        assert!(arch_entries(&app).is_empty(), "with nothing selected there are no arch entries");
+        app.session.execute("undo", &json!({})).unwrap();
+        assert_eq!(app.session.doc().unwrap().arch.cabinets.len(), 1, "undo brings it back");
+        app.session.set_selection(vec![cadcraft_doc::arch::cabinet_handle(ArchId(0))]);
+        let labels = labels(&app);
+        assert!(labels.iter().any(|l| l == "Delete"), "the entries are back: {labels:?}");
+    }
+
+    /// A hardware set through the menu, and No Hardware clearing it again.
+    #[test]
+    fn door_hardware_can_be_set_and_cleared_from_the_menu() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+        app.run("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1, "style": "hinged" })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+
+        let groups = entries(&app);
+        let lever = find_entry(&groups, "Entry lever set").expect("the Hardware submenu names it");
+        choose(&mut app, &lever);
+        let hardware = app.session.doc().unwrap().arch.openings[0].hardware.clone().expect("a hardware set");
+        assert_eq!(hardware.handle.key(), "lever");
+        assert_eq!(hardware.function.key(), "entry");
+
+        let groups = entries(&app);
+        let none = find_entry(&groups, "No Hardware").expect("No Hardware is always offered");
+        choose(&mut app, &none);
+        assert!(app.session.doc().unwrap().arch.openings[0].hardware.is_none(), "No Hardware clears it");
     }
 
     #[test]
