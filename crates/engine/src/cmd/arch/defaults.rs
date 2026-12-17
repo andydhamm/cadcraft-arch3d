@@ -1,7 +1,7 @@
 //! Set as Default: the parameters a command uses when a call leaves them out, kept in the
 //! drawing's `defaults` by kind ("cabinet.base", "door", "furnishing.<item id>", ...).
 
-use cadcraft_doc::arch::opening_type::OpeningType;
+use cadcraft_doc::arch::opening_type::{OpeningType, canonical_style};
 use cadcraft_doc::arch::{ArchId, CabinetKind, Fronts, OpeningKind};
 use serde_json::{Map, Value, json};
 
@@ -81,10 +81,13 @@ fn run_default(s: &mut Session, p: &Value) -> Result<Value> {
         match o.kind {
             OpeningKind::Door => {
                 let ty = o.opening_type();
-                let mut m = json!({ "width": o.width, "height": o.height, "style": o.style });
-                if let Some(obj) = m.as_object_mut() {
-                    obj.insert("label".into(), json!(o.label.clone().unwrap_or_default()));
-                    if let Some(label) = &o.label {
+                // The default stores the type's plain style name, not an appended `double` name:
+                // the leaf count is carried by `leaves` below.
+                let mut m = json!({ "width": o.width, "height": o.height, "style": canonical_style(&ty) });
+                // A default carries the type and the label, not only the style name: the style is
+                // the table's name, the operation and the leaf count are the type's own.
+                if let Some(label) = &o.label {
+                    if let Some(obj) = m.as_object_mut() {
                         obj.insert("label".into(), json!(label));
                     }
                 }
@@ -106,7 +109,7 @@ fn run_default(s: &mut Session, p: &Value) -> Result<Value> {
             }
             OpeningKind::Window => {
                 let ty = o.opening_type();
-                let mut m = json!({ "width": o.width, "height": o.height, "style": o.style, "sill": o.sill });
+                let mut m = json!({ "width": o.width, "height": o.height, "style": canonical_style(&ty), "sill": o.sill });
                 if let Some(obj) = m.as_object_mut() {
                     if let Some(label) = &o.label {
                         obj.insert("label".into(), json!(label));
