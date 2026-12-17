@@ -13,6 +13,14 @@ use cadcraft_geom::Vec2;
 
 use super::{PlanAnnotation, PlanLabel, PlanLabelKind};
 
+/// The largest coordinate a generated plan tag may sit at. Anything larger is treated as
+/// hostile geometry and is not drawn.
+const MAX_PLAN_TAG_DISTANCE: f64 = 1e9;
+
+fn finite_tag_point(p: Vec2) -> bool {
+    p.is_finite() && p.x.abs() <= MAX_PLAN_TAG_DISTANCE && p.y.abs() <= MAX_PLAN_TAG_DISTANCE
+}
+
 /// Door type mark (e.g. "D01").
 fn door_mark(_o: &Opening) -> String {
     "D01".to_string()
@@ -63,6 +71,9 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
         if len < 1e-9 {
             continue;
         }
+        if !(len <= MAX_PLAN_TAG_DISTANCE) {
+            continue;
+        }
         if !wall.thickness.is_finite() {
             continue;
         }
@@ -82,7 +93,9 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
         if show.numbers {
             if let Some(number) = numbers.get(&(ArchKind::Opening, opening.id)) {
                 let at = start + dir * opening.offset + right * (wall.thickness / 2.0 + 0.35);
-                out.push_label(PlanLabel::new(layer, PlanLabelKind::ScheduleNumber, number.clone(), at, 0.2, handle));
+                if finite_tag_point(at) {
+                    out.push_label(PlanLabel::new(layer, PlanLabelKind::ScheduleNumber, number.clone(), at, 0.2, handle));
+                }
             }
         }
 
@@ -95,7 +108,9 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
             };
             let offset = if show.numbers { 0.35 + 0.25 } else { 0.35 };
             let at = start + dir * opening.offset + right * (wall.thickness / 2.0 + offset);
-            out.push_label(PlanLabel::new(layer, PlanLabelKind::TypeMark, mark, at, 0.2, handle));
+            if finite_tag_point(at) {
+                out.push_label(PlanLabel::new(layer, PlanLabelKind::TypeMark, mark, at, 0.2, handle));
+            }
         }
     }
 
@@ -108,21 +123,24 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
             continue;
         }
         let handle = cabinet_handle(cabinet.id);
+        let number_at = cabinet.position + Vec2::new(0.0, cabinet.depth / 2.0).rotate(cabinet.rotation);
 
         // Schedule number
         if show.numbers {
             if let Some(number) = numbers.get(&(ArchKind::Cabinet, cabinet.id)) {
-                let at = cabinet.position + Vec2::new(0.0, cabinet.depth / 2.0).rotate(cabinet.rotation);
-                out.push_label(PlanLabel::new(LAYER_CASE_TAG, PlanLabelKind::ScheduleNumber, number.clone(), at, 0.2, handle));
+                if finite_tag_point(number_at) {
+                    out.push_label(PlanLabel::new(LAYER_CASE_TAG, PlanLabelKind::ScheduleNumber, number.clone(), number_at, 0.2, handle));
+                }
             }
         }
 
         // Type mark
         if show.marks {
             let mark = cabinet_mark(cabinet);
-            let depth_offset = if show.numbers { cabinet.depth / 2.0 + 0.25 } else { cabinet.depth / 2.0 };
-            let at = cabinet.position + Vec2::new(0.0, depth_offset).rotate(cabinet.rotation);
-            out.push_label(PlanLabel::new(LAYER_CASE_TAG, PlanLabelKind::TypeMark, mark, at, 0.2, handle));
+            let at = if show.numbers { number_at + Vec2::new(0.0, -0.25) } else { number_at };
+            if finite_tag_point(at) {
+                out.push_label(PlanLabel::new(LAYER_CASE_TAG, PlanLabelKind::TypeMark, mark, at, 0.2, handle));
+            }
         }
     }
 }
@@ -428,5 +446,258 @@ mod tests {
         assert!((cab_mark.at.x - 1.0).abs() < 1e-9, "cabinet mark x: {}", cab_mark.at.x);
         assert!((cab_mark.at.y - 1.3).abs() < 1e-9, "cabinet mark y: {}", cab_mark.at.y);
         assert!(!cab_mark.text.is_empty(), "cabinet mark text should not be empty");
+    }
+
+    #[test]
+    fn marks_on_skips_niche_openings() {
+        let mut model = test_model();
+        model.openings.push(Opening {
+            id: ArchId(3),
+            host: ArchId(0),
+            offset: 6.0,
+            width: 0.6,
+            height: 0.9,
+            sill: 1.0,
+            kind: OpeningKind::Niche,
+            ..Default::default()
+        });
+        let mut out = PlanAnnotation::default();
+        let show = RoomLabelShow { numbers: true, marks: true, ..Default::default() };
+        schedule_labels(&model, None, show, &mut out);
+
+        assert_eq!(out.labels.iter().filter(|l| matches!(l.kind, PlanLabelKind::TypeMark)).count(), 4);
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(3))), "a niche gets no plan tag");
+    }
+
+    #[test]
+    fn cabinet_mark_sits_below_the_number_when_both_are_on() {
+        let model = test_model();
+        let mut out = PlanAnnotation::default();
+        let show = RoomLabelShow { numbers: true, marks: true, ..Default::default() };
+        schedule_labels(&model, None, show, &mut out);
+
+        let number =
+            out.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && matches!(l.kind, PlanLabelKind::ScheduleNumber)).expect("cabinet number");
+        let mark = out.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && matches!(l.kind, PlanLabelKind::TypeMark)).expect("cabinet mark");
+        assert!((mark.at.x - number.at.x).abs() < 1e-9, "cabinet mark stays in the same column: {}", mark.at.x);
+        assert!((mark.at.y - (number.at.y - 0.25)).abs() < 1e-9, "cabinet mark is 0.25 m below the number: {}", mark.at.y);
+    }
+
+    /// With numbers off the mark takes the number's spot; with both on it sits further out, 0.25 m
+    /// from the wall for an opening and 0.25 m below the number for a cabinet.
+    #[test]
+    fn marks_take_the_numbers_spot_when_numbers_are_off() {
+        let model = test_model();
+        let mut marks = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut marks);
+        let mut both = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut both);
+        let of = |out: &PlanAnnotation, layer: &str, kind: PlanLabelKind| -> PlanLabel {
+            out.labels.iter().find(|l| l.layer == layer && l.kind == kind).cloned().expect("label")
+        };
+
+        let door_mark = of(&marks, LAYER_DOOR_TAG, PlanLabelKind::TypeMark);
+        let door_number = of(&both, LAYER_DOOR_TAG, PlanLabelKind::ScheduleNumber);
+        assert!((door_mark.at.y - door_number.at.y).abs() < 1e-9, "an opening's mark takes the number's spot when numbers are off");
+
+        let cab_mark = of(&marks, LAYER_CASE_TAG, PlanLabelKind::TypeMark);
+        let cab_number = of(&both, LAYER_CASE_TAG, PlanLabelKind::ScheduleNumber);
+        assert!((cab_mark.at.y - cab_number.at.y).abs() < 1e-9, "a cabinet's mark takes the number's spot when numbers are off");
+        assert!((of(&both, LAYER_DOOR_TAG, PlanLabelKind::TypeMark).at.y - door_number.at.y + 0.25).abs() < 1e-9);
+        let cab_mark_both = of(&both, LAYER_CASE_TAG, PlanLabelKind::TypeMark);
+        assert!((cab_mark_both.at.y - (cab_number.at.y - 0.25)).abs() < 1e-9, "a cabinet's mark is 0.25 m below the number when both are on");
+    }
+
+    /// Marks follow the level filter exactly as numbers do: only the shown level's objects are
+    /// tagged, and an object of another level is left out.
+    #[test]
+    fn marks_respect_the_level_filter() {
+        let model = test_model();
+        let marks_of = |level: Option<u32>| {
+            let mut out = PlanAnnotation::default();
+            schedule_labels(&model, level, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+            out.labels.iter().filter(|l| l.kind == PlanLabelKind::TypeMark).cloned().collect::<Vec<_>>()
+        };
+        let upper = marks_of(Some(1));
+        assert_eq!(upper.len(), 1, "{:?}", upper.iter().map(|l| &l.text).collect::<Vec<_>>());
+        assert_eq!(upper[0].handle, opening_handle(ArchId(2)), "the door of wall 1 is the one tagged on level 1");
+        assert!(!marks_of(Some(0)).iter().any(|l| l.handle == opening_handle(ArchId(2))), "a level-1 door is not tagged on level 0");
+        assert_eq!(marks_of(None).len(), 4, "every level at once tags the three openings and the cabinet");
+    }
+
+    /// An opening whose offset overflows puts its mark off to infinity: nothing is drawn for it,
+    /// never a label at an infinite point.
+    #[test]
+    fn an_overflowing_opening_offset_draws_no_mark() {
+        let mut model = test_model();
+        model.openings[0].offset = f64::MAX;
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut out);
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(0))), "an overflowing offset draws no label");
+        assert!(out.labels.iter().all(|l| l.at.is_finite()), "every drawn label lies at a finite point");
+    }
+
+    #[test]
+    fn cabinet_labels_with_overflowed_positions_are_skipped() {
+        let mut model = test_model();
+        model.cabinets[0].position = Vec2::new(f64::MAX, f64::MAX);
+        model.cabinets[0].depth = f64::MAX;
+        let mut out = PlanAnnotation::default();
+        let show = RoomLabelShow { numbers: true, marks: true, ..Default::default() };
+        schedule_labels(&model, None, show, &mut out);
+
+        assert!(!out.labels.iter().any(|l| l.handle == cabinet_handle(ArchId(0))), "an overflowing cabinet label is skipped, not drawn at infinity");
+    }
+
+    /// A garage door and a cased opening are doors as far as the plan tag is concerned: each one
+    /// carries a mark on the door tag layer, with its own handle, and the window keeps the glazing
+    /// layer.
+    #[test]
+    fn garage_and_cased_openings_take_the_door_tag_mark() {
+        let mut model = test_model();
+        model.openings.push(Opening {
+            id: ArchId(4),
+            host: ArchId(0),
+            offset: 7.0,
+            width: 1.8,
+            height: 2.1,
+            kind: OpeningKind::GarageDoor,
+            ..Default::default()
+        });
+        model.openings.push(Opening {
+            id: ArchId(5),
+            host: ArchId(0),
+            offset: 8.5,
+            width: 0.9,
+            height: 2.1,
+            kind: OpeningKind::CasedOpening,
+            ..Default::default()
+        });
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        for id in [ArchId(4), ArchId(5)] {
+            let handle = opening_handle(id);
+            let mark = out.labels.iter().find(|l| l.handle == handle && l.kind == PlanLabelKind::TypeMark).expect("door tag mark");
+            assert_eq!(mark.layer, LAYER_DOOR_TAG, "handle {handle:?}");
+            assert!(!mark.text.is_empty(), "handle {handle:?}");
+        }
+        // The garage door sits beyond the cased opening, both 0.45 m out from the wall face.
+        let first = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(4))).expect("first");
+        let second = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(5))).expect("second");
+        assert!((first.at.x - 7.0).abs() < 1e-9, "garage x: {}", first.at.x);
+        assert!((second.at.x - 8.5).abs() < 1e-9, "cased x: {}", second.at.x);
+        assert!((first.at.y - (-0.45)).abs() < 1e-9, "garage y: {}", first.at.y);
+    }
+
+    /// A window's mark is tagged on the glazing layer and carries the window's own handle, at the
+    /// same spot its schedule number would take.
+    #[test]
+    fn window_mark_uses_the_glazing_tag_layer_and_handle() {
+        let model = test_model();
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        let mark = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(1))).expect("window mark");
+        assert_eq!(mark.layer, LAYER_WINDOW_TAG);
+        assert_eq!(mark.kind, PlanLabelKind::TypeMark);
+        assert!(!mark.text.is_empty(), "a window mark is never empty");
+        assert!((mark.at.x - 2.0).abs() < 1e-9, "window mark x: {}", mark.at.x);
+        assert!((mark.at.y - (-0.45)).abs() < 1e-9, "window mark y: {}", mark.at.y);
+    }
+
+    /// A wall whose thickness cannot be read tags nothing: the mark follows the same guard as the
+    /// schedule number, so no label is ever drawn from an unusable wall.
+    #[test]
+    fn a_wall_of_non_finite_thickness_draws_no_mark() {
+        let mut model = test_model();
+        model.walls[0].thickness = f64::NAN;
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(0))), "no door mark from a wall of unknown thickness");
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(1))), "no window mark from a wall of unknown thickness");
+        assert!(out.labels.iter().all(|l| l.at.is_finite()), "every drawn label lies at a finite point");
+    }
+
+    #[test]
+    fn huge_wall_coordinates_do_not_draw_distant_tags() {
+        let mut model = test_model();
+        model.walls[0].end = Vec2::new(MAX_PLAN_TAG_DISTANCE * 4.0, 0.0);
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut out);
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(0))), "a tag beyond the drawing distance is not drawn");
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(1))), "a tag beyond the drawing distance is not drawn");
+        assert!(out.labels.iter().all(|l| l.at.x.abs() <= MAX_PLAN_TAG_DISTANCE && l.at.y.abs() <= MAX_PLAN_TAG_DISTANCE));
+    }
+
+    #[test]
+    fn zero_length_wall_draws_no_number_or_mark_tags() {
+        let mut model = test_model();
+        model.walls[0].end = model.walls[0].start;
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut out);
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(0)) || l.handle == opening_handle(ArchId(1))));
+        assert!(out.labels.iter().all(|l| l.at.is_finite()), "every drawn label lies at a finite point");
+        let mark_count = out.labels.iter().filter(|l| l.kind == PlanLabelKind::TypeMark).count();
+        assert_eq!(mark_count, 2, "only the level-1 door and the cabinet remain tagged");
+    }
+
+    #[test]
+    fn cabinet_mark_stays_drawing_down_when_both_tags_are_on() {
+        let mut model = test_model();
+        model.cabinets[0].rotation = std::f64::consts::FRAC_PI_2;
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut out);
+
+        let number =
+            out.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && matches!(l.kind, PlanLabelKind::ScheduleNumber)).expect("cabinet number");
+        let mark = out.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && matches!(l.kind, PlanLabelKind::TypeMark)).expect("cabinet mark");
+        assert!((mark.at.x - number.at.x).abs() < 1e-9, "cabinet mark stays in the same column: {}", mark.at.x);
+        assert!((mark.at.y - (number.at.y - 0.25)).abs() < 1e-9, "cabinet mark is 0.25 m below the number: {}", mark.at.y);
+    }
+
+    /// A wall longer than the drawing distance is hostile: its openings are not tagged, while
+    /// objects on ordinary walls are.
+    #[test]
+    fn huge_wall_length_does_not_tag_openings_on_that_wall() {
+        let mut model = test_model();
+        model.walls[0].end = Vec2::new(MAX_PLAN_TAG_DISTANCE * 4.0, 0.0);
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut out);
+
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(0))));
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(1))));
+        assert!(out.labels.iter().any(|l| l.handle == opening_handle(ArchId(2))));
+        assert!(out.labels.iter().all(|l| l.at.is_finite()));
+    }
+
+    /// Marks obey the same wall-length guard as numbers: an oversized wall contributes no marks.
+    #[test]
+    fn huge_wall_length_tags_nothing_when_marks_only() {
+        let mut model = test_model();
+        model.walls[0].end = Vec2::new(MAX_PLAN_TAG_DISTANCE * 4.0, 0.0);
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(0)) || l.handle == opening_handle(ArchId(1))));
+        assert!(out.labels.iter().any(|l| l.handle == opening_handle(ArchId(2))));
+        assert!(out.labels.iter().all(|l| l.at.is_finite()));
+    }
+
+    /// A wall exactly at the drawing-distance cap is ordinary geometry, so its openings still get
+    /// marks near the wall start.
+    #[test]
+    fn wall_length_at_the_cap_still_tags_an_opening_near_its_start() {
+        let mut model = test_model();
+        model.walls[0].end = Vec2::new(MAX_PLAN_TAG_DISTANCE, 0.0);
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        let door = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(0))).expect("door mark");
+        let window = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(1))).expect("window mark");
+        assert!((door.at.x - 5.0).abs() < 1e-9);
+        assert!((window.at.x - 2.0).abs() < 1e-9);
+        assert!(door.at.is_finite() && window.at.is_finite());
     }
 }
