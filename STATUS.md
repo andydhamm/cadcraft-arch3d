@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-17 08:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 08:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 4 of 32 segments merged · 1 of 15 acceptance checks**
 
@@ -41,18 +41,20 @@ Updated 2026-12-17 08:15 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 1 / 15 | 2.3 h so far · expected done Dec 17 22:24–Dec 19 11:36 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 1 / 15 | 2.5 h so far · expected done Dec 18 00:11–Dec 19 17:25 UTC |
 
 ## Phase 31 segments
 
-22 queued, 4 merged, 4 gate, 2 merging, 1 replaced
+20 queued, 4 merged, 4 merging, 2 gate, 2 working, 1 replaced
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-c58ab5293` | merge upstream upstream/main up to c58ab5293 (2 commits) | gate | claude-sonnet-b |
-| `p31-style-table` | One exact table from style names to types | gate | claude-sonnet-c |
+| `upstream-sync-c58ab5293` | merge upstream upstream/main up to c58ab5293 (2 commits) | merging | claude-sonnet-b |
+| `p31-style-table` | One exact table from style names to types | merging | claude-sonnet-c |
 | `p31-marks` | Marks: D/W codes read back exactly | gate | claude-sonnet-d |
 | `p31-leaf-construction` | Door leaves built as slab, panelled, glazed, half-glazed | gate | claude-sonnet-a |
+| `p31-sink-base` | Placing a sink makes a sink base; cabinets report their codes | working | claude-sonnet-b |
+| `p31-part-names-owner` | Incremental owner and sort rank of the new opening parts | working | claude-sonnet-c |
 | `p31-part-names-render3d` | render3d colours the new opening parts and finishes the bay roof | merging | claude-sonnet-a |
 | `p31-part-names-io` | GLB and OBJ finish the bay roof like the house roof | merging | claude-sonnet-c |
 
@@ -83,8 +85,8 @@ Updated 2026-12-17 08:15 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | bonsai-ws5 | bonsai2-27b | held | 396 |
 | claude-sonnet-a | sonnet | gate | 291 |
-| claude-sonnet-b | sonnet | gate | 300 |
-| claude-sonnet-c | sonnet | gate | 198 |
+| claude-sonnet-b | sonnet | agent | 301 |
+| claude-sonnet-c | sonnet | agent | 199 |
 | claude-sonnet-d | sonnet | gate | 229 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2030 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
