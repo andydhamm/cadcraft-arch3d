@@ -742,6 +742,17 @@ mod tests {
         }
     }
 
+    /// Render's `arch_handle` is `doc`'s and the re-exported predicate agrees with it, so a proxy
+    /// handle drawn here routes back to the same `ArchId` wherever it is read.
+    #[test]
+    fn render_handles_route_through_the_shared_predicate() {
+        let h = arch_handle(ArchId(7));
+        assert_eq!(h, cadcraft_doc::arch_handle(ArchId(7)));
+        assert_eq!(h.0, 0xFFFF_FFFF_0000_0007);
+        assert!(is_arch_handle(h));
+        assert!(!is_arch_handle(Handle(0x9FFF_FFFF)), "an entity handle is not an arch proxy");
+    }
+
     #[test]
     fn arch_handle_is_stable_and_unique_per_wall() {
         assert_eq!(arch_handle(ArchId(0)), Handle(0xFFFF_FFFF_0000_0000));
