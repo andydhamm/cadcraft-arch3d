@@ -6089,4 +6089,63 @@ mod tests {
         assert_eq!(back.wall(id1).unwrap().thickness, 0.3);
         assert!(back.wall(ArchId(999)).is_none());
     }
+
+    /// The room label area round-trips and is written only when it is not the default; `from_key`
+    /// takes the exact spelling of `key`.
+    #[test]
+    fn label_area_keys_round_trip_and_standard_is_written() {
+        assert_eq!(LabelArea::Interior.key(), "interior");
+        assert_eq!(LabelArea::Standard.key(), "standard");
+        assert_eq!(LabelArea::from_key("interior"), Some(LabelArea::Interior));
+        assert_eq!(LabelArea::from_key("standard"), Some(LabelArea::Standard));
+        assert_eq!(LabelArea::from_key("STANDARD"), None);
+        assert_eq!(LabelArea::from_key(""), None);
+        assert!(LabelArea::Interior.is_interior() && !LabelArea::Standard.is_interior());
+        assert_eq!(LabelArea::default(), LabelArea::Interior);
+
+        let mut r = Room::default();
+        r.label_area = LabelArea::Standard;
+        let v = serde_json::to_value(&r).unwrap();
+        // `Room` has no camelCase rename, so the payload key is the field's own spelling.
+        assert_eq!(v["label_area"], "standard");
+        let back: Room = serde_json::from_value(v).unwrap();
+        assert_eq!(back.label_area, LabelArea::Standard);
+        let back: Room = serde_json::from_value(serde_json::json!({ "polygon": [{ "x": 0.0, "y": 0.0 }] })).unwrap();
+        assert_eq!(back.label_area, LabelArea::Interior);
+    }
+
+    /// A room's label area rides the model payload: standard is written, interior is skipped, and
+    /// both survive a round trip through the drawing's arch payload.
+    #[test]
+    fn room_label_area_round_trips_with_the_model_and_skips_the_default() {
+        let mut m = ArchModel::default();
+        let standard = m.push_room(Room { label_area: LabelArea::Standard, ..Room::default() });
+        m.push_room(Room::default());
+        let v = serde_json::to_value(&m).unwrap();
+        assert_eq!(v["rooms"][0]["label_area"], "standard");
+        assert!(v["rooms"][1].get("label_area").is_none(), "{v}");
+        let back: ArchModel = serde_json::from_value(v).unwrap();
+        assert_eq!(back.rooms.len(), 2);
+        assert_eq!(back.room(standard).map(|r| r.label_area), Some(LabelArea::Standard));
+        assert_eq!(back.rooms[1].label_area, LabelArea::Interior);
+    }
+
+    /// A model holding a view that is no longer the template writes its plan views, the open tabs
+    /// and the active one, and reloads them unchanged.
+    #[test]
+    fn edited_plan_views_survive_a_model_round_trip() {
+        let mut m = ArchModel::default();
+        m.plan_views[3].labels.numbers = true;
+        m.open_plan_views = vec!["Roof Plan".into()];
+        m.active_plan_view = Some("Roof Plan".into());
+        let v = serde_json::to_value(&m).unwrap();
+        assert!(v.get("plan_views").is_some(), "an edited view list must be written");
+        let back: ArchModel = serde_json::from_value(v).unwrap();
+        assert_eq!(back.plan_views, m.plan_views);
+        assert_eq!(back.open_plan_views, m.open_plan_views);
+        assert_eq!(back.active_plan_view.as_deref(), Some("Roof Plan"));
+        // With nothing edited, no plan-view keys are written at all.
+        let plain = serde_json::to_value(ArchModel::default()).unwrap();
+        assert!(plain.get("plan_views").is_none() && plain.get("open_plan_views").is_none() && plain.get("active_plan_view").is_none());
+    }
 }
