@@ -346,6 +346,17 @@ mod tests {
     }
 
     #[test]
+    fn every_window_style_draws_its_own_icon() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let pngs: std::collections::BTreeSet<String> = crate::library::catalog::WINDOW_STYLES
+            .iter()
+            .map(|style| drawn(&mut s, &format!("window:{style}"))["png"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(pngs.len(), 10, "two window styles share an icon");
+    }
+
+    #[test]
     fn plant_icons_are_drawn_from_their_meshes() {
         crate::library::testing::install_io();
         let mut s = crate::Session::new();

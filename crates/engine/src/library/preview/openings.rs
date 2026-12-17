@@ -60,11 +60,155 @@ fn opening_preview(item: &ItemRecord) -> Result<Preview, String> {
     model.push_opening(opening);
 
     let prefix = |m: &Mesh| ["door-", "window-", "garage-", "cased-"].iter().any(|p| m.material.starts_with(p));
-    let preview = scene_preview(&model, &prefix);
+    let mut preview = scene_preview(&model, &prefix);
     if preview.meshes.is_empty() {
         return Err(format!("`{}` has no opening meshes", item.id));
     }
+    if is_window {
+        add_style_marks(&mut preview, item.style.as_deref().unwrap_or_default());
+    }
     Ok(preview)
+}
+
+/// A mark on a window's glass that shows how its style opens or is divided, in the wall's plane
+/// (`u` along the wall, `z` up).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Mark {
+    /// A rail or mullion filling a rectangle.
+    Bar { u0: f64, u1: f64, z0: f64, z1: f64 },
+    /// A thin stroke from `a` to `b`, each `[u, z]`.
+    Line { a: [f64; 2], b: [f64; 2] },
+}
+
+/// The narrowest or lowest glass that is still marked, in metres.
+const MARK_MIN_GLASS: f64 = 0.2;
+/// How far the marks stay inside the glass, so that a line's width stays on it.
+const MARK_INSET: f64 = 0.02;
+/// Half the width of a rail or mullion.
+const MARK_BAR_HALF: f64 = 0.02;
+/// The width of a line mark.
+const MARK_LINE_WIDTH: f64 = 0.025;
+/// The depth of every mark across the wall.
+const MARK_DEPTH: f64 = 0.022;
+/// How far an arrow's head reaches back and to each side.
+const MARK_HEAD: f64 = 0.06;
+
+/// An arrow from `from` to `tip`: its shaft and the two strokes of its head.
+fn arrow(from: [f64; 2], tip: [f64; 2]) -> [Mark; 3] {
+    let (dx, dz) = (tip[0] - from[0], tip[1] - from[1]);
+    let scale = MARK_HEAD / dx.hypot(dz).max(f64::EPSILON);
+    let (dx, dz) = (dx * scale, dz * scale);
+    let base = [tip[0] - dx, tip[1] - dz];
+    let side = [-dz, dx];
+    [
+        Mark::Line { a: from, b: tip },
+        Mark::Line { a: tip, b: [base[0] - side[0], base[1] - side[1]] },
+        Mark::Line { a: tip, b: [base[0] + side[0], base[1] + side[1]] },
+    ]
+}
+
+/// The marks of a window of this `style` on the glass rectangle `[u0, u1, z0, z1]`: rails and
+/// mullions, sliding arrows and swing lines as elevations draw them. Empty for a style without
+/// marks, and for glass too small or not finite.
+pub(crate) fn style_marks(style: &str, glass: [f64; 4]) -> Vec<Mark> {
+    let [left, right, bottom, top] = glass;
+    if !glass.iter().all(|v| v.is_finite()) || right - left < MARK_MIN_GLASS || top - bottom < MARK_MIN_GLASS {
+        return Vec::new();
+    }
+    let (u0, u1, z0, z1) = (left + MARK_INSET, right - MARK_INSET, bottom + MARK_INSET, top - MARK_INSET);
+    let (w, h) = (u1 - u0, z1 - z0);
+    let (um, zm) = (u0 + w / 2.0, z0 + h / 2.0);
+    let line = |a: [f64; 2], b: [f64; 2]| Mark::Line { a, b };
+    let rail = Mark::Bar { u0, u1, z0: zm - MARK_BAR_HALF, z1: zm + MARK_BAR_HALF };
+    let mullion = |u: f64| Mark::Bar { u0: u - MARK_BAR_HALF, u1: u + MARK_BAR_HALF, z0, z1 };
+    let mullions = |shares: &[f64]| shares.iter().map(|s| mullion(u0 + s * w)).collect::<Vec<_>>();
+    let up = || arrow([um, z0 + 0.2 * (zm - z0)], [um, z0 + 0.8 * (zm - z0)]);
+    match style.trim().to_lowercase().as_str() {
+        "single-hung" => std::iter::once(rail).chain(up()).collect(),
+        "double-hung" => {
+            let down = arrow([um, zm + 0.8 * (z1 - zm)], [um, zm + 0.2 * (z1 - zm)]);
+            std::iter::once(rail).chain(up()).chain(down).collect()
+        }
+        "slider" => {
+            let right_arrow = arrow([u0 + 0.2 * (um - u0), zm], [u0 + 0.8 * (um - u0), zm]);
+            std::iter::once(mullion(um)).chain(right_arrow).collect()
+        }
+        "casement" => vec![line([u0, zm], [u1, z0]), line([u0, zm], [u1, z1])],
+        "awning" => vec![line([um, z1], [u0, z0]), line([um, z1], [u1, z0])],
+        "bay" => mullions(&[0.25, 0.75]),
+        "box" => mullions(&[0.12, 0.88]),
+        "bow" => mullions(&[0.2, 0.4, 0.6, 0.8]),
+        _ => Vec::new(),
+    }
+}
+
+/// Draw the style's marks on a window preview's glass; a preview without glass stays as it is.
+fn add_style_marks(preview: &mut Preview, style: &str) {
+    let Some(glass) = preview.meshes.iter().find(|m| m.material == "window-glass") else {
+        return;
+    };
+    let bounds = glass.bounds();
+    let yc = (bounds.min[1] + bounds.max[1]) / 2.0;
+    let marks = style_marks(style, [bounds.min[0], bounds.max[0], bounds.min[2], bounds.max[2]]);
+    if marks.is_empty() {
+        return;
+    }
+    let mut mesh = Mesh::new("window-mark", glass.object);
+    let (near, far) = (yc - MARK_DEPTH / 2.0, yc + MARK_DEPTH / 2.0);
+    for mark in marks {
+        match mark {
+            Mark::Bar { u0, u1, z0, z1 } => {
+                let ring = [Vec2::new(u0, near), Vec2::new(u1, near), Vec2::new(u1, far), Vec2::new(u0, far)];
+                mesh.push_prism(&ring, z0, z1);
+            }
+            Mark::Line { a, b } => push_stroke(&mut mesh, a, b, near, far),
+        }
+    }
+    preview.meshes.push(mesh);
+    // sRGB 60, 60, 60.
+    let def = MaterialDef { base_color: [0.0452, 0.0452, 0.0452, 1.0], metallic: 0.0, roughness: 1.0, ..MaterialDef::default() };
+    preview.materials.insert("window-mark".to_string(), def);
+}
+
+/// Add the box of a line mark from `a` to `b` (each `[x, z]`) between `y = near` and `y = far`.
+/// `push_prism` only extrudes upwards, so a slanting stroke is built face by face.
+fn push_stroke(mesh: &mut Mesh, a: [f64; 2], b: [f64; 2], near: f64, far: f64) {
+    let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+    let length = dx.hypot(dz);
+    if !length.is_finite() || length <= 0.0 {
+        return;
+    }
+    let along = [dx / length, 0.0, dz / length];
+    let across = [-along[2], 0.0, along[0]];
+    let half = MARK_LINE_WIDTH / 2.0;
+    // The corner at an end of the stroke, on one side of it, at one depth.
+    let corner = |end: [f64; 2], side: f64, y: f64| [end[0] + side * half * across[0], y, end[1] + side * half * across[2]];
+    let [p0, p1, p2, p3] = [corner(a, -1.0, near), corner(b, -1.0, near), corner(b, 1.0, near), corner(a, 1.0, near)];
+    let [q0, q1, q2, q3] = [corner(a, -1.0, far), corner(b, -1.0, far), corner(b, 1.0, far), corner(a, 1.0, far)];
+    let faces = [
+        ([p0, p1, p2, p3], [0.0, -1.0, 0.0]),
+        ([q0, q1, q2, q3], [0.0, 1.0, 0.0]),
+        ([p0, p1, q1, q0], [-across[0], 0.0, -across[2]]),
+        ([p3, p2, q2, q3], across),
+        ([p0, p3, q3, q0], [-along[0], 0.0, -along[2]]),
+        ([p1, p2, q2, q1], along),
+    ];
+    for (mut quad, normal) in faces {
+        // Wind each face counter-clockwise as seen from outside.
+        let e: [f64; 3] = std::array::from_fn(|i| quad[1][i] - quad[0][i]);
+        let f: [f64; 3] = std::array::from_fn(|i| quad[2][i] - quad[0][i]);
+        let cross = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
+        if cross[0] * normal[0] + cross[1] * normal[1] + cross[2] * normal[2] < 0.0 {
+            quad.reverse();
+        }
+        let base = mesh.positions.len() as u32;
+        for p in quad {
+            mesh.positions.push(p.map(|v| v as f32));
+            mesh.normals.push(normal.map(|v| v as f32));
+            mesh.uvs.push([p[0] as f32, p[2] as f32]);
+        }
+        mesh.indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+    }
 }
 
 fn plant_preview(item: &ItemRecord) -> Result<Preview, String> {
@@ -95,4 +239,70 @@ fn add_soil(preview: &mut Preview, spread: f64) {
     // sRGB 110, 84, 60.
     let def = MaterialDef { base_color: [0.1559, 0.0887, 0.0452, 1.0], metallic: 0.0, roughness: 1.0, ..MaterialDef::default() };
     preview.materials.insert("plant-soil".to_string(), def);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::catalog::WINDOW_STYLES;
+    use crate::library::preview::item_preview;
+
+    fn preview_of(s: &mut crate::Session, id: &str) -> Preview {
+        let item = s.library.item(id).unwrap().clone();
+        item_preview(&mut s.library, &item).unwrap().unwrap()
+    }
+
+    #[test]
+    fn window_marks_lie_on_the_glass() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        for style in WINDOW_STYLES {
+            let preview = preview_of(&mut s, &format!("window:{style}"));
+            let mark = preview.meshes.iter().find(|m| m.material == "window-mark");
+            assert_eq!(mark.is_some(), !matches!(style, "picture" | "fixed"), "{style}");
+            let Some(mark) = mark else { continue };
+            assert!(preview.materials.contains_key("window-mark"), "{style}");
+            let glass = preview.meshes.iter().find(|m| m.material == "window-glass").unwrap().bounds();
+            let marks = mark.bounds();
+            for axis in [0, 2] {
+                assert!(marks.min[axis] >= glass.min[axis] - 1e-6, "{style}: axis {axis}");
+                assert!(marks.max[axis] <= glass.max[axis] + 1e-6, "{style}: axis {axis}");
+            }
+            let yc = (glass.min[1] + glass.max[1]) / 2.0;
+            assert!(marks.min[1] >= yc - 0.0115 && marks.max[1] <= yc + 0.0115, "{style}");
+        }
+    }
+
+    #[test]
+    fn style_marks_draw_each_style() {
+        let glass = [0.0, 1.0, 0.0, 1.0];
+        let count = |style: &str| {
+            let marks = style_marks(style, glass);
+            let bars = marks.iter().filter(|m| matches!(m, Mark::Bar { .. })).count();
+            (bars, marks.len() - bars)
+        };
+        assert_eq!(count("casement"), (0, 2));
+        assert_eq!(count("awning"), (0, 2));
+        assert_eq!(count("single-hung"), (1, 3));
+        assert_eq!(count("double-hung"), (1, 6));
+        assert_eq!(count("slider"), (1, 3));
+        assert_eq!(count("bay"), (2, 0));
+        assert_eq!(count("box"), (2, 0));
+        assert_eq!(count("bow"), (4, 0));
+        assert_eq!(style_marks("Double-Hung ", glass), style_marks("double-hung", glass));
+        for style in ["window", "", "picture"] {
+            assert!(style_marks(style, glass).is_empty(), "{style:?}");
+        }
+        assert!(style_marks("casement", [0.0, 0.1, 0.0, 1.0]).is_empty());
+    }
+
+    #[test]
+    fn a_door_preview_has_no_window_marks() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        for id in ["door:hinged", "door:sliding"] {
+            let preview = preview_of(&mut s, id);
+            assert!(preview.meshes.iter().all(|m| m.material != "window-mark"), "{id}");
+        }
+    }
 }

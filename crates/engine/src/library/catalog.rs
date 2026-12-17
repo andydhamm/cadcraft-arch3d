@@ -254,7 +254,8 @@ pub fn builtin_items() -> Vec<ItemRecord> {
             &["window", style],
         );
         r.style = Some(style.to_string());
-        r.size = Some([1.2, 0.2, 1.2]);
+        // A picture window is the wide one: its size tells it from a fixed window.
+        r.size = Some(if style == "picture" { [1.8, 0.2, 1.2] } else { [1.2, 0.2, 1.2] });
         v.push(r);
     }
     for sp in cadcraft_arch::plant::catalogue() {
@@ -1142,6 +1143,8 @@ mod tests {
                 [0.7, 0.01, 1.9]
             } else if door {
                 [0.9, 0.2, 2.1]
+            } else if r.id == "window:picture" {
+                [1.8, 0.2, 1.2]
             } else {
                 [1.2, 0.2, 1.2]
             };
