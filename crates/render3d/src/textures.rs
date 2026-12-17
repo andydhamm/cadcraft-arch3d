@@ -418,6 +418,64 @@ mod tests {
         }
     }
 
+    /// The bay roof prefix is read once and case-insensitively; a chain of prefixes, a rest that is
+    /// not a finish, an empty one or a huge string names nothing and takes no layer.
+    #[test]
+    fn window_roof_finish_reads_one_prefix_and_never_recurses() {
+        // One prefix is stripped, never a chain of them, and a rest that is itself a host prefix
+        // names no finish: the whole name answers as an unknown material.
+        for m in [
+            "window-window-roof-brick",
+            "window-roof-window-roof-brick",
+            "window-roof-roof-brick",
+            "floor-window-roof-brick",
+            "roof-window-roof-brick",
+        ] {
+            assert_eq!(finish_of(m), None, "{m}");
+            assert_eq!(layer_for(m), 0, "{m}");
+        }
+        // The answer does not depend on the spelling, and a bay roof is the house roof's layer.
+        for f in Finish::ALL.iter() {
+            let name = f.name();
+            let bay = format!("window-roof-{name}");
+            assert_eq!(finish_of(&bay.to_ascii_uppercase()), Some(*f), "{name}");
+            assert_eq!(layer_for(&bay), layer_for(&format!("roof-{name}")), "{name}");
+            assert!((1..=9).contains(&layer_for(&bay)), "{name}: layer {}", layer_for(&bay));
+        }
+        // Hostile names: nothing panics and none of them takes a layer.
+        let long = format!("window-roof-{}", "x".repeat(4096));
+        for m in ["", "window-roof", "window-roof-", "window-roof--brick", "window-roof-ünïcode", "window-roof-\u{0}", long.as_str()] {
+            assert_eq!(finish_of(m), None, "{m}");
+            assert_eq!(layer_for(m), 0, "{m}");
+        }
+    }
+
+    /// A bay roof takes its finish's normal map exactly as the house roof does: one layer with
+    /// strength 1 for the finishes with relief, none for the rest, and nothing at all for a name
+    /// that is not a finish.
+    #[test]
+    fn window_roof_normal_maps_match_the_house_roof() {
+        let scene = Scene3d::default();
+        for f in Finish::ALL.iter() {
+            let name = f.name();
+            let (bay, house) = (format!("window-roof-{name}"), format!("wall-{name}"));
+            assert_eq!(normal_layer_for(&scene, &bay), normal_layer_for(&scene, &house), "{name}");
+            let (layer, strength) = normal_layer_for(&scene, &bay).unwrap_or((0, 0.0));
+            assert_eq!(has_relief(*f), layer > 0, "{name}");
+            if has_relief(*f) {
+                assert_eq!(strength, 1.0, "{name}");
+                assert_eq!(layer, Finish::ALL.iter().position(|a| *a == *f).map_or(0, |i| i as u32 + 1), "{name}");
+            }
+        }
+        // A bare bay roof, a degenerate rest and a nonsense finish take no map.
+        for m in ["window-roof", "window-roof-", "window-roof-nonsense", "window-roof-ünïcode"] {
+            assert_eq!(normal_layer_for(&scene, m), None, "{m}");
+        }
+        // The bay brick roof is the brick finish's own layer, the array and the draw agreeing.
+        assert_eq!(normal_layer_for(&scene, "window-roof-brick"), Some(3));
+        assert_eq!(normal_layer_for(&scene, "window-roof-brick"), normal_layer_for(&scene, "roof-brick"));
+    }
+
     #[test]
     fn normal_array_linear_flat_layer_zero() {
         assert_eq!(NORMAL_FORMAT, wgpu::TextureFormat::Rgba8Unorm, "linear, not sRGB");
