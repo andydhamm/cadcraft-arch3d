@@ -74,18 +74,7 @@ pub const FILES: &[&str] = &[
 
 /// Commands that can't be held to the roots, and why.
 pub const REFUSED: &[(&str, &str)] = &[
-    ("illuminance", "it can read image and light data files that are not held to the roots"),
-    ("library", "it reads library folders that are not held to the roots"),
-    ("library.install", "it copies from a folder that is not held to the roots"),
-    ("library.local", "it reads a folder that is not held to the roots"),
-    ("lightfixture", "it reads IES files that are not held to the roots"),
-    ("lightfixture.edit", "it reads IES files that are not held to the roots"),
-    ("look", "it reads HDR image files that are not held to the roots"),
-    ("plant.species", "it reads a species file that is not held to the roots"),
-    ("render", "it writes image files that are not held to the roots"),
-    ("render.ladder", "it writes image files into a folder that is not held to the roots"),
-    ("sunstudy", "it writes image files that are not held to the roots"),
-    ("terrain", "it reads CSV files that are not held to the roots"),
+    ("style.fonts", "it reads installed fonts outside the automation roots"),
     ("drawingrecovery", "it works on the autosave folder (SAVEFILEPATH), which is the server's own"),
     ("blocklibraries", "it keeps its list of libraries in the settings folder, which is the server's own"),
 ];
@@ -236,6 +225,7 @@ pub const NO_FILES: &[&str] = &[
     "blockspalette",
     "dimoverride.clear",
     "-dimstyle",
+    "-style",
     "dimstyle.overrides",
     "dimstyle.saveas",
     "properties.describe",
