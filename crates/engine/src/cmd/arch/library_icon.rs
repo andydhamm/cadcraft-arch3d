@@ -455,6 +455,22 @@ mod tests {
         }
     }
 
+    /// The old `|v2` cache key is dead: today's hash is never the v2 one, and the reply names the
+    /// same key whether the cache is consulted or not.
+    #[test]
+    fn icon_hash_changed_to_v2() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let item = s.library.item("door:hinged").unwrap().clone();
+        let view = IconView::default();
+        let mut v2 = item.id.as_bytes().to_vec();
+        v2.extend_from_slice(format!("|{}|{}|{}|{}|v2", view.size, view.yaw, view.pitch, view.zoom).as_bytes());
+        assert_ne!(icon_hash_for(&s.library, &item, &view), fnv1a64_hex(&v2), "the v2 key is still served");
+        let r = run_library_icon(&mut s, &json!({"item": "door:hinged", "cache": false})).unwrap();
+        assert_eq!(r["hash"], icon_hash_for(&s.library, &item, &view));
+        assert_eq!(r["cached"], false);
+    }
+
     #[test]
     fn icon_cache_key_is_v3() {
         crate::library::testing::install_io();
