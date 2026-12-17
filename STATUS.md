@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-17 04:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 04:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Phase 31 — 0 of 1 segments merged**
 
@@ -41,7 +41,7 @@ Updated 2026-12-17 04:15 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Phase 31 | pending | — | 0.8 h so far · expected done Dec 17 04:21–Jan 05 02:41 UTC |
+| 31 | Phase 31 | pending | — | 1.0 h so far · expected done Dec 17 04:36–Jan 05 02:56 UTC |
 
 ## Phase 31 segments
 
@@ -81,11 +81,11 @@ Updated 2026-12-17 04:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | gate | 298 |
 | claude-sonnet-c | sonnet | idle | 196 |
 | claude-sonnet-d | sonnet | idle | 228 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2023 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2024 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | down | 189 |
-| mai-flash-b | mai-code-1.1-flash | down | 143 |
-| mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 303 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1651 |
+| mai-flash | mai-code-1.1-flash | idle | 189 |
+| mai-flash-b | mai-code-1.1-flash | idle | 143 |
+| mai-flash-esc | mai-code-1.1-flash | idle | 221 |
+| qwen4-ws1 | qwen4 | idle | 304 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1651 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 1080 |
