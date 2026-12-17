@@ -6148,4 +6148,49 @@ mod tests {
         let plain = serde_json::to_value(ArchModel::default()).unwrap();
         assert!(plain.get("plan_views").is_none() && plain.get("open_plan_views").is_none() && plain.get("active_plan_view").is_none());
     }
+
+    /// Every phase-17 detail field keeps its value through a drawing round trip and is written in
+    /// its own spelling: the setting enums lower case, `RailingHost` camelCase, the rest the field
+    /// name.
+    #[test]
+    fn phase17_detail_fields_round_trip_in_their_own_spelling() {
+        let mut m = ArchModel::default();
+        let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        m.push_stair(Stair {
+            open_risers: true,
+            stringers: Stringers::Centre,
+            underside: 0.5,
+            rail_left: RailSetting::On,
+            rail_right: RailSetting::Off,
+            plan_cut: 1.5,
+            ..Stair::default()
+        });
+        m.push_railing(Railing { inset: 0.1, host: RailingHost::StairLeft, auto: true, post_spacing: 1.2, ..Railing::default() });
+        m.push_room(Room { deck_boards: Some(30.0), deck_rails: vec![RailSetting::Off, RailSetting::On], ..Room::default() });
+        let mut o = Opening::new(w, 1.0, 0.9, 1.2, OpeningKind::Window);
+        o.grille = Some(Grille { across: 2, down: 3, top_only: true, ..Default::default() });
+        o.top = OpeningTop::Segment;
+        o.top_rise = 0.4;
+        o.sill_sides = OpeningSides::BOTH;
+        o.casing_sides = OpeningSides::NONE;
+        m.push_opening(o);
+
+        let json = serde_json::to_string(&m).unwrap();
+        assert!(json.contains("\"stringers\":\"centre\""), "{json}");
+        assert!(json.contains("\"host\":\"stairLeft\""), "{json}");
+        assert!(json.contains("\"top\":\"segment\""), "{json}");
+        // `OpeningSides` is stored as a pair of booleans, not a name, so the payload carries
+        // both values and the names ("both", "none") are the readers' business.
+        assert!(json.contains("\"sill_sides\":{\"left\":true,\"right\":true}"), "{json}");
+        assert!(json.contains("\"casing_sides\":{\"left\":false,\"right\":false}"), "{json}");
+        assert!(json.contains("\"plan_cut\":1.5") && json.contains("\"underside\":0.5"), "{json}");
+
+        let back: ArchModel = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, m);
+        let stair = back.stairs.first().expect("the stair");
+        assert_eq!((stair.stringers, stair.rail_left, stair.rail_right), (Stringers::Centre, RailSetting::On, RailSetting::Off));
+        let railing = back.railings.first().expect("the railing");
+        assert_eq!(railing.host, RailingHost::StairLeft);
+        assert!(railing.auto && (railing.inset - 0.1).abs() < 1e-12);
+    }
 }
