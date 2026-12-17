@@ -307,7 +307,7 @@ mod tests {
         let span = glass.max[0] - glass.min[0];
         let zm = (glass.min[2] + glass.max[2]) / 2.0;
         // The rail is drawn at half height, and reaches across most of the glass there.
-        let at_rail: Vec<[f32; 3]> = marks.positions.chunks(3).filter(|p| (p[2] as f64 - zm).abs() < 0.03).map(<[f32; 3]>::clone).collect();
+        let at_rail: Vec<[f32; 3]> = marks.positions.iter().filter(|p| (p[2] as f64 - zm).abs() < 0.03).copied().collect();
         assert!(at_rail.len() >= 4, "no mark at the meeting height");
         let (min_u, max_u) = at_rail.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| {
             let u = p[0] as f64;
@@ -325,7 +325,7 @@ mod tests {
         for style in WINDOW_STYLES {
             for mark in style_marks(style, glass) {
                 let (values,) = match mark {
-                    Mark::Bar { u0, u1, z0, z1 } => ([*u0, *u1, *z0, *z1], ()),
+                    Mark::Bar { u0, u1, z0, z1 } => ([u0, u1, z0, z1], ()),
                     Mark::Line { a, b } => ([a[0], a[1], b[0], b[1]], ()),
                 };
                 assert!(values.iter().all(|v| on_glass(*v)), "{style}: a mark leaves the glass");
@@ -336,7 +336,10 @@ mod tests {
         }
         crate::library::testing::install_io();
         let mut s = crate::Session::new();
-        for style in WINDOW_STYLES.iter().filter(|style| matches!(*style, "picture" | "fixed")) {
+        for style in WINDOW_STYLES {
+            if !matches!(style, "picture" | "fixed") {
+                continue;
+            }
             let preview = preview_of(&mut s, &format!("window:{style}"));
             assert!(preview.meshes.iter().all(|m| m.material != "window-mark"), "{style} drew a mark");
         }
