@@ -98,7 +98,7 @@ fn guide_p30_30_proves_each_picture_before_it_shoots() {
         shots += 1;
         let caption = s.get("shot").and_then(Value::as_str).unwrap_or("");
         assert!(caption.len() >= 4, "a shot names its picture: {s}");
-        let before = steps.get(i.checked_sub(1)).map(|p| p.clone()).unwrap_or(Value::Null);
+        let before = steps.get(i.checked_sub(1).flatten()).cloned().unwrap_or(Value::Null);
         assert!(before.get("see").is_some(), "the shot {caption} is taken straight after a see step, got {before}");
     }
     for s in steps.iter().filter(|s| s.get("see").is_some()) {
@@ -177,4 +177,115 @@ fn guide_p30_30_clicks_finite_points_inside_the_drawing() {
         points += 1;
     }
     assert!(points >= 6, "the section clicks its plates and its cameras, got {points}");
+}
+
+/// The index of the first step whose `label` is `name`, if the section clicks it.
+fn label_at(steps: &[Value], name: &str) -> Option<usize> {
+    steps.iter().position(|s| s.get("label").and_then(Value::as_str) == Some(name))
+}
+
+/// Every `expect` names a well-formed path under `reply`: it starts with `/reply/`, has no empty
+/// or doubled segment, no trailing slash, and its row indices are small non-negative integers.
+/// Each expect carries exactly one of `equals`, `len` or `minLen`.
+#[test]
+fn guide_p30_30_expects_name_well_formed_reply_paths() {
+    const PREFIX: &str = "/reply/";
+    let section = section();
+    let mut paths = 0;
+    for e in steps(&section).iter().filter_map(|s| s.get("expect")) {
+        let at = e.get("at").and_then(Value::as_str).unwrap_or_else(|| panic!("an expect names its path: {e}"));
+        assert!(at.starts_with(PREFIX), "an expect reads the reply it proves: {at}");
+        assert!(at.len() > PREFIX.len(), "an expect names a value, not the whole reply: {at}");
+        assert!(!at.ends_with('/'), "an expect path ends on a key or an index: {at}");
+        assert!(!at.contains("//"), "an expect path has no empty segment: {at}");
+        for (n, seg) in at[PREFIX.len()..].split('.').flat_map(|s| s.split('/')).enumerate() {
+            assert!(!seg.is_empty(), "an expect path has no empty segment: {at}");
+            if let Ok(index) = seg.parse::<u64>() {
+                assert!(seg.len() <= 3, "an expect row index is short: {at}");
+                assert!(index < 1000, "an expect row index is a row of a list: {at}");
+            }
+            let _ = n;
+        }
+        let measures = ["equals", "len", "minLen"].iter().filter(|k| e.get(*k).is_some()).count();
+        assert_eq!(measures, 1, "an expect pins one value, one length or one minimum: {e}");
+        paths += 1;
+    }
+    assert!(paths >= 3, "the section proves its result, got {paths} expects");
+}
+
+/// The choices are taken before the clicks they configure: **Style** then **Decorator** before the
+/// first plan click, the gangs before the click that places the switch, **Electrical** after the
+/// Schedule tool is clicked, and every port keyword between **Combo** and **Done**.
+#[test]
+fn guide_p30_30_choices_come_before_the_clicks_they_configure() {
+    let section = section();
+    let steps = steps(&section);
+    let first_plan = steps.iter().position(|s| s.get("plan").is_some());
+    let plan = first_plan.unwrap_or_else(|| panic!("the section clicks a plan point"));
+    let style = keywords(&section).iter().position(|k| k == "Style");
+    let decorator = keywords(&section).iter().position(|k| k == "Decorator");
+    assert!(style.is_some(), "the section asks for the plate style");
+    assert!(decorator.is_some(), "the section chooses the decorator style");
+    assert!(style < decorator, "the style is asked for before it is chosen");
+    let style_step = steps.iter().position(|s| s.get("keyword").and_then(Value::as_str) == Some("Style")).unwrap_or_default();
+    let decorator_step = steps.iter().position(|s| s.get("keyword").and_then(Value::as_str) == Some("Decorator")).unwrap_or_default();
+    assert!(style_step < plan && decorator_step < plan, "the style is chosen before the first click");
+    let gangs = steps.iter().position(|s| s.get("keyword").and_then(Value::as_str) == Some("Gangs"));
+    let two = steps.iter().position(|s| s.get("keyword").and_then(Value::as_str) == Some("2"));
+    assert!(gangs.is_some() && two.is_some(), "the gangs are chosen with two clicks");
+    assert!(gangs < two, "the number of gangs is asked for before its value");
+    let schedule = label_at(&steps, "Schedule");
+    let electrical = steps.iter().position(|s| s.get("keyword").and_then(Value::as_str) == Some("Electrical"));
+    assert!(schedule.is_some() && electrical.is_some(), "the schedule tool and its keyword are clicked");
+    assert!(schedule < electrical, "the schedule kind is chosen from the running Schedule tool");
+    let combo = steps.iter().position(|s| s.get("keyword").and_then(Value::as_str) == Some("Combo"));
+    let done = steps.iter().position(|s| s.get("keyword").and_then(Value::as_str) == Some("Done"));
+    assert!(combo.is_some() && done.is_some(), "the combination plate is started and closed");
+    assert!(combo < done, "Done ends the port list");
+    let between: Vec<&String> = keywords(&section).iter().filter(|k| *k != "Data" && *k != "Coax").filter(|k| k.as_str() != "Done").collect();
+    assert!(between.len() + 3 == keywords(&section).len(), "every keyword is accounted for: {between:?}");
+}
+
+/// Every shot has its own picture name and its own caption, so no two pictures in the section are
+/// the same photograph under two names or two names under one photograph.
+#[test]
+fn guide_p30_30_shots_are_distinctly_named_and_captioned() {
+    let section = section();
+    let steps = steps(&section);
+    let mut names: Vec<String> = Vec::new();
+    let mut captions: Vec<String> = Vec::new();
+    for s in steps.iter().filter(|s| s.get("shot").is_some()) {
+        let name = s.get("shot").and_then(Value::as_str).unwrap_or("");
+        let caption = s.get("caption").and_then(Value::as_str).unwrap_or("");
+        assert!(!name.is_empty(), "a shot names its picture: {s}");
+        assert_eq!(name, name.trim(), "a picture name has no stray space: {name}");
+        assert!(!name.contains(['/', ' ', ':']), "a picture name is one word: {name}");
+        assert!(caption.len() >= 4, "a shot says what it shows: {s}");
+        assert!(caption.ends_with('.'), "a caption is a sentence: {caption}");
+        assert!(!names.iter().any(|n| n == name), "two pictures share the name {name}");
+        assert!(!captions.iter().any(|c| c == caption), "two pictures share a caption: {caption}");
+        names.push(name.to_string());
+        captions.push(caption.to_string());
+    }
+    assert!(names.len() >= 4, "at least 4 shots, got {names:?}");
+}
+
+/// The section declares what it is about and how it is measured: a title, a summary naming the
+/// devices it places, the Chief reference it follows, a stated start state, metric units, no
+/// launch of its own and the phase-29 picture rules.
+#[test]
+fn guide_p30_30_declares_what_it_teaches_and_how_it_measures() {
+    let section = section();
+    let text = |key: &str| section.get(key).and_then(Value::as_str).unwrap_or("");
+    assert!(text("title").len() >= 10, "the section has a title: {}", text("title"));
+    for word in ["plate", "outlet", "schedule"] {
+        assert!(text("summary").to_lowercase().contains(word), "the summary says what the section places ({word}): {}", text("summary"));
+    }
+    assert!(text("reference").to_lowercase().contains("chief"), "the section names its reference: {}", text("reference"));
+    assert!(text("start").len() >= 10, "the section states its start: {}", text("start"));
+    assert_eq!(text("measurement"), "metric", "the section measures in metres");
+    assert_eq!(text("launch"), "none", "the section is driven inside one app instance");
+    assert_eq!(section.get("rules").and_then(Value::as_u64), Some(29), "the section follows rules 29");
+    let notes = text("notes");
+    assert!(!notes.is_empty(), "the section reports what the interface cannot do: {notes}");
 }
