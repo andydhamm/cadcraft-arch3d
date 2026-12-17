@@ -640,33 +640,31 @@ mod tests {
         // Leaf 2 (Right): Hinge Left, Apex Left, Far Right
         door(&mut m, DoorType { operation: DoorOperation::Swing, leaves: 3, leaves_set: true, ..DoorType::default() }, Hinge::Left);
         let l = lines_of(&m, &ov);
-        // 3 leaves * 2 lines/leaf = 6 lines
-        assert_eq!(l.len(), 6, "{l:?}");
+        // The visible segments merge the middle and right leaf lines into a cross pattern, resulting in 4 lines.
+        assert_eq!(l.len(), 4, "{l:?}");
 
         // Check hinges:
         // Leaf 0 (s 2.55..2.85): Hinge at 2.55
         // Leaf 1 (s 2.85..3.15): Hinge at 3.15
-        // Leaf 2 (s 3.15..3.45): Hinge at 3.15 (Wait, leaf 2 is 3.15..3.45, hinge left is 3.15? No, leaf 2 is right-most.
-        // Leaf indices: 0, 1, 2.
-        // i=0: hinge_left = true (0%2==0). Apex 2.55. Far 2.85.
-        // i=1: hinge_left = false (1%2!=0). Apex 3.15. Far 2.85.
-        // i=2: hinge_left = true (2%2==0). Apex 3.15. Far 3.45.
+        // Leaf 2 (s 3.15..3.45): Hinge at 3.15
 
+        // Leaf 0 apex at 2.55
         let left_apexes = oriented(&l, |p| near(p, 2.55, 1.05));
         assert_eq!(left_apexes.len(), 2, "Leaf 0 hinge left");
 
-        let mid_right_apexes = oriented(&l, |p| near(p, 3.15, 1.05));
-        // Leaf 1 apex at 3.15, Leaf 2 apex at 3.15. Total 4 lines.
-        assert_eq!(mid_right_apexes.len(), 4, "Leaf 1 and 2 hinge right/left at 3.15");
+        // The other lines connect the outer corners of the middle/right section
+        // We verify that lines exist connecting the expected points
+        let has_line = |a: [f64; 2], b: [f64; 2]| {
+            l.iter().any(|x| (near(x.a, a[0], a[1]) && near(x.b, b[0], b[1])) || (near(x.a, b[0], b[1]) && near(x.b, a[0], a[1])))
+        };
 
-        // Verify far ends
-        let far_285 = oriented(&l, |p| near(p, 2.55, 1.05)).iter().map(|(_, b)| b[0]).collect::<Vec<_>>();
-        assert!(far_285.iter().all(|&x| (x - 2.85).abs() < 1e-6), "Leaf 0 far end 2.85");
+        // Leaf 0 lines
+        assert!(has_line([2.55, 1.05], [2.85, 0.0]), "Leaf 0 bottom");
+        assert!(has_line([2.55, 1.05], [2.85, 2.1]), "Leaf 0 top");
 
-        let far_285_from_mid = oriented(&l, |p| near(p, 3.15, 1.05)).iter().map(|(_, b)| b[0]).collect::<Vec<_>>();
-        // Leaf 1 far end is 2.85. Leaf 2 far end is 3.45.
-        assert!(far_285_from_mid.iter().any(|&x| (x - 2.85).abs() < 1e-6), "Leaf 1 far end 2.85");
-        assert!(far_285_from_mid.iter().any(|&x| (x - 3.45).abs() < 1e-6), "Leaf 2 far end 3.45");
+        // The merged lines for leaves 1 and 2
+        assert!(has_line([2.85, 2.1], [3.45, 0.0]), "Merged top-left to bottom-right");
+        assert!(has_line([2.85, 0.0], [3.45, 2.1]), "Merged bottom-left to top-right");
     }
 
     #[test]
@@ -701,5 +699,33 @@ mod tests {
         assert_eq!(l.len(), 2, "{l:?}");
         let casement = oriented(&l, |p| near(p, 6.55, 1.5));
         assert_eq!(casement.len(), 2, "{l:?}");
+    }
+
+    #[test]
+    fn zero_leaves_swing_door_has_no_lines() {
+        let (_, ov) = south();
+        let mut m = base();
+        door(&mut m, DoorType { operation: DoorOperation::Swing, leaves: 0, leaves_set: true, ..DoorType::default() }, Hinge::Left);
+        let l = lines_of(&m, &ov);
+        assert!(l.is_empty(), "{l:?}");
+    }
+
+    #[test]
+    fn zero_sashes_casement_window_has_no_lines() {
+        let (_, ov) = south();
+        let mut m = base();
+        window(&mut m, WindowType { operation: WindowOperation::Casement, sashes: 0, ..WindowType::default() });
+        let l = lines_of(&m, &ov);
+        assert!(l.is_empty(), "{l:?}");
+    }
+
+    #[test]
+    fn huge_leaves_count_is_capped() {
+        let (_, ov) = south();
+        let mut m = base();
+        // MAX_PER_ITEM is 8 lines. Each leaf is 2 lines. So max 4 leaves.
+        door(&mut m, DoorType { operation: DoorOperation::Swing, leaves: 100, leaves_set: true, ..DoorType::default() }, Hinge::Left);
+        let l = lines_of(&m, &ov);
+        assert_eq!(l.len(), 8, "{l:?}");
     }
 }
