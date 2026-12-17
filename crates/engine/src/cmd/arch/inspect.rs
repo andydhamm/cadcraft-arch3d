@@ -6357,4 +6357,128 @@ mod tests {
         let after = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
         assert!((handle_x(&after) - x0 - 2.0).abs() < 1e-6, "the handle followed the door by 2 m");
     }
+
+    /// A door row carries the phase-31 type fields: the operation and leaf names, the table style
+    /// number, the mark, the free-text label (null when the command never set one) and the
+    /// interior/exterior flag read from the host wall.
+    #[test]
+    fn inspect_reports_door_type_fields_and_mark() {
+        let mut s = session_with(|m| {
+            let wid = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, height: 2.7, ..Wall::default() });
+            m.push_opening(Opening::new(wid, 3.0, 0.9, 2.1, OpeningKind::Door));
+        });
+        let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        let o = &v["openings"][0];
+        assert_eq!(o["kind"], "door");
+        assert!(o["operation"].as_str().is_some_and(|op| !op.is_empty()), "operation must name the opening's operation: {o:?}");
+        assert!(o["leaves"].as_i64().is_some_and(|n| n >= 1), "leaves must count the leaf or leaves: {o:?}");
+        assert!(o["leaf"].as_str().is_some_and(|l| !l.is_empty()), "leaf must name the leaf kind: {o:?}");
+        assert!(o["styleNumber"].is_string() || o["styleNumber"].is_number(), "styleNumber must be reported: {o:?}");
+        let mark = o["mark"].as_str().expect("a door carries a mark");
+        assert!(mark.starts_with('D'), "a door mark starts with D: {mark}");
+        assert!(o["label"].is_null(), "an unlabelled opening reports a null label");
+        assert!(o["label"].as_object().is_none());
+        assert!(o.get("label").is_some(), "the label key is present either way");
+        assert_eq!(o["exterior"], v["walls"][0]["exterior"], "the flag is the host wall's");
+    }
+
+    /// A window row carries its own type fields: operation, projection, sash count, the table style
+    /// number, the projection depth and the side angle, plus its mark and label.
+    #[test]
+    fn inspect_reports_window_type_fields() {
+        let mut s = session_with(|m| {
+            let wid = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, height: 2.7, ..Wall::default() });
+            m.push_opening(Opening::new(wid, 3.0, 1.8, 1.2, OpeningKind::Window));
+        });
+        let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        let o = &v["openings"][0];
+        assert_eq!(o["kind"], "window");
+        assert!(o["operation"].as_str().is_some_and(|op| !op.is_empty()), "operation: {o:?}");
+        assert!(o["projection"].as_str().is_some_and(|p| !p.is_empty()), "projection: {o:?}");
+        assert!(o["sashes"].as_i64().is_some_and(|n| n >= 1), "sashes must count the sashes: {o:?}");
+        assert!(o["styleNumber"].is_string() || o["styleNumber"].is_number(), "styleNumber: {o:?}");
+        assert!(o["projectionDepth"].as_f64().is_some_and(f64::is_finite), "projectionDepth must be a finite number: {o:?}");
+        assert!(o["sideAngle"].as_f64().is_some_and(f64::is_finite), "sideAngle must be a finite number: {o:?}");
+        let mark = o["mark"].as_str().expect("a window carries a mark");
+        assert!(mark.starts_with('W'), "a window mark starts with W: {mark}");
+        assert!(o["label"].is_null());
+        assert!(o["exterior"].is_boolean());
+    }
+
+    /// The interior/exterior part of a mark comes from the host wall, so the same door on an
+    /// exterior wall and on an interior one carries two different marks, and each row's `exterior`
+    /// is its own wall's flag.
+    #[test]
+    fn inspect_mark_follows_the_host_wall() {
+        let mut s = session_with(|m| {
+            let outside = m.push_wall(Wall {
+                start: Vec2::new(0.0, 0.0),
+                end: Vec2::new(10.0, 0.0),
+                thickness: 0.2,
+                height: 2.7,
+                exterior: true,
+                ..Wall::default()
+            });
+            let inside = m.push_wall(Wall { start: Vec2::new(0.0, 4.0), end: Vec2::new(10.0, 4.0), thickness: 0.2, height: 2.7, ..Wall::default() });
+            m.push_opening(Opening::new(outside, 3.0, 0.9, 2.1, OpeningKind::Door));
+            m.push_opening(Opening::new(inside, 3.0, 0.9, 2.1, OpeningKind::Door));
+        });
+        let v = exec(&mut s, "arch.inspect", &json!({ "openings": true, "walls": true }));
+        let rows = v["openings"].as_array().expect("openings array missing");
+        assert_eq!(rows.len(), 2, "expected two doors");
+        let (first, second) = (&rows[0], &rows[1]);
+        assert_eq!(first["host"], "w0");
+        assert_eq!(second["host"], "w1");
+        assert_eq!(first["exterior"], true, "the first door is on an exterior wall");
+        assert_eq!(second["exterior"], false, "the second door is on an interior wall");
+        let m0 = first["mark"].as_str().expect("a mark on the exterior door");
+        let m1 = second["mark"].as_str().expect("a mark on the interior door");
+        assert_ne!(m0, m1, "the mark names the wall the door sits in: {m0} vs {m1}");
+        // The same call again gives the same two marks (nothing is stored from the read).
+        let again = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        assert_eq!(again["openings"][0]["mark"], json!(m0));
+        assert_eq!(again["openings"][1]["mark"], json!(m1));
+    }
+
+    /// Every opening row lists the panes its glass is made of and, for a door, the boxes of its
+    /// leaves, each with its own centre, normal, width and height. The phase-17 `glassCentre` and
+    /// `glassNormal` keys stay as they were.
+    #[test]
+    fn inspect_lists_panes_and_leaf_boxes() {
+        let mut s = session_with(|m| {
+            let wid = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, height: 2.7, ..Wall::default() });
+            m.push_opening(Opening::new(wid, 3.0, 1.2, 1.2, OpeningKind::Window));
+            m.push_opening(Opening::new(wid, 6.0, 0.9, 2.1, OpeningKind::Door));
+        });
+        let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        let rows = v["openings"].as_array().expect("openings array missing");
+        assert_eq!(rows.len(), 2, "expected a window and a door");
+        let window = &rows[0];
+        let panes = window["panes"].as_array().expect("panes must be an array");
+        assert!(!panes.is_empty(), "a window reports at least one pane: {window:?}");
+        for pane in panes {
+            let centre = pane["centre"].as_array().expect("a pane carries its centre");
+            assert_eq!(centre.len(), 3, "a pane's centre is [x, y, z]: {pane:?}");
+            assert!(centre.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "a finite centre: {pane:?}");
+            let normal = pane["normal"].as_array().expect("a pane carries its normal");
+            assert!(normal.len() == 2 || normal.len() == 3, "a pane's normal is a direction: {pane:?}");
+            assert!(normal.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "a finite normal: {pane:?}");
+            assert!(pane["width"].as_f64().is_some_and(|w| w > 0.0), "a pane has a width: {pane:?}");
+            assert!(pane["height"].as_f64().is_some_and(|h| h > 0.0), "a pane has a height: {pane:?}");
+        }
+        // The window's own glass plane is still reported beside it (phase 17).
+        assert!(window["glassCentre"].is_array() && window["glassNormal"].is_array());
+
+        let door = &rows[1];
+        let leaves = door["leafBoxes"].as_array().expect("a door reports its leaf boxes");
+        assert!(!leaves.is_empty(), "a door reports at least one leaf: {door:?}");
+        for leaf in leaves {
+            let centre = leaf["centre"].as_array().expect("a leaf box carries its centre");
+            assert_eq!(centre.len(), 3, "a leaf's centre is [x, y, z]: {leaf:?}");
+            assert!(leaf["normal"].as_array().is_some(), "a leaf box carries a normal: {leaf:?}");
+            assert!(leaf["width"].as_f64().is_some_and(|w| w > 0.0), "a leaf has a width: {leaf:?}");
+            assert!(leaf["height"].as_f64().is_some_and(|h| h > 0.0), "a leaf has a height: {leaf:?}");
+            assert!(leaf["thickness"].as_f64().is_some_and(|t| t > 0.0), "a leaf has a thickness: {leaf:?}");
+        }
+    }
 }
