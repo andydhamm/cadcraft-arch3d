@@ -454,7 +454,7 @@ mod tests {
                     let dx = q.x - base.x;
                     let dy = q.y - base.y;
                     let off = (dx * dir.y - dy * dir.x).abs();
-                    assert!(off < 1e-9, "{style}: glass line {} off the centre line by {off}", p);
+                    assert!(off < 1e-9, "{style}: glass line {p:?} off the centre line by {off}");
                 }
             }
         }
