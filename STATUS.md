@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-17 11:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 12:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 31 of 31: Doors, windows and cabinets know what they are — 10 of 32 segments merged · 2 of 15 acceptance checks**
+**Phase 31 of 31: Doors, windows and cabinets know what they are — 11 of 32 segments merged · 2 of 15 acceptance checks**
 
-18,737 workspace tests passing at the last merge · 2080 segments merged in all · 0 of 18 seats working
+18,742 workspace tests passing at the last merge · 2081 segments merged in all · 0 of 18 seats working
 
 ## Phases
 
@@ -41,11 +41,11 @@ Updated 2026-12-17 11:45 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 5.8 h so far · expected done Dec 17 23:02–Dec 18 19:09 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 6.0 h so far · expected done Dec 17 22:07–Dec 18 16:45 UTC |
 
 ## Phase 31 segments
 
-14 queued, 10 merged, 8 merging, 1 replaced
+11 merged, 11 queued, 7 merging, 2 working, 1 replaced, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -53,15 +53,18 @@ Updated 2026-12-17 11:45 UTC. This page and the card in the README are regenerat
 | `p31-marks` | Marks: D/W codes read back exactly | merging | claude-sonnet-c |
 | `p31-load-migration` | Old drawings get their types through the table, unknown names become labels | merging | claude-sonnet-b |
 | `p31-arch-rules-from-type` | Placement rules, double doors, hardware and detection read the type | merging | claude-sonnet-d |
-| `p31-arch3d-rules-from-type` | 3D glass, leaves, fixed doors and hardware read the type; panes and leaf boxes | merging | claude-sonnet-a |
 | `p31-elevation-from-type` | Elevation swing lines from the type | merging | qwen4-ws1 |
 | `p31-plan-symbols-from-type` | Plan symbols from the type: dual swing, pairs, casements | merging | claude-sonnet-b |
+| `p31-door-leaves-3d` | 1 to 4 leaves: pairs, bifolds, two-track sliders, pockets | working | qwen4-ws1 |
+| `p31-garage-sections` | Sectional garage doors show their joints | gate | qwen4-ws5 |
+| `p31-window-sashes` | Window sashes: frames, meeting rails and stiles, mullions | working | tturbo-mac |
 | `p31-ifc-operation` | IFC door operation and window partitioning from the type | merging | claude-sonnet-a |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 17 11:49 | `p31-arch3d-rules-from-type` | merged | 18,742 pass | claude-sonnet-a |
 | Dec 17 10:29 | `harden-p23-start-page` | merged | 18,737 pass | qwen4-ws1 |
 | Dec 17 10:29 | `p31-sink-base` | merged | 18,737 pass | claude-sonnet-b |
 | Dec 17 10:29 | `p31-part-names-owner` | merged | 18,737 pass | claude-sonnet-c |
@@ -73,7 +76,6 @@ Updated 2026-12-17 11:45 UTC. This page and the card in the README are regenerat
 | Dec 17 08:41 | `p31-part-names-io` | merged | 18,692 pass | claude-sonnet-c |
 | Dec 17 08:41 | `p31-part-names-render3d` | merged | 18,692 pass | claude-sonnet-a |
 | Dec 17 07:58 | `harden-p23-arch-context-menu` | merged | 18,688 pass | qwen4-ws1 |
-| Dec 17 07:58 | `p31-cabinet-codes` | merged | 18,688 pass | claude-sonnet-d |
 
 ## Seats active in the last hour
 
@@ -93,7 +95,7 @@ Updated 2026-12-17 11:45 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | idle | 327 |
-| qwen4-ws5 | qwen4 | idle | 73 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1660 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1092 |
+| qwen4-ws1 | qwen4 | agent | 328 |
+| qwen4-ws5 | qwen4 | gate | 75 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1660 |
+| tturbo-mac2 | tturbo-ultraheretic | idle | 1093 |
