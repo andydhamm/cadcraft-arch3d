@@ -7985,4 +7985,26 @@ mod tests {
         assert!(apply_pick(&mut pane, &mut session).is_none(), "a click on nothing applies nothing");
         assert!(session.selection().is_empty());
     }
+
+    /// The 3D menu is the plan's: a pick in the pane leads the menu with the struck object's own
+    /// entries (the door's Hardware submenu among them), and a click on nothing leaves the menu
+    /// with no arch entries at all.
+    #[test]
+    fn the_3d_menu_leads_with_the_struck_objects_entries() {
+        let (mut pane, session) = house_pane();
+        let (_, size) = front_camera();
+        let mut app = crate::CadApp::new(session, crate::Services::default());
+        assert!(pane.pick(size, [240.0, 160.0]).is_some(), "the centre pixel strikes the door");
+        assert!(apply_pick(&mut pane, &mut app.session).is_some(), "and it becomes the selection");
+
+        let groups = crate::context_menu::entries(&app);
+        let lead = groups.first().expect("the arch entries lead the menu");
+        assert!(lead.iter().any(|e| matches!(e, crate::menus::Entry::Item { id, .. } if id.starts_with(crate::context_menu::ARCH))), "{lead:?}");
+        assert!(lead.iter().any(|e| matches!(e, crate::menus::Entry::Sub { label, .. } if label == "Hardware")), "{lead:?}");
+
+        pane.click_pixel(size, [8.0, 8.0]);
+        assert!(apply_pick(&mut pane, &mut app.session).is_none(), "a click on nothing has no handle");
+        assert!(crate::context_menu::arch_entries(&app).is_empty(), "and the menu has no arch entries");
+        assert!(crate::context_menu::entries(&app).iter().flatten().any(|e| matches!(e, crate::menus::Entry::Item { id, .. } if id == "options")));
+    }
 }

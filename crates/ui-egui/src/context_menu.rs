@@ -228,9 +228,13 @@ pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
         out.push(item("Delete", "delete"));
     }
     if prefix == "furnishing" {
-        // Move and Rotate start the interactive tools, acting on the selection.
-        out.push(item("Move", "move"));
-        out.push(item("Rotate", "rotate"));
+        // Move and Rotate start the interactive tools, acting on the selection. A tool that is
+        // not registered leaves no entry behind: an entry is never shown disabled.
+        for (label, command) in [("Move", "move"), ("Rotate", "rotate")] {
+            if find_command(command).is_some() {
+                out.push(item(label, command));
+            }
+        }
     }
     out
 }
@@ -732,6 +736,15 @@ mod arch_tests {
         CadApp::new(s, crate::Services::default())
     }
 
+    /// The id of the entry labelled `label`, looking inside submenus too.
+    fn find_entry(groups: &[Vec<Entry>], label: &str) -> Option<String> {
+        groups.iter().flatten().find_map(|e| match e {
+            Entry::Item { label: l, id, .. } if l == label => Some(id.clone()),
+            Entry::Sub { children, .. } => find_entry(&[children.clone()], label),
+            _ => None,
+        })
+    }
+
     #[test]
     fn door_context_menu_sets_a_hardware_set() {
         let mut app = CadApp::new(Session::new(), crate::Services::default());
@@ -947,6 +960,135 @@ mod arch_tests {
             })
             .collect();
         assert!(!labels.iter().any(|label| label == "Gable End"), "door: no Gable End entry: {labels:?}");
+    }
+
+    /// A wall's own entries: the `arch:` id shape, the order (Gable End between Edit and Delete)
+    /// and the kinds a wall does not support (Set as Default, Replace from Library, Hardware).
+    #[test]
+    fn wall_arch_entries_carry_the_id_shape_and_leave_unsupported_kinds_out() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::arch_handle(ArchId(0))]);
+
+        let ids: Vec<String> = arch_entries(&app)
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Item { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert!(!ids.is_empty(), "a wall has entries: {ids:?}");
+        assert!(ids.iter().all(|id| id.starts_with(ARCH)), "every one is the menu's own: {ids:?}");
+        let delete = ids.iter().find(|id| id.ends_with(":delete")).expect("a delete entry").clone();
+        assert_eq!(delete, format!("{ARCH}delete:wall:w0"), "the delete entry names the wall");
+        let gable = ids.iter().position(|id| id.ends_with(":gable"));
+        assert!(gable.is_some_and(|at| at < ids.iter().position(|id| id.ends_with(":delete")).expect("delete")), "{ids:?}");
+        assert!(!ids.iter().any(|id| id.contains(":default")), "a wall has no Set as Default: {ids:?}");
+        assert!(!ids.iter().any(|id| id.contains(":replace")), "a wall is not placed from the library: {ids:?}");
+    }
+
+    /// The menu is the drawing's own whenever the selection is not exactly one arch object: two
+    /// arch objects, an arch object and a drawing entity, or a drawing entity alone.
+    #[test]
+    fn more_than_one_selected_object_leaves_no_arch_entries() {
+        let mut app = app_with_cabinet();
+        let wall = cadcraft_doc::arch::arch_handle(ArchId(0));
+        let cabinet = cadcraft_doc::arch::cabinet_handle(ArchId(0));
+        let line = app.session.doc().ok().and_then(|d| d.model.handles().first().copied());
+        assert!(line.is_some(), "the segment's line exists");
+        for selection in [vec![wall, cabinet], vec![cabinet, wall], vec![cabinet, line.expect("a line")]] {
+            app.session.set_selection(selection);
+            assert!(arch_entries(&app).is_empty(), "not one object: {selection:?}");
+            let groups = entries(&app);
+            assert!(!groups.iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id.starts_with(ARCH))));
+            assert!(groups.iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id == "options")), "today's entries remain");
+        }
+    }
+
+    /// Hostile handles: one below the base, one past every kind's offset range, the maximum value
+    /// and zero. None of them is an arch object, so none gets an entry.
+    #[test]
+    fn a_handle_outside_the_arch_ranges_carries_no_arch_entries() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
+        let base = cadcraft_doc::arch::ARCH_HANDLE_BASE;
+        let outside = [
+            cadcraft_doc::Handle(base - 1),
+            cadcraft_doc::Handle(base + 0x000F_0000),
+            cadcraft_doc::Handle(base + 0x8000 * 40),
+            cadcraft_doc::Handle(u64::MAX),
+            cadcraft_doc::Handle(0),
+        ];
+        for h in outside {
+            assert!(arch_object(h).is_none(), "no arch object for {h:?}");
+            app.session.set_selection(vec![h]);
+            assert!(arch_entries(&app).is_empty(), "no arch entries for {h:?}");
+        }
+        // The base handle itself is a wall, and is the one of these that is.
+        let wall = cadcraft_doc::Handle(base);
+        assert_eq!(arch_object(wall), Some(("wall", "w0".to_string())));
+        app.session.set_selection(vec![wall]);
+        assert!(arch_entries(&app).iter().any(|e| matches!(e, Entry::Item { id, .. } if id.ends_with(":delete"))));
+    }
+
+    /// A malformed or half-formed arch id runs nothing and changes nothing: it must not panic and
+    /// must not delete, edit or replace.
+    #[test]
+    fn a_malformed_arch_id_runs_nothing() {
+        let mut app = app_with_cabinet();
+        let before = app.session.doc().unwrap().arch.cabinets.len();
+        for id in [
+            "arch:",
+            "arch:delete:wall",
+            "arch:edit:wall",
+            "arch:hardware:opening:o0",
+            "arch:replace:furnishing",
+            "arch:bogus:cabinet:cb0",
+            "arch:delete:cabinet",
+        ] {
+            choose(&mut app, id);
+        }
+        assert_eq!(app.session.doc().unwrap().arch.cabinets.len(), before, "no cabinet was deleted");
+        assert!(app.session.doc().unwrap().arch.furnishings.is_empty(), "nothing was replaced");
+    }
+
+    /// Delete through the menu, undo, and the entries come back: the round trip the spec's
+    /// "the kind's delete command" asks for.
+    #[test]
+    fn arch_delete_round_trips_through_undo() {
+        let mut app = app_with_cabinet();
+        app.session.set_selection(vec![cadcraft_doc::arch::cabinet_handle(ArchId(0))]);
+        let delete = id_of(&app, "Delete").expect("Delete");
+        choose(&mut app, &delete);
+        assert!(app.session.doc().unwrap().arch.cabinets.is_empty(), "the cabinet is gone");
+        assert!(app.session.selection().is_empty(), "and no longer selected");
+        assert!(arch_entries(&app).is_empty(), "with nothing selected there are no arch entries");
+        app.session.execute("undo", &json!({})).unwrap();
+        assert_eq!(app.session.doc().unwrap().arch.cabinets.len(), 1, "undo brings it back");
+        app.session.set_selection(vec![cadcraft_doc::arch::cabinet_handle(ArchId(0))]);
+        let labels = labels(&app);
+        assert!(labels.iter().any(|l| l == "Delete"), "the entries are back: {labels:?}");
+    }
+
+    /// A hardware set through the menu, and No Hardware clearing it again.
+    #[test]
+    fn door_hardware_can_be_set_and_cleared_from_the_menu() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+        app.run("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1, "style": "hinged" })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+
+        let groups = entries(&app);
+        let lever = find_entry(&groups, "Entry lever set").expect("the Hardware submenu names it");
+        choose(&mut app, &lever);
+        let hardware = app.session.doc().unwrap().arch.openings[0].hardware.clone().expect("a hardware set");
+        assert_eq!(hardware.handle.key(), "lever");
+        assert_eq!(hardware.function.key(), "entry");
+
+        let groups = entries(&app);
+        let none = find_entry(&groups, "No Hardware").expect("No Hardware is always offered");
+        choose(&mut app, &none);
+        assert!(app.session.doc().unwrap().arch.openings[0].hardware.is_none(), "No Hardware clears it");
     }
 
     #[test]
