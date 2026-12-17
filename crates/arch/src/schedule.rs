@@ -133,7 +133,7 @@ fn window_mark(o: &Opening) -> String {
 /// A cabinet's type mark: its kind, size, fronts and front counts.
 fn cabinet_mark(c: &Cabinet) -> String {
     format!(
-        "cabinet-{}-{}x{}x{}-{}-{}d",
+        "cabinet-{}-{}x{}x{}-{}-{}d-{}dr",
         cabinet_kind_name(c.kind),
         mark_mm(c.width),
         mark_mm(c.depth),
@@ -252,7 +252,7 @@ pub fn numbers(model: &ArchModel) -> BTreeMap<(ArchKind, ArchId), String> {
 /// The rows of schedule `s`.
 pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
     if s.group == ScheduleGroup::Type {
-        let rows = type_rows(model, s);
+        let mut rows = type_rows(model, s);
         rows.truncate(cadcraft_doc::arch::MAX_SCHEDULE_ROWS);
         return rows;
     }
@@ -475,11 +475,11 @@ struct Listed {
     id: ArchId,
     label: String,
     mark: String,
-    cells: Vec<(&'static str, String)>,
+    cells: Vec<(String, String)>,
 }
 
 /// The cells of one opening per column key, shared by the door and window lists.
-fn opening_cells(model: &ArchModel, o: &Opening, columns: &[String]) -> Vec<(&'static str, String)> {
+fn opening_cells(model: &ArchModel, o: &Opening, columns: &[String]) -> Vec<(String, String)> {
     columns
         .iter()
         .filter_map(|col| {
@@ -494,13 +494,13 @@ fn opening_cells(model: &ArchModel, o: &Opening, columns: &[String]) -> Vec<(&'s
                 "level" => model.wall(o.host).map_or_else(String::new, |w| level_name(model, w.base_level)),
                 _ => return None,
             };
-            Some((col.as_str(), cell))
+            Some((col.clone(), cell))
         })
         .collect()
 }
 
 /// The cells of one cabinet per column key.
-fn cabinet_cells(model: &ArchModel, c: &Cabinet, columns: &[String]) -> Vec<(&'static str, String)> {
+fn cabinet_cells(model: &ArchModel, c: &Cabinet, columns: &[String]) -> Vec<(String, String)> {
     columns
         .iter()
         .filter_map(|col| {
@@ -515,7 +515,7 @@ fn cabinet_cells(model: &ArchModel, c: &Cabinet, columns: &[String]) -> Vec<(&'s
                 "level" => level_name(model, c.level),
                 _ => return None,
             };
-            Some((col.as_str(), cell))
+            Some((col.clone(), cell))
         })
         .collect()
 }
@@ -564,7 +564,7 @@ fn cabinet_list(model: &ArchModel, s: &Schedule) -> Vec<Listed> {
 /// The value every member shares for column `key`: `""` when none has it, `varies` when the
 /// members differ.
 fn shared_cell(items: &[Listed], key: &str) -> String {
-    let values: Vec<&str> = items.iter().filter_map(|item| item.cells.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str())).collect();
+    let values: Vec<&str> = items.iter().filter_map(|item| item.cells.iter().find(|(k, _)| k.as_str() == key).map(|(_, v)| v.as_str())).collect();
     let Some(first) = values.first() else { return String::new() };
     if values.iter().all(|v| v == first) {
         return (*first).to_string();
