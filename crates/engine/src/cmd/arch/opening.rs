@@ -686,10 +686,10 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         OpeningType::Window(w) => w.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
         OpeningType::None => {}
     }
-    let final_style = if style.is_some() {
-        style
+    let final_style: Option<String> = if style.is_some() {
+        style.map(|s| s.to_string())
     } else if type_param_given {
-        Some(canonical_style(&ty))
+        Some(canonical_style(&ty).to_string())
     } else {
         None
     };
