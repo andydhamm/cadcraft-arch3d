@@ -151,7 +151,7 @@ pub struct Schedule {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<u32>,
     /// How the rows are grouped.
-    #[serde(default, skip_serializing_if = "is_none")]
+    #[serde(default, skip_serializing_if = "is_none_group")]
     pub group: ScheduleGroup,
     /// Insertion point of the TABLE in model space.
     pub at: [f64; 2],
@@ -383,6 +383,11 @@ fn is_false(b: &bool) -> bool {
 
 fn is_none<T>(o: &Option<T>) -> bool {
     o.is_none()
+}
+
+/// Whether a schedule's group is phase 21's grouping, so the field is skipped.
+fn is_none_group(group: &ScheduleGroup) -> bool {
+    *group == ScheduleGroup::None
 }
 
 /// A note on an elevation, section or interior view.
