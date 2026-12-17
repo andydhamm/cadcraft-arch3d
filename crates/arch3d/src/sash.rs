@@ -85,7 +85,8 @@ struct Panel {
 }
 
 /// The glass rectangles of `glass` for `op`: two stacked (hung) or two side by side (slider), one
-/// per panel for a casement family, and the whole rectangle for a fixed or picture window.
+/// per panel for a casement family, and the whole rectangle for a fixed or picture window. The
+/// lower sash of a hung window comes first; a single-hung's upper light is fixed (see [`build`]).
 fn panels(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
     let at = |rect: GlassRect, off: f64| Panel { rect, off };
     match builder_operation(o) {
@@ -143,6 +144,9 @@ fn panels_of(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
 /// style when the opening stores none, so a window built by a command and the same window read back
 /// from a drawing build identically (a deferred view and a fresh one cannot differ).
 ///
+/// A single-hung is glazed as one sash under a fixed light: the lower sash carries members and the
+/// light above it is glazed straight in the frame, which is what tells the two styles apart.
+///
 /// Returns (boxes, panes).
 pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (Vec<SashBox>, Vec<SashPane>) {
     let operation = builder_operation(o);
@@ -164,11 +168,17 @@ pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (V
     let mut panes = Vec::new();
     // A panel with no usable area carries neither members nor a pane, so a narrow opening never
     // gains the members of a sash that would have no glass.
-    for p in panels(o, glass, glass_off) {
+    for (k, p) in panels(o, glass, glass_off).into_iter().enumerate() {
         if p.rect.u1 - p.rect.u0 <= 1e-9 || p.rect.z1 - p.rect.z0 <= 1e-9 {
             continue;
         }
-        build_sash(o, &p.rect, prefix, p.off, &mut boxes, &mut panes);
+        // A single-hung's upper light is fixed in the frame: it is glazed straight in with no
+        // sash members, so a single-hung carries one sash and a double-hung carries two.
+        if k == 1 && matches!(operation, WindowOperation::SingleHung) {
+            build_fixed(o, &p.rect, prefix, p.off, &mut boxes, &mut panes);
+        } else {
+            build_sash(o, &p.rect, prefix, p.off, &mut boxes, &mut panes);
+        }
     }
     // A mullion between the panels of a window that opens, full frame depth.
     if matches!(builder_operation(o), WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper)
@@ -211,7 +221,8 @@ fn picture_glass(o: &Opening, glass: &GlassRect) -> GlassRect {
     GlassRect::new(u0, u1, z0, z1)
 }
 
-/// Fixed/picture window: glass in frame, no sash members.
+/// Glass set straight in its frame with no sash members and the grille inside it: a fixed or
+/// picture window's whole glass rectangle, and the fixed upper light of a single-hung.
 fn build_fixed(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64, boxes: &mut Vec<SashBox>, panes: &mut Vec<SashPane>) {
     let pane = SashPane {
         centre_u: (glass.u0 + glass.u1) / 2.0,
@@ -374,6 +385,37 @@ mod tests {
 
         assert_eq!(probe_pane(&scene, &lower).as_deref(), Some("glass"), "lower sash pane");
         assert_eq!(probe_pane(&scene, &upper).as_deref(), Some("glass"), "upper sash pane");
+    }
+
+    #[test]
+    fn a_single_hung_fixes_the_light_above_its_sash() {
+        let m = model();
+        let hung = crate::sash::build(
+            &window("single-hung", 1.2, 1.5, 0.9, WindowOperation::SingleHung),
+            &GlassRect::new(-0.55, 0.55, 0.95, 2.35),
+            "window",
+            0.0,
+        );
+        let double = crate::sash::build(
+            &window("double-hung", 1.2, 1.5, 0.9, WindowOperation::DoubleHung),
+            &GlassRect::new(-0.55, 0.55, 0.95, 2.35),
+            "window",
+            0.0,
+        );
+
+        // One sash (the lower one) and one fixed light: two panes either way.
+        assert_eq!(hung.1.len(), 2, "a single-hung carries a sash and a fixed light");
+        assert_eq!(hung.1.iter().filter(|p| p.width > 1.0).count(), 1, "the fixed light takes no members");
+        assert!(
+            hung.1[1].width > double.1[1].width,
+            "the fixed light is wider than a double-hung's upper sash pane: {} vs {}",
+            hung.1[1].width,
+            double.1[1].width
+        );
+        // The single sash keeps its four members; a double-hung has twice as many.
+        let members = |v: &Vec<SashBox>| v.iter().filter(|b| b.material == "window-sash").count();
+        assert_eq!(members(&hung.0), 4, "a single-hung carries one sash of four members");
+        assert_eq!(members(&double.0), 8, "a double-hung carries two sashes");
     }
 
     #[test]
