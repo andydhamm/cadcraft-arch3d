@@ -469,7 +469,18 @@ pub fn parse_mark(s: &str) -> Result<ParsedMark, MarkError> {
     } else {
         let Some(operation) = WindowOperation::from_digit(at(0)) else { return Err(bad_code(0, "window operation", 8)) };
         let Some(projection) = Projection::from_digit(at(1)) else { return Err(bad_code(1, "projection", 3)) };
-        let ty = WindowType { operation, projection, sashes: at(2), style_no: at(3) * 10 + at(4), ..WindowType::default() };
+        let sashes = at(2);
+        // Projection sash constraints map to the projection digit (2), not the sashes digit (3).
+        match projection {
+            Projection::Bay | Projection::Box if sashes != 3 => {
+                return Err(err(2, "projection", format!("is {}; a bay or box window has exactly 3 sashes", sashes)));
+            }
+            Projection::Bow if !(4..=9).contains(&sashes) => {
+                return Err(err(2, "projection", format!("is {}; a bow window has 4 to 9 sashes", sashes)));
+            }
+            _ => {}
+        }
+        let ty = WindowType { operation, projection, sashes, style_no: at(3) * 10 + at(4), ..WindowType::default() };
         ty.check().map_err(checked)?;
         Ok(ParsedMark::Window { ty })
     }
@@ -1173,5 +1184,41 @@ mod tests {
             let proj_digit = m.chars().nth(2).unwrap().to_digit(10).unwrap();
             assert_eq!(proj_digit as u8, proj.digit(), "{:?} projection digit", proj);
         }
+    }
+
+    #[test]
+    fn box_window_wrong_sash_count_reports_projection_digit() {
+        // W72201: Fixed, Box, 2 sashes -> box requires exactly 3, error on digit 2 (projection)
+        let e = parse_mark("W72201").err();
+        assert_eq!(e.map(|e| (e.digit, e.field)), Some((2, "projection")));
+        // W72401: Fixed, Box, 4 sashes -> also wrong
+        let e = parse_mark("W72401").err();
+        assert_eq!(e.map(|e| (e.digit, e.field)), Some((2, "projection")));
+        // W72301: Fixed, Box, 3 sashes -> valid
+        assert!(parse_mark("W72301").is_ok());
+    }
+
+    #[test]
+    fn slider_window_wrong_sash_count_reports_sashes_digit() {
+        // W30101: Slider, Flat, 1 sash -> slider requires 2-4, error on digit 3 (sashes)
+        let e = parse_mark("W30101").err();
+        assert_eq!(e.map(|e| (e.digit, e.field)), Some((3, "sashes")));
+        // W30501: Slider, Flat, 5 sashes -> also wrong
+        let e = parse_mark("W30501").err();
+        assert_eq!(e.map(|e| (e.digit, e.field)), Some((3, "sashes")));
+        // W30201: Slider, Flat, 2 sashes -> valid
+        assert!(parse_mark("W30201").is_ok());
+    }
+
+    #[test]
+    fn double_hung_window_odd_sashes_reports_sashes_digit() {
+        // W20101: DoubleHung, Flat, 1 sash -> double-hung requires even, error on digit 3 (sashes)
+        let e = parse_mark("W20101").err();
+        assert_eq!(e.map(|e| (e.digit, e.field)), Some((3, "sashes")));
+        // W20301: DoubleHung, Flat, 3 sashes -> also wrong
+        let e = parse_mark("W20301").err();
+        assert_eq!(e.map(|e| (e.digit, e.field)), Some((3, "sashes")));
+        // W20201: DoubleHung, Flat, 2 sashes -> valid
+        assert!(parse_mark("W20201").is_ok());
     }
 }
