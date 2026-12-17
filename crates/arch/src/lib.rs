@@ -70,6 +70,7 @@ pub mod paint;
 pub mod plan;
 pub mod plant;
 pub mod poly;
+pub mod projection;
 pub mod railing;
 pub mod railing_auto;
 pub mod roof;

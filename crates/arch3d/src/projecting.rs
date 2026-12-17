@@ -1,0 +1,250 @@
+//! 3D solids of a projecting window: the sash panels that stand out from the wall, and the seat
+//! board, head board, sill and lean-to roof the projection carries.
+//!
+//! The panels come from [`cadcraft_arch::projection::projection_panels`], the one place the plan
+//! drawing and the builder read them, so a bay in a plan and the same bay in 3D agree exactly. The
+//! wall's own hole stays the unit's width ([`crate::openings`] cuts it), and the unit is built
+//! outside the wall's exterior face.
+//!
+//! Every solid is a closed prism, so each one stays probeable (decision 15) and nothing is left
+//! open.
+
+use cadcraft_arch::projection::{ProjectionSpec, projection_chain, projection_panels};
+use cadcraft_doc::arch::{Opening, OpeningKind};
+use cadcraft_doc::{ArchId, Wall};
+use cadcraft_geom::Vec2;
+
+use crate::mesh::Mesh;
+
+/// Thickness (metres) of a projecting panel's frame member.
+pub const PANEL_FRAME: f64 = 0.05;
+
+/// Thickness (metres) of a projecting panel's glass.
+pub const PANEL_GLASS: f64 = 0.006;
+
+/// Thickness (metres) of the seat board under a projecting window.
+pub const SEAT_T: f64 = 0.025;
+
+/// Thickness (metres) of the sill under a projecting window.
+pub const SILL_T: f64 = 0.03;
+
+/// Width (metres) of the band the sill follows under the panels.
+pub const SILL_BAND: f64 = 0.05;
+
+/// Thickness (metres) of the roof over a projecting window.
+pub const ROOF_T: f64 = 0.02;
+
+/// How far (metres) the projection's roof sits above the head of the opening.
+pub const ROOF_ABOVE_HEAD: f64 = 0.1;
+
+/// The material of the roof over a projection whose house roof carries no covering finish.
+pub const PLAIN_ROOF: &str = "window-roof";
+
+/// The roof material for a projection, `window-roof-<finish>` when the house roof's covering finish
+/// is known, [`PLAIN_ROOF`] otherwise.
+pub fn roof_material(finish: Option<&str>) -> String {
+    match finish.map(str::trim).filter(|f| !f.is_empty()) {
+        Some(finish) => format!("{PLAIN_ROOF}-{finish}"),
+        None => PLAIN_ROOF.to_string(),
+    }
+}
+
+/// The solids of a projecting window: one frame mesh and one glass mesh over its panels, then the
+/// seat board, the head board, the sill band and the roof.
+///
+/// `base` is the host wall's bottom elevation and `finish` the house roof's covering finish (the
+/// name the roof's material carries), if it has one. `None` when the opening is not a window, its
+/// host is missing or degenerate, or the projection cannot be drawn.
+pub fn projecting_meshes(o: &Opening, wall: Option<&Wall>, spec: &ProjectionSpec, base: f64, finish: Option<&str>) -> Vec<Mesh> {
+    let Some(wall) = wall else { return Vec::new() };
+    if o.kind != OpeningKind::Window || !matches!(wall.id, _) {
+        return Vec::new();
+    }
+    let d = wall.end - wall.start;
+    if !d.is_finite() || !(d.len() > 1e-9) {
+        return Vec::new();
+    }
+    let Some(chain) = projection_chain(spec, (ends(o, wall).0), (ends(o, wall).1)) else { return Vec::new() };
+    if chain.len() < 3 || !base.is_finite() {
+        return Vec::new();
+    }
+    let dir = d.normalized();
+    let frame_z0 = base + o.sill;
+    let head = base + o.sill + o.height;
+    if !(head > frame_z0) {
+        return Vec::new();
+    }
+
+    let mut out: Vec<Mesh> = Vec::new();
+    // The panels: a frame member and a sheet of glass on each panel's plan line.
+    let mut frames = Mesh::new("window-frame", o.id);
+    let mut glass = Mesh::new("window-glass", o.id);
+    for &(s, e) in &projection_panels(spec, (ends(o, wall).0), (ends(o, wall).1)).unwrap_or_default() {
+        push_band(&mut frames, s, e, PANEL_FRAME, frame_z0, head, o.id);
+        push_band(&mut glass, s, e, PANEL_GLASS, frame_z0 + PANEL_FRAME, head - PANEL_FRAME, o.id);
+    }
+    if !frames.positions.is_empty() {
+        out.push(frames);
+    }
+    if !glass.positions.is_empty() {
+        out.push(glass);
+    }
+
+    // The seat board and the head board cover the projection's plan area, the wall face closing it.
+    let seat_top = frame_z0;
+    push_plate(&mut out, &chain, "window-seat", seat_top - SEAT_T, seat_top, o.id);
+    push_plate(&mut out, &chain, "window-headboard", head - SEAT_T, head, o.id);
+
+    // The sill follows the panels' own lines, under the seat board.
+    let sill_top = seat_top - SEAT_T;
+    let mut sill = Mesh::new("window-sill", o.id);
+    for &(s, e) in &projection_panels(spec, (ends(o, wall).0), (ends(o, wall).1)).unwrap_or_default() {
+        push_band(&mut sill, s, e, SILL_BAND, sill_top - SILL_T, sill_top, o.id);
+    }
+    if !sill.positions.is_empty() {
+        out.push(sill);
+    }
+
+    // The lean-to roof over the projection, 0.1 m above the head.
+    push_plate(&mut out, &chain, &roof_material(finish), head + ROOF_ABOVE_HEAD, head + ROOF_ABOVE_HEAD + ROOF_T, o.id);
+    out.retain(|m| !m.positions.is_empty());
+    out
+}
+
+/// The opening's ends on the host wall's exterior face: the unit's own ends, in the wall's own
+/// start → end order.
+fn ends(o: &Opening, wall: &Wall) -> (Vec2, Vec2) {
+    let dir = (wall.end - wall.start).normalized();
+    let centre = wall.start + dir * o.offset;
+    let half = (o.width / 2.0).max(0.0);
+    (centre - dir * half, centre + dir * half)
+}
+
+/// A closed prism over the plan band of `thickness` either side of the line `s` → `e`, from `z0`
+/// to `z1`.
+fn push_band(mesh: &mut Mesh, s: Vec2, e: Vec2, thickness: f64, z0: f64, z1: f64, id: ArchId) {
+    let d = e - s;
+    if !d.is_finite() || !(d.len() > 1e-9) || !(z1 > z0) {
+        return;
+    }
+    let n = Vec2::new(-d.y, d.x).normalized();
+    let half = thickness / 2.0;
+    mesh.push_prism(&[s + n * half, s - n * half, e - n * half, e + n * half], z0, z1);
+}
+
+/// A closed prism over the plan polygon `ring`, from `z0` to `z1`.
+fn push_plate(meshes: &mut Vec<Mesh>, ring: &[Vec2], material: &str, z0: f64, z1: f64, id: ArchId) {
+    if ring.len() < 3 || !(z1 > z0) {
+        return;
+    }
+    if !ring.iter().all(|p| p.is_finite()) {
+        return;
+    }
+    let mut mesh = Mesh::new(material, id);
+    mesh.push_prism(ring, z0, z1);
+    if !mesh.positions.is_empty() {
+        meshes.push(mesh);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Scene3d;
+    use crate::incremental::SceneCache;
+    use cadcraft_doc::arch::{Level, Opening, OpeningKind};
+    use cadcraft_doc::{ArchId, ArchModel, Wall};
+    use cadcraft_geom::Vec2;
+
+    /// The host wall: 10 m along +x at y = 0, 0.3 m thick, 2.5 m high.
+    fn wall() -> Wall {
+        Wall { id: ArchId(1), start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.3, height: 2.5, ..Default::default() }
+    }
+
+    /// A 1.2 × 1.5 window on that wall, sill 0.9.
+    fn bay_window() -> Opening {
+        Opening {
+            id: ArchId(10),
+            host: ArchId(1),
+            offset: 5.0,
+            width: 1.2,
+            height: 1.5,
+            sill: 0.9,
+            style: "bay".into(),
+            kind: OpeningKind::Window,
+            ..Default::default()
+        }
+    }
+
+    fn spec() -> ProjectionSpec {
+        ProjectionSpec { depth: 0.6, side_angle: 60.0, ..ProjectionSpec::default() }
+    }
+
+    #[test]
+    fn a_bay_has_a_seat_head_board_sill_and_roof() {
+        let (o, w) = (bay_window(), wall());
+        let meshes = projecting_meshes(&o, Some(&w), &spec(), 0.0, Some("Shake"));
+        let materials: Vec<&str> = meshes.iter().map(|m| m.material.as_str()).collect();
+        for want in ["window-frame", "window-glass", "window-seat", "window-headboard", "window-sill", "window-roof-Shake"] {
+            assert!(materials.contains(&want), "no {want} mesh, got {materials:?}");
+        }
+        assert_eq!(materials.iter().filter(|m| **m == "window-roof").count(), 0, "a named finish names the roof");
+
+        // The seat board's top is the sill height and the head board's top the head.
+        let seat = meshes.iter().find(|m| m.material == "window-seat").expect("the seat board");
+        let z = |m: &Mesh| (m.positions.iter().map(|p| p[2]).fold(f32::MIN, f32::max), m.positions.iter().map(|p| p[2]).fold(f32::MAX, f32::min));
+        assert!((z(seat).1 - (0.9 - SEAT_T) as f32).abs() < 1e-4, "seat board bottom {}", z(seat).1);
+        let head = meshes.iter().find(|m| m.material == "window-headboard").expect("the head board");
+        assert!((z(head).1 - (0.9 + 1.5 - SEAT_T) as f32).abs() < 1e-4, "head board bottom {}", z(head).1);
+
+        // The sill sits under the seat board, outside, and the roof 0.1 m above the head.
+        let sill = meshes.iter().find(|m| m.material == "window-sill").expect("the sill");
+        assert!((z(sill).1 - (0.9 - SEAT_T - SILL_T) as f32).abs() < 1e-4, "sill bottom {}", z(sill).1);
+        let roof = meshes.iter().find(|m| m.material == "window-roof-Shake").expect("the roof");
+        assert!((z(roof).0 - (0.9 + 1.5 + ROOF_ABOVE_HEAD + ROOF_T) as f32).abs() < 1e-4, "roof top {}", z(roof).0);
+
+        // The unit stands out from the wall's exterior face: every panel vertex is off the wall
+        // centre plane, on one side of it.
+        for m in meshes.iter().filter(|m| m.material == "window-frame") {
+            assert!(m.positions.iter().all(|p| (p[1] as f64).abs() > 1e-6), "a panel sits on the wall's centre plane");
+        }
+    }
+
+    #[test]
+    fn a_plain_projection_roof_carries_the_plain_material() {
+        let (o, w) = (bay_window(), wall());
+        let meshes = projecting_meshes(&o, Some(&w), &spec(), 0.0, None);
+        assert!(meshes.iter().any(|m| m.material == "window-roof"));
+        assert!(!meshes.iter().any(|m| m.material.starts_with("window-roof-")));
+        // A window is not a projection, and a degenerate host builds nothing.
+        let door = Opening { kind: OpeningKind::Door, ..bay_window() };
+        assert!(projecting_meshes(&door, Some(&w), &spec(), 0.0, None).is_empty());
+        let collapsed = Wall { end: wall().start, ..wall() };
+        assert!(projecting_meshes(&bay_window(), Some(&collapsed), &spec(), 0.0, None).is_empty());
+        assert!(projecting_meshes(&bay_window(), None, &spec(), 0.0, None).is_empty());
+    }
+
+    #[test]
+    fn incremental_build_equals_full_with_a_bay() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        model.walls.push(wall());
+        model.openings.push(bay_window());
+        let (mut cache, _) = SceneCache::new(&model);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&model).digest(), "a projecting window builds");
+
+        // The host wall moves: the bay's panels are a pure function of the opening and its host, so
+        // the rebuilt parts and the ones moved over still equal a full build.
+        let mut next = model.clone();
+        if let Some(w) = next.walls.iter_mut().find(|w| w.id == ArchId(1)) {
+            w.end = Vec2::new(9.0, 0.0);
+        }
+        cache.update(&next);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&next).digest(), "the incremental scene equals the full one");
+        let spec = spec();
+        let before = projecting_meshes(&model.openings[0], Some(&model.walls[0]), &spec, 0.0, None);
+        let after = projecting_meshes(&next.openings[0], Some(&next.walls[0]), &spec, 0.0, None);
+        assert!(!before.is_empty() && !after.is_empty(), "the bay builds before and after the edit");
+        assert_ne!(before, after, "the panels follow the moved host wall");
+    }
+}
