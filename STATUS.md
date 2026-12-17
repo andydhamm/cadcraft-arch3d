@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-17 04:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 04:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Phase 31 — 0 of 1 segments merged**
 
-18,585 workspace tests passing at the last merge · 2059 segments merged in all · 0 of 17 seats working · PAUSED
+18,614 workspace tests passing at the last merge · 2062 segments merged in all · 0 of 17 seats working · PAUSED
 
 ## Phases
 
@@ -41,7 +41,7 @@ Updated 2026-12-17 04:30 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Phase 31 | pending | — | 1.0 h so far · expected done Dec 17 04:36–Jan 05 02:56 UTC |
+| 31 | Phase 31 | pending | — | 1.3 h so far · expected done Dec 17 04:51–Jan 05 03:11 UTC |
 
 ## Phase 31 segments
 
@@ -55,6 +55,9 @@ Updated 2026-12-17 04:30 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 17 04:30 | `harden-p30-fix-mechanical-meshes-placed` | merged | 18,614 pass | darwin-ws3 |
+| Dec 17 04:30 | `harden-p29-guide-picture-rules` | merged | 18,614 pass | qwen4-ws5 |
+| Dec 17 04:30 | `harden-p30-fix-installed-defaults-reload` | merged | 18,614 pass | qwen4-ws1 |
 | Dec 17 03:52 | `harden-p30-lamp-copy-light-edit` | merged | 18,585 pass | qwen4-ws5 |
 | Dec 17 03:28 | `upstream-sync-35b469e5b` | merged | 18,573 pass | qwen4-ws5 |
 | Dec 17 02:57 | `harden-p29-paint-texture-once` | refused | 18,616 pass | darwin-ws3 |
@@ -64,9 +67,6 @@ Updated 2026-12-17 04:30 UTC. This page and the card in the README are regenerat
 | Dec 17 02:31 | `harden-p19-foundation-3` | merged | 18,576 pass | qwen4-ws1 |
 | Dec 17 02:31 | `harden-p30-fix-copy-size-places-casework` | merged | 18,576 pass | qwen4-ws5 |
 | Dec 17 02:31 | `harden-p30-fix-switch-plate-faces` | merged | 18,576 pass | qwen4-ws1 |
-| Dec 17 02:04 | `harden-p30-fix-icons-strip-light-and-round-shrubs` | refused | 0 pass | tturbo-mac |
-| Dec 17 02:04 | `harden-p30-fix-guide-29-keep-built-in-tile` | merged | 18,510 pass | tturbo-mac |
-| Dec 17 02:04 | `harden-p30-fix-door-schedule-hardware-column` | merged | 18,510 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -81,11 +81,11 @@ Updated 2026-12-17 04:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | gate | 298 |
 | claude-sonnet-c | sonnet | idle | 196 |
 | claude-sonnet-d | sonnet | idle | 228 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2024 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2025 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | idle | 189 |
-| mai-flash-b | mai-code-1.1-flash | idle | 143 |
-| mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | idle | 304 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1651 |
+| mai-flash | mai-code-1.1-flash | down | 189 |
+| mai-flash-b | mai-code-1.1-flash | down | 143 |
+| mai-flash-esc | mai-code-1.1-flash | down | 221 |
+| qwen4-ws1 | qwen4 | gate | 305 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1652 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 1080 |
