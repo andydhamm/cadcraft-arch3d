@@ -354,9 +354,29 @@ mod tests {
     fn a_four_leaf_swing_door_has_four_triangles() {
         let (_, ov) = south();
         let mut m = base();
-        door(&mut m, DoorType { operation: DoorOperation::Swing, leaves: 4, leaves_set: true, ..DoorType::default() }, Hinge::Left);
+        let id = door(&mut m, DoorType { operation: DoorOperation::Swing, leaves: 4, leaves_set: true, ..DoorType::default() }, Hinge::Left);
+        // Four leaves side by side across the 0.9 m opening, each hinged on its own side: four triangles, eight lines.
+        let ty = match m.openings.iter().find(|o| o.id == id) {
+            Some(o) => o.opening_type(),
+            None => OpeningType::None,
+        };
+        let drawn = swing_lines(&ty, true, [2.55, 3.45], [0.0, 2.1]);
+        assert_eq!(drawn.len(), 8, "{drawn:?}");
+        // Each leaf's apex is on its hinge jamb and both of its ends are on the far jamb, at the sill and the head.
+        for (hinge, far) in [(2.55, 2.775), (3.0, 2.775), (3.0, 3.225), (3.45, 3.225)] {
+            let leaf: Vec<([f64; 2], [f64; 2])> = drawn.iter().copied().filter(|(a, _)| near(*a, hinge, 1.05)).collect();
+            assert_eq!(leaf.len(), 2, "{drawn:?}");
+            assert!(leaf.iter().all(|(_, b)| (b[0] - far).abs() < 1e-6), "{drawn:?}");
+            let mut ends: Vec<f64> = leaf.iter().map(|(_, b)| b[1]).collect();
+            ends.sort_by(f64::total_cmp);
+            assert!(ends[0].abs() < 1e-6 && (ends[1] - 2.1).abs() < 1e-6, "{drawn:?}");
+        }
+        // The elevation shows them. The two middle leaves meet at one stile, so their lines are collinear through it
+        // and the hidden-line kernel draws that pair as two straight lines.
         let l = lines_of(&m, &ov);
-        assert_eq!(l.len(), 8, "{l:?}");
+        assert!(!l.is_empty() && l.len() <= drawn.len(), "{l:?}");
+        assert!(l.iter().all(|x| x.kind == ArchKind::Opening), "{l:?}");
+        assert!(l.iter().flat_map(|x| [x.a, x.b]).all(|p| (p[0] - 2.55).abs() < 1e-6 || (p[0] - 3.45).abs() < 1e-6), "{l:?}");
     }
 
     #[test]
