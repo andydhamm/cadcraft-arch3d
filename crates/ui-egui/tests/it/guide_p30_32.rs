@@ -373,9 +373,16 @@ fn guide_p30_32_copy_edit_place_workflow_is_complete() {
             })
             .map(|p| pc + 1 + p)
     });
-    let expect_1600 = steps.iter().position(|s| {
-        s.get("expect").and_then(|e| Some(e.get("at").and_then(Value::as_str) == Some("/reply/lights/1/lumens"))).is_some()
-            && s.get("expect").and_then(|e| Some(e.get("equals").and_then(Value::as_f64) == Some(1600.0))).is_some()
+    // Find expect_1600 after place_copy to avoid matching an earlier expect with the same shape.
+    let expect_1600 = place_copy.and_then(|pc| {
+        steps
+            .iter()
+            .skip(pc + 1)
+            .position(|s| {
+                s.get("expect").and_then(|e| Some(e.get("at").and_then(Value::as_str) == Some("/reply/lights/1/lumens"))).is_some()
+                    && s.get("expect").and_then(|e| Some(e.get("equals").and_then(Value::as_f64) == Some(1600.0))).is_some()
+            })
+            .map(|p| pc + 1 + p)
     });
 
     assert!(copy.is_some(), "the section copies the fixture to User Catalog");
