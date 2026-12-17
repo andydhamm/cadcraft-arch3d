@@ -962,4 +962,44 @@ mod tests {
             assert!(parse_mark(s).is_err(), "{s:?}");
         }
     }
+
+    #[test]
+    fn location_error_interior_mark_on_exterior_wall() {
+        assert_eq!(location_error("D112101", "w2", true), "mark `D112101`: digit 1 (location) is 1 (interior) but wall w2 is exterior");
+    }
+
+    #[test]
+    fn marks_clamp_style_and_counts() {
+        let big_style = dt(DoorOperation::Swing, 1, LeafKind::Slab, 150);
+        assert_eq!(door_mark(&big_style, true), "D011199");
+        let many_leaves = dt(DoorOperation::Swing, 12, LeafKind::Slab, 1);
+        assert_eq!(door_mark(&many_leaves, false), "D119101");
+        let many_sashes = WindowType { sashes: 12, ..WindowType::default() };
+        assert_eq!(window_mark(&many_sashes), "W70901");
+    }
+
+    #[test]
+    fn parse_mark_leaf_kind_errors() {
+        let e = parse_mark("D061101").err();
+        assert_eq!(e.as_ref().map(|e| (e.digit, e.field)), Some((4, "leaf")));
+        let e = parse_mark("D181101").err();
+        assert_eq!(e.as_ref().map(|e| (e.digit, e.field)), Some((4, "leaf")));
+    }
+
+    #[test]
+    fn parse_mark_bow_window_sashes() {
+        let e = parse_mark("W73301").err();
+        assert_eq!(e.as_ref().map(|e| (e.digit, e.field)), Some((3, "sashes")));
+        let e = parse_mark("W73001").err();
+        assert_eq!(e.as_ref().map(|e| (e.digit, e.field)), Some((3, "sashes")));
+    }
+
+    #[test]
+    fn parse_mark_rejects_lowercase_and_whitespace() {
+        assert!(parse_mark("d112101").is_err());
+        assert!(parse_mark("w20201").is_err());
+        assert!(parse_mark("D112101 ").is_err());
+        assert!(parse_mark(" D112101").is_err());
+        assert!(parse_mark("D112101\n").is_err());
+    }
 }
