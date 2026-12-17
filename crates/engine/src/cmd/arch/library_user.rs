@@ -170,17 +170,10 @@ fn whole_numbers(v: &Value, keys: &[&str]) -> Value {
     let Some(map) = v.as_object() else { return v.clone() };
     let mut out = map.clone();
     for key in keys {
-        let rewrite = out
-            .get(*key)
-            .and_then(Value::as_f64)
-            .filter(|f| f.fract() == 0.0)
-            .and_then(|f| serde_json::Number::from_i64(f as i64).filter(|n| n.as_f64() == Some(f)))
-            .is_some();
-        if rewrite {
-            let f = out[*key].as_f64().unwrap_or_default();
-            if let Some(n) = serde_json::Number::from_i64(f as i64) {
-                out.insert((*key).to_string(), Value::Number(n));
-            }
+        // A whole number written as a float is rewritten as an integer, so the record's integer
+        // fields deserialize it. A non-finite value never reaches the cast.
+        if let Some(f) = out.get(*key).and_then(Value::as_f64).filter(|f| f.is_finite() && f.fract() == 0.0) {
+            out.insert((*key).to_string(), json!(f as i64));
         }
     }
     Value::Object(out)
@@ -1900,6 +1893,70 @@ mod tests {
         let stored = copy_json(&again, &item)["material"]["pattern"].clone();
         assert_eq!(stored["colours"], json!([[255, 0, 0], [0, 255, 0]]), "{stored}");
         assert_eq!(stored["groutColour"], json!([0, 0, 255]), "{stored}");
+    }
+
+    /// A copy whose source is not a device carries no `device` settings, so a device patch is
+    /// refused whatever it holds, and the copy keeps exactly what it had.
+    #[test]
+    fn library_edit_device_settings_are_refused_on_a_copy_that_is_not_a_device() {
+        let dir = TempDir::new("library-edit-device-not-a-device");
+        let mut s = session(&dir);
+        let sofa = copy_of(&mut s, "sofa-futon");
+        let before = copy_json(&s, &sofa);
+        let light = copy_of(&mut s, "lightfixture:Recessed pot light");
+        let light_before = copy_json(&s, &light);
+        let patches = [json!({"style": "decorator"}), json!({"gangs": 2, "ports": ["data"]}), json!({"style": "combo", "gangs": 4})];
+        for item in [sofa.clone(), light.clone()] {
+            let held = if item == sofa { &before } else { &light_before };
+            for patch in patches.clone() {
+                let e = s.execute("library.edit", &json!({"item": item, "device": patch.clone()})).unwrap_err().to_string();
+                assert!(e.contains("source is a device"), "{patch}: {e}");
+                assert_eq!(copy_json(&s, &item), held, "{item} {patch}");
+            }
+        }
+    }
+
+    /// Ports written on a combination-plate copy travel through a reload and a later edit of another
+    /// key, and a ports edit never writes the plate style.
+    #[test]
+    fn library_edit_device_ports_travel_through_a_reload_and_a_later_edit() {
+        let dir = TempDir::new("library-edit-combo-ports-reload");
+        let mut s = session(&dir);
+        let combo = copy_of(&mut s, "device:combo");
+        let style = copy_json(&s, &combo)["device"]["style"].clone();
+        let ports = json!(["data", "phone"]);
+        s.execute("library.edit", &json!({"item": combo, "device": {"ports": ports.clone(), "gangs": 3}})).unwrap();
+        let mut again = session(&dir);
+        assert_eq!(copy_json(&again, &combo)["device"]["ports"], ports, "the file on disk is the reply");
+        let r = again.execute("library.edit", &json!({"item": combo, "device": {"gangs": 4}})).unwrap();
+        let after = copy_json(&again, &combo);
+        assert_eq!(r["device"]["ports"], ports, "{r}");
+        assert_eq!(r["device"]["gangs"], json!(4), "{r}");
+        assert_eq!(after["device"]["ports"], ports, "{after}");
+        assert_eq!(after["device"]["style"], style, "{after}");
+    }
+
+    /// A combination plate's ports list is bounded by count and by name in any order, and a refusal
+    /// leaves the copy exactly as it was; five of the five names is inside the bound.
+    #[test]
+    fn library_edit_device_ports_refuse_a_seventh_name_and_an_unknown_one() {
+        let dir = TempDir::new("library-edit-combo-ports-count");
+        let mut s = session(&dir);
+        let combo = copy_of(&mut s, "device:combo");
+        let before = copy_json(&s, &combo);
+        let cases = [
+            json!({"ports": ["data", "phone", "coax", "hdmi", "usb", "phone", "data"]}),
+            json!({"ports": ["usb", "hdmi", "coax", "phone", "data", "ethernet"]}),
+            json!({"ports": ["data", "printer"], "gangs": 2}),
+        ];
+        for patch in cases {
+            let e = s.execute("library.edit", &json!({"item": combo, "device": patch.clone()})).unwrap_err().to_string();
+            assert!(e.contains("ports"), "{patch}: {e}");
+            assert_eq!(copy_json(&s, &combo), before, "{patch}");
+        }
+        let five = json!(["data", "phone", "coax", "hdmi", "usb"]);
+        let r = s.execute("library.edit", &json!({"item": combo, "device": {"ports": five.clone()}})).unwrap();
+        assert_eq!(r["device"]["ports"], five, "{r}");
     }
 
     #[test]
