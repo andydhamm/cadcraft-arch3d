@@ -194,9 +194,7 @@ fn arc_chain(depth: f64, panels: usize, a: Vec2, b: Vec2, n: Vec2) -> Option<Vec
     if let Some(last) = out.last_mut() {
         *last = b;
     }
-    out.push(b);
-    out.pop();
-    out
+    Some(out)
 }
 
 #[cfg(test)]
