@@ -2324,16 +2324,34 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
 }
 
 /// Apply a 2D drag delta (UI pixels) to the orbit camera.
+///
+/// A delta that is not a number, or one so large the pose would leave the finite range, moves
+/// nothing: the pane keeps the pose it had and the automatic fit stays on.
 pub fn orbit_by_drag(pane: &mut Pane3d, dx: f64, dy: f64, sensitivity: f64) {
-    pane.orbit.azimuth += dx * sensitivity;
-    pane.orbit.elevation = (pane.orbit.elevation + dy * sensitivity).clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+    if !(dx.is_finite() && dy.is_finite() && sensitivity.is_finite()) {
+        return;
+    }
+    let azimuth = pane.orbit.azimuth + dx * sensitivity;
+    let elevation = (pane.orbit.elevation + dy * sensitivity).clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+    if !(azimuth.is_finite() && elevation.is_finite()) {
+        return;
+    }
+    pane.orbit.azimuth = azimuth;
+    pane.orbit.elevation = elevation;
     pane.reset_auto_fit_after_manual_camera_change();
 }
 
 /// Apply a wheel-zoom delta to the orbit camera.
 /// Positive `delta` zooms in (decreases distance); negative zooms out.
 pub fn zoom_by_wheel(pane: &mut Pane3d, delta: f64) {
-    pane.orbit.distance = (pane.orbit.distance * (1.0 - 0.1 * delta)).clamp(0.5, 1000.0);
+    if !delta.is_finite() {
+        return;
+    }
+    let distance = pane.orbit.distance * (1.0 - 0.1 * delta);
+    if !distance.is_finite() {
+        return;
+    }
+    pane.orbit.distance = distance.clamp(0.5, 1000.0);
     pane.reset_auto_fit_after_manual_camera_change();
 }
 
@@ -8071,5 +8089,58 @@ mod tests {
         for ppp in [0.0, f32::NAN, f32::INFINITY, -1.0] {
             assert_eq!(read(ppp), plain, "{ppp} falls back on 1 px per point");
         }
+    }
+
+    /// Hostile input: a drag or a wheel zoom whose delta is not a number, or one so large the pose
+    /// would overflow, keeps the pane's camera finite — a NaN delta can never reach the renderer's
+    /// view-projection.
+    #[test]
+    fn a_hostile_orbit_or_zoom_delta_keeps_the_camera_finite() {
+        for delta in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e308] {
+            let mut pane = Pane3d::new();
+            assert!(pane.sync(1, Some(&house())), "the house builds");
+            orbit_by_drag(&mut pane, delta, delta, delta);
+            zoom_by_wheel(&mut pane, delta);
+            assert!(pane.orbit.azimuth.is_finite(), "azimuth after {delta}");
+            assert!(pane.orbit.elevation.is_finite(), "elevation after {delta}");
+            assert!(pane.orbit.distance.is_finite(), "distance after {delta}");
+            assert!(pane.orbit.distance >= cadcraft_render3d::camera::MIN_DISTANCE, "distance after {delta}");
+            let cam = pane.camera();
+            assert!(cam.eye().is_finite() && cam.target().is_finite(), "camera after {delta}");
+        }
+    }
+
+    /// A gesture that moved nothing — a delta no drawing can produce — leaves the pose exactly as it
+    /// was and does not end the automatic fit.
+    #[test]
+    fn a_gesture_that_moves_nothing_keeps_the_pose_and_the_fit() {
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&house())));
+        let pose = (pane.orbit.azimuth, pane.orbit.elevation, pane.orbit.distance);
+        orbit_by_drag(&mut pane, f64::NAN, f64::NAN, 0.01);
+        zoom_by_wheel(&mut pane, f64::NAN);
+        assert_eq!((pane.orbit.azimuth, pane.orbit.elevation, pane.orbit.distance), pose, "a NaN gesture changes nothing");
+        orbit_by_drag(&mut pane, f64::INFINITY, 0.0, 0.01);
+        zoom_by_wheel(&mut pane, f64::INFINITY);
+        assert_eq!((pane.orbit.azimuth, pane.orbit.elevation, pane.orbit.distance), pose, "an overflowing gesture changes nothing");
+        assert!(pane.auto_fit(), "and neither ends the automatic fit");
+    }
+
+    /// The pane's controls are independent of a GPU: a pane holding a built scene with no adapter
+    /// still draws its controls and takes its area (never a panic, never a blank window), and keeps
+    /// the scene for a device that appears later.
+    #[test]
+    fn the_pane_draws_its_controls_without_an_adapter() {
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&house())), "the house builds a scene");
+        assert!(pane.has_content);
+        assert!(!pane.available, "a test has no adapter");
+        let ctx = egui::Context::default();
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| draw(ui, &mut pane));
+        assert!(pane.control_rows() >= 1, "the controls are drawn without a GPU");
+        assert!(pane.last_rect().is_some(), "and the pane takes an area");
+        assert!(pane.scene().is_some(), "the built scene is still held");
+        assert!(!pane.available, "and no adapter appeared");
+        out.textures_delta.clear();
     }
 }
