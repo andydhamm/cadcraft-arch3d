@@ -1612,6 +1612,134 @@ mod tests {
         assert!(items[0].redistributable);
     }
 
+    /// The top level fills only what an entry leaves empty: an entry's own licence wins, and a
+    /// whitespace-only source counts as empty.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn installed_items_fill_only_what_the_entry_leaves_empty() {
+        let dir = crate::temp_dir::TempDir::new("library-installed-empty-fields");
+        let installed = dir.join("installed").join("x");
+        std::fs::create_dir_all(&installed).unwrap();
+        let catalog = json!({"version": 1, "licence": "CC-BY-4.0", "source": "https://example.org/pack", "items": [
+            {"id": "x:one", "name": "One", "category": "Furniture", "symbolType": "table", "placement": "floor", "file": "one.glb"},
+            {"id": "x:two", "name": "Two", "category": "Furniture", "symbolType": "table", "placement": "floor", "file": "two.glb",
+             "licence": "CC0-1.0", "source": "   "}
+        ]});
+        std::fs::write(installed.join("catalog.json"), catalog.to_string()).unwrap();
+        std::fs::write(installed.join("one.glb"), crate::library::testing::glb([1.0, 1.0, 0.5])).unwrap();
+        std::fs::write(installed.join("two.glb"), crate::library::testing::glb([0.8, 0.8, 0.5])).unwrap();
+        let items = installed_items(&dir.join(""));
+        assert_eq!(ids(&items, "x:"), ["x:one", "x:two"], "the entries keep their order");
+        assert_eq!((items[0].licence.as_str(), items[0].source.as_str()), ("CC-BY-4.0", "https://example.org/pack"));
+        assert_eq!((items[1].licence.as_str(), items[1].source.as_str()), ("CC0-1.0", "https://example.org/pack"));
+        assert!(items.iter().all(|r| r.catalog == "installed:x" && r.read_only && r.redistributable));
+    }
+
+    /// An entry the loader cannot trust still drops out on a reload: an unknown category, a
+    /// reserved id, a missing file. Only the good one loads, with the package's defaults.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn installed_items_drop_entries_they_cannot_trust() {
+        let dir = crate::temp_dir::TempDir::new("library-installed-untrusted");
+        let installed = dir.join("installed").join("x");
+        std::fs::create_dir_all(&installed).unwrap();
+        let catalog = json!({"version": 1, "licence": "CC-BY-4.0", "source": "https://example.org/pack", "items": [
+            {"id": "x:good", "name": "Good", "category": "Furniture", "symbolType": "table", "placement": "floor", "file": "good.glb"},
+            {"id": "x:odd", "name": "Odd", "category": "Spaceships", "symbolType": "table", "placement": "floor", "file": "odd.glb"},
+            {"id": "x:gone", "name": "Gone", "category": "Furniture", "symbolType": "table", "placement": "floor", "file": "gone.glb"},
+            {"id": "local:x", "name": "Reserved", "category": "Furniture", "symbolType": "table", "placement": "floor", "file": "good.glb"}
+        ]});
+        std::fs::write(installed.join("catalog.json"), catalog.to_string()).unwrap();
+        std::fs::write(installed.join("good.glb"), crate::library::testing::glb([1.0, 1.0, 0.5])).unwrap();
+        let items = installed_items(&dir.join(""));
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(ids(&items, "x:"), ["x:good"]);
+        assert_eq!((items[0].licence.as_str(), items[0].source.as_str()), ("CC-BY-4.0", "https://example.org/pack"));
+    }
+
+    /// A catalog.json the loader cannot read takes nothing: no `installed/` folder, version 2,
+    /// corrupt JSON and a `licence` that is not a string. None of them may panic.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn installed_items_take_nothing_from_a_catalog_they_cannot_read() {
+        let good = json!({"version": 1, "licence": "CC-BY-4.0", "source": "https://example.org/pack", "items": [
+            {"id": "x:one", "name": "One", "category": "Furniture", "symbolType": "table", "placement": "floor", "file": "one.glb"}
+        ]});
+        let cases: [(&str, Option<Value>); 4] = [
+            ("none", None),
+            ("v2", Some(json!({"version": 2, "licence": "CC-BY-4.0", "items": []}))),
+            ("corrupt", Some(json!({"not": "json at all"}))),
+            ("odd-licence", Some(json!({"version": 1, "licence": 5, "items": []}))),
+        ];
+        for (name, catalog) in cases {
+            let dir = crate::temp_dir::TempDir::new(&format!("library-installed-unreadable-{name}"));
+            let installed = dir.join("installed").join("x");
+            if name != "none" {
+                std::fs::create_dir_all(&installed).unwrap();
+                std::fs::write(installed.join("catalog.json"), catalog.unwrap_or_default().to_string()).unwrap();
+                std::fs::write(installed.join("one.glb"), crate::library::testing::glb([1.0, 1.0, 0.5])).unwrap();
+            }
+            assert!(installed_items(&dir.join("")).is_empty(), "{name} loaded items");
+        }
+    }
+
+    /// Hostile entries are refused per entry on a reload: a size out of range, an absolute file
+    /// path, an entry that is not an object. Only the good one loads, with the package's defaults.
+    /// A top-level licence or source that is empty is not a default, so nothing loads at all.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn installed_items_refuse_hostile_entries_and_a_blank_top_level() {
+        let dir = crate::temp_dir::TempDir::new("library-installed-hostile");
+        let installed = dir.join("installed").join("y");
+        std::fs::create_dir_all(&installed).unwrap();
+        let catalog = json!({"version": 1, "licence": "CC-BY-4.0", "source": "https://example.org/y", "items": [
+            {"id": "y:ok", "name": "Ok", "category": "Furniture", "symbolType": "table", "placement": "floor", "file": "ok.glb"},
+            {"id": "y:huge", "name": "Huge", "category": "Furniture", "symbolType": "table", "placement": "floor", "file": "huge.glb",
+             "size": [1.0, 1e300, 1.0]},
+            {"id": "y:abs", "name": "Abs", "category": "Furniture", "symbolType": "table", "placement": "floor", "file": "/etc/passwd.glb"},
+            5,
+            "nope"
+        ]});
+        std::fs::write(installed.join("catalog.json"), catalog.to_string()).unwrap();
+        std::fs::write(installed.join("ok.glb"), b"not a glb, never read here").unwrap();
+        std::fs::write(installed.join("huge.glb"), b"not a glb, never read here").unwrap();
+        let items = installed_items(&dir.join(""));
+        assert_eq!(ids(&items, "y:"), ["y:ok"], "{items:?}");
+        assert_eq!((items[0].licence.as_str(), items[0].source.as_str()), ("CC-BY-4.0", "https://example.org/y"));
+        assert!(items[0].redistributable && items[0].read_only);
+
+        let dir2 = crate::temp_dir::TempDir::new("library-installed-blank-top");
+        let installed2 = dir2.join("installed").join("y");
+        std::fs::create_dir_all(&installed2).unwrap();
+        let catalog2 = json!({"version": 1, "licence": "", "source": "   ", "items": [
+            {"id": "y:ok", "name": "Ok", "category": "Furniture", "symbolType": "table", "placement": "floor", "file": "ok.glb"}
+        ]});
+        std::fs::write(installed2.join("catalog.json"), catalog2.to_string()).unwrap();
+        std::fs::write(installed2.join("ok.glb"), b"not a glb, never read here").unwrap();
+        assert!(installed_items(&dir2.join("")).is_empty(), "a blank top-level licence is no default");
+    }
+
+    /// An entry whose file is a folder, and an entry whose file is missing, drop out on a reload;
+    /// a regular file loads. No file is read, so its bytes are irrelevant.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn installed_items_drop_files_that_are_not_regular_files() {
+        let dir = crate::temp_dir::TempDir::new("library-installed-irregular");
+        let installed = dir.join("installed").join("w");
+        std::fs::create_dir_all(&installed).unwrap();
+        std::fs::create_dir_all(installed.join("a-dir.glb")).unwrap();
+        let catalog = json!({"version": 1, "licence": "CC0-1.0", "source": "s", "items": [
+            {"id": "w:dir", "name": "Dir", "category": "Furniture", "symbolType": "table", "placement": "floor", "file": "a-dir.glb"},
+            {"id": "w:gone", "name": "Gone", "category": "Furniture", "symbolType": "table", "placement": "floor", "file": "gone.glb"},
+            {"id": "w:file", "name": "File", "category": "Furniture", "symbolType": "table", "placement": "floor", "file": "real.glb"}
+        ]});
+        std::fs::write(installed.join("catalog.json"), catalog.to_string()).unwrap();
+        std::fs::write(installed.join("real.glb"), b"not a glb, never read here").unwrap();
+        let items = installed_items(&dir.join(""));
+        assert_eq!(ids(&items, "w:"), ["w:file"], "{items:?}");
+        assert_eq!((items[0].licence.as_str(), items[0].source.as_str()), ("CC0-1.0", "s"));
+    }
+
     #[test]
     fn install_reply_counts_licences() {
         let dir = crate::temp_dir::TempDir::new("library-install-count-licences");

@@ -841,6 +841,204 @@ mod tests {
         assert_eq!(pack["licences"], json!({"CC-BY-4.0": 1, "LAL-1.3": 1}));
     }
 
+    /// A catalog folder at `dir/<name>`: `catalog.json` as given, plus `files`.
+    fn package_folder(dir: &TempDir, name: &str, catalog: Value, files: &[(&str, Vec<u8>)]) -> std::path::PathBuf {
+        let root = dir.join(name);
+        let _ = std::fs::create_dir_all(&root);
+        let _ = std::fs::write(root.join("catalog.json"), catalog.to_string());
+        for (f, b) in files {
+            let _ = std::fs::write(root.join(f), b);
+        }
+        root
+    }
+
+    /// `entry` with its licence and/or source taken off, so the package's top level must fill it.
+    fn entry_without(id: &str, file: &str, licence: bool, source: bool) -> Value {
+        let mut e = entry(id, file);
+        if let Some(o) = e.as_object_mut() {
+            if !licence {
+                o.remove("licence");
+            }
+            if !source {
+                o.remove("source");
+            }
+        }
+        e
+    }
+
+    /// The package's top-level defaults reach a reload and survive an update install.
+    #[test]
+    fn installed_defaults_reach_an_update_and_a_reload() {
+        let dir = TempDir::new("library-install-defaults-update");
+        let user = dir.join("user-dir");
+        let mut s = session(&user);
+        let src = package_folder(
+            &dir,
+            "Fill",
+            json!({"version": 1, "name": "Fill", "source": "https://example.org/fill", "licence": "CC-BY-4.0",
+                   "items": [entry_without("pk:x", "x.glb", false, false), entry_without("pk:y", "y.glb", true, false)]}),
+            &[("x.glb", glb([1.0, 1.0, 0.5])), ("y.glb", glb([0.8, 0.8, 0.5]))],
+        );
+        let r = run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        assert_eq!(r["items"], json!(2), "{r}");
+        assert_eq!(r["licences"], json!({"CC-BY-4.0": 1, "CC0-1.0": 1}), "{r}");
+        // Read back by a new session.
+        let t = session(&user);
+        let a = t.library.item("pk:x").cloned().unwrap_or_default();
+        let b = t.library.item("pk:y").cloned().unwrap_or_default();
+        assert_eq!(a.licence, "CC-BY-4.0");
+        assert_eq!(a.source, "https://example.org/fill");
+        assert!(a.redistributable);
+        assert_eq!(b.licence, "CC0-1.0");
+        assert_eq!(b.source, "https://example.org/fill");
+        // An update install replaces the package and keeps the defaults.
+        let src2 = package_folder(
+            &dir,
+            "Fill2",
+            json!({"version": 1, "name": "Fill", "source": "https://example.org/fill", "licence": "CC-BY-4.0",
+                   "items": [entry_without("pk:z", "z.glb", false, false)]}),
+            &[("z.glb", glb([0.6, 0.6, 0.6]))],
+        );
+        let _ = src2;
+        let root = dir.join("Fill");
+        let _ = std::fs::write(
+            root.join("catalog.json"),
+            json!({"version": 1, "name": "Fill", "source": "https://example.org/fill", "licence": "CC-BY-4.0",
+                   "items": [entry_without("pk:z", "z.glb", false, false)]})
+            .to_string(),
+        );
+        let _ = std::fs::write(root.join("z.glb"), glb([0.6, 0.6, 0.6]));
+        let r = run(&mut s, "library.install", json!({"from": root.to_string_lossy()}));
+        assert_eq!(r["items"], json!(1), "{r}");
+        let u = session(&user);
+        let z = u.library.item("pk:z").cloned().unwrap_or_default();
+        assert_eq!((z.licence.as_str(), z.source.as_str()), ("CC-BY-4.0", "https://example.org/fill"));
+        assert!(u.library.item("pk:x").is_none(), "the old install is replaced");
+    }
+
+    /// Entries the installer refused stay out of a reload too; the good one keeps its defaults.
+    #[test]
+    fn installed_bad_entries_stay_out_after_a_reload() {
+        let dir = TempDir::new("library-install-bad-entries");
+        let user = dir.join("user-dir");
+        let mut s = session(&user);
+        let mut odd = entry("pk:odd", "odd.glb");
+        odd["category"] = json!("Spaceships");
+        let src = package_folder(
+            &dir,
+            "Guarded",
+            json!({"version": 1, "name": "Guarded", "source": "https://example.org/guarded", "licence": "CC-BY-4.0",
+                   "items": [entry_without("pk:good", "good.glb", false, false), odd, entry("pk:gone", "gone.glb")]}),
+            &[("good.glb", glb([1.0, 1.0, 0.5]))],
+        );
+        let r = run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        assert_eq!(r["items"], json!(1), "{r}");
+        assert_eq!(r["licences"], json!({"CC-BY-4.0": 1}), "{r}");
+        let reasons: Vec<String> =
+            r["skipped"].as_array().map(|a| a.iter().filter_map(|s| s["reason"].as_str().map(String::from)).collect()).unwrap_or_default();
+        assert_eq!(reasons.len(), 2, "{r}");
+        assert!(reasons.iter().any(|e| e.contains("Spaceships")), "{reasons:?}");
+        assert!(reasons.iter().any(|e| e == "the file is not in the folder"), "{reasons:?}");
+        let t = session(&user);
+        assert!(t.library.item("pk:good").is_some());
+        assert!(t.library.item("pk:gone").is_none());
+        let good = t.library.item("pk:good").cloned().unwrap_or_default();
+        assert_eq!((good.licence.as_str(), good.source.as_str()), ("CC-BY-4.0", "https://example.org/guarded"));
+    }
+
+    /// An empty top-level licence or source is not a default: each entry is refused for its own
+    /// missing field, and nothing loads on a reload.
+    #[test]
+    fn installed_package_with_empty_top_level_defaults_is_refused_per_item() {
+        let dir = TempDir::new("library-install-empty-defaults");
+        let user = dir.join("user-dir");
+        let mut s = session(&user);
+        let src = package_folder(
+            &dir,
+            "Empty",
+            json!({"version": 1, "name": "Empty", "source": "   ", "licence": "",
+                   "items": [entry_without("pk:no-licence", "no-licence.glb", false, false),
+                             entry_without("pk:no-source", "no-source.glb", true, false),
+                             entry("pk:own", "own.glb")]}),
+            &[("no-licence.glb", glb([1.0, 1.0, 0.5])), ("no-source.glb", glb([0.8, 0.8, 0.5])), ("own.glb", glb([0.6, 0.6, 0.6]))],
+        );
+        let r = run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        assert_eq!(r["items"], json!(1), "{r}");
+        assert_eq!(r["licences"], json!({"CC0-1.0": 1}), "{r}");
+        assert_eq!(
+            r["skipped"],
+            json!([
+                {"file": "no-licence.glb", "reason": "no licence"},
+                {"file": "no-source.glb", "reason": "no source"},
+            ]),
+            "{r}"
+        );
+        let t = session(&user);
+        assert!(t.library.item("pk:own").is_some());
+        assert!(t.library.item("pk:no-licence").is_none() && t.library.item("pk:no-source").is_none());
+    }
+
+    /// A package folder whose name needs sanitising installs under that name, and the name, the
+    /// defaults and the licence counts all survive a reload.
+    #[test]
+    fn installed_sanitised_folder_name_survives_a_reload() {
+        let dir = TempDir::new("library-install-sanitised");
+        let user = dir.join("user-dir");
+        let mut s = session(&user);
+        let src = package_folder(
+            &dir,
+            "My Catalog!!",
+            json!({"version": 1, "source": "https://example.org/mc", "licence": "CC-BY-4.0",
+                   "items": [entry_without("mc:one", "one.glb", false, false)]}),
+            &[("one.glb", glb([1.0, 1.0, 0.5]))],
+        );
+        let r = run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        assert_eq!(r["catalog"], json!("installed:My-Catalog--"), "{r}");
+        assert_eq!(r["items"], json!(1), "{r}");
+        assert_eq!(r["licences"], json!({"CC-BY-4.0": 1}), "{r}");
+        assert_eq!(r["skipped"], json!([]), "{r}");
+        assert!(user.join("installed").join("My-Catalog--").join("catalog.json").is_file());
+        let t = session(&user);
+        let listed = run(&mut t, "library", json!({}));
+        let item = listed["items"].as_array().and_then(|a| a.iter().find(|i| i["id"] == json!("mc:one"))).cloned().unwrap_or_default();
+        assert_eq!(
+            (item["licence"].clone(), item["source"].clone(), item["redistributable"].clone()),
+            (json!("CC-BY-4.0"), json!("https://example.org/mc"), json!(true)),
+            "{item}"
+        );
+        let pack =
+            listed["catalogs"].as_array().and_then(|a| a.iter().find(|c| c["name"] == json!("installed:My-Catalog--"))).cloned().unwrap_or_default();
+        assert_eq!((pack["items"].clone(), pack["licences"].clone()), (json!(1), json!({"CC-BY-4.0": 1})), "{pack}");
+    }
+
+    /// A package of hostile entries takes nothing: an entry that is not an object, one with a size
+    /// out of range and one with an absolute file path. Each is skipped with a reason, the reply
+    /// counts no licence, and none of them loads on a reload.
+    #[test]
+    fn installed_package_of_hostile_entries_takes_nothing() {
+        let dir = TempDir::new("library-install-hostile-entries");
+        let user = dir.join("user-dir");
+        let mut s = session(&user);
+        let src = package_folder(
+            &dir,
+            "Hostile",
+            json!({"version": 1, "name": "Hostile", "source": "https://example.org/hostile", "licence": "CC0-1.0",
+                   "items": [5, "nope", [],
+                             {"id": "h:odd", "name": "Odd", "category": "Spaceships", "source": "s", "licence": "CC0-1.0", "file": "odd.glb"},
+                             {"id": "h:huge", "name": "Huge", "category": "Furniture", "source": "s", "licence": "CC0-1.0", "file": "huge.glb",
+                              "size": [1.0, 1e300, 1.0]},
+                             {"id": "h:abs", "name": "Abs", "category": "Furniture", "source": "s", "licence": "CC0-1.0", "file": "../hostile.glb"}]}),
+            &[("odd.glb", glb([1.0, 1.0, 1.0])), ("huge.glb", glb([1.0, 1.0, 1.0]))],
+        );
+        let r = run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        assert_eq!(r["items"], json!(0), "{r}");
+        assert_eq!(r["licences"], json!({}), "{r}");
+        assert_eq!(r["skipped"].as_array().map(Vec::len), Some(6), "{r}");
+        let t = session(&user);
+        assert!(t.library.items().iter().all(|i| !i.catalog.starts_with("installed:Hostile")), "a refused entry loaded");
+        assert!(t.library.item("h:odd").is_none() && t.library.item("h:huge").is_none() && t.library.item("h:abs").is_none());
+    }
+
     #[test]
     fn install_copies_and_validates_the_normal_map() {
         let dir = TempDir::new("library-install-normal");
