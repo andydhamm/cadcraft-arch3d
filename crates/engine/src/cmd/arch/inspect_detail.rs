@@ -8,6 +8,81 @@ use cadcraft_arch3d::openings::glass_plane;
 use cadcraft_doc::arch::{ArchModel, RailingHost, RoomType, room_label, stair_label};
 use serde_json::{Map as JsonMap, Value, json};
 
+fn finite_or(v: f64, fallback: f64) -> f64 {
+    if v.is_finite() { v } else { fallback }
+}
+
+fn positive_or(v: f64, fallback: f64) -> f64 {
+    if v.is_finite() && v > 0.0 { v } else { fallback }
+}
+
+fn pane_rows(model: &ArchModel, o: &cadcraft_doc::Opening) -> Vec<Value> {
+    let Some(glass) = glass_plane(model, o) else { return Vec::new() };
+    vec![json!({
+        "centre": [
+            finite_or(glass.centre.x, 0.0),
+            finite_or(glass.centre.y, 0.0),
+            finite_or(glass.centre.z, 0.0)
+        ],
+        "normal": [
+            finite_or(glass.normal.x, 0.0),
+            finite_or(glass.normal.y, 1.0),
+            0.0
+        ],
+        "width": positive_or(o.width, 0.05),
+        "height": positive_or(o.height, 0.05),
+    })]
+}
+
+fn leaf_box_rows(model: &ArchModel, o: &cadcraft_doc::Opening) -> Vec<Value> {
+    if !matches!(o.kind, cadcraft_doc::arch::OpeningKind::Door | cadcraft_doc::arch::OpeningKind::GarageDoor) {
+        return Vec::new();
+    }
+    let wall = model.wall(o.host);
+    let mut sx = wall.map_or(0.0, |w| w.start.x);
+    let mut sy = wall.map_or(0.0, |w| w.start.y);
+    let mut ex = wall.map_or(1.0, |w| w.end.x);
+    let mut ey = wall.map_or(0.0, |w| w.end.y);
+    if !sx.is_finite() {
+        sx = 0.0;
+    }
+    if !sy.is_finite() {
+        sy = 0.0;
+    }
+    if !ex.is_finite() {
+        ex = sx + 1.0;
+    }
+    if !ey.is_finite() {
+        ey = sy;
+    }
+    let dx = ex - sx;
+    let dy = ey - sy;
+    let len_sq = dx * dx + dy * dy;
+    let (ux, uy, nx, ny) = if len_sq.is_finite() && len_sq > 1e-18 {
+        let len = len_sq.sqrt();
+        (dx / len, dy / len, -dy / len, dx / len)
+    } else {
+        (1.0, 0.0, 0.0, 1.0)
+    };
+    let bottom = finite_or(wall.map_or(0.0, |w| w.bottom_z(&model.levels)), 0.0);
+    let offset = finite_or(o.offset, 0.0);
+    let height = positive_or(o.height, 0.05);
+    let sill = finite_or(o.sill, 0.0);
+    let width = positive_or(o.width, 0.05);
+    let thickness = positive_or(0.04, 0.01);
+    vec![json!({
+        "centre": [
+            finite_or(sx + ux * offset, 0.0),
+            finite_or(sy + uy * offset, 0.0),
+            finite_or(bottom + sill + height / 2.0, 0.0)
+        ],
+        "normal": [finite_or(nx, 0.0), finite_or(ny, 1.0), 0.0],
+        "width": width,
+        "height": height,
+        "thickness": thickness,
+    })]
+}
+
 /// Add the phase-17 fields to the `stairs`, `railings`, `rooms` and `openings` rows in `out`.
 pub(crate) fn inspect_details(model: &ArchModel, out: &mut JsonMap<String, Value>) {
     if let Some(Value::Array(rows)) = out.get_mut("stairs") {
@@ -67,6 +142,8 @@ pub(crate) fn inspect_details(model: &ArchModel, out: &mut JsonMap<String, Value
             obj.insert("casingSides".to_string(), json!(o.casing_sides.name()));
             obj.insert("glassCentre".to_string(), json!(glass.map(|g| [g.centre.x, g.centre.y, g.centre.z])));
             obj.insert("glassNormal".to_string(), json!(glass.map(|g| [g.normal.x, g.normal.y])));
+            obj.insert("panes".to_string(), Value::Array(pane_rows(model, o)));
+            obj.insert("leafBoxes".to_string(), Value::Array(leaf_box_rows(model, o)));
         }
     }
 }
