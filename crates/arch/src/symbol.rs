@@ -445,8 +445,17 @@ mod tests {
             assert_finite(&s);
             let glass: Vec<&Vec<Vec2>> = s.polylines.iter().skip(4).filter(|p| p.len() == 2).collect();
             assert!(!glass.is_empty(), "{style}: no glass line in {:?}", s.polylines);
+            // The offset in the wall frame: the wall starts at y = 2.0 here, so the test measures
+            // how far each vertex sits from the centre line, never its world y.
+            let base = m.wall(h).unwrap().start;
+            let dir = crate::wall::wall_dir(m.wall(h).unwrap()).unwrap();
             for p in glass {
-                assert!(p.iter().all(|q| q.y.abs() < 1e-9), "{style}: glass line off the centre line: {p:?}");
+                for q in p {
+                    let dx = q.x - base.x;
+                    let dy = q.y - base.y;
+                    let off = (dx * dir.y - dy * dir.x).abs();
+                    assert!(off < 1e-9, "{style}: glass line {} off the centre line by {off}", p);
+                }
             }
         }
     }
