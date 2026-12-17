@@ -54,10 +54,13 @@ pub fn matches(item: &ItemRecord, q: &Query) -> bool {
 
     let name_lower = item.name.to_lowercase();
     let folder_lower = item.folder.to_lowercase();
+    // A mark is searchable like any other word, so `D011101` finds the item it lists.
+    let mark_lower = item.mark.as_deref().unwrap_or_default().to_lowercase();
     let keywords_lower: Vec<String> = item.keywords.iter().map(|k| k.to_lowercase()).collect();
 
     for word in &words {
-        let found = name_lower.contains(word) || folder_lower.contains(word) || keywords_lower.iter().any(|k| k.contains(word));
+        let found =
+            name_lower.contains(word) || folder_lower.contains(word) || mark_lower.contains(word) || keywords_lower.iter().any(|k| k.contains(word));
         if !found {
             return false;
         }
@@ -246,6 +249,29 @@ mod tests {
         let q = Query::default();
         let res = search(&items, &q);
         assert_eq!(res.len(), 1);
+    }
+
+    /// A mark is matched as text, like a name or a keyword.
+    #[test]
+    fn search_finds_items_by_mark() {
+        let mut item = make_item("door:hinged", "Hinged door", "Doors and windows", "Doors", "door", &["door"]);
+        item.mark = Some("D011101".to_string());
+        let items = vec![item];
+
+        let q = Query { text: "D011101".into(), chips: vec![] };
+        let res = search(&items, &q);
+        assert_eq!(res.len(), 1, "{res:?}");
+        assert_eq!(res[0].id, "door:hinged");
+
+        // Case does not matter, and a part of the mark matches too.
+        let q = Query { text: "d0111".into(), chips: vec![] };
+        assert_eq!(search(&items, &q).len(), 1);
+
+        // An item with no mark is found by nothing mark-shaped.
+        let mut plain = make_item("door:shower", "Shower door", "Doors and windows", "Doors", "door", &["door"]);
+        plain.mark = None;
+        let items = vec![plain];
+        assert!(search(&items, &Query { text: "D011101".into(), chips: vec![] }).is_empty());
     }
 
     #[test]
