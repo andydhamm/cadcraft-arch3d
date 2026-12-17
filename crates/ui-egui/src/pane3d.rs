@@ -8136,7 +8136,7 @@ mod tests {
         assert!(pane.has_content);
         assert!(!pane.available, "a test has no adapter");
         let ctx = egui::Context::default();
-        let out = ctx.run_ui(egui::RawInput::default(), |ui| draw(ui, &mut pane));
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| draw(ui, &mut pane));
         assert!(pane.control_rows() >= 1, "the controls are drawn without a GPU");
         assert!(pane.last_rect().is_some(), "and the pane takes an area");
         assert!(pane.scene().is_some(), "the built scene is still held");
