@@ -59,6 +59,20 @@ fn assert_home_design_panels(reply: &Value) {
     assert!(open["canvas"] && open["view3d"], "the plan and the 3D view are drawn: {open:?}");
 }
 
+/// Whether a `workspaceView` list holds `name`, whether the list holds strings or small objects.
+fn assert_lists_a_name(value: &Value, name: &str, context: &Value) {
+    let items = value.as_array().unwrap_or_else(|| panic!("{context}: expected an array, got {value}"));
+    let names: Vec<&str> = items
+        .iter()
+        .filter_map(|item| match item {
+            Value::String(s) => Some(s.as_str()),
+            Value::Object(o) => o.get("name").and_then(Value::as_str),
+            _ => None,
+        })
+        .collect();
+    assert!(names.contains(&name), "{context}: {value}");
+}
+
 #[test]
 fn first_run_starts_in_home_design_on_the_start_page() {
     let result = run_script(&json!({"profile": null, "steps": [{"inspect": true}]}), None).expect("the script runs");
@@ -1321,4 +1335,42 @@ fn label_in_closed_panel_is_refused_new() {
     let step = &result["steps"][1];
     assert_eq!(step["ok"], false, "{step}");
     assert!(step["error"].as_str().unwrap_or_default().contains("not visible"), "{step}");
+}
+
+#[test]
+fn script_home_new_lists_its_level_and_plan_view() {
+    let result = run_script(
+        &json!({"steps": [
+            {"run": "home.new"},
+            {"inspect": true}
+        ]}),
+        None,
+    )
+    .expect("the script runs");
+    let made = &result["steps"][0];
+    assert_eq!(made["ok"], true, "{made}");
+    let level = made["reply"]["level"].as_str().expect("home.new replies with the level");
+    let view = &result["steps"][1]["reply"]["workspaceView"];
+    assert_lists_a_name(&view["levels"], level, view);
+    assert_lists_a_name(&view["planViews"], level, view);
+}
+
+#[test]
+fn script_home_new_leaves_the_start_page_and_opens_the_3d_panel() {
+    let result = run_script(
+        &json!({"steps": [
+            {"inspect": true},
+            {"run": "home.new"},
+            {"inspect": true}
+        ]}),
+        None,
+    )
+    .expect("the script runs");
+    assert_eq!(result["steps"][0]["reply"]["workspaceView"]["startPage"], true);
+    let made = &result["steps"][1];
+    assert_eq!(made["ok"], true, "{made}");
+    let reply = &result["steps"][2]["reply"];
+    assert_eq!(reply["workspaceView"]["startPage"], false, "{reply}");
+    assert_eq!(reply["ui"]["showThreeD"], true, "{reply}");
+    assert!(open_panels(reply)["view3d"], "{reply}");
 }

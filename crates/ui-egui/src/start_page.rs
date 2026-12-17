@@ -110,6 +110,8 @@ pub fn home_new(app: &mut CadApp) -> Result<Value, String> {
         doc.header.set("LIMMIN", cadcraft_doc::HVal::Point(cadcraft_geom::Vec3::new(0.0, 0.0, 0.0)));
         doc.header.set("LIMMAX", cadcraft_doc::HVal::Point(cadcraft_geom::Vec3::new(24.0, 18.0, 0.0)));
     }
+    // A pending zoom from an earlier session would replace this framing; the new plan sets it.
+    app.canvas.zoom_pending = false;
     app.ui.start_tab = false;
     open_3d(app);
     app.start("wall");
@@ -429,5 +431,24 @@ mod tests {
         if !failed.is_empty() {
             assert!(!app.session.docs.is_empty() || app.opening.busy(), "even with a failed sample, a drawing may be open");
         }
+    }
+
+    #[test]
+    fn home_new_clears_a_pending_zoom_so_its_framing_stays() {
+        let mut app = app();
+        app.canvas.zoom_pending = true;
+        let reply = app.run("home.new", json!({})).expect("home.new");
+        assert_eq!(reply["tool"], "wall");
+        assert!(!app.canvas.zoom_pending, "the new plan's framing is not replaced by a pending zoom");
+    }
+
+    #[test]
+    fn home_new_after_close_shows_the_start_page_again() {
+        let mut app = app();
+        app.run("home.new", json!({})).expect("home.new");
+        assert!(!shows(&app));
+        app.run("close", json!({ "discard": true })).expect("close");
+        assert!(shows(&app), "closing the last drawing returns to the start page");
+        assert_eq!(view(&app)["startPage"], true);
     }
 }
