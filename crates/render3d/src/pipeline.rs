@@ -214,8 +214,10 @@ pub fn material_pbr(material: &str) -> ([f32; 3], f32, f32, f32) {
     // A recognised part answers on its own, so the host's whole name never changes a part's look:
     // the grille, the trim and the casing are one tone in a window and in a door.
     if let Some(p) = part.filter(|p| PART_TABLE.iter().any(|(name, _)| p.starts_with(name))) {
-        let rough = if p.starts_with("frame") || p.starts_with("sill") {
+        let rough = if ["frame", "sill", "sash", "mullion", "seat", "headboard"].iter().any(|n| p.starts_with(n)) {
             0.6
+        } else if p.starts_with("roof") {
+            0.95
         } else if p.starts_with("casing") {
             0.9
         } else {
@@ -223,7 +225,7 @@ pub fn material_pbr(material: &str) -> ([f32; 3], f32, f32, f32) {
         };
         return (albedo, 0.0, rough, 1.0);
     }
-    let rough = if starts(&["frame", "sill"]) {
+    let rough = if starts(&["frame", "sill", "sash", "mullion", "seat", "headboard"]) {
         0.6
     } else if starts(&["wall", "ceiling", "fascia", "soffit", "casing", "header"]) {
         0.9
@@ -302,13 +304,18 @@ pub fn clay_draw() -> Draw {
 /// Linear albedo for an arch3d material name. Unknown names are a neutral grey, so a new
 /// material still renders lit; names are matched by prefix (`wall-exterior` is a wall).
 pub fn material_albedo(material: &str) -> [f32; 3] {
-    const TABLE: [(&str, [f32; 3]); 11] = [
+    const TABLE: [(&str, [f32; 3]); 15] = [
         ("wall", [0.80, 0.78, 0.74]),
         ("floor", [0.55, 0.42, 0.30]),
         ("ceiling", [0.92, 0.92, 0.90]),
         ("glass", [0.55, 0.70, 0.80]),
         ("frame", [0.90, 0.90, 0.88]),
         ("sill", [0.90, 0.90, 0.88]),
+        // The bare words of the opening parts, which the path tracer looks up without the host.
+        ("sash", [0.90, 0.90, 0.88]),
+        ("mullion", [0.90, 0.90, 0.88]),
+        ("seat", [0.90, 0.90, 0.88]),
+        ("headboard", [0.90, 0.90, 0.88]),
         ("door", [0.50, 0.35, 0.22]),
         ("leaf", [0.50, 0.35, 0.22]),
         ("roof", [0.35, 0.30, 0.28]),
@@ -347,13 +354,19 @@ const OPENING_GLASS_ALPHA: f32 = 0.75;
 
 /// Albedo of the parts of an opening, matched on the name after its `window-` or `door-` prefix,
 /// before the whole name is matched against the main table.
-const PART_TABLE: [(&str, [f32; 3]); 5] = [
+const PART_TABLE: [(&str, [f32; 3]); 10] = [
     ("glass", [0.10, 0.16, 0.22]),
     ("frame", [0.93, 0.93, 0.91]),
     ("casing", [0.93, 0.93, 0.91]),
     // A shade darker than the frame, so the bars show against the sash they sit in.
     ("grille", [0.86, 0.86, 0.84]),
     ("sill", [0.93, 0.93, 0.91]),
+    ("sash", [0.93, 0.93, 0.91]),
+    ("mullion", [0.93, 0.93, 0.91]),
+    ("seat", [0.93, 0.93, 0.91]),
+    ("headboard", [0.93, 0.93, 0.91]),
+    // A bay window's roof, the colour of the house roof.
+    ("roof", [0.35, 0.30, 0.28]),
 ];
 
 /// The part of a lower-case opening material name after a leading `window-` or `door-`, if any.
@@ -893,6 +906,30 @@ mod tests {
     use super::*;
     use crate::types::{ArchId, Mesh};
     use cadcraft_doc::arch::Finish;
+
+    #[test]
+    fn render3d_colours_the_new_parts() {
+        let fallback = [0.75, 0.75, 0.75];
+        for host in ["window", "door"] {
+            let frame = material_pbr(&format!("{host}-frame"));
+            for part in ["sash", "mullion"] {
+                let got = material_pbr(&format!("{host}-{part}"));
+                assert_eq!(got, frame, "{host}-{part} is the frame's colour");
+                assert_ne!(got.0, fallback);
+            }
+        }
+        let sill = material_pbr("window-sill");
+        for part in ["window-seat", "window-headboard"] {
+            assert_eq!(material_pbr(part), sill, "{part} is the sill's colour");
+            assert_ne!(material_pbr(part).0, fallback);
+        }
+        assert_eq!(material_pbr("window-roof"), material_pbr("roof"));
+        assert_ne!(material_pbr("window-roof").0, fallback);
+        assert_eq!(material_pbr("window-roof-brick"), material_pbr("roof-brick"));
+        let (sash, frame) = (crate::pathtrace::scene_gpu::material_for("window-sash"), crate::pathtrace::scene_gpu::material_for("window-frame"));
+        assert_eq!((sash.albedo, sash.roughness), (frame.albedo, frame.roughness));
+        assert_ne!(sash.albedo, fallback);
+    }
 
     #[test]
     fn upload_counts_vertices_from_arch3d_meshes() {
