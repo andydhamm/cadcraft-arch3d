@@ -281,6 +281,45 @@ mod tests {
         }
     }
 
+    /// The extremes of the id round trip through the key, and a plate is its own object.
+    #[test]
+    fn electrical_surface_ids_round_trip_at_the_extremes() {
+        for id in [0u32, 1, 9, 10, u32::MAX - 1, u32::MAX] {
+            let s = Surface::Electrical(ArchId(id));
+            let key = format!("electrical/el{id}");
+            assert_eq!(s.key(), key);
+            assert_eq!(s.object_key(), key, "a plate is its own object");
+            assert_eq!(Surface::parse(&key), Some(s), "{key}");
+        }
+        // The order follows the id, not the spelling of it.
+        assert!(Surface::Electrical(ArchId(2)) < Surface::Electrical(ArchId(10)));
+        assert_eq!(Surface::Electrical(ArchId(2)).cmp(&Surface::Electrical(ArchId(2))), std::cmp::Ordering::Equal);
+    }
+
+    /// Every malformed way of spelling a device key is refused, never repaired.
+    #[test]
+    fn electrical_surface_parse_refuses_hostile_forms() {
+        for bad in [
+            "electrical",
+            "electrical/",
+            "electrical/el",
+            "electrical/el+",
+            "electrical/el+1",
+            "electrical/el-1",
+            "electrical/el 1",
+            "electrical/el\t1",
+            "electrical/el1 ",
+            "electrical/el00",
+            "electrical/el1x",
+            "electrical/el1.0",
+            "electrical/EL0",
+            "electrical/el0/x",
+            "electrical/el18446744073709551616",
+        ] {
+            assert_eq!(Surface::parse(bad), None, "{bad:?}");
+        }
+    }
+
     #[test]
     fn surface_parse_refuses_garbage() {
         for bad in [
