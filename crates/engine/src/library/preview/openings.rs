@@ -490,11 +490,11 @@ mod tests {
     /// stays finite.
     #[test]
     fn an_arrow_head_is_the_same_size_however_long_its_shaft() {
-        let head_lengths = |marks: [Mark; 3]| {
+        let head_lengths = |marks: &[Mark]| {
             marks
                 .iter()
                 .skip(1)
-                .map(|m| match *m {
+                .map(|m| match **m {
                     Mark::Line { a, b } => ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt(),
                     Mark::Bar { .. } => f64::NAN,
                 })
@@ -502,7 +502,7 @@ mod tests {
         };
         let short = arrow([0.0, 0.0], [0.1, 0.0]);
         let long = arrow([0.0, 0.0], [5.0, 0.0]);
-        for (a, b) in head_lengths(short).iter().zip(head_lengths(long)) {
+        for (a, b) in head_lengths(&short).iter().zip(head_lengths(&long)) {
             assert!((a - b).abs() < 1e-12, "the head grows with the shaft: {a} against {b}");
             assert!((a - MARK_HEAD * std::f64::consts::SQRT_2).abs() < 1e-9, "head stroke {a}");
         }
