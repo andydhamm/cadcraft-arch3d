@@ -699,8 +699,18 @@ pub(crate) fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, Engi
     // 4. Re-validate on the host wall. `ignore = Some(id)` so the opening is
     // not compared against itself.
     let check_h = cadcraft_arch::opening::check_height(&d.arch, &clone);
-    cadcraft_arch::opening::validate_placement(&d.arch, host, new_offset, clone.width, clone.sill, check_h, clone.kind, &clone.style, Some(id))
-        .map_err(|e| crate::cmd::bad(cmd, e.to_string()))?;
+    cadcraft_arch::opening::validate_placement(
+        &d.arch,
+        host,
+        new_offset,
+        clone.width,
+        clone.sill,
+        check_h,
+        clone.kind,
+        &clone.opening_type(),
+        Some(id),
+    )
+    .map_err(|e| crate::cmd::bad(cmd, e.to_string()))?;
     // A shaped top is checked, and a roof top's height derived, at the new centre.
     let shaped = clone.top != OpeningTop::Square;
     if shaped {
@@ -780,7 +790,7 @@ fn new_place(model: &ArchModel, id: ArchId, p: Vec2) -> Option<Vec2> {
     let wall = model.wall(o.host)?;
     let mut offset = project_to_wall(model, o.host, p)?;
     // The small extra keeps rounding of the point from putting the offset past the limit.
-    let lo = min_segment(&o.style) + (o.width + ROUGH_ALLOWANCE) / 2.0 + 1e-6;
+    let lo = min_segment(&o.opening_type()) + (o.width + ROUGH_ALLOWANCE) / 2.0 + 1e-6;
     let hi = wall.start.dist(wall.end) - lo;
     // A wall too short for any place is left for the command to refuse.
     if lo <= hi {
