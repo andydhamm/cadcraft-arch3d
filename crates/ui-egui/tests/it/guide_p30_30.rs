@@ -523,9 +523,7 @@ fn split_target(target: &str) -> (String, u64) {
 
 /// Whether an `expect` step pins the string `value` at `at`.
 fn pins_at(step: &Value, at: &str, value: &str) -> bool {
-    step.get("expect")
-        .and_then(|e| e.get("at").and_then(Value::as_str) == Some(at).then_some(e))
-        .and_then(|e| e.get("equals").and_then(Value::as_str))
+    step.get("expect").filter(|e| e.get("at").and_then(Value::as_str) == Some(at)).and_then(|e| e.get("equals").and_then(Value::as_str))
         == Some(value)
 }
 
