@@ -582,8 +582,21 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
         let (glass_rect, glass_off) = flat_glass(o, wall_t, base, top);
         if matches!(o.kind, OpeningKind::Window) {
             let (sash_boxes, _) = crate::sash::build(o, &glass_rect, kind_prefix, glass_off);
-            for b in sash_boxes {
+            for b in &sash_boxes {
                 push_box(&b.material, center + dir * b.u0 + normal * b.off, center + dir * b.u1 + normal * b.off, b.z0, b.z1, b.depth);
+            }
+            // A glass rectangle too small for the sash members (a very narrow window, or an
+            // over-sized frame on the square fallback) still gets the unit's glass, so the mesh and
+            // [`glass_plane`] agree.
+            if !sash_boxes.iter().any(|b| b.material.ends_with("-glass")) {
+                push_box(
+                    &format!("{}-glass", kind_prefix),
+                    center + dir * glass_rect.u0 + normal * glass_off,
+                    center + dir * glass_rect.u1 + normal * glass_off,
+                    glass_rect.z0,
+                    glass_rect.z1,
+                    GLASS_T,
+                );
             }
         } else {
             if o.grille.is_some() {

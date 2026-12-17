@@ -114,8 +114,9 @@ fn panel_panels(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
 /// Returns (boxes, panes). If the opening has no `window_type`, returns a single
 /// glass pane with no sash frame (the phase-17 behavior).
 pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (Vec<SashBox>, Vec<SashPane>) {
-    // No window_type: plain glass pane, no sash frame (backward compatible).
-    if o.window_type().is_none() {
+    // No stored window_type: plain glass pane, no sash frame (backward compatible). The accessor can
+    // infer a type from the style, so only the stored field keeps phase-17 windows unchanged.
+    if o.window_type.is_none() {
         let pane = SashPane {
             centre_u: (glass.u0 + glass.u1) / 2.0,
             centre_z: (glass.z0 + glass.z1) / 2.0,
@@ -142,6 +143,18 @@ pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (V
         });
         return (boxes, vec![pane]);
     }
+    // Fixed and picture windows: the glass is set straight in the frame, with no sash members.
+    let operation = match o.opening_type() {
+        OpeningType::Window(w) => w.operation,
+        _ => WindowOperation::Fixed,
+    };
+    if matches!(operation, WindowOperation::Fixed | WindowOperation::Picture) {
+        let mut boxes = Vec::new();
+        let mut panes = Vec::new();
+        build_fixed(o, glass, prefix, glass_off, &mut boxes, &mut panes);
+        return (boxes, panes);
+    }
+
     let mut boxes = Vec::new();
     let mut panes = Vec::new();
     for p in panels(o, glass, glass_off) {
