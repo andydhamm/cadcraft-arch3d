@@ -63,7 +63,7 @@ fn string_at(value: &Value, key: &str) -> Option<String> {
 /// model rather than about a name.
 fn edit_with(s: &mut Session, id: &str, keys: &[&str], value: Value) -> Option<&'static str> {
     for key in keys {
-        if s.execute("opening.edit", &json!({ "id": id, key: value.clone() })).is_ok() {
+        if s.execute("opening.edit", &json!({ "id": id, (*key): value.clone() })).is_ok() {
             return Some(key);
         }
     }
@@ -83,7 +83,7 @@ fn door_tool_places_by_mark() {
     assert!(text.contains("D112101"), "the door keeps the mark it was placed by: {text}");
     // The mark's digits are the door's fields: a single leaf. Read through either spelling, since
     // the type may sit at the top level or inside the stored type.
-    if let Some(leaves) = at(&door, "leaves").and_then(Value::as_u64) {
+    if let Some(leaves) = at(&door, "leaves").and_then(|v| v.as_u64()) {
         assert_eq!(leaves, 1, "D112101 is a single-leaf door: {text}");
     }
     // The type is a type, not a style name: whatever the style is called, the door says what it is.
@@ -138,7 +138,7 @@ fn hardware_fields_show_for_a_hinged_pair() {
 
     let pair = opening(&s, 0);
     let text = serde_json::to_string(&pair).expect("serialises");
-    if let Some(leaves) = at(&pair, "leaves").and_then(Value::as_u64) {
+    if let Some(leaves) = at(&pair, "leaves").and_then(|v| v.as_u64()) {
         assert_eq!(leaves, 2, "1.8 m of hinged door is a pair: {text}");
     }
     assert!(pair.get("hardware").is_none(), "no hardware is invented for a pair: {text}");
@@ -180,15 +180,15 @@ fn cabinet_properties_show_the_trade_code() {
     if let (Some(before), Some(after)) = (code.as_deref(), string_at(&wider, "mark").or_else(|| string_at(&wider, "tradeCode")).as_deref()) {
         assert_ne!(before, after, "a wider cabinet is a different code, computed on read");
     } else {
-        let width = at(&wider, "width").and_then(Value::as_f64).expect("the width round-trips");
+        let width = at(&wider, "width").and_then(|v| v.as_f64()).expect("the width round-trips");
         assert!((width - 0.9).abs() < 1e-9, "the edit landed on the cabinet: {wider}");
     }
 
     // A sink base is asked for, never assumed.
-    assert!(!at(&first, "sink_base").and_then(Value::as_bool).unwrap_or(false), "no cabinet starts a sink base");
+    assert!(!at(&first, "sink_base").and_then(|v| v.as_bool()).unwrap_or(false), "no cabinet starts a sink base");
     s.execute("cabinet.edit", &json!({ "id": "cb0", "sinkBase": true })).expect("the sink base edit");
     let asked = cabinet(&s);
-    assert_eq!(at(&asked, "sink_base").and_then(Value::as_bool), Some(true), "the sink base is stored on the cabinet");
+    assert_eq!(at(&asked, "sink_base").and_then(|v| v.as_bool()), Some(true), "the sink base is stored on the cabinet");
     if let Some(code) = string_at(&asked, "mark").or_else(|| string_at(&asked, "tradeCode")) {
         assert!(code.starts_with("SB"), "a sink base is coded SB: {code}");
     }
