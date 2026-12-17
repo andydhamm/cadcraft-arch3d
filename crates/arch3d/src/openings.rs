@@ -646,24 +646,29 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
 
     let mut ordered: Vec<Mesh> = meshes.into_values().collect();
     ordered.sort_by(|a, b| {
-        let rank = |m: &str| match m {
-            m if m.ends_with("-frame") => 0,
-            m if m.contains("-casing") => 1,
-            m if m.contains("-sill") => 2,
-            m if m.contains("-grille") => 3,
-            m if m.contains("-glass") => 4,
-            m if m.contains("-leaf") => 5,
-            m if m.contains("-header") => 6,
-            _ => 7,
-        };
-        let ra = rank(&a.material);
-        let rb = rank(&b.material);
+        let ra = part_rank(&a.material);
+        let rb = part_rank(&b.material);
         ra.cmp(&rb).then_with(|| a.material.cmp(&b.material))
     });
     // Door hardware comes last, one closed mesh per box: every box has the same material, and the
     // boxes overlap, so merging them would break the probe's crossing parity.
     ordered.extend(crate::door_hardware::hardware_meshes(wall, o, base));
     ordered
+}
+
+/// The sort rank of an opening mesh by its material: the frame, sashes and mullions first, then
+/// casing, sill and seat/headboard, grille, glass, leaf, header, and anything else last.
+fn part_rank(material: &str) -> u8 {
+    match material {
+        m if m.ends_with("-frame") || m.contains("-sash") || m.contains("-mullion") => 0,
+        m if m.contains("-casing") => 1,
+        m if m.contains("-sill") || m.contains("-seat") || m.contains("-headboard") => 2,
+        m if m.contains("-grille") => 3,
+        m if m.contains("-glass") => 4,
+        m if m.contains("-leaf") => 5,
+        m if m.contains("-header") => 6,
+        _ => 7,
+    }
 }
 
 /// Create a box mesh between two 2D points, from z0 to z1, with given depth.
@@ -692,6 +697,16 @@ fn box_between(a: Vec2, b: Vec2, z0: f64, z1: f64, depth: f64, material: &str, i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sash_sorts_with_the_frame_and_seat_with_the_sill() {
+        assert_eq!(part_rank("window-sash"), part_rank("window-frame"));
+        assert_eq!(part_rank("window-mullion"), part_rank("window-frame"));
+        assert_eq!(part_rank("window-seat"), part_rank("window-sill"));
+        assert_eq!(part_rank("window-headboard"), part_rank("window-sill"));
+        assert!(part_rank("window-frame") < part_rank("window-sill"));
+        assert!(part_rank("window-sill") < part_rank("window-glass"));
+    }
 
     fn wall_model() -> ArchModel {
         let mut model = ArchModel::default();
