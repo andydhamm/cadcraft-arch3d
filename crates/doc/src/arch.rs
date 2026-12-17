@@ -334,7 +334,9 @@ impl ArchKind {
     /// Map a part string (from `arch3d::probe::part_of`) to an `ArchKind`.
     pub fn from_part(part: &str) -> ArchKind {
         match part {
-            "leaf" | "frame" | "casing" | "glass" | "sill" | "header" | "grille" | "hardware" => ArchKind::Opening,
+            "leaf" | "frame" | "casing" | "glass" | "sill" | "header" | "grille" | "hardware" | "sash" | "mullion" | "seat" | "headboard" => {
+                ArchKind::Opening
+            }
             "floor" | "ceiling" | "deck" | "slab" | "ledger" | "joist" | "rim" | "beam" => ArchKind::Room,
             "roof" => ArchKind::Roof,
             "stair" | "tread" | "riser" | "stringer" | "skirt" => ArchKind::Stair,
@@ -5445,6 +5447,9 @@ mod tests {
         assert_eq!(ArchKind::from_part("slab"), ArchKind::Room);
         // The roof's own soffit is part "roof".
         assert_eq!(ArchKind::from_part("roof"), ArchKind::Roof);
+        for p in ["sash", "mullion", "seat", "headboard"] {
+            assert_eq!(ArchKind::from_part(p), ArchKind::Opening, "{p}");
+        }
         assert_eq!(part_handle(ArchId(2), "soffit"), soffit_handle(ArchId(2)));
         assert_eq!(part_handle(ArchId(2), "footing"), foundation_handle(ArchId(2)));
         assert_eq!(part_handle(ArchId(2), "foundation"), foundation_handle(ArchId(2)));
