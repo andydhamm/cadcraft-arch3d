@@ -1234,6 +1234,49 @@ mod tests {
         assert!((s1.at[1] - s2.at[1] - 3.0).abs() < 1e-9);
     }
 
+    /// The `group` param reaches the table as well as the reply: two doors that differ only in
+    /// hardware are one grouped row reading `varies`, and editing back to `none` splits them into
+    /// the two numbers.
+    #[test]
+    fn the_type_group_collapses_doors_that_differ_only_in_hardware() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[10,0]]})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 2.0})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 4.0, "hardware": {"function": "entry"}})).unwrap();
+
+        let res = s.execute("schedule", &json!({"kind": "door", "group": "type"})).unwrap();
+        assert_eq!(res["group"], "type");
+        let rows = res["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["count"], 2);
+        assert_eq!(rows[0]["members"], json!(["o0", "o1"]));
+        assert_eq!(rows[0]["cells"].as_array().unwrap().last().unwrap(), "varies");
+
+        let id = res["schedule"].as_str().unwrap().to_string();
+        let edited = s.execute("schedule.edit", &json!({"id": id, "group": "none"})).unwrap();
+        assert_eq!(edited["group"], "none");
+        assert_eq!(edited["rows"].as_array().map(Vec::len), Some(2), "the numbers split again");
+    }
+
+    /// A `group` that is not `"none"` or `"type"` is refused naming the parameter, and leaves the
+    /// drawing and the schedule set untouched.
+    #[test]
+    fn an_unusable_group_is_refused_and_changes_nothing() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[10,0]]})).unwrap();
+        let rev = s.state().unwrap().revision;
+
+        for group in [json!(""), json!(["type", "none"]), json!(true), json!({}), json!(3)] {
+            let res = s.execute("schedule", &json!({"kind": "door", "group": group.clone()}));
+            assert!(res.is_err(), "{group} was accepted");
+        }
+        // The same value is refused when editing.
+        assert!(s.execute("schedule.edit", &json!({"id": "sc0", "group": "maybe"})).is_err());
+
+        assert_eq!(s.state().unwrap().revision, rev);
+        assert!(s.doc().unwrap().arch.schedules.is_empty());
+    }
+
     #[test]
     fn schedule_tool_non_finite_point_rejected() {
         let mut s = tool_with_a_door();
