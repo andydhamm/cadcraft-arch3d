@@ -998,7 +998,7 @@ mod tests {
         assert_eq!(r["licences"], json!({"CC-BY-4.0": 1}), "{r}");
         assert_eq!(r["skipped"], json!([]), "{r}");
         assert!(user.join("installed").join("My-Catalog--").join("catalog.json").is_file());
-        let t = session(&user);
+        let mut t = session(&user);
         let listed = run(&mut t, "library", json!({}));
         let item = listed["items"].as_array().and_then(|a| a.iter().find(|i| i["id"] == json!("mc:one"))).cloned().unwrap_or_default();
         assert_eq!(
