@@ -383,13 +383,16 @@ mod tests {
         assert!(!text.contains(".DOUBLE_PANEL_HORIZONTAL."), "{text}");
     }
 
+    /// An explicitly untyped operation is `NOTDEFINED` whatever the leaf count. An opening with no
+    /// stored type is resolved through the style table and then the kind default by the model, so
+    /// only an explicit `DoorOperation::None` reaches this slot.
     #[test]
     fn door_operation_none_is_not_defined_for_any_leaf_count() {
         for leaves in [0, 1, 2, 3] {
             let mut m = ArchModel::default();
             let host = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(8.0, 0.0), thickness: 0.2, height: 2.4, ..Wall::default() });
             let mut o = Opening { host, offset: 4.0, width: 0.9, height: 2.1, kind: OpeningKind::Door, hinge: Hinge::Right, ..Opening::default() };
-            o.set_type(OpeningType::None);
+            o.set_type(OpeningType::Door(DoorType { operation: DoorOperation::None, leaves, leaf: LeafKind::Slab, style_no: 1, leaves_set: true }));
             m.push_opening(o);
             let text = export(&m);
             assert!(text.contains(".DOOR.,.NOTDEFINED.,$);"), "leaves {leaves}: {text}");
@@ -456,5 +459,79 @@ mod tests {
         assert_eq!(text.matches("=IFCOPENINGELEMENT(").count(), 0, "{text}");
         assert_eq!(text.matches("=IFCDOOR(").count(), 0, "{text}");
         assert_eq!(text.matches("=IFCRELFILLSELEMENT(").count(), 0, "{text}");
+    }
+
+    /// Hostile dimensions: every non-finite input is refused by the writer, never written as a
+    /// geometry that no reader can parse.
+    #[test]
+    fn an_infinite_width_opening_is_skipped() {
+        let mut m = ArchModel::default();
+        let host = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(8.0, 0.0), thickness: 0.2, height: 2.4, ..Wall::default() });
+        m.push_opening(Opening { host, offset: 4.0, width: f64::INFINITY, height: 2.1, sill: 0.0, kind: OpeningKind::Door, ..Opening::default() });
+        let text = export(&m);
+        assert_eq!(text.matches("=IFCOPENINGELEMENT(").count(), 0, "{text}");
+        assert_eq!(text.matches("=IFCDOOR(").count(), 0, "{text}");
+    }
+
+    /// A non-finite offset or sill leaves the void box with no finite corner, so the whole opening
+    /// (void, voids relation and fill) is skipped.
+    #[test]
+    fn an_infinite_offset_or_sill_opening_is_skipped() {
+        let mut m = ArchModel::default();
+        let host = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(8.0, 0.0), thickness: 0.2, height: 2.4, ..Wall::default() });
+        m.push_opening(Opening { host, offset: f64::INFINITY, width: 1.0, height: 2.1, sill: 0.0, kind: OpeningKind::Door, ..Opening::default() });
+        m.push_opening(Opening {
+            host,
+            offset: 4.0,
+            width: 1.2,
+            height: 1.1,
+            sill: f64::NEG_INFINITY,
+            kind: OpeningKind::Window,
+            ..Opening::default()
+        });
+        let text = export(&m);
+        assert_eq!(text.matches("=IFCOPENINGELEMENT(").count(), 0, "{text}");
+        assert_eq!(text.matches("=IFCRELVOIDSELEMENT(").count(), 0, "{text}");
+        assert_eq!(text.matches("=IFCRELFILLSELEMENT(").count(), 0, "{text}");
+    }
+
+    /// A wall thinner than the void's overshoot still carries its opening: the overshoot is added to
+    /// half the thickness, never subtracted from it.
+    #[test]
+    fn a_microscopic_wall_thickness_still_voids() {
+        let mut m = ArchModel::default();
+        let host = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(8.0, 0.0), thickness: 1e-9, height: 2.4, ..Wall::default() });
+        m.push_opening(Opening { host, offset: 4.0, width: 0.9, height: 2.1, sill: 0.0, kind: OpeningKind::Door, ..Opening::default() });
+        let text = export(&m);
+        assert_eq!(text.matches("=IFCOPENINGELEMENT(").count(), 1, "{text}");
+        assert_eq!(text.matches("=IFCRELVOIDSELEMENT(").count(), 1, "{text}");
+        assert_eq!(text.matches("=IFCRELFILLSELEMENT(").count(), 1, "{text}");
+    }
+
+    /// Two openings on one wall are two voids, two fills and two elements, each keyed by its own id.
+    #[test]
+    fn two_doors_on_one_wall_each_get_their_own_entities() {
+        let mut m = ArchModel::default();
+        let host = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(8.0, 0.0), thickness: 0.2, height: 2.4, ..Wall::default() });
+        m.push_opening(Opening { host, offset: 2.0, width: 0.9, height: 2.1, sill: 0.0, kind: OpeningKind::Door, ..Opening::default() });
+        m.push_opening(Opening { host, offset: 5.0, width: 0.9, height: 2.1, sill: 0.0, kind: OpeningKind::Door, ..Opening::default() });
+        let text = export(&m);
+        assert_eq!(text.matches("=IFCOPENINGELEMENT(").count(), 2, "{text}");
+        assert_eq!(text.matches("=IFCRELVOIDSELEMENT(").count(), 2, "{text}");
+        assert_eq!(text.matches("=IFCDOOR(").count(), 2, "{text}");
+        assert_eq!(text.matches("=IFCRELFILLSELEMENT(").count(), 2, "{text}");
+        assert!(text.contains("'door-o0'") && text.contains("'door-o1'"), "{text}");
+    }
+
+    /// A window with no sashes has no partitioning to report, which IFC4 spells `NOTDEFINED`.
+    #[test]
+    fn a_window_with_no_sashes_is_not_defined() {
+        let mut m = ArchModel::default();
+        let host = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(8.0, 0.0), thickness: 0.2, height: 2.4, ..Wall::default() });
+        let mut o = Opening { host, offset: 4.0, width: 1.2, height: 1.1, sill: 0.9, kind: OpeningKind::Window, ..Opening::default() };
+        o.set_type(OpeningType::Window(WindowType { operation: WindowOperation::Fixed, sashes: 0, ..WindowType::default() }));
+        m.push_opening(o);
+        let text = export(&m);
+        assert!(text.contains(".WINDOW.,.NOTDEFINED.,$);"), "{text}");
     }
 }
