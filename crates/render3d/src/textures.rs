@@ -471,8 +471,9 @@ mod tests {
         for m in ["window-roof", "window-roof-", "window-roof-nonsense", "window-roof-ünïcode"] {
             assert_eq!(normal_layer_for(&scene, m), None, "{m}");
         }
-        // The bay brick roof is the brick finish's own layer, the array and the draw agreeing.
-        assert_eq!(normal_layer_for(&scene, "window-roof-brick"), Some(3));
+        // The bay brick roof is the brick finish's own layer with strength one, the array and the
+        // draw agreeing on both.
+        assert_eq!(normal_layer_for(&scene, "window-roof-brick"), Some((3, 1.0)));
         assert_eq!(normal_layer_for(&scene, "window-roof-brick"), normal_layer_for(&scene, "roof-brick"));
     }
 
