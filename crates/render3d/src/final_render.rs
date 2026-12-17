@@ -1168,9 +1168,9 @@ mod tests {
         let full = vec![128u8; (4 * 2 * 4 * 2 * 4) as usize];
         assert!(downsample(&full, 8, (4, 4), 2).is_some(), "exactly enough is accepted");
         assert!(downsample(&full[..full.len() - 32], 8, (4, 4), 2).is_none(), "one row short is refused");
-        // Scale 1 into 4x4 needs four rows of a 2-pixel-wide source; 24 bytes is three rows.
-        assert!(downsample(&[0u8; 24], 2, (4, 4), 1).is_none(), "three rows cannot fill four");
-        assert!(downsample(&vec![0u8; 32], 2, (4, 4), 1).is_some(), "four rows fill it");
+        // Scale 1 into 2x4 needs four rows of a 2-pixel-wide source; 24 bytes is three rows.
+        assert!(downsample(&[0u8; 24], 2, (2, 4), 1).is_none(), "three rows cannot fill four");
+        assert!(downsample(&vec![0u8; 32], 2, (2, 4), 1).is_some(), "four rows fill it");
     }
 
     /// A zero scale is degenerate input: the still comes back at the requested size and every byte

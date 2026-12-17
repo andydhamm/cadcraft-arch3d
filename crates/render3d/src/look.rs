@@ -18,9 +18,10 @@ pub fn lighting_for(look: &Look, sun_dir: Option<[f64; 3]>, budget: usize) -> Li
     } else {
         match sun_dir {
             None => Some(Light::DEFAULT),
-            // Every component must be finite, not only the height: a NaN or infinite x or y would
-            // reach the frame's directional light as one.
-            Some(d) if d.iter().all(|v| v.is_finite()) && d[2] > 0.0 => {
+            // Every component must be finite, not only the height, and every component must stay
+            // finite through the f32 cast: a NaN, infinite or merely f64-sized x or y would reach
+            // the frame's directional light as an f32 infinity.
+            Some(d) if d.iter().all(|v| v.is_finite()) && d.iter().all(|v| (*v as f32).is_finite()) && d[2] > 0.0 => {
                 Some(Light::from_sun(&Sun { dir: [d[0] as f32, d[1] as f32, d[2] as f32], ..Sun::default() }, Light::DEFAULT.ambient))
             }
             Some(_) => None,
