@@ -2262,6 +2262,27 @@ mod tests {
         near(rows[1]["height"].as_f64().unwrap_or(0.0), 1.5, "the stock height");
     }
 
+    /// A built-in door and window item place as the type the library item carries.
+    #[test]
+    fn placing_a_library_door_gives_its_type() {
+        let mut s = room();
+        let door = record(&s, "door:hinged");
+        let door_type = door.door_type.clone().expect("a built-in door item carries its type");
+        assert!(!door_type.is_empty());
+        let r = run(&mut s, PLACE, json!({ "item": "door:hinged", "at": [1.0, 0.1] }));
+        assert_eq!(r["via"], "door", "{r}");
+        let o = model(&s).openings.first().cloned().expect("the door was placed");
+        assert_eq!(o.style, door.style.clone().unwrap_or_default(), "the item's style is what places");
+
+        let window = record(&s, "window:casement");
+        let window_type = window.window_type.clone().expect("a built-in window item carries its type");
+        assert!(!window_type.is_empty());
+        let r = run(&mut s, PLACE, json!({ "item": "window:casement", "at": [3.95, 2.0] }));
+        assert_eq!(r["via"], "window", "{r}");
+        let w = model(&s).openings.get(1).cloned().expect("the window was placed");
+        assert_eq!(w.style, window.style.clone().unwrap_or_default(), "the item's style is what places");
+    }
+
     /// Two copies of one source keep their own edited sizes, side by side.
     #[test]
     fn two_copies_of_one_source_place_at_their_own_sizes() {
