@@ -3438,6 +3438,108 @@ mod tests {
         assert!((got[2].x - 0.0).abs() < 1e-9 && (got[2].y - 0.1).abs() < 1e-9, "reversed wall end-perp wrong");
         assert!((got[3].x - 10.0).abs() < 1e-9 && (got[3].y - 0.1).abs() < 1e-9, "reversed wall start-perp wrong");
     }
+
+    /// A niche is never typed and its style is never rewritten, however the name reads (the spec
+    /// leaves niches untouched).
+    #[test]
+    fn type_openings_never_types_a_niche() {
+        let mut m = ArchModel::default();
+        let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let mut n = Opening::new(w, 1.0, 0.6, 0.9, OpeningKind::Niche);
+        n.style = "portal".into();
+        m.push_opening(n);
+
+        let notes = type_openings(&mut m);
+        assert!(notes.is_empty(), "{notes:?}");
+        let got = m.opening(m.openings[0].id).unwrap().clone();
+        assert_eq!(got.style, "portal", "a niche's style must be left alone");
+        assert!(got.label.is_none(), "a niche gained a label");
+    }
+
+    /// An opening that already carries its type is left exactly as it is: no style rewrite, no
+    /// label and no note, even when its style names nothing in the table.
+    #[test]
+    fn type_openings_leaves_a_typed_opening_alone() {
+        let mut m = ArchModel::default();
+        let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let mut o = Opening::new(w, 1.0, 0.9, 2.1, OpeningKind::Door);
+        o.style = "hinged".into();
+        m.push_opening(o);
+
+        // Typed through the table, the only route the load path has.
+        assert!(type_openings(&mut m).is_empty(), "{:?}", type_openings(&mut m));
+        assert!(m.openings[0].door_type.is_some(), "a known style was left untyped");
+        let typed_style = m.openings[0].style.clone();
+
+        // Once it carries a type, a style it does not know changes nothing at all.
+        m.openings[0].style = "portal".into();
+        let before = m.clone();
+        let notes = type_openings(&mut m);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(m, before, "a typed opening must not change");
+        assert_eq!(m.openings[0].style, "portal", "a typed opening's style was rewritten");
+
+        // A typed opening keeps the type the table gave it for the known style.
+        m.openings[0].style = typed_style;
+        let once = m.clone();
+        assert!(type_openings(&mut m).is_empty(), "{:?}", type_openings(&mut m));
+        assert_eq!(m, once, "re-typing a typed opening changed the model");
+    }
+
+    /// Hostile widths and styles: the migration never panics, always ends with a type, keeps a
+    /// name it does not know as the label with one note, and says nothing about an empty style.
+    #[test]
+    fn type_openings_survives_hostile_widths_and_styles() {
+        use cadcraft_doc::arch::opening_type::default_style;
+        let cases = [
+            ("portal", f64::NAN, true),
+            ("portal", -1.0, true),
+            ("portal", 1.0e15, true),
+            ("hinged", f64::NAN, false),
+            ("hinged", f64::INFINITY, false),
+            ("", 0.9, false),
+            ("   ", 0.9, false),
+        ];
+        for (style, width, wants_note) in cases {
+            let mut m = ArchModel::default();
+            let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+            let mut o = Opening::new(w, 1.0, 0.9, 2.1, OpeningKind::Door);
+            o.style = style.to_string();
+            o.width = width;
+            m.push_opening(o);
+
+            let notes = type_openings(&mut m);
+            let got = &m.openings[0];
+            assert!(got.door_type.is_some(), "style {style:?} width {width} was left untyped");
+            assert_eq!(got.style, default_style(OpeningKind::Door), "style {style:?} width {width}");
+            assert_eq!(notes.is_empty(), !wants_note, "style {style:?} width {width}: {notes:?}");
+            if wants_note {
+                assert_eq!(got.label.as_deref(), Some(style), "style {style:?} width {width}");
+                assert!(notes[0].contains(&format!("opening o{}", got.id.0)), "{}", notes[0]);
+            } else {
+                assert!(got.label.is_none(), "style {style:?} width {width} gained a label");
+            }
+        }
+    }
+
+    /// Typing is idempotent: a second pass over a migrated model edits no field and raises no note.
+    #[test]
+    fn type_openings_twice_edits_nothing_the_first_time_did() {
+        let mut m = ArchModel::default();
+        let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        for (i, style) in ["portal", "hinged", ""].into_iter().enumerate() {
+            let mut o = Opening::new(w, 1.0 + i as f64, 0.9, 2.1, OpeningKind::Door);
+            o.style = style.to_string();
+            m.push_opening(o);
+        }
+
+        let first = type_openings(&mut m);
+        let once = m.clone();
+        let second = type_openings(&mut m);
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert!(second.is_empty(), "{second:?}");
+        assert_eq!(m, once, "the second pass edited the model");
+    }
 }
 
 /// `wall_ring` is the single place hostile wall data can turn into a non-finite ring:
