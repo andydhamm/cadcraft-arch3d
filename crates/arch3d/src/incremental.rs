@@ -361,9 +361,6 @@ impl SceneCache {
         let present = object_keys(&self.scene.meshes);
         let fresh = self.sections.fresh_keys();
         let rebuilt = if changed.is_empty() { 0 } else { fresh.intersection(&present).count() };
-        if changed == BTreeSet::from([ObjectKey { kind: ObjectKind::Foundation, id: ArchId(0) }]) {
-            eprintln!("changed={changed:?} fresh={fresh:?} present={present:?} rebuilt={rebuilt}");
-        }
         RebuildStats { rebuilt, objects: present.len(), incremental: true }
     }
 

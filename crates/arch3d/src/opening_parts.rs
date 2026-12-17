@@ -40,7 +40,7 @@ pub struct LeafBox {
 /// The panes of `o`: one per sash pane for windows, one for glazed doors, none
 /// otherwise or with a missing or degenerate host wall.
 pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
-    if !has_glass(o) {
+    if !has_glass(o) || !o.offset.is_finite() || !(o.width.is_finite() && o.width > 1e-9) {
         return Vec::new();
     }
     let Some(wall) = model.walls.iter().find(|w| w.id == o.host) else { return Vec::new() };
@@ -87,6 +87,9 @@ pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
 
 /// The leaf boxes of `o` in the closed position, one per leaf solid the mesh builder makes.
 pub fn leaf_boxes(model: &ArchModel, o: &Opening) -> Vec<LeafBox> {
+    if !o.offset.is_finite() || !(o.width.is_finite() && o.width > 1e-9) || !o.height.is_finite() || !o.sill.is_finite() {
+        return Vec::new();
+    }
     let Some(wall) = model.walls.iter().find(|w| w.id == o.host) else { return Vec::new() };
     let d = wall.end - wall.start;
     if !(d.len() > 1e-9) || !d.len().is_finite() {
