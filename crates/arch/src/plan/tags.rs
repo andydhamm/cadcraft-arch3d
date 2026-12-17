@@ -89,8 +89,8 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
         // Type mark
         if show.marks {
             let mark = match opening.kind {
-                OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening => door_mark(model, opening),
-                OpeningKind::Window => window_mark(model, opening),
+                OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening => door_mark(opening),
+                OpeningKind::Window => window_mark(opening),
                 OpeningKind::Niche => continue,
             };
             let offset = if show.numbers { 0.35 + 0.25 } else { 0.35 };
@@ -119,7 +119,7 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
 
         // Type mark
         if show.marks {
-            let mark = cabinet_mark(model, cabinet);
+            let mark = cabinet_mark(cabinet);
             let depth_offset = if show.numbers { cabinet.depth / 2.0 + 0.25 } else { cabinet.depth / 2.0 };
             let at = cabinet.position + Vec2::new(0.0, depth_offset).rotate(cabinet.rotation);
             out.push_label(PlanLabel::new(LAYER_CASE_TAG, PlanLabelKind::TypeMark, mark, at, 0.2, handle));
