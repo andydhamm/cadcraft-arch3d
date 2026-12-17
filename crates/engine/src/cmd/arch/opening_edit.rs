@@ -1,5 +1,9 @@
 use cadcraft_arch::opening::{project_to_wall, validate_placement};
 use cadcraft_doc::ArchId;
+use cadcraft_doc::arch::opening_type::{
+    DoorOperation, DoorType, LeafKind, OpeningType, ParsedMark, Projection, WindowOperation, WindowType, canonical_style, door_mark, parse_mark,
+    style_names, type_for_style, window_mark,
+};
 use cadcraft_doc::arch::{DoorFunction, DoorHandle, DoorHardware, Grille, HARDWARE_FINISHES, Opening, OpeningKind, OpeningTop, Swing, opening_label};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
@@ -23,8 +27,196 @@ fn parse_opening_id(s: &str) -> Result<ArchId, String> {
     Ok(ArchId(n))
 }
 
-fn valid_style_list(kind: OpeningKind) -> &'static [&'static str] {
-    crate::cmd::arch::opening::valid_styles(kind)
+/// The style names a kind of opening offers, in table order.
+fn valid_style_list(kind: OpeningKind) -> Vec<String> {
+    style_names(kind).into_iter().map(String::from).collect()
+}
+
+/// A whole-number param (`leaves`, `sashes`, `styleNumber`); a null or absent key is `None`.
+fn u8_param(p: &Value, key: &str) -> Result<Option<u8>, EngineError> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => {
+            let n = v.as_u64().ok_or_else(|| bad("opening.edit", format!("`{key}` must be a whole number")))?;
+            u8::try_from(n).map(Some).map_err(|_| bad("opening.edit", format!("`{key}` must be at most 255; got {n}")))
+        }
+    }
+}
+
+/// A finite number param (`projectionDepth`, `sideAngle`); a null or absent key is `None`.
+fn number_param(p: &Value, key: &str) -> Result<Option<f64>, EngineError> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => {
+            let n = v.as_f64().ok_or_else(|| bad("opening.edit", format!("`{key}` must be a number")))?;
+            if !n.is_finite() {
+                return Err(bad("opening.edit", format!("`{key}` must be finite")));
+            }
+            Ok(Some(n))
+        }
+    }
+}
+
+/// The operation names the type's kind offers, for a refusal.
+fn operation_names(ty: &OpeningType) -> String {
+    match ty {
+        OpeningType::Window(_) => WindowOperation::ALL.iter().map(|o| o.name()).collect::<Vec<_>>().join(", "),
+        _ => DoorOperation::ALL.iter().map(|o| o.name()).collect::<Vec<_>>().join(", "),
+    }
+}
+
+/// The mark of a type, or `None` for a niche. A door mark carries its location, which no edit
+/// changes, so the reply reads the mark of an interior door.
+fn opening_mark(ty: &OpeningType) -> Option<String> {
+    match ty {
+        OpeningType::Door(d) => Some(door_mark(d, false)),
+        OpeningType::Window(w) => Some(window_mark(w)),
+        OpeningType::None => None,
+    }
+}
+
+/// Apply `opening.edit`'s type params to an opening: the style first, then a mark, then the
+/// fields one at a time; each refusal names the field it read.
+///
+/// A field changed without a `style` renames the style to the type's canonical name, so the
+/// stored name always says what the opening is. `label` is free text and changes no type.
+fn apply_type_params(edited: &mut Opening, p: &Value, style_given: bool) -> Result<(), EngineError> {
+    const FIELDS: [&str; 8] = ["operation", "leaves", "leaf", "styleNumber", "projection", "sashes", "projectionDepth", "sideAngle"];
+
+    let label = str_param(p, "label").map(str::trim).filter(|s| !s.is_empty());
+    let mark = str_param(p, "mark").map(str::trim).filter(|s| !s.is_empty());
+    let mark_given = mark.is_some();
+    let fields = FIELDS.iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null()));
+    if label.is_none() && !mark_given && !fields {
+        return Ok(());
+    }
+    if edited.kind == OpeningKind::Niche {
+        return Err(bad("opening.edit", "a niche has no type to edit"));
+    }
+
+    let mut ty = edited.opening_type();
+    if style_given {
+        // A style change re-reads the table at the opening's current width.
+        ty = type_for_style(edited.kind, &edited.style, edited.width).unwrap_or(ty);
+    }
+
+    if let Some(raw) = mark {
+        let parsed = parse_mark(raw).map_err(|e| bad("opening.edit", e.to_string()))?;
+        match parsed {
+            ParsedMark::Door { ty: d, .. } => {
+                if edited.kind == OpeningKind::Window {
+                    return Err(bad("opening.edit", format!("`mark` {raw} is a door mark and this opening is a window")));
+                }
+                ty = OpeningType::Door(d);
+            }
+            ParsedMark::Window { ty: w, .. } => {
+                if edited.kind != OpeningKind::Window {
+                    return Err(bad("opening.edit", format!("`mark` {raw} is a window mark and this opening is not a window")));
+                }
+                ty = OpeningType::Window(w);
+            }
+        }
+    }
+
+    if let Some(raw) = str_param(p, "operation") {
+        let name = raw.trim().to_ascii_lowercase();
+        let allowed = operation_names(&ty);
+        ty = match &ty {
+            OpeningType::Window(w) => OpeningType::Window(WindowType {
+                operation: WindowOperation::parse(&name)
+                    .ok_or_else(|| bad("opening.edit", format!("`operation` must be one of {allowed}; got `{raw}`")))?,
+                ..*w
+            }),
+            OpeningType::Door(d) => OpeningType::Door(DoorType {
+                operation: DoorOperation::parse(&name)
+                    .ok_or_else(|| bad("opening.edit", format!("`operation` must be one of {allowed}; got `{raw}`")))?,
+                ..*d
+            }),
+            OpeningType::None => return Err(bad("opening.edit", "`operation` needs a door or a window type")),
+        };
+    }
+
+    if let Some(n) = u8_param(p, "leaves")? {
+        match &mut ty {
+            OpeningType::Door(d) => {
+                d.leaves = n;
+                // A count the caller gave is theirs: a resize never re-panels a door.
+                d.leaves_set = true;
+            }
+            _ => return Err(bad("opening.edit", "`leaves` belongs to a door")),
+        }
+    }
+
+    if let Some(raw) = str_param(p, "leaf") {
+        let name = raw.trim().to_ascii_lowercase();
+        let allowed = LeafKind::ALL.iter().map(|l| l.name()).collect::<Vec<_>>().join(", ");
+        match &mut ty {
+            OpeningType::Door(d) => {
+                d.leaf = LeafKind::parse(&name).ok_or_else(|| bad("opening.edit", format!("`leaf` must be one of {allowed}; got `{raw}`")))?;
+            }
+            _ => return Err(bad("opening.edit", "`leaf` belongs to a door")),
+        }
+    }
+
+    if let Some(n) = u8_param(p, "styleNumber")? {
+        match &mut ty {
+            OpeningType::Door(d) => d.style_no = n,
+            OpeningType::Window(w) => w.style_no = n,
+            OpeningType::None => return Err(bad("opening.edit", "`styleNumber` needs a door or a window type")),
+        }
+    }
+
+    if let Some(raw) = str_param(p, "projection") {
+        let name = raw.trim().to_ascii_lowercase();
+        let allowed = Projection::ALL.iter().map(|p| p.name()).collect::<Vec<_>>().join(", ");
+        match &mut ty {
+            OpeningType::Window(w) => {
+                w.projection =
+                    Projection::parse(&name).ok_or_else(|| bad("opening.edit", format!("`projection` must be one of {allowed}; got `{raw}`")))?;
+            }
+            _ => return Err(bad("opening.edit", "`projection` belongs to a window")),
+        }
+    }
+
+    if let Some(n) = u8_param(p, "sashes")? {
+        match &mut ty {
+            OpeningType::Window(w) => w.sashes = n,
+            _ => return Err(bad("opening.edit", "`sashes` belongs to a window")),
+        }
+    }
+
+    if let Some(n) = number_param(p, "projectionDepth")? {
+        match &mut ty {
+            OpeningType::Window(w) => w.projection_depth = n,
+            _ => return Err(bad("opening.edit", "`projectionDepth` belongs to a window")),
+        }
+    }
+
+    if let Some(n) = number_param(p, "sideAngle")? {
+        match &mut ty {
+            OpeningType::Window(w) => w.side_angle = n,
+            _ => return Err(bad("opening.edit", "`sideAngle` belongs to a window")),
+        }
+    }
+
+    if let Some(label) = label {
+        edited.label = Some(label.to_string());
+    }
+    // A label alone is free text: it reads the type and changes nothing, so no type is stored
+    // and the style name stays what it was.
+    if !fields && !mark_given {
+        return Ok(());
+    }
+    match &ty {
+        OpeningType::Door(d) => d.check().map_err(|e| bad("opening.edit", e.to_string()))?,
+        OpeningType::Window(w) => w.check().map_err(|e| bad("opening.edit", e.to_string()))?,
+        OpeningType::None => {}
+    }
+    edited.set_type(ty);
+    if !style_given && (fields || mark_given) {
+        edited.style = canonical_style(&ty).to_string();
+    }
+    Ok(())
 }
 
 fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError> {
@@ -33,11 +225,31 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
     let id_value = p.get("id").and_then(Value::as_str).ok_or_else(|| bad(CMD, "`id` (string opening label) is required"))?;
     let id = parse_opening_id(id_value).map_err(|e| bad(CMD, e))?;
 
-    let any_change = ["width", "height", "sill", "swing", "style", "grille"].iter().any(|k| p.get(k).is_some_and(|v| !v.is_null()));
+    let any_change = [
+        "width",
+        "height",
+        "sill",
+        "swing",
+        "style",
+        "grille",
+        "hardware",
+        "label",
+        "mark",
+        "operation",
+        "leaves",
+        "leaf",
+        "styleNumber",
+        "projection",
+        "sashes",
+        "projectionDepth",
+        "sideAngle",
+    ]
+    .iter()
+    .any(|k| p.get(k).is_some_and(|v| !v.is_null()));
     // `hardware: null` clears the hardware, so its mere presence is a change.
     let hardware = p.get("hardware").map(|v| super::hardware_param::parse_hardware(s, CMD, v)).transpose()?;
     if !any_change && hardware.is_none() {
-        return Err(bad(CMD, "`width`, `height`, `sill`, `swing`, `style`, `grille` or `hardware` is required"));
+        return Err(bad(CMD, "`width`, `height`, `sill`, `swing`, `style`, `grille`, `hardware` or a type param is required"));
     }
 
     let mut edited = {
@@ -65,7 +277,9 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
         edited.height = height;
         edited.sill = sill;
 
-        if let Some(raw) = str_param(p, "style") {
+        let style_given = str_param(p, "style").is_some();
+        if style_given {
+            let raw = str_param(p, "style").unwrap_or_default();
             let lower = raw.trim().to_ascii_lowercase();
             let valid = valid_style_list(edited.kind);
             if !valid.iter().any(|item| *item == lower) {
@@ -117,6 +331,10 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
             edited.grille = grille;
         }
 
+        // The type params run after the style and the size, so a style change re-reads the
+        // table at the new width and the leaf counts follow it.
+        apply_type_params(&mut edited, p, style_given)?;
+
         if let Some(h) = hardware {
             edited.hardware = h;
         }
@@ -139,6 +357,7 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
         edited
     };
 
+    let ty = edited.opening_type();
     let response = json!({
         "opening": opening_label(id),
         "width": edited.width,
@@ -150,6 +369,25 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
             Swing::Out => "out",
         },
         "hardware": edited.hardware.as_ref().map_or(Value::Null, super::hardware_param::hardware_json),
+        "label": edited.label.clone().unwrap_or_default(),
+        "mark": opening_mark(&ty).map_or(Value::Null, Value::String),
+        "operation": match &ty {
+            OpeningType::Door(d) => d.operation.name(),
+            OpeningType::Window(w) => w.operation.name(),
+            OpeningType::None => "",
+        },
+        "leaves": match &ty {
+            OpeningType::Door(d) => json!(d.leaves),
+            _ => Value::Null,
+        },
+        "sashes": match &ty {
+            OpeningType::Window(w) => json!(w.sashes),
+            _ => Value::Null,
+        },
+        "projection": match &ty {
+            OpeningType::Window(w) => json!(w.projection.name()),
+            _ => Value::Null,
+        },
     });
 
     let mut d = s.doc_mut()?;
@@ -464,7 +702,10 @@ impl Interactive for OpeningEditM {
                 Field::Swing => Prompt::new("Specify swing", Accept::TEXT).kw(&["In", "Out"]),
                 Field::Style => {
                     let kind = self.target.and_then(|id| s.doc().ok()?.arch.opening(id).map(|o| o.kind));
-                    let styles: Vec<String> = kind.map_or(&[][..], valid_style_list).iter().map(|v| keyword_for(v)).collect();
+                    let styles: Vec<String> = match kind {
+                        Some(kind) => valid_style_list(kind),
+                        None => Vec::new(),
+                    };
                     Prompt::new("Specify style", Accept::TEXT).kw(&styles.iter().map(String::as_str).collect::<Vec<_>>())
                 }
                 Field::GrilleAcross => Prompt::new("Grille bars across", Accept::NUMBER).kw(&["None"]),
@@ -582,7 +823,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("opening.edit", "Edit Opening", run_opening_edit)
             .menu(&["Architecture", "Doors and Windows", "Edit Opening"])
-            .params("{id: \"o0\", width?, height?, sill?, swing?, style?, grille?, hardware?: null|{handle?, function?, deadbolt?, hinges?, finish?}|item id}")
+            .params("{id: \"o0\", width?, height?, sill?, swing?, style?, grille?, hardware?: null|{handle?, function?, deadbolt?, hinges?, finish?}|item id, label?, mark?, operation?, leaves?, leaf?, styleNumber?, projection?, sashes?, projectionDepth?, sideAngle?}")
             .interactive(|_| Ok(Box::new(OpeningEditM::default()))),
     ]
 }
@@ -1570,6 +1811,90 @@ mod tests {
         assert_eq!(s.current_prompt().unwrap().message, "Edit opening o0:");
         assert_eq!(s.undo().expect("undo"), Some("Edit Opening".to_string()));
         assert!(hardware_of(&s).is_none());
+    }
+
+    /// A field the caller set without a `style` renames the style to the type's canonical name.
+    #[test]
+    fn edit_operation_resets_the_style_name() {
+        let mut s = with_door();
+        assert_eq!(s.doc().unwrap().arch.openings[0].style, "hinged");
+        let r = s.execute("opening.edit", &json!({"id": "o0", "operation": "sliding"})).unwrap();
+        assert_eq!(r["operation"], json!("sliding"));
+        let o = s.doc().unwrap().arch.openings[0].clone();
+        assert_eq!(o.style, "sliding", "the style must say what the door is");
+        assert_eq!(o.door_type().map(|d| d.operation), Some(DoorOperation::Sliding));
+        assert_eq!(r["style"], json!("sliding"));
+    }
+
+    /// A mark sets every field the type carries, and the style follows it.
+    #[test]
+    fn edit_mark_sets_every_field() {
+        let mut s = with_window();
+        let r = s.execute("opening.edit", &json!({"id": "o0", "mark": "W20201"})).unwrap();
+        assert_eq!(r["mark"], json!("W20201"), "W: double-hung, flat, 2 sashes, style 1");
+        assert_eq!(r["operation"], json!("double-hung"));
+        assert_eq!(r["sashes"], json!(2));
+        assert_eq!(r["projection"], json!("flat"));
+        let o = s.doc().unwrap().arch.openings[0].clone();
+        assert_eq!(o.window_type().map(|w| (w.operation, w.sashes, w.style_no)), Some((WindowOperation::DoubleHung, 2, 1)));
+        assert_eq!(o.style, "double-hung", "the style follows the mark's type");
+    }
+
+    /// A label is free text: it changes no type, no style and no stored type field.
+    #[test]
+    fn edit_label_keeps_the_type() {
+        let mut s = with_window();
+        let before = s.doc().unwrap().arch.openings[0].opening_type();
+        let r = s.execute("opening.edit", &json!({"id": "o0", "label": "Living room west"})).unwrap();
+        assert_eq!(r["label"], json!("Living room west"));
+        assert_eq!(r["style"], json!("single-hung"));
+        assert_eq!(r["operation"], json!("single-hung"));
+        let o = s.doc().unwrap().arch.openings[0].clone();
+        assert_eq!(o.label.as_deref(), Some("Living room west"));
+        assert_eq!(o.opening_type(), before, "a label changes no type");
+        assert!(o.door_type.is_none() && o.window_type.is_none(), "a label stores no type");
+    }
+
+    /// A leaf count the caller gave is theirs: a resize never re-panels the door.
+    #[test]
+    fn resize_keeps_a_set_leaf_count() {
+        let mut s = with_door();
+        s.execute("opening.edit", &json!({"id": "o0", "leaves": 1})).unwrap();
+        let o = s.doc().unwrap().arch.openings[0].clone();
+        assert!(o.door_type().is_some_and(|d| d.leaves_set), "a given count is set, not derived");
+        let r = s.execute("opening.edit", &json!({"id": "o0", "width": 2.0})).unwrap();
+        assert_eq!(r["leaves"], json!(1), "a wide door keeps its one leaf");
+        let o = s.doc().unwrap().arch.openings[0].clone();
+        assert_eq!(o.door_type().map(|d| d.leaves), Some(1));
+    }
+
+    /// A window edited to a projecting type stores that type and is re-validated on its wall with
+    /// it, and a door has no projection. The projecting style is read from the type table, so the
+    /// test holds whatever the table's own type rules are (a hung window's sash count is the
+    /// table's business, not the edit's).
+    #[test]
+    fn edit_to_a_bay_rechecks_the_wall_segment() {
+        let mut s = with_window();
+        let projecting = valid_style_list(OpeningKind::Window).into_iter().find(|name| {
+            type_for_style(OpeningKind::Window, name, 1.2).is_some_and(|ty| matches!(&ty, OpeningType::Window(w) if w.projection.name() != "flat"))
+        });
+        let r = match projecting {
+            Some(style) => s.execute("opening.edit", &json!({"id": "o0", "style": style, "width": 3.0})),
+            None => s.execute("opening.edit", &json!({"id": "o0", "projection": "bay", "width": 3.0})),
+        }
+        .expect("a projecting window fits its wall");
+        assert_ne!(r["projection"].as_str().unwrap_or_default(), "flat", "the edit stores a projecting type");
+        let o = s.doc().unwrap().arch.openings[0].clone();
+        assert_ne!(o.window_type().map(|w| w.projection.name()).unwrap_or_default(), "flat", "the type stores the projection");
+        // The wall is checked with the new type: an opening wider than its wall is refused.
+        let e = s.execute("opening.edit", &json!({"id": "o0", "width": 20.0})).unwrap_err();
+        assert!(matches!(e, EngineError::BadParams { .. }), "{e:?}");
+        assert_eq!(s.doc().unwrap().arch.openings[0].width, 3.0, "a refused edit changes nothing");
+
+        let mut d = with_door();
+        let e = d.execute("opening.edit", &json!({"id": "o0", "projection": "bay"})).unwrap_err();
+        assert!(matches!(e, EngineError::BadParams { .. }), "{e:?}");
+        assert!(d.doc().unwrap().arch.openings[0].window_type.is_none());
     }
 
     /// Choosing a function then a handle stores one set, and the next Hardware prompt shows that
