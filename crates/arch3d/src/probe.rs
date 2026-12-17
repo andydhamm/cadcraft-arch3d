@@ -702,6 +702,7 @@ mod tests {
     /// keeps the part it had before.
     #[test]
     fn opening_extra_parts_match_whole_words_only() {
+        use cadcraft_doc::arch::ArchKind;
         // A word followed by more words is still the part.
         for p in ["window", "door", "garage"] {
             let m = named(&format!("{p}-sash-lower"), 0);
@@ -726,6 +727,7 @@ mod tests {
     /// may hold any word).
     #[test]
     fn opening_extra_parts_ignore_case_and_lose_to_earlier_rules() {
+        use cadcraft_doc::arch::ArchKind;
         let want = [
             ("WINDOW-SASH", "sash"),
             ("Window-Mullion", "mullion"),
@@ -751,10 +753,11 @@ mod tests {
     /// a `roof` part whose owner is the opening, not the roof.
     #[test]
     fn pick_part_kind_and_owner_agree_for_every_phase31_part() {
+        use cadcraft_doc::arch::ArchKind;
         let id = ArchId(6);
         let parts = ["window-sash", "door-mullion", "garage-sash", "garage-mullion", "window-seat", "window-headboard"];
         for mat in parts {
-            let m = named(mat, id);
+            let m = named(mat, id.0);
             assert_eq!(pick_part(&m), part_of(&m), "{mat}");
             assert_eq!(arch_kind(&m), ArchKind::Opening, "{mat}");
             assert_eq!(mesh_label(&m), cadcraft_doc::arch::opening_label(id), "{mat}");
@@ -762,7 +765,7 @@ mod tests {
             assert!(cadcraft_doc::arch::is_opening_handle(cadcraft_doc::arch::part_handle(id, part_of(&m))), "{mat}");
         }
         // The bay roof is a roof part owned by its opening.
-        let bay = named("window-roof-shingles", id);
+        let bay = named("window-roof-shingles", id.0);
         assert_eq!(part_of(&bay), "roof");
         assert_eq!(pick_part(&bay), "roof");
         assert_eq!(arch_kind(&bay), ArchKind::Opening);
