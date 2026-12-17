@@ -7,7 +7,8 @@ use crate::cmd::CommandSpec;
 use crate::cmd::table::make_table;
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, LAYER_SCHEDULE, LINK_SCHEDULE, MAX_SCHEDULE_ROWS, MAX_SCHEDULES, Schedule, ScheduleKind, link_tags, read_link, set_link,
+    ArchId, ArchModel, LAYER_SCHEDULE, LINK_SCHEDULE, MAX_SCHEDULE_ROWS, MAX_SCHEDULES, Schedule, ScheduleGroup, ScheduleKind, link_tags, read_link,
+    set_link,
 };
 use cadcraft_doc::{Drawing, EntityKind, Handle, Space, Table, TableStyle};
 use cadcraft_geom::Vec2;
@@ -26,6 +27,7 @@ pub fn run_schedule(s: &mut Session, params: &Value) -> Result<Value> {
     }
 
     let level = parse_level_param(params.get("level"))?;
+    let group = parse_group(params.get("group"))?;
 
     let at = if let Some(v) = params.get("at") { parse_at(v)? } else { default_at(s.doc()?, kind)? };
 
@@ -38,7 +40,8 @@ pub fn run_schedule(s: &mut Session, params: &Value) -> Result<Value> {
     let id = doc.arch.next_schedule_id;
     let label = format!("sc{id}");
 
-    let schedule = Schedule { id: ArchId(id), name: name.clone(), kind, columns: columns.clone(), level, at: [at.x, at.y], ..Default::default() };
+    let schedule =
+        Schedule { id: ArchId(id), name: name.clone(), kind, columns: columns.clone(), level, group, at: [at.x, at.y], ..Default::default() };
 
     let rows = cadcraft_arch::schedule::rows(&doc.arch, &schedule);
     let table = build_table(&doc, &schedule, &rows, at)?;
@@ -73,6 +76,7 @@ pub fn run_schedule(s: &mut Session, params: &Value) -> Result<Value> {
         "table": handle.hex(),
         "name": name,
         "kind": kind_str,
+        "group": group.key(),
         "columns": columns,
         "rows": row_json
     }))
@@ -126,6 +130,14 @@ pub fn run_schedule_edit(s: &mut Session, params: &Value) -> Result<Value> {
         }
     }
 
+    if let Some(v) = params.get("group") {
+        let group = parse_group(Some(v))?;
+        if group != schedule.group {
+            schedule.group = group;
+            changed = true;
+        }
+    }
+
     if !changed {
         return Err(EngineError::Other("no changes specified".into()));
     }
@@ -165,6 +177,7 @@ pub fn run_schedule_edit(s: &mut Session, params: &Value) -> Result<Value> {
     // Prepare JSON before moving schedule
     let name = schedule.name.clone();
     let kind_key = kind_str(schedule.kind);
+    let group_key = schedule.group.key();
     let columns = schedule.columns.clone();
 
     doc.arch.schedules[idx] = schedule;
@@ -186,6 +199,7 @@ pub fn run_schedule_edit(s: &mut Session, params: &Value) -> Result<Value> {
         "schedule": label,
         "name": name,
         "kind": kind_key,
+        "group": group_key,
         "columns": columns,
         "rows": row_json
     }))
@@ -415,6 +429,16 @@ fn parse_level_param(v: Option<&Value>) -> Result<Option<u32>> {
     }
 }
 
+/// The `group` parameter: `"none"` or `"type"`; anything else is refused, naming the parameter.
+fn parse_group(v: Option<&Value>) -> Result<ScheduleGroup> {
+    let Some(v) = v else { return Ok(ScheduleGroup::None) };
+    if v.is_null() {
+        return Ok(ScheduleGroup::None);
+    }
+    let s = v.as_str().ok_or_else(|| EngineError::Other("group must be a string".into()))?;
+    ScheduleGroup::from_key(s).ok_or_else(|| EngineError::Other(format!("unknown group: {s} (group must be \"none\" or \"type\")")))
+}
+
 fn parse_at(v: &Value) -> Result<Vec2> {
     let arr = v.as_array().ok_or_else(|| EngineError::Other("at must be an array".into()))?;
     if arr.len() != 2 {
@@ -544,11 +568,11 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("schedule", "Schedule", run_schedule)
             .menu(&["Architecture", "Dimensions and Schedules", "Schedule"])
-            .params("{kind: door|window|cabinet|room|electrical|fixture, columns?: [...], name?: string, at?: [x,y], level?: name|index|all}")
+            .params("{kind: door|window|cabinet|room|electrical|fixture, columns?: [...], name?: string, at?: [x,y], level?: name|index|all, group?: none|type}")
             .interactive(|_| Ok(Box::new(ScheduleM::default()))),
         CommandSpec::new("schedule.edit", "Edit Schedule", run_schedule_edit)
             .menu(&["Architecture", "Dimensions and Schedules", "Edit Schedule"])
-            .params("{id: sc<n>, columns?: [...], name?: string, level?: name|index|all, at?: [x,y]}"),
+            .params("{id: sc<n>, columns?: [...], name?: string, level?: name|index|all, at?: [x,y], group?: none|type}"),
         CommandSpec::new("schedule.delete", "Delete Schedule", run_schedule_delete)
             .menu(&["Architecture", "Dimensions and Schedules", "Delete Schedule"])
             .params("{id: sc<n>}"),
@@ -987,6 +1011,26 @@ mod tests {
         let long_name = "x".repeat(257);
         let res = s.execute("schedule", &json!({"kind": "door", "name": long_name}));
         assert!(res.is_err());
+    }
+
+    /// `group` is parsed, echoed back and refused when it names neither `"none"` nor `"type"`.
+    #[test]
+    fn schedule_group_param_is_echoed_and_refused() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0,0],[10,0]]})).unwrap();
+
+        let res = s.execute("schedule", &json!({"kind": "door", "group": "type"})).unwrap();
+        assert_eq!(res["group"], "type");
+        let id = res["schedule"].as_str().unwrap().to_string();
+        assert_eq!(s.doc().unwrap().arch.schedules[0].group, cadcraft_doc::arch::ScheduleGroup::Type);
+
+        let res = s.execute("schedule.edit", &json!({"id": id, "group": "none"})).unwrap();
+        assert_eq!(res["group"], "none");
+        assert_eq!(s.doc().unwrap().arch.schedules[0].group, cadcraft_doc::arch::ScheduleGroup::None);
+
+        let err = s.execute("schedule", &json!({"kind": "door", "group": "byMark"})).unwrap_err().to_string();
+        assert!(err.contains("group"), "{err}");
+        assert!(s.execute("schedule", &json!({"kind": "door", "group": 3})).is_err());
     }
 
     #[test]
