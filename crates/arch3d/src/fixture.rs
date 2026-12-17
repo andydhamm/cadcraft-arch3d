@@ -522,6 +522,34 @@ mod tests {
         }
     }
 
+    /// A path of collinear points houses every segment: one box and one lens per segment, the boxes
+    /// meeting end to end and spanning the whole path, each 12 mm wide across it.
+    #[test]
+    fn a_collinear_strip_path_houses_every_segment() {
+        let mut m = ArchModel::default();
+        m.levels.push(Level { index: 0, elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        let t = cadcraft_arch::light::find_type("LED strip").unwrap_or_else(|| cadcraft_arch::light::catalogue().remove(0));
+        let mut f = cadcraft_arch::light::fixture_from_type(ArchId(1), &t, Vec2::new(2.0, 2.0));
+        f.path = vec![Vec2::new(1.0, 2.0), Vec2::new(2.0, 2.0), Vec2::new(3.0, 2.0)];
+        f.height = Some(2.4);
+        m.lights.push(f);
+        let meshes = fixture_meshes(&m);
+        let housing: Vec<Mesh> = meshes.iter().filter(|x| x.material == "light-strip").cloned().collect();
+        assert_eq!(housing.len(), 2);
+        assert_eq!(meshes.iter().filter(|x| x.material == "light-lens-lit").count(), 2);
+        let (first, second) = (housing[0].bounds(), housing[1].bounds());
+        assert!((first.min[0] - 1.0).abs() < 1e-5 && (first.max[0] - 2.0).abs() < 1e-5, "{first:?}");
+        assert!((second.min[0] - 2.0).abs() < 1e-5 && (second.max[0] - 3.0).abs() < 1e-5, "{second:?}");
+        // The two boxes meet at their shared point, so the housing spans the whole 2 m path.
+        assert!((first.max[0] - second.min[0]).abs() < 1e-5, "the boxes do not meet");
+        assert!((second.max[0] - first.min[0] - 2.0).abs() < 1e-5);
+        // Every box is the 12 mm wide profile at the light height.
+        for b in [first, second] {
+            assert!((b.max[1] - b.min[1] - 0.012).abs() < 1e-5, "{b:?}");
+            assert!((b.max[2] - 2.4).abs() < 1e-5 && (b.min[2] - 2.394).abs() < 1e-5, "{b:?}");
+        }
+    }
+
     #[test]
     fn strip_short_segment_lens_keeps_full_length() {
         // A segment shorter than 4 mm keeps its full length so the lens never shrinks to nothing.

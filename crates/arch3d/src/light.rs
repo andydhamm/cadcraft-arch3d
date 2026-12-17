@@ -927,8 +927,9 @@ mod tests {
         assert!((e - full / 2.0).abs() < full * 1e-9, "{e} vs {}", full / 2.0);
         let off = BTreeMap::from([("lf0".to_string(), LightState { brightness: 0.0, ..Default::default() })]);
         let dark = scene_lights_with(&m, &off);
-        assert!(dark[0].strip.iter().flat_map(|v| v.iter()).all(|s| s.intensity == 0.0), "{dark[0]:?}");
-        assert_eq!(direct_illuminance(&dark[0], point, up()), 0.0);
+        let dark0 = &dark[0];
+        assert!(dark0.strip.iter().flat_map(|v| v.iter()).all(|s| s.intensity == 0.0), "{dark0:?}");
+        assert_eq!(direct_illuminance(&dark0, point, up()), 0.0);
     }
 
     fn up() -> Vec3 {

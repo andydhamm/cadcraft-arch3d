@@ -1492,6 +1492,27 @@ mod tests {
         }
     }
 
+    /// A piece count is `ceil(length / STRIP_SAMPLE_SPACING)`: a segment exactly one spacing long is
+    /// one piece at its midpoint carrying its own lumens, and one bit longer is two. The whole path's
+    /// lumens are lumens per metre × its length either way.
+    #[test]
+    fn strip_pieces_count_at_the_spacing_boundary() {
+        let model = ArchModel::default();
+        let at = |len: f64| strip(&[(0.0, 0.0), (len, 0.0)], StripFacing::Down);
+        let one = strip_samples(&model, &at(STRIP_SAMPLE_SPACING));
+        assert_eq!(one.len(), 1, "one piece at exactly one spacing");
+        assert!((one[0].0.x - STRIP_SAMPLE_SPACING * 0.5).abs() < 1e-12, "{:?}", one[0].0);
+        assert!((one[0].2 - 500.0 * STRIP_SAMPLE_SPACING).abs() < 1e-9, "{}", one[0].2);
+        let longer = STRIP_SAMPLE_SPACING * 1.0001;
+        let two = strip_samples(&model, &at(longer));
+        assert_eq!(two.len(), 2, "one bit past one spacing is two pieces");
+        let total: f64 = two.iter().map(|s| s.2).sum();
+        assert!((total - 500.0 * longer).abs() < 1e-9, "{total} vs {}", 500.0 * longer);
+        for (p, n, _) in &two {
+            assert!(p.is_finite() && (n - Vec3::new(0.0, 0.0, -1.0)).len() < 1e-12, "{p:?} {n:?}");
+        }
+    }
+
     /// A strip with no stored height sits at the ceiling of the room under its position, at the
     /// level's own ceiling outside every room, and an explicit height wins over both.
     #[test]
