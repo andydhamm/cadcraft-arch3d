@@ -476,6 +476,12 @@ pub fn parse_mark(s: &str) -> Result<ParsedMark, MarkError> {
             Projection::Box if sashes != 3 => {
                 return Err(err(2, "projection", format!("is {}; a box window has exactly 3 sashes", sashes)));
             }
+            Projection::Bay if sashes != 3 => {
+                return Err(err(2, "projection", format!("is {}; a bay window has exactly 3 sashes", sashes)));
+            }
+            Projection::Bow if !(4..=9).contains(&sashes) => {
+                return Err(err(2, "projection", format!("is {}; a bow window has 4 to 9 sashes", sashes)));
+            }
             _ => {}
         }
         let ty = WindowType { operation, projection, sashes, style_no: at(3) * 10 + at(4), ..WindowType::default() };
@@ -1212,7 +1218,7 @@ mod tests {
     fn parse_mark_projection_error_messages() {
         let e = parse_mark("W71201").err().unwrap_or_default();
         let s = e.to_string();
-        assert!(s.contains("digit 3 (sashes)"), "{}", s);
+        assert!(s.contains("digit 2 (projection)"), "{}", s);
         assert!(s.contains("bay"), "{}", s);
         let e = parse_mark("W72401").err().unwrap_or_default();
         let s = e.to_string();
@@ -1220,7 +1226,7 @@ mod tests {
         assert!(s.contains("box"), "{}", s);
         let e = parse_mark("W73301").err().unwrap_or_default();
         let s = e.to_string();
-        assert!(s.contains("digit 3 (sashes)"), "{}", s);
+        assert!(s.contains("digit 2 (projection)"), "{}", s);
         assert!(s.contains("bow"), "{}", s);
     }
 
