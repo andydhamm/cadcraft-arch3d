@@ -413,6 +413,26 @@ mod tests {
         }
     }
 
+    /// Plant icons contain soil pixels (brown), not just green foliage.
+    #[test]
+    fn plant_icons_have_soil_pixels() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let plants: Vec<String> = s.library.items().iter().filter(|r| r.kind == ItemKind::Plant).map(|r| r.id.clone()).take(3).collect();
+        assert!(!plants.is_empty());
+        for id in &plants {
+            let item = s.library.item(id).unwrap().clone();
+            let (img, _) = render_item_icon(&mut s.library, &item, &IconView::default()).unwrap();
+            // Count brown-ish pixels (soil color is sRGB 110, 84, 60).
+            let soil_pixels: usize = img
+                .rgba
+                .chunks(4)
+                .filter(|p| p.get(3).is_some_and(|a| *a > 127) && p[0] > 80 && p[0] < 140 && p[1] > 50 && p[1] < 120 && p[2] > 30 && p[2] < 100)
+                .count();
+            assert!(soil_pixels > 10, "{id} has no soil pixels (found {soil_pixels})");
+        }
+    }
+
     #[test]
     fn icon_reply_says_how_it_was_drawn() {
         crate::library::testing::install_io();

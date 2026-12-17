@@ -21,16 +21,20 @@ pub fn preview(_lib: &mut Library, item: &ItemRecord) -> Result<Option<Preview>,
         // Short enough that the thin housing still has some width in the icon.
         fixture.path = vec![Vec2::new(-0.06, 0.0), Vec2::new(0.06, 0.0)];
     }
-    let z = if fixture.shape == FixtureShape::FloorLamp { 1.5 } else { 0.0 };
-    let meshes = fixture_housing(&fixture, Some(Vec3::new(0.0, 0.0, z)));
-    if meshes.is_empty() {
-        return Ok(None);
-    }
-    // The colours come from the scene's material table.
     let mut model = ArchModel::default();
     model.lights.push(fixture);
-    let table = scene_preview(&model, &|_| false);
-    Ok(Some(Preview { meshes, materials: table.materials, textures: table.textures }))
+    let table = scene_preview(&model, &|_| true);
+    if table.meshes.is_empty() {
+        return Ok(None);
+    }
+    let mut preview = Preview { meshes: table.meshes, materials: table.materials, textures: table.textures };
+    // scene_preview returns meshes but not always their material definitions; fill in any that are missing.
+    for mesh in &preview.meshes {
+        if !preview.materials.contains_key(&mesh.material) {
+            preview.materials.insert(mesh.material.clone(), cadcraft_arch3d::MaterialDef::default());
+        }
+    }
+    Ok(Some(preview))
 }
 
 #[cfg(test)]
@@ -105,6 +109,34 @@ mod tests {
             let a = preview(&mut lib, &item).expect("preview").expect("a light fixture has a picture").meshes.len();
             let b = preview(&mut lib, &item).expect("preview").expect("a light fixture has a picture").meshes.len();
             assert_eq!(a, b, "{} should build the same meshes twice", item.id);
+        }
+    }
+
+    /// Every strip fixture in the library has a short preview run, not just the LED strip.
+    #[test]
+    fn every_strip_fixture_preview_is_short() {
+        let mut lib = library();
+        let strips: Vec<ItemRecord> = lib.items().iter().filter(|i| i.kind == ItemKind::LightFixture && i.id.contains("strip")).cloned().collect();
+        assert!(!strips.is_empty(), "the library should have strip fixtures");
+        for item in strips {
+            let p = preview(&mut lib, &item).expect("preview").expect("strip has a picture");
+            let bounds: Vec<_> = p.meshes.iter().map(|m| m.bounds()).collect();
+            let lo = bounds.iter().map(|b| b.min[0]).fold(f64::INFINITY, f64::min);
+            let hi = bounds.iter().map(|b| b.max[0]).fold(f64::NEG_INFINITY, f64::max);
+            assert!(hi - lo <= 0.15, "{} spans {} m", item.id, hi - lo);
+        }
+    }
+
+    /// The strip preview carries the scene's material table, so its housing has a colour.
+    #[test]
+    fn strip_preview_has_materials() {
+        let mut lib = library();
+        let item = lib.item("lightfixture:LED strip").cloned().expect("the library has the LED strip");
+        let p = preview(&mut lib, &item).expect("preview").expect("strip has a picture");
+        assert!(!p.materials.is_empty(), "the strip preview should carry materials");
+        let housing_materials: Vec<&String> = p.meshes.iter().map(|m| &m.material).collect();
+        for mat in housing_materials {
+            assert!(p.materials.contains_key(mat), "preview is missing material {mat}");
         }
     }
 }
