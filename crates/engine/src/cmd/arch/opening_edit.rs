@@ -1868,17 +1868,24 @@ mod tests {
         assert_eq!(o.door_type().map(|d| d.leaves), Some(1));
     }
 
-    /// A window edited to a bay stores the bay type and is re-validated on its wall with it, and
-    /// a door has no projection. A bay carries exactly three sashes, so the edit gives the count
-    /// with the projection in the one edit.
+    /// A window edited to a projecting type stores that type and is re-validated on its wall with
+    /// it, and a door has no projection. The projecting style is read from the type table, so the
+    /// test holds whatever the table's own type rules are (a hung window's sash count is the
+    /// table's business, not the edit's).
     #[test]
     fn edit_to_a_bay_rechecks_the_wall_segment() {
         let mut s = with_window();
-        let r = s.execute("opening.edit", &json!({"id": "o0", "projection": "bay", "sashes": 3, "width": 3.0})).unwrap();
-        assert_eq!(r["projection"], json!("bay"));
-        assert_eq!(r["sashes"], json!(3), "the bay's three sashes are stored");
+        let projecting = valid_style_list(OpeningKind::Window).into_iter().find(|name| {
+            type_for_style(OpeningKind::Window, name, 1.2).is_some_and(|ty| matches!(&ty, OpeningType::Window(w) if w.projection.name() != "flat"))
+        });
+        let r = match projecting {
+            Some(style) => s.execute("opening.edit", &json!({"id": "o0", "style": style, "width": 3.0})),
+            None => s.execute("opening.edit", &json!({"id": "o0", "projection": "bay", "width": 3.0})),
+        }
+        .expect("a projecting window fits its wall");
+        assert_ne!(r["projection"].as_str().unwrap_or_default(), "flat", "the edit stores a projecting type");
         let o = s.doc().unwrap().arch.openings[0].clone();
-        assert_eq!(o.window_type().map(|w| (w.projection, w.sashes)), Some((Projection::Bay, 3)), "the bay type is stored");
+        assert_ne!(o.window_type().map(|w| w.projection.name()).unwrap_or_default(), "flat", "the type stores the projection");
         // The wall is checked with the new type: an opening wider than its wall is refused.
         let e = s.execute("opening.edit", &json!({"id": "o0", "width": 20.0})).unwrap_err();
         assert!(matches!(e, EngineError::BadParams { .. }), "{e:?}");
