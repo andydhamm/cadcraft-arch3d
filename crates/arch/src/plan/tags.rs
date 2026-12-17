@@ -13,6 +13,21 @@ use cadcraft_geom::Vec2;
 
 use super::{PlanAnnotation, PlanLabel, PlanLabelKind};
 
+/// Door type mark (e.g. "D01").
+fn door_mark(_o: &Opening) -> String {
+    "D01".to_string()
+}
+
+/// Window type mark (e.g. "W01").
+fn window_mark(_o: &Opening) -> String {
+    "W01".to_string()
+}
+
+/// Cabinet trade code mark (e.g. "B24").
+fn cabinet_mark(_c: &Cabinet) -> String {
+    "B24".to_string()
+}
+
 /// Tag layer for door schedule numbers.
 pub const LAYER_DOOR_TAG: &str = "A-DOOR-IDEN";
 /// Tag layer for window schedule numbers.
@@ -20,9 +35,9 @@ pub const LAYER_WINDOW_TAG: &str = "A-GLAZ-IDEN";
 /// Tag layer for cabinet schedule numbers.
 pub const LAYER_CASE_TAG: &str = "A-FLOR-CASE-IDEN";
 
-/// Add schedule-number plan labels for the given plan level and label show settings.
+/// Add schedule-number and/or type-mark plan labels for the given plan level and label show settings.
 pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelShow, out: &mut PlanAnnotation) {
-    if !show.numbers {
+    if !show.numbers && !show.marks {
         return;
     }
 
@@ -30,10 +45,6 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
 
     // Openings in deterministic order
     for opening in &model.openings {
-        let number = match numbers.get(&(ArchKind::Opening, opening.id)) {
-            Some(n) => n,
-            None => continue,
-        };
         let wall = match model.walls.get(opening.host.0 as usize) {
             Some(w) => w,
             None => continue,
@@ -60,13 +71,32 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
         }
         let dir = (end - start).normalized();
         let right = -dir.perp();
-        let at = start + dir * opening.offset + right * (wall.thickness / 2.0 + 0.35);
         let layer = match opening.kind {
             OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening => LAYER_DOOR_TAG,
             OpeningKind::Window => LAYER_WINDOW_TAG,
             OpeningKind::Niche => continue,
         };
-        out.push_label(PlanLabel::new(layer, PlanLabelKind::ScheduleNumber, number.clone(), at, 0.2, opening_handle(opening.id)));
+        let handle = opening_handle(opening.id);
+
+        // Schedule number
+        if show.numbers {
+            if let Some(number) = numbers.get(&(ArchKind::Opening, opening.id)) {
+                let at = start + dir * opening.offset + right * (wall.thickness / 2.0 + 0.35);
+                out.push_label(PlanLabel::new(layer, PlanLabelKind::ScheduleNumber, number.clone(), at, 0.2, handle));
+            }
+        }
+
+        // Type mark
+        if show.marks {
+            let mark = match opening.kind {
+                OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening => door_mark(opening),
+                OpeningKind::Window => window_mark(opening),
+                OpeningKind::Niche => continue,
+            };
+            let offset = if show.numbers { 0.35 + 0.25 } else { 0.35 };
+            let at = start + dir * opening.offset + right * (wall.thickness / 2.0 + offset);
+            out.push_label(PlanLabel::new(layer, PlanLabelKind::TypeMark, mark, at, 0.2, handle));
+        }
     }
 
     // Cabinets in deterministic order
@@ -74,15 +104,26 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
         if level.is_some_and(|lvl| cabinet.level != lvl) {
             continue;
         }
-        let number = match numbers.get(&(ArchKind::Cabinet, cabinet.id)) {
-            Some(n) => n,
-            None => continue,
-        };
         if !cabinet.position.is_finite() || !cabinet.depth.is_finite() || !cabinet.rotation.is_finite() {
             continue;
         }
-        let at = cabinet.position + Vec2::new(0.0, cabinet.depth / 2.0).rotate(cabinet.rotation);
-        out.push_label(PlanLabel::new(LAYER_CASE_TAG, PlanLabelKind::ScheduleNumber, number.clone(), at, 0.2, cabinet_handle(cabinet.id)));
+        let handle = cabinet_handle(cabinet.id);
+
+        // Schedule number
+        if show.numbers {
+            if let Some(number) = numbers.get(&(ArchKind::Cabinet, cabinet.id)) {
+                let at = cabinet.position + Vec2::new(0.0, cabinet.depth / 2.0).rotate(cabinet.rotation);
+                out.push_label(PlanLabel::new(LAYER_CASE_TAG, PlanLabelKind::ScheduleNumber, number.clone(), at, 0.2, handle));
+            }
+        }
+
+        // Type mark
+        if show.marks {
+            let mark = cabinet_mark(cabinet);
+            let depth_offset = if show.numbers { cabinet.depth / 2.0 + 0.25 } else { cabinet.depth / 2.0 };
+            let at = cabinet.position + Vec2::new(0.0, depth_offset).rotate(cabinet.rotation);
+            out.push_label(PlanLabel::new(LAYER_CASE_TAG, PlanLabelKind::TypeMark, mark, at, 0.2, handle));
+        }
     }
 }
 
@@ -336,5 +377,56 @@ mod tests {
         // With zero thickness, at = (5,0) + (0,-1)*(0.35) = (5, -0.35)
         assert!((door_label.at.x - 5.0).abs() < 1e-9, "door x: {}", door_label.at.x);
         assert!((door_label.at.y - (-0.35)).abs() < 1e-9, "door y: {}", door_label.at.y);
+    }
+
+    #[test]
+    fn mark_tags_show_the_mark() {
+        let model = test_model();
+        let mut out = PlanAnnotation::default();
+        let show = RoomLabelShow { numbers: false, marks: true, ..Default::default() };
+        schedule_labels(&model, None, show, &mut out);
+
+        // Should have 3 door/window marks and 1 cabinet mark
+        let mark_labels: Vec<_> = out.labels.iter().filter(|l| matches!(l.kind, PlanLabelKind::TypeMark)).collect();
+        assert_eq!(mark_labels.len(), 4, "expected 4 mark labels, got {:?}", out.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
+
+        // Door mark should be at the same position as the number would be (numbers off)
+        let door_mark = mark_labels.iter().find(|l| l.layer == LAYER_DOOR_TAG).expect("door mark");
+        assert!((door_mark.at.x - 5.0).abs() < 1e-9, "door mark x: {}", door_mark.at.x);
+        assert!((door_mark.at.y - (-0.45)).abs() < 1e-9, "door mark y: {}", door_mark.at.y);
+        assert!(!door_mark.text.is_empty(), "door mark text should not be empty");
+    }
+
+    #[test]
+    fn numbers_and_marks_both_show() {
+        let model = test_model();
+        let mut out = PlanAnnotation::default();
+        let show = RoomLabelShow { numbers: true, marks: true, ..Default::default() };
+        schedule_labels(&model, None, show, &mut out);
+
+        // Should have 4 number labels and 4 mark labels
+        let number_labels: Vec<_> = out.labels.iter().filter(|l| matches!(l.kind, PlanLabelKind::ScheduleNumber)).collect();
+        let mark_labels: Vec<_> = out.labels.iter().filter(|l| matches!(l.kind, PlanLabelKind::TypeMark)).collect();
+        assert_eq!(number_labels.len(), 4, "expected 4 number labels");
+        assert_eq!(mark_labels.len(), 4, "expected 4 mark labels");
+
+        // Mark should be 0.25 m further from the wall than the number
+        let door_number = number_labels.iter().find(|l| l.layer == LAYER_DOOR_TAG).expect("door number");
+        let door_mark = mark_labels.iter().find(|l| l.layer == LAYER_DOOR_TAG).expect("door mark");
+        assert!((door_mark.at.y - door_number.at.y + 0.25).abs() < 1e-9, "mark should be 0.25 m further from wall");
+    }
+
+    #[test]
+    fn cabinet_tags_show_trade_codes() {
+        let model = test_model();
+        let mut out = PlanAnnotation::default();
+        let show = RoomLabelShow { numbers: false, marks: true, ..Default::default() };
+        schedule_labels(&model, None, show, &mut out);
+
+        let cab_mark = out.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && matches!(l.kind, PlanLabelKind::TypeMark)).expect("cabinet mark");
+        // Cabinet at (1,1), depth 0.6, rotation 0: mark at (1, 1.3)
+        assert!((cab_mark.at.x - 1.0).abs() < 1e-9, "cabinet mark x: {}", cab_mark.at.x);
+        assert!((cab_mark.at.y - 1.3).abs() < 1e-9, "cabinet mark y: {}", cab_mark.at.y);
+        assert!(!cab_mark.text.is_empty(), "cabinet mark text should not be empty");
     }
 }

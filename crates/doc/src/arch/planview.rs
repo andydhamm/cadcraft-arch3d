@@ -49,11 +49,14 @@ pub struct RoomLabelShow {
     /// Schedule-number labels (phase 21); off by default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub numbers: bool,
+    /// Type-mark labels (phase 31); off by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub marks: bool,
 }
 
 impl Default for RoomLabelShow {
     fn default() -> Self {
-        Self { name: true, area: false, dimensions: false, ceiling: false, numbers: false }
+        Self { name: true, area: false, dimensions: false, ceiling: false, numbers: false, marks: false }
     }
 }
 
@@ -192,7 +195,7 @@ pub fn template_plan_views() -> Vec<PlanView> {
             kind: PlanKind::Floor,
             layers: LayerState { name: "Working".into(), layers: Vec::new(), rules: vec![rule("*", Some(true), Some(0))], ..LayerState::default() },
             annotation: AnnotationSet { layer: "A-ANNO-NOTE".into(), text_style: String::new(), dim_style: String::new() },
-            labels: RoomLabelShow { name: true, area: true, dimensions: false, ceiling: false, numbers: true },
+            labels: RoomLabelShow { name: true, area: true, dimensions: false, ceiling: false, numbers: true, marks: false },
             reference: None,
             zoom: None,
         },
@@ -213,7 +216,7 @@ pub fn template_plan_views() -> Vec<PlanView> {
                 ..LayerState::default()
             },
             annotation: AnnotationSet { layer: "A-ANNO-NOTE".into(), text_style: String::new(), dim_style: String::new() },
-            labels: RoomLabelShow { name: true, area: true, dimensions: true, ceiling: false, numbers: true },
+            labels: RoomLabelShow { name: true, area: true, dimensions: true, ceiling: false, numbers: true, marks: false },
             reference: None,
             zoom: None,
         },
@@ -228,7 +231,7 @@ pub fn template_plan_views() -> Vec<PlanView> {
                 ..LayerState::default()
             },
             annotation: AnnotationSet { layer: "E-ANNO-NOTE".into(), text_style: String::new(), dim_style: String::new() },
-            labels: RoomLabelShow { name: true, area: false, dimensions: false, ceiling: false, numbers: false },
+            labels: RoomLabelShow { name: true, area: false, dimensions: false, ceiling: false, numbers: false, marks: false },
             reference: None,
             zoom: None,
         },
@@ -254,7 +257,7 @@ pub fn template_plan_views() -> Vec<PlanView> {
                 ..LayerState::default()
             },
             annotation: AnnotationSet { layer: "A-CLNG-ANNO".into(), text_style: String::new(), dim_style: String::new() },
-            labels: RoomLabelShow { name: true, area: false, dimensions: false, ceiling: true, numbers: false },
+            labels: RoomLabelShow { name: true, area: false, dimensions: false, ceiling: true, numbers: false, marks: false },
             reference: None,
             zoom: None,
         },
@@ -276,7 +279,7 @@ pub fn template_plan_views() -> Vec<PlanView> {
                 ..LayerState::default()
             },
             annotation: AnnotationSet { layer: "A-ROOF-ANNO".into(), text_style: String::new(), dim_style: String::new() },
-            labels: RoomLabelShow { name: false, area: false, dimensions: false, ceiling: false, numbers: false },
+            labels: RoomLabelShow { name: false, area: false, dimensions: false, ceiling: false, numbers: false, marks: false },
             reference: None,
             zoom: None,
         },
@@ -298,7 +301,7 @@ pub fn template_plan_views() -> Vec<PlanView> {
                 ..LayerState::default()
             },
             annotation: AnnotationSet { layer: "A-ANNO-NOTE".into(), text_style: String::new(), dim_style: String::new() },
-            labels: RoomLabelShow { name: true, area: false, dimensions: true, ceiling: false, numbers: true },
+            labels: RoomLabelShow { name: true, area: false, dimensions: true, ceiling: false, numbers: true, marks: false },
             reference: None,
             zoom: None,
         },
@@ -323,7 +326,7 @@ pub fn template_plan_views() -> Vec<PlanView> {
                 ..LayerState::default()
             },
             annotation: AnnotationSet { layer: "C-ANNO-NOTE".into(), text_style: String::new(), dim_style: String::new() },
-            labels: RoomLabelShow { name: false, area: false, dimensions: false, ceiling: false, numbers: false },
+            labels: RoomLabelShow { name: false, area: false, dimensions: false, ceiling: false, numbers: false, marks: false },
             reference: None,
             zoom: None,
         },
