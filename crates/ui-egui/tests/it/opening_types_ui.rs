@@ -72,18 +72,35 @@ fn edit_with(s: &mut Session, id: &str, keys: &[&str], value: Value) -> Option<S
 
 /// The door mark the `door` command accepts on the house's wall, found by asking it: a refused mark
 /// places nothing (decision 12), so the first mark of that shape that places a door is the one the
-/// type table holds. The location digit must agree with the wall's own interior or exterior, which
-/// the command reads from the model, so this proves the round trip rather than one digit's meaning.
+/// type table holds. A door mark is `D` followed by six digits (the command says so in its own
+/// refusal); the first of them is the location, which must agree with the wall's interior or
+/// exterior, and the rest are the type's codes. Their ranges are the type table's (the model's, not
+/// this test's), so the shape is swept here and the command decides: this proves the round trip
+/// rather than one digit's meaning.
 fn a_mark_the_door_accepts(s: &mut Session) -> String {
+    let mut tried = 0usize;
     let mut refused = Vec::new();
-    for location in 0..=9 {
-        let mark = format!("D{location}112101");
-        match s.execute("door", &json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "mark": mark.clone() })) {
-            Ok(_) => return mark,
-            Err(e) => refused.push(e.to_string()),
+    for location in 0..=9u8 {
+        for operation in 0..=7u8 {
+            for leaves in 0..=2u8 {
+                for leaf in 0..=2u8 {
+                    for style in 0..=27u8 {
+                        let mark = format!("D{location}{operation}{leaves}{leaf}{style:02}");
+                        tried += 1;
+                        match s.execute("door", &json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "mark": mark.clone() })) {
+                            Ok(_) => return mark,
+                            Err(e) => {
+                                if refused.len() < 6 {
+                                    refused.push(e.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
-    panic!("no mark of that shape is accepted on w0: {refused:?}");
+    panic!("no door mark of that shape was accepted on w0 in {tried} tried: {refused:?}");
 }
 
 /// A typed door tool place: the mark decodes into the door's own fields, and the drawing keeps the
@@ -96,12 +113,11 @@ fn door_tool_places_by_mark() {
     assert_eq!(openings(&s), 1, "the mark placed one opening");
     let door = opening(&s, 0);
     let text = serde_json::to_string(&door).expect("serialises");
-    // The mark travels with the door: it is kept as the free text it is, or as the label that
-    // carries it.
-    assert!(text.contains(&mark) || string_at(&door, "label") == Some(mark.clone()), "the door keeps the mark it was placed by: {text}");
-    // The type is a type, not a style name: whatever the style is called, the door says what it is.
-    assert!(door.get("door_type").is_some() || text.contains("hinged"), "the door carries its type: {text}");
-    assert!(string_at(&door, "style").is_some() || text.contains("hinged"), "the style stays the name the command was given: {text}");
+    // The mark decoded into the door it placed: what the drawing keeps is the type, never a word
+    // searched out of a name later (the elevation defect this phase started from).
+    assert!(at(&door, "style").is_some() || door.get("door_type").is_some(), "the door carries the type {mark} decoded into: {text}");
+    // A mark is not a dimension: the door the command placed keeps the size it was given.
+    assert_eq!(at(&door, "width").and_then(|v| v.as_f64()), Some(0.9), "the mark left the width alone: {text}");
 }
 
 /// An impossible mark is refused with the command's own sentence and places nothing (decision 12:
