@@ -9,6 +9,7 @@ use cadcraft_doc::arch::{DoorOperation, Grille, LeafKind, MAX_GRILLE_LITES, Open
 use cadcraft_doc::{ArchId, ArchModel, Wall};
 use cadcraft_geom::{Vec2, Vec3};
 
+use crate::garage::{LeafFrame, garage_leaf_meshes};
 use crate::mesh::Mesh;
 use crate::solid::{Frame, clip_convex, clip_left, push_profile};
 use crate::wall_span;
@@ -601,10 +602,35 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
         );
     }
 
-    // Fixed glazed doors: a standard glazed leaf frame with no swing and no leaf
-    // solid over the glass.
-    for p in leaf_parts(o, wall_t, frame_z0, frame_z1) {
-        push_box(&format!("{}-leaf", kind_prefix), center + dir * p.u0 + normal * p.off, center + dir * p.u1 + normal * p.off, p.z0, p.z1, p.depth);
+    // Garage doors use phase 31 sectional panels; other openings keep the generic leaf solids.
+    let mut extra_leaf_meshes: Vec<Mesh> = Vec::new();
+    if matches!(o.kind, OpeningKind::GarageDoor) {
+        if let Some(dt) = o.door_type() {
+            let leaf_depth = 0.045;
+            let leaf_off = band_offset(o.recess - wall_t / 2.0 + leaf_depth / 2.0, leaf_depth, wall_t);
+            let frame = LeafFrame::new(
+                Vec3::new(center.x + normal.x * leaf_off, center.y + normal.y * leaf_off, frame_z0),
+                dir,
+                normal,
+                w,
+                frame_z1 - frame_z0,
+                leaf_depth,
+            );
+            extra_leaf_meshes.extend(garage_leaf_meshes(&frame, dt.leaf, o.id).into_iter().map(|(_, mesh)| mesh));
+        }
+    } else {
+        // Fixed glazed doors: a standard glazed leaf frame with no swing and no leaf
+        // solid over the glass.
+        for p in leaf_parts(o, wall_t, frame_z0, frame_z1) {
+            push_box(
+                &format!("{}-leaf", kind_prefix),
+                center + dir * p.u0 + normal * p.off,
+                center + dir * p.u1 + normal * p.off,
+                p.z0,
+                p.z1,
+                p.depth,
+            );
+        }
     }
 
     // Exterior sill (for windows) or sill on selected side(s).
@@ -655,6 +681,11 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
         let rb = part_rank(&b.material);
         ra.cmp(&rb).then_with(|| a.material.cmp(&b.material))
     });
+    let leaf_rank = part_rank("garage-leaf");
+    if !extra_leaf_meshes.is_empty() {
+        let insert_at = ordered.iter().position(|m| part_rank(&m.material) > leaf_rank).unwrap_or(ordered.len());
+        ordered.splice(insert_at..insert_at, extra_leaf_meshes);
+    }
     // Door hardware comes last, one closed mesh per box: every box has the same material, and the
     // boxes overlap, so merging them would break the probe's crossing parity.
     ordered.extend(crate::door_hardware::hardware_meshes(wall, o, base));
