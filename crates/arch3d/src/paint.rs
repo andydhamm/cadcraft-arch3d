@@ -793,4 +793,30 @@ mod tests {
         assert_eq!(a, b);
         assert!(!a.is_empty());
     }
+
+    /// A device plate is its own part name, as `default_colour` and the unpainted def read it.
+    #[test]
+    fn a_plate_surface_names_its_part() {
+        assert_eq!(part_name(&Surface::Electrical(ArchId(0))), "electrical");
+        assert_eq!(part_name(&Surface::Electrical(ArchId(u32::MAX))), "electrical");
+        assert_eq!(part_name(&Surface::Cabinet { cabinet: ArchId(0), part: CabinetPart::Pull }), "pull");
+        assert_eq!(part_name(&Surface::Cabinet { cabinet: ArchId(0), part: CabinetPart::Counter }), "counter");
+    }
+
+    /// Without a scene an unpainted plate shows the neutral colour of its own part, never the
+    /// wall's, and carries no texture.
+    #[test]
+    fn an_unpainted_device_plate_has_its_own_neutral_colour_without_a_scene() {
+        let mut model = ArchModel::default();
+        model.electrical.push(cadcraft_doc::arch::ElectricalDevice { id: ArchId(0), ..Default::default() });
+        let def = unpainted_def(&model, None, &Surface::Electrical(ArchId(0)));
+        assert_eq!(def.base_color, default_colour("electrical"));
+        assert_eq!(def.base_color, [0.7, 0.7, 0.7, 1.0]);
+        assert_ne!(def.base_color, default_colour("wall"));
+        assert!(def.texture.is_none());
+        assert!(def.tint.is_none());
+        // A device the model does not hold falls back the same way.
+        let missing = unpainted_def(&model, None, &Surface::Electrical(ArchId(9)));
+        assert_eq!(missing.base_color, default_colour("electrical"));
+    }
 }
