@@ -5,7 +5,7 @@
 //! the leaf, so the hardware sits on the leaf surface.
 
 use cadcraft_doc::arch::hardware::{DoorFunction, DoorHandle};
-use cadcraft_doc::arch::{DoorHardware as Hardware, Hinge as HingeSide, OpeningKind};
+use cadcraft_doc::arch::{DoorHardware as Hardware, DoorOperation, Hinge as HingeSide, OpeningKind};
 use cadcraft_doc::{Opening, Wall};
 use cadcraft_geom::{Vec2, Vec3};
 
@@ -42,9 +42,10 @@ pub struct DoorHardwareLayout {
     pub boxes: Vec<HardwareBox>,
 }
 
-/// Check that an opening is a hinged door (the only kind that takes hardware).
+/// Check that an opening is a hinged door, single or a pair (the only kind that takes hardware).
 pub fn fits(o: &Opening) -> Result<(), String> {
-    if o.kind == OpeningKind::Door && o.style == "hinged" { Ok(()) } else { Err("door hardware fits hinged doors".to_string()) }
+    let hinged = o.door_type().is_some_and(|d| matches!(d.operation, DoorOperation::Swing | DoorOperation::DualSwing));
+    if o.kind == OpeningKind::Door && hinged { Ok(()) } else { Err("door hardware fits hinged doors".to_string()) }
 }
 
 /// Thickness of a hinged door leaf (matches `arch3d::openings`).
@@ -631,6 +632,20 @@ mod tests {
         let mut o = opening("left");
         o.style = "sliding".to_string();
         assert_eq!(fits(&o), Err("door hardware fits hinged doors".to_string()));
+    }
+
+    #[test]
+    fn a_hinged_pair_takes_hardware() {
+        let mut o = opening("left");
+        o.style = "hinged double".to_string();
+        o.hardware = Some(hw());
+        assert_eq!(o.door_type().map(|d| d.leaves), Some(2));
+        assert_eq!(fits(&o), Ok(()));
+        assert!(layout(&wall(), &o, 0.0).is_some());
+        // The operation decides, not the text: a label that says "hinged" on a sliding door fits nothing.
+        let mut sliding = opening("left");
+        sliding.door_type = Some(cadcraft_doc::arch::DoorType { operation: DoorOperation::Sliding, ..Default::default() });
+        assert!(fits(&sliding).is_err());
     }
 
     #[test]

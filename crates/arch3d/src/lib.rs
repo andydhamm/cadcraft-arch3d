@@ -39,6 +39,7 @@ pub mod lens;
 pub mod light;
 pub mod material_ext;
 pub mod mesh;
+pub mod opening_parts;
 pub mod openings;
 pub mod pick;
 pub mod planar;

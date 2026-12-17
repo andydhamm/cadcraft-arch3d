@@ -128,7 +128,7 @@ impl ObjectKind {
     fn from_part(part: &str) -> ObjectKind {
         match part {
             "floor" | "ceiling" | "deck" | "slab" | "ledger" | "joist" | "rim" | "beam" => ObjectKind::Room,
-            "glass" | "frame" | "casing" | "leaf" | "sill" | "header" | "grille" => ObjectKind::Opening,
+            "glass" | "frame" | "casing" | "leaf" | "sill" | "header" | "grille" | "sash" | "mullion" | "seat" | "headboard" => ObjectKind::Opening,
             "roof" => ObjectKind::Roof,
             "stair" | "tread" | "riser" | "stringer" | "skirt" => ObjectKind::Stair,
             "railing" | "post" => ObjectKind::Railing,
@@ -186,6 +186,9 @@ pub fn object_kind_of(mesh: &Mesh) -> ObjectKind {
         ObjectKind::Countertop
     } else if m == "backsplash" {
         ObjectKind::Backsplash
+    } else if m == "window-roof" || m.starts_with("window-roof-") {
+        // A bay window's roof carries the part `roof` but its opening's id.
+        ObjectKind::Opening
     } else {
         ObjectKind::from_part(part_of(mesh))
     }
@@ -1419,6 +1422,20 @@ mod tests {
         ] {
             assert_eq!(owner(material), kind, "{material}");
         }
+    }
+
+    #[test]
+    fn new_opening_parts_belong_to_their_opening() {
+        let kind = |material: &str| object_kind_of(&Mesh::new(material, ArchId(1)));
+        for material in
+            ["window-sash", "door-sash", "garage-sash", "window-mullion", "window-seat", "window-headboard", "window-roof", "window-roof-shingles"]
+        {
+            assert_eq!(kind(material), ObjectKind::Opening, "{material}");
+        }
+        assert_eq!(kind("roof"), ObjectKind::Roof);
+        assert_eq!(kind("roof-shingles"), ObjectKind::Roof);
+        let key = object_key(&Mesh::new("window-roof-shingles", ArchId(3)));
+        assert_eq!(key, ObjectKey::new(ObjectKind::Opening, ArchId(3)));
     }
 
     #[test]

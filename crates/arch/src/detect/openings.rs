@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+use cadcraft_doc::arch::opening_type::{default_type, type_for_style};
 use cadcraft_doc::arch::{Hinge, OpeningKind, Swing};
 use cadcraft_doc::{ArchModel, Handle, Wall};
 use cadcraft_geom::Vec2;
@@ -486,7 +487,8 @@ fn validate(walls: &[WallRun], c: &mut OpeningCand) {
         CandKind::Window => (OpeningKind::Window, WINDOW_SIZE),
         CandKind::Cased => (OpeningKind::CasedOpening, CASED_SIZE),
     };
-    if validate_placement(&model, id, c.offset, c.width, sill, height, kind, &c.style, None).is_err() {
+    let ty = type_for_style(kind, &c.style, c.width).unwrap_or_else(|| default_type(kind));
+    if validate_placement(&model, id, c.offset, c.width, sill, height, kind, &ty, None).is_err() {
         c.confidence = c.confidence.min(REFUSED_CAP);
         add_rule(&mut c.evidence, "placement-refused");
     }

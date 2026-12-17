@@ -354,6 +354,127 @@ impl WindowType {
     }
 }
 
+/// The mark of a door type: `D`, location (0 exterior, 1 interior), operation, leaves,
+/// leaf kind and the style number as two digits, e.g. `D112101`.
+pub fn door_mark(t: &DoorType, exterior: bool) -> String {
+    format!("D{}{}{}{}{:02}", if exterior { 0 } else { 1 }, t.operation.digit(), t.leaves.min(9), t.leaf.digit(), t.style_no.min(99))
+}
+
+/// The mark of a window type: `W`, operation, projection, sashes and the style number
+/// as two digits, e.g. `W20201`.
+pub fn window_mark(t: &WindowType) -> String {
+    format!("W{}{}{}{:02}", t.operation.digit(), t.projection.digit(), t.sashes.min(9), t.style_no.min(99))
+}
+
+/// A door or window type read back from its mark.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ParsedMark {
+    /// A door mark.
+    Door {
+        /// True when digit 1 says exterior.
+        exterior: bool,
+        /// The decoded type; `leaves_set` is true.
+        ty: DoorType,
+    },
+    /// A window mark.
+    Window {
+        /// The decoded type.
+        ty: WindowType,
+    },
+}
+
+/// Why a mark cannot be read: a wrong letter or length (digit 0) or an impossible digit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MarkError {
+    /// The mark text that was refused.
+    pub mark: String,
+    /// The offending digit, counted from 1 after the letter; 0 for the letter or length.
+    pub digit: u8,
+    /// The field the digit codes, or `length` / `letter`.
+    pub field: &'static str,
+    /// A readable explanation.
+    pub reason: String,
+}
+
+impl std::fmt::Display for MarkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.digit == 0 {
+            write!(f, "mark `{}` {}", self.mark, self.reason)
+        } else {
+            write!(f, "mark `{}`: digit {} ({}) {}", self.mark, self.digit, self.field, self.reason)
+        }
+    }
+}
+
+impl std::error::Error for MarkError {}
+
+/// Read a door or window mark back into its type. Never panics.
+pub fn parse_mark(s: &str) -> Result<ParsedMark, MarkError> {
+    let err = |digit: u8, field: &'static str, reason: String| MarkError { mark: s.to_string(), digit, field, reason };
+    let door = match s.chars().next() {
+        Some('D') => true,
+        Some('W') => false,
+        _ => return Err(err(0, "letter", "must start with D (7 characters) or W (6 characters)".into())),
+    };
+    let need = if door { 7 } else { 6 };
+    let n = s.chars().count();
+    if n != need {
+        return Err(err(0, "length", format!("has {n} characters; a door mark has 7 (D and 6 digits), a window mark 6 (W and 5 digits)")));
+    }
+    let names: &[&'static str] =
+        if door { &["location", "operation", "leaves", "leaf", "style", "style"] } else { &["operation", "projection", "sashes", "style", "style"] };
+    let field_of = |i: usize| names.get(i).copied().unwrap_or("style");
+    let mut d = [0u8; 6];
+    for (i, c) in s.chars().skip(1).enumerate() {
+        let Some(v) = c.to_digit(10) else {
+            return Err(err(i as u8 + 1, field_of(i), format!("is `{c}`, not a digit")));
+        };
+        if let Some(slot) = d.get_mut(i) {
+            *slot = v as u8;
+        }
+    }
+    let at = |i: usize| d.get(i).copied().unwrap_or(0);
+    let bad_code = |i: usize, what: &str, max: u8| err(i as u8 + 1, field_of(i), format!("is {}; there is no {what} {} (0 to {max})", at(i), at(i)));
+    // A failed check names its field; the digit is where that field sits in the mark.
+    let checked = |e: TypeError| {
+        let idx = match (door, e.field) {
+            (true, "operation") => 1,
+            (true, "leaves") => 2,
+            (true, "leaf") => 3,
+            (true, _) => 4,
+            (false, "operation") => 0,
+            (false, "projection") => 1,
+            (false, "sashes") => 2,
+            (false, _) => 3,
+        };
+        err(idx as u8 + 1, field_of(idx), format!("is {}; {}", at(idx), e.reason))
+    };
+    if door {
+        let exterior = match at(0) {
+            0 => true,
+            1 => false,
+            v => return Err(err(1, "location", format!("is {v}; 0 is exterior and 1 is interior"))),
+        };
+        let Some(operation) = DoorOperation::from_digit(at(1)) else { return Err(bad_code(1, "door operation", 8)) };
+        let Some(leaf) = LeafKind::from_digit(at(3)) else { return Err(bad_code(3, "leaf kind", 6)) };
+        let ty = DoorType { operation, leaves: at(2), leaf, style_no: at(4) * 10 + at(5), leaves_set: true };
+        ty.check().map_err(checked)?;
+        Ok(ParsedMark::Door { exterior, ty })
+    } else {
+        let Some(operation) = WindowOperation::from_digit(at(0)) else { return Err(bad_code(0, "window operation", 8)) };
+        let Some(projection) = Projection::from_digit(at(1)) else { return Err(bad_code(1, "projection", 3)) };
+        let ty = WindowType { operation, projection, sashes: at(2), style_no: at(3) * 10 + at(4), ..WindowType::default() };
+        ty.check().map_err(checked)?;
+        Ok(ParsedMark::Window { ty })
+    }
+}
+
+/// The message for a door whose mark says exterior or interior but whose wall is the other.
+pub fn location_error(mark: &str, wall: &str, wall_is_exterior: bool) -> String {
+    let (said, is) = if wall_is_exterior { ("1 (interior)", "exterior") } else { ("0 (exterior)", "interior") };
+    format!("mark `{mark}`: digit 1 (location) is {said} but wall {wall} is {is}")
+}
+
 /// The type an opening carries, if any.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum OpeningType {
@@ -752,5 +873,93 @@ mod tests {
         assert_eq!(WindowOperation::default().digit(), 7);
         // The name is the serde name.
         assert_eq!(serde_json::to_string(&DoorOperation::DualSwing).ok().as_deref(), Some("\"dual-swing\""));
+    }
+
+    fn dt(operation: DoorOperation, leaves: u8, leaf: LeafKind, style_no: u8) -> DoorType {
+        DoorType { operation, leaves, leaf, style_no, leaves_set: true }
+    }
+
+    #[test]
+    fn door_mark_of_an_interior_double_slab_door() {
+        assert_eq!(door_mark(&dt(DoorOperation::Swing, 2, LeafKind::Slab, 1), false), "D112101");
+        assert_eq!(door_mark(&dt(DoorOperation::Overhead, 1, LeafKind::Sectional, 1), true), "D061501");
+        assert_eq!(door_mark(&dt(DoorOperation::None, 0, LeafKind::None, 1), false), "D100001");
+    }
+
+    #[test]
+    fn window_marks_follow_the_digits() {
+        let w = |operation, projection, sashes| WindowType { operation, projection, sashes, ..WindowType::default() };
+        assert_eq!(window_mark(&w(WindowOperation::DoubleHung, Projection::Flat, 2)), "W20201");
+        assert_eq!(window_mark(&w(WindowOperation::Fixed, Projection::Bay, 3)), "W71301");
+        assert_eq!(window_mark(&w(WindowOperation::Fixed, Projection::Bow, 5)), "W73501");
+    }
+
+    #[test]
+    fn every_valid_mark_reads_back_to_its_type() {
+        let mut doors = 0;
+        let mut windows = 0;
+        for exterior in [true, false] {
+            for op in DoorOperation::ALL {
+                for leaves in 0..=9u8 {
+                    for leaf in LeafKind::ALL {
+                        for style in [1u8, 7, 42, 99] {
+                            let t = dt(op, leaves, leaf, style);
+                            if t.check().is_ok() {
+                                doors += 1;
+                                let m = door_mark(&t, exterior);
+                                assert_eq!(parse_mark(&m), Ok(ParsedMark::Door { exterior, ty: t }), "{m}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for op in WindowOperation::ALL {
+            for projection in Projection::ALL {
+                for sashes in 1..=9u8 {
+                    for style in [1u8, 33, 99] {
+                        let t = WindowType { operation: op, projection, sashes, style_no: style, ..WindowType::default() };
+                        if t.check().is_ok() {
+                            windows += 1;
+                            let m = window_mark(&t);
+                            assert_eq!(parse_mark(&m), Ok(ParsedMark::Window { ty: t }), "{m}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(doors > 20 && windows > 20);
+    }
+
+    #[test]
+    fn impossible_marks_name_their_digit() {
+        let e = parse_mark("D115101").err();
+        assert_eq!(e.as_ref().map(|e| (e.digit, e.field)), Some((3, "leaves")));
+        assert!(e.map(|e| e.to_string()).unwrap_or_default().starts_with("mark `D115101`: digit 3 (leaves) is 5"));
+        assert_eq!(parse_mark("D212101").err().map(|e| e.digit), Some(1));
+        assert_eq!(parse_mark("D192101").err().map(|e| e.digit), Some(2));
+        assert_eq!(parse_mark("D112100").err().map(|e| (e.digit, e.field)), Some((5, "style")));
+        assert_eq!(parse_mark("D11a101").err().map(|e| e.digit), Some(3));
+        assert_eq!(parse_mark("W00201").err().map(|e| (e.digit, e.field)), Some((1, "operation")));
+        assert_eq!(parse_mark("W20301").err().map(|e| e.digit), Some(3));
+        assert_eq!(parse_mark("W71201").err().map(|e| (e.digit, e.field)), Some((2, "projection")));
+        assert_eq!(parse_mark("W20200").err().map(|e| (e.digit, e.field)), Some((4, "style")));
+        let len = parse_mark("D11210").err();
+        assert_eq!(
+            len.map(|e| e.to_string()).as_deref(),
+            Some("mark `D11210` has 6 characters; a door mark has 7 (D and 6 digits), a window mark 6 (W and 5 digits)")
+        );
+        let letter = parse_mark("X112101").err();
+        assert_eq!(letter.map(|e| e.to_string()).as_deref(), Some("mark `X112101` must start with D (7 characters) or W (6 characters)"));
+        assert_eq!(location_error("D012101", "w4", false), "mark `D012101`: digit 1 (location) is 0 (exterior) but wall w4 is interior");
+    }
+
+    #[test]
+    fn hostile_mark_text_never_panics() {
+        let long = "D".repeat(1000);
+        for s in ["", "D", "W", "é", "Dééééééé", "D11210é", "W２０２０１", "\0\0\0", "D-12101", long.as_str(), "🦀🦀🦀🦀🦀🦀🦀"]
+        {
+            assert!(parse_mark(s).is_err(), "{s:?}");
+        }
     }
 }

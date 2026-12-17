@@ -5,7 +5,7 @@
 //! 3D probe can find the hardware at those points and the scene can render the metal finish.
 
 use cadcraft_arch::door_hardware::layout as hardware_layout;
-use cadcraft_doc::arch::{DoorHardware, OpeningKind};
+use cadcraft_doc::arch::{DoorHardware, DoorOperation, OpeningKind};
 use cadcraft_doc::{Opening, Wall};
 use cadcraft_geom::{Vec2, Vec3};
 
@@ -20,7 +20,8 @@ use crate::Mesh;
 /// or the finish colour is unknown.
 pub fn hardware_meshes(wall: &Wall, o: &Opening, floor_z: f64) -> Vec<Mesh> {
     let Some(hw) = o.hardware.as_ref() else { return Vec::new() };
-    if o.kind != OpeningKind::Door || o.style != "hinged" {
+    let swings = o.door_type().is_some_and(|d| matches!(d.operation, DoorOperation::Swing | DoorOperation::DualSwing));
+    if o.kind != OpeningKind::Door || !swings {
         return Vec::new();
     }
     let Some(layout) = hardware_layout(wall, o, floor_z) else { return Vec::new() };
@@ -226,6 +227,25 @@ mod tests {
         o.kind = cadcraft_doc::arch::OpeningKind::Window;
         o.hardware = Some(hardware());
         assert!(hardware_meshes(&w, &o, 0.0).is_empty());
+    }
+
+    /// A pair of hinged leaves (a wide `hinged` door) carries its hardware in the full 3D build.
+    #[test]
+    fn a_hinged_pair_has_hardware_in_3d() {
+        let mut w = wall();
+        w.id = cadcraft_doc::ArchId(1);
+        let mut o = opening();
+        o.width = 1.5;
+        assert_eq!(o.door_type().map(|d| d.leaves), Some(2));
+        o.hardware = Some(privacy_lever());
+        let layout = hw_layout(&w, &o, 0.0).expect("a hinged pair takes hardware");
+        let built = full_door(&w, &o);
+        let n = built.iter().filter(|m| m.material.starts_with("opening-hardware:")).count();
+        assert_eq!(n, layout.boxes.len());
+        assert!(n > 0);
+        let scene = crate::Scene3d { meshes: built, ..Default::default() };
+        let part = crate::probe::probe(&scene, layout.handle_at.expect("a lever has a handle")).map(|h| h.part);
+        assert_eq!(part.as_deref(), Some("hardware"));
     }
 
     #[test]

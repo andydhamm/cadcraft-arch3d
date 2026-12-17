@@ -671,4 +671,30 @@ mod tests {
         let p = json!({ "camera": front(), "size": 100, "pixel": [50, 50] });
         assert!(s.execute("pick3d", &p).is_err(), "non-array size should fail");
     }
+
+    /// Hostile `size` and `pixel` values are refused: a zero or oversized edge, a fractional or
+    /// non-numeric entry, a pixel outside the viewport and a non-finite component.
+    #[test]
+    fn pick3d_refuses_hostile_size_and_pixel() {
+        let mut s = session();
+        for sz in [json!([8193, 10]), json!([10, 0]), json!([null, 10]), json!([[10], 10]), json!([10.5, 10]), json!([10])] {
+            assert!(s.execute("pick3d", &json!({ "camera": front(), "size": sz, "pixel": [1, 1] })).is_err(), "accepted size {sz}");
+        }
+        for px in [json!([1e12, 1.0]), json!([-0.5, 1.0]), json!([50, "y"]), json!([null, 1.0]), json!([50])] {
+            assert!(s.execute("pick3d", &params(front(), px.clone())).is_err(), "accepted pixel {px}");
+        }
+        assert!(s.execute("pick3d", &params(front(), json!([50, 50]))).is_ok());
+    }
+
+    /// Two identical picks answer the same object, the same part and the same handle.
+    #[test]
+    fn pick3d_is_deterministic() {
+        let mut s = session();
+        let a = s.execute("pick3d", &params(front(), json!([50, 50]))).unwrap_or(Value::Null);
+        let b = s.execute("pick3d", &params(front(), json!([50, 50]))).unwrap_or(Value::Null);
+        assert_eq!(a["hit"]["id"], "o0", "{a}");
+        assert_eq!(a, b, "the same request answers the same object");
+        assert_eq!(a["hit"]["handle"], b["hit"]["handle"]);
+        assert_eq!(a["filter"], b["filter"]);
+    }
 }

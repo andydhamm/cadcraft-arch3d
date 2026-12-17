@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use cadcraft_arch::detect::{CandKind, DetectOptions, Detection, Evidence, detect, units_named, units_scale};
+use cadcraft_doc::arch::opening_type::{default_type, type_for_style};
 use cadcraft_doc::arch::{MAX_OPENINGS, MAX_ROOMS, MAX_WALLS, Opening, OpeningKind, Room, Wall, opening_label, room_label, wall_label};
 use cadcraft_geom::{Vec2, point_in_polygon};
 use serde_json::{Value, json};
@@ -415,7 +416,9 @@ fn run_archdetect(s: &mut Session, p: &Value) -> Result<Value> {
         if let Some(sw) = o.swing {
             op.swing = sw;
         }
-        match cadcraft_arch::opening::validate_placement(&d.arch, host, o.offset, o.width, sill, oh, kind, &op.style, None) {
+        let ty = type_for_style(kind, &op.style, op.width).unwrap_or_else(|| default_type(kind));
+        op.set_type(ty);
+        match cadcraft_arch::opening::validate_placement(&d.arch, host, o.offset, o.width, sill, oh, kind, &ty, None) {
             Ok(offset) => {
                 op.offset = offset;
                 let id = d.arch.push_opening(op);
@@ -768,6 +771,31 @@ mod tests {
         let high = s2.execute("archdetect", &json!({"accept": "all", "minConfidence": 0.99})).expect("accept high");
         let high_count = high["walls"].as_u64().expect("walls count") as usize;
         assert!(high_count <= all_count, "high confidence should accept fewer or equal");
+    }
+
+    #[test]
+    fn archdetect_openings_carry_types() {
+        use cadcraft_doc::arch::DoorOperation;
+        let mut s = metres();
+        // A 0.2 m thick outline whose lower wall has a one metre gap.
+        for (a, b) in [(0.0, 6.0), (0.2, 5.8)] {
+            for (p, q) in [([0.0, a], [2.0, a]), ([3.0, a], [6.0, a]), ([b, 0.0], [b, 6.0]), ([6.0, b], [0.0, b]), ([a, 6.0], [a, 0.0])] {
+                s.execute("line", &json!({"points": [p, q]})).expect("line");
+            }
+        }
+        let r = s.execute("archdetect", &json!({"accept": "all", "minConfidence": 0.0})).expect("accept");
+        assert!(r["openings"].as_u64().unwrap_or(0) >= 1, "{r}");
+        let d = s.doc().expect("doc");
+        assert!(!d.arch.openings.is_empty());
+        for o in &d.arch.openings {
+            match o.kind {
+                OpeningKind::Window => assert!(o.window_type.is_some(), "{o:?}"),
+                _ => assert!(o.door_type.is_some(), "{o:?}"),
+            }
+            if o.kind == OpeningKind::CasedOpening {
+                assert_eq!(o.door_type.map(|t| t.operation), Some(DoorOperation::None));
+            }
+        }
     }
 
     #[test]
