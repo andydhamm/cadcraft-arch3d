@@ -3,7 +3,7 @@
 //! Takes an opening and its glass rectangle and produces the sash frame members,
 //! glass panes and grille bars as a list of boxes to build.
 
-use cadcraft_doc::arch::{Opening, WindowOperation};
+use cadcraft_doc::arch::{Opening, OpeningType, WindowOperation, WindowType};
 
 use crate::openings::{GlassRect, grille_bars};
 
@@ -49,8 +49,61 @@ const SASH_DEPTH: f64 = 0.04;
 const MULLION_W: f64 = 0.06;
 /// Track spacing (metres).
 const TRACK: f64 = 0.045;
+/// Glass width (metres) above which a window's panels are split by a mullion.
+const PANEL_SPLIT: f64 = 1.0;
 /// Glass thickness (metres).
 const GLASS_T: f64 = 0.006;
+
+/// One panel of a unit's glass, side by side or stacked, with the depth gap between its track and
+/// today's glass plane.
+#[derive(Clone, Copy, Debug)]
+struct Panel {
+    rect: GlassRect,
+    off: f64,
+}
+
+/// The glass rectangles of `glass` for `op`: two stacked (hung) or two side by side (slider), one
+/// per panel for a casement family, and the whole rectangle for a fixed or picture window.
+fn panels(o: &Opening, glass: &GlassRect) -> Vec<Panel> {
+    let at = |rect: GlassRect, off: f64| Panel { rect, off };
+    match o.opening_type() {
+        OpeningType::Window(w) => match w.operation {
+            WindowOperation::SingleHung | WindowOperation::DoubleHung => {
+                let mid = (glass.z0 + glass.z1) / 2.0;
+                // The lower sash stays on today's glass plane, the upper one rides the outer track.
+                vec![
+                    at(GlassRect::new(glass.u0, glass.u1, glass.z0, mid), glass_off),
+                    at(GlassRect::new(glass.u0, glass.u1, mid, glass.z1), glass_off - TRACK),
+                ]
+            }
+            WindowOperation::Slider => {
+                let mid = (glass.u0 + glass.u1) / 2.0;
+                // The sash nearer the host wall's start keeps today's plane, the other the inner track.
+                vec![
+                    at(GlassRect::new(glass.u0, mid, glass.z0, glass.z1), glass_off),
+                    at(GlassRect::new(mid, glass.u1, glass.z0, glass.z1), glass_off + TRACK),
+                ]
+            }
+            WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper => panel_panels(o, glass, glass_off),
+            _ => vec![at(glass, glass_off)],
+        },
+        _ => vec![at(glass, glass_off)],
+    }
+}
+
+/// The panel rectangles of a window that opens: side by side with a mullion between them when the
+/// glass is wide enough for two, otherwise a single panel.
+fn panel_panels(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
+    let at = |rect: GlassRect| Panel { rect, off: glass_off };
+    if glass.u1 - glass.u0 > PANEL_SPLIT {
+        let mid = (glass.u0 + glass.u1) / 2.0;
+        return vec![
+            at(GlassRect::new(glass.u0, mid - MULLION_W / 2.0, glass.z0, glass.z1)),
+            at(GlassRect::new(mid + MULLION_W / 2.0, glass.u1, glass.z0, glass.z1)),
+        ];
+    }
+    vec![at(glass)]
+}
 
 /// Build the sash members, panes and grille bars for a window.
 ///
@@ -89,77 +142,35 @@ pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (V
         });
         return (boxes, vec![pane]);
     }
-    let op = o.window_type().map(|w| w.operation).unwrap_or(WindowOperation::Fixed);
     let mut boxes = Vec::new();
     let mut panes = Vec::new();
-
-    match op {
-        WindowOperation::SingleHung | WindowOperation::DoubleHung => {
-            build_hung(o, glass, prefix, glass_off, &mut boxes, &mut panes);
-        }
-        WindowOperation::Slider => {
-            build_slider(o, glass, prefix, glass_off, &mut boxes, &mut panes);
-        }
-        WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper => {
-            build_panel(o, glass, prefix, glass_off, &mut boxes, &mut panes);
-        }
-        _ => {
-            build_fixed(o, glass, prefix, glass_off, &mut boxes, &mut panes);
-        }
+    for p in panels(o, glass) {
+        build_sash(o, p.rect, prefix, p.off, &mut boxes, &mut panes);
+    }
+    // A mullion between the panels of a window that opens, full frame depth.
+    if matches!(
+        o.opening_type(),
+        OpeningType::Window(WindowType { operation: WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper, .. })
+    ) && glass.u1 - glass.u0 > PANEL_SPLIT
+    {
+        boxes.push(mullion(glass, glass_off, o.frame_depth, prefix));
     }
 
     (boxes, panes)
 }
 
-/// Hung window: sashes stacked in columns of 2.
-fn build_hung(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64, boxes: &mut Vec<SashBox>, panes: &mut Vec<SashPane>) {
-    let mid = (glass.z0 + glass.z1) / 2.0;
-    let lower = GlassRect::new(glass.u0, glass.u1, glass.z0, mid);
-    let upper = GlassRect::new(glass.u0, glass.u1, mid, glass.z1);
-
-    // Lower sash on today's glass plane.
-    build_sash(o, &lower, prefix, glass_off, boxes, panes);
-
-    // Upper sash on outer track.
-    build_sash(o, &upper, prefix, glass_off - TRACK, boxes, panes);
-}
-
-/// Slider: sashes side by side.
-fn build_slider(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64, boxes: &mut Vec<SashBox>, panes: &mut Vec<SashPane>) {
+/// The mullion between two panels: `MULLION_W` wide, spanning the panel height, `depth` through the
+/// wall on today's glass plane.
+fn mullion(glass: &GlassRect, glass_off: f64, depth: f64, prefix: &str) -> SashBox {
     let mid = (glass.u0 + glass.u1) / 2.0;
-    let left = GlassRect::new(glass.u0, mid, glass.z0, glass.z1);
-    let right = GlassRect::new(mid, glass.u1, glass.z0, glass.z1);
-
-    // Left sash (nearer wall start) on today's glass plane.
-    build_sash(o, &left, prefix, glass_off, boxes, panes);
-
-    // Right sash on inner track.
-    build_sash(o, &right, prefix, glass_off + TRACK, boxes, panes);
-}
-
-/// Panel window: one sash per panel side by side, mullions between.
-fn build_panel(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64, boxes: &mut Vec<SashBox>, panes: &mut Vec<SashPane>) {
-    if glass.u1 - glass.u0 > 1.0 {
-        // Two panels with a mullion.
-        let mid = (glass.u0 + glass.u1) / 2.0;
-        let left = GlassRect::new(glass.u0, mid - MULLION_W / 2.0, glass.z0, glass.z1);
-        let right = GlassRect::new(mid + MULLION_W / 2.0, glass.u1, glass.z0, glass.z1);
-
-        build_sash(o, &left, prefix, glass_off, boxes, panes);
-        build_sash(o, &right, prefix, glass_off, boxes, panes);
-
-        // Mullion.
-        boxes.push(SashBox {
-            material: format!("{}-mullion", prefix),
-            u0: mid - MULLION_W / 2.0,
-            u1: mid + MULLION_W / 2.0,
-            z0: glass.z0,
-            z1: glass.z1,
-            off: glass_off,
-            depth: o.frame_depth,
-        });
-    } else {
-        build_sash(o, glass, prefix, glass_off, boxes, panes);
+    SashBox {
+        material: format!("{}-mullion", prefix),
+        u0: mid - MULLION_W / 2.0,
+        u1: mid + MULLION_W / 2.0,
+        z0: glass.z0,
+        z1: glass.z1,
+        off: glass_off,
+        depth,
     }
 }
 
@@ -345,10 +356,10 @@ mod tests {
         assert!((left.centre[1] - off).abs() < 1e-9, "left sash left today's plane: {}", left.centre[1]);
         assert!((right.centre[1] - (off + TRACK)).abs() < 1e-9, "right sash is not one track in: {}", right.centre[1]);
 
-        // Meeting stile: each sash's stile towards the centre line, `MEMBER` wide, both at it.
-        let half = o.width / 2.0;
-        assert!((left.centre[0] - o.offset + left.width / 2.0 + MEMBER - half).abs() < 1e-9, "left meeting stile");
-        assert!((right.centre[0] - o.offset - right.width / 2.0 - MEMBER + half).abs() < 1e-9, "right meeting stile");
+        // Meeting stile: each sash's stile towards the centre line, `MEMBER` wide, both at it. The
+        // glass rectangle is centred on the opening's centre line, so both stiles meet there.
+        assert!((left.centre[0] - o.offset + left.width / 2.0 + MEMBER).abs() < 1e-9, "left meeting stile");
+        assert!((right.centre[0] - o.offset - right.width / 2.0 - MEMBER).abs() < 1e-9, "right meeting stile");
 
         assert_eq!(probe_pane(&scene, &left).as_deref(), Some("glass"), "left sash pane");
         assert_eq!(probe_pane(&scene, &right).as_deref(), Some("glass"), "right sash pane");
