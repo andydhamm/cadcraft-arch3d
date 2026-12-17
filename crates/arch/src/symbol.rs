@@ -6,8 +6,23 @@
 //! generated symbols follow the one-source-of-truth rule.
 
 use super::{ArchId, ArchModel};
-use cadcraft_doc::arch::{Hinge, Opening, OpeningKind, Swing};
+use cadcraft_doc::arch::{DoorOperation, Hinge, Opening, OpeningKind, OpeningType, Swing, WindowOperation};
 use cadcraft_geom::Vec2;
+
+/// A circular arc about `centre` in the (`dir`, `perp`) frame: `segs` segments of radius `r`
+/// from angle `start` through `sweep`. `None` when a point is not finite.
+fn arc(centre: Vec2, dir: Vec2, perp: Vec2, r: f64, start: f64, sweep: f64, segs: usize) -> Option<Vec<Vec2>> {
+    let mut pts = Vec::with_capacity(segs + 1);
+    for i in 0..=segs {
+        let ang = start + (i as f64 / segs as f64) * sweep;
+        let p = centre + dir * (r * ang.cos()) + perp * (r * ang.sin());
+        if !p.is_finite() {
+            return None;
+        }
+        pts.push(p);
+    }
+    Some(pts)
+}
 
 /// A world-space 2D plan symbol.
 ///
@@ -67,10 +82,17 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
 
     match o.kind {
         OpeningKind::Door => {
-            let style_lower = o.style.to_ascii_lowercase();
-            let is_fixed = style_lower.contains("fixed");
-            let is_sliding = style_lower.contains("slid") || style_lower.contains("bifold") || style_lower.contains("pocket");
-            if crate::opening::is_shower(o) {
+            let (op, leaves) = match o.opening_type() {
+                OpeningType::Door(d) => (d.operation, d.leaves.clamp(1, 4) as usize),
+                _ => (DoorOperation::Swing, 1),
+            };
+            let lw = width / leaves as f64;
+            let jambs = |polys: &mut Vec<Vec<Vec2>>| -> Option<()> {
+                polys.push(vec![wp(rough_start, -half)?, wp(rough_start, half)?]);
+                polys.push(vec![wp(rough_end, -half)?, wp(rough_end, half)?]);
+                Some(())
+            };
+            if op == DoorOperation::Shower {
                 // Frameless glass door that swings both ways: the leaf line and one
                 // quarter-circle arc on each side of the wall.
                 let (hinge_t, closed_t, start_ang) = match o.hinge {
@@ -93,7 +115,14 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
                     }
                     polys.push(arc);
                 }
-            } else if is_fixed {
+            } else if op == DoorOperation::None {
+                jambs(&mut polys)?;
+            } else if op == DoorOperation::Overhead {
+                for i in 0..4usize {
+                    let off = (2.0 * i as f64 / 3.0 - 1.0) * half;
+                    polys.push(vec![wp(rough_start, off)?, wp(rough_end, off)?]);
+                }
+            } else if op == DoorOperation::Fixed {
                 if let (Some(a), Some(b)) = (wp(rough_start, -half), wp(rough_start, half)) {
                     polys.push(vec![a, b]);
                 } else {
@@ -119,71 +148,68 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
                 } else {
                     return None;
                 }
-            } else if is_sliding {
-                if let (Some(a), Some(b)) = (wp(rough_start, -half), wp(rough_start, half)) {
-                    polys.push(vec![a, b]);
-                } else {
-                    return None;
+            } else if op == DoorOperation::Sliding {
+                jambs(&mut polys)?;
+                // Leaves overlap and alternate between two tracks.
+                let track = (half * 0.15).max(1e-4);
+                let ll = if leaves == 1 { width } else { (lw * 1.2).min(width) };
+                for i in 0..leaves {
+                    let start = if leaves == 1 { finished_start } else { finished_start + i as f64 * (width - ll) / (leaves as f64 - 1.0) };
+                    let off = if i % 2 == 0 { -track } else { track };
+                    polys.push(vec![wp(start, off)?, wp(start + ll, off)?]);
                 }
-                if let (Some(a), Some(b)) = (wp(rough_end, -half), wp(rough_end, half)) {
-                    polys.push(vec![a, b]);
-                } else {
-                    return None;
+            } else if op == DoorOperation::Pocket {
+                jambs(&mut polys)?;
+                // Leaves run into the wall beside the opening: one each side for a pair.
+                let track = (half * 0.15).max(1e-4);
+                for i in 0..leaves {
+                    let into_end = if leaves == 1 { o.hinge == Hinge::Left } else { i % 2 == 1 };
+                    let (a, b) = if into_end { (rough_end, rough_end + lw) } else { (rough_start - lw, rough_start) };
+                    let off = if i % 2 == 0 { -track } else { track };
+                    polys.push(vec![wp(a, off)?, wp(b, off)?]);
                 }
-                let leaf_offset = (half * 0.15).max(1e-4);
-                if let (Some(a), Some(b)) = (wp(finished_start, -leaf_offset), wp(finished_end, -leaf_offset)) {
-                    polys.push(vec![a, b]);
-                } else {
-                    return None;
-                }
-                if let (Some(a), Some(b)) = (wp(finished_start, leaf_offset), wp(finished_end, leaf_offset)) {
-                    polys.push(vec![a, b]);
-                } else {
-                    return None;
+            } else if op == DoorOperation::Bifold {
+                jambs(&mut polys)?;
+                // Zig-zag folds: two straight panels per leaf, bulging to the swing side.
+                let panels = leaves * 2;
+                let pw = width / panels as f64;
+                let bulge = half * 0.8 * if o.swing == Swing::In { 1.0 } else { -1.0 };
+                for k in 0..panels {
+                    let (o0, o1) = if k % 2 == 0 { (0.0, bulge) } else { (bulge, 0.0) };
+                    let t0 = finished_start + k as f64 * pw;
+                    polys.push(vec![wp(t0, o0)?, wp(t0 + pw, o1)?]);
                 }
             } else {
-                if let (Some(a), Some(b)) = (wp(rough_start, -half), wp(rough_start, half)) {
-                    polys.push(vec![a, b]);
-                } else {
-                    return None;
-                }
-                if let (Some(a), Some(b)) = (wp(rough_end, -half), wp(rough_end, half)) {
-                    polys.push(vec![a, b]);
-                } else {
-                    return None;
-                }
-
-                let hinge_t = match o.hinge {
-                    Hinge::Left => finished_start,
-                    Hinge::Right => finished_end,
-                };
-                let closed_t = match o.hinge {
-                    Hinge::Left => finished_end,
-                    Hinge::Right => finished_start,
-                };
-                let hinge_pt = wp(hinge_t, 0.0)?;
-                let leaf_tip = wp(closed_t, 0.0)?;
-                polys.push(vec![hinge_pt, leaf_tip]);
-
-                let (start_ang, sweep) = match (o.hinge, o.swing) {
-                    (Hinge::Left, Swing::In) => (0.0, PI / 2.0),
-                    (Hinge::Left, Swing::Out) => (0.0, -PI / 2.0),
-                    (Hinge::Right, Swing::In) => (PI, -PI / 2.0),
-                    (Hinge::Right, Swing::Out) => (PI, PI / 2.0),
-                };
-                let mut arc: Vec<Vec2> = Vec::with_capacity(17);
-                for i in 0..=16usize {
-                    let t = i as f64 / 16.0;
-                    let ang = start_ang + t * sweep;
-                    let px = hinge_pt.x + dir.x * (width * ang.cos()) + perp.x * (width * ang.sin());
-                    let py = hinge_pt.y + dir.y * (width * ang.cos()) + perp.y * (width * ang.sin());
-                    let p = Vec2::new(px, py);
-                    if !p.is_finite() {
-                        return None;
+                // Swing and dual-swing: one arc per leaf, or per leaf and side for a dual-swing.
+                jambs(&mut polys)?;
+                let dual = op == DoorOperation::DualSwing;
+                let segs = if leaves * if dual { 2 } else { 1 } <= 4 { 16usize } else { 8 };
+                for i in 0..leaves {
+                    // Outer leaves hang from the jambs; the middle leaf of an odd count follows the hinge.
+                    let left = if i < leaves / 2 {
+                        true
+                    } else if leaves % 2 == 1 && i == leaves / 2 {
+                        o.hinge == Hinge::Left
+                    } else if leaves == 1 {
+                        o.hinge == Hinge::Left
+                    } else {
+                        false
+                    };
+                    let s0 = finished_start + i as f64 * lw;
+                    let (hinge_t, tip_t, start_ang, hs) = if left { (s0, s0 + lw, 0.0, 1.0) } else { (s0 + lw, s0, PI, -1.0) };
+                    let hinge_pt = wp(hinge_t, 0.0)?;
+                    polys.push(vec![hinge_pt, wp(tip_t, 0.0)?]);
+                    let sides: &[f64] = if dual {
+                        &[1.0, -1.0]
+                    } else if o.swing == Swing::In {
+                        &[1.0]
+                    } else {
+                        &[-1.0]
+                    };
+                    for s in sides {
+                        polys.push(arc(hinge_pt, dir, perp, lw, start_ang, hs * s * PI / 2.0, segs)?);
                     }
-                    arc.push(p);
                 }
-                polys.push(arc);
             }
         }
         OpeningKind::Window => {
@@ -207,25 +233,36 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
             } else {
                 return None;
             }
-            let style_lower = o.style.to_ascii_lowercase();
-            let is_slider = style_lower.contains("slider") || style_lower.contains("casement");
-            if is_slider {
-                let mid = finished_start + width / 2.0;
-                if let (Some(a), Some(b)) = (wp(finished_start, 0.0), wp(mid, 0.0)) {
-                    polys.push(vec![a, b]);
-                } else {
-                    return None;
+            let (op, sashes) = match o.opening_type() {
+                OpeningType::Window(w) => (w.operation, w.sashes.clamp(1, 9) as usize),
+                _ => (WindowOperation::Fixed, 1),
+            };
+            let sw = width / sashes as f64;
+            if op == WindowOperation::Slider {
+                // Every window's glass line sits on the wall centre line (phase 8 finds a window
+                // by it), so a slider's overlapping sashes are collinear segments split at their
+                // meeting points instead of two offset tracks.
+                let sl = if sashes == 1 { width } else { (sw * 1.2).min(width) };
+                let mut spans: Vec<(f64, f64)> = Vec::with_capacity(sashes);
+                for i in 0..sashes {
+                    let start = if sashes == 1 { finished_start } else { finished_start + i as f64 * (width - sl) / (sashes as f64 - 1.0) };
+                    spans.push((start, start + sl));
                 }
-                if let (Some(a), Some(b)) = (wp(mid, 0.0), wp(finished_end, 0.0)) {
-                    polys.push(vec![a, b]);
-                } else {
-                    return None;
+                spans.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                for (s, e) in &spans {
+                    polys.push(vec![wp(*s, 0.0)?, wp(*e, 0.0)?]);
                 }
             } else {
-                if let (Some(a), Some(b)) = (wp(finished_start, 0.0), wp(finished_end, 0.0)) {
-                    polys.push(vec![a, b]);
-                } else {
-                    return None;
+                // One centre glass line per sash; hinged sashes also get a mullion tick between them.
+                for i in 0..sashes {
+                    let t0 = finished_start + i as f64 * sw;
+                    polys.push(vec![wp(t0, 0.0)?, wp(t0 + sw, 0.0)?]);
+                }
+                if matches!(op, WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper) {
+                    for i in 1..sashes {
+                        let t = finished_start + i as f64 * sw;
+                        polys.push(vec![wp(t, -half * 0.5)?, wp(t, half * 0.5)?]);
+                    }
                 }
             }
         }
@@ -345,6 +382,111 @@ mod tests {
         }
     }
 
+    fn arcs(s: &Symbol) -> Vec<&Vec<Vec2>> {
+        s.polylines.iter().filter(|p| p.len() >= 8).collect()
+    }
+
+    fn typed_door(m: &mut ArchModel, h: ArchId, width: f64, op: DoorOperation, leaves: u8) -> usize {
+        let idx = opening_on(m, h, 3.0, width, OpeningKind::Door, "hinged");
+        m.openings[idx].door_type = Some(cadcraft_doc::arch::DoorType { operation: op, leaves, leaves_set: true, ..Default::default() });
+        idx
+    }
+
+    #[test]
+    fn a_dual_swing_door_has_an_arc_on_each_side() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = typed_door(&mut m, h, 0.9, DoorOperation::DualSwing, 1);
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        let a = arcs(&s);
+        assert_eq!(a.len(), 2, "{:?}", s.polylines);
+        let ys: Vec<f64> = a.iter().map(|p| p[p.len() - 1].y).collect();
+        assert!(ys[0] * ys[1] < 0.0, "arcs on the same side: {ys:?}");
+    }
+
+    #[test]
+    fn a_hinged_pair_has_two_arcs() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = typed_door(&mut m, h, 1.8, DoorOperation::Swing, 2);
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        let a = arcs(&s);
+        assert_eq!(a.len(), 2, "{:?}", s.polylines);
+        // The two arcs meet in the middle of the opening.
+        let mid = 3.0;
+        assert!((a[0][0].x - mid).abs() < 1e-9 && (a[1][0].x - mid).abs() < 1e-9, "closed tips meet in the middle");
+        assert!(a[0][a[0].len() - 1].x < mid && a[1][a[1].len() - 1].x > mid, "hinges at the two jambs");
+    }
+
+    #[test]
+    fn a_casement_is_not_drawn_as_a_slider() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let c = opening_on(&mut m, h, 3.0, 1.0, OpeningKind::Window, "casement");
+        let sl = opening_on(&mut m, h, 6.0, 1.0, OpeningKind::Window, "slider");
+        let sc = opening_symbol(&m, &m.openings[c]).unwrap();
+        let ss = opening_symbol(&m, &m.openings[sl]).unwrap();
+        assert_eq!(sc.polylines.len(), 5, "{:?}", sc.polylines);
+        assert_eq!(ss.polylines.len(), 6, "{:?}", ss.polylines);
+        // Both read as glass lines on the wall centre line; the casement adds its mullion tick.
+        assert!(sc.polylines.iter().skip(4).all(|p| p.iter().all(|q| q.y.abs() < 1e-9)));
+        assert!(ss.polylines.iter().skip(4).all(|p| p.iter().all(|q| q.y.abs() < 1e-9)));
+    }
+
+    /// Every window's glass lines lie on the wall centre line, whatever the operation: the phase-8
+    /// detector finds a window by a glass line between the two rough-opening jambs.
+    #[test]
+    fn every_window_glass_line_is_on_the_wall_centre_line() {
+        for (style, width) in [("slider", 1.0), ("casement", 1.0), ("awning", 1.2), ("hopper", 0.8), ("picture", 1.0), ("fixed", 1.5)] {
+            let mut m = ArchModel::default();
+            let h = test_wall(&mut m, Vec2::new(1.0, 2.0), Vec2::new(11.0, 2.0), 0.2);
+            let idx = opening_on(&mut m, h, 3.0, width, OpeningKind::Window, style);
+            let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+            assert_finite(&s);
+            let glass: Vec<&Vec<Vec2>> = s.polylines.iter().skip(4).filter(|p| p.len() == 2).collect();
+            assert!(!glass.is_empty(), "{style}: no glass line in {:?}", s.polylines);
+            // The offset in the wall frame: the wall starts at y = 2.0 here, so the test measures
+            // how far each vertex sits from the centre line, never its world y.
+            let base = m.wall(h).unwrap().start;
+            let dir = crate::wall::wall_dir(m.wall(h).unwrap()).unwrap();
+            for p in glass {
+                for q in p {
+                    let dx = q.x - base.x;
+                    let dy = q.y - base.y;
+                    let off = (dx * dir.y - dy * dir.x).abs();
+                    assert!(off < 1e-9, "{style}: glass line {p:?} off the centre line by {off}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_bifold_has_no_arcs() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = typed_door(&mut m, h, 1.5, DoorOperation::Bifold, 2);
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        assert!(arcs(&s).is_empty());
+        assert!(s.polylines.len() > 2 && s.polylines.iter().all(|p| p.len() == 2), "{:?}", s.polylines);
+    }
+
+    #[test]
+    fn a_label_never_changes_the_symbol() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = typed_door(&mut m, h, 0.9, DoorOperation::Swing, 1);
+        let base = opening_symbol(&m, &m.openings[idx]).unwrap().polylines;
+        for label in ["sliding", "fixed bifold pocket", "shower", "Front slider casement"] {
+            m.openings[idx].style = label.to_string();
+            assert_eq!(opening_symbol(&m, &m.openings[idx]).unwrap().polylines, base, "{label}");
+        }
+        let w = opening_on(&mut m, h, 6.0, 1.0, OpeningKind::Window, "x");
+        m.openings[w].window_type = Some(cadcraft_doc::arch::WindowType { operation: WindowOperation::Casement, ..Default::default() });
+        let base = opening_symbol(&m, &m.openings[w]).unwrap().polylines;
+        m.openings[w].style = "slider".to_string();
+        assert_eq!(opening_symbol(&m, &m.openings[w]).unwrap().polylines, base);
+    }
+
     #[test]
     fn hinged_door_symbol_has_a_sampled_swing_arc() {
         let mut m = ArchModel::default();
@@ -408,7 +550,7 @@ mod tests {
     fn sliding_door_symbol_uses_overlapping_leaf_lines() {
         let mut m = ArchModel::default();
         let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
-        let idx = opening_on(&mut m, h, 3.0, 1.0, OpeningKind::Door, "slider");
+        let idx = opening_on(&mut m, h, 3.0, 1.0, OpeningKind::Door, "sliding");
         let o = &m.openings[idx];
         let s = opening_symbol(&m, o).unwrap();
         assert_finite(&s);
@@ -569,7 +711,8 @@ mod tests {
         let o = &m.openings[idx];
         let s = opening_symbol(&m, o).unwrap();
         assert_finite(&s);
-        assert_eq!(s.polylines.len(), 4);
+        // 100 m wide: a pair of leaves, so two jambs, two leaf lines and two arcs.
+        assert_eq!(s.polylines.len(), 6);
     }
 
     #[test]
