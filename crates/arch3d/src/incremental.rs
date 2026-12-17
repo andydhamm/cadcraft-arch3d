@@ -154,6 +154,13 @@ pub struct ObjectKey {
     pub id: ArchId,
 }
 
+impl ObjectKey {
+    /// The key of the object of [`ObjectKind`] `kind` with id `id`.
+    pub const fn new(kind: ObjectKind, id: ArchId) -> Self {
+        ObjectKey { kind, id }
+    }
+}
+
 /// The kind of object `mesh` belongs to: material-aware, so a painted countertop or backsplash is
 /// its own object's, deck structure and room moldings belong to their room, and a molding line to
 /// its line; else the kind of its [`part_of`] class.

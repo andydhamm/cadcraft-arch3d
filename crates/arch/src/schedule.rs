@@ -450,10 +450,13 @@ pub fn default_columns(kind: ScheduleKind) -> &'static [&'static str] {
 }
 
 /// The default columns for a schedule, model-aware: a door schedule gains the `hardware` column
-/// when any door in the model has hardware, so a schedule placed by the Schedule tool shows it.
+/// when a door in the model — an opening the door schedule lists — has hardware, so a schedule
+/// placed by the Schedule tool shows it. Hardware on an opening the door schedule does not list
+/// (a window, a niche) adds nothing, since no door row could read it (decision 153).
 pub fn default_columns_for(model: &ArchModel, kind: ScheduleKind) -> Vec<String> {
     let mut cols: Vec<String> = default_columns(kind).iter().map(|s| s.to_string()).collect();
-    if kind == ScheduleKind::Door && model.openings.iter().any(|o| o.hardware.is_some()) {
+    let has_hardware = kind == ScheduleKind::Door && model.openings.iter().any(|o| opening_prefix(o.kind) == Some('D') && o.hardware.is_some());
+    if has_hardware && !cols.iter().any(|c| c == "hardware") {
         cols.push("hardware".to_string());
     }
     cols
@@ -744,6 +747,121 @@ mod tests {
             default_columns_for(&model, ScheduleKind::Electrical),
             default_columns(ScheduleKind::Electrical).iter().map(|s| s.to_string()).collect::<Vec<_>>()
         );
+    }
+
+    /// `hardware` is appended once, at the end, for a door schedule alone, whatever the hardware's
+    /// function or finish; the other five kinds keep phase 21's lists.
+    #[test]
+    fn default_columns_for_adds_hardware_once_and_leaves_other_kinds_alone() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        for id in 0..2 {
+            opening_with_id(&mut model, id, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        }
+
+        let plain: Vec<String> = default_columns(ScheduleKind::Door).iter().map(|s| s.to_string()).collect();
+        assert_eq!(default_columns_for(&model, ScheduleKind::Door), plain);
+
+        model.openings[1].hardware = Some(DoorHardware { finish: "brass".into(), ..DoorHardware::default() });
+        let expect: Vec<String> = ["number", "count", "width", "height", "style", "hardware"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(default_columns_for(&model, ScheduleKind::Door), expect);
+        // A second door with hardware adds nothing more.
+        model.openings[0].hardware = Some(DoorHardware::default());
+        assert_eq!(default_columns_for(&model, ScheduleKind::Door), expect);
+
+        for kind in [ScheduleKind::Window, ScheduleKind::Cabinet, ScheduleKind::Room, ScheduleKind::Electrical, ScheduleKind::Fixture] {
+            assert_eq!(
+                default_columns_for(&model, kind),
+                default_columns(kind).iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                "{kind:?} gained a column"
+            );
+        }
+    }
+
+    /// Hardware on a window adds no column anywhere: only the door kind reads it.
+    #[test]
+    fn default_columns_for_adds_hardware_for_the_door_kind_alone() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        opening_with_id(&mut model, 0, 1, 0.9, 1.2, 0.9, OpeningKind::Window, "sliding");
+        model.openings[0].hardware = Some(DoorHardware::default());
+
+        for kind in [ScheduleKind::Door, ScheduleKind::Window] {
+            assert_eq!(
+                default_columns_for(&model, kind),
+                default_columns(kind).iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                "{kind:?} read a window's hardware"
+            );
+        }
+    }
+
+    /// `hardware` is appended to the static list, never inserted into it, and never twice.
+    #[test]
+    fn default_columns_for_keeps_the_static_list_in_front_of_hardware() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        for id in 0..2 {
+            opening_with_id(&mut model, id, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        }
+        let plain = default_columns(ScheduleKind::Door);
+        assert_eq!(default_columns_for(&model, ScheduleKind::Door), plain.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+
+        model.openings[0].hardware = Some(DoorHardware::default());
+        model.openings[1].hardware = Some(DoorHardware::default());
+        let got = default_columns_for(&model, ScheduleKind::Door);
+        assert_eq!(got.len(), plain.len() + 1);
+        assert_eq!(&got[..plain.len()], &plain[..]);
+        assert_eq!(got.last().map(String::as_str), Some("hardware"));
+        // A door schedule's list is always one the door schedule allows, with no repeat.
+        assert!(validate_columns(ScheduleKind::Door, &got).is_ok());
+    }
+
+    /// With nothing to show, every kind's model-aware list is its static list, still legal.
+    #[test]
+    fn default_columns_for_without_hardware_is_the_static_list_for_every_kind() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        opening_with_id(&mut model, 0, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+
+        for kind in
+            [ScheduleKind::Door, ScheduleKind::Window, ScheduleKind::Cabinet, ScheduleKind::Room, ScheduleKind::Electrical, ScheduleKind::Fixture]
+        {
+            let cols = default_columns_for(&model, kind);
+            assert_eq!(cols, default_columns(kind).iter().map(|s| s.to_string()).collect::<Vec<_>>(), "{kind:?} changed");
+            assert!(validate_columns(kind, &cols).is_ok(), "{kind:?} defaults are not legal");
+        }
+    }
+
+    /// The column reads the model's hardware, not the rows a door would get: a door no row would
+    /// number, and a door on another level than the schedule's, still add it exactly once.
+    #[test]
+    fn default_columns_for_reads_hardware_not_the_rows_a_door_would_get() {
+        let mut model = ArchModel::default();
+        model.levels =
+            vec![Level { index: 0, name: "Ground".into(), ..Level::default() }, Level { index: 1, name: "First".into(), ..Level::default() }];
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        // Over the 1e6 mm range and not finite: it would never be numbered.
+        let o = opening_with_id(&mut model, 0, 1, 1_000_000.001, f64::NAN, 0.0, OpeningKind::Door, "hinged");
+        assert!(numbers(&model).get(&(ArchKind::Opening, o)).is_none());
+
+        let plain: Vec<String> = default_columns(ScheduleKind::Door).iter().map(|s| s.to_string()).collect();
+        assert_eq!(default_columns_for(&model, ScheduleKind::Door), plain);
+
+        model.openings[0].hardware = Some(DoorHardware { finish: "satin-nickel".into(), ..DoorHardware::default() });
+        let got = default_columns_for(&model, ScheduleKind::Door);
+        assert_eq!(got.len(), plain.len() + 1);
+        assert_eq!(got.last().map(String::as_str), Some("hardware"));
+        // Still a list the door schedule allows, with nothing repeated.
+        assert!(validate_columns(ScheduleKind::Door, &got).is_ok());
+        let mut seen: Vec<&str> = Vec::with_capacity(got.len());
+        for col in &got {
+            assert!(!seen.contains(&col.as_str()), "column `{col}` is repeated");
+            seen.push(col.as_str());
+        }
     }
 
     #[test]
@@ -1336,5 +1454,97 @@ mod tests {
         assert_eq!(rows.iter().map(|r| r.number.as_str()).collect::<Vec<_>>(), ["F01", "F02"]);
         assert_eq!(rows[0].members, vec!["fx2".to_string(), "fx5".to_string()]);
         assert_eq!(rows[1].members, vec!["fx9".to_string()]);
+    }
+
+    /// The hardware column is read from the openings a door schedule lists: a garage door and a
+    /// cased opening count, a niche and a window do not, and the list stays one the kind allows.
+    #[test]
+    fn default_columns_for_counts_the_openings_the_door_schedule_lists() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        let garage = opening_with_id(&mut model, 0, 1, 2.4, 2.1, 0.0, OpeningKind::GarageDoor, "garage");
+        let cased = opening_with_id(&mut model, 1, 1, 0.9, 2.1, 0.0, OpeningKind::CasedOpening, "cased");
+        opening_with_id(&mut model, 2, 1, 0.6, 0.9, 1.0, OpeningKind::Niche, "cased");
+        opening_with_id(&mut model, 3, 1, 0.9, 1.2, 0.9, OpeningKind::Window, "sliding");
+
+        let plain: Vec<String> = default_columns(ScheduleKind::Door).iter().map(|s| s.to_string()).collect();
+        assert_eq!(default_columns_for(&model, ScheduleKind::Door), plain);
+
+        // A niche and a window are not doors: they add nothing to a door schedule.
+        model.openings[2].hardware = Some(DoorHardware::default());
+        model.openings[3].hardware = Some(DoorHardware::default());
+        assert_eq!(default_columns_for(&model, ScheduleKind::Door), plain, "a niche or a window is not a door");
+
+        // A cased opening is one of the doors a door schedule lists, so it does add the column.
+        model.openings[1].hardware = Some(DoorHardware::default());
+        let got = default_columns_for(&model, ScheduleKind::Door);
+        assert_eq!(&got[..plain.len()], &plain[..]);
+        assert_eq!(got.len(), plain.len() + 1);
+        assert_eq!(got.last().map(String::as_str), Some("hardware"));
+        assert!(validate_columns(ScheduleKind::Door, &got).is_ok());
+
+        // A garage door is one too.
+        model.openings[1].hardware = None;
+        assert_eq!(default_columns_for(&model, ScheduleKind::Door), plain);
+        model.openings[0].hardware = Some(DoorHardware { finish: "brass".into(), ..DoorHardware::default() });
+        assert_eq!(default_columns_for(&model, ScheduleKind::Door).last().map(String::as_str), Some("hardware"));
+        assert!(numbers(&model).get(&(ArchKind::Opening, garage)).is_some());
+        assert!(numbers(&model).get(&(ArchKind::Opening, cased)).is_some());
+    }
+
+    /// The column follows the model on every read: it is added while a door carries hardware, gone
+    /// again when the hardware is taken away, and never added twice however the model changes.
+    #[test]
+    fn default_columns_for_follows_the_hardware_on_every_read() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        for id in 0..2 {
+            opening_with_id(&mut model, id, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        }
+        let plain: Vec<String> = default_columns(ScheduleKind::Door).iter().map(|s| s.to_string()).collect();
+        assert_eq!(default_columns_for(&model, ScheduleKind::Door), plain);
+
+        model.openings[0].hardware = Some(DoorHardware { finish: "brass".into(), ..DoorHardware::default() });
+        model.openings[1].hardware = Some(DoorHardware::default());
+        for _ in 0..3 {
+            let got = default_columns_for(&model, ScheduleKind::Door);
+            assert_eq!(got.len(), plain.len() + 1);
+            assert_eq!(got.iter().filter(|c| *c == "hardware").count(), 1, "the column is never repeated");
+        }
+
+        // The hardware is taken away again: phase 21's list comes back unchanged.
+        model.openings[0].hardware = None;
+        model.openings[1].hardware = None;
+        assert_eq!(default_columns_for(&model, ScheduleKind::Door), plain);
+        assert!(validate_columns(ScheduleKind::Door, &default_columns_for(&model, ScheduleKind::Door)).is_ok());
+    }
+
+    /// The model-aware list and the rows agree: the `hardware` column the tool adds is one the door
+    /// schedule allows, and it reads the hardware of the door that has it and nothing for the rest.
+    #[test]
+    fn default_columns_for_and_the_rows_agree_on_what_the_hardware_column_reads() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        opening_with_id(&mut model, 0, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        opening_with_id(&mut model, 1, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        model.openings[0].hardware = Some(DoorHardware { finish: "satin-nickel".into(), ..DoorHardware::default() });
+
+        let cols = default_columns_for(&model, ScheduleKind::Door);
+        assert!(validate_columns(ScheduleKind::Door, &cols).is_ok());
+        let index = cols.iter().position(|c| c == "hardware");
+        assert!(index.is_some(), "the tool's list carries the hardware column");
+        let index = index.unwrap_or_default();
+
+        let schedule = Schedule { kind: ScheduleKind::Door, columns: cols.clone(), ..Schedule::default() };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 2);
+        assert!(got[0].cells[index].contains("satin nickel"), "{}", got[0].cells[index]);
+        assert!(got[1].cells[index].is_empty(), "a door with no hardware reads empty");
+        for row in &got {
+            assert_eq!(row.cells.len(), cols.len());
+        }
     }
 }
