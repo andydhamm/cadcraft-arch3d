@@ -6557,7 +6557,14 @@ mod tests {
                 exterior: true,
                 ..Wall::default()
             });
-            let inside = m.push_wall(Wall { start: Vec2::new(0.0, 4.0), end: Vec2::new(10.0, 4.0), thickness: 0.2, height: 2.7, ..Wall::default() });
+            let inside = m.push_wall(Wall {
+                start: Vec2::new(0.0, 4.0),
+                end: Vec2::new(10.0, 4.0),
+                thickness: 0.2,
+                height: 2.7,
+                exterior: false,
+                ..Wall::default()
+            });
             m.push_opening(Opening::new(outside, 3.0, 0.9, 2.1, OpeningKind::Door));
             m.push_opening(Opening::new(inside, 3.0, 0.9, 2.1, OpeningKind::Door));
         });
