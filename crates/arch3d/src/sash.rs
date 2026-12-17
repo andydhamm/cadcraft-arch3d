@@ -92,8 +92,17 @@ fn panels(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
 }
 
 /// The panel rectangles of a window that opens: side by side with a mullion between them when the
-/// glass is wide enough for two, otherwise a single panel.
+/// glass is wide enough for two, otherwise a single panel. Panels with no usable area are dropped,
+/// so a narrow opening never carries members around an empty pane.
 fn panel_panels(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
+    let at = |rect: GlassRect| Panel { rect, off: glass_off };
+    let usable = |rect: &GlassRect| rect.u1 - rect.u0 > 1e-9 && rect.z1 - rect.z0 > 1e-9;
+    let panels = panels_of(o, glass, glass_off);
+    return panels.into_iter().filter(|p| usable(&p.rect)).collect();
+}
+
+/// The panel rectangles of a window that opens, before the usable-area filter.
+fn panels_of(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
     let at = |rect: GlassRect| Panel { rect, off: glass_off };
     if glass.u1 - glass.u0 > PANEL_SPLIT {
         let mid = (glass.u0 + glass.u1) / 2.0;
@@ -157,7 +166,12 @@ pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (V
 
     let mut boxes = Vec::new();
     let mut panes = Vec::new();
+    // A panel with no usable area carries neither members nor a pane, so a narrow opening never
+    // gains the members of a sash that would have no glass.
     for p in panels(o, glass, glass_off) {
+        if p.rect.u1 - p.rect.u0 <= 1e-9 || p.rect.z1 - p.rect.z0 <= 1e-9 {
+            continue;
+        }
         build_sash(o, &p.rect, prefix, p.off, &mut boxes, &mut panes);
     }
     // A mullion between the panels of a window that opens, full frame depth.
@@ -218,6 +232,13 @@ fn build_fixed(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64, box
 
 /// Build one sash: frame members and glass pane.
 fn build_sash(o: &Opening, sash: &GlassRect, prefix: &str, off: f64, boxes: &mut Vec<SashBox>, panes: &mut Vec<SashPane>) {
+    // Stiles and rails only exist around a pane: when the member width leaves no glass, this panel
+    // contributes nothing at all rather than four overlapping boxes with no pane.
+    let (pane_u0, pane_u1) = (sash.u0 + MEMBER, sash.u1 - MEMBER);
+    let (pane_z0, pane_z1) = (sash.z0 + MEMBER, sash.z1 - MEMBER);
+    if pane_u1 <= pane_u0 || pane_z1 <= pane_z0 {
+        return;
+    }
     let mat = format!("{}-sash", prefix);
 
     // Stiles.
@@ -237,11 +258,6 @@ fn build_sash(o: &Opening, sash: &GlassRect, prefix: &str, off: f64, boxes: &mut
     boxes.push(SashBox { material: mat, u0: sash.u0 + MEMBER, u1: sash.u1 - MEMBER, z0: sash.z0, z1: sash.z0 + MEMBER, off, depth: SASH_DEPTH });
 
     // Glass pane.
-    let pane_u0 = sash.u0 + MEMBER;
-    let pane_u1 = sash.u1 - MEMBER;
-    let pane_z0 = sash.z0 + MEMBER;
-    let pane_z1 = sash.z1 - MEMBER;
-
     if pane_u1 > pane_u0 && pane_z1 > pane_z0 {
         panes.push(SashPane {
             centre_u: (pane_u0 + pane_u1) / 2.0,
