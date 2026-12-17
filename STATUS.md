@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-17 20:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 20:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 26 of 34 segments merged · 3 of 15 acceptance checks**
 
-19,105 workspace tests passing at the last merge · 2114 segments merged in all · 0 of 19 seats working
+19,105 workspace tests passing at the last merge · 2114 segments merged in all · 0 of 19 seats working · PAUSED
 
 ## Phases
 
@@ -41,18 +41,18 @@ Updated 2026-12-17 20:15 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 3 / 15 | 14.3 h so far · expected done Dec 17 23:44–Dec 18 13:25 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 3 / 15 | 14.5 h so far · expected done Dec 17 23:59–Dec 18 13:39 UTC |
 
 ## Phase 31 segments
 
-26 merged, 4 queued, 2 replaced, 2 working, 1 gate, 1 escalate
+26 merged, 4 queued, 2 replaced, 2 gate, 1 escalate, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p31-window-sashes` | Window sashes: frames, meeting rails and stiles, mullions | gate | qwen4-ws1 |
 | `p31-plan-tag-mark` | Plan tags show the mark, the number, or both | escalate |  |
 | `p31-library-types` | The library offers types; items carry their fields and marks | working | tturbo-mac |
-| `p31-ui-types` | Door, window and cabinet tools and Properties offer types and marks | working | qwen4-ws2 |
+| `p31-ui-types` | Door, window and cabinet tools and Properties offer types and marks | gate | qwen4-ws2 |
 
 ## Recent merges
 
@@ -84,13 +84,13 @@ Updated 2026-12-17 20:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2068 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2069 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | down | 189 |
-| mai-flash-b | mai-code-1.1-flash | down | 143 |
-| mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 375 |
-| qwen4-ws2 | qwen4 | agent | 19 |
+| mai-flash | mai-code-1.1-flash | idle | 189 |
+| mai-flash-b | mai-code-1.1-flash | idle | 143 |
+| mai-flash-esc | mai-code-1.1-flash | idle | 221 |
+| qwen4-ws1 | qwen4 | gate | 376 |
+| qwen4-ws2 | qwen4 | gate | 20 |
 | qwen4-ws5 | qwen4 | idle | 117 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1674 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1112 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1113 |
