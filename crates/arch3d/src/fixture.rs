@@ -150,7 +150,10 @@ pub fn strip_mesh_z(model: &ArchModel, f: &LightFixture, zp: f64) -> f64 {
     if !a.is_finite() || !b.is_finite() {
         return zp;
     }
-    let c = Vec2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+    // The room under the fixture's light point: `light_point` reads `f.position` (the path's
+    // midpoint), so a long strip is placed by the same point as its own light, not by its first
+    // segment. A position that is not finite falls back to that segment's midpoint.
+    let c = if f.position.is_finite() { f.position } else { Vec2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0) };
 
     for room in model.rooms.iter().filter(|r| r.level == f.level) {
         if room.polygon.len() < 3 {
@@ -516,6 +519,34 @@ mod tests {
         let meshes = fixture_meshes(&m);
         for x in [1.2, 2.0, 2.8] {
             assert_lens_is_nearest_above((x, 2.0, 1.0), &meshes);
+        }
+    }
+
+    /// A path of collinear points houses every segment: one box and one lens per segment, the boxes
+    /// meeting end to end and spanning the whole path, each 12 mm wide across it.
+    #[test]
+    fn a_collinear_strip_path_houses_every_segment() {
+        let mut m = ArchModel::default();
+        m.levels.push(Level { index: 0, elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        let t = cadcraft_arch::light::find_type("LED strip").unwrap_or_else(|| cadcraft_arch::light::catalogue().remove(0));
+        let mut f = cadcraft_arch::light::fixture_from_type(ArchId(1), &t, Vec2::new(2.0, 2.0));
+        f.path = vec![Vec2::new(1.0, 2.0), Vec2::new(2.0, 2.0), Vec2::new(3.0, 2.0)];
+        f.height = Some(2.4);
+        m.lights.push(f);
+        let meshes = fixture_meshes(&m);
+        let housing: Vec<Mesh> = meshes.iter().filter(|x| x.material == "light-strip").cloned().collect();
+        assert_eq!(housing.len(), 2);
+        assert_eq!(meshes.iter().filter(|x| x.material == "light-lens-lit").count(), 2);
+        let (first, second) = (housing[0].bounds(), housing[1].bounds());
+        assert!((first.min[0] - 1.0).abs() < 1e-5 && (first.max[0] - 2.0).abs() < 1e-5, "{first:?}");
+        assert!((second.min[0] - 2.0).abs() < 1e-5 && (second.max[0] - 3.0).abs() < 1e-5, "{second:?}");
+        // The two boxes meet at their shared point, so the housing spans the whole 2 m path.
+        assert!((first.max[0] - second.min[0]).abs() < 1e-5, "the boxes do not meet");
+        assert!((second.max[0] - first.min[0] - 2.0).abs() < 1e-5);
+        // Every box is the 12 mm wide profile at the light height.
+        for b in [first, second] {
+            assert!((b.max[1] - b.min[1] - 0.012).abs() < 1e-5, "{b:?}");
+            assert!((b.max[2] - 2.4).abs() < 1e-5 && (b.min[2] - 2.394).abs() < 1e-5, "{b:?}");
         }
     }
 
@@ -1253,6 +1284,35 @@ mod tests {
         assert!((zp - 2.379).abs() < 1e-9, "just below: {}", zp);
     }
 
+    /// A long strip crossing a room hangs from that room's ceiling underside: the room is the one
+    /// under the fixture's light point, not under its first segment.
+    #[test]
+    fn strip_mesh_z_reads_the_room_under_the_fixture_not_its_first_segment() {
+        let mut m = ArchModel::default();
+        m.levels.push(Level { index: 0, elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        let ring = [(0.0, 0.0), (6.0, 0.0), (6.0, 6.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        m.rooms.push(Room { id: ArchId(1), polygon: ring, ..Default::default() });
+
+        let t = cadcraft_arch::light::find_type("LED strip").unwrap_or_else(|| cadcraft_arch::light::catalogue().remove(0));
+        // The first segment's midpoint (−1.5, 3) is outside the room, the position (3, 3) is inside.
+        let mut f = cadcraft_arch::light::fixture_from_type(ArchId(1), &t, Vec2::new(3.0, 3.0));
+        f.path = vec![Vec2::new(-6.0, 3.0), Vec2::new(3.0, 3.0), Vec2::new(12.0, 3.0)];
+        f.height = Some(2.4);
+        let zp = strip_mesh_z(&m, &f, 2.4);
+        assert!((zp - 2.38).abs() < 1e-9, "hung from the underside: {zp}");
+        // Outside every room the height stands, and a non-finite position falls back to the first
+        // segment's midpoint instead of hanging nowhere.
+        let out = cadcraft_arch::light::fixture_from_type(ArchId(2), &t, Vec2::new(20.0, 20.0));
+        assert!((strip_mesh_z(&m, &out, 2.4) - 2.4).abs() < 1e-9);
+        let mut hostile = f.clone();
+        hostile.position = Vec2::new(f64::NAN, f64::NAN);
+        assert!(
+            (strip_mesh_z(&m, &hostile, 2.4) - 2.4).abs() < 1e-9,
+            "the fallback midpoint (-1.5, 3) is outside every room, so the strip stands: {}",
+            strip_mesh_z(&m, &hostile, 2.4)
+        );
+    }
+
     #[test]
     fn a_ray_from_below_sees_the_strip_lens() {
         use crate::pick::Bvh;
@@ -1283,5 +1343,19 @@ mod tests {
         // Verify it's the lens mesh
         let mesh = scene.meshes.iter().find(|m| m.object == hit.object && m.material == "light-lens-lit");
         assert!(mesh.is_some(), "hit mesh is not light-lens-lit");
+    }
+
+    /// A strip whose path reaches past f32's range builds no housing at all: every box coordinate
+    /// leaves the float range, so each prism is refused and the fixture draws nothing rather than a
+    /// mesh with a non-finite vertex.
+    #[test]
+    fn a_strip_path_past_the_float_range_builds_no_housing() {
+        let mut m = ArchModel::default();
+        let t = cadcraft_arch::light::find_type("LED strip").unwrap_or_else(|| cadcraft_arch::light::catalogue().remove(0));
+        let mut f = cadcraft_arch::light::fixture_from_type(ArchId(1), &t, Vec2::new(1.0e39, 1.0e39));
+        f.path = vec![Vec2::new(1.0e39, 1.0e39), Vec2::new(2.0e39, 1.0e39)];
+        f.height = Some(2.4);
+        m.lights.push(f);
+        assert!(fixture_meshes(&m).is_empty(), "no finite box, so no housing");
     }
 }

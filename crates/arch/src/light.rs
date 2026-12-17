@@ -690,6 +690,115 @@ mod tests {
         assert_eq!(strip_samples(&model, &line)[0].1, Vec3::new(0.0, -1.0, 0.0));
     }
 
+    /// An out-facing strip emits to the right of its segment: heading +y emits +x, heading −y emits
+    /// −x, and every sample point and normal of both stays finite.
+    #[test]
+    fn out_facing_normals_follow_a_vertical_segment() {
+        let model = ArchModel::default();
+        for (dy, want) in [(2.0, 1.0), (-2.0, -1.0)] {
+            let line = strip(&[(0.0, 0.0), (0.0, dy)], StripFacing::Out);
+            let samples = strip_samples(&model, &line);
+            assert!(!samples.is_empty(), "dy {dy}");
+            for (p, n, _) in &samples {
+                assert!(p.is_finite() && n.is_finite(), "{p:?} {n:?}");
+                assert!((n.x - want).abs() < 1e-12 && n.y.abs() < 1e-12 && n.z.abs() < 1e-12, "{n:?}");
+                assert!(p.x.abs() < 1e-12, "{p:?}");
+            }
+        }
+    }
+
+    /// A multi-segment path samples each segment separately, and the lumens add up to lumens per
+    /// metre × the whole length whatever the piece counts are.
+    #[test]
+    fn strip_samples_split_every_segment_and_keep_the_lumens() {
+        let model = ArchModel::default();
+        let f = strip(&[(0.0, 0.0), (1.0, 0.0), (3.0, 0.0)], StripFacing::Down);
+        let samples = strip_samples(&model, &f);
+        // 1 m is ceil(1 / 0.15) = 7 pieces and 2 m is 14.
+        assert_eq!(samples.len(), 21);
+        assert!((strip_length(&f) - 3.0).abs() < 1e-12);
+        let total: f64 = samples.iter().map(|s| s.2).sum();
+        assert!((total - 500.0 * strip_length(&f)).abs() < 1e-9, "{total}");
+        for (p, n, _) in &samples {
+            assert!(p.is_finite() && (*n - Vec3::new(0.0, 0.0, -1.0)).len() < 1e-12, "{p:?} {n:?}");
+        }
+    }
+
+    /// A path of coincident or single points carries no length and samples nothing, never a NaN;
+    /// a two-point path closed into a "ring" is not a ring, so its one segment still samples.
+    #[test]
+    fn a_degenerate_path_carries_no_length_and_samples_nothing() {
+        let model = ArchModel::default();
+        let dot = strip(&[(1.0, 1.0), (1.0, 1.0)], StripFacing::Out);
+        assert_eq!(strip_length(&dot), 0.0);
+        assert!(strip_samples(&model, &dot).is_empty());
+        let one = strip(&[(2.0, 2.0)], StripFacing::Down);
+        assert_eq!(strip_length(&one), 0.0);
+        assert!(strip_samples(&model, &one).is_empty());
+        let mut pair = strip(&[(0.0, 0.0), (2.0, 0.0)], StripFacing::Out);
+        pair.closed = true;
+        assert!((strip_length(&pair) - 2.0).abs() < 1e-12);
+        assert_eq!(strip_samples(&model, &pair).len(), 14);
+    }
+
+    /// A closed 2 × 2 m ring facing out: 14 pieces a side, the whole 500 lm/m × 8 m of it, every
+    /// sample at the height and every emitting normal horizontal.
+    #[test]
+    fn strip_closed_ring_samples_total_its_perimeter() {
+        let mut f = strip(&[(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)], StripFacing::Out);
+        f.closed = true;
+        assert_eq!(validate_fixture(&f), Ok(()));
+        let samples = strip_samples(&ArchModel::default(), &f);
+        // 2 m a side: ceil(2 / 0.15) = 14 pieces each, four sides round the ring.
+        assert_eq!(samples.len(), 56);
+        let total: f64 = samples.iter().map(|s| s.2).sum();
+        assert!((total - 4000.0).abs() < 1e-6, "{total}");
+        for (p, n, _) in &samples {
+            assert!((p.z - 2.4).abs() < 1e-12, "{p:?}");
+            assert!(p.is_finite() && (n.z).abs() < 1e-12 && (n.len() - 1.0).abs() < 1e-9, "{p:?} {n:?}");
+        }
+        // A height on another level carries its elevation.
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 1, elevation: 2.7, ceiling_height: 2.4, ..Level::default() });
+        f.level = 1;
+        assert!((strip_samples(&model, &f)[0].0.z - (2.7 + 2.4)).abs() < 1e-12);
+    }
+
+    /// The strip's refusals on hostile paths: a repeated closing point is a zero-length segment, a
+    /// path past the length cap is refused by its length, and a non-finite coordinate carries
+    /// neither a length nor any samples — never a NaN.
+    #[test]
+    fn strip_refuses_a_duplicated_closing_point_and_an_over_long_path() {
+        let mut dup = strip(&[(0.0, 0.0), (2.0, 0.0), (0.0, 0.0)], StripFacing::Down);
+        dup.closed = true;
+        let err = validate_fixture(&dup).unwrap_err();
+        assert!(err.contains("0.01"), "{err}");
+        // Two points on the limits: 0.01 m apart and 0.05 m long.
+        let ok = strip(&[(0.0, 0.0), (0.05, 0.0)], StripFacing::Down);
+        assert!(validate_fixture(&ok).is_ok(), "{}", validate_fixture(&ok).unwrap_err());
+        // Past the 100 m cap: a length it does have, no samples, and the refusal names the length.
+        let huge = strip(&[(0.0, 0.0), (1e300, 1e300)], StripFacing::Down);
+        assert!(strip_length(&huge) > MAX_STRIP_LENGTH, "{}", strip_length(&huge));
+        assert!(strip_samples(&ArchModel::default(), &huge).is_empty());
+        assert!(validate_fixture(&huge).unwrap_err().contains("length"));
+        // Two coordinates at the top of the range overflow the distance to infinity, so the path
+        // carries no length at all, samples nothing and is still refused by its length.
+        let far = strip(&[(0.0, 0.0), (1.7e308, 1.7e308)], StripFacing::Down);
+        assert_eq!(strip_length(&far), 0.0, "{}", strip_length(&far));
+        assert!(strip_samples(&ArchModel::default(), &far).is_empty());
+        assert!(validate_fixture(&far).unwrap_err().contains("length"));
+        // A non-finite coordinate carries no length and is refused by name.
+        let nan = strip(&[(0.0, 0.0), (f64::NAN, 1.0)], StripFacing::Down);
+        assert_eq!(strip_length(&nan), 0.0);
+        assert!(strip_samples(&ArchModel::default(), &nan).is_empty());
+        assert!(validate_fixture(&nan).unwrap_err().contains("finite"));
+        // Zero lumens per metre is a valid strip that emits nothing.
+        let mut dim = strip(&[(0.0, 0.0), (2.0, 0.0)], StripFacing::Down);
+        dim.lumens_per_metre = 0.0;
+        assert_eq!(validate_fixture(&dim), Ok(()));
+        assert!(strip_samples(&ArchModel::default(), &dim).iter().all(|s| s.2 == 0.0));
+    }
+
     #[test]
     fn the_pot_light_is_800_lumens_in_a_60_degree_cone() {
         let t = find_type(" recessed POT light ").unwrap_or_else(|| catalogue().remove(1));
@@ -1278,5 +1387,205 @@ mod tests {
         assert!((x0 - 2.05).abs() < 1e-6 && (x1 - 7.95).abs() < 1e-6, "x range {x0}..{x1}");
         assert!((y0 - 2.05).abs() < 1e-6 && (y1 - 5.95).abs() < 1e-6, "y range {y0}..{y1}");
         assert!(height.is_finite());
+    }
+
+    /// A path past [`MAX_STRIP_LENGTH`] keeps the length it has and samples nothing; coordinates at
+    /// the top of f64's range give a length far past it (finite, the distance being taken by hypot)
+    /// or one that overflows to infinity, which carries no length at all. Every case is refused by
+    /// name and never yields a NaN.
+    #[test]
+    fn a_strip_past_the_cap_or_past_f64_range_keeps_its_length_and_samples_nothing() {
+        let over = strip(&[(0.0, 0.0), (1.0e3, 0.0)], StripFacing::Down);
+        assert!((strip_length(&over) - 1.0e3).abs() < 1e-9, "{}", strip_length(&over));
+        assert!(strip_samples(&ArchModel::default(), &over).is_empty());
+        assert!(validate_fixture(&over).unwrap_err().contains("length"));
+        // Each is past the cap or past the top of the range: no samples, refused by name.
+        for far in [
+            strip(&[(0.0, 0.0), (1.0e300, 1.0e300)], StripFacing::Down),
+            strip(&[(0.0, 0.0), (1.0e308, 1.0e308)], StripFacing::Down),
+            strip(&[(0.0, 0.0), (1.7e308, 1.7e308)], StripFacing::Down),
+        ] {
+            let len = strip_length(&far);
+            // 0.0 is "no length at all" (the distance overflowed); any other length is past the cap.
+            assert!(len == 0.0 || len > MAX_STRIP_LENGTH, "{len}");
+            assert!(!len.is_nan(), "a length is never a NaN: {len}");
+            assert!(strip_samples(&ArchModel::default(), &far).is_empty());
+            assert!(validate_fixture(&far).unwrap_err().contains("finite") || validate_fixture(&far).unwrap_err().contains("length"));
+        }
+        // One good segment does not rescue the path: the whole is refused and samples nothing.
+        let mixed = strip(&[(0.0, 0.0), (2.0, 0.0), (1.0e308, 1.0e308)], StripFacing::Down);
+        let mixed_len = strip_length(&mixed);
+        assert!(!mixed_len.is_finite() || mixed_len > MAX_STRIP_LENGTH, "{}", mixed_len);
+        assert!(strip_samples(&ArchModel::default(), &mixed).is_empty());
+        // A path exactly at the cap does sample, and its lumens total what the path carries.
+        let at_cap = strip(&[(0.0, 0.0), (MAX_STRIP_LENGTH, 0.0)], StripFacing::Down);
+        assert_eq!(validate_fixture(&at_cap), Ok(()));
+        let samples = strip_samples(&ArchModel::default(), &at_cap);
+        assert!(!samples.is_empty());
+        assert!((samples.iter().map(|s| s.2).sum::<f64>() - 500.0 * MAX_STRIP_LENGTH).abs() < 1e-6);
+    }
+
+    /// A path holding the largest legal number of points is valid, samples every segment (one
+    /// piece each, every segment far under the sample spacing) and carries lumens per metre × its
+    /// whole length.
+    #[test]
+    fn strip_samples_at_the_point_cap_total_their_length() {
+        let pairs: Vec<(f64, f64)> = (0..MAX_STRIP_POINTS).map(|k| (k as f64 * 0.02, 0.0)).collect();
+        let f = strip(&pairs, StripFacing::Down);
+        assert_eq!(validate_fixture(&f), Ok(()));
+        let len = strip_length(&f);
+        assert!((len - (MAX_STRIP_POINTS - 1) as f64 * 0.02).abs() < 1e-9, "{len}");
+        let samples = strip_samples(&ArchModel::default(), &f);
+        assert_eq!(samples.len(), MAX_STRIP_POINTS - 1, "one piece a segment");
+        let total: f64 = samples.iter().map(|s| s.2).sum();
+        assert!((total - 500.0 * len).abs() < 1e-6, "{total} vs {}", 500.0 * len);
+        assert!(samples.iter().all(|(p, n, l)| p.is_finite() && n.is_finite() && l.is_finite()));
+        // One point past the cap is refused by its path length, and samples nothing.
+        let too_many = strip(
+            &pairs.iter().chain(std::iter::once(&(pairs[pairs.len() - 1].0 + 0.02, 0.0))).cloned().collect::<Vec<(f64, f64)>>(),
+            StripFacing::Down,
+        );
+        assert!(validate_fixture(&too_many).unwrap_err().contains("path"));
+        assert!(strip_samples(&ArchModel::default(), &too_many).is_empty());
+    }
+
+    /// An out-facing zigzag: every piece emits along the unit horizontal right of *its own* segment
+    /// (+x emits −y, +y emits +x, −x emits +y), and no normal is ever vertical.
+    #[test]
+    fn out_facing_normals_are_unit_and_right_of_a_zigzag_segment() {
+        let model = ArchModel::default();
+        let f = strip(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], StripFacing::Out);
+        let samples = strip_samples(&model, &f);
+        assert!(!samples.is_empty());
+        for (p, n, _) in &samples {
+            assert!(p.is_finite() && n.is_finite(), "{p:?} {n:?}");
+            assert!((n.len() - 1.0).abs() < 1e-9, "a unit normal: {n:?}");
+            assert!(n.z.abs() < 1e-12, "horizontal: {n:?}");
+            // Which side of the ring each segment is on, and so which way it emits.
+            let want = if p.y.abs() < 1e-12 {
+                Vec3::new(0.0, -1.0, 0.0)
+            } else if (p.y - 1.0).abs() < 1e-12 {
+                Vec3::new(0.0, 1.0, 0.0)
+            } else {
+                assert!((p.x - 1.0).abs() < 1e-12, "{p:?}");
+                Vec3::new(1.0, 0.0, 0.0)
+            };
+            assert!((*n - want).len() < 1e-9, "{p:?} {n:?}");
+        }
+    }
+
+    /// A closed ring facing out emits on every side to the ring's own outside: the side a sample
+    /// lies on decides its normal (y = 0 emits −y, x = 2 emits +x, y = 2 emits +y, x = 0 emits −x),
+    /// and no sample is ever vertical or off its edge.
+    #[test]
+    fn out_facing_normals_point_outward_on_every_side_of_a_closed_ring() {
+        let model = ArchModel::default();
+        let mut f = strip(&[(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)], StripFacing::Out);
+        f.closed = true;
+        let samples = strip_samples(&model, &f);
+        // 14 pieces a side on all four sides of the 2 x 2 ring.
+        assert_eq!(samples.len(), 56);
+        for (p, n, _) in &samples {
+            assert!(p.is_finite() && n.is_finite(), "{p:?} {n:?}");
+            let want = if p.y.abs() < 1e-12 {
+                Vec3::new(0.0, -1.0, 0.0)
+            } else if (p.x - 2.0).abs() < 1e-12 {
+                Vec3::new(1.0, 0.0, 0.0)
+            } else if (p.y - 2.0).abs() < 1e-12 {
+                Vec3::new(0.0, 1.0, 0.0)
+            } else {
+                assert!((p.x).abs() < 1e-12, "{p:?}");
+                Vec3::new(-1.0, 0.0, 0.0)
+            };
+            assert!((*n - want).len() < 1e-12, "{p:?} {n:?}");
+        }
+    }
+
+    /// A piece count is `ceil(length / STRIP_SAMPLE_SPACING)`: a segment exactly one spacing long is
+    /// one piece at its midpoint carrying its own lumens, and one bit longer is two. The whole path's
+    /// lumens are lumens per metre × its length either way.
+    #[test]
+    fn strip_pieces_count_at_the_spacing_boundary() {
+        let model = ArchModel::default();
+        let at = |len: f64| strip(&[(0.0, 0.0), (len, 0.0)], StripFacing::Down);
+        let one = strip_samples(&model, &at(STRIP_SAMPLE_SPACING));
+        assert_eq!(one.len(), 1, "one piece at exactly one spacing");
+        assert!((one[0].0.x - STRIP_SAMPLE_SPACING * 0.5).abs() < 1e-12, "{:?}", one[0].0);
+        assert!((one[0].2 - 500.0 * STRIP_SAMPLE_SPACING).abs() < 1e-9, "{}", one[0].2);
+        let longer = STRIP_SAMPLE_SPACING * 1.0001;
+        let two = strip_samples(&model, &at(longer));
+        assert_eq!(two.len(), 2, "one bit past one spacing is two pieces");
+        let total: f64 = two.iter().map(|s| s.2).sum();
+        assert!((total - 500.0 * longer).abs() < 1e-9, "{total} vs {}", 500.0 * longer);
+        for (p, n, _) in &two {
+            assert!(p.is_finite() && (*n - Vec3::new(0.0, 0.0, -1.0)).len() < 1e-12, "{p:?} {n:?}");
+        }
+    }
+
+    /// A strip with no stored height sits at the ceiling of the room under its position, at the
+    /// level's own ceiling outside every room, and an explicit height wins over both.
+    #[test]
+    fn strip_samples_read_the_room_ceiling_when_no_height_is_given() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, elevation: 0.0, ceiling_height: 2.4, ..Level::default() });
+        model.rooms.push(Room {
+            level: 0,
+            polygon: vec![Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(4.0, 4.0), Vec2::new(0.0, 4.0)],
+            ceiling_height: Some(3.0),
+            ..Room::default()
+        });
+        let mut inside = strip(&[(1.0, 1.0), (3.0, 1.0)], StripFacing::Down);
+        inside.height = None;
+        inside.position = Vec2::new(2.0, 1.0);
+        let samples = strip_samples(&model, &inside);
+        assert!(!samples.is_empty());
+        assert!(samples.iter().all(|(p, _, _)| (p.z - 3.0).abs() < 1e-9), "{samples:?}");
+        // Outside every room the level's ceiling height stands.
+        let mut outside = inside.clone();
+        outside.position = Vec2::new(7.0, 1.0);
+        assert!(strip_samples(&model, &outside).iter().all(|(p, _, _)| (p.z - 2.4).abs() < 1e-9));
+        // An explicit height wins over the room's.
+        let mut given = inside.clone();
+        given.height = Some(1.2);
+        assert!(strip_samples(&model, &given).iter().all(|(p, _, _)| (p.z - 1.2).abs() < 1e-9));
+    }
+
+    /// A strip whose points are finite but whose distance overflows f64 carries no length at all:
+    /// its samples are empty, it is refused by its path length, and one overflowing segment takes
+    /// the whole path's length with it.
+    #[test]
+    fn a_strip_past_the_top_of_the_range_carries_no_length() {
+        let overflowing = strip(&[(0.0, 0.0), (1.7e308, 1.7e308)], StripFacing::Down);
+        assert_eq!(strip_length(&overflowing), 0.0);
+        assert!(strip_samples(&ArchModel::default(), &overflowing).is_empty());
+        let err = validate_fixture(&overflowing).unwrap_err();
+        assert!(err.contains("length"), "{err}");
+        // The good segment does not rescue the path: the overflowing one is the whole path's length.
+        let mixed = strip(&[(0.0, 0.0), (1.0, 0.0), (1.7e308, 1.7e308)], StripFacing::Down);
+        assert_eq!(strip_length(&mixed), 0.0);
+        assert!(strip_samples(&ArchModel::default(), &mixed).is_empty());
+        assert!(validate_fixture(&mixed).unwrap_err().contains("length"));
+    }
+
+    /// A strip's output at the caps of its range: 0 and the maximum lumens per metre are both
+    /// valid, the maximum gives lumens per metre × the whole length, and one past the cap is
+    /// refused by name.
+    #[test]
+    fn strip_output_at_and_past_the_lumens_per_metre_cap() {
+        let f = strip(&[(0.0, 0.0), (2.0, 0.0)], StripFacing::Down);
+        let maxed = LightFixture { lumens_per_metre: MAX_LUMENS_PER_METRE, ..f.clone() };
+        assert_eq!(validate_fixture(&maxed), Ok(()));
+        assert!((intensity_cd(&maxed) - MAX_LUMENS_PER_METRE / std::f64::consts::PI).abs() < 1e-9);
+        let samples = strip_samples(&ArchModel::default(), &maxed);
+        assert_eq!(samples.len(), 14, "2 m in 14 pieces");
+        let total: f64 = samples.iter().map(|s| s.2).sum();
+        assert!((total - MAX_LUMENS_PER_METRE * 2.0).abs() < 1e-6, "{total}");
+        // A strip that emits nothing is still a valid strip with finite samples.
+        let dark = LightFixture { lumens_per_metre: 0.0, ..f.clone() };
+        assert_eq!(validate_fixture(&dark), Ok(()));
+        assert!(strip_samples(&ArchModel::default(), &dark).iter().all(|(_, _, l)| *l == 0.0));
+        let over = LightFixture { lumens_per_metre: MAX_LUMENS_PER_METRE + 1.0, ..f };
+        let err = validate_fixture(&over).unwrap_err();
+        assert!(err.contains("lumensPerMetre") && err.contains("10000"), "{err}");
     }
 }
