@@ -296,6 +296,55 @@ mod tests {
         assert!(style_marks("casement", [0.0, 0.1, 0.0, 1.0]).is_empty());
     }
 
+    /// A double-hung window's icon shows its meeting rail: a mark across the glass at half height.
+    #[test]
+    fn a_double_hung_icon_has_its_meeting_rail() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let preview = preview_of(&mut s, "window:double-hung");
+        let glass = preview.meshes.iter().find(|m| m.material == "window-glass").expect("window glass").bounds();
+        let marks = preview.meshes.iter().find(|m| m.material == "window-mark").expect("window marks");
+        let span = glass.max[0] - glass.min[0];
+        let zm = (glass.min[2] + glass.max[2]) / 2.0;
+        // The rail is drawn at half height, and reaches across most of the glass there.
+        let at_rail: Vec<[f32; 3]> = marks.positions.iter().filter(|p| (p[2] as f64 - zm).abs() < 0.03).copied().collect();
+        assert!(at_rail.len() >= 4, "no mark at the meeting height");
+        let (min_u, max_u) = at_rail.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| {
+            let u = p[0] as f64;
+            (lo.min(u), hi.max(u))
+        });
+        assert!((max_u - min_u) >= 0.8 * span, "the meeting rail spans {min_u}..{max_u} of a {span} m glass");
+    }
+
+    /// Every mark an icon draws is an operation line on the glass: none of it leaves the glass, and
+    /// a style with nothing to open draws no mark at all.
+    #[test]
+    fn icon_marks_are_operation_lines_only() {
+        let glass = [0.0, 1.0, 0.0, 1.0];
+        let on_glass = |v: f64| (0.0..=1.0).contains(&v);
+        for style in WINDOW_STYLES {
+            for mark in style_marks(style, glass) {
+                let values: [f64; 4] = match mark {
+                    Mark::Bar { u0, u1, z0, z1 } => [u0, u1, z0, z1],
+                    Mark::Line { a, b } => [a[0], a[1], b[0], b[1]],
+                };
+                assert!(values.iter().all(|v| on_glass(*v)), "{style}: a mark leaves the glass");
+            }
+        }
+        for style in ["picture", "fixed", ""] {
+            assert!(style_marks(style, glass).is_empty(), "{style:?} drew a mark");
+        }
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        for style in WINDOW_STYLES {
+            if !matches!(style, "picture" | "fixed") {
+                continue;
+            }
+            let preview = preview_of(&mut s, &format!("window:{style}"));
+            assert!(preview.meshes.iter().all(|m| m.material != "window-mark"), "{style} drew a mark");
+        }
+    }
+
     #[test]
     fn a_door_preview_has_no_window_marks() {
         crate::library::testing::install_io();
