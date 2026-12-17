@@ -4,7 +4,7 @@
 //! glass and leaf solids from, so a pane centre probes `glass` and a leaf box centre probes `leaf`.
 
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::Opening;
+use cadcraft_doc::arch::{Opening, OpeningKind};
 use cadcraft_geom::Vec2;
 
 use crate::openings::{glass_plane, has_glass, leaf_parts};
