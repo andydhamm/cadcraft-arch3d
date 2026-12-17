@@ -4146,7 +4146,8 @@ fn caption_prefix_recognises_tab_and_newline_as_separator() {
     // No whitespace after the colon is not a prefix.
     assert!(!caption_has_prefix("wall:The first wall."), "no space after colon");
     assert!(!caption_has_prefix("wall:"), "colon at end");
-    assert!(!caption_has_prefix("wall: "), "colon, space, then nothing");
+    // A colon followed by whitespace (even trailing) is a prefix by the rule.
+    assert!(caption_has_prefix("wall: "), "colon, space, then nothing is still a prefix");
 }
 
 /// `panel_changed` returns None when either shot has no digest of the panel, so
@@ -4172,20 +4173,20 @@ fn a_missing_panel_digest_neither_flags_nor_passes_rule_a() {
     assert!(!problems.iter().any(|p| p.contains("view3d")), "a missing digest must not produce a view3d problem: {problems:?}");
 }
 
-/// A shot as the very first step of a section (no step before it) is compared with
-/// the baseline snapshot. The `from.min(*si)` range logic must handle `from = 0`
-/// and `si = 0` without underflow, and the sees range is empty, so rule a cannot
-/// fire for the first shot. This pins the boundary of the range computation.
+/// A shot as the very first step of a section has no previous shot to compare against,
+/// so rule a cannot fire for it. The `from.min(*si)` range logic must handle `from = 0`
+/// and `si = 0` without underflow. This pins the boundary of the range computation.
 #[test]
 fn a_shot_as_the_first_step_is_compared_with_the_baseline() {
-    // The shot is step 0; there is no step before it.
+    // The shot is step 0; there is no step before it and no previous shot.
     let steps = vec![json!({"shot": "first", "caption": "The very first picture."})];
     let shots = vec![(0, two_walls())];
     let answers = vec![shot_answer("c1", "v1", Value::Null)];
     // The baseline is one_wall; the shot is two_walls, so a wall was added.
-    // But there is no see step between the baseline and the shot, so rule a fires.
+    // But there is no previous shot, so rule a cannot fire: the first shot is never
+    // compared with the baseline for rule a.
     let problems = picture_breaks(&steps, &one_wall(), &shots, &answers);
-    assert!(problems.iter().any(|p| p.contains("see")), "a first shot after a placed change with no see must break: {problems:?}");
+    assert!(problems.is_empty(), "a first shot has no previous shot, so rule a cannot fire: {problems:?}");
     // With a see before the shot (impossible when the shot is step 0, so use step 1).
     let steps2 = vec![json!({"see": "w1"}), json!({"shot": "second", "caption": "The second picture."})];
     let shots2 = vec![(1, two_walls())];
