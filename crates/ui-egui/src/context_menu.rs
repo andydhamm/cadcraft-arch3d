@@ -982,7 +982,7 @@ mod arch_tests {
         // An id is `<ARCH><op>:<prefix>:<arch id>`, so an entry is found by its operation's lead.
         let op = |id: &str, op: &str| id.starts_with(&format!("{ARCH}{op}:wall:"));
         // A wall's Gable End is its own entry, and it names the wall.
-        let gable = ids.iter().filter(|id| op(id, "gable")).copied().collect::<Vec<_>>();
+        let gable: Vec<String> = ids.iter().filter(|id| op(id, "gable")).cloned().collect();
         assert_eq!(gable, vec![format!("{ARCH}gable:wall:w0")], "the wall's gable entry names it: {ids:?}");
         // The wall registers no `wall.edit` and no `wall.delete`, and it is neither saved as the
         // drawing's default nor placed from the library: an entry whose kind does not support it is
@@ -1054,7 +1054,7 @@ mod arch_tests {
         assert!(!kinds.is_empty(), "the table names the arch kinds");
         for (is, offset, prefix, label) in &kinds {
             let h = cadcraft_doc::Handle(a::ARCH_HANDLE_BASE + offset);
-            assert!(*is(h), "{prefix} must own its base handle");
+            assert!(is(h), "{prefix} must own its base handle");
             assert_eq!(arch_object(h), Some((*prefix, label(cadcraft_doc::ArchId(0)))), "{prefix} at {h:?}");
             if *offset > 0 {
                 let below = cadcraft_doc::Handle(a::ARCH_HANDLE_BASE + (offset - 1));
@@ -1093,11 +1093,7 @@ mod arch_tests {
                     Entry::Item { label, id, enabled, checked, .. } => {
                         assert!(*enabled, "{kind}: {label} is offered, so it must be enabled");
                         assert!(!label.is_empty(), "{kind}: every entry is labelled");
-                        assert_eq!(
-                            checked.as_ref().map(|_| label.as_str()),
-                            (label == gable).then_some(gable.as_str()),
-                            "{kind}: only {gable} takes a tick"
-                        );
+                        assert_eq!(checked.as_ref().map(|_| label.as_str()), (label == gable).then_some(gable), "{kind}: only {gable} takes a tick");
                         ids.push(id.clone());
                     }
                     Entry::Sub { label, children } => {
