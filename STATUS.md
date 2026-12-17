@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-17 10:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 10:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 31 of 31: Doors, windows and cabinets know what they are — 8 of 32 segments merged · 1 of 15 acceptance checks**
+**Phase 31 of 31: Doors, windows and cabinets know what they are — 10 of 32 segments merged · 2 of 15 acceptance checks**
 
-18,726 workspace tests passing at the last merge · 2077 segments merged in all · 0 of 17 seats working
+18,737 workspace tests passing at the last merge · 2080 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -41,11 +41,11 @@ Updated 2026-12-17 10:15 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 1 / 15 | 4.3 h so far · expected done Dec 17 21:57–Dec 18 17:38 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 4.5 h so far · expected done Dec 17 19:21–Dec 18 11:06 UTC |
 
 ## Phase 31 segments
 
-14 queued, 8 merged, 6 merging, 4 gate, 1 replaced
+14 queued, 10 merged, 5 merging, 3 gate, 1 replaced
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -56,14 +56,15 @@ Updated 2026-12-17 10:15 UTC. This page and the card in the README are regenerat
 | `p31-arch3d-rules-from-type` | 3D glass, leaves, fixed doors and hardware read the type; panes and leaf boxes | merging | claude-sonnet-a |
 | `p31-elevation-from-type` | Elevation swing lines from the type | gate | qwen4-ws1 |
 | `p31-plan-symbols-from-type` | Plan symbols from the type: dual swing, pairs, casements | merging | claude-sonnet-b |
-| `p31-ifc-operation` | IFC door operation and window partitioning from the type | gate | claude-sonnet-a |
-| `p31-sink-base` | Placing a sink makes a sink base; cabinets report their codes | merging | claude-sonnet-b |
-| `p31-part-names-owner` | Incremental owner and sort rank of the new opening parts | merging | claude-sonnet-c |
+| `p31-ifc-operation` | IFC door operation and window partitioning from the type | merging | claude-sonnet-a |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 17 10:29 | `harden-p23-start-page` | merged | 18,737 pass | qwen4-ws1 |
+| Dec 17 10:29 | `p31-sink-base` | merged | 18,737 pass | claude-sonnet-b |
+| Dec 17 10:29 | `p31-part-names-owner` | merged | 18,737 pass | claude-sonnet-c |
 | Dec 17 09:13 | `p31-marks` | refused | 0 pass | claude-sonnet-d |
 | Dec 17 09:13 | `harden-p30-fix-material-record-hex` | merged | 18,726 pass | tturbo-mac |
 | Dec 17 09:13 | `harden-p30-guide-30-electrical-plates` | merged | 18,726 pass | qwen4-ws1 |
@@ -73,9 +74,6 @@ Updated 2026-12-17 10:15 UTC. This page and the card in the README are regenerat
 | Dec 17 08:41 | `p31-part-names-render3d` | merged | 18,692 pass | claude-sonnet-a |
 | Dec 17 07:58 | `harden-p23-arch-context-menu` | merged | 18,688 pass | qwen4-ws1 |
 | Dec 17 07:58 | `p31-cabinet-codes` | merged | 18,688 pass | claude-sonnet-d |
-| Dec 17 07:58 | `p31-part-names-probe` | merged | 18,688 pass | claude-sonnet-a |
-| Dec 17 07:58 | `p31-opening-types` | merged | 18,688 pass | claude-sonnet-c |
-| Dec 17 07:58 | `harden-p30-fix-icons-strip-light-and-round-shrubs` | merged | 18,688 pass | tturbo-mac |
 
 ## Seats active in the last hour
 
@@ -86,8 +84,8 @@ Updated 2026-12-17 10:15 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | bonsai-ws5 | bonsai2-27b | held | 396 |
-| claude-sonnet-a | sonnet | gate | 293 |
-| claude-sonnet-b | sonnet | idle | 304 |
+| claude-sonnet-a | sonnet | held | 294 |
+| claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | gate | 200 |
 | claude-sonnet-d | sonnet | gate | 230 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2036 |
@@ -95,6 +93,6 @@ Updated 2026-12-17 10:15 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 322 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1659 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1088 |
+| qwen4-ws1 | qwen4 | gate | 323 |
+| tturbo-mac | tturbo-ultraheretic | idle | 1660 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1088 |
