@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-17 13:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 14:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 19 of 33 segments merged · 2 of 15 acceptance checks**
 
@@ -41,15 +41,17 @@ Updated 2026-12-17 13:45 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 7.8 h so far · expected done Dec 17 18:35–Dec 18 06:33 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 8.0 h so far · expected done Dec 17 18:59–Dec 18 07:22 UTC |
 
 ## Phase 31 segments
 
-19 merged, 12 queued, 1 replaced, 1 merging, 1 working
+19 merged, 10 queued, 2 working, 1 replaced, 1 merging, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p31-plan-symbols-from-type` | Plan symbols from the type: dual swing, pairs, casements | merging | darwin-ws3 |
+| `p31-cmd-type-params` | door, window and garagedoor take types, marks and labels | gate | qwen4-ws5 |
+| `p31-opening-edit-types` | opening.edit changes types, marks and labels | working | qwen4-ws1 |
 | `p31-window-sashes` | Window sashes: frames, meeting rails and stiles, mullions | working | tturbo-mac |
 
 ## Recent merges
@@ -82,12 +84,12 @@ Updated 2026-12-17 13:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2045 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2047 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 342 |
-| qwen4-ws5 | qwen4 | gate | 87 |
+| qwen4-ws1 | qwen4 | agent | 343 |
+| qwen4-ws5 | qwen4 | gate | 88 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1662 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1097 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1098 |
