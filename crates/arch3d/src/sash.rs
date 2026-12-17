@@ -88,11 +88,11 @@ fn build_hung(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64, boxe
     let lower = GlassRect::new(glass.u0, glass.u1, glass.z0, mid);
     let upper = GlassRect::new(glass.u0, glass.u1, mid, glass.z1);
 
-    // Lower sash on inner track.
-    build_sash(o, &lower, prefix, glass_off + TRACK / 2.0, boxes, panes);
+    // Lower sash on today's glass plane.
+    build_sash(o, &lower, prefix, glass_off, boxes, panes);
 
     // Upper sash on outer track.
-    build_sash(o, &upper, prefix, glass_off - TRACK / 2.0, boxes, panes);
+    build_sash(o, &upper, prefix, glass_off - TRACK, boxes, panes);
 }
 
 /// Slider: sashes side by side.

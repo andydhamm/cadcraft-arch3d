@@ -37,10 +37,10 @@ pub struct LeafBox {
     pub thickness: f64,
 }
 
-/// The panes of `o`: one per sash pane, none otherwise or with a missing or
-/// degenerate host wall.
+/// The panes of `o`: one per sash pane for windows, one for glazed doors, none
+/// otherwise or with a missing or degenerate host wall.
 pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
-    if !has_glass(o) || !matches!(o.kind, OpeningKind::Window) {
+    if !has_glass(o) {
         return Vec::new();
     }
     let Some(wall) = model.walls.iter().find(|w| w.id == o.host) else { return Vec::new() };
@@ -52,7 +52,20 @@ pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
     let normal = Vec2::new(-dir.y, dir.x);
     let (base, top) = crate::wall_span(model, wall).unwrap_or((0.0, wall.height));
     let (glass_rect, glass_off) = crate::openings::flat_glass(o, wall.thickness, base, top);
-    let (_, sash_panes) = crate::sash::build(o, &glass_rect, "window", glass_off);
+
+    let sash_panes = if matches!(o.kind, OpeningKind::Window) {
+        let (_, panes) = crate::sash::build(o, &glass_rect, "window", glass_off);
+        panes
+    } else {
+        // Glazed door: single pane at the glass plane.
+        vec![crate::sash::SashPane {
+            centre_u: (glass_rect.u0 + glass_rect.u1) / 2.0,
+            centre_z: (glass_rect.z0 + glass_rect.z1) / 2.0,
+            width: glass_rect.u1 - glass_rect.u0,
+            height: glass_rect.z1 - glass_rect.z0,
+            off: glass_off,
+        }]
+    };
 
     let mut out = Vec::new();
     for p in sash_panes {
@@ -193,7 +206,7 @@ mod tests {
     fn a_labelled_window_builds_from_its_fields() {
         let m = model();
         // A style text that names nothing: only the fields decide.
-        let mut o = opening(OpeningKind::Window, "Kitchen door glass sliding", 1.2, 1.5, 0.9);
+        let mut o = opening(OpeningKind::Window, "Kitchen door glass sliding", 0.8, 1.5, 0.9);
         o.label = Some("W1".to_string());
         o.window_type = Some(WindowType { operation: WindowOperation::Casement, ..WindowType::default() });
         let wm = m.walls.iter().map(|w| (w.id, w)).collect();
