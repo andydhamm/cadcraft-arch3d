@@ -160,11 +160,12 @@ fn a_captured_default_keeps_the_type() {
     assert_eq!(row(&second)["leaves"], json!(2));
     assert_eq!(s.doc().expect("doc").arch.openings[1].label.as_deref(), Some("Pantry door"), "the label comes back too");
 
-    // A window's default keeps its own type.
+    // A window's default keeps its own type. Two doors are already placed (`o0` and `o1`), so the
+    // window on the partition is `o2`.
     let w = s
         .execute("window", &json!({"wall": "w1", "offset": 3.0, "width": 1.2, "height": 1.2, "sill": 0.9, "operation": "double-hung", "sashes": 2}))
         .expect("a window");
-    let rw = s.execute("arch.default", &json!({"id": "o1"})).expect("capturing the window default");
+    let rw = s.execute("arch.default", &json!({"id": "o2"})).expect("capturing the window default");
     assert_eq!(rw["kind"], json!("window"));
     assert_eq!(rw["default"]["operation"], json!("double-hung"), "the window default carries the operation: {rw}");
     assert_eq!(rw["default"]["sashes"], json!(2), "the window default carries the sashes: {rw}");
