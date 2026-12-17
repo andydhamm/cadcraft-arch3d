@@ -334,10 +334,10 @@ impl WindowType {
         }
         match self.projection {
             Projection::Bay | Projection::Box if self.sashes != 3 => {
-                return Err(TypeError::new("projection", "a bay or box window has exactly 3 sashes"));
+                return Err(TypeError::new("sashes", "a bay or box window has exactly 3 sashes"));
             }
             Projection::Bow if !(4..=9).contains(&self.sashes) => {
-                return Err(TypeError::new("projection", "a bow window has 4 to 9 sashes"));
+                return Err(TypeError::new("sashes", "a bow window has 4 to 9 sashes"));
             }
             _ => {}
         }
@@ -966,6 +966,59 @@ mod tests {
     #[test]
     fn location_error_interior_mark_on_exterior_wall() {
         assert_eq!(location_error("D112101", "w2", true), "mark `D112101`: digit 1 (location) is 1 (interior) but wall w2 is exterior");
+    }
+
+    #[test]
+    fn mark_error_display_format() {
+        let e = parse_mark("D115101").err().unwrap_or_default();
+        let s = e.to_string();
+        assert!(s.starts_with("mark `D115101`: digit 3 (leaves) is 5"), "{}", s);
+        let e = parse_mark("D").err().unwrap_or_default();
+        let s = e.to_string();
+        assert!(s.starts_with("mark `D` has 1 characters"), "{}", s);
+        let e = parse_mark("X").err().unwrap_or_default();
+        let s = e.to_string();
+        assert!(s.starts_with("mark `X` must start with D"), "{}", s);
+    }
+
+    #[test]
+    fn parse_mark_all_door_operations() {
+        for op in DoorOperation::ALL {
+            let t = dt(op, 1, LeafKind::Slab, 5);
+            if t.check().is_ok() {
+                let m = door_mark(&t, true);
+                let parsed = parse_mark(&m);
+                assert!(parsed.is_ok(), "{m}: {}", parsed.err().map(|e| e.to_string()).unwrap_or_default());
+            }
+        }
+    }
+
+    #[test]
+    fn parse_mark_window_projection_sashes() {
+        let bay = WindowType { projection: Projection::Bay, sashes: 3, ..WindowType::default() };
+        let m = window_mark(&bay);
+        assert!(parse_mark(&m).is_ok(), "{m}");
+        let bay2 = WindowType { projection: Projection::Bay, sashes: 2, ..WindowType::default() };
+        assert_eq!(parse_mark(&window_mark(&bay2)).err().map(|e| (e.digit, e.field)), Some((3, "sashes")));
+        let bow = WindowType { projection: Projection::Bow, sashes: 4, ..WindowType::default() };
+        let m = window_mark(&bow);
+        assert!(parse_mark(&m).is_ok(), "{m}");
+        let bow2 = WindowType { projection: Projection::Bow, sashes: 9, ..WindowType::default() };
+        let m = window_mark(&bow2);
+        assert!(parse_mark(&m).is_ok(), "{m}");
+    }
+
+    #[test]
+    fn leaves_by_width_all_operations() {
+        for op in DoorOperation::ALL {
+            let narrow = leaves_by_width(op, 0.5);
+            let wide = leaves_by_width(op, 2.0);
+            assert!(wide >= narrow, "{:?}: narrow={} wide={}", op, narrow, wide);
+            if op == DoorOperation::None {
+                assert_eq!(narrow, 0);
+                assert_eq!(wide, 0);
+            }
+        }
     }
 
     #[test]
