@@ -105,7 +105,11 @@ fn swing_lines(kind_is_door: bool, style: &str, hinge_start: bool, s: [f64; 2], 
         let (hs, ls) = if from_start { (s0, s1) } else { (s1, s0) };
         triangle([hs, zm], [ls, z0], [ls, z1])
     };
-    if style.contains("double") {
+    // Two triangles are a hinged pair only: the bare word "double", or a hinged door `auto_panel` marked " double". A
+    // double-hung window, and a pocket, bifold or sliding pair, do not swing (operator hotfix 12-16; phase 31 gives
+    // openings a typed style and drops this word matching).
+    let hinged_pair = kind_is_door && style.contains("double") && (style == "double" || style.contains("hinge"));
+    if hinged_pair {
         let mut v = triangle([s0, zm], [sm, z0], [sm, z1]).to_vec();
         v.extend(triangle([s1, zm], [sm, z0], [sm, z1]));
         v
@@ -317,6 +321,26 @@ mod tests {
         let l = lines_of(&m, &ov);
         assert_eq!(l.len(), 2);
         assert!(oriented(&l, |p| near(p, 7.0, 2.1)).iter().all(|x| near(x.0, 7.0, 2.1) && (x.1[1] - 0.9).abs() < 1e-6));
+    }
+
+    #[test]
+    fn a_double_hung_window_has_no_swing_lines() {
+        let (_, ov) = south();
+        for s in ["double-hung", "Double-Hung"] {
+            let mut m = base();
+            window(&mut m, s);
+            assert!(lines_of(&m, &ov).is_empty(), "{s}");
+        }
+    }
+
+    #[test]
+    fn only_a_hinged_double_door_swings_both_ways() {
+        let (_, ov) = south();
+        for (s, n) in [("hinged double", 4), ("double", 4), ("pocket double", 0), ("bifold double", 0), ("sliding double", 0)] {
+            let mut m = base();
+            door(&mut m, s, Hinge::Left);
+            assert_eq!(lines_of(&m, &ov).len(), n, "{s}");
+        }
     }
 
     #[test]
