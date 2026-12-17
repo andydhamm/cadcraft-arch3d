@@ -19,6 +19,10 @@ use crate::grips::{ArchTarget, arch_id_from_handle};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use cadcraft_arch::opening::{ROUGH_ALLOWANCE, min_segment, place_opening, project_to_wall, validate_placement};
 use cadcraft_doc::ArchId;
+use cadcraft_doc::arch::opening_type::{
+    DoorOperation, LeafKind, OpeningType, ParsedMark, Projection, WindowOperation, canonical_style, default_type, door_mark, location_error,
+    parse_mark, style_names, type_for_style, window_mark,
+};
 use cadcraft_doc::arch::{
     ArchModel, Grille, Hinge, MAX_GRILLE_LITES, MAX_OPENINGS, Opening, OpeningKind, OpeningSides, OpeningTop, Swing, arch_handle, handle_json,
     opening_handle, opening_label, wall_label,
@@ -26,14 +30,7 @@ use cadcraft_doc::arch::{
 use cadcraft_doc::{ARCH_HANDLE_BASE, Handle, is_arch_handle};
 use cadcraft_geom::Vec2;
 
-/// Allowed door styles.
-const DOOR_STYLES: [&str; 6] = ["hinged", "sliding", "pocket", "bifold", "fixed", "shower"];
-
-/// Allowed window styles.
-const WINDOW_STYLES: [&str; 10] = ["single-hung", "double-hung", "slider", "casement", "picture", "bay", "box", "bow", "awning", "fixed"];
-
-/// Allowed garage-door styles.
-const GARAGE_STYLES: [&str; 2] = ["one-piece", "sectional"];
+// The allowed style names come from the phase-31 opening-type table.
 
 /// Which number the machine is currently prompting for.
 #[derive(Clone, Copy, PartialEq)]
@@ -343,6 +340,88 @@ pub(crate) fn parse_arch_id(s: &str, space: &str) -> Result<ArchId, String> {
     Ok(n)
 }
 
+fn style_param(cmd: &'static str, kind: OpeningKind, p: &Value) -> Result<Option<String>, EngineError> {
+    let Some(st) = crate::cmd::str_param(p, "style") else {
+        return Ok(None);
+    };
+    let lower = st.trim().to_ascii_lowercase();
+    if style_names(kind).iter().any(|name| name.eq_ignore_ascii_case(&lower)) {
+        Ok(Some(lower))
+    } else {
+        Err(crate::cmd::bad(cmd, format!("unknown style `{lower}` for {kind:?}")))
+    }
+}
+
+fn enum_param<T>(
+    cmd: &'static str,
+    p: &Value,
+    key: &str,
+    parse: fn(&str) -> Option<T>,
+    names: impl FnOnce() -> Vec<&'static str>,
+) -> Result<Option<T>, EngineError> {
+    let Some(v) = p.get(key).filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let name = v.as_str().ok_or_else(|| crate::cmd::bad(cmd, format!("`{key}` must be a name")))?;
+    match parse(name) {
+        Some(v) => Ok(Some(v)),
+        None => Err(crate::cmd::bad(cmd, format!("`{key}` must be {}, not `{name}`", names().join(", ")))),
+    }
+}
+
+fn u8_param(cmd: &'static str, p: &Value, key: &str, lo: u8, hi: u8) -> Result<Option<u8>, EngineError> {
+    let Some(v) = p.get(key).filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let n = v.as_u64().ok_or_else(|| crate::cmd::bad(cmd, format!("`{key}` must be an integer in {lo}..={hi}")))?;
+    if !(u64::from(lo)..=u64::from(hi)).contains(&n) {
+        return Err(crate::cmd::bad(cmd, format!("`{key}` must be an integer in {lo}..={hi}")));
+    }
+    u8::try_from(n).ok().map(Some).ok_or_else(|| crate::cmd::bad(cmd, format!("`{key}` must be an integer in {lo}..={hi}")))
+}
+
+fn finite_param(cmd: &'static str, p: &Value, key: &str, low: f64, high: f64) -> Result<Option<f64>, EngineError> {
+    let Some(v) = p.get(key).filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let x = v
+        .as_f64()
+        .filter(|x| x.is_finite() && (*x >= low) && (*x <= high))
+        .ok_or_else(|| crate::cmd::bad(cmd, format!("`{key}` must be a finite number in {low}..={high}")))?;
+    Ok(Some(x))
+}
+
+fn label_param(cmd: &'static str, p: &Value) -> Result<Option<String>, EngineError> {
+    let Some(v) = p.get("label").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let s = v.as_str().ok_or_else(|| crate::cmd::bad(cmd, "`label` must be a string of at most 200 characters"))?;
+    if s.chars().count() > 200 {
+        return Err(crate::cmd::bad(cmd, "`label` must be a string of at most 200 characters"));
+    }
+    Ok(Some(s.to_string()))
+}
+
+fn mark_letter_error(cmd: &'static str, mark: &str, expected: char, kind: OpeningKind) -> EngineError {
+    crate::cmd::bad(cmd, format!("digit 0 (letter): mark `{mark}` must start with {expected} for {kind:?}"))
+}
+
+fn door_operation_for_command(cmd: &'static str, kind: OpeningKind, ty: &OpeningType) -> Result<(), EngineError> {
+    let OpeningType::Door(d) = ty else {
+        return Ok(());
+    };
+    if kind == OpeningKind::Door && d.operation == DoorOperation::Overhead {
+        return Err(crate::cmd::bad(cmd, format!("digit 2 (operation) is {}; overhead is a garage door: use garagedoor", d.operation.digit())));
+    }
+    if kind == OpeningKind::GarageDoor && d.operation != DoorOperation::Overhead {
+        return Err(crate::cmd::bad(
+            cmd,
+            format!("digit 2 (operation) is {}; {} is not a garage door: use door", d.operation.digit(), d.operation.name()),
+        ));
+    }
+    Ok(())
+}
+
 /// The phase-17 shape and trim values of an opening call; `None` leaves the opening's default.
 #[derive(Default)]
 struct Trim {
@@ -492,21 +571,127 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     let recess = crate::cmd::size_param(cmd, p, "recess", true)?.unwrap_or(0.0);
     let casing = crate::cmd::size_param(cmd, p, "casing", true)?.unwrap_or(0.0);
 
-    // 4. Style (validated against the per-kind whitelist). Only an explicit
-    // `style` param overrides the kind default (`hinged` / `slider` /
-    // `garage` / `cased`) that `Opening::new` stores; an omitted style keeps it.
-    let style: Option<String> = if let Some(st) = crate::cmd::str_param(p, "style") {
-        let lower = st.trim().to_ascii_lowercase();
-        let valid: &[&str] = match kind {
-            OpeningKind::Door => DOOR_STYLES.as_slice(),
-            OpeningKind::Window | OpeningKind::CasedOpening => WINDOW_STYLES.as_slice(),
-            OpeningKind::GarageDoor => GARAGE_STYLES.as_slice(),
-            OpeningKind::Niche => &["niche"],
-        };
-        if !valid.contains(&lower.as_str()) {
-            return Err(crate::cmd::bad(cmd, format!("unknown style `{lower}` for {kind:?}")));
+    // 4. Style and type. The style name selects the table entry; a mark or explicit
+    // type fields then override individual fields. An omitted style keeps the kind
+    // default that `Opening::new` stores unless a type field changes the type.
+    let style = style_param(cmd, kind, p)?;
+    let label = label_param(cmd, p)?;
+    let seed = Opening::new(host, offset, width, height, kind);
+    let stored_style = seed.style.clone();
+    let mut ty = match &style {
+        Some(s) => type_for_style(kind, s, width).ok_or_else(|| crate::cmd::bad(cmd, format!("unknown style `{s}` for {kind:?}")))?,
+        None => type_for_style(kind, &stored_style, width).unwrap_or_else(|| default_type(kind)),
+    };
+    // A type is stored only when the caller asked for one with `mark` or a type field.
+    // A plain style keeps its meaning in `style`, so `Opening::opening_type()` can read the table.
+    let mut type_param_given = false;
+
+    if let Some(m) = p.get("mark").and_then(Value::as_str) {
+        let door_like = matches!(kind, OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening);
+        let expected = if door_like { 'D' } else { 'W' };
+        if m.chars().next() != Some(expected) {
+            return Err(mark_letter_error(cmd, m, expected, kind));
         }
-        Some(lower)
+        match parse_mark(m).map_err(|e| crate::cmd::bad(cmd, e.to_string()))? {
+            ParsedMark::Door { exterior, ty: parsed } if door_like => {
+                let wall_exterior = d.arch.wall(host).map(|w| w.exterior).unwrap_or(false);
+                if wall_exterior != exterior {
+                    return Err(crate::cmd::bad(cmd, location_error(m, &host.to_string(), wall_exterior)));
+                }
+                if let OpeningType::Door(dt) = &mut ty {
+                    *dt = parsed;
+                    dt.leaves_set = true;
+                }
+            }
+            ParsedMark::Window { ty: parsed } if !door_like => ty = OpeningType::Window(parsed),
+            _ => return Err(mark_letter_error(cmd, m, expected, kind)),
+        }
+        type_param_given = true;
+    }
+
+    if matches!(kind, OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening) {
+        if let Some(op) =
+            enum_param(cmd, p, "operation", DoorOperation::parse, || DoorOperation::ALL.iter().copied().map(DoorOperation::name).collect::<Vec<_>>())?
+        {
+            if let OpeningType::Door(dt) = &mut ty {
+                dt.operation = op;
+                type_param_given = true;
+            }
+        }
+        if let Some(n) = u8_param(cmd, p, "leaves", 0, 9)? {
+            if let OpeningType::Door(dt) = &mut ty {
+                dt.leaves = n;
+                dt.leaves_set = true;
+                type_param_given = true;
+            }
+        }
+        if let Some(leaf) = enum_param(cmd, p, "leaf", LeafKind::parse, || LeafKind::ALL.iter().copied().map(LeafKind::name).collect::<Vec<_>>())? {
+            if let OpeningType::Door(dt) = &mut ty {
+                dt.leaf = leaf;
+                type_param_given = true;
+            }
+        }
+        if let Some(n) = u8_param(cmd, p, "styleNumber", 1, 99)? {
+            if let OpeningType::Door(dt) = &mut ty {
+                dt.style_no = n;
+                type_param_given = true;
+            }
+        }
+    }
+
+    if matches!(kind, OpeningKind::Window | OpeningKind::CasedOpening) {
+        if let Some(op) = enum_param(cmd, p, "operation", WindowOperation::parse, || {
+            WindowOperation::ALL.iter().copied().map(WindowOperation::name).collect::<Vec<_>>()
+        })? {
+            if let OpeningType::Window(wt) = &mut ty {
+                wt.operation = op;
+                type_param_given = true;
+            }
+        }
+        if let Some(projection) =
+            enum_param(cmd, p, "projection", Projection::parse, || Projection::ALL.iter().copied().map(Projection::name).collect::<Vec<_>>())?
+        {
+            if let OpeningType::Window(wt) = &mut ty {
+                wt.projection = projection;
+                type_param_given = true;
+            }
+        }
+        if let Some(n) = u8_param(cmd, p, "sashes", 1, 9)? {
+            if let OpeningType::Window(wt) = &mut ty {
+                wt.sashes = n;
+                type_param_given = true;
+            }
+        }
+        if let Some(n) = u8_param(cmd, p, "styleNumber", 1, 99)? {
+            if let OpeningType::Window(wt) = &mut ty {
+                wt.style_no = n;
+                type_param_given = true;
+            }
+        }
+        if let Some(depth) = finite_param(cmd, p, "projectionDepth", 0.3, 1.2)? {
+            if let OpeningType::Window(wt) = &mut ty {
+                wt.projection_depth = depth;
+                type_param_given = true;
+            }
+        }
+        if let Some(angle) = finite_param(cmd, p, "sideAngle", 30.0, 60.0)? {
+            if let OpeningType::Window(wt) = &mut ty {
+                wt.side_angle = angle;
+                type_param_given = true;
+            }
+        }
+    }
+
+    door_operation_for_command(cmd, kind, &ty)?;
+    match &ty {
+        OpeningType::Door(d) => d.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
+        OpeningType::Window(w) => w.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
+        OpeningType::None => {}
+    }
+    let final_style: Option<String> = if style.is_some() {
+        style.map(|s| s.to_string())
+    } else if type_param_given {
+        Some(canonical_style(&ty).to_string())
     } else {
         None
     };
@@ -573,8 +758,12 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     // not the sill height, so it keeps its `Opening::new` value (0.03).
     let requested_width = width;
     let mut o = Opening::new(host, offset, width, height, kind);
-    if let Some(s) = style {
+    if let Some(s) = final_style {
         o.style = s;
+    }
+    o.label = label;
+    if type_param_given {
+        o.set_type(ty);
     }
     o.sill = sill;
     o.recess = recess;
@@ -613,26 +802,45 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         _ => "A-GLAZ",
     });
 
+    let placed_ty = placed.opening_type();
+    let wall_exterior = d.arch.wall(host).map(|w| w.exterior).unwrap_or(false);
     let (top_name, grille, sill_sides, casing_sides) =
         (placed.top.name(), grille_json(placed.grille), placed.sill_sides.name(), placed.casing_sides.name());
     let id = d.arch.push_opening(placed);
     d.touch_arch();
 
+    let (operation, leaves, sashes, mark) = match placed_ty {
+        OpeningType::Door(dt) => (json!(dt.operation.name()), json!(dt.leaves), Value::Null, json!(door_mark(&dt, wall_exterior))),
+        OpeningType::Window(wt) => (json!(wt.operation.name()), Value::Null, json!(wt.sashes), json!(window_mark(&wt))),
+        OpeningType::None => (Value::Null, Value::Null, Value::Null, Value::Null),
+    };
+    let mut row = json!({
+        "id": opening_label(id),
+        "handle": handle_json(opening_handle(id)),
+        "host": wall_label(host),
+        "offset": offset,
+        "width": placed_width,
+        "resized": resized,
+        "top": top_name,
+        "grille": grille,
+        "sillSides": sill_sides,
+        "casingSides": casing_sides,
+        "mark": mark,
+        "operation": operation,
+        "leaves": leaves,
+        "sashes": sashes,
+    });
+    if row["mark"].is_null() {
+        row.as_object_mut().map(|m| {
+            m.remove("mark");
+            m.remove("operation");
+            m.remove("leaves");
+            m.remove("sashes");
+        });
+    }
+
     Ok(json!({
-        "openings": [
-            {
-                "id": opening_label(id),
-                "handle": handle_json(opening_handle(id)),
-                "host": wall_label(host),
-                "offset": offset,
-                "width": placed_width,
-                "resized": resized,
-                "top": top_name,
-                "grille": grille,
-                "sillSides": sill_sides,
-                "casingSides": casing_sides,
-            }
-        ],
+        "openings": [row],
         "revision": d.arch_revision,
     }))
 }
@@ -641,7 +849,14 @@ fn run_door(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     let mut merged = super::defaults::merged(s, "door", p);
     // A default's hardware only goes to a hinged door; it never makes another style refuse.
     let inherited = p.get("hardware").is_none();
-    let hinged = merged.get("style").and_then(Value::as_str).is_none_or(|st| st.trim().eq_ignore_ascii_case("hinged"));
+    let hardware_style = p.get("style").or_else(|| merged.get("style")).and_then(Value::as_str).unwrap_or("hinged");
+    let operation_keeps = p
+        .get("operation")
+        .and_then(Value::as_str)
+        .and_then(DoorOperation::parse)
+        .map(|op| matches!(op, DoorOperation::Swing | DoorOperation::DualSwing));
+    let style_keeps = matches!(hardware_style.trim().to_ascii_lowercase().as_str(), "hinged" | "hinged double" | "dual-swing" | "french");
+    let hinged = operation_keeps.unwrap_or(style_keeps);
     if inherited && !hinged {
         if let Some(m) = merged.as_object_mut() {
             m.remove("hardware");
@@ -880,27 +1095,27 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Doors and Windows", "Door"])
             .alias(&["dr"])
             .params(
-                "{wall:\"w0\", offset?|point?, width?, height?, style? (hinged|sliding|pocket|bifold|fixed|shower), hinge?, swing?, recess?, casing?, fit?, level?, \
-                 grille?: null|{across,down,part?: whole|top}, sillSides?|casingSides?: left|right|both|none, \
-                 hardware?: null|{handle?: knob|lever|handleset|none, function?: passage|privacy|entry|dummy, deadbolt?, hinges?: 2..5, \
-                 finish?: satin-nickel|chrome|brass|bronze|black}|\"hardware:door-...\" (hinged doors)}",
+                "{wall:\"w0\", offset?|point?, width?, height?, style?, mark?, operation?, leaves?, leaf?, styleNumber?, label?, \
+                 hinge?, swing?, recess?, casing?, fit?, level?, grille?: null|{across,down,part?: whole|top}, \
+                 sillSides?|casingSides?: left|right|both|none, hardware?: null|{handle?, function?, deadbolt?, hinges?, finish?}}",
             )
             .interactive(|_| Ok(Box::new(OpeningM::new(OpeningKind::Door)))),
         CommandSpec::new("window", "Window", run_window)
             .menu(&["Architecture", "Doors and Windows", "Window"])
             .alias(&["wn"])
             .params(
-                "{wall:\"w0\", offset?|point?, width?, height?, style?, recess?, casing?, fit?, level?, \
-                 grille?: null|{across,down,part?: whole|top}, top?: square|round|segment|roof, topRise?, roofOffset?, \
-                 sillSides?|casingSides?: left|right|both|none}",
+                "{wall:\"w0\", offset?|point?, width?, height?, style?, mark?, operation?, projection?, sashes?, styleNumber?, \
+                 projectionDepth?, sideAngle?, label?, recess?, casing?, fit?, level?, grille?: null|{across,down,part?: whole|top}, \
+                 top?: square|round|segment|roof, topRise?, roofOffset?, sillSides?|casingSides?: left|right|both|none}",
             )
             .interactive(|_| Ok(Box::new(OpeningM::new(OpeningKind::Window)))),
         CommandSpec::new("garagedoor", "Garage Door", run_garagedoor)
             .menu(&["Architecture", "Doors and Windows", "Garage Door"])
             .alias(&["gd"])
             .params(
-                "{wall:\"w0\", offset?|point?, width?, height?, style?, recess?, casing?, fit?, level?, \
-                 grille?: null|{across,down,part?: whole|top}, sillSides?|casingSides?: left|right|both|none}",
+                "{wall:\"w0\", offset?|point?, width?, height?, style?, mark?, operation?, leaves?, leaf?, styleNumber?, label?, \
+                 recess?, casing?, fit?, level?, grille?: null|{across,down,part?: whole|top}, \
+                 sillSides?|casingSides?: left|right|both|none}",
             )
             .interactive(|_| Ok(Box::new(OpeningM::new(OpeningKind::GarageDoor)))),
         CommandSpec::new("arch.opening.move", "Move Opening", run_opening_move)
@@ -2170,11 +2385,7 @@ mod hardware_tests {
     }
 }
 
-pub(crate) fn valid_styles(kind: OpeningKind) -> &'static [&'static str] {
-    match kind {
-        OpeningKind::Door => DOOR_STYLES.as_slice(),
-        OpeningKind::Window | OpeningKind::CasedOpening => WINDOW_STYLES.as_slice(),
-        OpeningKind::GarageDoor => GARAGE_STYLES.as_slice(),
-        _ => &[],
-    }
+/// The style names a kind offers, in table order.
+pub(crate) fn valid_styles(kind: OpeningKind) -> Vec<&'static str> {
+    style_names(kind)
 }
