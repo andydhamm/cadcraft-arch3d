@@ -1498,4 +1498,35 @@ mod tests {
         let just_outside = Vec3::new(31f64.to_radians().sin(), 0.0, -31f64.to_radians().cos());
         assert_eq!(light.intensity_toward(just_outside), 0.0, "just outside should be 0");
     }
+
+    /// A strip's samples are Lambertian pieces: a surface lying exactly on one has no distance to
+    /// divide by and gets nothing, a zero-intensity piece contributes nothing, and a normal that is
+    /// not finite or not unit-oriented gives nothing at all. The total is always finite.
+    #[test]
+    fn strip_illuminance_of_a_degenerate_sample_is_finite() {
+        let at = Vec3::new(1.0, 2.0, 2.4);
+        let samples = vec![
+            StripSample { position: at, normal: Vec3::new(0.0, 0.0, -1.0), intensity: 500.0 / std::f64::consts::PI },
+            StripSample { position: Vec3::new(3.0, 2.0, 2.4), normal: Vec3::new(0.0, 0.0, -1.0), intensity: 0.0 },
+        ];
+        let light = SceneLight {
+            kind: LightKind::Strip,
+            position: at,
+            direction: Vec3::new(0.0, 0.0, -1.0),
+            color: [1.0; 3],
+            strip: Some(std::sync::Arc::new(samples)),
+            ..Default::default()
+        };
+        // On the sample itself: nothing, never a division by zero.
+        assert_eq!(direct_illuminance(&light, at, up()), 0.0);
+        // A surface with no orientation, or one whose normal is not finite, takes no light.
+        assert_eq!(direct_illuminance(&light, Vec3::new(1.0, 2.0, 0.0), Vec3::ZERO), 0.0);
+        assert_eq!(direct_illuminance(&light, Vec3::new(1.0, 2.0, 0.0), Vec3::new(f64::NAN, 0.0, 1.0)), 0.0);
+        assert_eq!(direct_illuminance(&light, Vec3::new(f64::INFINITY, 0.0, 0.0), up()), 0.0);
+        // Under it the light is positive and finite, and never more than its pieces can give.
+        let e = direct_illuminance(&light, Vec3::new(1.0, 2.0, 0.0), up());
+        assert!(e.is_finite() && e > 0.0, "{e}");
+        // Above the emitting face (the samples point down) there is nothing.
+        assert_eq!(direct_illuminance(&light, Vec3::new(1.0, 2.0, 3.0), up()), 0.0);
+    }
 }

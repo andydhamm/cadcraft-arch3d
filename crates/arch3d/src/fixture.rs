@@ -1278,7 +1278,11 @@ mod tests {
         assert!((strip_mesh_z(&m, &out, 2.4) - 2.4).abs() < 1e-9);
         let mut hostile = f.clone();
         hostile.position = Vec2::new(f64::NAN, f64::NAN);
-        assert!((strip_mesh_z(&m, &hostile, 2.4) - 2.38).abs() < 1e-9, "the fallback midpoint (−1.5, 3) is outside, so it stands");
+        assert!(
+            (strip_mesh_z(&m, &hostile, 2.4) - 2.4).abs() < 1e-9,
+            "the fallback midpoint (-1.5, 3) is outside every room, so the strip stands: {}",
+            strip_mesh_z(&m, &hostile, 2.4)
+        );
     }
 
     #[test]

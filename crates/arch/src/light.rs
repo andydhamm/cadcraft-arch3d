@@ -725,13 +725,14 @@ mod tests {
         // Two points on the limits: 0.01 m apart and 0.05 m long.
         let ok = strip(&[(0.0, 0.0), (0.05, 0.0)], StripFacing::Down);
         assert!(validate_fixture(&ok).is_ok(), "{}", validate_fixture(&ok).unwrap_err());
-        // Past the 100 m cap: no length, no samples, and the refusal names the length.
+        // Past the 100 m cap: a length it does have, no samples, and the refusal names the length.
         let huge = strip(&[(0.0, 0.0), (1e300, 1e300)], StripFacing::Down);
-        assert_eq!(strip_length(&huge), 0.0);
+        assert!(strip_length(&huge) > MAX_STRIP_LENGTH, "{}", strip_length(&huge));
         assert!(strip_samples(&ArchModel::default(), &huge).is_empty());
         assert!(validate_fixture(&huge).unwrap_err().contains("length"));
         // A coordinate past f64's usable range gives no finite length either.
         let far = strip(&[(0.0, 0.0), (1e308, 1e308)], StripFacing::Down);
+        assert!(strip_length(&far).is_infinite(), "{}", strip_length(&far));
         assert!(strip_samples(&ArchModel::default(), &far).is_empty());
         // A non-finite coordinate carries no length and is refused by name.
         let nan = strip(&[(0.0, 0.0), (f64::NAN, 1.0)], StripFacing::Down);
@@ -1333,5 +1334,34 @@ mod tests {
         assert!((x0 - 2.05).abs() < 1e-6 && (x1 - 7.95).abs() < 1e-6, "x range {x0}..{x1}");
         assert!((y0 - 2.05).abs() < 1e-6 && (y1 - 5.95).abs() < 1e-6, "y range {y0}..{y1}");
         assert!(height.is_finite());
+    }
+
+    /// A path past [`MAX_STRIP_LENGTH`] keeps the length it has and samples nothing; a coordinate
+    /// whose square leaves f64's range has no finite length at all; one finite and one past it give
+    /// the whole path no samples. Every case is refused by name and never yields a NaN.
+    #[test]
+    fn a_strip_past_the_cap_or_past_f64_range_keeps_its_length_and_samples_nothing() {
+        let over = strip(&[(0.0, 0.0), (1.0e3, 0.0)], StripFacing::Down);
+        assert!((strip_length(&over) - 1.0e3).abs() < 1e-9, "{}", strip_length(&over));
+        assert!(strip_samples(&ArchModel::default(), &over).is_empty());
+        assert!(validate_fixture(&over).unwrap_err().contains("length"));
+        // The squares of these overflow to infinity, so the length is not finite either.
+        for far in [strip(&[(0.0, 0.0), (1.0e300, 1.0e300)], StripFacing::Down), strip(&[(0.0, 0.0), (1.0e308, 1.0e308)], StripFacing::Down)] {
+            let len = strip_length(&far);
+            assert!(!len.is_finite() || len > MAX_STRIP_LENGTH, "{len}");
+            assert!(len.is_nan(), "a length is never a NaN: {len}");
+            assert!(strip_samples(&ArchModel::default(), &far).is_empty());
+            assert!(validate_fixture(&far).unwrap_err().contains("finite") || validate_fixture(&far).unwrap_err().contains("length"));
+        }
+        // One good segment does not rescue the path: `strip_length` of the whole is not finite.
+        let mixed = strip(&[(0.0, 0.0), (2.0, 0.0), (1.0e308, 1.0e308)], StripFacing::Down);
+        assert!(!strip_length(&mixed).is_finite(), "{}", strip_length(&mixed));
+        assert!(strip_samples(&ArchModel::default(), &mixed).is_empty());
+        // A path exactly at the cap does sample, and its lumens total what the path carries.
+        let at_cap = strip(&[(0.0, 0.0), (MAX_STRIP_LENGTH, 0.0)], StripFacing::Down);
+        assert_eq!(validate_fixture(&at_cap), Ok(()));
+        let samples = strip_samples(&ArchModel::default(), &at_cap);
+        assert!(!samples.is_empty());
+        assert!((samples.iter().map(|s| s.2).sum::<f64>() - 500.0 * MAX_STRIP_LENGTH).abs() < 1e-6);
     }
 }

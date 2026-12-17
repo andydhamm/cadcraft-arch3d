@@ -478,4 +478,33 @@ mod tests {
         assert!(near(s[0][2], 4.7, 2.7));
         assert!(near(s[0][3], 5.3, 2.7));
     }
+
+    /// A zero-length segment carries no tick, and a closed ring's ticks run on the emitting (right)
+    /// side of every side that has one. Heading +x the right side is −y, so a tick lies under its
+    /// segment; every point stays finite.
+    #[test]
+    fn strip_symbol_skips_a_zero_length_segment_and_ticks_every_side_of_a_closed_ring() {
+        let mut f = make(0, FixtureShape::Strip);
+        f.facing = StripFacing::Out;
+        // The first segment is a point, so only the 2 m one gets ticks: 0.3, 0.6, … m along it.
+        f.path = vec![Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0)];
+        let flat = plan_symbol(&f);
+        assert_eq!(flat.len(), 1 + 6, "the path and its ticks");
+        for tick in &flat[1..] {
+            assert_eq!(tick.len(), 2);
+            assert!(all_finite(tick));
+            assert!(tick[0].y.abs() < 1e-12 && tick[1].y < tick[0].y, "{tick:?}");
+            assert!(tick[0].x > 0.0 && tick[0].x < 2.0, "{tick:?}");
+        }
+        // A closed 2 m, 2 m and 2.83 m ring: 6 + 6 + 9 ticks, one path, every point finite.
+        f.path = vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(2.0, 2.0)];
+        f.closed = true;
+        let ring = plan_symbol(&f);
+        assert_eq!(ring.len(), 1 + 6 + 6 + 9);
+        assert_eq!(ring[0].len(), 4);
+        assert!(ring.iter().flatten().all(all_finite));
+        // Facing down a ring draws only its path.
+        f.facing = StripFacing::Down;
+        assert_eq!(plan_symbol(&f), vec![vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(2.0, 2.0), Vec2::new(0.0, 0.0)]]);
+    }
 }
