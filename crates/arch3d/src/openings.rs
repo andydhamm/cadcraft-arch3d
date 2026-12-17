@@ -5,8 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use cadcraft_arch::opening::is_double;
-use cadcraft_doc::arch::{Grille, MAX_GRILLE_LITES, Opening, OpeningKind, OpeningSides, OpeningTop};
+use cadcraft_doc::arch::{DoorOperation, Grille, LeafKind, MAX_GRILLE_LITES, Opening, OpeningKind, OpeningSides, OpeningTop};
 use cadcraft_doc::{ArchId, ArchModel, Wall};
 use cadcraft_geom::{Vec2, Vec3};
 
@@ -30,16 +29,74 @@ fn band_offset(off: f64, depth: f64, wall_t: f64) -> f64 {
     if min > max { 0.0 } else { off.clamp(min, max) }
 }
 
-/// Whether the opening has a glass pane: windows, and doors whose style contains
-/// sliding, bifold, french, pocket or glass.
+/// Thickness of a glass pane, in metres.
+const GLASS_T: f64 = 0.006;
+
+/// Whether the opening has a glass pane: windows, and doors whose leaf is glazed or
+/// half-glazed, or that operate as a shower door. Read from the door type, never the style text.
 pub fn has_glass(o: &Opening) -> bool {
-    matches!(o.kind, OpeningKind::Window)
-        || o.style.contains("sliding")
-        || o.style.contains("bifold")
-        || o.style.contains("french")
-        || o.style.contains("pocket")
-        || o.style.contains("glass")
-        || o.style.contains("fixed")
+    if matches!(o.kind, OpeningKind::Window) {
+        return true;
+    }
+    o.door_type().is_some_and(|d| matches!(d.leaf, LeafKind::Glazed | LeafKind::HalfGlazed) || d.operation == DoorOperation::Shower)
+}
+
+/// The flat (square-top) glass rectangle of `o` on a wall of thickness `wall_t` whose span is
+/// `base..top`, in the opening's `(u, z)` coordinates, and its offset from the wall centre plane.
+/// Both [`opening_meshes`], [`glass_plane`] and the pane list read these numbers.
+pub(crate) fn flat_glass(o: &Opening, wall_t: f64, base: f64, top: f64) -> (GlassRect, f64) {
+    let frame_z0 = base + o.sill;
+    let frame_z1 = (base + o.sill + o.height).min(top);
+    let fw = o.frame_width;
+    let off = band_offset(o.recess - wall_t / 2.0 + o.frame_depth / 2.0, GLASS_T, wall_t);
+    (GlassRect::new(-o.width / 2.0 + fw, o.width / 2.0 - fw, frame_z0 + fw, frame_z1 - fw), off)
+}
+
+/// One solid of a door leaf in the closed position, in the opening's `(u, z)` coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LeafPart {
+    pub u0: f64,
+    pub u1: f64,
+    pub z0: f64,
+    pub z1: f64,
+    /// Depth through the wall.
+    pub depth: f64,
+    /// Centre offset from the wall centre plane.
+    pub off: f64,
+}
+
+/// The leaf solids of `o` as [`opening_meshes`] builds them: none for a window, a cased opening or
+/// a door without a leaf; four members for a fixed door; two slabs for two or more leaves; else one.
+pub(crate) fn leaf_parts(o: &Opening, wall_t: f64, frame_z0: f64, frame_z1: f64) -> Vec<LeafPart> {
+    if matches!(o.kind, OpeningKind::Window | OpeningKind::CasedOpening | OpeningKind::Niche) {
+        return Vec::new();
+    }
+    let Some(dt) = o.door_type() else { return Vec::new() };
+    if dt.operation == DoorOperation::None || dt.leaf == LeafKind::None {
+        return Vec::new();
+    }
+    let (w, fw) = (o.width, o.frame_width);
+    let part =
+        |u0, u1, z0, z1, depth: f64| LeafPart { u0, u1, z0, z1, depth, off: band_offset(o.recess - wall_t / 2.0 + depth / 2.0, depth, wall_t) };
+    if dt.operation == DoorOperation::Fixed {
+        let t = 0.1;
+        let (inner_left, inner_right, stile_w) = (-w / 2.0 + fw, w / 2.0 - fw, 0.1);
+        let (left, right) = (inner_left + stile_w, inner_right - stile_w);
+        return vec![
+            part(inner_left, inner_left + stile_w, frame_z0, frame_z1, t),
+            part(inner_right - stile_w, inner_right, frame_z0, frame_z1, t),
+            part(left, right, frame_z1 - 0.1, frame_z1, t),
+            part(left, right, frame_z0, frame_z0 + 0.2, t),
+        ];
+    }
+    let t = 0.045;
+    let (z0, z1) = (frame_z0 + fw, frame_z1 - fw);
+    if dt.leaves >= 2 {
+        let half_w = (w - 2.0 * fw) / 2.0;
+        vec![part(-w / 2.0 + fw, -w / 2.0 + fw + half_w, z0, z1, t), part(w / 2.0 - fw - half_w, w / 2.0 - fw, z0, z1, t)]
+    } else {
+        vec![part(-w / 2.0 + fw, w / 2.0 - fw, z0, z1, t)]
+    }
 }
 
 /// The plane of an opening's glass pane, in model coordinates.
@@ -287,10 +344,8 @@ pub fn glass_plane(model: &ArchModel, o: &Opening) -> Option<GlassPlane> {
     let dir = d.normalized();
     let normal = Vec2::new(-dir.y, dir.x);
     let (base, top) = crate::wall_span(model, wall).unwrap_or((0.0, wall.height));
-    let frame_z0 = base + o.sill;
-    let frame_z1 = (base + o.sill + o.height).min(top);
-    let mut bottom = frame_z0 + o.frame_width;
-    let mut gtop = frame_z1 - o.frame_width;
+    let (rect, glass_off) = flat_glass(o, wall.thickness, base, top);
+    let (mut bottom, mut gtop) = (rect.z0, rect.z1);
     if o.top != OpeningTop::Square {
         let roof_top = if o.top == OpeningTop::Roof { crate::walls::roof_top_polyline(model, wall, base, top) } else { None };
         if let Some(glass) = shaped_glass(o, roof_top.as_deref()) {
@@ -298,7 +353,6 @@ pub fn glass_plane(model: &ArchModel, o: &Opening) -> Option<GlassPlane> {
             gtop = base + height_at(&glass, o.offset).unwrap_or(gtop - base);
         }
     }
-    let glass_off = band_offset(o.recess - wall.thickness / 2.0 + o.frame_depth / 2.0, 0.006, wall.thickness);
     let c = wall.start + dir * o.offset + normal * glass_off;
     let plane = GlassPlane {
         centre: Vec3::new(c.x, c.y, (bottom + gtop) / 2.0),
@@ -496,8 +550,7 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
     // Grilles and glass: the bars sit in the same glass plane and are inserted
     // before the glass mesh so a probe on the glass centre reports the grille.
     if has_glass(o) && !shaped {
-        let glass_off = band_offset(o.recess - wall_t / 2.0 + fd / 2.0, 0.006, wall_t);
-        let glass_rect = GlassRect::new(-w / 2.0 + fw, w / 2.0 - fw, frame_z0 + fw, frame_z1 - fw);
+        let (glass_rect, glass_off) = flat_glass(o, wall_t, base, top);
         if o.grille.is_some() {
             for [u0, u1, z0, z1] in grille_bars(o, &glass_rect) {
                 push_box(
@@ -512,94 +565,18 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
         }
         push_box(
             &format!("{}-glass", kind_prefix),
-            center + dir * (-w / 2.0 + fw) + normal * glass_off,
-            center + dir * (w / 2.0 - fw) + normal * glass_off,
-            frame_z0 + fw,
-            frame_z1 - fw,
-            0.006,
+            center + dir * glass_rect.u0 + normal * glass_off,
+            center + dir * glass_rect.u1 + normal * glass_off,
+            glass_rect.z0,
+            glass_rect.z1,
+            GLASS_T,
         );
     }
 
     // Fixed glazed doors: a standard glazed leaf frame with no swing and no leaf
     // solid over the glass.
-    let is_fixed_door = !is_window && matches!(o.kind, OpeningKind::Door) && o.style.eq_ignore_ascii_case("fixed");
-    if !is_window && !matches!(o.kind, OpeningKind::CasedOpening) && !is_fixed_door {
-        let leaf_t = 0.045;
-        let leaf_off = band_offset(o.recess - wall_t / 2.0 + leaf_t / 2.0, leaf_t, wall_t);
-        let leaf_z0 = frame_z0 + fw;
-        let leaf_z1 = frame_z1 - fw;
-
-        let two_leaves = o.style.contains("sliding") || o.style.contains("bifold") || o.style.contains("french") || is_double(o);
-        if two_leaves {
-            let half_w = (w - 2.0 * fw) / 2.0;
-            push_box(
-                &format!("{}-leaf", kind_prefix),
-                center + dir * (-w / 2.0 + fw) + normal * leaf_off,
-                center + dir * (-w / 2.0 + fw + half_w) + normal * leaf_off,
-                leaf_z0,
-                leaf_z1,
-                leaf_t,
-            );
-
-            push_box(
-                &format!("{}-leaf", kind_prefix),
-                center + dir * (w / 2.0 - fw - half_w) + normal * leaf_off,
-                center + dir * (w / 2.0 - fw) + normal * leaf_off,
-                leaf_z0,
-                leaf_z1,
-                leaf_t,
-            );
-        } else {
-            push_box(
-                &format!("{}-leaf", kind_prefix),
-                center + dir * (-w / 2.0 + fw) + normal * leaf_off,
-                center + dir * (w / 2.0 - fw) + normal * leaf_off,
-                leaf_z0,
-                leaf_z1,
-                leaf_t,
-            );
-        }
-    }
-    if is_fixed_door {
-        let leaf_t = 0.1;
-        let leaf_off = band_offset(o.recess - wall_t / 2.0 + leaf_t / 2.0, leaf_t, wall_t);
-        let inner_left = -w / 2.0 + fw;
-        let inner_right = w / 2.0 - fw;
-        let stile_w = 0.1;
-        let left = inner_left + stile_w;
-        let right = inner_right - stile_w;
-        push_box(
-            &format!("{}-leaf", kind_prefix),
-            center + dir * (inner_left) + normal * leaf_off,
-            center + dir * (inner_left + stile_w) + normal * leaf_off,
-            frame_z0,
-            frame_z1,
-            leaf_t,
-        );
-        push_box(
-            &format!("{}-leaf", kind_prefix),
-            center + dir * (inner_right - stile_w) + normal * leaf_off,
-            center + dir * (inner_right) + normal * leaf_off,
-            frame_z0,
-            frame_z1,
-            leaf_t,
-        );
-        push_box(
-            &format!("{}-leaf", kind_prefix),
-            center + dir * (left) + normal * leaf_off,
-            center + dir * (right) + normal * leaf_off,
-            frame_z1 - 0.1,
-            frame_z1,
-            leaf_t,
-        );
-        push_box(
-            &format!("{}-leaf", kind_prefix),
-            center + dir * (left) + normal * leaf_off,
-            center + dir * (right) + normal * leaf_off,
-            frame_z0,
-            frame_z0 + 0.2,
-            leaf_t,
-        );
+    for p in leaf_parts(o, wall_t, frame_z0, frame_z1) {
+        push_box(&format!("{}-leaf", kind_prefix), center + dir * p.u0 + normal * p.off, center + dir * p.u1 + normal * p.off, p.z0, p.z1, p.depth);
     }
 
     // Exterior sill (for windows) or sill on selected side(s).
