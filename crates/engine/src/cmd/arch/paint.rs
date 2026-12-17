@@ -1763,6 +1763,62 @@ mod tests {
         assert_eq!(undo_depth(&s), depth);
     }
 
+    /// Plan scope takes every plate that shows the clicked one's material, whatever the room.
+    #[test]
+    fn plan_scope_paints_every_like_device_plate() {
+        let dir = TempDir::new("p30-paint-plate-plan");
+        let mut s = electrical_setup(&dir);
+        let depth = undo_depth(&s);
+        let r = paint(&mut s, "#c04020", "electrical/el0", "plan");
+        assert_eq!(r["painted"], json!(["electrical/el0", "electrical/el1"]));
+        let m = &s.doc().unwrap().arch;
+        for k in ["electrical/el0", "electrical/el1"] {
+            assert_eq!(m.paints.get(k).and_then(|p| p.material.clone()), Some(MaterialRef::Colour([0xc0, 0x40, 0x20])), "{k}");
+        }
+        assert_eq!(undo_depth(&s), depth + 1);
+    }
+
+    /// The eyedropper answers a plate's material, and its tint once one is blended on.
+    #[test]
+    fn picking_a_plate_answers_its_material_and_tint() {
+        let dir = TempDir::new("p30-paint-plate-pick");
+        let mut s = electrical_setup(&dir);
+        let r = run(&mut s, "paint.pick", json!({"target": "electrical/el0"}));
+        assert_eq!(r["material"], "default:electrical");
+        assert!(r["tint"].is_null(), "{r}");
+        paint(&mut s, "brick", "electrical/el0", "component");
+        run(&mut s, "paint.material", json!({"material": "#c04020", "target": "electrical/el0", "scope": "component", "mode": "blend"}));
+        let r = run(&mut s, "paint.pick", json!({"target": "electrical/el0"}));
+        assert_eq!(r["material"], "finish:brick");
+        assert_eq!(r["tint"], "#c04020");
+        // The pick changes nothing and records no undo step of its own.
+        let before = s.doc().unwrap().arch.clone();
+        let depth = undo_depth(&s);
+        run(&mut s, "paint.pick", json!({"target": "electrical/el1"}));
+        assert_eq!((s.doc().unwrap().arch.clone(), undo_depth(&s)), (before, depth));
+    }
+
+    /// An item is no material: the Object Painter refuses it on a plate and changes nothing.
+    #[test]
+    fn the_object_painter_refuses_an_item_on_a_device_plate() {
+        let dir = TempDir::new("p30-paint-plate-object");
+        let mut s = electrical_setup(&dir);
+        let before = s.doc().unwrap().arch.clone();
+        let depth = undo_depth(&s);
+        for p in [
+            json!({"item": "own:pull-knob-32", "target": "electrical/el0", "scope": "object"}),
+            json!({"item": "own:pull-knob-32", "target": "electrical/el0", "scope": "room"}),
+            json!({"item": "frontstyle:door-shaker", "target": "electrical/el0", "scope": "component"}),
+        ] {
+            assert!(s.execute("paint.object", &p).is_err(), "{p}");
+        }
+        let e =
+            s.execute("paint.object", &json!({"item": "own:pull-knob-32", "target": "electrical/el0", "scope": "object"})).unwrap_err().to_string();
+        assert!(e.contains("electrical/el0"), "{e}");
+        assert_eq!(s.doc().unwrap().arch, before);
+        assert_eq!(undo_depth(&s), depth);
+    }
+
     #[test]
     fn scene_cache_equals_full_after_painting_a_plate() {
         let dir = TempDir::new("p30-scene-cache");
