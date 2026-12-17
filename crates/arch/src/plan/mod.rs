@@ -72,6 +72,8 @@ pub enum PlanLabelKind {
     TrayHeight,
     ScheduleNumber,
     Callout,
+    /// A door, window or cabinet type mark beside its schedule number tag.
+    TypeMark,
 }
 
 impl PlanLabelKind {
@@ -86,6 +88,7 @@ impl PlanLabelKind {
             PlanLabelKind::TrayHeight => "trayHeight",
             PlanLabelKind::ScheduleNumber => "scheduleNumber",
             PlanLabelKind::Callout => "callout",
+            PlanLabelKind::TypeMark => "typeMark",
         }
     }
 }
