@@ -6,6 +6,7 @@
 //! (`{"cabinets":true}`, `{"fixtures":true}`) lives here too ([`inspect_casework`]).
 
 use cadcraft_arch::casework::{cabinet_defaults, cabinet_layer, fixture_defaults, fixture_layer, on_wall, validate_cabinet, validate_fixture};
+use cadcraft_arch::library::place::base_cabinet_under;
 use cadcraft_arch::room::room_at;
 use cadcraft_arch::wall::wall_dir;
 use cadcraft_doc::Drawing;
@@ -55,12 +56,12 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("cabinet", "Cabinet", run_cabinet)
             .menu(&["Architecture", "Kitchen and Bath", "Cabinet"])
             .params(
-                "{kind: \"base\"|\"wall\"|\"tall\", wall?: \"w0\", offset?, at?: [x,y], rotation?, level?, width?, depth?, height?, elevation?, fronts?: \"doors\"|\"drawers\"|\"drawerOverDoor\"|\"open\", doors?, drawers?, counter?, widths?: [m, ...], doorStyle?: \"slab\"|\"shaker\"|\"raised-panel\", drawerStyle?: \"slab\"|\"shaker\"|\"raised-panel\", pull?: \"<item-id>\", construction?: \"frameless\"|\"framed\", mount?: \"overlay\"|\"inset\", corner?: \"auto\"|\"none\"|\"blind\"|\"diagonal\"|\"lazySusan\", shelves?: n|\"auto\", crown?: item|null, crownSize?: [w,h]|null, lightRail?: item|null, lightRailSize?: [w,h]|null, backsplash?: bool, hinge?: item|null, latch?: item|null, hardwareFinish?: name|null}",
+                "{kind: \"base\"|\"wall\"|\"tall\", wall?: \"w0\", offset?, at?: [x,y], rotation?, level?, width?, depth?, height?, elevation?, fronts?: \"doors\"|\"drawers\"|\"drawerOverDoor\"|\"open\", doors?, drawers?, counter?, sinkBase?: bool, widths?: [m, ...], doorStyle?: \"slab\"|\"shaker\"|\"raised-panel\", drawerStyle?: \"slab\"|\"shaker\"|\"raised-panel\", pull?: \"<item-id>\", construction?: \"frameless\"|\"framed\", mount?: \"overlay\"|\"inset\", corner?: \"auto\"|\"none\"|\"blind\"|\"diagonal\"|\"lazySusan\", shelves?: n|\"auto\", crown?: item|null, crownSize?: [w,h]|null, lightRail?: item|null, lightRailSize?: [w,h]|null, backsplash?: bool, hinge?: item|null, latch?: item|null, hardwareFinish?: name|null}",
             )
             .interactive(|_| Ok(Box::new(CaseworkM::new(false)))),
         CommandSpec::new("cabinet.edit", "Edit Cabinet", run_cabinet_edit)
             .menu(&["Architecture", "Kitchen and Bath", "Edit Cabinet"])
-            .params("{id: \"cb0\", kind?, wall?, offset?, at?, rotation?, level?, width?, depth?, height?, elevation?, fronts?: \"doors\"|\"drawers\"|\"drawerOverDoor\"|\"open\", doors?, drawers?, counter?, doorStyle?, drawerStyle?, pull?, construction?: \"frameless\"|\"framed\", mount?: \"overlay\"|\"inset\", corner?: \"auto\"|\"none\"|\"blind\"|\"diagonal\"|\"lazySusan\", shelves?: n|\"auto\", crown?: item|null, crownSize?: [w,h]|null, lightRail?: item|null, lightRailSize?: [w,h]|null, backsplash?: bool, hinge?: item|null, latch?: item|null, hardwareFinish?: name|null}"),
+            .params("{id: \"cb0\", kind?, wall?, offset?, at?, rotation?, level?, width?, depth?, height?, elevation?, fronts?: \"doors\"|\"drawers\"|\"drawerOverDoor\"|\"open\", doors?, drawers?, counter?, sinkBase?: bool, doorStyle?, drawerStyle?, pull?, construction?: \"frameless\"|\"framed\", mount?: \"overlay\"|\"inset\", corner?: \"auto\"|\"none\"|\"blind\"|\"diagonal\"|\"lazySusan\", shelves?: n|\"auto\", crown?: item|null, crownSize?: [w,h]|null, lightRail?: item|null, lightRailSize?: [w,h]|null, backsplash?: bool, hinge?: item|null, latch?: item|null, hardwareFinish?: name|null}"),
         CommandSpec::new("cabinet.delete", "Delete Cabinet", run_cabinet_delete).menu(&["Architecture", "Kitchen and Bath", "Delete", "Delete Cabinet"]).params("{id}"),
         CommandSpec::new("fixture", "Fixture", run_fixture)
             .menu(&["Architecture", "Kitchen and Bath", "Fixture"])
@@ -325,6 +326,12 @@ fn run_cabinet(session: &mut Session, params: &Value) -> Result<Value> {
     let doors = count(CMD, params, "doors")?;
     set(&mut base.drawers, count(CMD, params, "drawers")?);
     set(&mut base.counter, flag(CMD, params, "counter")?);
+    if let Some(sb) = flag(CMD, params, "sinkBase")? {
+        if kind != CabinetKind::Base {
+            return Err(bad(CMD, "`sinkBase` is only for base cabinets"));
+        }
+        base.sink_base = sb;
+    }
 
     let widths: Vec<f64> = match present(params, "widths") {
         None => vec![base.width],
@@ -429,6 +436,15 @@ fn run_cabinet_edit(session: &mut Session, params: &Value) -> Result<Value> {
     set(&mut cab.doors, count(CMD, params, "doors")?);
     set(&mut cab.drawers, count(CMD, params, "drawers")?);
     set(&mut cab.counter, flag(CMD, params, "counter")?);
+    if let Some(sb) = flag(CMD, params, "sinkBase")? {
+        if cab.kind != CabinetKind::Base {
+            return Err(bad(CMD, "`sinkBase` is only for base cabinets"));
+        }
+        cab.sink_base = sb;
+    }
+    if cab.kind != CabinetKind::Base {
+        cab.sink_base = false;
+    }
 
     if clear_pull {
         cab.pull = None;
@@ -503,9 +519,22 @@ fn run_fixture(session: &mut Session, params: &Value) -> Result<Value> {
     fx.level = level;
     validate_fixture(&fx).map_err(|e| bad(CMD, e.to_string()))?;
 
+    // A sink or lavatory over exactly one base cabinet makes that cabinet a sink base.
+    let sink_host = matches!(fx.kind, FixtureKind::Sink | FixtureKind::Lavatory)
+        .then(|| {
+            let (s, co) = fx.rotation.to_radians().sin_cos();
+            let v = fx.depth / 2.0;
+            base_cabinet_under(&doc.arch, fx.level, [fx.position.x - s * v, fx.position.y + co * v])
+        })
+        .flatten();
     let mut d = session.doc_mut()?;
     d.ensure_layer(fixture_layer(fx.kind));
     let id = d.arch.push_fixture(fx);
+    if let Some(cab) = sink_host
+        && let Some(c) = d.arch.cabinets.iter_mut().find(|c| c.id == cab)
+    {
+        c.sink_base = true;
+    }
     d.touch_arch();
     Ok(json!({ "fixtures": [fixture_label(id)], "handles": [handle_json(fixture_handle(id))] }))
 }
@@ -592,6 +621,7 @@ pub(crate) fn inspect_casework(model: &ArchModel, p: &Value, out: &mut Map<Strin
                     "width": c.width, "depth": c.depth, "height": c.height, "elevation": c.elevation,
                     "fronts": fronts_name(c.fronts), "doors": c.doors, "drawers": c.drawers, "counter": c.counter,
                     "counterTop": top, "layer": cabinet_layer(c.kind),
+                    "mark": cadcraft_arch::casework_mark::cabinet_mark(model, c), "sinkBase": c.sink_base,
                 })
             })
             .collect();
@@ -770,6 +800,61 @@ mod tests {
 
     fn cabinets(s: &Session) -> Vec<Cabinet> {
         s.doc().map(|d| d.arch.cabinets.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_sink_over_a_base_makes_it_a_sink_base() {
+        let mut s = session();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [3.0, 1.0] })).unwrap();
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0] })).unwrap();
+        let cabs = cabinets(&s);
+        assert_eq!(cabs.iter().map(|c| c.sink_base).collect::<Vec<_>>(), vec![true, false]);
+        // Removing the sink does not clear it.
+        run(&mut s, "fixture.delete", json!({ "id": "fx0" })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+        // A wall cabinet is refused the field.
+        assert!(run(&mut s, "cabinet", json!({ "kind": "wall", "at": [2.0, 2.0], "sinkBase": true })).is_err());
+    }
+
+    #[test]
+    fn a_sink_across_two_cabinets_marks_neither() {
+        let mut s = session();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0], "widths": [0.6, 0.6] })).unwrap();
+        // The run's first cabinet is centred on `at`; the two share the edge at x = 1.3.
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.3, 1.0] })).unwrap();
+        assert!(cabinets(&s).iter().all(|c| !c.sink_base));
+    }
+
+    #[test]
+    fn a_lavatory_counts() {
+        let mut s = session();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        run(&mut s, "fixture", json!({ "kind": "lavatory", "at": [1.0, 1.0] })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+    }
+
+    #[test]
+    fn sink_base_can_be_cleared() {
+        let mut s = session();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0], "sinkBase": true })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+        run(&mut s, "cabinet.edit", json!({ "id": "cb0", "sinkBase": false })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| !c.sink_base));
+    }
+
+    #[test]
+    fn cabinet_rows_carry_their_trade_code() {
+        let mut s = session();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [3.0, 1.0], "sinkBase": true })).unwrap();
+        let r = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap();
+        let rows = r.get("cabinets").and_then(Value::as_array).cloned().unwrap_or_default();
+        let marks: Vec<String> = rows.iter().filter_map(|r| r.get("mark").and_then(Value::as_str).map(String::from)).collect();
+        assert_eq!(marks.len(), 2);
+        assert!(marks.first().is_some_and(|m| m.starts_with('B')));
+        assert!(marks.get(1).is_some_and(|m| m.starts_with("SB")));
+        assert_eq!(rows.get(1).and_then(|r| r.get("sinkBase")), Some(&json!(true)));
     }
 
     #[test]

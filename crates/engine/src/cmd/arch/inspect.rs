@@ -585,6 +585,8 @@ fn inspect_cabinet_parts(model: &ArchModel, numbers: &std::collections::BTreeMap
             })
             .collect();
         obj.insert("number".to_string(), json!(numbers.get(&(ArchKind::Cabinet, c.id))));
+        obj.insert("mark".to_string(), json!(cadcraft_arch::casework_mark::cabinet_mark(model, c)));
+        obj.insert("sinkBase".to_string(), json!(c.sink_base));
         obj.insert("doorStyle".to_string(), json!(c.door_style.name()));
         obj.insert("drawerStyle".to_string(), json!(c.drawer_style.name()));
         obj.insert("pull".to_string(), json!(c.pull));
