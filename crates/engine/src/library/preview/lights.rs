@@ -107,4 +107,19 @@ mod tests {
             assert_eq!(a, b, "{} should build the same meshes twice", item.id);
         }
     }
+
+    /// Every strip fixture in the library has a short preview run, not just the LED strip.
+    #[test]
+    fn every_strip_fixture_preview_is_short() {
+        let mut lib = library();
+        let strips: Vec<ItemRecord> = lib.items().iter().filter(|i| i.kind == ItemKind::LightFixture && i.id.contains("strip")).cloned().collect();
+        assert!(!strips.is_empty(), "the library should have strip fixtures");
+        for item in strips {
+            let p = preview(&mut lib, &item).expect("preview").expect("strip has a picture");
+            let bounds: Vec<_> = p.meshes.iter().map(|m| m.bounds()).collect();
+            let lo = bounds.iter().map(|b| b.min[0]).fold(f64::INFINITY, f64::min);
+            let hi = bounds.iter().map(|b| b.max[0]).fold(f64::NEG_INFINITY, f64::max);
+            assert!(hi - lo <= 0.15, "{} spans {} m", item.id, hi - lo);
+        }
+    }
 }
