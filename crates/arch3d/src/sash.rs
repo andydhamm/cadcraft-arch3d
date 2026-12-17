@@ -147,10 +147,16 @@ fn panels_of(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
 pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (Vec<SashBox>, Vec<SashPane>) {
     let operation = builder_operation(o);
     // Fixed and picture windows: the glass is set straight in the frame, with no sash members.
+    // A picture window is glazed edge to edge — its glass reaches the frame line, a fixed
+    // window's stops inside it — so the two styles build different geometry.
     if matches!(operation, WindowOperation::Fixed | WindowOperation::Picture) {
+        let glass = match operation {
+            WindowOperation::Picture => picture_glass(o, glass),
+            _ => *glass,
+        };
         let mut boxes = Vec::new();
         let mut panes = Vec::new();
-        build_fixed(o, glass, prefix, glass_off, &mut boxes, &mut panes);
+        build_fixed(o, &glass, prefix, glass_off, &mut boxes, &mut panes);
         return (boxes, panes);
     }
 
@@ -187,6 +193,22 @@ fn mullion(glass: &GlassRect, glass_off: f64, depth: f64, prefix: &str) -> SashB
         off: glass_off,
         depth,
     }
+}
+
+/// The glass rectangle of a picture window: [`glass`] widened by the frame width back to the
+/// frame line, so the glazing runs edge to edge with no sash around it. A non-finite or empty
+/// rectangle is returned unchanged.
+fn picture_glass(o: &Opening, glass: &GlassRect) -> GlassRect {
+    let fw = o.frame_width;
+    if !(fw.is_finite() && fw > 0.0) {
+        return *glass;
+    }
+    let (u0, u1) = (glass.u0 - fw, glass.u1 + fw);
+    let (z0, z1) = (glass.z0 - fw, glass.z1 + fw);
+    if !u0.is_finite() || !u1.is_finite() || !z0.is_finite() || !z1.is_finite() || u1 <= u0 || z1 <= z0 {
+        return *glass;
+    }
+    GlassRect::new(u0, u1, z0, z1)
 }
 
 /// Fixed/picture window: glass in frame, no sash members.
@@ -406,6 +428,13 @@ mod tests {
 
         let glass_count = scene.meshes.iter().filter(|x| x.material == "window-glass").count();
         assert_eq!(glass_count, 1, "expected 1 glass mesh");
+
+        // Its glass reaches the frame line, so a picture window is wider than a fixed one.
+        let wide = crate::opening_parts::panes(&m, &o);
+        let fixed = crate::opening_parts::panes(&m, &window("fixed", 1.2, 1.5, 0.9, WindowOperation::Fixed));
+        assert_eq!(wide.len(), 1);
+        assert_eq!(fixed.len(), 1);
+        assert!(wide[0].width > fixed[0].width, "the picture window's glass is wider: {} vs {}", wide[0].width, fixed[0].width);
     }
 
     #[test]
