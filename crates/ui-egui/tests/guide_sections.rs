@@ -696,11 +696,16 @@ fn picture_breaks(steps: &[Value], baseline: &Snapshot, shots: &[(usize, Snapsho
                 report("a setting changed and neither the canvas nor the 3D view is".to_owned());
             }
         }
-        // Rule b: a 3D see lands on something that is drawn.
+        // Rule b: a 3D see lands on something that is drawn. Only a pixel and what lies behind it of
+        // the same, non-empty length can be compared: no channels at all is nothing to judge, not a
+        // picture that is not drawn.
         for (k, s) in sees.iter().filter(|(_, s)| !is_plan(s)) {
             let reply = answer(*k);
             let rgb = |key: &str| reply.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).collect::<Vec<_>>());
             let (Some(pixel), Some(behind)) = (rgb("pixel"), rgb("behind")) else { continue };
+            if pixel.is_empty() || pixel.len() != behind.len() {
+                continue;
+            }
             let target = s["see"].as_str().unwrap_or_default();
             if pixel.iter().max().is_some_and(|m| *m <= 40) {
                 out.push(format!("{name}: the see of {target} lands on a black pixel {pixel:?}"));
@@ -1101,6 +1106,82 @@ fn picture_rules_report_each_fault() {
     };
     assert!(has(&tab(1), "level tab"));
     assert_eq!(tab(0), Vec::<String>::new());
+}
+
+/// Rule b judges only what it can compare: an answer with no `pixel`, with channels that are not
+/// numbers, with empty channels, or with channels of differing length is nothing to judge, not a
+/// picture that is not drawn. A black pixel and a drawn pixel of equal length are still judged.
+#[test]
+fn a_3d_see_with_no_comparable_pixels_is_not_judged() {
+    let fine = "The first wall, drawn.";
+    let steps = vec![json!({"see": "wall/w0/right"}), json!({"shot": "b", "caption": fine})];
+    let shots = vec![(1, one_wall())];
+    let problems_with = |reply: Value| picture_problems(&steps, shots.clone(), &[reply, shot_answer("c1", "v1", Value::Null)]);
+    assert!(problems_with(json!({})).is_empty(), "an answer with no channels judges nothing");
+    assert!(problems_with(json!({"pixel": ["red", null], "behind": [1, 2]})).is_empty(), "channels that are not numbers judge nothing");
+    assert!(problems_with(json!({"pixel": [], "behind": []})).is_empty(), "empty channels judge nothing");
+    assert!(problems_with(json!({"pixel": [1, 2, 3], "behind": [4, 5]})).is_empty(), "channels of differing length judge nothing");
+    assert!(problems_with(json!({"pixel": [1, 2], "behind": [4, 5, 6]})).is_empty(), "the longer side is the one cut short");
+    // A black pixel and a drawn pixel are judged as before.
+    assert!(problems_with(see_answer([10, 40, 5], [200, 200, 200])).iter().any(|p| p.contains("black")));
+    assert_eq!(problems_with(see_answer([120, 90, 60], [200, 200, 200])), Vec::<String>::new());
+}
+
+/// Every picture fault of one shot is reported, not only the first: a caption with a name prefix, a
+/// kept pointer and a level tab off the plan level all give their own line, and the same lines come
+/// back from the steps after a JSON text round trip.
+#[test]
+fn every_picture_fault_of_one_shot_is_reported() {
+    let ui = json!({"popup": null, "workspaceView": {"planLevel": 0, "levelTab": {"text": "L", "level": 2}}});
+    let snap = snapshot_of(&json!({"walls": [{"id": "w0", "length": 8.0}]}), &ui);
+    let steps = vec![json!({"shot": "wall-placed", "caption": "wall-placed: The first wall.", "keepPointer": true})];
+    let answers = vec![shot_answer("c1", "v1", Value::Null)];
+    let problems = picture_problems(&steps, vec![(0, snap.clone())], &answers);
+    assert_eq!(problems.len(), 3, "{problems:?}");
+    for word in ["prefix", "pointer", "level tab"] {
+        assert!(problems.iter().all(|p| p.starts_with("wall-placed: ")), "{problems:?}");
+        assert!(problems.iter().any(|p| p.contains(word)), "no line about {word}: {problems:?}");
+    }
+    // The rules read the section's meaning, so a JSON text round trip reports the same lines.
+    let text = serde_json::to_string(&steps).expect("serialize the steps");
+    let again: Vec<Value> = serde_json::from_str(&text).expect("reparse the steps");
+    assert_eq!(picture_problems(&again, vec![(0, snap)], &answers), problems, "a round trip changed the picture problems");
+}
+
+/// A shot answer the driver would never give — null, a number, a list, text, a non-array channel, a
+/// non-object panel map — invents no picture problem and never panics.
+#[test]
+fn hostile_shot_answers_never_panic_and_add_no_problems() {
+    let fine = "The first wall, drawn.";
+    let steps = vec![json!({"see": "wall/w0/right"}), json!({"shot": "b", "caption": fine})];
+    let shots = vec![(1, one_wall())];
+    for answer in [
+        Value::Null,
+        json!(7),
+        json!("see"),
+        json!([]),
+        json!({"pixel": 5, "behind": null}),
+        json!({"pixel": [1, 2], "behind": null}),
+        json!({"panels": "canvas"}),
+        json!({"panels": {"canvas": {"digest": 7}, "view3d": {}}}),
+    ] {
+        let shown = answer.to_string();
+        let problems = picture_problems(&steps, shots.clone(), &[answer.clone(), answer.clone()]);
+        assert!(problems.is_empty(), "{shown} must invent no picture problem: {problems:?}");
+    }
+}
+
+/// Rule b applies to the 3D sees only: a plan see lands on the canvas, so its pixel channels are
+/// never read, however black or undrawn they are.
+#[test]
+fn a_plan_see_is_never_judged_by_rule_b() {
+    let steps = vec![json!({"see": "wall/w0/right", "in": "plan"}), json!({"shot": "b", "caption": "The plan of the wall."})];
+    let shots = vec![(1, one_wall())];
+    let black = json!({"pixel": [0, 0, 0], "behind": [0, 0, 0]});
+    assert!(picture_problems(&steps, shots.clone(), &[black.clone(), shot_answer("c1", "v1", Value::Null)]).is_empty());
+    // The same answer on a 3D see is the black-pixel fault.
+    let three_d = vec![json!({"see": "wall/w0/right"}), json!({"shot": "b", "caption": "The 3D view of the wall."})];
+    assert!(picture_problems(&three_d, shots, &[black, shot_answer("c1", "v1", Value::Null)]).iter().any(|p| p.contains("black")));
 }
 
 #[test]
