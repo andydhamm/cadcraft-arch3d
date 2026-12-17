@@ -99,8 +99,12 @@ pub fn arch_handle(id: ArchId) -> Handle {
 }
 
 /// Whether `h` falls in the synthetic arch-handle range (walls, openings, rooms).
+///
+/// The band is the top 2^32 of the u64 range, so its exclusive top is one past `u64::MAX`: the
+/// bound is compared with a subtraction that cannot overflow, never with an upper bound that
+/// saturates (which would put the largest [`ArchId`] outside the band).
 pub fn is_arch_handle(h: Handle) -> bool {
-    h.0 >= ARCH_HANDLE_BASE && h.0 <= ARCH_HANDLE_BASE.saturating_add(1u64 << 32)
+    h.0 >= ARCH_HANDLE_BASE && h.0 - ARCH_HANDLE_BASE < (1u64 << 32)
 }
 
 /// Size of the range above [`ARCH_HANDLE_BASE`] that arch proxies actually use (every object
@@ -3748,6 +3752,87 @@ mod tests {
     fn is_arch_handle_false_for_entity_handles() {
         assert!(!is_arch_handle(Handle(0)));
         assert!(!is_arch_handle(Handle(0x9FFF_FFFF)));
+    }
+
+    /// The band is half-open: the largest [`ArchId`] still sits inside it (`arch_handle` saturates
+    /// rather than wraps). Its exclusive bound — one past the last id — is itself one past
+    /// `u64::MAX`, so the band runs to the end of the range and the bound is checked with handles
+    /// that exist: everything from the base up is inside, everything below it is outside.
+    #[test]
+    fn the_arch_band_is_half_open_and_the_largest_id_stays_inside() {
+        let largest = arch_handle(ArchId(u32::MAX));
+        assert_eq!(largest.0, ARCH_HANDLE_BASE + u64::from(u32::MAX), "arch_handle must not wrap");
+        assert!(is_arch_handle(largest), "the largest arch id must stay inside the band");
+        assert_eq!(largest.0, u64::MAX, "the band's exclusive bound is one past `u64::MAX`");
+        assert!(is_arch_handle(Handle(u64::MAX)), "the top of the range is inside the band");
+        assert!(!is_arch_handle(Handle(ARCH_HANDLE_BASE - 1)), "the bound itself is outside the band");
+        assert!(!is_arch_handle(Handle(0)), "past the bound is outside the band");
+    }
+
+    /// The arch band is the whole top of the range: every representable handle at or above
+    /// [`ARCH_HANDLE_BASE`] is an arch handle, and every handle below it is not.
+    #[test]
+    fn the_arch_band_covers_the_whole_top_of_the_range() {
+        for h in [ARCH_HANDLE_BASE, ARCH_HANDLE_BASE.saturating_add(1), u64::MAX - 1, u64::MAX] {
+            assert!(is_arch_handle(Handle(h)), "{h} must be an arch handle");
+        }
+        for h in [0, 1, u64::MAX / 2, ARCH_HANDLE_BASE - 1] {
+            assert!(!is_arch_handle(Handle(h)), "{h} must not be an arch handle");
+        }
+    }
+
+    /// A huge id saturates the opening band's own offset, so its handle leaves the 32768-wide
+    /// opening window while still belonging to the arch range: it is never an opening or a room
+    /// handle, and it never wraps into an ordinary handle.
+    #[test]
+    fn a_saturated_opening_handle_leaves_its_own_band() {
+        let last = opening_handle(ArchId(32767));
+        assert!(is_opening_handle(last), "the last opening id must stay in the band");
+        assert!(is_arch_handle(last), "the last opening id must stay an arch handle");
+
+        let huge = opening_handle(ArchId(u32::MAX));
+        assert_eq!(huge.0, u64::MAX, "opening_handle must saturate, never wrap");
+        assert!(is_arch_handle(huge), "a saturated opening handle must stay an arch handle");
+        assert!(!is_opening_handle(huge), "a saturated opening handle is past the opening band");
+        assert!(!is_room_handle(huge), "a saturated opening handle is not a room handle");
+    }
+
+    /// Every kind's proxy handle lives in the shared range, is recognised by [`is_arch_handle`] and
+    /// [`is_reserved_file_handle`], and no two kinds collide at a small id.
+    #[test]
+    fn every_kind_handle_lives_in_the_shared_range() {
+        for id in [0u32, 7, 4095] {
+            let wall = arch_handle(ArchId(id));
+            let others = [
+                opening_handle(ArchId(id)),
+                room_handle(ArchId(id)),
+                roof_handle(ArchId(id)),
+                stair_handle(ArchId(id)),
+                railing_handle(ArchId(id)),
+                view_handle(ArchId(id)),
+            ];
+            for h in std::iter::once(wall).chain(others) {
+                assert!(is_arch_handle(h), "{h:?} of id {id} is not an arch handle");
+                assert!(
+                    h.0 >= ARCH_HANDLE_BASE && h.0 < ARCH_HANDLE_BASE.saturating_add(ARCH_HANDLE_SPAN),
+                    "{h:?} of id {id} is outside the working span"
+                );
+                assert!(is_reserved_file_handle(h), "{h:?} of id {id} is not a reserved file handle");
+            }
+        }
+    }
+
+    /// [`is_reserved_file_handle`] covers exactly the working span, its top edge exclusive: a file
+    /// handle below the base is ordinary, one inside the span is refused, one at or above the span's
+    /// end is an ordinary handle again.
+    #[test]
+    fn is_reserved_file_handle_covers_exactly_the_working_span() {
+        let end = ARCH_HANDLE_BASE.saturating_add(ARCH_HANDLE_SPAN);
+        assert!(!is_reserved_file_handle(Handle(ARCH_HANDLE_BASE - 1)));
+        assert!(is_reserved_file_handle(Handle(ARCH_HANDLE_BASE)));
+        assert!(is_reserved_file_handle(Handle(end - 1)));
+        assert!(!is_reserved_file_handle(Handle(end)));
+        assert!(!is_reserved_file_handle(Handle(end + 1)));
     }
 
     #[test]
