@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-17 13:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 13:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 18 of 32 segments merged · 2 of 15 acceptance checks**
 
@@ -41,16 +41,16 @@ Updated 2026-12-17 13:15 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 7.3 h so far · expected done Dec 17 18:02–Dec 18 05:54 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 7.5 h so far · expected done Dec 17 18:27–Dec 18 06:45 UTC |
 
 ## Phase 31 segments
 
-18 merged, 11 queued, 1 merging, 1 replaced, 1 gate, 1 working
+18 merged, 11 queued, 2 merging, 1 replaced, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-c58ab5293` | merge upstream upstream/main up to c58ab5293 (2 commits) | merging | claude-sonnet-b |
-| `p31-plan-symbols-from-type` | Plan symbols from the type: dual swing, pairs, casements | gate | darwin-ws3 |
+| `p31-plan-symbols-from-type` | Plan symbols from the type: dual swing, pairs, casements | merging | darwin-ws3 |
 | `p31-window-sashes` | Window sashes: frames, meeting rails and stiles, mullions | working | tturbo-mac |
 
 ## Recent merges
@@ -83,12 +83,12 @@ Updated 2026-12-17 13:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2043 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2044 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | agent | 337 |
-| qwen4-ws5 | qwen4 | gate | 85 |
+| qwen4-ws1 | qwen4 | gate | 340 |
+| qwen4-ws5 | qwen4 | gate | 86 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1662 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1096 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1097 |
