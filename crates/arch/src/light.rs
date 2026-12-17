@@ -690,6 +690,57 @@ mod tests {
         assert_eq!(strip_samples(&model, &line)[0].1, Vec3::new(0.0, -1.0, 0.0));
     }
 
+    /// An out-facing strip emits to the right of its segment: heading +y emits +x, heading −y emits
+    /// −x, and every sample point and normal of both stays finite.
+    #[test]
+    fn out_facing_normals_follow_a_vertical_segment() {
+        let model = ArchModel::default();
+        for (dy, want) in [(2.0, 1.0), (-2.0, -1.0)] {
+            let line = strip(&[(0.0, 0.0), (0.0, dy)], StripFacing::Out);
+            let samples = strip_samples(&model, &line);
+            assert!(!samples.is_empty(), "dy {dy}");
+            for (p, n, _) in &samples {
+                assert!(p.is_finite() && n.is_finite(), "{p:?} {n:?}");
+                assert!((n.x - want).abs() < 1e-12 && n.y.abs() < 1e-12 && n.z.abs() < 1e-12, "{n:?}");
+                assert!(p.x.abs() < 1e-12, "{p:?}");
+            }
+        }
+    }
+
+    /// A multi-segment path samples each segment separately, and the lumens add up to lumens per
+    /// metre × the whole length whatever the piece counts are.
+    #[test]
+    fn strip_samples_split_every_segment_and_keep_the_lumens() {
+        let model = ArchModel::default();
+        let f = strip(&[(0.0, 0.0), (1.0, 0.0), (3.0, 0.0)], StripFacing::Down);
+        let samples = strip_samples(&model, &f);
+        // 1 m is ceil(1 / 0.15) = 7 pieces and 2 m is 14.
+        assert_eq!(samples.len(), 21);
+        assert!((strip_length(&f) - 3.0).abs() < 1e-12);
+        let total: f64 = samples.iter().map(|s| s.2).sum();
+        assert!((total - 500.0 * strip_length(&f)).abs() < 1e-9, "{total}");
+        for (p, n, _) in &samples {
+            assert!(p.is_finite() && (n - Vec3::new(0.0, 0.0, -1.0)).len() < 1e-12, "{p:?} {n:?}");
+        }
+    }
+
+    /// A path of coincident or single points carries no length and samples nothing, never a NaN;
+    /// a two-point path closed into a "ring" is not a ring, so its one segment still samples.
+    #[test]
+    fn a_degenerate_path_carries_no_length_and_samples_nothing() {
+        let model = ArchModel::default();
+        let dot = strip(&[(1.0, 1.0), (1.0, 1.0)], StripFacing::Out);
+        assert_eq!(strip_length(&dot), 0.0);
+        assert!(strip_samples(&model, &dot).is_empty());
+        let one = strip(&[(2.0, 2.0)], StripFacing::Down);
+        assert_eq!(strip_length(&one), 0.0);
+        assert!(strip_samples(&model, &one).is_empty());
+        let mut pair = strip(&[(0.0, 0.0), (2.0, 0.0)], StripFacing::Out);
+        pair.closed = true;
+        assert!((strip_length(&pair) - 2.0).abs() < 1e-12);
+        assert_eq!(strip_samples(&model, &pair).len(), 14);
+    }
+
     /// A closed 2 × 2 m ring facing out: 14 pieces a side, the whole 500 lm/m × 8 m of it, every
     /// sample at the height and every emitting normal horizontal.
     #[test]

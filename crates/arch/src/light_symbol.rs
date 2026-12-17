@@ -502,7 +502,7 @@ mod tests {
         let ring = plan_symbol(&f);
         assert_eq!(ring.len(), 1 + 6 + 6 + 9);
         assert_eq!(ring[0].len(), 4);
-        assert!(ring.iter().flatten().all(all_finite));
+        assert!(ring.iter().all(|polyline| all_finite(polyline)));
         // Facing down a ring draws only its path.
         f.facing = StripFacing::Down;
         assert_eq!(plan_symbol(&f), vec![vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(2.0, 2.0), Vec2::new(0.0, 0.0)]]);
