@@ -354,6 +354,9 @@ pub struct Cabinet {
     /// Finish of the cabinet hardware (a name from HARDWARE_FINISHES; `None` = automatic).
     #[serde(default, rename = "hardwareFinish", skip_serializing_if = "Option::is_none")]
     pub hardware_finish: Option<String>,
+    /// Whether this base cabinet is a sink base (trade code SB).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sink_base: bool,
 }
 
 fn is_default_construction(c: &Construction) -> bool {
@@ -653,6 +656,7 @@ mod tests {
             hinge: None,
             latch: None,
             hardware_finish: None,
+            sink_base: false,
         }
     }
 
