@@ -30,7 +30,10 @@ fn house() -> ArchModel {
 /// The house with the phase-4 window in its first wall.
 fn house_and_window() -> ArchModel {
     let mut m = house();
-    m.push_opening(Opening::new(ArchId(0), 4.0, 1.2, 1.2, OpeningKind::Window));
+    // A fixed pane: phase 31 draws sashes for the default slider, which this golden predates.
+    let mut o = Opening::new(ArchId(0), 4.0, 1.2, 1.2, OpeningKind::Window);
+    o.style = "fixed".to_string();
+    m.push_opening(o);
     m
 }
 
