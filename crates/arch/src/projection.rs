@@ -273,7 +273,7 @@ mod tests {
         assert!(err.0.starts_with("projectionDepth: the centre panel would be "), "{err}");
         // A bay whose centre panel is exactly at the limit is allowed, and a millimetre under is not.
         let run = (1.2 - MIN_CENTRE_PANEL) / 2.0;
-        let at_limit = ProjectionSpec { depth: 0.45, side_angle: (0.45 / run).atan().to_degrees() };
+        let at_limit = ProjectionSpec { depth: 0.45, side_angle: (0.45 / run).atan().to_degrees(), ..ProjectionSpec::default() };
         assert!(validate_projection(&at_limit, a, b).is_ok());
         assert!(validate_projection(&ProjectionSpec { depth: 0.4501, ..at_limit }, a, b).is_err());
         // Hostile depths are refused, never clamped.
