@@ -106,6 +106,53 @@ pub(crate) fn arch_chunks(m: &ArchModel) -> Option<Vec<String>> {
     Some(crate::dxf_ext::json_chunks(&json))
 }
 
+/// Gives every untyped door, garage door, cased opening and window the type its style names in
+/// the style table. An appended name (`hinged double`, `pocket double`, `bifold double`) also
+/// resets the style to its base name, since the leaves now carry the count. A name not in the
+/// table becomes the label (unless one exists) and the kind's default style and type. Returns one
+/// read note per unknown name. Typing an already typed opening changes nothing.
+pub fn type_openings(model: &mut ArchModel) -> Vec<String> {
+    use cadcraft_doc::arch::opening_type::{default_style, default_type, type_for_style};
+    use cadcraft_doc::arch::{OpeningKind, OpeningType, opening_label};
+    let mut notes = Vec::new();
+    for o in &mut model.openings {
+        let typed = match o.kind {
+            OpeningKind::Niche => continue,
+            OpeningKind::Window => o.window_type.is_some(),
+            _ => o.door_type.is_some(),
+        };
+        if typed {
+            continue;
+        }
+        let ty = match type_for_style(o.kind, &o.style, o.width) {
+            Some(t) => {
+                if let Some(base) = o.style.trim().strip_suffix(" double") {
+                    o.style = base.to_string();
+                }
+                t
+            }
+            None if o.style.trim().is_empty() => {
+                o.style = default_style(o.kind).to_string();
+                default_type(o.kind)
+            }
+            None => {
+                let name = std::mem::replace(&mut o.style, default_style(o.kind).to_string());
+                notes.push(format!("opening {}: unknown style \"{}\" kept as its label; drawn as {}", opening_label(o.id), name, o.style));
+                if o.label.is_none() {
+                    o.label = Some(name);
+                }
+                default_type(o.kind)
+            }
+        };
+        match ty {
+            OpeningType::Door(d) => o.door_type = Some(d),
+            OpeningType::Window(w) => o.window_type = Some(w),
+            OpeningType::None => {}
+        }
+    }
+    notes
+}
+
 /// Parse an architectural XRECORD payload; `None` when it is not a payload we understand.
 ///
 /// Accepts schema versions 1 through 9:

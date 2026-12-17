@@ -697,6 +697,81 @@ mod tests {
         }
     }
 
+    /// The phase-31 words match whole words only, and `seat`, `headboard` and `roof` are window
+    /// parts: a material that only shares a prefix, or that carries a door's or garage's word,
+    /// keeps the part it had before.
+    #[test]
+    fn opening_extra_parts_match_whole_words_only() {
+        use cadcraft_doc::arch::ArchKind;
+        // A word followed by more words is still the part.
+        for p in ["window", "door", "garage"] {
+            let m = named(&format!("{p}-sash-lower"), 0);
+            assert_eq!(part_of(&m), "sash", "{p}-sash-lower");
+        }
+        // Look-alikes are not the parts: `seat` past a `door-`/`garage-`, and a plural word.
+        assert_eq!(part_of(&named("door-seat", 0)), "wall");
+        assert_eq!(part_of(&named("garage-headboard", 0)), "wall");
+        assert_eq!(part_of(&named("window-seats", 0)), "wall");
+        assert_eq!(part_of(&named("window-headboards", 0)), "wall");
+        // A degenerate material: the prefix alone, and the empty name, stay walls.
+        assert_eq!(part_of(&named("window-", 0)), "wall");
+        assert_eq!(part_of(&named("", 0)), "wall");
+        assert_eq!(part_of(&named("-", 0)), "wall");
+        for mat in ["door-seat", "garage-headboard", "window-seats", "window-", ""] {
+            assert_eq!(arch_kind(&named(mat, 0)), ArchKind::from_part(part_of(&named(mat, 0))), "{mat}");
+        }
+    }
+
+    /// `part_of` lower-cases its input, so an upper-case material names the same part, kind and
+    /// owner — and an earlier rule still wins over the phase-31 words (`sym:` and `paint:` keys
+    /// may hold any word).
+    #[test]
+    fn opening_extra_parts_ignore_case_and_lose_to_earlier_rules() {
+        use cadcraft_doc::arch::ArchKind;
+        let want = [
+            ("WINDOW-SASH", "sash"),
+            ("Window-Mullion", "mullion"),
+            ("window-SEAT", "seat"),
+            ("Window-Headboard", "headboard"),
+            ("window-roof-SHINGLES", "roof"),
+        ];
+        for (mat, part) in want {
+            let m = named(mat, 3);
+            assert_eq!(part_of(&m), part, "{mat}");
+            assert_eq!(arch_kind(&m), ArchKind::Opening, "{mat}");
+            assert_eq!(mesh_label(&m), cadcraft_doc::arch::opening_label(ArchId(3)), "{mat}");
+        }
+        // A symbol or a surface key is decided before the phase-31 words.
+        assert_eq!(part_of(&named("sym:window-sash:0", 1)), "furnishing");
+        assert_eq!(part_of(&named("paint:window-sash/x", 1)), "wall");
+        // A prefix that only looks like `window-` is not one.
+        assert_eq!(part_of(&named("windows-sash", 1)), "wall");
+    }
+
+    /// What a click picks and who owns the mesh are the same answer for every phase-31 part: the
+    /// part `part_of` reports, the opening's kind, the opening's label, and — for the bay roof —
+    /// a `roof` part whose owner is the opening, not the roof.
+    #[test]
+    fn pick_part_kind_and_owner_agree_for_every_phase31_part() {
+        use cadcraft_doc::arch::ArchKind;
+        let id = ArchId(6);
+        let parts = ["window-sash", "door-mullion", "garage-sash", "garage-mullion", "window-seat", "window-headboard"];
+        for mat in parts {
+            let m = named(mat, id.0);
+            assert_eq!(pick_part(&m), part_of(&m), "{mat}");
+            assert_eq!(arch_kind(&m), ArchKind::Opening, "{mat}");
+            assert_eq!(mesh_label(&m), cadcraft_doc::arch::opening_label(id), "{mat}");
+            assert_eq!(cadcraft_doc::arch::part_handle(id, part_of(&m)), cadcraft_doc::arch::opening_handle(id), "{mat}");
+            assert!(cadcraft_doc::arch::is_opening_handle(cadcraft_doc::arch::part_handle(id, part_of(&m))), "{mat}");
+        }
+        // The bay roof is a roof part owned by its opening.
+        let bay = named("window-roof-shingles", id.0);
+        assert_eq!(part_of(&bay), "roof");
+        assert_eq!(pick_part(&bay), "roof");
+        assert_eq!(arch_kind(&bay), ArchKind::Opening);
+        assert_eq!(mesh_label(&bay), cadcraft_doc::arch::opening_label(id));
+    }
+
     #[test]
     fn cabinet_meshes_are_cabinet_kind() {
         use cadcraft_doc::arch::ArchKind;

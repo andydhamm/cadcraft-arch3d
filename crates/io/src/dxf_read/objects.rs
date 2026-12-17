@@ -333,6 +333,8 @@ impl<'a> Objects<'a> {
         // `rx.arch_proxies` while reading and are dropped only here).
         if let Some(m) = self.xrecord_text(crate::dxf_arch::ARCH_KEY).and_then(|t| crate::dxf_arch::parse_arch(&t)) {
             d.arch = m;
+            let notes = crate::dxf_arch::type_openings(&mut d.arch);
+            d.read_notes.extend(notes);
             d.arch_revision = 1;
             if !d.arch.is_empty() {
                 // Arch geometry is metres whatever the file's header says (older saves said 4).
