@@ -67,7 +67,9 @@ fn guide_p30_30_pins_the_plates_the_spec_names() {
     let section = section();
     assert_eq!(pinned(&section, "/reply/electrical/0/style"), vec![json!("decorator")], "the first plate is the decorator one");
     assert_eq!(pinned(&section, "/reply/electrical/0/kind"), vec![json!("duplex")], "the decorator plate holds a duplex");
-    assert_eq!(pinned(&section, "/reply/electrical/1/gangs"), vec![json!(2)], "the switch plate holds two gangs");
+    let gangs = pinned(&section, "/reply/electrical/1/gangs");
+    assert!(gangs.len() >= 2, "the gangs count is read before and after the style change: {gangs:?}");
+    assert!(gangs.iter().all(|v| v.as_u64() == Some(2)), "the switch plate holds two gangs and keeps them across the style change: {gangs:?}");
     assert_eq!(
         pinned(&section, "/reply/electrical/1/style"),
         vec![json!("toggle"), json!("decorator")],
@@ -376,4 +378,131 @@ fn guide_p30_30_declares_what_it_teaches_and_how_it_measures() {
     assert_eq!(section.get("rules").and_then(Value::as_u64), Some(29), "the section follows rules 29");
     let notes = text("notes");
     assert!(!notes.is_empty(), "the section reports what the interface cannot do: {notes}");
+}
+
+/// Every `see` names an object the section placed, and names it the way its picture is taken: a plan
+/// picture proves the wall a plate is on (`w0` to `w3`), a 3D picture proves the device itself
+/// (`el0` to `el3`). This is the fault the section reports in its notes: `plan.see` cannot name an
+/// electrical device, so the plates are proved in 3D and their walls in the plan.
+#[test]
+fn guide_p30_30_sees_name_a_wall_in_the_plan_and_a_device_in_3d() {
+    let section = section();
+    let steps = steps(&section);
+    let mut plan_walls: Vec<u64> = Vec::new();
+    let mut devices: Vec<u64> = Vec::new();
+    for s in steps.iter().filter(|s| s.get("see").is_some()) {
+        let target = s.get("see").and_then(Value::as_str).unwrap_or("");
+        assert!(!target.is_empty(), "a see names its target: {s}");
+        let head: String = target.chars().take_while(|c: &char| !c.is_ascii_digit()).collect();
+        let tail: String = target.chars().skip_while(|c: &char| c.is_ascii_digit()).collect();
+        assert!(!head.is_empty() && !tail.is_empty(), "a see names a kind and an index: {target}");
+        let index: u64 = tail.parse().unwrap_or_else(|_| panic!("a see's index is a number: {target}"));
+        assert!(index < 4, "the section places four devices at most: {target}");
+        if s.get("in").and_then(Value::as_str) == Some("plan") {
+            assert_eq!(head, "w", "a plan picture proves the wall a plate is on: {target}");
+            plan_walls.push(index);
+        } else {
+            assert_eq!(head, "el", "a 3D picture proves the device itself: {target}");
+            devices.push(index);
+        }
+    }
+    let mut walls = plan_walls.clone();
+    walls.sort_unstable();
+    walls.dedup();
+    assert!(walls.len() >= 2, "at least two different walls are proved in the plan: {walls:?}");
+    let mut seen = devices.clone();
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen, vec![1, 3], "the switch and the combination plate are seen in 3D: {seen:?}");
+}
+
+/// Each saved camera is placed by exactly two clicks — an eye in the room and a target on the
+/// device — that are not the same point (a coincident eye and target leaves the camera with no
+/// direction), and each camera is finished with two Enter steps (save, then finish saving).
+#[test]
+fn guide_p30_30_saves_each_camera_with_two_distinct_clicks() {
+    let section = section();
+    let steps = steps(&section);
+    let cameras: Vec<usize> =
+        steps.iter().enumerate().filter(|(_, s)| s.get("label").and_then(Value::as_str) == Some("Camera")).map(|(i, _)| i).collect();
+    assert!(cameras.len() >= 2, "the section saves at least two cameras: {cameras:?}");
+    for i in cameras {
+        let mut clicks: Vec<(f64, f64)> = Vec::new();
+        let mut enters = 0;
+        for s in steps.iter().skip(i + 1) {
+            if s.get("plan").is_some() {
+                let p = s.get("plan").and_then(Value::as_array).unwrap_or_else(|| panic!("a plan step holds a point: {s}"));
+                assert_eq!(p.len(), 2, "a plan click is one point: {s}");
+                let x = p[0].as_f64().unwrap_or_else(|| panic!("a plan click's x is a number: {s}"));
+                let y = p[1].as_f64().unwrap_or_else(|| panic!("a plan click's y is a number: {s}"));
+                clicks.push((x, y));
+            }
+            if s.get("key").and_then(Value::as_str) == Some("Enter") {
+                enters += 1;
+            }
+            if clicks.len() == 2 && enters == 2 {
+                break;
+            }
+        }
+        assert_eq!(clicks.len(), 2, "a camera takes an eye and a target: {clicks:?}");
+        assert_eq!(enters, 2, "a camera is saved and its tool finished with two Enters: {enters}");
+        let apart = ((clicks[0].0 - clicks[1].0).powi(2) + (clicks[0].1 - clicks[1].1).powi(2)).sqrt();
+        assert!(apart > 0.5, "the eye and the target are not the same point: {clicks:?}");
+        assert!((8.0..=16.0).contains(&clicks[0].0) && (5.0..=13.0).contains(&clicks[0].1), "the camera stands inside the house: {clicks:?}");
+    }
+}
+
+/// Every keyword is clicked while its tool is running: a **Tool Sets** label starts a tool and the
+/// Enter that ends the tool ends its keywords, so no choice is clicked when nothing asks for it.
+#[test]
+fn guide_p30_30_every_keyword_is_clicked_by_a_running_tool() {
+    let section = section();
+    let steps = steps(&section);
+    let mut running = false;
+    let mut clicked = 0;
+    for s in steps.iter() {
+        if s.get("label").and_then(Value::as_str).is_some() && s.get("in").and_then(Value::as_str) == Some("Tool Sets") {
+            running = true;
+            continue;
+        }
+        if s.get("key").and_then(Value::as_str) == Some("Enter") {
+            running = false;
+            continue;
+        }
+        if s.get("keyword").is_some() {
+            assert!(running, "a keyword is clicked while its tool runs: {s}");
+            clicked += 1;
+        }
+    }
+    assert!(clicked >= 4, "the choices are clicked from running tools: {clicked}");
+}
+
+/// Every plate lands on a wall face rather than in empty space, and not on one wall only: the south
+/// face (y 5.1), the east face (x 15.9), the north face (y 12.9) and the west face (x 8.1) of the
+/// 8 m square house at (8,5)–(16,13) are each clicked at least once.
+#[test]
+fn guide_p30_30_clicks_all_four_inner_faces_of_the_house() {
+    const TOL: f64 = 0.05;
+    let section = section();
+    let steps = steps(&section);
+    let near = |a: f64, b: f64| (a - b).abs() < TOL;
+    // south y 5.1, east x 15.9, north y 12.9, west x 8.1
+    let mut faces = [0usize; 4];
+    let mut on_face = 0;
+    for s in steps.iter().filter(|s| s.get("plan").is_some()) {
+        let p = s.get("plan").and_then(Value::as_array).unwrap_or_else(|| panic!("a plan step holds a point: {s}"));
+        assert_eq!(p.len(), 2, "a plan click is one point: {s}");
+        let x = p[0].as_f64().unwrap_or_else(|| panic!("a plan click's x is a number: {s}"));
+        let y = p[1].as_f64().unwrap_or_else(|| panic!("a plan click's y is a number: {s}"));
+        for (hit, face) in [(near(y, 5.1), 0), (near(x, 15.9), 1), (near(y, 12.9), 2), (near(x, 8.1), 3)] {
+            if hit {
+                faces[face] += 1;
+                on_face += 1;
+            }
+        }
+    }
+    assert!(on_face >= 4, "at least four clicks land on an inner wall face: {on_face}");
+    for (face, hits) in ["south", "east", "north", "west"].iter().zip(faces) {
+        assert!(hits >= 1, "no plate is placed on the {face} face: {faces:?}");
+    }
 }
