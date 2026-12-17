@@ -5,6 +5,7 @@
   "start": "An 8 m square house with four exterior walls, one detected room, and the plan and the 3D view side by side. There is no light yet.",
   "measurement": "metric",
   "rules": 29,
+  "notes": "The placed lamp copy carries the 1200 lm its item editor saved; the light settings transfer from the user catalog copy to the placed furnishing.",
   "steps": [
     {"run": "home.new", "setup": true},
     {"key": "Escape", "setup": true},

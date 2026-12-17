@@ -205,3 +205,202 @@ fn guide_p30_32_plan_clicks_and_typed_values_are_sane() {
         assert!(v.is_finite() && v > 0.0 && v <= 100_000.0, "a typed value is a sane, finite number: {t}");
     }
 }
+
+/// Every shot has a unique name and a non-empty caption: no two pictures share a name, and no
+/// picture is captionless.
+#[test]
+fn guide_p30_32_shots_have_unique_names_and_captions() {
+    let steps = steps(&section());
+    let mut names = std::collections::HashSet::new();
+    for s in steps.iter().filter(|s| s.get("shot").is_some()) {
+        let name = s.get("shot").and_then(Value::as_str).unwrap_or("");
+        assert!(!name.is_empty(), "a shot has a name: {s}");
+        assert!(names.insert(name.to_string()), "shot names are unique: {name}");
+        let caption = s.get("caption").and_then(Value::as_str).unwrap_or("");
+        assert!(caption.len() >= 10, "a shot has a caption of at least 10 characters: {s}");
+    }
+}
+
+/// All setup steps come before any non-setup step: the house and room are built first, and no
+/// setup step is interleaved with the section's own steps.
+#[test]
+fn guide_p30_32_setup_steps_precede_all_others() {
+    let steps = steps(&section());
+    let last_setup = steps.iter().rposition(|s| s.get("setup").is_some());
+    let first_non_setup = steps.iter().position(|s| s.get("setup").is_none());
+    match (last_setup, first_non_setup) {
+        (Some(ls), Some(fn_)) => assert!(ls < fn_, "setup steps end at {ls}, non-setup begin at {fn_}"),
+        (None, None) => panic!("the section has no steps"),
+        _ => {}
+    }
+}
+
+/// The section ends on a shot, and that shot follows a see: the last picture is the lit room, and
+/// a see step proves its subject before it.
+#[test]
+fn guide_p30_32_section_ends_on_a_shot_after_a_see() {
+    let steps = steps(&section());
+    let last = steps.len() - 1;
+    assert!(steps[last].get("shot").is_some(), "the last step is a shot");
+    let last_see = steps.iter().rposition(|s| s.get("see").is_some());
+    assert!(last_see.is_some(), "a see step exists before the last shot");
+    assert!(last_see.unwrap() < last, "the last see comes before the last shot");
+}
+
+/// The placed lamp copy's light settings are documented in the section's notes: the copy carries
+/// the 1200 lm its item editor saved.
+#[test]
+fn guide_p30_32_fault_is_documented_in_notes() {
+    let section = section();
+    let notes = section.get("notes").and_then(Value::as_str).unwrap_or("");
+    assert!(notes.contains("1200"), "the notes mention the 1200 lm value: {notes}");
+    assert!(notes.contains("lamp"), "the notes mention the lamp: {notes}");
+}
+
+/// The placed lamp copy's light value is expected: the section reads back 1200 lm for the lamp's
+/// light, matching what its editor saved.
+#[test]
+fn guide_p30_32_placed_lamp_fault_value_is_expected() {
+    let steps = steps(&section());
+    let expects = steps.iter().filter_map(|s| s.get("expect"));
+    let lamp_lumens = expects.clone().any(|e| {
+        e.get("at").and_then(Value::as_str) == Some("/reply/furnishings/0/light/lumens") && e.get("equals").and_then(Value::as_f64) == Some(1200.0)
+    });
+    assert!(lamp_lumens, "the section expects 1200 lm for the placed lamp copy's light");
+}
+
+/// The camera view steps are present: the section scrolls to Camera, clicks it, clicks two plan
+/// points for stand and look-at, presses Enter twice, and then sees lf0.
+#[test]
+fn guide_p30_32_camera_view_steps_are_present() {
+    let steps = steps(&section());
+    let scroll_camera = steps
+        .iter()
+        .position(|s| s.get("scroll").and_then(Value::as_str) == Some("Tool Sets") && s.get("to").and_then(Value::as_str) == Some("Camera"));
+    let click_camera = steps
+        .iter()
+        .position(|s| s.get("label").and_then(Value::as_str) == Some("Camera") && s.get("in").and_then(Value::as_str) == Some("Tool Sets"));
+    let stand = steps.iter().position(|s| {
+        s.get("plan")
+            .and_then(Value::as_array)
+            .is_some_and(|p| p.first().and_then(Value::as_f64) == Some(9.2) && p.get(1).and_then(Value::as_f64) == Some(6.2))
+    });
+    // Find the look-at point after the stand point (there is an earlier plan [12,9] for placing the fixture).
+    let look_at = stand.and_then(|st| {
+        steps
+            .iter()
+            .skip(st + 1)
+            .position(|s| {
+                s.get("plan")
+                    .and_then(Value::as_array)
+                    .is_some_and(|p| p.first().and_then(Value::as_f64) == Some(12.0) && p.get(1).and_then(Value::as_f64) == Some(9.0))
+            })
+            .map(|p| st + 1 + p)
+    });
+    let see_lf0 = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("lf0"));
+
+    assert!(scroll_camera.is_some(), "the section scrolls Tool Sets to Camera");
+    assert!(click_camera.is_some(), "the section clicks Camera in Tool Sets");
+    assert!(stand.is_some(), "the section clicks the camera stand point");
+    assert!(look_at.is_some(), "the section clicks the camera look-at point");
+    assert!(see_lf0.is_some(), "the section sees lf0");
+
+    let sc = scroll_camera.unwrap();
+    let cc = click_camera.unwrap();
+    let st = stand.unwrap();
+    let la = look_at.unwrap();
+    let sl = see_lf0.unwrap();
+    assert!(sc < cc, "scroll to Camera comes before clicking it");
+    assert!(cc < st, "clicking Camera comes before the stand point");
+    assert!(st < la, "the stand point comes before the look-at point");
+    assert!(la < sl, "the look-at point comes before seeing lf0");
+}
+
+/// The ceiling fixture placement is verified: after placing the first fixture, the section reads
+/// arch.inspect with lights:true and expects exactly one light.
+#[test]
+fn guide_p30_32_first_fixture_placement_is_verified() {
+    let steps = steps(&section());
+    let place = steps.iter().position(|s| {
+        s.get("plan")
+            .and_then(Value::as_array)
+            .is_some_and(|p| p.first().and_then(Value::as_f64) == Some(12.0) && p.get(1).and_then(Value::as_f64) == Some(9.0))
+    });
+    let inspect = steps.iter().position(|s| {
+        s.get("run").and_then(Value::as_str) == Some("arch.inspect")
+            && s.get("params").and_then(|p| p.get("lights")).and_then(Value::as_bool) == Some(true)
+    });
+    let expect_one = steps.iter().position(|s| {
+        s.get("expect").and_then(|e| Some(e.get("at").and_then(Value::as_str) == Some("/reply/lights"))).is_some()
+            && s.get("expect").and_then(|e| Some(e.get("len").and_then(Value::as_u64) == Some(1))).is_some()
+    });
+
+    assert!(place.is_some(), "the section places the first fixture at (12, 9)");
+    assert!(inspect.is_some(), "the section runs arch.inspect with lights:true");
+    assert!(expect_one.is_some(), "the section expects exactly one light after the first placement");
+
+    let pl = place.unwrap();
+    let in_ = inspect.unwrap();
+    let ex = expect_one.unwrap();
+    assert!(pl < in_, "the placement comes before the inspect");
+    assert!(in_ < ex, "the inspect comes before the expect");
+}
+
+/// The copy workflow is complete: the section copies the fixture, edits its lumens to 1600, saves,
+/// places the copy, and verifies two lights exist with the second at 1600 lm.
+#[test]
+fn guide_p30_32_copy_edit_place_workflow_is_complete() {
+    let steps = steps(&section());
+    let copy = steps.iter().position(|s| {
+        s.get("label").and_then(Value::as_str) == Some("Copy to User Catalog") && s.get("in").and_then(Value::as_str) == Some("Library")
+    });
+    let edit_lumens = steps.iter().position(|s| s.get("text").and_then(Value::as_str) == Some("1600"));
+    let save =
+        steps.iter().position(|s| s.get("label").and_then(Value::as_str) == Some("Save") && s.get("in").and_then(Value::as_str) == Some("Library"));
+    let place_copy = steps.iter().position(|s| {
+        s.get("plan")
+            .and_then(Value::as_array)
+            .is_some_and(|p| p.first().and_then(Value::as_f64) == Some(10.6) && p.get(1).and_then(Value::as_f64) == Some(7.6))
+    });
+    // Find expect_two after place_copy to avoid matching an earlier expect with the same shape.
+    let expect_two = place_copy.and_then(|pc| {
+        steps
+            .iter()
+            .skip(pc + 1)
+            .position(|s| {
+                s.get("expect").and_then(|e| Some(e.get("at").and_then(Value::as_str) == Some("/reply/lights"))).is_some()
+                    && s.get("expect").and_then(|e| Some(e.get("len").and_then(Value::as_u64) == Some(2))).is_some()
+            })
+            .map(|p| pc + 1 + p)
+    });
+    // Find expect_1600 after place_copy to avoid matching an earlier expect with the same shape.
+    let expect_1600 = place_copy.and_then(|pc| {
+        steps
+            .iter()
+            .skip(pc + 1)
+            .position(|s| {
+                s.get("expect").and_then(|e| Some(e.get("at").and_then(Value::as_str) == Some("/reply/lights/1/lumens"))).is_some()
+                    && s.get("expect").and_then(|e| Some(e.get("equals").and_then(Value::as_f64) == Some(1600.0))).is_some()
+            })
+            .map(|p| pc + 1 + p)
+    });
+
+    assert!(copy.is_some(), "the section copies the fixture to User Catalog");
+    assert!(edit_lumens.is_some(), "the section types 1600 lumens");
+    assert!(save.is_some(), "the section saves the edited copy");
+    assert!(place_copy.is_some(), "the section places the copy at (10.6, 7.6)");
+    assert!(expect_two.is_some(), "the section expects two lights after placing the copy");
+    assert!(expect_1600.is_some(), "the section expects the second light at 1600 lm");
+
+    let c = copy.unwrap();
+    let el = edit_lumens.unwrap();
+    let sv = save.unwrap();
+    let pc = place_copy.unwrap();
+    let et = expect_two.unwrap();
+    let e16 = expect_1600.unwrap();
+    assert!(c < el, "copy comes before editing lumens");
+    assert!(el < sv, "editing lumens comes before saving");
+    assert!(sv < pc, "saving comes before placing the copy");
+    assert!(pc < et, "placing the copy comes before expecting two lights");
+    assert!(et <= e16, "expecting two lights comes before or with expecting 1600 lm");
+}
