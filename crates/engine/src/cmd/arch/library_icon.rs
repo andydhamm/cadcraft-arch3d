@@ -25,7 +25,7 @@ fn icon_cache() -> &'static Mutex<BTreeMap<String, Cached>> {
 
 fn icon_hash_for(lib: &Library, item: &ItemRecord, view: &IconView) -> String {
     let mut bytes = lib.file_bytes(&item.id).unwrap_or_else(|_| item.id.as_bytes().to_vec());
-    let extra = format!("|{}|{}|{}|{}|v2", view.size, view.yaw, view.pitch, view.zoom);
+    let extra = format!("|{}|{}|{}|{}|v3", view.size, view.yaw, view.pitch, view.zoom);
     bytes.extend_from_slice(extra.as_bytes());
     fnv1a64_hex(&bytes)
 }
@@ -234,7 +234,7 @@ pub(crate) fn run_library_icon(s: &mut Session, p: &Value) -> Result<Value> {
                     Some(reader) => (reader.encode_png)(&grey),
                     None => grey.rgba.clone(),
                 };
-                let hash = fnv1a64_hex(format!("category:{}|{}|{}|{}|{}|v2", name, view.size, view.yaw, view.pitch, view.zoom).as_bytes());
+                let hash = fnv1a64_hex(format!("category:{}|{}|{}|{}|{}|v3", name, view.size, view.yaw, view.pitch, view.zoom).as_bytes());
                 return Ok(
                     json!({ "item": name, "hash": hash, "png": crate::cmd::file::base64_encode(&raw), "cached": false, "size": view.size, "drawn": "image" }),
                 );
@@ -456,22 +456,23 @@ mod tests {
     }
 
     #[test]
-    fn icon_hash_changed_to_v2() {
+    fn icon_cache_key_is_v3() {
         crate::library::testing::install_io();
         let s = crate::Session::new();
         let item = s.library.item("door:hinged").unwrap().clone();
         let view = IconView::default();
         let mut bytes = s.library.file_bytes(&item.id).unwrap_or_else(|_| item.id.as_bytes().to_vec());
-        let mut v1 = bytes.clone();
-        v1.extend_from_slice(format!("|{}|{}|{}|{}|v1", view.size, view.yaw, view.pitch, view.zoom).as_bytes());
-        bytes.extend_from_slice(format!("|{}|{}|{}|{}|v2", view.size, view.yaw, view.pitch, view.zoom).as_bytes());
+        let mut v2 = bytes.clone();
+        v2.extend_from_slice(format!("|{}|{}|{}|{}|v2", view.size, view.yaw, view.pitch, view.zoom).as_bytes());
+        bytes.extend_from_slice(format!("|{}|{}|{}|{}|v3", view.size, view.yaw, view.pitch, view.zoom).as_bytes());
         assert_eq!(icon_hash_for(&s.library, &item, &view), fnv1a64_hex(&bytes));
-        assert_ne!(icon_hash_for(&s.library, &item, &view), fnv1a64_hex(&v1));
+        // A picture drawn the old way is not served from the new key.
+        assert_ne!(icon_hash_for(&s.library, &item, &view), fnv1a64_hex(&v2));
         // The category placeholder carries the suffix too.
         let mut s = s;
         let r = run_library_icon(&mut s, &json!({"category": "User catalog", "cache": false})).unwrap();
-        let v2 = fnv1a64_hex(format!("category:User catalog|{}|{}|{}|{}|v2", view.size, view.yaw, view.pitch, view.zoom).as_bytes());
-        assert_eq!(r["hash"], v2);
+        let v3 = fnv1a64_hex(format!("category:User catalog|{}|{}|{}|{}|v3", view.size, view.yaw, view.pitch, view.zoom).as_bytes());
+        assert_eq!(r["hash"], v3);
     }
 
     #[test]
