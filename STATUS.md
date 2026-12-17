@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-17 06:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 06:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 31 of 31: Doors, windows and cabinets know what they are — 1 of 29 segments merged · 0 of 15 acceptance checks**
+**Phase 31 of 31: Doors, windows and cabinets know what they are — 1 of 32 segments merged · 0 of 15 acceptance checks**
 
-18,659 workspace tests passing at the last merge · 2066 segments merged in all · 0 of 17 seats working
+18,659 workspace tests passing at the last merge · 2066 segments merged in all · 0 of 17 seats working · PAUSED
 
 ## Phases
 
@@ -41,17 +41,18 @@ Updated 2026-12-17 06:00 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 0 / 15 | 0.0 h so far · expected done Dec 17 08:49–Feb 02 07:43 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 0 / 15 | 0.3 h so far · expected done Dec 17 09:23–Feb 05 11:00 UTC |
 
 ## Phase 31 segments
 
-24 queued, 2 working, 1 merged, 1 gate, 1 stuck
+27 queued, 4 gate, 1 merged, 1 replaced
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-c58ab5293` | merge upstream upstream/main up to c58ab5293 (2 commits) | gate | claude-sonnet-b |
-| `p31-opening-types` | Door and window types as fields on the opening | working | claude-sonnet-c |
-| `p31-cabinet-codes` | Cabinet trade codes in inches | working | claude-sonnet-d |
+| `p31-opening-types` | Door and window types as fields on the opening | gate | claude-sonnet-c |
+| `p31-cabinet-codes` | Cabinet trade codes in inches | gate | claude-sonnet-d |
+| `p31-part-names-probe` | Part names in doc and the probe: sash, mullion, seat, headboard, bay roof | gate | claude-sonnet-a |
 
 ## Recent merges
 
@@ -79,15 +80,15 @@ Updated 2026-12-17 06:00 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | bonsai-ws5 | bonsai2-27b | held | 396 |
-| claude-sonnet-a | sonnet | idle | 289 |
+| claude-sonnet-a | sonnet | gate | 289 |
 | claude-sonnet-b | sonnet | gate | 299 |
-| claude-sonnet-c | sonnet | agent | 196 |
-| claude-sonnet-d | sonnet | agent | 228 |
+| claude-sonnet-c | sonnet | gate | 196 |
+| claude-sonnet-d | sonnet | gate | 228 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2027 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 311 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1654 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1082 |
+| qwen4-ws1 | qwen4 | gate | 312 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1654 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1083 |
