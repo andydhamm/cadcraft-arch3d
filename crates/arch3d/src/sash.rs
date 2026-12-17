@@ -60,12 +60,14 @@ const SASH_STYLES: [&str; 8] = ["single-hung", "double-hung", "slider", "casemen
 
 /// The operation the 3D builder uses.
 ///
-/// A window whose style names one of [`SASH_STYLES`] and whose opening carries a window type reads
-/// its operation through the document accessor. Every other style text, and every untyped legacy
-/// window, stays plain glass so older drawings keep their phase-17 shape.
+/// Read through the document accessor, which returns the opening's stored type or the table's entry
+/// for its style, so a window built by a command (no stored type) and the same window after the
+/// load migration build identically and a deferred view cannot differ from a fresh one. A style
+/// text outside [`SASH_STYLES`] — the legacy generic `"window"`, an empty style, a free-text label —
+/// stays plain glass, so older drawings keep their phase-17 shape.
 fn builder_operation(o: &Opening) -> WindowOperation {
     let style = o.style.trim();
-    if o.window_type.is_none() || !SASH_STYLES.iter().any(|s| style.eq_ignore_ascii_case(s)) {
+    if !SASH_STYLES.iter().any(|s| style.eq_ignore_ascii_case(s)) {
         return WindowOperation::Fixed;
     }
     match o.opening_type() {
@@ -143,8 +145,8 @@ fn panels_of(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
 ///
 /// Returns (boxes, panes).
 pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (Vec<SashBox>, Vec<SashPane>) {
-    // Fixed and picture windows: the glass is set straight in the frame, with no sash members.
     let operation = builder_operation(o);
+    // Fixed and picture windows: the glass is set straight in the frame, with no sash members.
     if matches!(operation, WindowOperation::Fixed | WindowOperation::Picture) {
         let mut boxes = Vec::new();
         let mut panes = Vec::new();
