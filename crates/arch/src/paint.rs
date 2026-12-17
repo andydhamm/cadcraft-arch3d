@@ -912,7 +912,8 @@ mod tests {
     #[test]
     fn electrical_surfaces_are_listed_with_their_level() {
         let (m, ids) = plates();
-        let listed: Vec<&SurfaceInfo> = surfaces(&m).iter().filter(|i| matches!(i.surface, Surface::Electrical(_))).collect();
+        let all = surfaces(&m);
+        let listed: Vec<&SurfaceInfo> = all.iter().filter(|i| matches!(i.surface, Surface::Electrical(_))).collect();
         assert_eq!(listed.len(), 3);
         for (row, id) in listed.iter().zip(&ids) {
             assert_eq!(row.surface, Surface::Electrical(*id));
@@ -944,5 +945,37 @@ mod tests {
         assert_eq!(select(&m, &t, Scope::Plan).unwrap(), want);
         // A plate the model has no device for is refused.
         assert!(select(&m, &Surface::Electrical(ArchId(9)), Scope::Plan).is_err());
+    }
+
+    /// The object painter takes a device plate exactly as the material painter does: the plate
+    /// alone for component and object, the like-material selection for room, floor and plan.
+    #[test]
+    fn select_objects_on_a_device_plate_matches_the_material_selection() {
+        let (m, ids) = plates();
+        let t = Surface::Electrical(ids[0]);
+        assert_eq!(select_objects(&m, &t, Scope::Component).unwrap(), vec![t.clone()]);
+        assert_eq!(select_objects(&m, &t, Scope::Object).unwrap(), vec![t.clone()]);
+        for scope in [Scope::Room, Scope::Floor, Scope::Plan] {
+            assert_eq!(select_objects(&m, &t, scope).unwrap(), select(&m, &t, scope).unwrap(), "{scope:?}");
+        }
+        // A key the model holds no device for is refused by both painters.
+        let none = Surface::Electrical(ArchId(9));
+        assert!(select_objects(&m, &none, Scope::Plan).is_err());
+        assert!(select(&m, &none, Scope::Plan).is_err());
+    }
+
+    /// A device plate is no wall, roof, floor or ceiling: every finish the build knows fits it,
+    /// and the effective material stays `default:electrical` under a tint alone.
+    #[test]
+    fn every_finish_fits_a_device_plate() {
+        let (m, ids) = plates();
+        let s = Surface::Electrical(ids[0]);
+        for f in Finish::ALL {
+            assert!(finish_fits(&s, f), "{f:?}");
+        }
+        assert_eq!(effective_material(&m, &s), "default:electrical");
+        let mut tinted = m.clone();
+        tinted.paints.insert(s.key(), Paint { material: None, tint: Some([9, 9, 9]), ..Default::default() });
+        assert_eq!(effective_material(&tinted, &s), "default:electrical");
     }
 }
