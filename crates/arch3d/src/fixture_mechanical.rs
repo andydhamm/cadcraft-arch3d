@@ -1108,4 +1108,124 @@ mod tests {
             assert!(mesh(&model, &f).is_none(), "{kind:?} at huge dimensions should be refused");
         }
     }
+
+    /// A fixture with zero width is refused, as it cannot form a solid prism.
+    #[test]
+    fn zero_width_is_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let f = make_fixture(kind, 0.0, 0.5, 1.0, 0.0);
+            assert!(mesh(&model, &f).is_none(), "{kind:?} with zero width should be refused");
+        }
+    }
+
+    /// A fixture with zero depth is refused, as it cannot form a solid prism.
+    #[test]
+    fn zero_depth_is_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let f = make_fixture(kind, 0.5, 0.0, 1.0, 0.0);
+            assert!(mesh(&model, &f).is_none(), "{kind:?} with zero depth should be refused");
+        }
+    }
+
+    /// A fixture with zero height is refused, as it cannot form a solid prism.
+    #[test]
+    fn zero_height_is_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let f = make_fixture(kind, 0.5, 0.5, 0.0, 0.0);
+            assert!(mesh(&model, &f).is_none(), "{kind:?} with zero height should be refused");
+        }
+    }
+
+    /// A fixture with negative width is refused.
+    #[test]
+    fn negative_width_is_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let f = make_fixture(kind, -0.5, 0.5, 1.0, 0.0);
+            assert!(mesh(&model, &f).is_none(), "{kind:?} with negative width should be refused");
+        }
+    }
+
+    /// A fixture with negative depth is refused.
+    #[test]
+    fn negative_depth_is_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let f = make_fixture(kind, 0.5, -0.5, 1.0, 0.0);
+            assert!(mesh(&model, &f).is_none(), "{kind:?} with negative depth should be refused");
+        }
+    }
+
+    /// A fixture with negative height is refused.
+    #[test]
+    fn negative_height_is_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let f = make_fixture(kind, 0.5, 0.5, -1.0, 0.0);
+            assert!(mesh(&model, &f).is_none(), "{kind:?} with negative height should be refused");
+        }
+    }
+
+    /// A fixture with NaN width is refused.
+    #[test]
+    fn nan_width_is_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let f = make_fixture(kind, f64::NAN, 0.5, 1.0, 0.0);
+            assert!(mesh(&model, &f).is_none(), "{kind:?} with NaN width should be refused");
+        }
+    }
+
+    /// A fixture with NaN depth is refused.
+    #[test]
+    fn nan_depth_is_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let f = make_fixture(kind, 0.5, f64::NAN, 1.0, 0.0);
+            assert!(mesh(&model, &f).is_none(), "{kind:?} with NaN depth should be refused");
+        }
+    }
+
+    /// A fixture with NaN height is refused.
+    #[test]
+    fn nan_height_is_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let f = make_fixture(kind, 0.5, 0.5, f64::NAN, 0.0);
+            assert!(mesh(&model, &f).is_none(), "{kind:?} with NaN height should be refused");
+        }
+    }
+
+    /// A fixture with infinite width is refused.
+    #[test]
+    fn infinite_width_is_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let f = make_fixture(kind, f64::INFINITY, 0.5, 1.0, 0.0);
+            assert!(mesh(&model, &f).is_none(), "{kind:?} with infinite width should be refused");
+        }
+    }
+
+    /// A fixture with infinite depth is refused.
+    #[test]
+    fn infinite_depth_is_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let f = make_fixture(kind, 0.5, f64::INFINITY, 1.0, 0.0);
+            assert!(mesh(&model, &f).is_none(), "{kind:?} with infinite depth should be refused");
+        }
+    }
+
+    /// A fixture with infinite height is refused.
+    #[test]
+    fn infinite_height_is_refused() {
+        let model = ArchModel::default();
+        for kind in ALL_KINDS {
+            let f = make_fixture(kind, 0.5, 0.5, f64::INFINITY, 0.0);
+            assert!(mesh(&model, &f).is_none(), "{kind:?} with infinite height should be refused");
+        }
+    }
 }
