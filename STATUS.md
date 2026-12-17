@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-17 05:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 06:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 31 of 31: Doors, windows and cabinets know what they are — 0 of 1 segments merged**
+**Phase 31 of 31: Doors, windows and cabinets know what they are — 1 of 29 segments merged · 0 of 15 acceptance checks**
 
-18,651 workspace tests passing at the last merge · 2065 segments merged in all · 0 of 17 seats working
+18,659 workspace tests passing at the last merge · 2066 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -41,20 +41,23 @@ Updated 2026-12-17 05:45 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | pending | — | 2.3 h so far · expected done Dec 17 05:51–Jan 05 04:11 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 0 / 15 | 0.0 h so far · expected done Dec 17 08:49–Feb 02 07:43 UTC |
 
 ## Phase 31 segments
 
-1 merging
+24 queued, 2 working, 1 merged, 1 gate, 1 stuck
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-d522c39e9` | merge upstream upstream/main up to d522c39e9 (3 commits) | merging | claude-sonnet-b |
+| `upstream-sync-c58ab5293` | merge upstream upstream/main up to c58ab5293 (2 commits) | gate | claude-sonnet-b |
+| `p31-opening-types` | Door and window types as fields on the opening | working | claude-sonnet-c |
+| `p31-cabinet-codes` | Cabinet trade codes in inches | working | claude-sonnet-d |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 17 05:58 | `upstream-sync-d522c39e9` | merged | 18,659 pass | claude-sonnet-b |
 | Dec 17 05:28 | `harden-p30-guide-32a-ceiling-fixtures` | merged | 18,651 pass | tturbo-mac |
 | Dec 17 05:00 | `harden-p30-fix-library-edit-light-kind` | merged | 18,643 pass | qwen4-ws1 |
 | Dec 17 05:00 | `harden-p19-strip-model-1` | merged | 18,643 pass | qwen4-ws1 |
@@ -66,7 +69,6 @@ Updated 2026-12-17 05:45 UTC. This page and the card in the README are regenerat
 | Dec 17 02:57 | `harden-p29-paint-texture-once` | refused | 18,616 pass | darwin-ws3 |
 | Dec 17 02:31 | `harden-p23-live-sync` | merged | 18,576 pass | qwen4-ws1 |
 | Dec 17 02:31 | `harden-p17-observables-model` | merged | 18,576 pass | qwen4-ws1 |
-| Dec 17 02:31 | `harden-p29-guide-rules-for-all` | merged | 18,576 pass | darwin-ws3 |
 
 ## Seats active in the last hour
 
@@ -78,14 +80,14 @@ Updated 2026-12-17 05:45 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | bonsai-ws5 | bonsai2-27b | held | 396 |
 | claude-sonnet-a | sonnet | idle | 289 |
-| claude-sonnet-b | sonnet | idle | 299 |
-| claude-sonnet-c | sonnet | idle | 196 |
-| claude-sonnet-d | sonnet | idle | 228 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2025 |
+| claude-sonnet-b | sonnet | gate | 299 |
+| claude-sonnet-c | sonnet | agent | 196 |
+| claude-sonnet-d | sonnet | agent | 228 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2027 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 309 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1653 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1082 |
+| qwen4-ws1 | qwen4 | gate | 311 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1654 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1082 |
