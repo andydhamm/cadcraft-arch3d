@@ -18,7 +18,10 @@ pub fn lighting_for(look: &Look, sun_dir: Option<[f64; 3]>, budget: usize) -> Li
     } else {
         match sun_dir {
             None => Some(Light::DEFAULT),
-            Some(d) if d[2] > 0.0 => {
+            // Every component must be finite, not only the height, and every component must stay
+            // finite through the f32 cast: a NaN, infinite or merely f64-sized x or y would reach
+            // the frame's directional light as an f32 infinity.
+            Some(d) if d.iter().all(|v| v.is_finite()) && d.iter().all(|v| (*v as f32).is_finite()) && d[2] > 0.0 => {
                 Some(Light::from_sun(&Sun { dir: [d[0] as f32, d[1] as f32, d[2] as f32], ..Sun::default() }, Light::DEFAULT.ambient))
             }
             Some(_) => None,
@@ -33,9 +36,16 @@ pub fn lighting_for(look: &Look, sun_dir: Option<[f64; 3]>, budget: usize) -> Li
         sun_dir,
         lens: LensOptions::from_look(&look.lens),
         film: look.film.clone(),
-        sun_disc_deg: look.sun.disc as f32,
+        sun_disc_deg: sun_disc_deg(look),
         ..Default::default()
     }
+}
+
+/// The sun's angular diameter in degrees as a non-negative finite f32: a hostile one is a point
+/// sun, so no NaN reaches the frame's disc cosine or the reply's `sunDisc`.
+fn sun_disc_deg(look: &Look) -> f32 {
+    let d = look.sun.disc as f32;
+    if d.is_finite() && d > 0.0 { d } else { 0.0 }
 }
 
 /// Apply a still's photo settings to the path options and the lighting. The CLI hook and the pane
@@ -203,5 +213,83 @@ mod tests {
         let d = [f64::NAN, f64::NAN, f64::NAN];
         let l = lighting_for(&Look::default(), Some(d), 8);
         assert!(l.sun.is_none(), "NaN sun direction must be night");
+    }
+
+    /// The sun's disc diameter is a look value that can carry a hostile number, and it reaches
+    /// both the frame and the render reply: a non-finite or non-positive one is a point sun and a
+    /// finite one travels unchanged.
+    #[test]
+    fn lighting_for_carries_a_finite_sun_disc_only() {
+        let mut look = Look::default();
+        look.sun.disc = 0.53;
+        let l = lighting_for(&look, None, 4);
+        assert!((l.sun_disc_deg - 0.53).abs() < 1e-6, "{}", l.sun_disc_deg);
+        for hostile in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, -0.0, 0.0] {
+            look.sun.disc = hostile;
+            let d = lighting_for(&look, None, 4).sun_disc_deg;
+            assert!(d.is_finite() && d >= 0.0, "{hostile} gives {d}");
+            assert_eq!(d, 0.0, "{hostile} is not a disc");
+        }
+    }
+
+    /// Every direction that does not point above the horizon is no sun, whatever the axes hold:
+    /// a zero length, a signed zero height, a subnormal one and a direction with a NaN component.
+    #[test]
+    fn lighting_for_takes_no_sun_from_a_degenerate_direction() {
+        let hostile = [
+            [0.0, 0.0, 0.0],
+            [-0.0, -0.0, -0.0],
+            [0.0, 0.0, -0.0],
+            [1.0, f64::NAN, 1.0],
+            [f64::NAN, 0.0, 1.0],
+            [1.0, 1.0, f64::NAN],
+            [f64::INFINITY, 0.0, 1.0],
+            [1.0e-320, 0.0, 0.0],
+        ];
+        for dir in hostile {
+            let l = lighting_for(&Look::default(), Some(dir), 4);
+            assert!(l.sun.is_none(), "{dir:?} must be night");
+            assert!(!l.sun_shadow, "{dir:?} casts no shadow map");
+        }
+        // A direction exactly on the horizon is not above it.
+        let horizon = lighting_for(&Look::default(), Some([1.0, 0.0, 0.0]), 4);
+        assert!(horizon.sun.is_none(), "a sun on the horizon is no sun");
+    }
+
+    /// Only the height decides whether a direction is a sun, so a non-finite horizontal component
+    /// is the hole: it is refused too, and a finite direction above the horizon still lights.
+    #[test]
+    fn lighting_for_rejects_a_direction_with_a_non_finite_horizontal_component() {
+        for dir in [
+            [1.0, f64::NAN, 1.0],
+            [f64::NAN, 1.0, 1.0],
+            [1.0, 1.0, f64::NAN],
+            [f64::INFINITY, 0.0, 1.0],
+            [0.0, f64::NEG_INFINITY, 1.0],
+            [f64::MAX, f64::MAX, 1.0],
+        ] {
+            let l = lighting_for(&Look::default(), Some(dir), 4);
+            assert!(l.sun.is_none(), "{dir:?} must be night");
+            assert!(!l.sun_shadow, "{dir:?} casts no shadow map");
+        }
+        let up = lighting_for(&Look::default(), Some([0.5, -0.5, 0.7071]), 4);
+        assert!(up.sun.is_some() && up.sun_shadow, "a finite direction above the horizon is a sun");
+    }
+
+    /// A look whose sky is off still carries its own sun switch, and `look`/`sun_dir` travel with
+    /// the lighting so the frame and the pane read the same answer.
+    #[test]
+    fn lighting_for_copies_the_look_and_direction_it_was_made_for() {
+        let mut look = Look::default();
+        look.sun.on = false;
+        let dir = [0.25, -0.5, 0.75];
+        let l = lighting_for(&look, Some(dir), 3);
+        assert!(l.look == look, "the look travels with the lighting");
+        assert_eq!(l.sun_dir, Some(dir));
+        assert_eq!(l.budget, 3);
+        // With no direction the default light stands in and no direction is recorded.
+        let n = lighting_for(&Look::default(), None, 8);
+        assert!(n.sun.is_some() && n.sun_dir.is_none());
+        assert_eq!(n.look, Look::default(), "the default look is the default lighting's");
     }
 }

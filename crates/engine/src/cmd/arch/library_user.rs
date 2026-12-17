@@ -103,9 +103,23 @@ fn bounding_center(doc: &cadcraft_doc::Drawing, refs: &[String]) -> Option<[f64;
     Some([(min_x + max_x) / 2.0, (min_y + max_y) / 2.0])
 }
 
-/// The JSON spelling of the kind a copy copies (decision 148): read from the record's own
-/// settings, so no per-variant match has to be kept in step with the enum.
+/// The JSON spelling of the kind a copy copies (decision 148): a copy of a copy carries forward
+/// what its source says it copies, and anything else is read from the record's own settings, so no
+/// per-variant match has to be kept in step with the enum.
 fn source_kind_word(rec: &ItemRecord) -> &'static str {
+    // Settings an edit gave a user copy do not change what that copy is: a lamp model edited into a
+    // light still copies as a lamp model, so placing code reads it against the same kind again.
+    if rec.id.starts_with("user:")
+        && let Some(of) = rec.of.as_deref()
+    {
+        return match of {
+            "device" => "device",
+            "hardware" => "hardware",
+            "lightFixture" => "lightFixture",
+            "material" => "material",
+            _ => "symbol",
+        };
+    }
     let v = serde_json::to_value(rec).unwrap_or(Value::Null);
     for (key, word) in [("device", "device"), ("hardware", "hardware"), ("light", "lightFixture"), ("material", "material")] {
         if v.get(key).is_some_and(|x| !x.is_null()) {
@@ -796,6 +810,7 @@ fn run_trash(s: &mut Session, p: &Value) -> Result<Value> {
 mod tests {
     use crate::library::testing::session;
     use crate::temp_dir::TempDir;
+    use cadcraft_doc::arch::{MAX_LUMENS, MAX_SPOT_ANGLE, MIN_KELVIN};
     use serde_json::{Value, json};
 
     /// A record as JSON, whatever the settings types look like.
@@ -842,13 +857,16 @@ mod tests {
         fixture_record("device:test-switch", "Lighting and electrical", "device", "device", json!({"style": "decorator", "gangs": 2}))
     }
 
+    /// A lamp model as the sample set stores it: a `light` record whose `kind` and `falloff` are
+    /// inside the ranges `light_checks` admits (a spot's falloff is not below its cone), so an edit
+    /// of one key is judged against a record the command would itself accept.
     fn light_item() -> Value {
         fixture_record(
             "light:test-pendant",
             "Lighting and electrical",
             "light",
             "light",
-            json!({"kind": "pendant", "lumens": 800.0, "kelvin": 3000.0, "cone": 60.0, "falloff": 1.0}),
+            json!({"kind": "spot", "lumens": 800.0, "kelvin": 3000.0, "cone": 60.0, "falloff": 60.0}),
         )
     }
 
@@ -1027,6 +1045,118 @@ mod tests {
         assert_eq!(copy_json(&s, &copy)["light"]["kind"], json!("point"));
     }
 
+    /// An empty light patch writes the whole default set, so the copy can be edited from then on.
+    #[test]
+    fn library_edit_light_empty_patch_writes_the_default_settings() {
+        let dir = TempDir::new("library-edit-light-empty");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        let r = s.execute("library.edit", &json!({"item": copy, "light": {}})).unwrap();
+        let light = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(light["kind"], json!("point"), "{light}");
+        assert_eq!(light["lumens"].as_f64(), Some(800.0), "{light}");
+        assert_eq!(light["kelvin"].as_f64(), Some(2700.0), "{light}");
+        assert_eq!(r["light"], light, "{r}");
+        // And it is editable from there: a later patch keeps what the default wrote.
+        let r = s.execute("library.edit", &json!({"item": copy, "light": {"lumens": 400}})).unwrap();
+        let light = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(light["lumens"].as_f64(), Some(400.0), "{light}");
+        assert_eq!(light["kind"], json!("point"), "{light}");
+        assert_eq!(r["light"]["kelvin"].as_f64(), Some(2700.0), "{r}");
+    }
+
+    /// Out of range, wrong-typed and unknown-kind patches are refused and leave a fresh lamp copy
+    /// without any light settings; none of them may read "no settings to edit" again.
+    #[test]
+    fn library_edit_light_refuses_out_of_range_and_leaves_the_copy_alone() {
+        let dir = TempDir::new("library-edit-light-range");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        let patches = [
+            json!({"lumens": -1.0}),
+            json!({"lumens": MAX_LUMENS + 1.0}),
+            json!({"kelvin": MIN_KELVIN - 1.0}),
+            json!({"cone": -0.5}),
+            json!({"cone": MAX_SPOT_ANGLE + 1.0}),
+            json!({"falloff": -1.0}),
+            json!({"falloff": MAX_SPOT_ANGLE + 1.0}),
+            json!({"kind": "laser"}),
+            json!({"kind": 5}),
+            json!({"lumens": "eight hundred"}),
+            json!({"lumens": 800.0, "cone": MAX_SPOT_ANGLE + 1.0}),
+            json!({"lumens": 800.0, "nonsense": 1}),
+        ];
+        for patch in patches {
+            let e = s.execute("library.edit", &json!({"item": copy, "light": patch})).unwrap_err().to_string();
+            assert!(!e.contains("no settings to edit"), "{patch}: {e}");
+            assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null), "{patch}");
+        }
+        // A value that is not finite never gets in, whatever the rest of the patch says.
+        let nan = serde_json::from_str::<Value>(r#"{"lumens": 1e400}"#).unwrap_or_else(|_| json!({"lumens": f64::INFINITY}));
+        assert!(s.execute("library.edit", &json!({"item": copy, "light": nan})).is_err());
+        assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null));
+        // The bounds themselves are admitted.
+        for patch in [json!({"lumens": 0.0}), json!({"lumens": MAX_LUMENS}), json!({"kelvin": MIN_KELVIN}), json!({"kind": "spot", "cone": 30.0})] {
+            let r = s.execute("library.edit", &json!({"item": copy, "light": patch})).unwrap();
+            assert!(r["light"].is_object(), "{patch} {r}");
+        }
+    }
+
+    /// A light patch that is not an object is refused; a `null` one is ignored, as everywhere else.
+    #[test]
+    fn library_edit_light_takes_only_an_object_patch() {
+        let dir = TempDir::new("library-edit-light-shape");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        for patch in [json!(5), json!("pendant"), json!([]), json!(true)] {
+            assert!(s.execute("library.edit", &json!({"item": copy, "light": patch})).is_err(), "{patch}");
+            assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null), "{patch}");
+        }
+        s.execute("library.edit", &json!({"item": copy, "light": null, "name": "Renamed"})).unwrap();
+        let rec = copy_json(&s, &copy);
+        assert_eq!(rec["name"], json!("Renamed"), "{rec}");
+        assert!(rec.get("light").is_none_or(Value::is_null), "{rec}");
+    }
+
+    /// On a copy that already has settings, a patch replaces only the keys it names, and the reply
+    /// carries the whole merged light.
+    #[test]
+    fn library_edit_light_replaces_only_the_keys_it_names() {
+        let dir = TempDir::new("library-edit-light-partial");
+        let mut s = session(&dir);
+        let id = add_fixture(&mut s, light_item());
+        let copy = copy_of(&mut s, &id);
+        let source = record_json(&s, &id)["light"].clone();
+        let r = s.execute("library.edit", &json!({"item": copy, "light": {"cone": 30.0}})).unwrap();
+        assert_eq!(r["light"]["cone"].as_f64(), Some(30.0), "{r}");
+        for key in ["kind", "lumens", "kelvin"] {
+            assert_eq!(r["light"][key], source[key], "{key} {r}");
+        }
+        // Nothing else on the record moves.
+        let rec = copy_json(&s, &copy);
+        assert_eq!(rec["of"], json!("lightFixture"), "{rec}");
+        assert_eq!(rec["name"], record_json(&s, &id)["name"], "{rec}");
+    }
+
+    /// A spot's `falloff` is not below its `cone`, and a zero cone is refused before that rule.
+    #[test]
+    fn library_edit_light_falloff_is_not_below_its_cone() {
+        let dir = TempDir::new("library-edit-light-falloff");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        let e = s.execute("library.edit", &json!({"item": copy, "light": {"kind": "spot", "cone": 40.0, "falloff": 20.0}})).unwrap_err().to_string();
+        assert!(e.contains("falloff"), "{e}");
+        assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null));
+        // A zero cone is refused on its own rule.
+        let e = s.execute("library.edit", &json!({"item": copy, "light": {"kind": "spot", "cone": 0.0}})).unwrap_err().to_string();
+        assert!(e.contains("cone"), "{e}");
+        // Falloff equal to the cone is admitted, and both stay together.
+        let r = s.execute("library.edit", &json!({"item": copy, "light": {"kind": "spot", "cone": 30.0, "falloff": 30.0}})).unwrap();
+        let light = copy_json(&s, &copy)["light"].clone();
+        assert_eq!((light["kind"].as_str(), light["cone"].as_f64(), light["falloff"].as_f64()), (Some("spot"), Some(30.0), Some(30.0)), "{light}");
+        assert_eq!(r["light"]["falloff"].as_f64(), Some(30.0), "{r}");
+    }
+
     #[test]
     fn edit_refuses_a_stock_item() {
         let dir = TempDir::new("library-edit-stock");
@@ -1188,5 +1318,152 @@ mod tests {
         let h = pline(&mut s, json!([[0, 0], [0.02, 0], [0.02, 0.05], [0, 0.05]]), true);
         let r = s.execute("library.add", &json!({"objects": [h], "name": "Just right", "kind": "molding"})).unwrap();
         assert_eq!(r["item"], json!("user:just-right"));
+    }
+
+    /// The first light settings a lamp copy is given travel on: a copy of that copy carries the whole
+    /// light object, and the record still says what kind it copies.
+    #[test]
+    fn library_edit_light_defaults_survive_a_copy_of_the_copy() {
+        let dir = TempDir::new("library-edit-light-copy-of-copy");
+        let mut s = session(&dir);
+        let lamp = bare_lamp(&mut s);
+        s.execute("library.edit", &json!({"item": lamp, "light": {"lumens": 1000, "kelvin": 3000}})).unwrap();
+        let written = copy_json(&s, &lamp)["light"].clone();
+        // A second session on the same folder reads exactly what was written.
+        let again = session(&dir);
+        assert_eq!(copy_json(&again, &lamp)["light"], written, "the file on disk is the reply");
+        let copy = copy_of(&mut s, &lamp);
+        let light = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(light["kind"], json!("point"), "{light}");
+        assert_eq!(light["lumens"].as_f64(), Some(1000.0), "{light}");
+        assert_eq!(light["kelvin"].as_f64(), Some(3000.0), "{light}");
+        // This fixture is a lamp model without a `light` record, so the copy says what it copies
+        // from the record's own kind, not from a settings object.
+        let copied = copy_json(&s, &copy);
+        assert_eq!(copied["of"], json!("symbol"), "{copied}");
+    }
+
+    /// Values a light record cannot hold are refused, whatever key carries them, and none of them
+    /// writes a half-set light.
+    #[test]
+    fn library_edit_light_refuses_values_a_light_record_cannot_store() {
+        let dir = TempDir::new("library-edit-light-hostile");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        let patches = [
+            json!({"lumens": f64::MAX}),
+            json!({"kelvin": true}),
+            json!({"cone": {}}),
+            json!({"lumens": []}),
+            json!({"lumens": [1000]}),
+            json!({"cone": "sixty"}),
+        ];
+        for patch in patches {
+            let e = s.execute("library.edit", &json!({"item": copy, "light": patch})).unwrap_err().to_string();
+            assert!(!e.contains("no settings to edit"), "{patch}: {e}");
+            assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null), "{patch}");
+        }
+    }
+
+    /// A refusal inside a light patch leaves the whole edit alone: the name in the same request is
+    /// not written either, and the copy stays without a `light` until the whole request is admitted.
+    #[test]
+    fn library_edit_light_refusal_leaves_the_whole_edit_unchanged() {
+        let dir = TempDir::new("library-edit-light-atomic");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        let e = s.execute("library.edit", &json!({"item": copy, "name": "Renamed", "light": {"lumens": 500, "cone": 0.0}})).unwrap_err().to_string();
+        assert!(e.contains("cone"), "{e}");
+        let rec = copy_json(&s, &copy);
+        assert_ne!(rec["name"], json!("Renamed"), "{rec}");
+        assert!(rec.get("light").is_none_or(Value::is_null), "{rec}");
+        // The same edit with an admitted value writes both.
+        let r = s.execute("library.edit", &json!({"item": copy, "name": "Renamed", "light": {"lumens": 500}})).unwrap();
+        assert_eq!(r["name"], json!("Renamed"), "{r}");
+        assert_eq!(r["light"]["lumens"].as_f64(), Some(500.0), "{r}");
+        let rec = copy_json(&s, &copy);
+        assert_eq!((rec["name"].clone(), rec["light"]["lumens"].as_f64()), (json!("Renamed"), Some(500.0)), "{rec}");
+    }
+
+    /// Settings an edit wrote onto a lamp copy do not change what it copies, at any number of
+    /// levels: every copy still says it copies the lamp model, and carries the light settings on.
+    #[test]
+    fn library_edit_light_a_lamp_copy_still_says_what_it_copies_at_every_level() {
+        let dir = TempDir::new("library-edit-light-copy-word");
+        let mut s = session(&dir);
+        let lamp = bare_lamp(&mut s);
+        s.execute("library.edit", &json!({"item": lamp, "light": {"lumens": 1200}})).unwrap();
+        let first = copy_of(&mut s, &lamp);
+        let first_rec = copy_json(&s, &first);
+        assert_eq!(first_rec["of"], json!("symbol"), "{first_rec}");
+        assert_eq!(first_rec["light"]["lumens"].as_f64(), Some(1200.0), "{first_rec}");
+        let second = copy_of(&mut s, &first);
+        let rec = copy_json(&s, &second);
+        assert_eq!(rec["of"], json!("symbol"), "{rec}");
+        assert_eq!(rec["light"]["kind"].as_str(), Some("point"), "{rec}");
+        assert_eq!(rec["light"]["lumens"].as_f64(), Some(1200.0), "{rec}");
+    }
+
+    /// A spot's geometry, temperature and lumens travel through a reload and a later partial edit:
+    /// only the keys the request names are replaced.
+    #[test]
+    fn library_edit_light_a_spot_round_trips_through_a_reload() {
+        let dir = TempDir::new("library-edit-light-spot-round-trip");
+        let mut s = session(&dir);
+        let lamp = bare_lamp(&mut s);
+        s.execute(
+            "library.edit",
+            &json!({"item": lamp, "light": {"kind": "spot", "cone": 30.0, "falloff": 45.0, "lumens": 900.0, "kelvin": 2700.0}}),
+        )
+        .unwrap();
+        let mut again = session(&dir);
+        let written = copy_json(&again, &lamp)["light"].clone();
+        assert_eq!(written["kind"].as_str(), Some("spot"), "{written}");
+        assert_eq!(written["cone"].as_f64(), Some(30.0), "{written}");
+        assert_eq!(written["falloff"].as_f64(), Some(45.0), "{written}");
+        let r = again.execute("library.edit", &json!({"item": lamp, "light": {"lumens": 400.0}})).unwrap();
+        let light = copy_json(&again, &lamp)["light"].clone();
+        assert_eq!(
+            (light["kind"].as_str(), light["cone"].as_f64(), light["falloff"].as_f64(), light["lumens"].as_f64()),
+            (Some("spot"), Some(30.0), Some(45.0), Some(400.0)),
+            "{light}"
+        );
+        assert_eq!(r["light"]["falloff"].as_f64(), Some(45.0), "{r}");
+    }
+
+    /// A magnitude beyond the command's own range is refused like any other out-of-range value, so
+    /// a lamp copy is never left with a half-written light; an in-range value is still admitted.
+    #[test]
+    fn library_edit_light_refuses_extreme_magnitudes() {
+        let dir = TempDir::new("library-edit-light-extreme");
+        let mut s = session(&dir);
+        let copy = bare_lamp(&mut s);
+        for patch in
+            [json!({"lumens": 1e308}), json!({"lumens": -1e308}), json!({"kelvin": 1e308}), json!({"cone": 1e308}), json!({"falloff": -1e308})]
+        {
+            let e = s.execute("library.edit", &json!({"item": copy, "light": patch})).unwrap_err().to_string();
+            assert!(!e.contains("no settings to edit"), "{patch}: {e}");
+            assert!(copy_json(&s, &copy).get("light").is_none_or(Value::is_null), "{patch}");
+        }
+        let r = s.execute("library.edit", &json!({"item": copy, "light": {"lumens": 500.0}})).unwrap();
+        let light = copy_json(&s, &copy)["light"].clone();
+        assert_eq!(light["lumens"].as_f64(), Some(500.0), "{light}");
+        assert_eq!(r["light"]["lumens"].as_f64(), Some(500.0), "{r}");
+    }
+
+    /// A device copy of a copy still says it copies a device, and its settings are editable there:
+    /// carrying `of` forward does not demote a stock item's kind.
+    #[test]
+    fn library_edit_device_a_copy_of_a_copy_still_says_it_copies_a_device() {
+        let dir = TempDir::new("library-edit-device-copy-word");
+        let mut s = session(&dir);
+        let device = copy_of(&mut s, "device:duplex");
+        assert_eq!(copy_json(&s, &device)["of"], json!("device"), "{device}");
+        let again = copy_of(&mut s, &device);
+        let rec = copy_json(&s, &again);
+        assert_eq!(rec["of"], json!("device"), "{rec}");
+        let r = s.execute("library.edit", &json!({"item": again, "device": {"gangs": 3}})).unwrap();
+        assert_eq!(r["device"]["gangs"], json!(3), "{r}");
+        assert_eq!(copy_json(&s, &again)["device"]["gangs"], json!(3), "{r}");
     }
 }

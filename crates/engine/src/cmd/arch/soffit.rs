@@ -700,4 +700,122 @@ mod tests {
         s.execute("soffit.edit", &json!({"id": "sf0", "rect": [[7.0, 7.3], [9.0, 7.9]]})).unwrap();
         assert!((top(&s) - 2.1).abs() < 1e-6 && (light_z(&mut s) - 2.05).abs() < 1e-6);
     }
+
+    /// Degenerate and hostile parameters are refused, and a refusal leaves the drawing and the
+    /// undo stack exactly as they were: an empty or one-point ring, a ring whose trailing
+    /// duplicate leaves two points, coincident `rect` corners, a `rect` of three corners, a
+    /// whitespace-only material, a size given as text or as null, a fractional level, a rect far
+    /// outside every room, `rect` together with `over` or with `polygon`, an empty `over`, an
+    /// `over` of a non-cabinet id, unreadable ids, and a delete of an unknown soffit.
+    #[test]
+    fn soffit_degenerate_and_hostile_params_leave_the_drawing_alone() {
+        let mut s = house();
+        s.execute("soffit", &json!({"rect": [[7.0, 7.3], [9.0, 7.9]], "bottom": 2.1})).unwrap();
+        let before = s.doc().unwrap().clone();
+        let n = undo_len(&s);
+        let good = json!([[6.5, 3.5], [7.3, 4.3]]);
+        for (c, p) in [
+            ("soffit", json!({"polygon": [], "bottom": 2.1})),
+            ("soffit", json!({"polygon": [[6.5, 3.5]], "bottom": 2.1})),
+            ("soffit", json!({"polygon": [[6.5, 3.5], [7.3, 4.3], [6.5, 3.5]], "bottom": 2.1})),
+            ("soffit", json!({"rect": [[7.0, 7.3], [7.0, 7.3]], "bottom": 2.1})),
+            ("soffit", json!({"rect": good, "bottom": 2.1, "material": "   "})),
+            ("soffit", json!({"rect": good, "bottom": "2.1"})),
+            ("soffit", json!({"rect": good, "bottom": null, "depth": null})),
+            ("soffit", json!({"rect": good, "level": 1.5})),
+            ("soffit", json!({"rect": [[1e6, 1e6], [1e6 + 1.0, 1e6 + 1.0]], "bottom": 2.1})),
+            ("soffit", json!({"rect": good, "over": ["cb0"]})),
+            ("soffit", json!({"over": []})),
+            ("soffit", json!({"over": ["fd0"]})),
+            ("soffit", json!({"rect": good, "polygon": good, "bottom": 2.1})),
+            ("soffit.edit", json!({"id": "sf0000000000000000000000001", "bottom": 2.1})),
+            ("soffit.edit", json!({"id": "sf0x", "bottom": 2.1})),
+            ("soffit.edit", json!({"id": "sf0", "rect": [[7.0, 7.3], [7.0, 7.3]], "bottom": 2.1})),
+            ("soffit.edit", json!({"id": "sf0", "rect": good, "polygon": good})),
+            ("soffit.edit", json!({"id": "sf9", "bottom": 2.1})),
+            ("soffit.delete", json!({"id": "sf0x"})),
+            ("soffit.delete", json!({"id": 1.5})),
+        ] {
+            assert!(s.execute(c, &p).is_err(), "{c} {p} is refused");
+        }
+        assert_eq!(*s.doc().unwrap(), before, "nothing changed");
+        assert_eq!(undo_len(&s), n, "no undo step");
+    }
+
+    /// `soffit.edit` gives the size keys as one set — `bottom` clears the stored `depth` — and
+    /// `material: null` clears the material; every change round-trips through the `soffits` rows.
+    #[test]
+    fn soffit_edit_clears_the_other_size_key_and_the_material() {
+        let mut s = house();
+        s.execute("soffit", &json!({"rect": [[7.0, 7.3], [9.0, 7.9]], "depth": 0.3, "material": "plaster"})).unwrap();
+        let row = |s: &mut Session| s.execute("arch.inspect", &json!({"soffits": true})).unwrap()["soffits"][0].clone();
+        let first = row(&mut s);
+        assert!(near(&first["bottom"], 2.1) && near(&first["depth"], 0.3), "{first}");
+        assert_eq!(first["material"], "plaster");
+        let reply = s.execute("soffit.edit", &json!({"id": "sf0", "bottom": 2.0, "material": null})).unwrap();
+        assert!(near(&reply["bottom"], 2.0), "{reply}");
+        let second = row(&mut s);
+        assert!(near(&second["bottom"], 2.0), "{second}");
+        assert!(second["depth"].is_null(), "the stored depth is cleared: {second}");
+        assert!(second["material"].is_null(), "{second}");
+        let d = s.doc().unwrap();
+        assert_eq!((d.arch.soffits[0].depth, d.arch.soffits[0].material.as_deref()), (None, None));
+    }
+
+    /// Two soffits report in model order with their own labels, handles and outlines, and a soffit
+    /// with no material reports `material: null` beside its two-element `top`.
+    #[test]
+    fn soffit_rows_carry_handles_and_keep_model_order() {
+        let mut s = house();
+        let a = s.execute("soffit", &json!({"rect": [[7.0, 7.3], [9.0, 7.9]], "bottom": 2.1})).unwrap();
+        let b = s.execute("soffit", &json!({"rect": [[6.5, 3.5], [7.3, 4.3]], "bottom": 2.2})).unwrap();
+        assert_eq!((a["soffit"].as_str().unwrap(), b["soffit"].as_str().unwrap()), ("sf0", "sf1"));
+        let rows = s.execute("arch.inspect", &json!({"soffits": true})).unwrap()["soffits"].as_array().unwrap().clone();
+        assert_eq!(rows.len(), 2);
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row["id"], format!("sf{i}"));
+            assert_eq!(row["handle"], handle_json(soffit_handle(ArchId(i as u32))));
+            assert_eq!(row["level"], 0);
+            assert_eq!(row["polygon"].as_array().map(Vec::len), Some(4));
+            assert_eq!(row["layer"], "A-CLNG");
+            assert!(row["over"].as_array().unwrap().is_empty());
+            assert!(row["material"].is_null());
+            assert!(row["top"].as_array().is_some_and(|t| t.len() == 2), "{row}");
+        }
+        assert!(near(&rows[0]["bottom"], 2.1) && near(&rows[1]["bottom"], 2.2));
+        assert_ne!(rows[0]["handle"], rows[1]["handle"]);
+    }
+
+    /// The reply of `soffit` names the object, its handle, its outline and its height above the
+    /// level's floor, the finished ceiling it hangs under, and the room it sits in.
+    #[test]
+    fn soffit_reply_names_the_object_its_room_and_its_top() {
+        let mut s = house();
+        let r = s.execute("soffit", &json!({"rect": [[7.0, 7.3], [9.0, 7.9]], "bottom": 2.1})).unwrap();
+        assert_eq!(r["soffit"], "sf0");
+        assert_eq!(r["handle"], handle_json(soffit_handle(ArchId(0))));
+        assert_eq!(r["polygon"].as_array().map(Vec::len), Some(4));
+        assert!(near(&r["bottom"], 2.1) && near(&r["top"], 2.4), "{r}");
+        assert_eq!(r["moldings"], true);
+        assert!(r["room"].as_str().is_some_and(|x| x.starts_with('r')), "{r}");
+        let row = s.execute("arch.inspect", &json!({"soffits": true})).unwrap()["soffits"][0].clone();
+        let top = row["top"].as_array().expect("`top` is [min, max]");
+        assert!(near(&top[0], 2.4) && near(&top[1], 2.4), "{row}");
+    }
+
+    /// The tool's `Depth` keyword keeps its default when Enter follows it, so the box still comes
+    /// out `Depth` deep from the wall face it snapped to and hangs by the default drop.
+    #[test]
+    fn soffit_tool_depth_keyword_accepts_its_default() {
+        let mut s = run_clicked([9.0, 5.3], [15.0, 5.3]);
+        s.input(Input::Keyword("Depth".to_string())).unwrap();
+        s.input(Input::Enter).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none(), "the tool is finished");
+        let row = rows(&mut s)[0].clone();
+        let e = extent(&row);
+        assert!((e[3] - e[1] - 0.4).abs() < 1e-6, "{e:?}");
+        assert!(near(&row["depth"], 0.3), "{row}");
+        assert!(near(&row["bottom"], 2.1), "{row}");
+    }
 }

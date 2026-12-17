@@ -63,6 +63,11 @@ fn kind_of(item: &ItemRecord) -> Kind {
         Some("hardware") => Kind::Hardware,
         Some("lightFixture") => Kind::Light,
         Some("material") => Kind::Material,
+        // A record that does not say what it copies is edited by the settings it does have.
+        _ if item.device.is_some() => Kind::Device,
+        _ if item.hardware.is_some() => Kind::Hardware,
+        _ if item.light.is_some() => Kind::Light,
+        _ if item.material.is_some() => Kind::Material,
         _ if item.symbol_type == "light" => Kind::Light,
         _ => Kind::Plain,
     }
@@ -107,8 +112,25 @@ impl EditState {
     }
 }
 
+/// The largest value a library setting holds (metres, lumens, kelvin, degrees, 0 … 1 ratios alike).
+/// A form number above it is hostile input, not a setting: it is never written, whatever else the
+/// form changed.
+const MAX_SETTING: f64 = 1.0e9;
+
+/// Whether a form number may be written to the library: finite and inside the range a setting holds.
+fn writable(v: f64) -> bool {
+    v.is_finite() && v.abs() <= MAX_SETTING
+}
+
+/// Whether the form's `a` differs from the record's `b` by more than a rounding step. A form value
+/// that is not writable is never a change (NaN compares false, and Infinity or a huge number must
+/// not reach the library); a non-finite record value is a change, so the record's bad number is
+/// replaced.
 fn differs(a: f64, b: f64) -> bool {
-    (a - b).abs() > 1e-9
+    if !writable(a) {
+        return false;
+    }
+    !b.is_finite() || (a - b).abs() > 1e-9
 }
 
 /// A labelled row: the label, then the control, which carries the label as its accessible name.
@@ -124,14 +146,19 @@ fn number(ui: &mut egui::Ui, label: &str, v: &mut f64, speed: f64) {
     row(ui, label, |ui| ui.add(egui::DragValue::new(v).speed(speed)));
 }
 
-/// The `library.edit` parameters for the fields that changed, or `None` when nothing did.
+/// The `library.edit` parameters for the fields that changed, or `None` when nothing did. A number
+/// the form changed to a value it cannot write (NaN, an infinity or one beyond the range a setting
+/// holds) refuses the whole edit, so no other field is written either.
 fn changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
     let mut p = json!({"item": item.id});
     let mut any = false;
+    let mut blocked = false;
     let mut put = |p: &mut Value, key: &str, v: Value| {
         p[key] = v;
         any = true;
     };
+    // A number the form holds where the record has a different one it cannot write.
+    let hostile = |a: f64, b: f64| a != b && !writable(a);
     if st.name != item.name {
         put(&mut p, "name", json!(st.name));
     }
@@ -142,8 +169,13 @@ fn changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
     if st.notes != item.notes {
         put(&mut p, "notes", json!(st.notes));
     }
-    if let (Some(new), Some(old)) = (st.size, item.size) {
-        if new.iter().zip(old).any(|(a, b)| differs(*a, b)) {
+    // A size the form changed to a hostile axis refuses the edit with the rest of it.
+    if let (Some(new), Some(old)) = (st.size, item.size)
+        && new != old
+    {
+        if new.iter().any(|v| !writable(*v)) {
+            blocked = true;
+        } else if new.iter().zip(old).any(|(a, b)| differs(*a, b)) {
             put(&mut p, "size", json!(new));
         }
     }
@@ -173,8 +205,15 @@ fn changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
                 h["finish"] = json!(st.finish);
             }
             let cur = old.size.or(item.size);
-            if differs(st.length, cur.map_or(0.0, |s| s[0])) {
+            let was = cur.map_or(0.0, |s| s[0]);
+            if hostile(st.length, was) {
+                blocked = true;
+            } else if differs(st.length, was) {
                 let [_, y, z] = cur.unwrap_or([st.length, 0.05, 0.05]);
+                // The record's other axes travel with the new length; one that is not finite
+                // (a hostile record) is not written back.
+                let y = if writable(y) { y } else { 0.05 };
+                let z = if writable(z) { z } else { 0.05 };
                 h["size"] = json!([st.length, y, z]);
             }
             if h.as_object().is_some_and(|o| !o.is_empty()) {
@@ -183,20 +222,34 @@ fn changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
         }
         Kind::Light => {
             let mut l = json!({});
+            let old = item.light.clone().unwrap_or_default();
             if item.light.is_none() {
-                // A lamp copy without a light record: always give it lumens and kelvin.
-                l["lumens"] = json!(st.lumens);
-                l["kelvin"] = json!(st.kelvin);
-            } else {
-                let old = item.light.as_ref().unwrap();
-                if differs(st.lumens, old.lumens) {
+                // A lamp copy without a light record: always give it lumens and kelvin, unless the
+                // form holds a number no setting holds.
+                if !writable(st.lumens) || !writable(st.kelvin) {
+                    blocked = true;
+                } else {
                     l["lumens"] = json!(st.lumens);
-                }
-                if differs(st.kelvin, old.kelvin) {
                     l["kelvin"] = json!(st.kelvin);
                 }
-                if st.spot && differs(st.cone, old.cone.unwrap_or(60.0)) {
-                    l["cone"] = json!(st.cone);
+            } else {
+                if hostile(st.lumens, old.lumens) {
+                    blocked = true;
+                } else if differs(st.lumens, old.lumens) {
+                    l["lumens"] = json!(st.lumens);
+                }
+                if hostile(st.kelvin, old.kelvin) {
+                    blocked = true;
+                } else if differs(st.kelvin, old.kelvin) {
+                    l["kelvin"] = json!(st.kelvin);
+                }
+                if st.spot {
+                    let was = old.cone.unwrap_or(60.0);
+                    if hostile(st.cone, was) {
+                        blocked = true;
+                    } else if differs(st.cone, was) {
+                        l["cone"] = json!(st.cone);
+                    }
                 }
                 if st.ies != old.ies.clone().unwrap_or_default() && !st.ies.trim().is_empty() {
                     l["ies"] = json!(st.ies.trim());
@@ -217,7 +270,9 @@ fn changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
                 ("metalness", st.metalness, old.metalness),
                 ("transparency", st.transparency, old.transparency),
             ] {
-                if differs(new, was) {
+                if hostile(new, was) {
+                    blocked = true;
+                } else if differs(new, was) {
                     m[key] = json!(new);
                 }
             }
@@ -225,6 +280,10 @@ fn changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
                 put(&mut p, "material", m);
             }
         }
+    }
+    // A hostile number the user typed refuses the edit as a whole: nothing is written.
+    if blocked {
+        return None;
     }
     any.then_some(p)
 }
@@ -356,6 +415,130 @@ mod tests {
             .build_ui_state(|ui, (app, es, rec): &mut Fixture| edit_form(ui, app, rec, es), (app, es, rec));
         h.run_steps(3);
         h
+    }
+
+    /// A user copy of a device item, as the form sees it.
+    fn device_rec() -> ItemRecord {
+        serde_json::from_value(json!({
+            "id": "device:sw", "name": "Switch", "category": "Lighting and electrical", "folder": "Fixtures",
+            "symbolType": "device", "licence": "CC0-1.0", "source": "test", "author": "CADCraft",
+            "device": {"style": "toggle", "gangs": 1}
+        }))
+        .expect("a record")
+    }
+
+    /// A user copy of a hardware item whose size is `size`, as the form sees it.
+    fn hardware_rec(size: [f64; 3]) -> ItemRecord {
+        let mut rec: ItemRecord = serde_json::from_value(json!({
+            "id": "hardware:sw", "name": "Handle", "category": "Lighting and electrical", "folder": "Fixtures",
+            "symbolType": "knob", "licence": "CC0-1.0", "source": "test", "author": "CADCraft",
+            "size": [1.0, 0.05, 0.05], "hardware": {"finish": "chrome"}
+        }))
+        .expect("a record");
+        rec.size = Some(size);
+        rec
+    }
+
+    #[test]
+    fn changes_reports_only_the_fields_that_changed() {
+        let item = device_rec();
+        let mut st = EditState::new(&item);
+        assert_eq!(changes(&item, &st), None, "an untouched form changes nothing");
+        st.gangs = 2;
+        assert_eq!(changes(&item, &st), Some(json!({"item": "device:sw", "device": {"gangs": 2}})), "only the changed field is sent");
+        // A name alone carries only the name, never the whole record back.
+        let mut st = EditState::new(&item);
+        st.name = "Decorator switch".into();
+        assert_eq!(changes(&item, &st), Some(json!({"item": "device:sw", "name": "Decorator switch"})));
+        // A style change on a device sends the style with the new name's item id.
+        let mut st = EditState::new(&item);
+        st.style = "decorator".into();
+        assert_eq!(changes(&item, &st), Some(json!({"item": "device:sw", "device": {"style": "decorator"}})));
+    }
+
+    #[test]
+    fn changes_ignores_a_non_finite_number() {
+        // NaN, the infinities and a huge value: the form must never write one of them.
+        let item = hardware_rec([1.0, 0.05, 0.05]);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX] {
+            let mut st = EditState::new(&item);
+            st.name = item.name.clone();
+            st.finish = item.hardware.as_ref().map_or(String::new(), |h| h.finish.clone());
+            st.length = bad;
+            st.size = Some([bad, bad, bad]);
+            assert_eq!(changes(&item, &st), None, "{bad} was written to the library");
+            // A finite value still gets through after a non-finite one.
+            let mut st = EditState::new(&item);
+            st.length = bad;
+            st.size = Some([bad, 0.05, 0.05]);
+            st.finish = "brass".into();
+            assert!(changes(&item, &st).is_none(), "{bad} length with a changed finish sends only the finish");
+        }
+        // The other kinds' numbers are held to the same rule.
+        let lamp: ItemRecord = serde_json::from_value(json!({
+            "id": "light:n", "name": "Lamp", "category": "Lighting and electrical", "folder": "Fixtures",
+            "symbolType": "light", "licence": "CC0-1.0", "source": "test", "author": "CADCraft",
+            "light": {"kind": "spot", "lumens": 800.0, "kelvin": 3000.0, "cone": 40.0}
+        }))
+        .expect("a record");
+        let mut st = EditState::new(&lamp);
+        st.lumens = f64::NAN;
+        st.kelvin = f64::INFINITY;
+        st.cone = f64::NEG_INFINITY;
+        assert_eq!(changes(&lamp, &st), None, "a non-finite light setting is not written");
+    }
+
+    /// A number beyond the range a setting holds is never written, however finite it is, and one
+    /// inside the range still is.
+    #[test]
+    fn changes_rejects_a_huge_value_beyond_the_range() {
+        let item = hardware_rec([1.0, 0.05, 0.05]);
+        let mut st = EditState::new(&item);
+        st.length = f64::MAX;
+        st.size = Some([f64::MAX, 0.05, 0.05]);
+        assert_eq!(changes(&item, &st), None, "a huge length and size are not written");
+        // The largest value in range is a change; the next one up is not.
+        let mut st = EditState::new(&item);
+        st.length = MAX_SETTING;
+        assert_eq!(changes(&item, &st), Some(json!({"item": "hardware:sw", "hardware": {"size": [MAX_SETTING, 0.05, 0.05]}})));
+        let mut st = EditState::new(&item);
+        st.length = MAX_SETTING * 2.0;
+        assert_eq!(changes(&item, &st), None, "one step past the range is not written");
+        // A hostile axis of a size keeps the rest of the size out too.
+        let mut st = EditState::new(&item);
+        st.length = 2.0;
+        st.size = Some([2.0, f64::MAX, 0.05]);
+        assert_eq!(changes(&item, &st), None, "a huge axis is not written");
+    }
+
+    #[test]
+    fn changes_normalises_keywords() {
+        let item = device_rec();
+        let mut st = EditState::new(&item);
+        st.keywords = " oak ,  , pine ".into();
+        assert_eq!(changes(&item, &st), Some(json!({"item": "device:sw", "keywords": ["oak", "pine"]})), "the words are trimmed and empties dropped");
+        // An empty or blank keyword list on an item without keywords is not a change.
+        let mut st = EditState::new(&item);
+        st.keywords = " , ".into();
+        assert_eq!(changes(&item, &st), None, "an empty keyword list is not a change");
+        // The trimmed form of what is already stored is not a change either.
+        let mut st = EditState::new(&item);
+        st.keywords = item.keywords.join(", ");
+        assert_eq!(changes(&item, &st), None);
+    }
+
+    #[test]
+    fn changes_keeps_the_finite_axes_of_a_size() {
+        // A record whose second axis is not finite: the new length travels with finite axes.
+        let item = hardware_rec([1.0, f64::INFINITY, 0.05]);
+        let mut st = EditState::new(&item);
+        st.length = 2.0;
+        let p = changes(&item, &st).expect("the length changed");
+        let size = p["hardware"]["size"].as_array().expect("the size");
+        assert_eq!(size.len(), 3);
+        assert_eq!(size[0].as_f64(), Some(2.0), "the new length is kept");
+        assert_eq!(size[1].as_f64(), Some(0.05), "a non-finite axis is not written back");
+        assert_eq!(size[2].as_f64(), Some(0.05), "the third axis is kept");
     }
 
     #[test]
@@ -491,5 +674,81 @@ mod tests {
         let light = item.light.as_ref().expect("the lamp now has a light");
         assert_eq!(light.lumens, 800.0, "default lumens saved");
         assert_eq!(light.kelvin, 2700.0, "default kelvin saved");
+    }
+
+    /// A record that does not say what it copies is edited by the settings it does have.
+    #[test]
+    fn a_record_without_an_of_is_edited_by_the_settings_it_has() {
+        let device: ItemRecord = serde_json::from_value(json!({
+            "id": "device:x", "name": "Switch", "category": "Lighting and electrical", "folder": "Fixtures",
+            "symbolType": "device", "licence": "CC0-1.0", "source": "test", "author": "CADCraft",
+            "device": {"style": "toggle", "gangs": 2}
+        }))
+        .expect("a record");
+        let mut st = EditState::new(&device);
+        assert_eq!(st.gangs, 2, "the form is filled from the record's own device settings");
+        assert_eq!(changes(&device, &st), None, "an untouched form changes nothing");
+        st.gangs = 1;
+        assert_eq!(changes(&device, &st), Some(json!({"item": "device:x", "device": {"gangs": 1}})));
+        // A light symbol with no light record is still a lamp, and a material record a material.
+        let lamp: ItemRecord = serde_json::from_value(json!({
+            "id": "lamp:x", "name": "Lamp", "category": "Lighting and electrical", "folder": "Lighting",
+            "symbolType": "light", "licence": "CC0-1.0", "source": "test", "author": "CADCraft", "size": [0.3, 0.3, 0.8]
+        }))
+        .expect("a record");
+        assert_eq!(EditState::new(&lamp).lumens, 800.0, "the lamp form starts from the light defaults");
+        let mat: ItemRecord = serde_json::from_value(json!({
+            "id": "material:x", "name": "Oak", "category": "Materials", "folder": "Wood",
+            "symbolType": "material", "licence": "CC0-1.0", "source": "test", "author": "CADCraft",
+            "material": {"colour": [10, 20, 30], "roughness": 0.5}
+        }))
+        .expect("a record");
+        assert!(EditState::new(&mat).colour.starts_with('#'), "the material form is filled from its colour");
+        let hw = hardware_rec([1.0, 0.05, 0.05]);
+        assert_eq!(EditState::new(&hw).finish, "chrome", "the hardware form is filled from the record");
+        // A record with no settings of any kind has no settings form at all.
+        let plain: ItemRecord = serde_json::from_value(json!({
+            "id": "block:x", "name": "Block", "category": "Blocks", "folder": "",
+            "symbolType": "block", "licence": "CC0-1.0", "source": "test", "author": "CADCraft"
+        }))
+        .expect("a record");
+        assert_eq!(changes(&plain, &EditState::new(&plain)), None);
+    }
+
+    /// A number the user typed beyond the range a setting holds refuses the whole edit, so no other
+    /// field is written either; the same edit with a length in range writes both.
+    #[test]
+    fn a_hostile_number_refuses_the_whole_edit() {
+        let item = hardware_rec([1.0, 0.05, 0.05]);
+        let mut st = EditState::new(&item);
+        st.finish = "brass".into();
+        st.length = f64::NAN;
+        assert_eq!(changes(&item, &st), None, "a hostile length refuses the finish too");
+        let mut st = EditState::new(&item);
+        st.finish = "brass".into();
+        st.length = 1.5;
+        assert_eq!(changes(&item, &st), Some(json!({"item": "hardware:sw", "hardware": {"finish": "brass", "size": [1.5, 0.05, 0.05]}})));
+    }
+
+    /// A material's settings round trip through the form, and a hostile one refuses the edit.
+    #[test]
+    fn a_material_edit_writes_its_changed_settings_and_refuses_a_hostile_one() {
+        let item: ItemRecord = serde_json::from_value(json!({
+            "id": "material:oak", "name": "Oak", "category": "Materials", "folder": "Wood",
+            "symbolType": "material", "licence": "CC0-1.0", "source": "test", "author": "CADCraft",
+            "material": {"colour": [120, 90, 60], "roughness": 0.4, "metalness": 0.1, "transparency": 0.0}
+        }))
+        .expect("a record");
+        let mut st = EditState::new(&item);
+        st.roughness = 0.75;
+        assert_eq!(changes(&item, &st), Some(json!({"item": "material:oak", "material": {"roughness": 0.75}})));
+        let mut st = EditState::new(&item);
+        st.metalness = f64::INFINITY;
+        st.transparency = 0.5;
+        assert_eq!(changes(&item, &st), None, "a hostile metalness refuses the transparency too");
+        let mut st = EditState::new(&item);
+        st.metalness = 0.5;
+        st.transparency = 0.5;
+        assert_eq!(changes(&item, &st), Some(json!({"item": "material:oak", "material": {"metalness": 0.5, "transparency": 0.5}})));
     }
 }

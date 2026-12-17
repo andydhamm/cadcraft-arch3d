@@ -981,4 +981,82 @@ mod tests {
         let rgb = backdrop_rgb(&eq, &t, 0, 0, 1, 1, [f32::NAN, f32::NAN, f32::NAN]);
         assert_eq!(rgb, [0, 0, 0], "NaN ray: {:?}", rgb);
     }
+
+    /// A non-finite pitch or field of view keeps a quarter of the sky rather than returning a
+    /// hostile row (the caller draws a band it can paint).
+    #[test]
+    fn sky_horizon_of_a_hostile_view_keeps_a_band() {
+        for hostile in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(sky_horizon(hostile, 40.0), MIN_SKY, "pitch {hostile}");
+            assert_eq!(sky_horizon(0.0, hostile), MIN_SKY, "fov {hostile}");
+            assert_eq!(sky_horizon(hostile, hostile), MIN_SKY, "both {hostile}");
+        }
+    }
+
+    /// A level view puts the true horizon at the middle of the picture, and a view looking steeply
+    /// down keeps a band of sky that fades out toward `SKY_GONE_PITCH`.
+    #[test]
+    fn sky_horizon_keeps_a_band_when_looking_down() {
+        // Level: tan(0) = 0, so the row is the middle whatever the field of view.
+        for fov in [10.0, 40.0, 120.0] {
+            assert_eq!(sky_horizon(0.0, fov), 0.5, "fov {fov}");
+        }
+        // 40 degrees down in a narrow view: the true horizon is far above the frame, so the band
+        // holds — faded to 20/25 of MIN_SKY, and never past it.
+        let down = sky_horizon(-40.0, 10.0);
+        assert!(down > 0.0 && down <= MIN_SKY + 1e-12, "looking down keeps the band: {down}");
+        assert!((down - MIN_SKY * 0.8).abs() < 1e-12, "the faded band: {down}");
+        // The band fades to nothing at SKY_GONE_PITCH and beyond.
+        assert_eq!(sky_horizon(-SKY_GONE_PITCH, 10.0), 0.0, "no sky at {SKY_GONE_PITCH} degrees down");
+        assert_eq!(sky_horizon(-89.0, 10.0), 0.0, "no sky straight down");
+    }
+
+    /// Between the two pitches the forced band fades linearly with the view, and past `SKY_GONE_PITCH`
+    /// (and straight down) it is gone.
+    #[test]
+    fn sky_horizon_band_fades_linearly_between_the_two_pitches() {
+        let at = |pitch: f64| sky_horizon(pitch, 10.0);
+        assert!((at(-35.0) - MIN_SKY).abs() < 1e-12, "whole at SKY_FULL_PITCH: {}", at(-35.0));
+        assert!((at(-45.0) - 0.15).abs() < 1e-12, "0.6 of it: {}", at(-45.0));
+        assert!((at(-50.0) - 0.1).abs() < 1e-12, "0.4 of it: {}", at(-50.0));
+        assert_eq!(at(-60.0), 0.0, "gone at SKY_GONE_PITCH");
+        assert_eq!(at(-90.0), 0.0, "gone straight down");
+        let mut last = at(-60.0);
+        for pitch in (-60..=-35).step_by(1) {
+            let row = at(f64::from(pitch));
+            assert!(row >= last - 1e-12, "pitch {pitch}: {row} fell below {last}");
+            assert!(row <= MIN_SKY + 1e-12, "pitch {pitch}: {row} past the whole band");
+            last = row;
+        }
+    }
+
+    /// The sky row never leaves the picture and never moves the wrong way as the view pitches up.
+    #[test]
+    fn sky_horizon_is_bounded_and_rises_with_pitch() {
+        let mut last = 0.0;
+        for pitch in (-90..=90).step_by(5) {
+            let row = sky_horizon(f64::from(pitch), 60.0);
+            assert!(row.is_finite() && (0.0..=1.0).contains(&row), "pitch {pitch}: {row}");
+            assert!(row >= last - 1e-12, "pitch {pitch}: {row} must not fall below {last}");
+            last = row;
+        }
+        // A pitch past the clamps and a degenerate field of view are all in range too.
+        for fov in [0.0, 1.0, 179.0, 500.0] {
+            let row = sky_horizon(89.0, fov);
+            assert!(row.is_finite() && (0.0..=1.0).contains(&row), "fov {fov}: {row}");
+        }
+    }
+
+    /// A gradient sampled outside the image (a caller that passes a row or column beyond the size)
+    /// neither panics nor wraps: the colours stay in 0..=255.
+    #[test]
+    fn backdrop_rgb_out_of_range_rows_stay_in_range() {
+        let g = Backdrop::Gradient { top: [0, 0, 0], bottom: [255, 255, 255] };
+        for (x, y) in [(u32::MAX, 0), (0, u32::MAX), (1000, 1000)] {
+            let rgb = backdrop_rgb(&g, &none(), x, y, 4, 2, [0.0, 0.0, 1.0]);
+            assert!(rgb.iter().all(|c| *c <= 255), "({x}, {y}): {rgb:?}");
+        }
+        // A colour backdrop ignores the pixel entirely.
+        assert_eq!(backdrop_rgb(&Backdrop::Colour { colour: [7, 8, 9] }, &none(), u32::MAX, u32::MAX, 1, 1, [0.0, 0.0, 1.0]), [7, 8, 9]);
+    }
 }
