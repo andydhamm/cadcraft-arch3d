@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-17 12:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 12:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 14 of 32 segments merged · 2 of 15 acceptance checks**
 
@@ -41,26 +41,26 @@ Updated 2026-12-17 12:30 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 6.5 h so far · expected done Dec 17 19:44–Dec 18 10:34 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 6.8 h so far · expected done Dec 17 20:15–Dec 18 11:39 UTC |
 
 ## Phase 31 segments
 
-14 merged, 11 queued, 6 merging, 1 replaced, 1 working
+14 merged, 12 queued, 5 merging, 1 replaced, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-c58ab5293` | merge upstream upstream/main up to c58ab5293 (2 commits) | merging | claude-sonnet-b |
 | `p31-load-migration` | Old drawings get their types through the table, unknown names become labels | merging | claude-sonnet-b |
-| `p31-plan-symbols-from-type` | Plan symbols from the type: dual swing, pairs, casements | merging | claude-sonnet-b |
 | `p31-door-leaves-3d` | 1 to 4 leaves: pairs, bifolds, two-track sliders, pockets | merging | qwen4-ws1 |
 | `p31-garage-sections` | Sectional garage doors show their joints | merging | qwen4-ws5 |
-| `p31-window-sashes` | Window sashes: frames, meeting rails and stiles, mullions | working | tturbo-mac |
+| `p31-window-sashes` | Window sashes: frames, meeting rails and stiles, mullions | gate | tturbo-mac |
 | `p31-ifc-operation` | IFC door operation and window partitioning from the type | merging | claude-sonnet-a |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 17 12:43 | `p31-plan-symbols-from-type` | refused | 18,787 pass | claude-sonnet-b |
 | Dec 17 12:16 | `harden-p19-cameras-2` | merged | 18,782 pass | qwen4-ws1 |
 | Dec 17 12:16 | `harden-p24-guide-23-sun-and-lighting` | merged | 18,782 pass | qwen4-ws5 |
 | Dec 17 12:16 | `harden-p30-fix-library-add-cabinet-panic` | merged | 18,782 pass | tturbo-mac |
@@ -72,7 +72,6 @@ Updated 2026-12-17 12:30 UTC. This page and the card in the README are regenerat
 | Dec 17 10:29 | `p31-sink-base` | merged | 18,737 pass | claude-sonnet-b |
 | Dec 17 10:29 | `p31-part-names-owner` | merged | 18,737 pass | claude-sonnet-c |
 | Dec 17 09:13 | `p31-marks` | refused | 0 pass | claude-sonnet-d |
-| Dec 17 09:13 | `harden-p30-fix-material-record-hex` | merged | 18,726 pass | tturbo-mac |
 
 ## Seats active in the last hour
 
@@ -87,12 +86,12 @@ Updated 2026-12-17 12:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2040 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2041 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | agent | 332 |
-| qwen4-ws5 | qwen4 | agent | 77 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1661 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1093 |
+| qwen4-ws1 | qwen4 | gate | 334 |
+| qwen4-ws5 | qwen4 | agent | 79 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1661 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1094 |
