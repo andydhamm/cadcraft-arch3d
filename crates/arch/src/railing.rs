@@ -778,4 +778,33 @@ mod tests {
         assert!(built_path(&[], 0.5).is_empty());
         assert!(built_path(&[v(1.0, 1.0)], 0.5).is_empty());
     }
+
+    /// A spacing far larger than any path is finite and gives the vertices only: the bay count is
+    /// under one, so no interior point is invented and nothing overflows to a non-finite post.
+    #[test]
+    fn post_points_with_a_huge_spacing_gives_the_vertices_only() {
+        let path = [v(0.0, 0.0), v(10.0, 0.0), v(10.0, 5.0)];
+        let p = post_points(&path, 1e308);
+        assert_eq!(p, vec![v(0.0, 0.0), v(10.0, 0.0), v(10.0, 5.0)]);
+        assert!(p.iter().all(|q| q.x.is_finite() && q.y.is_finite()));
+    }
+
+    /// A segment of zero length contributes nothing but its own vertex: the first point is pushed
+    /// once as the start, and the coincident end once as that segment's end.
+    #[test]
+    fn post_points_of_a_zero_length_segment_gives_two_points() {
+        let p = post_points(&[v(2.0, 3.0), v(2.0, 3.0)], 1.0);
+        assert_eq!(p, vec![v(2.0, 3.0), v(2.0, 3.0)]);
+    }
+
+    /// A collinear path is offset sideways as one piece (its mitre is the shared normal), and
+    /// `inset` 0 returns the path itself.
+    #[test]
+    fn built_path_offsets_a_collinear_path_sideways() {
+        let p = [v(0.0, 0.0), v(5.0, 0.0), v(10.0, 0.0)];
+        let b = built_path(&p, 0.5);
+        assert_eq!(b, vec![v(0.0, 0.5), v(5.0, 0.5), v(10.0, 0.5)]);
+        assert_eq!(built_path(&p, 0.0), p.to_vec());
+        assert!(built_path(&p, -0.5).iter().all(|q| q.y.abs() + 0.5 < 1e-12));
+    }
 }

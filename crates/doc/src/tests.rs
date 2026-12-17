@@ -1770,3 +1770,73 @@ fn validate_reports_stale_next_stair_and_railing_id() {
     let errors = model.validate();
     assert!(!errors.is_empty(), "Validation should report duplicate stair ID");
 }
+
+/// A grille is written only when a window has one, carries all three keys once set, and takes the
+/// defaults for the keys a partial payload does not name.
+#[test]
+fn grille_writes_only_when_set_and_round_trips() {
+    let plain = serde_json::to_value(Opening::default()).unwrap();
+    assert!(plain.get("grille").is_none(), "a window without a grille writes none: {plain}");
+
+    let mut o = Opening::default();
+    o.grille = Some(Grille { across: 3, down: 2, top_only: true, ..Default::default() });
+    let v = serde_json::to_value(&o).unwrap();
+    assert_eq!(v["grille"], serde_json::json!({ "across": 3, "down": 2, "topOnly": true }));
+    let back: Opening = serde_json::from_value(v).unwrap();
+    assert_eq!(back.grille, o.grille);
+
+    let g: Grille = serde_json::from_value(serde_json::json!({ "across": 4 })).unwrap();
+    assert_eq!((g.across, g.down, g.top_only), (4, 1, false));
+    let empty: Grille = serde_json::from_value(serde_json::json!({})).unwrap();
+    assert_eq!((empty.across, empty.down, empty.top_only), (1, 1, false));
+}
+
+/// `OpeningSides` travels as a pair of booleans: every spelling round-trips, the two extremes are
+/// exactly the `name()` pair, and a payload naming no side is [`OpeningSides::NONE`].
+#[test]
+fn opening_sides_round_trip_as_a_pair_of_booleans() {
+    let left_only = OpeningSides { left: true, right: false };
+    for s in [OpeningSides::BOTH, OpeningSides::RIGHT, OpeningSides::NONE, left_only] {
+        let v = serde_json::to_value(s).unwrap();
+        let back: OpeningSides = serde_json::from_value(v).unwrap();
+        assert_eq!(back, s, "{}", s.name());
+    }
+    assert_eq!(serde_json::to_value(OpeningSides::BOTH).unwrap(), serde_json::json!({ "left": true, "right": true }));
+    assert_eq!(serde_json::to_value(OpeningSides::NONE).unwrap(), serde_json::json!({ "left": false, "right": false }));
+    assert_eq!(serde_json::to_value(left_only).unwrap(), serde_json::json!({ "left": true, "right": false }));
+    let back: OpeningSides = serde_json::from_value(serde_json::json!({})).unwrap();
+    assert_eq!(back, OpeningSides::NONE);
+    // An opening's own sides round-trip with it.
+    let mut o = Opening::new(ArchId(0), 1.0, 0.9, 1.2, OpeningKind::Window);
+    o.sill_sides = left_only;
+    o.casing_sides = OpeningSides::NONE;
+    let v = serde_json::to_value(&o).unwrap();
+    assert_eq!(v["sill_sides"], serde_json::json!({ "left": true, "right": false }));
+    let back: Opening = serde_json::from_value(v).unwrap();
+    assert_eq!((back.sill_sides, back.casing_sides), (left_only, OpeningSides::NONE));
+}
+
+/// The phase-17 room and railing fields write nothing at their defaults and carry their value once
+/// set: the setting enum spells lower case in the list, and a railing's own three keys stay out.
+#[test]
+fn phase17_room_and_railing_fields_write_their_defaults_only_when_set() {
+    let plain = serde_json::to_value(Room::default()).unwrap();
+    assert!(plain.get("deck_boards").is_none() && plain.get("deck_rails").is_none(), "{plain}");
+
+    let mut r = Room::default();
+    r.deck_rails = vec![RailSetting::Auto];
+    let v = serde_json::to_value(&r).unwrap();
+    assert_eq!(v["deck_rails"], serde_json::json!(["auto"]));
+    let back: Room = serde_json::from_value(v).unwrap();
+    assert_eq!(back.deck_rails, r.deck_rails);
+
+    let rail = serde_json::to_value(Railing::default()).unwrap();
+    assert!(rail.get("inset").is_none() && rail.get("host").is_none() && rail.get("auto").is_none(), "{rail}");
+    let d = Railing { inset: 0.1, host: RailingHost::Deck, auto: true, ..Railing::default() };
+    let v = serde_json::to_value(&d).unwrap();
+    assert_eq!(v["inset"], serde_json::json!(0.1));
+    assert_eq!(v["host"], serde_json::json!("deck"));
+    assert_eq!(v["auto"], serde_json::json!(true));
+    let back: Railing = serde_json::from_value(v).unwrap();
+    assert_eq!(back, d);
+}
