@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-17 09:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 10:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 8 of 32 segments merged · 1 of 15 acceptance checks**
 
@@ -41,19 +41,22 @@ Updated 2026-12-17 09:45 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 1 / 15 | 3.8 h so far · expected done Dec 17 20:06–Dec 18 13:29 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 1 / 15 | 4.0 h so far · expected done Dec 17 21:02–Dec 18 15:34 UTC |
 
 ## Phase 31 segments
 
-17 queued, 8 merged, 3 merging, 3 gate, 1 working, 1 replaced
+14 queued, 8 merged, 5 merging, 3 gate, 2 working, 1 replaced
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-c58ab5293` | merge upstream upstream/main up to c58ab5293 (2 commits) | merging | claude-sonnet-b |
 | `p31-marks` | Marks: D/W codes read back exactly | gate | claude-sonnet-c |
-| `p31-load-migration` | Old drawings get their types through the table, unknown names become labels | gate | claude-sonnet-b |
-| `p31-arch-rules-from-type` | Placement rules, double doors, hardware and detection read the type | working | claude-sonnet-d |
-| `p31-arch3d-rules-from-type` | 3D glass, leaves, fixed doors and hardware read the type; panes and leaf boxes | gate | claude-sonnet-a |
+| `p31-load-migration` | Old drawings get their types through the table, unknown names become labels | merging | claude-sonnet-b |
+| `p31-arch-rules-from-type` | Placement rules, double doors, hardware and detection read the type | gate | claude-sonnet-d |
+| `p31-arch3d-rules-from-type` | 3D glass, leaves, fixed doors and hardware read the type; panes and leaf boxes | merging | claude-sonnet-a |
+| `p31-elevation-from-type` | Elevation swing lines from the type | working | qwen4-ws1 |
+| `p31-plan-symbols-from-type` | Plan symbols from the type: dual swing, pairs, casements | gate | claude-sonnet-b |
+| `p31-ifc-operation` | IFC door operation and window partitioning from the type | working | claude-sonnet-a |
 | `p31-sink-base` | Placing a sink makes a sink base; cabinets report their codes | merging | claude-sonnet-b |
 | `p31-part-names-owner` | Incremental owner and sort rank of the new opening parts | merging | claude-sonnet-c |
 
@@ -83,15 +86,15 @@ Updated 2026-12-17 09:45 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | bonsai-ws5 | bonsai2-27b | held | 396 |
-| claude-sonnet-a | sonnet | gate | 292 |
-| claude-sonnet-b | sonnet | gate | 302 |
+| claude-sonnet-a | sonnet | agent | 293 |
+| claude-sonnet-b | sonnet | gate | 303 |
 | claude-sonnet-c | sonnet | gate | 200 |
-| claude-sonnet-d | sonnet | agent | 230 |
+| claude-sonnet-d | sonnet | gate | 230 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2034 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 318 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1658 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1087 |
+| qwen4-ws1 | qwen4 | agent | 321 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1659 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1088 |
