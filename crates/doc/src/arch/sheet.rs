@@ -4,7 +4,7 @@
 
 use super::{ArchId, ArchKind, ArchModel};
 use crate::RawTag;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// Most schedules in a drawing.
 pub const MAX_SCHEDULES: usize = 64;
@@ -105,6 +105,46 @@ impl ScheduleKind {
     }
 }
 
+/// How a schedule's rows are grouped.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScheduleGroup {
+    /// One row per schedule number (phase 21's grouping).
+    #[default]
+    None,
+    /// One row per type mark, whatever the number.
+    Type,
+}
+
+impl ScheduleGroup {
+    /// The JSON spelling.
+    pub fn key(self) -> &'static str {
+        match self {
+            ScheduleGroup::None => "none",
+            ScheduleGroup::Type => "type",
+        }
+    }
+
+    /// Parse a JSON spelling.
+    pub fn from_key(s: &str) -> Option<ScheduleGroup> {
+        match s {
+            "none" => Some(ScheduleGroup::None),
+            "type" => Some(ScheduleGroup::Type),
+            _ => None,
+        }
+    }
+}
+
+/// An unrecognised spelling reads as [`ScheduleGroup::None`] rather than failing.
+impl<'de> Deserialize<'de> for ScheduleGroup {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(Self::from_key(&String::deserialize(deserializer)?).unwrap_or_default())
+    }
+}
+
 /// A schedule: a table of doors, windows, cabinets or rooms.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -120,6 +160,9 @@ pub struct Schedule {
     /// Restrict to one level.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<u32>,
+    /// How the rows are grouped.
+    #[serde(default, skip_serializing_if = "is_none_group")]
+    pub group: ScheduleGroup,
     /// Insertion point of the TABLE in model space.
     pub at: [f64; 2],
 }
@@ -346,6 +389,15 @@ fn is_zero_pt(p: &[f64; 2]) -> bool {
 
 fn is_false(b: &bool) -> bool {
     !*b
+}
+
+fn is_none<T>(o: &Option<T>) -> bool {
+    o.is_none()
+}
+
+/// Whether a schedule's group is phase 21's grouping, so the field is skipped.
+fn is_none_group(group: &ScheduleGroup) -> bool {
+    *group == ScheduleGroup::None
 }
 
 /// A note on an elevation, section or interior view.
@@ -780,5 +832,21 @@ mod tests {
             assert_eq!(Corner::from_key(c.key()), Some(c));
         }
         assert_eq!(Corner::from_key("invalid"), None);
+    }
+
+    #[test]
+    fn schedule_group_round_trips_and_is_skipped_when_none() {
+        let plain = serde_json::to_value(Schedule::default()).unwrap();
+        assert!(plain.get("group").is_none(), "group must be skipped when it is none");
+        assert_eq!(serde_json::from_str::<Schedule>("{}").unwrap().group, ScheduleGroup::None);
+        assert_eq!(serde_json::from_str::<Schedule>("{\"group\":\"type\"}").unwrap().group, ScheduleGroup::Type);
+        assert_eq!(serde_json::from_str::<Schedule>("{\"group\":\"bogus\"}").unwrap().group, ScheduleGroup::None);
+        let s = Schedule { group: ScheduleGroup::Type, ..Default::default() };
+        let j = serde_json::to_value(&s).unwrap();
+        assert_eq!(j["group"], "type");
+        let back: Schedule = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        assert_eq!(ScheduleGroup::Type.key(), "type");
+        assert_eq!(ScheduleGroup::from_key("none"), Some(ScheduleGroup::None));
     }
 }
