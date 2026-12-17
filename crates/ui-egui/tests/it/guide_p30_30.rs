@@ -98,7 +98,7 @@ fn guide_p30_30_proves_each_picture_before_it_shoots() {
         shots += 1;
         let caption = s.get("shot").and_then(Value::as_str).unwrap_or("");
         assert!(caption.len() >= 4, "a shot names its picture: {s}");
-        let before = steps.get(i.checked_sub(1).flatten()).cloned().unwrap_or(Value::Null);
+        let before = i.checked_sub(1).and_then(|j| steps.get(j)).cloned().unwrap_or(Value::Null);
         assert!(before.get("see").is_some(), "the shot {caption} is taken straight after a see step, got {before}");
     }
     for s in steps.iter().filter(|s| s.get("see").is_some()) {
@@ -242,8 +242,10 @@ fn guide_p30_30_choices_come_before_the_clicks_they_configure() {
     let done = steps.iter().position(|s| s.get("keyword").and_then(Value::as_str) == Some("Done"));
     assert!(combo.is_some() && done.is_some(), "the combination plate is started and closed");
     assert!(combo < done, "Done ends the port list");
-    let between: Vec<&String> = keywords(&section).iter().filter(|k| *k != "Data" && *k != "Coax").filter(|k| k.as_str() != "Done").collect();
-    assert!(between.len() + 3 == keywords(&section).len(), "every keyword is accounted for: {between:?}");
+    const CHOICES: [&str; 10] = ["Style", "Decorator", "Gangs", "2", "Data", "Combo", "Coax", "Done", "metal", "Electrical"];
+    let all = keywords(&section);
+    let accounted = all.iter().filter(|k| CHOICES.contains(&k.as_str())).count();
+    assert_eq!(accounted, all.len(), "every keyword is one of the choices the section teaches: {all:?}");
 }
 
 /// Every shot has its own picture name and its own caption, so no two pictures in the section are
@@ -268,6 +270,92 @@ fn guide_p30_30_shots_are_distinctly_named_and_captioned() {
         captions.push(caption.to_string());
     }
     assert!(names.len() >= 4, "at least 4 shots, got {names:?}");
+}
+
+/// The devices the section places are read from the reply by index, with no gap: a decorator duplex
+/// at 0, a two-gang switch at 1, a low-voltage kind at 2 and the combination plate at 3, and each
+/// named kind is proved in that order.
+#[test]
+fn guide_p30_30_devices_are_reported_by_index_without_gaps() {
+    const PREFIX: &str = "/reply/electrical/";
+    let section = section();
+    let mut indices: Vec<u64> = Vec::new();
+    let mut kinds: Vec<String> = Vec::new();
+    for e in steps(&section).iter().filter_map(|s| s.get("expect")) {
+        let at = e.get("at").and_then(Value::as_str).unwrap_or("");
+        let Some(rest) = at.strip_prefix(PREFIX) else { continue };
+        let mut parts = rest.split('/');
+        if let Some(index) = parts.next().and_then(|s| s.parse::<u64>().ok()) {
+            indices.push(index);
+        }
+        if parts.next() == Some("kind") {
+            if let Some(kind) = e.get("equals").and_then(Value::as_str) {
+                kinds.push(kind.to_string());
+            }
+        }
+    }
+    indices.sort_unstable();
+    indices.dedup();
+    assert!(!indices.is_empty(), "the section reads its devices out of the reply");
+    assert_eq!(indices, vec![0, 1, 2, 3], "the four devices are reported at indices 0 to 3: {indices:?}");
+    assert_eq!(kinds, vec!["duplex", "data", "combo"], "the three named kinds are proved in order: {kinds:?}");
+}
+
+/// Every plan click is a finite point on the drawing: inside the 8 m square house at (8,5)–(16,13)
+/// plus the room the schedule is placed in, and at least four of the clicks land on an inner wall
+/// face (x = 8.1, x = 15.9, y = 5.1 or y = 12.9) so a plate is placed against a wall and not in
+/// empty space.
+#[test]
+fn guide_p30_30_plan_clicks_stay_on_the_house_and_on_its_inner_faces() {
+    let section = section();
+    let steps = steps(&section);
+    const TOL: f64 = 0.05;
+    const LO: (f64, f64) = (7.9, 4.9);
+    const HI: (f64, f64) = (17.9, 13.1);
+    let on_face = |x: f64, y: f64| {
+        let near = |a: f64, b: f64| (a - b).abs() < TOL;
+        near(x, 8.1) || near(x, 15.9) || near(y, 5.1) || near(y, 12.9)
+    };
+    let mut points = 0;
+    let mut faces = 0;
+    for s in steps.iter().filter(|s| s.get("plan").is_some()) {
+        let p = s.get("plan").and_then(Value::as_array).unwrap_or_else(|| panic!("a plan step holds a point: {s}"));
+        assert_eq!(p.len(), 2, "a plan click is one point: {s}");
+        let x = p[0].as_f64().unwrap_or_else(|| panic!("a plan click's x is a number: {s}"));
+        let y = p[1].as_f64().unwrap_or_else(|| panic!("a plan click's y is a number: {s}"));
+        assert!(x.is_finite() && y.is_finite(), "a plan click is finite: {s}");
+        assert!(x >= LO.0 && x <= HI.0 && y >= LO.1 && y <= HI.1, "a plan click is on the drawing: {s}");
+        if on_face(x, y) {
+            faces += 1;
+        }
+        points += 1;
+    }
+    assert!(points >= 6, "the section clicks its devices, its cameras and its schedule: {points}");
+    assert!(faces >= 4, "at least four clicks land on an inner wall face: {faces}");
+}
+
+/// The section paints and schedules what it placed, in that order: the combination plate exists
+/// before it is painted with **metal**, the surface report proves the paint, and the electrical
+/// schedule is taken last. No header holds a placeholder.
+#[test]
+fn guide_p30_30_paints_and_schedules_what_it_placed() {
+    let section = section();
+    let steps = steps(&section);
+    let position = |kw: &str| steps.iter().position(|s| s.get("keyword").and_then(Value::as_str) == Some(kw)).unwrap_or(usize::MAX);
+    let combo = position("Combo");
+    let metal = position("metal");
+    let electrical = position("Electrical");
+    assert!(combo != usize::MAX, "the section places a combination plate");
+    assert!(metal != usize::MAX, "the section paints a plate with metal");
+    assert!(electrical != usize::MAX, "the section schedules the devices");
+    assert!(combo < metal, "the plate is painted after it is placed: {combo} < {metal}");
+    assert!(metal < electrical, "the schedule reads the painted plate: {metal} < {electrical}");
+    let surfaces = steps.iter().filter_map(|s| s.get("expect")).filter(|e| e.get("at").and_then(Value::as_str) == Some("/reply/surfaces")).count();
+    assert!(surfaces >= 1, "the paint is proved by the surface report");
+    for key in ["title", "summary", "reference", "start", "notes"] {
+        let text = section.get(key).and_then(Value::as_str).unwrap_or("");
+        assert!(!text.contains("TODO") && !text.contains("FIXME") && !text.contains("..."), "the {key} holds no placeholder: {text}");
+    }
 }
 
 /// The section declares what it is about and how it is measured: a title, a summary naming the
