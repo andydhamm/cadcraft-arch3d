@@ -21,16 +21,13 @@ pub fn preview(_lib: &mut Library, item: &ItemRecord) -> Result<Option<Preview>,
         // Short enough that the thin housing still has some width in the icon.
         fixture.path = vec![Vec2::new(-0.06, 0.0), Vec2::new(0.06, 0.0)];
     }
-    let z = if fixture.shape == FixtureShape::FloorLamp { 1.5 } else { 0.0 };
-    let meshes = fixture_housing(&fixture, Some(Vec3::new(0.0, 0.0, z)));
-    if meshes.is_empty() {
-        return Ok(None);
-    }
-    // The colours come from the scene's material table.
     let mut model = ArchModel::default();
     model.lights.push(fixture);
-    let table = scene_preview(&model, &|_| false);
-    Ok(Some(Preview { meshes, materials: table.materials, textures: table.textures }))
+    let table = scene_preview(&model, &|_| true);
+    if table.meshes.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Preview { meshes: table.meshes, materials: table.materials, textures: table.textures }))
 }
 
 #[cfg(test)]
