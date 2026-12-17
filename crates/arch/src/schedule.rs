@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadcraft_doc::arch::room_label;
 use cadcraft_doc::arch::{
     ArchId, ArchKind, ArchModel, Cabinet, CabinetKind, DoorHandle, DoorHardware, ElectricalDevice, Finish, Fixture, Fronts, Level, MaterialRef,
-    Opening, OpeningKind, Paint, Room, Schedule, ScheduleKind, Side, Surface, Swing, Wall,
+    Opening, OpeningKind, Paint, Room, Schedule, ScheduleGroup, ScheduleKind, Side, Surface, Swing, Wall,
 };
 
 /// One row of a schedule TABLE.
@@ -80,7 +80,8 @@ fn opening_identity(item: &Opening) -> Option<String> {
         OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening => {
             let w = mm(item.width)?;
             let h = mm(item.height)?;
-            let mut key = format!("{}|{}|{}|{}", door_kind_name(item.kind), item.style.trim().to_ascii_lowercase(), w, h);
+            // The mark is part of the identity, so items typed differently never share a number.
+            let mut key = format!("{}|{}|{}|{}|{}", door_kind_name(item.kind), item.style.trim().to_ascii_lowercase(), w, h, door_mark(item));
             if item.hardware.is_some() {
                 key.push_str("|hw:");
                 key.push_str(&hardware_text(item.hardware.as_ref()));
@@ -91,7 +92,7 @@ fn opening_identity(item: &Opening) -> Option<String> {
             let w = mm(item.width)?;
             let h = mm(item.height)?;
             let s = mm(item.sill)?;
-            Some(format!("{}|{}|{}|{}", item.style.trim().to_ascii_lowercase(), w, h, s))
+            Some(format!("{}|{}|{}|{}|{}", item.style.trim().to_ascii_lowercase(), w, h, s, window_mark(item)))
         }
         _ => None,
     }
@@ -112,6 +113,35 @@ fn hardware_text(hardware: Option<&DoorHardware>) -> String {
     parts.push(format!("{} hinges", h.hinges));
     parts.push(h.finish.replace('-', " "));
     parts.join(", ")
+}
+
+/// A dimension in whole millimetres, for a type mark.
+fn mark_mm(value: f64) -> String {
+    if value.is_finite() && value >= 0.0 { format!("{}", (value * 1000.0).round() as i64) } else { "0".to_string() }
+}
+
+/// A door's type mark: its kind, style and size, e.g. `door-hinged-900x2100`.
+fn door_mark(o: &Opening) -> String {
+    format!("door-{}-{}x{}", o.style.trim(), mark_mm(o.width), mark_mm(o.height))
+}
+
+/// A window's type mark: its style and size with its sill, e.g. `window-sliding-1200x1200-900`.
+fn window_mark(o: &Opening) -> String {
+    format!("window-{}-{}x{}-{}", o.style.trim(), mark_mm(o.width), mark_mm(o.height), mark_mm(o.sill))
+}
+
+/// A cabinet's type mark: its kind, size, fronts and front counts.
+fn cabinet_mark(c: &Cabinet) -> String {
+    format!(
+        "cabinet-{}-{}x{}x{}-{}-{}d-{}dr",
+        cabinet_kind_name(c.kind),
+        mark_mm(c.width),
+        mark_mm(c.depth),
+        mark_mm(c.height),
+        fronts_name(c.fronts),
+        c.doors,
+        c.drawers
+    )
 }
 
 /// Height rounded to 1e-6 m for grouping; any finite value (devices may sit below the floor).
@@ -165,7 +195,17 @@ fn cabinet_identity(item: &Cabinet) -> Option<String> {
     let width = mm(item.width)?;
     let depth = mm(item.depth)?;
     let height = mm(item.height)?;
-    Some(format!("{}|{}|{}|{}|{}|{}|{}", cabinet_kind_name(item.kind), width, depth, height, fronts_name(item.fronts), item.doors, item.drawers,))
+    Some(format!(
+        "{}|{}|{}|{}|{}|{}|{}|{}",
+        cabinet_kind_name(item.kind),
+        width,
+        depth,
+        height,
+        fronts_name(item.fronts),
+        item.doors,
+        item.drawers,
+        cabinet_mark(item)
+    ))
 }
 
 fn number_key(n: &str) -> u64 {
@@ -211,6 +251,11 @@ pub fn numbers(model: &ArchModel) -> BTreeMap<(ArchKind, ArchId), String> {
 
 /// The rows of schedule `s`.
 pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
+    if s.group == ScheduleGroup::Type {
+        let mut rows = type_rows(model, s);
+        rows.truncate(cadcraft_doc::arch::MAX_SCHEDULE_ROWS);
+        return rows;
+    }
     let numbers = numbers(model);
     let mut rows = Vec::new();
     match s.kind {
@@ -249,6 +294,7 @@ pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
                         "kind" => cells.push(first.as_ref().map_or(String::new(), |o| door_kind_name(o.kind).to_string())),
                         "swing" => cells.push(first.as_ref().map_or(String::new(), |o| swing_name(o.swing).to_string())),
                         "hardware" => cells.push(hardware_text(first.as_ref().and_then(|o| o.hardware.as_ref()))),
+                        "type" => cells.push(first.as_ref().map_or(String::new(), |o| door_mark(o))),
                         "level" => {
                             cells.push(first.as_ref().and_then(|o| model.wall(o.host)).map_or_else(String::new, |w| level_name(model, w.base_level)))
                         }
@@ -290,6 +336,7 @@ pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
                         "width" => cells.push(first.as_ref().map_or(String::new(), |o| format!("{:.3}", o.width))),
                         "height" => cells.push(first.as_ref().map_or(String::new(), |o| format!("{:.3}", o.height))),
                         "sill" => cells.push(first.as_ref().map_or(String::new(), |o| format!("{:.3}", o.sill))),
+                        "type" => cells.push(first.as_ref().map_or(String::new(), |o| window_mark(o))),
                         "style" => cells.push(first.as_ref().map_or(String::new(), |o| o.style.clone())),
                         "level" => {
                             cells.push(first.as_ref().and_then(|o| model.wall(o.host)).map_or_else(String::new, |w| level_name(model, w.base_level)))
@@ -329,6 +376,7 @@ pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
                         "fronts" => cells.push(first.as_ref().map_or(String::new(), |c| fronts_name(c.fronts).to_string())),
                         "doors" => cells.push(first.as_ref().map_or(String::new(), |c| c.doors.to_string())),
                         "drawers" => cells.push(first.as_ref().map_or(String::new(), |c| c.drawers.to_string())),
+                        "type" => cells.push(first.as_ref().map_or(String::new(), |c| cabinet_mark(c))),
                         "level" => cells.push(first.as_ref().map_or_else(String::new, |c| level_name(model, c.level))),
                         _ => cells.push(String::new()),
                     }
@@ -425,12 +473,167 @@ pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
     rows
 }
 
+/// One item a schedule lists: its model id, its plan label and its cells per column key.
+struct Listed {
+    id: ArchId,
+    label: String,
+    mark: String,
+    cells: Vec<(String, String)>,
+}
+
+/// The cells of one opening per column key, shared by the door and window lists.
+fn opening_cells(model: &ArchModel, o: &Opening, columns: &[String]) -> Vec<(String, String)> {
+    columns
+        .iter()
+        .filter_map(|col| {
+            let cell = match col.as_str() {
+                "width" => format!("{:.3}", o.width),
+                "height" => format!("{:.3}", o.height),
+                "sill" => format!("{:.3}", o.sill),
+                "style" => o.style.clone(),
+                "kind" => door_kind_name(o.kind).to_string(),
+                "swing" => swing_name(o.swing).to_string(),
+                "hardware" => hardware_text(o.hardware.as_ref()),
+                "type" => {
+                    if o.kind == OpeningKind::Window {
+                        window_mark(o)
+                    } else {
+                        door_mark(o)
+                    }
+                }
+                "level" => model.wall(o.host).map_or_else(String::new, |w| level_name(model, w.base_level)),
+                _ => return None,
+            };
+            Some((col.clone(), cell))
+        })
+        .collect()
+}
+
+/// The cells of one cabinet per column key.
+fn cabinet_cells(model: &ArchModel, c: &Cabinet, columns: &[String]) -> Vec<(String, String)> {
+    columns
+        .iter()
+        .filter_map(|col| {
+            let cell = match col.as_str() {
+                "kind" => cabinet_kind_name(c.kind).to_string(),
+                "width" => format!("{:.3}", c.width),
+                "depth" => format!("{:.3}", c.depth),
+                "height" => format!("{:.3}", c.height),
+                "fronts" => fronts_name(c.fronts).to_string(),
+                "doors" => c.doors.to_string(),
+                "drawers" => c.drawers.to_string(),
+                "type" => cabinet_mark(c),
+                "level" => level_name(model, c.level),
+                _ => return None,
+            };
+            Some((col.clone(), cell))
+        })
+        .collect()
+}
+
+fn door_list(model: &ArchModel, s: &Schedule) -> Vec<Listed> {
+    let mut out = Vec::new();
+    for o in &model.openings {
+        if !matches!(o.kind, OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening) {
+            continue;
+        }
+        let Some(wall) = model.wall(o.host) else { continue };
+        if s.level.is_some_and(|level| wall.base_level != level) {
+            continue;
+        }
+        out.push(Listed { id: o.id, label: format!("o{}", o.id.0), mark: door_mark(o), cells: opening_cells(model, o, &s.columns) });
+    }
+    out
+}
+
+fn window_list(model: &ArchModel, s: &Schedule) -> Vec<Listed> {
+    let mut out = Vec::new();
+    for o in &model.openings {
+        if o.kind != OpeningKind::Window {
+            continue;
+        }
+        let Some(wall) = model.wall(o.host) else { continue };
+        if s.level.is_some_and(|level| wall.base_level != level) {
+            continue;
+        }
+        out.push(Listed { id: o.id, label: format!("o{}", o.id.0), mark: window_mark(o), cells: opening_cells(model, o, &s.columns) });
+    }
+    out
+}
+
+fn cabinet_list(model: &ArchModel, s: &Schedule) -> Vec<Listed> {
+    let mut out = Vec::new();
+    for c in &model.cabinets {
+        if s.level.is_some_and(|level| c.level != level) {
+            continue;
+        }
+        out.push(Listed { id: c.id, label: format!("cb{}", c.id.0), mark: cabinet_mark(c), cells: cabinet_cells(model, c, &s.columns) });
+    }
+    out
+}
+
+/// The value every member shares for column `key`: `""` when none has it, `varies` when the
+/// members differ.
+fn shared_cell(items: &[Listed], key: &str) -> String {
+    let values: Vec<&str> = items.iter().filter_map(|item| item.cells.iter().find(|(k, _)| k.as_str() == key).map(|(_, v)| v.as_str())).collect();
+    let Some(first) = values.first() else { return String::new() };
+    if values.iter().all(|v| v == first) {
+        return (*first).to_string();
+    }
+    "varies".to_string()
+}
+
+/// One row per type mark, in the order of each mark's lowest id, `number` reading the mark and
+/// cells the members disagree on reading `varies`.
+fn rows_from_items(items: Vec<Listed>, columns: &[String]) -> Vec<ScheduleRow> {
+    let mut by_mark: BTreeMap<String, Vec<Listed>> = BTreeMap::new();
+    for item in items {
+        by_mark.entry(item.mark.clone()).or_default().push(item);
+    }
+    let mut groups: Vec<(ArchId, String, Vec<Listed>)> = by_mark
+        .into_iter()
+        .map(|(mark, mut items)| {
+            items.sort_by_key(|item| item.id);
+            let lowest = items.first().map_or(ArchId(0), |item| item.id);
+            (lowest, mark, items)
+        })
+        .collect();
+    groups.sort_by_key(|(lowest, _, _)| *lowest);
+    groups
+        .into_iter()
+        .map(|(_, mark, items)| {
+            let mut cells = Vec::with_capacity(columns.len());
+            for col in columns {
+                let cell = match col.as_str() {
+                    "number" => mark.clone(),
+                    "count" => items.len().to_string(),
+                    other => shared_cell(&items, other),
+                };
+                cells.push(cell);
+            }
+            ScheduleRow { number: mark.clone(), count: items.len(), members: items.iter().map(|item| item.label.clone()).collect(), cells }
+        })
+        .collect()
+}
+
+/// The rows of a schedule grouped by type mark.
+fn type_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
+    let items: Vec<Listed> = match s.kind {
+        ScheduleKind::Door => door_list(model, s),
+        ScheduleKind::Window => window_list(model, s),
+        ScheduleKind::Cabinet => cabinet_list(model, s),
+        // Rooms, devices and fixtures have no type mark to group by.
+        ScheduleKind::Room | ScheduleKind::Electrical | ScheduleKind::Fixture => return Vec::new(),
+    };
+    rows_from_items(items, &s.columns)
+}
+
 /// The full column list for a schedule kind.
 pub fn columns(kind: ScheduleKind) -> &'static [&'static str] {
     match kind {
-        ScheduleKind::Door => &["number", "count", "width", "height", "style", "kind", "swing", "level", "hardware"],
-        ScheduleKind::Window => &["number", "count", "width", "height", "sill", "style", "level"],
-        ScheduleKind::Cabinet => &["number", "count", "kind", "width", "depth", "height", "fronts", "doors", "drawers", "level"],
+        ScheduleKind::Door => &["number", "count", "width", "height", "style", "kind", "swing", "level", "hardware", "type"],
+        ScheduleKind::Window => &["number", "count", "width", "height", "sill", "style", "level", "type"],
+        ScheduleKind::Cabinet => &["number", "count", "kind", "width", "depth", "height", "fronts", "doors", "drawers", "level", "type"],
         ScheduleKind::Room => &["name", "number", "level", "floor", "walls", "ceiling", "area", "ceilingHeight"],
         ScheduleKind::Electrical => &["number", "count", "kind", "style", "gangs", "ports", "height", "level"],
         ScheduleKind::Fixture => &["number", "count", "kind", "width", "depth", "height", "level"],
@@ -485,6 +688,7 @@ pub fn column_title(key: &str) -> &'static str {
         "area" => "Area",
         "ceilingHeight" => "Ceiling Height",
         "hardware" => "Hardware",
+        "type" => "Type",
         "gangs" => "Gangs",
         "ports" => "Ports",
         _ => "",
@@ -535,13 +739,138 @@ mod tests {
     use super::*;
     use cadcraft_doc::arch::ScheduleKind;
 
+    /// A model with one ground level, one wall and one door of the given size and style.
+    fn model_with_one_door(width: f64, height: f64, style: &str) -> ArchModel {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        opening_with_id(&mut model, 0, 1, width, height, 0.0, OpeningKind::Door, style);
+        model
+    }
+
+    #[test]
+    fn type_column_shows_the_mark() {
+        let mut model = model_with_one_door(0.9, 2.1, "hinged");
+        opening_with_id(&mut model, 1, 1, 1.2, 1.2, 0.9, OpeningKind::Window, "sliding");
+        cabinet_with_id(&mut model, 2, 0, CabinetKind::Base, 0.6, 0.6, 0.8, Fronts::Doors, 2, 0);
+
+        let doors = Schedule { kind: ScheduleKind::Door, columns: vec!["number".into(), "type".into()], ..Schedule::default() };
+        let got = rows(&model, &doors);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].cells[1], door_mark(&model.openings[0]));
+
+        let windows = Schedule { kind: ScheduleKind::Window, columns: vec!["number".into(), "type".into()], ..Schedule::default() };
+        let got = rows(&model, &windows);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].cells[1], window_mark(&model.openings[1]));
+
+        let cabinets = Schedule { kind: ScheduleKind::Cabinet, columns: vec!["number".into(), "type".into()], ..Schedule::default() };
+        let got = rows(&model, &cabinets);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].cells[1], cabinet_mark(&model.cabinets[0]));
+    }
+
+    #[test]
+    fn grouping_by_type_counts_four_identical_doors_as_one_row() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        for id in 0..4 {
+            opening_with_id(&mut model, id, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        }
+        let schedule = Schedule {
+            kind: ScheduleKind::Door,
+            columns: vec!["number".into(), "count".into(), "type".into()],
+            group: ScheduleGroup::Type,
+            ..Schedule::default()
+        };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].count, 4);
+        assert_eq!(got[0].members, vec!["o0".to_string(), "o1".to_string(), "o2".to_string(), "o3".to_string()]);
+        assert_eq!(got[0].cells[1], "4");
+        // A differently typed door opens its own row.
+        opening_with_id(&mut model, 4, 1, 1.2, 2.1, 0.0, OpeningKind::Door, "sliding");
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].count, 4);
+        assert_eq!(got[1].count, 1);
+    }
+
+    #[test]
+    fn grouped_rows_mark_differing_cells_varies() {
+        let mut model = model_with_one_door(0.9, 2.1, "hinged");
+        opening_with_id(&mut model, 1, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        model.openings[1].swing = Swing::Out;
+        let schedule = Schedule {
+            kind: ScheduleKind::Door,
+            columns: vec!["number".into(), "count".into(), "swing".into(), "height".into()],
+            group: ScheduleGroup::Type,
+            ..Schedule::default()
+        };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 1, "the same mark is one row");
+        assert_eq!(got[0].count, 2);
+        // The swing differs between the members; the height does not.
+        assert_eq!(got[0].cells[2], "varies");
+        assert_eq!(got[0].cells[3], "2.100");
+    }
+
+    #[test]
+    fn default_columns_are_unchanged() {
+        // Phase 21 pins the defaults: `type` is an option, never a default.
+        assert_eq!(default_columns(ScheduleKind::Door), &["number", "count", "width", "height", "style"]);
+        assert_eq!(default_columns(ScheduleKind::Window), &["number", "count", "width", "height", "sill", "style"]);
+        assert_eq!(default_columns(ScheduleKind::Cabinet), &["number", "count", "kind", "width", "depth", "height", "fronts"]);
+        for kind in [ScheduleKind::Door, ScheduleKind::Window, ScheduleKind::Cabinet] {
+            assert!(!default_columns(kind).contains(&"type"), "{kind:?} defaults gained a type column");
+            assert!(columns(kind).contains(&"type"), "{kind:?} lost its type column");
+        }
+        let mut model = model_with_one_door(0.9, 2.1, "hinged");
+        model.openings[0].hardware = Some(DoorHardware::default());
+        let cols = default_columns_for(&model, ScheduleKind::Door);
+        assert!(!cols.contains(&"type".to_string()));
+        assert_eq!(column_title("type"), "Type");
+        assert!(validate_columns(ScheduleKind::Door, &["type".to_string()]).is_ok());
+        assert!(validate_columns(ScheduleKind::Room, &["type".to_string()]).is_err());
+    }
+
+    #[test]
+    fn trade_codes_sort_as_text() {
+        // A trade code is not a schedule number: it must never be read as one.
+        assert_eq!(number_key("D01"), 1);
+        assert_eq!(number_key("W02"), 2);
+        assert_eq!(number_key("SB36"), u64::MAX);
+        assert_eq!(number_key("T2484"), u64::MAX);
+
+        // Grouped rows order by each mark's lowest member id, never by a parsed code.
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        opening_with_id(&mut model, 0, 1, 1.2, 1.2, 0.9, OpeningKind::Window, "SB36");
+        opening_with_id(&mut model, 1, 1, 0.6, 0.6, 0.9, OpeningKind::Window, "T2484");
+        let schedule = Schedule {
+            kind: ScheduleKind::Window,
+            columns: vec!["number".into(), "count".into()],
+            group: ScheduleGroup::Type,
+            ..Schedule::default()
+        };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].members, vec!["o0".to_string()]);
+        assert_eq!(got[1].members, vec!["o1".to_string()]);
+    }
+
     #[test]
     fn schedule_columns_and_titles() {
-        assert_eq!(columns(ScheduleKind::Door), &["number", "count", "width", "height", "style", "kind", "swing", "level", "hardware"]);
+        assert_eq!(columns(ScheduleKind::Door), &["number", "count", "width", "height", "style", "kind", "swing", "level", "hardware", "type"]);
         assert_eq!(default_columns(ScheduleKind::Door), &["number", "count", "width", "height", "style"]);
-        assert_eq!(columns(ScheduleKind::Window), &["number", "count", "width", "height", "sill", "style", "level"]);
+        assert_eq!(columns(ScheduleKind::Window), &["number", "count", "width", "height", "sill", "style", "level", "type"]);
         assert_eq!(default_columns(ScheduleKind::Window), &["number", "count", "width", "height", "sill", "style"]);
-        assert_eq!(columns(ScheduleKind::Cabinet), &["number", "count", "kind", "width", "depth", "height", "fronts", "doors", "drawers", "level",]);
+        assert_eq!(
+            columns(ScheduleKind::Cabinet),
+            &["number", "count", "kind", "width", "depth", "height", "fronts", "doors", "drawers", "level", "type"]
+        );
         assert_eq!(default_columns(ScheduleKind::Cabinet), &["number", "count", "kind", "width", "depth", "height", "fronts"]);
         assert_eq!(columns(ScheduleKind::Room), &["name", "number", "level", "floor", "walls", "ceiling", "area", "ceilingHeight"]);
         assert_eq!(default_columns(ScheduleKind::Room), &["name", "floor", "walls", "ceiling", "area"]);
