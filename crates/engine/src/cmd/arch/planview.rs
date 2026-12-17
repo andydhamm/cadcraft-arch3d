@@ -1193,7 +1193,8 @@ mod tests {
         let mut s = session_with_house();
         s.execute("planview", &json!({ "name": "Fresh" })).unwrap();
         let l = s.doc().unwrap().arch.plan_view("Fresh").unwrap().labels;
-        assert!(!l.name && !l.area && !l.dimensions && !l.ceiling && !l.numbers && !l.marks, "{l:?}");
+        assert!(l.name, "a new view starts from the default label show");
+        assert!(!l.area && !l.dimensions && !l.ceiling && !l.numbers && !l.marks, "{l:?}");
     }
 
     /// `from` is still the way to copy a template, `Working` included.

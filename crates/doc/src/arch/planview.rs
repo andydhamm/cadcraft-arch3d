@@ -884,7 +884,8 @@ mod tests {
     fn room_label_show_reads_a_partial_object_with_defaults() {
         let show: RoomLabelShow = serde_json::from_value(json!({ "marks": true })).unwrap();
         assert!(show.marks, "the named flag is read");
-        assert!(!show.name && !show.area && !show.dimensions && !show.ceiling && !show.numbers);
+        assert!(show.name, "fields not named in the object keep the phase-20 default");
+        assert!(!show.area && !show.dimensions && !show.ceiling && !show.numbers);
         let empty: RoomLabelShow = serde_json::from_value(json!({})).unwrap();
         assert_eq!(empty, RoomLabelShow::default());
     }
@@ -907,7 +908,8 @@ mod tests {
         let back: super::super::ArchModel = serde_json::from_str(&serde_json::to_string(&model).unwrap()).unwrap();
         let view = back.plan_view("Marks").unwrap();
         assert!(view.labels.marks);
-        assert!(!view.labels.numbers && !view.labels.name && !view.labels.area);
+        assert!(view.labels.name, "the phase-20 name default is kept");
+        assert!(!view.labels.numbers && !view.labels.area);
     }
 
     #[test]
@@ -917,5 +919,21 @@ mod tests {
 
         v.labels.marks = false;
         assert!(validate_plan_view(&v, 1).is_ok());
+    }
+
+    #[test]
+    fn room_label_show_partial_object_keeps_phase20_defaults_except_named_flags() {
+        let show: RoomLabelShow = serde_json::from_value(json!({ "area": true })).unwrap();
+        assert!(show.area);
+        assert!(show.name && !show.dimensions && !show.ceiling && !show.numbers && !show.marks);
+    }
+
+    #[test]
+    fn room_label_show_with_name_false_and_marks_true_round_trips() {
+        let show = RoomLabelShow { name: false, marks: true, ..Default::default() };
+        let json = serde_json::to_value(show).unwrap();
+        assert_eq!(json["name"], json!(false));
+        assert_eq!(json["marks"], json!(true));
+        assert_eq!(serde_json::from_value::<RoomLabelShow>(json).unwrap(), show);
     }
 }

@@ -13,6 +13,14 @@ use cadcraft_geom::Vec2;
 
 use super::{PlanAnnotation, PlanLabel, PlanLabelKind};
 
+/// The largest coordinate a generated plan tag may sit at. Anything larger is treated as
+/// hostile geometry and is not drawn.
+const MAX_PLAN_TAG_DISTANCE: f64 = 1e9;
+
+fn finite_tag_point(p: Vec2) -> bool {
+    p.is_finite() && p.x.abs() <= MAX_PLAN_TAG_DISTANCE && p.y.abs() <= MAX_PLAN_TAG_DISTANCE
+}
+
 /// Door type mark (e.g. "D01").
 fn door_mark(_o: &Opening) -> String {
     "D01".to_string()
@@ -82,7 +90,7 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
         if show.numbers {
             if let Some(number) = numbers.get(&(ArchKind::Opening, opening.id)) {
                 let at = start + dir * opening.offset + right * (wall.thickness / 2.0 + 0.35);
-                if at.is_finite() {
+                if finite_tag_point(at) {
                     out.push_label(PlanLabel::new(layer, PlanLabelKind::ScheduleNumber, number.clone(), at, 0.2, handle));
                 }
             }
@@ -97,7 +105,7 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
             };
             let offset = if show.numbers { 0.35 + 0.25 } else { 0.35 };
             let at = start + dir * opening.offset + right * (wall.thickness / 2.0 + offset);
-            if at.is_finite() {
+            if finite_tag_point(at) {
                 out.push_label(PlanLabel::new(layer, PlanLabelKind::TypeMark, mark, at, 0.2, handle));
             }
         }
@@ -117,7 +125,7 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
         // Schedule number
         if show.numbers {
             if let Some(number) = numbers.get(&(ArchKind::Cabinet, cabinet.id)) {
-                if number_at.is_finite() {
+                if finite_tag_point(number_at) {
                     out.push_label(PlanLabel::new(LAYER_CASE_TAG, PlanLabelKind::ScheduleNumber, number.clone(), number_at, 0.2, handle));
                 }
             }
@@ -127,7 +135,7 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
         if show.marks {
             let mark = cabinet_mark(cabinet);
             let at = if show.numbers { number_at + Vec2::new(0.0, -0.25) } else { number_at };
-            if at.is_finite() {
+            if finite_tag_point(at) {
                 out.push_label(PlanLabel::new(LAYER_CASE_TAG, PlanLabelKind::TypeMark, mark, at, 0.2, handle));
             }
         }
@@ -493,7 +501,8 @@ mod tests {
         let cab_number = of(&both, LAYER_CASE_TAG, PlanLabelKind::ScheduleNumber);
         assert!((cab_mark.at.y - cab_number.at.y).abs() < 1e-9, "a cabinet's mark takes the number's spot when numbers are off");
         assert!((of(&both, LAYER_DOOR_TAG, PlanLabelKind::TypeMark).at.y - door_number.at.y + 0.25).abs() < 1e-9);
-        assert!((cab_mark.at.y - cab_number.at.y + 0.25).abs() < 1e-9, "a cabinet's mark is 0.25 m below the number when both are on");
+        let cab_mark_both = of(&both, LAYER_CASE_TAG, PlanLabelKind::TypeMark);
+        assert!((cab_mark_both.at.y - (cab_number.at.y - 0.25)).abs() < 1e-9, "a cabinet's mark is 0.25 m below the number when both are on");
     }
 
     /// Marks follow the level filter exactly as numbers do: only the shown level's objects are
@@ -606,5 +615,42 @@ mod tests {
         assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(0))), "no door mark from a wall of unknown thickness");
         assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(1))), "no window mark from a wall of unknown thickness");
         assert!(out.labels.iter().all(|l| l.at.is_finite()), "every drawn label lies at a finite point");
+    }
+
+    #[test]
+    fn huge_wall_coordinates_do_not_draw_distant_tags() {
+        let mut model = test_model();
+        model.walls[0].end = Vec2::new(MAX_PLAN_TAG_DISTANCE * 4.0, 0.0);
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut out);
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(0))), "a tag beyond the drawing distance is not drawn");
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(1))), "a tag beyond the drawing distance is not drawn");
+        assert!(out.labels.iter().all(|l| l.at.x.abs() <= MAX_PLAN_TAG_DISTANCE && l.at.y.abs() <= MAX_PLAN_TAG_DISTANCE));
+    }
+
+    #[test]
+    fn zero_length_wall_draws_no_number_or_mark_tags() {
+        let mut model = test_model();
+        model.walls[0].end = model.walls[0].start;
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut out);
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(0)) || l.handle == opening_handle(ArchId(1))));
+        assert!(out.labels.iter().all(|l| l.at.is_finite()), "every drawn label lies at a finite point");
+        let mark_count = out.labels.iter().filter(|l| l.kind == PlanLabelKind::TypeMark).count();
+        assert_eq!(mark_count, 2, "only the level-1 door and the cabinet remain tagged");
+    }
+
+    #[test]
+    fn cabinet_mark_stays_drawing_down_when_both_tags_are_on() {
+        let mut model = test_model();
+        model.cabinets[0].rotation = std::f64::consts::FRAC_PI_2;
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut out);
+
+        let number =
+            out.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && matches!(l.kind, PlanLabelKind::ScheduleNumber)).expect("cabinet number");
+        let mark = out.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && matches!(l.kind, PlanLabelKind::TypeMark)).expect("cabinet mark");
+        assert!((mark.at.x - number.at.x).abs() < 1e-9, "cabinet mark stays in the same column: {}", mark.at.x);
+        assert!((mark.at.y - (number.at.y - 0.25)).abs() < 1e-9, "cabinet mark is 0.25 m below the number: {}", mark.at.y);
     }
 }
