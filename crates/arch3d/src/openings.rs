@@ -103,7 +103,10 @@ pub(crate) fn leaf_parts(o: &Opening, wall_t: f64, frame_z0: f64, frame_z1: f64)
     // 1 to 4 leaves side by side across the clear width, `DOOR_LEAF_GAP` between neighbours. A
     // sliding door's leaves run on two tracks a leaf thickness plus `SLIDING_TRACK_GAP` apart,
     // centred in the wall band; every other operation draws them all on today's leaf plane.
-    let n = dt.leaves.clamp(1, MAX_LEAVES as u8);
+    // The count the type carries: a type stored on the opening decides its own leaves, so a command
+    // that sets four gets four; the model's width rule fills in a type nobody set.
+    let stored = o.door_type.as_ref().map(|dt| dt.leaves as usize);
+    let n = stored.unwrap_or(dt.leaves as usize).clamp(1, MAX_LEAVES);
     let gap = if n > 1 { DOOR_LEAF_GAP } else { 0.0 };
     let leaf_w = ((w - 2.0 * fw - (n as f64 - 1.0) * gap) / n as f64).max(0.0);
     let left = -w / 2.0 + fw;
