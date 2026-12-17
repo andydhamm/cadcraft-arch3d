@@ -885,4 +885,64 @@ mod tests {
         assert_eq!(left.unwrap().level, 0);
         assert_eq!(right.unwrap().level, 0);
     }
+
+    /// Three device plates: two on level 0 and one on level 1, none held by a room.
+    fn plates() -> (ArchModel, Vec<ArchId>) {
+        let mut m = ArchModel::default();
+        let w = wall(&mut m, (0.0, 0.0), (4.0, 0.0));
+        let ids: Vec<ArchId> = [0u32, 1, 2]
+            .iter()
+            .map(|&n| {
+                m.electrical.push(cadcraft_doc::arch::ElectricalDevice {
+                    id: ArchId(n),
+                    wall: w,
+                    side: cadcraft_doc::arch::WallSide::Left,
+                    offset: f64::from(n) + 1.0,
+                    height: 0.3,
+                    level: if n == 2 { 1 } else { 0 },
+                    ..Default::default()
+                });
+                ArchId(n)
+            })
+            .collect();
+        (m, ids)
+    }
+
+    /// Every device is one surface, on its own level, unpainted as `default:electrical`.
+    #[test]
+    fn electrical_surfaces_are_listed_with_their_level() {
+        let (m, ids) = plates();
+        let listed: Vec<&SurfaceInfo> = surfaces(&m).iter().filter(|i| matches!(i.surface, Surface::Electrical(_))).collect();
+        assert_eq!(listed.len(), 3);
+        for (row, id) in listed.iter().zip(&ids) {
+            assert_eq!(row.surface, Surface::Electrical(*id));
+            assert_eq!(row.level, if *id == ArchId(2) { 1 } else { 0 });
+            assert_eq!(row.room, None, "no room holds a plate here");
+            assert_eq!(row.material, "default:electrical");
+            assert_eq!(row.tint, None);
+        }
+        assert_eq!(effective_material(&m, &Surface::Electrical(ids[0])), "default:electrical");
+    }
+
+    /// The scopes an electrical target takes: the plate alone in its room and as its object, and
+    /// every like plate on its level (or anywhere) for floor and plan.
+    #[test]
+    fn electrical_scopes_take_like_plates_only() {
+        let (mut m, ids) = plates();
+        let like = Paint { material: MaterialRef::parse("#c04020"), tint: None, ..Default::default() };
+        for id in [ids[0], ids[1]] {
+            m.paints.insert(Surface::Electrical(id).key(), like.clone());
+        }
+        let t = Surface::Electrical(ids[0]);
+        assert_eq!(select(&m, &t, Scope::Component).unwrap(), vec![t.clone()]);
+        assert_eq!(select(&m, &t, Scope::Object).unwrap(), vec![t.clone()]);
+        // No room holds a plate: room scope takes the plate alone.
+        assert_eq!(select(&m, &t, Scope::Room).unwrap(), vec![t.clone()]);
+        // The plate on level 1 keeps default:electrical, so floor and plan both stop at level 0.
+        let want = vec![t.clone(), Surface::Electrical(ids[1])];
+        assert_eq!(select(&m, &t, Scope::Floor).unwrap(), want);
+        assert_eq!(select(&m, &t, Scope::Plan).unwrap(), want);
+        // A plate the model has no device for is refused.
+        assert!(select(&m, &Surface::Electrical(ArchId(9)), Scope::Plan).is_err());
+    }
 }

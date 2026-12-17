@@ -793,4 +793,13 @@ mod tests {
         assert_eq!(a, b);
         assert!(!a.is_empty());
     }
+
+    /// A device plate is its own part name, as `default_colour` and the unpainted def read it.
+    #[test]
+    fn a_plate_surface_names_its_part() {
+        assert_eq!(part_name(&Surface::Electrical(ArchId(0))), "electrical");
+        assert_eq!(part_name(&Surface::Electrical(ArchId(u32::MAX))), "electrical");
+        assert_eq!(part_name(&Surface::Cabinet { cabinet: ArchId(0), part: CabinetPart::Pull }), "pull");
+        assert_eq!(part_name(&Surface::Cabinet { cabinet: ArchId(0), part: CabinetPart::Counter }), "counter");
+    }
 }
