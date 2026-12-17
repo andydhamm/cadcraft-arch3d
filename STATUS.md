@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-17 14:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 14:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 19 of 33 segments merged · 2 of 15 acceptance checks**
 
@@ -41,16 +41,15 @@ Updated 2026-12-17 14:30 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 8.5 h so far · expected done Dec 17 19:48–Dec 18 08:56 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 8.8 h so far · expected done Dec 17 20:12–Dec 18 09:44 UTC |
 
 ## Phase 31 segments
 
-19 merged, 10 queued, 2 gate, 1 replaced, 1 escalate, 1 working
+19 merged, 11 queued, 2 gate, 1 replaced, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p31-plan-symbols-from-type` | Plan symbols from the type: dual swing, pairs, casements | gate | qwen4-ws5 |
-| `p31-cmd-type-params` | door, window and garagedoor take types, marks and labels | escalate |  |
 | `p31-opening-edit-types` | opening.edit changes types, marks and labels | gate | qwen4-ws1 |
 | `p31-window-sashes` | Window sashes: frames, meeting rails and stiles, mullions | working | tturbo-mac |
 
@@ -58,6 +57,7 @@ Updated 2026-12-17 14:30 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 17 14:36 | `harden-p29-paint-texture-once` | refused | 18,941 pass | darwin-ws3 |
 | Dec 17 14:04 | `p31-plan-symbols-from-type` | refused | 18,897 pass | darwin-ws3 |
 | Dec 17 13:40 | `upstream-sync-c58ab5293` | merged | 18,892 pass | claude-sonnet-b |
 | Dec 17 13:13 | `harden-p31-part-names-probe` | merged | 18,802 pass | qwen4-ws1 |
@@ -69,7 +69,6 @@ Updated 2026-12-17 14:30 UTC. This page and the card in the README are regenerat
 | Dec 17 12:16 | `harden-p19-cameras-2` | merged | 18,782 pass | qwen4-ws1 |
 | Dec 17 12:16 | `harden-p24-guide-23-sun-and-lighting` | merged | 18,782 pass | qwen4-ws5 |
 | Dec 17 12:16 | `harden-p30-fix-library-add-cabinet-panic` | merged | 18,782 pass | tturbo-mac |
-| Dec 17 12:16 | `p31-elevation-from-type` | merged | 18,782 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -84,12 +83,12 @@ Updated 2026-12-17 14:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2047 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2049 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 346 |
-| qwen4-ws5 | qwen4 | gate | 93 |
+| qwen4-ws1 | qwen4 | gate | 348 |
+| qwen4-ws5 | qwen4 | gate | 94 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1663 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1099 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1100 |
