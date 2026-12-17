@@ -54,13 +54,20 @@ const PANEL_SPLIT: f64 = 1.0;
 /// Glass thickness (metres).
 const GLASS_T: f64 = 0.006;
 
+/// The style names phase 31 gives a window an operation by. Anything else — the legacy generic
+/// `"window"`, an empty style, or a free-text label — builds the plain pane of phases 17 to 30.
+const SASH_STYLES: [&str; 8] = ["single-hung", "double-hung", "slider", "casement", "awning", "hopper", "picture", "fixed"];
+
 /// The operation the 3D builder uses.
 ///
-/// Phase-31 windows with a stored type, or a phase-31 style name, read their type through the
-/// document accessor. Legacy geometry whose style text is the generic `"window"` stays plain glass
-/// so older drawings keep their phase-17 shape.
+/// A window whose style names one of [`SASH_STYLES`] reads its operation through the document
+/// accessor, which infers a type from the style when the opening stores none, so a window built by
+/// a command and the same window read back from a drawing build identically. Every other style text
+/// stays plain glass, so older drawings keep their phase-17 shape whatever type a load migration
+/// stored on them.
 fn builder_operation(o: &Opening) -> WindowOperation {
-    if o.style.trim().eq_ignore_ascii_case("window") {
+    let style = o.style.trim();
+    if !SASH_STYLES.iter().any(|s| style.eq_ignore_ascii_case(s)) {
         return WindowOperation::Fixed;
     }
     match o.opening_type() {
