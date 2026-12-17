@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-17 12:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 12:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 11 of 32 segments merged · 2 of 15 acceptance checks**
 
@@ -41,11 +41,11 @@ Updated 2026-12-17 12:00 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 6.0 h so far · expected done Dec 17 22:07–Dec 18 16:45 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 6.3 h so far · expected done Dec 17 22:47–Dec 18 18:11 UTC |
 
 ## Phase 31 segments
 
-11 merged, 11 queued, 7 merging, 2 working, 1 replaced, 1 gate
+11 merged, 11 queued, 7 merging, 2 gate, 1 replaced, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -55,7 +55,7 @@ Updated 2026-12-17 12:00 UTC. This page and the card in the README are regenerat
 | `p31-arch-rules-from-type` | Placement rules, double doors, hardware and detection read the type | merging | claude-sonnet-d |
 | `p31-elevation-from-type` | Elevation swing lines from the type | merging | qwen4-ws1 |
 | `p31-plan-symbols-from-type` | Plan symbols from the type: dual swing, pairs, casements | merging | claude-sonnet-b |
-| `p31-door-leaves-3d` | 1 to 4 leaves: pairs, bifolds, two-track sliders, pockets | working | qwen4-ws1 |
+| `p31-door-leaves-3d` | 1 to 4 leaves: pairs, bifolds, two-track sliders, pockets | gate | qwen4-ws1 |
 | `p31-garage-sections` | Sectional garage doors show their joints | gate | qwen4-ws5 |
 | `p31-window-sashes` | Window sashes: frames, meeting rails and stiles, mullions | working | tturbo-mac |
 | `p31-ifc-operation` | IFC door operation and window partitioning from the type | merging | claude-sonnet-a |
@@ -95,7 +95,7 @@ Updated 2026-12-17 12:00 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | agent | 328 |
-| qwen4-ws5 | qwen4 | gate | 75 |
+| qwen4-ws1 | qwen4 | gate | 330 |
+| qwen4-ws5 | qwen4 | gate | 76 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1660 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 1093 |
