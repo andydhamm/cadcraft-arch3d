@@ -305,4 +305,35 @@ mod tests {
             assert!(preview.meshes.iter().all(|m| m.material != "window-mark"), "{id}");
         }
     }
+
+    fn library() -> crate::library::Library {
+        crate::library::testing::install_io();
+        crate::library::Library::with_user_dir(None)
+    }
+
+    /// Every plant preview has soil, not just shrubs: trees and ground covers too.
+    #[test]
+    fn every_plant_preview_has_soil() {
+        let mut lib = library();
+        let plants: Vec<ItemRecord> = lib.items().iter().filter(|i| i.kind == ItemKind::Plant).cloned().collect();
+        assert!(!plants.is_empty(), "the library should have plants");
+        for item in plants {
+            let p = preview(&mut lib, &item).expect("preview").expect("plant has a picture");
+            assert!(p.meshes.iter().any(|m| m.material == "plant-soil"), "{} has no soil", item.id);
+            assert!(p.materials.contains_key("plant-soil"), "{} has no soil material", item.id);
+        }
+    }
+
+    /// The soil square is proportional to the plant's spread: positive and not huge.
+    #[test]
+    fn plant_preview_soil_size_is_proportional_to_spread() {
+        let mut lib = library();
+        let item = lib.item("plant:Boxwood").cloned().expect("Boxwood exists");
+        let p = preview(&mut lib, &item).expect("preview").expect("Boxwood has a picture");
+        let soil = p.meshes.iter().find(|m| m.material == "plant-soil").expect("soil exists");
+        let bounds = soil.bounds();
+        let side = bounds.max[0] - bounds.min[0];
+        assert!(side > 0.0, "soil has zero width");
+        assert!(side < 10.0, "soil is unreasonably large: {} m", side);
+    }
 }

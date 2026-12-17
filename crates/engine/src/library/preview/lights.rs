@@ -122,4 +122,17 @@ mod tests {
             assert!(hi - lo <= 0.15, "{} spans {} m", item.id, hi - lo);
         }
     }
+
+    /// The strip preview carries the scene's material table, so its housing has a colour.
+    #[test]
+    fn strip_preview_has_materials() {
+        let mut lib = library();
+        let item = lib.item("lightfixture:LED strip").cloned().expect("the library has the LED strip");
+        let p = preview(&mut lib, &item).expect("preview").expect("strip has a picture");
+        assert!(!p.materials.is_empty(), "the strip preview should carry materials");
+        let housing_materials: Vec<&String> = p.meshes.iter().map(|m| &m.material).collect();
+        for mat in housing_materials {
+            assert!(p.materials.contains_key(mat), "preview is missing material {mat}");
+        }
+    }
 }
