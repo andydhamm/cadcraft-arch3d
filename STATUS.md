@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-17 02:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 02:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 74 of 76 segments merged · 11 of 12 acceptance checks**
+**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 75 of 76 segments merged · 12 of 12 acceptance checks**
 
-18,456 workspace tests passing at the last merge · 2045 segments merged in all · 0 of 17 seats working
+18,510 workspace tests passing at the last merge · 2051 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -40,33 +40,32 @@ Updated 2026-12-17 02:00 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 11 / 12 | 85.6 h so far · expected done Dec 17 03:04–Dec 17 09:23 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | building | 12 / 12 | 85.9 h so far · expected done Dec 17 02:45–Dec 17 08:27 UTC |
 
 ## Phase 30 segments
 
-74 merged, 1 replaced, 1 merging, 1 gate
+75 merged, 1 replaced, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p30-fix-window-icons-show-their-style` | Each window style's icon shows its style | merging | claude-sonnet-a |
 | `upstream-sync-35b469e5b` | merge upstream upstream/main up to 35b469e5b (11 commits) | gate | qwen4-ws5 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 17 02:04 | `harden-p30-fix-icons-strip-light-and-round-shrubs` | refused | 0 pass | tturbo-mac |
+| Dec 17 02:04 | `harden-p30-fix-guide-29-keep-built-in-tile` | merged | 18,510 pass | tturbo-mac |
+| Dec 17 02:04 | `harden-p30-fix-door-schedule-hardware-column` | merged | 18,510 pass | qwen4-ws1 |
+| Dec 17 02:04 | `harden-p13-arch3d-finish-meshes` | merged | 18,510 pass | qwen4-ws1 |
+| Dec 17 02:04 | `harden-p16-soffit-commands` | merged | 18,510 pass | qwen4-ws1 |
+| Dec 17 02:04 | `harden-p30-doc-fixture-kinds` | merged | 18,510 pass | darwin-ws3 |
+| Dec 17 02:04 | `p30-fix-window-icons-show-their-style` | merged | 18,510 pass | claude-sonnet-a |
 | Dec 17 01:41 | `upstream-sync-39af969df` | merged | 18,456 pass | claude-sonnet-c |
 | Dec 17 01:23 | `harden-p30-guide-32a-ceiling-fixtures` | refused | 18,458 pass, 2 fail | tturbo-mac |
 | Dec 17 00:52 | `harden-p30-ui-library-copy-edit` | merged | 18,455 pass | qwen4-ws5 |
 | Dec 17 00:20 | `harden-p30-hardware-items` | refused | 0 pass | tturbo-mac2 |
 | Dec 17 00:20 | `harden-p30-fix-door-hardware-on-the-leaf` | merged | 18,446 pass | qwen4-ws1 |
-| Dec 17 00:20 | `harden-p30-fix-paint-hardware-pull` | merged | 18,446 pass | tturbo-mac |
-| Dec 17 00:20 | `harden-p30-guide-require-sections` | merged | 18,446 pass | qwen4-ws5 |
-| Dec 17 00:20 | `harden-p20-observables-1` | merged | 18,446 pass | qwen4-ws1 |
-| Dec 17 00:20 | `p30-fix-icons-strip-light-and-round-shrubs` | merged | 18,446 pass | claude-sonnet-b |
-| Dec 17 00:20 | `p30-fix-bar-pull-fills-its-size` | merged | 18,446 pass | claude-sonnet-a |
-| Dec 17 00:00 | `harden-p29-desktop-start` | merged | 18,373 pass | tturbo-mac |
-| Dec 16 23:34 | `harden-p19-sun-2` | merged | 18,365 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -81,11 +80,11 @@ Updated 2026-12-17 02:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 298 |
 | claude-sonnet-c | sonnet | idle | 196 |
 | claude-sonnet-d | sonnet | idle | 228 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2019 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2019 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 189 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | idle | 293 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1647 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1076 |
+| qwen4-ws1 | qwen4 | gate | 294 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1648 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1076 |
