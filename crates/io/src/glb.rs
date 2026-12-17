@@ -887,6 +887,104 @@ mod tests {
         assert_eq!(node_names(&scene), expected);
     }
 
+    /// The `window-roof-` prefix is stripped like `roof-`, case-sensitively, and anything that is
+    /// not a finish name stays `None`.
+    #[test]
+    fn window_roof_finish_prefix_is_case_sensitive_and_rejects_garbage() {
+        assert_eq!(finish_of("window-roof-wood"), Some(Finish::Wood));
+        for f in Finish::ALL {
+            assert_eq!(finish_of(&format!("window-roof-{}", f.name())), finish_of(&format!("roof-{}", f.name())));
+        }
+        assert_eq!(finish_of("window-roof-Wood"), None);
+        assert_eq!(finish_of("window-roof-WOOD"), None);
+        assert_eq!(finish_of("Window-roof-wood"), None);
+        assert_eq!(finish_of("window-roof- roof-wood"), None);
+        assert_eq!(finish_of("window-roof-shingles-shingles"), None);
+        assert_eq!(finish_of(""), None);
+        assert_eq!(finish_of("-"), None);
+        assert_eq!(finish_of("window-roof"), None);
+    }
+
+    /// A bay roof with no finish keeps the opening-node fallback (no roof-plane number), and a
+    /// finished bay roof does too.
+    #[test]
+    fn window_roof_node_names_keep_the_opening_suffix() {
+        let scene = p17_scene(&[("window-roof", 3), ("window-roof-shingles", 4)]);
+        assert_eq!(node_names(&scene), ["window-roof-o3", "window-roof-shingles-o4"]);
+    }
+
+    /// A plain `window-roof` takes the house roof's albedo and its roughness, stays opaque and
+    /// embeds no image.
+    #[test]
+    fn window_roof_writes_the_roof_albedo_without_images() {
+        let scene = p17_scene(&[("window-roof", 3), ("roof", 3)]);
+        let json = glb_json_chunk(&write(&scene));
+        let mats = json["materials"].as_array().unwrap();
+        let bay = mats.iter().find(|m| m["name"] == "window-roof").unwrap();
+        let house = mats.iter().find(|m| m["name"] == "roof").unwrap();
+        assert_eq!(bay["pbrMetallicRoughness"]["baseColorFactor"], house["pbrMetallicRoughness"]["baseColorFactor"]);
+        assert_eq!(bay["pbrMetallicRoughness"]["roughnessFactor"].as_f64().unwrap(), 0.9);
+        assert!(bay.get("alphaMode").is_none());
+        assert!(json.get("images").is_none(), "a plain roof embeds no image");
+        assert_eq!(material_rgba("window-roof"), material_rgba("roof"));
+        assert_eq!(material_rgba("window-roof")[3], 1.0);
+    }
+
+    /// A finished bay roof embeds the finish's base colour and normal maps like the house roof,
+    /// and keeps its opening node name.
+    #[test]
+    fn finished_window_roof_embeds_the_finish_textures() {
+        let scene = p17_scene(&[("window-roof-shingles", 3)]);
+        let bytes = write(&scene);
+        assert_eq!(node_names(&scene), ["window-roof-shingles-o3"]);
+        let json = glb_json_chunk(&bytes);
+        let names: Vec<&str> = json["images"].as_array().unwrap().iter().filter_map(|i| i["name"].as_str()).collect();
+        assert!(names.contains(&"shingles") && names.contains(&"shingles-normal"), "{names:?}");
+        let mat = json["materials"].as_array().unwrap().iter().find(|m| m["name"] == "window-roof-shingles").unwrap();
+        let base = mat["pbrMetallicRoughness"]["baseColorTexture"]["index"].as_u64().unwrap() as usize;
+        let norm = mat["normalTexture"]["index"].as_u64().unwrap() as usize;
+        assert_eq!(names[base], "shingles");
+        assert_eq!(names[norm], "shingles-normal");
+        assert_eq!(mat["pbrMetallicRoughness"]["roughnessFactor"].as_f64().unwrap(), 0.95);
+        assert_eq!(mat["pbrMetallicRoughness"]["baseColorFactor"], json!([1.0, 1.0, 1.0, 1.0]));
+    }
+
+    /// NaN and huge positions on a bay-roof mesh leave finite, ordered accessor extents.
+    #[test]
+    fn window_roof_with_hostile_positions_keeps_valid_extents() {
+        let mut scene = p17_scene(&[("window-roof", 3)]);
+        scene.meshes[0].positions[0][0] = f32::NAN;
+        scene.meshes[0].positions[1][2] = 1e10;
+        let json = glb_json_chunk(&write(&scene));
+        let pos = &json["accessors"][0];
+        let min = pos["min"].as_array().unwrap();
+        let max = pos["max"].as_array().unwrap();
+        for i in 0..3 {
+            let (lo, hi) = (min[i].as_f64().unwrap(), max[i].as_f64().unwrap());
+            assert!(lo.is_finite() && hi.is_finite(), "axis {i}: {lo} / {hi}");
+            assert!(lo <= hi, "axis {i}: min > max");
+        }
+    }
+
+    /// A bay roof with no vertices is skipped like every other empty mesh, and its finish's image
+    /// is then not written at all.
+    #[test]
+    fn empty_window_roof_mesh_is_skipped() {
+        let mut scene = p17_scene(&[("window-roof-shingles", 3)]);
+        scene.meshes[0].positions.clear();
+        assert_eq!(node_names(&scene), Vec::<String>::new());
+        let json = glb_json_chunk(&write(&scene));
+        assert_eq!(json["meshes"].as_array().unwrap().len(), 0);
+        assert!(json.get("images").is_none());
+    }
+
+    /// Exports of a scene with a finished and an unfinished bay roof are byte-identical.
+    #[test]
+    fn window_roof_glb_is_byte_deterministic() {
+        let scene = p17_scene(&[("window-roof-shingles", 3), ("window-roof", 3), ("window-roof-shingles", 3)]);
+        assert_eq!(write(&scene), write(&scene));
+    }
+
     #[test]
     #[test]
     fn paint_node_names_for_countertop_and_backsplash() {
