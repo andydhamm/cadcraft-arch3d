@@ -813,6 +813,8 @@ mod tests {
     use cadcraft_doc::arch::{MAX_KELVIN, MAX_LUMENS, MAX_SPOT_ANGLE, MIN_KELVIN};
     use serde_json::{Value, json};
 
+    use super::{parse_id, relative_value};
+
     /// A record as JSON, whatever the settings types look like.
     fn record_json(s: &crate::Session, id: &str) -> Value {
         serde_json::to_value(s.library.item(id)).unwrap()
