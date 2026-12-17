@@ -1911,7 +1911,7 @@ mod tests {
             for patch in patches.clone() {
                 let e = s.execute("library.edit", &json!({"item": item, "device": patch.clone()})).unwrap_err().to_string();
                 assert!(e.contains("source is a device"), "{patch}: {e}");
-                assert_eq!(copy_json(&s, &item), held, "{item} {patch}");
+                assert_eq!(copy_json(&s, &item), *held, "{item} {patch}");
             }
         }
     }
