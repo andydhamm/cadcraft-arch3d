@@ -1304,6 +1304,154 @@ mod tests {
         assert_eq!(duplex_after["device"]["gangs"], json!(2), "{duplex_after}");
     }
 
+    /// The plate kind is read from the copy's source, and a copy of a copy carries that source
+    /// forward, so ports are admitted two levels down and the reply is what the file holds.
+    #[test]
+    fn library_edit_device_ports_on_a_copy_of_a_copy_of_a_combination_plate() {
+        let dir = TempDir::new("library-edit-combo-ports-of-copy");
+        let mut s = session(&dir);
+        let first = copy_of(&mut s, "device:combo");
+        let second = copy_of(&mut s, &first);
+        assert_eq!(copy_json(&s, &second)["of"], json!("device"), "{second}");
+        let ports = json!(["data", "coax", "hdmi"]);
+        let r = s.execute("library.edit", &json!({"item": second, "device": {"ports": ports, "gangs": 3}})).unwrap();
+        assert_eq!(r["device"]["ports"], ports, "{r}");
+        assert_eq!(r["device"]["gangs"], json!(3), "{r}");
+        let after = copy_json(&s, &second);
+        assert_eq!(after["device"]["ports"], ports, "{after}");
+        assert_eq!(after["device"]["gangs"], json!(3), "{after}");
+        // A second session on the same folder reads exactly what the reply said.
+        let again = session(&dir);
+        assert_eq!(copy_json(&again, &second)["device"], after["device"], "the file on disk is the reply");
+    }
+
+    /// A copy of a duplex plate stays a duplex copy whatever words `style` carries: the rule reads
+    /// the device kind from the copy's source, never from the plate style (the shape of the fault
+    /// `is_combo(style)` had).
+    #[test]
+    fn library_edit_device_ports_are_refused_despite_a_combo_style() {
+        let dir = TempDir::new("library-edit-combo-ports-style-words");
+        let mut s = session(&dir);
+        let duplex = copy_of(&mut s, "device:duplex");
+        let before = copy_json(&s, &duplex);
+        let patches = [
+            json!({"style": "combo", "ports": ["data"]}),
+            json!({"style": "combination plate", "ports": ["data"]}),
+            json!({"style": "decorator", "ports": ["data"]}),
+            json!({"ports": ["data"], "style": "combo"}),
+        ];
+        for patch in patches {
+            let e = s.execute("library.edit", &json!({"item": duplex, "device": patch.clone()})).unwrap_err().to_string();
+            assert!(e.contains("only on a combination plate"), "{patch}: {e}");
+            assert_eq!(copy_json(&s, &duplex), before, "{patch}");
+        }
+        // Without ports the same copy is editable, so the refusal is about the list, not the copy.
+        let r = s.execute("library.edit", &json!({"item": duplex, "device": {"style": "combo"}})).unwrap();
+        assert_eq!(r["device"]["style"], json!("combo"), "{r}");
+    }
+
+    /// `gangs` is a whole number from 1 to 4 and `style` is text: nothing else about them is
+    /// admitted, and every refusal leaves the copy as it was.
+    #[test]
+    fn library_edit_device_refuses_gangs_and_styles_outside_their_ranges() {
+        let dir = TempDir::new("library-edit-device-gangs-style");
+        let mut s = session(&dir);
+        let duplex = copy_of(&mut s, "device:duplex");
+        let before = copy_json(&s, &duplex);
+        let patches = [
+            json!({"gangs": 0}),
+            json!({"gangs": 5}),
+            json!({"gangs": 2.5}),
+            json!({"gangs": "two"}),
+            json!({"style": ""}),
+            json!({"style": 5}),
+            json!({"style": "decorator", "gangs": 2.5}),
+        ];
+        for patch in patches {
+            let e = s.execute("library.edit", &json!({"item": duplex, "device": patch.clone()})).unwrap_err().to_string();
+            assert!(!e.contains("no settings to edit"), "{patch}: {e}");
+            assert_eq!(copy_json(&s, &duplex), before, "{patch}");
+        }
+        // The bounds themselves are admitted.
+        for gangs in [1.0, 4.0] {
+            let r = s.execute("library.edit", &json!({"item": duplex, "device": {"gangs": gangs}})).unwrap();
+            assert_eq!(r["device"]["gangs"].as_f64(), Some(gangs), "{r}");
+        }
+        s.execute("library.edit", &json!({"item": duplex, "device": {"style": "decorator"}})).unwrap();
+        assert_eq!(copy_json(&s, &duplex)["device"]["style"], json!("decorator"));
+    }
+
+    /// On a real combination plate the ports list itself is still bounded: at most six entries, each
+    /// one of the five names, and never something that is not a list of names.
+    #[test]
+    fn library_edit_device_ports_on_a_combination_plate_are_bounded() {
+        let dir = TempDir::new("library-edit-combo-ports-rules");
+        let mut s = session(&dir);
+        let combo = copy_of(&mut s, "device:combo");
+        let before = copy_json(&s, &combo);
+        let patches = [
+            json!({"ports": ["data", "phone", "coax", "hdmi", "usb", "data", "hdmi"]}),
+            json!({"ports": ["printer"]}),
+            json!({"ports": "data"}),
+            json!({"ports": ["data", 5]}),
+            json!({"ports": [[]]}),
+            json!({"ports": [null]}),
+        ];
+        for patch in patches {
+            let e = s.execute("library.edit", &json!({"item": combo, "device": patch.clone()})).unwrap_err().to_string();
+            assert!(e.contains("ports"), "{patch}: {e}");
+            assert_eq!(copy_json(&s, &combo), before, "{patch}");
+        }
+        // The whole permitted set, then a subset of it, both admitted.
+        let full = json!(["data", "phone", "coax", "hdmi", "usb"]);
+        let r = s.execute("library.edit", &json!({"item": combo, "device": {"ports": full.clone()}})).unwrap();
+        assert_eq!(r["device"]["ports"], full, "{r}");
+        let one = json!(["usb"]);
+        let r = s.execute("library.edit", &json!({"item": combo, "device": {"ports": one.clone()}})).unwrap();
+        assert_eq!(r["device"]["ports"], one, "{r}");
+        // An empty list is admitted on a combination plate too.
+        let r = s.execute("library.edit", &json!({"item": combo, "device": {"ports": []}})).unwrap();
+        assert_eq!(r["device"]["ports"], json!([]), "{r}");
+    }
+
+    /// Off a combination plate the empty list is the one ports value admitted, and every other
+    /// request that carries a list is refused before anything is written.
+    #[test]
+    fn library_edit_device_admits_only_an_empty_ports_list_off_a_combination_plate() {
+        let dir = TempDir::new("library-edit-device-empty-ports");
+        let mut s = session(&dir);
+        let duplex = copy_of(&mut s, "device:duplex");
+        let before = copy_json(&s, &duplex);
+        let patches = [json!({"ports": ["data"]}), json!({"ports": ["usb", "usb"]}), json!({"ports": ["data"], "gangs": 1})];
+        for patch in patches {
+            let e = s.execute("library.edit", &json!({"item": duplex, "device": patch.clone()})).unwrap_err().to_string();
+            assert!(e.contains("only on a combination plate"), "{patch}: {e}");
+            assert_eq!(copy_json(&s, &duplex), before, "{patch}");
+        }
+        let r = s.execute("library.edit", &json!({"item": duplex, "device": {"ports": [], "gangs": 2}})).unwrap();
+        assert_eq!(r["device"]["ports"], json!([]), "{r}");
+        assert_eq!(r["device"]["gangs"], json!(2), "{r}");
+        assert_eq!(copy_json(&s, &duplex)["device"]["ports"], json!([]), "{r}");
+    }
+
+    /// A `device` patch is one object or nothing: a patch that is not an object is refused, a null
+    /// one is ignored, and neither leaves the copy with settings it did not have.
+    #[test]
+    fn library_edit_device_takes_only_an_object_patch() {
+        let dir = TempDir::new("library-edit-device-patch-shape");
+        let mut s = session(&dir);
+        let duplex = copy_of(&mut s, "device:duplex");
+        let before = copy_json(&s, &duplex);
+        for patch in [json!(5), json!("decorator"), json!([]), json!(true)] {
+            assert!(s.execute("library.edit", &json!({"item": duplex, "device": patch.clone()})).is_err(), "{patch}");
+            assert_eq!(copy_json(&s, &duplex), before, "{patch}");
+        }
+        s.execute("library.edit", &json!({"item": duplex, "device": null, "name": "Renamed"})).unwrap();
+        let rec = copy_json(&s, &duplex);
+        assert_eq!(rec["name"], json!("Renamed"), "{rec}");
+        assert_eq!(rec["device"], before["device"], "{rec}");
+    }
+
     #[test]
     fn library_add_molding_small_and_large_profiles() {
         let dir = TempDir::new("library-add-molding-size");
