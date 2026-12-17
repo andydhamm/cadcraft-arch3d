@@ -580,14 +580,14 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
         if let Some(dt) = o.door_type() {
             let leaf_depth = 0.045;
             let leaf_off = band_offset(o.recess - wall_t / 2.0 + leaf_depth / 2.0, leaf_depth, wall_t);
-            let frame = LeafFrame {
-                origin: Vec3::new(center.x + normal.x * leaf_off, center.y + normal.y * leaf_off, frame_z0),
-                along: dir,
+            let frame = LeafFrame::new(
+                Vec3::new(center.x + normal.x * leaf_off, center.y + normal.y * leaf_off, frame_z0),
+                dir,
                 normal,
-                width: w,
-                height: frame_z1 - frame_z0,
-                thickness: leaf_depth,
-            };
+                w,
+                frame_z1 - frame_z0,
+                leaf_depth,
+            );
             extra_leaf_meshes.extend(garage_leaf_meshes(&frame, dt.leaf, o.id).into_iter().map(|(_, mesh)| mesh));
         }
     } else {
