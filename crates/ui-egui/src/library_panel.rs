@@ -381,6 +381,12 @@ fn icon(app: &mut CadApp, st: &mut State, ctx: &egui::Context, key: &str, budget
     Some(tex)
 }
 
+/// The chip menu's selected kind, kept inside the table: the state can hold one out of range (a
+/// hostile or saved value), which shows the last kind rather than indexing past the end.
+fn chip_kind_index(kind: usize) -> usize {
+    kind.min(CHIP_KINDS.len() - 1)
+}
+
 /// A button with an optional icon above its caption; `caption` is also its accessible name.
 fn tile(ui: &mut egui::Ui, tex: Option<&egui::TextureHandle>, caption: &str, selected: bool, width: f32) -> egui::Response {
     let t = crate::theme::Tokens::get();
@@ -668,14 +674,14 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
             }
         }
         ui.menu_button("+", |ui| {
-            egui::ComboBox::from_id_salt("library-chip-kind").selected_text(CHIP_KINDS[st.chip_kind.min(CHIP_KINDS.len() - 1)]).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("library-chip-kind").selected_text(CHIP_KINDS[chip_kind_index(st.chip_kind)]).show_ui(ui, |ui| {
                 for (i, k) in CHIP_KINDS.iter().enumerate() {
                     ui.selectable_value(&mut st.chip_kind, i, *k);
                 }
             });
             ui.text_edit_singleline(&mut st.chip_value);
             if ui.button(crate::tl!("Add")).clicked() && !st.chip_value.trim().is_empty() {
-                let kind = CHIP_KINDS[st.chip_kind.min(CHIP_KINDS.len() - 1)].to_owned();
+                let kind = CHIP_KINDS[chip_kind_index(st.chip_kind)].to_owned();
                 act = Some(Act::AddChip(kind, st.chip_value.trim().to_owned()));
                 st.chip_value.clear();
                 ui.close();
@@ -1185,5 +1191,110 @@ pub(crate) mod tests {
         h.get_by_label("Pull Library…").click();
         h.run_steps(3);
         assert!(h.state().ui.library.chips.contains(&("symbolType".to_owned(), "pull".to_owned())));
+    }
+
+    /// The details' size line and settings line read what the `library.item` reply carries, which
+    /// can be of the wrong length, the wrong type or absent altogether: nothing panics and nothing
+    /// is invented.
+    #[test]
+    fn size_text_and_settings_text_survive_hostile_values() {
+        assert_eq!(size_text(&Value::Null), "");
+        assert_eq!(size_text(&json!({"size": [1.0, 2.0]})), "", "two numbers is not a size");
+        assert_eq!(size_text(&json!({"size": [1.0, 2.0, 3.0, 4.0]})), "", "four numbers is not a size");
+        assert_eq!(size_text(&json!({"size": ["a", "b", "c"]})), "");
+        assert_eq!(size_text(&json!({"size": 3})), "");
+        assert_eq!(size_text(&json!({"size": [0.2, 0.8, 2.4]})), "0.20 × 0.80 × 2.40 m");
+
+        assert_eq!(settings_text(&Value::Null), "");
+        assert_eq!(settings_text(&json!({})), "");
+        assert_eq!(settings_text(&json!({"device": "toggle"})), "", "a device that is not an object");
+        // A device whose ports mix strings, numbers and nulls: the strings are listed, the rest dropped.
+        let dev = settings_text(&json!({"device": {"style": "toggle", "gangs": 2, "ports": ["A", 5, null]}}));
+        assert!(dev.starts_with("toggle · 2"), "{dev}");
+        assert!(dev.ends_with(" · A"), "{dev}");
+        let light = settings_text(&json!({"light": {"lumens": 1e308, "kelvin": 2700.0, "cone": 38.0, "ies": "IES-1"}}));
+        assert!(light.contains("2700 K") && light.contains("38 °") && light.ends_with("IES-1"), "{light}");
+        // Settings of the wrong type are left out rather than shown as something else.
+        assert_eq!(settings_text(&json!({"material": {"roughness": "high"}})), "");
+        assert_eq!(settings_text(&json!({"hardware": {"size": []}})), "");
+    }
+
+    /// The panel takes the query a reply carries as its own text and chips, and a reply clears the
+    /// last error. A reply with no query leaves what the panel had; chips and text of the wrong
+    /// type are read as empty strings, not refused and not panicked on.
+    #[test]
+    fn adopt_takes_a_replys_query_and_clears_the_note() {
+        let mut st = State::default();
+        st.note = "stale".into();
+        adopt(&mut st, json!({"query": {"text": "chair", "chips": [{"kind": "category", "value": "Plants"}]}}));
+        assert_eq!(st.text, "chair");
+        assert_eq!(st.chips, vec![("category".to_owned(), "Plants".to_owned())]);
+        assert!(st.note.is_empty(), "a reply clears the last error");
+        assert!(st.reply.is_some());
+
+        // No query in the reply: the panel's own text and chips stay.
+        adopt(&mut st, json!({"total": 0}));
+        assert_eq!(st.text, "chair");
+        assert_eq!(st.chips.len(), 1);
+
+        // Hostile: a number for the text, a chip that is not an object at all.
+        adopt(&mut st, json!({"query": {"text": 7, "chips": [42]}}));
+        assert_eq!(st.text, "");
+        assert_eq!(st.chips, vec![(String::new(), String::new())]);
+    }
+
+    /// A record whose tags, size and settings hold values of the wrong type or none at all: the
+    /// details' lines come out empty (or without invented numbers) rather than panicking.
+    #[test]
+    fn hostile_details_fields_give_no_invented_line() {
+        let item = json!({
+            "tags": [1, null, {"a": 1}],
+            "size": {"0": 1},
+            "material": {"roughness": null},
+            "light": {"lumens": null, "kelvin": null, "cone": null},
+            "hardware": {"finish": 7, "size": [null]}
+        });
+        assert!(!is_favorite(&item), "a tag that is not a string is never the Favorites tag");
+        assert_eq!(size_text(&item), "", "a size that is not three numbers is no size");
+        let settings = settings_text(&item);
+        assert!(!settings.contains("NaN") && !settings.contains("null") && !settings.contains("inf"), "{settings}");
+    }
+
+    /// The material editor opens only on a user material: an unknown id and a stock item are both
+    /// refused with a message, and `None` asks for a new material.
+    #[test]
+    fn editing_an_unknown_item_is_refused_with_an_error() {
+        let app = app();
+        assert!(editor_for(&app, None).is_ok(), "None asks for a new material");
+        let missing = editor_for(&app, Some("no-such-item")).expect_err("a missing item is refused");
+        assert!(!missing.is_empty(), "the refusal says why");
+        let finish = app.session.library.items().iter().find(|i| i.id.starts_with("finish:")).expect("a built-in finish").id.clone();
+        assert!(editor_for(&app, Some(&finish)).is_err(), "a read-only item is not edited");
+    }
+
+    /// A fresh panel state carries no query, no selection, no error and no open form, so the first
+    /// frame of the Library panel draws its controls and nothing else.
+    #[test]
+    fn a_fresh_panel_state_has_no_query_and_no_selection() {
+        let st = State::default();
+        assert!(st.reply.is_none() && st.selected.is_none() && st.detail.is_none());
+        assert!(st.text.is_empty() && st.chips.is_empty() && st.filters.is_empty() && st.note.is_empty());
+        assert!(!st.list_mode && !st.filters_loaded && st.edit.is_none() && st.editor.is_none());
+        assert!(st.yaw == 0.0 && st.pitch == 0.0 && st.zoom == 0.0, "the preview resets itself on first use");
+        assert!(chip_kind_index(st.chip_kind) < CHIP_KINDS.len());
+    }
+
+    /// The chip menu's kind index is kept inside the table: a state holding one out of range shows
+    /// the last kind instead of indexing past the end.
+    #[test]
+    fn the_chip_menu_index_stays_inside_the_table() {
+        let names = ["category", "folder", "symbolType", "placement", "source", "style", "tag"];
+        assert_eq!(chip_kind_index(0), 0);
+        assert_eq!(chip_kind_index(CHIP_KINDS.len() - 1), CHIP_KINDS.len() - 1);
+        assert_eq!(chip_kind_index(CHIP_KINDS.len()), CHIP_KINDS.len() - 1);
+        assert_eq!(chip_kind_index(usize::MAX), CHIP_KINDS.len() - 1);
+        for i in 0..CHIP_KINDS.len() {
+            assert_eq!(CHIP_KINDS[chip_kind_index(i)], names[i]);
+        }
     }
 }
