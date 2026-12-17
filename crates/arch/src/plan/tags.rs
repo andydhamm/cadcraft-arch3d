@@ -71,6 +71,9 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
         if len < 1e-9 {
             continue;
         }
+        if !(len <= MAX_PLAN_TAG_DISTANCE) {
+            continue;
+        }
         if !wall.thickness.is_finite() {
             continue;
         }
@@ -652,5 +655,49 @@ mod tests {
         let mark = out.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && matches!(l.kind, PlanLabelKind::TypeMark)).expect("cabinet mark");
         assert!((mark.at.x - number.at.x).abs() < 1e-9, "cabinet mark stays in the same column: {}", mark.at.x);
         assert!((mark.at.y - (number.at.y - 0.25)).abs() < 1e-9, "cabinet mark is 0.25 m below the number: {}", mark.at.y);
+    }
+
+    /// A wall longer than the drawing distance is hostile: its openings are not tagged, while
+    /// objects on ordinary walls are.
+    #[test]
+    fn huge_wall_length_does_not_tag_openings_on_that_wall() {
+        let mut model = test_model();
+        model.walls[0].end = Vec2::new(MAX_PLAN_TAG_DISTANCE * 4.0, 0.0);
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut out);
+
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(0))));
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(1))));
+        assert!(out.labels.iter().any(|l| l.handle == opening_handle(ArchId(2))));
+        assert!(out.labels.iter().all(|l| l.at.is_finite()));
+    }
+
+    /// Marks obey the same wall-length guard as numbers: an oversized wall contributes no marks.
+    #[test]
+    fn huge_wall_length_tags_nothing_when_marks_only() {
+        let mut model = test_model();
+        model.walls[0].end = Vec2::new(MAX_PLAN_TAG_DISTANCE * 4.0, 0.0);
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(0)) || l.handle == opening_handle(ArchId(1))));
+        assert!(out.labels.iter().any(|l| l.handle == opening_handle(ArchId(2))));
+        assert!(out.labels.iter().all(|l| l.at.is_finite()));
+    }
+
+    /// A wall exactly at the drawing-distance cap is ordinary geometry, so its openings still get
+    /// marks near the wall start.
+    #[test]
+    fn wall_length_at_the_cap_still_tags_an_opening_near_its_start() {
+        let mut model = test_model();
+        model.walls[0].end = Vec2::new(MAX_PLAN_TAG_DISTANCE, 0.0);
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        let door = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(0))).expect("door mark");
+        let window = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(1))).expect("window mark");
+        assert!((door.at.x - 5.0).abs() < 1e-9);
+        assert!((window.at.x - 2.0).abs() < 1e-9);
+        assert!(door.at.is_finite() && window.at.is_finite());
     }
 }
