@@ -53,7 +53,9 @@ fn strip_symbol(f: &LightFixture) -> Vec<Vec<Vec2>> {
     }
     let mut polys: Vec<Vec<Vec2>> = Vec::new();
     let mut path_poly = f.path.clone();
-    if f.closed {
+    // A closed path closes only from three points, as `crate::light::strip_segments` and the
+    // housing's segments do: two points closed would be a ring with no area.
+    if f.closed && f.path.len() > 2 {
         path_poly.push(f.path[0].clone());
     }
     polys.push(path_poly);
@@ -61,6 +63,10 @@ fn strip_symbol(f: &LightFixture) -> Vec<Vec<Vec2>> {
     if f.facing == StripFacing::Out {
         const TICK_LEN: f64 = 0.02;
         const TICK_SPACING: f64 = 0.3;
+        /// Most ticks one segment draws. A path is drawn before it is validated, so a segment past
+        /// the legal 100 m would ask for millions of ticks (and `as usize` saturates past any
+        /// memory); a legal segment needs at most 334.
+        const MAX_TICKS: f64 = 4096.0;
         let mut segments: Vec<(Vec2, Vec2)> = f.path.windows(2).map(|w| (w[0], w[1])).collect();
         if f.closed && f.path.len() > 2 {
             segments.push((f.path[f.path.len() - 1], f.path[0]));
@@ -72,8 +78,11 @@ fn strip_symbol(f: &LightFixture) -> Vec<Vec<Vec2>> {
             if !seg_len.is_finite() || seg_len < 0.01 {
                 continue;
             }
-            let count = (seg_len / TICK_SPACING).ceil() as usize;
-            for k in 1..=count {
+            let count = (seg_len / TICK_SPACING).ceil();
+            if !(count.is_finite() && count <= MAX_TICKS) {
+                continue;
+            }
+            for k in 1..=count as usize {
                 let t = (k as f64) * TICK_SPACING / seg_len;
                 if t >= 1.0 {
                     break;
@@ -152,6 +161,23 @@ mod tests {
         f.path = vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0)];
         assert_eq!(plan_symbol(&f)[0].len(), 4);
         assert!(plan_symbol(&LightFixture { path: vec![Vec2::new(0.0, 0.0)], ..f }).is_empty());
+    }
+
+    /// A closed path of two points is not a ring: the symbol is the path itself, exactly as the
+    /// model's own segments and the housing are (a closed path closes from three points).
+    #[test]
+    fn strip_symbol_closes_a_ring_from_three_points_only() {
+        let mut f = make(0, FixtureShape::Strip);
+        f.path = vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0)];
+        f.closed = true;
+        assert_eq!(plan_symbol(&f), vec![f.path.clone()]);
+        f.path.push(Vec2::new(2.0, 2.0));
+        let ring = plan_symbol(&f);
+        assert_eq!(ring[0].len(), 4);
+        assert_eq!(ring[0].first(), ring[0].last());
+        // Facing out adds ticks, never a closing point of its own.
+        f.facing = StripFacing::Out;
+        assert_eq!(plan_symbol(&f)[0].len(), 4);
     }
 
     fn make(id: u32, shape: FixtureShape) -> LightFixture {
@@ -458,5 +484,51 @@ mod tests {
         assert!(near(s[0][1], 4.7, 3.3));
         assert!(near(s[0][2], 4.7, 2.7));
         assert!(near(s[0][3], 5.3, 2.7));
+    }
+
+    /// A path no legal command could have stored (a segment far past [`crate::light::MAX_STRIP_LENGTH`])
+    /// still draws its path and no ticks: the tick count of a very long segment is capped, so the
+    /// symbol is quick and finite rather than a loop bound past memory.
+    #[test]
+    fn strip_symbol_caps_its_ticks_on_a_segment_past_the_legal_length() {
+        let mut f = make(0, FixtureShape::Strip);
+        f.facing = StripFacing::Out;
+        f.path = vec![Vec2::new(0.0, 0.0), Vec2::new(1.0e6, 0.0)];
+        let symbol = plan_symbol(&f);
+        assert_eq!(symbol.len(), 1, "the path and nothing else");
+        assert_eq!(symbol[0], f.path);
+        assert!(all_finite(&symbol[0]));
+        // A legal segment on the same fixture still ticks.
+        f.path = vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)];
+        assert_eq!(plan_symbol(&f).len(), 4, "the path and three ticks");
+    }
+
+    /// A zero-length segment carries no tick, and a closed ring's ticks run on the emitting (right)
+    /// side of every side that has one. Heading +x the right side is −y, so a tick lies under its
+    /// segment; every point stays finite.
+    #[test]
+    fn strip_symbol_skips_a_zero_length_segment_and_ticks_every_side_of_a_closed_ring() {
+        let mut f = make(0, FixtureShape::Strip);
+        f.facing = StripFacing::Out;
+        // The first segment is a point, so only the 2 m one gets ticks: 0.3, 0.6, … m along it.
+        f.path = vec![Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0)];
+        let flat = plan_symbol(&f);
+        assert_eq!(flat.len(), 1 + 6, "the path and its ticks");
+        for tick in &flat[1..] {
+            assert_eq!(tick.len(), 2);
+            assert!(all_finite(tick));
+            assert!(tick[0].y.abs() < 1e-12 && tick[1].y < tick[0].y, "{tick:?}");
+            assert!(tick[0].x > 0.0 && tick[0].x < 2.0, "{tick:?}");
+        }
+        // A closed 2 m, 2 m and 2.83 m ring: 6 + 6 + 9 ticks, one path, every point finite.
+        f.path = vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(2.0, 2.0)];
+        f.closed = true;
+        let ring = plan_symbol(&f);
+        assert_eq!(ring.len(), 1 + 6 + 6 + 9);
+        assert_eq!(ring[0].len(), 4);
+        assert!(ring.iter().all(|polyline| all_finite(polyline)));
+        // Facing down a ring draws only its path.
+        f.facing = StripFacing::Down;
+        assert_eq!(plan_symbol(&f), vec![vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(2.0, 2.0), Vec2::new(0.0, 0.0)]]);
     }
 }
