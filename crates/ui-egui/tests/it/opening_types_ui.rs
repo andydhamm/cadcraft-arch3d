@@ -61,10 +61,10 @@ fn string_at(value: &Value, key: &str) -> Option<String> {
 /// Run `opening.edit` with the first of `keys` the command accepts, and say which one that was.
 /// The param's spelling is the command's own; trying the accepted one keeps this test about the
 /// model rather than about a name.
-fn edit_with(s: &mut Session, id: &str, keys: &[&str], value: Value) -> Option<&'static str> {
+fn edit_with(s: &mut Session, id: &str, keys: &[&str], value: Value) -> Option<String> {
     for key in keys {
         if s.execute("opening.edit", &json!({ "id": id, (*key): value.clone() })).is_ok() {
-            return Some(key);
+            return Some((*key).to_string());
         }
     }
     None
