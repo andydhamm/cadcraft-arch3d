@@ -74,6 +74,7 @@ pub const FILES: &[&str] = &[
 
 /// Commands that can't be held to the roots, and why.
 pub const REFUSED: &[(&str, &str)] = &[
+    ("style.fonts", "it reads installed fonts outside the automation roots"),
     ("illuminance", "it can read image and light data files that are not held to the roots"),
     ("library", "it reads library folders that are not held to the roots"),
     ("library.install", "it copies from a folder that is not held to the roots"),
@@ -236,6 +237,7 @@ pub const NO_FILES: &[&str] = &[
     "blockspalette",
     "dimoverride.clear",
     "-dimstyle",
+    "-style",
     "dimstyle.overrides",
     "dimstyle.saveas",
     "properties.describe",
