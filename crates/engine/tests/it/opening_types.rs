@@ -138,6 +138,40 @@ fn label_is_stored_and_changes_nothing() {
     assert_eq!(s.doc().expect("doc").arch.openings.len(), 2, "a refused label adds no opening");
 }
 
+/// A default captured from an opening keeps its type and its label, not only the style name, so a
+/// door placed from that default comes back as the same type with the same label.
+#[test]
+fn a_captured_default_keeps_the_type() {
+    let mut s = walls();
+    let first = s
+        .execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 1.5, "style": "hinged double", "label": "Pantry door"}))
+        .expect("a labelled double hinged door");
+    let r = s.execute("arch.default", &json!({"id": "o0"})).expect("capturing the default");
+    assert_eq!(r["kind"], json!("door"));
+    assert_eq!(r["default"]["style"], json!("hinged"), "a double default stores the plain type style: {r}");
+    assert_eq!(r["default"]["operation"], json!("swing"), "the default carries the operation: {r}");
+    assert_eq!(r["default"]["leaves"], json!(2), "the default carries the leaf count: {r}");
+    assert_eq!(r["default"]["label"], json!("Pantry door"), "the default carries the label: {r}");
+
+    // Placing from that default gives the same type back.
+    let second = s.execute("door", &json!({"wall": "w0", "offset": 6.0, "width": 1.5})).expect("a door from the default");
+    assert_eq!(row(&second)["mark"], mark_of(&first), "the same type comes back");
+    assert_eq!(row(&second)["operation"], json!("swing"));
+    assert_eq!(row(&second)["leaves"], json!(2));
+    assert_eq!(s.doc().expect("doc").arch.openings[1].label.as_deref(), Some("Pantry door"), "the label comes back too");
+
+    // A window's default keeps its own type.
+    let w = s
+        .execute("window", &json!({"wall": "w1", "offset": 3.0, "width": 1.2, "height": 1.2, "sill": 0.9, "operation": "double-hung", "sashes": 2}))
+        .expect("a window");
+    let rw = s.execute("arch.default", &json!({"id": "o1"})).expect("capturing the window default");
+    assert_eq!(rw["kind"], json!("window"));
+    assert_eq!(rw["default"]["operation"], json!("double-hung"), "the window default carries the operation: {rw}");
+    assert_eq!(rw["default"]["sashes"], json!(2), "the window default carries the sashes: {rw}");
+    let again = s.execute("window", &json!({"wall": "w1", "offset": 6.0, "width": 1.2})).expect("a window from the default");
+    assert_eq!(row(&again)["mark"], mark_of(&w), "the window's type comes back");
+}
+
 /// Every placement reply carries the mark of the type, the operation, and the leaves of a door or
 /// the sashes of a window; two doors of one type on one wall share the mark.
 #[test]
