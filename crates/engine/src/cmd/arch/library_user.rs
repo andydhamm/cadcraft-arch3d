@@ -1625,7 +1625,7 @@ mod tests {
     fn edit_material_with_array_colour_replies_hex() {
         let dir = TempDir::new("library-edit-array-colour");
         let mut s = session(&dir);
-        let item = s.execute("material.new", &json!({"name": "Array colour", "class": "paint", "colour": "#ffffff"})).unwrap()["item"]
+        let item = s.execute("material.new", &json!({"name": "Array colour", "class": "plaster", "colour": "#ffffff"})).unwrap()["item"]
             .as_str()
             .unwrap()
             .to_string();
