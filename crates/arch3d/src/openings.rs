@@ -551,26 +551,33 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
     // before the glass mesh so a probe on the glass centre reports the grille.
     if has_glass(o) && !shaped {
         let (glass_rect, glass_off) = flat_glass(o, wall_t, base, top);
-        if o.grille.is_some() {
-            for [u0, u1, z0, z1] in grille_bars(o, &glass_rect) {
-                push_box(
-                    &format!("{}-grille", kind_prefix),
-                    center + dir * u0 + normal * glass_off,
-                    center + dir * u1 + normal * glass_off,
-                    z0,
-                    z1,
-                    0.02,
-                );
+        if matches!(o.kind, OpeningKind::Window) {
+            let (sash_boxes, _) = crate::sash::build(o, &glass_rect, kind_prefix, glass_off);
+            for b in sash_boxes {
+                push_box(&b.material, center + dir * b.u0 + normal * b.off, center + dir * b.u1 + normal * b.off, b.z0, b.z1, b.depth);
             }
+        } else {
+            if o.grille.is_some() {
+                for [u0, u1, z0, z1] in grille_bars(o, &glass_rect) {
+                    push_box(
+                        &format!("{}-grille", kind_prefix),
+                        center + dir * u0 + normal * glass_off,
+                        center + dir * u1 + normal * glass_off,
+                        z0,
+                        z1,
+                        0.02,
+                    );
+                }
+            }
+            push_box(
+                &format!("{}-glass", kind_prefix),
+                center + dir * glass_rect.u0 + normal * glass_off,
+                center + dir * glass_rect.u1 + normal * glass_off,
+                glass_rect.z0,
+                glass_rect.z1,
+                GLASS_T,
+            );
         }
-        push_box(
-            &format!("{}-glass", kind_prefix),
-            center + dir * glass_rect.u0 + normal * glass_off,
-            center + dir * glass_rect.u1 + normal * glass_off,
-            glass_rect.z0,
-            glass_rect.z1,
-            GLASS_T,
-        );
     }
 
     // Fixed glazed doors: a standard glazed leaf frame with no swing and no leaf

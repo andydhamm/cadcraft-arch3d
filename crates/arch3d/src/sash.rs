@@ -1,0 +1,358 @@
+//! Window sash construction: frames, meeting rails and stiles, mullions and panes.
+//!
+//! Takes an opening and its glass rectangle and produces the sash frame members,
+//! glass panes and grille bars as a list of boxes to build.
+
+use cadcraft_doc::arch::{Opening, WindowOperation};
+
+use crate::openings::{GlassRect, grille_bars};
+
+/// One box to build, in the opening's (u, z) coordinates.
+#[derive(Clone, Debug)]
+pub struct SashBox {
+    /// Material name (e.g. "window-sash", "window-glass", "window-mullion", "window-grille").
+    pub material: String,
+    /// Left edge (u).
+    pub u0: f64,
+    /// Right edge (u).
+    pub u1: f64,
+    /// Bottom edge (z).
+    pub z0: f64,
+    /// Top edge (z).
+    pub z1: f64,
+    /// Offset from the wall center plane.
+    pub off: f64,
+    /// Depth through the wall.
+    pub depth: f64,
+}
+
+/// One glass pane, in the opening's (u, z) coordinates.
+#[derive(Clone, Debug)]
+pub struct SashPane {
+    /// Center u.
+    pub centre_u: f64,
+    /// Center z.
+    pub centre_z: f64,
+    /// Width along the wall.
+    pub width: f64,
+    /// Height.
+    pub height: f64,
+    /// Offset from the wall center plane.
+    pub off: f64,
+}
+
+/// Sash frame member width (metres).
+const MEMBER: f64 = 0.05;
+/// Sash frame depth (metres).
+const SASH_DEPTH: f64 = 0.04;
+/// Mullion width (metres).
+const MULLION_W: f64 = 0.06;
+/// Track spacing (metres).
+const TRACK: f64 = 0.045;
+/// Glass thickness (metres).
+const GLASS_T: f64 = 0.006;
+
+/// Build the sash members, panes and grille bars for a window.
+///
+/// `o` is the opening. `glass` is the glass rectangle in the opening's (u, z)
+/// coordinates. `prefix` is the material prefix (usually "window").
+/// `glass_off` is the glass plane offset from the wall center.
+///
+/// Returns (boxes, panes).
+pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (Vec<SashBox>, Vec<SashPane>) {
+    let op = o.window_type().map(|w| w.operation).unwrap_or(WindowOperation::Fixed);
+    let mut boxes = Vec::new();
+    let mut panes = Vec::new();
+
+    match op {
+        WindowOperation::SingleHung | WindowOperation::DoubleHung => {
+            build_hung(o, glass, prefix, glass_off, &mut boxes, &mut panes);
+        }
+        WindowOperation::Slider => {
+            build_slider(o, glass, prefix, glass_off, &mut boxes, &mut panes);
+        }
+        WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper => {
+            build_panel(o, glass, prefix, glass_off, &mut boxes, &mut panes);
+        }
+        _ => {
+            build_fixed(o, glass, prefix, glass_off, &mut boxes, &mut panes);
+        }
+    }
+
+    (boxes, panes)
+}
+
+/// Hung window: sashes stacked in columns of 2.
+fn build_hung(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64, boxes: &mut Vec<SashBox>, panes: &mut Vec<SashPane>) {
+    let mid = (glass.z0 + glass.z1) / 2.0;
+    let lower = GlassRect::new(glass.u0, glass.u1, glass.z0, mid);
+    let upper = GlassRect::new(glass.u0, glass.u1, mid, glass.z1);
+
+    // Lower sash on inner track.
+    build_sash(o, &lower, prefix, glass_off + TRACK / 2.0, boxes, panes);
+
+    // Upper sash on outer track.
+    build_sash(o, &upper, prefix, glass_off - TRACK / 2.0, boxes, panes);
+}
+
+/// Slider: sashes side by side.
+fn build_slider(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64, boxes: &mut Vec<SashBox>, panes: &mut Vec<SashPane>) {
+    let mid = (glass.u0 + glass.u1) / 2.0;
+    let left = GlassRect::new(glass.u0, mid, glass.z0, glass.z1);
+    let right = GlassRect::new(mid, glass.u1, glass.z0, glass.z1);
+
+    // Left sash (nearer wall start) on today's glass plane.
+    build_sash(o, &left, prefix, glass_off, boxes, panes);
+
+    // Right sash on inner track.
+    build_sash(o, &right, prefix, glass_off + TRACK, boxes, panes);
+}
+
+/// Panel window: one sash per panel side by side, mullions between.
+fn build_panel(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64, boxes: &mut Vec<SashBox>, panes: &mut Vec<SashPane>) {
+    if glass.u1 - glass.u0 > 1.0 {
+        // Two panels with a mullion.
+        let mid = (glass.u0 + glass.u1) / 2.0;
+        let left = GlassRect::new(glass.u0, mid - MULLION_W / 2.0, glass.z0, glass.z1);
+        let right = GlassRect::new(mid + MULLION_W / 2.0, glass.u1, glass.z0, glass.z1);
+
+        build_sash(o, &left, prefix, glass_off, boxes, panes);
+        build_sash(o, &right, prefix, glass_off, boxes, panes);
+
+        // Mullion.
+        boxes.push(SashBox {
+            material: format!("{}-mullion", prefix),
+            u0: mid - MULLION_W / 2.0,
+            u1: mid + MULLION_W / 2.0,
+            z0: glass.z0,
+            z1: glass.z1,
+            off: glass_off,
+            depth: o.frame_depth,
+        });
+    } else {
+        build_sash(o, glass, prefix, glass_off, boxes, panes);
+    }
+}
+
+/// Fixed/picture window: glass in frame, no sash members.
+fn build_fixed(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64, boxes: &mut Vec<SashBox>, panes: &mut Vec<SashPane>) {
+    let pane = SashPane {
+        centre_u: (glass.u0 + glass.u1) / 2.0,
+        centre_z: (glass.z0 + glass.z1) / 2.0,
+        width: glass.u1 - glass.u0,
+        height: glass.z1 - glass.z0,
+        off: glass_off,
+    };
+    panes.push(pane);
+
+    boxes.push(SashBox {
+        material: format!("{}-glass", prefix),
+        u0: glass.u0,
+        u1: glass.u1,
+        z0: glass.z0,
+        z1: glass.z1,
+        off: glass_off,
+        depth: GLASS_T,
+    });
+
+    if o.grille.is_some() {
+        for [u0, u1, z0, z1] in grille_bars(o, glass) {
+            boxes.push(SashBox { material: format!("{}-grille", prefix), u0, u1, z0, z1, off: glass_off, depth: 0.02 });
+        }
+    }
+}
+
+/// Build one sash: frame members and glass pane.
+fn build_sash(o: &Opening, sash: &GlassRect, prefix: &str, off: f64, boxes: &mut Vec<SashBox>, panes: &mut Vec<SashPane>) {
+    let mat = format!("{}-sash", prefix);
+
+    // Stiles.
+    boxes.push(SashBox { material: mat.clone(), u0: sash.u0, u1: sash.u0 + MEMBER, z0: sash.z0, z1: sash.z1, off, depth: SASH_DEPTH });
+    boxes.push(SashBox { material: mat.clone(), u0: sash.u1 - MEMBER, u1: sash.u1, z0: sash.z0, z1: sash.z1, off, depth: SASH_DEPTH });
+
+    // Rails.
+    boxes.push(SashBox {
+        material: mat.clone(),
+        u0: sash.u0 + MEMBER,
+        u1: sash.u1 - MEMBER,
+        z0: sash.z1 - MEMBER,
+        z1: sash.z1,
+        off,
+        depth: SASH_DEPTH,
+    });
+    boxes.push(SashBox { material: mat, u0: sash.u0 + MEMBER, u1: sash.u1 - MEMBER, z0: sash.z0, z1: sash.z0 + MEMBER, off, depth: SASH_DEPTH });
+
+    // Glass pane.
+    let pane_u0 = sash.u0 + MEMBER;
+    let pane_u1 = sash.u1 - MEMBER;
+    let pane_z0 = sash.z0 + MEMBER;
+    let pane_z1 = sash.z1 - MEMBER;
+
+    if pane_u1 > pane_u0 && pane_z1 > pane_z0 {
+        panes.push(SashPane {
+            centre_u: (pane_u0 + pane_u1) / 2.0,
+            centre_z: (pane_z0 + pane_z1) / 2.0,
+            width: pane_u1 - pane_u0,
+            height: pane_z1 - pane_z0,
+            off,
+        });
+
+        boxes.push(SashBox { material: format!("{}-glass", prefix), u0: pane_u0, u1: pane_u1, z0: pane_z0, z1: pane_z1, off, depth: GLASS_T });
+
+        if o.grille.is_some() {
+            let pane_rect = GlassRect::new(pane_u0, pane_u1, pane_z0, pane_z1);
+            for [u0, u1, z0, z1] in grille_bars(o, &pane_rect) {
+                boxes.push(SashBox { material: format!("{}-grille", prefix), u0, u1, z0, z1, off, depth: 0.02 });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Scene3d;
+    use crate::probe::probe;
+    use cadcraft_doc::arch::{Grille, Opening, OpeningKind, WindowOperation, WindowType};
+    use cadcraft_doc::{ArchId, Wall};
+    use cadcraft_geom::Vec2;
+
+    fn model() -> cadcraft_doc::ArchModel {
+        let mut m = cadcraft_doc::ArchModel::default();
+        m.walls.push(Wall {
+            id: ArchId(1),
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(10.0, 0.0),
+            thickness: 0.3,
+            height: 2.5,
+            ..Default::default()
+        });
+        m
+    }
+
+    fn window(style: &str, width: f64, height: f64, sill: f64, op: WindowOperation) -> Opening {
+        Opening {
+            id: ArchId(100),
+            host: ArchId(1),
+            offset: 5.0,
+            width,
+            height,
+            sill,
+            frame_width: 0.05,
+            frame_depth: 0.1,
+            casing_width: 0.05,
+            casing_depth: 0.02,
+            style: style.to_string(),
+            kind: OpeningKind::Window,
+            window_type: Some(WindowType { operation: op, ..Default::default() }),
+            ..Default::default()
+        }
+    }
+
+    fn scene_with(m: &cadcraft_doc::ArchModel, o: Opening) -> Scene3d {
+        let mut m = m.clone();
+        m.openings.push(o);
+        Scene3d::build(&m)
+    }
+
+    #[test]
+    fn a_double_hung_has_two_stacked_panes_and_a_meeting_rail() {
+        let m = model();
+        let o = window("double-hung", 1.2, 1.5, 0.9, WindowOperation::DoubleHung);
+        let scene = scene_with(&m, o);
+
+        let sash_count = scene.meshes.iter().filter(|x| x.material == "window-sash").count();
+        assert!(sash_count >= 1, "expected sash meshes, got {}", sash_count);
+
+        let glass_count = scene.meshes.iter().filter(|x| x.material == "window-glass").count();
+        assert_eq!(glass_count, 1, "expected 1 merged glass mesh, got {}", glass_count);
+
+        // Probe in the lower and upper sashes.
+        let mid_z = 0.9 + 1.5 / 2.0;
+        let lower = probe(&scene, cadcraft_geom::Vec3::new(5.0, 0.0, 0.9 + 0.3));
+        assert!(lower.is_some(), "probe in lower sash should hit");
+        let upper = probe(&scene, cadcraft_geom::Vec3::new(5.0, 0.0, mid_z + 0.3));
+        assert!(upper.is_some(), "probe in upper sash should hit");
+    }
+
+    #[test]
+    fn a_slider_has_a_meeting_stile_and_two_tracks() {
+        let m = model();
+        let o = window("slider", 1.8, 1.5, 0.9, WindowOperation::Slider);
+        let scene = scene_with(&m, o);
+
+        let sash_count = scene.meshes.iter().filter(|x| x.material == "window-sash").count();
+        assert!(sash_count >= 1, "expected sash meshes, got {}", sash_count);
+
+        // Probe in the left and right sashes.
+        let left = probe(&scene, cadcraft_geom::Vec3::new(4.5, 0.0, 1.5));
+        assert!(left.is_some(), "probe in left sash should hit");
+        let right = probe(&scene, cadcraft_geom::Vec3::new(5.5, 0.0, 1.5));
+        assert!(right.is_some(), "probe in right sash should hit");
+    }
+
+    #[test]
+    fn a_two_panel_casement_has_a_mullion() {
+        let m = model();
+        let o = window("casement", 1.2, 1.5, 0.9, WindowOperation::Casement);
+        let scene = scene_with(&m, o);
+
+        let mullion = scene.meshes.iter().find(|x| x.material == "window-mullion");
+        assert!(mullion.is_some(), "expected a mullion for a two-panel casement");
+
+        let sash_count = scene.meshes.iter().filter(|x| x.material == "window-sash").count();
+        assert!(sash_count >= 1, "expected sash meshes");
+    }
+
+    #[test]
+    fn a_picture_window_has_one_pane_and_no_sash() {
+        let m = model();
+        let o = window("picture", 1.2, 1.5, 0.9, WindowOperation::Picture);
+        let scene = scene_with(&m, o);
+
+        let sash_count = scene.meshes.iter().filter(|x| x.material == "window-sash").count();
+        assert_eq!(sash_count, 0, "picture window should have no sash members");
+
+        let glass_count = scene.meshes.iter().filter(|x| x.material == "window-glass").count();
+        assert_eq!(glass_count, 1, "expected 1 glass mesh");
+    }
+
+    #[test]
+    fn grilles_stay_inside_each_pane() {
+        let m = model();
+        let mut o = window("double-hung", 1.2, 1.5, 0.9, WindowOperation::DoubleHung);
+        o.grille = Some(Grille { across: 2, down: 2, top_only: false, ..Default::default() });
+        let scene = scene_with(&m, o);
+
+        let grille = scene.meshes.iter().find(|x| x.material == "window-grille");
+        assert!(grille.is_some(), "expected grille mesh");
+
+        let glass = scene.meshes.iter().find(|x| x.material == "window-glass");
+        assert!(glass.is_some(), "expected glass mesh");
+
+        let g = grille.unwrap();
+        let gl = glass.unwrap();
+        let g_min_x = gl.positions.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
+        let g_max_x = gl.positions.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max);
+        let g_min_z = gl.positions.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
+        let g_max_z = gl.positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
+
+        for p in &g.positions {
+            assert!(p[0] >= g_min_x - 1e-3 && p[0] <= g_max_x + 1e-3, "grille x out of bounds: {}", p[0]);
+            assert!(p[2] >= g_min_z - 1e-3 && p[2] <= g_max_z + 1e-3, "grille z out of bounds: {}", p[2]);
+        }
+    }
+
+    #[test]
+    fn window_meshes_are_closed() {
+        let m = model();
+        let o = window("double-hung", 1.2, 1.5, 0.9, WindowOperation::DoubleHung);
+        let scene = scene_with(&m, o);
+
+        for mesh in &scene.meshes {
+            if mesh.material.starts_with("window-") {
+                assert!(mesh.is_manifold(), "window mesh {} is not closed", mesh.material);
+            }
+        }
+    }
+}

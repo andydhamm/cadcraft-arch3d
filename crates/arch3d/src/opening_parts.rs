@@ -37,18 +37,38 @@ pub struct LeafBox {
     pub thickness: f64,
 }
 
-/// The panes of `o`: one where the opening has glass, none otherwise or with a missing or
+/// The panes of `o`: one per sash pane, none otherwise or with a missing or
 /// degenerate host wall.
 pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
-    if !has_glass(o) {
+    if !has_glass(o) || !matches!(o.kind, OpeningKind::Window) {
         return Vec::new();
     }
-    let Some(g) = glass_plane(model, o) else { return Vec::new() };
-    let (width, height) = (2.0 * g.half_width, g.top - g.bottom);
-    if !(width.is_finite() && height.is_finite() && width > 1e-9 && height > 1e-9) {
+    let Some(wall) = model.walls.iter().find(|w| w.id == o.host) else { return Vec::new() };
+    let d = wall.end - wall.start;
+    if !(d.len() > 1e-9) || !d.len().is_finite() {
         return Vec::new();
     }
-    vec![Pane { centre: [g.centre.x, g.centre.y, g.centre.z], normal: [g.normal.x, g.normal.y, 0.0], width, height }]
+    let dir = d.normalized();
+    let normal = Vec2::new(-dir.y, dir.x);
+    let (base, top) = crate::wall_span(model, wall).unwrap_or((0.0, wall.height));
+    let (glass_rect, glass_off) = crate::openings::flat_glass(o, wall.thickness, base, top);
+    let (_, sash_panes) = crate::sash::build(o, &glass_rect, "window", glass_off);
+
+    let mut out = Vec::new();
+    for p in sash_panes {
+        let mid = wall.start + dir * (o.offset + p.centre_u) + normal * p.off;
+        if mid.x.is_finite()
+            && mid.y.is_finite()
+            && p.centre_z.is_finite()
+            && p.width.is_finite()
+            && p.height.is_finite()
+            && p.width > 1e-9
+            && p.height > 1e-9
+        {
+            out.push(Pane { centre: [mid.x, mid.y, p.centre_z], normal: [normal.x, normal.y, 0.0], width: p.width, height: p.height });
+        }
+    }
+    out
 }
 
 /// The leaf boxes of `o` in the closed position, one per leaf solid the mesh builder makes.
