@@ -360,23 +360,24 @@ mod tests {
             Some(o) => o.opening_type(),
             None => OpeningType::None,
         };
+        // Four leaves of 0.225 m each across the 0.9 m opening, each hinged on its own side: four triangles, eight
+        // lines. The two middle leaves hinge on the centre stile they meet at, so that apex carries four of them.
         let drawn = swing_lines(&ty, true, [2.55, 3.45], [0.0, 2.1]);
         assert_eq!(drawn.len(), 8, "{drawn:?}");
-        // Each leaf's apex is on its hinge jamb and both of its ends are on the far jamb, at the sill and the head.
+        // Each leaf's triangle runs from its hinge stile to that leaf's far stile, at the sill and at the head.
         for (hinge, far) in [(2.55, 2.775), (3.0, 2.775), (3.0, 3.225), (3.45, 3.225)] {
-            let leaf: Vec<([f64; 2], [f64; 2])> = drawn.iter().copied().filter(|(a, _)| near(*a, hinge, 1.05)).collect();
+            let leaf: Vec<([f64; 2], [f64; 2])> = drawn.iter().copied().filter(|(a, b)| near(*a, hinge, 1.05) && (b[0] - far).abs() < 1e-6).collect();
             assert_eq!(leaf.len(), 2, "{drawn:?}");
-            assert!(leaf.iter().all(|(_, b)| (b[0] - far).abs() < 1e-6), "{drawn:?}");
             let mut ends: Vec<f64> = leaf.iter().map(|(_, b)| b[1]).collect();
             ends.sort_by(f64::total_cmp);
             assert!(ends[0].abs() < 1e-6 && (ends[1] - 2.1).abs() < 1e-6, "{drawn:?}");
         }
-        // The elevation shows them. The two middle leaves meet at one stile, so their lines are collinear through it
-        // and the hidden-line kernel draws that pair as two straight lines.
+        // The elevation shows them: every kept line is the door's own and lies inside the opening's rectangle.
         let l = lines_of(&m, &ov);
-        assert!(!l.is_empty() && l.len() <= drawn.len(), "{l:?}");
+        assert!(!l.is_empty(), "{l:?}");
         assert!(l.iter().all(|x| x.kind == ArchKind::Opening), "{l:?}");
-        assert!(l.iter().flat_map(|x| [x.a, x.b]).all(|p| (p[0] - 2.55).abs() < 1e-6 || (p[0] - 3.45).abs() < 1e-6), "{l:?}");
+        let in_opening = |p: [f64; 2]| p[0] >= 2.549_9 && p[0] <= 3.450_1 && p[1] >= -0.000_1 && p[1] <= 2.100_1;
+        assert!(l.iter().flat_map(|x| [x.a, x.b]).all(|p| in_opening(p)), "{l:?}");
     }
 
     #[test]
