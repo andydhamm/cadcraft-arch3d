@@ -573,11 +573,11 @@ mod tests {
     fn a_rail_and_a_mullion_have_the_same_width() {
         let glass = [0.0, 2.0, 0.0, 1.0];
         let rail = style_marks("single-hung", glass)
-            .iter()
-            .find_map(|m| matches!(*m, Mark::Bar { .. }).then_some(*m))
+            .into_iter()
+            .find_map(|m| matches!(m, Mark::Bar { .. }).then_some(m))
             .expect("a single-hung style draws a rail");
         let mullion =
-            style_marks("box", glass).iter().find_map(|m| matches!(*m, Mark::Bar { .. }).then_some(*m)).expect("a box style draws mullions");
+            style_marks("box", glass).into_iter().find_map(|m| matches!(m, Mark::Bar { .. }).then_some(m)).expect("a box style draws mullions");
         let Mark::Bar { u0: ru0, u1: ru1, z0: rz0, z1: rz1 } = rail else { panic!("a rail is not a bar") };
         let Mark::Bar { u0: mu0, u1: mu1, .. } = mullion else { panic!("a mullion is not a bar") };
         assert!((ru1 - ru0 - glass[1]).abs() < 1e-12, "a rail spans {}..{}", ru0, ru1);
@@ -616,6 +616,107 @@ mod tests {
         ] {
             for style in ["casement", "single-hung", "slider", "bay"] {
                 assert!(style_marks(style, glass).is_empty(), "{style} drew a mark on {glass:?}");
+            }
+        }
+    }
+
+    /// A style name the table does not know draws nothing however it is spelled, and one it does
+    /// know ignores case and padding; every mark of every known style stays on the glass.
+    #[test]
+    fn an_unknown_style_spelling_draws_nothing_and_a_known_one_ignores_padding() {
+        let glass = [0.0, 1.0, 0.0, 1.0];
+        for style in ["casement!", "casement x", "casement door", "single hung", "doublehung", "slider/awning", "bay window", "0.5"] {
+            assert!(style_marks(style, glass).is_empty(), "{style:?} drew a mark");
+        }
+        for style in WINDOW_STYLES {
+            let padded = format!(" {style} \n");
+            let marks = style_marks(&padded, glass);
+            assert_eq!(marks.is_empty(), style_marks(style, glass).is_empty(), "{style}: padding changes the answer");
+            for mark in &marks {
+                let values: [f64; 4] = match *mark {
+                    Mark::Bar { u0, u1, z0, z1 } => [u0, u1, z0, z1],
+                    Mark::Line { a, b } => [a[0], a[1], b[0], b[1]],
+                };
+                assert!(values.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)), "{style}: a mark leaves the glass at {values:?}");
+            }
+        }
+    }
+
+    /// An arrow's head is symmetric about its shaft: both strokes start at the tip, and the middle
+    /// of their two ends is the base of the head, however the arrow is aimed.
+    #[test]
+    fn an_arrows_head_is_symmetric_about_its_shaft() {
+        let cases = [([0.0, 0.0], [1.0, 0.0]), ([0.2, 0.2], [0.8, 0.8]), ([1.0, 0.0], [0.0, 0.0]), ([0.0, 1.0], [0.0, -1.0])];
+        for (from, tip) in cases {
+            let marks = arrow(from, tip);
+            assert_eq!(marks.len(), 3);
+            let Mark::Line { a, b } = marks[0] else { panic!("the first mark is the shaft") };
+            assert_eq!(a, from, "the shaft does not start where the arrow starts");
+            assert_eq!(b, tip, "the shaft does not end at the tip");
+            let dx = tip[0] - from[0];
+            let dz = tip[1] - from[1];
+            let scale = MARK_HEAD / dx.hypot(dz);
+            let base = [tip[0] - dx * scale, tip[1] - dz * scale];
+            let mut ends = Vec::new();
+            for mark in &marks[1..] {
+                match *mark {
+                    Mark::Line { a: start, b } => {
+                        assert_eq!(start, tip, "a head stroke does not start at the tip");
+                        ends.push(b);
+                    }
+                    Mark::Bar { .. } => panic!("a head stroke is not a line"),
+                }
+            }
+            assert_eq!(ends.len(), 2);
+            let mid = [(ends[0][0] + ends[1][0]) / 2.0, (ends[0][1] + ends[1][1]) / 2.0];
+            for (want, got) in base.iter().zip(mid.iter()) {
+                assert!((want - got).abs() < 1e-12, "the head leans away from its shaft: {base:?} against {mid:?}");
+            }
+        }
+    }
+
+    /// A stroke is as wide as `MARK_LINE_WIDTH`: along its own direction it runs from its start to
+    /// its end, and sideways it takes half the width either side of that line.
+    #[test]
+    fn a_stroke_is_as_wide_as_the_line_width() {
+        let extent = |a: [f64; 2], b: [f64; 2]| {
+            let mut mesh = Mesh::new("window-mark", ArchId(0));
+            push_stroke(&mut mesh, a, b, -0.011, 0.011);
+            assert!(!mesh.positions.is_empty(), "a stroke of length {} drew nothing", (b[0] - a[0]).hypot(b[1] - a[1]));
+            let pick = |axis: usize, fold: fn(f64, f64) -> f64| {
+                mesh.positions.iter().map(|p| p[axis] as f64).fold(if fold == f64::max { f64::MIN } else { f64::MAX }, fold)
+            };
+            (pick(0, f64::min), pick(0, f64::max), pick(2, f64::min), pick(2, f64::max))
+        };
+        let half = MARK_LINE_WIDTH / 2.0;
+        let (xmin, xmax, zmin, zmax) = extent([0.0, 0.0], [1.0, 0.0]);
+        assert!(xmin.abs() < 1e-12 && (xmax - 1.0).abs() < 1e-12, "a horizontal stroke spans {xmin}..{xmax} along");
+        assert!((zmin + half).abs() < 1e-12 && (zmax - half).abs() < 1e-12, "a horizontal stroke is {zmin}..{zmax} across");
+        let (xmin, xmax, zmin, zmax) = extent([0.0, 0.0], [0.0, 1.0]);
+        assert!((xmin + half).abs() < 1e-12 && (xmax - half).abs() < 1e-12, "a vertical stroke is {xmin}..{xmax} across");
+        assert!(zmin.abs() < 1e-12 && (zmax - 1.0).abs() < 1e-12, "a vertical stroke spans {zmin}..{zmax} along");
+    }
+
+    /// Glass just above `MARK_MIN_GLASS` still draws its marks, all of them finite and inside it:
+    /// a rail with its arrow and the four mullions of a bow stay on the glass.
+    #[test]
+    fn glass_just_above_the_minimum_still_draws_inside_it() {
+        let side = MARK_MIN_GLASS + 1e-9;
+        let glass = [0.0, side, 0.0, side];
+        let hung = style_marks("single-hung", glass);
+        assert!(!hung.is_empty(), "a single hung of the smallest legal glass draws nothing");
+        let bow = style_marks("bow", glass);
+        assert_eq!(bow.iter().filter(|m| matches!(*m, Mark::Bar { .. })).count(), 4, "a bow of the smallest legal glass does not draw four mullions");
+        for (style, marks) in [("single-hung", hung), ("bow", bow)] {
+            for mark in &marks {
+                let values: [f64; 4] = match *mark {
+                    Mark::Bar { u0, u1, z0, z1 } => {
+                        assert!(u1 > u0 && z1 > z0, "{style}: the bar is not ordered on {glass:?}");
+                        [u0, u1, z0, z1]
+                    }
+                    Mark::Line { a, b } => [a[0], a[1], b[0], b[1]],
+                };
+                assert!(values.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)), "{style}: a mark leaves {glass:?} at {values:?}");
             }
         }
     }
