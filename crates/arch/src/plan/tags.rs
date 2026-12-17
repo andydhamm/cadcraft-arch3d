@@ -482,7 +482,7 @@ mod tests {
         let mut both = PlanAnnotation::default();
         schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut both);
         let of = |out: &PlanAnnotation, layer: &str, kind: PlanLabelKind| {
-            out.labels.iter().find(|l| l.layer == layer && l.kind == kind).copied().expect("label")
+            out.labels.iter().find(|l| l.layer == layer && l.kind == kind).clone().expect("label")
         };
 
         let door_mark = of(&marks, LAYER_DOOR_TAG, PlanLabelKind::TypeMark);
