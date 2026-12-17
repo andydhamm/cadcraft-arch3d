@@ -821,4 +821,129 @@ mod tests {
         assert!(!f.accepts(Vec3::new(0.0, f64::NAN, 0.0)));
         assert!(!f.accepts(Vec3::new(0.0, 0.0, f64::NAN)));
     }
+
+    /// Two floor overviews of different levels are different filters: an overview is never the
+    /// no-op, their keys differ, and neither hides anything on its own.
+    #[test]
+    fn overview_keys_track_their_levels() {
+        use cadcraft_doc::arch::Level;
+        let model = ArchModel {
+            levels: vec![
+                Level { index: 0, name: "Ground".into(), elevation: 0.0, ..Level::default() },
+                Level { index: 3, name: "Upper".into(), elevation: 3.0, ..Level::default() },
+            ],
+            ..ArchModel::default()
+        };
+        let lower = ViewFilter::default().with_overview(&model, 0, true);
+        // The upper level carries the index 3, not the position 1.
+        let upper = ViewFilter::default().with_overview(&model, 3, false);
+        assert!(!lower.is_empty(), "an overview is not the no-op");
+        assert!(!upper.is_empty());
+        assert!(lower.hidden.is_empty() && upper.hidden.is_empty(), "no cutaway asks for nothing hidden");
+        assert_ne!(lower.key(), upper.key(), "two overviews cache beside each other, never over one another");
+        assert_eq!((lower.levels.unwrap().elevation, lower.levels.unwrap().lower_levels), (0.0, true));
+        assert_eq!((upper.levels.unwrap().elevation, upper.levels.unwrap().lower_levels), (3.0, false));
+    }
+
+    /// Every ceiling leaves an overview, even one on the level it shows; the floors, the ground and
+    /// a mesh with no level stay.
+    #[test]
+    fn overview_drops_the_ceilings_of_kept_levels_too() {
+        use crate::mesh::Mesh;
+        use cadcraft_doc::arch::Level;
+        let model = ArchModel { levels: vec![Level { index: 0, name: "Ground".into(), elevation: 0.0, ..Level::default() }], ..ArchModel::default() };
+        let mesh = |material: &str, e: f64| {
+            let mut m = Mesh::new(material, ArchId(1));
+            m.level_elevation = e;
+            m
+        };
+        let scene = Scene3d { meshes: vec![mesh("floor", 0.0), mesh("ceiling", 0.0), mesh("terrain", f64::NAN)], ..Scene3d::default() };
+        let kept = ViewFilter::default().with_overview(&model, 0, true).apply(&scene);
+        let parts: Vec<&str> = kept.meshes.iter().map(crate::probe::part_of).collect();
+        assert!(!parts.contains(&"ceiling"), "the ceiling of the shown level leaves too: {parts:?}");
+        assert!(parts.contains(&"floor"), "the shown level's floor stays: {parts:?}");
+        assert!(parts.contains(&"terrain"), "the ground has no level and stays: {parts:?}");
+    }
+
+    /// `with_overview` takes a level's index, never its position in the list: the filter carries the
+    /// index's elevation, and an index no level carries falls back to 0.0 and to the filter of that
+    /// elevation.
+    #[test]
+    fn overview_takes_a_level_index_not_a_position() {
+        use cadcraft_doc::arch::Level;
+        let model = ArchModel {
+            levels: vec![
+                Level { index: 0, name: "Ground".into(), elevation: 0.0, ..Level::default() },
+                Level { index: 5, name: "Upper".into(), elevation: 6.0, ..Level::default() },
+            ],
+            ..ArchModel::default()
+        };
+        let upper = ViewFilter::default().with_overview(&model, 5, true);
+        assert_eq!(upper.levels.unwrap().elevation, 6.0, "index 5 is the second level, whichever place it holds");
+        let ground = ViewFilter::default().with_overview(&model, 0, true);
+        assert_ne!(upper.key(), ground.key(), "the two overviews cache beside each other");
+        let missing = ViewFilter::default().with_overview(&model, 3, true);
+        assert_eq!(missing.levels.unwrap().elevation, 0.0, "an index no level carries falls back to 0.0");
+        assert_eq!(missing.key(), ground.key(), "the same elevation and lower-level flag is the same filter");
+    }
+
+    /// A level whose elevation is not finite drops no level: the two comparisons are false, so every
+    /// floor is kept while the ceilings and the roof still leave, and the key stays deterministic.
+    #[test]
+    fn overview_with_a_non_finite_elevation_keeps_every_level() {
+        use crate::mesh::Mesh;
+        use cadcraft_doc::arch::Level;
+        let model = ArchModel {
+            levels: vec![
+                Level { index: 0, name: "Ground".into(), elevation: 0.0, ..Level::default() },
+                Level { index: 1, name: "Broken".into(), elevation: f64::NAN, ..Level::default() },
+            ],
+            ..ArchModel::default()
+        };
+        let mesh = |material: &str, id: u32, e: f64| {
+            let mut m = Mesh::new(material, ArchId(id));
+            m.level_elevation = e;
+            m
+        };
+        let scene = Scene3d {
+            meshes: vec![
+                mesh("floor", 1, 0.0),
+                mesh("floor", 2, 3.0),
+                mesh("ceiling", 3, 0.0),
+                mesh("roof", 4, f64::NAN),
+                mesh("terrain", 5, f64::NAN),
+            ],
+            ..Scene3d::default()
+        };
+        let f = ViewFilter::default().with_overview(&model, 1, false);
+        let kept = f.apply(&scene).meshes.iter().map(|m| m.object.0).collect::<Vec<_>>();
+        assert_eq!(kept, vec![1, 2, 5], "only the ceiling and the roof leave: {kept:?}");
+        assert_eq!(f.key(), f.clone().with_overview(&model, 1, false).key(), "the key is deterministic");
+    }
+
+    /// The clip box and the near clip reach the pick, never the scene: `apply` leaves every mesh
+    /// alone, and such a filter is still its own filter (not the no-op, and not its key).
+    #[test]
+    fn clip_and_near_reach_the_pick_not_the_scene() {
+        use crate::mesh::Mesh;
+        let mut wall = Mesh::new("wall", ArchId(1));
+        wall.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        wall.indices = vec![0, 1, 2];
+        let scene = Scene3d { meshes: vec![wall], ..Scene3d::default() };
+        let f = ViewFilter {
+            hidden: Hidden::default(),
+            clip: Some(ClipBox { min: Vec3::new(-1.0, -1.0, -1.0), max: Vec3::new(1.0, 1.0, 1.0) }),
+            near: Some(0.5),
+            eye: Vec3::new(0.0, 0.0, 0.0),
+            forward: Vec3::new(0.0, 0.0, 1.0),
+            levels: None,
+            cutaway: false,
+        };
+        assert!(!f.is_empty(), "a clip-only filter is not the no-op");
+        assert_ne!(f.key(), 0, "a clip-only filter has a key of its own");
+        assert_eq!(f.apply(&scene).meshes.len(), 1, "the clip and the near clip leave the scene alone");
+        assert!(f.accepts(Vec3::new(0.0, 0.0, 0.6)), "0.6 is past the near clip of 0.5");
+        assert!(!f.accepts(Vec3::new(0.0, 0.0, 0.4)), "0.4 is nearer than the near clip of 0.5");
+        assert!(f.accepts(Vec3::new(0.0, 0.0, 0.5)), "the near clip is inclusive");
+    }
 }
