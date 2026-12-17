@@ -30,17 +30,19 @@ pub const MIP_LEVELS: u32 = TEXTURE_SIZE.ilog2() + 1;
 pub const TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 /// The finish a material shows: the deck boards' `deck` (Wood), else `wall-<f>`, `roof-<f>` or
-/// `floor-<f>` (case-insensitive).
+/// `floor-<f>` (case-insensitive). A bay window's roof, `window-roof-<f>`, is finished like the
+/// house roof.
 pub fn finish_of(material: &str) -> Option<Finish> {
     if let Some(f) = cadcraft_arch3d::texture::board_finish(material) {
         return Some(f);
     }
     let m = material.to_ascii_lowercase();
-    let name = ["wall-", "roof-", "floor-"].iter().find_map(|p| m.strip_prefix(p))?;
+    let name = ["wall-", "roof-", "floor-", "window-roof-"].iter().find_map(|p| m.strip_prefix(p))?;
     Finish::parse(name)
 }
 
-/// Array layer of a material: 1 + the finish index for `wall-<f>` / `roof-<f>` / `floor-<f>`, else 0
+/// Array layer of a material: 1 + the finish index for `wall-<f>` / `roof-<f>` / `floor-<f>` /
+/// `window-roof-<f>`, else 0
 /// (white). A [`crate::types::MaterialDef`]'d mesh takes its texture's layer instead
 /// ([`SceneLayers::layer_of`]).
 pub fn layer_for(material: &str) -> u32 {
@@ -402,6 +404,19 @@ impl MaterialTextures {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_roof_takes_the_roof_finish() {
+        for f in Finish::ALL {
+            let name = f.name();
+            let (bay, house) = (format!("window-roof-{name}"), format!("roof-{name}"));
+            assert_eq!(finish_of(&bay), finish_of(&house), "{name}");
+            assert_eq!(layer_for(&bay), layer_for(&house), "{name}");
+        }
+        for m in ["window-roof", "window-roof-", "window-roof-nonsense"] {
+            assert_eq!(finish_of(m), None, "{m}");
+        }
+    }
 
     #[test]
     fn normal_array_linear_flat_layer_zero() {

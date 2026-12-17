@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::{Opening, OpeningKind};
+
 /// Declares `digit`, `from_digit`, `name`, `parse` and `ALL` for a digit-coded enum.
 macro_rules! coded_enum {
     ($ty:ident, $n:literal, [$($var:ident = $digit:literal => $name:literal),+ $(,)?]) => {
@@ -364,243 +366,276 @@ pub enum OpeningType {
     None,
 }
 
-/// The mark of a door type: `D`, location (0 exterior, 1 interior), operation, leaves,
-/// leaf kind and the style number as two digits, e.g. `D112101`.
-pub fn door_mark(t: &DoorType, exterior: bool) -> String {
-    format!("D{}{}{}{}{:02}", if exterior { 0 } else { 1 }, t.operation.digit(), t.leaves.min(9), t.leaf.digit(), t.style_no.min(99))
-}
-
-/// The mark of a window type: `W`, operation, projection, sashes and the style number
-/// as two digits, e.g. `W20201`.
-pub fn window_mark(t: &WindowType) -> String {
-    format!("W{}{}{}{:02}", t.operation.digit(), t.projection.digit(), t.sashes.min(9), t.style_no.min(99))
-}
-
-/// A door or window type read back from its mark.
+/// One row of the style table: a style name and the type it stands for.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum ParsedMark {
-    /// A door mark.
-    Door {
-        /// True when digit 1 says exterior.
-        exterior: bool,
-        /// The decoded type; `leaves_set` is true.
-        ty: DoorType,
-    },
-    /// A window mark.
-    Window {
-        /// The decoded type.
-        ty: WindowType,
-    },
+pub struct StyleEntry {
+    /// The kind of opening the name belongs to.
+    pub kind: OpeningKind,
+    /// The style name, exactly as stored on the opening.
+    pub name: &'static str,
+    /// The type the name stands for.
+    pub ty: OpeningType,
+    /// True when the leaf count follows the opening's width.
+    pub leaves_by_width: bool,
 }
 
-/// Why a mark cannot be read: a wrong letter or length (digit 0) or an impossible digit.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MarkError {
-    /// The mark text that was refused.
-    pub mark: String,
-    /// The offending digit, counted from 1 after the letter; 0 for the letter or length.
-    pub digit: u8,
-    /// The field the digit codes: `location`, `operation`, `leaves`, `leaf`, `style`,
-    /// `projection`, `sashes`, or `length` / `letter`.
-    pub field: &'static str,
-    /// A readable explanation.
-    pub reason: String,
+const fn door(op: DoorOperation, leaves: u8, leaf: LeafKind, leaves_set: bool) -> OpeningType {
+    OpeningType::Door(DoorType { operation: op, leaves, leaf, style_no: 1, leaves_set })
 }
 
-impl std::fmt::Display for MarkError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.digit == 0 {
-            write!(f, "mark `{}` {}", self.mark, self.reason)
-        } else {
-            write!(f, "mark `{}`: digit {} ({}) {}", self.mark, self.digit, self.field, self.reason)
+const fn window(op: WindowOperation, projection: Projection, sashes: u8, side_angle: f64) -> OpeningType {
+    OpeningType::Window(WindowType { operation: op, projection, sashes, style_no: 1, projection_depth: 0.6, side_angle })
+}
+
+const fn row(kind: OpeningKind, name: &'static str, ty: OpeningType, leaves_by_width: bool) -> StyleEntry {
+    StyleEntry { kind, name, ty, leaves_by_width }
+}
+
+/// The only place a style name is read: every style name and the type it stands for.
+pub const STYLE_TABLE: &[StyleEntry] = &[
+    row(OpeningKind::Door, "hinged", door(DoorOperation::Swing, 1, LeafKind::Slab, false), true),
+    row(OpeningKind::Door, "hinged double", door(DoorOperation::Swing, 2, LeafKind::Slab, true), false),
+    row(OpeningKind::Door, "french", door(DoorOperation::Swing, 2, LeafKind::Glazed, true), false),
+    row(OpeningKind::Door, "glass", door(DoorOperation::Swing, 1, LeafKind::Glazed, false), false),
+    row(OpeningKind::Door, "dual-swing", door(DoorOperation::DualSwing, 1, LeafKind::Slab, false), true),
+    row(OpeningKind::Door, "sliding", door(DoorOperation::Sliding, 2, LeafKind::Glazed, false), false),
+    row(OpeningKind::Door, "pocket", door(DoorOperation::Pocket, 1, LeafKind::Slab, false), true),
+    row(OpeningKind::Door, "pocket double", door(DoorOperation::Pocket, 2, LeafKind::Slab, true), false),
+    row(OpeningKind::Door, "bifold", door(DoorOperation::Bifold, 1, LeafKind::Slab, false), true),
+    row(OpeningKind::Door, "bifold double", door(DoorOperation::Bifold, 2, LeafKind::Slab, true), false),
+    row(OpeningKind::Door, "fixed", door(DoorOperation::Fixed, 1, LeafKind::Glazed, false), false),
+    row(OpeningKind::Door, "glass-panel", door(DoorOperation::Fixed, 1, LeafKind::Glazed, false), false),
+    row(OpeningKind::Door, "shower", door(DoorOperation::Shower, 1, LeafKind::Glazed, false), false),
+    row(OpeningKind::GarageDoor, "garage", door(DoorOperation::Overhead, 1, LeafKind::Sectional, false), false),
+    row(OpeningKind::GarageDoor, "sectional", door(DoorOperation::Overhead, 1, LeafKind::Sectional, false), false),
+    row(OpeningKind::GarageDoor, "one-piece", door(DoorOperation::Overhead, 1, LeafKind::OnePiece, false), false),
+    row(OpeningKind::CasedOpening, "cased", door(DoorOperation::None, 0, LeafKind::None, false), false),
+    row(OpeningKind::Window, "single-hung", window(WindowOperation::SingleHung, Projection::Flat, 2, 45.0), false),
+    row(OpeningKind::Window, "double-hung", window(WindowOperation::DoubleHung, Projection::Flat, 2, 45.0), false),
+    row(OpeningKind::Window, "slider", window(WindowOperation::Slider, Projection::Flat, 2, 45.0), false),
+    row(OpeningKind::Window, "casement", window(WindowOperation::Casement, Projection::Flat, 1, 45.0), false),
+    row(OpeningKind::Window, "awning", window(WindowOperation::Awning, Projection::Flat, 1, 45.0), false),
+    row(OpeningKind::Window, "hopper", window(WindowOperation::Hopper, Projection::Flat, 1, 45.0), false),
+    row(OpeningKind::Window, "fixed", window(WindowOperation::Fixed, Projection::Flat, 1, 45.0), false),
+    row(OpeningKind::Window, "picture", window(WindowOperation::Picture, Projection::Flat, 1, 45.0), false),
+    row(OpeningKind::Window, "bay", window(WindowOperation::Fixed, Projection::Bay, 3, 45.0), false),
+    row(OpeningKind::Window, "box", window(WindowOperation::Fixed, Projection::Box, 3, 90.0), false),
+    row(OpeningKind::Window, "bow", window(WindowOperation::Fixed, Projection::Bow, 5, 45.0), false),
+];
+
+/// The type a style name stands for on this kind of opening at this width (metres).
+/// The name is matched exactly (case-sensitive) after trimming; `None` for an unknown name.
+pub fn type_for_style(kind: OpeningKind, name: &str, width: f64) -> Option<OpeningType> {
+    let name = name.trim();
+    let e = STYLE_TABLE.iter().find(|e| e.kind == kind && e.name == name)?;
+    Some(match e.ty {
+        OpeningType::Door(mut d) if e.leaves_by_width => {
+            d.leaves = leaves_by_width(d.operation, width);
+            OpeningType::Door(d)
         }
+        t => t,
+    })
+}
+
+/// The type of an opening of this kind with no style and no stored type.
+pub fn default_type(kind: OpeningKind) -> OpeningType {
+    match kind {
+        OpeningKind::Door => OpeningType::Door(DoorType::default()),
+        OpeningKind::GarageDoor => door(DoorOperation::Overhead, 1, LeafKind::Sectional, false),
+        OpeningKind::CasedOpening => door(DoorOperation::None, 0, LeafKind::None, false),
+        OpeningKind::Window => OpeningType::Window(WindowType::default()),
+        OpeningKind::Niche => OpeningType::None,
     }
 }
 
-impl std::error::Error for MarkError {}
-
-/// Read a door or window mark back into its type.
-pub fn parse_mark(s: &str) -> Result<ParsedMark, MarkError> {
-    let chars: Vec<char> = s.chars().take(2000).collect();
-    let n = s.chars().count();
-    let err = |digit: u8, field: &'static str, reason: String| MarkError { mark: s.to_string(), digit, field, reason };
-    let door = match chars.first() {
-        Some('D') => true,
-        Some('W') => false,
-        _ => {
-            return Err(err(0, "letter", "must start with D (7 characters) or W (6 characters)".into()));
-        }
-    };
-    let need = if door { 7 } else { 6 };
-    if n != need {
-        return Err(err(0, "length", format!("has {n} characters; a door mark has 7 (D and 6 digits), a window mark 6 (W and 5 digits)")));
-    }
-    let names: &[&'static str] =
-        if door { &["location", "operation", "leaves", "leaf", "style", "style"] } else { &["operation", "projection", "sashes", "style", "style"] };
-    let mut d = [0u8; 6];
-    for (i, c) in chars.iter().skip(1).enumerate() {
-        let field = names.get(i).copied().unwrap_or("style");
-        match c.to_digit(10) {
-            Some(v) => {
-                if let Some(slot) = d.get_mut(i) {
-                    *slot = v as u8;
+/// The table name that stands for this type (the plain form, never an appended `double`).
+pub fn canonical_style(t: &OpeningType) -> &'static str {
+    match t {
+        OpeningType::Door(d) => match d.operation {
+            DoorOperation::Swing => "hinged",
+            DoorOperation::DualSwing => "dual-swing",
+            DoorOperation::Sliding => "sliding",
+            DoorOperation::Pocket => "pocket",
+            DoorOperation::Bifold => "bifold",
+            DoorOperation::Fixed => "fixed",
+            DoorOperation::Shower => "shower",
+            DoorOperation::None => "cased",
+            DoorOperation::Overhead => {
+                if d.leaf == LeafKind::OnePiece {
+                    "one-piece"
+                } else {
+                    "sectional"
                 }
             }
-            None => return Err(err(i as u8 + 1, field, format!("is `{c}`, not a digit"))),
+        },
+        OpeningType::Window(w) => {
+            if w.projection == Projection::Flat {
+                w.operation.name()
+            } else {
+                w.projection.name()
+            }
         }
-    }
-    let bad_code = |i: usize, what: &str, max: u8| {
-        let field = names.get(i).copied().unwrap_or("style");
-        let v = d.get(i).copied().unwrap_or(0);
-        err(i as u8 + 1, field, format!("is {v}; there is no {what} {v} (0 to {max})"))
-    };
-    // A failed check names its field; the digit is where that field sits in the mark.
-    let at = |field: &str, door: bool| -> (u8, &'static str) {
-        match (door, field) {
-            (true, "operation") => (2, "operation"),
-            (true, "leaves") => (3, "leaves"),
-            (true, "leaf") => (4, "leaf"),
-            (true, _) => (5, "style"),
-            (false, "operation") => (1, "operation"),
-            (false, "projection") => (2, "projection"),
-            (false, "sashes") => (3, "sashes"),
-            (false, _) => (4, "style"),
-        }
-    };
-    let digit_at = |digit: u8| d.get(usize::from(digit) - 1).copied().unwrap_or(0);
-    if door {
-        let exterior = match d[0] {
-            0 => true,
-            1 => false,
-            _ => return Err(err(1, "location", format!("is {}; 0 is exterior and 1 is interior", d[0]))),
-        };
-        let Some(operation) = DoorOperation::from_digit(d[1]) else { return Err(bad_code(1, "door operation", 8)) };
-        let Some(leaf) = LeafKind::from_digit(d[3]) else { return Err(bad_code(3, "leaf kind", 6)) };
-        let ty = DoorType { operation, leaves: d[2], leaf, style_no: d[4] * 10 + d[5], leaves_set: true };
-        if let Err(e) = ty.check() {
-            let (digit, field) = at(e.field, true);
-            return Err(err(digit, field, format!("is {}; {}", digit_at(digit), e.reason)));
-        }
-        Ok(ParsedMark::Door { exterior, ty })
-    } else {
-        let Some(operation) = WindowOperation::from_digit(d[0]) else { return Err(bad_code(0, "window operation", 8)) };
-        let Some(projection) = Projection::from_digit(d[1]) else { return Err(bad_code(1, "projection", 3)) };
-        let ty = WindowType { operation, projection, sashes: d[2], style_no: d[3] * 10 + d[4], ..WindowType::default() };
-        if let Err(e) = ty.check() {
-            let (digit, field) = at(e.field, false);
-            return Err(err(digit, field, format!("is {}; {}", digit_at(digit), e.reason)));
-        }
-        Ok(ParsedMark::Window { ty })
+        OpeningType::None => "niche",
     }
 }
 
-/// The message for a door mark whose location digit disagrees with the wall it sits in.
-pub fn location_error(mark: &str, wall: &str, wall_is_exterior: bool) -> String {
-    let (digit, said, is) = if wall_is_exterior { (1, "interior", "exterior") } else { (0, "exterior", "interior") };
-    format!("mark `{mark}`: digit 1 (location) is {digit} ({said}) but wall {wall} is {is}")
+/// The style names a kind of opening offers, in table order.
+pub fn style_names(kind: OpeningKind) -> Vec<&'static str> {
+    STYLE_TABLE.iter().filter(|e| e.kind == kind).map(|e| e.name).collect()
+}
+
+/// The style a new opening of this kind starts with.
+pub fn default_style(kind: OpeningKind) -> &'static str {
+    match kind {
+        OpeningKind::Door => "hinged",
+        OpeningKind::GarageDoor => "garage",
+        OpeningKind::CasedOpening => "cased",
+        OpeningKind::Window => "fixed",
+        OpeningKind::Niche => "niche",
+    }
+}
+
+impl Opening {
+    /// The type of this opening: the stored type, else the one its style names, else the
+    /// kind's default. A door type whose leaf count was not set follows the width.
+    pub fn opening_type(&self) -> OpeningType {
+        let stored = match self.kind {
+            OpeningKind::Window => self.window_type.map(OpeningType::Window),
+            OpeningKind::Niche => None,
+            _ => self.door_type.map(OpeningType::Door),
+        };
+        match stored {
+            Some(OpeningType::Door(mut d)) => {
+                if !d.leaves_set {
+                    d.leaves = leaves_by_width(d.operation, self.width);
+                }
+                OpeningType::Door(d)
+            }
+            Some(t) => t,
+            None => type_for_style(self.kind, &self.style, self.width).unwrap_or_else(|| default_type(self.kind)),
+        }
+    }
+
+    /// The door type, or `None` for a window or niche.
+    pub fn door_type(&self) -> Option<DoorType> {
+        match self.opening_type() {
+            OpeningType::Door(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// The window type, or `None` for a door-like opening or niche.
+    pub fn window_type(&self) -> Option<WindowType> {
+        match self.opening_type() {
+            OpeningType::Window(w) => Some(w),
+            _ => None,
+        }
+    }
+
+    /// Store a type in the field that matches it.
+    pub fn set_type(&mut self, t: OpeningType) {
+        match t {
+            OpeningType::Door(d) => self.door_type = Some(d),
+            OpeningType::Window(w) => self.window_type = Some(w),
+            OpeningType::None => {}
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::arch::Opening;
 
-    fn all_door_types() -> Vec<DoorType> {
-        let mut v = Vec::new();
-        for operation in DoorOperation::ALL {
-            for leaves in 0..=9u8 {
-                for leaf in LeafKind::ALL {
-                    for style_no in [1u8, 7, 42, 99] {
-                        let t = DoorType { operation, leaves, leaf, style_no, leaves_set: true };
-                        if t.check().is_ok() {
-                            v.push(t);
-                        }
-                    }
+    #[test]
+    fn every_table_name_maps_to_its_type() {
+        assert_eq!(STYLE_TABLE.len(), 28);
+        for e in STYLE_TABLE {
+            let got = type_for_style(e.kind, e.name, 0.9);
+            assert!(got.is_some(), "{}", e.name);
+            match (got, e.ty) {
+                (Some(OpeningType::Door(g)), OpeningType::Door(t)) => {
+                    assert_eq!((g.operation, g.leaf, g.leaves_set), (t.operation, t.leaf, t.leaves_set), "{}", e.name);
+                    assert!(g.check().is_ok(), "{}", e.name);
                 }
-            }
-        }
-        v
-    }
-
-    #[test]
-    fn door_mark_of_an_interior_double_slab_door() {
-        let t = DoorType { operation: DoorOperation::Swing, leaves: 2, leaf: LeafKind::Slab, style_no: 1, leaves_set: true };
-        assert_eq!(door_mark(&t, false), "D112101");
-        let garage = DoorType { operation: DoorOperation::Overhead, leaves: 1, leaf: LeafKind::Sectional, style_no: 1, leaves_set: true };
-        assert_eq!(door_mark(&garage, true), "D061501");
-        let cased = DoorType { operation: DoorOperation::None, leaves: 0, leaf: LeafKind::None, style_no: 1, leaves_set: true };
-        assert_eq!(door_mark(&cased, false), "D100001");
-    }
-
-    #[test]
-    fn window_marks_follow_the_digits() {
-        let w = |operation, projection, sashes| WindowType { operation, projection, sashes, style_no: 1, ..WindowType::default() };
-        assert_eq!(window_mark(&w(WindowOperation::DoubleHung, Projection::Flat, 2)), "W20201");
-        assert_eq!(window_mark(&w(WindowOperation::Fixed, Projection::Bay, 3)), "W71301");
-        assert_eq!(window_mark(&w(WindowOperation::Fixed, Projection::Bow, 5)), "W73501");
-    }
-
-    #[test]
-    fn every_valid_mark_reads_back_to_its_type() {
-        let doors = all_door_types();
-        assert!(!doors.is_empty());
-        for t in doors {
-            for exterior in [true, false] {
-                let m = door_mark(&t, exterior);
-                assert_eq!(parse_mark(&m), Ok(ParsedMark::Door { exterior, ty: t }), "{m}");
-            }
-        }
-        for operation in WindowOperation::ALL {
-            for projection in Projection::ALL {
-                for sashes in 1..=9u8 {
-                    for style_no in [1u8, 55, 99] {
-                        let ty = WindowType { operation, projection, sashes, style_no, ..WindowType::default() };
-                        if ty.check().is_ok() {
-                            let m = window_mark(&ty);
-                            assert_eq!(parse_mark(&m), Ok(ParsedMark::Window { ty }), "{m}");
-                        }
-                    }
+                (Some(OpeningType::Window(g)), OpeningType::Window(t)) => {
+                    assert_eq!(g, t);
+                    assert!(g.check().is_ok(), "{}", e.name);
                 }
+                _ => assert!(false, "{} changed class", e.name),
             }
         }
+        let Some(OpeningType::Window(b)) = type_for_style(OpeningKind::Window, "box", 1.0) else { return };
+        assert_eq!((b.projection, b.sashes, b.side_angle), (Projection::Box, 3, 90.0));
+        // A name belongs to its kind only.
+        assert_eq!(type_for_style(OpeningKind::Window, "hinged", 1.0), None);
     }
 
     #[test]
-    fn impossible_marks_name_their_digit() {
-        let digit = |m: &str| parse_mark(m).err().map(|e| (e.digit, e.field));
-        assert_eq!(digit("D115101"), Some((3, "leaves")));
-        assert_eq!(digit("D212101"), Some((1, "location")));
-        assert_eq!(digit("D192101"), Some((2, "operation")));
-        assert_eq!(digit("D112901"), Some((4, "leaf")));
-        assert_eq!(digit("D112501"), Some((4, "leaf")));
-        assert_eq!(digit("D112100"), Some((5, "style")));
-        assert_eq!(digit("D11210x"), Some((6, "style")));
-        assert_eq!(digit("W20301"), Some((3, "sashes")));
-        assert_eq!(digit("W91201"), Some((1, "operation")));
-        assert_eq!(digit("W71201"), Some((2, "projection")));
-        assert_eq!(digit("W20200"), Some((4, "style")));
-        let e = parse_mark("D115101").err();
-        assert!(e.is_some_and(|e| e.to_string().starts_with("mark `D115101`: digit 3 (leaves) is 5")));
-        let e = parse_mark("D11210").err();
-        assert_eq!(
-            e.map(|e| (e.digit, e.field, e.to_string())),
-            Some((0, "length", "mark `D11210` has 6 characters; a door mark has 7 (D and 6 digits), a window mark 6 (W and 5 digits)".to_string()))
-        );
-        let e = parse_mark("X112101").err();
-        assert_eq!(
-            e.map(|e| (e.digit, e.field, e.to_string())),
-            Some((0, "letter", "mark `X112101` must start with D (7 characters) or W (6 characters)".to_string()))
-        );
-        assert_eq!(location_error("D0", "w4", false), "mark `D0`: digit 1 (location) is 0 (exterior) but wall w4 is interior");
-    }
-
-    #[test]
-    fn hostile_mark_text_never_panics() {
-        let long = "D".repeat(1000);
-        let wide = "D１１２１０１";
-        for s in ["", "D", "W", "é", "Dééééééé", "W２０２０１", wide, &long, "D11210\0", "d112101", "💥💥💥💥💥💥💥"] {
-            let _ = parse_mark(s).map_err(|e| e.to_string());
+    fn appended_double_names_fix_two_leaves() {
+        for name in ["hinged double", "pocket double", "bifold double"] {
+            let narrow = type_for_style(OpeningKind::Door, name, 0.6);
+            let Some(OpeningType::Door(d)) = narrow else { return assert!(false, "{name}") };
+            assert_eq!(d.leaves, 2);
+            assert!(d.leaves_set);
         }
+        assert_eq!(style_names(OpeningKind::Door).iter().filter(|n| n.ends_with(" double")).count(), 3);
+    }
+
+    #[test]
+    fn unknown_style_has_no_type() {
+        assert_eq!(type_for_style(OpeningKind::Door, "Hinged", 0.9), None);
+        assert_eq!(type_for_style(OpeningKind::Door, "", 0.9), None);
+        assert_eq!(type_for_style(OpeningKind::Door, "swinging", 0.9), None);
+        assert!(type_for_style(OpeningKind::Door, "  hinged ", 0.9).is_some());
+        assert_eq!(type_for_style(OpeningKind::Niche, "niche", 0.9), None);
+    }
+
+    #[test]
+    fn plain_hinged_follows_the_width() {
+        let leaves = |w| match type_for_style(OpeningKind::Door, "hinged", w) {
+            Some(OpeningType::Door(d)) => d.leaves,
+            _ => 0,
+        };
+        assert_eq!(leaves(0.9), 1);
+        assert!(leaves(1.5) > leaves(0.9));
+    }
+
+    #[test]
+    fn canonical_style_inverts_the_table() {
+        for e in STYLE_TABLE {
+            let canon = canonical_style(&e.ty);
+            let back = type_for_style(e.kind, canon, 0.9);
+            let same_op = |a: Option<OpeningType>| match (a, e.ty) {
+                (Some(OpeningType::Door(a)), OpeningType::Door(b)) => {
+                    a.operation == b.operation && (a.operation != DoorOperation::Overhead || a.leaf == b.leaf)
+                }
+                (Some(OpeningType::Window(a)), OpeningType::Window(b)) => a.operation == b.operation && a.projection == b.projection,
+                _ => false,
+            };
+            assert!(same_op(back), "{} -> {canon}", e.name);
+        }
+        for k in [OpeningKind::Door, OpeningKind::GarageDoor, OpeningKind::CasedOpening, OpeningKind::Window] {
+            assert!(style_names(k).contains(&default_style(k)));
+            // A default type is named by a table row of its own kind.
+            assert!(style_names(k).contains(&canonical_style(&default_type(k))));
+        }
+    }
+
+    #[test]
+    fn accessor_prefers_the_stored_type() {
+        let mut o = Opening::new(crate::arch::ArchId(1), 0.0, 0.9, 2.1, OpeningKind::Door);
+        assert_eq!(o.door_type().map(|d| d.operation), Some(DoorOperation::Swing));
+        assert_eq!(o.window_type(), None);
+        o.style = "sliding".into();
+        assert_eq!(o.door_type().map(|d| d.operation), Some(DoorOperation::Sliding));
+        o.set_type(OpeningType::Door(DoorType { operation: DoorOperation::Pocket, ..DoorType::default() }));
+        assert_eq!(o.door_type().map(|d| d.operation), Some(DoorOperation::Pocket));
+        let w = Opening::new(crate::arch::ArchId(2), 0.0, 1.0, 1.2, OpeningKind::Window);
+        assert_eq!(w.window_type().map(|t| t.operation), Some(WindowOperation::Slider));
+        assert_eq!(w.door_type(), None);
+        let mut junk = w.clone();
+        junk.style = "mystery".into();
+        assert_eq!(junk.window_type(), Some(WindowType::default()));
     }
 
     #[test]

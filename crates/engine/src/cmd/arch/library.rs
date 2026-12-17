@@ -393,6 +393,19 @@ mod tests {
     }
 
     #[test]
+    fn library_item_material_without_pattern_has_null_pattern() {
+        let dir = TempDir::new("library-material-no-pattern");
+        let mut s = session(&dir);
+        // Create a material without a pattern, then check library.item returns null for it.
+        let new = run(&mut s, "material.new", json!({"name": "Plain Red", "class": "plaster", "colour": "#ff0000"}));
+        let id = new["item"].as_str().unwrap().to_string();
+        let r = run(&mut s, "library.item", json!({"id": id}));
+        let m = r["item"]["material"].clone();
+        assert!(m["pattern"].is_null(), "{m}");
+        assert!(m["colour"].as_str().is_some_and(|c| c.len() == 7 && c.starts_with('#')), "{m}");
+    }
+
+    #[test]
     fn library_place_still_places_a_chair() {
         crate::library::testing::install_io();
         let mut s = Session::new();
