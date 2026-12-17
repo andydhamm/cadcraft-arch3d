@@ -1585,7 +1585,7 @@ mod tests {
         let dir = TempDir::new("library-edit-light-atomic");
         let mut s = session(&dir);
         let copy = bare_lamp(&mut s);
-        let e = s.execute("library.edit", &json!({"item": copy, "name": "Renamed", "light": {"lumens": 500, "cone": 0.0}})).unwrap_err().to_string();
+        let e = s.execute("library.edit", &json!({"item": copy, "name": "Renamed", "light": {"lumens": 500, "cone": -0.5}})).unwrap_err().to_string();
         assert!(e.contains("cone"), "{e}");
         let rec = copy_json(&s, &copy);
         assert_ne!(rec["name"], json!("Renamed"), "{rec}");
