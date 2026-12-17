@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::{Opening, OpeningKind};
+
 /// Declares `digit`, `from_digit`, `name`, `parse` and `ALL` for a digit-coded enum.
 macro_rules! coded_enum {
     ($ty:ident, $n:literal, [$($var:ident = $digit:literal => $name:literal),+ $(,)?]) => {
@@ -364,10 +366,277 @@ pub enum OpeningType {
     None,
 }
 
+/// One row of the style table: a style name and the type it stands for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StyleEntry {
+    /// The kind of opening the name belongs to.
+    pub kind: OpeningKind,
+    /// The style name, exactly as stored on the opening.
+    pub name: &'static str,
+    /// The type the name stands for.
+    pub ty: OpeningType,
+    /// True when the leaf count follows the opening's width.
+    pub leaves_by_width: bool,
+}
+
+const fn door(op: DoorOperation, leaves: u8, leaf: LeafKind, leaves_set: bool) -> OpeningType {
+    OpeningType::Door(DoorType { operation: op, leaves, leaf, style_no: 1, leaves_set })
+}
+
+const fn window(op: WindowOperation, projection: Projection, sashes: u8, side_angle: f64) -> OpeningType {
+    OpeningType::Window(WindowType { operation: op, projection, sashes, style_no: 1, projection_depth: 0.6, side_angle })
+}
+
+const fn row(kind: OpeningKind, name: &'static str, ty: OpeningType, leaves_by_width: bool) -> StyleEntry {
+    StyleEntry { kind, name, ty, leaves_by_width }
+}
+
+/// The only place a style name is read: every style name and the type it stands for.
+pub const STYLE_TABLE: &[StyleEntry] = &[
+    row(OpeningKind::Door, "hinged", door(DoorOperation::Swing, 1, LeafKind::Slab, false), true),
+    row(OpeningKind::Door, "hinged double", door(DoorOperation::Swing, 2, LeafKind::Slab, true), false),
+    row(OpeningKind::Door, "french", door(DoorOperation::Swing, 2, LeafKind::Glazed, true), false),
+    row(OpeningKind::Door, "glass", door(DoorOperation::Swing, 1, LeafKind::Glazed, false), false),
+    row(OpeningKind::Door, "dual-swing", door(DoorOperation::DualSwing, 1, LeafKind::Slab, false), true),
+    row(OpeningKind::Door, "sliding", door(DoorOperation::Sliding, 2, LeafKind::Glazed, false), false),
+    row(OpeningKind::Door, "pocket", door(DoorOperation::Pocket, 1, LeafKind::Slab, false), true),
+    row(OpeningKind::Door, "pocket double", door(DoorOperation::Pocket, 2, LeafKind::Slab, true), false),
+    row(OpeningKind::Door, "bifold", door(DoorOperation::Bifold, 1, LeafKind::Slab, false), true),
+    row(OpeningKind::Door, "bifold double", door(DoorOperation::Bifold, 2, LeafKind::Slab, true), false),
+    row(OpeningKind::Door, "fixed", door(DoorOperation::Fixed, 1, LeafKind::Glazed, false), false),
+    row(OpeningKind::Door, "glass-panel", door(DoorOperation::Fixed, 1, LeafKind::Glazed, false), false),
+    row(OpeningKind::Door, "shower", door(DoorOperation::Shower, 1, LeafKind::Glazed, false), false),
+    row(OpeningKind::GarageDoor, "garage", door(DoorOperation::Overhead, 1, LeafKind::Sectional, false), false),
+    row(OpeningKind::GarageDoor, "sectional", door(DoorOperation::Overhead, 1, LeafKind::Sectional, false), false),
+    row(OpeningKind::GarageDoor, "one-piece", door(DoorOperation::Overhead, 1, LeafKind::OnePiece, false), false),
+    row(OpeningKind::CasedOpening, "cased", door(DoorOperation::None, 0, LeafKind::None, false), false),
+    row(OpeningKind::Window, "single-hung", window(WindowOperation::SingleHung, Projection::Flat, 2, 45.0), false),
+    row(OpeningKind::Window, "double-hung", window(WindowOperation::DoubleHung, Projection::Flat, 2, 45.0), false),
+    row(OpeningKind::Window, "slider", window(WindowOperation::Slider, Projection::Flat, 2, 45.0), false),
+    row(OpeningKind::Window, "casement", window(WindowOperation::Casement, Projection::Flat, 1, 45.0), false),
+    row(OpeningKind::Window, "awning", window(WindowOperation::Awning, Projection::Flat, 1, 45.0), false),
+    row(OpeningKind::Window, "hopper", window(WindowOperation::Hopper, Projection::Flat, 1, 45.0), false),
+    row(OpeningKind::Window, "fixed", window(WindowOperation::Fixed, Projection::Flat, 1, 45.0), false),
+    row(OpeningKind::Window, "picture", window(WindowOperation::Picture, Projection::Flat, 1, 45.0), false),
+    row(OpeningKind::Window, "bay", window(WindowOperation::Fixed, Projection::Bay, 3, 45.0), false),
+    row(OpeningKind::Window, "box", window(WindowOperation::Fixed, Projection::Box, 3, 90.0), false),
+    row(OpeningKind::Window, "bow", window(WindowOperation::Fixed, Projection::Bow, 5, 45.0), false),
+];
+
+/// The type a style name stands for on this kind of opening at this width (metres).
+/// The name is matched exactly (case-sensitive) after trimming; `None` for an unknown name.
+pub fn type_for_style(kind: OpeningKind, name: &str, width: f64) -> Option<OpeningType> {
+    let name = name.trim();
+    let e = STYLE_TABLE.iter().find(|e| e.kind == kind && e.name == name)?;
+    Some(match e.ty {
+        OpeningType::Door(mut d) if e.leaves_by_width => {
+            d.leaves = leaves_by_width(d.operation, width);
+            OpeningType::Door(d)
+        }
+        t => t,
+    })
+}
+
+/// The type of an opening of this kind with no style and no stored type.
+pub fn default_type(kind: OpeningKind) -> OpeningType {
+    match kind {
+        OpeningKind::Door => OpeningType::Door(DoorType::default()),
+        OpeningKind::GarageDoor => door(DoorOperation::Overhead, 1, LeafKind::Sectional, false),
+        OpeningKind::CasedOpening => door(DoorOperation::None, 0, LeafKind::None, false),
+        OpeningKind::Window => OpeningType::Window(WindowType::default()),
+        OpeningKind::Niche => OpeningType::None,
+    }
+}
+
+/// The table name that stands for this type (the plain form, never an appended `double`).
+pub fn canonical_style(t: &OpeningType) -> &'static str {
+    match t {
+        OpeningType::Door(d) => match d.operation {
+            DoorOperation::Swing => "hinged",
+            DoorOperation::DualSwing => "dual-swing",
+            DoorOperation::Sliding => "sliding",
+            DoorOperation::Pocket => "pocket",
+            DoorOperation::Bifold => "bifold",
+            DoorOperation::Fixed => "fixed",
+            DoorOperation::Shower => "shower",
+            DoorOperation::None => "cased",
+            DoorOperation::Overhead => {
+                if d.leaf == LeafKind::OnePiece {
+                    "one-piece"
+                } else {
+                    "sectional"
+                }
+            }
+        },
+        OpeningType::Window(w) => {
+            if w.projection == Projection::Flat {
+                w.operation.name()
+            } else {
+                w.projection.name()
+            }
+        }
+        OpeningType::None => "niche",
+    }
+}
+
+/// The style names a kind of opening offers, in table order.
+pub fn style_names(kind: OpeningKind) -> Vec<&'static str> {
+    STYLE_TABLE.iter().filter(|e| e.kind == kind).map(|e| e.name).collect()
+}
+
+/// The style a new opening of this kind starts with.
+pub fn default_style(kind: OpeningKind) -> &'static str {
+    match kind {
+        OpeningKind::Door => "hinged",
+        OpeningKind::GarageDoor => "garage",
+        OpeningKind::CasedOpening => "cased",
+        OpeningKind::Window => "fixed",
+        OpeningKind::Niche => "niche",
+    }
+}
+
+impl Opening {
+    /// The type of this opening: the stored type, else the one its style names, else the
+    /// kind's default. A door type whose leaf count was not set follows the width.
+    pub fn opening_type(&self) -> OpeningType {
+        let stored = match self.kind {
+            OpeningKind::Window => self.window_type.map(OpeningType::Window),
+            OpeningKind::Niche => None,
+            _ => self.door_type.map(OpeningType::Door),
+        };
+        match stored {
+            Some(OpeningType::Door(mut d)) => {
+                if !d.leaves_set {
+                    d.leaves = leaves_by_width(d.operation, self.width);
+                }
+                OpeningType::Door(d)
+            }
+            Some(t) => t,
+            None => type_for_style(self.kind, &self.style, self.width).unwrap_or_else(|| default_type(self.kind)),
+        }
+    }
+
+    /// The door type, or `None` for a window or niche.
+    pub fn door_type(&self) -> Option<DoorType> {
+        match self.opening_type() {
+            OpeningType::Door(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// The window type, or `None` for a door-like opening or niche.
+    pub fn window_type(&self) -> Option<WindowType> {
+        match self.opening_type() {
+            OpeningType::Window(w) => Some(w),
+            _ => None,
+        }
+    }
+
+    /// Store a type in the field that matches it.
+    pub fn set_type(&mut self, t: OpeningType) {
+        match t {
+            OpeningType::Door(d) => self.door_type = Some(d),
+            OpeningType::Window(w) => self.window_type = Some(w),
+            OpeningType::None => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::arch::Opening;
+
+    #[test]
+    fn every_table_name_maps_to_its_type() {
+        assert_eq!(STYLE_TABLE.len(), 28);
+        for e in STYLE_TABLE {
+            let got = type_for_style(e.kind, e.name, 0.9);
+            assert!(got.is_some(), "{}", e.name);
+            match (got, e.ty) {
+                (Some(OpeningType::Door(g)), OpeningType::Door(t)) => {
+                    assert_eq!((g.operation, g.leaf, g.leaves_set), (t.operation, t.leaf, t.leaves_set), "{}", e.name);
+                    assert!(g.check().is_ok(), "{}", e.name);
+                }
+                (Some(OpeningType::Window(g)), OpeningType::Window(t)) => {
+                    assert_eq!(g, t);
+                    assert!(g.check().is_ok(), "{}", e.name);
+                }
+                _ => assert!(false, "{} changed class", e.name),
+            }
+        }
+        let Some(OpeningType::Window(b)) = type_for_style(OpeningKind::Window, "box", 1.0) else { return };
+        assert_eq!((b.projection, b.sashes, b.side_angle), (Projection::Box, 3, 90.0));
+        // A name belongs to its kind only.
+        assert_eq!(type_for_style(OpeningKind::Window, "hinged", 1.0), None);
+    }
+
+    #[test]
+    fn appended_double_names_fix_two_leaves() {
+        for name in ["hinged double", "pocket double", "bifold double"] {
+            let narrow = type_for_style(OpeningKind::Door, name, 0.6);
+            let Some(OpeningType::Door(d)) = narrow else { return assert!(false, "{name}") };
+            assert_eq!(d.leaves, 2);
+            assert!(d.leaves_set);
+        }
+        assert_eq!(style_names(OpeningKind::Door).iter().filter(|n| n.ends_with(" double")).count(), 3);
+    }
+
+    #[test]
+    fn unknown_style_has_no_type() {
+        assert_eq!(type_for_style(OpeningKind::Door, "Hinged", 0.9), None);
+        assert_eq!(type_for_style(OpeningKind::Door, "", 0.9), None);
+        assert_eq!(type_for_style(OpeningKind::Door, "swinging", 0.9), None);
+        assert!(type_for_style(OpeningKind::Door, "  hinged ", 0.9).is_some());
+        assert_eq!(type_for_style(OpeningKind::Niche, "niche", 0.9), None);
+    }
+
+    #[test]
+    fn plain_hinged_follows_the_width() {
+        let leaves = |w| match type_for_style(OpeningKind::Door, "hinged", w) {
+            Some(OpeningType::Door(d)) => d.leaves,
+            _ => 0,
+        };
+        assert_eq!(leaves(0.9), 1);
+        assert!(leaves(1.5) > leaves(0.9));
+    }
+
+    #[test]
+    fn canonical_style_inverts_the_table() {
+        for e in STYLE_TABLE {
+            let canon = canonical_style(&e.ty);
+            let back = type_for_style(e.kind, canon, 0.9);
+            let same_op = |a: Option<OpeningType>| match (a, e.ty) {
+                (Some(OpeningType::Door(a)), OpeningType::Door(b)) => {
+                    a.operation == b.operation && (a.operation != DoorOperation::Overhead || a.leaf == b.leaf)
+                }
+                (Some(OpeningType::Window(a)), OpeningType::Window(b)) => a.operation == b.operation && a.projection == b.projection,
+                _ => false,
+            };
+            assert!(same_op(back), "{} -> {canon}", e.name);
+        }
+        for k in [OpeningKind::Door, OpeningKind::GarageDoor, OpeningKind::CasedOpening, OpeningKind::Window] {
+            assert!(style_names(k).contains(&default_style(k)));
+            // A default type is named by a table row of its own kind.
+            assert!(style_names(k).contains(&canonical_style(&default_type(k))));
+        }
+    }
+
+    #[test]
+    fn accessor_prefers_the_stored_type() {
+        let mut o = Opening::new(crate::arch::ArchId(1), 0.0, 0.9, 2.1, OpeningKind::Door);
+        assert_eq!(o.door_type().map(|d| d.operation), Some(DoorOperation::Swing));
+        assert_eq!(o.window_type(), None);
+        o.style = "sliding".into();
+        assert_eq!(o.door_type().map(|d| d.operation), Some(DoorOperation::Sliding));
+        o.set_type(OpeningType::Door(DoorType { operation: DoorOperation::Pocket, ..DoorType::default() }));
+        assert_eq!(o.door_type().map(|d| d.operation), Some(DoorOperation::Pocket));
+        let w = Opening::new(crate::arch::ArchId(2), 0.0, 1.0, 1.2, OpeningKind::Window);
+        assert_eq!(w.window_type().map(|t| t.operation), Some(WindowOperation::Slider));
+        assert_eq!(w.door_type(), None);
+        let mut junk = w.clone();
+        junk.style = "mystery".into();
+        assert_eq!(junk.window_type(), Some(WindowType::default()));
+    }
 
     #[test]
     fn door_type_round_trips_through_json() {
