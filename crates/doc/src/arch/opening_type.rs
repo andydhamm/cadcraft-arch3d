@@ -954,7 +954,7 @@ mod tests {
         assert_eq!(parse_mark("D11a101").err().map(|e| e.digit), Some(3));
         assert_eq!(parse_mark("W00201").err().map(|e| (e.digit, e.field)), Some((1, "operation")));
         assert_eq!(parse_mark("W20301").err().map(|e| e.digit), Some(3));
-        assert_eq!(parse_mark("W71201").err().map(|e| (e.digit, e.field)), Some((2, "projection")));
+        assert_eq!(parse_mark("W71201").err().map(|e| (e.digit, e.field)), Some((3, "sashes")));
         assert_eq!(parse_mark("W20200").err().map(|e| (e.digit, e.field)), Some((4, "style")));
         let len = parse_mark("D11210").err();
         assert_eq!(
@@ -1107,7 +1107,7 @@ mod tests {
         // Bow with 3 sashes (one below lower bound) is invalid
         let bow3 = WindowType { projection: Projection::Bow, sashes: 3, ..WindowType::default() };
         let e3 = parse_mark(&window_mark(&bow3)).err();
-        assert_eq!(e3.map(|e| (e.digit, e.field)), Some((2, "projection")));
+        assert_eq!(e3.map(|e| (e.digit, e.field)), Some((3, "sashes")));
         // Bow with 10 sashes would clamp to 9 in the mark, so use check() directly
         let bow10 = WindowType { projection: Projection::Bow, sashes: 10, ..WindowType::default() };
         assert!(bow10.check().is_err());
