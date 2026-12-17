@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-17 07:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 07:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 1 of 32 segments merged · 0 of 15 acceptance checks**
 
-18,659 workspace tests passing at the last merge · 2066 segments merged in all · 0 of 17 seats working · PAUSED
+18,659 workspace tests passing at the last merge · 2066 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -41,15 +41,14 @@ Updated 2026-12-17 07:00 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 0 / 15 | 1.0 h so far · expected done Dec 17 10:08–Feb 05 11:46 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 0 / 15 | 1.3 h so far · expected done Dec 17 10:23–Feb 05 12:01 UTC |
 
 ## Phase 31 segments
 
-27 queued, 3 merging, 1 merged, 1 gate, 1 replaced
+28 queued, 3 merging, 1 merged, 1 replaced
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-c58ab5293` | merge upstream upstream/main up to c58ab5293 (2 commits) | gate | claude-sonnet-b |
 | `p31-opening-types` | Door and window types as fields on the opening | merging | claude-sonnet-c |
 | `p31-cabinet-codes` | Cabinet trade codes in inches | merging | claude-sonnet-d |
 | `p31-part-names-probe` | Part names in doc and the probe: sash, mullion, seat, headboard, bay roof | merging | claude-sonnet-a |
@@ -58,6 +57,7 @@ Updated 2026-12-17 07:00 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 17 07:14 | `harden-p29-paint-texture-once` | refused | 18,699 pass | darwin-ws3 |
 | Dec 17 05:58 | `upstream-sync-d522c39e9` | merged | 18,659 pass | claude-sonnet-b |
 | Dec 17 05:28 | `harden-p30-guide-32a-ceiling-fixtures` | merged | 18,651 pass | tturbo-mac |
 | Dec 17 05:00 | `harden-p30-fix-library-edit-light-kind` | merged | 18,643 pass | qwen4-ws1 |
@@ -69,26 +69,25 @@ Updated 2026-12-17 07:00 UTC. This page and the card in the README are regenerat
 | Dec 17 03:28 | `upstream-sync-35b469e5b` | merged | 18,573 pass | qwen4-ws5 |
 | Dec 17 02:57 | `harden-p29-paint-texture-once` | refused | 18,616 pass | darwin-ws3 |
 | Dec 17 02:31 | `harden-p23-live-sync` | merged | 18,576 pass | qwen4-ws1 |
-| Dec 17 02:31 | `harden-p17-observables-model` | merged | 18,576 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | down | 1744 |
-| bonsai-b | bonsai2-27b | down | 1686 |
-| bonsai-ws2-a | bonsai2-27b | down | 1488 |
-| bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| bonsai-ws5 | bonsai2-27b | held | 396 |
+| bonsai-a | bonsai2-27b | idle | 1744 |
+| bonsai-b | bonsai2-27b | idle | 1686 |
+| bonsai-ws2-a | bonsai2-27b | idle | 1488 |
+| bonsai-ws2-b | bonsai2-27b | idle | 1414 |
+| bonsai-ws5 | bonsai2-27b | idle | 396 |
 | claude-sonnet-a | sonnet | idle | 290 |
-| claude-sonnet-b | sonnet | gate | 300 |
+| claude-sonnet-b | sonnet | idle | 300 |
 | claude-sonnet-c | sonnet | idle | 197 |
 | claude-sonnet-d | sonnet | idle | 229 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2028 |
-| kimi-k31 | k3.1-pro-highspeed | held | 111 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2028 |
+| kimi-k31 | k3.1-pro-highspeed | idle | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 189 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | gate | 313 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1655 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1084 |
+| qwen4-ws1 | qwen4 | idle | 313 |
+| tturbo-mac | tturbo-ultraheretic | idle | 1655 |
+| tturbo-mac2 | tturbo-ultraheretic | idle | 1084 |
