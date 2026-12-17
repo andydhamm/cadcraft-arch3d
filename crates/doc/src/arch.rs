@@ -23,6 +23,7 @@ pub mod light;
 pub mod look;
 pub mod material_spec;
 pub mod molding;
+pub mod opening_type;
 pub mod paint;
 pub mod photo;
 pub mod planview;
@@ -43,6 +44,8 @@ pub use light::*;
 pub use look::*;
 pub use material_spec::*;
 pub use molding::*;
+// `opening_type::Projection` clashes with `backdrop::Projection`; reach it by its module path.
+pub use opening_type::{DOOR_LEAF_GAP, DoorOperation, DoorType, LeafKind, OpeningType, TypeError, WindowOperation, WindowType, leaves_by_width};
 pub use paint::*;
 pub use photo::*;
 pub use planview::*;
@@ -843,6 +846,15 @@ pub struct Opening {
     /// and other non-door openings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hardware: Option<DoorHardware>,
+    /// Door operation, leaves and leaf kind; `None` falls back to the style.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub door_type: Option<DoorType>,
+    /// Window operation, projection and sashes; `None` falls back to the style.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_type: Option<WindowType>,
+    /// Free-text label shown on the opening's plan symbol and schedules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 impl Default for Opening {
@@ -881,6 +893,9 @@ impl Default for Opening {
             face: None,
             material: None,
             hardware: None,
+            door_type: None,
+            window_type: None,
+            label: None,
         }
     }
 }
@@ -936,6 +951,9 @@ impl Opening {
             face: None,
             material: None,
             hardware: None,
+            door_type: None,
+            window_type: None,
+            label: None,
         }
     }
 }
