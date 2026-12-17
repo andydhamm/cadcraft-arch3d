@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-17 02:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 02:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 30 of 30: The catalogs: real pictures, real choices, your own items — 75 of 76 segments merged · 12 of 12 acceptance checks**
+**Phase 31 of 31: Phase 31**
 
-18,510 workspace tests passing at the last merge · 2051 segments merged in all · 0 of 17 seats working
+18,576 workspace tests passing at the last merge · 2057 segments merged in all · 0 of 17 seats working · PAUSED
 
 ## Phases
 
@@ -40,32 +40,30 @@ Updated 2026-12-17 02:30 UTC. This page and the card in the README are regenerat
 | 27 | The guide tells the truth | done | 6 / 6 | 16.7 h |
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
-| 30 | The catalogs: real pictures, real choices, your own items | building | 12 / 12 | 86.1 h so far · expected done Dec 17 03:00–Dec 17 08:42 UTC |
+| 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
+| 31 | Phase 31 | done | — | — |
 
-## Phase 30 segments
+## Phase 31 segments
 
-75 merged, 1 replaced, 1 gate
+none yet
 
-| Segment | What | State | Seat |
-|---|---|---|---|
-| `upstream-sync-35b469e5b` | merge upstream upstream/main up to 35b469e5b (11 commits) | gate | qwen4-ws5 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 17 02:31 | `harden-p23-live-sync` | merged | 18,576 pass | qwen4-ws1 |
+| Dec 17 02:31 | `harden-p17-observables-model` | merged | 18,576 pass | qwen4-ws1 |
+| Dec 17 02:31 | `harden-p29-guide-rules-for-all` | merged | 18,576 pass | darwin-ws3 |
+| Dec 17 02:31 | `harden-p19-foundation-3` | merged | 18,576 pass | qwen4-ws1 |
+| Dec 17 02:31 | `harden-p30-fix-copy-size-places-casework` | merged | 18,576 pass | qwen4-ws5 |
+| Dec 17 02:31 | `harden-p30-fix-switch-plate-faces` | merged | 18,576 pass | qwen4-ws1 |
 | Dec 17 02:04 | `harden-p30-fix-icons-strip-light-and-round-shrubs` | refused | 0 pass | tturbo-mac |
 | Dec 17 02:04 | `harden-p30-fix-guide-29-keep-built-in-tile` | merged | 18,510 pass | tturbo-mac |
 | Dec 17 02:04 | `harden-p30-fix-door-schedule-hardware-column` | merged | 18,510 pass | qwen4-ws1 |
 | Dec 17 02:04 | `harden-p13-arch3d-finish-meshes` | merged | 18,510 pass | qwen4-ws1 |
 | Dec 17 02:04 | `harden-p16-soffit-commands` | merged | 18,510 pass | qwen4-ws1 |
 | Dec 17 02:04 | `harden-p30-doc-fixture-kinds` | merged | 18,510 pass | darwin-ws3 |
-| Dec 17 02:04 | `p30-fix-window-icons-show-their-style` | merged | 18,510 pass | claude-sonnet-a |
-| Dec 17 01:41 | `upstream-sync-39af969df` | merged | 18,456 pass | claude-sonnet-c |
-| Dec 17 01:23 | `harden-p30-guide-32a-ceiling-fixtures` | refused | 18,458 pass, 2 fail | tturbo-mac |
-| Dec 17 00:52 | `harden-p30-ui-library-copy-edit` | merged | 18,455 pass | qwen4-ws5 |
-| Dec 17 00:20 | `harden-p30-hardware-items` | refused | 0 pass | tturbo-mac2 |
-| Dec 17 00:20 | `harden-p30-fix-door-hardware-on-the-leaf` | merged | 18,446 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -80,11 +78,11 @@ Updated 2026-12-17 02:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | idle | 298 |
 | claude-sonnet-c | sonnet | idle | 196 |
 | claude-sonnet-d | sonnet | idle | 228 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2019 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2020 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 189 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | gate | 295 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1648 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1076 |
+| qwen4-ws1 | qwen4 | gate | 297 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1649 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1077 |
