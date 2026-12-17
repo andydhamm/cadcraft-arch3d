@@ -34,6 +34,7 @@ pub mod floors;
 pub mod hlr;
 pub mod icon;
 pub mod incremental;
+pub mod leaf;
 pub mod lens;
 pub mod light;
 pub mod material_ext;
