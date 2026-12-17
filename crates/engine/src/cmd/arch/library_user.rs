@@ -1682,4 +1682,82 @@ mod tests {
         assert_eq!(stored["colours"], json!([[255, 0, 0], [0, 255, 0]]), "{stored}");
         assert_eq!(stored["groutColour"], json!([0, 0, 255]), "{stored}");
     }
+
+    #[test]
+    fn parse_id_distinguishes_prefixes() {
+        assert_eq!(parse_id("f0"), Some(('f', 0)));
+        assert_eq!(parse_id("f12"), Some(('f', 12)));
+        assert_eq!(parse_id("cb0"), Some(('c', 0)));
+        assert_eq!(parse_id("cb5"), Some(('c', 5)));
+        assert_eq!(parse_id("fx0"), Some(('x', 0)));
+        assert_eq!(parse_id("fx3"), Some(('x', 3)));
+        assert_eq!(parse_id("f"), None);
+        assert_eq!(parse_id("cb"), None);
+        assert_eq!(parse_id("fx"), None);
+        assert_eq!(parse_id(""), None);
+        assert_eq!(parse_id("fabc"), None);
+        assert_eq!(parse_id("cb12x"), None);
+        assert_eq!(parse_id("fx3y"), None);
+    }
+
+    #[test]
+    fn relative_value_handles_object_and_array_positions() {
+        let point = [2.0, 3.0];
+        let obj = json!({"position": {"x": 5.0, "y": 7.0}});
+        let result = relative_value(&obj, point);
+        assert_eq!(result["position"]["x"], json!(3.0));
+        assert_eq!(result["position"]["y"], json!(4.0));
+        let arr = json!({"position": [5.0, 7.0]});
+        let result = relative_value(&arr, point);
+        assert_eq!(result["position"][0], json!(3.0));
+        assert_eq!(result["position"][1], json!(4.0));
+        let at = json!({"at": [1.0, 1.0]});
+        let result = relative_value(&at, point);
+        assert_eq!(result["at"][0], json!(-1.0));
+        assert_eq!(result["at"][1], json!(-2.0));
+        let other = json!({"position": "here"});
+        let result = relative_value(&other, point);
+        assert_eq!(result["position"], json!("here"));
+    }
+
+    #[test]
+    fn library_add_groups_fixtures_only() {
+        let dir = TempDir::new("library-add-fixtures-only");
+        let mut s = session(&dir);
+        s.execute("fixture", &json!({"kind": "toilet", "at": [1.0, 1.0]})).unwrap();
+        s.execute("fixture", &json!({"kind": "bathtub", "at": [3.0, 2.0]})).unwrap();
+        let r = s.execute("library.add", &json!({"objects": ["fx0", "fx1"], "name": "Bath"})).unwrap();
+        assert_eq!(r["objects"], json!(2), "{r}");
+        let file = crate::library::user::read_user_file(&s.library.user_dir().unwrap(), "user:bath").unwrap();
+        assert_eq!(file.objects.fixtures.len(), 2);
+        let placed = s.execute("library.place", &json!({"item": "user:bath", "at": [10.0, 5.0]})).unwrap();
+        assert_eq!(placed["fixtures"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn library_add_groups_cabinets_only() {
+        let dir = TempDir::new("library-add-cabinets-only");
+        let mut s = session(&dir);
+        let ring = json!([[-0.1, -0.1], [4.1, -0.1], [4.1, 4.1], [-0.1, 4.1], [-0.1, -0.1]]);
+        s.execute("wall", &json!({"points": ring, "thickness": 0.2, "exterior": true})).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 1.0})).unwrap();
+        s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 2.0})).unwrap();
+        let r = s.execute("library.add", &json!({"objects": ["cb0", "cb1"], "name": "Counter"})).unwrap();
+        assert_eq!(r["objects"], json!(2), "{r}");
+        let file = crate::library::user::read_user_file(&s.library.user_dir().unwrap(), "user:counter").unwrap();
+        assert_eq!(file.objects.cabinets.len(), 2);
+    }
+
+    #[test]
+    fn library_add_group_with_huge_positions() {
+        let dir = TempDir::new("library-add-huge");
+        let mut s = session(&dir);
+        s.execute("fixture", &json!({"kind": "toilet", "at": [1e6, 1e6]})).unwrap();
+        s.execute("fixture", &json!({"kind": "toilet", "at": [1e6 + 1.0, 1e6]})).unwrap();
+        let r = s.execute("library.add", &json!({"objects": ["fx0", "fx1"], "name": "Huge"})).unwrap();
+        assert_eq!(r["objects"], json!(2), "{r}");
+        let placed = s.execute("library.place", &json!({"item": "user:huge", "at": [0.0, 0.0]})).unwrap();
+        assert_eq!(placed["fixtures"].as_array().unwrap().len(), 2);
+    }
 }
