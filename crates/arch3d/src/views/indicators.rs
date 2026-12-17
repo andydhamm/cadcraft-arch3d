@@ -134,7 +134,7 @@ fn leaf_triangles(count: usize, hinge_start: bool, s: [f64; 2], z: [f64; 2]) -> 
     let zm = (z0 + z1) / 2.0;
     let leaf = (s1 - s0) / count as f64;
     (0..count)
-        .map(|i| {
+        .flat_map(|i| {
             let a = s0 + i as f64 * leaf;
             let b = a + leaf;
             let hinge_left = if count == 2 {
@@ -159,7 +159,7 @@ fn sash_triangles(count: usize, s: [f64; 2], z: [f64; 2], apex_at_head: bool) ->
     let [z0, z1] = z;
     let sash = (s1 - s0) / count as f64;
     (0..count)
-        .map(|i| {
+        .flat_map(|i| {
             let a = s0 + i as f64 * sash;
             let b = a + sash;
             let sm = (a + b) / 2.0;
