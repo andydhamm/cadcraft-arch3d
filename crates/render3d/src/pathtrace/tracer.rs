@@ -3183,4 +3183,26 @@ mod tests {
         assert_eq!(f.env_params, [0.0; 4]);
         assert_eq!(aux, [1.0], "the aux buffer is untouched");
     }
+
+    /// The unit ray through a pixel centre of a view-projection that carries no direction (a
+    /// singular or degenerate matrix) is straight up, and every component of every ray is finite.
+    #[test]
+    fn pixel_ray_falls_back_when_the_matrix_carries_no_direction() {
+        for singular in
+            [[[0.0; 4]; 4], [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]], [[f64::MAX as f32; 4]; 4]]
+        {
+            let vp: [[f32; 4]; 4] = singular.map(|row| row.map(|v| v as f32));
+            let inv = invert_mat4(&vp);
+            for (x, y) in [(0, 0), (1, 1), (7, 3)] {
+                let ray = pixel_ray(&inv, x, y, 8, 8);
+                assert!(ray.iter().all(|c| c.is_finite()), "{vp:?} at ({x}, {y}): {ray:?}");
+                let len = (ray[0] * ray[0] + ray[1] * ray[1] + ray[2] * ray[2]).sqrt();
+                assert!((len - 1.0).abs() < 1e-6, "{vp:?} at ({x}, {y}): length {len}");
+            }
+        }
+        // A 1x1 still: the guards on the size mean no division by zero.
+        let inv = invert_mat4(&[[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
+        let ray = pixel_ray(&inv, 0, 0, 1, 1);
+        assert!(ray.iter().all(|c| c.is_finite()), "{ray:?}");
+    }
 }
