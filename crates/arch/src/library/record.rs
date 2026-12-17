@@ -110,6 +110,16 @@ pub struct ItemRecord {
     pub keywords: Vec<String>,
     pub tags: Vec<String>,
     pub style: Option<String>,
+    /// The door type a door item places as (phase 31). `None` leaves it to the style table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub door_type: Option<String>,
+    /// The window type a window item places as (phase 31). `None` leaves it to the style table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_type: Option<String>,
+    /// The mark the item is listed under (phase 31). Free text: it names the item, it changes no
+    /// geometry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
     pub source: String,
     pub licence: String,
     pub author: String,

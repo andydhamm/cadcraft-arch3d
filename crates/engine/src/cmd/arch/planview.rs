@@ -4,6 +4,9 @@
 //! annotation set (layer, text style, dimension style) and a zoom. Open views are tabs
 //! (`open_plan_views`), one of them active.
 //!
+//! A new view copies `from` when it is given and otherwise starts from a default view: its label
+//! show is the default one, so `labels.numbers` and `labels.marks` are both off until asked for.
+//!
 //! Every command edits clones, validates, and only then commits with one `doc_mut`, so a refusal
 //! changes nothing and pushes no undo step. Nothing here calls `touch_arch`: the 2D plan is
 //! rebuilt on every build, exactly as `level.show` leaves it.
@@ -28,7 +31,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("planview", "New Plan View", run_new)
             .menu(&["Architecture", "Views and Sheets", MENU, "New Plan View"])
-            .params(concat!("{name, from?: view name (default \"Working\"), ", view_fields!(), ", open?: bool (default true)}"))
+            .params(concat!("{name, from?: view name to copy, ", view_fields!(), ", open?: bool (default true)}"))
             .interactive(|_| Ok(Box::new(NewView::default()))),
         CommandSpec::new("planview.edit", "Edit Plan View", run_edit)
             .menu(&["Architecture", "Views and Sheets", MENU, "Edit Plan View"])
@@ -402,7 +405,7 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
             let f = string(CMD, "from", f)?;
             d.arch.plan_view(&f).cloned().ok_or_else(|| bad(CMD, format!("`from`: no plan view `{}`", f.trim())))?
         }
-        None => d.arch.plan_view("Working").cloned().unwrap_or_default(),
+        None => PlanView::default(),
     };
     let mut view = base;
     view.name = name.trim().to_string();
@@ -1170,6 +1173,57 @@ mod tests {
         // Renaming to the same name (different case) should not error.
         let v = s.execute("planview.edit", &json!({ "name": "My View", "rename": "MY VIEW" })).unwrap();
         assert_eq!(v["planView"], "MY VIEW");
+    }
+
+    #[test]
+    fn planview_labels_marks_is_accepted_and_persisted() {
+        let mut s = session_with_house();
+        let v = s.execute("planview", &json!({ "name": "Marks", "labels": { "marks": true } })).unwrap();
+        assert_eq!(v["planView"], "Marks");
+
+        let d = s.doc().unwrap();
+        let view = d.arch.plan_view("Marks").unwrap();
+        assert!(view.labels.marks);
+        assert!(!view.labels.numbers);
+    }
+
+    /// A view made without `from` starts from the default label show, so no label flag is on.
+    #[test]
+    fn planview_new_without_from_starts_from_the_default_label_show() {
+        let mut s = session_with_house();
+        s.execute("planview", &json!({ "name": "Fresh" })).unwrap();
+        let l = s.doc().unwrap().arch.plan_view("Fresh").unwrap().labels;
+        assert!(l.name, "a new view starts from the default label show");
+        assert!(!l.area && !l.dimensions && !l.ceiling && !l.numbers && !l.marks, "{l:?}");
+    }
+
+    /// `from` is still the way to copy a template, `Working` included.
+    #[test]
+    fn planview_from_working_copies_the_templates_label_show() {
+        let mut s = session_with_house();
+        s.execute("planview", &json!({ "name": "From Working", "from": "Working" })).unwrap();
+        let l = s.doc().unwrap().arch.plan_view("From Working").unwrap().labels;
+        assert!(l.name && l.area && l.numbers, "{l:?}");
+        assert!(!l.marks, "{l:?}");
+    }
+
+    /// Marks are a label flag like any other: an edit turns them on and then off again.
+    #[test]
+    fn planview_edit_turns_marks_on_and_off_again() {
+        let mut s = session_with_house();
+        s.execute("planview", &json!({ "name": "Marks", "open": false })).unwrap();
+        s.execute("planview.edit", &json!({ "name": "Marks", "labels": { "marks": true } })).unwrap();
+        assert!(s.doc().unwrap().arch.plan_view("Marks").unwrap().labels.marks);
+        s.execute("planview.edit", &json!({ "name": "Marks", "labels": { "marks": false } })).unwrap();
+        assert!(!s.doc().unwrap().arch.plan_view("Marks").unwrap().labels.marks);
+    }
+
+    #[test]
+    fn planview_labels_marks_refuses_non_boolean() {
+        let mut s = session_with_house();
+        let err = s.execute("planview", &json!({ "name": "Marks", "labels": { "marks": "yes" } })).unwrap_err();
+        assert!(err.to_string().contains("labels.marks"));
+        assert!(!s.doc().unwrap().arch.plan_views.iter().any(|v| v.name == "Marks"));
     }
 }
 

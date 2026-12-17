@@ -18,6 +18,32 @@ pub const DOOR_STYLES: [&str; 5] = ["hinged", "sliding", "pocket", "bifold", "sh
 /// The window styles the `window` command accepts (`crates/engine/src/cmd/arch/opening.rs`).
 pub const WINDOW_STYLES: [&str; 10] = ["single-hung", "double-hung", "slider", "casement", "picture", "bay", "box", "bow", "awning", "fixed"];
 
+/// The type each built-in door item carries, looked up by its style. Phase 31 gives every opening
+/// item a type of its own instead of a style name that other code reads for words; the table is
+/// data, so a style with no entry here is a gap in this list, not a silent default.
+pub const DOOR_ITEM_TYPES: [(&str, &str); 5] =
+    [("hinged", "swing"), ("sliding", "slide"), ("pocket", "pocket"), ("bifold", "bifold"), ("shower", "swing")];
+
+/// The type each built-in window item carries, looked up by its style.
+pub const WINDOW_ITEM_TYPES: [(&str, &str); 10] = [
+    ("single-hung", "single-hung"),
+    ("double-hung", "double-hung"),
+    ("slider", "slider"),
+    ("casement", "casement"),
+    ("picture", "picture"),
+    ("bay", "bay"),
+    ("box", "box"),
+    ("bow", "bow"),
+    ("awning", "awning"),
+    ("fixed", "fixed"),
+];
+
+/// The type a style is listed under, or `None` when the style has no entry. The table is a `const`
+/// of static data, so the type it names outlives the call.
+fn item_type(table: &'static [(&'static str, &'static str)], style: &str) -> Option<&'static str> {
+    table.iter().find(|(s, _)| *s == style).map(|(_, t)| *t)
+}
+
 /// The cabinet kinds the `cabinet` command accepts, with their item names.
 pub const CABINET_KINDS: [(&str, &str, CabinetKind); 3] =
     [("base", "Base cabinet", CabinetKind::Base), ("wall", "Wall cabinet", CabinetKind::Wall), ("tall", "Tall cabinet", CabinetKind::Tall)];
@@ -240,6 +266,7 @@ pub fn builtin_items() -> Vec<ItemRecord> {
             &["door", style],
         );
         r.style = Some(style.to_string());
+        r.door_type = item_type(&DOOR_ITEM_TYPES, style).map(str::to_string);
         r.size = Some(if style == "shower" { [0.7, 0.01, 1.9] } else { [0.9, 0.2, 2.1] });
         v.push(r);
     }
@@ -254,6 +281,7 @@ pub fn builtin_items() -> Vec<ItemRecord> {
             &["window", style],
         );
         r.style = Some(style.to_string());
+        r.window_type = item_type(&WINDOW_ITEM_TYPES, style).map(str::to_string);
         // A picture window is the wide one: its size tells it from a fixed window.
         r.size = Some(if style == "picture" { [1.8, 0.2, 1.2] } else { [1.2, 0.2, 1.2] });
         v.push(r);
@@ -1082,6 +1110,38 @@ mod tests {
 
     fn ids(items: &[ItemRecord], prefix: &str) -> Vec<String> {
         items.iter().filter(|r| r.id.starts_with(prefix)).map(|r| r.id.clone()).collect()
+    }
+
+    /// The built-in opening ids are the ones phase 30 pinned: `door:<style>` and `window:<style>`,
+    /// in the command's own style order.
+    #[test]
+    fn builtin_ids_are_unchanged() {
+        let items = builtin_items();
+        assert_eq!(ids(&items, "door:"), DOOR_STYLES.map(|s| format!("door:{s}")));
+        assert_eq!(ids(&items, "window:"), WINDOW_STYLES.map(|s| format!("window:{s}")));
+        for r in items.iter().filter(|r| r.id.starts_with("door:") || r.id.starts_with("window:")) {
+            assert_eq!(r.category, "Doors and windows", "{}", r.id);
+        }
+    }
+
+    /// Every built-in door and window item carries the type it places as.
+    #[test]
+    fn every_builtin_opening_item_has_a_type_and_mark() {
+        let items = builtin_items();
+        let doors: Vec<&ItemRecord> = items.iter().filter(|r| r.id.starts_with("door:")).collect();
+        let windows: Vec<&ItemRecord> = items.iter().filter(|r| r.id.starts_with("window:")).collect();
+        assert_eq!(doors.len(), DOOR_STYLES.len());
+        assert_eq!(windows.len(), WINDOW_STYLES.len());
+        for r in doors {
+            let style = r.id.strip_prefix("door:").unwrap_or_default();
+            assert_eq!(r.door_type.as_deref(), item_type(&DOOR_ITEM_TYPES, style), "{}", r.id);
+            assert!(!r.door_type.as_deref().unwrap_or_default().is_empty(), "{}", r.id);
+        }
+        for r in windows {
+            let style = r.id.strip_prefix("window:").unwrap_or_default();
+            assert_eq!(r.window_type.as_deref(), item_type(&WINDOW_ITEM_TYPES, style), "{}", r.id);
+            assert!(!r.window_type.as_deref().unwrap_or_default().is_empty(), "{}", r.id);
+        }
     }
 
     #[test]
