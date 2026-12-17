@@ -213,12 +213,15 @@ mod tests {
         let panels = projection_panels(&spec, a, b).expect("a bay has panels");
         assert_eq!(panels.len(), 3, "a bay is two side panels and a centre panel");
         let run = 0.6 / 60.0f64.to_radians().tan();
-        // The outward normal of a +x wall is +y, so the side panels stand out by the depth ...
-        assert!((panels[0].0.y - 0.6).abs() < 1e-9, "side panel depth {}", panels[0].0.y);
-        assert!((panels[2].1.y - 0.6).abs() < 1e-9, "side panel depth {}", panels[2].1.y);
-        // ... and run along the wall by depth / tan(angle), toward the centre on each side.
+        // The outward normal of a +x wall is +y, so each side panel's outer end stands out by the
+        // depth from the wall face ...
+        assert!((panels[0].1.y - 0.6).abs() < 1e-9, "side panel depth {}", panels[0].1.y);
+        assert!((panels[2].0.y - 0.6).abs() < 1e-9, "side panel depth {}", panels[2].0.y);
+        // ... and runs along the wall by depth / tan(angle), toward the centre on each side.
         assert!((panels[0].1.x - (a.x + run)).abs() < 1e-9, "the side panel's run {}", panels[0].1.x - a.x);
         assert!((b.x - panels[2].0.x - run).abs() < 1e-9, "the other side panel's run");
+        // The panels' other ends are the opening's own ends on the wall face.
+        assert!((panels[0].0 - a).len() < 1e-9 && (panels[2].1 - b).len() < 1e-9);
         // The centre panel is what is left of the unit's width between the two runs.
         assert!((centre_panel_width(&spec, a, b).expect("a bay's centre width") - (1.2 - 2.0 * run)).abs() < 1e-9);
     }
@@ -229,11 +232,11 @@ mod tests {
         let spec = ProjectionSpec { depth: 0.5, side_angle: 90.0, ..ProjectionSpec::default() };
         let panels = projection_panels(&spec, a, b).expect("a box has panels");
         assert_eq!(panels.len(), 3);
-        for (p, &(s, e)) in panels.iter().enumerate().take(3) {
-            let _ = p;
-            let vertical = (e - s).x.abs();
-            assert!(vertical < 1e-9 || (e - s).y.abs() > 1e-9, "panel {p} is flat along the wall");
-        }
+        // The two side panels are square to the wall, so they carry no run along it, and the
+        // centre panel between them runs flat along the wall.
+        assert!((panels[0].1.x - panels[0].0.x).abs() < 1e-9, "the first side panel is not square");
+        assert!((panels[2].1.x - panels[2].0.x).abs() < 1e-9, "the second side panel is not square");
+        assert!((panels[1].1.y - panels[1].0.y).abs() < 1e-9, "the centre panel is not flat along the wall");
         // Square sides: no run along the wall, so both outer ends are one depth out, in line with
         // the opening's own ends.
         assert!((panels[0].1.y - 0.5).abs() < 1e-9 && (panels[0].1.x - a.x).abs() < 1e-9);
