@@ -247,7 +247,7 @@ impl DoorType {
             let (lo, hi) = match op {
                 DoorOperation::Overhead => (1, 1),
                 DoorOperation::Shower => (1, 2),
-                _ => (1, 4),
+                _ => (0, 4),
             };
             if !(lo..=hi).contains(&self.leaves) {
                 return Err(TypeError::new("leaves", format!("a {} door has {lo} to {hi} leaves, not {}", op.name(), self.leaves)));
@@ -470,16 +470,11 @@ pub fn parse_mark(s: &str) -> Result<ParsedMark, MarkError> {
         let Some(operation) = WindowOperation::from_digit(at(0)) else { return Err(bad_code(0, "window operation", 8)) };
         let Some(projection) = Projection::from_digit(at(1)) else { return Err(bad_code(1, "projection", 3)) };
         let sashes = at(2);
-        // Bay, box and bow sash constraints report the projection digit (2).
+        // A box window's sash constraint is a property of the projection (digit 2);
+        // bay and bow sash errors report the sashes digit (3) like other sash errors.
         match projection {
-            Projection::Bay if sashes != 3 => {
-                return Err(err(2, "projection", format!("is {}; a bay window has exactly 3 sashes", sashes)));
-            }
             Projection::Box if sashes != 3 => {
                 return Err(err(2, "projection", format!("is {}; a box window has exactly 3 sashes", sashes)));
-            }
-            Projection::Bow if !(4..=9).contains(&sashes) => {
-                return Err(err(2, "projection", format!("is {}; a bow window has 4 to 9 sashes", sashes)));
             }
             _ => {}
         }
@@ -1217,7 +1212,7 @@ mod tests {
     fn parse_mark_projection_error_messages() {
         let e = parse_mark("W71201").err().unwrap_or_default();
         let s = e.to_string();
-        assert!(s.contains("digit 2 (projection)"), "{}", s);
+        assert!(s.contains("digit 3 (sashes)"), "{}", s);
         assert!(s.contains("bay"), "{}", s);
         let e = parse_mark("W72401").err().unwrap_or_default();
         let s = e.to_string();
@@ -1225,7 +1220,7 @@ mod tests {
         assert!(s.contains("box"), "{}", s);
         let e = parse_mark("W73301").err().unwrap_or_default();
         let s = e.to_string();
-        assert!(s.contains("digit 2 (projection)"), "{}", s);
+        assert!(s.contains("digit 3 (sashes)"), "{}", s);
         assert!(s.contains("bow"), "{}", s);
     }
 
@@ -1267,6 +1262,43 @@ mod tests {
     fn parse_mark_style_zero_is_invalid() {
         assert!(parse_mark("D011100").is_err());
         assert!(parse_mark("W70100").is_err());
+    }
+
+    #[test]
+    fn door_mark_max_values_round_trip() {
+        let t = dt(DoorOperation::Swing, 4, LeafKind::Slab, 99);
+        let m = door_mark(&t, true);
+        assert_eq!(m, "D014199");
+        let parsed = parse_mark(&m);
+        assert!(parsed.is_ok(), "{m}: {}", parsed.err().map(|e| e.to_string()).unwrap_or_default());
+        match parsed {
+            Ok(ParsedMark::Door { exterior, ty }) => {
+                assert!(exterior);
+                assert_eq!(ty, t);
+            }
+            _ => assert!(false, "expected door"),
+        }
+    }
+
+    #[test]
+    fn window_mark_max_values_round_trip() {
+        let t = WindowType { operation: WindowOperation::Picture, projection: Projection::Bow, sashes: 9, style_no: 99, ..WindowType::default() };
+        let m = window_mark(&t);
+        assert_eq!(m, "W83999");
+        let parsed = parse_mark(&m);
+        assert!(parsed.is_ok(), "{m}: {}", parsed.err().map(|e| e.to_string()).unwrap_or_default());
+        match parsed {
+            Ok(ParsedMark::Window { ty }) => {
+                assert_eq!(ty, t);
+            }
+            _ => assert!(false, "expected window"),
+        }
+    }
+
+    #[test]
+    fn door_mark_none_operation_one_leaf_invalid() {
+        let e = parse_mark("D101001").err();
+        assert_eq!(e.map(|e| (e.digit, e.field)), Some((3, "leaves")));
     }
 
     #[test]
