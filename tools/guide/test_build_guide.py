@@ -747,6 +747,31 @@ class BuildGuide(unittest.TestCase):
         self.assertNotIn("0.png", md)
         self.assertNotIn("A shot.", md)
 
+    def test_no_fixed_section_count_is_assumed(self):
+        """The builder assumes no section count: thirty more folders are all listed."""
+        names = ["%02d-section-%02d" % (i, i) for i in range(3, 33)]
+        for name in names:
+            path = os.path.join(self.sections, name)
+            os.makedirs(path)
+            with open(os.path.join(path, "section.json"), "w") as f:
+                json.dump(
+                    {
+                        "title": "Section " + name,
+                        "summary": "A made-up section with one more gap in it.",
+                        "steps": [{"run": "x", "say": "Run in " + name + ".", "gap": "Missing control in " + name + "."}],
+                    },
+                    f,
+                )
+        self.build()
+        nav = self.read("index.html").split("<nav>")[1].split("</nav>")[0]
+        for name in names:
+            self.assertIn(name, nav)
+        gaps = self.read("GAPS.md")
+        for name in names:
+            self.assertIn("- Run in %s. : Missing control in %s." % (name, name), gaps)
+        # Two gaps from the built-in sections and one from each of the thirty.
+        self.assertEqual(len([l for l in gaps.splitlines() if l.startswith("- ")]), 2 + len(names))
+
     def test_index_html_nav_folder_order(self):
         self.build()
         html_content = self.read("index.html")
