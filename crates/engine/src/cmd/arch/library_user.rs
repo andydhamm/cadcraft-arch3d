@@ -327,7 +327,8 @@ fn light_checks(v: &Value) -> Option<String> {
         number_in(v, "kelvin", MIN_KELVIN, MAX_KELVIN, false)?;
         number_in(v, "cone", 0.0, MAX_SPOT_ANGLE, false)?;
         let cone = v.get("cone").and_then(Value::as_f64);
-        if cone.is_some_and(|c| c <= 0.0) {
+        let kind = v.get("kind").and_then(Value::as_str);
+        if kind == Some("spot") && cone.is_some_and(|c| c <= 0.0) {
             return Err("`cone` must be more than 0".to_string());
         }
         number_in(v, "falloff", 0.0, MAX_SPOT_ANGLE, false)?;
