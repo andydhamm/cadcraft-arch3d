@@ -406,6 +406,12 @@ impl std::fmt::Display for MarkError {
     }
 }
 
+impl Default for MarkError {
+    fn default() -> Self {
+        Self { mark: String::new(), digit: 0, field: "", reason: String::new() }
+    }
+}
+
 impl std::error::Error for MarkError {}
 
 /// Read a door or window mark back into its type. Never panics.
@@ -1054,5 +1060,42 @@ mod tests {
         assert!(parse_mark("D112101 ").is_err());
         assert!(parse_mark(" D112101").is_err());
         assert!(parse_mark("D112101\n").is_err());
+    }
+
+    #[test]
+    fn parse_mark_window_zero_sashes() {
+        // W70001: fixed, flat, 0 sashes, style 01 -> sashes out of range (1..=9)
+        assert_eq!(parse_mark("W70001").err().map(|e| (e.digit, e.field)), Some((3, "sashes")));
+    }
+
+    #[test]
+    fn door_mark_all_operations() {
+        for op in DoorOperation::ALL {
+            let t = dt(op, 1, LeafKind::Slab, 5);
+            let m = door_mark(&t, true);
+            assert_eq!(m.len(), 7, "{:?} mark length", op);
+            assert_eq!(m.chars().next(), Some('D'));
+            // The operation digit is the third character (index 2)
+            let op_digit = m.chars().nth(2).unwrap().to_digit(10).unwrap();
+            assert_eq!(op_digit as u8, op.digit(), "{:?} operation digit", op);
+        }
+    }
+
+    #[test]
+    fn window_mark_all_projections() {
+        for proj in Projection::ALL {
+            let sashes = match proj {
+                Projection::Flat => 1,
+                Projection::Bay | Projection::Box => 3,
+                Projection::Bow => 5,
+            };
+            let t = WindowType { projection: proj, sashes, ..WindowType::default() };
+            let m = window_mark(&t);
+            assert_eq!(m.len(), 6, "{:?} mark length", proj);
+            assert_eq!(m.chars().next(), Some('W'));
+            // The projection digit is the third character (index 2)
+            let proj_digit = m.chars().nth(2).unwrap().to_digit(10).unwrap();
+            assert_eq!(proj_digit as u8, proj.digit(), "{:?} projection digit", proj);
+        }
     }
 }
