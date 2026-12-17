@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-17 12:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 13:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 14 of 32 segments merged · 2 of 15 acceptance checks**
 
@@ -41,11 +41,11 @@ Updated 2026-12-17 12:45 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 6.8 h so far · expected done Dec 17 20:15–Dec 18 11:39 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 7.0 h so far · expected done Dec 17 20:47–Dec 18 12:46 UTC |
 
 ## Phase 31 segments
 
-14 merged, 12 queued, 5 merging, 1 replaced, 1 gate
+14 merged, 12 queued, 5 merging, 1 replaced, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -53,7 +53,7 @@ Updated 2026-12-17 12:45 UTC. This page and the card in the README are regenerat
 | `p31-load-migration` | Old drawings get their types through the table, unknown names become labels | merging | claude-sonnet-b |
 | `p31-door-leaves-3d` | 1 to 4 leaves: pairs, bifolds, two-track sliders, pockets | merging | qwen4-ws1 |
 | `p31-garage-sections` | Sectional garage doors show their joints | merging | qwen4-ws5 |
-| `p31-window-sashes` | Window sashes: frames, meeting rails and stiles, mullions | gate | tturbo-mac |
+| `p31-window-sashes` | Window sashes: frames, meeting rails and stiles, mullions | working | tturbo-mac |
 | `p31-ifc-operation` | IFC door operation and window partitioning from the type | merging | claude-sonnet-a |
 
 ## Recent merges
@@ -86,12 +86,12 @@ Updated 2026-12-17 12:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2041 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2042 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 334 |
-| qwen4-ws5 | qwen4 | agent | 79 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1661 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1094 |
+| qwen4-ws1 | qwen4 | gate | 335 |
+| qwen4-ws5 | qwen4 | gate | 81 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1662 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1095 |
