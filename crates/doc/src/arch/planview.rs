@@ -49,11 +49,14 @@ pub struct RoomLabelShow {
     /// Schedule-number labels (phase 21); off by default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub numbers: bool,
+    /// Type-mark labels (phase 31); off by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub marks: bool,
 }
 
 impl Default for RoomLabelShow {
     fn default() -> Self {
-        Self { name: true, area: false, dimensions: false, ceiling: false, numbers: false }
+        Self { name: true, area: false, dimensions: false, ceiling: false, numbers: false, marks: false }
     }
 }
 
