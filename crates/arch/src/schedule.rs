@@ -115,6 +115,12 @@ fn hardware_text(hardware: Option<&DoorHardware>) -> String {
     parts.join(", ")
 }
 
+/// Whether every size of an item is finite, so hostile numbers never reach a grouped row's mark
+/// or its cells (the numbering path already skips them through [`mm`]).
+fn finite_sizes(values: &[f64]) -> bool {
+    values.iter().all(|v| v.is_finite())
+}
+
 /// A dimension in whole millimetres, for a type mark.
 fn mark_mm(value: f64) -> String {
     if value.is_finite() && value >= 0.0 { format!("{}", (value * 1000.0).round() as i64) } else { "0".to_string() }
@@ -537,6 +543,9 @@ fn door_list(model: &ArchModel, s: &Schedule) -> Vec<Listed> {
         if !matches!(o.kind, OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening) {
             continue;
         }
+        if !finite_sizes(&[o.width, o.height, o.sill]) {
+            continue;
+        }
         let Some(wall) = model.wall(o.host) else { continue };
         if s.level.is_some_and(|level| wall.base_level != level) {
             continue;
@@ -552,6 +561,9 @@ fn window_list(model: &ArchModel, s: &Schedule) -> Vec<Listed> {
         if o.kind != OpeningKind::Window {
             continue;
         }
+        if !finite_sizes(&[o.width, o.height, o.sill]) {
+            continue;
+        }
         let Some(wall) = model.wall(o.host) else { continue };
         if s.level.is_some_and(|level| wall.base_level != level) {
             continue;
@@ -565,6 +577,9 @@ fn cabinet_list(model: &ArchModel, s: &Schedule) -> Vec<Listed> {
     let mut out = Vec::new();
     for c in &model.cabinets {
         if s.level.is_some_and(|level| c.level != level) {
+            continue;
+        }
+        if !finite_sizes(&[c.width, c.depth, c.height]) {
             continue;
         }
         out.push(Listed { id: c.id, label: format!("cb{}", c.id.0), mark: cabinet_mark(c), cells: cabinet_cells(model, c, &s.columns) });
@@ -814,6 +829,125 @@ mod tests {
         // The swing differs between the members; the height does not.
         assert_eq!(got[0].cells[2], "varies");
         assert_eq!(got[0].cells[3], "2.100");
+    }
+
+    /// The grouped path reads its marks from the model, so a hostile opening or cabinet size is
+    /// skipped exactly as the numbering path skips it: no `NaN` in a mark or a cell.
+    #[test]
+    fn grouped_rows_skip_a_non_finite_size() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        opening_with_id(&mut model, 0, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        opening_with_id(&mut model, 1, 1, f64::NAN, 2.1, 0.0, OpeningKind::Door, "hinged");
+        opening_with_id(&mut model, 2, 1, 0.9, 2.1, f64::INFINITY, OpeningKind::Window, "sliding");
+        let grouped = |kind| Schedule { kind, columns: vec!["number".into(), "count".into()], group: ScheduleGroup::Type, ..Schedule::default() };
+
+        let doors = rows(&model, &grouped(ScheduleKind::Door));
+        assert_eq!(doors.len(), 1);
+        assert_eq!(doors[0].members, vec!["o0".to_string()]);
+        assert_eq!(doors[0].cells[0], "door-hinged-900x2100");
+
+        assert!(rows(&model, &grouped(ScheduleKind::Window)).is_empty());
+
+        let c = cabinet_with_id(&mut model, 0, 0, CabinetKind::Base, 0.6, 0.6, 0.8, Fronts::Doors, 2, 0);
+        assert_eq!(rows(&model, &grouped(ScheduleKind::Cabinet)).len(), 1, "{c}");
+        model.cabinets[0].width = f64::NAN;
+        assert!(rows(&model, &grouped(ScheduleKind::Cabinet)).is_empty(), "a non-finite cabinet size was listed");
+    }
+
+    /// Grouped rows follow the schedule's level filter, and order by each mark's lowest member id —
+    /// never by the mark string, which would put `hinged` before `sliding` here.
+    #[test]
+    fn grouped_rows_filter_by_level_and_order_by_the_lowest_member_id() {
+        let mut model = ArchModel::default();
+        model.levels =
+            vec![Level { index: 0, name: "Ground".into(), ..Level::default() }, Level { index: 1, name: "First".into(), ..Level::default() }];
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        model.walls.push(Wall { id: ArchId(2), base_level: 1, ..Wall::default() });
+        opening_with_id(&mut model, 2, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "sliding");
+        opening_with_id(&mut model, 7, 2, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+
+        let columns = || vec!["number".into(), "count".into()];
+        let ground = Schedule { kind: ScheduleKind::Door, columns: columns(), level: Some(0), group: ScheduleGroup::Type, ..Schedule::default() };
+        let got = rows(&model, &ground);
+        assert_eq!(got.len(), 1, "the level filter keeps one mark");
+        assert_eq!(got[0].members, vec!["o2".to_string()]);
+
+        let all = Schedule { kind: ScheduleKind::Door, columns: columns(), group: ScheduleGroup::Type, ..Schedule::default() };
+        let got = rows(&model, &all);
+        assert_eq!(got.iter().map(|r| r.members.clone()).collect::<Vec<_>>(), vec![vec!["o2".to_string()], vec!["o7".to_string()]]);
+    }
+
+    /// Two doors that differ only in hardware share their mark, so grouping gives one row whose
+    /// hardware cell the members disagree on: `varies`, and never one member's hardware.
+    #[test]
+    fn grouped_rows_read_hardware_only_some_members_have_as_varies() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        opening_with_id(&mut model, 0, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        opening_with_id(&mut model, 1, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        model.openings[1].hardware = Some(DoorHardware::default());
+
+        let schedule = Schedule {
+            kind: ScheduleKind::Door,
+            columns: vec!["number".into(), "count".into(), "hardware".into()],
+            group: ScheduleGroup::Type,
+            ..Schedule::default()
+        };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 1, "hardware is not part of the mark");
+        assert_eq!(got[0].count, 2);
+        assert_eq!(got[0].members, vec!["o0".to_string(), "o1".to_string()]);
+        assert_eq!(got[0].cells[2], "varies");
+    }
+
+    /// Rooms, devices and fixtures have no type mark, so a grouped schedule of one of them lists
+    /// nothing while the same schedule ungrouped still lists its rows.
+    #[test]
+    fn grouping_by_type_gives_no_rows_for_the_kinds_without_a_mark() {
+        use cadcraft_doc::arch::{ElectricalKind, FixtureKind};
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.rooms.push(Room { id: ArchId(0), name: "Study".into(), level: 0, interior_area: 10.0, ..Room::default() });
+        model.electrical.push(device(1, ElectricalKind::Duplex, 0.3));
+        model.fixtures.push(Fixture { id: ArchId(3), kind: FixtureKind::Toilet, width: 0.4, depth: 0.5, height: 0.8, ..Fixture::default() });
+
+        for kind in [ScheduleKind::Room, ScheduleKind::Electrical, ScheduleKind::Fixture] {
+            let columns = vec!["number".into(), "count".into()];
+            let grouped = Schedule { kind, columns: columns.clone(), group: ScheduleGroup::Type, ..Schedule::default() };
+            assert!(rows(&model, &grouped).is_empty(), "{kind:?} grouped by type");
+            let plain = Schedule { kind, columns, ..Schedule::default() };
+            assert!(!rows(&model, &plain).is_empty(), "{kind:?} lost its rows");
+        }
+    }
+
+    /// Degenerate and huge inputs: an empty or whitespace style trims to the same mark, the `type`
+    /// column reads the mark rather than `varies`, and a size past the millimetre range still makes
+    /// one row without overflowing or panicking.
+    #[test]
+    fn grouped_rows_trim_the_style_and_carry_the_mark_as_the_type_column() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        opening_with_id(&mut model, 0, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "");
+        opening_with_id(&mut model, 1, 1, 0.9, 2.1, 0.0, OpeningKind::Door, "   ");
+        opening_with_id(&mut model, 2, 1, 1e12, 2.1, 0.0, OpeningKind::Door, "sliding");
+
+        let schedule = Schedule {
+            kind: ScheduleKind::Door,
+            columns: vec!["number".into(), "count".into(), "type".into()],
+            group: ScheduleGroup::Type,
+            ..Schedule::default()
+        };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 2, "an empty and a blank style are one mark, a huge size another");
+        assert_eq!(got[0].members, vec!["o0".to_string(), "o1".to_string()]);
+        assert_eq!(got[0].cells, vec!["door--900x2100".to_string(), "2".to_string(), "door--900x2100".to_string()]);
+        assert_eq!(got[1].count, 1);
+        assert!(got[1].cells[0].starts_with("door-sliding-"), "{}", got[1].cells[0]);
+        assert_ne!(got[1].cells[2], "varies", "the type column reads the mark");
     }
 
     #[test]
