@@ -161,7 +161,7 @@ pub fn translate_wall(model: &mut ArchModel, id: ArchId, delta: Vec2) -> Result<
                 opening.sill,
                 check_h,
                 opening.kind,
-                &opening.style,
+                &opening.opening_type(),
                 Some(opening.id),
             )
             .map_err(|_| format!("opening o{} would leave wall w{}", opening.id.0, opening.host.0))?;
@@ -200,9 +200,18 @@ pub fn translate_object(model: &mut ArchModel, h: Handle, delta: Vec2) -> Result
         }
         let new_offset = obj.offset + along;
         let check_h = crate::opening::check_height(&clone, obj);
-        let validated =
-            crate::opening::validate_placement(&clone, obj.host, new_offset, obj.width, obj.sill, check_h, obj.kind, &obj.style, Some(obj.id))
-                .map_err(|_| format!("opening o{} would leave wall w{}", obj.id.0, obj.host.0))?;
+        let validated = crate::opening::validate_placement(
+            &clone,
+            obj.host,
+            new_offset,
+            obj.width,
+            obj.sill,
+            check_h,
+            obj.kind,
+            &obj.opening_type(),
+            Some(obj.id),
+        )
+        .map_err(|_| format!("opening o{} would leave wall w{}", obj.id.0, obj.host.0))?;
         if let Some(pos) = clone.openings.iter().position(|entry| entry.id == obj.id) {
             clone.openings[pos].offset = validated;
         }

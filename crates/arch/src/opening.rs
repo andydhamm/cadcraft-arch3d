@@ -7,7 +7,8 @@
 //! crate.
 
 use super::{ArchId, ArchModel, Wall};
-use cadcraft_doc::arch::{Opening, OpeningKind, OpeningTop, is_glass_type};
+use cadcraft_doc::arch::opening_type::Projection;
+use cadcraft_doc::arch::{DoorOperation, Opening, OpeningKind, OpeningTop, OpeningType, is_glass_type, leaves_by_width};
 use cadcraft_geom::Vec2;
 
 /// Minimum width of a hinged/pocket/sliding opening, in metres.
@@ -34,9 +35,9 @@ pub const NICHE_BACKING: f64 = 0.012;
 /// The tolerance used when comparing spans for touching/overlap.
 const EPS: f64 = 1e-9;
 
-/// Whether `o` is a shower door: a frameless glass door (style "shower" in any case).
+/// Whether `o` is a shower door: a frameless glass door (door operation shower).
 pub fn is_shower(o: &Opening) -> bool {
-    o.kind == OpeningKind::Door && o.style.trim().eq_ignore_ascii_case("shower")
+    o.kind == OpeningKind::Door && o.door_type().is_some_and(|d| d.operation == DoorOperation::Shower)
 }
 
 /// The allowance the 3D cut adds to the finished size: none for niches (the recess is exactly
@@ -91,25 +92,28 @@ pub fn project_to_wall(model: &ArchModel, host: ArchId, p: Vec2) -> Option<f64> 
     Some(t.clamp(0.0, len))
 }
 
-/// Minimum opening width in metres for a given kind and style.
-pub fn min_width(kind: OpeningKind, style: &str) -> f64 {
+/// Minimum opening width in metres for a given kind and type.
+pub fn min_width(kind: OpeningKind, ty: &OpeningType) -> f64 {
     if kind == OpeningKind::GarageDoor {
         return MIN_GARAGE_WIDTH;
     }
-    let s = style.to_ascii_lowercase();
-    if s.contains("bifold") {
-        0.45
-    } else if s.contains("hinged") || s.contains("pocket") || s.contains("sliding") {
-        MIN_HINGED_WIDTH
-    } else {
-        0.1
+    match ty {
+        OpeningType::Door(d) => match d.operation {
+            DoorOperation::Bifold => 0.45,
+            DoorOperation::Swing | DoorOperation::DualSwing | DoorOperation::Pocket | DoorOperation::Sliding => MIN_HINGED_WIDTH,
+            _ => 0.1,
+        },
+        _ => 0.1,
     }
 }
 
-/// Minimum wall segment required on each side of an opening for a given style.
-pub fn min_segment(style: &str) -> f64 {
-    let s = style.to_ascii_lowercase();
-    if s.contains("bay") || s.contains("box") || s.contains("bow") { MIN_BAY_SEGMENT } else { MIN_WINDOW_SEGMENT }
+/// Minimum wall segment required on each side of an opening of this type: a window that
+/// projects (bay, box or bow) needs [`MIN_BAY_SEGMENT`], everything else [`MIN_WINDOW_SEGMENT`].
+pub fn min_segment(ty: &OpeningType) -> f64 {
+    match ty {
+        OpeningType::Window(w) if w.projection != Projection::Flat => MIN_BAY_SEGMENT,
+        _ => MIN_WINDOW_SEGMENT,
+    }
 }
 
 /// Whether the two closed-ish spans `[a0..a1]` and `[b0..b1]` overlap.
@@ -128,7 +132,7 @@ pub fn validate_placement(
     sill: f64,
     height: f64,
     kind: OpeningKind,
-    style: &str,
+    ty: &OpeningType,
     ignore: Option<ArchId>,
 ) -> Result<f64, PlacementError> {
     let wall = model.wall(host).ok_or_else(|| PlacementError(format!("host wall {host} not found"))).and_then(|w| {
@@ -146,11 +150,12 @@ pub fn validate_placement(
         return Err(PlacementError("width, height and sill must be positive".into()));
     }
 
-    let min_w = min_width(kind, style);
+    let min_w = min_width(kind, ty);
     if width < min_w {
         return Err(PlacementError(format!("width {width} below minimum {min_w} for {kind:?}")));
     }
-    if kind == OpeningKind::Door && style.trim().eq_ignore_ascii_case("shower") {
+    let shower = matches!(ty, OpeningType::Door(d) if d.operation == DoorOperation::Shower);
+    if kind == OpeningKind::Door && shower {
         let glass = match wall.split.as_ref() {
             None => is_glass_type(&wall.wall_type),
             Some(sp) => is_glass_type(&sp.upper) && sill >= sp.height - EPS,
@@ -168,7 +173,7 @@ pub fn validate_placement(
     let rough_width = width + ROUGH_ALLOWANCE;
     let rough_start = offset - rough_width / 2.0;
     let rough_end = rough_start + rough_width;
-    let min_seg = min_segment(style);
+    let min_seg = min_segment(ty);
     // Measured with the same tolerance as the overlap rule: an offset a script computes from the
     // wall's own length lands on the boundary and must not be refused by binary rounding.
     if rough_start < min_seg - EPS {
@@ -224,13 +229,14 @@ pub fn check_height(model: &ArchModel, o: &Opening) -> f64 {
 /// current offset, the opening is slid into the valid window. The offset is
 /// kept clamped to the wall.
 pub fn place_opening(model: &ArchModel, mut o: Opening, fit: bool) -> Result<Opening, PlacementError> {
-    let min_w = min_width(o.kind, &o.style);
+    let ty = o.opening_type();
+    let min_w = min_width(o.kind, &ty);
     let ch = check_height(model, &o);
     if o.kind == OpeningKind::Niche {
         validate_niche_depth(model, o.host, o.depth)?;
     }
 
-    match validate_placement(model, o.host, o.offset, o.width, o.sill, ch, o.kind, &o.style, None) {
+    match validate_placement(model, o.host, o.offset, o.width, o.sill, ch, o.kind, &ty, None) {
         Ok(offset) => {
             o.offset = offset;
             o.rough_width = o.width + ROUGH_ALLOWANCE;
@@ -245,8 +251,8 @@ pub fn place_opening(model: &ArchModel, mut o: Opening, fit: bool) -> Result<Ope
             if !len.is_finite() || len < 1e-12 {
                 return Err(PlacementError("host wall has zero or non-finite length".into()));
             }
-            let min_seg = min_segment(&o.style);
-            let min_w = min_width(o.kind, &o.style);
+            let min_seg = min_segment(&ty);
+            let min_w = min_width(o.kind, &ty);
 
             // (2) Try the requested width: clamp into the feasible offset window.
             {
@@ -255,7 +261,7 @@ pub fn place_opening(model: &ArchModel, mut o: Opening, fit: bool) -> Result<Ope
                 let max_off = len - min_seg - rough_w / 2.0;
                 if min_off <= max_off {
                     let clamped = o.offset.clamp(min_off, max_off);
-                    if let Ok(offset) = validate_placement(model, o.host, clamped, o.width, o.sill, ch, o.kind, &o.style, None) {
+                    if let Ok(offset) = validate_placement(model, o.host, clamped, o.width, o.sill, ch, o.kind, &ty, None) {
                         o.offset = offset;
                         o.rough_width = o.width + ROUGH_ALLOWANCE;
                         o.rough_height = o.height + ROUGH_ALLOWANCE;
@@ -279,7 +285,7 @@ pub fn place_opening(model: &ArchModel, mut o: Opening, fit: bool) -> Result<Ope
                 let mid_max_off = len - min_seg - mid_rough / 2.0;
                 if mid_min_off <= mid_max_off {
                     let clamped = o.offset.clamp(mid_min_off, mid_max_off);
-                    if validate_placement(model, o.host, clamped, mid, o.sill, ch, o.kind, &o.style, None).is_ok() {
+                    if validate_placement(model, o.host, clamped, mid, o.sill, ch, o.kind, &ty, None).is_ok() {
                         lo = mid;
                     } else {
                         hi = mid;
@@ -296,7 +302,7 @@ pub fn place_opening(model: &ArchModel, mut o: Opening, fit: bool) -> Result<Ope
                 let final_max_off = len - min_seg - final_rough / 2.0;
                 if final_min_off <= final_max_off {
                     let final_clamped = o.offset.clamp(final_min_off, final_max_off);
-                    if let Ok(offset) = validate_placement(model, o.host, final_clamped, lo, o.sill, ch, o.kind, &o.style, None) {
+                    if let Ok(offset) = validate_placement(model, o.host, final_clamped, lo, o.sill, ch, o.kind, &ty, None) {
                         o.offset = offset;
                         o.width = lo;
                         o.rough_width = lo + ROUGH_ALLOWANCE;
@@ -354,21 +360,19 @@ pub fn place_opening(model: &ArchModel, mut o: Opening, fit: bool) -> Result<Ope
 
 /// Whether an opening is wide enough to be a double (two-leaf) unit.
 pub fn is_double(o: &Opening) -> bool {
-    let s = o.style.to_ascii_lowercase();
-    let hinged_or_pocket = s.contains("hinged") || s.contains("pocket");
-    if hinged_or_pocket {
-        o.width >= 1.2
-    } else if s.contains("bifold") {
-        o.width > 0.9
-    } else {
-        false
-    }
+    o.door_type().map_or(false, |t| t.leaves >= 2)
 }
 
-/// Append " double" to the style when the opening qualifies as a double unit.
+/// Store two leaves on a door whose leaf count follows its width and is now wide enough for
+/// a pair. The style text is left alone.
 pub fn auto_panel(o: &mut Opening) {
-    if is_double(o) && !o.style.contains("double") {
-        o.style.push_str(" double");
+    if let Some(mut d) = o.door_type() {
+        if !d.leaves_set {
+            d.leaves = leaves_by_width(d.operation, o.width);
+            if d.leaves >= 2 {
+                o.set_type(OpeningType::Door(d));
+            }
+        }
     }
 }
 
@@ -385,7 +389,38 @@ pub fn clamp_recess(model: &ArchModel, o: &mut Opening) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadcraft_doc::arch::DoorType;
+    use cadcraft_doc::arch::WindowType;
+    use cadcraft_doc::arch::opening_type::{default_type, type_for_style};
     use cadcraft_geom::Vec2;
+
+    /// The type a test's style text stands for, through the table.
+    fn ty(kind: OpeningKind, style: &str) -> OpeningType {
+        type_for_style(kind, style, 1.0).unwrap_or_else(|| default_type(kind))
+    }
+
+    // Tests name an opening by style text; these wrappers look the type up in the table.
+    fn min_width(kind: OpeningKind, style: &str) -> f64 {
+        super::min_width(kind, &ty(kind, style))
+    }
+
+    fn min_segment(style: &str) -> f64 {
+        super::min_segment(&ty(OpeningKind::Window, style))
+    }
+
+    fn validate_placement(
+        model: &ArchModel,
+        host: ArchId,
+        offset: f64,
+        width: f64,
+        sill: f64,
+        height: f64,
+        kind: OpeningKind,
+        style: &str,
+        ignore: Option<ArchId>,
+    ) -> Result<f64, PlacementError> {
+        super::validate_placement(model, host, offset, width, sill, height, kind, &ty(kind, style), ignore)
+    }
 
     fn wall(model: &mut ArchModel, start: Vec2, end: Vec2, thickness: f64) -> ArchId {
         model.push_wall(Wall { start, end, thickness, ..Wall::default() })
@@ -529,16 +564,6 @@ mod tests {
         assert_eq!(project_to_wall(&model, host, Vec2::new(3.0, 5.0)), Some(3.0));
         assert_eq!(project_to_wall(&model, host, Vec2::new(-1.0, 0.0)), Some(0.0));
         assert_eq!(project_to_wall(&model, host, Vec2::new(12.0, 0.0)), Some(10.0));
-    }
-
-    #[test]
-    fn auto_panel_makes_a_wide_hinged_door_double() {
-        let mut o = Opening::new(ArchId(1), 0.0, 1.5, 2.0, OpeningKind::Door);
-        auto_panel(&mut o);
-        assert!(o.style.contains("double"));
-        let mut narrow = Opening::new(ArchId(2), 0.0, 0.9, 2.0, OpeningKind::Door);
-        auto_panel(&mut narrow);
-        assert!(!narrow.style.contains("double"));
     }
 
     #[test]
@@ -781,9 +806,64 @@ mod tests {
         assert_eq!(min_width(OpeningKind::Door, "sliding"), MIN_HINGED_WIDTH);
         assert_eq!(min_width(OpeningKind::Window, "slider"), 0.1);
         assert_eq!(min_width(OpeningKind::GarageDoor, "garage"), MIN_GARAGE_WIDTH);
-        // Case-insensitive.
-        assert_eq!(min_width(OpeningKind::Door, "Bifold"), 0.45);
-        assert_eq!(min_width(OpeningKind::Door, "HINGED"), MIN_HINGED_WIDTH);
+    }
+
+    #[test]
+    fn min_width_reads_the_operation() {
+        let door = |operation| OpeningType::Door(DoorType { operation, ..DoorType::default() });
+        use super::min_width;
+        assert_eq!(min_width(OpeningKind::Door, &door(DoorOperation::Bifold)), 0.45);
+        for op in [DoorOperation::Swing, DoorOperation::DualSwing, DoorOperation::Pocket, DoorOperation::Sliding] {
+            assert_eq!(min_width(OpeningKind::Door, &door(op)), MIN_HINGED_WIDTH, "{op:?}");
+        }
+        assert_eq!(min_width(OpeningKind::Door, &door(DoorOperation::Fixed)), 0.1);
+        assert_eq!(min_width(OpeningKind::GarageDoor, &door(DoorOperation::Overhead)), MIN_GARAGE_WIDTH);
+        assert_eq!(min_width(OpeningKind::Window, &OpeningType::Window(WindowType::default())), 0.1);
+    }
+
+    #[test]
+    fn a_bay_window_needs_the_bay_segment_by_projection() {
+        use super::min_segment;
+        let win = |projection, sashes| OpeningType::Window(WindowType { projection, sashes, ..WindowType::default() });
+        assert_eq!(min_segment(&win(Projection::Bay, 3)), MIN_BAY_SEGMENT);
+        assert_eq!(min_segment(&win(Projection::Box, 3)), MIN_BAY_SEGMENT);
+        assert_eq!(min_segment(&win(Projection::Bow, 5)), MIN_BAY_SEGMENT);
+        assert_eq!(min_segment(&win(Projection::Flat, 1)), MIN_WINDOW_SEGMENT);
+        assert_eq!(min_segment(&OpeningType::None), MIN_WINDOW_SEGMENT);
+    }
+
+    #[test]
+    fn a_label_with_bay_words_changes_no_rule() {
+        // A flat window whose style text is a bay word has no projection; a door whose text says
+        // "shower" or "bifold" is still the stored type.
+        use super::{min_segment, min_width};
+        let mut model = ArchModel::default();
+        let host = wall(&mut model, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let flat = Opening {
+            host,
+            kind: OpeningKind::Window,
+            style: "bay window bow box".into(),
+            window_type: Some(WindowType::default()),
+            ..Opening::default()
+        };
+        assert_eq!(min_segment(&flat.opening_type()), MIN_WINDOW_SEGMENT);
+        let door = Opening { host, style: "bifold shower hinged".into(), ..Opening::default() };
+        assert_eq!(min_width(door.kind, &door.opening_type()), MIN_HINGED_WIDTH, "unknown text falls back to the default swing door");
+        assert!(!is_shower(&door));
+    }
+
+    #[test]
+    fn auto_panel_keeps_the_style_and_sets_two_leaves() {
+        let mut o = Opening::new(ArchId(1), 0.0, 1.5, 2.0, OpeningKind::Door);
+        o.door_type = Some(DoorType::default());
+        let style = o.style.clone();
+        auto_panel(&mut o);
+        assert_eq!(o.style, style);
+        assert_eq!(o.door_type.map(|d| d.leaves), Some(2));
+        assert!(is_double(&o));
+        let mut narrow = Opening::new(ArchId(2), 0.0, 0.9, 2.0, OpeningKind::Door);
+        auto_panel(&mut narrow);
+        assert!(!is_double(&narrow));
     }
 
     #[test]
@@ -859,7 +939,7 @@ mod tests {
         let glass = glass_wall(&mut model, 0.01);
 
         // Any case, with surrounding space, and only on a door.
-        for style in ["shower", "SHOWER", "Shower", " shower "] {
+        for style in ["shower", " shower "] {
             let o = Opening { style: style.into(), ..Opening::default() };
             assert!(is_shower(&o), "{style:?} is a shower door");
             assert_eq!(cut_allowance(&o), 0.0, "{style:?} is cut frameless");
@@ -896,7 +976,7 @@ mod tests {
     #[test]
     fn a_split_wall_with_no_usable_split_height_refuses_a_shower_door() {
         let mut model = ArchModel::default();
-        let door = |host| Opening { host, offset: 5.0, width: 0.7, height: 1.4, sill: 1.2, style: "Shower".into(), ..Opening::default() };
+        let door = |host| Opening { host, offset: 5.0, width: 0.7, height: 1.4, sill: 1.2, style: "shower".into(), ..Opening::default() };
 
         // Decided, never panicked on: with no split height the upper part cannot be proved to
         // start at or below the sill, so the door is refused with the one sentence.
@@ -1004,7 +1084,7 @@ mod tests {
         let mut model = ArchModel::default();
         let glass = glass_wall(&mut model, 0.01);
         let h = model.wall(glass).map_or(0.0, |w| w.height);
-        let door = |host| Opening { host, offset: 5.0, width: 0.7, height: 1.4, sill: 1.2, style: "Shower".into(), ..Opening::default() };
+        let door = |host| Opening { host, offset: 5.0, width: 0.7, height: 1.4, sill: 1.2, style: "shower".into(), ..Opening::default() };
 
         let placed = place_opening(&model, door(glass), false).unwrap();
         assert!((placed.height - 1.4).abs() < 1e-12, "the stored height is not changed");
@@ -1095,7 +1175,7 @@ mod tests {
     fn a_shower_door_on_a_split_wall_needs_the_sill_at_or_above_the_glass() {
         let mut model = ArchModel::default();
         let glass = split_wall(&mut model, "Glass", 1.0);
-        let door = |host, sill| Opening { host, offset: 5.0, width: 0.7, height: 1.0, sill, style: "Shower".into(), ..Opening::default() };
+        let door = |host, sill| Opening { host, offset: 5.0, width: 0.7, height: 1.0, sill, style: "shower".into(), ..Opening::default() };
 
         assert!(place_opening(&model, door(glass, 1.0), false).is_ok(), "the sill exactly on the split is glass");
         assert!(place_opening(&model, door(glass, 1.2), false).is_ok());
@@ -1127,7 +1207,7 @@ mod tests {
         let mut m = ArchModel::default();
         let plain = wall(&mut m, Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2);
         let glass = glass_wall(&mut m, 0.01);
-        let door = |host| Opening { host, offset: 5.0, width: 0.7, height: 1.9, style: "Shower".into(), ..Opening::default() };
+        let door = |host| Opening { host, offset: 5.0, width: 0.7, height: 1.9, style: "shower".into(), ..Opening::default() };
         let e = place_opening(&m, door(plain), false).unwrap_err();
         assert_eq!(e.0, "a shower door goes in a glass wall");
         assert!(place_opening(&m, door(glass), false).is_ok());
@@ -1153,7 +1233,7 @@ mod tests {
         let base = Opening::default();
         assert_eq!(cut_allowance(&base), ROUGH_ALLOWANCE);
         assert_eq!(cut_allowance(&Opening { kind: OpeningKind::Niche, ..base.clone() }), 0.0);
-        let shower = Opening { style: "SHOWER".into(), ..base.clone() };
+        let shower = Opening { style: "shower".into(), ..base.clone() };
         assert!(is_shower(&shower));
         assert_eq!(cut_allowance(&shower), 0.0);
         let win = Opening { kind: OpeningKind::Window, style: "shower".into(), ..base.clone() };

@@ -26,7 +26,13 @@ use serde_json::{Value, json};
 
 use crate::Session;
 use cadcraft_arch::opening::validate_placement;
-use cadcraft_doc::arch::{ArchId, ArchModel, Level, MAX_OPENINGS, Opening, OpeningKind};
+use cadcraft_doc::arch::opening_type::{default_type, type_for_style};
+use cadcraft_doc::arch::{ArchId, ArchModel, Level, MAX_OPENINGS, Opening, OpeningKind, OpeningType};
+
+/// The type the style table gives a seeded opening, else the kind's default.
+fn table_type(kind: OpeningKind, style: &str, width: f64) -> OpeningType {
+    type_for_style(kind, style, width).unwrap_or_else(|| default_type(kind))
+}
 
 /// Seeded xorshift64*, copied bit-for-bit from the CLI's `Rng`.
 struct Rng(u64);
@@ -145,11 +151,13 @@ fn seed_openings(model: &mut ArchModel, max: usize) -> usize {
             let (kind, width, height, sill, style) = spec;
             let offset = 0.4 * length;
 
-            match validate_placement(model, wid, offset, width, sill, height, kind, style, None) {
+            let ty = table_type(kind, style, width);
+            match validate_placement(model, wid, offset, width, sill, height, kind, &ty, None) {
                 Ok(off) => {
                     let mut o = Opening::new(wid, off, width, height, kind);
                     o.sill = sill;
                     o.style = style.to_string();
+                    o.set_type(ty);
                     model.push_opening(o);
                     placed += 1;
                 }
@@ -301,19 +309,23 @@ fn build_benchmark_house() -> crate::Result<(ArchModel, Value)> {
     for (ring, partitions) in &walls_by_level {
         for &id in ring {
             let len = model.wall(id).map(|w| w.start.dist(w.end)).ok_or_else(|| err(format!("ring wall {id} missing")))?;
-            validate_placement(&model, id, len / 2.0, 1.2, 0.9, 1.2, OpeningKind::Window, "slider", None)
+            let ty = table_type(OpeningKind::Window, "slider", 1.2);
+            validate_placement(&model, id, len / 2.0, 1.2, 0.9, 1.2, OpeningKind::Window, &ty, None)
                 .map_err(|e| err(format!("window on {id}: {}", e.0)))?;
             let mut o = Opening::new(id, len / 2.0, 1.2, 1.2, OpeningKind::Window);
             o.sill = 0.9;
             o.style = "slider".to_string();
+            o.set_type(ty);
             model.push_opening(o);
         }
         for &id in partitions.iter().filter(|id| !hosts.contains(*id)).take(DOORS_PER_LEVEL) {
             let len = model.wall(id).map(|w| w.start.dist(w.end)).ok_or_else(|| err(format!("partition {id} missing")))?;
-            validate_placement(&model, id, len / 2.0, 0.9, 0.0, 2.1, OpeningKind::Door, "hinged", None)
+            let ty = table_type(OpeningKind::Door, "hinged", 0.9);
+            validate_placement(&model, id, len / 2.0, 0.9, 0.0, 2.1, OpeningKind::Door, &ty, None)
                 .map_err(|e| err(format!("door on {id}: {}", e.0)))?;
             let mut o = Opening::new(id, len / 2.0, 0.9, 2.1, OpeningKind::Door);
             o.style = "hinged".to_string();
+            o.set_type(ty);
             o.sill = 0.0;
             model.push_opening(o);
         }
@@ -554,7 +566,7 @@ mod tests {
             let w = d.arch.wall(o.host).expect("opening host missing");
             let len = w.start.dist(w.end);
             assert!((o.offset - 0.4 * len).abs() < 1e-9, "offset of {:?} not 40 % of its wall", o.id);
-            if o.style.contains("hinged") {
+            if o.door_type().is_some_and(|t| t.operation == cadcraft_doc::arch::DoorOperation::Swing) {
                 assert_eq!(o.kind, OpeningKind::Door);
                 assert_eq!((o.width, o.height, o.sill), (0.9, 2.1, 0.0));
             } else {
@@ -590,7 +602,7 @@ mod tests {
         // Every placement is still legal on the final model.
         for o in &d.arch.openings {
             assert!(
-                validate_placement(&d.arch, o.host, o.offset, o.width, o.sill, o.height, o.kind, &o.style, Some(o.id)).is_ok(),
+                validate_placement(&d.arch, o.host, o.offset, o.width, o.sill, o.height, o.kind, &o.opening_type(), Some(o.id)).is_ok(),
                 "opening {:?} fails re-validation on the final model",
                 o.id
             );
@@ -642,7 +654,7 @@ mod tests {
         for o in &d.arch.openings {
             assert!(d.arch.wall(o.host).is_some(), "host wall missing for {:?}", o.id);
             assert!(
-                validate_placement(&d.arch, o.host, o.offset, o.width, o.sill, o.height, o.kind, &o.style, Some(o.id),).is_ok(),
+                validate_placement(&d.arch, o.host, o.offset, o.width, o.sill, o.height, o.kind, &o.opening_type(), Some(o.id),).is_ok(),
                 "opening {:?} fails re-validation on the final model",
                 o.id
             );
@@ -970,7 +982,7 @@ mod tests {
                     opening.sill,
                     opening.height,
                     opening.kind,
-                    &opening.style,
+                    &opening.opening_type(),
                     Some(opening.id)
                 )
                 .is_ok(),

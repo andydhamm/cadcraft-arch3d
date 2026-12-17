@@ -330,7 +330,7 @@ mod tests {
         assert_eq!(rough_outline(&niche, 1.0, None), finished_outline(&niche, 1.0, None));
 
         let shower =
-            Opening { kind: OpeningKind::Door, style: "Shower".into(), offset: 2.0, width: 0.7, height: 1.9, sill: 0.0, ..Opening::default() };
+            Opening { kind: OpeningKind::Door, style: "shower".into(), offset: 2.0, width: 0.7, height: 1.9, sill: 0.0, ..Opening::default() };
         let rough = rough_outline(&shower, 0.0, None).unwrap_or_default();
         assert!((rough[2].x - 2.35).abs() < 1e-12 && (rough[2].y - 1.9).abs() < 1e-12, "{rough:?}");
         assert_eq!(rough_outline(&shower, 0.0, None), finished_outline(&shower, 0.0, None));

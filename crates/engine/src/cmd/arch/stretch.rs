@@ -110,7 +110,7 @@ fn keep_openings(arch: &mut cadcraft_doc::ArchModel, old_walls: &[(ArchId, Vec2,
     for (oi, _) in &reoffsets {
         let Some(o) = arch.openings.get(*oi) else { continue };
         let check_h = cadcraft_arch::opening::check_height(arch, o);
-        if validate_placement(arch, o.host, o.offset, o.width, o.sill, check_h, o.kind, &o.style, Some(o.id)).is_err() {
+        if validate_placement(arch, o.host, o.offset, o.width, o.sill, check_h, o.kind, &o.opening_type(), Some(o.id)).is_err() {
             return Err(bad(cmd, format!("the {verb} would push o{} off w{}", o.id.0, o.host.0)));
         }
     }

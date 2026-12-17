@@ -76,7 +76,7 @@ pub fn slide_opening(model: &ArchModel, opening: ArchId, start_offset: f64, alon
 
     // The limits of opening.rs: the rough span keeps its minimum segment clear of both ends.
     let half_rough = (o.width + ROUGH_ALLOWANCE) / 2.0;
-    let seg = min_segment(&o.style);
+    let seg = min_segment(&o.opening_type());
     let wall_lo = seg + half_rough;
     let wall_hi = length - seg - half_rough;
 

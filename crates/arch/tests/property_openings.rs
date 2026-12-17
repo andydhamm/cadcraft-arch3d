@@ -11,13 +11,30 @@
 
 use std::f64::consts::PI;
 
-use cadcraft_arch::opening::{place_opening, validate_placement};
+use cadcraft_arch::opening::{PlacementError, place_opening};
 use cadcraft_arch::symbol::{opening_symbol, poché_gaps};
 use cadcraft_arch::wall::wall_bounds;
 use cadcraft_arch::{ArchModel, Wall};
 use cadcraft_doc::ArchId;
+use cadcraft_doc::arch::opening_type::{default_type, type_for_style};
 use cadcraft_doc::arch::{Hinge, Opening, OpeningKind, Swing};
 use cadcraft_geom::Vec2;
+
+/// `validate_placement` for a style name: the type the style table gives it, else the kind's default.
+fn validate_placement(
+    model: &ArchModel,
+    host: ArchId,
+    offset: f64,
+    width: f64,
+    sill: f64,
+    height: f64,
+    kind: OpeningKind,
+    style: &str,
+    ignore: Option<ArchId>,
+) -> Result<f64, PlacementError> {
+    let ty = type_for_style(kind, style, width).unwrap_or_else(|| default_type(kind));
+    cadcraft_arch::opening::validate_placement(model, host, offset, width, sill, height, kind, &ty, ignore)
+}
 
 /// A tiny deterministic LCG so the "random" input is reproducible (no `rand` dep).
 struct Lcg {
