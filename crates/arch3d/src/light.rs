@@ -904,6 +904,33 @@ mod tests {
         assert_eq!(r.per_light[0].1, 0.0);
     }
 
+    /// A light set's brightness reaches a strip through its samples: half brightness halves every
+    /// sample's candela and the illuminance under it, and a brightness of 0 leaves every sample at
+    /// 0 cd, so the strip is in the scene and lights nothing.
+    #[test]
+    fn strip_sample_intensity_follows_brightness() {
+        let m = strip_room(500.0, cadcraft_doc::arch::StripFacing::Down);
+        let point = Vec3::new(2.0, 2.0, 0.0);
+        let base = scene_lights(&m);
+        let full = direct_illuminance(&base[0], point, up());
+        assert!(full > 0.0, "{full}");
+        let dim = BTreeMap::from([("lf0".to_string(), LightState { brightness: 0.5, ..Default::default() })]);
+        let half = scene_lights_with(&m, &dim);
+        assert!((half[0].intensity - base[0].intensity * 0.5).abs() < 1e-9);
+        let pieces = |l: &SceneLight| l.strip.iter().flat_map(|v| v.iter().copied()).collect::<Vec<StripSample>>();
+        let (a, b) = (pieces(&half[0]), pieces(&base[0]));
+        assert_eq!(a.len(), b.len(), "{a:?} vs {b:?}");
+        for (x, y) in a.iter().zip(&b) {
+            assert!((x.intensity - y.intensity * 0.5).abs() < 1e-12, "{x:?} vs {y:?}");
+        }
+        let e = direct_illuminance(&half[0], point, up());
+        assert!((e - full / 2.0).abs() < full * 1e-9, "{e} vs {}", full / 2.0);
+        let off = BTreeMap::from([("lf0".to_string(), LightState { brightness: 0.0, ..Default::default() })]);
+        let dark = scene_lights_with(&m, &off);
+        assert!(dark[0].strip.iter().flat_map(|v| v.iter()).all(|s| s.intensity == 0.0), "{dark[0]:?}");
+        assert_eq!(direct_illuminance(&dark[0], point, up()), 0.0);
+    }
+
     fn up() -> Vec3 {
         Vec3::new(0.0, 0.0, 1.0)
     }

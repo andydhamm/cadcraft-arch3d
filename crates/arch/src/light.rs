@@ -1465,6 +1465,33 @@ mod tests {
         }
     }
 
+    /// A closed ring facing out emits on every side to the ring's own outside: the side a sample
+    /// lies on decides its normal (y = 0 emits −y, x = 2 emits +x, y = 2 emits +y, x = 0 emits −x),
+    /// and no sample is ever vertical or off its edge.
+    #[test]
+    fn out_facing_normals_point_outward_on_every_side_of_a_closed_ring() {
+        let model = ArchModel::default();
+        let mut f = strip(&[(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)], StripFacing::Out);
+        f.closed = true;
+        let samples = strip_samples(&model, &f);
+        // 14 pieces a side on all four sides of the 2 x 2 ring.
+        assert_eq!(samples.len(), 56);
+        for (p, n, _) in &samples {
+            assert!(p.is_finite() && n.is_finite(), "{p:?} {n:?}");
+            let want = if p.y.abs() < 1e-12 {
+                Vec3::new(0.0, -1.0, 0.0)
+            } else if (p.x - 2.0).abs() < 1e-12 {
+                Vec3::new(1.0, 0.0, 0.0)
+            } else if (p.y - 2.0).abs() < 1e-12 {
+                Vec3::new(0.0, 1.0, 0.0)
+            } else {
+                assert!((p.x).abs() < 1e-12, "{p:?}");
+                Vec3::new(-1.0, 0.0, 0.0)
+            };
+            assert!((*n - want).len() < 1e-12, "{p:?} {n:?}");
+        }
+    }
+
     /// A strip with no stored height sits at the ceiling of the room under its position, at the
     /// level's own ceiling outside every room, and an explicit height wins over both.
     #[test]
@@ -1482,7 +1509,7 @@ mod tests {
         inside.position = Vec2::new(2.0, 1.0);
         let samples = strip_samples(&model, &inside);
         assert!(!samples.is_empty());
-        assert!(samples.iter().all(|(p, _, _)| (p.z - 3.0).abs() < 1e-9, "{samples:?}"));
+        assert!(samples.iter().all(|(p, _, _)| (p.z - 3.0).abs() < 1e-9), "{samples:?}");
         // Outside every room the level's ceiling height stands.
         let mut outside = inside.clone();
         outside.position = Vec2::new(7.0, 1.0);
