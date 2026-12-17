@@ -4098,7 +4098,7 @@ fn same_opt_out_exempts_rule_a_even_when_a_panel_is_unchanged() {
     let shots = vec![(0, one_wall()), (2, two_walls())];
     // Both panels unchanged: without `same` this would break rule a.
     let answers = vec![shot_answer("c1", "v1", Value::Null), see_answer([120, 90, 60], [200, 200, 200]), shot_answer("c1", "v1", Value::Null)];
-    assert_eq!(picture_problems(&steps, shots, &answers), Vec::<String>::new(), "same: true must exempt rule a");
+    assert_eq!(picture_problems(&steps, shots.clone(), &answers), Vec::<String>::new(), "same: true must exempt rule a");
     // Without `same`, the same inputs do break.
     let no_same = vec![
         json!({"shot": "a", "caption": "The first picture of the wall."}),
