@@ -421,7 +421,7 @@ mod tests {
     fn a_picture_window_has_one_pane_and_no_sash() {
         let m = model();
         let o = window("picture", 1.2, 1.5, 0.9, WindowOperation::Picture);
-        let scene = scene_with(&m, o);
+        let scene = scene_with(&m, o.clone());
 
         let sash_count = scene.meshes.iter().filter(|x| x.material == "window-sash").count();
         assert_eq!(sash_count, 0, "picture window should have no sash members");
