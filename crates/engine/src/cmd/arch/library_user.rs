@@ -164,6 +164,28 @@ fn merge_settings(current: Option<&Value>, patch: &Value, keys: &[&str]) -> std:
     Ok(Value::Object(out))
 }
 
+/// A whole number written as a float (`gangs: 1.0`) is written back as an integer, since the
+/// record's integer fields do not deserialize a float, whatever its fraction is.
+fn whole_numbers(v: &Value, keys: &[&str]) -> Value {
+    let Some(map) = v.as_object() else { return v.clone() };
+    let mut out = map.clone();
+    for key in keys {
+        let rewrite = out
+            .get(*key)
+            .and_then(Value::as_f64)
+            .filter(|f| f.fract() == 0.0)
+            .and_then(|f| serde_json::Number::from_i64(f as i64).filter(|n| n.as_f64() == Some(f)))
+            .is_some();
+        if rewrite {
+            let f = out[*key].as_f64().unwrap_or_default();
+            if let Some(n) = serde_json::Number::from_i64(f as i64) {
+                out.insert((*key).to_string(), Value::Number(n));
+            }
+        }
+    }
+    Value::Object(out)
+}
+
 /// A number key, when present, is finite and inside `[lo, hi]`.
 fn number_in(v: &Value, key: &str, lo: f64, hi: f64, integer: bool) -> std::result::Result<(), String> {
     match v.get(key) {
@@ -709,6 +731,7 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
         let combo = file.source_item.as_deref().and_then(|id| id.strip_prefix("device:")).and_then(cadcraft_doc::arch::ElectricalKind::parse)
             == Some(cadcraft_doc::arch::ElectricalKind::Combo);
         let merged = merge_settings(record_value.get("device"), patch, DEVICE_KEYS).map_err(|e| bad(EDIT, e))?;
+        let merged = whole_numbers(&merged, DEVICE_KEYS);
         if let Some(e) = device_checks(&merged, combo) {
             return Err(bad(EDIT, e));
         }
@@ -1379,6 +1402,52 @@ mod tests {
         }
         s.execute("library.edit", &json!({"item": duplex, "device": {"style": "decorator"}})).unwrap();
         assert_eq!(copy_json(&s, &duplex)["device"]["style"], json!("decorator"));
+    }
+
+    /// `gangs` is an integer field on the record, so a whole number written as a float is stored
+    /// as a whole number and a fresh session on the same folder reads the same value back.
+    #[test]
+    fn library_edit_device_gangs_written_as_a_whole_float_round_trips() {
+        let dir = TempDir::new("library-edit-device-gangs-whole-float");
+        let mut s = session(&dir);
+        let duplex = copy_of(&mut s, "device:duplex");
+        for gangs in [1.0, 4.0] {
+            let r = s.execute("library.edit", &json!({"item": duplex, "device": {"gangs": gangs}})).unwrap();
+            assert_eq!(r["device"]["gangs"].as_f64(), Some(gangs), "{r}");
+            let stored = copy_json(&s, &duplex);
+            assert_eq!(stored["device"]["gangs"].as_f64(), Some(gangs), "{stored}");
+        }
+        let again = session(&dir);
+        assert_eq!(copy_json(&again, &duplex)["device"]["gangs"].as_f64(), Some(4.0));
+    }
+
+    /// A `gangs` that is not a whole number inside the range is refused however it is written, and
+    /// the copy keeps the settings it had.
+    #[test]
+    fn library_edit_device_gangs_refuses_a_fraction_at_any_size() {
+        let dir = TempDir::new("library-edit-device-gangs-fraction");
+        let mut s = session(&dir);
+        let duplex = copy_of(&mut s, "device:duplex");
+        let before = copy_json(&s, &duplex);
+        let patches = [json!({"gangs": 2.5}), json!({"gangs": 0.0}), json!({"gangs": -1.0}), json!({"gangs": 4.0000001})];
+        for patch in patches {
+            let e = s.execute("library.edit", &json!({"item": duplex, "device": patch.clone()})).unwrap_err().to_string();
+            assert!(!e.contains("no settings to edit"), "{patch}: {e}");
+            assert_eq!(copy_json(&s, &duplex), before, "{patch}");
+        }
+    }
+
+    /// A whole-float `gangs` survives a copy of that copy, which still says what it copies.
+    #[test]
+    fn library_edit_device_gangs_whole_float_survives_a_copy_of_a_copy() {
+        let dir = TempDir::new("library-edit-device-gangs-whole-float-copy");
+        let mut s = session(&dir);
+        let first = copy_of(&mut s, "device:duplex");
+        s.execute("library.edit", &json!({"item": first, "device": {"gangs": 3.0}})).unwrap();
+        let second = copy_of(&mut s, &first);
+        let rec = copy_json(&s, &second);
+        assert_eq!(rec["of"], json!("device"), "{rec}");
+        assert_eq!(rec["device"]["gangs"].as_f64(), Some(3.0), "{rec}");
     }
 
     /// On a real combination plate the ports list itself is still bounded: at most six entries, each
