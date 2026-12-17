@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-17 10:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 11:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 10 of 32 segments merged · 2 of 15 acceptance checks**
 
@@ -41,11 +41,11 @@ Updated 2026-12-17 10:45 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 4.8 h so far · expected done Dec 17 20:05–Dec 18 12:44 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 5.0 h so far · expected done Dec 17 20:49–Dec 18 14:20 UTC |
 
 ## Phase 31 segments
 
-14 queued, 10 merged, 6 merging, 2 gate, 1 replaced
+14 queued, 10 merged, 7 merging, 1 gate, 1 replaced
 
 | Segment | What | State | Seat |
 |---|---|---|---|
@@ -54,7 +54,7 @@ Updated 2026-12-17 10:45 UTC. This page and the card in the README are regenerat
 | `p31-load-migration` | Old drawings get their types through the table, unknown names become labels | merging | claude-sonnet-b |
 | `p31-arch-rules-from-type` | Placement rules, double doors, hardware and detection read the type | gate | claude-sonnet-d |
 | `p31-arch3d-rules-from-type` | 3D glass, leaves, fixed doors and hardware read the type; panes and leaf boxes | merging | claude-sonnet-a |
-| `p31-elevation-from-type` | Elevation swing lines from the type | gate | qwen4-ws1 |
+| `p31-elevation-from-type` | Elevation swing lines from the type | merging | qwen4-ws1 |
 | `p31-plan-symbols-from-type` | Plan symbols from the type: dual swing, pairs, casements | merging | claude-sonnet-b |
 | `p31-ifc-operation` | IFC door operation and window partitioning from the type | merging | claude-sonnet-a |
 
@@ -88,11 +88,11 @@ Updated 2026-12-17 10:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | gate | 231 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2037 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2039 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 324 |
+| qwen4-ws1 | qwen4 | gate | 325 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1660 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1089 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1090 |
