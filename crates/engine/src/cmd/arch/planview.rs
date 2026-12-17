@@ -1171,6 +1171,26 @@ mod tests {
         let v = s.execute("planview.edit", &json!({ "name": "My View", "rename": "MY VIEW" })).unwrap();
         assert_eq!(v["planView"], "MY VIEW");
     }
+
+    #[test]
+    fn planview_labels_marks_is_accepted_and_persisted() {
+        let mut s = session_with_house();
+        let v = s.execute("planview", &json!({ "name": "Marks", "labels": { "marks": true } })).unwrap();
+        assert_eq!(v["planView"], "Marks");
+
+        let d = s.doc().unwrap();
+        let view = d.arch.plan_view("Marks").unwrap();
+        assert!(view.labels.marks);
+        assert!(!view.labels.numbers);
+    }
+
+    #[test]
+    fn planview_labels_marks_refuses_non_boolean() {
+        let mut s = session_with_house();
+        let err = s.execute("planview", &json!({ "name": "Marks", "labels": { "marks": "yes" } })).unwrap_err();
+        assert!(err.to_string().contains("labels.marks"));
+        assert!(!s.doc().unwrap().arch.plan_views.iter().any(|v| v.name == "Marks"));
+    }
 }
 
 #[cfg(test)]

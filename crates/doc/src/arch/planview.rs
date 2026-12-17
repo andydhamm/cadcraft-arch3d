@@ -859,4 +859,28 @@ mod tests {
         assert!(repair_plan_views(&mut model).is_empty());
         assert_eq!(model.plan_views.len(), 1);
     }
+
+    #[test]
+    fn room_label_show_marks_defaults_false_and_round_trips() {
+        let show = RoomLabelShow::default();
+        assert!(!show.marks);
+
+        let json = serde_json::to_value(show).unwrap();
+        assert_eq!(json, json!({ "name": true, "area": false, "dimensions": false, "ceiling": false }), "default marks are skipped");
+
+        let back: RoomLabelShow = serde_json::from_value(json).unwrap();
+        assert!(!back.marks);
+
+        let shown = serde_json::from_value::<RoomLabelShow>(json!({ "name": true, "marks": true })).unwrap();
+        assert!(shown.marks);
+    }
+
+    #[test]
+    fn validate_plan_view_accepts_views_with_marks_on() {
+        let mut v = PlanView { name: "Marks".into(), labels: RoomLabelShow { marks: true, ..Default::default() }, ..Default::default() };
+        assert!(validate_plan_view(&v, 1).is_ok());
+
+        v.labels.marks = false;
+        assert!(validate_plan_view(&v, 1).is_ok());
+    }
 }

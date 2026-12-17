@@ -82,7 +82,9 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
         if show.numbers {
             if let Some(number) = numbers.get(&(ArchKind::Opening, opening.id)) {
                 let at = start + dir * opening.offset + right * (wall.thickness / 2.0 + 0.35);
-                out.push_label(PlanLabel::new(layer, PlanLabelKind::ScheduleNumber, number.clone(), at, 0.2, handle));
+                if at.is_finite() {
+                    out.push_label(PlanLabel::new(layer, PlanLabelKind::ScheduleNumber, number.clone(), at, 0.2, handle));
+                }
             }
         }
 
@@ -95,7 +97,9 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
             };
             let offset = if show.numbers { 0.35 + 0.25 } else { 0.35 };
             let at = start + dir * opening.offset + right * (wall.thickness / 2.0 + offset);
-            out.push_label(PlanLabel::new(layer, PlanLabelKind::TypeMark, mark, at, 0.2, handle));
+            if at.is_finite() {
+                out.push_label(PlanLabel::new(layer, PlanLabelKind::TypeMark, mark, at, 0.2, handle));
+            }
         }
     }
 
@@ -108,21 +112,24 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
             continue;
         }
         let handle = cabinet_handle(cabinet.id);
+        let number_at = cabinet.position + Vec2::new(0.0, cabinet.depth / 2.0).rotate(cabinet.rotation);
 
         // Schedule number
         if show.numbers {
             if let Some(number) = numbers.get(&(ArchKind::Cabinet, cabinet.id)) {
-                let at = cabinet.position + Vec2::new(0.0, cabinet.depth / 2.0).rotate(cabinet.rotation);
-                out.push_label(PlanLabel::new(LAYER_CASE_TAG, PlanLabelKind::ScheduleNumber, number.clone(), at, 0.2, handle));
+                if number_at.is_finite() {
+                    out.push_label(PlanLabel::new(LAYER_CASE_TAG, PlanLabelKind::ScheduleNumber, number.clone(), number_at, 0.2, handle));
+                }
             }
         }
 
         // Type mark
         if show.marks {
             let mark = cabinet_mark(cabinet);
-            let depth_offset = if show.numbers { cabinet.depth / 2.0 + 0.25 } else { cabinet.depth / 2.0 };
-            let at = cabinet.position + Vec2::new(0.0, depth_offset).rotate(cabinet.rotation);
-            out.push_label(PlanLabel::new(LAYER_CASE_TAG, PlanLabelKind::TypeMark, mark, at, 0.2, handle));
+            let at = if show.numbers { number_at + Vec2::new(0.0, -0.25) } else { number_at };
+            if at.is_finite() {
+                out.push_label(PlanLabel::new(LAYER_CASE_TAG, PlanLabelKind::TypeMark, mark, at, 0.2, handle));
+            }
         }
     }
 }
@@ -428,5 +435,52 @@ mod tests {
         assert!((cab_mark.at.x - 1.0).abs() < 1e-9, "cabinet mark x: {}", cab_mark.at.x);
         assert!((cab_mark.at.y - 1.3).abs() < 1e-9, "cabinet mark y: {}", cab_mark.at.y);
         assert!(!cab_mark.text.is_empty(), "cabinet mark text should not be empty");
+    }
+
+    #[test]
+    fn marks_on_skips_niche_openings() {
+        let mut model = test_model();
+        model.openings.push(Opening {
+            id: ArchId(3),
+            host: ArchId(0),
+            offset: 6.0,
+            width: 0.6,
+            height: 0.9,
+            sill: 1.0,
+            kind: OpeningKind::Niche,
+            ..Default::default()
+        });
+        let mut out = PlanAnnotation::default();
+        let show = RoomLabelShow { numbers: true, marks: true, ..Default::default() };
+        schedule_labels(&model, None, show, &mut out);
+
+        assert_eq!(out.labels.iter().filter(|l| matches!(l.kind, PlanLabelKind::TypeMark)).count(), 4);
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(3))), "a niche gets no plan tag");
+    }
+
+    #[test]
+    fn cabinet_mark_sits_below_the_number_when_both_are_on() {
+        let model = test_model();
+        let mut out = PlanAnnotation::default();
+        let show = RoomLabelShow { numbers: true, marks: true, ..Default::default() };
+        schedule_labels(&model, None, show, &mut out);
+
+        let number =
+            out.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && matches!(l.kind, PlanLabelKind::ScheduleNumber)).expect("cabinet number");
+        let mark = out.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && matches!(l.kind, PlanLabelKind::TypeMark)).expect("cabinet mark");
+        assert!((mark.at.x - number.at.x).abs() < 1e-9, "cabinet mark stays in the same column: {}", mark.at.x);
+        assert!((mark.at.y - (number.at.y - 0.25)).abs() < 1e-9, "cabinet mark is 0.25 m below the number: {}", mark.at.y);
+    }
+
+    #[test]
+    fn cabinet_labels_with_overflowed_positions_are_skipped() {
+        let mut model = test_model();
+        model.cabinets[0].position = Vec2::new(f64::MAX, f64::MAX);
+        model.cabinets[0].depth = f64::MAX;
+        let mut out = PlanAnnotation::default();
+        let show = RoomLabelShow { numbers: true, marks: true, ..Default::default() };
+        schedule_labels(&model, None, show, &mut out);
+
+        assert!(!out.labels.iter().any(|l| l.handle == cabinet_handle(ArchId(0))), "an overflowing cabinet label is skipped, not drawn at infinity");
     }
 }
