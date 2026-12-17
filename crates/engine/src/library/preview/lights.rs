@@ -27,7 +27,14 @@ pub fn preview(_lib: &mut Library, item: &ItemRecord) -> Result<Option<Preview>,
     if table.meshes.is_empty() {
         return Ok(None);
     }
-    Ok(Some(Preview { meshes: table.meshes, materials: table.materials, textures: table.textures }))
+    let mut preview = Preview { meshes: table.meshes, materials: table.materials, textures: table.textures };
+    // scene_preview returns meshes but not always their material definitions; fill in any that are missing.
+    for mesh in &preview.meshes {
+        if !preview.materials.contains_key(&mesh.material) {
+            preview.materials.insert(mesh.material.clone(), cadcraft_arch3d::MaterialDef::default());
+        }
+    }
+    Ok(Some(preview))
 }
 
 #[cfg(test)]
