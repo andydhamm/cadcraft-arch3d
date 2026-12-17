@@ -294,6 +294,7 @@ pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
                         "kind" => cells.push(first.as_ref().map_or(String::new(), |o| door_kind_name(o.kind).to_string())),
                         "swing" => cells.push(first.as_ref().map_or(String::new(), |o| swing_name(o.swing).to_string())),
                         "hardware" => cells.push(hardware_text(first.as_ref().and_then(|o| o.hardware.as_ref()))),
+                        "type" => cells.push(first.as_ref().map_or(String::new(), |o| door_mark(o))),
                         "level" => {
                             cells.push(first.as_ref().and_then(|o| model.wall(o.host)).map_or_else(String::new, |w| level_name(model, w.base_level)))
                         }
@@ -335,6 +336,7 @@ pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
                         "width" => cells.push(first.as_ref().map_or(String::new(), |o| format!("{:.3}", o.width))),
                         "height" => cells.push(first.as_ref().map_or(String::new(), |o| format!("{:.3}", o.height))),
                         "sill" => cells.push(first.as_ref().map_or(String::new(), |o| format!("{:.3}", o.sill))),
+                        "type" => cells.push(first.as_ref().map_or(String::new(), |o| window_mark(o))),
                         "style" => cells.push(first.as_ref().map_or(String::new(), |o| o.style.clone())),
                         "level" => {
                             cells.push(first.as_ref().and_then(|o| model.wall(o.host)).map_or_else(String::new, |w| level_name(model, w.base_level)))
@@ -374,6 +376,7 @@ pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
                         "fronts" => cells.push(first.as_ref().map_or(String::new(), |c| fronts_name(c.fronts).to_string())),
                         "doors" => cells.push(first.as_ref().map_or(String::new(), |c| c.doors.to_string())),
                         "drawers" => cells.push(first.as_ref().map_or(String::new(), |c| c.drawers.to_string())),
+                        "type" => cells.push(first.as_ref().map_or(String::new(), |c| cabinet_mark(c))),
                         "level" => cells.push(first.as_ref().map_or_else(String::new, |c| level_name(model, c.level))),
                         _ => cells.push(String::new()),
                     }
@@ -491,6 +494,13 @@ fn opening_cells(model: &ArchModel, o: &Opening, columns: &[String]) -> Vec<(Str
                 "kind" => door_kind_name(o.kind).to_string(),
                 "swing" => swing_name(o.swing).to_string(),
                 "hardware" => hardware_text(o.hardware.as_ref()),
+                "type" => {
+                    if o.kind == OpeningKind::Window {
+                        window_mark(o)
+                    } else {
+                        door_mark(o)
+                    }
+                }
                 "level" => model.wall(o.host).map_or_else(String::new, |w| level_name(model, w.base_level)),
                 _ => return None,
             };
@@ -512,6 +522,7 @@ fn cabinet_cells(model: &ArchModel, c: &Cabinet, columns: &[String]) -> Vec<(Str
                 "fronts" => fronts_name(c.fronts).to_string(),
                 "doors" => c.doors.to_string(),
                 "drawers" => c.drawers.to_string(),
+                "type" => cabinet_mark(c),
                 "level" => level_name(model, c.level),
                 _ => return None,
             };

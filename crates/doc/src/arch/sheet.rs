@@ -4,7 +4,7 @@
 
 use super::{ArchId, ArchKind, ArchModel};
 use crate::RawTag;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// Most schedules in a drawing.
 pub const MAX_SCHEDULES: usize = 64;
@@ -106,7 +106,7 @@ impl ScheduleKind {
 }
 
 /// How a schedule's rows are grouped.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ScheduleGroup {
     /// One row per schedule number (phase 21's grouping).
@@ -132,6 +132,16 @@ impl ScheduleGroup {
             "type" => Some(ScheduleGroup::Type),
             _ => None,
         }
+    }
+}
+
+/// An unrecognised spelling reads as [`ScheduleGroup::None`] rather than failing.
+impl<'de> Deserialize<'de> for ScheduleGroup {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(Self::from_key(&String::deserialize(deserializer)?).unwrap_or_default())
     }
 }
 
