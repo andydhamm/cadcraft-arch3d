@@ -979,10 +979,12 @@ mod arch_tests {
             .collect();
         assert!(!ids.is_empty(), "a wall has entries: {ids:?}");
         assert!(ids.iter().all(|id| id.starts_with(ARCH)), "every one is the menu's own: {ids:?}");
-        let delete = ids.iter().find(|id| id.ends_with(":delete")).expect("a delete entry").clone();
+        // An id is `<ARCH><op>:<prefix>:<arch id>`, so an entry is found by its operation's lead.
+        let op = |id: &str, op: &str| id.starts_with(&format!("{ARCH}{op}:wall:"));
+        let delete = ids.iter().find(|id| op(id, "delete")).expect("a delete entry").clone();
         assert_eq!(delete, format!("{ARCH}delete:wall:w0"), "the delete entry names the wall");
-        let gable = ids.iter().position(|id| id.ends_with(":gable"));
-        assert!(gable.is_some_and(|at| at < ids.iter().position(|id| id.ends_with(":delete")).expect("delete")), "{ids:?}");
+        let gable = ids.iter().position(|id| op(id, "gable"));
+        assert!(gable.is_some_and(|at| at < ids.iter().position(|id| op(id, "delete")).expect("delete")), "{ids:?}");
         assert!(!ids.iter().any(|id| id.contains(":default")), "a wall has no Set as Default: {ids:?}");
         assert!(!ids.iter().any(|id| id.contains(":replace")), "a wall is not placed from the library: {ids:?}");
     }
@@ -1029,7 +1031,14 @@ mod arch_tests {
         let wall = cadcraft_doc::Handle(base);
         assert_eq!(arch_object(wall), Some(("wall", "w0".to_string())));
         app.session.set_selection(vec![wall]);
-        assert!(arch_entries(&app).iter().any(|e| matches!(e, Entry::Item { id, .. } if id.ends_with(":delete"))));
+        let ids: Vec<String> = arch_entries(&app)
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Item { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert!(ids.iter().any(|id| id.starts_with(&format!("{ARCH}delete:wall:"))), "the wall's delete entry: {ids:?}");
     }
 
     /// A malformed or half-formed arch id runs nothing and changes nothing: it must not panic and
