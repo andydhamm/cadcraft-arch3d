@@ -1619,4 +1619,67 @@ mod tests {
         assert_eq!(copy_json(&again, &copy)["light"], light, "the file on disk is the reply");
         assert_eq!(record_json(&again, "lightfixture:Recessed pot light"), source, "the source is untouched");
     }
+
+    /// Editing a material's colour with the [r, g, b] array form still replies in #rrggbb.
+    #[test]
+    fn edit_material_with_array_colour_replies_hex() {
+        let dir = TempDir::new("library-edit-array-colour");
+        let mut s = session(&dir);
+        let item = s.execute("material.new", &json!({"name": "Array colour", "class": "plaster", "colour": "#ffffff"})).unwrap()["item"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let r = s.execute("library.edit", &json!({"item": item, "material": {"colour": [255, 128, 0]}})).unwrap();
+        assert_eq!(r["material"]["colour"], json!("#ff8000"), "{r}");
+        let m = s.execute("library.item", &json!({"id": item})).unwrap()["item"]["material"].clone();
+        assert_eq!(m["colour"], json!("#ff8000"), "{m}");
+        // The stored file still holds the array form.
+        assert_eq!(copy_json(&s, &item)["material"]["colour"], json!([255, 128, 0]));
+    }
+
+    /// Transparency 0.95 is accepted, 0.96 is refused; the boundary is inclusive.
+    #[test]
+    fn edit_material_transparency_boundary() {
+        let dir = TempDir::new("library-edit-transparency-boundary");
+        let mut s = session(&dir);
+        let item =
+            s.execute("material.new", &json!({"name": "Boundary", "class": "glass", "colour": "#ffffff", "transparency": 0.0})).unwrap()["item"]
+                .as_str()
+                .unwrap()
+                .to_string();
+        let r = s.execute("library.edit", &json!({"item": item, "material": {"transparency": 0.95}})).unwrap();
+        assert_eq!(r["material"]["transparency"], json!(0.95), "{r}");
+        let e = s.execute("library.edit", &json!({"item": item, "material": {"transparency": 0.96}})).unwrap_err().to_string();
+        assert!(e.contains("transparency"), "{e}");
+        // The refused edit leaves the previous value.
+        let m = s.execute("library.item", &json!({"id": item})).unwrap()["item"]["material"].clone();
+        assert_eq!(m["transparency"], json!(0.95), "{m}");
+    }
+
+    /// A pattern edited with hex colours survives a library reload with hex spelling intact.
+    #[test]
+    fn edit_material_pattern_hex_round_trip() {
+        let dir = TempDir::new("library-edit-pattern-round-trip");
+        let mut s = session(&dir);
+        let item = s.execute("material.new", &json!({"name": "Pattern RT", "class": "tile"})).unwrap()["item"].as_str().unwrap().to_string();
+        let pattern = json!({
+            "shape": "square",
+            "layout": "grid",
+            "tile": [0.1, 0.1],
+            "colours": ["#FF0000", "#00FF00"],
+            "grout": {"width": 0.005, "colour": "#0000FF"}
+        });
+        let r = s.execute("library.edit", &json!({"item": item, "material": {"pattern": pattern}})).unwrap();
+        assert_eq!(r["material"]["pattern"]["colours"], json!(["#ff0000", "#00ff00"]), "{r}");
+        assert_eq!(r["material"]["pattern"]["grout"]["colour"], json!("#0000ff"), "{r}");
+        // Reload the library and verify the hex spelling is preserved.
+        let mut again = session(&dir);
+        let m = again.execute("library.item", &json!({"id": item})).unwrap()["item"]["material"].clone();
+        assert_eq!(m["pattern"]["colours"], json!(["#ff0000", "#00ff00"]), "{m}");
+        assert_eq!(m["pattern"]["grout"]["colour"], json!("#0000ff"), "{m}");
+        // The stored file still holds the array form.
+        let stored = copy_json(&again, &item)["material"]["pattern"].clone();
+        assert_eq!(stored["colours"], json!([[255, 0, 0], [0, 255, 0]]), "{stored}");
+        assert_eq!(stored["groutColour"], json!([0, 0, 255]), "{stored}");
+    }
 }
