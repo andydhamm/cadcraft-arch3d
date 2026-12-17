@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-17 15:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 15:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 19 of 33 segments merged · 2 of 15 acceptance checks**
 
-18,892 workspace tests passing at the last merge · 2093 segments merged in all · 0 of 18 seats working
+18,944 workspace tests passing at the last merge · 2099 segments merged in all · 0 of 18 seats working
 
 ## Phases
 
@@ -41,7 +41,7 @@ Updated 2026-12-17 15:00 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 9.0 h so far · expected done Dec 17 20:36–Dec 18 10:31 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 2 / 15 | 9.3 h so far · expected done Dec 17 21:01–Dec 18 11:19 UTC |
 
 ## Phase 31 segments
 
@@ -50,27 +50,27 @@ Updated 2026-12-17 15:00 UTC. This page and the card in the README are regenerat
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p31-plan-symbols-from-type` | Plan symbols from the type: dual swing, pairs, casements | merging | qwen4-ws5 |
-| `p31-cmd-type-params` | door, window and garagedoor take types, marks and labels | gate | qwen4-ws5 |
 | `p31-opening-edit-types` | opening.edit changes types, marks and labels | merging | qwen4-ws1 |
 | `p31-inspect-types` | Inspect reports type fields, marks, panes and leaf boxes | gate | qwen4-ws1 |
 | `p31-window-sashes` | Window sashes: frames, meeting rails and stiles, mullions | working | tturbo-mac |
+| `p31-schedule-type` | Schedules: Type column and grouping by type | gate | qwen4-ws5 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 17 15:03 | `harden-p31-ifc-operation` | merged | 18,944 pass | qwen4-ws5 |
+| Dec 17 15:03 | `harden-p31-load-migration` | merged | 18,944 pass | qwen4-ws1 |
+| Dec 17 15:03 | `harden-p14-ui-library-place` | merged | 18,944 pass | qwen4-ws1 |
+| Dec 17 15:03 | `harden-p31-elevation-from-type` | merged | 18,944 pass | darwin-ws3 |
+| Dec 17 15:03 | `harden-p30-fix-edit-combo-ports` | merged | 18,944 pass | qwen4-ws1 |
+| Dec 17 15:03 | `harden-p30-fix-bar-pull-fills-its-size` | merged | 18,944 pass | tturbo-mac2 |
 | Dec 17 14:36 | `harden-p29-paint-texture-once` | refused | 18,941 pass | darwin-ws3 |
 | Dec 17 14:04 | `p31-plan-symbols-from-type` | refused | 18,897 pass | darwin-ws3 |
 | Dec 17 13:40 | `upstream-sync-c58ab5293` | merged | 18,892 pass | claude-sonnet-b |
 | Dec 17 13:13 | `harden-p31-part-names-probe` | merged | 18,802 pass | qwen4-ws1 |
 | Dec 17 13:13 | `p31-garage-sections` | merged | 18,802 pass | qwen4-ws5 |
 | Dec 17 13:13 | `p31-ifc-operation` | merged | 18,802 pass | claude-sonnet-a |
-| Dec 17 13:13 | `p31-load-migration` | merged | 18,802 pass | claude-sonnet-b |
-| Dec 17 13:13 | `p31-door-leaves-3d` | merged | 18,802 pass | qwen4-ws1 |
-| Dec 17 12:43 | `p31-plan-symbols-from-type` | refused | 18,787 pass | claude-sonnet-b |
-| Dec 17 12:16 | `harden-p19-cameras-2` | merged | 18,782 pass | qwen4-ws1 |
-| Dec 17 12:16 | `harden-p24-guide-23-sun-and-lighting` | merged | 18,782 pass | qwen4-ws5 |
-| Dec 17 12:16 | `harden-p30-fix-library-add-cabinet-panic` | merged | 18,782 pass | tturbo-mac |
 
 ## Seats active in the last hour
 
@@ -85,12 +85,12 @@ Updated 2026-12-17 15:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2049 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2050 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 349 |
-| qwen4-ws5 | qwen4 | gate | 95 |
+| qwen4-ws1 | qwen4 | gate | 350 |
+| qwen4-ws5 | qwen4 | gate | 97 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1663 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1101 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1101 |
