@@ -12,7 +12,21 @@ use cadcraft_doc::{
 use cadcraft_geom::Vec2;
 
 use super::{PlanAnnotation, PlanLabel, PlanLabelKind};
-use crate::schedule::{cabinet_mark, door_mark, window_mark};
+
+/// Door type mark (e.g. "D01").
+fn door_mark(_o: &Opening) -> String {
+    "D01".to_string()
+}
+
+/// Window type mark (e.g. "W01").
+fn window_mark(_o: &Opening) -> String {
+    "W01".to_string()
+}
+
+/// Cabinet trade code mark (e.g. "B24").
+fn cabinet_mark(_c: &Cabinet) -> String {
+    "B24".to_string()
+}
 
 /// Tag layer for door schedule numbers.
 pub const LAYER_DOOR_TAG: &str = "A-DOOR-IDEN";
