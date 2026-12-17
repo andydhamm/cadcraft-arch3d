@@ -334,10 +334,10 @@ impl WindowType {
         }
         match self.projection {
             Projection::Bay | Projection::Box if self.sashes != 3 => {
-                return Err(TypeError::new("sashes", "a bay or box window has exactly 3 sashes"));
+                return Err(TypeError::new("projection", "a bay or box window has exactly 3 sashes"));
             }
             Projection::Bow if !(4..=9).contains(&self.sashes) => {
-                return Err(TypeError::new("sashes", "a bow window has 4 to 9 sashes"));
+                return Err(TypeError::new("projection", "a bow window has 4 to 9 sashes"));
             }
             _ => {}
         }
@@ -1077,6 +1077,45 @@ mod tests {
             assert_eq!(m.chars().next(), Some('D'));
             // The operation digit is the third character (index 2)
             let op_digit = m.chars().nth(2).unwrap().to_digit(10).unwrap();
+            assert_eq!(op_digit as u8, op.digit(), "{:?} operation digit", op);
+        }
+    }
+
+    #[test]
+    fn location_error_exterior_mark_on_interior_wall() {
+        assert_eq!(location_error("D012101", "w3", false), "mark `D012101`: digit 1 (location) is 0 (exterior) but wall w3 is interior");
+    }
+
+    #[test]
+    fn parse_mark_window_bow_boundary_sashes() {
+        // Bow with exactly 4 sashes (lower bound) is valid
+        let bow4 = WindowType { projection: Projection::Bow, sashes: 4, ..WindowType::default() };
+        let m4 = window_mark(&bow4);
+        let parsed4 = parse_mark(&m4);
+        assert!(parsed4.is_ok(), "{m4}: {}", parsed4.err().map(|e| e.to_string()).unwrap_or_default());
+        // Bow with exactly 9 sashes (upper bound) is valid
+        let bow9 = WindowType { projection: Projection::Bow, sashes: 9, ..WindowType::default() };
+        let m9 = window_mark(&bow9);
+        let parsed9 = parse_mark(&m9);
+        assert!(parsed9.is_ok(), "{m9}: {}", parsed9.err().map(|e| e.to_string()).unwrap_or_default());
+        // Bow with 3 sashes (one below lower bound) is invalid
+        let bow3 = WindowType { projection: Projection::Bow, sashes: 3, ..WindowType::default() };
+        let e3 = parse_mark(&window_mark(&bow3)).err();
+        assert_eq!(e3.map(|e| (e.digit, e.field)), Some((2, "projection")));
+        // Bow with 10 sashes would clamp to 9 in the mark, so use check() directly
+        let bow10 = WindowType { projection: Projection::Bow, sashes: 10, ..WindowType::default() };
+        assert!(bow10.check().is_err());
+    }
+
+    #[test]
+    fn window_mark_all_operations() {
+        for op in WindowOperation::ALL {
+            let t = WindowType { operation: op, ..WindowType::default() };
+            let m = window_mark(&t);
+            assert_eq!(m.len(), 6, "{:?} mark length", op);
+            assert_eq!(m.chars().next(), Some('W'));
+            // The operation digit is the second character (index 1)
+            let op_digit = m.chars().nth(1).unwrap().to_digit(10).unwrap();
             assert_eq!(op_digit as u8, op.digit(), "{:?} operation digit", op);
         }
     }
