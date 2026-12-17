@@ -629,4 +629,77 @@ mod tests {
         m.push_opening(o);
         assert!(lines_of(&m, &ov).is_empty());
     }
+
+    #[test]
+    fn a_three_leaf_swing_door_alternates_hinges() {
+        let (_, ov) = south();
+        let mut m = base();
+        // 3 leaves, hinge_start = true (Left)
+        // Leaf 0 (Left): Hinge Left, Apex Left, Far Right
+        // Leaf 1 (Middle): Hinge Right, Apex Right, Far Left
+        // Leaf 2 (Right): Hinge Left, Apex Left, Far Right
+        door(&mut m, DoorType { operation: DoorOperation::Swing, leaves: 3, leaves_set: true, ..DoorType::default() }, Hinge::Left);
+        let l = lines_of(&m, &ov);
+        // 3 leaves * 2 lines/leaf = 6 lines
+        assert_eq!(l.len(), 6, "{l:?}");
+
+        // Check hinges:
+        // Leaf 0 (s 2.55..2.85): Hinge at 2.55
+        // Leaf 1 (s 2.85..3.15): Hinge at 3.15
+        // Leaf 2 (s 3.15..3.45): Hinge at 3.15 (Wait, leaf 2 is 3.15..3.45, hinge left is 3.15? No, leaf 2 is right-most.
+        // Leaf indices: 0, 1, 2.
+        // i=0: hinge_left = true (0%2==0). Apex 2.55. Far 2.85.
+        // i=1: hinge_left = false (1%2!=0). Apex 3.15. Far 2.85.
+        // i=2: hinge_left = true (2%2==0). Apex 3.15. Far 3.45.
+
+        let left_apexes = oriented(&l, |p| near(p, 2.55, 1.05));
+        assert_eq!(left_apexes.len(), 2, "Leaf 0 hinge left");
+
+        let mid_right_apexes = oriented(&l, |p| near(p, 3.15, 1.05));
+        // Leaf 1 apex at 3.15, Leaf 2 apex at 3.15. Total 4 lines.
+        assert_eq!(mid_right_apexes.len(), 4, "Leaf 1 and 2 hinge right/left at 3.15");
+
+        // Verify far ends
+        let far_285 = oriented(&l, |p| near(p, 2.55, 1.05)).iter().map(|(_, b)| b[0]).collect::<Vec<_>>();
+        assert!(far_285.iter().all(|&x| (x - 2.85).abs() < 1e-6), "Leaf 0 far end 2.85");
+
+        let far_285_from_mid = oriented(&l, |p| near(p, 3.15, 1.05)).iter().map(|(_, b)| b[0]).collect::<Vec<_>>();
+        // Leaf 1 far end is 2.85. Leaf 2 far end is 3.45.
+        assert!(far_285_from_mid.iter().any(|&x| (x - 2.85).abs() < 1e-6), "Leaf 1 far end 2.85");
+        assert!(far_285_from_mid.iter().any(|&x| (x - 3.45).abs() < 1e-6), "Leaf 2 far end 3.45");
+    }
+
+    #[test]
+    fn a_shower_door_has_swing_lines() {
+        let (_, ov) = south();
+        let mut m = base();
+        door(&mut m, DoorType { operation: DoorOperation::Shower, leaves: 1, leaves_set: true, ..DoorType::default() }, Hinge::Left);
+        let l = lines_of(&m, &ov);
+        assert_eq!(l.len(), 2, "{l:?}");
+        let apex = oriented(&l, |p| near(p, 2.55, 1.05));
+        assert_eq!(apex.len(), 2, "{l:?}");
+    }
+
+    #[test]
+    fn window_projection_does_not_affect_swing_lines() {
+        let (_, ov) = south();
+        let mut m = base();
+        // Casement window with a Bay projection
+        let mut o = Opening::new(ArchId(0), 7.0, 0.9, 1.2, OpeningKind::Window);
+        o.style = "casement".into();
+        o.window_type = Some(WindowType {
+            operation: WindowOperation::Casement,
+            projection: cadcraft_doc::arch::opening_type::Projection::Bay,
+            sashes: 1,
+            ..WindowType::default()
+        });
+        o.sill = 0.9;
+        m.push_opening(o);
+
+        let l = lines_of(&m, &ov);
+        // Should still have 2 lines for the casement sash
+        assert_eq!(l.len(), 2, "{l:?}");
+        let casement = oriented(&l, |p| near(p, 6.55, 1.5));
+        assert_eq!(casement.len(), 2, "{l:?}");
+    }
 }
