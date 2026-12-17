@@ -470,17 +470,17 @@ pub fn parse_mark(s: &str) -> Result<ParsedMark, MarkError> {
         let Some(operation) = WindowOperation::from_digit(at(0)) else { return Err(bad_code(0, "window operation", 8)) };
         let Some(projection) = Projection::from_digit(at(1)) else { return Err(bad_code(1, "projection", 3)) };
         let sashes = at(2);
-        // A box window's sash constraint is a property of the projection (digit 2);
-        // bay and bow sash errors report the sashes digit (3) like other sash errors.
+        // The sash constraint for bay, box and bow is a property of the projection (digit 2);
+        // slider and hung sash errors report the sashes digit (3) like other sash errors.
         match projection {
             Projection::Box if sashes != 3 => {
                 return Err(err(2, "projection", format!("is {}; a box window has exactly 3 sashes", sashes)));
             }
             Projection::Bay if sashes != 3 => {
-                return Err(err(3, "sashes", format!("is {}; a bay window has exactly 3 sashes", sashes)));
+                return Err(err(2, "projection", format!("is {}; a bay window has exactly 3 sashes", sashes)));
             }
             Projection::Bow if !(4..=9).contains(&sashes) => {
-                return Err(err(3, "sashes", format!("is {}; a bow window has 4 to 9 sashes", sashes)));
+                return Err(err(2, "projection", format!("is {}; a bow window has 4 to 9 sashes", sashes)));
             }
             _ => {}
         }
@@ -1317,5 +1317,22 @@ mod tests {
         assert_eq!(e.map(|e| (e.digit, e.field)), Some((3, "sashes")));
         // W20201: DoubleHung, Flat, 2 sashes -> valid
         assert!(parse_mark("W20201").is_ok());
+    }
+
+    #[test]
+    fn parse_mark_rejects_trailing_tab() {
+        assert!(parse_mark("D112101\t").is_err());
+        assert!(parse_mark("W20201\t").is_err());
+    }
+
+    #[test]
+    fn parse_mark_rejects_unicode_digit_in_door() {
+        assert!(parse_mark("D０１１１０１").is_err());
+    }
+
+    #[test]
+    fn parse_mark_rejects_digit_followed_by_letter() {
+        assert!(parse_mark("D112101a").is_err());
+        assert!(parse_mark("W20201a").is_err());
     }
 }
