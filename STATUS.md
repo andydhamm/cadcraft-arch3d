@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-17 22:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 22:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 29 of 34 segments merged · 3 of 15 acceptance checks**
 
@@ -41,16 +41,16 @@ Updated 2026-12-17 22:30 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 3 / 15 | 16.5 h so far · expected done Dec 18 01:01–Dec 18 16:00 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 3 / 15 | 16.8 h so far · expected done Dec 18 01:16–Dec 18 16:15 UTC |
 
 ## Phase 31 segments
 
-29 merged, 2 replaced, 2 gate, 2 queued, 1 working
+29 merged, 2 replaced, 2 merging, 2 queued, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p31-projecting-3d` | Bay, box and bow windows stand out with seat, head board, sill and roof | gate | qwen4-ws1 |
-| `p31-icons-from-geometry` | Icons drawn from the new geometry; marks keep only operation lines | working | qwen4-ws2 |
+| `p31-projecting-3d` | Bay, box and bow windows stand out with seat, head board, sill and roof | merging | qwen4-ws1 |
+| `p31-icons-from-geometry` | Icons drawn from the new geometry; marks keep only operation lines | merging | qwen4-ws2 |
 | `p31-library-types` | The library offers types; items carry their fields and marks | gate | tturbo-mac |
 
 ## Recent merges
@@ -83,13 +83,13 @@ Updated 2026-12-17 22:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2075 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2076 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 387 |
-| qwen4-ws2 | qwen4 | agent | 31 |
-| qwen4-ws5 | qwen4 | gate | 123 |
+| qwen4-ws1 | qwen4 | gate | 390 |
+| qwen4-ws2 | qwen4 | gate | 32 |
+| qwen4-ws5 | qwen4 | idle | 124 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1676 |
 | tturbo-mac2 | tturbo-ultraheretic | gate | 1117 |
