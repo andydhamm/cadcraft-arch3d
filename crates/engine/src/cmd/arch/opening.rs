@@ -582,7 +582,9 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         Some(s) => type_for_style(kind, s, width).ok_or_else(|| crate::cmd::bad(cmd, format!("unknown style `{s}` for {kind:?}")))?,
         None => type_for_style(kind, &stored_style, width).unwrap_or_else(|| default_type(kind)),
     };
-    let mut type_param_given = style.is_some();
+    // A type is stored only when the caller asked for one with `mark` or a type field.
+    // A plain style keeps its meaning in `style`, so `Opening::opening_type()` can read the table.
+    let mut type_param_given = false;
 
     if let Some(m) = p.get("mark").and_then(Value::as_str) {
         let door_like = matches!(kind, OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening);
@@ -760,7 +762,9 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         o.style = s;
     }
     o.label = label;
-    o.set_type(ty);
+    if type_param_given {
+        o.set_type(ty);
+    }
     o.sill = sill;
     o.recess = recess;
     o.casing_width = casing;

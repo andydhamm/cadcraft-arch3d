@@ -66,7 +66,8 @@ fn door_by_mark_places_that_type() {
     let msg = format!("{e}");
     assert!(msg.contains("digit 0"), "a door mark on a window is refused at digit 0: {msg}");
     assert_eq!(s.doc().expect("doc").arch_revision, before, "a refusal changes nothing");
-    assert_eq!(s.doc().expect("doc").arch.openings.len(), 1, "a refusal adds no opening");
+    // The two doors placed above are still there: the refusal added nothing.
+    assert_eq!(s.doc().expect("doc").arch.openings.len(), 2, "a refusal adds no opening");
 }
 
 /// A mark's location digit that disagrees with the host wall is refused and names that wall.
