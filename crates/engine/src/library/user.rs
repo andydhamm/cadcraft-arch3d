@@ -327,13 +327,13 @@ fn group_anchor(obj: &StoredObjects) -> [f64; 2] {
     }
     for each in &obj.cabinets {
         let x = match each.get("position") {
-            Some(Value::Array(pos)) => pos.get(0).and_then(Value::as_f64).unwrap_or_default(),
-            Some(Value::Object(map)) => map.get("x").and_then(Value::as_f64).unwrap_or_default(),
+            Some(Value::Array(pos)) => pos.get(0).and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
+            Some(Value::Object(map)) => map.get("x").and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
             _ => f64::NAN,
         };
         let y = match each.get("position") {
-            Some(Value::Array(pos)) => pos.get(1).and_then(Value::as_f64).unwrap_or_default(),
-            Some(Value::Object(map)) => map.get("y").and_then(Value::as_f64).unwrap_or_default(),
+            Some(Value::Array(pos)) => pos.get(1).and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
+            Some(Value::Object(map)) => map.get("y").and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
             _ => f64::NAN,
         };
         if x.is_finite() && y.is_finite() {
@@ -346,13 +346,13 @@ fn group_anchor(obj: &StoredObjects) -> [f64; 2] {
     }
     for each in &obj.fixtures {
         let x = match each.get("position") {
-            Some(Value::Array(pos)) => pos.get(0).and_then(Value::as_f64).unwrap_or_default(),
-            Some(Value::Object(map)) => map.get("x").and_then(Value::as_f64).unwrap_or_default(),
+            Some(Value::Array(pos)) => pos.get(0).and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
+            Some(Value::Object(map)) => map.get("x").and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
             _ => f64::NAN,
         };
         let y = match each.get("position") {
-            Some(Value::Array(pos)) => pos.get(1).and_then(Value::as_f64).unwrap_or_default(),
-            Some(Value::Object(map)) => map.get("y").and_then(Value::as_f64).unwrap_or_default(),
+            Some(Value::Array(pos)) => pos.get(1).and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
+            Some(Value::Object(map)) => map.get("y").and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
             _ => f64::NAN,
         };
         if x.is_finite() && y.is_finite() {

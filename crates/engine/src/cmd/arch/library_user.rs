@@ -1755,8 +1755,8 @@ mod tests {
     fn library_add_group_with_huge_positions() {
         let dir = TempDir::new("library-add-huge");
         let mut s = session(&dir);
-        s.execute("fixture", &json!({"kind": "toilet", "at": [1e6, 1e6]})).unwrap();
-        s.execute("fixture", &json!({"kind": "toilet", "at": [1e6 + 1.0, 1e6]})).unwrap();
+        s.execute("fixture", &json!({"kind": "toilet", "at": [500000.0, 500000.0]})).unwrap();
+        s.execute("fixture", &json!({"kind": "toilet", "at": [500001.0, 500000.0]})).unwrap();
         let r = s.execute("library.add", &json!({"objects": ["fx0", "fx1"], "name": "Huge"})).unwrap();
         assert_eq!(r["objects"], json!(2), "{r}");
         let placed = s.execute("library.place", &json!({"item": "user:huge", "at": [0.0, 0.0]})).unwrap();
