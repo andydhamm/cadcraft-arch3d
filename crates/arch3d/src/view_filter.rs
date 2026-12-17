@@ -821,4 +821,46 @@ mod tests {
         assert!(!f.accepts(Vec3::new(0.0, f64::NAN, 0.0)));
         assert!(!f.accepts(Vec3::new(0.0, 0.0, f64::NAN)));
     }
+
+    /// Two floor overviews of different levels are different filters: an overview is never the
+    /// no-op, their keys differ, and neither hides anything on its own.
+    #[test]
+    fn overview_keys_track_their_levels() {
+        use cadcraft_doc::arch::Level;
+        let model = ArchModel {
+            levels: vec![
+                Level { index: 0, name: "Ground".into(), elevation: 0.0, ..Level::default() },
+                Level { index: 3, name: "Upper".into(), elevation: 3.0, ..Level::default() },
+            ],
+            ..ArchModel::default()
+        };
+        let lower = ViewFilter::default().with_overview(&model, 0, true);
+        let upper = ViewFilter::default().with_overview(&model, 1, false);
+        assert!(!lower.is_empty(), "an overview is not the no-op");
+        assert!(!upper.is_empty());
+        assert!(lower.hidden.is_empty() && upper.hidden.is_empty(), "no cutaway asks for nothing hidden");
+        assert_ne!(lower.key(), upper.key(), "two overviews cache beside each other, never over one another");
+        assert_eq!((lower.levels.unwrap().elevation, lower.levels.unwrap().lower_levels), (0.0, true));
+        assert_eq!((upper.levels.unwrap().elevation, upper.levels.unwrap().lower_levels), (3.0, false));
+    }
+
+    /// Every ceiling leaves an overview, even one on the level it shows; the floors, the ground and
+    /// a mesh with no level stay.
+    #[test]
+    fn overview_drops_the_ceilings_of_kept_levels_too() {
+        use crate::mesh::Mesh;
+        use cadcraft_doc::arch::Level;
+        let model = ArchModel { levels: vec![Level { index: 0, name: "Ground".into(), elevation: 0.0, ..Level::default() }], ..ArchModel::default() };
+        let mesh = |material: &str, e: f64| {
+            let mut m = Mesh::new(material, ArchId(1));
+            m.level_elevation = e;
+            m
+        };
+        let scene = Scene3d { meshes: vec![mesh("floor", 0.0), mesh("ceiling", 0.0), mesh("terrain", f64::NAN)], ..Scene3d::default() };
+        let kept = ViewFilter::default().with_overview(&model, 0, true).apply(&scene);
+        let parts: Vec<&str> = kept.meshes.iter().map(crate::probe::part_of).collect();
+        assert!(!parts.contains(&"ceiling"), "the ceiling of the shown level leaves too: {parts:?}");
+        assert!(parts.contains(&"floor"), "the shown level's floor stays: {parts:?}");
+        assert!(parts.contains(&"terrain"), "the ground has no level and stays: {parts:?}");
+    }
 }
