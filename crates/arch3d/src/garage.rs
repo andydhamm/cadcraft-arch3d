@@ -97,7 +97,7 @@ fn leaf_box(frame: &LeafFrame, u0: f64, u1: f64, z0: f64, z1: f64, id: ArchId) -
     let p2 = b - normal * half;
     let p3 = b + normal * half;
 
-    let mut mesh = Mesh::new(GARAGE_LEAF_MATERIAL.to_string(), id);
+    let mut mesh = Mesh::new(GARAGE_LEAF_MATERIAL, id);
     mesh.push_prism(&[p0, p1, p2, p3], z0, z1);
     if mesh.positions.is_empty() { None } else { Some(mesh) }
 }
