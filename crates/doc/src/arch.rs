@@ -99,8 +99,12 @@ pub fn arch_handle(id: ArchId) -> Handle {
 }
 
 /// Whether `h` falls in the synthetic arch-handle range (walls, openings, rooms).
+///
+/// The band is the top 2^32 of the u64 range, so its exclusive top is one past `u64::MAX`: the
+/// bound is compared with a subtraction that cannot overflow, never with an upper bound that
+/// saturates (which would put the largest [`ArchId`] outside the band).
 pub fn is_arch_handle(h: Handle) -> bool {
-    h.0 >= ARCH_HANDLE_BASE && h.0 < ARCH_HANDLE_BASE.saturating_add(1u64 << 32)
+    h.0 >= ARCH_HANDLE_BASE && h.0 - ARCH_HANDLE_BASE < (1u64 << 32)
 }
 
 /// Size of the range above [`ARCH_HANDLE_BASE`] that arch proxies actually use (every object
@@ -3751,17 +3755,46 @@ mod tests {
     }
 
     /// The band is half-open: the largest [`ArchId`] still sits inside it (`arch_handle` saturates
-    /// rather than wraps), and the bound itself — which no proxy ever reaches — is not an arch
-    /// handle.
+    /// rather than wraps). Its exclusive bound — one past the last id — is itself one past
+    /// `u64::MAX`, so the band runs to the end of the range and the bound is checked with handles
+    /// that exist: everything from the base up is inside, everything below it is outside.
     #[test]
     fn the_arch_band_is_half_open_and_the_largest_id_stays_inside() {
-        let top = ARCH_HANDLE_BASE.saturating_add(1u64 << 32);
         let largest = arch_handle(ArchId(u32::MAX));
         assert_eq!(largest.0, ARCH_HANDLE_BASE + u64::from(u32::MAX), "arch_handle must not wrap");
         assert!(is_arch_handle(largest), "the largest arch id must stay inside the band");
-        assert!(largest.0 < top, "the largest arch id must be below the exclusive bound");
-        assert!(!is_arch_handle(Handle(top)), "the bound itself is outside the band");
-        assert!(!is_arch_handle(Handle(top.saturating_add(1))), "past the bound is outside the band");
+        assert_eq!(largest.0, u64::MAX, "the band's exclusive bound is one past `u64::MAX`");
+        assert!(is_arch_handle(Handle(u64::MAX)), "the top of the range is inside the band");
+        assert!(!is_arch_handle(Handle(ARCH_HANDLE_BASE - 1)), "the bound itself is outside the band");
+        assert!(!is_arch_handle(Handle(0)), "past the bound is outside the band");
+    }
+
+    /// The arch band is the whole top of the range: every representable handle at or above
+    /// [`ARCH_HANDLE_BASE`] is an arch handle, and every handle below it is not.
+    #[test]
+    fn the_arch_band_covers_the_whole_top_of_the_range() {
+        for h in [ARCH_HANDLE_BASE, ARCH_HANDLE_BASE.saturating_add(1), u64::MAX - 1, u64::MAX] {
+            assert!(is_arch_handle(Handle(h)), "{h} must be an arch handle");
+        }
+        for h in [0, 1, u64::MAX / 2, ARCH_HANDLE_BASE - 1] {
+            assert!(!is_arch_handle(Handle(h)), "{h} must not be an arch handle");
+        }
+    }
+
+    /// A huge id saturates the opening band's own offset, so its handle leaves the 32768-wide
+    /// opening window while still belonging to the arch range: it is never an opening or a room
+    /// handle, and it never wraps into an ordinary handle.
+    #[test]
+    fn a_saturated_opening_handle_leaves_its_own_band() {
+        let last = opening_handle(ArchId(32767));
+        assert!(is_opening_handle(last), "the last opening id must stay in the band");
+        assert!(is_arch_handle(last), "the last opening id must stay an arch handle");
+
+        let huge = opening_handle(ArchId(u32::MAX));
+        assert_eq!(huge.0, u64::MAX, "opening_handle must saturate, never wrap");
+        assert!(is_arch_handle(huge), "a saturated opening handle must stay an arch handle");
+        assert!(!is_opening_handle(huge), "a saturated opening handle is past the opening band");
+        assert!(!is_room_handle(huge), "a saturated opening handle is not a room handle");
     }
 
     /// Every kind's proxy handle lives in the shared range, is recognised by [`is_arch_handle`] and
