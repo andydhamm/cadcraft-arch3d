@@ -327,7 +327,8 @@ fn light_checks(v: &Value) -> Option<String> {
         number_in(v, "kelvin", MIN_KELVIN, MAX_KELVIN, false)?;
         number_in(v, "cone", 0.0, MAX_SPOT_ANGLE, false)?;
         let cone = v.get("cone").and_then(Value::as_f64);
-        if cone.is_some_and(|c| c <= 0.0) {
+        let kind = v.get("kind").and_then(Value::as_str);
+        if kind == Some("spot") && cone.is_some_and(|c| c <= 0.0) {
             return Err("`cone` must be more than 0".to_string());
         }
         number_in(v, "falloff", 0.0, MAX_SPOT_ANGLE, false)?;
@@ -1584,7 +1585,7 @@ mod tests {
         let dir = TempDir::new("library-edit-light-atomic");
         let mut s = session(&dir);
         let copy = bare_lamp(&mut s);
-        let e = s.execute("library.edit", &json!({"item": copy, "name": "Renamed", "light": {"lumens": 500, "cone": 0.0}})).unwrap_err().to_string();
+        let e = s.execute("library.edit", &json!({"item": copy, "name": "Renamed", "light": {"lumens": 500, "cone": -0.5}})).unwrap_err().to_string();
         assert!(e.contains("cone"), "{e}");
         let rec = copy_json(&s, &copy);
         assert_ne!(rec["name"], json!("Renamed"), "{rec}");
@@ -1957,6 +1958,69 @@ mod tests {
         let five = json!(["data", "phone", "coax", "hdmi", "usb"]);
         let r = s.execute("library.edit", &json!({"item": combo, "device": {"ports": five.clone()}})).unwrap();
         assert_eq!(r["device"]["ports"], five, "{r}");
+    }
+
+    #[test]
+    fn copy_keeps_hardware_settings_and_says_what_it_copies() {
+        let dir = TempDir::new("library-copy-hardware");
+        let mut s = session(&dir);
+        let item =
+            fixture_record("hardware:test-knob", "Cabinet parts", "hardware", "hardware", json!({"finish": "brass", "size": [0.05, 0.05, 0.05]}));
+        let id = add_fixture(&mut s, item);
+        let copy = copy_of(&mut s, &id);
+        let copied = copy_json(&s, &copy);
+        assert_eq!(copied["of"], json!("hardware"), "{copied}");
+        assert_eq!(copied["hardware"], json!({"finish": "brass", "size": [0.05, 0.05, 0.05]}), "{copied}");
+    }
+
+    #[test]
+    fn copy_of_a_plain_symbol_says_it_copies_a_symbol() {
+        let dir = TempDir::new("library-copy-plain-symbol");
+        let mut s = session(&dir);
+        let copy = copy_of(&mut s, "armchair");
+        let copied = copy_json(&s, &copy);
+        assert_eq!(copied["of"], json!("symbol"), "{copied}");
+    }
+
+    #[test]
+    fn edit_with_null_value_in_settings_object() {
+        let dir = TempDir::new("library-edit-null-value");
+        let mut s = session(&dir);
+        let item = fixture_record(
+            "material:test-null",
+            "Materials",
+            "material",
+            "material",
+            json!({"class": "tile", "colour": [204, 204, 204], "texture": "wood.png", "size": [0.6, 0.6], "roughness": 0.6, "metalness": 0.0, "transparency": 0.0, "pattern": null}),
+        );
+        let id = add_fixture(&mut s, item);
+        let copy = copy_of(&mut s, &id);
+        let r = s.execute("library.edit", &json!({"item": copy, "material": {"texture": null}})).unwrap();
+        assert_eq!(r["material"]["texture"], json!(null), "{r}");
+        let after = copy_json(&s, &copy);
+        assert_eq!(after["material"]["texture"], json!(null), "{after}");
+    }
+
+    #[test]
+    fn copy_edit_copy_round_trip_preserves_settings() {
+        let dir = TempDir::new("library-copy-edit-copy-round-trip");
+        let mut s = session(&dir);
+        let item = fixture_record(
+            "light:test-round",
+            "Lighting and electrical",
+            "light",
+            "light",
+            json!({"kind": "point", "lumens": 500.0, "kelvin": 2700.0, "cone": 0.0, "falloff": 0.0}),
+        );
+        let id = add_fixture(&mut s, item);
+        let copy1 = copy_of(&mut s, &id);
+        s.execute("library.edit", &json!({"item": copy1, "light": {"lumens": 1000.0, "kelvin": 3000.0}})).unwrap();
+        let copy2 = copy_of(&mut s, &copy1);
+        let copied = copy_json(&s, &copy2);
+        assert_eq!(copied["of"], json!("lightFixture"), "{copied}");
+        assert_eq!(copied["light"]["lumens"].as_f64(), Some(1000.0), "{copied}");
+        assert_eq!(copied["light"]["kelvin"].as_f64(), Some(3000.0), "{copied}");
+        assert_eq!(copied["light"]["kind"], json!("point"), "{copied}");
     }
 
     #[test]
