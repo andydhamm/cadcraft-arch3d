@@ -931,6 +931,101 @@ mod tests {
         assert_ne!(sash.albedo, fallback);
     }
 
+    /// The four new part rows answer the same on both routes: the bare word (what the path tracer
+    /// looks up) is the trim grey of `frame` and `sill`, and the same part inside a window or a door
+    /// is that host's trim tone — with roughness 0.6 on either route. A bay roof takes the house
+    /// roof's colour and its 0.95 pitch, and a degenerate rest after the prefix stays that row.
+    #[test]
+    fn the_new_part_rows_answer_on_both_routes_alike() {
+        const BARE: [f32; 3] = [0.90, 0.90, 0.88];
+        const HOSTED: [f32; 3] = [0.93, 0.93, 0.91];
+        for part in ["sash", "mullion", "seat", "headboard"] {
+            assert_eq!(material_albedo(part), BARE, "{part}");
+            assert_eq!(material_pbr(part), (BARE, 0.0, 0.6, 1.0), "{part}");
+            for host in ["window", "door"] {
+                let name = format!("{host}-{part}");
+                assert_eq!(material_albedo(&name), HOSTED, "{name}");
+                assert_eq!(material_pbr(&name), (HOSTED, 0.0, 0.6, 1.0), "{name}");
+                // A part that carries a suffix is still that part, on either route.
+                assert_eq!(material_albedo(&format!("{name}-bottom")), HOSTED, "{name}-bottom");
+                assert_eq!(material_pbr(&format!("{name}-bottom")), (HOSTED, 0.0, 0.6, 1.0), "{name}-bottom");
+            }
+            // None of them is the fallback grey, so a new part never draws untextured-neutral.
+            assert_ne!(material_albedo(part), material_albedo("unobtainium"), "{part}");
+        }
+        // The bay roof row is the house roof's own row, and pitched like it.
+        assert_eq!(material_albedo("window-roof"), material_albedo("roof"));
+        assert_eq!(material_albedo("window-roof"), [0.35, 0.30, 0.28]);
+        assert_eq!(material_pbr("window-roof"), material_pbr("roof"));
+        assert_eq!(material_pbr("window-roof").2, 0.95, "a bay roof is pitched like the house roof");
+        // A degenerate rest after the prefix still names that row, and never leaves 0..=1.
+        for name in ["window-roof-", "door-roof-", "window-roof--brick"] {
+            let albedo = material_albedo(name);
+            for c in albedo {
+                assert!(c.is_finite() && (0.0..=1.0).contains(&c), "{name}: {albedo:?}");
+            }
+            assert!(!Draw { alpha: material_pbr(name).3, ..Default::default() }.is_blended(), "{name}");
+        }
+    }
+
+    /// Hostile and degenerate names around the new rows: nothing panics, every albedo is finite and
+    /// inside 0..=1, the two lookups agree on the name, and a new part is never the door's brown nor
+    /// the fallback grey.
+    #[test]
+    fn the_new_part_names_hold_up_against_hostile_input() {
+        let long = format!("window-{}", "sash".repeat(4096));
+        for name in [
+            "",
+            "-",
+            "sash",
+            "sash-",
+            "window-sash",
+            "door-mullion-",
+            "window-seat-\u{0}",
+            "window-headboard-ünïcode",
+            "WINDOW-MULLION",
+            long.as_str(),
+            "window-roof-",
+            "door-roof-",
+        ] {
+            let albedo = material_albedo(name);
+            for c in albedo {
+                assert!(c.is_finite() && (0.0..=1.0).contains(&c), "{name}: {albedo:?}");
+            }
+            let (a, metallic, roughness, alpha) = material_pbr(name);
+            assert_eq!(a, albedo, "{name}");
+            assert_eq!(metallic, 0.0, "{name}");
+            assert!(roughness.is_finite() && (0.0..=1.0).contains(&roughness), "{name}: {roughness}");
+            assert!(!Draw { alpha, ..Default::default() }.is_blended(), "{name} writes depth");
+        }
+        // The new window parts are neither the door's brown nor the unknown-name grey.
+        for name in ["window-sash", "window-mullion", "window-seat", "window-headboard"] {
+            assert_ne!(material_albedo(name), material_albedo("door"), "{name}");
+            assert_ne!(material_albedo(name), material_albedo(""), "{name}");
+        }
+    }
+
+    /// A bay roof of a finished material takes exactly the house roof's finish: the same PBR tuple
+    /// for every finish, opaque, with that finish's own roughness and never the fallback grey.
+    #[test]
+    fn a_bay_roof_draws_like_the_house_roof_for_every_finish() {
+        let fallback = [0.75, 0.75, 0.75];
+        for f in Finish::ALL {
+            let name = f.name();
+            let (bay, house) = (format!("window-roof-{name}"), format!("roof-{name}"));
+            assert_eq!(material_albedo(&bay), material_albedo(&house), "{name}");
+            assert_eq!(material_pbr(&bay), material_pbr(&house), "{name}");
+            assert_ne!(material_albedo(&bay), fallback, "{name}");
+            let (_, metallic, roughness, alpha) = material_pbr(&bay);
+            assert_eq!((metallic, alpha), (0.0, 1.0), "{name}");
+            assert!(roughness.is_finite() && (0.0..=1.0).contains(&roughness), "{name}: {roughness}");
+            // The bare bay roof and one with a nonsense finish are the house roof's bare answer.
+            assert_eq!(material_pbr(&format!("window-roof-{name}-nonsense")).2, 0.95, "{name}");
+        }
+        assert_eq!(material_pbr("window-roof-nonsense"), material_pbr("window-roof"));
+        assert_eq!(material_albedo("window-roof-nonsense"), [0.35, 0.30, 0.28]);
+    }
+
     #[test]
     fn upload_counts_vertices_from_arch3d_meshes() {
         let mut mesh = Mesh::new("wall", ArchId(1));

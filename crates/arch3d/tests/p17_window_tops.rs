@@ -19,6 +19,8 @@ fn flat_wall() -> ArchModel {
 
 fn window(top: OpeningTop, width: f64, height: f64, sill: f64, rise: f64) -> Opening {
     let mut o = Opening::new(ArchId(0), 5.0, width, height, OpeningKind::Window);
+    // A fixed pane: these phase-17 checks are about window tops, not the phase-31 sashes.
+    o.style = "fixed".to_string();
     o.sill = sill;
     o.top = top;
     o.top_rise = rise;
