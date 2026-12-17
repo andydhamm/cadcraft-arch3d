@@ -494,7 +494,7 @@ mod tests {
             marks
                 .iter()
                 .skip(1)
-                .map(|m| match **m {
+                .map(|m| match *m {
                     Mark::Line { a, b } => ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt(),
                     Mark::Bar { .. } => f64::NAN,
                 })
@@ -551,6 +551,71 @@ mod tests {
                 let bounds = mesh.bounds();
                 assert!(bounds.min[0] >= -WALL_LENGTH && bounds.max[0] <= WALL_LENGTH, "{}: {} leaves the wall", item.id, mesh.material);
                 assert!(bounds.max[2] <= WALL_HEIGHT + 1e-3, "{}: {} is above the wall", item.id, mesh.material);
+            }
+        }
+    }
+
+    /// A style that is only whitespace draws nothing, and a style spelled with case and padding is
+    /// the same style as its canonical name.
+    #[test]
+    fn a_blank_style_draws_nothing_and_padding_changes_nothing() {
+        let glass = [0.0, 1.0, 0.0, 1.0];
+        for style in ["", " ", "\t", "   ", "  \n "] {
+            assert!(style_marks(style, glass).is_empty(), "{style:?} drew a mark");
+        }
+        assert_eq!(style_marks(" Casement ", glass), style_marks("casement", glass));
+        assert_eq!(style_marks("Double-Hung", glass), style_marks(" double-hung  ", glass));
+    }
+
+    /// A rail and a mullion are drawn with the same thickness, half of `MARK_BAR_HALF` either side
+    /// of their centre line, whatever the glass they are drawn on.
+    #[test]
+    fn a_rail_and_a_mullion_have_the_same_width() {
+        let glass = [0.0, 2.0, 0.0, 1.0];
+        let rail = style_marks("single-hung", glass)
+            .iter()
+            .find_map(|m| matches!(*m, Mark::Bar { .. }).then_some(*m))
+            .expect("a single-hung style draws a rail");
+        let mullion =
+            style_marks("box", glass).iter().find_map(|m| matches!(*m, Mark::Bar { .. }).then_some(*m)).expect("a box style draws mullions");
+        let Mark::Bar { u0: ru0, u1: ru1, z0: rz0, z1: rz1 } = rail else { panic!("a rail is not a bar") };
+        let Mark::Bar { u0: mu0, u1: mu1, .. } = mullion else { panic!("a mullion is not a bar") };
+        assert!((ru1 - ru0 - glass[1]).abs() < 1e-12, "a rail spans {}..{}", ru0, ru1);
+        assert!((rz1 - rz0 - 2.0 * MARK_BAR_HALF).abs() < 1e-12, "a rail is {rz0}..{rz1} tall");
+        assert!((mu1 - mu0 - 2.0 * MARK_BAR_HALF).abs() < 1e-12, "a mullion is {mu0}..{mu1} wide");
+    }
+
+    /// An arrow on a diagonal shaft keeps every mark, head included, inside the glass it is drawn
+    /// on, and its shaft ends exactly at its tip.
+    #[test]
+    fn a_diagonal_arrow_stays_inside_the_glass() {
+        let marks = arrow([0.2, 0.2], [0.8, 0.8]);
+        assert_eq!(marks.len(), 3);
+        for mark in &marks {
+            let Mark::Line { a, b } = *mark else { panic!("an arrow mark is not a line") };
+            for v in a.iter().chain(b.iter()) {
+                assert!((0.0..=1.0).contains(v), "an arrow mark leaves the glass at {v}");
+                assert!(v.is_finite(), "an arrow mark left {v}");
+            }
+        }
+        let Mark::Line { a, b } = marks[0] else { panic!("the first mark is the shaft") };
+        assert_eq!(a, [0.2, 0.2]);
+        assert_eq!(b, [0.8, 0.8]);
+    }
+
+    /// A glass with no width or no height at all is refused, and a glass whose inset would cross
+    /// itself (narrower than twice `MARK_INSET`) draws nothing rather than an inverted bar.
+    #[test]
+    fn a_glass_too_narrow_for_the_inset_draws_nothing() {
+        for glass in [
+            [0.0, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 2.0 * MARK_INSET, 0.0, 1.0],
+            [0.0, 2.0 * MARK_INSET - 0.001, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 2.0 * MARK_INSET - 0.001],
+        ] {
+            for style in ["casement", "single-hung", "slider", "bay"] {
+                assert!(style_marks(style, glass).is_empty(), "{style} drew a mark on {glass:?}");
             }
         }
     }
