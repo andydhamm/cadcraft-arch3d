@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-17 02:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 03:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Phase 31**
 
-18,576 workspace tests passing at the last merge · 2057 segments merged in all · 0 of 17 seats working · PAUSED
+18,576 workspace tests passing at the last merge · 2057 segments merged in all · 0 of 17 seats working
 
 ## Phases
 
@@ -52,6 +52,7 @@ none yet
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 17 02:57 | `harden-p29-paint-texture-once` | refused | 18,616 pass | darwin-ws3 |
 | Dec 17 02:31 | `harden-p23-live-sync` | merged | 18,576 pass | qwen4-ws1 |
 | Dec 17 02:31 | `harden-p17-observables-model` | merged | 18,576 pass | qwen4-ws1 |
 | Dec 17 02:31 | `harden-p29-guide-rules-for-all` | merged | 18,576 pass | darwin-ws3 |
@@ -63,7 +64,6 @@ none yet
 | Dec 17 02:04 | `harden-p30-fix-door-schedule-hardware-column` | merged | 18,510 pass | qwen4-ws1 |
 | Dec 17 02:04 | `harden-p13-arch3d-finish-meshes` | merged | 18,510 pass | qwen4-ws1 |
 | Dec 17 02:04 | `harden-p16-soffit-commands` | merged | 18,510 pass | qwen4-ws1 |
-| Dec 17 02:04 | `harden-p30-doc-fixture-kinds` | merged | 18,510 pass | darwin-ws3 |
 
 ## Seats active in the last hour
 
@@ -78,11 +78,11 @@ none yet
 | claude-sonnet-b | sonnet | idle | 298 |
 | claude-sonnet-c | sonnet | idle | 196 |
 | claude-sonnet-d | sonnet | idle | 228 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2020 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2020 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 189 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
 | qwen4-ws1 | qwen4 | gate | 297 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1649 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1077 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1649 |
+| tturbo-mac2 | tturbo-ultraheretic | agent | 1077 |
