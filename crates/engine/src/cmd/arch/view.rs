@@ -1711,4 +1711,55 @@ mod tests {
         assert_eq!(after, before, "a refused update changes nothing");
         assert_eq!(s.doc().unwrap().arch_revision, rev, "a refused update does not touch the drawing");
     }
+
+    /// `view3d` takes no parameters: junk parameters are ignored, it reports the scene of the
+    /// drawing as it is, and it leaves the arch revision and the undo stack alone (`.noundo()`).
+    #[test]
+    fn view3d_ignores_junk_and_records_no_undo() {
+        let mut s = Session::new();
+        let undo_before = s.state().expect("state").undo.len();
+        let rev = s.doc().unwrap().arch_revision;
+        for p in [json!({}), json!({ "revision": 99 }), json!({ "meshes": 1000 }), json!({ "junk": [1, 2, "nan"] }), json!({ "ok": false })] {
+            let r = s.execute("view3d", &p).expect("view3d takes no parameters");
+            assert_eq!(r["ok"], json!(true), "{p}");
+            assert_eq!(r["meshes"], json!(0), "no walls in a fresh drawing: {p}");
+            assert_eq!(r["revision"], json!(rev), "{p}");
+            assert_eq!(s.doc().unwrap().arch_revision, rev, "a view reports, it does not edit: {p}");
+        }
+        assert_eq!(s.state().expect("state").undo.len(), undo_before, "view3d records no undo");
+    }
+
+    /// The orbit echo round-trips the extremes a drawing can carry (a huge finite angle or distance)
+    /// and ignores unknown keys; explicit nulls are the defaults again, and none of it touches the
+    /// drawing.
+    #[test]
+    fn camera_echo_round_trips_extremes_and_ignores_unknown_keys() {
+        let mut s = Session::new();
+        let rev = s.doc().unwrap().arch_revision;
+        let r = s
+            .execute(
+                "camera",
+                &json!({
+                    "azimuth": -1e308,
+                    "elevation": 0.0,
+                    "distance": 1e308,
+                    "target": [-1e308, 0.0, 1e308],
+                    "unknown": { "a": 1 }
+                }),
+            )
+            .unwrap();
+        assert_eq!(r["ok"], json!(true));
+        assert_eq!(r["azimuth"], json!(-1e308));
+        assert_eq!(r["elevation"], json!(0.0));
+        assert_eq!(r["distance"], json!(1e308));
+        assert_eq!(r["target"], json!([-1e308, 0.0, 1e308]));
+
+        let d = s.execute("camera", &json!({ "azimuth": null, "elevation": null, "distance": null, "target": null })).unwrap();
+        assert_eq!(d["azimuth"], json!(0.0));
+        assert_eq!(d["elevation"], json!(0.35));
+        assert_eq!(d["distance"], json!(10.0));
+        assert_eq!(d["target"], json!([0.0, 0.0, 0.0]));
+        assert_eq!(cam_count(&s), 0, "the echo stores nothing");
+        assert_eq!(s.doc().unwrap().arch_revision, rev, "and does not touch the drawing");
+    }
 }
