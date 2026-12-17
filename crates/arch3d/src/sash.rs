@@ -3,7 +3,7 @@
 //! Takes an opening and its glass rectangle and produces the sash frame members,
 //! glass panes and grille bars as a list of boxes to build.
 
-use cadcraft_doc::arch::{Opening, OpeningType, WindowOperation, WindowType};
+use cadcraft_doc::arch::{Opening, OpeningType, WindowOperation};
 
 use crate::openings::{GlassRect, grille_bars};
 
@@ -54,6 +54,21 @@ const PANEL_SPLIT: f64 = 1.0;
 /// Glass thickness (metres).
 const GLASS_T: f64 = 0.006;
 
+/// The operation the 3D builder uses.
+///
+/// Phase-31 windows with a stored type, or a phase-31 style name, read their type through the
+/// document accessor. Legacy geometry whose style text is the generic `"window"` stays plain glass
+/// so older drawings keep their phase-17 shape.
+fn builder_operation(o: &Opening) -> WindowOperation {
+    if o.style.trim().eq_ignore_ascii_case("window") {
+        return WindowOperation::Fixed;
+    }
+    match o.opening_type() {
+        OpeningType::Window(w) => w.operation,
+        _ => WindowOperation::Fixed,
+    }
+}
+
 /// One panel of a unit's glass, side by side or stacked, with the depth gap between its track and
 /// today's glass plane.
 #[derive(Clone, Copy, Debug)]
@@ -66,27 +81,24 @@ struct Panel {
 /// per panel for a casement family, and the whole rectangle for a fixed or picture window.
 fn panels(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
     let at = |rect: GlassRect, off: f64| Panel { rect, off };
-    match o.opening_type() {
-        OpeningType::Window(w) => match w.operation {
-            WindowOperation::SingleHung | WindowOperation::DoubleHung => {
-                let mid = (glass.z0 + glass.z1) / 2.0;
-                // The lower sash stays on today's glass plane, the upper one rides the outer track.
-                vec![
-                    at(GlassRect::new(glass.u0, glass.u1, glass.z0, mid), glass_off),
-                    at(GlassRect::new(glass.u0, glass.u1, mid, glass.z1), glass_off - TRACK),
-                ]
-            }
-            WindowOperation::Slider => {
-                let mid = (glass.u0 + glass.u1) / 2.0;
-                // The sash nearer the host wall's start keeps today's plane, the other the inner track.
-                vec![
-                    at(GlassRect::new(glass.u0, mid, glass.z0, glass.z1), glass_off),
-                    at(GlassRect::new(mid, glass.u1, glass.z0, glass.z1), glass_off + TRACK),
-                ]
-            }
-            WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper => panel_panels(o, glass, glass_off),
-            _ => vec![at(*glass, glass_off)],
-        },
+    match builder_operation(o) {
+        WindowOperation::SingleHung | WindowOperation::DoubleHung => {
+            let mid = (glass.z0 + glass.z1) / 2.0;
+            // The lower sash stays on today's glass plane, the upper one rides the outer track.
+            vec![
+                at(GlassRect::new(glass.u0, glass.u1, glass.z0, mid), glass_off),
+                at(GlassRect::new(glass.u0, glass.u1, mid, glass.z1), glass_off - TRACK),
+            ]
+        }
+        WindowOperation::Slider => {
+            let mid = (glass.u0 + glass.u1) / 2.0;
+            // The sash nearer the host wall's start keeps today's plane, the other the inner track.
+            vec![
+                at(GlassRect::new(glass.u0, mid, glass.z0, glass.z1), glass_off),
+                at(GlassRect::new(mid, glass.u1, glass.z0, glass.z1), glass_off + TRACK),
+            ]
+        }
+        WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper => panel_panels(o, glass, glass_off),
         _ => vec![at(*glass, glass_off)],
     }
 }
@@ -127,10 +139,7 @@ fn panels_of(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
 /// Returns (boxes, panes).
 pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (Vec<SashBox>, Vec<SashPane>) {
     // Fixed and picture windows: the glass is set straight in the frame, with no sash members.
-    let operation = match o.opening_type() {
-        OpeningType::Window(w) => w.operation,
-        _ => WindowOperation::Fixed,
-    };
+    let operation = builder_operation(o);
     if matches!(operation, WindowOperation::Fixed | WindowOperation::Picture) {
         let mut boxes = Vec::new();
         let mut panes = Vec::new();
@@ -149,10 +158,8 @@ pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (V
         build_sash(o, &p.rect, prefix, p.off, &mut boxes, &mut panes);
     }
     // A mullion between the panels of a window that opens, full frame depth.
-    if matches!(
-        o.opening_type(),
-        OpeningType::Window(WindowType { operation: WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper, .. })
-    ) && glass.u1 - glass.u0 > PANEL_SPLIT
+    if matches!(builder_operation(o), WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper)
+        && glass.u1 - glass.u0 > PANEL_SPLIT
     {
         boxes.push(mullion(glass, glass_off, o.frame_depth, prefix));
     }
