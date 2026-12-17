@@ -64,7 +64,7 @@ struct Panel {
 
 /// The glass rectangles of `glass` for `op`: two stacked (hung) or two side by side (slider), one
 /// per panel for a casement family, and the whole rectangle for a fixed or picture window.
-fn panels(o: &Opening, glass: &GlassRect) -> Vec<Panel> {
+fn panels(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
     let at = |rect: GlassRect, off: f64| Panel { rect, off };
     match o.opening_type() {
         OpeningType::Window(w) => match w.operation {
@@ -85,9 +85,9 @@ fn panels(o: &Opening, glass: &GlassRect) -> Vec<Panel> {
                 ]
             }
             WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper => panel_panels(o, glass, glass_off),
-            _ => vec![at(glass, glass_off)],
+            _ => vec![at(*glass, glass_off)],
         },
-        _ => vec![at(glass, glass_off)],
+        _ => vec![at(*glass, glass_off)],
     }
 }
 
@@ -102,7 +102,7 @@ fn panel_panels(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
             at(GlassRect::new(mid + MULLION_W / 2.0, glass.u1, glass.z0, glass.z1)),
         ];
     }
-    vec![at(glass)]
+    vec![at(*glass)]
 }
 
 /// Build the sash members, panes and grille bars for a window.
@@ -144,8 +144,8 @@ pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (V
     }
     let mut boxes = Vec::new();
     let mut panes = Vec::new();
-    for p in panels(o, glass) {
-        build_sash(o, p.rect, prefix, p.off, &mut boxes, &mut panes);
+    for p in panels(o, glass, glass_off) {
+        build_sash(o, &p.rect, prefix, p.off, &mut boxes, &mut panes);
     }
     // A mullion between the panels of a window that opens, full frame depth.
     if matches!(
