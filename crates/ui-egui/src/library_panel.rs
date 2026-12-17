@@ -1134,6 +1134,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn switching_the_selection_closes_an_edit_form_of_another_item() {
+        let mut h = user_harness();
+        let copy = copied(h.state_mut(), "device:duplex", "device", "device", json!({"style": "toggle", "gangs": 1}));
+        show_details(&mut h, &copy.id);
+        click_label(&mut h, "Edit Item");
+        assert!(h.state().ui.library.edit.is_some(), "the form opened on the user copy");
+        // Selecting another item shows its details; the other item's form goes with it.
+        show_details(&mut h, "sofa-futon");
+        assert!(h.state().ui.library.edit.is_none(), "the form of another item is closed");
+        assert_eq!(h.state().ui.library.selected.as_deref(), Some("sofa-futon"));
+        // Reopening on the user copy shows its form again.
+        show_details(&mut h, &copy.id);
+        click_label(&mut h, "Edit Item");
+        assert!(h.state().ui.library.edit.is_some(), "the form opens again");
+    }
+
+    #[test]
     fn edit_form_saves_device_style_and_gangs_with_one_command() {
         let mut h = user_harness();
         let copy = copied(h.state_mut(), "device:duplex", "device", "device", json!({"style": "toggle", "gangs": 1}));
