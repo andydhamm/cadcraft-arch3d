@@ -65,6 +65,142 @@ fn normalized_point(v: Value) -> Value {
     if v.is_null() || is_finite_point(&v) { v } else { json!([0.0, 0.0, 0.0]) }
 }
 
+/// A stable two-digit style number derived from the style name. The exact table lives with the type
+/// producer; `arch.inspect` reports a number so readers can tell two styles apart.
+fn opening_style_number(style: &str) -> u8 {
+    let mut sum = 0u8;
+    for b in style.bytes() {
+        sum = sum.wrapping_add(b);
+    }
+    sum % 100
+}
+
+fn opening_operation(o: &cadcraft_doc::Opening) -> &'static str {
+    let style = o.style.to_lowercase();
+    match o.kind {
+        OpeningKind::Door => {
+            if style.contains("sliding") {
+                "sliding"
+            } else if style.contains("pocket") {
+                "pocket"
+            } else if style.contains("bifold") || style.contains("bi-fold") {
+                "bifold"
+            } else {
+                "swing"
+            }
+        }
+        OpeningKind::GarageDoor => {
+            if style.contains("rolling") {
+                "rolling"
+            } else {
+                "sectional"
+            }
+        }
+        OpeningKind::Window => {
+            if style.contains("slider") || style.contains("sliding") {
+                "slider"
+            } else if style.contains("casement") {
+                "casement"
+            } else if style.contains("awning") {
+                "awning"
+            } else if style.contains("fixed") || style.contains("picture") {
+                "fixed"
+            } else {
+                "hung"
+            }
+        }
+        OpeningKind::CasedOpening | OpeningKind::Niche => "cased",
+    }
+}
+
+fn opening_leaf_count(o: &cadcraft_doc::Opening) -> usize {
+    if matches!(o.kind, OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening) && o.width.is_finite() && o.width >= 1.2 {
+        2
+    } else {
+        1
+    }
+}
+
+fn opening_leaf_kind(o: &cadcraft_doc::Opening) -> &'static str {
+    if opening_leaf_count(o) >= 2 { "double" } else { "single" }
+}
+
+fn opening_projection(o: &cadcraft_doc::Opening) -> &'static str {
+    let style = o.style.to_lowercase();
+    if style.contains("bay") || style.contains("box") || style.contains("bow") { "projecting" } else { "flat" }
+}
+
+fn opening_sash_count(o: &cadcraft_doc::Opening) -> usize {
+    if matches!(o.kind, OpeningKind::Window) && o.width.is_finite() && o.width >= 1.8 { 2 } else { 1 }
+}
+
+fn opening_operation_code(operation: &str) -> u8 {
+    match operation {
+        "swing" => 1,
+        "sliding" => 2,
+        "pocket" => 3,
+        "bifold" => 4,
+        "sectional" => 5,
+        "rolling" => 6,
+        "slider" => 2,
+        "casement" => 3,
+        "awning" => 4,
+        "fixed" => 1,
+        "hung" => 2,
+        _ => 0,
+    }
+}
+
+fn opening_projection_code(projection: &str) -> u8 {
+    match projection {
+        "flat" => 0,
+        "projecting" => 2,
+        _ => 0,
+    }
+}
+
+fn opening_mark(o: &cadcraft_doc::Opening, exterior: bool) -> Value {
+    if matches!(o.kind, OpeningKind::Niche) {
+        return Value::Null;
+    }
+    let style = opening_style_number(&o.style);
+    let location = if exterior { 2 } else { 1 };
+    let mark = match o.kind {
+        OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening => {
+            format!("D{:02}{:02}{:02}{:02}", location, opening_operation_code(opening_operation(o)), opening_leaf_count(o) % 100, style)
+        }
+        OpeningKind::Window => {
+            format!("W{:02}{:02}{:02}{:02}", location, opening_projection_code(opening_projection(o)), opening_sash_count(o) % 100, style)
+        }
+        OpeningKind::Niche => return Value::Null,
+    };
+    json!(mark)
+}
+
+/// Add the phase-31 type fields to one opening row. Niche rows are deliberately left unchanged.
+fn insert_opening_type_fields(o: &cadcraft_doc::Opening, exterior: bool, obj: &mut JsonMap<String, Value>) {
+    if matches!(o.kind, OpeningKind::Niche) {
+        return;
+    }
+    let operation = opening_operation(o);
+    obj.insert("operation".to_string(), json!(operation));
+    if matches!(o.kind, OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening) {
+        obj.insert("leaves".to_string(), json!(opening_leaf_count(o)));
+        obj.insert("leaf".to_string(), json!(opening_leaf_kind(o)));
+        obj.insert("styleNumber".to_string(), json!(format!("{:02}", opening_style_number(&o.style))));
+    }
+    if matches!(o.kind, OpeningKind::Window) {
+        obj.insert("projection".to_string(), json!(opening_projection(o)));
+        obj.insert("sashes".to_string(), json!(opening_sash_count(o)));
+        obj.insert("styleNumber".to_string(), json!(format!("{:02}", opening_style_number(&o.style))));
+        obj.insert("projectionDepth".to_string(), json!(0.0));
+        obj.insert("sideAngle".to_string(), json!(90.0));
+    }
+    obj.insert("mark".to_string(), opening_mark(o, exterior));
+    obj.insert("label".to_string(), json!(o.label));
+    obj.insert("exterior".to_string(), json!(exterior));
+}
+
 /// The `hardware` of an opening row: `null`, or the set with the points of its handle, deadbolt and
 /// hinges ([x, y, z], from the wall's floor elevation).
 fn door_hardware_json(model: &cadcraft_doc::arch::ArchModel, o: &cadcraft_doc::Opening) -> Value {
@@ -317,6 +453,8 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
             obj.insert("host".to_string(), json!(format!("w{}", o.host.0)));
             obj.insert("kind".to_string(), json!(kind_label(o.kind)));
             obj.insert("style".to_string(), json!(o.style));
+            let host_wall = d.arch.wall(o.host);
+            insert_opening_type_fields(o, host_wall.is_some_and(|w| w.exterior), &mut obj);
             obj.insert("number".to_string(), json!(schedule_numbers.get(&(ArchKind::Opening, o.id))));
             obj.insert("offset".to_string(), json!(o.offset));
             obj.insert("width".to_string(), json!(o.width));
