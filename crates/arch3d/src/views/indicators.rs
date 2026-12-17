@@ -350,6 +350,45 @@ mod tests {
         assert!(l.iter().all(|x| mid(x.a) != mid(x.b)), "{l:?}");
     }
 
+    /// A wide double door: two triangles meeting at the centre stile, each hinged at its own jamb.
+    #[test]
+    fn double_door_two_triangles() {
+        let (_, ov) = south();
+        let mut m = base();
+        let mut o = Opening::new(ArchId(0), 3.0, 1.8, 2.1, OpeningKind::Door);
+        o.style = "hinged".into();
+        o.door_type = Some(DoorType { operation: DoorOperation::Swing, leaves: 2, leaves_set: true, ..DoorType::default() });
+        m.push_opening(o);
+        let l = lines_of(&m, &ov);
+        assert_eq!(l.len(), 4, "{l:?}");
+        assert!(l.iter().all(|x| x.kind == ArchKind::Opening), "{l:?}");
+        let left = oriented(&l, |p| near(p, 2.1, 1.05));
+        let right = oriented(&l, |p| near(p, 3.9, 1.05));
+        assert_eq!((left.len(), right.len()), (2, 2), "{l:?}");
+        assert!(left.iter().chain(right.iter()).all(|(_, far)| (far[0] - 3.0).abs() < 1e-6), "{l:?}");
+        let mut ends: Vec<f64> = left.iter().flat_map(|(_, b)| [b[1]]).collect();
+        ends.sort_by(f64::total_cmp);
+        assert!(ends[0].abs() < 1e-6 && (ends[1] - 2.1).abs() < 1e-6, "{l:?}");
+    }
+
+    /// Hinged double doors swing from either jamb; a sliding pair swings nowhere.
+    #[test]
+    fn only_a_hinged_double_door_swings_both_ways() {
+        let (_, ov) = south();
+        for hinge in [Hinge::Left, Hinge::Right] {
+            let mut m = base();
+            door(&mut m, DoorType { operation: DoorOperation::Swing, leaves: 2, leaves_set: true, ..DoorType::default() }, hinge);
+            let l = lines_of(&m, &ov);
+            assert_eq!(l.len(), 4, "{hinge:?} {l:?}");
+            // One triangle hinges at each jamb, so both jambs carry an apex at mid height.
+            let jamb = |x: f64| oriented(&l, |p| near(p, x, 1.05)).len();
+            assert_eq!(jamb(2.55) + jamb(3.45), 4, "{hinge:?} {l:?}");
+        }
+        let mut m = base();
+        door(&mut m, DoorType { operation: DoorOperation::Sliding, leaves: 2, ..DoorType::default() }, Hinge::Left);
+        assert!(lines_of(&m, &ov).is_empty());
+    }
+
     #[test]
     fn a_four_leaf_swing_door_has_four_triangles() {
         let (_, ov) = south();
