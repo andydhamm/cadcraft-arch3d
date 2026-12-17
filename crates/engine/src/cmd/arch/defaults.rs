@@ -1,6 +1,7 @@
 //! Set as Default: the parameters a command uses when a call leaves them out, kept in the
 //! drawing's `defaults` by kind ("cabinet.base", "door", "furnishing.<item id>", ...).
 
+use cadcraft_doc::arch::opening_type::OpeningType;
 use cadcraft_doc::arch::{ArchId, CabinetKind, Fronts, OpeningKind};
 use serde_json::{Map, Value, json};
 
@@ -79,13 +80,50 @@ fn run_default(s: &mut Session, p: &Value) -> Result<Value> {
         let o = doc.arch.openings.iter().find(|o| o.id == id).ok_or_else(|| bad(CMD, format!("unknown opening `{raw}`")))?;
         match o.kind {
             OpeningKind::Door => {
+                let ty = o.opening_type();
                 let mut m = json!({ "width": o.width, "height": o.height, "style": o.style });
+                if let Some(obj) = m.as_object_mut() {
+                    obj.insert("label".into(), json!(o.label.clone().unwrap_or_default()));
+                    if let Some(label) = &o.label {
+                        obj.insert("label".into(), json!(label));
+                    }
+                }
+                match ty {
+                    OpeningType::Door(dt) => {
+                        if let Some(obj) = m.as_object_mut() {
+                            obj.insert("operation".into(), json!(dt.operation.name()));
+                            obj.insert("leaves".into(), json!(dt.leaves));
+                            obj.insert("leaf".into(), json!(dt.leaf.name()));
+                            obj.insert("styleNumber".into(), json!(dt.style_no));
+                        }
+                    }
+                    OpeningType::Window(_) | OpeningType::None => {}
+                }
                 if let (Some(h), Some(obj)) = (&o.hardware, m.as_object_mut()) {
                     obj.insert("hardware".into(), super::hardware_param::hardware_json(h));
                 }
                 ("door".to_string(), m)
             }
-            OpeningKind::Window => ("window".to_string(), json!({ "width": o.width, "height": o.height, "style": o.style, "sill": o.sill })),
+            OpeningKind::Window => {
+                let ty = o.opening_type();
+                let mut m = json!({ "width": o.width, "height": o.height, "style": o.style, "sill": o.sill });
+                if let Some(obj) = m.as_object_mut() {
+                    if let Some(label) = &o.label {
+                        obj.insert("label".into(), json!(label));
+                    }
+                }
+                if let OpeningType::Window(wt) = ty {
+                    if let Some(obj) = m.as_object_mut() {
+                        obj.insert("operation".into(), json!(wt.operation.name()));
+                        obj.insert("projection".into(), json!(wt.projection.name()));
+                        obj.insert("sashes".into(), json!(wt.sashes));
+                        obj.insert("styleNumber".into(), json!(wt.style_no));
+                        obj.insert("projectionDepth".into(), json!(wt.projection_depth));
+                        obj.insert("sideAngle".into(), json!(wt.side_angle));
+                    }
+                }
+                ("window".to_string(), m)
+            }
             _ => return Err(bad(CMD, REFUSED)),
         }
     } else if let Some(id) = parse_id(raw, "f") {
