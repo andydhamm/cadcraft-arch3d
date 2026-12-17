@@ -101,6 +101,32 @@ fn cabinet_contains(c: &Cabinet, p: [f64; 2], extra_depth: f64) -> bool {
     u.abs() <= c.width / 2.0 + EPS && v >= -EPS && v <= c.depth + extra_depth + EPS
 }
 
+/// The one base cabinet on `level` whose plan footprint holds `centre`. A centre on no cabinet, or
+/// within 0.01 m of an edge or gap shared by two cabinets, names none.
+pub fn base_cabinet_under(model: &ArchModel, level: u32, centre: [f64; 2]) -> Option<ArchId> {
+    const NEAR: f64 = 0.01;
+    if !centre.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let mut hits = model
+        .cabinets
+        .iter()
+        .filter(|c| c.level == level && c.kind == CabinetKind::Base && c.width.is_finite() && c.depth.is_finite())
+        .filter(|c| {
+            let (u, v) = cabinet_frame(c, centre);
+            u.abs() <= c.width / 2.0 + NEAR && v >= -NEAR && v <= c.depth + NEAR
+        })
+        .map(|c| c.id);
+    let first = hits.next()?;
+    if hits.next().is_some() {
+        return None;
+    }
+    // Exactly one cabinet within reach: the centre must be on it, not just beside it.
+    let c = model.cabinets.iter().find(|c| c.id == first)?;
+    let (u, v) = cabinet_frame(c, centre);
+    (u.abs() <= c.width / 2.0 && v >= 0.0 && v <= c.depth).then_some(first)
+}
+
 fn furnishing_contains(f: &Furnishing, p: [f64; 2]) -> bool {
     let (u, v) = to_frame(f.at, f.rotation, p);
     u.abs() <= f.size[0] / 2.0 + EPS && v.abs() <= f.size[1] / 2.0 + EPS

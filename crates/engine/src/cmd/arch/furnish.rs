@@ -18,8 +18,8 @@ use cadcraft_arch::library::place::{PlaceOutcome, PlaceRequest, place};
 use cadcraft_arch::library::{ItemKind, ItemRecord, layer_for};
 use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, CabinetPart, FrontStyle, Furnishing, FurnishingHost, FurnishingLight, MAX_FURNISHINGS, Placement, Surface, cabinet_label,
-    furnishing_handle, furnishing_label, wall_label,
+    ArchId, ArchModel, CabinetKind, CabinetPart, FrontStyle, Furnishing, FurnishingHost, FurnishingLight, MAX_FURNISHINGS, Placement, Surface,
+    cabinet_label, furnishing_handle, furnishing_label, wall_label,
 };
 use cadcraft_geom::{Vec2, point_in_polygon};
 use serde_json::{Map, Value, json};
@@ -525,6 +525,12 @@ fn place_symbol(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Val
             d.ensure_layer(layer_for(&item.category, &item.symbol_type));
             d.arch.symbols.entry(key).or_insert(mesh);
             let id = d.arch.push_furnishing(f);
+            // A sink dropped into a base cabinet's counter makes it a sink base.
+            if let (Some(_), FurnishingHost::Cabinet { cabinet }) = (item.cutout, &host)
+                && let Some(c) = d.arch.cabinets.iter_mut().find(|c| c.id == *cabinet && c.kind == CabinetKind::Base)
+            {
+                c.sink_base = true;
+            }
             d.touch_arch();
             Ok(json!({
                 "furnishing": furnishing_label(id),
