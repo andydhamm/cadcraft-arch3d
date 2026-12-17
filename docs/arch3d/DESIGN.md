@@ -977,3 +977,52 @@ Wave 1 (no deps): the four data segments, the four tools, the attribution table.
 - Decision 149's last sentence was reworded: the one-gang toggle plate keeps phase 15's box; the faces on it are new.
 - Still open: the list above, the showcase renders behind the new plate faces, and the guide test's wall time on
   lavapipe. This was the brief's last phase.
+
+## Phase 31 plan
+
+## Phase 31: doors, windows and cabinets know what they are (planned by the operator, 12-16)
+
+Why: an elevation drew a double-hung window with a double door's swing lines because `swing_lines` searched the style
+for "double" (operator hotfix 18e5863d4). About a dozen places decided what an opening is from words in its style.
+
+Model. `crates/doc/src/arch/opening_type.rs` holds the types (DoorOperation, LeafKind, WindowOperation, Projection,
+DoorType, WindowType, OpeningType), the ONE exact style table (STYLE_TABLE, `type_for_style`), the kind defaults and
+the mark codec. Opening gains `door_type`, `window_type` and `label` (all optional, skipped when None, so the payload
+stays version 9 and untyped models write the same JSON). `Opening::opening_type()` returns the stored type, else the
+table's entry for the style name, else the kind default; every decision reads it. `style` stays the table name the
+commands accept (unknown names still refused); `label` is free text and changes nothing. Leaves follow the width
+(swing/pocket >= 1.2 m, bifold > 0.9 m) unless a command set them (`leaves_set`); `auto_panel` no longer appends
+" double". Interior/exterior is read from the host wall, never stored.
+
+Marks: door D + location + operation + leaves + leaf + 2-digit style (D112101); window W + operation + projection +
+sashes + style (W20201). Digit tables in opening_type.rs. A refused mark names the digit (counted after the letter)
+and, for a location that disagrees with the wall, the wall. Cabinets: trade codes in whole inches
+(crates/arch/src/casework_mark.rs): corner codes first, then SB (sink_base, set by placing a sink or lavatory whose
+centre is over the cabinet), DB, B; W{w}{h}; T{w}{h}.
+
+Geometry. Door leaves are separate closed solids with a 0.006 m gap (DOOR_LEAF_GAP); leaf construction in
+arch3d/src/leaf.rs (panelled fields recessed 0.008 per face; glazed and half-glazed with real glass); sectional garage
+doors in arch3d/src/garage.rs. Window sashes in arch3d/src/sash.rs (`window-sash`, `window-mullion`); hung sashes meet
+at mid-height on two tracks; a slider's sash nearer the wall's start keeps the old glass plane. Projecting windows:
+plan geometry in crates/arch/src/projection.rs (shared by 3D and plan), 3D in arch3d/src/projecting.rs with
+`window-seat`, `window-headboard`, a sill and a `window-roof-<finish>` lean-to; room areas are unchanged.
+arch3d/src/opening_parts.rs reports `panes` and `leafBoxes` from the same numbers the builder uses; inspect shows them
+and the acceptance checks probe their centres. glass_plane (glassCentre) stays the unit centre on the old plane.
+
+Where people see types: inspect/MCP/CLI rows (operation, leaves, leaf | projection, sashes, projectionDepth,
+sideAngle, styleNumber, mark, label, exterior); schedules' opt-in `type` column and `group: "type"`; plan tags
+`labels.marks` (kind typeMark); IFC4 IfcDoor OperationType and IfcWindow PartitioningType; the library's items carry
+types and marks; the door/window/cabinet tools and Properties offer them; guide section 35-types-and-marks.
+
+Old drawings: on load every untyped opening is typed through the table; an unknown style name becomes the label, the
+kind default is used, and a read note says so. Committed fixtures: tests/fixtures/phase-30/ (saved at the end of phase
+30 from the showcase scripts).
+
+Operator edits before the segments (a window placed without a style is a slider, whose meeting stile now sits at the
+unit's centre; each edit is one statement and passes on the old single pane too), landed with the fixtures:
+- phase-19/07_cutaway_clip.py: the south pick aims at pixel [93, 75], the middle of the left pane, not the image centre.
+- phase-21/14_closing_round.py: the glass probe moves from x 6.0 to 5.73, the middle of the left pane.
+- phase-11/07_glass_and_sun.py: the middle sun-patch sample moves from x 2.0 to 1.64, under the left pane.
+- phase-17/p17lib.inc and phase-17/09_grilles_doors.py: the grille windows are `style: "fixed"` (one pane), so the 2 x 2
+  grille's bars are the only bars in the glass.
+
