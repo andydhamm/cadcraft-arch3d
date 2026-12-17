@@ -2,7 +2,7 @@ use cadcraft_arch::opening::{project_to_wall, validate_placement};
 use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::opening_type::{
     DoorOperation, DoorType, LeafKind, OpeningType, ParsedMark, Projection, WindowOperation, WindowType, canonical_style, door_mark, parse_mark,
-    type_for_style, window_mark,
+    style_names, type_for_style, window_mark,
 };
 use cadcraft_doc::arch::{DoorFunction, DoorHandle, DoorHardware, Grille, HARDWARE_FINISHES, Opening, OpeningKind, OpeningTop, Swing, opening_label};
 use cadcraft_geom::Vec2;
@@ -202,7 +202,11 @@ fn apply_type_params(edited: &mut Opening, p: &Value, style_given: bool) -> Resu
     if let Some(label) = label {
         edited.label = Some(label.to_string());
     }
-    ty.check().map_err(|e| bad("opening.edit", e.to_string()))?;
+    match &ty {
+        OpeningType::Door(d) => d.check().map_err(|e| bad("opening.edit", e.to_string()))?,
+        OpeningType::Window(w) => w.check().map_err(|e| bad("opening.edit", e.to_string()))?,
+        OpeningType::None => {}
+    }
     edited.set_type(ty);
     if !style_given && (fields || mark_given) {
         edited.style = canonical_style(&ty).to_string();
@@ -376,7 +380,7 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
             _ => Value::Null,
         },
         "projection": match &ty {
-            OpeningType::Window(w) => w.projection.name(),
+            OpeningType::Window(w) => json!(w.projection.name()),
             _ => Value::Null,
         },
     });
@@ -693,7 +697,10 @@ impl Interactive for OpeningEditM {
                 Field::Swing => Prompt::new("Specify swing", Accept::TEXT).kw(&["In", "Out"]),
                 Field::Style => {
                     let kind = self.target.and_then(|id| s.doc().ok()?.arch.opening(id).map(|o| o.kind));
-                    let styles: Vec<String> = kind.map_or(&[][..], valid_style_list).iter().map(|v| keyword_for(v)).collect();
+                    let styles: Vec<String> = match kind {
+                        Some(kind) => valid_style_list(kind),
+                        None => Vec::new(),
+                    };
                     Prompt::new("Specify style", Accept::TEXT).kw(&styles.iter().map(String::as_str).collect::<Vec<_>>())
                 }
                 Field::GrilleAcross => Prompt::new("Grille bars across", Accept::NUMBER).kw(&["None"]),
