@@ -740,4 +740,42 @@ mod tests {
         // 512 points is within the cap and inside the deck.
         assert_eq!(deck_under_path(&m, 0, &pts[..512]), Some(ArchId(0)));
     }
+
+    /// A collinear path carrying a coincident vertex, and a segment far longer than any real deck
+    /// drawn at a matching spacing: every post is finite, the vertices are kept, and no bay is
+    /// invented on a segment that is exactly one bay long.
+    #[test]
+    fn post_points_keeps_the_vertices_and_adds_no_bay_where_there_is_one() {
+        // The middle vertex is repeated, so the second segment has no direction and contributes
+        // nothing but that vertex again.
+        let path = [v(0.0, 0.0), v(10.0, 0.0), v(10.0, 0.0), v(20.0, 0.0)];
+        let p = post_points(&path, 10.0);
+        assert!(p.iter().all(|q| q.x.is_finite() && q.y.is_finite()), "{p:?}");
+        assert_eq!(p.first(), Some(&v(0.0, 0.0)));
+        assert_eq!(p.last(), Some(&v(20.0, 0.0)));
+        assert!(p.contains(&v(10.0, 0.0)));
+        // 10 m at 10 m is one bay, so the only posts are the vertices' own.
+        assert_eq!(p.len(), 4, "no bay point was invented: {p:?}");
+
+        // A segment whose length is astronomically large still gives exactly its two vertices when
+        // the spacing is as large, and never overflows into a non-finite post.
+        let far = post_points(&[v(0.0, 0.0), v(1e308, 0.0)], 1e308);
+        assert_eq!(far, vec![v(0.0, 0.0), v(1e308, 0.0)]);
+    }
+
+    /// A path whose first and last points are equal but with only three points is *not* a closed
+    /// ring (a ring needs at least four), so it is offset as an open path; `inset` 0 returns the
+    /// path itself, and hostile insets and paths give nothing.
+    #[test]
+    fn built_path_offers_a_three_point_ring_as_an_open_path() {
+        let ring = [v(0.0, 0.0), v(4.0, 0.0), v(0.0, 0.0)];
+        assert_eq!(built_path(&ring, 0.0), ring.to_vec(), "no inset returns the path");
+        let b = built_path(&ring, 0.5);
+        assert_eq!(b.len(), 3, "{b:?}");
+        assert!(b.iter().all(|p| p.x.is_finite() && p.y.is_finite()), "{b:?}");
+        assert!(built_path(&ring, f64::NAN).is_empty());
+        assert!(built_path(&ring, f64::INFINITY).is_empty());
+        assert!(built_path(&[], 0.5).is_empty());
+        assert!(built_path(&[v(1.0, 1.0)], 0.5).is_empty());
+    }
 }

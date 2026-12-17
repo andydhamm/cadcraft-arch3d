@@ -1713,4 +1713,35 @@ mod tests {
             assert_eq!(a.indices, b.indices);
         }
     }
+
+    /// [`glass_plane`] answers only where [`opening_meshes`] would build a real glass box: a
+    /// zero-length host wall has no direction, and a non-finite sill or offset would put a
+    /// non-finite centre in the plane, so both give `None` rather than a poisoned plane.
+    #[test]
+    fn glass_plane_is_none_for_a_degenerate_host_and_a_non_finite_offset() {
+        let mut collapsed = ArchModel::default();
+        collapsed.walls.push(Wall {
+            id: ArchId(1),
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(0.0, 0.0),
+            thickness: 0.3,
+            height: 2.5,
+            ..Default::default()
+        });
+        assert!(glass_plane(&collapsed, &window_opening()).is_none(), "a point-length wall has no glass plane");
+        assert!(glass_plane(&collapsed, &door_opening()).is_none());
+
+        let model = wall_model();
+        let mut nan_sill = window_opening();
+        nan_sill.sill = f64::NAN;
+        assert!(glass_plane(&model, &nan_sill).is_none(), "a non-finite sill has no glass plane");
+        let mut far_offset = window_opening();
+        far_offset.offset = f64::INFINITY;
+        assert!(glass_plane(&model, &far_offset).is_none(), "a non-finite offset has no glass plane");
+
+        // The sane window of this fixture still answers, with a plane inside the wall band.
+        let good = glass_plane(&model, &window_opening()).expect("the fixture window has glass");
+        assert!(good.centre.x.is_finite() && good.centre.y.is_finite() && good.centre.z.is_finite());
+        assert!(good.centre.y.abs() <= 0.3 / 2.0 + 1e-9, "the pane left the wall band: {}", good.centre.y);
+    }
 }
