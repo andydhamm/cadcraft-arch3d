@@ -324,9 +324,9 @@ mod tests {
         let on_glass = |v: f64| (0.0..=1.0).contains(&v);
         for style in WINDOW_STYLES {
             for mark in style_marks(style, glass) {
-                let (values,) = match mark {
-                    Mark::Bar { u0, u1, z0, z1 } => ([u0, u1, z0, z1], ()),
-                    Mark::Line { a, b } => ([a[0], a[1], b[0], b[1]], ()),
+                let values: [f64; 4] = match mark {
+                    Mark::Bar { u0, u1, z0, z1 } => [u0, u1, z0, z1],
+                    Mark::Line { a, b } => [a[0], a[1], b[0], b[1]],
                 };
                 assert!(values.iter().all(|v| on_glass(*v)), "{style}: a mark leaves the glass");
             }
