@@ -70,7 +70,14 @@ pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (V
             height: glass.z1 - glass.z0,
             off: glass_off,
         };
+        // The bars go in before the glass, as [`crate::openings`] has always built them, so a probe
+        // on the pane counts the grille before the pane.
         let mut boxes = Vec::new();
+        if o.grille.is_some() {
+            for [u0, u1, z0, z1] in grille_bars(o, glass) {
+                boxes.push(SashBox { material: format!("{}-grille", prefix), u0, u1, z0, z1, off: glass_off, depth: 0.02 });
+            }
+        }
         boxes.push(SashBox {
             material: format!("{}-glass", prefix),
             u0: glass.u0,
@@ -80,11 +87,6 @@ pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (V
             off: glass_off,
             depth: GLASS_T,
         });
-        if o.grille.is_some() {
-            for [u0, u1, z0, z1] in grille_bars(o, glass) {
-                boxes.push(SashBox { material: format!("{}-grille", prefix), u0, u1, z0, z1, off: glass_off, depth: 0.02 });
-            }
-        }
         return (boxes, vec![pane]);
     }
     let op = o.window_type().map(|w| w.operation).unwrap_or(WindowOperation::Fixed);
@@ -172,6 +174,13 @@ fn build_fixed(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64, box
     };
     panes.push(pane);
 
+    // The bars go in before the glass, as [`crate::openings`] has always built them, so a probe on
+    // the pane counts the grille before the pane.
+    if o.grille.is_some() {
+        for [u0, u1, z0, z1] in grille_bars(o, glass) {
+            boxes.push(SashBox { material: format!("{}-grille", prefix), u0, u1, z0, z1, off: glass_off, depth: 0.02 });
+        }
+    }
     boxes.push(SashBox {
         material: format!("{}-glass", prefix),
         u0: glass.u0,
@@ -181,12 +190,6 @@ fn build_fixed(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64, box
         off: glass_off,
         depth: GLASS_T,
     });
-
-    if o.grille.is_some() {
-        for [u0, u1, z0, z1] in grille_bars(o, glass) {
-            boxes.push(SashBox { material: format!("{}-grille", prefix), u0, u1, z0, z1, off: glass_off, depth: 0.02 });
-        }
-    }
 }
 
 /// Build one sash: frame members and glass pane.
@@ -282,39 +285,73 @@ mod tests {
         Scene3d::build(&m)
     }
 
+    /// The glass plane of a square window's glass rectangle, from the same numbers the builder uses.
+    fn glass_off(o: &Opening, m: &cadcraft_doc::ArchModel) -> f64 {
+        let wall = &m.walls[0];
+        let (base, top) = crate::wall_span(m, wall).unwrap_or((0.0, wall.height));
+        crate::openings::flat_glass(o, wall.thickness, base, top).1
+    }
+
+    /// A probe at a pane's own centre reports that pane's glass.
+    fn probe_pane(scene: &Scene3d, p: &crate::opening_parts::Pane) -> Option<String> {
+        probe(scene, cadcraft_geom::Vec3::new(p.centre[0], p.centre[1], p.centre[2])).map(|h| h.part.to_string())
+    }
+
     #[test]
     fn a_double_hung_has_two_stacked_panes_and_a_meeting_rail() {
         let m = model();
         let o = window("double-hung", 1.2, 1.5, 0.9, WindowOperation::DoubleHung);
-        let scene = scene_with(&m, o);
+        let scene = scene_with(&m, o.clone());
 
+        // Both sashes merge into one `window-sash` mesh and one `window-glass` mesh.
         let sash_count = scene.meshes.iter().filter(|x| x.material == "window-sash").count();
-        assert!(sash_count >= 1, "expected sash meshes, got {}", sash_count);
-
+        assert_eq!(sash_count, 1, "expected 1 merged sash mesh, got {}", sash_count);
         let glass_count = scene.meshes.iter().filter(|x| x.material == "window-glass").count();
         assert_eq!(glass_count, 1, "expected 1 merged glass mesh, got {}", glass_count);
 
-        // Probe in the lower and upper sashes (at the sash glass plane, not wall center).
-        let lower = probe(&scene, cadcraft_geom::Vec3::new(5.0, -0.147, 1.3));
-        assert!(lower.is_some(), "probe in lower sash should hit");
-        let upper = probe(&scene, cadcraft_geom::Vec3::new(5.0, -0.192, 2.0));
-        assert!(upper.is_some(), "probe in upper sash should hit");
+        // Two stacked panes: the lower on today's glass plane, the upper on the outer track.
+        let panes = crate::opening_parts::panes(&m, &o);
+        assert_eq!(panes.len(), 2, "a double-hung carries two sashes");
+        let (lower, upper) = (panes[0], panes[1]);
+        let off = glass_off(&o, &m);
+        assert!((lower.centre[1] - off).abs() < 1e-9, "lower sash left today's plane: {}", lower.centre[1]);
+        assert!((upper.centre[1] - (off - TRACK)).abs() < 1e-9, "upper sash is not one track out: {}", upper.centre[1]);
+
+        // The meeting rail: each sash's rail towards the mid-height, `MEMBER` wide, both at it.
+        let mid = o.sill + o.height / 2.0;
+        assert!((lower.centre[2] + lower.height / 2.0 + MEMBER - mid).abs() < 1e-9, "lower meeting rail at {}", lower.centre[2]);
+        assert!((upper.centre[2] - upper.height / 2.0 - MEMBER - mid).abs() < 1e-9, "upper meeting rail at {}", upper.centre[2]);
+
+        assert_eq!(probe_pane(&scene, &lower).as_deref(), Some("glass"), "lower sash pane");
+        assert_eq!(probe_pane(&scene, &upper).as_deref(), Some("glass"), "upper sash pane");
     }
 
     #[test]
     fn a_slider_has_a_meeting_stile_and_two_tracks() {
         let m = model();
         let o = window("slider", 1.8, 1.5, 0.9, WindowOperation::Slider);
-        let scene = scene_with(&m, o);
+        let scene = scene_with(&m, o.clone());
 
         let sash_count = scene.meshes.iter().filter(|x| x.material == "window-sash").count();
-        assert!(sash_count >= 1, "expected sash meshes, got {}", sash_count);
+        assert_eq!(sash_count, 1, "expected 1 merged sash mesh, got {}", sash_count);
 
-        // Probe in the left and right sashes (at the sash glass plane, not wall center).
-        let left = probe(&scene, cadcraft_geom::Vec3::new(4.575, -0.147, 1.65));
-        assert!(left.is_some(), "probe in left sash should hit");
-        let right = probe(&scene, cadcraft_geom::Vec3::new(5.425, -0.102, 1.65));
-        assert!(right.is_some(), "probe in right sash should hit");
+        // Two sashes side by side: the one nearer the wall's START keeps today's glass plane and
+        // the other runs on the inner track, `TRACK` apart in depth.
+        let panes = crate::opening_parts::panes(&m, &o);
+        assert_eq!(panes.len(), 2, "a slider carries two sashes");
+        let (left, right) = (panes[0], panes[1]);
+        let off = glass_off(&o, &m);
+        assert!(left.centre[0] < right.centre[0], "the sash nearer the wall start is first");
+        assert!((left.centre[1] - off).abs() < 1e-9, "left sash left today's plane: {}", left.centre[1]);
+        assert!((right.centre[1] - (off + TRACK)).abs() < 1e-9, "right sash is not one track in: {}", right.centre[1]);
+
+        // Meeting stile: each sash's stile towards the centre line, `MEMBER` wide, both at it.
+        let half = o.width / 2.0;
+        assert!((left.centre[0] - o.offset + left.width / 2.0 + MEMBER - half).abs() < 1e-9, "left meeting stile");
+        assert!((right.centre[0] - o.offset - right.width / 2.0 - MEMBER + half).abs() < 1e-9, "right meeting stile");
+
+        assert_eq!(probe_pane(&scene, &left).as_deref(), Some("glass"), "left sash pane");
+        assert_eq!(probe_pane(&scene, &right).as_deref(), Some("glass"), "right sash pane");
     }
 
     #[test]
