@@ -1960,6 +1960,69 @@ mod tests {
     }
 
     #[test]
+    fn copy_keeps_hardware_settings_and_says_what_it_copies() {
+        let dir = TempDir::new("library-copy-hardware");
+        let mut s = session(&dir);
+        let item =
+            fixture_record("hardware:test-knob", "Cabinet parts", "hardware", "hardware", json!({"finish": "brass", "size": [0.05, 0.05, 0.05]}));
+        let id = add_fixture(&mut s, item);
+        let copy = copy_of(&mut s, &id);
+        let copied = copy_json(&s, &copy);
+        assert_eq!(copied["of"], json!("hardware"), "{copied}");
+        assert_eq!(copied["hardware"], json!({"finish": "brass", "size": [0.05, 0.05, 0.05]}), "{copied}");
+    }
+
+    #[test]
+    fn copy_of_a_plain_symbol_says_it_copies_a_symbol() {
+        let dir = TempDir::new("library-copy-plain-symbol");
+        let mut s = session(&dir);
+        let copy = copy_of(&mut s, "armchair");
+        let copied = copy_json(&s, &copy);
+        assert_eq!(copied["of"], json!("symbol"), "{copied}");
+    }
+
+    #[test]
+    fn edit_with_null_value_in_settings_object() {
+        let dir = TempDir::new("library-edit-null-value");
+        let mut s = session(&dir);
+        let item = fixture_record(
+            "material:test-null",
+            "Materials",
+            "material",
+            "material",
+            json!({"class": "tile", "colour": [204, 204, 204], "texture": "wood.png", "size": [0.6, 0.6], "roughness": 0.6, "metalness": 0.0, "transparency": 0.0, "pattern": null}),
+        );
+        let id = add_fixture(&mut s, item);
+        let copy = copy_of(&mut s, &id);
+        let r = s.execute("library.edit", &json!({"item": copy, "material": {"texture": null}})).unwrap();
+        assert_eq!(r["material"]["texture"], json!(null), "{r}");
+        let after = copy_json(&s, &copy);
+        assert_eq!(after["material"]["texture"], json!(null), "{after}");
+    }
+
+    #[test]
+    fn copy_edit_copy_round_trip_preserves_settings() {
+        let dir = TempDir::new("library-copy-edit-copy-round-trip");
+        let mut s = session(&dir);
+        let item = fixture_record(
+            "light:test-round",
+            "Lighting and electrical",
+            "light",
+            "light",
+            json!({"kind": "point", "lumens": 500.0, "kelvin": 2700.0, "cone": 0.0, "falloff": 0.0}),
+        );
+        let id = add_fixture(&mut s, item);
+        let copy1 = copy_of(&mut s, &id);
+        s.execute("library.edit", &json!({"item": copy1, "light": {"lumens": 1000.0, "kelvin": 3000.0}})).unwrap();
+        let copy2 = copy_of(&mut s, &copy1);
+        let copied = copy_json(&s, &copy2);
+        assert_eq!(copied["of"], json!("lightFixture"), "{copied}");
+        assert_eq!(copied["light"]["lumens"].as_f64(), Some(1000.0), "{copied}");
+        assert_eq!(copied["light"]["kelvin"].as_f64(), Some(3000.0), "{copied}");
+        assert_eq!(copied["light"]["kind"], json!("point"), "{copied}");
+    }
+
+    #[test]
     fn parse_id_distinguishes_prefixes() {
         assert_eq!(parse_id("f0"), Some(('f', 0)));
         assert_eq!(parse_id("f12"), Some(('f', 12)));
