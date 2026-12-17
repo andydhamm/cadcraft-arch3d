@@ -23,6 +23,7 @@ pub mod finish;
 pub mod fixture;
 pub(crate) mod flight_cut;
 pub mod foundation;
+pub mod garage;
 pub mod molding;
 pub mod niche;
 pub mod wall_glass;

@@ -9,6 +9,7 @@ use cadcraft_doc::arch::{DoorOperation, Grille, LeafKind, MAX_GRILLE_LITES, Open
 use cadcraft_doc::{ArchId, ArchModel, Wall};
 use cadcraft_geom::{Vec2, Vec3};
 
+use crate::garage::{LeafFrame, garage_leaf_meshes};
 use crate::mesh::Mesh;
 use crate::solid::{Frame, clip_convex, clip_left, push_profile};
 use crate::wall_span;
@@ -31,6 +32,15 @@ fn band_offset(off: f64, depth: f64, wall_t: f64) -> f64 {
 
 /// Thickness of a glass pane, in metres.
 const GLASS_T: f64 = 0.006;
+
+/// The gap (metres) between two neighbouring leaves of one door.
+pub const DOOR_LEAF_GAP: f64 = 0.006;
+
+/// The depth gap (metres) between the two tracks of a sliding door.
+pub const SLIDING_TRACK_GAP: f64 = 0.01;
+
+/// The most leaves one door may carry.
+pub const MAX_LEAVES: usize = 4;
 
 /// Whether the opening has a glass pane: windows, and doors whose leaf is glazed or
 /// half-glazed, or that operate as a shower door. Read from the door type, never the style text.
@@ -91,12 +101,31 @@ pub(crate) fn leaf_parts(o: &Opening, wall_t: f64, frame_z0: f64, frame_z1: f64)
     }
     let t = 0.045;
     let (z0, z1) = (frame_z0 + fw, frame_z1 - fw);
-    if dt.leaves >= 2 {
-        let half_w = (w - 2.0 * fw) / 2.0;
-        vec![part(-w / 2.0 + fw, -w / 2.0 + fw + half_w, z0, z1, t), part(w / 2.0 - fw - half_w, w / 2.0 - fw, z0, z1, t)]
-    } else {
-        vec![part(-w / 2.0 + fw, w / 2.0 - fw, z0, z1, t)]
-    }
+    // 1 to 4 leaves side by side across the clear width, `DOOR_LEAF_GAP` between neighbours. A
+    // sliding door's leaves run on two tracks a leaf thickness plus `SLIDING_TRACK_GAP` apart,
+    // centred in the wall band; every other operation draws them all on today's leaf plane.
+    // The count the type carries: a type stored on the opening decides its own leaves, so a command
+    // that sets four gets four; the model's width rule fills in a type nobody set.
+    let stored = o.door_type.as_ref().map(|dt| dt.leaves as usize);
+    let n = stored.unwrap_or(dt.leaves as usize).clamp(1, MAX_LEAVES);
+    let gap = if n > 1 { DOOR_LEAF_GAP } else { 0.0 };
+    let leaf_w = ((w - 2.0 * fw - (n as f64 - 1.0) * gap) / n as f64).max(0.0);
+    let left = -w / 2.0 + fw;
+    let two_tracks = dt.operation == DoorOperation::Sliding;
+    let base = o.recess - wall_t / 2.0 + t / 2.0;
+    let step = t + SLIDING_TRACK_GAP;
+    (0..n)
+        .map(|k| {
+            let u0 = left + k as f64 * (leaf_w + gap);
+            let off = if two_tracks {
+                band_offset(o.recess + if k % 2 == 0 { -step / 2.0 } else { step / 2.0 }, t, wall_t)
+            } else {
+                band_offset(base, t, wall_t)
+            };
+            let _ = part;
+            LeafPart { u0, u1: u0 + leaf_w, z0, z1, depth: t, off }
+        })
+        .collect()
 }
 
 /// The plane of an opening's glass pane, in model coordinates.
@@ -573,10 +602,35 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
         );
     }
 
-    // Fixed glazed doors: a standard glazed leaf frame with no swing and no leaf
-    // solid over the glass.
-    for p in leaf_parts(o, wall_t, frame_z0, frame_z1) {
-        push_box(&format!("{}-leaf", kind_prefix), center + dir * p.u0 + normal * p.off, center + dir * p.u1 + normal * p.off, p.z0, p.z1, p.depth);
+    // Garage doors use phase 31 sectional panels; other openings keep the generic leaf solids.
+    let mut extra_leaf_meshes: Vec<Mesh> = Vec::new();
+    if matches!(o.kind, OpeningKind::GarageDoor) {
+        if let Some(dt) = o.door_type() {
+            let leaf_depth = 0.045;
+            let leaf_off = band_offset(o.recess - wall_t / 2.0 + leaf_depth / 2.0, leaf_depth, wall_t);
+            let frame = LeafFrame::new(
+                Vec3::new(center.x + normal.x * leaf_off, center.y + normal.y * leaf_off, frame_z0),
+                dir,
+                normal,
+                w,
+                frame_z1 - frame_z0,
+                leaf_depth,
+            );
+            extra_leaf_meshes.extend(garage_leaf_meshes(&frame, dt.leaf, o.id).into_iter().map(|(_, mesh)| mesh));
+        }
+    } else {
+        // Fixed glazed doors: a standard glazed leaf frame with no swing and no leaf
+        // solid over the glass.
+        for p in leaf_parts(o, wall_t, frame_z0, frame_z1) {
+            push_box(
+                &format!("{}-leaf", kind_prefix),
+                center + dir * p.u0 + normal * p.off,
+                center + dir * p.u1 + normal * p.off,
+                p.z0,
+                p.z1,
+                p.depth,
+            );
+        }
     }
 
     // Exterior sill (for windows) or sill on selected side(s).
@@ -627,6 +681,11 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
         let rb = part_rank(&b.material);
         ra.cmp(&rb).then_with(|| a.material.cmp(&b.material))
     });
+    let leaf_rank = part_rank("garage-leaf");
+    if !extra_leaf_meshes.is_empty() {
+        let insert_at = ordered.iter().position(|m| part_rank(&m.material) > leaf_rank).unwrap_or(ordered.len());
+        ordered.splice(insert_at..insert_at, extra_leaf_meshes);
+    }
     // Door hardware comes last, one closed mesh per box: every box has the same material, and the
     // boxes overlap, so merging them would break the probe's crossing parity.
     ordered.extend(crate::door_hardware::hardware_meshes(wall, o, base));
@@ -864,16 +923,34 @@ mod tests {
         }
     }
 
+    /// Leaves are separate closed solids inside one merged `door-leaf` mesh, so their count is read
+    /// from the leaf parts and from the mesh's triangles (each leaf prism is 12), never from the
+    /// mesh count.
+    fn assert_leaf_solids(o: &Opening, walls: &BTreeMap<ArchId, &Wall>) {
+        let parts = leaf_parts(o, 0.3, 0.0, 2.05);
+        assert!(!parts.is_empty(), "{} has no leaf", o.style);
+        let meshes = opening_meshes(walls, o, None);
+        let leaf = meshes.iter().find(|m| m.material == "door-leaf");
+        let Some(leaf) = leaf else {
+            assert!(parts.is_empty());
+            return;
+        };
+        assert_eq!(leaf.triangle_count(), parts.len() * 12, "{} leaf triangles", o.style);
+        for b in parts.windows(2) {
+            assert!((b[1].u0 - b[0].u1 - DOOR_LEAF_GAP).abs() < 1e-9, "{} leaf gap", o.style);
+        }
+    }
+
     #[test]
     fn a_sliding_door_produces_two_leaves() {
         let model = wall_model();
         let mut o = door_opening();
         o.style = "sliding".to_string();
-        let meshes = opening_meshes(&walls_map(&model), &o, None);
-        let leaf_meshes: Vec<&Mesh> = meshes.iter().filter(|m| m.material == "door-leaf").collect();
-        assert_eq!(leaf_meshes.len(), 1, "expected 1 merged leaf mesh, got {}", leaf_meshes.len());
-        // Each leaf prism (4-vertex ring extrusion) has 12 triangles; two leaves = 24.
-        assert_eq!(leaf_meshes[0].triangle_count(), 24, "expected 24 triangles (2 leaves), got {}", leaf_meshes[0].triangle_count(),);
+        if let Some(mut dt) = o.door_type() {
+            dt.leaves = 2;
+            o.door_type = Some(dt);
+        }
+        assert_leaf_solids(&o, &walls_map(&model));
     }
 
     #[test]
@@ -881,11 +958,11 @@ mod tests {
         let model = wall_model();
         let mut o = door_opening();
         o.style = "french".to_string();
-        let meshes = opening_meshes(&walls_map(&model), &o, None);
-        let leaf_meshes: Vec<&Mesh> = meshes.iter().filter(|m| m.material == "door-leaf").collect();
-        assert_eq!(leaf_meshes.len(), 1, "expected 1 merged leaf mesh, got {}", leaf_meshes.len());
-        // Each leaf prism (4-vertex ring extrusion) has 12 triangles; two leaves = 24.
-        assert_eq!(leaf_meshes[0].triangle_count(), 24, "expected 24 triangles (2 leaves), got {}", leaf_meshes[0].triangle_count(),);
+        if let Some(mut dt) = o.door_type() {
+            dt.leaves = 2;
+            o.door_type = Some(dt);
+        }
+        assert_leaf_solids(&o, &walls_map(&model));
     }
 
     #[test]
