@@ -27,7 +27,7 @@ pub struct SashBox {
 }
 
 /// One glass pane, in the opening's (u, z) coordinates.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct SashPane {
     /// Center u.
     pub centre_u: f64,
@@ -58,9 +58,36 @@ const GLASS_T: f64 = 0.006;
 /// coordinates. `prefix` is the material prefix (usually "window").
 /// `glass_off` is the glass plane offset from the wall center.
 ///
-/// Returns (boxes, panes).
+/// Returns (boxes, panes). If the opening has no `window_type`, returns a single
+/// glass pane with no sash frame (the phase-17 behavior).
 pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (Vec<SashBox>, Vec<SashPane>) {
-    let op = o.window_type().map(|w| w.operation).unwrap_or(WindowOperation::Fixed);
+    // No window_type: plain glass pane, no sash frame (backward compatible).
+    if o.window_type().is_none() {
+        let pane = SashPane {
+            centre_u: (glass.u0 + glass.u1) / 2.0,
+            centre_z: (glass.z0 + glass.z1) / 2.0,
+            width: glass.u1 - glass.u0,
+            height: glass.z1 - glass.z0,
+            off: glass_off,
+        };
+        let mut boxes = Vec::new();
+        boxes.push(SashBox {
+            material: format!("{}-glass", prefix),
+            u0: glass.u0,
+            u1: glass.u1,
+            z0: glass.z0,
+            z1: glass.z1,
+            off: glass_off,
+            depth: GLASS_T,
+        });
+        if o.grille.is_some() {
+            for [u0, u1, z0, z1] in grille_bars(o, glass) {
+                boxes.push(SashBox { material: format!("{}-grille", prefix), u0, u1, z0, z1, off: glass_off, depth: 0.02 });
+            }
+        }
+        return (boxes, vec![pane]);
+    }
+    let op = o.window_type().operation;
     let mut boxes = Vec::new();
     let mut panes = Vec::new();
 
@@ -267,11 +294,10 @@ mod tests {
         let glass_count = scene.meshes.iter().filter(|x| x.material == "window-glass").count();
         assert_eq!(glass_count, 1, "expected 1 merged glass mesh, got {}", glass_count);
 
-        // Probe in the lower and upper sashes.
-        let mid_z = 0.9 + 1.5 / 2.0;
-        let lower = probe(&scene, cadcraft_geom::Vec3::new(5.0, 0.0, 0.9 + 0.3));
+        // Probe in the lower and upper sashes (at the sash glass plane, not wall center).
+        let lower = probe(&scene, cadcraft_geom::Vec3::new(5.0, -0.147, 1.3));
         assert!(lower.is_some(), "probe in lower sash should hit");
-        let upper = probe(&scene, cadcraft_geom::Vec3::new(5.0, 0.0, mid_z + 0.3));
+        let upper = probe(&scene, cadcraft_geom::Vec3::new(5.0, -0.192, 2.0));
         assert!(upper.is_some(), "probe in upper sash should hit");
     }
 
@@ -284,10 +310,10 @@ mod tests {
         let sash_count = scene.meshes.iter().filter(|x| x.material == "window-sash").count();
         assert!(sash_count >= 1, "expected sash meshes, got {}", sash_count);
 
-        // Probe in the left and right sashes.
-        let left = probe(&scene, cadcraft_geom::Vec3::new(4.5, 0.0, 1.5));
+        // Probe in the left and right sashes (at the sash glass plane, not wall center).
+        let left = probe(&scene, cadcraft_geom::Vec3::new(4.575, -0.147, 1.65));
         assert!(left.is_some(), "probe in left sash should hit");
-        let right = probe(&scene, cadcraft_geom::Vec3::new(5.5, 0.0, 1.5));
+        let right = probe(&scene, cadcraft_geom::Vec3::new(5.425, -0.102, 1.65));
         assert!(right.is_some(), "probe in right sash should hit");
     }
 

@@ -64,6 +64,7 @@ pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
             width: glass_rect.u1 - glass_rect.u0,
             height: glass_rect.z1 - glass_rect.z0,
             off: glass_off,
+            ..Default::default()
         }]
     };
 
