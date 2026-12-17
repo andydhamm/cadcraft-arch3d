@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-17 06:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 06:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 1 of 32 segments merged · 0 of 15 acceptance checks**
 
@@ -41,17 +41,17 @@ Updated 2026-12-17 06:15 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 0 / 15 | 0.3 h so far · expected done Dec 17 09:23–Feb 05 11:00 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 0 / 15 | 0.5 h so far · expected done Dec 17 09:38–Feb 05 11:16 UTC |
 
 ## Phase 31 segments
 
-27 queued, 4 gate, 1 merged, 1 replaced
+27 queued, 3 gate, 1 merged, 1 replaced, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-c58ab5293` | merge upstream upstream/main up to c58ab5293 (2 commits) | gate | claude-sonnet-b |
 | `p31-opening-types` | Door and window types as fields on the opening | gate | claude-sonnet-c |
-| `p31-cabinet-codes` | Cabinet trade codes in inches | gate | claude-sonnet-d |
+| `p31-cabinet-codes` | Cabinet trade codes in inches | merging | claude-sonnet-d |
 | `p31-part-names-probe` | Part names in doc and the probe: sash, mullion, seat, headboard, bay roof | gate | claude-sonnet-a |
 
 ## Recent merges
@@ -83,12 +83,12 @@ Updated 2026-12-17 06:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-a | sonnet | gate | 289 |
 | claude-sonnet-b | sonnet | gate | 299 |
 | claude-sonnet-c | sonnet | gate | 196 |
-| claude-sonnet-d | sonnet | gate | 228 |
+| claude-sonnet-d | sonnet | idle | 229 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2027 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | down | 189 |
-| mai-flash-b | mai-code-1.1-flash | down | 143 |
-| mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 312 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1654 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1083 |
+| mai-flash | mai-code-1.1-flash | idle | 189 |
+| mai-flash-b | mai-code-1.1-flash | idle | 143 |
+| mai-flash-esc | mai-code-1.1-flash | idle | 221 |
+| qwen4-ws1 | qwen4 | gate | 313 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1655 |
+| tturbo-mac2 | tturbo-ultraheretic | gate | 1083 |
