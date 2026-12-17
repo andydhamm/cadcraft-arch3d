@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-17 03:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-17 03:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Phase 31**
 
@@ -45,11 +45,11 @@ Updated 2026-12-17 03:30 UTC. This page and the card in the README are regenerat
 
 ## Phase 31 segments
 
-1 working
+1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-d522c39e9` | merge upstream upstream/main up to d522c39e9 (3 commits) | working | claude-sonnet-b |
+| `upstream-sync-d522c39e9` | merge upstream upstream/main up to d522c39e9 (3 commits) | gate | claude-sonnet-b |
 
 ## Recent merges
 
@@ -78,14 +78,14 @@ Updated 2026-12-17 03:30 UTC. This page and the card in the README are regenerat
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
 | bonsai-ws5 | bonsai2-27b | held | 396 |
 | claude-sonnet-a | sonnet | idle | 289 |
-| claude-sonnet-b | sonnet | agent | 298 |
+| claude-sonnet-b | sonnet | gate | 298 |
 | claude-sonnet-c | sonnet | idle | 196 |
 | claude-sonnet-d | sonnet | idle | 228 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2021 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2022 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 189 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | agent | 302 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1649 |
+| qwen4-ws1 | qwen4 | gate | 302 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1650 |
 | tturbo-mac2 | tturbo-ultraheretic | agent | 1078 |
