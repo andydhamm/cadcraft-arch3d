@@ -38,8 +38,9 @@ pub const WINDOW_ITEM_TYPES: [(&str, &str); 10] = [
     ("fixed", "fixed"),
 ];
 
-/// The type a style is listed under, or `None` when the style has no entry.
-fn item_type(table: &[(&str, &str)], style: &str) -> Option<&'static str> {
+/// The type a style is listed under, or `None` when the style has no entry. The table is a `const`
+/// of static data, so the type it names outlives the call.
+fn item_type(table: &'static [(&'static str, &'static str)], style: &str) -> Option<&'static str> {
     table.iter().find(|(s, _)| *s == style).map(|(_, t)| *t)
 }
 
