@@ -285,10 +285,17 @@ fn guide_p30_32_camera_view_steps_are_present() {
             .and_then(Value::as_array)
             .is_some_and(|p| p.first().and_then(Value::as_f64) == Some(9.2) && p.get(1).and_then(Value::as_f64) == Some(6.2))
     });
-    let look_at = steps.iter().position(|s| {
-        s.get("plan")
-            .and_then(Value::as_array)
-            .is_some_and(|p| p.first().and_then(Value::as_f64) == Some(12.0) && p.get(1).and_then(Value::as_f64) == Some(9.0))
+    // Find the look-at point after the stand point (there is an earlier plan [12,9] for placing the fixture).
+    let look_at = stand.and_then(|st| {
+        steps
+            .iter()
+            .skip(st + 1)
+            .position(|s| {
+                s.get("plan")
+                    .and_then(Value::as_array)
+                    .is_some_and(|p| p.first().and_then(Value::as_f64) == Some(12.0) && p.get(1).and_then(Value::as_f64) == Some(9.0))
+            })
+            .map(|p| st + 1 + p)
     });
     let see_lf0 = steps.iter().position(|s| s.get("see").and_then(Value::as_str) == Some("lf0"));
 
@@ -355,9 +362,16 @@ fn guide_p30_32_copy_edit_place_workflow_is_complete() {
             .and_then(Value::as_array)
             .is_some_and(|p| p.first().and_then(Value::as_f64) == Some(10.6) && p.get(1).and_then(Value::as_f64) == Some(7.6))
     });
-    let expect_two = steps.iter().position(|s| {
-        s.get("expect").and_then(|e| Some(e.get("at").and_then(Value::as_str) == Some("/reply/lights"))).is_some()
-            && s.get("expect").and_then(|e| Some(e.get("len").and_then(Value::as_u64) == Some(2))).is_some()
+    // Find expect_two after place_copy to avoid matching an earlier expect with the same shape.
+    let expect_two = place_copy.and_then(|pc| {
+        steps
+            .iter()
+            .skip(pc + 1)
+            .position(|s| {
+                s.get("expect").and_then(|e| Some(e.get("at").and_then(Value::as_str) == Some("/reply/lights"))).is_some()
+                    && s.get("expect").and_then(|e| Some(e.get("len").and_then(Value::as_u64) == Some(2))).is_some()
+            })
+            .map(|p| pc + 1 + p)
     });
     let expect_1600 = steps.iter().position(|s| {
         s.get("expect").and_then(|e| Some(e.get("at").and_then(Value::as_str) == Some("/reply/lights/1/lumens"))).is_some()
