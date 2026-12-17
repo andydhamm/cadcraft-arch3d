@@ -112,7 +112,7 @@ fn every_unknown_opening_gets_its_own_note() {
     for o in &back.arch.openings {
         assert_eq!(o.style, "hinged", "opening o{}", o.id.0);
         let want = format!("portal{}", o.id.0);
-        assert_eq!(o.label.as_deref(), want.as_str(), "opening o{}", o.id.0);
+        assert_eq!(o.label.as_deref(), Some(want.as_str()), "opening o{}", o.id.0);
     }
     let notes: Vec<&String> = back.read_notes.iter().filter(|n| n.contains("unknown style")).collect();
     assert_eq!(notes.len(), 3, "{:?}", back.read_notes);
