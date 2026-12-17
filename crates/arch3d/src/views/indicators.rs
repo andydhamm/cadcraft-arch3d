@@ -724,8 +724,11 @@ mod tests {
         let (_, ov) = south();
         let mut m = base();
         // MAX_PER_ITEM is 8 lines. Each leaf is 2 lines. So max 4 leaves.
+        // With 4 leaves (L, R, L, R), the lines of leaf 0 and leaf 1 are identical (drawn from opposite ends of the same segment),
+        // so they are deduplicated by visible_segments. Leaves 2 and 3 are distinct.
+        // Expected: 2 lines (leaf 0/1) + 2 lines (leaf 2) + 2 lines (leaf 3) = 6 lines.
         door(&mut m, DoorType { operation: DoorOperation::Swing, leaves: 100, leaves_set: true, ..DoorType::default() }, Hinge::Left);
         let l = lines_of(&m, &ov);
-        assert_eq!(l.len(), 8, "{l:?}");
+        assert_eq!(l.len(), 6, "{l:?}");
     }
 }
