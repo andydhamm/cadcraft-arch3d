@@ -334,10 +334,10 @@ impl WindowType {
         }
         match self.projection {
             Projection::Bay | Projection::Box if self.sashes != 3 => {
-                return Err(TypeError::new("projection", "a bay or box window has exactly 3 sashes"));
+                return Err(TypeError::new("sashes", "a bay or box window has exactly 3 sashes"));
             }
             Projection::Bow if !(4..=9).contains(&self.sashes) => {
-                return Err(TypeError::new("projection", "a bow window has 4 to 9 sashes"));
+                return Err(TypeError::new("sashes", "a bow window has 4 to 9 sashes"));
             }
             _ => {}
         }
@@ -833,8 +833,8 @@ mod tests {
         assert_eq!(wfield(WindowType { sashes: 10, ..win() }), Some("sashes"));
         assert_eq!(wfield(WindowType { operation: WindowOperation::DoubleHung, sashes: 3, ..win() }), Some("sashes"));
         assert_eq!(wfield(WindowType { operation: WindowOperation::Slider, sashes: 1, ..win() }), Some("sashes"));
-        assert_eq!(wfield(WindowType { projection: Projection::Bay, sashes: 2, ..win() }), Some("projection"));
-        assert_eq!(wfield(WindowType { projection: Projection::Bow, sashes: 3, ..win() }), Some("projection"));
+        assert_eq!(wfield(WindowType { projection: Projection::Bay, sashes: 2, ..win() }), Some("sashes"));
+        assert_eq!(wfield(WindowType { projection: Projection::Bow, sashes: 3, ..win() }), Some("sashes"));
         assert!(WindowType { projection: Projection::Bow, sashes: 5, ..win() }.check().is_ok());
         assert_eq!(wfield(WindowType { projection_depth: f64::NAN, ..win() }), Some("projectionDepth"));
         assert_eq!(wfield(WindowType { projection_depth: 2.0, ..win() }), Some("projectionDepth"));
@@ -1117,6 +1117,43 @@ mod tests {
             // The operation digit is the second character (index 1)
             let op_digit = m.chars().nth(1).unwrap().to_digit(10).unwrap();
             assert_eq!(op_digit as u8, op.digit(), "{:?} operation digit", op);
+        }
+    }
+
+    #[test]
+    fn door_mark_style_zero() {
+        let t = dt(DoorOperation::Swing, 1, LeafKind::Slab, 0);
+        assert_eq!(door_mark(&t, true), "D011100");
+        let t = dt(DoorOperation::Swing, 1, LeafKind::Slab, 0);
+        assert_eq!(door_mark(&t, false), "D111100");
+    }
+
+    #[test]
+    fn window_mark_style_zero() {
+        let t = WindowType { style_no: 0, ..WindowType::default() };
+        assert_eq!(window_mark(&t), "W70100");
+    }
+
+    #[test]
+    fn parse_mark_door_leaves_set_true() {
+        let parsed = parse_mark("D112101");
+        assert!(parsed.is_ok());
+        match parsed {
+            Ok(ParsedMark::Door { ty, .. }) => assert!(ty.leaves_set),
+            _ => assert!(false, "expected door"),
+        }
+    }
+
+    #[test]
+    fn parse_mark_window_default_projection_depth() {
+        let parsed = parse_mark("W70101");
+        assert!(parsed.is_ok());
+        match parsed {
+            Ok(ParsedMark::Window { ty }) => {
+                assert_eq!(ty.projection_depth, 0.6);
+                assert_eq!(ty.side_angle, 45.0);
+            }
+            _ => assert!(false, "expected window"),
         }
     }
 
