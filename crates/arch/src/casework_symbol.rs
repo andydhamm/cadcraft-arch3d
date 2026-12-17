@@ -481,4 +481,53 @@ mod tests {
         // When claimed, it should have 2 (footprint, fronts)
         assert_eq!(sym.len(), 2, "claimed cabinet should drop counter ring");
     }
+
+    #[test]
+    fn new_plumbing_fixture_symbols_are_finite() {
+        for kind in [
+            FixtureKind::UtilitySink,
+            FixtureKind::LaundrySink,
+            FixtureKind::FaucetBath,
+            FixtureKind::FaucetKitchen,
+            FixtureKind::FaucetBar,
+            FixtureKind::ShowerValve,
+            FixtureKind::TubFiller,
+        ] {
+            let f = fixture_defaults(kind);
+            let s = fixture_symbol(&f);
+            assert!(!s.is_empty(), "{:?} symbol is empty", kind);
+            assert!(s.iter().all(|r| !r.is_empty()), "{:?} has empty rings", kind);
+            assert!(s.iter().flatten().all(|p| p.is_finite()), "{:?} has non-finite points", kind);
+        }
+    }
+
+    #[test]
+    fn new_mechanical_fixture_symbols_are_finite() {
+        for kind in [
+            FixtureKind::WaterHeater,
+            FixtureKind::WaterHeaterTankless,
+            FixtureKind::Furnace,
+            FixtureKind::AirHandler,
+            FixtureKind::HeatPump,
+            FixtureKind::WaterSoftener,
+            FixtureKind::SumpPump,
+            FixtureKind::ElectricalPanel,
+        ] {
+            let f = fixture_defaults(kind);
+            let s = fixture_symbol(&f);
+            assert!(!s.is_empty(), "{:?} symbol is empty", kind);
+            assert!(s.iter().all(|r| !r.is_empty()), "{:?} has empty rings", kind);
+            assert!(s.iter().flatten().all(|p| p.is_finite()), "{:?} has non-finite points", kind);
+        }
+    }
+
+    #[test]
+    fn fixture_symbol_with_nan_position_is_empty() {
+        for kind in FixtureKind::ALL {
+            let mut f = fixture_defaults(kind);
+            f.position = Vec2::new(f64::NAN, 0.0);
+            let s = fixture_symbol(&f);
+            assert!(s.is_empty(), "{:?} symbol should be empty with NaN position", kind);
+        }
+    }
 }

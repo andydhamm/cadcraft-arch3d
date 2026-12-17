@@ -703,4 +703,15 @@ mod tests {
         let tf = fixture_defaults(FixtureKind::TubFiller);
         assert!((tf.width - 0.20).abs() < 1e-9 && (tf.depth - 0.25).abs() < 1e-9 && (tf.height - 0.90).abs() < 1e-9);
     }
+
+    #[test]
+    fn fixture_defaults_have_positive_sizes() {
+        for kind in FixtureKind::ALL {
+            let f = fixture_defaults(kind);
+            assert!(f.width > 0.0, "{:?} width must be positive", kind);
+            assert!(f.depth > 0.0, "{:?} depth must be positive", kind);
+            assert!(f.height > 0.0, "{:?} height must be positive", kind);
+            assert!(f.elevation >= 0.0, "{:?} elevation must be non-negative", kind);
+        }
+    }
 }
