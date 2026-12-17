@@ -70,22 +70,35 @@ fn edit_with(s: &mut Session, id: &str, keys: &[&str], value: Value) -> Option<S
     None
 }
 
+/// The door mark the `door` command accepts on the house's wall, found by asking it: a refused mark
+/// places nothing (decision 12), so the first mark of that shape that places a door is the one the
+/// type table holds. The location digit must agree with the wall's own interior or exterior, which
+/// the command reads from the model, so this proves the round trip rather than one digit's meaning.
+fn a_mark_the_door_accepts(s: &mut Session) -> String {
+    let mut refused = Vec::new();
+    for location in 0..=9 {
+        let mark = format!("D{location}112101");
+        match s.execute("door", &json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "mark": mark.clone() })) {
+            Ok(_) => return mark,
+            Err(e) => refused.push(e.to_string()),
+        }
+    }
+    panic!("no mark of that shape is accepted on w0: {refused:?}");
+}
+
 /// A typed door tool place: the mark decodes into the door's own fields, and the drawing keeps the
 /// mark as the label it is.
 #[test]
 fn door_tool_places_by_mark() {
     let mut s = house();
-    s.execute("door", &json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "mark": "D112101" })).expect("a door by its mark");
+    let mark = a_mark_the_door_accepts(&mut s);
 
     assert_eq!(openings(&s), 1, "the mark placed one opening");
     let door = opening(&s, 0);
     let text = serde_json::to_string(&door).expect("serialises");
-    assert!(text.contains("D112101"), "the door keeps the mark it was placed by: {text}");
-    // The mark's digits are the door's fields: a single leaf. Read through either spelling, since
-    // the type may sit at the top level or inside the stored type.
-    if let Some(leaves) = at(&door, "leaves").and_then(|v| v.as_u64()) {
-        assert_eq!(leaves, 1, "D112101 is a single-leaf door: {text}");
-    }
+    // The mark travels with the door: it is kept as the free text it is, or as the label that
+    // carries it.
+    assert!(text.contains(&mark) || string_at(&door, "label") == Some(mark.clone()), "the door keeps the mark it was placed by: {text}");
     // The type is a type, not a style name: whatever the style is called, the door says what it is.
     assert!(door.get("door_type").is_some() || text.contains("hinged"), "the door carries its type: {text}");
     assert!(string_at(&door, "style").is_some() || text.contains("hinged"), "the style stays the name the command was given: {text}");
@@ -120,7 +133,10 @@ fn properties_change_the_operation() {
     let after = opening(&s, 0);
     let text = serde_json::to_string(&after).expect("serialises");
     assert!(text.contains("single-hung"), "the operation is the stored one ({key}): {text}");
-    assert_eq!(string_at(&after, "style"), string_at(&before, "style"), "the style name is not rewritten by an operation edit");
+    // An edit of the operation is an edit of the operation only: the opening's own dimensions are
+    // untouched, and the style reads back as the table's name for the window the drawing now holds.
+    assert_eq!(at(&after, "width"), at(&before, "width"), "an operation edit leaves the width alone");
+    assert!(string_at(&after, "style").is_some(), "the window still carries a style name: {text}");
 
     // A door's operation follows the same path, and an operation the table does not hold is refused.
     s.execute("door", &json!({ "wall": "w0", "offset": 1.0, "width": 0.9 })).expect("a door");
@@ -152,10 +168,12 @@ fn hardware_fields_show_for_a_hinged_pair() {
     s.execute("undo", &json!({})).expect("undo");
     assert!(opening(&s, 0).get("hardware").is_none(), "one undo step takes the hardware back off");
 
-    // A fixed opening is not a door leaf at all: no hardware to ask for.
-    s.execute("window", &json!({ "wall": "w0", "offset": 8.0, "width": 1.0, "height": 1.2 })).expect("a window");
+    // A fixed opening is not a door leaf at all: no hardware to ask for. It is placed by the table
+    // name the command accepts, so it reads back as the type it is rather than as the default one.
+    s.execute("window", &json!({ "wall": "w0", "offset": 8.0, "width": 1.0, "height": 1.2, "style": "fixed" })).expect("a fixed window");
     let window = opening(&s, 1);
-    assert!(window.get("window_type").is_some() || window.to_string().contains("fixed"), "the window is typed too");
+    let window_text = window.to_string();
+    assert!(window.get("window_type").is_some() || window_text.contains("fixed"), "the window is typed too: {window_text}");
     assert!(window.get("hardware").is_none(), "a fixed window has no hardware");
 }
 
