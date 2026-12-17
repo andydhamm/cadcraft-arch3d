@@ -1,0 +1,355 @@
+//! Door leaves built from members: slab, panelled, glazed and half-glazed.
+//!
+//! Pure geometry with no model access: a [`LeafFrame`] places the leaf in space and
+//! [`leaf_meshes`] returns closed boxes grouped by material. Stiles and rails run the full
+//! thickness; panel fields are recessed from each face; glass sits on the mid-plane. Every
+//! member is its own closed solid, so each mesh passes [`Mesh::is_manifold`].
+
+use cadcraft_doc::ArchId;
+use cadcraft_doc::arch::LeafKind;
+use cadcraft_geom::Vec3;
+
+use crate::mesh::Mesh;
+
+/// Width of a stile and of the top rail, in metres.
+const STILE: f64 = 0.12;
+/// Height of the bottom rail.
+const BOTTOM_RAIL: f64 = 0.20;
+/// Height of a mid rail.
+const MID_RAIL: f64 = 0.12;
+/// How far a panel field sits back from each face.
+const RECESS: f64 = 0.008;
+/// Thickness of a glass pane.
+const GLASS: f64 = 0.006;
+/// A panelled leaf taller than this gets a mid rail.
+const MID_RAIL_ABOVE: f64 = 1.5;
+/// Where the mid rail of a tall panelled leaf is centred, as a fraction of the height.
+const MID_RAIL_AT: f64 = 0.45;
+/// The smallest field or pane worth building; a leaf with less room is a slab.
+const MIN_FIELD: f64 = 0.05;
+
+/// Where a door leaf stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LeafFrame {
+    /// The bottom of the leaf's hinge-side edge, on its mid-plane.
+    pub origin: Vec3,
+    /// Unit vector across the leaf.
+    pub along: Vec3,
+    /// Unit vector through the leaf.
+    pub normal: Vec3,
+    /// Size across the leaf.
+    pub width: f64,
+    /// Size up the leaf.
+    pub height: f64,
+    /// Size through the leaf.
+    pub thickness: f64,
+}
+
+/// A glass pane of a leaf: a thin box on the leaf's mid-plane.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pane {
+    /// The bottom of the pane's hinge-side edge, on the mid-plane.
+    pub origin: Vec3,
+    /// Unit vector across the pane.
+    pub along: Vec3,
+    /// Unit vector through the pane.
+    pub normal: Vec3,
+    /// Size across the pane.
+    pub width: f64,
+    /// Size up the pane.
+    pub height: f64,
+    /// Size through the pane.
+    pub thickness: f64,
+}
+
+/// A rectangle in leaf coordinates: `u` across, `v` up.
+#[derive(Clone, Copy)]
+struct Rect {
+    u0: f64,
+    u1: f64,
+    v0: f64,
+    v1: f64,
+}
+
+/// The members, recessed fields and glass of one leaf, in leaf coordinates.
+#[derive(Default)]
+struct Layout {
+    members: Vec<Rect>,
+    fields: Vec<Rect>,
+    glass: Vec<Rect>,
+}
+
+impl LeafFrame {
+    /// The up direction, or `None` when the frame is degenerate or not finite.
+    fn up(&self) -> Option<Vec3> {
+        let ok = self.origin.is_finite()
+            && self.along.is_finite()
+            && self.normal.is_finite()
+            && self.width.is_finite()
+            && self.height.is_finite()
+            && self.thickness.is_finite()
+            && self.width > 1e-6
+            && self.height > 1e-6
+            && self.thickness > 1e-6
+            && self.along.len() > 0.5
+            && self.normal.len() > 0.5;
+        if !ok {
+            return None;
+        }
+        let up = self.along.cross(self.normal).normalized();
+        if up.len() < 0.5 {
+            return None;
+        }
+        Some(if up.z < 0.0 { -up } else { up })
+    }
+
+    /// The point at `u` across, `v` up and `w` through the leaf.
+    fn at(&self, up: Vec3, u: f64, v: f64, w: f64) -> Vec3 {
+        self.origin + self.along * u + up * v + self.normal * w
+    }
+}
+
+/// A rectangle of `[u0, u1] x [v0, v1]`, or `None` when it is thinner than [`MIN_FIELD`].
+fn rect(u0: f64, u1: f64, v0: f64, v1: f64) -> Option<Rect> {
+    (u1 - u0 >= MIN_FIELD && v1 - v0 >= MIN_FIELD).then_some(Rect { u0, u1, v0, v1 })
+}
+
+/// A rail spanning the band `[v0, v1]` between the stiles.
+fn member(f: &LeafFrame, v0: f64, v1: f64) -> Rect {
+    Rect { u0: STILE, u1: f.width - STILE, v0, v1 }
+}
+
+/// How the leaf divides into members, fields and glass. `None` means build a plain slab.
+fn layout(f: &LeafFrame, leaf: LeafKind) -> Option<Layout> {
+    let (w, h) = (f.width, f.height);
+    let top = h - STILE;
+    let (iu0, iu1) = (STILE, w - STILE);
+    let mut l = Layout::default();
+    l.members.push(Rect { u0: 0.0, u1: STILE, v0: 0.0, v1: h });
+    l.members.push(Rect { u0: w - STILE, u1: w, v0: 0.0, v1: h });
+    l.members.push(member(f, 0.0, BOTTOM_RAIL));
+    l.members.push(member(f, top, h));
+    match leaf {
+        LeafKind::Panelled => {
+            if h > MID_RAIL_ABOVE {
+                let (m0, m1) = (MID_RAIL_AT * h - MID_RAIL / 2.0, MID_RAIL_AT * h + MID_RAIL / 2.0);
+                l.members.push(member(f, m0, m1));
+                l.fields.push(rect(iu0, iu1, BOTTOM_RAIL, m0)?);
+                l.fields.push(rect(iu0, iu1, m1, top)?);
+            } else {
+                l.fields.push(rect(iu0, iu1, BOTTOM_RAIL, top)?);
+            }
+        }
+        LeafKind::Glazed => l.glass.push(rect(iu0, iu1, BOTTOM_RAIL, top)?),
+        LeafKind::HalfGlazed => {
+            let (m0, m1) = (0.5 * h - MID_RAIL / 2.0, 0.5 * h + MID_RAIL / 2.0);
+            l.members.push(member(f, m0, m1));
+            l.fields.push(rect(iu0, iu1, BOTTOM_RAIL, m0)?);
+            l.glass.push(rect(iu0, iu1, m1, top)?);
+        }
+        _ => return None,
+    }
+    Some(l)
+}
+
+/// Append a closed box with its own flat-shaded faces. `u`, `v` and `w` are the ranges across,
+/// up and through the leaf. Nothing is added for an empty or non-finite box.
+fn push_box(mesh: &mut Mesh, f: &LeafFrame, up: Vec3, u: (f64, f64), v: (f64, f64), w: (f64, f64)) {
+    let r = [u, v, w];
+    if r.iter().any(|(a, b)| !a.is_finite() || !b.is_finite() || b - a <= 1e-9) {
+        return;
+    }
+    let dirs = [f.along, up, f.normal];
+    for axis in 0..3 {
+        let (b, c) = ((axis + 1) % 3, (axis + 2) % 3);
+        for hi in [false, true] {
+            let fixed = if hi { r[axis].1 } else { r[axis].0 };
+            let corner = |pb: f64, pc: f64| {
+                let mut t = [0.0; 3];
+                t[axis] = fixed;
+                t[b] = pb;
+                t[c] = pc;
+                f.at(up, t[0], t[1], t[2])
+            };
+            let mut quad = [corner(r[b].0, r[c].0), corner(r[b].1, r[c].0), corner(r[b].1, r[c].1), corner(r[b].0, r[c].1)];
+            let want = if hi { dirs[axis] } else { -dirs[axis] };
+            if (quad[1] - quad[0]).cross(quad[2] - quad[0]).dot(want) < 0.0 {
+                quad.reverse();
+            }
+            let n = [want.x as f32, want.y as f32, want.z as f32];
+            let base = mesh.positions.len() as u32;
+            for p in quad {
+                mesh.positions.push([p.x as f32, p.y as f32, p.z as f32]);
+                mesh.normals.push(n);
+                mesh.uvs.push([p.x as f32, p.z as f32]);
+            }
+            mesh.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+    }
+}
+
+/// The meshes of one door leaf, as `(material, mesh)`: `{prefix}-leaf` for the wood and
+/// `{prefix}-glass` for any glass. Each mesh is a set of closed boxes. [`LeafKind::None`] gives
+/// nothing; the overhead kinds and a leaf too small for its fields give a slab; a frame that is
+/// not finite or has no size gives nothing.
+pub fn leaf_meshes(f: &LeafFrame, leaf: LeafKind, prefix: &str, id: u32) -> Vec<(String, Mesh)> {
+    let Some(up) = f.up() else { return Vec::new() };
+    if leaf == LeafKind::None {
+        return Vec::new();
+    }
+    let leaf_name = format!("{prefix}-leaf");
+    let mut wood = Mesh::new(&leaf_name, ArchId(id));
+    let half = f.thickness / 2.0;
+    let Some(l) = layout(f, leaf) else {
+        push_box(&mut wood, f, up, (0.0, f.width), (0.0, f.height), (-half, half));
+        return vec![(leaf_name, wood)];
+    };
+    for m in &l.members {
+        push_box(&mut wood, f, up, (m.u0, m.u1), (m.v0, m.v1), (-half, half));
+    }
+    let field_half = (f.thickness - 2.0 * RECESS) / 2.0;
+    for r in &l.fields {
+        push_box(&mut wood, f, up, (r.u0, r.u1), (r.v0, r.v1), (-field_half, field_half));
+    }
+    let mut out = vec![(leaf_name, wood)];
+    if !l.glass.is_empty() {
+        let glass_name = format!("{prefix}-glass");
+        let mut glass = Mesh::new(&glass_name, ArchId(id));
+        for r in &l.glass {
+            push_box(&mut glass, f, up, (r.u0, r.u1), (r.v0, r.v1), (-GLASS / 2.0, GLASS / 2.0));
+        }
+        out.push((glass_name, glass));
+    }
+    out
+}
+
+/// The glass panes of a leaf, so inspection agrees with [`leaf_meshes`].
+pub fn leaf_panes(f: &LeafFrame, leaf: LeafKind) -> Vec<Pane> {
+    let Some(up) = f.up() else { return Vec::new() };
+    let Some(l) = layout(f, leaf) else { return Vec::new() };
+    l.glass
+        .iter()
+        .map(|r| Pane {
+            origin: f.at(up, r.u0, r.v0, 0.0),
+            along: f.along,
+            normal: f.normal,
+            width: r.u1 - r.u0,
+            height: r.v1 - r.v0,
+            thickness: GLASS,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(height: f64) -> LeafFrame {
+        LeafFrame {
+            origin: Vec3::new(1.0, 2.0, 0.0),
+            along: Vec3::new(1.0, 0.0, 0.0),
+            normal: Vec3::new(0.0, 1.0, 0.0),
+            width: 0.9,
+            height,
+            thickness: 0.04,
+        }
+    }
+
+    fn mesh_of<'a>(parts: &'a [(String, Mesh)], material: &str) -> Option<&'a Mesh> {
+        parts.iter().find(|(m, _)| m == material).map(|(_, mesh)| mesh)
+    }
+
+    #[test]
+    fn slab_leaf_is_one_closed_box() {
+        let f = frame(2.1);
+        let parts = leaf_meshes(&f, LeafKind::Slab, "door", 7);
+        assert_eq!(parts.len(), 1);
+        let (material, mesh) = &parts[0];
+        assert_eq!(material, "door-leaf");
+        assert_eq!(mesh.triangle_count(), 12);
+        assert!(mesh.is_manifold());
+        let b = mesh.bounds();
+        assert!((b.max[0] - b.min[0] - 0.9).abs() < 1e-4);
+        assert!((b.max[1] - b.min[1] - 0.04).abs() < 1e-4);
+        assert!((b.max[2] - b.min[2] - 2.1).abs() < 1e-4);
+    }
+
+    #[test]
+    fn panelled_leaf_fields_are_recessed_on_both_faces() {
+        let f = frame(2.1);
+        let parts = leaf_meshes(&f, LeafKind::Panelled, "door", 1);
+        assert_eq!(parts.len(), 1, "no glass in a panelled leaf");
+        let mesh = &parts[0].1;
+        let y = |p: &[f32; 3]| p[1] - 2.0;
+        let face = mesh.positions.iter().map(|p| y(p).abs()).fold(0.0f32, f32::max);
+        assert!((face - 0.02).abs() < 1e-4, "members are full thickness");
+        let recessed = |sign: f32| mesh.positions.iter().any(|p| (y(p) - sign * 0.012).abs() < 1e-4);
+        assert!(recessed(1.0) && recessed(-1.0), "fields sit 0.008 back from each face");
+        // Members at full thickness plus fields: more than the four frame boxes.
+        assert!(mesh.triangle_count() > 4 * 12);
+        assert!(mesh.is_manifold());
+        // A tall leaf has a mid rail and a second field; a short one does not.
+        let short = leaf_meshes(&frame(1.4), LeafKind::Panelled, "door", 1);
+        assert!(mesh.triangle_count() > short[0].1.triangle_count());
+    }
+
+    #[test]
+    fn glazed_leaf_has_one_pane_in_a_frame() {
+        let f = frame(2.1);
+        let parts = leaf_meshes(&f, LeafKind::Glazed, "door", 1);
+        let glass = mesh_of(&parts, "door-glass").expect("glass");
+        assert_eq!(glass.triangle_count(), 12, "one pane");
+        let g = glass.bounds();
+        assert!((g.max[1] - g.min[1] - 0.006).abs() < 1e-4);
+        assert!(((g.min[1] + g.max[1]) / 2.0 - 2.0).abs() < 1e-4, "on the mid-plane");
+        let wood = mesh_of(&parts, "door-leaf").expect("frame");
+        assert_eq!(wood.triangle_count(), 4 * 12, "two stiles and two rails");
+        assert!(g.min[0] >= 1.0 + 0.12 - 1e-4 && g.max[0] <= 1.9 - 0.12 + 1e-4, "inside the stiles");
+        assert!(g.min[2] >= 0.2 - 1e-4 && g.max[2] <= 2.1 - 0.12 + 1e-4, "between the rails");
+        assert_eq!(leaf_panes(&f, LeafKind::Glazed).len(), 1);
+    }
+
+    #[test]
+    fn half_glazed_leaf_has_glass_only_above_the_middle() {
+        let f = frame(2.1);
+        let parts = leaf_meshes(&f, LeafKind::HalfGlazed, "door", 1);
+        let glass = mesh_of(&parts, "door-glass").expect("glass");
+        assert!(glass.bounds().min[2] >= 0.5 * 2.1, "glass starts above the middle");
+        let wood = mesh_of(&parts, "door-leaf").expect("wood");
+        let field_below = wood.positions.iter().any(|p| (p[1] - 2.0).abs() < 0.0121 && (p[1] - 2.0).abs() > 0.0119 && p[2] < 1.0);
+        assert!(field_below, "a recessed field fills the lower half");
+        let panes = leaf_panes(&f, LeafKind::HalfGlazed);
+        assert_eq!(panes.len(), 1);
+        assert!(panes[0].origin.z >= 0.5 * 2.1);
+    }
+
+    #[test]
+    fn every_leaf_mesh_is_closed() {
+        let kinds = [LeafKind::Slab, LeafKind::Panelled, LeafKind::Glazed, LeafKind::HalfGlazed, LeafKind::Sectional, LeafKind::OnePiece];
+        let slanted = LeafFrame {
+            origin: Vec3::new(3.3, -1.7, 0.4),
+            along: Vec3::new(0.6, 0.8, 0.0),
+            normal: Vec3::new(-0.8, 0.6, 0.0),
+            width: 0.813,
+            height: 2.032,
+            thickness: 0.045,
+        };
+        for f in [frame(2.1), frame(1.2), slanted] {
+            for kind in kinds {
+                let parts = leaf_meshes(&f, kind, "d", 3);
+                assert!(!parts.is_empty(), "{kind:?}");
+                for (material, mesh) in &parts {
+                    assert!(mesh.is_manifold(), "{kind:?} {material}");
+                    assert!(!mesh.positions.is_empty());
+                }
+                let again = leaf_meshes(&f, kind, "d", 3);
+                for ((_, a), (_, b)) in parts.iter().zip(&again) {
+                    assert!(a.positions == b.positions && a.indices == b.indices, "deterministic");
+                }
+            }
+        }
+        assert!(leaf_meshes(&frame(2.1), LeafKind::None, "d", 3).is_empty());
+        let bad = LeafFrame { width: f64::NAN, ..frame(2.1) };
+        assert!(leaf_meshes(&bad, LeafKind::Slab, "d", 3).is_empty());
+    }
+}
