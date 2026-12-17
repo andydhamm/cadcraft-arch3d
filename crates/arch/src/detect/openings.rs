@@ -797,7 +797,7 @@ mod tests {
         let mut m = ArchModel::default();
         let host = m.push_wall(Wall::new(Vec2::ZERO, Vec2::new(6.0, 0.0), 0.2));
         let mut o = Opening::new(host, 3.0, 1.6, 2.1, OpeningKind::Door);
-        o.style = "slider".into();
+        o.style = "sliding".into();
         m.push_opening(o);
         let sym = crate::symbol::opening_symbol(&m, &m.openings[0]).expect("symbol");
         let items: Vec<Item> = sym.polylines.iter().flat_map(|p| polyline_prims(p, false)).map(|p| Item::new(p, "0", Handle(4), None)).collect();
