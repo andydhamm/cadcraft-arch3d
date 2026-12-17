@@ -1869,15 +1869,16 @@ mod tests {
     }
 
     /// A window edited to a bay stores the bay type and is re-validated on its wall with it, and
-    /// a door has no projection.
+    /// a door has no projection. A bay carries exactly three sashes, so the edit gives the count
+    /// with the projection in the one edit.
     #[test]
     fn edit_to_a_bay_rechecks_the_wall_segment() {
         let mut s = with_window();
-        let r = s.execute("opening.edit", &json!({"id": "o0", "projection": "bay", "width": 3.0})).unwrap();
+        let r = s.execute("opening.edit", &json!({"id": "o0", "projection": "bay", "sashes": 3, "width": 3.0})).unwrap();
         assert_eq!(r["projection"], json!("bay"));
-        assert_eq!(r["sashes"], json!(2), "the sash count is untouched by a projection edit");
+        assert_eq!(r["sashes"], json!(3), "the bay's three sashes are stored");
         let o = s.doc().unwrap().arch.openings[0].clone();
-        assert_eq!(o.window_type().map(|w| (w.projection, w.sashes)), Some((Projection::Bay, 2)), "the bay type is stored");
+        assert_eq!(o.window_type().map(|w| (w.projection, w.sashes)), Some((Projection::Bay, 3)), "the bay type is stored");
         // The wall is checked with the new type: an opening wider than its wall is refused.
         let e = s.execute("opening.edit", &json!({"id": "o0", "width": 20.0})).unwrap_err();
         assert!(matches!(e, EngineError::BadParams { .. }), "{e:?}");
