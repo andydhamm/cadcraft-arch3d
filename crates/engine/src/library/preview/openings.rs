@@ -90,6 +90,9 @@ const MARK_BAR_HALF: f64 = 0.02;
 const MARK_LINE_WIDTH: f64 = 0.025;
 /// The depth of every mark across the wall.
 const MARK_DEPTH: f64 = 0.022;
+/// The largest coordinate a mark is drawn at. A preview window is never near it, and beyond it a
+/// value would overflow an `f32` vertex, so such glass draws no mark at all.
+const MARK_MAX_GLASS_COORD: f64 = 1000.0;
 /// How far an arrow's head reaches back and to each side.
 const MARK_HEAD: f64 = 0.06;
 
@@ -112,7 +115,7 @@ fn arrow(from: [f64; 2], tip: [f64; 2]) -> [Mark; 3] {
 /// marks, and for glass too small or not finite.
 pub(crate) fn style_marks(style: &str, glass: [f64; 4]) -> Vec<Mark> {
     let [left, right, bottom, top] = glass;
-    if !glass.iter().all(|v| v.is_finite()) || right - left < MARK_MIN_GLASS || top - bottom < MARK_MIN_GLASS {
+    if !glass.iter().all(|v| v.is_finite() && v.abs() <= MARK_MAX_GLASS_COORD) || right - left < MARK_MIN_GLASS || top - bottom < MARK_MIN_GLASS {
         return Vec::new();
     }
     let (u0, u1, z0, z1) = (left + MARK_INSET, right - MARK_INSET, bottom + MARK_INSET, top - MARK_INSET);
@@ -175,7 +178,7 @@ fn add_style_marks(preview: &mut Preview, style: &str) {
 fn push_stroke(mesh: &mut Mesh, a: [f64; 2], b: [f64; 2], near: f64, far: f64) {
     let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
     let length = dx.hypot(dz);
-    if !length.is_finite() || length <= 0.0 {
+    if !length.is_finite() || length <= 0.0 || !near.is_finite() || !far.is_finite() {
         return;
     }
     let along = [dx / length, 0.0, dz / length];
@@ -358,6 +361,78 @@ mod tests {
     fn library() -> crate::library::Library {
         crate::library::testing::install_io();
         crate::library::Library::with_user_dir(None)
+    }
+
+    /// A hostile record size never crashes the preview and never puts geometry outside the wall.
+    #[test]
+    fn hostile_item_sizes_preview_inside_the_wall() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let sizes = [[1e300f64, 0.2, 1e300], [f64::INFINITY, 0.2, f64::INFINITY], [f64::NAN, 0.2, f64::NAN]];
+        for id in ["window:casement", "door:hinged"] {
+            let mut item = s.library.item(id).unwrap().clone();
+            for size in sizes {
+                item.size = Some(size);
+                let preview = preview(&mut s.library, &item).expect("a preview of a hostile size");
+                assert!(!preview.meshes.is_empty(), "{id} {size:?}: no meshes");
+                for mesh in &preview.meshes {
+                    let bounds = mesh.bounds();
+                    assert!(bounds.min[0] >= -WALL_LENGTH && bounds.max[0] <= WALL_LENGTH, "{id} {size:?}: {} leaves the wall", mesh.material);
+                    assert!(bounds.max[2] <= WALL_HEIGHT, "{id} {size:?}: {} is above the wall", mesh.material);
+                }
+                if id.starts_with("window:") {
+                    assert!(preview.meshes.iter().any(|m| m.material == "window-glass"), "{id} {size:?}: no glass");
+                }
+            }
+        }
+    }
+
+    /// Marks refuse glass that is not finite, not in order, or far larger than any window, so no
+    /// mark can leave the picture or overflow an `f32` vertex; a large but legal glass keeps them.
+    #[test]
+    fn style_marks_refuse_degenerate_glass() {
+        let empty = |style: &str, glass: [f64; 4]| style_marks(style, glass);
+        assert!(empty("casement", [f64::NAN, 1.0, 0.0, 1.0]).is_empty());
+        assert!(empty("casement", [f64::INFINITY, 1.0, 0.0, 1.0]).is_empty());
+        assert!(empty("casement", [-f64::INFINITY, 1.0, 0.0, 1.0]).is_empty());
+        assert!(empty("casement", [1.0, 0.0, 0.0, 1.0]).is_empty(), "right before left");
+        assert!(empty("casement", [0.0, 1.0, 1.0, 0.0]).is_empty(), "top below bottom");
+        assert!(empty("bay", [0.0, 1e6, 0.0, 1e6]).is_empty(), "absurd glass drew a mark");
+        let marks = style_marks("bow", [0.0, 2.0, 0.0, 2.0]);
+        assert_eq!(marks.len(), 4, "a legal large glass still draws its mullions");
+        for mark in &marks {
+            let Mark::Bar { u0, u1, z0, z1 } = *mark else { panic!("a bow mark is not a bar") };
+            for v in [u0, u1, z0, z1] {
+                assert!(v.is_finite() && v.abs() <= MARK_MAX_GLASS_COORD, "{v} is not a usable vertex");
+            }
+        }
+    }
+
+    /// A stroke of zero length or a non-finite depth adds no vertices, and an arrow between two
+    /// coincident points stays finite instead of dividing by zero.
+    #[test]
+    fn degenerate_strokes_and_arrows_add_no_geometry() {
+        let mut coincident = Mesh::new("window-mark", ArchId(0));
+        push_stroke(&mut coincident, [0.5, 0.5], [0.5, 0.5], -0.01, 0.01);
+        assert!(coincident.positions.is_empty(), "a zero-length stroke drew vertices");
+        let mut no_depth = Mesh::new("window-mark", ArchId(0));
+        push_stroke(&mut no_depth, [0.0, 0.0], [1.0, 1.0], f64::NAN, f64::NAN);
+        assert!(no_depth.positions.is_empty(), "a non-finite depth drew vertices");
+        let mut vertical = Mesh::new("window-mark", ArchId(0));
+        push_stroke(&mut vertical, [0.0, 0.0], [0.0, 1.0], -0.01, 0.01);
+        assert!(!vertical.positions.is_empty(), "a vertical stroke drew nothing");
+        let marks = arrow([0.5, 0.5], [0.5, 0.5]);
+        assert_eq!(marks.len(), 3);
+        for mark in &marks {
+            let Mark::Line { a, b } = *mark else { panic!("an arrow mark is not a line") };
+            for v in [a[0], a[1], b[0], b[1]] {
+                assert!(v.is_finite(), "a coincident arrow left {v}");
+            }
+        }
+        let shaft = arrow([0.0, 0.0], [10.0, 0.0]);
+        let Mark::Line { a, b } = shaft[0] else { panic!("the first mark is the shaft") };
+        assert_eq!(a, [0.0, 0.0]);
+        assert_eq!(b, [10.0, 0.0]);
     }
 
     /// Every plant preview has soil, not just shrubs: trees and ground covers too.
