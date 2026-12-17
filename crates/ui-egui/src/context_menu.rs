@@ -997,7 +997,8 @@ mod arch_tests {
         let line = app.session.doc().ok().and_then(|d| d.model.handles().first().copied());
         assert!(line.is_some(), "the segment's line exists");
         for selection in [vec![wall, cabinet], vec![cabinet, wall], vec![cabinet, line.expect("a line")]] {
-            app.session.set_selection(selection);
+            let selection = selection.clone();
+            app.session.set_selection(selection.clone());
             assert!(arch_entries(&app).is_empty(), "not one object: {selection:?}");
             let groups = entries(&app);
             assert!(!groups.iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id.starts_with(ARCH))));
