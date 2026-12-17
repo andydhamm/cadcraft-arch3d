@@ -1509,7 +1509,7 @@ mod tests {
         let total: f64 = two.iter().map(|s| s.2).sum();
         assert!((total - 500.0 * longer).abs() < 1e-9, "{total} vs {}", 500.0 * longer);
         for (p, n, _) in &two {
-            assert!(p.is_finite() && (n - Vec3::new(0.0, 0.0, -1.0)).len() < 1e-12, "{p:?} {n:?}");
+            assert!(p.is_finite() && (*n - Vec3::new(0.0, 0.0, -1.0)).len() < 1e-12, "{p:?} {n:?}");
         }
     }
 
