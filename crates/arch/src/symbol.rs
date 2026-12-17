@@ -239,13 +239,18 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
             };
             let sw = width / sashes as f64;
             if op == WindowOperation::Slider {
-                // Overlapping sashes alternate between two tracks.
-                let track = (half * 0.15).max(1e-4);
+                // Every window's glass line sits on the wall centre line (phase 8 finds a window
+                // by it), so a slider's overlapping sashes are collinear segments split at their
+                // meeting points instead of two offset tracks.
                 let sl = if sashes == 1 { width } else { (sw * 1.2).min(width) };
+                let mut spans: Vec<(f64, f64)> = Vec::with_capacity(sashes);
                 for i in 0..sashes {
                     let start = if sashes == 1 { finished_start } else { finished_start + i as f64 * (width - sl) / (sashes as f64 - 1.0) };
-                    let off = if i % 2 == 0 { -track } else { track };
-                    polys.push(vec![wp(start, off)?, wp(start + sl, off)?]);
+                    spans.push((start, start + sl));
+                }
+                spans.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                for (s, e) in &spans {
+                    polys.push(vec![wp(*s, 0.0)?, wp(*e, 0.0)?]);
                 }
             } else {
                 // One centre glass line per sash; hinged sashes also get a mullion tick between them.
@@ -421,10 +426,29 @@ mod tests {
         let sl = opening_on(&mut m, h, 6.0, 1.0, OpeningKind::Window, "slider");
         let sc = opening_symbol(&m, &m.openings[c]).unwrap();
         let ss = opening_symbol(&m, &m.openings[sl]).unwrap();
-        assert_ne!(sc.polylines.len(), ss.polylines.len());
-        // The casement's glass line stays on the wall centre line; the slider's sit on two tracks.
+        assert_eq!(sc.polylines.len(), 5, "{:?}", sc.polylines);
+        assert_eq!(ss.polylines.len(), 6, "{:?}", ss.polylines);
+        // Both read as glass lines on the wall centre line; the casement adds its mullion tick.
         assert!(sc.polylines.iter().skip(4).all(|p| p.iter().all(|q| q.y.abs() < 1e-9)));
-        assert!(ss.polylines.iter().skip(4).any(|p| p[0].y.abs() > 1e-6));
+        assert!(ss.polylines.iter().skip(4).all(|p| p.iter().all(|q| q.y.abs() < 1e-9)));
+    }
+
+    /// Every window's glass lines lie on the wall centre line, whatever the operation: the phase-8
+    /// detector finds a window by a glass line between the two rough-opening jambs.
+    #[test]
+    fn every_window_glass_line_is_on_the_wall_centre_line() {
+        for (style, width) in [("slider", 1.0), ("casement", 1.0), ("awning", 1.2), ("hopper", 0.8), ("picture", 1.0), ("fixed", 1.5)] {
+            let mut m = ArchModel::default();
+            let h = test_wall(&mut m, Vec2::new(1.0, 2.0), Vec2::new(11.0, 2.0), 0.2);
+            let idx = opening_on(&mut m, h, 3.0, width, OpeningKind::Window, style);
+            let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+            assert_finite(&s);
+            let glass: Vec<&Vec<Vec2>> = s.polylines.iter().skip(4).filter(|p| p.len() == 2).collect();
+            assert!(!glass.is_empty(), "{style}: no glass line in {:?}", s.polylines);
+            for p in glass {
+                assert!(p.iter().all(|q| q.y.abs() < 1e-9), "{style}: glass line off the centre line: {p:?}");
+            }
+        }
     }
 
     #[test]
