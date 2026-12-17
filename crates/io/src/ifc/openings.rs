@@ -4,7 +4,58 @@ use super::Ctx;
 use super::guid::global_id;
 use crate::step::P;
 use cadcraft_arch3d::Mesh;
-use cadcraft_doc::arch::{ArchId, OpeningKind};
+use cadcraft_doc::arch::{ArchId, DoorOperation, DoorType, Hinge, OpeningKind, OpeningType, WindowOperation, WindowType};
+
+/// The IFC4 `IfcDoorTypeOperationEnum` name for a door type and its hinge side.
+fn door_operation(d: DoorType, hinge: Hinge) -> &'static str {
+    let left = hinge == Hinge::Left;
+    let many = d.leaves >= 2;
+    match d.operation {
+        DoorOperation::None => "NOTDEFINED",
+        DoorOperation::DualSwing => match (many, left) {
+            (true, _) => "DOUBLE_DOOR_DOUBLE_SWING",
+            (false, true) => "DOUBLE_SWING_LEFT",
+            (false, false) => "DOUBLE_SWING_RIGHT",
+        },
+        DoorOperation::Swing => match (many, left) {
+            (true, _) => "DOUBLE_DOOR_SINGLE_SWING",
+            (false, true) => "SINGLE_SWING_LEFT",
+            (false, false) => "SINGLE_SWING_RIGHT",
+        },
+        DoorOperation::Shower => {
+            if left {
+                "SINGLE_SWING_LEFT"
+            } else {
+                "SINGLE_SWING_RIGHT"
+            }
+        }
+        DoorOperation::Sliding | DoorOperation::Pocket => match (many, left) {
+            (true, _) => "DOUBLE_DOOR_SLIDING",
+            (false, true) => "SLIDING_TO_LEFT",
+            (false, false) => "SLIDING_TO_RIGHT",
+        },
+        DoorOperation::Bifold => match (d.leaves >= 3, left) {
+            (true, _) => "DOUBLE_DOOR_FOLDING",
+            (false, true) => "FOLDING_TO_LEFT",
+            (false, false) => "FOLDING_TO_RIGHT",
+        },
+        DoorOperation::Overhead => "ROLLINGUP",
+        DoorOperation::Fixed => "USERDEFINED",
+    }
+}
+
+/// The IFC4 `IfcWindowTypePartitioningEnum` name for a window type's sashes.
+fn window_partitioning(w: WindowType) -> &'static str {
+    let hung = matches!(w.operation, WindowOperation::SingleHung | WindowOperation::DoubleHung);
+    match w.sashes {
+        0 => "NOTDEFINED",
+        1 => "SINGLE_PANEL",
+        2 if hung => "DOUBLE_PANEL_HORIZONTAL",
+        2 => "DOUBLE_PANEL_VERTICAL",
+        3 => "TRIPLE_PANEL_VERTICAL",
+        _ => "USERDEFINED",
+    }
+}
 
 /// How far (m) the void box overshoots each face of its wall.
 const OVERSHOOT: f64 = 0.002;
@@ -91,7 +142,12 @@ pub(super) fn emit(ctx: &mut Ctx) {
         } else {
             ("IfcDoor", format!("door/{n}"), format!("door-o{n}"), "DOOR")
         };
-        let tail = vec![P::Null, P::Real(o.height), P::Real(o.width), P::Enum(kind), P::Enum("NOTDEFINED"), P::Null];
+        let operation = match o.opening_type() {
+            OpeningType::Door(d) => door_operation(d, o.hinge),
+            OpeningType::Window(w) => window_partitioning(w),
+            OpeningType::None => "NOTDEFINED",
+        };
+        let tail = vec![P::Null, P::Real(o.height), P::Real(o.width), P::Enum(kind), P::Enum(operation), P::Null];
         let filling = ctx.element(entity, &key, &name, slot, &meshes, tail);
         ctx.rel("IfcRelFillsElement", &format!("rel/fills/{n}"), vec![P::Ref(void), P::Ref(filling)]);
     }
@@ -101,7 +157,9 @@ pub(super) fn emit(ctx: &mut Ctx) {
 mod tests {
     use super::super::{IfcOptions, write_model};
     use cadcraft_arch3d::Scene3d;
-    use cadcraft_doc::arch::{ArchId, ArchModel, Opening, OpeningKind, Wall};
+    use cadcraft_doc::arch::{
+        ArchId, ArchModel, DoorOperation, DoorType, Hinge, LeafKind, Opening, OpeningKind, OpeningType, Wall, WindowOperation, WindowType,
+    };
     use cadcraft_geom::Vec2;
 
     fn model(kinds: &[OpeningKind]) -> ArchModel {
@@ -141,8 +199,8 @@ mod tests {
     fn doors_and_windows_carry_their_size() {
         let text = export(&model(&[OpeningKind::Door, OpeningKind::Window, OpeningKind::GarageDoor]));
         assert!(text.contains("'door-o0'") && text.contains("'window-o1'") && text.contains("'door-o2'"), "{text}");
-        assert!(text.contains(",$,2.1,0.9,.DOOR.,.NOTDEFINED.,$);"), "{text}");
-        assert!(text.contains(",$,1.1,1.2,.WINDOW.,.NOTDEFINED.,$);"), "{text}");
+        assert!(text.contains(",$,2.1,0.9,.DOOR.,.SINGLE_SWING_LEFT.,$);"), "{text}");
+        assert!(text.contains(",$,1.1,1.2,.WINDOW.,.SINGLE_PANEL.,$);"), "{text}");
         assert!(!text.contains(".GATE."));
     }
 
@@ -185,7 +243,74 @@ mod tests {
         let text = export(&model(&[OpeningKind::GarageDoor]));
         assert_eq!(text.matches("=IFCDOOR(").count(), 1, "{text}");
         assert_eq!(text.matches("=IFCWINDOW(").count(), 0, "{text}");
-        assert!(text.contains(",$,2.1,0.9,.DOOR.,.NOTDEFINED.,$);"), "{text}");
+        assert!(text.contains(",$,2.1,0.9,.DOOR.,.ROLLINGUP.,$);"), "{text}");
+    }
+
+    #[test]
+    fn a_garage_door_rolls_up() {
+        let text = export(&model(&[OpeningKind::GarageDoor]));
+        assert!(text.contains(".DOOR.,.ROLLINGUP.,$);"), "{text}");
+        assert!(!text.contains(".NOTDEFINED.,$);"), "{text}");
+    }
+
+    fn door_with(op: DoorOperation, leaves: u8, hinge: Hinge) -> String {
+        let mut m = ArchModel::default();
+        let host = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(8.0, 0.0), thickness: 0.2, height: 2.4, ..Wall::default() });
+        let mut o = Opening { host, offset: 4.0, width: 0.9, height: 2.1, kind: OpeningKind::Door, hinge, ..Opening::default() };
+        o.set_type(OpeningType::Door(DoorType { operation: op, leaves, leaf: LeafKind::Slab, style_no: 1, leaves_set: true }));
+        m.push_opening(o);
+        export(&m)
+    }
+
+    #[test]
+    fn door_operation_types_follow_the_type() {
+        use DoorOperation::*;
+        let cases = [
+            (Swing, 1, Hinge::Left, "SINGLE_SWING_LEFT"),
+            (Swing, 1, Hinge::Right, "SINGLE_SWING_RIGHT"),
+            (Swing, 2, Hinge::Left, "DOUBLE_DOOR_SINGLE_SWING"),
+            (DualSwing, 1, Hinge::Left, "DOUBLE_SWING_LEFT"),
+            (DualSwing, 1, Hinge::Right, "DOUBLE_SWING_RIGHT"),
+            (DualSwing, 2, Hinge::Right, "DOUBLE_DOOR_DOUBLE_SWING"),
+            (Sliding, 1, Hinge::Left, "SLIDING_TO_LEFT"),
+            (Pocket, 1, Hinge::Right, "SLIDING_TO_RIGHT"),
+            (Pocket, 2, Hinge::Left, "DOUBLE_DOOR_SLIDING"),
+            (Bifold, 2, Hinge::Left, "FOLDING_TO_LEFT"),
+            (Bifold, 2, Hinge::Right, "FOLDING_TO_RIGHT"),
+            (Bifold, 3, Hinge::Left, "DOUBLE_DOOR_FOLDING"),
+            (Overhead, 1, Hinge::Left, "ROLLINGUP"),
+            (Shower, 1, Hinge::Left, "SINGLE_SWING_LEFT"),
+            (Shower, 1, Hinge::Right, "SINGLE_SWING_RIGHT"),
+            (Fixed, 1, Hinge::Left, "USERDEFINED"),
+        ];
+        for (op, leaves, hinge, want) in cases {
+            let text = door_with(op, leaves, hinge);
+            assert!(text.contains(&format!(".DOOR.,.{want}.,$);")), "{op:?} {leaves} {hinge:?}: {text}");
+        }
+        let text = door_with(DoorOperation::None, 0, Hinge::Left);
+        assert!(text.contains(".DOOR.,.NOTDEFINED.,$);"), "{text}");
+    }
+
+    #[test]
+    fn window_partitioning_follows_the_sashes() {
+        use WindowOperation::*;
+        let cases = [
+            (Fixed, 1, "SINGLE_PANEL"),
+            (SingleHung, 2, "DOUBLE_PANEL_HORIZONTAL"),
+            (DoubleHung, 2, "DOUBLE_PANEL_HORIZONTAL"),
+            (Slider, 2, "DOUBLE_PANEL_VERTICAL"),
+            (Slider, 3, "TRIPLE_PANEL_VERTICAL"),
+            (Fixed, 5, "USERDEFINED"),
+        ];
+        for (op, sashes, want) in cases {
+            let mut m = ArchModel::default();
+            let host = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(8.0, 0.0), thickness: 0.2, height: 2.4, ..Wall::default() });
+            let mut o = Opening { host, offset: 4.0, width: 1.2, height: 1.1, sill: 0.9, kind: OpeningKind::Window, ..Opening::default() };
+            o.set_type(OpeningType::Window(WindowType { operation: op, sashes, ..WindowType::default() }));
+            m.push_opening(o);
+            let text = export(&m);
+            assert!(text.contains(&format!(".WINDOW.,.{want}.,$);")), "{op:?} {sashes}: {text}");
+        }
     }
 
     #[test]
@@ -205,7 +330,7 @@ mod tests {
         m.push_opening(Opening { host, offset: 4.0, width: 1.0, height: 1.0, sill: -0.5, kind: OpeningKind::Window, ..Opening::default() });
         let text = export(&m);
         assert_eq!(text.matches("=IFCOPENINGELEMENT(").count(), 1, "{text}");
-        assert!(text.contains(",$,1.,1.,.WINDOW.,.NOTDEFINED.,$);"), "{text}");
+        assert!(text.contains(",$,1.,1.,.WINDOW.,.SINGLE_PANEL.,$);"), "{text}");
     }
 
     #[test]
