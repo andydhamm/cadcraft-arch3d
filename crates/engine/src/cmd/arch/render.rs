@@ -1462,4 +1462,29 @@ mod tests {
         assert!(build_request(&d, &json!({"albedo": null})).is_err());
         assert!(build_request(&d, &json!({"albedo": true})).is_err());
     }
+
+    /// A technique picks the style and the Finalize mode the request leaves unnamed; an explicit
+    /// `style` or `final` always wins, and `photoreal` is a path technique.
+    #[test]
+    fn technique_yields_to_explicit_style_and_final() {
+        let d = Drawing::new_metric();
+        let r = build_request(&d, &json!({"technique": "photoreal"})).unwrap();
+        assert!(r.final_render, "photoreal path-traces without `final`");
+        assert_eq!(r.final_mode, FinalMode::Path);
+        assert_eq!(r.style, "shaded");
+
+        // An explicit style survives the technique.
+        let r = build_request(&d, &json!({"technique": "path", "style": "clay"})).unwrap();
+        assert!(r.final_render && r.final_mode == FinalMode::Path);
+        assert_eq!(r.style, "clay");
+
+        // An explicit `final` survives it too.
+        let r = build_request(&d, &json!({"technique": "path", "final": "raster"})).unwrap();
+        assert!(r.final_render && r.final_mode == FinalMode::Raster);
+        let r = build_request(&d, &json!({"technique": "technical", "final": true})).unwrap();
+        assert!(r.final_render && r.final_mode == FinalMode::Path && r.style == "technical");
+
+        // A technique the look does not know is refused, never defaulted.
+        assert!(build_request(&d, &json!({"technique": "glossy"})).is_err());
+    }
 }

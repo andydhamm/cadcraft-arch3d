@@ -572,16 +572,17 @@ impl Default for CameraM {
     }
 }
 
-/// The first `Camera <n>` no saved camera has.
+/// The first `Camera <n>` no saved camera has. The search is bounded so it cannot loop for ever.
 fn free_name(arch: &ArchModel) -> String {
     let mut n = 1_usize;
-    loop {
+    while n < usize::MAX {
         let name = format!("Camera {n}");
         if arch.camera_by_name(&name).is_none() {
             return name;
         }
-        n = n.saturating_add(1);
+        n += 1;
     }
+    format!("Camera {}", usize::MAX)
 }
 
 /// A refusal as a re-prompt message (no `invalid parameters for` lead).
@@ -1615,5 +1616,99 @@ mod tests {
         let r = s.execute("camera", &json!({ "save": "a", "azimuth": 0.0, "elevation": -89.0 })).unwrap();
         let cam = &r["cameras"][0];
         assert_eq!(cam["elevation"], json!(-89.0));
+    }
+
+    /// A saved camera stores its look complete: `camera.reset` brings that look back (technique,
+    /// exposure, cutaway and all), not the drawing's current one.
+    #[test]
+    fn camera_reset_restores_the_saved_look_too() {
+        let mut s = Session::new();
+        let doc = s.doc_mut().unwrap();
+        doc.arch.look.tone_map = cadcraft_doc::arch::ToneMap::Hable;
+        doc.arch.look.cutaway = true;
+        doc.touch_arch();
+        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0, "distance": 10.0 })).unwrap();
+
+        // The global look changes, and so does the live pose.
+        let doc = s.doc_mut().unwrap();
+        doc.arch.look.tone_map = cadcraft_doc::arch::ToneMap::Aces;
+        doc.arch.look.cutaway = false;
+        doc.touch_arch();
+        s.execute("camera.orbit", &json!({ "name": "a", "azimuth": 30.0 })).unwrap();
+        let live = s.doc().unwrap().arch.camera_by_name("a").unwrap();
+        assert_eq!(live.look.as_ref().map(|l| l.tone_map), Some(cadcraft_doc::arch::ToneMap::Hable));
+
+        s.execute("camera.reset", &json!({ "name": "a" })).unwrap();
+        let cam = s.doc().unwrap().arch.camera_by_name("a").unwrap();
+        assert_eq!(cam.azimuth_deg, Some(0.0), "the pose is the saved one");
+        let look = cam.look.as_ref().expect("a saved camera carries a look");
+        assert_eq!(look.tone_map, cadcraft_doc::arch::ToneMap::Hable, "the look is the saved one");
+        assert!(look.cutaway, "the saved look's cutaway comes back with it");
+    }
+
+    /// `camera.orbit` refuses hostile deltas — a non-number, a factor that takes the distance out of
+    /// (0, MAX_DISTANCE], an unknown name, a name that is not a name — and leaves the camera alone.
+    #[test]
+    fn camera_orbit_refuses_hostile_deltas() {
+        let mut s = Session::new();
+        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0, "distance": 10.0 })).unwrap();
+        let before = s.doc().unwrap().arch.camera_by_name("a").cloned();
+        for p in [
+            json!({ "name": "a", "azimuth": "east" }),
+            json!({ "name": "a", "azimuth": true }),
+            json!({ "name": "a", "elevation": [] }),
+            json!({ "name": "a", "distance": 0.0 }),
+            json!({ "name": "a", "distance": -2.0 }),
+            json!({ "name": "a", "distance": 1e308 }),
+            json!({ "name": "nope", "azimuth": 10.0 }),
+            json!({ "name": 5, "azimuth": 10.0 }),
+        ] {
+            assert!(s.execute("camera.orbit", &p).is_err(), "accepted {p}");
+        }
+        let after = s.doc().unwrap().arch.camera_by_name("a").cloned();
+        assert_eq!(after, before, "a refused orbit changes nothing");
+    }
+
+    /// `camera.orbit` on a full camera scales the eye-to-target distance about the target and keeps
+    /// the direction and the target.
+    #[test]
+    fn camera_orbit_scales_a_full_camera_about_its_target() {
+        let mut s = Session::new();
+        s.execute("camera", &json!({ "save": "a", "kind": "full", "eye": [3.0, -8.0, 1.6], "target": [3.0, 0.0, 1.05] })).unwrap();
+        let r = s.execute("camera.orbit", &json!({ "name": "a", "distance": 2.0 })).unwrap_or(Value::Null);
+        let cam = &r["cameras"][0];
+        assert_eq!(cam["target"], json!([3.0, 0.0, 1.05]), "the target does not move");
+        let eye = cam["eye"].as_array().cloned().unwrap_or_default();
+        assert_eq!(eye.len(), 3, "{cam}");
+        let (ex, ey, ez) = (eye[0].as_f64().unwrap_or(0.0), eye[1].as_f64().unwrap_or(0.0), eye[2].as_f64().unwrap_or(0.0));
+        let dist = ((ex - 3.0).powi(2) + ey.powi(2) + (ez - 1.05).powi(2)).sqrt();
+        let want = 2.0 * (8.0f64.powi(2) + 0.55f64.powi(2)).sqrt();
+        assert!((dist - want).abs() < 1e-9, "the distance doubled: {dist} against {want}");
+        assert!((ex - 3.0).abs() < 1e-9 && ey < 0.0, "the eye stayed due south of the target: {cam}");
+    }
+
+    /// A refused `camera.update` changes nothing: the live camera is byte for byte what it was and
+    /// the architectural revision does not move.
+    #[test]
+    fn camera_update_refuses_a_bad_pose_and_changes_nothing() {
+        let mut s = Session::new();
+        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0, "distance": 10.0 })).unwrap();
+        let before = s.doc().unwrap().arch.camera_by_name("a").cloned();
+        let rev = s.doc().unwrap().arch_revision;
+        for p in [
+            json!({ "name": "a", "elevation": 90.0 }),
+            json!({ "name": "a", "distance": 0.0 }),
+            json!({ "name": "a", "eye": [] }),
+            json!({ "name": "a", "eye": [1.0, 2.0, 3.0] }),
+            json!({ "name": "a", "eye": "north" }),
+            json!({ "name": "a", "fov": 0.0 }),
+            json!({ "name": "a", "level": 0 }),
+            json!({ "name": "a", "lowerLevels": true }),
+        ] {
+            assert!(s.execute("camera.update", &p).is_err(), "accepted {p}");
+        }
+        let after = s.doc().unwrap().arch.camera_by_name("a").cloned();
+        assert_eq!(after, before, "a refused update changes nothing");
+        assert_eq!(s.doc().unwrap().arch_revision, rev, "a refused update does not touch the drawing");
     }
 }

@@ -639,7 +639,7 @@ mod tests {
     fn shower_arcs_are_exact_quarter_circles_of_the_width() {
         let mut m = ArchModel::default();
         let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.01);
-        let idx = opening_on(&mut m, h, f64::NAN, 0.7, OpeningKind::Door, "Shower");
+        let idx = opening_on(&mut m, h, f64::NAN, 0.7, OpeningKind::Door, "shower");
         let s = opening_symbol(&m, &m.openings[idx]).unwrap();
         assert_eq!(s.polylines.len(), 3, "{:?}", s.polylines);
         let leaf = &s.polylines[0];

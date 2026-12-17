@@ -327,13 +327,13 @@ fn group_anchor(obj: &StoredObjects) -> [f64; 2] {
     }
     for each in &obj.cabinets {
         let x = match each.get("position") {
-            Some(Value::Array(pos)) => pos.get(0).and_then(Value::as_f64).unwrap_or_default(),
-            Some(Value::Object(map)) => map.get("x").and_then(Value::as_f64).unwrap_or_default(),
+            Some(Value::Array(pos)) => pos.get(0).and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
+            Some(Value::Object(map)) => map.get("x").and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
             _ => f64::NAN,
         };
         let y = match each.get("position") {
-            Some(Value::Array(pos)) => pos.get(1).and_then(Value::as_f64).unwrap_or_default(),
-            Some(Value::Object(map)) => map.get("y").and_then(Value::as_f64).unwrap_or_default(),
+            Some(Value::Array(pos)) => pos.get(1).and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
+            Some(Value::Object(map)) => map.get("y").and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
             _ => f64::NAN,
         };
         if x.is_finite() && y.is_finite() {
@@ -346,13 +346,13 @@ fn group_anchor(obj: &StoredObjects) -> [f64; 2] {
     }
     for each in &obj.fixtures {
         let x = match each.get("position") {
-            Some(Value::Array(pos)) => pos.get(0).and_then(Value::as_f64).unwrap_or_default(),
-            Some(Value::Object(map)) => map.get("x").and_then(Value::as_f64).unwrap_or_default(),
+            Some(Value::Array(pos)) => pos.get(0).and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
+            Some(Value::Object(map)) => map.get("x").and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
             _ => f64::NAN,
         };
         let y = match each.get("position") {
-            Some(Value::Array(pos)) => pos.get(1).and_then(Value::as_f64).unwrap_or_default(),
-            Some(Value::Object(map)) => map.get("y").and_then(Value::as_f64).unwrap_or_default(),
+            Some(Value::Array(pos)) => pos.get(1).and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
+            Some(Value::Object(map)) => map.get("y").and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
             _ => f64::NAN,
         };
         if x.is_finite() && y.is_finite() {
@@ -1116,5 +1116,45 @@ mod tests {
         // (0,2) rotated 180 = (0,-2)
         assert!((fix.position.x - 0.0).abs() < 1e-9, "fixture x: {}", fix.position.x);
         assert!((fix.position.y - (-2.0)).abs() < 1e-9, "fixture y: {}", fix.position.y);
+    }
+
+    #[test]
+    fn group_anchor_with_only_cabinets_and_fixtures() {
+        let mut obj = StoredObjects::default();
+        let c = Cabinet { id: ArchId(0), position: Vec2::new(2.0, 0.0), ..Default::default() };
+        obj.cabinets.push(serde_json::to_value(&c).unwrap());
+        let f = Fixture { id: ArchId(0), position: Vec2::new(0.0, 4.0), ..Default::default() };
+        obj.fixtures.push(serde_json::to_value(&f).unwrap());
+        let anchor = group_anchor(&obj);
+        assert!((anchor[0] - 1.0).abs() < 1e-9, "x: {}", anchor[0]);
+        assert!((anchor[1] - 2.0).abs() < 1e-9, "y: {}", anchor[1]);
+    }
+
+    #[test]
+    fn normalize_group_objects_for_cabinets_and_fixtures() {
+        let mut obj = StoredObjects::default();
+        let c = Cabinet { id: ArchId(0), position: Vec2::new(3.0, 1.0), ..Default::default() };
+        obj.cabinets.push(serde_json::to_value(&c).unwrap());
+        let f = Fixture { id: ArchId(0), position: Vec2::new(1.0, 5.0), ..Default::default() };
+        obj.fixtures.push(serde_json::to_value(&f).unwrap());
+        normalize_group_objects(&mut obj, [2.0, 2.0]);
+        let cab_pos = obj.cabinets[0]["position"].as_object().unwrap();
+        assert!((cab_pos["x"].as_f64().unwrap() - 1.0).abs() < 1e-9);
+        assert!((cab_pos["y"].as_f64().unwrap() - (-1.0)).abs() < 1e-9);
+        let fix_pos = obj.fixtures[0]["position"].as_object().unwrap();
+        assert!((fix_pos["x"].as_f64().unwrap() - (-1.0)).abs() < 1e-9);
+        assert!((fix_pos["y"].as_f64().unwrap() - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn group_anchor_ignores_nan_positions() {
+        let mut obj = StoredObjects::default();
+        let c = Cabinet { id: ArchId(0), position: Vec2::new(f64::NAN, 0.0), ..Default::default() };
+        obj.cabinets.push(serde_json::to_value(&c).unwrap());
+        let f = Fixture { id: ArchId(0), position: Vec2::new(4.0, 0.0), ..Default::default() };
+        obj.fixtures.push(serde_json::to_value(&f).unwrap());
+        let anchor = group_anchor(&obj);
+        assert!((anchor[0] - 4.0).abs() < 1e-9, "x: {}", anchor[0]);
+        assert!((anchor[1] - 0.0).abs() < 1e-9, "y: {}", anchor[1]);
     }
 }
