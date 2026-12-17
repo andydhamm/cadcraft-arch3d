@@ -161,6 +161,7 @@ mod offset_move;
 mod offset_preselection;
 mod ole_frame_transform;
 mod oops_command;
+mod opening_types;
 mod options_profile;
 mod osnap_opened_drawings;
 mod overkill;
