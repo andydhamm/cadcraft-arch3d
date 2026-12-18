@@ -286,4 +286,70 @@ mod tests {
         assert_eq!(ChipKind::parse("unknown"), None);
         assert_eq!(ChipKind::parse("Category"), None);
     }
+
+    #[test]
+    fn search_by_mark_case_insensitive() {
+        let mut item = make_item("door:hinged", "Hinged door", "Doors and windows", "Doors", "door", &["door"]);
+        item.mark = Some("D011101".to_string());
+        let items = vec![item];
+
+        // Uppercase query matches
+        let q = Query { text: "D011101".into(), chips: vec![] };
+        assert_eq!(search(&items, &q).len(), 1);
+
+        // Lowercase query matches
+        let q = Query { text: "d011101".into(), chips: vec![] };
+        assert_eq!(search(&items, &q).len(), 1);
+    }
+
+    #[test]
+    fn search_by_mark_partial_match() {
+        let mut item = make_item("door:hinged", "Hinged door", "Doors and windows", "Doors", "door", &["door"]);
+        item.mark = Some("D011101".to_string());
+        let items = vec![item];
+
+        // Partial mark matches
+        let q = Query { text: "D01".into(), chips: vec![] };
+        assert_eq!(search(&items, &q).len(), 1);
+
+        let q = Query { text: "101".into(), chips: vec![] };
+        assert_eq!(search(&items, &q).len(), 1);
+
+        // Non-matching partial
+        let q = Query { text: "D02".into(), chips: vec![] };
+        assert_eq!(search(&items, &q).len(), 0);
+    }
+
+    #[test]
+    fn search_by_mark_edge_cases() {
+        let mut item = make_item("door:hinged", "Hinged door", "Doors and windows", "Doors", "door", &["door"]);
+        item.mark = Some("D011101".to_string());
+        let items = vec![item];
+
+        // Empty query matches
+        let q = Query { text: "".into(), chips: vec![] };
+        assert_eq!(search(&items, &q).len(), 1);
+
+        // Query with only whitespace matches
+        let q = Query { text: "   ".into(), chips: vec![] };
+        assert_eq!(search(&items, &q).len(), 1);
+
+        // Mark with special characters
+        let mut item2 = make_item("door:sliding", "Sliding door", "Doors and windows", "Doors", "door", &["door"]);
+        item2.mark = Some("D-2/A".to_string());
+        let items2 = vec![item2];
+        let q = Query { text: "D-2/A".into(), chips: vec![] };
+        assert_eq!(search(&items2, &q).len(), 1);
+
+        // Mark that is a substring of the name
+        let mut item3 = make_item("door:hinged", "Hinged door", "Doors and windows", "Doors", "door", &["door"]);
+        item3.mark = Some("hinged".to_string());
+        let items3 = vec![item3];
+        let q = Query { text: "hinged".into(), chips: vec![] };
+        assert_eq!(search(&items3, &q).len(), 1);
+
+        // Multiple words in query, one matches mark, one matches name
+        let q = Query { text: "D011101 door".into(), chips: vec![] };
+        assert_eq!(search(&items, &q).len(), 1);
+    }
 }
