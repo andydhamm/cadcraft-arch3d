@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-18 03:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-18 03:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 31 of 31: Doors, windows and cabinets know what they are — 32 of 37 segments merged · 6 of 15 acceptance checks**
+**Phase 31 of 31: Doors, windows and cabinets know what they are — 33 of 37 segments merged · 7 of 15 acceptance checks**
 
-19,212 workspace tests passing at the last merge · 2124 segments merged in all · 0 of 19 seats working
+19,214 workspace tests passing at the last merge · 2125 segments merged in all · 0 of 19 seats working
 
 ## Phases
 
@@ -41,22 +41,23 @@ Updated 2026-12-18 03:30 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 6 / 15 | 21.5 h so far · expected done Dec 18 07:11–Dec 19 05:05 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 7 / 15 | 21.8 h so far · expected done Dec 18 06:42–Dec 19 04:10 UTC |
 
 ## Phase 31 segments
 
-32 merged, 3 replaced, 2 merging, 2 queued, 1 gate
+33 merged, 3 replaced, 2 merging, 2 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p31-projecting-3d` | Bay, box and bow windows stand out with seat, head board, sill and roof | merging | qwen4-ws1 |
-| `p31-fix-marks-shared` | Plan mark tags and the schedule use the shared marks | gate | tturbo-mac |
-| `p31-fix-word-matching` | No behaviour from style words: previews, catalog sizes, shower, UI | merging | qwen4-ws2 |
+| `p31-fix-marks-shared` | Plan mark tags and the schedule use the shared marks | merging | tturbo-mac |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 18 03:40 | `harden-p31-library-types` | refused | 0 pass | tturbo-mac |
+| Dec 18 03:40 | `p31-fix-word-matching` | merged | 19,214 pass | qwen4-ws2 |
 | Dec 18 03:11 | `p31-fix-marks-shared` | refused | 19,215 pass | qwen4-ws1 |
 | Dec 18 02:50 | `harden-p31-cmd-type-params-impl` | merged | 19,212 pass | qwen4-ws5 |
 | Dec 18 02:06 | `p31-fix-inspect-types` | merged | 19,188 pass | qwen4-ws2 |
@@ -67,8 +68,6 @@ Updated 2026-12-18 03:30 UTC. This page and the card in the README are regenerat
 | Dec 17 23:45 | `p31-icons-from-geometry` | merged | 19,165 pass | qwen4-ws2 |
 | Dec 17 23:45 | `p31-library-types` | merged | 19,165 pass | qwen4-ws1 |
 | Dec 17 23:23 | `p31-projecting-3d` | refused | 19,139 pass | qwen4-ws1 |
-| Dec 17 21:58 | `p31-ui-types` | merged | 19,131 pass | qwen4-ws2 |
-| Dec 17 21:58 | `p31-window-sashes` | merged | 19,131 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -83,13 +82,13 @@ Updated 2026-12-18 03:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2089 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2090 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
 | qwen4-ws1 | qwen4 | gate | 398 |
-| qwen4-ws2 | qwen4 | gate | 56 |
+| qwen4-ws2 | qwen4 | gate | 57 |
 | qwen4-ws5 | qwen4 | idle | 138 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1683 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1684 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 1120 |
