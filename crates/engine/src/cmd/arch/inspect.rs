@@ -6670,4 +6670,120 @@ mod tests {
         assert_eq!(bay["mark"], "W71301");
         assert!(bay["projectionDepth"].as_f64().is_some_and(|d| d > 0.0), "a projecting window has a depth: {bay:?}");
     }
+
+    /// A garage door reports the door type fields (operation, leaves, leaf, styleNumber) and its
+    /// mark, just like a hinged door, because `opening_type()` resolves it to a Door type. The
+    /// `exterior` flag and the mark's location digit follow the host wall.
+    #[test]
+    fn inspect_garage_door_reports_door_type_fields() {
+        let mut s = session_with(|m| {
+            let wid = m.push_wall(Wall {
+                start: Vec2::new(0.0, 0.0),
+                end: Vec2::new(10.0, 0.0),
+                thickness: 0.2,
+                height: 2.7,
+                exterior: true,
+                ..Wall::default()
+            });
+            m.push_opening(Opening {
+                host: wid,
+                offset: 3.0,
+                width: 2.4,
+                height: 2.1,
+                style: "garage".into(),
+                kind: OpeningKind::GarageDoor,
+                ..Opening::default()
+            });
+        });
+        let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        let o = &v["openings"][0];
+        assert_eq!(o["kind"], "door", "garage doors report as door in plan");
+        assert_eq!(o["style"], "garage");
+        // The type fields come from opening_type() which resolves GarageDoor to Door
+        assert!(o["operation"].is_string(), "operation must be present: {o:?}");
+        assert!(o["leaves"].is_number(), "leaves must be a number: {o:?}");
+        assert!(o["leaf"].is_string(), "leaf must be present: {o:?}");
+        assert!(o["styleNumber"].is_number(), "styleNumber must be a number: {o:?}");
+        assert!(o["mark"].is_string(), "mark must be present: {o:?}");
+        assert_eq!(o["exterior"], true, "exterior flag comes from the host wall");
+
+        // Verify the mark is a valid door mark (starts with D)
+        let mark = o["mark"].as_str().expect("mark must be a string");
+        assert!(mark.starts_with('D'), "garage door mark should start with D: {mark}");
+    }
+
+    /// A cased opening reports the door type fields if its style resolves to a Door type, or nothing
+    /// if it resolves to None. The `exterior` flag is always reported.
+    #[test]
+    fn inspect_cased_opening_reports_type_fields_if_resolved() {
+        let mut s = session_with(|m| {
+            let wid = m.push_wall(Wall {
+                start: Vec2::new(0.0, 0.0),
+                end: Vec2::new(10.0, 0.0),
+                thickness: 0.2,
+                height: 2.7,
+                exterior: false,
+                ..Wall::default()
+            });
+            m.push_opening(Opening {
+                host: wid,
+                offset: 3.0,
+                width: 1.0,
+                height: 2.1,
+                style: "cased".into(),
+                kind: OpeningKind::CasedOpening,
+                ..Opening::default()
+            });
+        });
+        let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        let o = &v["openings"][0];
+        assert_eq!(o["kind"], "cased");
+        assert_eq!(o["exterior"], false, "exterior flag comes from the host wall");
+
+        // If opening_type() returns Door for "cased" style, these fields should exist.
+        // If it returns None, they should be absent.
+        // The spec says Door/GarageDoor/CasedOpening map to OpeningType::Door(d).
+        // So we expect these fields to be present.
+        assert!(o["operation"].is_string(), "cased opening should report operation if resolved to Door: {o:?}");
+        assert!(o["leaves"].is_number(), "cased opening should report leaves if resolved to Door: {o:?}");
+        assert!(o["leaf"].is_string(), "cased opening should report leaf if resolved to Door: {o:?}");
+        assert!(o["styleNumber"].is_number(), "cased opening should report styleNumber if resolved to Door: {o:?}");
+        assert!(o["mark"].is_string(), "cased opening should report mark if resolved to Door: {o:?}");
+    }
+
+    /// The `styleNumber` field is a JSON number, not a string, for both doors and windows.
+    #[test]
+    fn inspect_style_number_is_a_number() {
+        let mut s = session_with(|m| {
+            let wid = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, ..Wall::default() });
+            m.push_opening(Opening {
+                host: wid,
+                offset: 2.0,
+                width: 0.9,
+                height: 2.1,
+                style: "hinged".into(),
+                kind: OpeningKind::Door,
+                ..Opening::default()
+            });
+            m.push_opening(Opening {
+                host: wid,
+                offset: 6.0,
+                width: 1.2,
+                height: 1.2,
+                style: "double-hung".into(),
+                kind: OpeningKind::Window,
+                ..Opening::default()
+            });
+        });
+        let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        let rows = v["openings"].as_array().expect("openings array");
+
+        let door = &rows[0];
+        assert!(door["styleNumber"].is_number(), "door styleNumber must be a number: {door:?}");
+        assert!(!door["styleNumber"].is_string(), "door styleNumber must not be a string");
+
+        let window = &rows[1];
+        assert!(window["styleNumber"].is_number(), "window styleNumber must be a number: {window:?}");
+        assert!(!window["styleNumber"].is_string(), "window styleNumber must not be a string");
+    }
 }
