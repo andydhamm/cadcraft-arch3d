@@ -1992,6 +1992,16 @@ mod tests {
     }
 
     #[test]
+    fn builtin_door_marks_match_styles() {
+        let items = builtin_items();
+        let doors: Vec<&ItemRecord> = items.iter().filter(|r| r.id.starts_with("door:")).collect();
+        for r in doors {
+            let style = r.id.strip_prefix("door:").unwrap_or_default();
+            assert_eq!(r.mark.as_deref(), Some(style), "{} mark does not match style", r.id);
+        }
+    }
+
+    #[test]
     fn item_type_returns_none_for_unknown_style() {
         assert_eq!(item_type(&DOOR_ITEM_TYPES, "unknown"), None);
         assert_eq!(item_type(&WINDOW_ITEM_TYPES, "unknown"), None);

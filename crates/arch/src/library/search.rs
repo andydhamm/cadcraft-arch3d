@@ -288,6 +288,39 @@ mod tests {
     }
 
     #[test]
+    fn search_by_mark_case_insensitive() {
+        let mut item = make_item("door:hinged", "Hinged door", "Doors and windows", "Doors", "door", &["door"]);
+        item.mark = Some("D011101".to_string());
+        let items = vec![item];
+
+        // Uppercase query matches
+        let q = Query { text: "D011101".into(), chips: vec![] };
+        assert_eq!(search(&items, &q).len(), 1);
+
+        // Lowercase query matches
+        let q = Query { text: "d011101".into(), chips: vec![] };
+        assert_eq!(search(&items, &q).len(), 1);
+    }
+
+    #[test]
+    fn search_by_mark_partial_match() {
+        let mut item = make_item("door:hinged", "Hinged door", "Doors and windows", "Doors", "door", &["door"]);
+        item.mark = Some("D011101".to_string());
+        let items = vec![item];
+
+        // Partial mark matches
+        let q = Query { text: "D01".into(), chips: vec![] };
+        assert_eq!(search(&items, &q).len(), 1);
+
+        let q = Query { text: "101".into(), chips: vec![] };
+        assert_eq!(search(&items, &q).len(), 1);
+
+        // Non-matching partial
+        let q = Query { text: "D02".into(), chips: vec![] };
+        assert_eq!(search(&items, &q).len(), 0);
+    }
+
+    #[test]
     fn search_by_mark_edge_cases() {
         let mut item = make_item("door:hinged", "Hinged door", "Doors and windows", "Doors", "door", &["door"]);
         item.mark = Some("D011101".to_string());

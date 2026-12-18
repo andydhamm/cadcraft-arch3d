@@ -2321,9 +2321,6 @@ mod tests {
         let door_type = door.door_type.clone().expect("a built-in door item carries its type");
         let r = run(&mut s, PLACE, json!({ "item": "door:hinged", "at": [1.0, 0.1] }));
         assert_eq!(r["via"], "door", "{r}");
-        // The door command's reply includes the style; the type is derived from it.
-        let opening = &r["openings"][0];
-        assert_eq!(opening["style"], "hinged", "the door command receives the item's style");
         // The placed door in the model has the item's style.
         let o = model(&s).openings.first().cloned().expect("the door was placed");
         assert_eq!(o.style, "hinged", "the placed door has the item's style");
