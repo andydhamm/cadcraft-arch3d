@@ -510,11 +510,13 @@ mod tests {
         let mesh = &parts[0].1;
         let recessed: Vec<&[f32; 3]> = mesh.positions.iter().filter(|p| ((p[1] - 2.0).abs() - 0.012).abs() < 1e-4).collect();
         assert!(!recessed.is_empty(), "both panel fields must be built");
-        let (u0, u1) = (f.origin.x + STILE, f.origin.x + f.width - STILE);
-        let (v0, v1) = (BOTTOM_RAIL, f.height - STILE);
+        // The mesh positions are f32, so the frame bounds are brought to f32 for the comparison.
+        let (u0, u1) = ((f.origin.x + STILE) as f32, (f.origin.x + f.width - STILE) as f32);
+        let (v0, v1) = (BOTTOM_RAIL as f32, (f.height - STILE) as f32);
+        let slack = 1e-3f32;
         for p in recessed {
-            assert!(p[0] >= u0 - 1e-3 && p[0] <= u1 + 1e-3, "field past a stile: {}", p[0]);
-            assert!(p[2] >= v0 - 1e-3 && p[2] <= v1 + 1e-3, "field past a rail: {}", p[2]);
+            assert!(p[0] >= u0 - slack && p[0] <= u1 + slack, "field past a stile: {}", p[0]);
+            assert!(p[2] >= v0 - slack && p[2] <= v1 + slack, "field past a rail: {}", p[2]);
         }
         let b = mesh.bounds();
         assert!((b.max[0] - b.min[0] - f.width).abs() < 1e-4, "outline width {}", b.max[0] - b.min[0]);
