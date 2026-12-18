@@ -3,7 +3,7 @@
 //! Takes an opening and its glass rectangle and produces the sash frame members,
 //! glass panes and grille bars as a list of boxes to build.
 
-use cadcraft_doc::arch::{Opening, OpeningType, WindowOperation};
+use cadcraft_doc::arch::{Opening, OpeningType, WindowOperation, WindowType};
 
 use crate::openings::{GlassRect, grille_bars};
 
@@ -1775,7 +1775,7 @@ mod tests {
             assert!(p.width > 0.0 && p.height > 0.0, "every panel keeps glass of a real area: {p:?}");
             assert!(p.centre_u.is_finite() && p.centre_z.is_finite(), "every panel is finite: {p:?}");
         }
-        assert_eq!(panes[0].centre_u < panes[1].centre_u, "the panels run along the wall");
+        assert!(panes[0].centre_u < panes[1].centre_u, "the panels run along the wall");
         assert!(panes[1].centre_u < panes[2].centre_u, "the panels are in order");
     }
 
