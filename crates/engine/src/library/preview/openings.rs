@@ -876,7 +876,7 @@ mod tests {
             for mark in style_marks(style, glass) {
                 let values: [f64; 4] = match mark {
                     Mark::Bar { u0, u1, z0, z1 } => [u0, u1, z0, z1],
-                    Mark::Line { a, b } => [a[0], a[1], b[0], b[1]],
+                    Mark::Line { a, b } => [a[0], b[0], a[1], b[1]],
                 };
                 assert!(values.iter().all(|v| v.is_finite()), "{style}: non-finite mark on {glass:?}");
                 assert!(values[0] >= glass[0] && values[1] <= glass[1], "{style}: mark leaves glass horizontally on {glass:?}");
@@ -896,7 +896,7 @@ mod tests {
                 for mark in style_marks(style, glass) {
                     let values: [f64; 4] = match mark {
                         Mark::Bar { u0, u1, z0, z1 } => [u0, u1, z0, z1],
-                        Mark::Line { a, b } => [a[0], a[1], b[0], b[1]],
+                        Mark::Line { a, b } => [a[0], b[0], a[1], b[1]],
                     };
                     for v in values {
                         assert!(v.is_finite() && v.abs() <= MARK_MAX_GLASS_COORD, "{name} {style}: {v} is not a usable vertex");
