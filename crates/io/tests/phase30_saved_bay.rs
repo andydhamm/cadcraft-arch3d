@@ -103,7 +103,7 @@ fn beyond_face(pane: &cadcraft_arch3d::opening_parts::Pane, wall: &cadcraft_doc:
 fn saved_phase30_bay_centre_pane_is_its_depth_out() {
     let (wall, opening) = saved_bay();
     println!(
-        "saved bay o{} on w{}: {} -> {} thickness {}, width {} offset {}",
+        "saved bay o{} on w{}: {} {} -> {} {} thickness {}, width {} offset {}",
         opening.id.0, wall.id.0, wall.start.x, wall.start.y, wall.end.x, wall.end.y, wall.thickness, opening.width, opening.offset
     );
 
