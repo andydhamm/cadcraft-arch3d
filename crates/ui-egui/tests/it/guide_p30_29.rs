@@ -428,7 +428,7 @@ fn guide_p30_29_setup_builds_only_the_square_house() -> Result<(), String> {
         breaks.push("the wall is not marked exterior".to_string());
     }
     if params.get("thickness").and_then(Value::as_f64) != Some(0.2) {
-        breaks.push(format!("the wall's thickness is {}, not 0.2", params.get("thickness")));
+        breaks.push(format!("the wall's thickness is {:?}, not 0.2", params.get("thickness")));
     }
 
     let points = params.get("points").and_then(Value::as_array).ok_or("the wall step has no points")?;
