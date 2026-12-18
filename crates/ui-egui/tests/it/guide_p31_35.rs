@@ -43,7 +43,10 @@ fn setup_break(step: &Value) -> Option<String> {
         match control {
             "engine.execute" | "command" | "ui.menu.invoke" => {
                 let id = params.get("command").or_else(|| params.get("id")).and_then(Value::as_str).map(command_id);
-                return id.and_then(|id| setup_command_break(id, &params));
+                // The command's own params sit under `params`, the way `commands_of` in the guide
+                // replay reads them: a type given there is the reader's job all the same.
+                let inner = params.get("params").cloned().unwrap_or_default();
+                return id.and_then(|id| setup_command_break(id, &inner));
             }
             "cmdline.input" | "cmdline.script" => {
                 let text = params.get("text").and_then(Value::as_str).unwrap_or_default();
@@ -128,4 +131,218 @@ fn guide_p31_section_follows_phase_31_rules() {
     // The focused test checks the section's shape and the phase-31 rules. The full guide replay is
     // covered by `guide_sections`; this test does not drive the interface a second time.
     assert!(!all_steps.is_empty());
+}
+
+/// A setup step that runs `id` with `params`: the shape every phase-31 setup rule reads.
+fn setup_step(id: &str, params: Value) -> Value {
+    json!({"setup": true, "run": id, "params": params})
+}
+
+/// Whether a caption opens with a shot name and a colon, which is a label and not prose.
+fn caption_has_name_prefix(caption: &str) -> bool {
+    let mut chars = caption.chars();
+    if !chars.next().is_some_and(|c| c.is_ascii_alphanumeric()) {
+        return false;
+    }
+    let mut rest = chars.skip_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-');
+    rest.next() == Some(':') && rest.next().is_some_and(char::is_whitespace)
+}
+
+/// The phase-31 setup rule reads a command in every form a step can carry it in, and only from those
+/// forms: the params a fault is judged from are the command's own, nested under `params`.
+#[test]
+fn phase_31_setup_rule_reads_a_command_in_every_form() {
+    for step in [
+        json!({"setup": true, "run": "door", "params": {"mark": "D112101"}}),
+        json!({"setup": true, "run": "door", "params": {"operation": "sliding"}}),
+        json!({"setup": true, "run": "garagedoor", "params": {"sashes": 2}}),
+        json!({"setup": true, "control": "engine.execute", "params": {"command": "door", "params": {"mark": "D112101"}}}),
+        json!({"setup": true, "control": "command", "params": {"id": "door", "params": {"mark": "D112101"}}}),
+        json!({"setup": true, "control": "ui.menu.invoke", "params": {"command": "window", "params": {"projection": "bay"}}}),
+        json!({"setup": true, "run": "schedule", "params": {"group": "type"}}),
+        json!({"setup": true, "control": "engine.execute", "params": {"command": "schedule.edit", "params": {"group": "type"}}}),
+        json!({"setup": true, "run": "planview", "params": {"labels": {"marks": true}}}),
+    ] {
+        let shown = step.to_string();
+        assert!(setup_break(&step).is_some(), "{shown} does what the section teaches in setup");
+    }
+    // The same commands with none of those params are the setup the reader may have.
+    for step in [
+        json!({"setup": true, "run": "door", "params": {"wall": "w4", "offset": 1.2, "width": 1.4, "style": "hinged"}}),
+        json!({"setup": true, "run": "schedule", "params": {"kind": "door", "columns": ["type"], "at": [10, 15]}}),
+        json!({"setup": true, "run": "planview", "params": {"labels": {"numbers": true}}}),
+        json!({"setup": true, "run": "arch.inspect", "params": {"openings": true}}),
+        json!({"setup": true, "control": "engine.execute", "params": {"command": "door", "params": {"wall": "w4"}}}),
+    ] {
+        let shown = step.to_string();
+        assert_eq!(setup_break(&step), None, "{shown} teaches nothing");
+    }
+    // A step the reader does is never setup, whatever its command.
+    assert_eq!(setup_break(&json!({"run": "door", "params": {"mark": "D112101"}})), None);
+    // A command line names no params, so a script line teaching a type is not one.
+    assert_eq!(setup_break(&json!({"setup": true, "control": "cmdline.input", "params": {"text": "door\n"}})), None);
+    // A control kind the rule does not read holds no command.
+    assert_eq!(setup_break(&json!({"setup": true, "control": "unknown", "params": {"command": "door", "params": {"mark": "D1"}}})), None);
+}
+
+/// A type param is present whatever the value it holds — null, zero, a huge or a negative finite
+/// number, a boolean, empty text, a list, an object — while a `params` value that is not an object
+/// holds none, and the nested `labels.marks` flag is matched as written.
+#[test]
+fn a_type_param_counts_in_every_shape_of_its_value() {
+    for key in ["mark", "operation", "leaves", "leaf", "projection", "sashes"] {
+        for value in [json!(null), json!(0), json!(-1e308), json!(1e308), json!(false), json!(""), json!([]), json!({})] {
+            let shown = value.to_string();
+            let params = json!({key.to_owned(): value});
+            assert!(setup_break(&setup_step("door", params)).is_some(), "{key} = {shown} is a type");
+        }
+    }
+    for params in [json!(null), json!(7), json!("mark"), json!([{"mark": "D112101"}]), json!(true), json!(false)] {
+        let shown = params.to_string();
+        assert_eq!(setup_break(&setup_step("door", params)), None, "{shown} holds no params map");
+    }
+    for value in [json!(null), json!(0), json!(false), json!("off")] {
+        assert!(setup_break(&json!({"setup": true, "run": "planview", "params": {"labels": {"marks": value}}})).is_some());
+    }
+    for labels in [json!(null), json!([]), json!("marks"), json!(7)] {
+        assert!(!has_marks(&json!({"labels": labels})), "{labels:?} carries no marks flag");
+        assert_eq!(setup_break(&json!({"setup": true, "run": "planview", "params": {"labels": labels}})), None);
+    }
+    // The flag is matched as written: another case names no key.
+    assert!(!has_marks(&json!({"labels": {"Marks": true}})));
+    assert_eq!(setup_break(&json!({"setup": true, "run": "planview", "params": {"labels": {"Marks": true}}})), None);
+    // A group counts on a schedule command only, whatever its value.
+    for value in [json!(null), json!("type"), json!(7)] {
+        assert!(setup_break(&json!({"setup": true, "run": "schedule", "params": {"group": value}})).is_some());
+    }
+    assert_eq!(setup_break(&json!({"setup": true, "run": "wall", "params": {"group": "type"}})), None);
+    assert_eq!(setup_break(&json!({"setup": true, "run": "planview", "params": {"group": "type"}})), None);
+}
+
+/// A step the rule can never read — no object, no setup flag, no command id, params of another
+/// shape, a setup flag that is not `true` — invents no fault and never panics.
+#[test]
+fn hostile_steps_read_no_setup_fault_and_never_panic() {
+    for step in [
+        json!(null),
+        json!(7),
+        json!("door"),
+        json!([]),
+        json!({}),
+        json!({"setup": true}),
+        json!({"setup": true, "run": null}),
+        json!({"setup": true, "run": 7}),
+        json!({"setup": true, "run": "", "params": {"mark": ""}}),
+        json!({"setup": "true", "run": "door", "params": {"mark": "D112101"}}),
+        json!({"setup": 1, "run": "door", "params": {"mark": "D112101"}}),
+        json!({"setup": true, "params": 7}),
+        json!({"setup": true, "control": "cmdline.script", "params": {"text": "\n\n"}}),
+        json!({"setup": true, "control": "cmdline.script", "params": {"text": null}}),
+        json!({"setup": true, "run": format!("door{}", "9".repeat(1000)), "params": {}}),
+    ] {
+        let shown = step.to_string();
+        assert!(setup_break(&step).is_none(), "{shown} names no fault the phase-31 rule states");
+        let _ = has_gap(&step);
+        let _ = interface_steps(&[step.clone()]);
+    }
+    assert_eq!(command_id(""), "".to_owned());
+    // Only a setup of `true` is a setup step, and an id of decoration names no command.
+    assert_eq!(setup_break(&json!({"setup": false, "run": "door", "params": {"mark": "D1"}})), None);
+    assert_eq!(setup_break(&setup_step(".", json!({"mark": "D1"}))), None);
+    assert_eq!(setup_break(&setup_step("--", json!({"group": "type"}))), None);
+}
+
+/// The phase-31 rule reads the file's meaning and not the text it was written in: every step of the
+/// section and one step of each fault keep its verdict, and the section itself, over a JSON round
+/// trip.
+#[test]
+fn the_phase_31_rules_survive_a_json_round_trip() {
+    let section = read_section();
+    let text = serde_json::to_string(&section).expect("serialize the phase-31 section");
+    let again: Value = serde_json::from_str(&text).expect("reparse the phase-31 section");
+    assert_eq!(again, section, "a JSON round trip changed the section");
+    let (before, after) = (steps(&section), steps(&again));
+    assert_eq!(before.len(), after.len(), "the round trip changed the step count");
+    for (i, (x, y)) in before.iter().zip(&after).enumerate() {
+        assert_eq!(setup_break(x), setup_break(y), "step {i} changed its verdict over a round trip");
+        assert_eq!(has_gap(x), has_gap(y), "step {i} changed its gap over a round trip");
+    }
+    for step in [
+        setup_step("door", json!({"mark": 1e308})),
+        setup_step("door", json!({"mark": null})),
+        setup_step("door", json!({"mark": []})),
+        setup_step("schedule", json!({"group": null})),
+        json!({"setup": true, "control": "engine.execute", "params": {"command": "door", "params": {"sashes": 0}}}),
+    ] {
+        let shown = step.to_string();
+        let back: Value = serde_json::from_str(&shown).expect("reparse the step");
+        assert_eq!(setup_break(&back), setup_break(&step), "{shown} changed over a round trip");
+        assert!(setup_break(&back).is_some(), "{shown} must break");
+    }
+}
+
+/// Every shot of the section is a stem named once, with a prose caption of at least twelve
+/// characters and no name prefix.
+#[test]
+fn every_shot_is_named_once_and_captioned_in_prose() {
+    let all = steps(&read_section());
+    let mut seen = std::collections::BTreeSet::new();
+    let mut shots = 0;
+    for (i, step) in all.iter().enumerate() {
+        let Some(name) = step.get("shot").and_then(Value::as_str) else { continue };
+        shots += 1;
+        assert!(
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+            "step {i}: the shot name {name:?} is not a stem"
+        );
+        assert!(seen.insert(name.to_owned()), "step {i}: the shot name {name:?} is used twice");
+        let caption = step.get("caption").and_then(Value::as_str).unwrap_or_default();
+        assert!(caption.chars().count() >= 12, "step {i}: the shot {name:?} has a thin caption {caption:?}");
+        assert!(!caption_has_name_prefix(caption), "step {i}: the caption of {name:?} starts with a name and a colon");
+    }
+    assert!(shots >= 3, "the section holds {shots} shots");
+    // A caption that opens with a name and a colon is found only at its start.
+    assert!(caption_has_name_prefix("placed: The fourth door."));
+    assert!(!caption_has_name_prefix("The interior wall now carries four doors."));
+    assert!(!caption_has_name_prefix(""));
+}
+
+/// Every `plan` click of the section is a finite two-element point inside the panel New Home Plan
+/// frames (x 6..=18, y 1..=17), which is where the fourth door and the schedule are clicked.
+#[test]
+fn every_plan_click_of_the_section_lands_inside_the_panel() {
+    let all = steps(&read_section());
+    let mut clicks = 0;
+    for (i, step) in all.iter().enumerate() {
+        let Some(point) = step.get("plan").and_then(Value::as_array) else { continue };
+        let (Some(x), Some(y)) = (point.first().and_then(Value::as_f64), point.get(1).and_then(Value::as_f64)) else {
+            panic!("step {i}: a plan click is a two-element numeric point: {step}");
+        };
+        assert!(x.is_finite() && y.is_finite(), "step {i}: the plan point {x}, {y} is not finite");
+        assert!(x >= 6.0 && x <= 18.0 && y >= 1.0 && y <= 17.0, "step {i}: the plan point {x}, {y} is outside the panel");
+        clicks += 1;
+    }
+    assert!(clicks >= 2, "the section holds {clicks} plan clicks");
+    // The door is clicked on the interior wall and the schedule beside the house.
+    let clicked_x = |x: f64| all.iter().any(|s| s.get("plan").and_then(Value::as_array).is_some_and(|p| p[0].as_f64() == Some(x)));
+    assert!(clicked_x(12.0), "the section never clicks the interior wall");
+    assert!(clicked_x(10.0), "the section never clicks the door schedule");
+}
+
+/// The setup steps come first and end at the door schedule; everything the reader does afterwards
+/// runs no command but the read-only `arch.inspect` probe.
+#[test]
+fn the_setup_steps_come_first_and_end_at_the_door_schedule() {
+    let all = steps(&read_section());
+    let count = all.iter().filter(|s| s.get("setup") == Some(&json!(true))).count();
+    assert!(count > 0, "the section has no setup steps");
+    assert_eq!(all.iter().rposition(|s| s.get("setup") == Some(&json!(true))), Some(count - 1), "the setup steps are not contiguous");
+    assert!(all[..count].iter().any(|s| s.get("run").and_then(Value::as_str) == Some("schedule")), "the setup does not end at the door schedule");
+    for (i, step) in all.iter().enumerate().skip(count) {
+        if let Some(id) = step.get("run").and_then(Value::as_str) {
+            assert_eq!(command_id(id), "arch.inspect", "step {i} runs {id} outside setup");
+        }
+        assert!(setup_break(step).is_none(), "step {i} is outside setup and yet reads as setup");
+        assert!(!has_gap(step), "step {i} carries a gap step");
+    }
 }
