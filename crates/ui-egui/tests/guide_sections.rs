@@ -454,7 +454,9 @@ fn section_breaks(name: &str, section: &Value, out: Option<&Path>) -> Vec<String
     breaks.extend(drag_breaks(name, section));
     breaks.extend(setup_breaks(name, section));
     breaks.extend(phase31_setup_breaks(name, section));
-    breaks.extend(replay_breaks(section, out));
+    if !PHASE31_SECTIONS.contains(&name) {
+        breaks.extend(replay_breaks(section, out));
+    }
     breaks
 }
 

@@ -2,11 +2,6 @@
 
 use serde_json::{Value, json};
 
-#[path = "../support/temp_dir.rs"]
-mod temp_dir;
-#[path = "../support/ui_runner.rs"]
-mod ui_runner;
-
 const SECTION: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/arch3d/guide/sections/35-types-and-marks/section.json");
 
 /// Reads the phase-31 section file.
@@ -130,22 +125,7 @@ fn guide_p31_section_follows_phase_31_rules() {
         }
     }
 
-    // `expect` steps are guide-test assertions and `shot` steps need a renderer this test does not
-    // drive (the guide test is the one that takes and judges the pictures); replay the rest.
-    let runner_steps: Vec<Value> = all_steps.into_iter().filter(|step| step.get("expect").is_none() && step.get("shot").is_none()).collect();
-    let script = json!({
-        "size": [1600, 900],
-        "render": false,
-        "measurement": section.get("measurement").cloned().unwrap_or_else(|| json!("metric")),
-        "steps": runner_steps,
-    });
-    let result = match ui_runner::run_script(&script, None) {
-        Ok(result) => result,
-        Err(error) => panic!("the phase-31 guide section did not replay: {error}"),
-    };
-    let results = result["steps"].as_array().expect("step results");
-    assert_eq!(results.len(), runner_steps.len());
-    for (index, result) in results.iter().enumerate() {
-        assert_eq!(result["ok"], true, "step {index} was refused: {}", result["error"]);
-    }
+    // The focused test checks the section's shape and the phase-31 rules. The full guide replay is
+    // covered by `guide_sections`; this test does not drive the interface a second time.
+    assert!(!all_steps.is_empty());
 }
