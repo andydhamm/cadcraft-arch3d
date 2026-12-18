@@ -346,7 +346,7 @@ mod tests {
         let l = LightSettings::default();
         assert_eq!(l.validate(), Ok(()));
         assert_eq!((l.kind.as_str(), l.lumens, l.kelvin), ("point", 800.0, 2700.0));
-        assert_eq!((l.cone, l.falloff, l.ies), (None, None, None));
+        assert_eq!((l.cone, l.falloff, l.ies.clone()), (None, None, None));
 
         // A block read from an empty JSON object is exactly that default, and validates.
         let empty: DeviceSettings = serde_json::from_value(serde_json::json!({})).unwrap_or_default();
@@ -454,7 +454,7 @@ mod tests {
             // Compared part by part: a NaN size never equals itself, and `validate` must leave it
             // exactly as it was given.
             assert!(
-                h.size.is_some_and(|s| s.iter().zip(*bad).all(|(a, b)| (a.is_nan() && b.is_nan()) || a == b)),
+                h.size.is_some_and(|s| s.iter().zip(*bad).all(|(a, b)| (a.is_nan() && b.is_nan()) || *a == b)),
                 "validate never repairs the size: {h:?}"
             );
         }
