@@ -5,6 +5,7 @@
 //!
 //! Owner: p21-plan-numbers.
 
+use cadcraft_doc::arch::opening_type::{self, OpeningType};
 use cadcraft_doc::{
     ArchId,
     arch::{ArchKind, ArchModel, Cabinet, Opening, OpeningKind, RoomLabelShow, Wall, cabinet_handle, opening_handle},
@@ -21,19 +22,14 @@ fn finite_tag_point(p: Vec2) -> bool {
     p.is_finite() && p.x.abs() <= MAX_PLAN_TAG_DISTANCE && p.y.abs() <= MAX_PLAN_TAG_DISTANCE
 }
 
-/// Door type mark (e.g. "D01").
-fn door_mark(_o: &Opening) -> String {
-    "D01".to_string()
-}
-
-/// Window type mark (e.g. "W01").
-fn window_mark(_o: &Opening) -> String {
-    "W01".to_string()
-}
-
-/// Cabinet trade code mark (e.g. "B24").
-fn cabinet_mark(_c: &Cabinet) -> String {
-    "B24".to_string()
+/// The shared type mark of an opening, if it has one.
+fn opening_mark(model: &ArchModel, opening: &Opening) -> Option<String> {
+    let exterior = model.wall(opening.host).map_or(true, |w| w.exterior);
+    match opening.opening_type() {
+        OpeningType::Door(t) => Some(opening_type::door_mark(&t, exterior)),
+        OpeningType::Window(t) => Some(opening_type::window_mark(&t)),
+        OpeningType::None => None,
+    }
 }
 
 /// Tag layer for door schedule numbers.
@@ -101,10 +97,8 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
 
         // Type mark
         if show.marks {
-            let mark = match opening.kind {
-                OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening => door_mark(opening),
-                OpeningKind::Window => window_mark(opening),
-                OpeningKind::Niche => continue,
+            let Some(mark) = opening_mark(model, opening) else {
+                continue;
             };
             let offset = if show.numbers { 0.35 + 0.25 } else { 0.35 };
             let at = start + dir * opening.offset + right * (wall.thickness / 2.0 + offset);
@@ -136,7 +130,7 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
 
         // Type mark
         if show.marks {
-            let mark = cabinet_mark(cabinet);
+            let mark = crate::casework_mark::cabinet_mark(model, cabinet);
             let at = if show.numbers { number_at + Vec2::new(0.0, -0.25) } else { number_at };
             if finite_tag_point(at) {
                 out.push_label(PlanLabel::new(LAYER_CASE_TAG, PlanLabelKind::TypeMark, mark, at, 0.2, handle));
@@ -699,5 +693,24 @@ mod tests {
         assert!((door.at.x - 5.0).abs() < 1e-9);
         assert!((window.at.x - 2.0).abs() < 1e-9);
         assert!(door.at.is_finite() && window.at.is_finite());
+    }
+
+    #[test]
+    fn tag_mark_is_the_doc_mark_of_the_door() {
+        let mut model = test_model();
+        model.walls[0].exterior = false;
+        model.openings.push(Opening {
+            id: ArchId(6),
+            host: ArchId(0),
+            offset: 6.5,
+            width: 1.4,
+            height: 2.1,
+            kind: OpeningKind::Door,
+            ..Opening::default()
+        });
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+        let mark = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(6))).expect("door mark");
+        assert_eq!(mark.text, "D112101");
     }
 }
