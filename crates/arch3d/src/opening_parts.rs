@@ -4,7 +4,7 @@
 //! glass and leaf solids from, so a pane centre probes `glass` and a leaf box centre probes `leaf`.
 
 use cadcraft_arch::projection::{ProjectionSpec, outward_normal, projection_panels};
-use cadcraft_doc::arch::{Opening, OpeningKind, OpeningTop, OpeningType};
+use cadcraft_doc::arch::{LeafKind, Opening, OpeningKind, OpeningTop, OpeningType};
 use cadcraft_doc::{ArchModel, Wall};
 use cadcraft_geom::Vec2;
 
@@ -39,7 +39,15 @@ pub struct LeafBox {
     pub thickness: f64,
 }
 
-/// The panes of `o`: one per sash pane for windows, one for glazed doors, none
+/// Whether `o`'s door leaf is glazed only above its middle. Read from the door type, never the
+/// style text, so the pane [`panes`] reports and the glass [`crate::openings::opening_meshes`]
+/// builds for a `LeafKind::HalfGlazed` leaf are the same glass.
+fn half_glazed(o: &Opening) -> bool {
+    o.door_type().is_some_and(|d| d.leaf == LeafKind::HalfGlazed)
+}
+
+/// The panes of `o`: one per sash pane for windows, one for glazed doors — over the upper half of
+/// the glass rectangle for a half-glazed leaf, over all of it for a fully glazed one — none
 /// otherwise, with a missing or degenerate host wall, or with a hostile offset,
 /// width, height or sill — the same numbers [`leaf_boxes`] refuses.
 pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
@@ -110,12 +118,15 @@ pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
         let (_, panes) = crate::sash::build(o, &glass_rect, "window", glass_off);
         panes
     } else {
-        // Glazed door: single pane at the glass plane.
+        // Glazed door: one pane at the glass plane. A half-glazed leaf is glazed only above its
+        // middle, so its pane is the upper half of the glass rectangle and its centre sits in the
+        // leaf's upper half; a fully glazed leaf keeps the whole of it.
+        let (gz0, gz1) = if half_glazed(o) { ((glass_rect.z0 + glass_rect.z1) / 2.0, glass_rect.z1) } else { (glass_rect.z0, glass_rect.z1) };
         vec![crate::sash::SashPane {
             centre_u: (glass_rect.u0 + glass_rect.u1) / 2.0,
-            centre_z: (glass_rect.z0 + glass_rect.z1) / 2.0,
+            centre_z: (gz0 + gz1) / 2.0,
             width: glass_rect.u1 - glass_rect.u0,
-            height: glass_rect.z1 - glass_rect.z0,
+            height: gz1 - gz0,
             off: glass_off,
             ..Default::default()
         }]
@@ -321,6 +332,60 @@ mod tests {
         let cased = opening(OpeningKind::CasedOpening, "cased", 0.9, 2.1, 0.0);
         assert!(leaf_boxes(&m, &cased).is_empty());
         assert!(leaf_boxes(&m, &opening(OpeningKind::Window, "fixed", 1.0, 1.0, 0.9)).is_empty());
+    }
+
+    /// The door type of a leaf kind, on the fixture's hinged door.
+    fn with_leaf(o: &mut Opening, leaf: LeafKind) {
+        o.door_type = Some(DoorType { operation: DoorOperation::Swing, leaves: 1, leaf, ..DoorType::default() });
+    }
+
+    /// A half-glazed leaf carries one pane, in the leaf's upper half: its centre is above the leaf's
+    /// middle, its pane starts no lower than it, and it probes the glass the builder makes. No
+    /// reported pane sits in the leaf's lower half.
+    #[test]
+    fn a_half_glazed_leaf_reports_one_pane_in_its_upper_half() {
+        let m = model();
+        let mut o = opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0);
+        with_leaf(&mut o, LeafKind::HalfGlazed);
+        let found = panes(&m, &o);
+        assert_eq!(found.len(), 1, "a half-glazed leaf carries one pane");
+        let leaf = leaf_boxes(&m, &o).first().copied();
+        let Some(leaf) = leaf else {
+            panic!("the half-glazed leaf has a leaf box");
+        };
+        let middle = leaf.centre[2];
+        let p = found[0];
+        assert!(p.centre[2] > middle, "the pane's centre is not in the leaf's upper half: {} vs {}", p.centre[2], middle);
+        assert!(p.height > 0.0, "the pane has a real height: {}", p.height);
+        assert!(p.centre[2] - p.height / 2.0 >= middle - 1e-9, "the pane starts below the leaf's middle");
+        for other in &found {
+            assert!(other.centre[2] > middle, "a reported pane sits in the leaf's lower half");
+        }
+        let scene = scene_with(&m, o);
+        let hit = probe(&scene, cadcraft_geom::Vec3::new(p.centre[0], p.centre[1], p.centre[2]));
+        assert_eq!(hit.map(|h| h.part).as_deref(), Some("glass"), "the pane's centre probes the glass");
+    }
+
+    /// A fully glazed leaf keeps its full-height pane: it spans the glass rectangle from the bottom
+    /// rail to the head, its centre is the leaf's middle, and it probes the glass.
+    #[test]
+    fn a_glazed_leaf_reports_a_full_height_pane() {
+        let m = model();
+        let mut o = opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0);
+        with_leaf(&mut o, LeafKind::Glazed);
+        let found = panes(&m, &o);
+        assert_eq!(found.len(), 1, "a glazed leaf carries one pane");
+        let leaf = leaf_boxes(&m, &o).first().copied();
+        let Some(leaf) = leaf else {
+            panic!("the glazed leaf has a leaf box");
+        };
+        let p = found[0];
+        let (bottom, top) = (leaf.centre[2] - leaf.height / 2.0, leaf.centre[2] + leaf.height / 2.0);
+        assert!((p.height - (top - bottom)).abs() < 1e-9, "the pane is the leaf's full height: {} vs {}", p.height, top - bottom);
+        assert!((p.centre[2] - leaf.centre[2]).abs() < 1e-9, "the pane is centred on the leaf: {}", p.centre[2]);
+        let scene = scene_with(&m, o);
+        let hit = probe(&scene, cadcraft_geom::Vec3::new(p.centre[0], p.centre[1], p.centre[2]));
+        assert_eq!(hit.map(|h| h.part).as_deref(), Some("glass"), "the pane's centre probes the glass");
     }
 
     #[test]
