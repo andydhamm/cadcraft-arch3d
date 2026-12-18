@@ -27,27 +27,21 @@ pub(crate) fn schedule_section(app: &mut CadApp, ui: &mut egui::Ui, selection: &
         return false;
     };
     let t = crate::theme::Tokens::get();
-    egui::Frame::NONE
-        .inner_margin(egui::Margin::symmetric(8.0, 4.0))
-        .show(ui, |ui| {
-            group_header(ui, "Schedule");
-            row(ui, "Grouping", |ui| {
-                ui.horizontal(|ui| {
-                    if selectable(ui, "None") {
-                        edit_schedule_group(app, &id, "none");
-                    }
-                    if selectable(ui, "Type") {
-                        edit_schedule_group(app, &id, "type");
-                    }
-                });
+    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+        group_header(ui, "Schedule");
+        row(ui, "Grouping", |ui| {
+            ui.horizontal(|ui| {
+                if selectable(ui, "None") {
+                    edit_schedule_group(app, &id, "none");
+                }
+                if selectable(ui, "Type") {
+                    edit_schedule_group(app, &id, "type");
+                }
             });
-            ui.add_space(2.0);
-            ui.painter().hline(
-                ui.max_rect().x_range().shrink(6.0),
-                ui.cursor().min.y,
-                egui::Stroke::new(1.0, t.border),
-            );
         });
+        ui.add_space(2.0);
+        ui.painter().hline(ui.max_rect().x_range().shrink(6.0), ui.cursor().min.y, egui::Stroke::new(1.0, t.border));
+    });
     true
 }
 
@@ -56,21 +50,16 @@ pub(crate) fn plan_view_section(app: &mut CadApp, ui: &mut egui::Ui) {
     let Some(name) = active_plan_view_name(app) else {
         return;
     };
-    let labels = app
-        .run("arch.inspect", json!({ "planLabels": true }))
-        .map(|v| label_flags(&v))
-        .unwrap_or_default();
-    egui::Frame::NONE
-        .inner_margin(egui::Margin::symmetric(8.0, 4.0))
-        .show(ui, |ui| {
-            group_header(ui, "Plan View");
-            for (label, flag) in PLAN_LABELS {
-                let mut on = labels.contains(*flag);
-                if ui.checkbox(&mut on, crate::i18n::t(label)).changed() {
-                    edit_plan_labels(app, &name, flag, on);
-                }
+    let labels = app.run("arch.inspect", json!({ "planLabels": true })).map(|v| label_flags(&v)).unwrap_or_default();
+    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+        group_header(ui, "Plan View");
+        for (label, flag) in PLAN_LABELS {
+            let mut on = labels.iter().any(|held| held == flag);
+            if ui.checkbox(&mut on, crate::i18n::t(label)).changed() {
+                edit_plan_labels(app, &name, flag, on);
             }
-        });
+        }
+    });
 }
 
 fn selectable(ui: &mut egui::Ui, label: &str) -> bool {
@@ -82,13 +71,7 @@ fn group_header(ui: &mut egui::Ui, title: &str) {
     let t = crate::theme::Tokens::get();
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
     ui.painter().rect_filled(r.shrink2(egui::vec2(6.0, 1.0)), 2.0, t.chrome_dark);
-    ui.painter().text(
-        egui::pos2(r.left() + 12.0, r.center().y),
-        egui::Align2::LEFT_CENTER,
-        crate::i18n::t(title),
-        crate::theme::small(),
-        t.text_dim,
-    );
+    ui.painter().text(egui::pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, crate::i18n::t(title), crate::theme::small(), t.text_dim);
 }
 
 fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
@@ -104,7 +87,7 @@ fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
-fn selected_schedule_id(app: &CadApp, selection: &[Handle]) -> Option<String> {
+fn selected_schedule_id(app: &mut CadApp, selection: &[Handle]) -> Option<String> {
     let [handle] = selection else {
         return None;
     };
@@ -138,11 +121,13 @@ fn active_plan_view_name_from_value(v: &Value) -> Option<String> {
         return Some(name.to_string());
     }
     if let Some(views) = v.get("planViews").and_then(Value::as_array).or_else(|| v.get("views").and_then(Value::as_array)) {
-        if let Some(name) = views.iter().find_map(|view| view.get("active").and_then(Value::as_bool).then(|| view.get("name").and_then(Value::as_str))) {
-            return Some(name.to_string());
-        }
-        if let Some(name) = views.iter().find_map(|view| view.get("open").and_then(Value::as_bool).then(|| view.get("name").and_then(Value::as_str))) {
-            return Some(name.to_string());
+        for key in ["active", "open"] {
+            let name = views.iter().find_map(|view| {
+                (view.get(key).and_then(Value::as_bool) == Some(true)).then_some(view).and_then(|view| view.get("name").and_then(Value::as_str))
+            });
+            if let Some(name) = name {
+                return Some(name.to_string());
+            }
         }
         return views.iter().find_map(|view| view.get("name").and_then(Value::as_str)).map(str::to_string);
     }
@@ -214,7 +199,7 @@ fn matching_schedule_id(v: &Value, needle: &str) -> Option<String> {
 }
 
 fn is_schedule_id(id: &str) -> bool {
-    id.strip_prefix('sc').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    id.strip_prefix("sc").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn value_contains_string(v: &Value, needle: &str) -> bool {
