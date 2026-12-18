@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-18 10:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-18 10:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 39 of 42 segments merged · 10 of 15 acceptance checks**
 
@@ -41,7 +41,7 @@ Updated 2026-12-18 10:00 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 10 / 15 | 28.0 h so far · expected done Dec 18 12:53–Dec 19 11:10 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 10 / 15 | 28.3 h so far · expected done Dec 18 13:08–Dec 19 11:25 UTC |
 
 ## Phase 31 segments
 
@@ -82,13 +82,13 @@ Updated 2026-12-18 10:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2108 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2109 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 426 |
+| qwen4-ws1 | qwen4 | gate | 428 |
 | qwen4-ws2 | qwen4 | gate | 68 |
-| qwen4-ws5 | qwen4 | gate | 169 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1696 |
-| tturbo-mac2 | tturbo-ultraheretic | agent | 1121 |
+| qwen4-ws5 | qwen4 | gate | 170 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1697 |
+| tturbo-mac2 | tturbo-ultraheretic | down | 1121 |
