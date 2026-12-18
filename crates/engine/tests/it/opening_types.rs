@@ -392,3 +392,65 @@ fn a_default_hardware_does_not_reach_an_explicit_sliding_style() {
     assert!(d.arch.openings[0].hardware.is_some(), "the first door keeps its hardware");
     assert!(d.arch.openings[1].hardware.is_none(), "a default's hardware never reaches an explicit sliding style");
 }
+
+#[test]
+fn garage_overhead_mark_with_a_bad_location_digit_is_refused() {
+    let mut s = walls();
+    let first = s
+        .execute("garagedoor", &json!({"wall": "w0", "offset": 2.0, "width": 2.4, "height": 2.1, "operation": "overhead", "leaves": 2}))
+        .expect("a two-leaf overhead garage door");
+    let mark = mark_of(&first);
+    let mut bad = mark.clone();
+    bad.replace_range(1..2, "9");
+
+    let before = s.doc().expect("doc").arch_revision;
+    let e = s.execute("garagedoor", &json!({"wall": "w0", "offset": 6.0, "width": 2.4, "height": 2.1, "mark": bad})).unwrap_err();
+    let msg = format!("{e}");
+    assert!(msg.contains("digit 1") || msg.contains("location"), "the bad location digit names itself: {msg}");
+    assert_eq!(s.doc().expect("doc").arch_revision, before, "a bad location digit changes nothing");
+    assert_eq!(s.doc().expect("doc").arch.openings.len(), 1, "a bad location digit adds no garage door");
+}
+
+#[test]
+fn window_projection_fields_are_stored_on_the_opening() {
+    let mut s = walls();
+    s.execute("window", &json!({"wall": "w1", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9, "projectionDepth": 0.8, "sideAngle": 45.0}))
+        .expect("a projecting window");
+    let row = row(&s.execute("arch.inspect", &json!({"openings": true})).expect("inspect"));
+    assert!(row["mark"].as_str().is_some_and(|m| m.starts_with('W')), "the window still carries a mark");
+    let o = &s.doc().expect("doc").arch.openings[0];
+    match o.opening_type() {
+        cadcraft_doc::arch::opening_type::OpeningType::Window(wt) => {
+            assert!((wt.projection_depth - 0.8).abs() < 1e-12, "projection depth {}", wt.projection_depth);
+            assert!((wt.side_angle - 45.0).abs() < 1e-12, "side angle {}", wt.side_angle);
+        }
+        _ => assert!(false, "the opening stores a window type"),
+    }
+}
+
+#[test]
+fn door_leaf_and_style_number_round_trip_through_a_mark() {
+    let mut s = walls();
+    let first = s
+        .execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 1.5, "leaves": 3, "styleNumber": 7}))
+        .expect("a door with explicit leaf and style-number fields");
+    assert_eq!(row(&first)["leaves"], json!(3), "the leaf count is reported");
+    let mark = mark_of(&first);
+    let second = s.execute("door", &json!({"wall": "w0", "offset": 5.0, "width": 1.5, "mark": mark})).expect("the same door from its mark");
+    assert_eq!(row(&second)["leaves"], json!(3), "the mark carries the leaf count");
+    let d = s.doc().expect("doc");
+    match d.arch.openings[1].opening_type() {
+        cadcraft_doc::arch::opening_type::OpeningType::Door(dt) => assert_eq!(dt.style_no, 7, "the mark carries the style number"),
+        _ => assert!(false, "the second opening stores a door type"),
+    }
+}
+
+#[test]
+fn moving_a_labelled_door_keeps_its_label() {
+    let mut s = walls();
+    s.execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 0.9, "height": 2.1, "label": "Pantry door"})).expect("a labelled door");
+    s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 5.0})).expect("move the labelled door");
+    let d = s.doc().expect("doc");
+    assert_eq!(d.arch.openings[0].label.as_deref(), Some("Pantry door"), "moving an opening keeps its label");
+    assert!((d.arch.openings[0].offset - 5.0).abs() < 1e-12, "offset {}", d.arch.openings[0].offset);
+}

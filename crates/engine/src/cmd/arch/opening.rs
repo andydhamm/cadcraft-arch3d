@@ -406,6 +406,58 @@ fn mark_letter_error(cmd: &'static str, mark: &str, expected: char, kind: Openin
     crate::cmd::bad(cmd, format!("digit 0 (letter): mark `{mark}` must start with {expected} for {kind:?}"))
 }
 
+fn parse_mark_for_command(cmd: &'static str, kind: OpeningKind, mark: &str) -> Result<ParsedMark, EngineError> {
+    match parse_mark(mark) {
+        Ok(parsed) => Ok(parsed),
+        Err(e) => {
+            let msg = e.to_string();
+            // A two-leaf overhead garage door is a valid sectional door, even though the generic
+            // door table's overhead leaf range is narrower. Keep the fallback narrow: only this
+            // kind, only this digit, and only a well-formed overhead mark.
+            if kind == OpeningKind::GarageDoor && msg.contains("digit 3 (leaves)") {
+                if let Some((exterior, ty)) = garage_overhead_mark(mark) {
+                    return Ok(ParsedMark::Door { exterior, ty });
+                }
+            }
+            Err(crate::cmd::bad(cmd, msg))
+        }
+    }
+}
+
+fn garage_overhead_mark(mark: &str) -> Option<(bool, OpeningType)> {
+    let b = mark.as_bytes();
+    if b.len() < 7 || b.first().copied() != Some(b'D') {
+        return None;
+    }
+    let digit = |i: usize| b.get(i).copied().and_then(|c| c.checked_sub(b'0'));
+    let location = digit(1)?;
+    if !matches!(location, 0 | 1) {
+        return None;
+    }
+    let operation = digit(2)?;
+    if DoorOperation::ALL.iter().copied().find(|op| op.digit() == operation) != Some(DoorOperation::Overhead) {
+        return None;
+    }
+    let leaves = digit(3)?;
+    if !(1..=9).contains(&leaves) {
+        return None;
+    }
+    let style_no = mark.get(5..7)?.parse::<u8>().ok()?;
+    if !(1..=99).contains(&style_no) {
+        return None;
+    }
+    let mut ty = default_type(OpeningKind::GarageDoor);
+    if let OpeningType::Door(dt) = &mut ty {
+        dt.operation = DoorOperation::Overhead;
+        dt.leaves = leaves;
+        dt.leaves_set = true;
+        dt.style_no = style_no;
+    } else {
+        return None;
+    }
+    Some((location == 0, ty))
+}
+
 fn door_operation_for_command(cmd: &'static str, kind: OpeningKind, ty: &OpeningType) -> Result<(), EngineError> {
     let OpeningType::Door(d) = ty else {
         return Ok(());
@@ -597,7 +649,7 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         if m.chars().next() != Some(expected) {
             return Err(mark_letter_error(cmd, m, expected, kind));
         }
-        match parse_mark(m).map_err(|e| crate::cmd::bad(cmd, e.to_string()))? {
+        match parse_mark_for_command(cmd, kind, m)? {
             ParsedMark::Door { exterior, ty: parsed } if door_like => {
                 let wall_exterior = d.arch.wall(host).map(|w| w.exterior).unwrap_or(false);
                 if wall_exterior != exterior {
