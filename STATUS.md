@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-18 05:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-18 06:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 35 of 37 segments merged · 9 of 15 acceptance checks**
 
@@ -41,15 +41,15 @@ Updated 2026-12-18 05:45 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 9 / 15 | 23.8 h so far · expected done Dec 18 07:21–Dec 19 05:43 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 9 / 15 | 24.0 h so far · expected done Dec 18 07:36–Dec 19 05:58 UTC |
 
 ## Phase 31 segments
 
-35 merged, 3 replaced, 1 gate, 1 merging
+35 merged, 3 replaced, 1 working, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p31-projecting-plan` | Plan draws the projection's outline and panels | gate | tturbo-mac |
+| `p31-projecting-plan` | Plan draws the projection's outline and panels | working | tturbo-mac |
 | `p31-guide-section-2` | Guide: placing by type, the grouped schedule, mark tags | merging | qwen4-ws1 |
 
 ## Recent merges
@@ -87,8 +87,8 @@ Updated 2026-12-18 05:45 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | agent | 404 |
+| qwen4-ws1 | qwen4 | gate | 405 |
 | qwen4-ws2 | qwen4 | merging | 62 |
-| qwen4-ws5 | qwen4 | gate | 146 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1688 |
+| qwen4-ws5 | qwen4 | gate | 147 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1690 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 1121 |
