@@ -1145,4 +1145,62 @@ mod tests {
         assert_eq!(first, panes(&m.clone(), &sane), "`panes` reads no session state");
         assert!(!first.is_empty(), "a sane half-glazed door reports its pane");
     }
+
+    /// A projecting window with a width so narrow that the side panels would consume the entire
+    /// width (leaving no room for a centre panel) must not panic or produce invalid panes.
+    /// It should either report no panes (falling back to flat glass which might also be empty if
+    /// the projection is invalid) or report valid finite panes.
+    #[test]
+    fn a_narrow_projecting_window_does_not_panic() {
+        let m = model();
+        // Width 0.1 m, depth 0.6 m, angle 45 deg.
+        // Run = 0.6 / tan(45) = 0.6. Limit = (0.1 - 0.3) / 2 = negative.
+        // The code keeps the original angle. projection_panels might fail or produce degenerate panels.
+        let o = projecting_window("bay", 0.6, 45.0, 3);
+        let narrow = Opening { width: 0.1, ..o };
+        let found = panes(&m, &narrow);
+        // We just check that it doesn't panic and that any reported panes are finite.
+        for (k, p) in found.iter().enumerate() {
+            assert!(p.centre.iter().all(|v| v.is_finite()), "narrow bay pane {k} centre is not finite");
+            assert!(p.width.is_finite() && p.height.is_finite(), "narrow bay pane {k} size is not finite");
+            assert!(p.width >= 0.0 && p.height >= 0.0, "narrow bay pane {k} has negative size");
+        }
+    }
+
+    /// A projecting window with a huge depth should not cause numerical overflow or invalid panes.
+    #[test]
+    fn a_huge_depth_projecting_window_is_stable() {
+        let m = model();
+        let o = projecting_window("bay", 1e9, 45.0, 3);
+        let found = panes(&m, &o);
+        for (k, p) in found.iter().enumerate() {
+            assert!(p.centre.iter().all(|v| v.is_finite()), "huge depth bay pane {k} centre is not finite");
+            assert!(p.width.is_finite() && p.height.is_finite(), "huge depth bay pane {k} size is not finite");
+            assert!(p.width >= 0.0 && p.height >= 0.0, "huge depth bay pane {k} has negative size");
+        }
+    }
+
+    /// A projecting window with NaN or Infinite values in its type fields (depth, angle) should
+    /// not panic. The `projection_spec` function handles non-finite values by using defaults or
+    /// returning None, leading to a fallback or empty list.
+    #[test]
+    fn projecting_window_with_non_finite_type_fields_is_stable() {
+        let m = model();
+        let cases = [
+            ("nan depth", f64::NAN, 45.0),
+            ("inf depth", f64::INFINITY, 45.0),
+            ("nan angle", 0.6, f64::NAN),
+            ("inf angle", 0.6, f64::INFINITY),
+            ("neg angle", 0.6, -45.0),
+        ];
+        for (name, depth, angle) in cases {
+            let o = projecting_window("bay", depth, angle, 3);
+            let found = panes(&m, &o);
+            for (k, p) in found.iter().enumerate() {
+                assert!(p.centre.iter().all(|v| v.is_finite()), "{name}: pane {k} centre is not finite");
+                assert!(p.width.is_finite() && p.height.is_finite(), "{name}: pane {k} size is not finite");
+                assert!(p.width >= 0.0 && p.height >= 0.0, "{name}: pane {k} has negative size");
+            }
+        }
+    }
 }
