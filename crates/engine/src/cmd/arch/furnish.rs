@@ -415,6 +415,12 @@ fn place_opening(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Va
     if let Some(style) = item.style.as_deref().filter(|st| !st.is_empty()) {
         q["style"] = json!(style);
     }
+    if let Some(door_type) = item.door_type.as_deref().filter(|t| !t.is_empty()) {
+        q["type"] = json!(door_type);
+    }
+    if let Some(window_type) = item.window_type.as_deref().filter(|t| !t.is_empty()) {
+        q["type"] = json!(window_type);
+    }
     if let Some([w, _, h]) = req.size {
         q["width"] = json!(w);
         q["height"] = json!(h);
@@ -2306,5 +2312,16 @@ mod tests {
         near(rows[1]["width"].as_f64().unwrap_or(0.0), 0.7, "the tall copy's width");
         near(rows[1]["height"].as_f64().unwrap_or(0.0), 1.8, "the tall copy's height");
         assert!(rows[0]["height"] != rows[1]["height"], "the two copies keep their own sizes: {rows:?}");
+    }
+
+    #[test]
+    fn placing_a_library_door_passes_its_type() {
+        let mut s = room();
+        let door = record(&s, "door:hinged");
+        let door_type = door.door_type.clone().expect("a built-in door item carries its type");
+        let r = run(&mut s, PLACE, json!({ "item": "door:hinged", "at": [1.0, 0.1] }));
+        assert_eq!(r["via"], "door", "{r}");
+        let opening = &r["openings"][0];
+        assert_eq!(opening["type"], door_type, "the door command receives the item's type");
     }
 }

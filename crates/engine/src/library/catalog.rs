@@ -267,6 +267,7 @@ pub fn builtin_items() -> Vec<ItemRecord> {
         );
         r.style = Some(style.to_string());
         r.door_type = item_type(&DOOR_ITEM_TYPES, style).map(str::to_string);
+        r.mark = Some(style.to_string());
         r.size = Some(if style == "shower" { [0.7, 0.01, 1.9] } else { [0.9, 0.2, 2.1] });
         v.push(r);
     }
@@ -1977,5 +1978,24 @@ mod tests {
             e7["elevation"] = json!(0.0);
             assert!(entry_record(&e7, "x").is_ok());
         }
+    }
+
+    #[test]
+    fn builtin_door_items_have_marks() {
+        let items = builtin_items();
+        let doors: Vec<&ItemRecord> = items.iter().filter(|r| r.id.starts_with("door:")).collect();
+        assert!(!doors.is_empty());
+        for r in doors {
+            assert!(r.mark.is_some(), "{} has no mark", r.id);
+            assert!(!r.mark.as_ref().unwrap().is_empty(), "{} has an empty mark", r.id);
+        }
+    }
+
+    #[test]
+    fn item_type_returns_none_for_unknown_style() {
+        assert_eq!(item_type(&DOOR_ITEM_TYPES, "unknown"), None);
+        assert_eq!(item_type(&WINDOW_ITEM_TYPES, "unknown"), None);
+        assert_eq!(item_type(&DOOR_ITEM_TYPES, ""), None);
+        assert_eq!(item_type(&WINDOW_ITEM_TYPES, ""), None);
     }
 }
