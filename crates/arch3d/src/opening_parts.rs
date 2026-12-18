@@ -74,9 +74,23 @@ pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
     } else {
         None
     };
+    let shaped = o.top != OpeningTop::Square;
     let glass_rect = glass_rect.unwrap_or(flat);
 
-    let sash_panes = if matches!(o.kind, OpeningKind::Window) {
+    let sash_panes = if matches!(o.kind, OpeningKind::Window) && shaped {
+        // A shaped window's glass is a profile solid, not one rectangular sash box. Report its
+        // pane from the outline's centre line so the pane centre remains a point inside the glass.
+        let height = crate::openings::height_at(&crate::openings::shaped_glass(o, roof_top.as_deref()).unwrap_or_default(), o.offset)
+            .map_or(glass_rect.z1 - glass_rect.z0, |top| top - glass_rect.z0);
+        vec![crate::sash::SashPane {
+            centre_u: (glass_rect.u0 + glass_rect.u1) / 2.0,
+            centre_z: glass_rect.z0 + height / 2.0,
+            width: glass_rect.u1 - glass_rect.u0,
+            height,
+            off: glass_off,
+            ..Default::default()
+        }]
+    } else if matches!(o.kind, OpeningKind::Window) {
         let (_, panes) = crate::sash::build(o, &glass_rect, "window", glass_off);
         panes
     } else {
@@ -375,6 +389,38 @@ mod tests {
         assert!(found[0].width > 0.0 && found[0].height > 0.0);
         let cased = opening(OpeningKind::CasedOpening, "cased", 1.2, 1.5, 0.9);
         assert!(panes(&m, &cased).is_empty());
+    }
+
+    #[test]
+    fn shaped_window_pane_stays_inside_the_glass_outline() {
+        let m = model();
+        let mut o = opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9);
+        o.top = OpeningTop::Round;
+        let glass = crate::openings::shaped_glass(&o, None).expect("round window glass");
+        let found = panes(&m, &o);
+        assert_eq!(found.len(), 1);
+        let centre = found[0].centre;
+        assert!(centre[0].is_finite() && centre[1].is_finite() && centre[2].is_finite());
+        assert!(
+            glass.iter().any(|p| (p.x - (centre[0] - m.walls[0].start.x)).abs() < 1e-9),
+            "reported pane centre does not correspond to the shaped outline centre: {centre:?}"
+        );
+        assert!(found[0].height > 0.0 && found[0].height <= glass.iter().map(|p| p.y).fold(f64::MAX, f64::min).max(0.0) + 1e-9);
+    }
+
+    #[test]
+    fn shaped_window_pane_is_rejected_for_hostile_dimensions() {
+        let m = model();
+        let cases = [
+            ("nan width", Opening { width: f64::NAN, ..opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9) }),
+            ("infinite width", Opening { width: f64::INFINITY, ..opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9) }),
+            ("zero width", Opening { width: 0.0, ..opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9) }),
+            ("nan sill", Opening { sill: f64::NAN, ..opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9) }),
+        ];
+        for (name, mut o) in cases {
+            o.top = OpeningTop::Round;
+            assert!(panes(&m, &o).is_empty(), "{name} must not report a shaped pane");
+        }
     }
 
     #[test]

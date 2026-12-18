@@ -755,4 +755,27 @@ mod tests {
         assert!(!boxes.iter().any(|b| b.material == "window-sash"), "a picture window has no sash members");
         assert!(boxes.iter().any(|b| b.material == "window-glass"), "the picture window is glazed");
     }
+
+    #[test]
+    fn a_fixed_window_with_a_grille_keeps_one_pane_and_grille_boxes() {
+        let mut o = window("fixed", 1.2, 1.5, 0.9, WindowOperation::Fixed);
+        o.grille = Some(Grille { across: 2, down: 2, top_only: false, ..Default::default() });
+        let (boxes, panes) = crate::sash::build(&o, &GlassRect::new(-0.55, 0.55, 0.95, 2.35), "window", 0.02);
+        assert_eq!(panes.len(), 1, "fixed glass is one pane");
+        assert!(boxes.iter().any(|b| b.material == "window-grille"), "fixed glass carries its grille");
+        assert!(boxes.iter().any(|b| b.material == "window-glass"), "fixed glass is glazed");
+        assert!(!boxes.iter().any(|b| b.material == "window-sash"), "fixed glass has no sash members");
+    }
+
+    #[test]
+    fn a_casement_mullion_does_not_create_a_third_pane() {
+        let o = window("casement", 2.4, 1.5, 0.9, WindowOperation::Casement);
+        let (boxes, panes) = crate::sash::build(&o, &GlassRect::new(-1.15, 1.15, 0.95, 2.35), "window", 0.01);
+        assert_eq!(panes.len(), 2, "two panels, two panes");
+        assert!(boxes.iter().any(|b| b.material == "window-mullion"), "wide casement carries a mullion");
+        for p in &panes {
+            assert!(p.width > 0.0 && p.height > 0.0, "every casement pane has area");
+            assert!(p.centre_u.is_finite() && p.centre_z.is_finite(), "every casement pane is finite");
+        }
+    }
 }
