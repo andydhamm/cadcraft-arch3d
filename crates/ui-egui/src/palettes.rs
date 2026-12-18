@@ -25,10 +25,6 @@ pub mod quickcalc;
 
 pub(crate) type Tool = (Icon, &'static str, &'static str);
 
-/// The tool the Type section belongs to, remembered from the last Tool Sets click so the section
-/// shows only while one of the opening tools runs.
-const OPENING_TOOL: &str = "toolsets_opening_tool";
-
 /// Where the Type section keeps the text of its Mark field.
 const MARK_FIELD: &str = "toolsets_mark_field";
 
@@ -307,7 +303,6 @@ pub fn toolsets(app: &mut CadApp, ui: &mut egui::Ui) {
             }
         }
         if let Some(c) = clicked {
-            remember_tool(ui, c);
             app.cmd.buffer.clear();
             app.start(c);
         }
@@ -329,18 +324,11 @@ pub const MODELING: &[(&str, &[Tool], &[Tool])] = &[
     ("View", &[(Icon::Orbit, "3dorbit", "Orbit"), (Icon::ZoomExtents, "zoom.extents", "Zoom Extents")], &[]),
 ];
 
-/// Remember which tool the Tool Sets started, so [`opening_type_section`] knows when to show.
-fn remember_tool(ui: &egui::Ui, cmd: &str) {
-    ui.data_mut(|d| d.insert_temp(egui::Id::new(OPENING_TOOL), cmd.to_string()));
-}
-
 /// Whether one of the three opening tools is running: the Type section belongs to a running
-/// command, not to a tab. The machine's own prompts are the tell — a door, window or garage door
-/// asks for a wall and then for an offset or one of its parameters.
+/// command, not to a tab. The session names the command it is running, so no prompt wording is read
+/// here and the section cannot disagree with the machine's own prompts.
 fn opening_tool_running(app: &CadApp) -> bool {
-    let Some(prompt) = app.session.current_prompt() else { return false };
-    let text = prompt.text.to_ascii_lowercase();
-    text.starts_with("select wall") || (text.contains("offset or") && text.contains("mark"))
+    matches!(app.session.active_command_id(), Some("door" | "window" | "garagedoor"))
 }
 
 /// A mark the type table cannot read, in the wording the parser gives it.
