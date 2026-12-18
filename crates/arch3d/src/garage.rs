@@ -233,7 +233,8 @@ mod tests {
                 assert!(at_joint.is_none(), "a probe at the joint {joint} found {:?}", at_joint.map(|h| h.part));
             }
         }
-        assert!(scene.probe(Vec3::new(f.origin.x, face, f.origin.z + f.height / 4.0)).is_some(), "a probe inside a section hits the leaf");
+        // A section's middle, not a joint: `height / 4` is the first joint, which finds no leaf.
+        assert!(scene.probe(Vec3::new(f.origin.x, face, f.origin.z + f.height / 8.0)).is_some(), "a probe inside a section hits the leaf");
     }
 
     /// Every section stays inside the leaf's own band — within `thickness / 2` of the leaf centre
@@ -286,8 +287,8 @@ mod tests {
         let one = garage_leaf_meshes(&f, LeafKind::Glazed, ArchId(4));
         assert_eq!(one.len(), 1);
         let zs: Vec<f64> = one[0].1.positions.iter().map(|p| p[2] as f64).collect();
-        let bottom = zs.iter().fold(f64::INFINITY, f64::min);
-        let top = zs.iter().fold(f64::NEG_INFINITY, f64::max);
+        let bottom = zs.iter().copied().fold(f64::INFINITY, f64::min);
+        let top = zs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         assert!((bottom - f.origin.z).abs() < 1e-5, "panel bottom {bottom}");
         assert!((top - (f.origin.z + f.height)).abs() < 1e-5, "panel top {top}");
     }
