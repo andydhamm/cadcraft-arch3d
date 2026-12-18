@@ -403,6 +403,13 @@ See [ROADMAP.md](https://github.com/storytold/cadcraft/blob/4a6cf5f5250d1bf55702
 > Get-FileHash .\cadcraft-<ver>-windows-x64.msi        # Windows PowerShell
 > ```
 
+**With [Homebrew](https://brew.sh)** on macOS or Linux, which keeps them current with `brew upgrade`:
+
+```sh
+brew install --cask cadcraft    # the app
+brew install cadcraft-cli       # the command-line tool
+```
+
 ### Windows
 
 | Build | Installer | Portable |
