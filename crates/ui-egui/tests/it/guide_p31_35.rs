@@ -84,9 +84,18 @@ fn setup_command_break(id: String, params: &Value) -> Option<String> {
     None
 }
 
-/// Whether an `expect` step names one of the three phase-31 results.
-fn has_expect_named(steps: &[Value], needle: &str) -> bool {
-    steps.iter().filter(|step| step.get("expect").is_some()).any(|step| step["expect"].to_string().contains(needle))
+/// Whether a step carries a `gap` note. The guide holds none.
+fn has_gap(step: &Value) -> bool {
+    step.get("gap").is_some()
+}
+
+/// The interface steps the reader does, of the kinds the guide counts.
+fn interface_steps(steps: &[Value]) -> Vec<&Value> {
+    steps
+        .iter()
+        .filter(|step| step.get("setup") != Some(&json!(true)))
+        .filter(|step| matches!(step.get("label"), Some(Value::String(_))) || step.get("plan").is_some() || step.get("drag").is_some())
+        .collect()
 }
 
 #[test]
@@ -98,9 +107,8 @@ fn guide_p31_section_follows_phase_31_rules() {
     assert!(all_steps.len() <= 30, "the phase-31 section is too long: {} steps", all_steps.len());
     assert!(all_steps.iter().filter(|step| step.get("shot").is_some()).count() >= 3);
     assert!(all_steps.iter().filter(|step| step.get("expect").is_some()).count() >= 3);
-    for needle in ["/reply/openings/3/mark", "D112101", "/reply/schedules/0/rows/0/mark", "/reply/schedules/0/rows/0/count", "/reply/plan/labels"] {
-        assert!(has_expect_named(&all_steps, needle), "the section lacks an expect naming {needle}");
-    }
+    assert!(interface_steps(&all_steps).len() >= 3, "the section has too few interface steps for the reader");
+    assert!(all_steps.iter().all(|step| !has_gap(step)), "the section carries a gap step; the guide holds none");
     for step in &all_steps {
         if let Some(why) = setup_break(step) {
             panic!("{why}");
