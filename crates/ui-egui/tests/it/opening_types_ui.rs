@@ -440,7 +440,7 @@ fn tool_sets_has_exactly_one_mark_label() {
 
     let marks: Vec<Rect> = h.query_all_by_label("Mark").map(|w| w.rect()).collect();
     assert_eq!(marks.len(), 1, "the Tool Sets hold exactly one widget labelled \"Mark\": {marks:?}");
-    let panel = visible.borrow().copied().expect("the Tool Sets painted a panel");
+    let panel = visible.borrow().expect("the Tool Sets painted a panel");
     let r = marks[0];
     assert!(panel.min.x <= r.min.x && r.max.x <= panel.max.x, "the Mark field is inside the panel horizontally: {r:?} in {panel:?}");
     assert!(panel.min.y <= r.min.y && r.max.y <= panel.max.y, "the Mark field is in view without scrolling: {r:?} in {panel:?}");
