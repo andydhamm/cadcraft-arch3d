@@ -468,13 +468,121 @@ mod tests {
             assert!(mesh.positions.iter().all(|p| p.iter().all(|v| v.is_finite())), "every position finite");
         }
         let b = parts[0].1.bounds();
-        assert!((b.max[0] - b.min[0] - 1.2e6 as f32).abs() < 1.0, "width {}", b.max[0] - b.min[0]);
-        assert!((b.max[2] - b.min[2] - 2.4e6 as f32).abs() < 1.0, "height {}", b.max[2] - b.min[2]);
+        assert!((b.max[0] - b.min[0] - 1.2e6).abs() < 1.0, "width {}", b.max[0] - b.min[0]);
+        assert!((b.max[2] - b.min[2] - 2.4e6).abs() < 1.0, "height {}", b.max[2] - b.min[2]);
 
         let again = leaf_meshes(&big, LeafKind::Panelled, "door", 17);
         for ((_, a), (_, c)) in parts.iter().zip(&again) {
             assert_eq!(a.positions, c.positions);
             assert_eq!(a.indices, c.indices);
+        }
+    }
+
+    /// The materials are named from the prefix the caller passed and every mesh carries the id it
+    /// was asked for, so two leaves of the same opening never share a material or an object.
+    #[test]
+    fn a_custom_prefix_names_the_materials_and_carries_the_id() {
+        let f = frame(2.1);
+        let glazed = leaf_meshes(&f, LeafKind::Glazed, "swing-left", 42);
+        let names: Vec<&str> = glazed.iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(names, vec!["swing-left-leaf", "swing-left-glass"]);
+        for (_, mesh) in &glazed {
+            assert_eq!(mesh.object, ArchId(42));
+            assert!(!mesh.positions.is_empty());
+        }
+
+        let half = leaf_meshes(&f, LeafKind::HalfGlazed, "swing", 43);
+        assert_eq!(half.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(), vec!["swing-leaf", "swing-glass"]);
+        assert_eq!(half[0].1.object, ArchId(43));
+
+        // A slab has no glass mesh whatever the prefix.
+        let slab = leaf_meshes(&f, LeafKind::Slab, "swing", 44);
+        assert_eq!(slab.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(), vec!["swing-leaf"]);
+        assert_eq!(slab[0].1.object, ArchId(44));
+    }
+
+    /// A recessed panel field stays inside the stiles and rails: the members alone set the leaf's
+    /// outline, so a field never reaches past the frame it is hung in.
+    #[test]
+    fn panelled_fields_stay_inside_the_stiles_and_rails() {
+        let f = frame(2.1);
+        let parts = leaf_meshes(&f, LeafKind::Panelled, "door", 21);
+        let mesh = &parts[0].1;
+        let recessed: Vec<&[f32; 3]> = mesh.positions.iter().filter(|p| ((p[1] - 2.0).abs() - 0.012).abs() < 1e-4).collect();
+        assert!(!recessed.is_empty(), "both panel fields must be built");
+        let (u0, u1) = (f.origin.x + STILE, f.origin.x + f.width - STILE);
+        let (v0, v1) = (BOTTOM_RAIL, f.height - STILE);
+        for p in recessed {
+            assert!(p[0] >= u0 - 1e-3 && p[0] <= u1 + 1e-3, "field past a stile: {}", p[0]);
+            assert!(p[2] >= v0 - 1e-3 && p[2] <= v1 + 1e-3, "field past a rail: {}", p[2]);
+        }
+        let b = mesh.bounds();
+        assert!((b.max[0] - b.min[0] - f.width).abs() < 1e-4, "outline width {}", b.max[0] - b.min[0]);
+        assert!((b.max[2] - b.min[2] - f.height).abs() < 1e-4, "outline height {}", b.max[2] - b.min[2]);
+    }
+
+    /// A leaf whose size sits exactly on the frame's acceptance limit is rejected outright, and one
+    /// just above it has no room for a field or a pane and falls back to a single closed box.
+    #[test]
+    fn a_leaf_at_the_acceptance_limit_is_rejected_and_just_above_it_is_a_slab() {
+        let kinds = [LeafKind::Slab, LeafKind::Panelled, LeafKind::Glazed, LeafKind::HalfGlazed];
+        let limit = LeafFrame { width: 1e-6, ..frame(2.1) };
+        for kind in kinds {
+            assert!(leaf_meshes(&limit, kind, "door", 31).is_empty(), "{kind:?} at the width limit");
+            assert!(leaf_panes(&limit, kind).is_empty(), "{kind:?} panes at the width limit");
+        }
+        let short = LeafFrame { height: 1e-6, ..frame(2.1) };
+        for kind in kinds {
+            assert!(leaf_meshes(&short, kind, "door", 31).is_empty(), "{kind:?} at the height limit");
+        }
+
+        let above = LeafFrame { width: 1.001e-6, ..frame(2.1) };
+        let parts = leaf_meshes(&above, LeafKind::Panelled, "door", 32);
+        assert_eq!(parts.len(), 1, "no room for a field, so a slab");
+        let mesh = &parts[0].1;
+        assert_eq!(mesh.triangle_count(), 12, "one closed box: {}", mesh.triangle_count());
+        assert!(mesh.positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
+    }
+
+    /// Only the glazed kinds report panes, and every reported pane stands for exactly one glass
+    /// box in the mesh `leaf_meshes` builds.
+    #[test]
+    fn panes_are_reported_only_for_the_glazed_kinds() {
+        let f = frame(2.1);
+        for kind in [LeafKind::None, LeafKind::Slab, LeafKind::Panelled, LeafKind::Sectional, LeafKind::OnePiece] {
+            assert!(leaf_panes(&f, kind).is_empty(), "{kind:?} has no glass");
+        }
+        for kind in [LeafKind::Glazed, LeafKind::HalfGlazed] {
+            let panes = leaf_panes(&f, kind);
+            assert_eq!(panes.len(), 1, "{kind:?}");
+            let p = panes[0];
+            assert!(p.width > 0.0 && p.height > 0.0, "{kind:?} pane size");
+            assert!((p.thickness - GLASS).abs() < 1e-12, "{kind:?} pane thickness");
+            assert!(p.origin.is_finite() && p.along.is_finite() && p.normal.is_finite());
+            let glass = leaf_meshes(&f, kind, "door", 33);
+            let boxes = glass.iter().find(|(m, _)| m == "door-glass").map(|(_, mesh)| mesh.triangle_count() / 12);
+            assert_eq!(boxes, Some(panes.len()), "{kind:?} glass boxes vs panes");
+        }
+    }
+
+    /// A leaf on a mirrored frame (the across vector reversed) has the same extents as the same leaf
+    /// on the plain frame: mirroring flips the up direction and the direction across the leaf, never
+    /// the sizes, and the meshes stay closed.
+    #[test]
+    fn a_mirrored_leaf_frame_gives_the_same_extents() {
+        let plain = frame(2.1);
+        let mirrored = LeafFrame { along: Vec3::new(-1.0, 0.0, 0.0), normal: Vec3::new(0.0, 1.0, 0.0), ..plain };
+        let a = leaf_meshes(&plain, LeafKind::Glazed, "door", 34);
+        let b = leaf_meshes(&mirrored, LeafKind::Glazed, "door", 34);
+        assert_eq!(a.len(), b.len(), "one wood mesh and one glass mesh either way");
+        for ((name, am), (_, bm)) in a.iter().zip(&b) {
+            let (ba, bb) = (am.bounds(), bm.bounds());
+            for axis in 0..3 {
+                let (ea, eb) = (ba.max[axis] - ba.min[axis], bb.max[axis] - bb.min[axis]);
+                assert!((ea - eb).abs() < 1e-4, "{name} extent {axis}: {ea} vs {eb}");
+            }
+            assert!(bm.positions.iter().all(|p| p.iter().all(|v| v.is_finite())), "{name} finite");
+            assert!(bm.is_manifold(), "{name} closed");
         }
     }
 }
