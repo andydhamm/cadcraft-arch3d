@@ -2124,8 +2124,8 @@ mod tests {
     fn grouped_cabinet_rows_read_the_trade_code_never_the_schedule_number() {
         let mut model = ArchModel::default();
         model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
-        for _ in 0..3 {
-            cabinet_with_id(&mut model, _ as u32, 0, CabinetKind::Base, 0.6, 0.6, 0.8, Fronts::Doors, 2, 0);
+        for id in 0..3 {
+            cabinet_with_id(&mut model, id, 0, CabinetKind::Base, 0.6, 0.6, 0.8, Fronts::Doors, 2, 0);
         }
         let numbers = numbers(&model);
         assert_eq!(numbers.get(&(ArchKind::Cabinet, ArchId(0))), Some(&"C01".to_string()));
@@ -2235,5 +2235,63 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].number, "D112101");
         assert_eq!(got[0].members, vec!["o0".to_string()]);
+    }
+
+    /// The level filter decides which members a grouped row lists: the mark is shared across the
+    /// levels, but a filtered schedule counts the members of its own level alone.
+    #[test]
+    fn grouped_rows_count_only_the_members_the_level_filter_keeps() {
+        let mut model = ArchModel::default();
+        model.levels =
+            vec![Level { index: 0, name: "Ground".into(), ..Level::default() }, Level { index: 1, name: "First".into(), ..Level::default() }];
+        model.walls.push(Wall { id: ArchId(0), base_level: 0, exterior: false, ..Wall::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 1, exterior: false, ..Wall::default() });
+        for id in 0..2 {
+            opening_with_id(&mut model, id, 0, 1.4, 2.1, 0.0, OpeningKind::Door, "hinged");
+        }
+        opening_with_id(&mut model, 5, 1, 1.4, 2.1, 0.0, OpeningKind::Door, "hinged");
+
+        let mark = door_mark(&model, &model.openings[0]);
+        assert!(!mark.is_empty(), "a door mark is never empty");
+        let columns = || vec!["number".into(), "count".into(), "type".into()];
+        let ground = Schedule { kind: ScheduleKind::Door, columns: columns(), level: Some(0), group: ScheduleGroup::Type, ..Schedule::default() };
+        let got = rows(&model, &ground);
+        assert_eq!(got.len(), 1, "one mark is one row");
+        assert_eq!(got[0].count, 2, "the level-1 door is not a member of a level-0 schedule");
+        assert_eq!(got[0].members, vec!["o0".to_string(), "o1".to_string()]);
+        assert_eq!(got[0].cells, vec![mark.clone(), "2".to_string(), mark]);
+
+        let all = Schedule { kind: ScheduleKind::Door, columns: columns(), group: ScheduleGroup::Type, ..Schedule::default() };
+        let got = rows(&model, &all);
+        assert_eq!(got.len(), 1, "one mark is one row across the two levels");
+        assert_eq!(got[0].count, 3);
+    }
+
+    /// A cabinet whose size is finite but far outside the millimetre range still makes one grouped
+    /// row: its number is its own trade code, its cells hold no `NaN` or `inf` text, and the
+    /// numbering path leaves it unnumbered.
+    #[test]
+    fn grouped_cabinet_rows_of_a_huge_finite_cabinet_stay_finite() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        let huge = cabinet_with_id(&mut model, 0, 0, CabinetKind::Base, 1e12, 0.6, 0.8, Fronts::Doors, 2, 0);
+        assert!(numbers(&model).get(&(ArchKind::Cabinet, huge)).is_none(), "the numbering path skips it");
+
+        let schedule = Schedule {
+            kind: ScheduleKind::Cabinet,
+            columns: vec!["number".into(), "count".into(), "width".into(), "type".into()],
+            group: ScheduleGroup::Type,
+            ..Schedule::default()
+        };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].count, 1);
+        let code = cabinet_mark(&model, &model.cabinets[0]);
+        assert!(!code.is_empty(), "a cabinet always has a trade code");
+        assert_eq!(got[0].number, code);
+        assert_eq!(got[0].cells[0], code);
+        assert_eq!(got[0].cells[3], code);
+        assert!(!got[0].cells[2].contains("NaN"), "{}", got[0].cells[2]);
+        assert!(!got[0].cells[2].contains("inf"), "{}", got[0].cells[2]);
     }
 }
