@@ -366,9 +366,12 @@ fn mark_field_is_visible_without_scrolling_when_the_door_tool_starts() {
     // The panel the Tool Sets paint into, i.e. the area a user can see without scrolling. Filled in
     // by the first frame, so no rect constant of a particular egui version is needed here.
     let visible = Rc::new(RefCell::new(None));
+    // An owned handle into the closure: `build_ui_state` needs a `'static` closure, so it cannot
+    // borrow this function's `Rc` (the shared handle keeps the panel rect readable afterwards).
+    let painted = Rc::clone(&visible);
     let mut h = egui_kittest::Harness::builder().with_size(vec2(400.0, 900.0)).build_ui_state(
-        |ui, app: &mut CadApp| {
-            *visible.borrow_mut() = Some(ui.max_rect());
+        move |ui, app: &mut CadApp| {
+            *painted.borrow_mut() = Some(ui.max_rect());
             palettes::toolsets(app, ui)
         },
         app_with_house(),
