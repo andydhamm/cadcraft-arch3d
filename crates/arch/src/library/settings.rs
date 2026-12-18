@@ -351,4 +351,51 @@ mod tests {
         let back: LightSettings = serde_json::from_value(serde_json::to_value(&l).unwrap_or_default()).unwrap_or_default();
         assert_eq!(back, l);
     }
+
+    /// The bounds are inclusive at both ends, every non-finite number is refused, and `validate`
+    /// never repairs what it refuses: the values stay exactly as they were given.
+    #[test]
+    fn settings_validate_the_bounds_and_never_repair_a_value() {
+        // Gangs: one to four inclusive, and 255 (the largest `u8`) is outside the range.
+        for gangs in [0u8, 5, 200, 255] {
+            let d = DeviceSettings { gangs, ..Default::default() };
+            assert!(d.validate().is_err(), "gangs {gangs} is taken");
+            assert_eq!(d.gangs, gangs, "validate never repairs the gangs");
+        }
+        for gangs in [1u8, 2, 3, 4] {
+            assert_eq!(DeviceSettings { gangs, ..Default::default() }.validate(), Ok(()), "gangs {gangs}");
+        }
+
+        // A hardware size: both bounds inclusive, below, above and every non-finite part refused.
+        let sizes = [
+            [0.001, 5.0, 0.001],
+            [0.000_999, 0.1, 0.1],
+            [0.1, 5.000_1, 0.1],
+            [-0.1, 0.1, 0.1],
+            [0.1, 0.1, 1e300],
+            [f64::NAN, 0.1, 0.1],
+            [f64::INFINITY, 0.1, 0.1],
+            [f64::NEG_INFINITY, 0.1, 0.1],
+        ];
+        assert_eq!(HardwareSettings { finish: "black".into(), size: Some(sizes[0]) }.validate(), Ok(()));
+        for bad in &sizes[1..] {
+            let h = HardwareSettings { finish: "chrome".into(), size: Some(*bad) };
+            assert!(h.validate().is_err(), "{bad:?} is taken");
+            assert_eq!(h.size, Some(*bad), "validate never repairs the size");
+        }
+
+        // A light: the angles are checked only when the record carries them, both bounds inclusive,
+        // and zero, negative, huge and non-finite flux or temperature are refused.
+        let angles =
+            |cone: Option<f64>, falloff: Option<f64>| LightSettings { kind: "spot".into(), cone, falloff, ..Default::default() }.validate().is_ok();
+        assert!(angles(None, None), "an absent angle is not checked");
+        assert!(angles(Some(1.0), Some(180.0)), "both bounds are inclusive");
+        assert!(!angles(Some(0.999), None), "a cone just under the bound");
+        assert!(!angles(None, Some(180.1)), "a falloff just over the bound");
+        assert!(!angles(Some(f64::NAN), None));
+        assert!(!angles(None, Some(f64::NEG_INFINITY)));
+        let flux = |v: f64| LightSettings { lumens: v, ..Default::default() }.validate().is_ok();
+        assert!(!flux(0.0) && !flux(-1.0) && !flux(f64::NAN) && !flux(f64::INFINITY) && !flux(200_000.5));
+        assert!(flux(1.0) && flux(200_000.0));
+    }
 }

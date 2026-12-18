@@ -2072,4 +2072,45 @@ mod tests {
         let none = json!({"id": "d:outlet", "name": "Outlet", "category": "Lighting and electrical", "source": "me", "file": "outlet.glb"});
         assert!(entry_record(&none, "installed:x").is_err());
     }
+
+    /// A settings block the reader cannot take refuses the whole entry (never repaired), and one it
+    /// can take is carried into the record exactly as the file spelled it.
+    #[test]
+    fn entry_record_refuses_a_hostile_settings_block() {
+        let base = json!({"id": "d:sw", "name": "Switch", "category": "Lighting and electrical", "source": "me",
+            "file": "sw.glb", "symbolType": "device", "placement": "wall", "licence": "CC0-1.0"});
+        // A block of the wrong type, and a field of the wrong type or out of range for its type.
+        for (key, v) in [
+            ("device", json!([])),
+            ("device", json!({"gangs": 300})),
+            ("device", json!({"ports": ["usb", 5]})),
+            ("hardware", json!("brass")),
+            ("hardware", json!({"size": "big"})),
+            ("light", json!(5)),
+            ("light", json!({"lumens": "many"})),
+        ] {
+            let mut e = base.clone();
+            e[key] = v.clone();
+            assert!(entry_record(&e, "installed:x").is_err(), "{key} = {v} was taken");
+        }
+        // An in-range block is kept as it stands, and its own validation still holds.
+        let mut ok = base.clone();
+        ok["device"] = json!({"style": "decorator", "gangs": 4, "ports": ["usb", "data"]});
+        ok["hardware"] = json!({"finish": "brass", "size": [0.1, 0.02, 0.02]});
+        ok["light"] = json!({"kind": "spot", "lumens": 900.0, "kelvin": 3000.0, "cone": 45.0});
+        let r = entry_record(&ok, "installed:x").expect("a record with all three blocks");
+        assert!(r.redistributable);
+        let d = r.device.expect("the device settings");
+        assert_eq!((d.style.as_str(), d.gangs, d.ports.as_slice()), ("decorator", 4, ["usb", "data".to_string()].as_slice()));
+        assert!(d.validate().is_ok());
+        assert!(r.hardware.expect("the hardware settings").validate().is_ok());
+        assert!(r.light.expect("the light settings").validate().is_ok());
+        // An empty block reads as the defaults the spec names, which validate.
+        let mut plain = base.clone();
+        plain["device"] = json!({});
+        let r = entry_record(&plain, "installed:x").expect("an empty device block");
+        let d = r.device.expect("the defaults");
+        assert_eq!((d.style.as_str(), d.gangs, d.ports.len()), ("toggle", 1, 0));
+        assert!(d.validate().is_ok());
+    }
 }

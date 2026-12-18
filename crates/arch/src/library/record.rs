@@ -220,7 +220,6 @@ pub fn ifc_class_for(category: &str, symbol_type: &str) -> &'static str {
 mod tests {
     use super::*;
     use crate::library::settings;
-    use crate::library::settings;
 
     #[test]
     fn category_names_and_order() {
@@ -461,9 +460,9 @@ mod tests {
             category: Category::LightingAndElectrical.name().into(),
             kind: ItemKind::Device,
             symbol_type: "device".into(),
-            device: Some(super::settings::DeviceSettings { style: "decorator".into(), gangs: 3, ports: vec!["data".into(), "usb".into()] }),
-            hardware: Some(super::settings::HardwareSettings { finish: "brass".into(), size: Some([0.1, 0.02, 0.02]) }),
-            light: Some(super::settings::LightSettings {
+            device: Some(settings::DeviceSettings { style: "decorator".into(), gangs: 3, ports: vec!["data".into(), "usb".into()] }),
+            hardware: Some(settings::HardwareSettings { finish: "brass".into(), size: Some([0.1, 0.02, 0.02]) }),
+            light: Some(settings::LightSettings {
                 kind: "spot".into(),
                 lumens: 900.0,
                 kelvin: 3000.0,
@@ -584,5 +583,118 @@ mod tests {
         assert_eq!(json["hardware"]["finish"], serde_json::json!("satin-nickel"));
         let back: ItemRecord = serde_json::from_value(json).unwrap_or_default();
         assert_eq!(back, set);
+    }
+
+    /// Every `ItemKind` spells its JSON name in camelCase and reads back from exactly that name:
+    /// the phase 30 kinds are `device` and `hardware`, and no other spelling is accepted.
+    #[test]
+    fn item_kind_names_are_spelled_camel_case_and_round_trip() {
+        let names: [(ItemKind, &str); 16] = [
+            (ItemKind::Symbol, "symbol"),
+            (ItemKind::Material, "material"),
+            (ItemKind::Backdrop, "backdrop"),
+            (ItemKind::Door, "door"),
+            (ItemKind::Window, "window"),
+            (ItemKind::Plant, "plant"),
+            (ItemKind::LightFixture, "lightFixture"),
+            (ItemKind::Finish, "finish"),
+            (ItemKind::Cabinet, "cabinet"),
+            (ItemKind::Fixture, "fixture"),
+            (ItemKind::FrontStyle, "frontStyle"),
+            (ItemKind::Group, "group"),
+            (ItemKind::FaceAppliance, "faceAppliance"),
+            (ItemKind::Molding, "molding"),
+            (ItemKind::Device, "device"),
+            (ItemKind::Hardware, "hardware"),
+        ];
+        for (kind, name) in names {
+            assert_eq!(serde_json::to_value(kind), serde_json::json!(name), "{name}");
+            assert_eq!(serde_json::from_value::<ItemKind>(serde_json::json!(name)), Ok(kind), "{name}");
+            // The name matches exactly: another case or a suffix is refused, never repaired.
+            assert!(serde_json::from_value::<ItemKind>(serde_json::json!(name.to_ascii_uppercase())).is_err(), "{name}");
+            assert!(serde_json::from_value::<ItemKind>(serde_json::json!(format!("{name}-x"))).is_err(), "{name}");
+        }
+    }
+
+    /// A record with every field set is spelled in camelCase throughout, carries the phase 30
+    /// blocks, and survives a JSON round trip unchanged.
+    #[test]
+    fn a_full_record_serialises_every_field_in_camel_case() {
+        let rec = ItemRecord {
+            id: "user:x".into(),
+            name: "X".into(),
+            category: Category::LightingAndElectrical.name().into(),
+            folder: "Outlets and switches".into(),
+            kind: ItemKind::Device,
+            symbol_type: "device".into(),
+            placement: Some("wall".into()),
+            size: Some([0.1, 0.02, 0.12]),
+            keywords: vec!["outlet".into()],
+            tags: vec!["Favorites".into()],
+            style: Some("decorator".into()),
+            door_type: None,
+            window_type: None,
+            mark: Some("D01".into()),
+            source: "me".into(),
+            licence: "MIT".into(),
+            author: "A. Maker".into(),
+            attribution: "attribution".into(),
+            catalog: "user".into(),
+            read_only: false,
+            normal_map: Some("x-normal.png".into()),
+            file: Some("x.glb".into()),
+            elevation: Some(1.2),
+            cutout: Some([0.1, 0.2]),
+            notes: "n".into(),
+            profile: Some(vec![[0.0, 0.0], [0.02, 0.0], [0.02, 0.05], [0.0, 0.07]]),
+            material: None,
+            device: Some(settings::DeviceSettings::default()),
+            hardware: Some(settings::HardwareSettings::default()),
+            light: Some(settings::LightSettings::default()),
+            of: Some("device:duplex".into()),
+            redistributable: redistributable("MIT"),
+        };
+        let json = serde_json::to_value(&rec).unwrap_or_default();
+        for key in [
+            "id",
+            "name",
+            "category",
+            "folder",
+            "kind",
+            "symbolType",
+            "placement",
+            "size",
+            "keywords",
+            "tags",
+            "style",
+            "mark",
+            "source",
+            "licence",
+            "author",
+            "attribution",
+            "catalog",
+            "readOnly",
+            "normalMap",
+            "file",
+            "elevation",
+            "cutout",
+            "notes",
+            "profile",
+            "device",
+            "hardware",
+            "light",
+            "of",
+            "redistributable",
+        ] {
+            assert!(json.get(key).is_some(), "{key} is missing: {json}");
+        }
+        for key in ["symbol_type", "read_only", "normal_map", "door_type", "window_type"] {
+            assert!(json.get(key).is_none(), "{key} is snake_case: {json}");
+        }
+        let back: ItemRecord = serde_json::from_value(json).unwrap_or_default();
+        assert_eq!(back, rec, "the record round trips unchanged");
+        assert!(back.device.as_ref().is_some_and(|d| d.validate().is_ok()));
+        assert!(back.hardware.as_ref().is_some_and(|h| h.validate().is_ok()));
+        assert!(back.light.as_ref().is_some_and(|l| l.validate().is_ok()));
     }
 }
