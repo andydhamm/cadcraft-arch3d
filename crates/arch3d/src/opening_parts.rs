@@ -3,11 +3,13 @@
 //! Both lists are written from the same numbers [`crate::openings::opening_meshes`] builds its
 //! glass and leaf solids from, so a pane centre probes `glass` and a leaf box centre probes `leaf`.
 
+use cadcraft_arch::projection::{ProjectionSpec, outward_normal, projection_panels};
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{Opening, OpeningKind, OpeningTop};
+use cadcraft_doc::arch::{Opening, OpeningKind, OpeningTop, OpeningType, Projection};
 use cadcraft_geom::Vec2;
 
 use crate::openings::{has_glass, leaf_parts};
+use crate::projecting::PANEL_FRAME;
 
 /// One glass pane of an opening, in model coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,6 +53,14 @@ pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
     let dir = d.normalized();
     let normal = Vec2::new(-dir.y, dir.x);
     let (base, top) = crate::wall_span(model, wall).unwrap_or((0.0, wall.height));
+    // A projecting window's glass is built outside the wall, one solid per panel (`crate::projecting`),
+    // so its panes are the projection's panels and not the flat sash rectangles below.
+    if matches!(o.kind, OpeningKind::Window) {
+        let projecting = projection_panes(wall, o, base);
+        if !projecting.is_empty() {
+            return projecting;
+        }
+    }
     let (flat, glass_off) = crate::openings::flat_glass(o, wall.thickness, base, top);
     // A shaped top glazes the shaped outline (`shaped_parts` builds it), so the reported pane must
     // come from the same outline rather than from the square rectangle: `glass_plane` reads it the
@@ -122,6 +132,64 @@ pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
     out
 }
 
+/// The [`ProjectionSpec`] of `o`, from its stored window type's projection: a box stands square to the
+/// wall and a bow splits its arc into `sashes` panels. `None` for a window that does not project.
+fn projection_spec(o: &Opening) -> Option<ProjectionSpec> {
+    let w = match o.window_type() {
+        Some(OpeningType::Window(w)) => w,
+        _ => return None,
+    };
+    let default = ProjectionSpec::default();
+    let (side_angle, panels) = match w.projection {
+        Projection::Bay => (w.side_angle, default.panels),
+        Projection::Box => (90.0, default.panels),
+        Projection::Bow => (0.0, w.sashes.max(2)),
+        _ => return None,
+    };
+    let depth = if w.projection_depth.is_finite() && w.projection_depth > 1e-9 { w.projection_depth } else { default.depth };
+    Some(ProjectionSpec { depth, side_angle, panels })
+}
+
+/// The opening's two ends on the host wall's centre line, in the wall's own start → end order: the
+/// same pair [`crate::projecting`] builds the projection from.
+fn projection_ends(o: &Opening, wall: &Wall) -> (Vec2, Vec2) {
+    let dir = (wall.end - wall.start).normalized();
+    let centre = wall.start + dir * o.offset;
+    let half = (o.width / 2.0).max(0.0);
+    (centre - dir * half, centre + dir * half)
+}
+
+/// The panes of a projecting window: one per panel of the projection's plan chain, on the line the
+/// builder's glass band runs along and over the glass height it gives it. Empty for a window that
+/// does not project, or when the projection cannot be drawn, so the caller falls back to the sashes.
+fn projection_panes(wall: &Wall, o: &Opening, base: f64) -> Vec<Pane> {
+    let Some(spec) = projection_spec(o) else { return Vec::new() };
+    let (a, b) = projection_ends(o, wall);
+    let Some(panels) = projection_panels(&spec, a, b) else { return Vec::new() };
+    let (z0, z1) = ((base + o.sill) + PANEL_FRAME, (base + o.sill + o.height) - PANEL_FRAME);
+    if !(z1 > z0) {
+        return Vec::new();
+    }
+    // The projection stands out on the outward side of the wall the panels run along, so a panel's
+    // normal is its own outward horizontal normal, flipped when the chain runs the other way.
+    let Some(out) = outward_normal(a, b) else { return Vec::new() };
+    let mid_z = (z0 + z1) / 2.0;
+    let mut out_panes = Vec::with_capacity(panels.len());
+    for (s, e) in panels {
+        let d = e - s;
+        let (len, mid) = (d.len(), s + d / 2.0);
+        if !(len > 1e-9) || !mid.is_finite() {
+            continue;
+        }
+        let mut n = outward_normal(s, e).unwrap_or(out);
+        if n.dot(out) < 0.0 {
+            n = -n;
+        }
+        out_panes.push(Pane { centre: [mid.x, mid.y, mid_z], normal: [n.x, n.y, 0.0], width: len, height: z1 - z0 });
+    }
+    out_panes
+}
+
 /// The leaf boxes of `o` in the closed position, one per leaf solid the mesh builder makes.
 pub fn leaf_boxes(model: &ArchModel, o: &Opening) -> Vec<LeafBox> {
     if !o.offset.is_finite() || !(o.width.is_finite() && o.width > 1e-9) || !o.height.is_finite() || !o.sill.is_finite() {
@@ -156,7 +224,7 @@ mod tests {
     use super::*;
     use crate::Scene3d;
     use crate::probe::probe;
-    use cadcraft_doc::arch::{DoorOperation, DoorType, LeafKind, OpeningKind, WindowOperation, WindowType};
+    use cadcraft_doc::arch::{DoorOperation, DoorType, LeafKind, OpeningKind, Projection, WindowOperation, WindowType};
     use cadcraft_doc::{ArchId, Wall};
 
     fn model() -> ArchModel {
@@ -538,6 +606,94 @@ mod tests {
         assert_eq!(sane.len(), 1, "a hinged leaf door reports one box");
         let b = sane[0];
         assert!(b.centre.iter().all(|v| v.is_finite()) && b.width > 0.0 && b.height > 0.0 && b.thickness > 0.0);
+    }
+
+    /// A projecting window carries its projection in its window type: depth, side angle and the
+    /// panels a bow's arc is split into.
+    fn projecting_window(projection: Projection, depth: f64, side_angle: f64, sashes: usize) -> Opening {
+        Opening {
+            id: ArchId(100),
+            host: ArchId(1),
+            offset: 5.0,
+            width: 1.2,
+            height: 1.5,
+            sill: 0.9,
+            frame_width: 0.05,
+            frame_depth: 0.1,
+            style: "bay".to_string(),
+            kind: OpeningKind::Window,
+            window_type: Some(WindowType { projection, projection_depth: depth, side_angle, sashes, ..WindowType::default() }),
+            ..Default::default()
+        }
+    }
+
+    /// A bay is two side panels and a centre panel: three panes, the middle one one depth out on the
+    /// wall's outward side and the two sides one run along it either side of it.
+    #[test]
+    fn bay_window_reports_three_panes_at_its_panels() {
+        let m = model();
+        let o = projecting_window(Projection::Bay, 0.6, 60.0, 3);
+        let panes = panes(&m, &o);
+        assert_eq!(panes.len(), 3, "a bay carries one pane per panel");
+        for p in &panes {
+            assert!(p.centre.iter().all(|v| v.is_finite()), "pane centre: {:?}", p.centre);
+            assert!(p.width > 0.0 && p.height > 0.0, "pane size: {:?}", (p.width, p.height));
+            assert!(p.centre[1] > 0.0, "a bay's panes stand out from the wall: {:?}", p.centre);
+        }
+        // The middle pane runs parallel to the wall, one depth out; each side panel runs at the side
+        // angle, so its middle is half the run along the wall and half the depth out.
+        let run = 0.6 / 60.0f64.to_radians().tan();
+        assert!((panes[1].centre[0] - 5.0).abs() < 1e-9, "the centre panel is on the centre line");
+        assert!((panes[1].centre[1] - 0.6).abs() < 1e-9, "the centre panel is one depth out");
+        assert!((panes[0].centre[0] - (4.4 + run / 2.0)).abs() < 1e-9, "the first side panel's run");
+        assert!((panes[2].centre[1] - 0.6).abs() < 1e-9 || (panes[2].centre[1] - 0.3).abs() < 1e-9, "the last side panel's depth");
+        // Every pane is the glass height the builder gives it: the unit's height less its frame member.
+        let glass_height = 1.5 - 2.0 * PANEL_FRAME;
+        for p in &panes {
+            assert!((p.height - glass_height).abs() < 1e-9, "pane height: {}", p.height);
+        }
+    }
+
+    /// A bow splits its arc into `sashes` panels, so it reports one pane per sash, each on the arc and
+    /// bulging outward.
+    #[test]
+    fn bow_window_reports_one_pane_per_sash() {
+        let m = model();
+        let o = projecting_window(Projection::Bow, 0.5, 0.0, 5);
+        let panes = panes(&m, &o);
+        assert_eq!(panes.len(), 5, "a five-sash bow carries five panes");
+        for (k, p) in panes.iter().enumerate() {
+            assert!(p.centre.iter().all(|v| v.is_finite()), "sash {k} centre: {:?}", p.centre);
+            assert!(p.width > 0.0 && p.height > 0.0, "sash {k} size: {:?}", (p.width, p.height));
+            assert!(p.centre[1] > 0.0, "sash {k} stands out from the wall: {:?}", p.centre);
+        }
+        let mid = panes[2].centre[1];
+        assert!(mid > 0.4, "the middle sash stands out by the projection's depth: {mid}");
+        assert!(panes[0].centre[1] < mid && panes[4].centre[1] < mid, "the ends of the arc are in by the middle");
+        // Every sash of an evenly split arc is the same length.
+        for p in &panes {
+            assert!((p.width - panes[0].width).abs() < 1e-9, "the arc's panels are equal: {}", p.width);
+        }
+    }
+
+    /// A projecting pane's centre is a point on the glass the 3D builder builds for it, so a probe
+    /// there reports `glass` for a bay, a box and a bow alike.
+    #[test]
+    fn every_projecting_pane_centre_probes_glass() {
+        for (name, o) in [
+            ("bay", projecting_window(Projection::Bay, 0.6, 60.0, 3)),
+            ("box", projecting_window(Projection::Box, 0.5, 90.0, 3)),
+            ("bow", projecting_window(Projection::Bow, 0.5, 0.0, 5)),
+        ] {
+            let m = model();
+            let found = panes(&m, &o);
+            assert!(!found.is_empty(), "{name} reports no panes");
+            let scene = scene_with(&m, o);
+            for (k, p) in found.iter().enumerate() {
+                let hit = probe(&scene, cadcraft_geom::Vec3::new(p.centre[0], p.centre[1], p.centre[2]));
+                assert_eq!(hit.map(|h| h.part).as_deref(), Some("glass"), "{name} sash {k} centre probes glass");
+            }
+        }
     }
 
     /// A shaped-top window whose centre line lies outside its glass outline (a hostile offset past

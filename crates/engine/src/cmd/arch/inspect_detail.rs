@@ -16,71 +16,45 @@ fn positive_or(v: f64, fallback: f64) -> f64 {
     if v.is_finite() && v > 0.0 { v } else { fallback }
 }
 
+/// One row per glass pane the 3D builder glazes, from [`opening_parts::panes`]: a sash window
+/// reports one row per sash pane and a glazed door one, so the row list is the pane list.
 fn pane_rows(model: &ArchModel, o: &cadcraft_doc::Opening) -> Vec<Value> {
-    let Some(glass) = glass_plane(model, o) else { return Vec::new() };
-    vec![json!({
-        "centre": [
-            finite_or(glass.centre.x, 0.0),
-            finite_or(glass.centre.y, 0.0),
-            finite_or(glass.centre.z, 0.0)
-        ],
-        "normal": [
-            finite_or(glass.normal.x, 0.0),
-            finite_or(glass.normal.y, 1.0),
-            0.0
-        ],
-        "width": positive_or(o.width, 0.05),
-        "height": positive_or(o.height, 0.05),
-    })]
+    cadcraft_arch3d::opening_parts::panes(model, o)
+        .iter()
+        .map(|p| {
+            json!({
+                "centre": [
+                    finite_or(p.centre[0], 0.0),
+                    finite_or(p.centre[1], 0.0),
+                    finite_or(p.centre[2], 0.0)
+                ],
+                "normal": [finite_or(p.normal[0], 0.0), finite_or(p.normal[1], 1.0), 0.0],
+                "width": positive_or(p.width, 0.05),
+                "height": positive_or(p.height, 0.05),
+            })
+        })
+        .collect()
 }
 
+/// One row per leaf solid [`opening_parts::leaf_boxes`] reads from the same leaf parts the mesh
+/// builder extrudes, so a four-leaf bifold reports four boxes and each centre probes `leaf`.
 fn leaf_box_rows(model: &ArchModel, o: &cadcraft_doc::Opening) -> Vec<Value> {
-    if !matches!(o.kind, cadcraft_doc::arch::OpeningKind::Door | cadcraft_doc::arch::OpeningKind::GarageDoor) {
-        return Vec::new();
-    }
-    let wall = model.wall(o.host);
-    let mut sx = wall.map_or(0.0, |w| w.start.x);
-    let mut sy = wall.map_or(0.0, |w| w.start.y);
-    let mut ex = wall.map_or(1.0, |w| w.end.x);
-    let mut ey = wall.map_or(0.0, |w| w.end.y);
-    if !sx.is_finite() {
-        sx = 0.0;
-    }
-    if !sy.is_finite() {
-        sy = 0.0;
-    }
-    if !ex.is_finite() {
-        ex = sx + 1.0;
-    }
-    if !ey.is_finite() {
-        ey = sy;
-    }
-    let dx = ex - sx;
-    let dy = ey - sy;
-    let len_sq = dx * dx + dy * dy;
-    let (ux, uy, nx, ny) = if len_sq.is_finite() && len_sq > 1e-18 {
-        let len = len_sq.sqrt();
-        (dx / len, dy / len, -dy / len, dx / len)
-    } else {
-        (1.0, 0.0, 0.0, 1.0)
-    };
-    let bottom = finite_or(wall.map_or(0.0, |w| w.bottom_z(&model.levels)), 0.0);
-    let offset = finite_or(o.offset, 0.0);
-    let height = positive_or(o.height, 0.05);
-    let sill = finite_or(o.sill, 0.0);
-    let width = positive_or(o.width, 0.05);
-    let thickness = positive_or(0.04, 0.01);
-    vec![json!({
-        "centre": [
-            finite_or(sx + ux * offset, 0.0),
-            finite_or(sy + uy * offset, 0.0),
-            finite_or(bottom + sill + height / 2.0, 0.0)
-        ],
-        "normal": [finite_or(nx, 0.0), finite_or(ny, 1.0), 0.0],
-        "width": width,
-        "height": height,
-        "thickness": thickness,
-    })]
+    cadcraft_arch3d::opening_parts::leaf_boxes(model, o)
+        .iter()
+        .map(|b| {
+            json!({
+                "centre": [
+                    finite_or(b.centre[0], 0.0),
+                    finite_or(b.centre[1], 0.0),
+                    finite_or(b.centre[2], 0.0)
+                ],
+                "normal": [finite_or(b.normal[0], 0.0), finite_or(b.normal[1], 1.0), 0.0],
+                "width": positive_or(b.width, 0.05),
+                "height": positive_or(b.height, 0.05),
+                "thickness": positive_or(b.thickness, 0.01),
+            })
+        })
+        .collect()
 }
 
 /// Add the phase-17 fields to the `stairs`, `railings`, `rooms` and `openings` rows in `out`.
@@ -335,6 +309,53 @@ mod tests {
         let r = &out["rooms"][0];
         assert_eq!(r["boards"], 90.0);
         assert_eq!(r["rails"], json!([]));
+    }
+
+    /// `arch.inspect` reads the pane and leaf lists from the same builders the 3D scene is built from,
+    /// so a four-leaf bifold reports four leaf boxes and not one box over the whole door.
+    #[test]
+    fn inspect_reports_four_leaf_boxes_for_a_four_leaf_bifold() {
+        let mut model = ArchModel::default();
+        let wid = model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, height: 2.7, ..Wall::default() });
+        let mut o = Opening::new(wid, 5.0, 1.8, 2.1, OpeningKind::Door);
+        o.style = "bifold".to_string();
+        if let Some(mut dt) = o.door_type() {
+            dt.leaves = 4;
+            o.door_type = Some(dt);
+        }
+        model.push_opening(o);
+        let mut out = make_out(false, false, false, true);
+        inspect_details(&model, &mut out);
+        let boxes = out["openings"][0]["leafBoxes"].as_array().map_or(Vec::new(), |a| a.to_vec());
+        assert_eq!(boxes.len(), 4, "a four-leaf bifold reports four leaf boxes");
+        for b in &boxes {
+            assert_eq!(b["centre"].as_array().map_or(0, |c| c.len()), 3);
+            assert!(b["width"].as_f64().is_some_and(|w| w > 0.0), "a leaf box has a real width");
+            assert!(b["thickness"].as_f64().is_some_and(|t| t > 0.0), "a leaf box has a real thickness");
+        }
+    }
+
+    /// A double-hung window carries two sashes, so its row reports two panes, each on its own track.
+    #[test]
+    fn inspect_reports_two_panes_for_a_double_hung_window() {
+        let mut model = ArchModel::default();
+        let wid = model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, height: 2.7, ..Wall::default() });
+        let o = Opening {
+            kind: OpeningKind::Window,
+            style: "double-hung".to_string(),
+            width: 1.2,
+            height: 1.5,
+            sill: 0.9,
+            frame_width: 0.05,
+            frame_depth: 0.1,
+            ..Opening::new(wid, 4.0, 1.2, 1.5, OpeningKind::Window)
+        };
+        model.push_opening(o);
+        let mut out = make_out(false, false, false, true);
+        inspect_details(&model, &mut out);
+        let panes = out["openings"][0]["panes"].as_array().map_or(Vec::new(), |a| a.to_vec());
+        assert_eq!(panes.len(), 2, "a double-hung window reports two panes");
+        assert!(panes[0]["centre"] != panes[1]["centre"], "the two sashes are not on one plane");
     }
 
     #[test]
