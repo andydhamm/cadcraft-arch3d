@@ -193,7 +193,7 @@ fn fixture_groups(model: &ArchModel) -> Vec<(String, Vec<ArchId>)> {
     groups(items).into_iter().enumerate().map(|(i, ids)| (format!("F{:02}", i + 1), ids)).collect()
 }
 
-fn cabinet_identity(item: &Cabinet) -> Option<String> {
+fn cabinet_identity(model: &ArchModel, item: &Cabinet) -> Option<String> {
     let width = mm(item.width)?;
     let depth = mm(item.depth)?;
     let height = mm(item.height)?;
@@ -206,7 +206,7 @@ fn cabinet_identity(item: &Cabinet) -> Option<String> {
         fronts_name(item.fronts),
         item.doors,
         item.drawers,
-        cabinet_mark(item)
+        cabinet_mark(model, item)
     ))
 }
 
@@ -224,7 +224,7 @@ pub fn numbers(model: &ArchModel) -> BTreeMap<(ArchKind, ArchId), String> {
         by_prefix.entry(prefix).or_default().entry(identity).or_default().push(opening.id);
     }
     for cabinet in &model.cabinets {
-        let Some(identity) = cabinet_identity(cabinet) else { continue };
+        let Some(identity) = cabinet_identity(model, cabinet) else { continue };
         by_prefix.entry('C').or_default().entry(identity).or_default().push(cabinet.id);
     }
 
