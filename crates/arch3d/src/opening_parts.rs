@@ -150,7 +150,8 @@ fn projection_spec(o: &Opening) -> Option<ProjectionSpec> {
         _ => return None,
     };
     let depth = if w.projection_depth.is_finite() && w.projection_depth > 1e-9 { w.projection_depth } else { default.depth };
-    Some(ProjectionSpec { depth, side_angle, panels })
+    // A non-default base keeps this literal compiling when another segment adds a field.
+    Some(ProjectionSpec { depth, side_angle, panels, ..Default::default() })
 }
 
 /// The opening's two ends on the host wall's centre line, in the wall's own start → end order: the
