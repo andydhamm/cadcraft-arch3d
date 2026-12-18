@@ -63,14 +63,37 @@ const SASH_STYLES: [&str; 8] = ["single-hung", "double-hung", "slider", "casemen
 /// load migration build identically and a deferred view cannot differ from a fresh one. A style
 /// text outside [`SASH_STYLES`] — the legacy generic `"window"`, an empty style, a free-text label —
 /// stays plain glass, so older drawings keep their phase-17 shape.
+/// The window type an opening reads its operation and its sashes from: the type it stores when it
+/// carries one, else the type [`Opening::opening_type`] infers for it from its style and kind.
+///
+/// The stored type wins so a unit built by a command, the same unit read back from a drawing and one
+/// whose host wall was split all read the same numbers; [`None`] when the opening carries no window
+/// type and infers none, which is the plain pane of phases 17 to 30.
+fn window_type_of(o: &Opening) -> Option<WindowType> {
+    if let Some(w) = &o.window_type {
+        return Some(w.clone());
+    }
+    match o.opening_type() {
+        OpeningType::Window(w) => Some(w),
+        _ => None,
+    }
+}
+
+/// The operation the 3D builder uses.
+///
+/// Read through [`window_type_of`], so a window built by a command (no stored type) and the same
+/// window after the load migration build identically and a deferred view cannot differ from a fresh
+/// one. A style text outside [`SASH_STYLES`] — the legacy generic `"window"`, an empty style, a
+/// free-text label — stays plain glass, so older drawings keep their phase-17 shape whatever the
+/// stored type says.
 fn builder_operation(o: &Opening) -> WindowOperation {
     let style = o.style.trim();
     if !SASH_STYLES.iter().any(|s| style.eq_ignore_ascii_case(s)) {
         return WindowOperation::Fixed;
     }
-    match o.opening_type() {
-        OpeningType::Window(w) => w.operation,
-        _ => WindowOperation::Fixed,
+    match window_type_of(o) {
+        Some(w) => w.operation,
+        None => WindowOperation::Fixed,
     }
 }
 
@@ -114,12 +137,12 @@ fn panels(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
 /// The type's `sashes` decides it and nothing else — the glass width does not — so a one-sash
 /// casement stays one panel however wide its glass is, and a wide one-sash unit is not cut in two.
 /// Read through [`Opening::opening_type`], the same accessor [`builder_operation`] uses, so a window
-/// built by a command and the same window read back from a drawing split identically. Clamped to
-/// 1..=9.
+/// built by a command and the same window read back from a drawing split identically, and the kind
+/// of the opening never enters it. Clamped to 1..=9.
 fn panel_count(o: &Opening) -> usize {
-    let sashes = match o.opening_type() {
-        OpeningType::Window(w) => w.sashes,
-        _ => return 1,
+    let sashes = match window_type_of(o) {
+        Some(w) => w.sashes,
+        None => return 1,
     };
     if sashes == 0 {
         return 1;
@@ -1724,6 +1747,85 @@ mod tests {
             assert!(p.width > 0.0 && p.height > 0.0, "every panel of the door-kind opening keeps glass: {p:?}");
             assert!(p.centre_u.is_finite() && p.centre_z.is_finite(), "every panel of the door-kind opening is finite: {p:?}");
         }
+    }
+
+    /// A stored window type decides the split even when the style names another operation: the type is
+    /// the data, so a `double-hung` style carrying a three-sash casement type cuts three panels with
+    /// two mullions on the panel boundaries, and the count is never overridden by the style.
+    #[test]
+    fn a_stored_window_type_decides_the_split_even_when_the_style_names_another_operation() {
+        let glass = GlassRect::new(-1.2, 1.2, 0.95, 2.35);
+        let mut o = window("double-hung", 2.4, 1.4, 0.95, WindowOperation::Casement);
+        if let Some(w) = o.window_type.as_mut() {
+            w.sashes = 3;
+        }
+        assert_eq!(panel_count(&o), 3, "the stored type carries three sashes");
+        let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.02);
+        assert_eq!(panes.len(), 3, "three sashes give three panes");
+        let mullions: Vec<&SashBox> = boxes.iter().filter(|b| b.material == "window-mullion").collect();
+        assert_eq!(mullions.len(), 2, "two mullions between three panels");
+        let step = (glass.u1 - glass.u0) / 3.0;
+        for (i, m) in mullions.iter().enumerate() {
+            let boundary = glass.u0 + step * (i + 1) as f64;
+            assert!(((m.u0 + m.u1) / 2.0 - boundary).abs() < 1e-12, "mullion {i} is off its boundary: {m:?}");
+            assert!((m.u1 - m.u0 - MULLION_W).abs() < 1e-12, "mullion {i} is not mullion wide: {m:?}");
+            assert!(m.u0 > glass.u0 && m.u1 < glass.u1, "mullion {i} leaves the glass: {m:?}");
+        }
+        for p in &panes {
+            assert!(p.width > 0.0 && p.height > 0.0, "every panel keeps glass of a real area: {p:?}");
+            assert!(p.centre_u.is_finite() && p.centre_z.is_finite(), "every panel is finite: {p:?}");
+        }
+        assert_eq!(panes[0].centre_u < panes[1].centre_u, "the panels run along the wall");
+        assert!(panes[1].centre_u < panes[2].centre_u, "the panels are in order");
+    }
+
+    /// A style outside [`SASH_STYLES`] names no operation, so a stored type never reaches the split:
+    /// an empty style and a free-text label both glaze one plain pane however many sashes the type
+    /// carries, which is what keeps an older drawing's window its phase-17 shape.
+    #[test]
+    fn a_style_outside_the_table_stays_plain_whatever_the_stored_type_says() {
+        let glass = GlassRect::new(-1.2, 1.2, 0.95, 2.35);
+        for style in ["", "kitchen window", "picture window"] {
+            let mut o = window(style, 2.4, 1.4, 0.95, WindowOperation::Casement);
+            if let Some(w) = o.window_type.as_mut() {
+                w.sashes = 3;
+            }
+            let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.02);
+            assert_eq!(panes.len(), 1, "{style:?} glazes one plain pane");
+            assert!(!boxes.iter().any(|b| b.material == "window-mullion"), "{style:?} carries no mullion");
+            assert!(!boxes.iter().any(|b| b.material == "window-sash"), "{style:?} carries no sash member");
+            assert_eq!(
+                panes[0],
+                SashPane { centre_u: 0.0, centre_z: (glass.z0 + glass.z1) / 2.0, width: glass.u1 - glass.u0, height: glass.z1 - glass.z0, off: 0.02 }
+            );
+        }
+    }
+
+    /// A door-kind opening carrying a window type is still split by that type: the kind names the host
+    /// and never the geometry, so three sashes cut three panels with two mullions, and the panels keep
+    /// the whole glass height on one plane.
+    #[test]
+    fn a_door_kind_stored_type_carries_its_own_sashes_and_mullions() {
+        let glass = GlassRect::new(-1.2, 1.2, 0.95, 2.35);
+        let mut o = window("casement", 2.4, 1.4, 0.95, WindowOperation::Casement);
+        o.kind = OpeningKind::Door;
+        if let Some(w) = o.window_type.as_mut() {
+            w.sashes = 3;
+        }
+        assert_eq!(panel_count(&o), 3, "the stored type carries three sashes whatever the kind says");
+        let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.01);
+        assert_eq!(panes.len(), 3, "three sashes give three panes whatever the kind says");
+        assert_eq!(boxes.iter().filter(|b| b.material == "window-mullion").count(), 2, "two mullions between three panels");
+        for p in &panes {
+            assert!((p.off - 0.01).abs() < 1e-12, "every panel is on the glass plane: {p:?}");
+            assert!((p.height - (glass.z1 - glass.z0 - 2.0 * MEMBER)).abs() < 1e-12, "every panel keeps the glass height inside its members: {p:?}");
+        }
+        let panels = panels_of(&o, &glass, 0.01);
+        assert_eq!(panels.len(), 3, "three panels");
+        assert!((panels[0].rect.u0 - glass.u0).abs() < 1e-12, "the first panel starts at the glass edge");
+        assert!((panels[2].rect.u1 - glass.u1).abs() < 1e-12, "the last panel ends at the glass edge");
+        assert!((panels[1].rect.u0 - panels[0].rect.u1 - MULLION_W).abs() < 1e-12, "the first pair leaves a mullion gap");
+        assert!((panels[2].rect.u0 - panels[1].rect.u1 - MULLION_W).abs() < 1e-12, "the second pair leaves a mullion gap");
     }
 
     /// Glass wider than a finite number carries an infinite width: the builder's finiteness guard
