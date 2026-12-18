@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-18 08:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-18 08:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 37 of 42 segments merged · 9 of 15 acceptance checks**
 
-19,320 workspace tests passing at the last merge · 2134 segments merged in all · 0 of 19 seats working
+19,329 workspace tests passing at the last merge · 2136 segments merged in all · 0 of 19 seats working
 
 ## Phases
 
@@ -41,21 +41,24 @@ Updated 2026-12-18 08:30 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 9 / 15 | 26.5 h so far · expected done Dec 18 12:52–Dec 19 10:06 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 9 / 15 | 26.8 h so far · expected done Dec 18 13:06–Dec 19 10:21 UTC |
 
 ## Phase 31 segments
 
-37 merged, 3 replaced, 3 queued, 2 gate
+37 merged, 3 replaced, 2 gate, 2 queued, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p31-fix-inspect-parts` | arch.inspect panes and leafBoxes list every pane and leaf the 3D builds | gate | qwen4-ws2 |
-| `p31-fix-library-icon-object` | library.icon draws a placed object; the hopper window item | gate | qwen4-ws1 |
+| `p31-fix-library-icon-object` | library.icon draws a placed object; the hopper window item | merging | qwen4-ws1 |
+| `p31-fix-tool-type-section` | Door/window/garage tools: Type section with a Mark field | gate | qwen4-ws1 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 18 08:30 | `harden-p30-fix-window-icons-show-their-style` | merged | 19,329 pass | tturbo-mac |
+| Dec 18 08:30 | `harden-p31-fix-inspect-types` | merged | 19,329 pass | darwin-ws3 |
 | Dec 18 08:01 | `p31-fix-library-icon-object` | refused | 0 pass | qwen4-ws1 |
 | Dec 18 08:01 | `harden-p31-guide-section-2` | merged | 19,320 pass | qwen4-ws5 |
 | Dec 18 07:40 | `harden-p31-fix-marks-shared` | merged | 19,313 pass | qwen4-ws5 |
@@ -66,8 +69,6 @@ Updated 2026-12-18 08:30 UTC. This page and the card in the README are regenerat
 | Dec 18 05:01 | `harden-p31-library-types` | merged | 19,242 pass | tturbo-mac |
 | Dec 18 04:30 | `p31-fix-marks-shared` | merged | 19,226 pass | tturbo-mac |
 | Dec 18 04:03 | `p31-projecting-3d` | merged | 19,223 pass | qwen4-ws1 |
-| Dec 18 03:40 | `harden-p31-library-types` | refused | 0 pass | tturbo-mac |
-| Dec 18 03:40 | `p31-fix-word-matching` | merged | 19,214 pass | qwen4-ws2 |
 
 ## Seats active in the last hour
 
@@ -82,13 +83,13 @@ Updated 2026-12-18 08:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2101 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2102 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 411 |
+| qwen4-ws1 | qwen4 | gate | 413 |
 | qwen4-ws2 | qwen4 | gate | 66 |
-| qwen4-ws5 | qwen4 | gate | 156 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1694 |
+| qwen4-ws5 | qwen4 | gate | 158 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1694 |
 | tturbo-mac2 | tturbo-ultraheretic | agent | 1121 |
