@@ -346,14 +346,12 @@ fn mark_row(ui: &mut egui::Ui, buf: &mut String) {
         let mut job = egui::text::LayoutJob::simple(label.to_string(), crate::theme::body(), t.text_dim, 106.0);
         job.halign = egui::Align::RIGHT;
         let galley = ui.painter().layout_job(job);
-        let (lr, lresp) = ui.allocate_exact_size(vec2(118.0, galley.size().y.max(22.0)), Sense::hover());
+        let (lr, _) = ui.allocate_exact_size(vec2(118.0, galley.size().y.max(22.0)), Sense::hover());
         ui.painter().galley(pos2(lr.right() - 6.0, lr.center().y - galley.size().y / 2.0), galley, t.text_dim);
-        ui.label_inputs_by(lresp.id, |ui| {
-            let field = ui.add_sized([ui.available_width() - 10.0, 20.0], egui::TextEdit::singleline(buf).hint_text("D112101"));
-            // egui's own `Role` has no text-box variant (those live under `egui::accesskit::Role`),
-            // so the field is described with the role it is addressed by: its label.
-            field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
-        });
+        let field = ui.add_sized([ui.available_width() - 10.0, 20.0], egui::TextEdit::singleline(buf).hint_text("D112101"));
+        // egui's own `Role` has no text-box variant (those live under `egui::accesskit::Role`),
+        // so the field is described with the role it is addressed by: its label.
+        field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
     });
 }
 

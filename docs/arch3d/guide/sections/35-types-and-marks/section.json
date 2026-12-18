@@ -35,6 +35,7 @@
     {"label": "Marks", "in": "Properties", "say": "In the plan view's Properties, turn on the **Marks** label."},
     {"run": "arch.inspect", "params": {"planLabels": true}},
     {"expect": {"at": "/reply/planLabels/0/text", "equals": "D112101"}},
+    {"plan": [12, 11.2], "say": "Click the fourth door to show that the plan is live after the mark label is turned on."},
     {"shot": "marks", "caption": "The plan carries the type mark D112101 beside the fourth door."}
   ]
 }
