@@ -3194,6 +3194,79 @@ fn library_read_is_not_a_gap() {
     assert!(!with(json!({"run": "library", "params": {"for": "wall"}})).is_empty(), "a library call with `for` still needs a gap");
 }
 
+/// `is_probe` for library commands with every shape of params: absent, null, non-object,
+/// with and without a `for` key (of any value). `library.item` is always a probe.
+#[test]
+fn is_probe_for_library_commands_with_various_param_shapes() {
+    assert!(is_probe(&json!({"run": "library"}), "run"));
+    assert!(is_probe(&json!({"run": "library", "params": null}), "run"));
+    assert!(is_probe(&json!({"run": "library", "params": 7}), "run"));
+    assert!(is_probe(&json!({"run": "library", "params": {}}), "run"));
+    assert!(is_probe(&json!({"run": "library", "params": {"q": "oak"}}), "run"));
+    assert!(!is_probe(&json!({"run": "library", "params": {"for": "wall"}}), "run"));
+    assert!(!is_probe(&json!({"run": "library", "params": {"for": null}}), "run"));
+    assert!(!is_probe(&json!({"run": "library", "params": {"for": 7}}), "run"));
+    assert!(is_probe(&json!({"run": "library.item"}), "run"));
+    assert!(is_probe(&json!({"run": "library.item", "params": {"id": "x"}}), "run"));
+    assert!(is_probe(&json!({"control": "library"}), "control"));
+    assert!(is_probe(&json!({"control": "library.item"}), "control"));
+    assert!(!is_probe(&json!({"run": "library.search"}), "run"));
+}
+
+/// A phase-30 section refuses a `text` step typing a library id with any of the eight prefixes.
+#[test]
+fn phase_30_section_refuses_all_eight_library_id_prefixes() {
+    for prefix in LIBRARY_PREFIXES {
+        let (i, breaks) = breaks_typing(&format!("{}oak", prefix));
+        assert_eq!(breaks, vec![format!("step {i} types a library id ({}oak); click the item in the Library", prefix)], "{prefix}");
+    }
+}
+
+/// The six phase-30 section names survive a JSON text round trip unchanged and are still
+/// known and well-formed after re-parsing.
+#[test]
+fn phase_30_section_names_round_trip_through_json() {
+    let names: Vec<String> = PHASE30_SECTIONS.iter().map(|s| s.to_owned()).collect();
+    let text = serde_json::to_string(&names).expect("serialize phase-30 names");
+    let again: Vec<String> = serde_json::from_str(&text).expect("reparse phase-30 names");
+    assert_eq!(again, names, "phase-30 names changed in round trip");
+    for name in &again {
+        assert!(is_known_section(name), "{name}");
+        assert!(is_section_name(name), "{name}");
+    }
+}
+
+/// A `library` call with a `for` key in a phase-30 section is a gap: it needs `say` and `gap`.
+#[test]
+fn library_with_for_key_in_phase_30_section_is_a_gap() {
+    let mut s = sound();
+    if let Some(steps) = s["steps"].as_array_mut() {
+        steps.insert(0, json!({"setup": true, "inspect": true}));
+        steps.push(json!({"run": "library", "params": {"for": "wall"}, "say": "Browse the library for walls."}));
+    }
+    s["start"] = json!("Start from a new home plan.");
+    let breaks = rule_breaks(&s);
+    assert!(!breaks.is_empty(), "library with for key needs a gap");
+    assert!(breaks.iter().any(|b| b.contains("\"gap\"")), "the break must mention gap: {breaks:?}");
+}
+
+/// `is_known_section` accepts every planned and phase-30 name, and refuses empty strings,
+/// near-misses, and names from other phases.
+#[test]
+fn is_known_section_edge_cases() {
+    assert!(!is_known_section(""));
+    assert!(!is_known_section("29-material-library-2"));
+    assert!(!is_known_section("35-material-library"));
+    assert!(!is_known_section("00-first-floor-plan"));
+    assert!(!is_known_section("28-workspaces-and-panels-copy"));
+    for name in PLANNED_SECTIONS {
+        assert!(is_known_section(name), "{name}");
+    }
+    for name in PHASE30_SECTIONS {
+        assert!(is_known_section(name), "{name}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Hardening for the `see` and `keyword` kinds: JSON round trips, the runner's
 // keyword refusal, the reader on missing/empty/`files-only` roots, and the
