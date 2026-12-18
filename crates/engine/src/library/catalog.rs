@@ -593,6 +593,15 @@ pub fn entry_record_with_defaults(v: &Value, catalog: &str, top_licence: Option<
     if !v.is_object() {
         return Err("the entry is not an object".into());
     }
+    // A settings block must be an object: a list, a number or a string is refused, never defaulted
+    // (a derived struct reads a sequence as its fields, so `[]` would otherwise pass).
+    for key in ["device", "hardware", "light"] {
+        if let Some(block) = v.get(key).filter(|b| !b.is_null())
+            && !block.is_object()
+        {
+            return Err(format!("`{key}` must be an object of settings"));
+        }
+    }
     let mut r: ItemRecord = serde_json::from_value(v.clone()).map_err(|e| format!("the entry is unreadable: {e}"))?;
     // A `light` without `lumens` is the lamp model's source geometry, not light settings.
     if v.get("light").and_then(|light| light.get("lumens")).and_then(Value::as_f64).is_none() {
@@ -2075,6 +2084,32 @@ mod tests {
 
     /// A settings block the reader cannot take refuses the whole entry (never repaired), and one it
     /// can take is carried into the record exactly as the file spelled it.
+    /// A settings block that is not an object is refused for each of the three blocks: a list, a
+    /// number, a string, a boolean and `null` (an absent block). An object carrying a field no
+    /// reader knows is still taken, with the fields it does carry.
+    #[test]
+    fn entry_record_refuses_a_settings_block_that_is_not_an_object() {
+        let base = json!({"id": "d:x", "name": "X", "category": "Lighting and electrical", "source": "me",
+            "file": "x.glb", "symbolType": "device", "placement": "wall", "licence": "CC0-1.0"});
+        for key in ["device", "hardware", "light"] {
+            for bad in [json!([]), json!([{"gangs": 1}]), json!(5), json!("brass"), json!(true), json!(-1.5)] {
+                let mut e = base.clone();
+                e[key] = bad.clone();
+                assert!(entry_record(&e, "installed:x").is_err(), "{key} = {bad} was taken");
+            }
+            // An absent block is not a refusal.
+            let mut none = base.clone();
+            none[key] = json!(null);
+            assert!(entry_record(&none, "installed:x").is_ok(), "{key} = null refused");
+        }
+        // A field no reader knows is ignored, and the fields it does carry are kept.
+        let mut ok = base.clone();
+        ok["device"] = json!({"style": "decorator", "gangs": 2, "unknown": [1, 2, 3]});
+        let r = entry_record(&ok, "installed:x").expect("an object block is an object block");
+        let d = r.device.expect("the device settings");
+        assert_eq!((d.style.as_str(), d.gangs), ("decorator", 2));
+    }
+
     #[test]
     fn entry_record_refuses_a_hostile_settings_block() {
         let base = json!({"id": "d:sw", "name": "Switch", "category": "Lighting and electrical", "source": "me",

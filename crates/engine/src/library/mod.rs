@@ -1137,6 +1137,36 @@ mod tests {
         );
     }
 
+    /// An item kept in memory is marked `redistributable` from its licence, and a copy that names
+    /// a hardware kind keeps its settings and its own licence mark.
+    #[test]
+    fn an_added_user_item_keeps_its_settings_and_its_licence_mark() {
+        use cadcraft_arch::library::{HardwareSettings, ItemKind};
+        let mut lib = Library::with_user_dir(None);
+        lib.add_user_item(ItemRecord {
+            id: "user:my-knob".into(),
+            name: "My knob".into(),
+            category: Category::CabinetParts.name().into(),
+            kind: ItemKind::Hardware,
+            symbol_type: "knob".into(),
+            hardware: Some(HardwareSettings { finish: "brass".into(), size: Some([0.05, 0.02, 0.02]), ..Default::default() }),
+            licence: "MIT".into(),
+            ..Default::default()
+        });
+        let rec = lib.item("user:my-knob").expect("the item");
+        assert!(rec.redistributable, "MIT ships with the app");
+        assert!(!rec.read_only);
+        assert_eq!(rec.catalog, "user");
+        let settings = rec.hardware.as_ref().expect("the hardware settings");
+        assert_eq!(settings.finish, "brass");
+        assert_eq!(settings.size, Some([0.05, 0.02, 0.02]));
+        assert!(settings.validate().is_ok());
+        assert!(lib.item("user:my-knob").is_some_and(|r| r.folder.is_empty()), "the folder is the command's to fill");
+        // A licence outside the list is carried but marked as not shipping.
+        lib.add_user_item(ItemRecord { id: "user:nc-2".into(), licence: "GPL-3.0".into(), ..Default::default() });
+        assert!(!lib.item("user:nc-2").expect("the GPL item").redistributable);
+    }
+
     /// A user item added in memory takes its `redistributable` from its licence, and removing one
     /// leaves the sorted index intact.
     #[test]
@@ -1146,7 +1176,9 @@ mod tests {
         lib.add_user_item(ItemRecord { id: "user:nc".into(), name: "NC part".into(), licence: "CC-BY-NC-4.0".into(), ..Default::default() });
         assert!(lib.item("user:mit").expect("the MIT item").redistributable);
         assert!(!lib.item("user:nc").expect("the NC item").redistributable);
-        assert_eq!(lib.items().iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["user:mit", "user:nc"]);
+        // Only the user catalog's own items: the built-in and sample items are all still there.
+        let added: Vec<&str> = lib.items().iter().filter(|r| r.catalog == "user").map(|r| r.id.as_str()).collect();
+        assert_eq!(added, ["user:mit", "user:nc"]);
         assert!(lib.remove_user_item("user:mit"));
         assert!(!lib.remove_user_item("user:nothing"), "removing what is not there");
         assert!(lib.item("user:mit").is_none());

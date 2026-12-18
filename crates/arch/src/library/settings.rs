@@ -329,6 +329,76 @@ mod tests {
         }
     }
 
+    /// Every block's `Default` is the value the spec names, and each default validates: a `toggle`
+    /// device of one gang with no ports, `satin-nickel` hardware with no size of its own, and a
+    /// `point` light of 800 lm at 2700 K with no angle and no photometric file.
+    #[test]
+    fn the_defaults_are_the_values_the_spec_names() {
+        let d = DeviceSettings::default();
+        assert_eq!(d.validate(), Ok(()));
+        assert_eq!((d.style.as_str(), d.gangs, d.ports.len()), ("toggle", 1, 0));
+
+        let h = HardwareSettings::default();
+        assert_eq!(h.validate(), Ok(()));
+        assert_eq!(h.finish, "satin-nickel");
+        assert_eq!(h.size, None);
+
+        let l = LightSettings::default();
+        assert_eq!(l.validate(), Ok(()));
+        assert_eq!((l.kind.as_str(), l.lumens, l.kelvin), ("point", 800.0, 2700.0));
+        assert_eq!((l.cone, l.falloff, l.ies), (None, None, None));
+
+        // A block read from an empty JSON object is exactly that default, and validates.
+        let empty: DeviceSettings = serde_json::from_value(serde_json::json!({})).unwrap_or_default();
+        assert_eq!(empty, d);
+        let empty: HardwareSettings = serde_json::from_value(serde_json::json!({})).unwrap_or_default();
+        assert_eq!(empty, h);
+        let empty: LightSettings = serde_json::from_value(serde_json::json!({})).unwrap_or_default();
+        assert_eq!(empty, l);
+    }
+
+    /// A refusal names the field it refuses and never repairs the value: the message carries the
+    /// field's own name, and the block still holds exactly what it was given.
+    #[test]
+    fn a_refusal_names_its_field_and_leaves_the_value_alone() {
+        let d = DeviceSettings { style: "rocker".into(), gangs: 9, ports: vec!["vga".into()], ..Default::default() };
+        let e = d.validate().unwrap_err();
+        assert!(e.contains("style"), "{e}");
+        assert_eq!(d.style, "rocker");
+
+        let gangs = DeviceSettings { gangs: 0, ..Default::default() };
+        let e = gangs.validate().unwrap_err();
+        assert!(e.contains("gangs"), "{e}");
+        assert_eq!(gangs.gangs, 0);
+
+        let ports = DeviceSettings { ports: vec!["vga".into()], ..Default::default() };
+        let e = ports.validate().unwrap_err();
+        assert!(e.contains("port"), "{e}");
+        assert_eq!(ports.ports, vec!["vga".to_string()]);
+
+        let h = HardwareSettings { finish: "gold".into(), size: Some([0.0, 0.1, 0.1]), ..Default::default() };
+        let e = h.validate().unwrap_err();
+        assert!(e.contains("finish"), "{e}");
+        assert_eq!(h.size, Some([0.0, 0.1, 0.1]));
+
+        let size = HardwareSettings { finish: "brass".into(), size: Some([0.1, 9.0, 0.1]), ..Default::default() };
+        assert!(size.validate().unwrap_err().contains("size"));
+        assert_eq!(size.size, Some([0.1, 9.0, 0.1]));
+
+        let l = LightSettings { kind: "area".into(), lumens: 0.0, kelvin: 500.0, ..Default::default() };
+        let e = l.validate().unwrap_err();
+        assert!(e.contains("kind"), "{e}");
+        assert_eq!((l.lumens, l.kelvin), (0.0, 500.0));
+        let flux = LightSettings { lumens: 1.0e9, ..Default::default() };
+        assert!(flux.validate().unwrap_err().contains("lumens"));
+        let temp = LightSettings { kelvin: 1.0e9, ..Default::default() };
+        assert!(temp.validate().unwrap_err().contains("kelvin"));
+        let cone = LightSettings { kind: "spot".into(), cone: Some(1e9), ..Default::default() };
+        assert!(cone.validate().unwrap_err().contains("cone"));
+        let falloff = LightSettings { kind: "spot".into(), falloff: Some(-1.0), ..Default::default() };
+        assert!(falloff.validate().unwrap_err().contains("falloff"));
+    }
+
     /// A record at every limit at once: a four-gang device carrying all five port kinds, the
     /// largest and the smallest hardware size, and a spot light at both flux and temperature
     /// bounds with both angles at their limits. Each stays exactly as given and round trips.
@@ -381,7 +451,12 @@ mod tests {
         for bad in &sizes[1..] {
             let h = HardwareSettings { finish: "chrome".into(), size: Some(*bad) };
             assert!(h.validate().is_err(), "{bad:?} is taken");
-            assert_eq!(h.size, Some(*bad), "validate never repairs the size");
+            // Compared part by part: a NaN size never equals itself, and `validate` must leave it
+            // exactly as it was given.
+            assert!(
+                h.size.is_some_and(|s| s.iter().zip(*bad).all(|(a, b)| (a.is_nan() && b.is_nan()) || a == b)),
+                "validate never repairs the size: {h:?}"
+            );
         }
 
         // A light: the angles are checked only when the record carries them, both bounds inclusive,

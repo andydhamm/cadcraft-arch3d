@@ -460,8 +460,13 @@ mod tests {
             category: Category::LightingAndElectrical.name().into(),
             kind: ItemKind::Device,
             symbol_type: "device".into(),
-            device: Some(settings::DeviceSettings { style: "decorator".into(), gangs: 3, ports: vec!["data".into(), "usb".into()] }),
-            hardware: Some(settings::HardwareSettings { finish: "brass".into(), size: Some([0.1, 0.02, 0.02]) }),
+            device: Some(settings::DeviceSettings {
+                style: "decorator".into(),
+                gangs: 3,
+                ports: vec!["data".into(), "usb".into()],
+                ..Default::default()
+            }),
+            hardware: Some(settings::HardwareSettings { finish: "brass".into(), size: Some([0.1, 0.02, 0.02]), ..Default::default() }),
             light: Some(settings::LightSettings {
                 kind: "spot".into(),
                 lumens: 900.0,
@@ -469,6 +474,7 @@ mod tests {
                 cone: Some(45.0),
                 falloff: None,
                 ies: Some("spot.ies".into()),
+                ..Default::default()
             }),
             of: Some("device:duplex".into()),
             licence: "MIT".into(),
@@ -564,7 +570,10 @@ mod tests {
             assert!(json.get(k).is_none(), "{k} should be skipped when None");
         }
         assert!(rec.redistributable, "CC0-1.0 ships with the app");
-        assert_eq!(settings::DeviceSettings::default(), settings::DeviceSettings { style: "toggle".into(), gangs: 1, ports: Vec::new() });
+        assert_eq!(
+            settings::DeviceSettings::default(),
+            settings::DeviceSettings { style: "toggle".into(), gangs: 1, ports: Vec::new(), ..Default::default() }
+        );
         assert_eq!(settings::HardwareSettings::default().finish, "satin-nickel");
         assert_eq!(settings::HardwareSettings::default().size, None);
         assert_eq!(
@@ -614,6 +623,47 @@ mod tests {
             assert!(serde_json::from_value::<ItemKind>(serde_json::json!(name.to_ascii_uppercase())).is_err(), "{name}");
             assert!(serde_json::from_value::<ItemKind>(serde_json::json!(format!("{name}-x"))).is_err(), "{name}");
         }
+    }
+
+    /// A record carrying all three phase 30 blocks survives a round trip through a JSON *string*
+    /// (the form a catalog file or a user item file holds), with every field spelled in camelCase
+    /// and every block inside the ranges the spec states.
+    #[test]
+    fn a_record_with_settings_blocks_round_trips_through_a_string() {
+        let rec = ItemRecord {
+            id: "user:my-light".into(),
+            name: "My light".into(),
+            category: Category::LightingAndElectrical.name().into(),
+            kind: ItemKind::LightFixture,
+            symbol_type: "light".into(),
+            placement: Some("ceiling".into()),
+            hardware: Some(settings::HardwareSettings { finish: "bronze".into(), size: Some([0.2, 0.05, 0.3]), ..Default::default() }),
+            light: Some(settings::LightSettings {
+                kind: "spot".into(),
+                lumens: 200_000.0,
+                kelvin: 20_000.0,
+                cone: Some(180.0),
+                falloff: Some(1.0),
+                ies: None,
+                ..Default::default()
+            }),
+            device: Some(settings::DeviceSettings { gangs: 4, ..Default::default() }),
+            of: Some("lightfixture:Pendant".into()),
+            licence: "CC0-1.0".into(),
+            redistributable: redistributable("CC0-1.0"),
+            ..Default::default()
+        };
+        let text = serde_json::to_string(&rec).unwrap_or_default();
+        assert!(text.contains("\"hardware\"") && text.contains("\"light\"") && text.contains("\"device\"") && text.contains("\"of\""), "{text}");
+        let back: ItemRecord = serde_json::from_str(&text).unwrap_or_default();
+        assert_eq!(back, rec, "the record round trips through a string");
+        let json = serde_json::to_value(&back).unwrap_or_default();
+        assert_eq!(json["light"]["lumens"], serde_json::json!(200_000.0));
+        assert_eq!(json["hardware"]["finish"], serde_json::json!("bronze"));
+        assert_eq!(json["device"]["style"], serde_json::json!("toggle"));
+        assert!(back.light.as_ref().is_some_and(|l| l.validate().is_ok()));
+        assert!(back.hardware.as_ref().is_some_and(|h| h.validate().is_ok()));
+        assert!(back.device.as_ref().is_some_and(|d| d.validate().is_ok()));
     }
 
     /// A record with every field set is spelled in camelCase throughout, carries the phase 30
