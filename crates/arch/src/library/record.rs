@@ -219,6 +219,7 @@ pub fn ifc_class_for(category: &str, symbol_type: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::library::settings;
 
     #[test]
     fn category_names_and_order() {
@@ -490,5 +491,59 @@ mod tests {
         assert!(rec.device.as_ref().is_some_and(|d| d.validate().is_ok()));
         assert!(rec.hardware.as_ref().is_some_and(|h| h.validate().is_ok()));
         assert!(rec.light.as_ref().is_some_and(|l| l.validate().is_ok()));
+    }
+
+    /// The record helpers read the symbol type before the category: a device or a mechanical item
+    /// is filed under its own layer whatever the category, while an empty or a compound symbol type
+    /// falls back rather than being repaired here (splitting a compound type is `default_folder`'s
+    /// job in the engine).
+    #[test]
+    fn folder_and_layer_read_the_symbol_type_first() {
+        assert_eq!(layer_for("Materials", "device"), "E-POWR");
+        assert_eq!(layer_for("Backdrops", "mechanical"), "M-EQPM");
+        assert_eq!(layer_for("Plants", "knob"), "L-PLNT");
+        assert_eq!(layer_for("Furniture", ""), "I-FURN");
+        assert_eq!(folder_for("Lighting and electrical", ""), "Other");
+        assert_eq!(folder_for("Lighting and electrical", "door-hardware"), "Door hardware");
+        assert_eq!(layer_for("Materials", "door-hardware"), "I-FURN", "only device and mechanical have a layer of their own");
+        assert_eq!(folder_for("Furniture", "knob/hinge"), "Other", "this function does not split a compound symbol type");
+    }
+
+    /// `of` survives a round trip and is skipped when a record has none, and `redistributable`
+    /// follows the licence exactly: a record whose licence does not ship with the app is marked as
+    /// such, and the exact strings are the only ones that count.
+    #[test]
+    fn of_round_trips_and_redistributable_follows_the_licence() {
+        let rec = ItemRecord {
+            id: "user:my-hinge".into(),
+            name: "My hinge".into(),
+            kind: ItemKind::Hardware,
+            of: Some("hardware:hinge-euro".into()),
+            licence: "GPL-3.0".into(),
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&rec).unwrap_or_default();
+        assert_eq!(json["of"], serde_json::json!("hardware:hinge-euro"));
+        assert_eq!(json["redistributable"], serde_json::json!(false), "a licence outside the list never ships");
+        assert_eq!(json["kind"], serde_json::json!("hardware"));
+
+        let mut mit = rec.clone();
+        mit.licence = "MIT OR Apache-2.0".into();
+        mit.redistributable = redistributable(&mit.licence);
+        let json = serde_json::to_value(&mit).unwrap_or_default();
+        assert_eq!(json["redistributable"], serde_json::json!(true));
+        let back: ItemRecord = serde_json::from_value(json).unwrap_or_default();
+        assert_eq!(back.of.as_deref(), Some("hardware:hinge-euro"));
+        assert_eq!(back.licence, "MIT OR Apache-2.0");
+        assert!(back.redistributable);
+
+        // A record that copies no kind skips `of`, and the defaults carry no settings block.
+        let plain = ItemRecord { id: "x:y".into(), name: "Y".into(), ..Default::default() };
+        let json = serde_json::to_value(&plain).unwrap_or_default();
+        for k in ["of", "material", "device", "hardware", "light"] {
+            assert!(json.get(k).is_none(), "{k} should be skipped when None");
+        }
+        let back: ItemRecord = serde_json::from_value(json).unwrap_or_default();
+        assert_eq!(back, plain);
     }
 }

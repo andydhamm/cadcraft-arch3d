@@ -216,4 +216,102 @@ mod tests {
         assert!(!ok(LightSettings { kind: "spot".into(), falloff: Some(0.999), ..Default::default() }));
         assert!(ok(LightSettings { kind: "spot".into(), cone: Some(1.0), falloff: Some(180.0), ies: Some(String::new()), ..Default::default() }));
     }
+
+    /// The hostile device records: a style that is not exactly `toggle` or `decorator`, gangs at
+    /// both ends and beyond, and ports that are empty, wrongly cased, unknown or one too many.
+    #[test]
+    fn device_settings_refuse_hostile_ports_and_gangs() {
+        let mut d = DeviceSettings { style: "decorator".into(), gangs: 4, ports: vec!["usb".into(); 6], ..Default::default() };
+        assert!(d.validate().is_ok(), "six ports and four gangs: {d:?}");
+        d.gangs = 5;
+        assert!(d.validate().is_err(), "five gangs");
+        d.gangs = 1;
+        assert!(d.validate().is_ok(), "one gang");
+        d.gangs = 0;
+        assert!(d.validate().is_err(), "no gang at all");
+        d.gangs = 4;
+        d.style = String::new();
+        assert!(d.validate().is_err(), "an empty style");
+        d.style = "Decorator".into();
+        assert!(d.validate().is_err(), "a style name matches exactly");
+        d.style = " toggle".into();
+        assert!(d.validate().is_err(), "a style with a leading space");
+        d.style = "toggle".into();
+        d.ports = vec![String::new()];
+        assert!(d.validate().is_err(), "an empty port name");
+        d.ports = vec!["USB".into()];
+        assert!(d.validate().is_err(), "a port name matches exactly");
+        d.ports = vec!["data".into(), "phone".into(), "coax".into(), "hdmi".into(), "usb".into(), "data".into()];
+        assert!(d.validate().is_ok(), "a repeated port is still one of the five kinds");
+        d.ports = vec!["data".into(); 7];
+        assert!(d.validate().is_err(), "seven ports");
+    }
+
+    /// Every numeric bound is checked and never repaired: zero, negative, huge and non-finite
+    /// numbers are refused, and both bounds are inclusive.
+    #[test]
+    fn settings_refuse_zero_negative_huge_and_non_finite_numbers() {
+        let lumens = |v: f64| LightSettings { lumens: v, ..Default::default() }.validate().is_ok();
+        assert!(!lumens(f64::NAN), "NaN flux");
+        assert!(!lumens(f64::INFINITY), "infinite flux");
+        assert!(!lumens(f64::NEG_INFINITY), "negative infinite flux");
+        assert!(!lumens(-1e300), "a huge negative flux");
+        assert!(!lumens(200_000.5), "flux just over the bound");
+        assert!(lumens(1.0) && lumens(200_000.0), "the flux bounds are inclusive");
+
+        let kelvin = |v: f64| LightSettings { kelvin: v, ..Default::default() }.validate().is_ok();
+        assert!(!kelvin(f64::NAN), "NaN colour temperature");
+        assert!(!kelvin(1e300), "a huge colour temperature");
+        assert!(!kelvin(999.999_9), "just under the bound");
+        assert!(kelvin(1_000.0) && kelvin(20_000.0), "the temperature bounds are inclusive");
+
+        let cone = |v: Option<f64>| LightSettings { kind: "spot".into(), cone: v, ..Default::default() }.validate().is_ok();
+        assert!(cone(None), "an absent cone angle is not checked");
+        assert!(!cone(Some(0.0)), "a zero cone angle");
+        assert!(!cone(Some(f64::NEG_INFINITY)), "an infinite cone angle");
+        assert!(!cone(Some(180.5)), "a cone angle just over the bound");
+        assert!(cone(Some(1.0)) && cone(Some(180.0)), "the cone bounds are inclusive");
+
+        let size = |v: Option<[f64; 3]>| HardwareSettings { finish: "black".into(), size: v }.validate().is_ok();
+        assert!(!size(Some([0.1, 1e300, 0.1])), "a huge size");
+        assert!(!size(Some([0.1, -0.001, 0.1])), "a negative size");
+        assert!(!size(Some([0.1, f64::NAN, 0.1])), "a NaN size");
+        assert!(size(Some([0.001, 0.1, 5.0])), "both size bounds are inclusive");
+        assert!(size(None), "a hardware item with no size of its own");
+    }
+
+    /// The three blocks round trip in camelCase JSON: an absent block reads as its defaults, an
+    /// absent optional field stays absent, and nothing is repaired on the way back.
+    #[test]
+    fn settings_round_trip_through_camel_case_json() {
+        let d = DeviceSettings { style: "decorator".into(), gangs: 3, ports: vec!["hdmi".into(), "usb".into()] };
+        let json = serde_json::to_value(&d).unwrap_or_default();
+        assert_eq!(json, serde_json::json!({"style": "decorator", "gangs": 3, "ports": ["hdmi", "usb"]}));
+        let back: DeviceSettings = serde_json::from_value(json).unwrap_or_default();
+        assert_eq!(back, d);
+
+        let h = HardwareSettings { finish: "bronze".into(), size: None };
+        let json = serde_json::to_value(&h).unwrap_or_default();
+        assert!(json.get("size").is_none(), "an absent size stays absent: {json}");
+        let back: HardwareSettings = serde_json::from_value(json).unwrap_or_default();
+        assert_eq!(back, h);
+
+        let l = LightSettings { kind: "spot".into(), lumens: 900.0, kelvin: 3000.0, cone: Some(45.0), falloff: None, ies: Some("spot.ies".into()) };
+        let json = serde_json::to_value(&l).unwrap_or_default();
+        assert_eq!(json["kind"], serde_json::json!("spot"));
+        assert_eq!(json["lumens"], serde_json::json!(900.0));
+        assert_eq!(json["cone"], serde_json::json!(45.0));
+        assert_eq!(json["ies"], serde_json::json!("spot.ies"));
+        assert!(json.get("falloff").is_none(), "an absent falloff stays absent: {json}");
+        let back: LightSettings = serde_json::from_value(json).unwrap_or_default();
+        assert_eq!(back, l);
+
+        // An empty block reads as the defaults, which validate; anything else is refused, not
+        // defaulted.
+        let empty: LightSettings = serde_json::from_value(serde_json::json!({})).unwrap_or_default();
+        assert_eq!((empty.kind.as_str(), empty.lumens, empty.kelvin), ("point", 800.0, 2700.0));
+        assert!(empty.validate().is_ok());
+        assert!(serde_json::from_value::<DeviceSettings>(serde_json::json!([1])).is_err(), "a list is not a settings block");
+        assert!(serde_json::from_value::<HardwareSettings>(serde_json::json!("brass")).is_err(), "a bare string is not a settings block");
+    }
 }
