@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-18 16:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-18 16:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 31 of 31: Doors, windows and cabinets know what they are — 47 of 51 segments merged · 11 of 15 acceptance checks**
+**Phase 31 of 31: Doors, windows and cabinets know what they are — 48 of 51 segments merged · 11 of 15 acceptance checks**
 
-19,463 workspace tests passing at the last merge · 2154 segments merged in all · 0 of 19 seats working
+19,470 workspace tests passing at the last merge · 2156 segments merged in all · 0 of 19 seats working
 
 ## Phases
 
@@ -41,15 +41,14 @@ Updated 2026-12-18 16:30 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 11 / 15 | 34.5 h so far · expected done Dec 18 19:27–Dec 19 05:06 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 11 / 15 | 34.8 h so far · expected done Dec 18 18:58–Dec 19 04:12 UTC |
 
 ## Phase 31 segments
 
-47 merged, 3 replaced, 3 merging, 1 gate
+48 merged, 3 replaced, 2 merging, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p31-fix-bow-plan-panels` | A bow's plan outline has one panel per sash | merging | qwen4-ws2 |
 | `p31-fix-saved-bay-depth` | A saved bay window stands its full depth out | gate | qwen4-ws1 |
 | `p31-fix-panelled-face` | A panelled leaf's face has recessed fields | merging | qwen4-ws2 |
 | `p31-fix-one-mark-label` | Tool Sets shows one Mark field | merging | qwen4-ws5 |
@@ -58,6 +57,8 @@ Updated 2026-12-18 16:30 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 18 16:37 | `harden-p31-fix-half-glazed-pane` | merged | 19,470 pass | qwen4-ws5 |
+| Dec 18 16:37 | `p31-fix-bow-plan-panels` | merged | 19,470 pass | qwen4-ws2 |
 | Dec 18 16:03 | `harden-p31-fix-casement-sashes` | merged | 19,463 pass | qwen4-ws5 |
 | Dec 18 15:12 | `p31-fix-half-glazed-pane` | merged | 19,439 pass | qwen4-ws2 |
 | Dec 18 14:52 | `p31-fix-casement-sashes` | merged | 19,437 pass | qwen4-ws2 |
@@ -68,8 +69,6 @@ Updated 2026-12-18 16:30 UTC. This page and the card in the README are regenerat
 | Dec 18 12:29 | `p31-fix-props-schedule-planview` | merged | 19,402 pass | qwen4-ws2 |
 | Dec 18 11:52 | `harden-p31-leaf-construction` | merged | 19,399 pass | qwen4-ws5 |
 | Dec 18 11:52 | `harden-p31-fix-library-icon-object` | merged | 19,399 pass | tturbo-mac |
-| Dec 18 11:52 | `harden-p31-part-names-owner` | merged | 19,399 pass | qwen4-ws5 |
-| Dec 18 11:25 | `upstream-sync-699add514` | merged | 19,379 pass | qwen4-ws2 |
 
 ## Seats active in the last hour
 
@@ -84,13 +83,13 @@ Updated 2026-12-18 16:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2137 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2139 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 439 |
+| qwen4-ws1 | qwen4 | gate | 441 |
 | qwen4-ws2 | qwen4 | gate | 87 |
-| qwen4-ws5 | qwen4 | idle | 201 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1710 |
+| qwen4-ws5 | qwen4 | gate | 201 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1710 |
 | tturbo-mac2 | tturbo-ultraheretic | agent | 1121 |
