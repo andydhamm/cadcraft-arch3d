@@ -199,9 +199,13 @@ pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (V
             build_sash(o, &p.rect, prefix, p.off, &mut boxes, &mut panes);
         }
     }
-    // A mullion between the panels of a window that opens, full frame depth.
+    // A mullion between the panels of a window that opens, full frame depth. A frame depth that is
+    // not usable cannot build a closed solid, so it is omitted rather than emitted with poisoned
+    // depth.
     if matches!(builder_operation(o), WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper)
         && glass.u1 - glass.u0 > PANEL_SPLIT
+        && o.frame_depth.is_finite()
+        && o.frame_depth > 0.0
     {
         boxes.push(mullion(glass, glass_off, o.frame_depth, prefix));
     }
@@ -820,6 +824,86 @@ mod tests {
         assert!(boxes.iter().any(|b| b.material == "window-grille"), "fixed glass carries its grille");
         assert!(boxes.iter().any(|b| b.material == "window-glass"), "fixed glass is glazed");
         assert!(!boxes.iter().any(|b| b.material == "window-sash"), "fixed glass has no sash members");
+    }
+
+    /// A mullion is built at the full frame depth, so a hostile frame depth must not leak a poisoned
+    /// member descriptor into the opening builder.
+    #[test]
+    fn a_mullion_is_not_built_with_a_hostile_frame_depth() {
+        let glass = GlassRect::new(-1.2, 1.2, 0.95, 2.35);
+        for depth in [f64::NAN, f64::INFINITY, 0.0, -0.1] {
+            let mut o = window("casement", 2.4, 1.4, 0.95, WindowOperation::Casement);
+            o.frame_depth = depth;
+            let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.02);
+            assert!(!boxes.iter().any(|b| b.material == "window-mullion"), "{depth} frame depth built a mullion");
+            for b in &boxes {
+                assert!(b.depth.is_finite() && b.depth > 0.0, "{depth} frame depth member {b:?}");
+            }
+            assert_eq!(panes.len(), 2, "{depth} frame depth keeps both panels");
+        }
+
+        let mut o = window("casement", 2.4, 1.4, 0.95, WindowOperation::Casement);
+        o.frame_depth = 0.1;
+        let (boxes, _) = crate::sash::build(&o, &glass, "window", 0.02);
+        assert!(boxes.iter().any(|b| b.material == "window-mullion"), "a usable frame depth carries the mullion");
+    }
+
+    /// Every member and pane a sash unit reports stays inside the glass rectangle it was given.
+    #[test]
+    fn every_sash_member_and_pane_stays_inside_the_glass_it_was_given() {
+        let glass = GlassRect::new(-1.2, 1.2, 0.95, 2.35);
+        let eps = 1e-12;
+        let ops = [
+            WindowOperation::SingleHung,
+            WindowOperation::DoubleHung,
+            WindowOperation::Slider,
+            WindowOperation::Casement,
+            WindowOperation::Awning,
+            WindowOperation::Hopper,
+            WindowOperation::Fixed,
+            WindowOperation::Picture,
+        ];
+        for op in ops {
+            let mut o = window("window", 2.4, 1.4, 0.95, op);
+            o.frame_width = 0.0;
+            let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.02);
+            assert!(!boxes.is_empty(), "{op:?} built no members");
+            assert!(!panes.is_empty(), "{op:?} reported no panes");
+            for b in &boxes {
+                assert!(b.u1 > b.u0 && b.z1 > b.z0 && b.depth > 0.0, "{op:?} member has no extent: {b:?}");
+                assert!(b.u0 >= glass.u0 - eps && b.u1 <= glass.u1 + eps, "{op:?} member leaves the glass along the wall: {b:?}");
+                assert!(b.z0 >= glass.z0 - eps && b.z1 <= glass.z1 + eps, "{op:?} member leaves the glass vertically: {b:?}");
+            }
+            for p in &panes {
+                let (u0, u1) = (p.centre_u - p.width / 2.0, p.centre_u + p.width / 2.0);
+                let (z0, z1) = (p.centre_z - p.height / 2.0, p.centre_z + p.height / 2.0);
+                assert!(p.width > 0.0 && p.height > 0.0, "{op:?} pane has no area");
+                assert!(u0 >= glass.u0 - eps && u1 <= glass.u1 + eps, "{op:?} pane leaves the glass along the wall: {p:?}");
+                assert!(z0 >= glass.z0 - eps && z1 <= glass.z1 + eps, "{op:?} pane leaves the glass vertically: {p:?}");
+            }
+        }
+    }
+
+    /// A top-only grille is built per pane, so every bar stays in the upper half of the pane it
+    /// belongs to rather than crossing a meeting rail into the other sash.
+    #[test]
+    fn a_top_only_grille_stays_in_the_upper_half_of_each_hung_pane() {
+        let glass = GlassRect::new(-1.2, 1.2, 0.95, 2.35);
+        let mut o = window("double-hung", 2.4, 1.4, 0.95, WindowOperation::DoubleHung);
+        o.grille = Some(Grille { across: 2, down: 2, top_only: true, ..Default::default() });
+        let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.0);
+        let bars: Vec<&SashBox> = boxes.iter().filter(|b| b.material == "window-grille").collect();
+        assert!(!bars.is_empty(), "a grille carries bars");
+        assert_eq!(panes.len(), 2, "a double-hung carries two panes");
+        for b in &bars {
+            let inside = panes.iter().any(|p| {
+                b.u0 >= p.centre_u - p.width / 2.0 - 1e-12
+                    && b.u1 <= p.centre_u + p.width / 2.0 + 1e-12
+                    && b.z0 >= p.centre_z - 1e-12
+                    && b.z1 <= p.centre_z + p.height / 2.0 + 1e-12
+            });
+            assert!(inside, "a top-only grille bar left the upper half of its pane: {b:?}");
+        }
     }
 
     #[test]

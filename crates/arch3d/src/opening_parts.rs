@@ -352,6 +352,45 @@ mod tests {
         }
     }
 
+    /// The pane list `panes` reports and the one `sash::build` builds come from the same numbers:
+    /// each reported pane sits on its own track at the pane's centre, in model coordinates.
+    #[test]
+    fn the_reported_panes_are_the_ones_the_sash_builder_builds() {
+        let m = model();
+        for (style, op) in
+            [("double-hung", WindowOperation::DoubleHung), ("slider", WindowOperation::Slider), ("casement", WindowOperation::Casement)]
+        {
+            let o = Opening {
+                kind: OpeningKind::Window,
+                style: style.to_string(),
+                width: 2.4,
+                height: 1.4,
+                sill: 0.9,
+                window_type: Some(WindowType { operation: op, ..WindowType::default() }),
+                ..opening(OpeningKind::Window, style, 2.4, 1.4, 0.9)
+            };
+            let reported = panes(&m, &o);
+            assert_eq!(reported.len(), 2, "{style} carries two panes");
+
+            let wall = &m.walls[0];
+            let (base, top) = crate::wall_span(&m, wall).unwrap_or((0.0, wall.height));
+            let (rect, off) = crate::openings::flat_glass(&o, wall.thickness, base, top);
+            let (_, built) = crate::sash::build(&o, &rect, "window", off);
+            assert_eq!(reported.len(), built.len(), "{style}");
+
+            let dir = (wall.end - wall.start).normalized();
+            let normal = Vec2::new(-dir.y, dir.x);
+            for (p, b) in reported.iter().zip(&built) {
+                let centre = wall.start + dir * (o.offset + b.centre_u) + normal * b.off;
+                assert!((p.centre[0] - centre.x).abs() < 1e-9, "{style} pane centre x: {}", p.centre[0]);
+                assert!((p.centre[1] - centre.y).abs() < 1e-9, "{style} pane centre y: {}", p.centre[1]);
+                assert!((p.centre[2] - b.centre_z).abs() < 1e-9, "{style} pane centre z: {}", p.centre[2]);
+                assert!((p.width - b.width).abs() < 1e-9, "{style} pane width: {}", p.width);
+                assert!((p.height - b.height).abs() < 1e-9, "{style} pane height: {}", p.height);
+            }
+        }
+    }
+
     /// A shaped-top window builds its glass from the shaped outline (`openings::shaped_parts`), so
     /// the pane `panes` reports must come from that same outline: its centre probes the glass and
     /// its size matches the glass mesh's bounding box.
