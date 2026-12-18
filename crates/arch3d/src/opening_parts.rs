@@ -183,7 +183,7 @@ fn projection_spec(o: &Opening) -> Option<ProjectionSpec> {
     let side_angle = if side_angle.is_finite() && side_angle.is_sign_positive() && side_angle < 90.0 && depth.is_finite() && depth > 0.0 {
         let run = depth / side_angle.to_radians().tan();
         let limit = max_side_run(o.width);
-        if run.is_finite() && run > limit && limit > 0.0 { limit.atan2(depth).to_degrees() } else { side_angle }
+        if run.is_finite() && run > limit && limit > 0.0 { depth.atan2(limit).to_degrees() } else { side_angle }
     } else {
         side_angle
     };
@@ -760,11 +760,10 @@ mod tests {
         // side angle, so its middle is half the depth out from the exterior face.
         assert!((panes[1].centre[0] - 5.0).abs() < 1e-9, "the centre panel is on the centre line");
         assert!((panes[1].centre[1] + (0.15 + 0.6)).abs() < 1e-6, "the centre panel is one depth out: {}", panes[1].centre[1]);
-        // This bay's side panels run 0.346 m along the wall, short of the limit, so their middle is
-        // half the depth out.
-        let run = 0.6 / 60.0f64.to_radians().tan();
+        // This bay's side panels run 0.346 m along the wall, short of the limit, so each one spans
+        // the whole depth and its middle is half the depth out from the exterior face.
         for k in [0usize, 2] {
-            assert!((panes[k].centre[1] + (0.15 + run / 2.0)).abs() < 1e-6, "side panel {k} is half the depth out: {}", panes[k].centre[1]);
+            assert!((panes[k].centre[1] + (0.15 + 0.6 / 2.0)).abs() < 1e-6, "side panel {k} is half the depth out: {}", panes[k].centre[1]);
         }
         // Every pane is the glass height the builder gives it: the unit's height less its frame member.
         let glass_height = 1.5 - 2.0 * PANEL_FRAME;
