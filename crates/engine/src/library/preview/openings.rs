@@ -291,6 +291,9 @@ mod tests {
         item_preview(&mut s.library, &item).unwrap().unwrap()
     }
 
+    /// The built-in styles whose type has nothing to open, and so draw no mark on the glass.
+    const NO_MARK_STYLES: [&str; 3] = ["picture", "fixed", "hopper"];
+
     #[test]
     fn window_marks_lie_on_the_glass() {
         crate::library::testing::install_io();
@@ -298,7 +301,7 @@ mod tests {
         for style in WINDOW_STYLES {
             let preview = preview_of(&mut s, &format!("window:{style}"));
             let mark = preview.meshes.iter().find(|m| m.material == "window-mark");
-            assert_eq!(mark.is_some(), !matches!(style, "picture" | "fixed"), "{style}");
+            assert_eq!(mark.is_some(), !NO_MARK_STYLES.contains(&style), "{style}");
             let Some(mark) = mark else { continue };
             assert!(preview.materials.contains_key("window-mark"), "{style}");
             let glass = preview.meshes.iter().find(|m| m.material == "window-glass").unwrap().bounds();
@@ -530,7 +533,7 @@ mod tests {
         let [left, right, bottom, top] = glass;
         for style in WINDOW_STYLES {
             let marks = style_marks(style, glass);
-            assert_eq!(!marks.is_empty(), !matches!(style, "picture" | "fixed"), "{style}");
+            assert_eq!(!marks.is_empty(), !NO_MARK_STYLES.contains(&style), "{style}");
             for mark in &marks {
                 match *mark {
                     Mark::Bar { u0, u1, z0, z1 } => {
