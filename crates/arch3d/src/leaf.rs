@@ -617,7 +617,10 @@ mod tests {
             if v < 0.0 || u + v > 1.0 {
                 continue;
             }
-            out.push(a[1] + dot(e2, qv) / det);
+            // `t` is measured along the ray from its origin, which stands at y = 0, so the
+            // crossing height is `t` itself: adding the triangle vertex's y reports every crossing
+            // about twice as high as the face it came from.
+            out.push(dot(e2, qv) / det);
         }
         out.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         out
@@ -638,15 +641,24 @@ mod tests {
         let f = frame(2.1);
         let parts = leaf_meshes(&f, LeafKind::Panelled, "door", 41);
         let wood = mesh_of(&parts, "door-leaf").expect("the wood mesh");
-        let (across, up) = (0.9 / 15.0, 2.1 / 9.0);
+        // 3 mm inside either face: inside the full-thickness members, and outside the fields,
+        // which sit RECESS back from each face.
+        let inset = 0.003;
+        let field_face = (f.thickness - 2.0 * RECESS) / 2.0;
+        assert!(f.thickness / 2.0 - inset > field_face, "a probe 3 mm inside the face must clear the recessed fields at {field_face}");
+        // Leaf coordinates: u across from the origin, v up, and `side` through the leaf.
+        let at = |u: f64, v: f64, side: f64| [f.origin.x + u, f.origin.y + side * (f.thickness / 2.0 - inset), f.origin.z + v];
+
+        // A grid over the whole leaf, read 3 mm inside each face.
         let probe = |side: f64| {
-            let y = f.origin.y + side * (f.thickness / 2.0 - 0.003);
+            let (across, up) = (f.width / 15.0, f.height / 9.0);
             let mut wood = 0;
             let mut air = 0;
             for i in 0..15 {
                 for j in 0..9 {
-                    let p = [f.origin.x + across * (i as f64 + 0.5), y, f.origin.z + up * (j as f64 + 0.5)];
-                    if in_wood(wood_mesh(&parts), p) {
+                    let u = across * (i as f64 + 0.5);
+                    let v = up * (j as f64 + 0.5);
+                    if in_wood(wood_mesh(&parts), at(u, v, side)) {
                         wood += 1;
                     } else {
                         air += 1;
@@ -662,11 +674,26 @@ mod tests {
         assert!(air_low > 0, "the panel fields are not flush with the face");
         assert_eq!(wood_low + air_low, 135, "15 by 9 points on each face");
 
-        // One point in the lower field and one on the frame, on the −y face.
-        let face = f.origin.y - f.thickness / 2.0 + 0.003;
-        assert!(!in_wood(wood_mesh(&parts), [1.5, face, 2.5]), "air over the field");
-        assert!(in_wood(wood_mesh(&parts), [1.05, face, 3.0]), "wood over a stile");
-        assert!(in_wood(wood_mesh(&parts), [1.5, face, 2.1]), "wood over the bottom rail");
+        // Where each region is, in leaf coordinates: the stiles run the whole height, the rails
+        // span the band between them, and the two fields sit between the rails.
+        let top = f.height - STILE;
+        let (m0, m1) = (MID_RAIL_AT * f.height - MID_RAIL / 2.0, MID_RAIL_AT * f.height + MID_RAIL / 2.0);
+        let members = [
+            (STILE / 2.0, 0.5 * f.height),           // the left stile
+            (f.width - STILE / 2.0, 0.5 * f.height), // the right stile
+            (0.5 * f.width, 0.5 * BOTTOM_RAIL),      // the bottom rail
+            (0.5 * f.width, MID_RAIL_AT * f.height), // the mid rail
+            (0.5 * f.width, top + STILE / 2.0),      // the top rail
+        ];
+        let fields = [(0.5 * f.width, 0.5 * (BOTTOM_RAIL + m0)), (0.5 * f.width, 0.5 * (m1 + top))];
+        for side in [-1.0, 1.0] {
+            for (u, v) in members {
+                assert!(in_wood(wood_mesh(&parts), at(u, v, side)), "leaf over a member at {u} {v}");
+            }
+            for (u, v) in fields {
+                assert!(!in_wood(wood_mesh(&parts), at(u, v, side)), "air over a field at {u} {v}");
+            }
+        }
     }
 
     /// The wood mesh of the leaf, for the probes above.
