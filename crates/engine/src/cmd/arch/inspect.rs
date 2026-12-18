@@ -90,6 +90,9 @@ fn insert_opening_type_fields(o: &cadcraft_doc::Opening, exterior: bool, obj: &m
             obj.insert("sideAngle".to_string(), json!(w.side_angle));
             obj.insert("mark".to_string(), json!(cadcraft_doc::arch::opening_type::window_mark(&w)));
         }
+        // The doc resolves every known kind to a type, so `None` means an opening whose kind has no
+        // type at all: report no type fields rather than invent them (never panic).
+        OpeningType::None => {}
     }
     obj.insert("label".to_string(), json!(o.label));
     obj.insert("exterior".to_string(), json!(exterior));
@@ -6649,6 +6652,6 @@ mod tests {
         assert_eq!(bay["projection"], "bay");
         assert_eq!(bay["sashes"], 3);
         assert_eq!(bay["mark"], "W71301");
-        assert!(bay["projectionDepth"].as_f64().is_some_and(|d| *d > 0.0), "a projecting window has a depth: {bay:?}");
+        assert!(bay["projectionDepth"].as_f64().is_some_and(|d| d > 0.0), "a projecting window has a depth: {bay:?}");
     }
 }
