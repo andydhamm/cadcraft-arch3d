@@ -321,6 +321,7 @@ mod tests {
         o.style = "bifold".to_string();
         if let Some(mut dt) = o.door_type() {
             dt.leaves = 4;
+            dt.leaves_set = true;
             o.door_type = Some(dt);
         }
         model.push_opening(o);

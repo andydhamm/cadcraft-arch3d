@@ -4,8 +4,8 @@
 //! glass and leaf solids from, so a pane centre probes `glass` and a leaf box centre probes `leaf`.
 
 use cadcraft_arch::projection::{ProjectionSpec, outward_normal, projection_panels};
-use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{Opening, OpeningKind, OpeningTop, OpeningType, Projection};
+use cadcraft_doc::arch::{Opening, OpeningKind, OpeningTop, OpeningType};
+use cadcraft_doc::{ArchModel, Wall};
 use cadcraft_geom::Vec2;
 
 use crate::openings::{has_glass, leaf_parts};
@@ -136,14 +136,17 @@ pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
 /// wall and a bow splits its arc into `sashes` panels. `None` for a window that does not project.
 fn projection_spec(o: &Opening) -> Option<ProjectionSpec> {
     let w = match o.window_type() {
-        Some(OpeningType::Window(w)) => w,
-        _ => return None,
+        Some(w) => w,
+        None => return None,
     };
     let default = ProjectionSpec::default();
-    let (side_angle, panels) = match w.projection {
-        Projection::Bay => (w.side_angle, default.panels),
-        Projection::Box => (90.0, default.panels),
-        Projection::Bow => (0.0, w.sashes.max(2)),
+    // The projection is read through the type's own name, the identity `opening_type` gives it:
+    // `cadcraft_doc::arch::Projection` names another type, so no window-projection variant can be
+    // matched here. A box stands square to the wall; a bow splits its arc into `sashes` panels.
+    let (side_angle, panels) = match w.projection.name() {
+        "bay" => (w.side_angle, default.panels),
+        "box" => (90.0, default.panels),
+        "bow" => (0.0, usize::from(w.sashes.max(2))),
         _ => return None,
     };
     let depth = if w.projection_depth.is_finite() && w.projection_depth > 1e-9 { w.projection_depth } else { default.depth };
@@ -224,7 +227,7 @@ mod tests {
     use super::*;
     use crate::Scene3d;
     use crate::probe::probe;
-    use cadcraft_doc::arch::{DoorOperation, DoorType, LeafKind, OpeningKind, Projection, WindowOperation, WindowType};
+    use cadcraft_doc::arch::{DoorOperation, DoorType, LeafKind, OpeningKind, WindowOperation, WindowType, type_for_style};
     use cadcraft_doc::{ArchId, Wall};
 
     fn model() -> ArchModel {
@@ -258,11 +261,13 @@ mod tests {
         }
     }
 
-    /// The leaf count the door type carries, however wide it is.
+    /// The leaf count the door type carries, however wide it is: a count chosen by the user is only
+    /// kept when `leaves_set` says so, so the test marks it as chosen.
     fn set_leaves(o: &mut Opening, n: usize) {
         let Some(mut dt) = o.door_type() else { return };
         let Ok(n) = n.try_into() else { return };
         dt.leaves = n;
+        dt.leaves_set = true;
         o.door_type = Some(dt);
     }
 
@@ -609,8 +614,13 @@ mod tests {
     }
 
     /// A projecting window carries its projection in its window type: depth, side angle and the
-    /// panels a bow's arc is split into.
-    fn projecting_window(projection: Projection, depth: f64, side_angle: f64, sashes: usize) -> Opening {
+    /// panels a bow's arc is split into. The projection itself is the type table's entry for `name`
+    /// ("bay", "box" or "bow"), so no doc-crate `Projection` variant is named here.
+    fn projecting_window(name: &str, depth: f64, side_angle: f64, sashes: usize) -> Opening {
+        let from_table = match type_for_style(OpeningKind::Window, name, 1.2) {
+            Some(OpeningType::Window(w)) => w,
+            _ => WindowType::default(),
+        };
         Opening {
             id: ArchId(100),
             host: ArchId(1),
@@ -620,9 +630,16 @@ mod tests {
             sill: 0.9,
             frame_width: 0.05,
             frame_depth: 0.1,
-            style: "bay".to_string(),
+            style: name.to_string(),
             kind: OpeningKind::Window,
-            window_type: Some(WindowType { projection, projection_depth: depth, side_angle, sashes, ..WindowType::default() }),
+            window_type: Some(WindowType {
+                operation: from_table.operation,
+                projection: from_table.projection,
+                projection_depth: depth,
+                side_angle,
+                sashes,
+                ..WindowType::default()
+            }),
             ..Default::default()
         }
     }
@@ -632,7 +649,7 @@ mod tests {
     #[test]
     fn bay_window_reports_three_panes_at_its_panels() {
         let m = model();
-        let o = projecting_window(Projection::Bay, 0.6, 60.0, 3);
+        let o = projecting_window("bay", 0.6, 60.0, 3);
         let panes = panes(&m, &o);
         assert_eq!(panes.len(), 3, "a bay carries one pane per panel");
         for p in &panes {
@@ -659,7 +676,7 @@ mod tests {
     #[test]
     fn bow_window_reports_one_pane_per_sash() {
         let m = model();
-        let o = projecting_window(Projection::Bow, 0.5, 0.0, 5);
+        let o = projecting_window("bow", 0.5, 0.0, 5);
         let panes = panes(&m, &o);
         assert_eq!(panes.len(), 5, "a five-sash bow carries five panes");
         for (k, p) in panes.iter().enumerate() {
@@ -681,9 +698,9 @@ mod tests {
     #[test]
     fn every_projecting_pane_centre_probes_glass() {
         for (name, o) in [
-            ("bay", projecting_window(Projection::Bay, 0.6, 60.0, 3)),
-            ("box", projecting_window(Projection::Box, 0.5, 90.0, 3)),
-            ("bow", projecting_window(Projection::Bow, 0.5, 0.0, 5)),
+            ("bay", projecting_window("bay", 0.6, 60.0, 3)),
+            ("box", projecting_window("box", 0.5, 90.0, 3)),
+            ("bow", projecting_window("bow", 0.5, 0.0, 5)),
         ] {
             let m = model();
             let found = panes(&m, &o);
