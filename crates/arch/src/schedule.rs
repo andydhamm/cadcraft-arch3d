@@ -2044,4 +2044,128 @@ mod tests {
         assert_eq!(rows[0].members, vec!["o0".to_string(), "o1".to_string(), "o2".to_string(), "o3".to_string()]);
         assert_eq!(rows[0].cells, vec!["D112101".to_string(), "4".to_string(), "D112101".to_string()]);
     }
+
+    /// Grouping reads the shared mark, so doors of one type are one row however the walls and the
+    /// levels they sit on are spread: the mark carries no host and no level.
+    #[test]
+    fn grouped_rows_share_one_row_across_host_walls_and_levels() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.levels.push(Level { index: 1, name: "First".into(), ..Level::default() });
+        for id in [0, 1] {
+            model.walls.push(Wall {
+                id: ArchId(id),
+                start: cadcraft_geom::Vec2::new(0.0, 0.0),
+                end: cadcraft_geom::Vec2::new(6.0, 0.0),
+                thickness: 0.2,
+                base_level: id,
+                exterior: false,
+                ..Wall::default()
+            });
+        }
+        for (i, host) in [0, 0, 1, 1].into_iter().enumerate() {
+            opening_with_id(&mut model, i as u32, host, 1.4, 2.1, 0.0, OpeningKind::Door, "hinged");
+        }
+
+        let schedule = Schedule {
+            kind: ScheduleKind::Door,
+            columns: vec!["number".into(), "count".into(), "type".into()],
+            group: ScheduleGroup::Type,
+            ..Schedule::default()
+        };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 1, "one mark is one row however the walls and levels are spread");
+        assert_eq!(got[0].count, 4);
+        assert_eq!(got[0].number, "D112101");
+        assert_eq!(got[0].members, vec!["o0".to_string(), "o1".to_string(), "o2".to_string(), "o3".to_string()]);
+        // The numbering path numbers all four together as well.
+        let numbers = numbers(&model);
+        for id in 0..4 {
+            assert_eq!(numbers.get(&(ArchKind::Opening, ArchId(id))), Some(&"D01".to_string()));
+        }
+    }
+
+    /// A window row's `number` and `type` read the shared window mark, and windows of one size are
+    /// one row while a differently sized one opens its own.
+    #[test]
+    fn window_rows_group_by_the_shared_window_mark() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(0), exterior: false, ..Wall::default() });
+        for id in 0..3 {
+            opening_with_id(&mut model, id, 0, 0.9, 1.2, 0.9, OpeningKind::Window, "sliding");
+        }
+        opening_with_id(&mut model, 3, 0, 1.2, 1.2, 0.9, OpeningKind::Window, "sliding");
+
+        let expected = match model.openings[0].opening_type() {
+            OpeningType::Window(t) => opening_type::window_mark(&t),
+            OpeningType::Door(_) | OpeningType::None => String::new(),
+        };
+        assert!(!expected.is_empty(), "a window opening carries a window type");
+
+        let schedule = Schedule {
+            kind: ScheduleKind::Window,
+            columns: vec!["number".into(), "count".into(), "type".into()],
+            group: ScheduleGroup::Type,
+            ..Schedule::default()
+        };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].number, expected);
+        assert_eq!(got[0].count, 3);
+        assert_eq!(got[0].cells, vec![expected.clone(), "3".to_string(), expected.clone()]);
+        assert_eq!(got[1].count, 1);
+        assert_eq!(got[1].members, vec!["o3".to_string()]);
+        assert_ne!(got[1].number, expected);
+    }
+
+    /// A niche is not one of the openings a door schedule lists: it carries no number and is never
+    /// listed, however much it resembles a door beside it and whatever hardware it carries.
+    #[test]
+    fn a_niche_is_never_listed_by_a_door_schedule() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(0), exterior: false, ..Wall::default() });
+        let d0 = opening_with_id(&mut model, 0, 0, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        let d1 = opening_with_id(&mut model, 1, 0, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        let niche = opening_with_id(&mut model, 2, 0, 0.9, 2.1, 0.0, OpeningKind::Niche, "hinged");
+        model.openings[2].hardware = Some(DoorHardware::default());
+
+        assert!(numbers(&model).get(&(ArchKind::Opening, niche)).is_none(), "a niche carries no schedule number");
+        assert_eq!(numbers(&model).get(&(ArchKind::Opening, d0)), Some(&"D01".to_string()));
+        assert_eq!(numbers(&model).get(&(ArchKind::Opening, d1)), Some(&"D01".to_string()));
+
+        let schedule = Schedule {
+            kind: ScheduleKind::Door,
+            columns: vec!["number".into(), "count".into(), "type".into()],
+            group: ScheduleGroup::Type,
+            ..Schedule::default()
+        };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].count, 2);
+        assert_eq!(got[0].members, vec!["o0".to_string(), "o1".to_string()]);
+    }
+
+    /// The schedule reads the host wall's identity, never its geometry: a door on a zero-length
+    /// wall is still listed, while the plan tag skips that wall (see `plan::tags`).
+    #[test]
+    fn a_door_on_a_degenerate_host_wall_is_still_listed() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        let at = cadcraft_geom::Vec2::new(3.0, 4.0);
+        model.walls.push(Wall { id: ArchId(0), start: at, end: at, thickness: 0.2, base_level: 0, exterior: false, ..Wall::default() });
+        opening_with_id(&mut model, 0, 0, 1.4, 2.1, 0.0, OpeningKind::Door, "hinged");
+
+        let schedule = Schedule {
+            kind: ScheduleKind::Door,
+            columns: vec!["number".into(), "count".into(), "type".into()],
+            group: ScheduleGroup::Type,
+            ..Schedule::default()
+        };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].number, "D112101");
+        assert_eq!(got[0].members, vec!["o0".to_string()]);
+    }
 }
