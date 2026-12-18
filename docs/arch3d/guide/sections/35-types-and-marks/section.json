@@ -1,0 +1,32 @@
+{
+  "title": "Types and marks",
+  "summary": "Walk the door openings and the door schedule of a small house, and read the plan view that shows them.",
+  "reference": "Chief Architect X18 Reference Manual: Doors, Windows, Schedules (CHIEF-REFERENCE.md)",
+  "start": "Start with a square house split by an interior wall, three matching hinged doors in it and a door schedule beside the house.",
+  "measurement": "metric",
+  "rules": 29,
+  "steps": [
+    {"run": "home.new", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"run": "wall", "params": {"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"run": "wall", "params": {"points": [[12, 5], [12, 13]], "thickness": 0.12, "exterior": false}, "setup": true},
+    {"run": "roomdetect", "setup": true},
+    {"run": "door", "params": {"wall": "w4", "offset": 1.2, "width": 1.4, "style": "hinged"}, "setup": true},
+    {"run": "door", "params": {"wall": "w4", "offset": 4.0, "width": 1.4, "style": "hinged"}, "setup": true},
+    {"run": "door", "params": {"wall": "w4", "offset": 6.8, "width": 1.4, "style": "hinged"}, "setup": true},
+    {"run": "schedule", "params": {"kind": "door", "columns": ["type"], "at": [10, 15]}, "setup": true},
+    {"shot": "house", "caption": "The square house with three hinged doors and the door schedule beside it."},
+    {"plan": [12, 7.2], "say": "Click the interior wall at the first door to select it."},
+    {"plan": [12, 9.6], "say": "Click the interior wall at the next door to select it as well."},
+    {"plan": [13.6, 9], "say": "Click the room beside the interior wall to select the room."},
+    {"key": "Escape", "say": "Press **Escape** to end the selection."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/ok", "equals": true}},
+    {"shot": "selected", "caption": "The doors and the rooms of the interior wall, selected in the plan."},
+    {"scroll": [700, 400], "lines": 6, "say": "Scroll over the plan to frame the house and the schedule."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/workspaceView/name", "equals": "Home Design"}},
+    {"shot": "framed", "caption": "The plan framed on the house and the door schedule beside it."}
+  ]
+}
