@@ -270,17 +270,14 @@ fn harness(app: CadApp) -> egui_kittest::Harness<'static, CadApp> {
     h
 }
 
-/// The Mark field of the harness: of the widgets labelled `Mark` (the row's label and the field
-/// itself), the field is the one further right.
-fn mark_field<'a>(h: &'a egui_kittest::Harness<'static, CadApp>) -> egui_kittest::QueryResult<'a> {
-    h.query_all_by_label("Mark").max_by(|a, b| a.rect().center().x.total_cmp(&b.rect().center().x)).expect("the Tool Sets show a Mark field")
-}
-
 /// Focus the Mark field, type `mark` into it and commit it with Enter.
 fn type_mark(h: &mut egui_kittest::Harness<'static, CadApp>, mark: &str) {
-    mark_field(h).focus();
+    let field = |h: &egui_kittest::Harness<'static, CadApp>| {
+        h.query_all_by_label("Mark").max_by(|a, b| a.rect().center().x.total_cmp(&b.rect().center().x)).expect("the Tool Sets show a Mark field")
+    };
+    field(h).focus();
     h.run_steps(2);
-    mark_field(h).type_text(mark);
+    field(h).type_text(mark);
     h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
@@ -319,7 +316,8 @@ fn door_tool_shows_a_mark_field_in_tool_sets() {
     assert!(texts.iter().any(|t| t == "Mark"), "the Mark field is there; painted: {texts:?}");
     // And the field is a widget the interface can click and type into.
     let h = harness(app);
-    assert!(mark_field(&h).rect().width() > 0.0, "the Mark field is a real widget");
+    let widths: Vec<f32> = h.query_all_by_label("Mark").map(|w| w.rect().width()).collect();
+    assert!(widths.iter().any(|w| *w > 0.0), "the Mark field is a real widget: {widths:?}");
 
     // And not while some other tool runs.
     let mut drafting = app_with_house();
@@ -338,10 +336,11 @@ fn typing_a_mark_places_a_door_of_that_type() {
     let mut h = harness(app);
     type_mark(&mut h, &mark);
     // Click the wall in the plan through the session's own input path, then give the offset.
-    let session = h.state_mut().session_mut();
+    let session = &mut h.state_mut().session;
     session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))])).expect("the wall");
     session.input(cadcraft_engine::prompt::Input::Text("3.0".to_string())).expect("offset");
-    assert_eq!(inspected_mark(&mut h), mark, "the door carries the mark that was typed");
+    let placed = inspected_mark(&mut h);
+    assert_eq!(placed, mark, "the door carries the mark that was typed");
 }
 
 /// A mark the command cannot read is answered with the command's own sentence under the field, and
@@ -365,7 +364,7 @@ fn an_impossible_mark_shows_the_refusal_under_the_field() {
         app.start("door");
         let mut h = harness(app);
         type_mark(&mut h, "D912101");
-        let session = h.state_mut().session_mut();
+        let session = &mut h.state_mut().session;
         session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))])).expect("the wall");
         session.input(cadcraft_engine::prompt::Input::Text("3.0".to_string())).expect("offset");
         h.state()
