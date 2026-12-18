@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-18 06:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-18 06:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 31 of 31: Doors, windows and cabinets know what they are — 35 of 37 segments merged · 9 of 15 acceptance checks**
+**Phase 31 of 31: Doors, windows and cabinets know what they are — 36 of 37 segments merged · 9 of 15 acceptance checks**
 
-19,242 workspace tests passing at the last merge · 2129 segments merged in all · 0 of 19 seats working
+19,245 workspace tests passing at the last merge · 2130 segments merged in all · 0 of 19 seats working
 
 ## Phases
 
@@ -41,21 +41,21 @@ Updated 2026-12-18 06:00 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 9 / 15 | 24.0 h so far · expected done Dec 18 07:36–Dec 19 05:58 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 9 / 15 | 24.3 h so far · expected done Dec 18 06:59–Dec 19 03:13 UTC |
 
 ## Phase 31 segments
 
-35 merged, 3 replaced, 1 working, 1 merging
+36 merged, 3 replaced, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p31-projecting-plan` | Plan draws the projection's outline and panels | working | tturbo-mac |
 | `p31-guide-section-2` | Guide: placing by type, the grouped schedule, mark tags | merging | qwen4-ws1 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 18 06:06 | `p31-projecting-plan` | merged | 19,245 pass | qwen4-ws2 |
 | Dec 18 05:01 | `harden-p31-cabinet-codes` | merged | 19,242 pass | tturbo-mac2 |
 | Dec 18 05:01 | `harden-p31-library-types` | merged | 19,242 pass | tturbo-mac |
 | Dec 18 04:30 | `p31-fix-marks-shared` | merged | 19,226 pass | tturbo-mac |
@@ -67,7 +67,6 @@ Updated 2026-12-18 06:00 UTC. This page and the card in the README are regenerat
 | Dec 18 02:06 | `p31-fix-inspect-types` | merged | 19,188 pass | qwen4-ws2 |
 | Dec 18 01:35 | `p31-projecting-3d` | refused | 19,194 pass | qwen4-ws1 |
 | Dec 18 01:05 | `harden-p31-icons-from-geometry` | merged | 19,185 pass | qwen4-ws5 |
-| Dec 18 00:38 | `p31-projecting-3d` | refused | 19,173 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -82,13 +81,13 @@ Updated 2026-12-18 06:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2094 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2095 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 405 |
-| qwen4-ws2 | qwen4 | merging | 62 |
-| qwen4-ws5 | qwen4 | gate | 147 |
+| qwen4-ws1 | qwen4 | merging | 406 |
+| qwen4-ws2 | qwen4 | idle | 62 |
+| qwen4-ws5 | qwen4 | gate | 148 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1690 |
-| tturbo-mac2 | tturbo-ultraheretic | idle | 1121 |
+| tturbo-mac2 | tturbo-ultraheretic | down | 1121 |
