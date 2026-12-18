@@ -294,7 +294,7 @@ mod tests {
     }
 
     /// The built-in styles whose type has nothing to open, and so draw no mark on the glass.
-    const NO_MARK_STYLES: [&str; 3] = ["picture", "fixed", "hopper"];
+    const NO_MARK_STYLES: [&str; 2] = ["picture", "fixed"];
 
     #[test]
     fn window_marks_lie_on_the_glass() {
