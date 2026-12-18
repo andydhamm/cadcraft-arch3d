@@ -87,6 +87,11 @@ fn leaf_box(frame: &LeafFrame, u0: f64, u1: f64, z0: f64, z1: f64, id: ArchId) -
 
     let along = frame.along / along_len;
     let normal = frame.normal / normal_len;
+    // Two coincident or collinear axes would build a zero-area box: it is index-consistent but not a
+    // closed solid, so the section is refused like any other degenerate input.
+    if (along.x * normal.y - along.y * normal.x).abs() < MIN_SPAN {
+        return None;
+    }
     let origin = Vec2::new(frame.origin.x, frame.origin.y);
     let half = frame.thickness / 2.0;
     let a = origin + along * u0;
@@ -122,12 +127,15 @@ pub fn garage_leaf_meshes(frame: &LeafFrame, leaf: LeafKind, id: ArchId) -> Vec<
     }
 
     let pitch = frame.height / GARAGE_SECTION_COUNT as f64;
+    // The joint may never be taller than the section it separates, or a short leaf would lose its
+    // middle sections and stop showing four sections at all.
+    let joint = GARAGE_JOINT_HEIGHT.min(pitch / 2.0);
     let mut out = Vec::new();
     for section in 0..GARAGE_SECTION_COUNT {
         let section_z0 = z0 + section as f64 * pitch;
         let section_z1 = section_z0 + pitch;
-        let z0 = if section == 0 { section_z0 } else { section_z0 + GARAGE_JOINT_HEIGHT / 2.0 };
-        let z1 = if section + 1 == GARAGE_SECTION_COUNT { section_z1 } else { section_z1 - GARAGE_JOINT_HEIGHT / 2.0 };
+        let z0 = if section == 0 { section_z0 } else { section_z0 + joint / 2.0 };
+        let z1 = if section + 1 == GARAGE_SECTION_COUNT { section_z1 } else { section_z1 - joint / 2.0 };
         if let Some(mesh) = leaf_box(frame, u0, u1, z0, z1, id) {
             out.push((GARAGE_LEAF_MATERIAL.to_string(), mesh));
         }
@@ -166,5 +174,121 @@ mod tests {
                 assert!(mesh.triangle_count() > 0);
             }
         }
+    }
+
+    /// The joint is 10 mm tall, so a leaf shorter than four times that cannot keep four positive
+    /// sections at the full joint: the joint shrinks to half a pitch and the door still shows four
+    /// closed sections instead of collapsing to two or none.
+    #[test]
+    fn a_short_sectional_door_still_has_four_sections() {
+        for height in [0.02_f64, 0.04, 0.05, 2.1] {
+            let f = LeafFrame::new(Vec3::new(5.0, 0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), 3.0, height, 0.045);
+            let meshes = garage_leaf_meshes(&f, LeafKind::HalfGlazed, ArchId(1));
+            assert_eq!(meshes.len(), 4, "a {height} m leaf gave {} sections", meshes.len());
+            for (_, mesh) in &meshes {
+                assert!(mesh.is_manifold(), "a section of the {height} m leaf is not closed");
+                assert_eq!(mesh.triangle_count(), 12, "a section is one prism");
+            }
+        }
+    }
+
+    /// A degenerate or hostile frame — a zero, negative, non-finite or coincident axis, a zero or
+    /// negative span, or a NaN anywhere — gives no leaf at all rather than a zero-area box.
+    #[test]
+    fn garage_meshes_refuse_a_degenerate_frame() {
+        let cases = [
+            LeafFrame::new(Vec3::new(5.0, 0.0, 0.0), Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), 3.0, 2.1, 0.045),
+            LeafFrame::new(Vec3::new(5.0, 0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 0.0), 3.0, 2.1, 0.045),
+            LeafFrame::new(Vec3::new(5.0, 0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(1.0, 0.0), 3.0, 2.1, 0.045),
+            LeafFrame::new(Vec3::new(5.0, 0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), 0.0, 2.1, 0.045),
+            LeafFrame::new(Vec3::new(5.0, 0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), 3.0, 0.0, 0.045),
+            LeafFrame::new(Vec3::new(5.0, 0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), 3.0, 2.1, -0.045),
+            LeafFrame::new(Vec3::new(5.0, 0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), -3.0, 2.1, 0.045),
+            LeafFrame::new(Vec3::new(f64::NAN, 0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), 3.0, 2.1, 0.045),
+            LeafFrame::new(Vec3::new(5.0, 0.0, f64::NAN), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), 3.0, 2.1, 0.045),
+            LeafFrame::new(Vec3::new(5.0, 0.0, 0.0), Vec2::new(f64::NAN, 1.0), Vec2::new(0.0, 1.0), 3.0, 2.1, 0.045),
+            LeafFrame::new(Vec3::new(5.0, 0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), f64::INFINITY, 2.1, 0.045),
+            LeafFrame::new(Vec3::new(5.0, 0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), 3.0, 1e300, 0.045),
+        ];
+        for f in &cases {
+            assert!(garage_leaf_meshes(f, LeafKind::HalfGlazed, ArchId(1)).is_empty(), "a sectional leaf was built for {f:?}");
+            assert!(garage_leaf_meshes(f, LeafKind::Glazed, ArchId(1)).is_empty(), "a one-piece leaf was built for {f:?}");
+        }
+        assert!(garage_leaf_meshes(&frame(), LeafKind::None, ArchId(1)).is_empty(), "no leaf kind is no leaf");
+    }
+
+    /// The spec's probe rule: a point 4 mm inside the exterior face at a joint finds no leaf, while a
+    /// point inside a section does — the groove separates the sections.
+    #[test]
+    fn a_probe_at_a_joint_finds_no_leaf() {
+        let f = frame();
+        let face = f.thickness / 2.0 - 0.004;
+        let scene = crate::Scene3d {
+            meshes: garage_leaf_meshes(&f, LeafKind::HalfGlazed, ArchId(5)).into_iter().map(|(_, mesh)| mesh).collect(),
+            ..Default::default()
+        };
+        for joint in [f.origin.z + f.height / 4.0, f.origin.z + f.height / 2.0, f.origin.z + 3.0 * f.height / 4.0] {
+            for side in [face, -face] {
+                let at_joint = scene.probe(Vec3::new(f.origin.x, f.origin.y + side, joint));
+                assert!(at_joint.is_none(), "a probe at the joint {joint} found {:?}", at_joint.map(|h| h.part));
+            }
+        }
+        assert!(scene.probe(Vec3::new(f.origin.x, face, f.origin.z + f.height / 4.0)).is_some(), "a probe inside a section hits the leaf");
+    }
+
+    /// Every section stays inside the leaf's own band — within `thickness / 2` of the leaf centre
+    /// line and between the leaf bottom and top — and its vertices stay finite as f32, for an
+    /// ordinary leaf and for a huge one on an oblique axis.
+    #[test]
+    fn garage_sections_stay_inside_the_leaf_band() {
+        for height in [2.1_f64, 1000.0] {
+            let eps = 1e-3 * height;
+            let f = LeafFrame::new(Vec3::new(5.0, -2.0, 1.0), Vec2::new(0.6, 0.8), Vec2::new(-0.8, 0.6), 3.0, height, 0.045);
+            let meshes = garage_leaf_meshes(&f, LeafKind::HalfGlazed, ArchId(6));
+            assert_eq!(meshes.len(), GARAGE_SECTION_COUNT, "a {height} m leaf gave {} sections", meshes.len());
+            for (_, mesh) in &meshes {
+                for p in &mesh.positions {
+                    assert!(p[0].is_finite() && p[1].is_finite() && p[2].is_finite(), "non-finite vertex in {}", mesh.material);
+                    let d = Vec2::new(p[0] as f64 - f.origin.x, p[1] as f64 - f.origin.y);
+                    let across = d.dot(Vec2::new(f.along.x, f.along.y));
+                    let through = d.dot(Vec2::new(f.normal.x, f.normal.y));
+                    assert!(across.abs() <= f.width / 2.0 + eps, "vertex {} m across the leaf", across);
+                    assert!(through.abs() <= f.thickness / 2.0 + eps, "vertex {} m through the leaf", through);
+                    assert!(p[2] as f64 >= f.origin.z - eps && p[2] as f64 <= f.origin.z + f.height + eps, "vertex z={}", p[2] as f64);
+                }
+            }
+        }
+    }
+
+    /// The sections are returned bottom to top, each carries [`GARAGE_LEAF_MATERIAL`] and the leaf's
+    /// own id, and the top section reaches the leaf top — the order and naming the opening branch and
+    /// the glTF node names read.
+    #[test]
+    fn garage_sections_are_ordered_and_named() {
+        let f = frame();
+        let meshes = garage_leaf_meshes(&f, LeafKind::HalfGlazed, ArchId(9));
+        assert_eq!(meshes.len(), GARAGE_SECTION_COUNT);
+        let mut last_top = f64::NEG_INFINITY;
+        for (material, mesh) in &meshes {
+            assert_eq!(material, GARAGE_LEAF_MATERIAL);
+            assert_eq!(mesh.object, ArchId(9), "the section carries the leaf id");
+            let top = mesh.positions.iter().map(|p| p[2] as f64).fold(f64::NEG_INFINITY, f64::max);
+            assert!(top > last_top + 1e-6, "sections must rise: {top} after {last_top}");
+            last_top = top;
+        }
+        assert!((last_top - (f.origin.z + f.height)).abs() < 1e-5, "the top section reaches the leaf top: {last_top}");
+    }
+
+    /// A one-piece leaf is a single closed panel spanning the whole opening, bottom to top.
+    #[test]
+    fn a_one_piece_panel_spans_the_whole_leaf() {
+        let f = frame();
+        let one = garage_leaf_meshes(&f, LeafKind::Glazed, ArchId(4));
+        assert_eq!(one.len(), 1);
+        let zs: Vec<f64> = one[0].1.positions.iter().map(|p| p[2] as f64).collect();
+        let bottom = zs.iter().fold(f64::INFINITY, f64::min);
+        let top = zs.iter().fold(f64::NEG_INFINITY, f64::max);
+        assert!((bottom - f.origin.z).abs() < 1e-5, "panel bottom {bottom}");
+        assert!((top - (f.origin.z + f.height)).abs() < 1e-5, "panel top {top}");
     }
 }
