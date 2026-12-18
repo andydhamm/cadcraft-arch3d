@@ -1,8 +1,8 @@
 # arch3d build status
 
-Updated 2026-12-18 15:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-18 15:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 31 of 31: Doors, windows and cabinets know what they are — 47 of 47 segments merged · 11 of 15 acceptance checks**
+**Phase 31 of 31: Doors, windows and cabinets know what they are — 47 of 51 segments merged · 11 of 15 acceptance checks**
 
 19,439 workspace tests passing at the last merge · 2153 segments merged in all · 0 of 19 seats working
 
@@ -41,12 +41,16 @@ Updated 2026-12-18 15:30 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 11 / 15 | 33.5 h so far · expected done Dec 18 15:30–Dec 19 01:52 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 11 / 15 | 33.8 h so far · expected done Dec 18 18:29–Dec 19 03:27 UTC |
 
 ## Phase 31 segments
 
-47 merged, 3 replaced
+47 merged, 3 replaced, 2 gate, 2 queued
 
+| Segment | What | State | Seat |
+|---|---|---|---|
+| `p31-fix-bow-plan-panels` | A bow's plan outline has one panel per sash | gate | qwen4-ws2 |
+| `p31-fix-saved-bay-depth` | A saved bay window stands its full depth out | gate | qwen4-ws1 |
 
 ## Recent merges
 
@@ -83,8 +87,8 @@ Updated 2026-12-18 15:30 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | idle | 437 |
-| qwen4-ws2 | qwen4 | idle | 81 |
-| qwen4-ws5 | qwen4 | gate | 198 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1708 |
+| qwen4-ws1 | qwen4 | gate | 437 |
+| qwen4-ws2 | qwen4 | gate | 82 |
+| qwen4-ws5 | qwen4 | gate | 199 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1709 |
 | tturbo-mac2 | tturbo-ultraheretic | down | 1121 |
