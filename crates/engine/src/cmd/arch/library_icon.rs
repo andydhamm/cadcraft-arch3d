@@ -356,6 +356,21 @@ mod tests {
         assert_eq!(pngs.len(), 10, "two window styles share an icon");
     }
 
+    /// Every window style's icon is drawn from its opening: glass is there, the preview wall is not.
+    #[test]
+    fn every_window_style_icon_comes_from_the_opening_geometry() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        for style in crate::library::catalog::WINDOW_STYLES {
+            let id = format!("window:{style}");
+            assert_eq!(drawn(&mut s, &id)["drawn"], "mesh", "{style}");
+            let item = s.library.item(&id).unwrap().clone();
+            let preview = item_preview(&mut s.library, &item).unwrap().unwrap();
+            assert!(preview.meshes.iter().any(|m| m.material == "window-glass"), "{style}: no glass");
+            assert!(preview.meshes.iter().all(|m| !m.material.starts_with("wall")), "{style}: the wall is in the picture");
+        }
+    }
+
     #[test]
     fn plant_icons_are_drawn_from_their_meshes() {
         crate::library::testing::install_io();
@@ -833,5 +848,19 @@ mod tests {
             assert_eq!(r["drawn"], "mesh", "Symbol should be drawn as mesh");
             assert!(r["png"].as_str().is_some_and(|p| !p.is_empty()));
         }
+    }
+
+    /// A window icon served from the cache is the picture that was drawn for it, marks and all.
+    #[test]
+    fn a_window_icon_is_the_same_picture_from_the_cache() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let fresh = drawn(&mut s, "window:double-hung");
+        let first = run_library_icon(&mut s, &json!({"item": "window:double-hung", "cache": true})).unwrap();
+        let again = run_library_icon(&mut s, &json!({"item": "window:double-hung", "cache": true})).unwrap();
+        assert_eq!(first["cached"], false);
+        assert_eq!(again["cached"], true);
+        assert_eq!(again["drawn"], "mesh");
+        assert_eq!(again["png"], fresh["png"]);
     }
 }
