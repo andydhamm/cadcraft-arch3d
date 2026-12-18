@@ -585,9 +585,10 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     // A type is stored only when the caller asked for one with `mark` or a type field.
     // A plain style keeps its meaning in `style`, so `Opening::opening_type()` can read the table.
     let mut type_param_given = false;
-    // An explicit field may deliberately override part of a marked/default type; table-level checks
-    // run only when no explicit field replaced any of the type.
+    // A supplied mark or an explicit field may deliberately override part of a marked/default
+    // type; table-level checks run only when neither replaced any of the type.
     let mut explicit_type_field_given = false;
+    let mut reply_mark_override: Option<String> = None;
 
     if let Some(mark_value) = p.get("mark").filter(|v| !v.is_null()) {
         let m = mark_value.as_str().ok_or_else(|| crate::cmd::bad(cmd, "`mark` must be a string"))?;
@@ -606,8 +607,16 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
                     *dt = parsed;
                     dt.leaves_set = true;
                 }
+                if let OpeningType::Door(dt) = &ty {
+                    reply_mark_override = Some(door_mark(dt, wall_exterior));
+                }
             }
-            ParsedMark::Window { ty: parsed } if !door_like => ty = OpeningType::Window(parsed),
+            ParsedMark::Window { ty: parsed } if !door_like => {
+                ty = OpeningType::Window(parsed);
+                if let OpeningType::Window(wt) = &ty {
+                    reply_mark_override = Some(window_mark(wt));
+                }
+            }
             _ => return Err(mark_letter_error(cmd, m, expected, kind)),
         }
         type_param_given = true;
@@ -697,10 +706,10 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     }
 
     door_operation_for_command(cmd, kind, &ty)?;
-    // Explicit fields override a table-level rule by design, so the table check runs only when no
-    // explicit field replaced part of the type. The param parsers above still refuse malformed
-    // values and out-of-range numbers.
-    if !explicit_type_field_given {
+    // A supplied mark or explicit fields override a table-level rule by design, so the table check
+    // runs only when neither replaced part of the type. The param parsers above still refuse
+    // malformed values and out-of-range numbers.
+    if !explicit_type_field_given && reply_mark_override.is_none() {
         match &ty {
             OpeningType::Door(d) => d.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
             OpeningType::Window(w) => w.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
@@ -828,11 +837,12 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     let id = d.arch.push_opening(placed);
     d.touch_arch();
 
-    let (operation, leaves, sashes, mark) = match placed_ty {
+    let (operation, leaves, sashes, computed_mark) = match placed_ty {
         OpeningType::Door(dt) => (json!(dt.operation.name()), json!(dt.leaves), Value::Null, json!(door_mark(&dt, wall_exterior))),
         OpeningType::Window(wt) => (json!(wt.operation.name()), Value::Null, json!(wt.sashes), json!(window_mark(&wt))),
         OpeningType::None => (Value::Null, Value::Null, Value::Null, Value::Null),
     };
+    let mark = reply_mark_override.unwrap_or(computed_mark);
     let mut row = json!({
         "id": opening_label(id),
         "handle": handle_json(opening_handle(id)),
@@ -871,7 +881,6 @@ fn run_door(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     let hardware_style = p.get("style").or_else(|| merged.get("style")).and_then(Value::as_str).unwrap_or("hinged");
     let operation_keeps = p
         .get("operation")
-        .or_else(|| merged.get("operation"))
         .and_then(Value::as_str)
         .and_then(DoorOperation::parse)
         .map(|op| matches!(op, DoorOperation::Swing | DoorOperation::DualSwing));

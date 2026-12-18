@@ -343,3 +343,52 @@ fn window_projection_params_refuse_out_of_range_without_changing_the_drawing() {
         assert!(s.doc().expect("doc").arch.openings.is_empty(), "`{key}` adds an opening");
     }
 }
+
+#[test]
+fn explicit_window_fields_keep_the_requested_mark() {
+    let mut s = walls();
+    let first = s
+        .execute("window", &json!({"wall": "w1", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9, "operation": "double-hung", "sashes": 2}))
+        .expect("a double-hung window");
+    let mark = mark_of(&first);
+    let mark_value = json!(mark.as_str());
+    let second = s
+        .execute("window", &json!({"wall": "w1", "offset": 5.0, "width": 1.2, "height": 1.2, "sill": 0.9, "mark": mark, "sashes": 3}))
+        .expect("a window placed by mark plus a field");
+    assert_eq!(row(&second)["mark"], mark_value, "the requested mark fixes the operation in the reply");
+    assert_eq!(row(&second)["operation"], json!("double-hung"), "the explicit field overrides only sashes");
+    assert_eq!(row(&second)["sashes"], json!(3), "the explicit sashes count is stored");
+}
+
+#[test]
+fn two_leaf_overhead_garage_door_mark_round_trips() {
+    let mut s = walls();
+    let first = s
+        .execute("garagedoor", &json!({"wall": "w0", "offset": 2.0, "width": 2.4, "height": 2.1, "operation": "overhead", "leaves": 2}))
+        .expect("a two-leaf overhead garage door");
+    let mark = mark_of(&first);
+    let mark_value = json!(mark.as_str());
+    assert!(mark.starts_with('D'), "a garage door mark starts with D: {mark}");
+    let second = s
+        .execute("garagedoor", &json!({"wall": "w0", "offset": 6.0, "width": 2.4, "height": 2.1, "mark": mark}))
+        .expect("a garage door placed by mark");
+    assert_eq!(row(&second)["mark"], mark_value, "the mark round trips");
+    assert_eq!(row(&second)["operation"], json!("overhead"), "the mark carries the operation");
+    assert_eq!(row(&second)["leaves"], json!(2), "the mark carries the leaf count");
+}
+
+#[test]
+fn a_default_hardware_does_not_reach_an_explicit_sliding_style() {
+    let mut s = walls();
+    s.execute(
+        "door",
+        &json!({"wall": "w0", "offset": 1.0, "width": 1.5, "style": "hinged double", "hardware": {"handle": "knob", "function": "privacy"}}),
+    )
+    .expect("a hinged double door with hardware");
+    s.execute("arch.default", &json!({"id": "o0"})).expect("capture the default");
+    let sliding = s.execute("door", &json!({"wall": "w0", "offset": 6.0, "style": "sliding"})).expect("a sliding door from the default");
+    assert!(row(&sliding)["operation"].is_string(), "the sliding door replies with its operation: {sliding}");
+    let d = s.doc().expect("doc");
+    assert!(d.arch.openings[0].hardware.is_some(), "the first door keeps its hardware");
+    assert!(d.arch.openings[1].hardware.is_none(), "a default's hardware never reaches an explicit sliding style");
+}
