@@ -315,22 +315,6 @@ fn inspected_mark(h: &mut egui_kittest::Harness<'static, CadApp>) -> String {
     rows.first().and_then(|row| row["mark"].as_str()).map(str::to_string).expect("the door has a mark")
 }
 
-/// The Tool Sets after a mark was typed into its field and committed.
-fn tool_sets_after_typing(app: CadApp, mark: &str) -> Vec<String> {
-    let mut h = harness(app);
-    type_mark(&mut h, mark);
-    let ctx = egui::Context::default();
-    let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(240.0, 900.0))), ..Default::default() };
-    let mut texts = Vec::new();
-    for _ in 0..2 {
-        let mut output = ctx.run_ui(input.clone(), |ui| palettes::toolsets(h.state_mut(), ui));
-        texts.clear();
-        output.shapes.iter().for_each(|s| collect_text(&s.shape, &mut texts));
-        output.textures_delta.clear();
-    }
-    texts
-}
-
 /// The Type section shows a Mark field once the door tool is running, in the Tool Sets panel.
 #[test]
 fn door_tool_shows_a_mark_field_in_tool_sets() {
@@ -375,22 +359,13 @@ fn typing_a_mark_places_a_door_of_that_type() {
 /// places nothing.
 #[test]
 fn an_impossible_mark_shows_the_refusal_under_the_field() {
-    let texts = tool_sets_after_typing(
-        {
-            let mut app = app_with_house();
-            app.start("door");
-            app
-        },
-        "D912101",
-    );
-    assert!(
-        texts.iter().any(|t| t.contains('9') || t.to_lowercase().contains("leaf") || t.to_lowercase().contains("digit")),
-        "the refusal names the digit it refused; painted: {texts:?}"
-    );
     let mut app = app_with_house();
     app.start("door");
     let mut h = harness(app);
     type_mark(&mut h, "D912101");
+    assert!(h.query_all_by_value("D912101").count() > 0, "the Mark field holds the typed mark");
+    let refusal = palettes::mark_refusal("D912101").expect("the mark is refused before the wall");
+    assert!(h.query_all_by_label(&refusal).count() > 0, "the refusal is shown under the field; looking for `{refusal}`");
     {
         let session = &mut h.state_mut().session;
         session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))])).expect("the wall");

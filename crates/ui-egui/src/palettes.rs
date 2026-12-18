@@ -336,7 +336,7 @@ fn opening_tool_running(app: &CadApp) -> bool {
 /// door or window mark's first digit is the location, which is interior (0) or exterior (1) and
 /// nothing else. A mark naming any other digit is refused here, in the wording the command would
 /// give it, so the reader sees it under the field instead of at the wall click.
-fn mark_refusal(mark: &str) -> Option<String> {
+pub fn mark_refusal(mark: &str) -> Option<String> {
     use cadcraft_doc::arch::opening_type::parse_mark;
     let mark = mark.trim();
     if mark.is_empty() {
@@ -413,12 +413,9 @@ pub fn opening_type_section(app: &mut CadApp, ui: &mut egui::Ui) {
         });
     }
     if let Some(message) = refusal {
-        let font = crate::theme::small();
-        let galley = ui.painter().layout_no_wrap(message.clone(), font.clone(), FIELD_ERROR);
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), galley.size().y), Sense::hover());
-        // Painted as ordinary text, like the section's other strings, so the sentence reaches the
-        // interface's own texts and not only the shape list.
-        ui.painter().text(rect.min, egui::Align2::LEFT_TOP, message, font, FIELD_ERROR);
+        // A label widget, so the sentence is both painted in the error colour and reachable as an
+        // accessible text of the Tool Sets.
+        ui.colored_label(FIELD_ERROR, message);
     }
 }
 
