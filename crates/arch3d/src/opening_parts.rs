@@ -4,7 +4,7 @@
 //! glass and leaf solids from, so a pane centre probes `glass` and a leaf box centre probes `leaf`.
 
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{Opening, OpeningKind};
+use cadcraft_doc::arch::{Opening, OpeningKind, OpeningTop};
 use cadcraft_geom::Vec2;
 
 use crate::openings::{has_glass, leaf_parts};
@@ -51,9 +51,46 @@ pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
     let dir = d.normalized();
     let normal = Vec2::new(-dir.y, dir.x);
     let (base, top) = crate::wall_span(model, wall).unwrap_or((0.0, wall.height));
-    let (glass_rect, glass_off) = crate::openings::flat_glass(o, wall.thickness, base, top);
+    let (flat, glass_off) = crate::openings::flat_glass(o, wall.thickness, base, top);
+    // A shaped top glazes the shaped outline (`shaped_parts` builds it), so the reported pane must
+    // come from the same outline rather than from the square rectangle: `glass_plane` reads it the
+    // same way, and a pane centre outside the glass built would answer the wrong part on a probe.
+    let roof_top = if o.top != OpeningTop::Square && o.top != OpeningTop::Roof {
+        None
+    } else if o.top == OpeningTop::Roof {
+        crate::walls::roof_top_polyline(model, wall, base, top)
+    } else {
+        None
+    };
+    let glass_rect = if o.top != OpeningTop::Square {
+        crate::openings::shaped_glass(o, roof_top.as_deref()).and_then(|g| {
+            if g.len() < 3 {
+                return None;
+            }
+            let (u0, u1) = g.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.x), b.max(p.x)));
+            let (z0, z1) = g.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.y), b.max(p.y)));
+            Some(crate::openings::GlassRect::new(u0 - o.offset, u1 - o.offset, base + z0, base + z1))
+        })
+    } else {
+        None
+    };
+    let shaped = o.top != OpeningTop::Square;
+    let glass_rect = glass_rect.unwrap_or(flat);
 
-    let sash_panes = if matches!(o.kind, OpeningKind::Window) {
+    let sash_panes = if matches!(o.kind, OpeningKind::Window) && shaped {
+        // A shaped window's glass is a profile solid, not one rectangular sash box. Report its
+        // pane from the outline's centre line so the pane centre remains a point inside the glass.
+        let height = crate::openings::height_at(&crate::openings::shaped_glass(o, roof_top.as_deref()).unwrap_or_default(), o.offset)
+            .map_or(glass_rect.z1 - glass_rect.z0, |top| top - glass_rect.z0);
+        vec![crate::sash::SashPane {
+            centre_u: (glass_rect.u0 + glass_rect.u1) / 2.0,
+            centre_z: glass_rect.z0 + height / 2.0,
+            width: glass_rect.u1 - glass_rect.u0,
+            height,
+            off: glass_off,
+            ..Default::default()
+        }]
+    } else if matches!(o.kind, OpeningKind::Window) {
         let (_, panes) = crate::sash::build(o, &glass_rect, "window", glass_off);
         panes
     } else {
@@ -315,6 +352,127 @@ mod tests {
         }
     }
 
+    /// The pane list `panes` reports and the one `sash::build` builds come from the same numbers:
+    /// each reported pane sits on its own track at the pane's centre, in model coordinates.
+    #[test]
+    fn the_reported_panes_are_the_ones_the_sash_builder_builds() {
+        let m = model();
+        for (style, op) in
+            [("double-hung", WindowOperation::DoubleHung), ("slider", WindowOperation::Slider), ("casement", WindowOperation::Casement)]
+        {
+            let o = Opening {
+                kind: OpeningKind::Window,
+                style: style.to_string(),
+                width: 2.4,
+                height: 1.4,
+                sill: 0.9,
+                window_type: Some(WindowType { operation: op, ..WindowType::default() }),
+                ..opening(OpeningKind::Window, style, 2.4, 1.4, 0.9)
+            };
+            let reported = panes(&m, &o);
+            assert_eq!(reported.len(), 2, "{style} carries two panes");
+
+            let wall = &m.walls[0];
+            let (base, top) = crate::wall_span(&m, wall).unwrap_or((0.0, wall.height));
+            let (rect, off) = crate::openings::flat_glass(&o, wall.thickness, base, top);
+            let (_, built) = crate::sash::build(&o, &rect, "window", off);
+            assert_eq!(reported.len(), built.len(), "{style}");
+
+            let dir = (wall.end - wall.start).normalized();
+            let normal = Vec2::new(-dir.y, dir.x);
+            for (p, b) in reported.iter().zip(&built) {
+                let centre = wall.start + dir * (o.offset + b.centre_u) + normal * b.off;
+                assert!((p.centre[0] - centre.x).abs() < 1e-9, "{style} pane centre x: {}", p.centre[0]);
+                assert!((p.centre[1] - centre.y).abs() < 1e-9, "{style} pane centre y: {}", p.centre[1]);
+                assert!((p.centre[2] - b.centre_z).abs() < 1e-9, "{style} pane centre z: {}", p.centre[2]);
+                assert!((p.width - b.width).abs() < 1e-9, "{style} pane width: {}", p.width);
+                assert!((p.height - b.height).abs() < 1e-9, "{style} pane height: {}", p.height);
+            }
+        }
+    }
+
+    /// A shaped-top window builds its glass from the shaped outline (`openings::shaped_parts`), so
+    /// the pane `panes` reports must come from that same outline: its centre probes the glass and
+    /// its size matches the glass mesh's bounding box.
+    #[test]
+    fn a_shaped_window_reports_the_pane_of_the_glass_it_builds() {
+        let m = model();
+        let mut o = opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9);
+        o.top = OpeningTop::Round;
+        let found = panes(&m, &o);
+        assert_eq!(found.len(), 1, "a shaped window carries one pane");
+        let wm = m.walls.iter().map(|w| (w.id, w)).collect();
+        let meshes = crate::openings::opening_meshes(&wm, &o, None);
+        let glass = meshes.iter().find(|x| x.material == "window-glass").expect("the shaped glass is built");
+        let b = glass.bounds();
+        let c = found[0].centre;
+        assert!((c[0] - (b.min[0] + b.max[0]) / 2.0).abs() < 1e-6, "pane centre along the wall: {}", c[0]);
+        assert!((c[2] - (b.min[2] + b.max[2]) / 2.0).abs() < 1e-6, "pane centre height: {}", c[2]);
+        assert!((found[0].width - (b.max[0] - b.min[0])).abs() < 1e-6, "pane width: {}", found[0].width);
+        assert!((found[0].height - (b.max[2] - b.min[2])).abs() < 1e-6, "pane height: {}", found[0].height);
+        let scene = scene_with(&m, o);
+        // The pane's centre sits on the outline's centre line, where a probe ray can graze the arch
+        // apex. Probe squarely inside the pane it reports instead: a quarter of its height down from
+        // the centre and a quarter of its width away from the centre line.
+        let inside = c[2] - found[0].height / 4.0;
+        let probe_x = c[0] + found[0].width / 4.0;
+        let hit = probe(&scene, cadcraft_geom::Vec3::new(probe_x, c[1], inside));
+        assert_eq!(hit.map(|h| h.part).as_deref(), Some("glass"), "the pane probes the glass it reports");
+    }
+
+    /// A shaped-top opening whose roof top cannot be shaped keeps the square pane rather than an
+    /// empty one: a hostile roof polyline must never leave `panes` without the glazing.
+    #[test]
+    fn a_shaped_window_with_a_hostile_roof_top_keeps_a_pane() {
+        let m = model();
+        let mut o = opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9);
+        o.top = OpeningTop::Roof;
+        let found = panes(&m, &o);
+        assert_eq!(found.len(), 1, "a roof-top window still reports its pane");
+        assert!(found[0].width.is_finite() && found[0].height.is_finite());
+        assert!(found[0].width > 0.0 && found[0].height > 0.0);
+        let cased = opening(OpeningKind::CasedOpening, "cased", 1.2, 1.5, 0.9);
+        assert!(panes(&m, &cased).is_empty());
+    }
+
+    #[test]
+    fn shaped_window_pane_stays_inside_the_glass_outline() {
+        let m = model();
+        let mut o = opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9);
+        o.top = OpeningTop::Round;
+        let glass = crate::openings::shaped_glass(&o, None).expect("round window glass");
+        let found = panes(&m, &o);
+        assert_eq!(found.len(), 1);
+        let centre = found[0].centre;
+        assert!(centre[0].is_finite() && centre[1].is_finite() && centre[2].is_finite());
+        assert!(
+            glass.iter().any(|p| (p.x - (centre[0] - m.walls[0].start.x)).abs() < 1e-9),
+            "reported pane centre does not correspond to the shaped outline centre: {centre:?}"
+        );
+        // The pane stays inside the glass outline's vertical extent: it has a real height, it does
+        // not reach below the outline's lowest point, and it does not reach above its highest.
+        let (lo, hi) = glass.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.y), b.max(p.y)));
+        assert!(found[0].height > 0.0, "the shaped pane has a real height");
+        assert!(found[0].height <= hi - lo + 1e-9, "the pane is taller than the glass outline it reports: {} vs {}", found[0].height, hi - lo);
+        assert!(centre[2] - found[0].height / 2.0 >= lo - 1e-9, "the pane starts below the glass outline");
+        assert!(centre[2] + found[0].height / 2.0 <= hi + 1e-9, "the pane ends above the glass outline");
+    }
+
+    #[test]
+    fn shaped_window_pane_is_rejected_for_hostile_dimensions() {
+        let m = model();
+        let cases = [
+            ("nan width", Opening { width: f64::NAN, ..opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9) }),
+            ("infinite width", Opening { width: f64::INFINITY, ..opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9) }),
+            ("zero width", Opening { width: 0.0, ..opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9) }),
+            ("nan sill", Opening { sill: f64::NAN, ..opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9) }),
+        ];
+        for (name, mut o) in cases {
+            o.top = OpeningTop::Round;
+            assert!(panes(&m, &o).is_empty(), "{name} must not report a shaped pane");
+        }
+    }
+
     #[test]
     fn a_labelled_window_builds_from_its_fields() {
         let m = model();
@@ -329,5 +487,72 @@ mod tests {
         assert!(!meshes.iter().any(|x| x.material.contains("leaf")));
         assert_eq!(panes(&m, &o).len(), 1);
         assert!(leaf_boxes(&m, &o).is_empty());
+    }
+
+    /// A pane or a leaf box is reported only where the builder would find a host wall with a real
+    /// direction: a missing wall, a point-length wall and a non-finite offset all answer nothing
+    /// rather than poisoned numbers.
+    #[test]
+    fn panes_and_leaf_boxes_are_empty_without_a_usable_host() {
+        let m = model();
+        let window = opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9);
+        let door = opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0);
+
+        assert!(panes(&m, &Opening { host: ArchId(99), ..window.clone() }).is_empty(), "a pane on a missing wall");
+        assert!(leaf_boxes(&m, &Opening { host: ArchId(99), ..door.clone() }).is_empty(), "a leaf on a missing wall");
+
+        let mut collapsed = ArchModel::default();
+        collapsed.walls.push(Wall {
+            id: ArchId(1),
+            start: Vec2::new(2.0, 3.0),
+            end: Vec2::new(2.0, 3.0),
+            thickness: 0.3,
+            height: 2.5,
+            ..Default::default()
+        });
+        assert!(panes(&collapsed, &window).is_empty(), "a point-length wall has no direction");
+        assert!(leaf_boxes(&collapsed, &door).is_empty(), "a point-length wall has no direction");
+
+        for hostile in [f64::NAN, f64::INFINITY] {
+            assert!(panes(&m, &Opening { offset: hostile, ..window.clone() }).is_empty(), "a non-finite offset has no pane");
+            assert!(leaf_boxes(&m, &Opening { offset: hostile, ..door.clone() }).is_empty(), "a non-finite offset has no leaf");
+        }
+    }
+
+    /// A hostile sill, width or height gives no leaf box: `leaf_boxes` refuses the input instead of
+    /// reporting a box with a NaN centre, while a sane door of the same fixture still reports one.
+    #[test]
+    fn leaf_boxes_are_empty_for_a_hostile_sill_width_or_height() {
+        let m = model();
+        let cases = [
+            ("nan sill", opening(OpeningKind::Door, "hinged", 0.9, 2.1, f64::NAN)),
+            ("infinite sill", opening(OpeningKind::Door, "hinged", 0.9, 2.1, f64::INFINITY)),
+            ("nan width", opening(OpeningKind::Door, "hinged", f64::NAN, 2.1, 0.0)),
+            ("zero width", opening(OpeningKind::Door, "hinged", 0.0, 2.1, 0.0)),
+            ("infinite height", opening(OpeningKind::Door, "hinged", 0.9, f64::INFINITY, 0.0)),
+        ];
+        for (name, o) in &cases {
+            assert!(leaf_boxes(&m, o).is_empty(), "{name} must not report a leaf box");
+        }
+        let sane = leaf_boxes(&m, &opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0));
+        assert_eq!(sane.len(), 1, "a hinged leaf door reports one box");
+        let b = sane[0];
+        assert!(b.centre.iter().all(|v| v.is_finite()) && b.width > 0.0 && b.height > 0.0 && b.thickness > 0.0);
+    }
+
+    /// A shaped-top window whose centre line lies outside its glass outline (a hostile offset past
+    /// the arch) still reports one pane of the outline's extent, finite and with a real area, rather
+    /// than a zero-height pane nobody could draw.
+    #[test]
+    fn a_shaped_window_past_its_outline_still_reports_one_finite_pane() {
+        let m = model();
+        let mut o = opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9);
+        o.top = OpeningTop::Round;
+        let found = panes(&m, &Opening { offset: 40.0, ..o.clone() });
+        assert_eq!(found.len(), 1, "the outline's extent is still reported");
+        let p = found[0];
+        assert!(p.centre.iter().all(|v| v.is_finite()), "pane centre: {:?}", p.centre);
+        assert!(p.width.is_finite() && p.height.is_finite(), "pane size: {:?}", (p.width, p.height));
+        assert!(p.width > 0.0 && p.height > 0.0, "the pane has a real area");
     }
 }

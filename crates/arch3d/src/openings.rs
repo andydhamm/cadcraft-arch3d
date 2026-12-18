@@ -227,6 +227,32 @@ pub fn grille_bars(o: &Opening, glass: &GlassRect) -> Vec<[f64; 4]> {
     bars
 }
 
+/// Drop points that repeat their neighbour, and a last point that repeats the first, from a profile
+/// ring.
+///
+/// [`shrink_convex`] clips a polygon repeatedly, so a shrunk outline can keep two points on the same
+/// position. `Mesh::push_profile` welds vertices by position, and a zero-area face left there breaks
+/// the closed-solid invariant every component mesh must have — a probe counts crossings through a
+/// closed mesh, so such a face reads as no glass at all.
+fn clean_ring(ring: &[Vec2], eps: f64) -> Vec<Vec2> {
+    let mut out: Vec<Vec2> = Vec::with_capacity(ring.len());
+    for p in ring {
+        if out.last().is_some_and(|q| (q.x - p.x).abs() < eps && (q.y - p.y).abs() < eps) {
+            continue;
+        }
+        out.push(*p);
+    }
+    while out.len() >= 2 {
+        let (first, last) = (out[0], out[out.len() - 1]);
+        if (first.x - last.x).abs() < eps && (first.y - last.y).abs() < eps {
+            out.pop();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
 /// Shrink the convex counter-clockwise polygon `poly` inwards by `d` (the intersection of every
 /// edge's half-plane moved `d` inwards). Empty when nothing is left.
 fn shrink_convex(poly: &[Vec2], d: f64) -> Vec<Vec2> {
@@ -248,7 +274,10 @@ fn shrink_convex(poly: &[Vec2], d: f64) -> Vec<Vec2> {
 }
 
 /// The highest point of the polygon `poly` on the vertical line `u`, if it crosses it.
-fn height_at(poly: &[Vec2], u: f64) -> Option<f64> {
+///
+/// Crate-internal: [`crate::opening_parts::panes`] reads a shaped outline's height from it, so the
+/// pane it reports and the glass mesh agree.
+pub(crate) fn height_at(poly: &[Vec2], u: f64) -> Option<f64> {
     let mut best: Option<f64> = None;
     for (i, &a) in poly.iter().enumerate() {
         let b = poly.get((i + 1) % poly.len()).copied().unwrap_or(a);
@@ -265,7 +294,7 @@ fn height_at(poly: &[Vec2], u: f64) -> Option<f64> {
 /// The glass outline of a window with a shaped top (the finished outline shrunk by the frame
 /// width), in the host wall's profile coordinates (`v` from the wall bottom). `None` for a square
 /// top, a door, or when the shape cannot be made.
-fn shaped_glass(o: &Opening, roof_top: Option<&[Vec2]>) -> Option<Vec<Vec2>> {
+pub(crate) fn shaped_glass(o: &Opening, roof_top: Option<&[Vec2]>) -> Option<Vec<Vec2>> {
     if o.top == OpeningTop::Square || !matches!(o.kind, OpeningKind::Window) {
         return None;
     }
@@ -286,7 +315,7 @@ fn shaped_parts(
     kind_prefix: &str,
 ) -> Option<(BTreeMap<String, Mesh>, Option<f64>)> {
     let fin = cadcraft_arch::opening_top::finished_outline(o, o.sill, roof_top)?;
-    let glass = shaped_glass(o, roof_top)?;
+    let glass = clean_ring(&shaped_glass(o, roof_top)?, 1e-9);
     let frame = Frame::new(wall.start, dir, base)?;
     let (w, c, fw, fd, cw, cd, wall_t) = (o.width, o.offset, o.frame_width, o.frame_depth, o.casing_width, o.casing_depth, wall.thickness);
     let chain = fin.get(2..)?;
@@ -583,7 +612,16 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
     // before the glass mesh so a probe on the glass centre reports the grille.
     if has_glass(o) && !shaped {
         let (glass_rect, glass_off) = flat_glass(o, wall_t, base, top);
-        if matches!(o.kind, OpeningKind::Window) {
+        // A glass rectangle with a non-finite number or no extent glazes nothing: `sash::build`
+        // refuses it and `push_box` rejects a zero-length pane, so a hostile opening does no sash or
+        // grille work for it at all rather than walking panels and bars that can only be thrown
+        // away. An over-sized frame can invert the fallback rectangle instead of emptying it, and
+        // that square fallback still gets the unit's glass.
+        let glazable = [glass_rect.u0, glass_rect.u1, glass_rect.z0, glass_rect.z1].iter().all(|v| v.is_finite())
+            && (glass_rect.u1 - glass_rect.u0).abs() > 1e-9
+            && (glass_rect.z1 - glass_rect.z0).abs() > 1e-9;
+        if !glazable {
+        } else if matches!(o.kind, OpeningKind::Window) {
             let (sash_boxes, _) = crate::sash::build(o, &glass_rect, kind_prefix, glass_off);
             for b in &sash_boxes {
                 push_box(&b.material, center + dir * b.u0 + normal * b.off, center + dir * b.u1 + normal * b.off, b.z0, b.z1, b.depth);
@@ -1883,6 +1921,56 @@ mod tests {
         ];
         for (name, o) in &cases {
             assert!(glass_plane(&model, o).is_none(), "{name} must answer no plane");
+        }
+    }
+
+    /// A shaped-top window's glass is a profile prism, so every component it builds must be a closed
+    /// solid like the square ones: a shrunk outline that kept a repeated point would weld a
+    /// zero-area face onto an edge and leave the glass unprobeable.
+    #[test]
+    fn a_shaped_window_builds_closed_component_meshes() {
+        let model = wall_model();
+        let mut o = window_opening();
+        o.top = OpeningTop::Round;
+        let meshes = opening_meshes(&walls_map(&model), &o, None);
+        assert!(!meshes.is_empty(), "a round-top window builds components");
+        assert!(meshes.iter().any(|m| m.material == "window-glass"), "the shaped glass is built");
+        for m in &meshes {
+            assert!(!m.positions.is_empty(), "shaped component {} is empty", m.material);
+            assert!(m.is_manifold(), "shaped component {} is not a closed manifold", m.material);
+            assert!(m.triangle_count() > 0, "shaped component {} has no triangles", m.material);
+        }
+    }
+
+    /// [`clean_ring`] drops a point that repeats its neighbour and a closing point that repeats the
+    /// first, and gives an empty ring back empty rather than looping.
+    #[test]
+    fn clean_ring_drops_repeated_and_closing_points() {
+        let ring = vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0), Vec2::new(0.0, 0.0)];
+        assert_eq!(
+            clean_ring(&ring, 1e-9),
+            vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0)],
+            "the repeated middle point and the closing point go"
+        );
+        assert!(clean_ring(&[], 1e-9).is_empty(), "an empty ring stays empty");
+        assert_eq!(clean_ring(&[Vec2::new(0.0, 0.0)], 1e-9).len(), 1, "a single point is kept as it came");
+    }
+
+    /// A window whose top follows the roof, with no roof to follow, must fall back to the square
+    /// components rather than build nothing: its glass and frame still exist and stay finite.
+    #[test]
+    fn a_roof_top_window_with_no_roof_still_builds_its_components() {
+        let model = wall_model();
+        let mut o = window_opening();
+        o.top = OpeningTop::Roof;
+        let meshes = opening_meshes(&walls_map(&model), &o, None);
+        assert!(meshes.iter().any(|m| m.material == "window-frame"), "missing window-frame for a roof top with no roof");
+        assert!(meshes.iter().any(|m| m.material == "window-glass"), "missing window-glass for a roof top with no roof");
+        for m in &meshes {
+            assert!(!m.positions.is_empty(), "component {} is empty", m.material);
+            for p in &m.positions {
+                assert!(p[0].is_finite() && p[1].is_finite() && p[2].is_finite(), "non-finite vertex in {}", m.material);
+            }
         }
     }
 }
