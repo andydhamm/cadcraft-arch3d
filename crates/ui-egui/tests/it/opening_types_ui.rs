@@ -387,10 +387,15 @@ fn mark_field_is_visible_without_scrolling_when_the_door_tool_starts() {
 
     // The Door tool, started from the Tool Sets as the guide does. Its button carries the tool's
     // own name; when the Architecture catalog spells that name otherwise, the command the button
-    // runs is started on the app instead, so the section under test is the same one.
-    match h.query_all_by_label("Door").next() {
-        Some(door) => door.click(),
-        None => h.state_mut().start("door"),
+    // runs is started on the app instead, so the section under test is the same one. The node is
+    // not held across the branch below: clicking it borrows the harness, and starting the command
+    // on the app needs it mutably.
+    if h.query_all_by_label("Door").next().is_some()
+        && let Some(door) = h.query_all_by_label("Door").next()
+    {
+        door.click();
+    } else {
+        h.state_mut().start("door");
     }
     h.run_steps(3);
 
