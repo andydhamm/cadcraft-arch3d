@@ -8,7 +8,6 @@
   "steps": [
     {"run": "home.new", "setup": true},
     {"key": "Escape", "setup": true},
-    {"key": "Escape", "setup": true},
     {"run": "wall", "params": {"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
     {"run": "wall", "params": {"points": [[12, 5], [12, 13]], "thickness": 0.12, "exterior": false}, "setup": true},
     {"run": "roomdetect", "setup": true},
