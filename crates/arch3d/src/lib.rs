@@ -30,6 +30,7 @@ pub mod wall_glass;
 
 pub mod furnishing;
 pub mod paint;
+pub mod projecting;
 
 pub mod floors;
 pub mod hlr;
