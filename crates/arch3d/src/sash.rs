@@ -902,6 +902,52 @@ mod tests {
         }
     }
 
+    /// A sash exactly twice the member width leaves no pane for its stiles and rails, so the unit
+    /// carries neither member nor pane rather than four overlapping boxes around nothing.
+    #[test]
+    fn a_sash_exactly_the_size_of_its_members_builds_nothing() {
+        let glass = GlassRect::new(-MEMBER, MEMBER, 0.0, 1.4);
+        let (boxes, panes) = crate::sash::build(&window("casement", 0.1, 1.4, 0.0, WindowOperation::Casement), &glass, "window", 0.0);
+        assert!(boxes.is_empty(), "no members without room for them: {boxes:?}");
+        assert!(panes.is_empty(), "no pane without room for one");
+    }
+
+    /// The casement family splits its glass into two panels strictly above [`PANEL_SPLIT`] wide and
+    /// keeps one panel at exactly that width: the boundary is `>`, and the mullion follows the split.
+    #[test]
+    fn the_casement_panel_split_takes_strictly_above_the_split_width() {
+        let glass = GlassRect::new(-PANEL_SPLIT / 2.0, PANEL_SPLIT / 2.0, 1.0, 2.4);
+        let (at, panes_at) = crate::sash::build(&window("casement", 1.0, 1.4, 1.0, WindowOperation::Casement), &glass, "window", 0.0);
+        assert!(!at.iter().any(|b| b.material == "window-mullion"), "glass exactly PANEL_SPLIT wide carries no mullion");
+        assert_eq!(panes_at.len(), 1, "one panel at exactly the split width");
+
+        let wide = GlassRect::new(-PANEL_SPLIT / 2.0 - 1e-6, PANEL_SPLIT / 2.0 + 1e-6, 1.0, 2.4);
+        let (boxes, panes) = crate::sash::build(&window("casement", 1.0, 1.4, 1.0, WindowOperation::Casement), &wide, "window", 0.0);
+        assert!(boxes.iter().any(|b| b.material == "window-mullion"), "a glass a hair wider than the split carries a mullion");
+        assert_eq!(panes.len(), 2, "one pane per panel");
+        for p in &panes {
+            assert!(p.width > 0.0 && p.height > 0.0, "every panel keeps a pane of a real area");
+        }
+    }
+
+    /// A picture window glazes edge to edge only when its frame width can widen it. At zero, a
+    /// negative, a NaN or an infinite frame width its glass is exactly the fixed window's, so the
+    /// two styles build the same pane and neither emits a sash member.
+    #[test]
+    fn a_picture_window_with_no_usable_frame_width_glazes_what_a_fixed_window_glazes() {
+        let glass = GlassRect::new(-0.55, 0.55, 0.95, 2.35);
+        for fw in [0.0, -0.05, f64::NAN, f64::INFINITY] {
+            let mut o = window("picture", 1.2, 1.5, 0.9, WindowOperation::Picture);
+            o.frame_width = fw;
+            let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.0);
+            assert_eq!(panes.len(), 1, "{fw} frame width");
+            assert!((panes[0].width - (glass.u1 - glass.u0)).abs() < 1e-12, "{fw} frame width pane width: {}", panes[0].width);
+            assert!((panes[0].height - (glass.z1 - glass.z0)).abs() < 1e-12, "{fw} frame width pane height: {}", panes[0].height);
+            assert!(!boxes.iter().any(|b| b.material == "window-sash"), "{fw} frame width: no sash members");
+            assert!(boxes.iter().any(|b| b.material == "window-glass"), "{fw} frame width: the glass is built");
+        }
+    }
+
     /// Every pane a hung or a sliding unit reports stays inside the glass rectangle it was given,
     /// and neither unit carries a mullion: the panels are split at the unit's centre, not divided
     /// into columns.

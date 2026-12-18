@@ -612,7 +612,12 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
     // before the glass mesh so a probe on the glass centre reports the grille.
     if has_glass(o) && !shaped {
         let (glass_rect, glass_off) = flat_glass(o, wall_t, base, top);
-        if matches!(o.kind, OpeningKind::Window) {
+        // A glass rectangle with no usable area glazes nothing: `sash::build` refuses it and
+        // `push_box` rejects a zero-length pane, so a hostile opening does no sash or grille work
+        // for it at all rather than walking panels and bars that can only be thrown away.
+        let glazable = glass_rect.u1 - glass_rect.u0 > 1e-9 && glass_rect.z1 - glass_rect.z0 > 1e-9;
+        if !glazable {
+        } else if matches!(o.kind, OpeningKind::Window) {
             let (sash_boxes, _) = crate::sash::build(o, &glass_rect, kind_prefix, glass_off);
             for b in &sash_boxes {
                 push_box(&b.material, center + dir * b.u0 + normal * b.off, center + dir * b.u1 + normal * b.off, b.z0, b.z1, b.depth);
