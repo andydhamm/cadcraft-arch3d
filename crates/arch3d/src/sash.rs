@@ -524,7 +524,7 @@ mod tests {
             assert_eq!(a, b, "an untyped double-hung pane differs from the typed one");
         }
 
-        let scene = scene_with(&m, untyped);
+        let scene = scene_with(&m, untyped.clone());
         assert_eq!(scene.meshes.iter().filter(|x| x.material == "window-sash").count(), 1, "the sash members are built");
         let panes = crate::opening_parts::panes(&m, &untyped);
         assert_eq!(panes.len(), 2, "a double-hung by style carries two panes");
@@ -628,7 +628,8 @@ mod tests {
         assert!((lower.centre_z + lower.height / 2.0 + MEMBER - mid).abs() < 1e-9, "lower meeting rail at {}", lower.centre_z);
         assert!((upper.centre_z - upper.height / 2.0 - MEMBER - mid).abs() < 1e-9, "upper meeting rail at {}", upper.centre_z);
         // The rails themselves meet there: a rail of each sash ends or starts at the mid-height.
-        let meeting = |z0, z1| boxes.iter().filter(|b| b.material == "window-sash" && (b.z0 - z0).abs() < 1e-9 && (b.z1 - z1).abs() < 1e-9).count();
+        let meeting =
+            |z0: f64, z1: f64| boxes.iter().filter(|b| b.material == "window-sash" && (b.z0 - z0).abs() < 1e-9 && (b.z1 - z1).abs() < 1e-9).count();
         assert!(meeting(mid, glass.z1 - MEMBER) >= 1, "the lower sash has a top rail under the mid-height");
         assert!(meeting(mid + MEMBER, glass.z1) >= 1, "the upper sash has a bottom rail over the mid-height");
     }
