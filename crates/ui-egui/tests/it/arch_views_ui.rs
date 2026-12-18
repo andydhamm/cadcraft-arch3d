@@ -30,17 +30,17 @@ fn house_with_four_doors(app: &mut CadApp) -> String {
     first_mark(app).unwrap_or_else(|| "D112101".to_string())
 }
 
+/// The handle of a schedule's TABLE entity, as the drawing holds it. The `schedule` command's reply
+/// names no handle, so the newest table is read from the drawing.
 fn select_schedule(app: &mut CadApp) {
-    let schedule = app.run("schedule", json!({ "kind": "door", "group": "none" })).expect("door schedule");
-    let handle = first_handle(&schedule).expect("a handle for the schedule");
+    app.run("schedule", json!({ "kind": "door", "group": "none" })).expect("door schedule");
+    let handle = table_handle(app).expect("the drawing holds a schedule table");
     app.run("select", json!({ "handles": [handle] })).expect("select schedule");
 }
 
-fn first_handle(v: &Value) -> Option<String> {
-    v.get("handle")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .or_else(|| v.get("handles").and_then(Value::as_array).and_then(|handles| handles.first()).and_then(Value::as_str).map(str::to_string))
+fn table_handle(app: &CadApp) -> Option<String> {
+    let d = app.session.doc().ok()?;
+    d.model.iter().filter(|e| e.kind.type_name().to_ascii_lowercase().contains("table")).last().map(|e| e.handle.hex())
 }
 
 fn first_mark(app: &mut CadApp) -> Option<String> {
@@ -106,7 +106,8 @@ fn schedule_grouping_type_button_groups_the_rows() {
 fn plan_view_marks_checkbox_turns_on_mark_labels() {
     let mut app = app();
     let mark = house_with_four_doors(&mut app);
-    app.run("planview", json!({ "name": "Floor Plan", "from": "Working", "open": true })).expect("plan view");
+    // `Floor Plan` is one of the implicit templates: it is already in every drawing, so it is
+    // opened, not created.
     app.run("planview.open", json!({ "name": "Floor Plan" })).expect("open plan view");
     let mut h = harness(app);
 

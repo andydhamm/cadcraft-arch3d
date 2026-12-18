@@ -69,7 +69,9 @@ fn selectable(ui: &mut egui::Ui, label: &str) -> bool {
 
 fn group_header(ui: &mut egui::Ui, title: &str) {
     let t = crate::theme::Tokens::get();
-    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
+    // Painted, so it needs its own accessible name: the guide and scripts address a group by it.
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), crate::i18n::t(title)));
     ui.painter().rect_filled(r.shrink2(egui::vec2(6.0, 1.0)), 2.0, t.chrome_dark);
     ui.painter().text(egui::pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, crate::i18n::t(title), crate::theme::small(), t.text_dim);
 }
