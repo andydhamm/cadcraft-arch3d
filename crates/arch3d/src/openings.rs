@@ -365,6 +365,11 @@ pub fn glass_plane(model: &ArchModel, o: &Opening) -> Option<GlassPlane> {
     if !has_glass(o) {
         return None;
     }
+    // A pane nobody can draw answers no plane: a pick that aims a ray through the pane must not
+    // divide by a zero or a non-finite width, so hostile sizes are refused rather than answered.
+    if !o.offset.is_finite() || !(o.width.is_finite() && o.width > 0.0) || !o.sill.is_finite() || !o.height.is_finite() {
+        return None;
+    }
     let wall = model.walls.iter().find(|w| w.id == o.host)?;
     let d = wall.end - wall.start;
     if d.len() < 1e-9 || !d.len().is_finite() {
@@ -382,15 +387,13 @@ pub fn glass_plane(model: &ArchModel, o: &Opening) -> Option<GlassPlane> {
             gtop = base + height_at(&glass, o.offset).unwrap_or(gtop - base);
         }
     }
+    // The pane must have a real width and height for its centre to mean anything.
+    let half_width = o.width / 2.0 - o.frame_width;
+    if !o.frame_width.is_finite() || !(half_width > 0.0) || !(gtop > bottom) {
+        return None;
+    }
     let c = wall.start + dir * o.offset + normal * glass_off;
-    let plane = GlassPlane {
-        centre: Vec3::new(c.x, c.y, (bottom + gtop) / 2.0),
-        normal,
-        along: dir,
-        half_width: o.width / 2.0 - o.frame_width,
-        bottom,
-        top: gtop,
-    };
+    let plane = GlassPlane { centre: Vec3::new(c.x, c.y, (bottom + gtop) / 2.0), normal, along: dir, half_width, bottom, top: gtop };
     let finite = plane.centre.x.is_finite() && plane.centre.y.is_finite() && plane.centre.z.is_finite();
     finite.then_some(plane)
 }
@@ -1863,5 +1866,23 @@ mod tests {
         let good = glass_plane(&model, &window_opening()).expect("the fixture window has glass");
         assert!(good.centre.x.is_finite() && good.centre.y.is_finite() && good.centre.z.is_finite());
         assert!(good.centre.y.abs() <= 0.3 / 2.0 + 1e-9, "the pane left the wall band: {}", good.centre.y);
+    }
+
+    /// A pane with a non-finite or non-positive width, height or frame gives no plane, so a pick
+    /// aimed through it can never divide by a zero or a NaN half-width.
+    #[test]
+    fn glass_plane_is_none_for_a_pane_nobody_can_draw() {
+        let model = wall_model();
+        let cases = [
+            ("non-finite width", Opening { width: f64::NAN, ..window_opening() }),
+            ("infinite width", Opening { width: f64::INFINITY, ..window_opening() }),
+            ("zero width", Opening { width: 0.0, ..window_opening() }),
+            ("non-finite sill", Opening { sill: f64::NAN, ..window_opening() }),
+            ("non-finite height", Opening { height: f64::INFINITY, ..window_opening() }),
+            ("frame wider than the unit", Opening { width: 0.08, ..window_opening() }),
+        ];
+        for (name, o) in &cases {
+            assert!(glass_plane(&model, o).is_none(), "{name} must answer no plane");
+        }
     }
 }
