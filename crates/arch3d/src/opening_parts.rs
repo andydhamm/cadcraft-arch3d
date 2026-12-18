@@ -723,27 +723,40 @@ mod tests {
         }
     }
 
+    /// Does `p`'s centre lie in the sheet of glass the builder makes for it? A pane centre sits on
+    /// the glass, so a probe exactly there can graze the panel's edge; the four points either side
+    /// are the pane's own area.
+    fn pane_probes_glass(p: &Pane, glass: &[crate::mesh::Mesh]) -> bool {
+        let tangent = [p.normal[1], -p.normal[0], 0.0];
+        let along = (p.width / 4.0).min(0.02);
+        let up = (p.height / 4.0).min(0.02);
+        let candidates = [
+            [p.centre[0], p.centre[1], p.centre[2]],
+            [p.centre[0] + tangent[0] * along, p.centre[1] + tangent[1] * along, p.centre[2]],
+            [p.centre[0] - tangent[0] * along, p.centre[1] - tangent[1] * along, p.centre[2]],
+            [p.centre[0], p.centre[1], p.centre[2] + up],
+            [p.centre[0], p.centre[1], p.centre[2] - up],
+        ];
+        candidates.into_iter().any(|c| {
+            let point = cadcraft_geom::Vec3::new(c[0], c[1], c[2]);
+            glass.iter().any(|mesh| crate::probe::part_of(mesh) == "glass" && crate::probe::probe_mesh(mesh, point))
+        })
+    }
+
+    /// The glass solids the builder makes for a projecting window on the fixture's host wall.
+    fn projection_glass(o: &Opening) -> Vec<crate::mesh::Mesh> {
+        let m = model();
+        let spec = projection_spec(o).expect("a projecting window has a spec");
+        crate::projecting::projecting_meshes(&o, Some(&m.walls[0]), &spec, 0.0, None)
+            .into_iter()
+            .filter(|mesh| mesh.material == "window-glass")
+            .collect()
+    }
+
     /// A projecting pane's centre is a point on the glass the 3D builder builds for it, so a probe
     /// there reports `glass` for a bay, a box and a bow alike.
     #[test]
     fn projecting_pane_centres_probe_glass() {
-        fn probe_pane(p: &Pane, glass: &[crate::mesh::Mesh]) -> bool {
-            let tangent = [p.normal[1], -p.normal[0], 0.0];
-            let along = (p.width / 4.0).min(0.02);
-            let up = (p.height / 4.0).min(0.02);
-            let candidates = [
-                [p.centre[0], p.centre[1], p.centre[2]],
-                [p.centre[0] + tangent[0] * along, p.centre[1] + tangent[1] * along, p.centre[2]],
-                [p.centre[0] - tangent[0] * along, p.centre[1] - tangent[1] * along, p.centre[2]],
-                [p.centre[0], p.centre[1], p.centre[2] + up],
-                [p.centre[0], p.centre[1], p.centre[2] - up],
-            ];
-            candidates.into_iter().any(|c| {
-                let point = cadcraft_geom::Vec3::new(c[0], c[1], c[2]);
-                glass.iter().any(|mesh| crate::probe::part_of(mesh) == "glass" && crate::probe::probe_mesh(mesh, point))
-            })
-        }
-
         for (name, o) in [
             ("bay", projecting_window("bay", 0.6, 60.0, 3)),
             ("box", projecting_window("box", 0.5, 90.0, 3)),
@@ -752,14 +765,32 @@ mod tests {
             let m = model();
             let found = panes(&m, &o);
             assert!(!found.is_empty(), "{name} reports no panes");
-            let spec = projection_spec(&o).expect("a projecting window has a spec");
-            let glass: Vec<_> = crate::projecting::projecting_meshes(&o, Some(&m.walls[0]), &spec, 0.0, None)
-                .into_iter()
-                .filter(|mesh| mesh.material == "window-glass")
-                .collect();
+            let glass = projection_glass(&o);
             assert!(!glass.is_empty(), "{name} builds glass");
             for (k, p) in found.iter().enumerate() {
-                assert!(probe_pane(p, &glass), "{name} sash {k} centre probes glass");
+                assert!(pane_probes_glass(p, &glass), "{name} sash {k} centre probes glass");
+            }
+        }
+    }
+
+    /// Every pane a projecting window reports is on the **exterior** side of its host wall and in
+    /// the glass built for it: a bay, a box and a bow all stand out from the wall, none into the
+    /// room.
+    #[test]
+    fn every_projecting_pane_centre_probes_glass() {
+        let m = model();
+        let face = m.walls[0].thickness / 2.0;
+        for (name, o) in [
+            ("bay", projecting_window("bay", 0.6, 60.0, 3)),
+            ("box", projecting_window("box", 0.5, 90.0, 3)),
+            ("bow", projecting_window("bow", 0.5, 0.0, 5)),
+        ] {
+            let found = panes(&m, &o);
+            assert!(!found.is_empty(), "{name} reports no panes");
+            let glass = projection_glass(&o);
+            for (k, p) in found.iter().enumerate() {
+                assert!(p.centre[1] < -face, "{name} pane {k} stands inside the wall at {:?}", p.centre);
+                assert!(pane_probes_glass(p, &glass), "{name} pane {k} centre is not in the glass it reports");
             }
         }
     }
