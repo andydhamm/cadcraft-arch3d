@@ -248,7 +248,10 @@ fn shrink_convex(poly: &[Vec2], d: f64) -> Vec<Vec2> {
 }
 
 /// The highest point of the polygon `poly` on the vertical line `u`, if it crosses it.
-fn height_at(poly: &[Vec2], u: f64) -> Option<f64> {
+///
+/// Crate-internal: [`crate::opening_parts::panes`] reads a shaped outline's height from it, so the
+/// pane it reports and the glass mesh agree.
+pub(crate) fn height_at(poly: &[Vec2], u: f64) -> Option<f64> {
     let mut best: Option<f64> = None;
     for (i, &a) in poly.iter().enumerate() {
         let b = poly.get((i + 1) % poly.len()).copied().unwrap_or(a);
