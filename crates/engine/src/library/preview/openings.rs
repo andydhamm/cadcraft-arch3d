@@ -175,6 +175,49 @@ fn type_marks(ty: &WindowType, glass: [f64; 4]) -> Vec<Mark> {
     }
 }
 
+/// The marks of a window of this type on the glass rectangle `[u0, u1, z0, z1]`: rails and
+/// mullions, sliding arrows and swing lines as elevations draw them. Empty for a type with no
+/// operation to show, and for glass too small or not finite.
+fn type_marks(ty: &WindowType, glass: [f64; 4]) -> Vec<Mark> {
+    let [left, right, bottom, top] = glass;
+    if !glass.iter().all(|v| v.is_finite() && v.abs() <= MARK_MAX_GLASS_COORD) || right - left < MARK_MIN_GLASS || top - bottom < MARK_MIN_GLASS {
+        return Vec::new();
+    }
+    let (u0, u1, z0, z1) = (left + MARK_INSET, right - MARK_INSET, bottom + MARK_INSET, top - MARK_INSET);
+    let (w, h) = (u1 - u0, z1 - z0);
+    let (um, zm) = (u0 + w / 2.0, z0 + h / 2.0);
+    let line = |a: [f64; 2], b: [f64; 2]| Mark::Line { a, b };
+    // A rail reaches across the whole glass, not the inset box: a hung window's meeting rail spans
+    // the glass the way an elevation draws it.
+    let rail = Mark::Bar { u0: left, u1: right, z0: zm - MARK_BAR_HALF, z1: zm + MARK_BAR_HALF };
+    let mullion = |u: f64| Mark::Bar { u0: u - MARK_BAR_HALF, u1: u + MARK_BAR_HALF, z0, z1 };
+    let mullions = |shares: &[f64]| shares.iter().map(|s| mullion(u0 + s * w)).collect::<Vec<_>>();
+    let up = || arrow([um, z0 + 0.2 * (zm - z0)], [um, z0 + 0.8 * (zm - z0)]);
+    // A projecting window's glass is divided by its bays; otherwise its operation draws its own
+    // lines, as an elevation does.
+    match ty.projection {
+        Projection::Bay => mullions(&[0.25, 0.75]),
+        Projection::Box => mullions(&[0.12, 0.88]),
+        Projection::Bow => mullions(&[0.2, 0.4, 0.6, 0.8]),
+        _ => match ty.operation {
+            WindowOperation::SingleHung => std::iter::once(rail).chain(up()).collect(),
+            WindowOperation::DoubleHung => {
+                let down = arrow([um, zm + 0.8 * (z1 - zm)], [um, zm + 0.2 * (z1 - zm)]);
+                std::iter::once(rail).chain(up()).chain(down).collect()
+            }
+            WindowOperation::Slider => {
+                let right_arrow = arrow([u0 + 0.2 * (um - u0), zm], [u0 + 0.8 * (um - u0), zm]);
+                std::iter::once(mullion(um)).chain(right_arrow).collect()
+            }
+            WindowOperation::Casement => vec![line([u0, zm], [u1, z0]), line([u0, zm], [u1, z1])],
+            WindowOperation::Awning => vec![line([um, z1], [u0, z0]), line([um, z1], [u1, z0])],
+            // A hopper is an awning upside down: it is hinged at the sill, so its apex is at the bottom.
+            WindowOperation::Hopper => vec![line([um, z0], [u0, z1]), line([um, z0], [u1, z1])],
+            _ => Vec::new(),
+        },
+    }
+}
+
 /// The marks a window of this `style` gives on this glass; a name the table does not know draws
 /// nothing, so nothing is ever read out of the style's words.
 pub(crate) fn style_marks(style: &str, glass: [f64; 4]) -> Vec<Mark> {
@@ -525,6 +568,49 @@ mod tests {
         assert_eq!(hung, marks("double-hung", Some("bow")), "the record's type wins over its style");
         assert_ne!(hung, marks("bow", Some("single-hung")), "a bow is not drawn as a hung window");
         assert_eq!(marks("picture", None), 0, "a type with nothing to open draws no mark");
+    }
+
+    /// A window preview uses the marks of its `window_type` even if its `style` is empty or unknown.
+    #[test]
+    fn preview_uses_window_type_when_style_is_empty() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let mut item = s.library.item("window:casement").expect("a window item").clone();
+        item.style = None;
+        item.window_type = Some("double-hung".to_string());
+        let preview = preview(&mut s.library, &item).expect("a preview").expect("a picture");
+        let marks = preview.meshes.iter().find(|m| m.material == "window-mark");
+        assert!(marks.is_some(), "a window with a type but no style draws its type's marks");
+        // A double-hung has a rail and two arrows (6 marks).
+        assert_eq!(marks.unwrap().positions.len(), 6 * 4, "the marks are those of a double-hung");
+    }
+
+    /// A window preview with an unknown `window_type` falls back to its `style`'s type.
+    #[test]
+    fn preview_falls_back_to_style_when_window_type_is_unknown() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let mut item = s.library.item("window:casement").expect("a window item").clone();
+        item.style = Some("casement".to_string());
+        item.window_type = Some("bogus-type".to_string());
+        let preview = preview(&mut s.library, &item).expect("a preview").expect("a picture");
+        let marks = preview.meshes.iter().find(|m| m.material == "window-mark");
+        assert!(marks.is_some(), "a window with an unknown type falls back to its style");
+        // A casement has two lines (2 marks).
+        assert_eq!(marks.unwrap().positions.len(), 2 * 4, "the marks are those of a casement");
+    }
+
+    /// A window preview with neither `window_type` nor `style` draws no marks.
+    #[test]
+    fn preview_draws_no_marks_without_type_or_style() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let mut item = s.library.item("window:casement").expect("a window item").clone();
+        item.style = None;
+        item.window_type = None;
+        let preview = preview(&mut s.library, &item).expect("a preview").expect("a picture");
+        let marks = preview.meshes.iter().find(|m| m.material == "window-mark");
+        assert!(marks.is_none(), "a window with no type or style draws no marks");
     }
 
     /// Every style's marks stay on the glass of any legal size, and no mark is a zero-length stroke
