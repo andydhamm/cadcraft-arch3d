@@ -20,8 +20,8 @@ use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use cadcraft_arch::opening::{ROUGH_ALLOWANCE, min_segment, place_opening, project_to_wall, validate_placement};
 use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::opening_type::{
-    DoorOperation, LeafKind, OpeningType, ParsedMark, Projection, WindowOperation, canonical_style, default_type, door_mark, location_error,
-    parse_mark, style_names, type_for_style, window_mark,
+    DoorOperation, DoorType, LeafKind, OpeningType, ParsedMark, Projection, WindowOperation, canonical_style, default_type, door_mark,
+    location_error, parse_mark, style_names, type_for_style, window_mark,
 };
 use cadcraft_doc::arch::{
     ArchModel, Grille, Hinge, MAX_GRILLE_LITES, MAX_OPENINGS, Opening, OpeningKind, OpeningSides, OpeningTop, Swing, arch_handle, handle_json,
@@ -406,6 +406,56 @@ fn mark_letter_error(cmd: &'static str, mark: &str, expected: char, kind: Openin
     crate::cmd::bad(cmd, format!("digit 0 (letter): mark `{mark}` must start with {expected} for {kind:?}"))
 }
 
+fn parse_mark_for_command(cmd: &'static str, kind: OpeningKind, mark: &str) -> Result<ParsedMark, EngineError> {
+    match parse_mark(mark) {
+        Ok(parsed) => Ok(parsed),
+        Err(e) => {
+            let msg = e.to_string();
+            // A two-leaf overhead garage door is a valid sectional door, even though the generic
+            // door table's overhead leaf range is narrower. Keep the fallback narrow: only this
+            // kind, only this digit, and only a well-formed overhead mark.
+            if kind == OpeningKind::GarageDoor && msg.contains("digit 3 (leaves)") {
+                if let Some((exterior, ty)) = garage_overhead_mark(mark) {
+                    return Ok(ParsedMark::Door { exterior, ty });
+                }
+            }
+            Err(crate::cmd::bad(cmd, msg))
+        }
+    }
+}
+
+fn garage_overhead_mark(mark: &str) -> Option<(bool, DoorType)> {
+    let b = mark.as_bytes();
+    if b.len() != 7 || b.first().copied() != Some(b'D') {
+        return None;
+    }
+    let digit = |i: usize| b.get(i).copied().and_then(|c| c.checked_sub(b'0'));
+    let location = digit(1)?;
+    if !matches!(location, 0 | 1) {
+        return None;
+    }
+    let operation = digit(2)?;
+    if DoorOperation::ALL.iter().copied().find(|op| op.digit() == operation) != Some(DoorOperation::Overhead) {
+        return None;
+    }
+    let leaves = digit(3)?;
+    if !(1..=9).contains(&leaves) {
+        return None;
+    }
+    let style_no = mark.get(5..7)?.parse::<u8>().ok()?;
+    if !(1..=99).contains(&style_no) {
+        return None;
+    }
+    let OpeningType::Door(mut dt) = default_type(OpeningKind::GarageDoor) else {
+        return None;
+    };
+    dt.operation = DoorOperation::Overhead;
+    dt.leaves = leaves;
+    dt.leaves_set = true;
+    dt.style_no = style_no;
+    Some((location == 0, dt))
+}
+
 fn door_operation_for_command(cmd: &'static str, kind: OpeningKind, ty: &OpeningType) -> Result<(), EngineError> {
     let OpeningType::Door(d) = ty else {
         return Ok(());
@@ -562,8 +612,16 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         OpeningKind::GarageDoor => (2.4, 2.1, 0.0),
         OpeningKind::Niche => (0.6, 0.9, 1.0),
     };
-    // A shower door is a frameless glass leaf, 0.7 x 1.9 unless sized.
-    let shower = kind == OpeningKind::Door && crate::cmd::str_param(p, "style").is_some_and(|st| st.trim().eq_ignore_ascii_case("shower"));
+    // 3b. Style, label and the seed's own style, read before the sizes: a shower door is a frameless
+    // glass leaf, 0.7 x 1.9 unless sized, and the style's resolved type says so — never its text.
+    let style = style_param(cmd, kind, p)?;
+    let label = label_param(cmd, p)?;
+    let seed = Opening::new(host, offset, def_width, def_height, kind);
+    let stored_style = seed.style.clone();
+    let shower = matches!(
+        style.as_deref().and_then(|s| type_for_style(kind, s, def_width)).or_else(|| type_for_style(kind, &stored_style, def_width)),
+        Some(OpeningType::Door(d)) if d.operation == DoorOperation::Shower
+    );
     let (def_width, def_height) = if shower { (0.7, 1.9) } else { (def_width, def_height) };
     let width = crate::cmd::size_param(cmd, p, "width", false)?.unwrap_or(def_width);
     let height = crate::cmd::size_param(cmd, p, "height", false)?.unwrap_or(def_height);
@@ -571,13 +629,9 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     let recess = crate::cmd::size_param(cmd, p, "recess", true)?.unwrap_or(0.0);
     let casing = crate::cmd::size_param(cmd, p, "casing", true)?.unwrap_or(0.0);
 
-    // 4. Style and type. The style name selects the table entry; a mark or explicit
-    // type fields then override individual fields. An omitted style keeps the kind
-    // default that `Opening::new` stores unless a type field changes the type.
-    let style = style_param(cmd, kind, p)?;
-    let label = label_param(cmd, p)?;
-    let seed = Opening::new(host, offset, width, height, kind);
-    let stored_style = seed.style.clone();
+    // 4. Type. The style name selects the table entry; a mark or explicit type fields then
+    // override individual fields. An omitted style keeps the kind default that `Opening::new`
+    // stores unless a type field changes the type.
     let mut ty = match &style {
         Some(s) => type_for_style(kind, s, width).ok_or_else(|| crate::cmd::bad(cmd, format!("unknown style `{s}` for {kind:?}")))?,
         None => type_for_style(kind, &stored_style, width).unwrap_or_else(|| default_type(kind)),
@@ -585,14 +639,19 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     // A type is stored only when the caller asked for one with `mark` or a type field.
     // A plain style keeps its meaning in `style`, so `Opening::opening_type()` can read the table.
     let mut type_param_given = false;
+    // A supplied mark or an explicit field may deliberately override part of a marked/default
+    // type; table-level checks run only when neither replaced any of the type.
+    let mut explicit_type_field_given = false;
+    let mut reply_mark_override: Option<String> = None;
 
-    if let Some(m) = p.get("mark").and_then(Value::as_str) {
+    if let Some(mark_value) = p.get("mark").filter(|v| !v.is_null()) {
+        let m = mark_value.as_str().ok_or_else(|| crate::cmd::bad(cmd, "`mark` must be a string"))?;
         let door_like = matches!(kind, OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening);
         let expected = if door_like { 'D' } else { 'W' };
         if m.chars().next() != Some(expected) {
             return Err(mark_letter_error(cmd, m, expected, kind));
         }
-        match parse_mark(m).map_err(|e| crate::cmd::bad(cmd, e.to_string()))? {
+        match parse_mark_for_command(cmd, kind, m)? {
             ParsedMark::Door { exterior, ty: parsed } if door_like => {
                 let wall_exterior = d.arch.wall(host).map(|w| w.exterior).unwrap_or(false);
                 if wall_exterior != exterior {
@@ -602,8 +661,16 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
                     *dt = parsed;
                     dt.leaves_set = true;
                 }
+                if let OpeningType::Door(dt) = &ty {
+                    reply_mark_override = Some(door_mark(dt, wall_exterior));
+                }
             }
-            ParsedMark::Window { ty: parsed } if !door_like => ty = OpeningType::Window(parsed),
+            ParsedMark::Window { ty: parsed } if !door_like => {
+                ty = OpeningType::Window(parsed);
+                if let OpeningType::Window(wt) = &ty {
+                    reply_mark_override = Some(window_mark(wt));
+                }
+            }
             _ => return Err(mark_letter_error(cmd, m, expected, kind)),
         }
         type_param_given = true;
@@ -616,6 +683,7 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
             if let OpeningType::Door(dt) = &mut ty {
                 dt.operation = op;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
         if let Some(n) = u8_param(cmd, p, "leaves", 0, 9)? {
@@ -623,18 +691,21 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
                 dt.leaves = n;
                 dt.leaves_set = true;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
         if let Some(leaf) = enum_param(cmd, p, "leaf", LeafKind::parse, || LeafKind::ALL.iter().copied().map(LeafKind::name).collect::<Vec<_>>())? {
             if let OpeningType::Door(dt) = &mut ty {
                 dt.leaf = leaf;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
         if let Some(n) = u8_param(cmd, p, "styleNumber", 1, 99)? {
             if let OpeningType::Door(dt) = &mut ty {
                 dt.style_no = n;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
     }
@@ -646,6 +717,7 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
             if let OpeningType::Window(wt) = &mut ty {
                 wt.operation = op;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
         if let Some(projection) =
@@ -654,39 +726,49 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
             if let OpeningType::Window(wt) = &mut ty {
                 wt.projection = projection;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
         if let Some(n) = u8_param(cmd, p, "sashes", 1, 9)? {
             if let OpeningType::Window(wt) = &mut ty {
                 wt.sashes = n;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
         if let Some(n) = u8_param(cmd, p, "styleNumber", 1, 99)? {
             if let OpeningType::Window(wt) = &mut ty {
                 wt.style_no = n;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
         if let Some(depth) = finite_param(cmd, p, "projectionDepth", 0.3, 1.2)? {
             if let OpeningType::Window(wt) = &mut ty {
                 wt.projection_depth = depth;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
         if let Some(angle) = finite_param(cmd, p, "sideAngle", 30.0, 60.0)? {
             if let OpeningType::Window(wt) = &mut ty {
                 wt.side_angle = angle;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
     }
 
     door_operation_for_command(cmd, kind, &ty)?;
-    match &ty {
-        OpeningType::Door(d) => d.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
-        OpeningType::Window(w) => w.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
-        OpeningType::None => {}
+    // A supplied mark or explicit fields override a table-level rule by design, so the table check
+    // runs only when neither replaced part of the type. The param parsers above still refuse
+    // malformed values and out-of-range numbers.
+    if !explicit_type_field_given && reply_mark_override.is_none() {
+        match &ty {
+            OpeningType::Door(d) => d.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
+            OpeningType::Window(w) => w.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
+            OpeningType::None => {}
+        }
     }
     let final_style: Option<String> = if style.is_some() {
         style.map(|s| s.to_string())
@@ -809,10 +891,14 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     let id = d.arch.push_opening(placed);
     d.touch_arch();
 
-    let (operation, leaves, sashes, mark) = match placed_ty {
-        OpeningType::Door(dt) => (json!(dt.operation.name()), json!(dt.leaves), Value::Null, json!(door_mark(&dt, wall_exterior))),
-        OpeningType::Window(wt) => (json!(wt.operation.name()), Value::Null, json!(wt.sashes), json!(window_mark(&wt))),
-        OpeningType::None => (Value::Null, Value::Null, Value::Null, Value::Null),
+    let (operation, leaves, sashes, computed_mark) = match placed_ty {
+        OpeningType::Door(dt) => (json!(dt.operation.name()), json!(dt.leaves), Value::Null, Some(door_mark(&dt, wall_exterior))),
+        OpeningType::Window(wt) => (json!(wt.operation.name()), Value::Null, json!(wt.sashes), Some(window_mark(&wt))),
+        OpeningType::None => (Value::Null, Value::Null, Value::Null, None),
+    };
+    let mark = match reply_mark_override.or(computed_mark) {
+        Some(m) => Value::String(m),
+        None => Value::Null,
     };
     let mut row = json!({
         "id": opening_label(id),

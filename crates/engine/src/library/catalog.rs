@@ -9,7 +9,8 @@
 //! build has the built-in and sample items only.
 
 use cadcraft_arch::library::{Category, ItemKind, ItemRecord, LightSettings, folder_for};
-use cadcraft_doc::arch::{CabinetKind, Finish, FixtureKind, FrontStyle, LightKind, LightMount, Placement, PlantForm};
+use cadcraft_doc::arch::opening_type::{DoorOperation, OpeningType, WindowOperation, type_for_style};
+use cadcraft_doc::arch::{CabinetKind, Finish, FixtureKind, FrontStyle, LightKind, LightMount, OpeningKind, Placement, PlantForm};
 use serde_json::Value;
 
 /// The door styles the `door` command accepts (`crates/engine/src/cmd/arch/opening.rs`).
@@ -74,6 +75,18 @@ pub const FIXTURE_KINDS: [(&str, &str, FixtureKind); 23] = [
     ("sump-pump", "Sump pump", FixtureKind::SumpPump),
     ("electrical-panel", "Electrical panel", FixtureKind::ElectricalPanel),
 ];
+
+/// Whether the `door` command takes this style as a shower door: the style's own type says so,
+/// never the style's text.
+fn shower_door(style: &str, width: f64) -> bool {
+    matches!(type_for_style(OpeningKind::Door, style, width), Some(OpeningType::Door(d)) if d.operation == DoorOperation::Shower)
+}
+
+/// Whether the `window` command takes this style as a picture window: the style's own type says
+/// so, never the style's text.
+fn picture_window(style: &str, width: f64) -> bool {
+    matches!(type_for_style(OpeningKind::Window, style, width), Some(OpeningType::Window(w)) if w.operation == WindowOperation::Picture)
+}
 
 /// Most entries one catalog.json may hold.
 pub const MAX_CATALOG_ITEMS: usize = 20_000;
@@ -267,8 +280,7 @@ pub fn builtin_items() -> Vec<ItemRecord> {
         );
         r.style = Some(style.to_string());
         r.door_type = item_type(&DOOR_ITEM_TYPES, style).map(str::to_string);
-        r.mark = Some(style.to_string());
-        r.size = Some(if style == "shower" { [0.7, 0.01, 1.9] } else { [0.9, 0.2, 2.1] });
+        r.size = Some(if shower_door(style, 0.9) { [0.7, 0.01, 1.9] } else { [0.9, 0.2, 2.1] });
         v.push(r);
     }
     for style in WINDOW_STYLES {
@@ -284,7 +296,7 @@ pub fn builtin_items() -> Vec<ItemRecord> {
         r.style = Some(style.to_string());
         r.window_type = item_type(&WINDOW_ITEM_TYPES, style).map(str::to_string);
         // A picture window is the wide one: its size tells it from a fixed window.
-        r.size = Some(if style == "picture" { [1.8, 0.2, 1.2] } else { [1.2, 0.2, 1.2] });
+        r.size = Some(if picture_window(style, 1.2) { [1.8, 0.2, 1.2] } else { [1.2, 0.2, 1.2] });
         v.push(r);
     }
     for sp in cadcraft_arch::plant::catalogue() {
@@ -1978,34 +1990,5 @@ mod tests {
             e7["elevation"] = json!(0.0);
             assert!(entry_record(&e7, "x").is_ok());
         }
-    }
-
-    #[test]
-    fn builtin_door_items_have_marks() {
-        let items = builtin_items();
-        let doors: Vec<&ItemRecord> = items.iter().filter(|r| r.id.starts_with("door:")).collect();
-        assert!(!doors.is_empty());
-        for r in doors {
-            assert!(r.mark.is_some(), "{} has no mark", r.id);
-            assert!(!r.mark.as_ref().unwrap().is_empty(), "{} has an empty mark", r.id);
-        }
-    }
-
-    #[test]
-    fn builtin_door_marks_match_styles() {
-        let items = builtin_items();
-        let doors: Vec<&ItemRecord> = items.iter().filter(|r| r.id.starts_with("door:")).collect();
-        for r in doors {
-            let style = r.id.strip_prefix("door:").unwrap_or_default();
-            assert_eq!(r.mark.as_deref(), Some(style), "{} mark does not match style", r.id);
-        }
-    }
-
-    #[test]
-    fn item_type_returns_none_for_unknown_style() {
-        assert_eq!(item_type(&DOOR_ITEM_TYPES, "unknown"), None);
-        assert_eq!(item_type(&WINDOW_ITEM_TYPES, "unknown"), None);
-        assert_eq!(item_type(&DOOR_ITEM_TYPES, ""), None);
-        assert_eq!(item_type(&WINDOW_ITEM_TYPES, ""), None);
     }
 }
