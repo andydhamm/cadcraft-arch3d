@@ -8,7 +8,7 @@ use cadcraft_doc::arch::{Opening, OpeningType, WindowOperation};
 use crate::openings::{GlassRect, grille_bars};
 
 /// One box to build, in the opening's (u, z) coordinates.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SashBox {
     /// Material name (e.g. "window-sash", "window-glass", "window-mullion", "window-grille").
     pub material: String,
@@ -777,5 +777,41 @@ mod tests {
             assert!(p.width > 0.0 && p.height > 0.0, "every casement pane has area");
             assert!(p.centre_u.is_finite() && p.centre_z.is_finite(), "every casement pane is finite");
         }
+    }
+
+    /// An awning and a hopper are the casement family: given the same glass they build the same
+    /// members on the same plane and report the same panes, so the two styles cannot drift apart.
+    #[test]
+    fn an_awning_and_a_hopper_build_the_same_members_and_panes() {
+        let glass = GlassRect::new(-1.2, 1.2, 0.95, 2.35);
+        let awning = crate::sash::build(&window("awning", 2.4, 1.4, 0.95, WindowOperation::Awning), &glass, "window", 0.02);
+        let hopper = crate::sash::build(&window("hopper", 2.4, 1.4, 0.95, WindowOperation::Hopper), &glass, "window", 0.02);
+        assert_eq!(awning.0, hopper.0, "an awning and a hopper build the same members");
+        assert_eq!(awning.1, hopper.1, "an awning and a hopper report the same panes");
+    }
+
+    /// The panel rectangles a hung or a sliding unit splits out of its glass: the two sashes meet at
+    /// the unit's mid-height (or centre line), each on its own track, and both keep the glass's other
+    /// edges. These are the numbers the meeting rail and the meeting stile are built from.
+    #[test]
+    fn the_sashes_of_a_hung_or_slider_unit_split_the_glass_at_the_unit_centre() {
+        let glass = GlassRect::new(-0.6, 0.6, 1.0, 2.4);
+        let off = 0.02;
+
+        let hung = panels(&window("double-hung", 1.2, 1.4, 1.0, WindowOperation::DoubleHung), &glass, off);
+        assert_eq!(hung.len(), 2, "a hung unit carries two sashes");
+        let mid = (glass.z0 + glass.z1) / 2.0;
+        assert_eq!(hung[0].rect, GlassRect::new(glass.u0, glass.u1, glass.z0, mid), "lower sash");
+        assert_eq!(hung[1].rect, GlassRect::new(glass.u0, glass.u1, mid, glass.z1), "upper sash");
+        assert!((hung[0].off - off).abs() < 1e-12, "the lower sash keeps today's plane");
+        assert!((hung[1].off - (off - TRACK)).abs() < 1e-12, "the upper sash rides the outer track");
+
+        let wmid = (glass.u0 + glass.u1) / 2.0;
+        let slider = panels(&window("slider", 1.2, 1.4, 1.0, WindowOperation::Slider), &glass, off);
+        assert_eq!(slider.len(), 2, "a slider carries two sashes");
+        assert_eq!(slider[0].rect, GlassRect::new(glass.u0, wmid, glass.z0, glass.z1), "the sash nearer the wall start");
+        assert_eq!(slider[1].rect, GlassRect::new(wmid, glass.u1, glass.z0, glass.z1), "the other sash");
+        assert!((slider[0].off - off).abs() < 1e-12, "the near sash keeps today's plane");
+        assert!((slider[1].off - (off + TRACK)).abs() < 1e-12, "the other sash runs on the inner track");
     }
 }

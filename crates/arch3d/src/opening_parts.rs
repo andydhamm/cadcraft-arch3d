@@ -372,8 +372,12 @@ mod tests {
         assert!((found[0].width - (b.max[0] - b.min[0])).abs() < 1e-6, "pane width: {}", found[0].width);
         assert!((found[0].height - (b.max[2] - b.min[2])).abs() < 1e-6, "pane height: {}", found[0].height);
         let scene = scene_with(&m, o);
-        let hit = probe(&scene, cadcraft_geom::Vec3::new(c[0], c[1], c[2]));
-        assert_eq!(hit.map(|h| h.part).as_deref(), Some("glass"), "the pane centre probes the glass it reports");
+        // The pane's centre sits on the outline's centre line, right under the arch apex, where a
+        // probe ray grazes a vertex; probe squarely inside the pane it reports instead — a quarter of
+        // the pane's height above its centre — and require that point to be the glass.
+        let inside = c[2] - found[0].height / 4.0;
+        let hit = probe(&scene, cadcraft_geom::Vec3::new(c[0], c[1], inside));
+        assert_eq!(hit.map(|h| h.part).as_deref(), Some("glass"), "the pane probes the glass it reports");
     }
 
     /// A shaped-top opening whose roof top cannot be shaped keeps the square pane rather than an
@@ -405,7 +409,13 @@ mod tests {
             glass.iter().any(|p| (p.x - (centre[0] - m.walls[0].start.x)).abs() < 1e-9),
             "reported pane centre does not correspond to the shaped outline centre: {centre:?}"
         );
-        assert!(found[0].height > 0.0 && found[0].height <= glass.iter().map(|p| p.y).fold(f64::MAX, f64::min).max(0.0) + 1e-9);
+        // The pane stays inside the glass outline's vertical extent: it has a real height, it does
+        // not reach below the outline's lowest point, and it does not reach above its highest.
+        let (lo, hi) = glass.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.y), b.max(p.y)));
+        assert!(found[0].height > 0.0, "the shaped pane has a real height");
+        assert!(found[0].height <= hi - lo + 1e-9, "the pane is taller than the glass outline it reports: {} vs {}", found[0].height, hi - lo);
+        assert!(centre[2] - found[0].height / 2.0 >= lo - 1e-9, "the pane starts below the glass outline");
+        assert!(centre[2] + found[0].height / 2.0 <= hi + 1e-9, "the pane ends above the glass outline");
     }
 
     #[test]
@@ -437,5 +447,72 @@ mod tests {
         assert!(!meshes.iter().any(|x| x.material.contains("leaf")));
         assert_eq!(panes(&m, &o).len(), 1);
         assert!(leaf_boxes(&m, &o).is_empty());
+    }
+
+    /// A pane or a leaf box is reported only where the builder would find a host wall with a real
+    /// direction: a missing wall, a point-length wall and a non-finite offset all answer nothing
+    /// rather than poisoned numbers.
+    #[test]
+    fn panes_and_leaf_boxes_are_empty_without_a_usable_host() {
+        let m = model();
+        let window = opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9);
+        let door = opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0);
+
+        assert!(panes(&m, &Opening { host: ArchId(99), ..window.clone() }).is_empty(), "a pane on a missing wall");
+        assert!(leaf_boxes(&m, &Opening { host: ArchId(99), ..door.clone() }).is_empty(), "a leaf on a missing wall");
+
+        let mut collapsed = ArchModel::default();
+        collapsed.walls.push(Wall {
+            id: ArchId(1),
+            start: Vec2::new(2.0, 3.0),
+            end: Vec2::new(2.0, 3.0),
+            thickness: 0.3,
+            height: 2.5,
+            ..Default::default()
+        });
+        assert!(panes(&collapsed, &window).is_empty(), "a point-length wall has no direction");
+        assert!(leaf_boxes(&collapsed, &door).is_empty(), "a point-length wall has no direction");
+
+        for hostile in [f64::NAN, f64::INFINITY] {
+            assert!(panes(&m, &Opening { offset: hostile, ..window.clone() }).is_empty(), "a non-finite offset has no pane");
+            assert!(leaf_boxes(&m, &Opening { offset: hostile, ..door.clone() }).is_empty(), "a non-finite offset has no leaf");
+        }
+    }
+
+    /// A hostile sill, width or height gives no leaf box: `leaf_boxes` refuses the input instead of
+    /// reporting a box with a NaN centre, while a sane door of the same fixture still reports one.
+    #[test]
+    fn leaf_boxes_are_empty_for_a_hostile_sill_width_or_height() {
+        let m = model();
+        let cases = [
+            ("nan sill", opening(OpeningKind::Door, "hinged", 0.9, 2.1, f64::NAN)),
+            ("infinite sill", opening(OpeningKind::Door, "hinged", 0.9, 2.1, f64::INFINITY)),
+            ("nan width", opening(OpeningKind::Door, "hinged", f64::NAN, 2.1, 0.0)),
+            ("zero width", opening(OpeningKind::Door, "hinged", 0.0, 2.1, 0.0)),
+            ("infinite height", opening(OpeningKind::Door, "hinged", 0.9, f64::INFINITY, 0.0)),
+        ];
+        for (name, o) in &cases {
+            assert!(leaf_boxes(&m, o).is_empty(), "{name} must not report a leaf box");
+        }
+        let sane = leaf_boxes(&m, &opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0));
+        assert_eq!(sane.len(), 1, "a hinged leaf door reports one box");
+        let b = sane[0];
+        assert!(b.centre.iter().all(|v| v.is_finite()) && b.width > 0.0 && b.height > 0.0 && b.thickness > 0.0);
+    }
+
+    /// A shaped-top window whose centre line lies outside its glass outline (a hostile offset past
+    /// the arch) still reports one pane of the outline's extent, finite and with a real area, rather
+    /// than a zero-height pane nobody could draw.
+    #[test]
+    fn a_shaped_window_past_its_outline_still_reports_one_finite_pane() {
+        let m = model();
+        let mut o = opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9);
+        o.top = OpeningTop::Round;
+        let found = panes(&m, &Opening { offset: 40.0, ..o.clone() });
+        assert_eq!(found.len(), 1, "the outline's extent is still reported");
+        let p = found[0];
+        assert!(p.centre.iter().all(|v| v.is_finite()), "pane centre: {:?}", p.centre);
+        assert!(p.width.is_finite() && p.height.is_finite(), "pane size: {:?}", (p.width, p.height));
+        assert!(p.width > 0.0 && p.height > 0.0, "the pane has a real area");
     }
 }
