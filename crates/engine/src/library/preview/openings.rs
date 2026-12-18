@@ -59,6 +59,11 @@ fn opening_preview(item: &ItemRecord) -> Result<Preview, String> {
     if let Some(style) = item.style.as_deref().filter(|s| !s.is_empty()) {
         opening.style = style.to_string();
     }
+    // The type the record places as (its own `windowType`, else its style's table entry) is stored
+    // on the opening, so the built geometry follows it and nothing is read out of the style's text.
+    if is_window && let Some(ty) = preview_window_type(item) {
+        opening.set_type(OpeningType::Window(ty));
+    }
     model.push_opening(opening);
 
     let prefix = |m: &Mesh| ["door-", "window-", "garage-", "cased-"].iter().any(|p| m.material.starts_with(p));
