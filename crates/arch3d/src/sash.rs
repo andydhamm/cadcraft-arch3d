@@ -682,6 +682,49 @@ mod tests {
         assert_eq!(b_panes, panes);
     }
 
+    /// A stored window type decides the operation for every style the sash table recognises, so a
+    /// command-built unit and a loaded unit of the same type build identically.
+    #[test]
+    fn a_stored_operation_drives_every_known_sash_style() {
+        let glass = GlassRect::new(-0.6, 0.6, 1.0, 2.4);
+        let styles = [
+            ("single-hung", WindowOperation::SingleHung),
+            ("double-hung", WindowOperation::DoubleHung),
+            ("slider", WindowOperation::Slider),
+            ("casement", WindowOperation::Casement),
+            ("awning", WindowOperation::Awning),
+            ("hopper", WindowOperation::Hopper),
+            ("fixed", WindowOperation::Fixed),
+            ("picture", WindowOperation::Picture),
+        ];
+        for (style, operation) in styles {
+            let typed = window(style, 1.2, 1.4, 1.0, operation);
+            let mut untyped = typed.clone();
+            untyped.window_type = None;
+            let (typed_boxes, typed_panes) = crate::sash::build(&typed, &glass, "window", 0.02);
+            let (untyped_boxes, untyped_panes) = crate::sash::build(&untyped, &glass, "window", 0.02);
+            assert_eq!(typed_boxes, untyped_boxes, "{style} boxes differ from the stored type");
+            assert_eq!(typed_panes, untyped_panes, "{style} panes differ from the stored type");
+        }
+    }
+
+    /// A picture window widens its glass by the frame width only when that width is usable; hostile
+    /// frame widths leave the supplied rectangle untouched rather than poisoning the pane.
+    #[test]
+    fn picture_glass_widens_only_for_a_usable_frame_width() {
+        let glass = GlassRect::new(-0.4, 0.4, 1.0, 2.0);
+        let mut o = window("picture", 1.0, 1.0, 1.0, WindowOperation::Picture);
+        o.frame_width = f64::NAN;
+        assert_eq!(picture_glass(&o, &glass), glass);
+
+        o.frame_width = 0.05;
+        let widened = picture_glass(&o, &glass);
+        assert_eq!(widened, GlassRect::new(-0.45, 0.45, 0.95, 2.05));
+
+        o.frame_width = -0.05;
+        assert_eq!(picture_glass(&o, &glass), glass);
+    }
+
     /// A picture window glazes edge to edge, but a frame width that cannot widen it (NaN, infinite,
     /// zero or negative) leaves the glass rectangle exactly as it came: widening it with such a
     /// value would poison the pane and every box built from it.
@@ -734,6 +777,18 @@ mod tests {
         for p in &panes {
             assert!(p.width < (glass.u1 - glass.u0) / 2.0, "a panel pane stays inside its half: {}", p.width);
             assert!(p.height < glass.z1 - glass.z0, "the pane stays inside the glass height: {}", p.height);
+        }
+    }
+
+    /// A mullion is built only between wide casement-family panels. A narrow glass keeps one panel,
+    /// so it must not gain a mullion or a third pane.
+    #[test]
+    fn a_narrow_casement_family_window_has_no_mullion() {
+        let glass = GlassRect::new(-0.4, 0.4, 1.0, 2.0);
+        for op in [WindowOperation::Casement, WindowOperation::Awning, WindowOperation::Hopper] {
+            let (boxes, panes) = crate::sash::build(&window("casement", 0.8, 1.0, 1.0, op), &glass, "window", 0.0);
+            assert!(!boxes.iter().any(|b| b.material == "window-mullion"), "{op:?} added a mullion to narrow glass");
+            assert_eq!(panes.len(), 1, "{op:?} kept one panel for narrow glass");
         }
     }
 

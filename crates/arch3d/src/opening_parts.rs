@@ -372,11 +372,12 @@ mod tests {
         assert!((found[0].width - (b.max[0] - b.min[0])).abs() < 1e-6, "pane width: {}", found[0].width);
         assert!((found[0].height - (b.max[2] - b.min[2])).abs() < 1e-6, "pane height: {}", found[0].height);
         let scene = scene_with(&m, o);
-        // The pane's centre sits on the outline's centre line, right under the arch apex, where a
-        // probe ray grazes a vertex; probe squarely inside the pane it reports instead — a quarter of
-        // the pane's height above its centre — and require that point to be the glass.
+        // The pane's centre sits on the outline's centre line, where a probe ray can graze the arch
+        // apex. Probe squarely inside the pane it reports instead: a quarter of its height down from
+        // the centre and a quarter of its width away from the centre line.
         let inside = c[2] - found[0].height / 4.0;
-        let hit = probe(&scene, cadcraft_geom::Vec3::new(c[0], c[1], inside));
+        let probe_x = c[0] + found[0].width / 4.0;
+        let hit = probe(&scene, cadcraft_geom::Vec3::new(probe_x, c[1], inside));
         assert_eq!(hit.map(|h| h.part).as_deref(), Some("glass"), "the pane probes the glass it reports");
     }
 
