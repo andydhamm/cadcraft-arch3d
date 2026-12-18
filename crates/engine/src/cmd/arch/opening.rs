@@ -586,7 +586,8 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     // A plain style keeps its meaning in `style`, so `Opening::opening_type()` can read the table.
     let mut type_param_given = false;
 
-    if let Some(m) = p.get("mark").and_then(Value::as_str) {
+    if let Some(mark_value) = p.get("mark").filter(|v| !v.is_null()) {
+        let m = mark_value.as_str().ok_or_else(|| crate::cmd::bad(cmd, "`mark` must be a string"))?;
         let door_like = matches!(kind, OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening);
         let expected = if door_like { 'D' } else { 'W' };
         if m.chars().next() != Some(expected) {
@@ -852,6 +853,7 @@ fn run_door(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     let hardware_style = p.get("style").or_else(|| merged.get("style")).and_then(Value::as_str).unwrap_or("hinged");
     let operation_keeps = p
         .get("operation")
+        .or_else(|| merged.get("operation"))
         .and_then(Value::as_str)
         .and_then(DoorOperation::parse)
         .map(|op| matches!(op, DoorOperation::Swing | DoorOperation::DualSwing));
