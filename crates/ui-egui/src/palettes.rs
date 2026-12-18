@@ -198,6 +198,10 @@ pub fn toolsets(app: &mut CadApp, ui: &mut egui::Ui) {
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                // A running opening tool's Type section comes first, so its Mark field is in view
+                // without scrolling the Tool Sets: at the bottom of the list it was scrolled out
+                // of sight at the default window size.
+                opening_type_section(app, ui);
                 let groups: &[(&str, &[Tool], &[Tool])] = match app.ui.toolset_tab.as_str() {
                     "Architecture" => architecture::ARCHITECTURE,
                     "Drafting" => DRAFTING,
@@ -284,7 +288,6 @@ pub fn toolsets(app: &mut CadApp, ui: &mut egui::Ui) {
                     ui.painter().hline(sr.x_range().shrink(6.0), sr.center().y, Stroke::new(1.0, t.border));
                 }
                 ui.add_space(6.0);
-                opening_type_section(app, ui);
             });
         });
         if let Some((cmd, shown)) = tool_visible {

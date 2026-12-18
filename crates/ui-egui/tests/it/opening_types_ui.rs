@@ -355,6 +355,68 @@ fn typing_a_mark_places_a_door_of_that_type() {
     assert_eq!(placed, echoed, "the door carries the mark `{mark}` decoded into");
 }
 
+/// The Type section is drawn first inside the Tool Sets, so its Mark label is in the panel's
+/// visible rect the moment the door tool starts: at the default window size it is not below every
+/// tool group, where a scroll would hide it (phase-31 check 13).
+#[test]
+fn mark_field_is_visible_without_scrolling_when_the_door_tool_starts() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    // The panel the Tool Sets paint into, i.e. the area a user can see without scrolling. Filled in
+    // by the first frame, so no rect constant of a particular egui version is needed here.
+    let visible = Rc::new(RefCell::new(None));
+    // An owned handle into the closure: `build_ui_state` needs a `'static` closure, so it cannot
+    // borrow this function's `Rc` (the shared handle keeps the panel rect readable afterwards).
+    let painted = Rc::clone(&visible);
+    let mut h = egui_kittest::Harness::builder().with_size(vec2(400.0, 900.0)).build_ui_state(
+        move |ui, app: &mut CadApp| {
+            *painted.borrow_mut() = Some(ui.max_rect());
+            palettes::toolsets(app, ui)
+        },
+        app_with_house(),
+    );
+    h.run_steps(3);
+
+    // The opening tools live on the Architecture tab, which the Tool Sets do not show while
+    // another tab is active: reach the tab first, as the guide does. Clicking the active tab
+    // again changes nothing.
+    let tab = h.query_all_by_label("Architecture").min_by(|a, b| a.rect().center().y.total_cmp(&b.rect().center().y)).expect("the Architecture tab");
+    tab.click();
+    h.run_steps(3);
+
+    // The Door tool, started from the Tool Sets as the guide does. Its button carries the tool's
+    // own name; when the Architecture catalog spells that name otherwise, the command the button
+    // runs is started on the app instead, so the section under test is the same one. The node is
+    // not held across the branch below: clicking it borrows the harness, and starting the command
+    // on the app needs it mutably.
+    if h.query_all_by_label("Door").next().is_some()
+        && let Some(door) = h.query_all_by_label("Door").next()
+    {
+        door.click();
+    } else {
+        h.state_mut().start("door");
+    }
+    h.run_steps(3);
+
+    let panel = visible.borrow().expect("the Tool Sets painted a panel");
+    let mark = mark_field!(&h);
+    let r = mark.rect();
+    assert!(panel.min.x <= r.min.x && r.max.x <= panel.max.x, "the Mark field is inside the panel horizontally: {r:?} in {panel:?}");
+    assert!(panel.min.y <= r.min.y && r.max.y <= panel.max.y, "the Mark field is in view without scrolling: {r:?} in {panel:?}");
+    assert!(r.center().y < panel.center().y, "the Type section comes before the tool groups: {r:?}");
+
+    // And it works where it is: a typed mark places a door of that type.
+    let (typed, echoed) = a_mark_the_door_accepts(&mut house());
+    type_mark(&mut h, &typed);
+    {
+        let session = &mut h.state_mut().session;
+        session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))])).expect("the wall");
+        session.input(cadcraft_engine::prompt::Input::Text("3.0".to_string())).expect("offset");
+    }
+    assert_eq!(inspected_mark(&mut h), echoed, "the door carries the mark `{typed}` decoded into");
+}
+
 /// A mark the command cannot read is answered with the command's own sentence under the field, and
 /// places nothing.
 #[test]
