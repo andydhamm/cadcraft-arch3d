@@ -265,7 +265,7 @@ fn height_at(poly: &[Vec2], u: f64) -> Option<f64> {
 /// The glass outline of a window with a shaped top (the finished outline shrunk by the frame
 /// width), in the host wall's profile coordinates (`v` from the wall bottom). `None` for a square
 /// top, a door, or when the shape cannot be made.
-fn shaped_glass(o: &Opening, roof_top: Option<&[Vec2]>) -> Option<Vec<Vec2>> {
+pub(crate) fn shaped_glass(o: &Opening, roof_top: Option<&[Vec2]>) -> Option<Vec<Vec2>> {
     if o.top == OpeningTop::Square || !matches!(o.kind, OpeningKind::Window) {
         return None;
     }

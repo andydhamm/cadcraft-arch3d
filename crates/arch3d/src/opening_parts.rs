@@ -4,7 +4,7 @@
 //! glass and leaf solids from, so a pane centre probes `glass` and a leaf box centre probes `leaf`.
 
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{Opening, OpeningKind};
+use cadcraft_doc::arch::{Opening, OpeningKind, OpeningTop};
 use cadcraft_geom::Vec2;
 
 use crate::openings::{has_glass, leaf_parts};
@@ -51,7 +51,30 @@ pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
     let dir = d.normalized();
     let normal = Vec2::new(-dir.y, dir.x);
     let (base, top) = crate::wall_span(model, wall).unwrap_or((0.0, wall.height));
-    let (glass_rect, glass_off) = crate::openings::flat_glass(o, wall.thickness, base, top);
+    let (flat, glass_off) = crate::openings::flat_glass(o, wall.thickness, base, top);
+    // A shaped top glazes the shaped outline (`shaped_parts` builds it), so the reported pane must
+    // come from the same outline rather than from the square rectangle: `glass_plane` reads it the
+    // same way, and a pane centre outside the glass built would answer the wrong part on a probe.
+    let roof_top = if o.top != OpeningTop::Square && o.top != OpeningTop::Roof {
+        None
+    } else if o.top == OpeningTop::Roof {
+        crate::walls::roof_top_polyline(model, wall, base, top)
+    } else {
+        None
+    };
+    let glass_rect = if o.top != OpeningTop::Square {
+        crate::openings::shaped_glass(o, roof_top.as_deref()).and_then(|g| {
+            if g.len() < 3 {
+                return None;
+            }
+            let (u0, u1) = g.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.x), b.max(p.x)));
+            let (z0, z1) = g.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.y), b.max(p.y)));
+            Some(crate::openings::GlassRect::new(u0 - o.offset, u1 - o.offset, base + z0, base + z1))
+        })
+    } else {
+        None
+    };
+    let glass_rect = glass_rect.unwrap_or(flat);
 
     let sash_panes = if matches!(o.kind, OpeningKind::Window) {
         let (_, panes) = crate::sash::build(o, &glass_rect, "window", glass_off);
@@ -313,6 +336,45 @@ mod tests {
         for b in leaf_boxes(&m, &o) {
             assert!((b.centre[1] - gy).abs() > b.thickness / 2.0, "the glass is behind a leaf");
         }
+    }
+
+    /// A shaped-top window builds its glass from the shaped outline (`openings::shaped_parts`), so
+    /// the pane `panes` reports must come from that same outline: its centre probes the glass and
+    /// its size matches the glass mesh's bounding box.
+    #[test]
+    fn a_shaped_window_reports_the_pane_of_the_glass_it_builds() {
+        let m = model();
+        let mut o = opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9);
+        o.top = OpeningTop::Round;
+        let found = panes(&m, &o);
+        assert_eq!(found.len(), 1, "a shaped window carries one pane");
+        let wm = m.walls.iter().map(|w| (w.id, w)).collect();
+        let meshes = crate::openings::opening_meshes(&wm, &o, None);
+        let glass = meshes.iter().find(|x| x.material == "window-glass").expect("the shaped glass is built");
+        let b = glass.bounds();
+        let c = found[0].centre;
+        assert!((c[0] - (b.min[0] + b.max[0]) / 2.0).abs() < 1e-6, "pane centre along the wall: {}", c[0]);
+        assert!((c[2] - (b.min[2] + b.max[2]) / 2.0).abs() < 1e-6, "pane centre height: {}", c[2]);
+        assert!((found[0].width - (b.max[0] - b.min[0])).abs() < 1e-6, "pane width: {}", found[0].width);
+        assert!((found[0].height - (b.max[2] - b.min[2])).abs() < 1e-6, "pane height: {}", found[0].height);
+        let scene = scene_with(&m, o);
+        let hit = probe(&scene, cadcraft_geom::Vec3::new(c[0], c[1], c[2]));
+        assert_eq!(hit.map(|h| h.part).as_deref(), Some("glass"), "the pane centre probes the glass it reports");
+    }
+
+    /// A shaped-top opening whose roof top cannot be shaped keeps the square pane rather than an
+    /// empty one: a hostile roof polyline must never leave `panes` without the glazing.
+    #[test]
+    fn a_shaped_window_with_a_hostile_roof_top_keeps_a_pane() {
+        let m = model();
+        let mut o = opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9);
+        o.top = OpeningTop::Roof;
+        let found = panes(&m, &o);
+        assert_eq!(found.len(), 1, "a roof-top window still reports its pane");
+        assert!(found[0].width.is_finite() && found[0].height.is_finite());
+        assert!(found[0].width > 0.0 && found[0].height > 0.0);
+        let cased = opening(OpeningKind::CasedOpening, "cased", 1.2, 1.5, 0.9);
+        assert!(panes(&m, &cased).is_empty());
     }
 
     #[test]

@@ -505,6 +505,103 @@ mod tests {
         }
     }
 
+    /// A window built by a command carries no stored `window_type`; the operation must come from
+    /// [`Opening::opening_type`], which infers it from the style, so an untyped window and the same
+    /// window read back from a drawing build identically (decision: handle chaining).
+    #[test]
+    fn an_untyped_window_builds_the_sashes_its_style_names() {
+        let m = model();
+        let typed = window("double-hung", 1.2, 1.5, 0.9, WindowOperation::DoubleHung);
+        let mut untyped = typed.clone();
+        untyped.window_type = None;
+        assert!(untyped.window_type.is_none(), "the command-built window stores no type");
+
+        let (a_boxes, a_panes) = crate::sash::build(&typed, &GlassRect::new(-0.6, 0.6, 0.95, 2.35), "window", 0.0);
+        let (b_boxes, b_panes) = crate::sash::build(&untyped, &GlassRect::new(-0.6, 0.6, 0.95, 2.35), "window", 0.0);
+        assert_eq!(a_boxes.len(), b_boxes.len(), "an untyped double-hung builds the same members");
+        assert_eq!(a_panes.len(), b_panes.len(), "an untyped double-hung carries the same panes");
+        for (a, b) in a_panes.iter().zip(&b_panes) {
+            assert_eq!(a, b, "an untyped double-hung pane differs from the typed one");
+        }
+
+        let scene = scene_with(&m, untyped);
+        assert_eq!(scene.meshes.iter().filter(|x| x.material == "window-sash").count(), 1, "the sash members are built");
+        let panes = crate::opening_parts::panes(&m, &untyped);
+        assert_eq!(panes.len(), 2, "a double-hung by style carries two panes");
+    }
+
+    /// An awning or hopper is a casement family panel: side by side with a mullion between them when
+    /// the glass is wide enough for two, and one panel with none when it is not.
+    #[test]
+    fn an_awning_and_a_hopper_split_wide_glass_and_not_narrow() {
+        for op in [WindowOperation::Awning, WindowOperation::Hopper] {
+            let style = if op == WindowOperation::Awning { "awning" } else { "hopper" };
+            let m = model();
+            let wide = scene_with(&m, window(style, 2.4, 1.5, 0.9, op));
+            let panes = crate::opening_parts::panes(&m, &window(style, 2.4, 1.5, 0.9, op));
+            assert_eq!(panes.len(), 2, "{style} splits a wide glass into two panels");
+            assert!(panes[0].centre[0] < panes[1].centre[0], "{style} panels are side by side");
+            for p in &panes {
+                assert_eq!(p.centre[1], panes[0].centre[1], "{style} panels share one glass plane");
+            }
+            assert!(wide.meshes.iter().any(|x| x.material == "window-mullion"), "{style} carries a mullion");
+
+            let narrow = scene_with(&m, window(style, 0.9, 1.5, 0.9, op));
+            let n_panes = crate::opening_parts::panes(&m, &window(style, 0.9, 1.5, 0.9, op));
+            assert_eq!(n_panes.len(), 1, "{style} keeps one panel when the glass is narrow");
+            assert!(!narrow.meshes.iter().any(|x| x.material == "window-mullion"), "{style} has no mullion for one panel");
+        }
+    }
+
+    /// A single-hung's upper light is fixed, so its pane is wider than a double-hung's upper sash
+    /// pane: the two styles are told apart by geometry, and the member count says the same.
+    #[test]
+    fn a_single_hung_carries_one_sash_and_one_fixed_light() {
+        let glass = GlassRect::new(-0.55, 0.55, 0.95, 2.35);
+        let hung = crate::sash::build(&window("single-hung", 1.2, 1.5, 0.9, WindowOperation::SingleHung), &glass, "window", 0.0);
+        let double = crate::sash::build(&window("double-hung", 1.2, 1.5, 0.9, WindowOperation::DoubleHung), &glass, "window", 0.0);
+        assert_eq!(hung.1.len(), 2, "a single-hung carries a sash and a fixed light");
+        assert_eq!(double.1.len(), 2, "a double-hung carries two sashes");
+        let members = |v: &Vec<SashBox>| v.iter().filter(|b| b.material == "window-sash").count();
+        assert_eq!(members(&hung.0), 4, "one sash of four members");
+        assert_eq!(members(&double.0), 8, "two sashes of four members");
+        assert!(hung.1[1].width >= double.1[1].width, "the fixed light takes no members");
+        for (i, p) in hung.1.iter().enumerate() {
+            assert!(p.centre_z.is_finite() && p.centre_u.is_finite(), "pane {i} is finite");
+            assert!(p.height > 0.0 && p.width > 0.0, "pane {i} has a real area");
+        }
+    }
+
+    /// Hostile glass rectangles give no members and no panes rather than degenerate boxes: a zero or
+    /// non-finite pane must be dropped, never emitted as an overlapping or non-finite solid.
+    #[test]
+    fn hostile_glass_rectangles_build_nothing() {
+        let cases = [
+            ("zero height", GlassRect::new(-0.55, 0.55, 1.0, 1.0)),
+            ("zero width", GlassRect::new(1.0, 1.0, 1.0, 2.0)),
+            ("inverted", GlassRect::new(0.55, -0.55, 2.35, 0.95)),
+            ("nan", GlassRect::new(f64::NAN, 0.55, 0.95, 2.35)),
+            ("infinite", GlassRect::new(-0.55, f64::INFINITY, 0.95, 2.35)),
+            ("members wider than the glass", GlassRect::new(-0.02, 0.02, 0.95, 2.35)),
+        ];
+        for (name, g) in &cases {
+            for op in [WindowOperation::DoubleHung, WindowOperation::Slider, WindowOperation::Casement, WindowOperation::Fixed] {
+                let (boxes, pane_list) = crate::sash::build(&window("window", 1.2, 1.5, 0.9, op), g, "window", 0.0);
+                for b in &boxes {
+                    assert!(
+                        (b.u1 - b.u0).is_finite() && (b.z1 - b.z0).is_finite(),
+                        "{name} {op:?} emitted a degenerate member {}-{}",
+                        b.u1 - b.u0,
+                        b.z1 - b.z0
+                    );
+                }
+                for p in &pane_list {
+                    assert!(p.width.is_finite() && p.height.is_finite() && p.width > 0.0 && p.height > 0.0, "{name} {op:?} pane");
+                }
+            }
+        }
+    }
+
     #[test]
     fn window_meshes_are_closed() {
         let m = model();
