@@ -363,7 +363,10 @@ fn mark_field(ui: &mut egui::Ui, app: &mut CadApp) -> (String, Option<String>) {
     let sent_id = id.with("sent");
     let last_sent = ui.data(|d| d.get_temp::<String>(sent_id)).unwrap_or_default();
     prop_row(ui, "Mark", |ui| {
-        ui.add_sized([ui.available_width() - 10.0, 20.0], egui::TextEdit::singleline(&mut buf).hint_text("D112101"));
+        let field = ui.add_sized([ui.available_width() - 10.0, 20.0], egui::TextEdit::singleline(&mut buf).hint_text("D112101"));
+        // The field carries its row's name, so a script that looks for "Mark" in the Tool Sets can
+        // click and type into the field itself and not only into the label beside it.
+        field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextBox, true, crate::i18n::t("Mark")));
     });
     // Read the refusal before `buf` is moved out of this function.
     let refusal = mark_refusal(&buf);

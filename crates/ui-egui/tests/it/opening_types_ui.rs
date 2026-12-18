@@ -91,7 +91,7 @@ fn echoed_mark(s: &mut Session) -> String {
 /// typed and the mark the command reports for it, and only a mark that differs from the plain one
 /// can prove that a mark reached the model at all.
 fn a_mark_the_door_accepts(s: &mut Session) -> (String, String) {
-    s.execute("door", &json!({ "wall": "w0", "offset": 0.6, "width": 0.9 })).expect("a plain door");
+    s.execute("door", &json!({ "wall": "w0", "offset": 3.0, "width": 0.9 })).expect("a plain door");
     let plain = echoed_mark(s);
     let mut tried = 0usize;
     let mut refused = Vec::new();
@@ -102,11 +102,12 @@ fn a_mark_the_door_accepts(s: &mut Session) -> (String, String) {
                     for style in 0..=27u8 {
                         let mark = format!("D{location}{operation}{leaves}{leaf}{style:02}");
                         tried += 1;
-                        // Eight places along the 10 m wall, so the marked doors do not overlap.
-                        let offset = 0.6 + (tried % 8) as f64 * 1.2;
-                        match s.execute("door", &json!({ "wall": "w0", "offset": offset, "width": 0.9, "mark": mark.clone() })) {
+                        // Each attempt is its own drawing, so a refused mark cannot run the wall
+                        // out of room and the place the door reaches is always legal.
+                        let mut attempt = house();
+                        match attempt.execute("door", &json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "mark": mark.clone() })) {
                             Ok(_) => {
-                                let echoed = echoed_mark(s);
+                                let echoed = echoed_mark(&mut attempt);
                                 if echoed != plain {
                                     return (mark, echoed);
                                 }
@@ -131,9 +132,10 @@ fn a_mark_the_door_accepts(s: &mut Session) -> (String, String) {
 fn door_tool_places_by_mark() {
     let mut s = house();
     let (mark, _echoed) = a_mark_the_door_accepts(&mut s);
-
-    assert_eq!(openings(&s), 1, "the mark placed one opening");
-    let door = opening(&s, 0);
+    let placed = s.execute("door", &json!({ "wall": "w0", "offset": 5.5, "width": 0.9, "mark": mark.clone() }));
+    assert!(placed.is_ok(), "the mark `{mark}` places a door: {:?}", placed.err());
+    assert_eq!(openings(&s), 2, "the plain door and the marked one");
+    let door = opening(&s, 1);
     let text = serde_json::to_string(&door).expect("serialises");
     // The mark decoded into the door it placed: what the drawing keeps is the type, never a word
     // searched out of a name later (the elevation defect this phase started from).
