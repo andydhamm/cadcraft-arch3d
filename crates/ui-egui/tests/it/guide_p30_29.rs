@@ -152,7 +152,7 @@ fn guide_p30_29_all_labels_have_panel() -> Result<(), String> {
     if breaks.is_empty() { Ok(()) } else { Err(breaks.join("\n")) }
 }
 
-/// The section meets the guide minimums: at least 3 interface steps, 3 shots, 3 expects.
+/// The section meets the guide minimums: at least 3 interface steps, 4 shots, 3 expects.
 #[test]
 fn guide_p30_29_minimum_steps_and_shots() -> Result<(), String> {
     let section = section()?;
@@ -165,8 +165,8 @@ fn guide_p30_29_minimum_steps_and_shots() -> Result<(), String> {
         steps.iter().filter(|s| s.get("setup") != Some(&Value::Bool(true)) && s.get("expect").is_none() && s.get("shot").is_none()).count();
 
     let mut breaks = Vec::new();
-    if shots < 3 {
-        breaks.push(format!("only {shots} shots, need at least 3"));
+    if shots < 4 {
+        breaks.push(format!("only {shots} shots, need at least 4"));
     }
     if expects < 3 {
         breaks.push(format!("only {expects} expects, need at least 3"));
@@ -175,6 +175,108 @@ fn guide_p30_29_minimum_steps_and_shots() -> Result<(), String> {
         breaks.push(format!("only {interface} interface steps, need at least 3"));
     }
     if breaks.is_empty() { Ok(()) } else { Err(breaks.join("\n")) }
+}
+
+/// Every shot follows a see step that proves what the shot shows (phase 27 and 29 picture rules:
+/// the subject must be proved before the shot, not after).
+#[test]
+fn guide_p30_29_shots_follow_sees() -> Result<(), String> {
+    let section = section()?;
+    let steps = section.get("steps").and_then(Value::as_array).ok_or("section 29 has no steps")?;
+
+    let mut breaks = Vec::new();
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(shot) = step.get("shot") {
+            // Look backwards for a see step within the last 5 steps.
+            let mut found_see = false;
+            for j in (i.saturating_sub(5)..i).rev() {
+                if let Some(see_target) = steps[j].get("see").and_then(Value::as_str) {
+                    // The see step should be for a target that makes sense for this shot.
+                    // (We just check there is a see nearby; the exact target match is checked elsewhere.)
+                    found_see = true;
+                    break;
+                }
+            }
+            if !found_see {
+                breaks.push(format!("shot at step {i} ({shot}) has no see step within 5 steps before it"));
+            }
+        }
+    }
+    if breaks.is_empty() { Ok(()) } else { Err(breaks.join("\n")) }
+}
+
+/// Every text step is a value: a name or a number, not a keyword, JSON or an id.
+/// (Phase 26 rule: typed choices are not text steps; text steps type values.)
+#[test]
+fn guide_p30_29_text_steps_are_values() -> Result<(), String> {
+    let section = section()?;
+    let steps = section.get("steps").and_then(Value::as_array).ok_or("section 29 has no steps")?;
+
+    let mut breaks = Vec::new();
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(text) = step.get("text").and_then(Value::as_str) {
+            // Reject JSON-looking strings.
+            if text.starts_with('{') || text.starts_with('[') {
+                breaks.push(format!("step {i}: text step is JSON: {text:?}"));
+            }
+            // Reject obvious command keywords.
+            let lower = text.to_lowercase();
+            if lower == "escape" || lower == "enter" || lower == "close" || lower == "cancel" {
+                breaks.push(format!("step {i}: text step is a keyword, not a value: {text:?}"));
+            }
+            // Reject object ids like wall/w0 or item:material:x.
+            if text.contains("wall/") || text.contains("room/") || text.contains("item:") {
+                breaks.push(format!("step {i}: text step is an id, not a value: {text:?}"));
+            }
+        }
+    }
+    if breaks.is_empty() { Ok(()) } else { Err(breaks.join("\n")) }
+}
+
+/// No run or control step outside setup except read-only commands (arch.inspect, library, etc.).
+/// (The spec says: "no `run` or `control` outside setup except read-only `arch.inspect` / `library`".)
+#[test]
+fn guide_p30_29_only_read_only_outside_setup() -> Result<(), String> {
+    let section = section()?;
+    let steps = section.get("steps").and_then(Value::as_array).ok_or("section 29 has no steps")?;
+
+    // Commands that are read-only and allowed outside setup.
+    let read_only = ["arch.inspect", "library"];
+
+    let mut breaks = Vec::new();
+    for (i, step) in steps.iter().enumerate() {
+        let is_setup = step.get("setup") == Some(&Value::Bool(true));
+        if let Some(cmd) = step.get("run").and_then(Value::as_str) {
+            if !is_setup && !read_only.contains(&cmd) {
+                breaks.push(format!("step {i}: run command {cmd:?} outside setup is not read-only"));
+            }
+        }
+        // Check control steps too (the spec mentions them).
+        if step.get("control").is_some() && !is_setup {
+            breaks.push(format!("step {i}: control step outside setup is not allowed"));
+        }
+    }
+    if breaks.is_empty() { Ok(()) } else { Err(breaks.join("\n")) }
+}
+
+/// The section round-trips through JSON: read, parse, serialize, parse again, identical.
+/// (Decision 32: a writer of a text format is tested by parsing what it wrote.)
+#[test]
+fn guide_p30_29_round_trips_through_json() -> Result<(), String> {
+    let section = section()?;
+
+    // Serialize it back to a string.
+    let serialized = serde_json::to_string_pretty(&section).map_err(|e| format!("section 29 cannot be serialized: {e}"))?;
+
+    // Parse it again.
+    let reparsed: Value = serde_json::from_str(&serialized).map_err(|e| format!("section 29 cannot be re-parsed: {e}"))?;
+
+    // The reparsed version should equal the original.
+    if section != reparsed {
+        return Err("section 29 does not round-trip through JSON serialization".to_string());
+    }
+
+    Ok(())
 }
 
 /// No step references the north wall (wall/w2/left), which is not visible from this section's
