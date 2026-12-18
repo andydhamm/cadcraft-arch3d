@@ -118,4 +118,76 @@ mod tests {
         assert!(corner_info(&m, &c).is_some_and(|i| i.style == CornerStyle::LazySusan));
         assert_eq!(cabinet_mark(&m, &c), "W3535");
     }
+
+    #[test]
+    fn zero_dimensions_give_zero_in_codes() {
+        let m = ArchModel::default();
+        let b = cab(CabinetKind::Base, 0.0, 0.876);
+        assert_eq!(cabinet_mark(&m, &b), "B0");
+        let w = cab(CabinetKind::Wall, 0.0, 0.0);
+        assert_eq!(cabinet_mark(&m, &w), "W00");
+        let t = cab(CabinetKind::Tall, 0.0, 0.0);
+        assert_eq!(cabinet_mark(&m, &t), "T00");
+    }
+
+    #[test]
+    fn tiny_dimensions_round_to_zero() {
+        let m = ArchModel::default();
+        // 0.01 m = 0.39 inches, rounds to 0
+        let b = cab(CabinetKind::Base, 0.01, 0.876);
+        assert_eq!(cabinet_mark(&m, &b), "B0");
+        // 0.0127 m = exactly 0.5 inches, rounds to 1
+        let b2 = cab(CabinetKind::Base, 0.0127, 0.876);
+        assert_eq!(cabinet_mark(&m, &b2), "B1");
+    }
+
+    #[test]
+    fn large_dimensions_do_not_overflow() {
+        let m = ArchModel::default();
+        // 10 m = 393.7 inches, rounds to 394
+        let b = cab(CabinetKind::Base, 10.0, 0.876);
+        assert_eq!(cabinet_mark(&m, &b), "B394");
+        // Huge but finite
+        let t = cab(CabinetKind::Tall, 100.0, 100.0);
+        assert_eq!(cabinet_mark(&m, &t), "T39373937");
+    }
+
+    #[test]
+    fn negative_dimensions_give_zero() {
+        let m = ArchModel::default();
+        let b = cab(CabinetKind::Base, -0.5, 0.876);
+        assert_eq!(cabinet_mark(&m, &b), "B0");
+        let w = cab(CabinetKind::Wall, 0.762, -1.0);
+        assert_eq!(cabinet_mark(&m, &w), "W300");
+    }
+
+    #[test]
+    fn sink_base_takes_priority_over_drawers() {
+        let m = ArchModel::default();
+        let c = Cabinet { sink_base: true, fronts: Fronts::Drawers, drawers: 3, ..cab(CabinetKind::Base, 0.9144, 0.876) };
+        assert_eq!(cabinet_mark(&m, &c), "SB36");
+    }
+
+    #[test]
+    fn wall_cabinet_with_drawers_is_not_db() {
+        let m = ArchModel::default();
+        let c = Cabinet { fronts: Fronts::Drawers, drawers: 2, ..cab(CabinetKind::Wall, 0.762, 0.762) };
+        assert_eq!(cabinet_mark(&m, &c), "W3030");
+    }
+
+    #[test]
+    fn tall_cabinet_with_sink_base_is_not_sb() {
+        let m = ArchModel::default();
+        let c = Cabinet { sink_base: true, ..cab(CabinetKind::Tall, 0.6096, 2.1336) };
+        assert_eq!(cabinet_mark(&m, &c), "T2484");
+    }
+
+    #[test]
+    fn nan_width_with_finite_height_for_wall() {
+        let m = ArchModel::default();
+        let w = cab(CabinetKind::Wall, f64::NAN, 0.762);
+        assert_eq!(cabinet_mark(&m, &w), "W030");
+        let t = cab(CabinetKind::Tall, f64::NAN, 2.1336);
+        assert_eq!(cabinet_mark(&m, &t), "T084");
+    }
 }
