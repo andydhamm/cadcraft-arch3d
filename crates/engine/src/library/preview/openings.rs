@@ -845,7 +845,9 @@ mod tests {
     fn window_type_of_maps_all_builtin_window_styles() {
         for style in crate::library::catalog::WINDOW_STYLES {
             let ty = window_type_of(style).unwrap_or_else(|| panic!("`{style}` has no window type"));
-            assert!(matches!(ty.projection, Projection::Normal), "{style} is not a normal projection");
+            if !matches!(style, "bay" | "box" | "bow") {
+                assert!(!matches!(ty.projection, Projection::Bay | Projection::Box | Projection::Bow), "{style} should not be a projecting window");
+            }
         }
         assert!(window_type_of("no-such-style").is_none());
         assert!(window_type_of("").is_none());
@@ -910,26 +912,27 @@ mod tests {
     /// to the style's table entry.
     #[test]
     fn preview_window_type_prefers_item_type_over_style() {
+        use cadcraft_doc::arch::opening_type::WindowOperation;
         crate::library::testing::install_io();
         let mut s = crate::Session::new();
         let mut item = s.library.item("window:casement").expect("a window item").clone();
         // No window_type: falls back to style.
         item.window_type = None;
         item.style = Some("casement".to_string());
-        assert_eq!(preview_window_type(&item), Some(WindowType::Casement));
+        assert_eq!(preview_window_type(&item).map(|t| t.operation), Some(WindowOperation::Casement));
         // window_type set: wins over style.
         item.window_type = Some("slider".to_string());
-        assert_eq!(preview_window_type(&item), Some(WindowType::Slider));
+        assert_eq!(preview_window_type(&item).map(|t| t.operation), Some(WindowOperation::Slider));
         // window_type set, no style.
         item.style = None;
-        assert_eq!(preview_window_type(&item), Some(WindowType::Slider));
+        assert_eq!(preview_window_type(&item).map(|t| t.operation), Some(WindowOperation::Slider));
         // Neither set: no type.
         item.window_type = None;
         assert_eq!(preview_window_type(&item), None);
         // Unknown window_type: falls back to style.
         item.window_type = Some("bogus".to_string());
         item.style = Some("awning".to_string());
-        assert_eq!(preview_window_type(&item), Some(WindowType::Awning));
+        assert_eq!(preview_window_type(&item).map(|t| t.operation), Some(WindowOperation::Awning));
     }
 
     /// A mark's bar has u1 > u0 and z1 > z0 (never zero-width or inverted), and a line's endpoints
