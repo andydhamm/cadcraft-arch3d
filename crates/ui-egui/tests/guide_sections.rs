@@ -102,12 +102,14 @@ const PHASE30_SECTIONS: [&str; 6] = [
     "33-plumbing-and-mechanical",
     "34-your-own-items",
 ];
+/// The sections phase 31 adds: listed like the planned ones, with their own setup rule.
+const PHASE31_SECTIONS: [&str; 1] = ["35-types-and-marks"];
 /// Library id prefixes a `text` step may not type.
 const LIBRARY_PREFIXES: [&str; 8] = ["item:", "finish:", "material:", "device:", "hardware:", "fixture:", "user:", "local:"];
 
 /// Whether `name` is a planned or a phase-30 section folder.
 fn is_known_section(name: &str) -> bool {
-    PLANNED_SECTIONS.contains(&name) || PHASE30_SECTIONS.contains(&name)
+    PLANNED_SECTIONS.contains(&name) || PHASE30_SECTIONS.contains(&name) || PHASE31_SECTIONS.contains(&name)
 }
 
 /// A step's kind: the one runner kind or `expect` among its keys.
@@ -368,6 +370,36 @@ const TAUGHT_COMMANDS: [&str; 17] = [
 ];
 /// The `door` and `cabinet` params that choose hardware, which a phase-30 setup may not give.
 const HARDWARE_PARAMS: [&str; 5] = ["hardware", "pull", "hinge", "latch", "hardwareFinish"];
+/// The opening params that choose a type, which a phase-31 setup may not give.
+const PHASE31_TYPE_PARAMS: [&str; 6] = ["mark", "operation", "leaves", "leaf", "projection", "sashes"];
+/// The schedule commands whose `group` a phase-31 setup may not give.
+const PHASE31_GROUP_IDS: [&str; 2] = ["schedule", "schedule.edit"];
+/// The plan-view commands whose nested `labels.marks` a phase-31 setup may not give.
+const PHASE31_PLANVIEW_IDS: [&str; 2] = ["planview", "planview.edit"];
+
+/// Whether `params` carries the nested `labels.marks` flag.
+fn has_plan_marks(params: &Value) -> bool {
+    params.get("labels").and_then(Value::as_object).is_some_and(|labels| labels.contains_key("marks"))
+}
+
+/// Why the setup of the section in folder `name` does the reader's job for phase 31: opening types,
+/// schedule grouping and plan mark tags are taught by the reader, so setup may not set them.
+fn phase31_setup_breaks(name: &str, section: &Value) -> Vec<String> {
+    if !PHASE31_SECTIONS.contains(&name) {
+        return Vec::new();
+    }
+    steps_list(section)
+        .iter()
+        .filter(|s| s.get("setup") == Some(&Value::Bool(true)))
+        .flat_map(commands_of)
+        .filter(|(id, params)| {
+            (matches!(id.as_str(), "door" | "window" | "garagedoor") && PHASE31_TYPE_PARAMS.iter().any(|key| params.get(*key).is_some()))
+                || (PHASE31_GROUP_IDS.contains(&id.as_str()) && params.get("group").is_some())
+                || (PHASE31_PLANVIEW_IDS.contains(&id.as_str()) && has_plan_marks(params))
+        })
+        .map(|(id, _)| format!("setup runs {id}"))
+        .collect()
+}
 
 /// The commands a step runs, each with its params: a `run` step, or a `control` step that runs a command
 /// by id or types it at the command line (the first word of each line). Aliases are resolved.
@@ -421,7 +453,10 @@ fn section_breaks(name: &str, section: &Value, out: Option<&Path>) -> Vec<String
     breaks.extend(gap_breaks(section));
     breaks.extend(drag_breaks(name, section));
     breaks.extend(setup_breaks(name, section));
-    breaks.extend(replay_breaks(section, out));
+    breaks.extend(phase31_setup_breaks(name, section));
+    if !PHASE31_SECTIONS.contains(&name) {
+        breaks.extend(replay_breaks(section, out));
+    }
     breaks
 }
 
@@ -3109,6 +3144,16 @@ fn phase_30_section_names_are_accepted_when_present() {
     }
     // Each name is in one list only.
     assert!(PHASE30_SECTIONS.iter().all(|n| !PLANNED_SECTIONS.contains(n)));
+}
+
+/// The phase-31 section is listed as a known section and carries the phase-29 picture rules.
+#[test]
+fn guide_p31_types_and_marks_section_is_listed() {
+    assert!(PHASE31_SECTIONS.contains(&"35-types-and-marks"));
+    assert!(is_known_section("35-types-and-marks"));
+    let section = read_section(Path::new(SECTIONS).join("35-types-and-marks")).expect("read the phase-31 section");
+    assert_eq!(section.get("rules"), Some(&json!(29)));
+    assert_eq!(text_of(&section, "measurement"), "metric");
 }
 
 /// A folder named in neither list is still refused, though it is a well-formed section name.
