@@ -40,9 +40,15 @@ pub struct LeafBox {
 }
 
 /// The panes of `o`: one per sash pane for windows, one for glazed doors, none
-/// otherwise or with a missing or degenerate host wall.
+/// otherwise, with a missing or degenerate host wall, or with a hostile offset,
+/// width, height or sill — the same numbers [`leaf_boxes`] refuses.
 pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
-    if !has_glass(o) || !o.offset.is_finite() || !(o.width.is_finite() && o.width > 1e-9) {
+    if !has_glass(o)
+        || !o.offset.is_finite()
+        || !(o.width.is_finite() && o.width > 1e-9)
+        || !(o.height.is_finite() && o.height > 1e-9)
+        || !o.sill.is_finite()
+    {
         return Vec::new();
     }
     let Some(wall) = model.walls.iter().find(|w| w.id == o.host) else { return Vec::new() };
@@ -750,5 +756,93 @@ mod tests {
         assert!(p.centre.iter().all(|v| v.is_finite()), "pane centre: {:?}", p.centre);
         assert!(p.width.is_finite() && p.height.is_finite(), "pane size: {:?}", (p.width, p.height));
         assert!(p.width > 0.0 && p.height > 0.0, "the pane has a real area");
+    }
+
+    /// `panes` refuses the same hostile numbers `leaf_boxes` refuses, so a glass opening with a NaN
+    /// or infinite height or sill reports no pane at all rather than relying on the finiteness filter
+    /// at the end of the loop: flat and shaped alike, and a projecting window refuses too instead of
+    /// falling back to the flat sashes.
+    #[test]
+    fn panes_are_empty_for_a_hostile_height_or_sill() {
+        let m = model();
+        let cases = [
+            ("nan height", Opening { height: f64::NAN, ..opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9) }),
+            ("infinite height", Opening { height: f64::INFINITY, ..opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9) }),
+            ("zero height", Opening { height: 0.0, ..opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9) }),
+            ("nan sill", Opening { sill: f64::NAN, ..opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9) }),
+            ("infinite sill", Opening { sill: f64::INFINITY, ..opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9) }),
+            ("nan height on a projecting window", Opening { height: f64::NAN, ..projecting_window("bay", 0.6, 60.0, 3) }),
+        ];
+        for (name, o) in cases {
+            assert!(panes(&m, &o).is_empty(), "{name} must not report a pane");
+            let shaped = Opening { top: OpeningTop::Round, ..o.clone() };
+            assert!(panes(&m, &shaped).is_empty(), "{name} must not report a shaped pane");
+        }
+        // A sane opening on the same fixture still reports its panes.
+        assert_eq!(panes(&m, &opening(OpeningKind::Window, "fixed", 1.2, 1.5, 0.9)).len(), 1);
+    }
+
+    /// `projection_spec` takes a depth that is not a real depth as "no depth was given" and reads the
+    /// projection's own default, so every such depth answers the same pane list: a hostile depth keeps
+    /// the projection instead of changing what `panes` reports.
+    #[test]
+    fn a_non_positive_projection_depth_reports_the_default_panels() {
+        let m = model();
+        let plain = panes(&m, &projecting_window("bay", 0.0, 60.0, 3));
+        assert!(!plain.is_empty(), "a bay reports a pane list whatever its depth");
+        for hostile in [0.0f64, -0.5, f64::NEG_INFINITY, f64::NAN] {
+            let found = panes(&m, &projecting_window("bay", hostile, 60.0, 3));
+            assert_eq!(found, plain, "the depth {hostile} is not a real depth, so it keeps the default");
+            for (k, p) in found.iter().enumerate() {
+                assert!(p.centre.iter().all(|v| v.is_finite()), "pane {k} centre {:?}", p.centre);
+                assert!(p.width > 0.0 && p.height > 0.0, "pane {k} size {:?}", (p.width, p.height));
+            }
+        }
+    }
+
+    /// A projection whose own numbers are hostile — a NaN side angle, an infinite side angle, an
+    /// infinite depth, more panels than an arc can hold — still reports a pane list of finite panes
+    /// with a real area, or nothing at all; never a poisoned number.
+    #[test]
+    fn a_projecting_window_with_hostile_projection_numbers_stays_finite() {
+        let m = model();
+        let cases = [
+            ("nan side angle", "bay", 0.6, f64::NAN, 3u8),
+            ("infinite side angle", "box", 0.5, f64::INFINITY, 3),
+            ("nan depth", "bow", f64::NAN, 0.0, 5),
+            ("no sashes on a bow", "bow", 0.4, 0.0, 0),
+            ("a hundred panels on a short arc", "bow", 0.4, 0.0, 120),
+            ("a huge depth", "box", 1e9, 90.0, 3),
+        ];
+        for (name, kind, depth, side, sashes) in cases {
+            let o = projecting_window(kind, depth, side, sashes);
+            let found = panes(&m, &o);
+            assert!(!found.is_empty(), "{name}: no pane reported");
+            for (k, p) in found.iter().enumerate() {
+                assert!(p.centre.iter().all(|v| v.is_finite()), "{name}: pane {k} centre {:?}", p.centre);
+                assert!(p.normal.iter().all(|v| v.is_finite()), "{name}: pane {k} normal {:?}", p.normal);
+                assert!(p.width.is_finite() && p.width > 0.0, "{name}: pane {k} width {}", p.width);
+                assert!(p.height.is_finite() && p.height > 0.0, "{name}: pane {k} height {}", p.height);
+            }
+        }
+    }
+
+    /// A box projection stands square to the wall (its side angle is 90), so its centre panel runs
+    /// parallel to the wall one depth out and its two side panels run out from the wall: each side's
+    /// middle is half the depth out and its length is the depth.
+    #[test]
+    fn a_box_projection_reports_its_side_panels_at_half_depth() {
+        let m = model();
+        let depth = 0.5;
+        let found = panes(&m, &projecting_window("box", depth, 90.0, 3));
+        assert_eq!(found.len(), 3, "a box carries one pane per panel");
+        let centre = found[1];
+        assert!((centre.centre[1] - depth).abs() < 1e-6, "the centre panel is one depth out: {}", centre.centre[1]);
+        assert!((centre.normal[1] - 1.0).abs() < 1e-6, "the centre panel runs along the wall: {:?}", centre.normal);
+        for k in [0usize, 2] {
+            let side = found[k];
+            assert!(side.centre[1] > 0.0 && side.centre[1] < depth, "side panel {k} is in by half the depth: {}", side.centre[1]);
+            assert!((side.width - depth).abs() < 1e-6, "side panel {k} is as long as the depth: {}", side.width);
+        }
     }
 }
