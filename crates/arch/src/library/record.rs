@@ -608,8 +608,8 @@ mod tests {
             (ItemKind::Hardware, "hardware"),
         ];
         for (kind, name) in names {
-            assert_eq!(serde_json::to_value(kind), serde_json::json!(name), "{name}");
-            assert_eq!(serde_json::from_value::<ItemKind>(serde_json::json!(name)), Ok(kind), "{name}");
+            assert_eq!(serde_json::to_value(kind).unwrap_or_default(), serde_json::json!(name), "{name}");
+            assert!(serde_json::from_value::<ItemKind>(serde_json::json!(name)).is_ok_and(|got| got == kind), "{name}");
             // The name matches exactly: another case or a suffix is refused, never repaired.
             assert!(serde_json::from_value::<ItemKind>(serde_json::json!(name.to_ascii_uppercase())).is_err(), "{name}");
             assert!(serde_json::from_value::<ItemKind>(serde_json::json!(format!("{name}-x"))).is_err(), "{name}");
