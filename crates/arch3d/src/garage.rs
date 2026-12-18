@@ -108,7 +108,8 @@ fn leaf_box(frame: &LeafFrame, u0: f64, u1: f64, z0: f64, z1: f64, id: ArchId) -
     let p3 = b + normal * half;
     // A coordinate beyond the f32 range is `inf` once the mesh casts it, so such a box is an
     // unprobeable solid: the section is refused like any other degenerate input.
-    if !(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, p3.x, p3.y, z0, z1).into_iter().all(finite_as_f32) {
+    let corners = [p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, p3.x, p3.y, z0, z1];
+    if !corners.iter().copied().all(finite_as_f32) {
         return None;
     }
 
