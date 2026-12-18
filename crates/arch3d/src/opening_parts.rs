@@ -1203,4 +1203,80 @@ mod tests {
             }
         }
     }
+
+    /// `panes` and `leaf_boxes` must return empty vectors for openings with non-finite or
+    /// non-positive dimensions (width, height, sill, offset) rather than producing invalid
+    /// geometry or panicking.
+    #[test]
+    fn panes_and_leaf_boxes_are_empty_for_hostile_dimensions() {
+        let m = model();
+        let hostile_cases = [
+            ("nan width", Opening { width: f64::NAN, ..opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0) }),
+            ("inf width", Opening { width: f64::INFINITY, ..opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0) }),
+            ("zero width", Opening { width: 0.0, ..opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0) }),
+            ("nan height", Opening { height: f64::NAN, ..opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0) }),
+            ("inf height", Opening { height: f64::INFINITY, ..opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0) }),
+            ("zero height", Opening { height: 0.0, ..opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0) }),
+            ("nan sill", Opening { sill: f64::NAN, ..opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0) }),
+            ("inf sill", Opening { sill: f64::INFINITY, ..opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0) }),
+            ("nan offset", Opening { offset: f64::NAN, ..opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0) }),
+            ("inf offset", Opening { offset: f64::INFINITY, ..opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0) }),
+        ];
+
+        for (name, o) in hostile_cases {
+            assert!(panes(&m, &o).is_empty(), "{name} must not report panes");
+            assert!(leaf_boxes(&m, &o).is_empty(), "{name} must not report leaf boxes");
+        }
+    }
+
+    /// A half-glazed door reports exactly one pane in the upper half of its leaf.
+    /// The pane's centre must probe `glass` in the built scene.
+    #[test]
+    fn half_glazed_door_reports_one_pane_in_upper_half() {
+        let m = model();
+        let mut o = opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0);
+        o.door_type = Some(DoorType { operation: DoorOperation::Swing, leaves: 1, leaf: LeafKind::HalfGlazed, ..DoorType::default() });
+
+        let found = panes(&m, &o);
+        assert_eq!(found.len(), 1, "a half-glazed door carries one pane");
+        let pane = found[0];
+
+        // Verify the pane is in the upper half
+        let leaf = leaf_boxes(&m, &o).first().copied().expect("a half-glazed door has a leaf");
+        let leaf_mid_z = leaf.centre[2];
+        let pane_mid_z = pane.centre[2];
+
+        assert!(pane_mid_z > leaf_mid_z, "pane centre {} should be above leaf centre {}", pane_mid_z, leaf_mid_z);
+        assert!(pane.height > 0.0, "pane height should be positive");
+
+        // Probe the pane centre to ensure it hits glass
+        let scene = scene_with(&m, o);
+        let hit = probe(&scene, cadcraft_geom::Vec3::new(pane.centre[0], pane.centre[1], pane.centre[2]));
+        assert_eq!(hit.map(|h| h.part).as_deref(), Some("glass"), "pane centre should probe glass");
+    }
+
+    /// A glazed door reports one pane spanning the full height of the leaf.
+    /// The pane's centre must probe `glass`.
+    #[test]
+    fn glazed_door_reports_full_height_pane() {
+        let m = model();
+        let mut o = opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0);
+        o.door_type = Some(DoorType { operation: DoorOperation::Swing, leaves: 1, leaf: LeafKind::Glazed, ..DoorType::default() });
+
+        let found = panes(&m, &o);
+        assert_eq!(found.len(), 1, "a glazed door carries one pane");
+        let pane = found[0];
+
+        let leaf = leaf_boxes(&m, &o).first().copied().expect("a glazed door has a leaf");
+        let leaf_mid_z = leaf.centre[2];
+        let pane_mid_z = pane.centre[2];
+
+        // The pane should be roughly centered on the leaf
+        assert!((pane_mid_z - leaf_mid_z).abs() < 1e-3, "pane centre {} should be near leaf centre {}", pane_mid_z, leaf_mid_z);
+
+        // Probe the pane centre to ensure it hits glass
+        let scene = scene_with(&m, o);
+        let hit = probe(&scene, cadcraft_geom::Vec3::new(pane.centre[0], pane.centre[1], pane.centre[2]));
+        assert_eq!(hit.map(|h| h.part).as_deref(), Some("glass"), "pane centre should probe glass");
+    }
 }
