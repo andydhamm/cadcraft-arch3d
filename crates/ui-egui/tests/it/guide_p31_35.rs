@@ -130,8 +130,9 @@ fn guide_p31_section_follows_phase_31_rules() {
         }
     }
 
-    // `expect` steps are guide-test assertions, not runner steps; replay the steps the UI can run.
-    let runner_steps: Vec<Value> = all_steps.into_iter().filter(|step| step.get("expect").is_none()).collect();
+    // `expect` steps are guide-test assertions and `shot` steps need a renderer this test does not
+    // drive (the guide test is the one that takes and judges the pictures); replay the rest.
+    let runner_steps: Vec<Value> = all_steps.into_iter().filter(|step| step.get("expect").is_none() && step.get("shot").is_none()).collect();
     let script = json!({
         "size": [1600, 900],
         "render": false,
