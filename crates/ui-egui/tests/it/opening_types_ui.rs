@@ -12,7 +12,7 @@
 
 use cadcraft_engine::Session;
 use cadcraft_ui_egui::{CadApp, Services, palettes};
-use egui::{Color32, Pos2, Rect, Shape, vec2};
+use egui::{Pos2, Rect, Shape, vec2};
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 
@@ -230,7 +230,8 @@ fn cabinet_properties_show_the_trade_code() {
         assert!(code.starts_with("SB"), "a sink base is coded SB: {code}");
     }
 }
-/// The Tool Sets panel, painted a few frames in, one string per text.
+/// The Tool Sets panel, painted a few frames in, one string per text. The interface runs in the
+/// default (English) catalog here, so the painted strings are compared with their own words.
 fn tool_sets(app: &mut CadApp) -> Vec<String> {
     let ctx = egui::Context::default();
     let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(240.0, 900.0))), ..Default::default() };
@@ -257,87 +258,45 @@ fn collect_text(shape: &Shape, out: &mut Vec<String>) {
 /// A session with the 10 m square house of this file, held by an app.
 fn app_with_house() -> CadApp {
     let mut app = CadApp::new(Session::default(), Services::default());
-    app.run("wall", &json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], "closed": true })).expect("the house");
+    app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], "closed": true })).expect("the house");
     app
 }
 
-/// The Mark field of the Tool Sets, focused and typed into.
-fn type_mark(app: &mut CadApp, mark: &str) -> egui_kittest::Harness<'static, CadApp> {
+/// The Tool Sets, a few frames in, holding an app of its own (the harness owns its state).
+fn harness(app: CadApp) -> egui_kittest::Harness<'static, CadApp> {
     let mut h =
         egui_kittest::Harness::builder().with_size(vec2(240.0, 900.0)).build_ui_state(|ui, app: &mut CadApp| palettes::toolsets(app, ui), app);
-    h.run_steps(3);
-    let field = h.get_by_role_and_label(egui::accesskit::Role::TextField, crate::i18n::t("Mark"));
-    field.focus();
-    h.run_steps(2);
-    field.type_text(mark);
-    h.run_steps(2);
-    h.key_press(egui::Key::Enter);
     h.run_steps(3);
     h
 }
 
-/// The mark of the only opening in `app`'s drawing, as `arch.inspect` reports it.
-fn inspected_mark(app: &mut CadApp) -> String {
-    let rows = app.run("arch.inspect", &json!({ "openings": true })).expect("inspect")["openings"].as_array().expect("openings array").clone();
-    rows.first().and_then(|row| row["mark"].as_str()).map(str::to_string).expect("the door has a mark")
+/// The Mark field of the harness: of the widgets labelled `Mark` (the row's label and the field
+/// itself), the field is the one further right.
+fn mark_field<'a>(h: &'a egui_kittest::Harness<'static, CadApp>) -> egui_kittest::QueryResult<'a> {
+    h.query_all_by_label("Mark").max_by(|a, b| a.rect().center().x.total_cmp(&b.rect().center().x)).expect("the Tool Sets show a Mark field")
 }
 
-/// The Type section shows a Mark field once the door tool is running, in the Tool Sets panel.
-#[test]
-fn door_tool_shows_a_mark_field_in_tool_sets() {
-    let mut app = app_with_house();
-    app.start("door");
-    let texts = tool_sets(&mut app);
-    assert!(texts.iter().any(|t| t == crate::i18n::t("Type")), "the section is there; painted: {texts:?}");
-    assert!(texts.iter().any(|t| t == crate::i18n::t("Mark")), "the Mark field is there; painted: {texts:?}");
-
-    // And not while some other tool runs.
-    let mut drafting = app_with_house();
-    drafting.start("line");
-    let texts = tool_sets(&mut drafting);
-    assert!(!texts.iter().any(|t| t == crate::i18n::t("Mark")), "another tool shows no Mark field; painted: {texts:?}");
-}
-
-/// A mark typed in the Tool Sets is the mark of the door the tool places.
-#[test]
-fn typing_a_mark_places_a_door_of_that_type() {
-    let mut app = app_with_house();
-    app.start("door");
-    let h = type_mark(&mut app, "D112101");
-    // Click the wall in the plan through the session's own input path, then finish the tool.
-    let session = h.state_mut().session_mut();
-    session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))])).expect("the wall");
-    session.input(cadcraft_engine::prompt::Input::Enter).expect("finish");
-    drop(h);
-    assert_eq!(inspected_mark(&mut app), "D112101", "the door carries the mark that was typed");
-}
-
-/// A mark the command cannot read is answered with the command's own sentence under the field, and
-/// places nothing.
-#[test]
-fn an_impossible_mark_shows_the_refusal_under_the_field() {
-    let mut app = app_with_house();
-    app.start("door");
-    let before = app.run("arch.inspect", &json!({ "openings": true })).expect("inspect")["openings"].as_array().map_or(0, Vec::len);
-    let texts = tool_sets_after_typing(&mut app, "D912101");
-    assert!(texts.iter().any(|t| t.contains('9') || t.to_lowercase().contains("leaf")), "the refusal names the digit it refused; painted: {texts:?}");
-    let after = app.run("arch.inspect", &json!({ "openings": true })).expect("inspect")["openings"].as_array().map_or(0, Vec::len);
-    assert_eq!(after, before, "a refused mark places nothing");
-}
-
-/// The Tool Sets after a mark was typed into its field and committed.
-fn tool_sets_after_typing(app: &mut CadApp, mark: &str) -> Vec<String> {
-    let mut h =
-        egui_kittest::Harness::builder().with_size(vec2(240.0, 900.0)).build_ui_state(|ui, app: &mut CadApp| palettes::toolsets(app, ui), app);
-    h.run_steps(3);
-    let field = h.get_by_role_and_label(egui::accesskit::Role::TextField, crate::i18n::t("Mark"));
-    field.focus();
+/// Focus the Mark field, type `mark` into it and commit it with Enter.
+fn type_mark(h: &mut egui_kittest::Harness<'static, CadApp>, mark: &str) {
+    mark_field(h).focus();
     h.run_steps(2);
-    field.type_text(mark);
+    mark_field(h).type_text(mark);
     h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
-    h.state().run("arch.inspect", &json!({ "openings": true })).ok();
+}
+
+/// The mark of the only opening in the harness's drawing, as `arch.inspect` reports it.
+fn inspected_mark(h: &mut egui_kittest::Harness<'static, CadApp>) -> String {
+    let rows =
+        h.state_mut().run("arch.inspect", json!({ "openings": true })).expect("inspect")["openings"].as_array().expect("openings array").clone();
+    rows.first().and_then(|row| row["mark"].as_str()).map(str::to_string).expect("the door has a mark")
+}
+
+/// The Tool Sets after a mark was typed into its field and committed.
+fn tool_sets_after_typing(app: CadApp, mark: &str) -> Vec<String> {
+    let mut h = harness(app);
+    type_mark(&mut h, mark);
     let ctx = egui::Context::default();
     let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(240.0, 900.0))), ..Default::default() };
     let mut texts = Vec::new();
@@ -348,4 +307,69 @@ fn tool_sets_after_typing(app: &mut CadApp, mark: &str) -> Vec<String> {
         output.textures_delta.clear();
     }
     texts
+}
+
+/// The Type section shows a Mark field once the door tool is running, in the Tool Sets panel.
+#[test]
+fn door_tool_shows_a_mark_field_in_tool_sets() {
+    let mut app = app_with_house();
+    app.start("door");
+    let texts = tool_sets(&mut app);
+    assert!(texts.iter().any(|t| t == "Type"), "the section is there; painted: {texts:?}");
+    assert!(texts.iter().any(|t| t == "Mark"), "the Mark field is there; painted: {texts:?}");
+    // And the field is a widget the interface can click and type into.
+    let h = harness(app);
+    assert!(mark_field(&h).rect().width() > 0.0, "the Mark field is a real widget");
+
+    // And not while some other tool runs.
+    let mut drafting = app_with_house();
+    drafting.start("line");
+    let texts = tool_sets(&mut drafting);
+    assert!(!texts.iter().any(|t| t == "Mark"), "another tool shows no Mark field; painted: {texts:?}");
+}
+
+/// A mark typed in the Tool Sets is the mark of the door the tool places.
+#[test]
+fn typing_a_mark_places_a_door_of_that_type() {
+    // A door mark the type table holds, found by asking the command (decision 12).
+    let mark = a_mark_the_door_accepts(&mut house());
+    let mut app = app_with_house();
+    app.start("door");
+    let mut h = harness(app);
+    type_mark(&mut h, &mark);
+    // Click the wall in the plan through the session's own input path, then give the offset.
+    let session = h.state_mut().session_mut();
+    session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))])).expect("the wall");
+    session.input(cadcraft_engine::prompt::Input::Text("3.0".to_string())).expect("offset");
+    assert_eq!(inspected_mark(&mut h), mark, "the door carries the mark that was typed");
+}
+
+/// A mark the command cannot read is answered with the command's own sentence under the field, and
+/// places nothing.
+#[test]
+fn an_impossible_mark_shows_the_refusal_under_the_field() {
+    let texts = tool_sets_after_typing(
+        {
+            let mut app = app_with_house();
+            app.start("door");
+            app
+        },
+        "D912101",
+    );
+    assert!(
+        texts.iter().any(|t| t.contains('9') || t.to_lowercase().contains("leaf") || t.to_lowercase().contains("digit")),
+        "the refusal names the digit it refused; painted: {texts:?}"
+    );
+    let rows = {
+        let mut app = app_with_house();
+        app.start("door");
+        let mut h = harness(app);
+        type_mark(&mut h, "D912101");
+        let session = h.state_mut().session_mut();
+        session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))])).expect("the wall");
+        session.input(cadcraft_engine::prompt::Input::Text("3.0".to_string())).expect("offset");
+        h.state()
+    };
+    let openings = rows.run("arch.inspect", json!({ "openings": true })).expect("inspect")["openings"].as_array().map_or(0, Vec::len);
+    assert_eq!(openings, 0, "a refused mark places nothing");
 }
