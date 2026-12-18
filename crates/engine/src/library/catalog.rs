@@ -2101,7 +2101,9 @@ mod tests {
         let r = entry_record(&ok, "installed:x").expect("a record with all three blocks");
         assert!(r.redistributable);
         let d = r.device.expect("the device settings");
-        assert_eq!((d.style.as_str(), d.gangs, d.ports.as_slice()), ("decorator", 4, ["usb", "data".to_string()].as_slice()));
+        assert_eq!(d.style, "decorator");
+        assert_eq!(d.gangs, 4_u8);
+        assert_eq!(d.ports, vec!["usb".to_string(), "data".to_string()]);
         assert!(d.validate().is_ok());
         assert!(r.hardware.expect("the hardware settings").validate().is_ok());
         assert!(r.light.expect("the light settings").validate().is_ok());
