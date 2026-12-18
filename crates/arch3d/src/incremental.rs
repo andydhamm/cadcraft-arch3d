@@ -1435,6 +1435,52 @@ mod tests {
         assert_eq!(key, ObjectKey::new(ObjectKind::Opening, ArchId(3)));
     }
 
+    /// A bay window's roof carries the part `roof` but the opening's id, so its meshes must never be
+    /// taken for a roof of the same number: the cache, the pick and the cutaway all read the owner
+    /// from [`object_key`], and the two owners of one id stay distinct.
+    #[test]
+    fn a_bay_window_roof_id_does_not_collide_with_a_roofs() {
+        let id = ArchId(7);
+        let bay = object_key(&Mesh::new("window-roof", id));
+        let shingles = object_key(&Mesh::new("window-roof-shingles", id));
+        let roof = object_key(&Mesh::new("roof", id));
+        let roof_shingles = object_key(&Mesh::new("roof-shingles", id));
+        assert_eq!(bay, ObjectKey::new(ObjectKind::Opening, id));
+        assert_eq!(shingles, ObjectKey::new(ObjectKind::Opening, id));
+        assert_eq!(roof, ObjectKey::new(ObjectKind::Roof, id));
+        assert_eq!(roof_shingles, ObjectKey::new(ObjectKind::Roof, id));
+        assert_ne!(bay, roof);
+        assert_ne!(shingles, roof_shingles);
+        // The owner picks the right label and proxy handle of the opening, not of a roof.
+        assert_eq!(ObjectKind::Opening.label(id), cadcraft_doc::arch::opening_label(id));
+        assert_eq!(ObjectKind::Opening.handle(id), cadcraft_doc::arch::opening_handle(id));
+    }
+
+    /// A shaped-top opening's meshes are made in the section cache, not by the standalone builder:
+    /// every one of them must be owned by its own opening, and a fresh build must report that
+    /// opening's key rather than a roof of the same number.
+    #[test]
+    fn a_shaped_openings_part_belongs_to_its_opening() {
+        let mut m = p17_house(false);
+        let host = m.walls[0].id;
+        let mut o = Opening::new(host, 4.0, 1.2, 1.5, cadcraft_doc::arch::OpeningKind::Window);
+        o.top = OpeningTop::Round;
+        o.sill = 0.9;
+        let id = m.push_opening(o);
+        let sections = Sections::make(&m, None);
+        let Some(part) = sections.openings.iter().find(|p| p.id == id) else {
+            assert!(false, "the opening has a part");
+            return;
+        };
+        assert!(!part.meshes.is_empty(), "a round-top window builds meshes");
+        for mesh in &part.meshes {
+            assert_eq!(object_key(mesh), ObjectKey::new(ObjectKind::Opening, id), "{} is not its opening's", mesh.material);
+        }
+        let fresh = sections.fresh_keys();
+        assert!(fresh.contains(&ObjectKey::new(ObjectKind::Opening, id)), "the fresh build names the opening");
+        assert!(!fresh.contains(&ObjectKey::new(ObjectKind::Roof, id)), "no roof of the opening's number");
+    }
+
     #[test]
     fn object_kind_of_phase18_meshes() {
         let kind = |material: &str| object_kind_of(&Mesh::new(material, ArchId(1)));

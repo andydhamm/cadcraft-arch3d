@@ -810,6 +810,60 @@ mod tests {
         assert!(part_rank("window-sill") < part_rank("window-glass"));
     }
 
+    /// Every row of [`part_rank`] by name, and the default: a material with no row — a bay window's
+    /// roof and its shingles, an unknown part, an empty name, or a bare word without a dash — ranks
+    /// with anything else rather than being mistaken for a component it is not.
+    #[test]
+    fn part_rank_covers_every_row_and_the_default() {
+        assert_eq!(part_rank("window-sash"), 0);
+        assert_eq!(part_rank("door-sash"), 0);
+        assert_eq!(part_rank("garage-sash"), 0);
+        assert_eq!(part_rank("window-mullion"), 0);
+        assert_eq!(part_rank("window-frame"), 0);
+        assert_eq!(part_rank("door-casing-left"), 1);
+        assert_eq!(part_rank("window-sill-right"), 2);
+        assert_eq!(part_rank("window-seat"), 2);
+        assert_eq!(part_rank("window-headboard"), 2);
+        assert_eq!(part_rank("door-grille"), 3);
+        assert_eq!(part_rank("window-glass"), 4);
+        assert_eq!(part_rank("door-leaf"), 5);
+        assert_eq!(part_rank("garage-leaf"), 5);
+        assert_eq!(part_rank("window-header"), 6);
+        for material in ["window-roof", "window-roof-shingles", "roof", "roof-shingles", "no-such-part", "", "sash", "seat", "glass"] {
+            assert_eq!(part_rank(material), 7, "{material:?} ranks with anything else");
+        }
+    }
+
+    /// The meshes an opening emits come out of [`opening_meshes`] in the order the sort and the
+    /// garage leaf insert give them, so the emitted list never decreases in [`part_rank`]: the new
+    /// parts sit with the frame and the sill, and nothing lands after the header.
+    #[test]
+    fn emitted_meshes_never_decrease_in_part_rank() {
+        let model = wall_model();
+        let wm = walls_map(&model);
+        let mut shaped = window_opening();
+        shaped.top = OpeningTop::Round;
+        shaped.grille = Some(Grille { across: 2, down: 2, top_only: false, ..Default::default() });
+        let garage = Opening {
+            width: 3.0,
+            height: 2.2,
+            sill: 0.0,
+            casing_width: 0.0,
+            sill_depth: 0.0,
+            style: "garage".to_string(),
+            kind: OpeningKind::GarageDoor,
+            ..window_opening()
+        };
+        for (name, o) in [("a square window", &window_opening()), ("a shaped window", &shaped), ("a garage door", &garage)] {
+            let meshes = opening_meshes(&wm, o, None);
+            assert!(!meshes.is_empty(), "{name} builds no meshes");
+            let ranks: Vec<u8> = meshes.iter().map(|m| part_rank(&m.material)).collect();
+            for window in ranks.windows(2) {
+                assert!(window[0] <= window[1], "{name} sorts rank {} after {}", window[0], window[1]);
+            }
+        }
+    }
+
     fn wall_model() -> ArchModel {
         let mut model = ArchModel::default();
         model.walls.push(Wall {
