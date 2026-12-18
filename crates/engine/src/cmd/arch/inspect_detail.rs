@@ -359,6 +359,105 @@ mod tests {
         assert!(panes[0]["centre"] != panes[1]["centre"], "the two sashes are not on one plane");
     }
 
+    /// The rows `arch.inspect` reports are the pane list `cadcraft_arch3d::opening_parts` answers, key
+    /// for key and in order: one row per pane the builder glazes, reading that pane's own numbers
+    /// rather than the opening's whole width and height.
+    #[test]
+    fn inspect_pane_rows_mirror_the_pane_list_the_builder_reports() {
+        let mut model = ArchModel::default();
+        let wid = model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, height: 2.7, ..Wall::default() });
+        let o = Opening {
+            kind: OpeningKind::Window,
+            style: "double-hung".to_string(),
+            width: 1.2,
+            height: 1.5,
+            sill: 0.9,
+            frame_width: 0.05,
+            frame_depth: 0.1,
+            ..Opening::new(wid, 4.0, 1.2, 1.5, OpeningKind::Window)
+        };
+        model.push_opening(o.clone());
+        let mut out = make_out(false, false, false, true);
+        inspect_details(&model, &mut out);
+        let rows = out["openings"][0]["panes"].as_array().map_or(Vec::new(), |a| a.to_vec());
+        let listed = cadcraft_arch3d::opening_parts::panes(&model, &o);
+        assert!(!rows.is_empty(), "a double-hung window glazes its panes");
+        assert_eq!(rows.len(), listed.len(), "one row per pane the builder reports");
+        for (row, p) in rows.iter().zip(&listed) {
+            let centre = row["centre"].as_array().map_or(Vec::new(), |a| a.to_vec());
+            assert_eq!(centre.len(), 3, "a pane row names a three part centre");
+            for (v, want) in centre.iter().zip(p.centre) {
+                let got = v.as_f64().map_or(f64::NAN, |v| v);
+                assert!((got - want).abs() < 1e-9, "pane centre {got} against the reported {}", want);
+            }
+            assert_eq!(row["width"].as_f64(), Some(p.width), "the row reads the pane's width");
+            assert_eq!(row["height"].as_f64(), Some(p.height), "the row reads the pane's height");
+            let normal = row["normal"].as_array().map_or(Vec::new(), |a| a.to_vec());
+            assert_eq!(normal.len(), 3, "a pane row names a three part normal");
+            assert_eq!(normal[2].as_f64(), Some(0.0), "a pane normal has no vertical part");
+        }
+    }
+
+    /// `arch.inspect` reports two empty lists for an opening whose numbers are garbage and keeps the
+    /// rest of its row: an opening is never dropped from the rows because a pane cannot be read from
+    /// it, and no row carries a poisoned number.
+    #[test]
+    fn inspect_reports_empty_lists_for_a_hostile_opening() {
+        for hostile in [f64::NAN, f64::INFINITY, 0.0] {
+            let mut model = ArchModel::default();
+            let wid = model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, height: 2.7, ..Wall::default() });
+            let o = Opening {
+                width: hostile,
+                kind: OpeningKind::Window,
+                style: "fixed".to_string(),
+                ..Opening::new(wid, 3.0, 1.2, 1.5, OpeningKind::Window)
+            };
+            model.push_opening(o);
+            let mut out = make_out(false, false, false, true);
+            inspect_details(&model, &mut out);
+            let row = &out["openings"][0];
+            let panes = row["panes"].as_array().map_or(Vec::new(), |a| a.to_vec());
+            let leaves = row["leafBoxes"].as_array().map_or(Vec::new(), |a| a.to_vec());
+            assert!(panes.is_empty(), "the panes of a hostile opening are empty: {row}");
+            assert!(leaves.is_empty(), "a window has no leaf boxes: {row}");
+            assert!(row.get("glassCentre").is_some(), "the row keeps its other keys: {row}");
+            assert!(row.get("top").is_some(), "the row keeps its other keys: {row}");
+        }
+    }
+
+    /// A four-leaf slider reports four leaf boxes with a thickness each, the rows being the boxes
+    /// `cadcraft_arch3d::opening_parts` lists, and its pane row is the one pane it glazes.
+    #[test]
+    fn inspect_reports_leaf_rows_for_a_multi_leaf_door() {
+        let mut model = ArchModel::default();
+        let wid = model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, height: 2.7, ..Wall::default() });
+        let mut o = Opening::new(wid, 5.0, 1.8, 2.1, OpeningKind::Door);
+        o.style = "sliding".to_string();
+        if let Some(mut dt) = o.door_type() {
+            dt.leaves = 4;
+            dt.leaves_set = true;
+            o.door_type = Some(dt);
+        }
+        model.push_opening(o.clone());
+        let mut out = make_out(false, false, false, true);
+        inspect_details(&model, &mut out);
+        let row = &out["openings"][0];
+        let boxes = row["leafBoxes"].as_array().map_or(Vec::new(), |a| a.to_vec());
+        let listed = cadcraft_arch3d::opening_parts::leaf_boxes(&model, &o);
+        assert_eq!(listed.len(), 4, "a four-leaf slider has four leaves");
+        assert_eq!(boxes.len(), listed.len(), "one row per leaf the builder makes");
+        for (b, box_row) in listed.iter().zip(&boxes) {
+            assert_eq!(b.centre.len(), 3);
+            assert_eq!(box_row["thickness"].as_f64(), Some(b.thickness), "a leaf row reads its thickness");
+            assert!(box_row["width"].as_f64().is_some_and(|w| w > 0.0), "a leaf row has a real width");
+            assert!(box_row["height"].as_f64().is_some_and(|h| h > 0.0), "a leaf row has a real height");
+        }
+        let panes = row["panes"].as_array().map_or(Vec::new(), |a| a.to_vec());
+        let pane_list = cadcraft_arch3d::opening_parts::panes(&model, &o);
+        assert_eq!(panes.len(), pane_list.len(), "one row per pane the builder glazes");
+        assert!(!panes.is_empty(), "a sliding door glazes");
+    }
+
     #[test]
     fn inspect_details_stair_with_nan_direction() {
         let mut model = ArchModel::default();
