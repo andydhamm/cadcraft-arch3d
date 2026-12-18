@@ -1732,7 +1732,7 @@ mod tests {
     #[test]
     fn glass_wider_than_a_finite_number_builds_nothing() {
         let glass = GlassRect::new(-1.0e308, 1.0e308, 0.0, 1.0);
-        let o = window_with_sashes("casement", 2.0e308, 1.0, 0.0, WindowOperation::Casement, 3);
+        let o = window_with_sashes("casement", f64::MAX, 1.0, 0.0, WindowOperation::Casement, 3);
         assert_eq!(panel_count(&o), 3, "the count still follows the type whatever the glass is wide");
         for u in mullion_us(&o, &glass) {
             assert!(!u.is_finite(), "a mullion line of glass of infinite width is not finite: {u}");
