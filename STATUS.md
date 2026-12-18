@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-17 23:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-18 00:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 31 of 31: Doors, windows and cabinets know what they are — 29 of 34 segments merged · 3 of 15 acceptance checks**
+**Phase 31 of 31: Doors, windows and cabinets know what they are — 31 of 34 segments merged · 3 of 15 acceptance checks**
 
-19,131 workspace tests passing at the last merge · 2118 segments merged in all · 0 of 19 seats working
+19,165 workspace tests passing at the last merge · 2121 segments merged in all · 0 of 19 seats working
 
 ## Phases
 
@@ -41,21 +41,24 @@ Updated 2026-12-17 23:45 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 3 / 15 | 17.8 h so far · expected done Dec 18 02:17–Dec 18 17:15 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 3 / 15 | 18.0 h so far · expected done Dec 18 01:26–Dec 18 15:07 UTC |
 
 ## Phase 31 segments
 
-29 merged, 3 queued, 2 replaced, 1 merging, 1 gate
+31 merged, 2 replaced, 2 gate, 1 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p31-icons-from-geometry` | Icons drawn from the new geometry; marks keep only operation lines | merging | qwen4-ws2 |
-| `p31-library-types` | The library offers types; items carry their fields and marks | gate | tturbo-mac |
+| `p31-projecting-3d` | Bay, box and bow windows stand out with seat, head board, sill and roof | gate | qwen4-ws1 |
+| `p31-guide-section` | Guide: placing by type, the grouped schedule, mark tags | gate | qwen4-ws2 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 17 23:45 | `harden-p31-plan-tag-mark` | merged | 19,165 pass | qwen4-ws5 |
+| Dec 17 23:45 | `p31-icons-from-geometry` | merged | 19,165 pass | qwen4-ws2 |
+| Dec 17 23:45 | `p31-library-types` | merged | 19,165 pass | qwen4-ws1 |
 | Dec 17 23:23 | `p31-projecting-3d` | refused | 19,139 pass | qwen4-ws1 |
 | Dec 17 21:58 | `p31-ui-types` | merged | 19,131 pass | qwen4-ws2 |
 | Dec 17 21:58 | `p31-window-sashes` | merged | 19,131 pass | qwen4-ws1 |
@@ -65,9 +68,6 @@ Updated 2026-12-17 23:45 UTC. This page and the card in the README are regenerat
 | Dec 17 19:34 | `harden-p31-part-names-render3d` | merged | 19,098 pass | qwen4-ws5 |
 | Dec 17 19:34 | `harden-p31-marks` | merged | 19,098 pass | tturbo-mac2 |
 | Dec 17 19:34 | `p31-cmd-type-params-defaults` | merged | 19,098 pass | qwen4-ws1 |
-| Dec 17 19:08 | `upstream-sync-4a6cf5f52` | merged | 19,056 pass | qwen4-ws2 |
-| Dec 17 18:39 | `p31-cmd-type-params-impl` | merged | 19,004 pass | qwen4-ws1 |
-| Dec 17 17:52 | `harden-p30-library-copy-edit` | merged | 18,997 pass | tturbo-mac |
 
 ## Seats active in the last hour
 
@@ -87,8 +87,8 @@ Updated 2026-12-17 23:45 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | merging | 391 |
-| qwen4-ws2 | qwen4 | merging | 35 |
-| qwen4-ws5 | qwen4 | idle | 124 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1678 |
-| tturbo-mac2 | tturbo-ultraheretic | gate | 1119 |
+| qwen4-ws1 | qwen4 | gate | 391 |
+| qwen4-ws2 | qwen4 | gate | 35 |
+| qwen4-ws5 | qwen4 | gate | 128 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1679 |
+| tturbo-mac2 | tturbo-ultraheretic | idle | 1120 |
