@@ -365,8 +365,10 @@ fn mark_field(ui: &mut egui::Ui, app: &mut CadApp) -> (String, Option<String>) {
     prop_row(ui, "Mark", |ui| {
         let field = ui.add_sized([ui.available_width() - 10.0, 20.0], egui::TextEdit::singleline(&mut buf).hint_text("D112101"));
         // The field carries its row's name, so a script that looks for "Mark" in the Tool Sets can
-        // click and type into the field itself and not only into the label beside it.
-        field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextBox, true, crate::i18n::t("Mark")));
+        // click and type into the field itself and not only into the label beside it. egui's own
+        // `Role` has no text-box variant (those live under `egui::accesskit::Role`), so the field
+        // is described with the role it is addressed by: the label of its row.
+        field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, crate::i18n::t("Mark")));
     });
     // Read the refusal before `buf` is moved out of this function.
     let refusal = mark_refusal(&buf);
