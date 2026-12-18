@@ -593,6 +593,15 @@ pub fn entry_record_with_defaults(v: &Value, catalog: &str, top_licence: Option<
     if !v.is_object() {
         return Err("the entry is not an object".into());
     }
+    // A settings block must be an object: a list, a number or a string is refused, never defaulted
+    // (a derived struct reads a sequence as its fields, so `[]` would otherwise pass).
+    for key in ["device", "hardware", "light"] {
+        if let Some(block) = v.get(key).filter(|b| !b.is_null())
+            && !block.is_object()
+        {
+            return Err(format!("`{key}` must be an object of settings"));
+        }
+    }
     let mut r: ItemRecord = serde_json::from_value(v.clone()).map_err(|e| format!("the entry is unreadable: {e}"))?;
     // A `light` without `lumens` is the lamp model's source geometry, not light settings.
     if v.get("light").and_then(|light| light.get("lumens")).and_then(Value::as_f64).is_none() {
@@ -2045,5 +2054,100 @@ mod tests {
         for style in DOOR_STYLES {
             assert!(item_type(&DOOR_ITEM_TYPES, style).is_some(), "no item type for door style {style}");
         }
+    }
+
+    /// A catalog entry keeps the phase 30 settings blocks it carries, and every record builder marks
+    /// `redistributable` from its licence: an entry with none is refused, so it never loads.
+    #[test]
+    fn entry_record_sets_redistributable_and_keeps_settings() {
+        let base = json!({"id": "d:outlet", "name": "Outlet", "category": "Lighting and electrical", "source": "me",
+            "file": "outlet.glb", "symbolType": "device", "placement": "wall", "licence": "CC0-1.0",
+            "device": {"style": "decorator", "gangs": 3, "ports": ["data", "usb"]},
+            "hardware": {"finish": "brass", "size": [0.1, 0.02, 0.02]}});
+        let r = entry_record(&base, "installed:x").expect("a device entry");
+        assert!(r.redistributable, "CC0-1.0 ships with the app");
+        assert_eq!((r.catalog.as_str(), r.read_only, r.kind), ("installed:x", true, ItemKind::Symbol));
+        assert_eq!(r.folder, "Outlets and switches");
+        let device = r.device.as_ref().expect("the device settings");
+        assert_eq!((device.style.as_str(), device.gangs), ("decorator", 3));
+        assert!(device.validate().is_ok());
+        assert!(r.hardware.as_ref().is_some_and(|h| h.validate().is_ok()));
+
+        // A licence that does not ship with the app is carried, but marked as such.
+        let mut gpl = base.clone();
+        gpl["licence"] = json!("GPL-3.0");
+        assert!(!entry_record(&gpl, "installed:x").expect("an entry").redistributable);
+        // No licence anywhere is refused, so the item never loads.
+        let none = json!({"id": "d:outlet", "name": "Outlet", "category": "Lighting and electrical", "source": "me", "file": "outlet.glb"});
+        assert!(entry_record(&none, "installed:x").is_err());
+    }
+
+    /// A settings block the reader cannot take refuses the whole entry (never repaired), and one it
+    /// can take is carried into the record exactly as the file spelled it.
+    /// A settings block that is not an object is refused for each of the three blocks: a list, a
+    /// number, a string, a boolean and `null` (an absent block). An object carrying a field no
+    /// reader knows is still taken, with the fields it does carry.
+    #[test]
+    fn entry_record_refuses_a_settings_block_that_is_not_an_object() {
+        let base = json!({"id": "d:x", "name": "X", "category": "Lighting and electrical", "source": "me",
+            "file": "x.glb", "symbolType": "device", "placement": "wall", "licence": "CC0-1.0"});
+        for key in ["device", "hardware", "light"] {
+            for bad in [json!([]), json!([{"gangs": 1}]), json!(5), json!("brass"), json!(true), json!(-1.5)] {
+                let mut e = base.clone();
+                e[key] = bad.clone();
+                assert!(entry_record(&e, "installed:x").is_err(), "{key} = {bad} was taken");
+            }
+            // An absent block is not a refusal.
+            let mut none = base.clone();
+            none[key] = json!(null);
+            assert!(entry_record(&none, "installed:x").is_ok(), "{key} = null refused");
+        }
+        // A field no reader knows is ignored, and the fields it does carry are kept.
+        let mut ok = base.clone();
+        ok["device"] = json!({"style": "decorator", "gangs": 2, "unknown": [1, 2, 3]});
+        let r = entry_record(&ok, "installed:x").expect("an object block is an object block");
+        let d = r.device.expect("the device settings");
+        assert_eq!((d.style.as_str(), d.gangs), ("decorator", 2));
+    }
+
+    #[test]
+    fn entry_record_refuses_a_hostile_settings_block() {
+        let base = json!({"id": "d:sw", "name": "Switch", "category": "Lighting and electrical", "source": "me",
+            "file": "sw.glb", "symbolType": "device", "placement": "wall", "licence": "CC0-1.0"});
+        // A block of the wrong type, and a field of the wrong type or out of range for its type.
+        for (key, v) in [
+            ("device", json!([])),
+            ("device", json!({"gangs": 300})),
+            ("device", json!({"ports": ["usb", 5]})),
+            ("hardware", json!("brass")),
+            ("hardware", json!({"size": "big"})),
+            ("light", json!(5)),
+            ("light", json!({"lumens": "many"})),
+        ] {
+            let mut e = base.clone();
+            e[key] = v.clone();
+            assert!(entry_record(&e, "installed:x").is_err(), "{key} = {v} was taken");
+        }
+        // An in-range block is kept as it stands, and its own validation still holds.
+        let mut ok = base.clone();
+        ok["device"] = json!({"style": "decorator", "gangs": 4, "ports": ["usb", "data"]});
+        ok["hardware"] = json!({"finish": "brass", "size": [0.1, 0.02, 0.02]});
+        ok["light"] = json!({"kind": "spot", "lumens": 900.0, "kelvin": 3000.0, "cone": 45.0});
+        let r = entry_record(&ok, "installed:x").expect("a record with all three blocks");
+        assert!(r.redistributable);
+        let d = r.device.expect("the device settings");
+        assert_eq!(d.style, "decorator");
+        assert_eq!(d.gangs, 4_u8);
+        assert_eq!(d.ports, vec!["usb".to_string(), "data".to_string()]);
+        assert!(d.validate().is_ok());
+        assert!(r.hardware.expect("the hardware settings").validate().is_ok());
+        assert!(r.light.expect("the light settings").validate().is_ok());
+        // An empty block reads as the defaults the spec names, which validate.
+        let mut plain = base.clone();
+        plain["device"] = json!({});
+        let r = entry_record(&plain, "installed:x").expect("an empty device block");
+        let d = r.device.expect("the defaults");
+        assert_eq!((d.style.as_str(), d.gangs, d.ports.len()), ("toggle", 1, 0));
+        assert!(d.validate().is_ok());
     }
 }
