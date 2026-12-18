@@ -3226,7 +3226,7 @@ fn phase_30_section_refuses_all_eight_library_id_prefixes() {
 /// known and well-formed after re-parsing.
 #[test]
 fn phase_30_section_names_round_trip_through_json() {
-    let names: Vec<String> = PHASE30_SECTIONS.iter().map(|s| s.to_owned()).collect();
+    let names: Vec<String> = PHASE30_SECTIONS.iter().map(|s| s.to_string()).collect();
     let text = serde_json::to_string(&names).expect("serialize phase-30 names");
     let again: Vec<String> = serde_json::from_str(&text).expect("reparse phase-30 names");
     assert_eq!(again, names, "phase-30 names changed in round trip");
