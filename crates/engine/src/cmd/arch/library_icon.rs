@@ -970,4 +970,75 @@ mod tests {
         assert_eq!(again["drawn"], "mesh");
         assert_eq!(again["png"], fresh["png"]);
     }
+
+    #[test]
+    fn library_icon_draws_a_placed_door() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
+        s.execute("door", &json!({"wall": "w0", "offset": 5.0, "style": "hinged"})).expect("door");
+        let object_id = {
+            let d = s.doc().expect("doc");
+            let o = d.arch.openings.iter().find(|o| matches!(o.kind, OpeningKind::Door)).expect("door opening");
+            format!("o{}", o.id.0)
+        };
+        let r = run_library_icon(&mut s, &json!({"object": object_id, "cache": false})).expect("object icon");
+        assert_eq!(r["item"], object_id);
+        assert_eq!(r["drawn"], "mesh");
+    }
+
+    #[test]
+    fn library_icon_refuses_bad_object_id_format() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        for id in ["o", "o12a", "O0", "0", ""] {
+            let err = run_library_icon(&mut s, &json!({"object": id, "cache": false})).unwrap_err();
+            assert!(err.to_string().contains("no door or window"), "{id}: {err}");
+        }
+    }
+
+    #[test]
+    fn library_icon_object_cache_returns_same_bytes() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
+        s.execute("window", &json!({"wall": "w0", "offset": 5.0, "style": "casement"})).expect("window");
+        let object_id = {
+            let d = s.doc().expect("doc");
+            let o = d.arch.openings.iter().find(|o| matches!(o.kind, OpeningKind::Window)).expect("window opening");
+            format!("o{}", o.id.0)
+        };
+        let first = run_library_icon(&mut s, &json!({"object": object_id, "cache": true})).unwrap();
+        let again = run_library_icon(&mut s, &json!({"object": object_id, "cache": true})).unwrap();
+        assert_eq!(first["cached"], false);
+        assert_eq!(again["cached"], true);
+        assert_eq!(again["png"], first["png"]);
+        assert_eq!(again["drawn"], "mesh");
+    }
+
+    #[test]
+    fn library_icon_refuses_all_three_sources() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let err = run_library_icon(&mut s, &json!({"item": "door:hinged", "category": "Furniture", "object": "o0", "cache": false})).unwrap_err();
+        assert!(err.to_string().contains("give only one of item, category or object"), "{err}");
+    }
+
+    #[test]
+    fn library_icon_object_hash_differs_for_different_openings() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
+        s.execute("window", &json!({"wall": "w0", "offset": 3.0, "style": "casement"})).expect("window 1");
+        s.execute("window", &json!({"wall": "w0", "offset": 7.0, "style": "double-hung"})).expect("window 2");
+        let ids: Vec<String> = {
+            let d = s.doc().expect("doc");
+            d.arch.openings.iter().filter(|o| matches!(o.kind, OpeningKind::Window)).map(|o| format!("o{}", o.id.0)).collect()
+        };
+        assert_eq!(ids.len(), 2);
+        let a = run_library_icon(&mut s, &json!({"object": ids[0], "cache": false})).unwrap();
+        let b = run_library_icon(&mut s, &json!({"object": ids[1], "cache": false})).unwrap();
+        assert_ne!(a["hash"], b["hash"]);
+        assert_ne!(a["png"], b["png"]);
+    }
 }

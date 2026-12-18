@@ -2036,4 +2036,14 @@ mod tests {
         s.execute("wall", &wall).expect("wall");
         assert!(s.execute("window", &json!({"wall": "w0", "offset": 5.0, "style": "hopper"})).is_ok());
     }
+
+    #[test]
+    fn every_window_style_has_an_item_type() {
+        for style in WINDOW_STYLES {
+            assert!(item_type(&WINDOW_ITEM_TYPES, style).is_some(), "no item type for window style {style}");
+        }
+        for style in DOOR_STYLES {
+            assert!(item_type(&DOOR_ITEM_TYPES, style).is_some(), "no item type for door style {style}");
+        }
+    }
 }
