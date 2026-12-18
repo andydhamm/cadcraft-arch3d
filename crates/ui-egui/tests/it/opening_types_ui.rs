@@ -270,14 +270,18 @@ fn harness(app: CadApp) -> egui_kittest::Harness<'static, CadApp> {
     h
 }
 
+/// The Mark field of the Tool Sets: the widget whose label is `Mark`.
+macro_rules! mark_field {
+    ($h:expr) => {
+        $h.query_all_by_label("Mark").max_by(|a, b| a.rect().center().x.total_cmp(&b.rect().center().x)).expect("the Tool Sets show a Mark field")
+    };
+}
+
 /// Focus the Mark field, type `mark` into it and commit it with Enter.
 fn type_mark(h: &mut egui_kittest::Harness<'static, CadApp>, mark: &str) {
-    let field = |h: &egui_kittest::Harness<'static, CadApp>| {
-        h.query_all_by_label("Mark").max_by(|a, b| a.rect().center().x.total_cmp(&b.rect().center().x)).expect("the Tool Sets show a Mark field")
-    };
-    field(h).focus();
+    mark_field!(h).focus();
     h.run_steps(2);
-    field(h).type_text(mark);
+    mark_field!(h).type_text(mark);
     h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
@@ -359,16 +363,15 @@ fn an_impossible_mark_shows_the_refusal_under_the_field() {
         texts.iter().any(|t| t.contains('9') || t.to_lowercase().contains("leaf") || t.to_lowercase().contains("digit")),
         "the refusal names the digit it refused; painted: {texts:?}"
     );
-    let rows = {
-        let mut app = app_with_house();
-        app.start("door");
-        let mut h = harness(app);
-        type_mark(&mut h, "D912101");
+    let mut app = app_with_house();
+    app.start("door");
+    let mut h = harness(app);
+    type_mark(&mut h, "D912101");
+    {
         let session = &mut h.state_mut().session;
         session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))])).expect("the wall");
         session.input(cadcraft_engine::prompt::Input::Text("3.0".to_string())).expect("offset");
-        h.state()
-    };
-    let openings = rows.run("arch.inspect", json!({ "openings": true })).expect("inspect")["openings"].as_array().map_or(0, Vec::len);
+    }
+    let openings = h.state_mut().run("arch.inspect", json!({ "openings": true })).expect("inspect")["openings"].as_array().map_or(0, Vec::len);
     assert_eq!(openings, 0, "a refused mark places nothing");
 }
