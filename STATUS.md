@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-18 01:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-18 02:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 31 of 37 segments merged · 3 of 15 acceptance checks**
 
@@ -41,18 +41,18 @@ Updated 2026-12-18 01:45 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 3 / 15 | 19.8 h so far · expected done Dec 18 06:33–Dec 19 06:42 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 3 / 15 | 20.0 h so far · expected done Dec 18 06:48–Dec 19 06:58 UTC |
 
 ## Phase 31 segments
 
-31 merged, 3 replaced, 2 gate, 2 queued, 2 merging
+31 merged, 4 merging, 3 replaced, 2 queued
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p31-projecting-3d` | Bay, box and bow windows stand out with seat, head board, sill and roof | gate | qwen4-ws1 |
+| `p31-projecting-3d` | Bay, box and bow windows stand out with seat, head board, sill and roof | merging | qwen4-ws1 |
 | `p31-fix-inspect-types` | arch.inspect reports the stored type and the real mark | merging | qwen4-ws2 |
 | `p31-fix-marks-shared` | Plan mark tags and the schedule use the shared marks | merging | qwen4-ws1 |
-| `p31-fix-word-matching` | No behaviour from style words: previews, catalog sizes, shower, UI | gate | qwen4-ws2 |
+| `p31-fix-word-matching` | No behaviour from style words: previews, catalog sizes, shower, UI | merging | qwen4-ws2 |
 
 ## Recent merges
 
@@ -89,8 +89,8 @@ Updated 2026-12-18 01:45 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | down | 189 |
 | mai-flash-b | mai-code-1.1-flash | down | 143 |
 | mai-flash-esc | mai-code-1.1-flash | down | 221 |
-| qwen4-ws1 | qwen4 | gate | 396 |
-| qwen4-ws2 | qwen4 | gate | 47 |
+| qwen4-ws1 | qwen4 | idle | 397 |
+| qwen4-ws2 | qwen4 | gate | 49 |
 | qwen4-ws5 | qwen4 | idle | 138 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1681 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1682 |
 | tturbo-mac2 | tturbo-ultraheretic | idle | 1120 |
