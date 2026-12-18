@@ -772,6 +772,42 @@ mod arch_tests {
         assert_eq!(app.session.doc().unwrap().arch.openings[0].hardware.as_ref().unwrap().function.key(), "passage");
     }
 
+    /// A door with a style that resolves to Swing operation shows the Hardware submenu.
+    #[test]
+    fn door_with_swing_operation_shows_hardware_submenu() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+        // A door with a style that resolves to Swing (e.g. "hinged")
+        app.run("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1, "style": "hinged" })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        let has_hardware = arch_entries(&app).iter().any(|e| matches!(e, Entry::Sub { label, .. } if label == "Hardware"));
+        assert!(has_hardware, "a door with swing operation shows the Hardware submenu");
+    }
+
+    /// A door with a style that resolves to Sliding operation does NOT show the Hardware submenu.
+    #[test]
+    fn door_with_sliding_operation_hides_hardware_submenu() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+        // A door with a style that resolves to Sliding (e.g. "sliding")
+        app.run("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1, "style": "sliding" })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        let has_hardware = arch_entries(&app).iter().any(|e| matches!(e, Entry::Sub { label, .. } if label == "Hardware"));
+        assert!(!has_hardware, "a door with sliding operation hides the Hardware submenu");
+    }
+
+    /// A door with an explicit operation that is Swing shows the Hardware submenu even if the style is Sliding.
+    #[test]
+    fn door_with_explicit_swing_operation_shows_hardware_submenu() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+        // A door with style "sliding" but operation "swing"
+        app.run("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1, "style": "sliding", "operation": "swing" })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        let has_hardware = arch_entries(&app).iter().any(|e| matches!(e, Entry::Sub { label, .. } if label == "Hardware"));
+        assert!(has_hardware, "a door with explicit swing operation shows the Hardware submenu");
+    }
+
     /// The Hardware submenu of a hinged door: No Hardware plus the seven named sets, each one
     /// `opening.edit`, in the order the menu states them.
     #[test]

@@ -686,6 +686,33 @@ mod tests {
         assert!(!quiet.fields.iter().any(|f| f.key == "handle"), "the type decides, not the style");
     }
 
+    /// A door with a style that resolves to Swing operation shows hardware rows.
+    #[test]
+    fn door_with_swing_operation_shows_hardware_rows() {
+        let mut app = house();
+        app.run("door", json!({ "wall": "w0", "offset": 5.0, "width": 0.9, "height": 2.1, "style": "hinged" })).unwrap();
+        let obj = object(&app, cadcraft_doc::arch::opening_handle(ArchId(2)));
+        assert!(obj.fields.iter().any(|f| f.key == "handle"), "a door with swing operation shows hardware rows");
+    }
+
+    /// A door with a style that resolves to Sliding operation does NOT show hardware rows.
+    #[test]
+    fn door_with_sliding_operation_hides_hardware_rows() {
+        let mut app = house();
+        app.run("door", json!({ "wall": "w0", "offset": 5.0, "width": 0.9, "height": 2.1, "style": "sliding" })).unwrap();
+        let obj = object(&app, cadcraft_doc::arch::opening_handle(ArchId(2)));
+        assert!(!obj.fields.iter().any(|f| f.key == "handle"), "a door with sliding operation hides hardware rows");
+    }
+
+    /// A door with an explicit operation that is Swing shows hardware rows even if the style is Sliding.
+    #[test]
+    fn door_with_explicit_swing_operation_shows_hardware_rows() {
+        let mut app = house();
+        app.run("door", json!({ "wall": "w0", "offset": 5.0, "width": 0.9, "height": 2.1, "style": "sliding", "operation": "swing" })).unwrap();
+        let obj = object(&app, cadcraft_doc::arch::opening_handle(ArchId(2)));
+        assert!(obj.fields.iter().any(|f| f.key == "handle"), "a door with explicit swing operation shows hardware rows");
+    }
+
     /// A whole number typed into a row arrives as a float; a number a command's whole field cannot
     /// hold (negative, huge, or not whole at all) is sent as it is rather than truncated.
     #[test]
