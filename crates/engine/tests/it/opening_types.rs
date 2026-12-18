@@ -193,3 +193,401 @@ fn replies_carry_the_mark() {
     let again = s.execute("door", &json!({"wall": "w0", "offset": 6.0, "width": 0.9})).expect("another door");
     assert_eq!(row(&again)["mark"], d["mark"], "the same type gives the same mark");
 }
+
+/// A present `mark` that is not a string is refused and adds no opening.
+#[test]
+fn mark_must_be_a_string_and_changes_nothing() {
+    let mut s = walls();
+    let before = s.doc().expect("doc").arch_revision;
+    let bad = [json!(5), json!(true), json!([]), json!({})];
+    for (i, mark) in bad.into_iter().enumerate() {
+        let e = s.execute("door", &json!({"wall": "w0", "offset": 2.0 + i as f64, "width": 0.9, "mark": mark.clone()})).unwrap_err();
+        let msg = format!("{e}");
+        assert!(msg.contains("mark"), "`{mark}` refusal names the param: {msg}");
+        assert_eq!(s.doc().expect("doc").arch_revision, before, "`{mark}` changes nothing");
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "`{mark}` adds an opening");
+    }
+}
+
+/// A mark sets the type, then an explicit field overrides only that field.
+#[test]
+fn mark_and_field_override_in_order() {
+    let mut s = walls();
+    let first = s
+        .execute("window", &json!({"wall": "w1", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9, "operation": "double-hung", "sashes": 2}))
+        .expect("a double-hung window");
+    let second = s
+        .execute(
+            "window",
+            &json!({
+                "wall": "w1",
+                "offset": 5.0,
+                "width": 1.2,
+                "height": 1.2,
+                "sill": 0.9,
+                "mark": mark_of(&first),
+                "sashes": 3
+            }),
+        )
+        .expect("a window placed by mark plus a field");
+    assert_eq!(row(&second)["mark"], row(&first)["mark"], "the mark still fixes the operation");
+    assert_eq!(row(&second)["operation"], json!("double-hung"), "the mark still fixes the operation");
+    assert_eq!(row(&second)["sashes"], json!(3), "the explicit field overrides only sashes");
+}
+
+/// A window placed with only an operation keeps the default type's sash count.
+#[test]
+fn a_window_with_only_an_operation_keeps_its_sashes() {
+    let mut s = walls();
+    let r = s
+        .execute("window", &json!({"wall": "w1", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9, "operation": "double-hung"}))
+        .expect("a window with only an operation");
+    let placed = row(&r);
+    assert_eq!(placed["operation"], json!("double-hung"), "the operation is stored: {placed}");
+    assert_eq!(placed["sashes"], json!(2), "the default sash count is kept: {placed}");
+}
+
+/// `styleNumber` is bounded like the other digit-derived counts: 1 and 99 pass, 0 and 100 refuse.
+#[test]
+fn style_number_boundaries_are_refused_outside() {
+    let mut s = walls();
+    s.execute("window", &json!({"wall": "w1", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9, "styleNumber": 1})).expect("styleNumber 1");
+    s.execute("window", &json!({"wall": "w1", "offset": 5.0, "width": 1.2, "height": 1.2, "sill": 0.9, "styleNumber": 99})).expect("styleNumber 99");
+    assert_eq!(s.doc().expect("doc").arch.openings.len(), 2, "the two boundary values placed");
+
+    let before = s.doc().expect("doc").arch_revision;
+    for n in [0, 100] {
+        let e = s.execute("window", &json!({"wall": "w1", "offset": 8.0, "width": 1.2, "height": 1.2, "sill": 0.9, "styleNumber": n})).unwrap_err();
+        let msg = format!("{e}");
+        assert!(msg.contains("styleNumber"), "`styleNumber` {n} names the param: {msg}");
+        assert_eq!(s.doc().expect("doc").arch_revision, before, "`styleNumber` {n} changes nothing");
+        assert_eq!(s.doc().expect("doc").arch.openings.len(), 2, "`styleNumber` {n} adds an opening");
+    }
+}
+
+/// A 200-character label is accepted exactly at the stated cap and stored unchanged.
+#[test]
+fn a_label_of_exactly_200_characters_is_stored() {
+    let mut s = walls();
+    let label = "x".repeat(200);
+    s.execute("door", &json!({"wall": "w0", "offset": 2.0, "width": 0.9, "height": 2.1, "label": label.clone()}))
+        .expect("a door with a maximum-length label");
+    assert_eq!(s.doc().expect("doc").arch.openings[0].label.as_deref(), Some(label.as_str()));
+}
+
+/// A garage door takes only its overhead operation; a swing operation is refused by digit 2.
+#[test]
+fn garagedoor_refuses_a_non_overhead_operation() {
+    let mut s = walls();
+    let before = s.doc().expect("doc").arch_revision;
+    let e = s.execute("garagedoor", &json!({"wall": "w0", "offset": 2.0, "operation": "swing"})).unwrap_err();
+    let msg = format!("{e}");
+    assert!(msg.contains("digit 2"), "the refusal names the digit: {msg}");
+    assert!(msg.contains("swing"), "the refusal names the operation: {msg}");
+    assert_eq!(s.doc().expect("doc").arch_revision, before, "a refusal changes nothing");
+    assert!(s.doc().expect("doc").arch.openings.is_empty(), "a refusal adds no garage door");
+}
+
+#[test]
+fn empty_label_is_stored_and_changes_no_geometry() {
+    let mut s = walls();
+    s.execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 0.9, "height": 2.1, "label": ""})).expect("empty label");
+    let d = s.doc().expect("doc");
+    assert_eq!(d.arch.openings[0].label.as_deref(), Some(""), "the empty string is a valid label");
+    assert_eq!((d.arch.openings[0].width, d.arch.openings[0].height), (0.9, 2.1), "the label changes no geometry");
+}
+
+#[test]
+fn empty_mark_is_refused_at_the_letter_and_changes_nothing() {
+    let mut s = walls();
+    let before = s.doc().expect("doc").arch_revision;
+    let e = s.execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 0.9, "mark": ""})).unwrap_err();
+    let msg = format!("{e}");
+    assert!(msg.contains("mark"), "the refusal names the param: {msg}");
+    assert!(msg.contains("digit 0"), "an empty mark is refused at digit 0: {msg}");
+    assert_eq!(s.doc().expect("doc").arch_revision, before, "a refusal changes nothing");
+    assert!(s.doc().expect("doc").arch.openings.is_empty(), "a refusal adds no opening");
+}
+
+#[test]
+fn garagedoor_takes_overhead_operation_and_its_mark_round_trips() {
+    let mut s = walls();
+    let first = s
+        .execute("garagedoor", &json!({"wall": "w0", "offset": 2.0, "width": 2.4, "height": 2.1, "operation": "overhead", "leaves": 2}))
+        .expect("a garage door placed by fields");
+    assert_eq!(row(&first)["operation"], json!("overhead"), "the operation is reported: {first}");
+    assert_eq!(row(&first)["leaves"], json!(2), "the leaf count is reported: {first}");
+    let mark = mark_of(&first);
+    assert!(mark.starts_with('D'), "a garage door mark starts with D: {mark}");
+
+    let second = s
+        .execute("garagedoor", &json!({"wall": "w0", "offset": 6.0, "width": 2.4, "height": 2.1, "mark": mark}))
+        .expect("a garage door placed by mark");
+    assert_eq!(row(&second)["operation"], row(&first)["operation"], "the mark carries the operation");
+    assert_eq!(row(&second)["leaves"], row(&first)["leaves"], "the mark carries the leaf count");
+}
+
+#[test]
+fn window_projection_params_refuse_out_of_range_without_changing_the_drawing() {
+    let mut s = walls();
+    let before = s.doc().expect("doc").arch_revision;
+    for (key, value) in [("projectionDepth", json!(0.2)), ("sideAngle", json!(61.0))] {
+        let mut p = json!({"wall": "w1", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9});
+        if let Some(m) = p.as_object_mut() {
+            m.insert(key.to_string(), value);
+        }
+        let e = s.execute("window", &p).unwrap_err();
+        let msg = format!("{e}");
+        assert!(msg.contains(key), "`{key}` refusal names the param: {msg}");
+        assert_eq!(s.doc().expect("doc").arch_revision, before, "`{key}` changes nothing");
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "`{key}` adds an opening");
+    }
+}
+
+#[test]
+fn explicit_window_fields_keep_the_requested_mark() {
+    let mut s = walls();
+    let first = s
+        .execute("window", &json!({"wall": "w1", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9, "operation": "double-hung", "sashes": 2}))
+        .expect("a double-hung window");
+    let mark = mark_of(&first);
+    let mark_value = json!(mark.as_str());
+    let second = s
+        .execute("window", &json!({"wall": "w1", "offset": 5.0, "width": 1.2, "height": 1.2, "sill": 0.9, "mark": mark, "sashes": 3}))
+        .expect("a window placed by mark plus a field");
+    assert_eq!(row(&second)["mark"], mark_value, "the requested mark fixes the operation in the reply");
+    assert_eq!(row(&second)["operation"], json!("double-hung"), "the explicit field overrides only sashes");
+    assert_eq!(row(&second)["sashes"], json!(3), "the explicit sashes count is stored");
+}
+
+#[test]
+fn two_leaf_overhead_garage_door_mark_round_trips() {
+    let mut s = walls();
+    let first = s
+        .execute("garagedoor", &json!({"wall": "w0", "offset": 2.0, "width": 2.4, "height": 2.1, "operation": "overhead", "leaves": 2}))
+        .expect("a two-leaf overhead garage door");
+    let mark = mark_of(&first);
+    let mark_value = json!(mark.as_str());
+    assert!(mark.starts_with('D'), "a garage door mark starts with D: {mark}");
+    let second = s
+        .execute("garagedoor", &json!({"wall": "w0", "offset": 6.0, "width": 2.4, "height": 2.1, "mark": mark}))
+        .expect("a garage door placed by mark");
+    assert_eq!(row(&second)["mark"], mark_value, "the mark round trips");
+    assert_eq!(row(&second)["operation"], json!("overhead"), "the mark carries the operation");
+    assert_eq!(row(&second)["leaves"], json!(2), "the mark carries the leaf count");
+}
+
+#[test]
+fn a_default_hardware_does_not_reach_an_explicit_sliding_style() {
+    let mut s = walls();
+    s.execute(
+        "door",
+        &json!({"wall": "w0", "offset": 1.0, "width": 1.5, "style": "hinged double", "hardware": {"handle": "knob", "function": "privacy"}}),
+    )
+    .expect("a hinged double door with hardware");
+    s.execute("arch.default", &json!({"id": "o0"})).expect("capture the default");
+    let sliding = s.execute("door", &json!({"wall": "w0", "offset": 6.0, "style": "sliding"})).expect("a sliding door from the default");
+    assert!(row(&sliding)["operation"].is_string(), "the sliding door replies with its operation: {sliding}");
+    let d = s.doc().expect("doc");
+    assert!(d.arch.openings[0].hardware.is_some(), "the first door keeps its hardware");
+    assert!(d.arch.openings[1].hardware.is_none(), "a default's hardware never reaches an explicit sliding style");
+}
+
+#[test]
+fn garage_overhead_mark_with_a_bad_location_digit_is_refused() {
+    let mut s = walls();
+    let first = s
+        .execute("garagedoor", &json!({"wall": "w0", "offset": 2.0, "width": 2.4, "height": 2.1, "operation": "overhead", "leaves": 2}))
+        .expect("a two-leaf overhead garage door");
+    let mark = mark_of(&first);
+    let mut bad = mark.clone();
+    bad.replace_range(1..2, "9");
+
+    let before = s.doc().expect("doc").arch_revision;
+    let e = s.execute("garagedoor", &json!({"wall": "w0", "offset": 6.0, "width": 2.4, "height": 2.1, "mark": bad})).unwrap_err();
+    let msg = format!("{e}");
+    assert!(msg.contains("digit 1") || msg.contains("location"), "the bad location digit names itself: {msg}");
+    assert_eq!(s.doc().expect("doc").arch_revision, before, "a bad location digit changes nothing");
+    assert_eq!(s.doc().expect("doc").arch.openings.len(), 1, "a bad location digit adds no garage door");
+}
+
+#[test]
+fn window_projection_fields_are_stored_on_the_opening() {
+    let mut s = walls();
+    s.execute("window", &json!({"wall": "w1", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9, "projectionDepth": 0.8, "sideAngle": 45.0}))
+        .expect("a projecting window");
+    let row = row(&s.execute("arch.inspect", &json!({"openings": true})).expect("inspect"));
+    assert!(row["mark"].as_str().is_some_and(|m| m.starts_with('W')), "the window still carries a mark");
+    let o = &s.doc().expect("doc").arch.openings[0];
+    match o.opening_type() {
+        cadcraft_doc::arch::opening_type::OpeningType::Window(wt) => {
+            assert!((wt.projection_depth - 0.8).abs() < 1e-12, "projection depth {}", wt.projection_depth);
+            assert!((wt.side_angle - 45.0).abs() < 1e-12, "side angle {}", wt.side_angle);
+        }
+        _ => assert!(false, "the opening stores a window type"),
+    }
+}
+
+#[test]
+fn door_leaf_and_style_number_round_trip_through_a_mark() {
+    let mut s = walls();
+    let first = s
+        .execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 1.5, "leaves": 3, "styleNumber": 7}))
+        .expect("a door with explicit leaf and style-number fields");
+    assert_eq!(row(&first)["leaves"], json!(3), "the leaf count is reported");
+    let mark = mark_of(&first);
+    let second = s.execute("door", &json!({"wall": "w0", "offset": 5.0, "width": 1.5, "mark": mark})).expect("the same door from its mark");
+    assert_eq!(row(&second)["leaves"], json!(3), "the mark carries the leaf count");
+    let d = s.doc().expect("doc");
+    match d.arch.openings[1].opening_type() {
+        cadcraft_doc::arch::opening_type::OpeningType::Door(dt) => assert_eq!(dt.style_no, 7, "the mark carries the style number"),
+        _ => assert!(false, "the second opening stores a door type"),
+    }
+}
+
+/// A type param given as `null` is absent: the kind default is placed and no label is stored.
+#[test]
+fn a_null_type_param_is_treated_as_absent() {
+    let mut s = walls();
+    let plain = s.execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 0.9, "height": 2.1})).expect("a plain door");
+    let nulls = s
+        .execute(
+            "door",
+            &json!({"wall": "w0", "offset": 5.0, "width": 0.9, "height": 2.1, "operation": null, "leaves": null, "leaf": null,
+                    "styleNumber": null, "label": null, "mark": null}),
+        )
+        .expect("a door with every type param null");
+    assert_eq!(row(&nulls)["mark"], row(&plain)["mark"], "a null type param places the kind default");
+    let d = s.doc().expect("doc");
+    assert_eq!(d.arch.openings[1].style, "hinged", "the kind default style is stored");
+    assert!(d.arch.openings[1].label.is_none(), "a null label stores none");
+    assert_eq!(d.arch.openings.len(), 2, "both doors are placed");
+}
+
+/// A type param that is neither a name nor an integer is refused naming the param and changes nothing.
+#[test]
+fn a_type_param_of_the_wrong_shape_is_refused_by_its_name() {
+    let mut s = walls();
+    let before = s.doc().expect("doc").arch_revision;
+    for (key, value) in [("operation", json!(6)), ("leaves", json!(10)), ("leaf", json!("roman")), ("styleNumber", json!("7"))] {
+        let mut p = json!({"wall": "w0", "offset": 2.0, "width": 0.9, "height": 2.1});
+        p.as_object_mut().expect("an object").insert(key.to_string(), value);
+        let e = s.execute("door", &p).unwrap_err();
+        let msg = format!("{e}");
+        assert!(msg.contains(key), "`{key}` refusal names the param: {msg}");
+        assert_eq!(s.doc().expect("doc").arch_revision, before, "`{key}` changes nothing");
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "`{key}` adds an opening");
+    }
+    // `oblique` is a name no projection table holds; every value here is neither a name of the
+    // table nor an integer of the stated kind.
+    for (key, value) in [
+        ("operation", json!(6)),
+        ("sashes", json!(0)),
+        ("projection", json!("oblique")),
+        ("projectionDepth", json!("0.8")),
+        ("sideAngle", json!(true)),
+    ] {
+        let mut p = json!({"wall": "w1", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9});
+        p.as_object_mut().expect("an object").insert(key.to_string(), value);
+        let e = s.execute("window", &p).unwrap_err();
+        let msg = format!("{e}");
+        assert!(msg.contains(key), "`{key}` refusal names the param: {msg}");
+        assert_eq!(s.doc().expect("doc").arch_revision, before, "`{key}` changes nothing");
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "`{key}` adds an opening");
+    }
+}
+
+/// A window mark on a garage door is refused at digit 0, and the window stays the only opening.
+#[test]
+fn a_window_mark_on_a_garage_door_is_refused_at_the_letter() {
+    let mut s = walls();
+    let w = s.execute("window", &json!({"wall": "w0", "offset": 3.0, "width": 1.2, "height": 1.2, "sill": 0.9})).expect("a window");
+    let mark = mark_of(&w);
+    assert!(mark.starts_with('W'), "a window mark starts with W: {mark}");
+    let before = s.doc().expect("doc").arch_revision;
+    let e = s.execute("garagedoor", &json!({"wall": "w0", "offset": 6.0, "width": 2.4, "height": 2.1, "mark": mark})).unwrap_err();
+    let msg = format!("{e}");
+    assert!(msg.contains("digit 0"), "a window mark on a garage door is refused at digit 0: {msg}");
+    assert_eq!(s.doc().expect("doc").arch_revision, before, "a refusal changes nothing");
+    assert_eq!(s.doc().expect("doc").arch.openings.len(), 1, "a refusal adds no garage door");
+}
+
+/// A mark holds its own digits: one more character is refused and changes nothing.
+#[test]
+fn a_garage_door_mark_with_a_trailing_digit_is_refused() {
+    let mut s = walls();
+    let first = s
+        .execute("garagedoor", &json!({"wall": "w0", "offset": 2.0, "width": 2.4, "height": 2.1, "operation": "overhead", "leaves": 2}))
+        .expect("a two-leaf overhead garage door");
+    let mark = mark_of(&first);
+    assert!(mark.starts_with('D'), "a garage door mark starts with D: {mark}");
+    let before = s.doc().expect("doc").arch_revision;
+    let e = s.execute("garagedoor", &json!({"wall": "w0", "offset": 6.0, "width": 2.4, "height": 2.1, "mark": format!("{mark}9")})).unwrap_err();
+    let msg = format!("{e}");
+    assert!(!msg.is_empty(), "a mark with a trailing digit is refused: {msg}");
+    assert_eq!(s.doc().expect("doc").arch_revision, before, "a refusal changes nothing");
+    assert_eq!(s.doc().expect("doc").arch.openings.len(), 1, "a refusal adds no garage door");
+}
+
+#[test]
+fn moving_a_labelled_door_keeps_its_label() {
+    let mut s = walls();
+    s.execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 0.9, "height": 2.1, "label": "Pantry door"})).expect("a labelled door");
+    s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 5.0})).expect("move the labelled door");
+    let d = s.doc().expect("doc");
+    assert_eq!(d.arch.openings[0].label.as_deref(), Some("Pantry door"), "moving an opening keeps its label");
+    assert!((d.arch.openings[0].offset - 5.0).abs() < 1e-12, "offset {}", d.arch.openings[0].offset);
+}
+
+/// The mark codec is case-sensitive: a mark in the wrong case is not a mark, and it is refused at
+/// the letter with the command unchanged.
+#[test]
+fn a_lowercase_mark_is_refused_at_the_letter_and_changes_nothing() {
+    let mut s = walls();
+    let before = s.doc().expect("doc").arch_revision;
+    let e = s.execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 0.9, "mark": "d112101"})).unwrap_err();
+    let msg = format!("{e}");
+    assert!(msg.contains("digit 0"), "a lowercase mark is refused at the letter: {msg}");
+    assert_eq!(s.doc().expect("doc").arch_revision, before, "a refusal changes nothing");
+    assert!(s.doc().expect("doc").arch.openings.is_empty(), "a refusal adds no opening");
+}
+
+/// A type number outside its stated range is refused naming the param, and nothing changes: the
+/// numbers are bounded like the other counts and are never clamped.
+#[test]
+fn out_of_range_type_numbers_are_refused_and_change_nothing() {
+    let mut s = walls();
+    let before = s.doc().expect("doc").arch_revision;
+    for (key, value) in [("styleNumber", json!(255)), ("projectionDepth", json!(0.0)), ("projectionDepth", json!(2.0)), ("sideAngle", json!(29.0))] {
+        let mut p = json!({"wall": "w1", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9});
+        p.as_object_mut().expect("an object").insert(key.to_string(), value);
+        let e = s.execute("window", &p).unwrap_err();
+        let msg = format!("{e}");
+        assert!(msg.contains(key), "`{key}` refusal names the param: {msg}");
+        assert_eq!(s.doc().expect("doc").arch_revision, before, "`{key}` changes nothing");
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "`{key}` adds an opening");
+    }
+}
+
+/// A move keeps a door's type and its label, and undo puts both the offset and the label back: the
+/// type is stored on the opening, so the whole edit is one undo step.
+#[test]
+fn a_move_keeps_the_type_and_undo_puts_the_label_back() {
+    let mut s = walls();
+    s.execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 0.9, "height": 2.1, "operation": "sliding", "leaves": 2, "label": "Pantry"}))
+        .expect("a sliding door with a label");
+    s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 5.0})).expect("move the door");
+    let d = s.doc().expect("doc");
+    assert!((d.arch.openings[0].offset - 5.0).abs() < 1e-12, "offset {}", d.arch.openings[0].offset);
+    match d.arch.openings[0].opening_type() {
+        cadcraft_doc::arch::opening_type::OpeningType::Door(dt) => {
+            assert_eq!(dt.leaves, 2, "a move keeps the leaf count");
+            assert_eq!(dt.operation.name(), "sliding", "a move keeps the operation");
+        }
+        _ => assert!(false, "the opening stores a door type"),
+    }
+    assert!(s.undo().expect("undo").is_some(), "the move is one undo step");
+    let d = s.doc().expect("doc");
+    assert!((d.arch.openings[0].offset - 1.0).abs() < 1e-12, "offset {}", d.arch.openings[0].offset);
+    assert_eq!(d.arch.openings[0].label.as_deref(), Some("Pantry"), "undo restores the label");
+}
