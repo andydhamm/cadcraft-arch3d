@@ -508,7 +508,7 @@ mod tests {
     fn preview_symbol_follows_the_window_type() {
         crate::library::testing::install_io();
         let mut s = crate::Session::new();
-        let marks = |window_type: &str, style: Option<&str>| {
+        let mut marks = |window_type: &str, style: Option<&str>| {
             let mut item = s.library.item("window:casement").expect("a window item").clone();
             item.style = style.map(|s| s.to_string());
             item.window_type = Some(window_type.to_string());
