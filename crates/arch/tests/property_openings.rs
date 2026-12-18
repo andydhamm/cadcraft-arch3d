@@ -17,7 +17,7 @@ use cadcraft_arch::wall::wall_bounds;
 use cadcraft_arch::{ArchModel, Wall};
 use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::opening_type::{default_type, type_for_style};
-use cadcraft_doc::arch::{Hinge, Opening, OpeningKind, Swing};
+use cadcraft_doc::arch::{Hinge, Opening, OpeningKind, Projection, Swing};
 use cadcraft_geom::Vec2;
 
 /// `validate_placement` for a style name: the type the style table gives it, else the kind's default.
@@ -60,6 +60,15 @@ impl Lcg {
     fn in_range(&mut self, lo: f64, hi: f64) -> f64 {
         lo + (hi - lo) * self.f64()
     }
+}
+
+/// The projection depth of `o`, when it is a bay, box or bow that really projects.
+fn projecting_depth(o: &Opening) -> Option<f64> {
+    let w = o.window_type()?;
+    if w.projection == Projection::Flat {
+        return None;
+    }
+    (w.projection_depth.is_finite() && w.projection_depth > 0.0).then_some(w.projection_depth)
 }
 
 /// A 10 × 8 m rectangle plus one interior wall. Returns the model and the list
@@ -206,10 +215,23 @@ fn opening_symbols_stay_inside_the_host_wall() {
         // The door swing arc has radius `o.width` centred on the centre line, so
         // expand the poché bounds by that amount in every direction.
         let margin = o.width;
-        let min_x = wb.min.x - margin;
-        let max_x = wb.max.x + margin;
-        let min_y = wb.min.y - margin;
-        let max_y = wb.max.y + margin;
+        let mut min_x = wb.min.x - margin;
+        let mut max_x = wb.max.x + margin;
+        let mut min_y = wb.min.y - margin;
+        let mut max_y = wb.max.y + margin;
+        // A projecting window stands out from the wall's exterior face — the wall's left
+        // normal, as `projection::outward_normal` reads it — so its plan may reach
+        // `projection_depth` plus a little room for the glass line past the poché, and
+        // only on that side. Every other kind keeps the plain envelope above.
+        if let Some(depth) = projecting_depth(o) {
+            let dir = (w.end - w.start).normalized();
+            let out = Vec2::new(-dir.y, dir.x);
+            let reach = depth + 0.1;
+            min_x -= reach * (-out.x).max(0.0);
+            max_x += reach * out.x.max(0.0);
+            min_y -= reach * (-out.y).max(0.0);
+            max_y += reach * out.y.max(0.0);
+        }
         for poly in &sym.polylines {
             for p in poly {
                 assert!(p.is_finite(), "non-finite symbol vertex at ({}, {})", p.x, p.y);
