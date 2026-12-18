@@ -1,0 +1,214 @@
+//! Properties-palette rows for architectural views: schedule grouping and plan-view labels.
+//!
+//! The guide and scripts address these rows by visible label. They stay in one module because the
+//! same labels must not collide with any other Properties row while they are shown.
+
+use cadcraft_engine::doc::Handle;
+use serde_json::{Value, json};
+
+use crate::CadApp;
+
+/// Labels the plan view can turn on for generated plan annotation. The JSON key is the flag that
+/// `planview.edit` takes; the label is the accessible and visible text the interface shows.
+const PLAN_LABELS: [(&str, &str); 6] = [
+    ("Room Names", "name"),
+    ("Area", "area"),
+    ("Dimensions", "dimensions"),
+    ("Ceiling Heights", "ceiling"),
+    ("Numbers", "numbers"),
+    ("Marks", "marks"),
+];
+
+/// Shows the Schedule grouping row when exactly one schedule table is selected.
+///
+/// Returns `true` when the group was drawn, so callers can keep the schedule's labels unique.
+pub(crate) fn schedule_section(app: &mut CadApp, ui: &mut egui::Ui, selection: &[Handle]) -> bool {
+    let Some(id) = selected_schedule_id(app, selection) else {
+        return false;
+    };
+    let t = crate::theme::Tokens::get();
+    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+        group_header(ui, "Schedule");
+        row(ui, "Grouping", |ui| {
+            ui.horizontal(|ui| {
+                if selectable(ui, "None") {
+                    edit_schedule_group(app, &id, "none");
+                }
+                if selectable(ui, "Type") {
+                    edit_schedule_group(app, &id, "type");
+                }
+            });
+        });
+        ui.add_space(2.0);
+        ui.painter().hline(ui.max_rect().x_range().shrink(6.0), ui.cursor().min.y, egui::Stroke::new(1.0, t.border));
+    });
+    true
+}
+
+/// Shows the Plan View label checkboxes for the active plan-view tab, if there is one.
+pub(crate) fn plan_view_section(app: &mut CadApp, ui: &mut egui::Ui) {
+    let Some(name) = active_plan_view_name(app) else {
+        return;
+    };
+    let labels = app.run("arch.inspect", json!({ "planLabels": true })).map(|v| label_flags(&v)).unwrap_or_default();
+    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+        group_header(ui, "Plan View");
+        for (label, flag) in PLAN_LABELS {
+            let mut on = labels.iter().any(|held| held == flag);
+            if ui.checkbox(&mut on, crate::i18n::t(label)).changed() {
+                edit_plan_labels(app, &name, flag, on);
+            }
+        }
+    });
+}
+
+fn selectable(ui: &mut egui::Ui, label: &str) -> bool {
+    let response = ui.selectable_label(false, crate::i18n::t(label));
+    response.clicked()
+}
+
+fn group_header(ui: &mut egui::Ui, title: &str) {
+    let t = crate::theme::Tokens::get();
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
+    // Painted, so it needs its own accessible name: the guide and scripts address a group by it.
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), crate::i18n::t(title)));
+    ui.painter().rect_filled(r.shrink2(egui::vec2(6.0, 1.0)), 2.0, t.chrome_dark);
+    ui.painter().text(egui::pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, crate::i18n::t(title), crate::theme::small(), t.text_dim);
+}
+
+fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let t = crate::theme::Tokens::get();
+    ui.horizontal(|ui| {
+        let mut job = egui::text::LayoutJob::simple(crate::i18n::t(label).to_string(), crate::theme::body(), t.text_dim, 106.0);
+        job.halign = egui::Align::RIGHT;
+        let galley = ui.painter().layout_job(job);
+        let (lr, label_response) = ui.allocate_exact_size(egui::vec2(118.0, galley.size().y.max(22.0)), egui::Sense::hover());
+        label_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), crate::i18n::t(label)));
+        ui.painter().galley(egui::pos2(lr.right() - 6.0, lr.center().y - galley.size().y / 2.0), galley, t.text_dim);
+        ui.label_inputs_by(label_response.id, add);
+    });
+}
+
+fn selected_schedule_id(app: &mut CadApp, selection: &[Handle]) -> Option<String> {
+    let [handle] = selection else {
+        return None;
+    };
+    let kind = app.session.doc().ok()?.entity(*handle).map(|e| e.kind.type_name().to_ascii_lowercase())?;
+    if !kind.contains("table") && !kind.contains("schedule") {
+        return None;
+    }
+    let hex = handle.hex();
+    let inspected = app.run("arch.inspect", json!({ "schedules": true })).ok()?;
+    matching_schedule_id(&inspected, &hex).or_else(|| first_schedule_id(&inspected))
+}
+
+fn edit_schedule_group(app: &mut CadApp, id: &str, group: &str) {
+    let _ = app.run("schedule.edit", json!({ "id": id, "group": group }));
+}
+
+fn edit_plan_labels(app: &mut CadApp, name: &str, flag: &str, on: bool) {
+    let _ = app.run("planview.edit", json!({ "name": name, "labels": { flag: on } }));
+}
+
+fn active_plan_view_name(app: &mut CadApp) -> Option<String> {
+    let inspected = app.run("arch.inspect", json!({ "planViews": true })).ok()?;
+    active_plan_view_name_from_value(&inspected)
+}
+
+fn active_plan_view_name_from_value(v: &Value) -> Option<String> {
+    if let Some(name) = v.get("activePlanView").and_then(Value::as_str) {
+        return Some(name.to_string());
+    }
+    if let Some(name) = v.get("active").and_then(Value::as_str) {
+        return Some(name.to_string());
+    }
+    if let Some(views) = v.get("planViews").and_then(Value::as_array).or_else(|| v.get("views").and_then(Value::as_array)) {
+        for key in ["active", "open"] {
+            let name = views.iter().find_map(|view| {
+                (view.get(key).and_then(Value::as_bool) == Some(true)).then_some(view).and_then(|view| view.get("name").and_then(Value::as_str))
+            });
+            if let Some(name) = name {
+                return Some(name.to_string());
+            }
+        }
+        return views.iter().find_map(|view| view.get("name").and_then(Value::as_str)).map(str::to_string);
+    }
+    find_object_with_active_name(v)
+}
+
+fn find_object_with_active_name(v: &Value) -> Option<String> {
+    match v {
+        Value::Object(map) => {
+            if map.get("active").and_then(Value::as_bool) == Some(true)
+                && let Some(name) = map.get("name").and_then(Value::as_str)
+            {
+                return Some(name.to_string());
+            }
+            map.values().find_map(find_object_with_active_name)
+        }
+        Value::Array(items) => items.iter().find_map(find_object_with_active_name),
+        _ => None,
+    }
+}
+
+fn label_flags(v: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    collect_true_flags(v, &mut out);
+    out
+}
+
+fn collect_true_flags(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Object(map) => {
+            for (key, value) in map {
+                if value.as_bool() == Some(true) {
+                    out.push(key.clone());
+                }
+                collect_true_flags(value, out);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| collect_true_flags(item, out)),
+        _ => {}
+    }
+}
+
+fn first_schedule_id(v: &Value) -> Option<String> {
+    match v {
+        Value::Object(map) => {
+            if let Some(id) = map.get("id").and_then(Value::as_str).filter(|id| is_schedule_id(id)) {
+                return Some(id.to_string());
+            }
+            map.values().find_map(first_schedule_id)
+        }
+        Value::Array(items) => items.iter().find_map(first_schedule_id),
+        _ => None,
+    }
+}
+
+fn matching_schedule_id(v: &Value, needle: &str) -> Option<String> {
+    match v {
+        Value::Object(map) => {
+            if map.values().any(|value| value_contains_string(value, needle))
+                && let Some(id) = map.get("id").and_then(Value::as_str).filter(|id| is_schedule_id(id))
+            {
+                return Some(id.to_string());
+            }
+            map.values().find_map(|value| matching_schedule_id(value, needle))
+        }
+        Value::Array(items) => items.iter().find_map(|item| matching_schedule_id(item, needle)),
+        _ => None,
+    }
+}
+
+fn is_schedule_id(id: &str) -> bool {
+    id.strip_prefix("sc").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn value_contains_string(v: &Value, needle: &str) -> bool {
+    match v {
+        Value::String(s) => s == needle,
+        Value::Array(items) => items.iter().any(|item| value_contains_string(item, needle)),
+        Value::Object(map) => map.values().any(|value| value_contains_string(value, needle)),
+        _ => false,
+    }
+}
