@@ -9,8 +9,8 @@
 //! build has the built-in and sample items only.
 
 use cadcraft_arch::library::{Category, ItemKind, ItemRecord, LightSettings, folder_for};
-use cadcraft_doc::arch::opening_type::{DoorOperation, OpeningKind, OpeningType, WindowOperation, type_for_style};
-use cadcraft_doc::arch::{CabinetKind, Finish, FixtureKind, FrontStyle, LightKind, LightMount, Placement, PlantForm};
+use cadcraft_doc::arch::opening_type::{DoorOperation, OpeningType, WindowOperation, type_for_style};
+use cadcraft_doc::arch::{CabinetKind, Finish, FixtureKind, FrontStyle, LightKind, LightMount, OpeningKind, Placement, PlantForm};
 use serde_json::Value;
 
 /// The door styles the `door` command accepts (`crates/engine/src/cmd/arch/opening.rs`).
