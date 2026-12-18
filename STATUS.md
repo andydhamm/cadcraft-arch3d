@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-18 21:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-18 22:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 50 of 52 segments merged · 12 of 15 acceptance checks**
 
@@ -41,7 +41,7 @@ Updated 2026-12-18 21:45 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 12 / 15 | 39.8 h so far · expected done Dec 18 23:29–Dec 19 09:55 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 12 / 15 | 40.0 h so far · expected done Dec 18 23:45–Dec 19 10:10 UTC |
 
 ## Phase 31 segments
 
@@ -56,6 +56,7 @@ Updated 2026-12-18 21:45 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 18 21:46 | `p31-fix-one-mark-label` | refused | 19,521 pass | qwen4-ws1 |
 | Dec 18 21:09 | `harden-p30-guide-31-hardware` | merged | 19,519 pass | tturbo-mac |
 | Dec 18 21:09 | `harden-p24-guide-18-terrain-and-site` | merged | 19,519 pass | tturbo-mac |
 | Dec 18 20:46 | `p31-fix-one-mark-label` | refused | 19,515 pass | qwen4-ws2 |
@@ -67,7 +68,6 @@ Updated 2026-12-18 21:45 UTC. This page and the card in the README are regenerat
 | Dec 18 19:02 | `p31-fix-one-mark-label` | refused | 19,483 pass | qwen4-ws5 |
 | Dec 18 18:02 | `harden-p30-guide-34-your-own-items` | merged | 19,482 pass | qwen4-ws5 |
 | Dec 18 18:02 | `p31-fix-saved-bay-depth` | merged | 19,482 pass | qwen4-ws2 |
-| Dec 18 17:29 | `p31-fix-panelled-face` | merged | 19,471 pass | qwen4-ws2 |
 
 ## Seats active in the last hour
 
@@ -87,8 +87,8 @@ Updated 2026-12-18 21:45 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | idle | 189 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | merging | 453 |
+| qwen4-ws1 | qwen4 | gate | 453 |
 | qwen4-ws2 | qwen4 | gate | 91 |
 | qwen4-ws5 | qwen4 | gate | 212 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1718 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1719 |
 | tturbo-mac2 | tturbo-ultraheretic | held | 1121 |
