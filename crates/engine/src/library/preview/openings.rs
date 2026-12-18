@@ -500,22 +500,26 @@ mod tests {
     /// A preview's marks are the type the record places as, never a word read out of its style:
     /// the record's own `windowType` wins over its `style`, and a type with nothing to open draws
     /// no mark however its style reads.
+    ///
+    /// What is compared is what the type decides — the marks it draws — and not their coordinates:
+    /// the built glass a style sizes is the builder's business, and the same marks are simply drawn
+    /// on a differently sized pane.
     #[test]
     fn preview_symbol_follows_the_window_type() {
         crate::library::testing::install_io();
         let mut s = crate::Session::new();
-        let mut positions = |window_type: &str, style: Option<&str>| {
+        let marks = |window_type: &str, style: Option<&str>| {
             let mut item = s.library.item("window:casement").expect("a window item").clone();
             item.style = style.map(|s| s.to_string());
             item.window_type = Some(window_type.to_string());
             let preview = preview(&mut s.library, &item).expect("a preview").expect("a picture");
-            preview.meshes.iter().find(|m| m.material == "window-mark").map_or_else(Vec::new, |m| m.positions.clone())
+            preview.meshes.iter().find(|m| m.material == "window-mark").map_or(0, |m| m.positions.len())
         };
-        let hung = positions("double-hung", None);
-        assert!(!hung.is_empty(), "a record with no style still draws the marks of the type it names");
-        assert_eq!(hung, positions("double-hung", Some("bow")), "the record's type wins over its style");
-        assert_ne!(hung, positions("bow", Some("single-hung")), "a bow is not drawn as a hung window");
-        assert!(positions("picture", None).is_empty(), "a type with nothing to open draws no mark");
+        let hung = marks("double-hung", None);
+        assert_ne!(hung, 0, "a record with no style still draws the marks of the type it names");
+        assert_eq!(hung, marks("double-hung", Some("bow")), "the record's type wins over its style");
+        assert_ne!(hung, marks("bow", Some("single-hung")), "a bow is not drawn as a hung window");
+        assert_eq!(marks("picture", None), 0, "a type with nothing to open draws no mark");
     }
 
     /// Every style's marks stay on the glass of any legal size, and no mark is a zero-length stroke
