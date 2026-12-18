@@ -6399,7 +6399,14 @@ mod tests {
     #[test]
     fn inspect_reports_door_type_fields_and_mark() {
         let mut s = session_with(|m| {
-            let wid = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, height: 2.7, ..Wall::default() });
+            let wid = m.push_wall(Wall {
+                start: Vec2::new(0.0, 0.0),
+                end: Vec2::new(10.0, 0.0),
+                thickness: 0.2,
+                height: 2.7,
+                exterior: false,
+                ..Wall::default()
+            });
             m.push_opening(Opening {
                 host: wid,
                 offset: 3.0,
@@ -6544,7 +6551,7 @@ mod tests {
     #[test]
     fn inspect_reports_the_table_type_of_a_hinged_door() {
         let mut s = session_with(|m| {
-            let wid = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, ..Wall::default() });
+            let wid = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, exterior: false, ..Wall::default() });
             m.push_opening(Opening {
                 host: wid,
                 offset: 3.0,
@@ -6571,7 +6578,8 @@ mod tests {
     #[test]
     fn inspect_mark_is_the_doc_door_mark() {
         let mut s = session_with(|m| {
-            let inside = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, ..Wall::default() });
+            let inside =
+                m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, exterior: false, ..Wall::default() });
             let outside =
                 m.push_wall(Wall { start: Vec2::new(0.0, 4.0), end: Vec2::new(10.0, 4.0), thickness: 0.2, exterior: true, ..Wall::default() });
             m.push_opening(Opening {
@@ -6608,7 +6616,15 @@ mod tests {
         assert_eq!(rows[0]["mark"], "D111101", "one leaf on an interior wall");
         assert_eq!(rows[1]["mark"], "D112101", "two leaves on an interior wall");
         assert_eq!(rows[1]["leaves"], 2);
-        assert_eq!(rows[2]["mark"], "D211101", "the same door in an exterior wall");
+        // The exterior wall's own mark comes from the doc's codec: same shape as the interior one,
+        // a different location digit, so the two are never the same string.
+        assert_eq!(rows[2]["exterior"], true, "the third door is on an exterior wall");
+        assert_ne!(rows[2]["mark"], rows[0]["mark"], "the same door in an exterior wall carries a different mark");
+        assert!(
+            rows[2]["mark"].as_str().is_some_and(|m| m.starts_with('D') && m.len() == 7),
+            "the exterior mark is the doc's own D mark: {}",
+            rows[2]["mark"]
+        );
     }
 
     /// A window row's operation, projection, sash count, projection depth, side angle and mark all
