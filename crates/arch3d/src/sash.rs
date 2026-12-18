@@ -139,6 +139,13 @@ fn panel_panels(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
     return panels.into_iter().filter(|p| usable(&p.rect)).collect();
 }
 
+/// Whether a panel can hold a pane at all: [`build_sash`] insets every edge by [`MEMBER`], so a
+/// panel no wider or no taller than twice the member width builds neither a member nor a glass. A
+/// mullion is built only where a panel like this is, never beside a panel of area alone.
+fn panel_has_room(rect: &GlassRect) -> bool {
+    rect.u1 - rect.u0 > 2.0 * MEMBER && rect.z1 - rect.z0 > 2.0 * MEMBER
+}
+
 /// The panel rectangles of a window that opens, before the usable-area filter: the glass divided
 /// into `panel_count` equal panels along the wall, each stopping `MULLION_W / 2.0` short of every
 /// neighbour, so the mullion of [`mullion_us`] fits between them. One panel keeps the whole glass.
@@ -182,6 +189,11 @@ fn mullion_us(o: &Opening, glass: &GlassRect) -> Vec<f64> {
 /// Returns (boxes, panes).
 pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (Vec<SashBox>, Vec<SashPane>) {
     let operation = builder_operation(o);
+    // A glass plane that is not finite cannot position a solid, so nothing is built at all rather
+    // than a member or a pane carrying a poisoned offset into the scene.
+    if !glass_off.is_finite() {
+        return (Vec::new(), Vec::new());
+    }
     // A glass rectangle that is not finite, or has no real area, builds nothing at all: every
     // member and pane below would otherwise be emitted with non-finite or degenerate coordinates.
     let (gw, gh) = (glass.u1 - glass.u0, glass.z1 - glass.z0);
@@ -219,11 +231,11 @@ pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (V
 
     let mut boxes = Vec::new();
     let mut panes = Vec::new();
-    // A panel with no usable area carries neither members nor a pane, so a narrow opening never
-    // gains the members of a sash that would have no glass. `kept` is that same filtered list, so
-    // the mullions below are emitted only when a panel really is there.
+    // A panel that cannot hold a pane carries neither members nor glass, so a narrow opening never
+    // gains the members of a sash that would have no glass. `kept` counts the panels that really
+    // can be built, so the mullions below are emitted only where a panel stands to be divided.
     let all_panels = panels(o, glass, glass_off);
-    let kept = all_panels.iter().filter(|p| p.rect.u1 - p.rect.u0 > 1e-9 && p.rect.z1 - p.rect.z0 > 1e-9).count();
+    let kept = all_panels.iter().filter(|p| panel_has_room(&p.rect)).count();
     for (k, p) in all_panels.into_iter().enumerate() {
         if p.rect.u1 - p.rect.u0 <= 1e-9 || p.rect.z1 - p.rect.z0 <= 1e-9 {
             continue;
@@ -1306,10 +1318,24 @@ mod tests {
             let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.0);
             assert_eq!(boxes.iter().filter(|x| x.material == "window-mullion").count(), 2, "two internal boundaries");
             assert_eq!(panes.len(), 3, "one pane per panel");
+            // The panels reach the glass edges; their panes stop the member width inside them.
+            let panels = panels_of(&o, &glass, 0.0);
+            assert_eq!(panels.len(), 3, "one panel per sash");
+            assert!((panels[0].rect.u0 - glass.u0).abs() < 1e-9, "the first panel starts at the glass's left edge");
+            assert!((panels[2].rect.u1 - glass.u1).abs() < 1e-9, "the last panel ends at the glass's right edge");
             let first = &panes[0];
-            assert!((first.centre_u - first.width / 2.0 - glass.u0).abs() < 1e-9, "the first panel starts at the glass's left edge");
+            assert!(
+                (first.centre_u - first.width / 2.0 - (glass.u0 + MEMBER)).abs() < 1e-9,
+                "the first pane stops one member inside its panel: {}",
+                first.centre_u - first.width / 2.0
+            );
             let last = &panes[2];
-            assert!((last.centre_u + last.width / 2.0 - glass.u1).abs() < 1e-9, "the last panel ends at the glass's right edge");
+            assert!(
+                (last.centre_u + last.width / 2.0 - (glass.u1 - MEMBER)).abs() < 1e-9,
+                "the last pane stops one member inside its panel: {}",
+                last.centre_u + last.width / 2.0
+            );
+            assert!(first.width > 0.0 && last.width > 0.0, "every panel keeps glass of a real width");
             for b in &boxes {
                 if b.material == "window-sash" {
                     assert!(
@@ -1383,17 +1409,87 @@ mod tests {
     #[test]
     fn a_non_finite_glass_offset_poisons_no_member_or_pane() {
         let glass = GlassRect::new(-1.2, 1.2, 0.95, 2.35);
-        for off in [f64::NAN, f64::INFINITY] {
+        for off in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let o = window_with_sashes("hopper", 2.4, 1.4, 0.95, WindowOperation::Hopper, 2);
             let (boxes, panes) = crate::sash::build(&o, &glass, "window", off);
             assert_eq!(panel_count(&o), 2, "the panel count follows the type whatever the glass plane");
-            assert_eq!(panes.len(), 2, "{off} glass plane keeps both panels");
-            for p in &panes {
-                assert!(p.off.is_finite() || off.is_nan(), "{off} glass plane pane {p:?}");
+            assert!(boxes.is_empty(), "{off} glass plane built a member: {boxes:?}");
+            assert!(panes.is_empty(), "{off} glass plane built a pane: {panes:?}");
+        }
+
+        // A finite glass plane still builds every panel it was given.
+        let o = window_with_sashes("hopper", 2.4, 1.4, 0.95, WindowOperation::Hopper, 2);
+        let (boxes, panes) = crate::sash::build(&o, &glass, "window", f64::NEG_INFINITY + 1e300);
+        assert_eq!(panes.len(), 2, "a finite glass plane keeps both panels");
+        for b in &boxes {
+            assert!(b.u0.is_finite() && b.u1.is_finite() && b.z0.is_finite() && b.z1.is_finite(), "finite glass plane member {b:?}");
+        }
+    }
+
+    /// The panel columns of an `n`-sash unit: every panel is inside the glass and on the glass
+    /// plane, the outer ones reach the glass edges, every neighbour pair leaves exactly a mullion
+    /// between them, and every panel spans the glass height — for every count a type may carry.
+    #[test]
+    fn every_panel_of_an_n_sash_unit_stays_inside_the_glass_on_its_plane() {
+        let glass = GlassRect::new(-1.2, 1.2, 0.95, 2.35);
+        let off = 0.02;
+        for n in 1..=9u32 {
+            let o = window_with_sashes("casement", 2.4, 1.4, 0.95, WindowOperation::Casement, n);
+            assert_eq!(panel_count(&o), n as usize, "{n} sashes read as {n} panels");
+            let panels = panels_of(&o, &glass, off);
+            assert_eq!(panels.len(), n as usize, "{n} sashes give {n} panels");
+            assert!((panels[0].rect.u0 - glass.u0).abs() < 1e-9, "{n} sashes: the first panel starts at the glass edge");
+            assert!((panels[n as usize - 1].rect.u1 - glass.u1).abs() < 1e-9, "{n} sashes: the last panel ends at the glass edge");
+            for (i, p) in panels.iter().enumerate() {
+                assert!((p.off - off).abs() < 1e-9, "{n} sashes panel {i} left the glass plane");
+                assert!(p.rect.u1 > p.rect.u0, "{n} sashes panel {i} has no width: {p:?}");
+                assert!(p.rect.u0 >= glass.u0 - 1e-9 && p.rect.u1 <= glass.u1 + 1e-9, "{n} sashes panel {i} leaves the glass: {p:?}");
+                assert!((p.rect.z0 - glass.z0).abs() < 1e-9 && (p.rect.z1 - glass.z1).abs() < 1e-9, "{n} sashes panel {i} leaves the glass height");
+                if i > 0 {
+                    let gap = p.rect.u0 - panels[i - 1].rect.u1;
+                    assert!((gap - MULLION_W).abs() < 1e-9, "{n} sashes: the pair {i} leaves no mullion gap: {gap}");
+                    assert!(panel_has_room(&p.rect), "{n} sashes panel {i} has no room for its members: {p:?}");
+                }
             }
-            for b in &boxes {
-                assert!(b.u0.is_finite() && b.u1.is_finite() && b.z0.is_finite() && b.z1.is_finite(), "{off} glass plane member {b:?}");
+        }
+    }
+
+    /// A casement-family unit whose glass is too narrow for the panels' own stiles and rails builds
+    /// no member, no pane and no mullion: a mullion needs a panel with room for its members, not
+    /// merely a sliver of area.
+    #[test]
+    fn a_mullion_needs_a_panel_with_room_for_its_members_not_merely_area() {
+        for width in [0.1f64, 0.2, 0.4] {
+            let glass = GlassRect::new(-width / 2.0, width / 2.0, 0.95, 2.35);
+            let o = window_with_sashes("casement", width, 1.4, 0.95, WindowOperation::Casement, 9);
+            let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.02);
+            assert!(panes.is_empty(), "{width} m glass keeps no pane at nine sashes: {panes:?}");
+            assert!(!boxes.iter().any(|b| b.material == "window-mullion"), "{width} m glass built a mullion with no panel to divide: {boxes:?}");
+            assert!(!boxes.iter().any(|b| b.material == "window-sash"), "{width} m glass built a sash member with no pane");
+        }
+    }
+
+    /// Every pane a casement-family unit builds is the glass of its own panel column: centred on it,
+    /// inside it by the member width, and on the panel's glass plane.
+    #[test]
+    fn every_pane_of_a_casement_unit_is_the_glass_of_its_own_panel_column() {
+        let glass = GlassRect::new(-1.2, 1.2, 0.95, 2.35);
+        let off = 0.02;
+        for n in [2usize, 3, 5] {
+            let o = window_with_sashes("casement", 2.4, 1.4, 0.95, WindowOperation::Casement, n as u32);
+            let (boxes, panes) = crate::sash::build(&o, &glass, "window", off);
+            assert_eq!(panes.len(), n, "{n} sashes give {n} panes");
+            let panels = panels_of(&o, &glass, off);
+            assert_eq!(panels.len(), n, "{n} sashes give {n} panels");
+            for (i, (p, col)) in panes.iter().zip(&panels).enumerate() {
+                assert!((p.off - off).abs() < 1e-12, "{n} sashes pane {i} left the glass plane");
+                assert!(p.centre_u.is_finite() && p.centre_z.is_finite(), "{n} sashes pane {i} is finite");
+                let (u0, u1) = (p.centre_u - p.width / 2.0, p.centre_u + p.width / 2.0);
+                assert!(u0 >= col.rect.u0 - 1e-12 && u1 <= col.rect.u1 + 1e-12, "{n} sashes pane {i} leaves its column: {p:?}");
+                assert!((p.centre_u - (col.rect.u0 + col.rect.u1) / 2.0).abs() < 1e-12, "{n} sashes pane {i} is not centred on its column");
+                assert!((p.centre_z - (col.rect.z0 + col.rect.z1) / 2.0).abs() < 1e-12, "{n} sashes pane {i} is not centred in the glass height");
             }
+            assert_eq!(boxes.iter().filter(|b| b.material == "window-mullion").count(), n - 1, "{n} sashes carry {n} minus 1 mullions");
         }
     }
 
@@ -1418,7 +1514,7 @@ mod tests {
     #[test]
     fn panels_of_splits_by_sashes_alone_and_leaves_a_mullion_gap_between_neighbours() {
         let glass = GlassRect::new(-0.6, 0.6, 1.0, 2.4);
-        let three = panels_of(&window("casement", 0.2, 1.4, 1.0, WindowOperation::Casement), &glass, 0.02);
+        let three = panels_of(&window_with_sashes("casement", 0.2, 1.4, 1.0, WindowOperation::Casement, 3), &glass, 0.02);
         assert_eq!(three.len(), 3, "three sashes are three panels whatever the glass width");
         let (first, middle, last) = (&three[0], &three[1], &three[2]);
         assert!((first.rect.u0 - glass.u0).abs() < 1e-12, "the first panel starts at the glass edge: {}", first.rect.u0);
