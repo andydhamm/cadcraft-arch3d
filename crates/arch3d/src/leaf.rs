@@ -587,4 +587,90 @@ mod tests {
             assert!(bm.is_manifold(), "{name} closed");
         }
     }
+
+    /// The heights at which a ray straight up through (`x`, `z`) crosses a triangle of `mesh`.
+    fn crossings(mesh: &Mesh, x: f64, z: f64) -> Vec<f64> {
+        let p = |k: u32| {
+            let v = mesh.positions[k as usize];
+            [v[0] as f64, v[1] as f64, v[2] as f64]
+        };
+        let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let d = [0.0f64, 1.0, 0.0];
+        let mut out = Vec::new();
+        for tri in mesh.indices.chunks(3) {
+            let (a, b, c) = (p(tri[0]), p(tri[1]), p(tri[2]));
+            let (e1, e2) = (sub(b, a), sub(c, a));
+            let pv = cross(d, e2);
+            let det = dot(e1, pv);
+            if det.abs() < 1e-12 {
+                continue;
+            }
+            let tv = sub([x, 0.0, z], a);
+            let u = dot(tv, pv) / det;
+            if !(0.0..=1.0).contains(&u) {
+                continue;
+            }
+            let qv = cross(tv, e1);
+            let v = dot(d, qv) / det;
+            if v < 0.0 || u + v > 1.0 {
+                continue;
+            }
+            out.push(a[1] + dot(e2, qv) / det);
+        }
+        out.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        out
+    }
+
+    /// Wood or air at a point, settled by the parity of the crossings of a ray straight up: a
+    /// closed solid is entered and left the same number of times, so an odd count below the point
+    /// means it stands in material.
+    fn in_wood(mesh: &Mesh, point: [f64; 3]) -> bool {
+        crossings(mesh, point[0], point[2]).iter().filter(|h| **h < point[1]).count() % 2 == 1
+    }
+
+    /// A probe 3 mm inside either face of a panelled leaf finds wood over the stiles and rails and
+    /// air over the recessed fields: the fields sit [`RECESS`] back from each face, so the leaf's
+    /// face is not flat.
+    #[test]
+    fn a_panelled_leaf_face_has_recessed_fields_on_both_sides() {
+        let f = frame(2.1);
+        let parts = leaf_meshes(&f, LeafKind::Panelled, "door", 41);
+        let wood = mesh_of(&parts, "door-leaf").expect("the wood mesh");
+        let (across, up) = (0.9 / 15.0, 2.1 / 9.0);
+        let probe = |side: f64| {
+            let y = f.origin.y + side * (f.thickness / 2.0 - 0.003);
+            let mut wood = 0;
+            let mut air = 0;
+            for i in 0..15 {
+                for j in 0..9 {
+                    let p = [f.origin.x + across * (i as f64 + 0.5), y, f.origin.z + up * (j as f64 + 0.5)];
+                    if in_wood(wood_mesh(&parts), p) {
+                        wood += 1;
+                    } else {
+                        air += 1;
+                    }
+                }
+            }
+            (wood, air)
+        };
+        let (wood_low, air_low) = probe(-1.0);
+        let (wood_high, air_high) = probe(1.0);
+        assert_eq!((wood_low, air_low), (wood_high, air_high), "both faces are recessed alike");
+        assert!(wood_low > 0, "the stiles and the rails stand at the full thickness");
+        assert!(air_low > 0, "the panel fields are not flush with the face");
+        assert_eq!(wood_low + air_low, 135, "15 by 9 points on each face");
+
+        // One point in the lower field and one on the frame, on the −y face.
+        let face = f.origin.y - f.thickness / 2.0 + 0.003;
+        assert!(!in_wood(wood_mesh(&parts), [1.5, face, 2.5]), "air over the field");
+        assert!(in_wood(wood_mesh(&parts), [1.05, face, 3.0]), "wood over a stile");
+        assert!(in_wood(wood_mesh(&parts), [1.5, face, 2.1]), "wood over the bottom rail");
+    }
+
+    /// The wood mesh of the leaf, for the probes above.
+    fn wood_mesh(parts: &[(String, Mesh)]) -> &Mesh {
+        mesh_of(parts, "door-leaf").expect("the wood mesh")
+    }
 }
