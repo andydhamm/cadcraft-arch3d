@@ -22,7 +22,8 @@ fn house_with_four_doors(app: &mut CadApp) -> String {
     app.run("wall", json!({ "points": [[0, 0], [8, 0], [8, 8], [0, 8], [0, 0]], "thickness": 0.2 })).expect("walls");
     app.run("roomdetect", json!({})).expect("rooms");
     for offset in [2.0, 3.0, 4.0, 5.0] {
-        app.run("door", json!({ "wall": 0, "offset": offset, "width": 0.9, "height": 2.1 })).expect("door");
+        // `wall` is the wall's string id (w0), not its index.
+        app.run("door", json!({ "wall": "w0", "offset": offset, "width": 0.9, "height": 2.1 })).expect("door");
     }
     first_mark(app).unwrap_or_else(|| "D112101".to_string())
 }
