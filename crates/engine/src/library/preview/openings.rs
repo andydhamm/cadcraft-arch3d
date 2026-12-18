@@ -168,6 +168,8 @@ fn type_marks(ty: &WindowType, glass: [f64; 4]) -> Vec<Mark> {
             }
             WindowOperation::Casement => vec![line([u0, zm], [u1, z0]), line([u0, zm], [u1, z1])],
             WindowOperation::Awning => vec![line([um, z1], [u0, z0]), line([um, z1], [u1, z0])],
+            // A hopper is an awning upside down: it is hinged at the sill, so its apex is at the bottom.
+            WindowOperation::Hopper => vec![line([um, z0], [u0, z1]), line([um, z0], [u1, z1])],
             _ => Vec::new(),
         },
     }
