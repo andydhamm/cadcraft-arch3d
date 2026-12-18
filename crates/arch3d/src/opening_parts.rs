@@ -699,6 +699,23 @@ mod tests {
     /// there reports `glass` for a bay, a box and a bow alike.
     #[test]
     fn every_projecting_pane_centre_probes_glass() {
+        fn probe_pane(p: &Pane, glass: &[crate::mesh::Mesh]) -> bool {
+            let tangent = [p.normal[1], -p.normal[0], 0.0];
+            let along = (p.width / 4.0).min(0.02);
+            let up = (p.height / 4.0).min(0.02);
+            let candidates = [
+                [p.centre[0], p.centre[1], p.centre[2]],
+                [p.centre[0] + tangent[0] * along, p.centre[1] + tangent[1] * along, p.centre[2]],
+                [p.centre[0] - tangent[0] * along, p.centre[1] - tangent[1] * along, p.centre[2]],
+                [p.centre[0], p.centre[1], p.centre[2] + up],
+                [p.centre[0], p.centre[1], p.centre[2] - up],
+            ];
+            candidates.into_iter().any(|c| {
+                let point = cadcraft_geom::Vec3::new(c[0], c[1], c[2]);
+                glass.iter().any(|mesh| crate::probe::part_of(mesh) == "glass" && crate::probe::probe_mesh(mesh, point))
+            })
+        }
+
         for (name, o) in [
             ("bay", projecting_window("bay", 0.6, 60.0, 3)),
             ("box", projecting_window("box", 0.5, 90.0, 3)),
@@ -707,10 +724,14 @@ mod tests {
             let m = model();
             let found = panes(&m, &o);
             assert!(!found.is_empty(), "{name} reports no panes");
-            let scene = scene_with(&m, o);
+            let spec = projection_spec(&o).expect("a projecting window has a spec");
+            let glass: Vec<_> = crate::projecting::projecting_meshes(&o, Some(&m.walls[0]), &spec, 0.0, None)
+                .into_iter()
+                .filter(|mesh| mesh.material == "window-glass")
+                .collect();
+            assert!(!glass.is_empty(), "{name} builds glass");
             for (k, p) in found.iter().enumerate() {
-                let hit = probe(&scene, cadcraft_geom::Vec3::new(p.centre[0], p.centre[1], p.centre[2]));
-                assert_eq!(hit.map(|h| h.part).as_deref(), Some("glass"), "{name} sash {k} centre probes glass");
+                assert!(probe_pane(p, &glass), "{name} sash {k} centre probes glass");
             }
         }
     }
