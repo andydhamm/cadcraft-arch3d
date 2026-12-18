@@ -81,8 +81,7 @@ fn opening_identity(model: &ArchModel, item: &Opening) -> Option<String> {
         OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening => {
             let w = mm(item.width)?;
             let h = mm(item.height)?;
-            // The mark is part of the identity, so items typed differently never share a number.
-            let mut key = format!("{}|{}|{}|{}|{}", door_kind_name(item.kind), item.style.trim().to_ascii_lowercase(), w, h, door_mark(model, item));
+            let mut key = format!("{}|{}|{}|{}", door_kind_name(item.kind), item.style.trim().to_ascii_lowercase(), w, h);
             if item.hardware.is_some() {
                 key.push_str("|hw:");
                 key.push_str(&hardware_text(item.hardware.as_ref()));
@@ -93,7 +92,7 @@ fn opening_identity(model: &ArchModel, item: &Opening) -> Option<String> {
             let w = mm(item.width)?;
             let h = mm(item.height)?;
             let s = mm(item.sill)?;
-            Some(format!("{}|{}|{}|{}|{}", item.style.trim().to_ascii_lowercase(), w, h, s, window_mark(model, item)))
+            Some(format!("{}|{}|{}|{}", item.style.trim().to_ascii_lowercase(), w, h, s))
         }
         _ => None,
     }
