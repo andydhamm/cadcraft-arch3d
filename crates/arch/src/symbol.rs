@@ -50,6 +50,12 @@ const GLASS_SET_IN: f64 = 0.02;
 /// `a` and `b` are the opening's finished ends on the wall's exterior face; `seat_a` and
 /// `seat_b` are the same ends on the room side. `None` when the projection has no panels.
 fn push_projection(polys: &mut Vec<Vec<Vec2>>, w: &WindowType, a: Vec2, b: Vec2, seat_a: Vec2, seat_b: Vec2) -> Option<()> {
+    // A bow splits its arc once per sash, the same rule the 3D panes use; a bay and a box ignore
+    // `panels`.
+    let panels = match w.projection {
+        Projection::Bow => usize::from(w.sashes.max(2)),
+        _ => ProjectionSpec::default().panels,
+    };
     let spec = ProjectionSpec {
         depth: w.projection_depth,
         // The shape is read from the side angle: 90 is square (a box), 0 is an arc (a bow).
@@ -58,8 +64,7 @@ fn push_projection(polys: &mut Vec<Vec<Vec2>>, w: &WindowType, a: Vec2, b: Vec2,
             Projection::Bow => 0.0,
             Projection::Bay | Projection::Flat => w.side_angle,
         },
-        // `panels` is the default, `DEFAULT_BOW_PANELS`.
-        ..ProjectionSpec::default()
+        panels,
     };
     let panels = projection_panels(&spec, a, b)?;
     // The unit's interior — the average of its points — is the side the glass faces.
@@ -422,7 +427,6 @@ pub fn poché_gaps(model: &ArchModel, host: ArchId) -> Vec<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projection::DEFAULT_BOW_PANELS;
     use crate::{ArchModel, Wall};
     use cadcraft_geom::Vec2;
 
@@ -435,6 +439,24 @@ mod tests {
         o.style = style.to_string();
         let idx = model.openings.len();
         model.push_opening(o);
+        idx
+    }
+
+    /// A bow window with an explicit type, so the plan can be judged on its sash count and depth.
+    fn bow_window_on(model: &mut ArchModel, host: ArchId, offset: f64, width: f64, sashes: u8) -> usize {
+        let idx = opening_on(model, host, offset, width, OpeningKind::Window, "bow");
+        let table = match cadcraft_doc::arch::opening_type::type_for_style(OpeningKind::Window, "bow", width) {
+            Some(OpeningType::Window(w)) => w,
+            _ => WindowType::default(),
+        };
+        model.openings[idx].window_type = Some(WindowType {
+            operation: WindowOperation::Fixed,
+            projection: table.projection,
+            projection_depth: 0.6,
+            side_angle: 0.0,
+            sashes,
+            ..WindowType::default()
+        });
         idx
     }
 
@@ -956,9 +978,35 @@ mod tests {
         let idx = opening_on(&mut m, h, 3.0, 1.2, OpeningKind::Window, "bow");
         let s = opening_symbol(&m, &m.openings[idx]).unwrap();
         let sashes = m.openings[idx].window_type().map(|w| w.sashes as usize).unwrap_or(1);
+        let panels = sashes.max(2);
         let unit = 4 + sashes;
-        assert_eq!(s.polylines.len(), unit + 2 * DEFAULT_BOW_PANELS + 1, "{:?}", s.polylines);
+        assert_eq!(s.polylines.len(), unit + 2 * panels + 1, "{:?}", s.polylines);
         assert!(s.polylines.iter().all(|p| p.len() == 2), "{:?}", s.polylines);
+    }
+
+    /// A bow's plan outline reaches its projection depth past the exterior face.
+    #[test]
+    fn a_bow_plan_outline_reaches_its_depth() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = bow_window_on(&mut m, h, 3.0, 1.2, 5);
+        let s = opening_symbol(&m, &m.openings[idx]).expect("bow symbol");
+        let face = m.wall(h).expect("wall").thickness / 2.0;
+        let reach = s.polylines.iter().flat_map(|p| p.iter()).map(|p| -p.y).fold(f64::NEG_INFINITY, f64::max);
+        assert!((reach - (face + 0.6)).abs() < 0.03, "the bow's plan reaches {reach}, not its 0.6 m depth past the exterior face");
+    }
+
+    /// A bow draws one outer panel line and one glass line per sash, plus the seat line.
+    #[test]
+    fn a_bow_plan_outline_has_one_panel_per_sash() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = bow_window_on(&mut m, h, 3.0, 1.2, 5);
+        let s = opening_symbol(&m, &m.openings[idx]).expect("bow symbol");
+        let sashes = m.openings[idx].window_type().map(|w| w.sashes as usize).expect("bow sashes");
+        let unit = 4 + sashes;
+        assert_eq!(s.polylines.len(), unit + 2 * sashes + 1, "{:?}", s.polylines);
+        assert_eq!(s.polylines.iter().skip(unit).take(2 * sashes).step_by(2).count(), sashes, "one outer panel per sash");
     }
 
     /// A flat window's symbol stays inside the wall's poché: nothing projects.
