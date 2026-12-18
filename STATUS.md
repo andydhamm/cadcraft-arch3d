@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-18 20:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-18 20:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 50 of 52 segments merged · 12 of 15 acceptance checks**
 
@@ -41,7 +41,7 @@ Updated 2026-12-18 20:30 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 12 / 15 | 38.5 h so far · expected done Dec 18 21:58–Dec 19 06:48 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 12 / 15 | 38.8 h so far · expected done Dec 18 22:13–Dec 19 07:03 UTC |
 
 ## Phase 31 segments
 
