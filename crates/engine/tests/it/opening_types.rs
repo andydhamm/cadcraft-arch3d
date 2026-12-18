@@ -287,3 +287,59 @@ fn garagedoor_refuses_a_non_overhead_operation() {
     assert_eq!(s.doc().expect("doc").arch_revision, before, "a refusal changes nothing");
     assert!(s.doc().expect("doc").arch.openings.is_empty(), "a refusal adds no garage door");
 }
+
+#[test]
+fn empty_label_is_stored_and_changes_no_geometry() {
+    let mut s = walls();
+    s.execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 0.9, "height": 2.1, "label": ""})).expect("empty label");
+    let d = s.doc().expect("doc");
+    assert_eq!(d.arch.openings[0].label.as_deref(), Some(""), "the empty string is a valid label");
+    assert_eq!((d.arch.openings[0].width, d.arch.openings[0].height), (0.9, 2.1), "the label changes no geometry");
+}
+
+#[test]
+fn empty_mark_is_refused_at_the_letter_and_changes_nothing() {
+    let mut s = walls();
+    let before = s.doc().expect("doc").arch_revision;
+    let e = s.execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 0.9, "mark": ""})).unwrap_err();
+    let msg = format!("{e}");
+    assert!(msg.contains("mark"), "the refusal names the param: {msg}");
+    assert!(msg.contains("digit 0"), "an empty mark is refused at digit 0: {msg}");
+    assert_eq!(s.doc().expect("doc").arch_revision, before, "a refusal changes nothing");
+    assert!(s.doc().expect("doc").arch.openings.is_empty(), "a refusal adds no opening");
+}
+
+#[test]
+fn garagedoor_takes_overhead_operation_and_its_mark_round_trips() {
+    let mut s = walls();
+    let first = s
+        .execute("garagedoor", &json!({"wall": "w0", "offset": 2.0, "width": 2.4, "height": 2.1, "operation": "overhead", "leaves": 2}))
+        .expect("a garage door placed by fields");
+    assert_eq!(row(&first)["operation"], json!("overhead"), "the operation is reported: {first}");
+    assert_eq!(row(&first)["leaves"], json!(2), "the leaf count is reported: {first}");
+    let mark = mark_of(&first);
+    assert!(mark.starts_with('D'), "a garage door mark starts with D: {mark}");
+
+    let second = s
+        .execute("garagedoor", &json!({"wall": "w0", "offset": 6.0, "width": 2.4, "height": 2.1, "mark": mark}))
+        .expect("a garage door placed by mark");
+    assert_eq!(row(&second)["operation"], row(&first)["operation"], "the mark carries the operation");
+    assert_eq!(row(&second)["leaves"], row(&first)["leaves"], "the mark carries the leaf count");
+}
+
+#[test]
+fn window_projection_params_refuse_out_of_range_without_changing_the_drawing() {
+    let mut s = walls();
+    let before = s.doc().expect("doc").arch_revision;
+    for (key, value) in [("projectionDepth", json!(0.2)), ("sideAngle", json!(61.0))] {
+        let mut p = json!({"wall": "w1", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9});
+        if let Some(m) = p.as_object_mut() {
+            m.insert(key.to_string(), value);
+        }
+        let e = s.execute("window", &p).unwrap_err();
+        let msg = format!("{e}");
+        assert!(msg.contains(key), "`{key}` refusal names the param: {msg}");
+        assert_eq!(s.doc().expect("doc").arch_revision, before, "`{key}` changes nothing");
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "`{key}` adds an opening");
+    }
+}

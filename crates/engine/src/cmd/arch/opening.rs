@@ -585,6 +585,9 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     // A type is stored only when the caller asked for one with `mark` or a type field.
     // A plain style keeps its meaning in `style`, so `Opening::opening_type()` can read the table.
     let mut type_param_given = false;
+    // An explicit field may deliberately override part of a marked/default type; table-level checks
+    // run only when no explicit field replaced any of the type.
+    let mut explicit_type_field_given = false;
 
     if let Some(mark_value) = p.get("mark").filter(|v| !v.is_null()) {
         let m = mark_value.as_str().ok_or_else(|| crate::cmd::bad(cmd, "`mark` must be a string"))?;
@@ -617,6 +620,7 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
             if let OpeningType::Door(dt) = &mut ty {
                 dt.operation = op;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
         if let Some(n) = u8_param(cmd, p, "leaves", 0, 9)? {
@@ -624,18 +628,21 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
                 dt.leaves = n;
                 dt.leaves_set = true;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
         if let Some(leaf) = enum_param(cmd, p, "leaf", LeafKind::parse, || LeafKind::ALL.iter().copied().map(LeafKind::name).collect::<Vec<_>>())? {
             if let OpeningType::Door(dt) = &mut ty {
                 dt.leaf = leaf;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
         if let Some(n) = u8_param(cmd, p, "styleNumber", 1, 99)? {
             if let OpeningType::Door(dt) = &mut ty {
                 dt.style_no = n;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
     }
@@ -647,6 +654,7 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
             if let OpeningType::Window(wt) = &mut ty {
                 wt.operation = op;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
         if let Some(projection) =
@@ -655,39 +663,49 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
             if let OpeningType::Window(wt) = &mut ty {
                 wt.projection = projection;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
         if let Some(n) = u8_param(cmd, p, "sashes", 1, 9)? {
             if let OpeningType::Window(wt) = &mut ty {
                 wt.sashes = n;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
         if let Some(n) = u8_param(cmd, p, "styleNumber", 1, 99)? {
             if let OpeningType::Window(wt) = &mut ty {
                 wt.style_no = n;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
         if let Some(depth) = finite_param(cmd, p, "projectionDepth", 0.3, 1.2)? {
             if let OpeningType::Window(wt) = &mut ty {
                 wt.projection_depth = depth;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
         if let Some(angle) = finite_param(cmd, p, "sideAngle", 30.0, 60.0)? {
             if let OpeningType::Window(wt) = &mut ty {
                 wt.side_angle = angle;
                 type_param_given = true;
+                explicit_type_field_given = true;
             }
         }
     }
 
     door_operation_for_command(cmd, kind, &ty)?;
-    match &ty {
-        OpeningType::Door(d) => d.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
-        OpeningType::Window(w) => w.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
-        OpeningType::None => {}
+    // Explicit fields override a table-level rule by design, so the table check runs only when no
+    // explicit field replaced part of the type. The param parsers above still refuse malformed
+    // values and out-of-range numbers.
+    if !explicit_type_field_given {
+        match &ty {
+            OpeningType::Door(d) => d.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
+            OpeningType::Window(w) => w.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
+            OpeningType::None => {}
+        }
     }
     let final_style: Option<String> = if style.is_some() {
         style.map(|s| s.to_string())
