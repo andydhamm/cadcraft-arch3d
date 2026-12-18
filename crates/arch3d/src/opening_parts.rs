@@ -117,7 +117,7 @@ pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
     } else if matches!(o.kind, OpeningKind::Window) {
         let (_, panes) = crate::sash::build(o, &glass_rect, "window", glass_off);
         panes
-    } else {
+    } else if matches!(o.kind, OpeningKind::Door) {
         // Glazed door: one pane at the glass plane. A half-glazed leaf is glazed only above its
         // middle, so its pane is the upper half of the glass rectangle and its centre sits in the
         // leaf's upper half; a fully glazed leaf keeps the whole of it.
@@ -130,6 +130,10 @@ pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
             off: glass_off,
             ..Default::default()
         }]
+    } else {
+        // A kind that carries no leaf and no glass (a niche, a cased opening) never reports a pane,
+        // however its type fields are filled in.
+        Vec::new()
     };
 
     let mut out = Vec::new();
@@ -965,5 +969,123 @@ mod tests {
             assert!((side.centre[1] + (0.15 + depth / 2.0)).abs() < 1e-6, "side panel {k} is half the depth out: {}", side.centre[1]);
             assert!((side.width - depth).abs() < 1e-6, "side panel {k} is as long as the depth: {}", side.width);
         }
+    }
+
+    /// A half-glazed leaf's pane is the upper half of the glass rectangle: it lies inside the glass
+    /// solids the builder makes, its own area probes that glass, and its centre probes `glass` in
+    /// the built scene.
+    #[test]
+    fn a_half_glazed_pane_sits_inside_the_glass_the_builder_builds() {
+        let m = model();
+        let mut o = opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0);
+        with_leaf(&mut o, LeafKind::HalfGlazed);
+        let found = panes(&m, &o);
+        assert_eq!(found.len(), 1, "a half-glazed leaf carries one pane");
+        let wm: std::collections::BTreeMap<cadcraft_doc::ArchId, &cadcraft_doc::Wall> = m.walls.iter().map(|w| (w.id, w)).collect();
+        let meshes = crate::openings::opening_meshes(&wm, &o, None);
+        let glass: Vec<crate::mesh::Mesh> = meshes.iter().filter(|x| x.material == "door-glass").cloned().collect();
+        assert!(!glass.is_empty(), "a half-glazed leaf builds glass");
+        assert!(pane_probes_glass(&found[0], &glass), "the pane's own area probes the glass");
+        let mut glass_bounds = crate::mesh::Bounds3::empty();
+        for g in &glass {
+            glass_bounds.extend(&g.bounds());
+        }
+        let p = found[0];
+        let z0 = p.centre[2] - p.height / 2.0;
+        let z1 = p.centre[2] + p.height / 2.0;
+        assert!(z0 >= glass_bounds.min[2] - 1e-6, "the pane starts below the glass it reports: {z0} vs {}", glass_bounds.min[2]);
+        assert!(z1 <= glass_bounds.max[2] + 1e-6, "the pane ends above the glass it reports: {z1} vs {}", glass_bounds.max[2]);
+        let u0 = p.centre[0] - p.width / 2.0;
+        let u1 = p.centre[0] + p.width / 2.0;
+        assert!(u0 >= glass_bounds.min[0] - 1e-6 && u1 <= glass_bounds.max[0] + 1e-6, "the pane is wider than the glass it reports");
+        let scene = scene_with(&m, o);
+        let hit = probe(&scene, cadcraft_geom::Vec3::new(p.centre[0], p.centre[1], p.centre[2]));
+        assert_eq!(hit.map(|h| h.part).as_deref(), Some("glass"), "the pane's centre probes the glass");
+    }
+
+    /// The spec's other half: nothing in the leaf's lower half answers `glass`. Both the glass plane
+    /// and the leaf's own plane are probed there.
+    #[test]
+    fn the_lower_half_of_a_half_glazed_leaf_answers_no_glass() {
+        let m = model();
+        let mut o = opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0);
+        with_leaf(&mut o, LeafKind::HalfGlazed);
+        let Some(leaf) = leaf_boxes(&m, &o).first().copied() else {
+            panic!("the half-glazed leaf has a leaf box");
+        };
+        let scene = scene_with(&m, o);
+        let middle = leaf.centre[2];
+        assert!(middle > 0.0, "the leaf's middle sits above the floor: {middle}");
+        for z in [middle / 2.0, middle * 0.75, middle - 1e-4] {
+            let hit = probe(&scene, cadcraft_geom::Vec3::new(leaf.centre[0], leaf.centre[1], z));
+            assert_ne!(hit.map(|h| h.part).as_deref(), Some("glass"), "the leaf's lower half probes glass at z {z}");
+        }
+    }
+
+    /// A half-glazed leaf's pane is exactly the upper half of the pane a fully glazed leaf reports
+    /// on the same fixture: the same width, the same top, half the height.
+    #[test]
+    fn a_half_glazed_pane_is_the_upper_half_of_a_glazed_leaves_pane() {
+        let m = model();
+        let mut glazed = opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0);
+        with_leaf(&mut glazed, LeafKind::Glazed);
+        let mut half = opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0);
+        with_leaf(&mut half, LeafKind::HalfGlazed);
+        let (g, h) = (panes(&m, &glazed), panes(&m, &half));
+        assert_eq!(g.len(), 1, "a glazed leaf carries one pane");
+        assert_eq!(h.len(), 1, "a half-glazed leaf carries one pane");
+        assert!((h[0].width - g[0].width).abs() < 1e-9, "the pane widths agree: {} vs {}", h[0].width, g[0].width);
+        assert!((h[0].height - g[0].height / 2.0).abs() < 1e-9, "the half-glazed pane is half the height: {} vs {}", h[0].height, g[0].height / 2.0);
+        let g_top = g[0].centre[2] + g[0].height / 2.0;
+        let h_top = h[0].centre[2] + h[0].height / 2.0;
+        assert!((h_top - g_top).abs() < 1e-9, "both panes end at the glass's top: {h_top} vs {g_top}");
+        assert!(h[0].centre[2] > h_top - h[0].height, "the half-glazed pane sits in the upper half");
+    }
+
+    /// A kind that carries no leaf and no glass never reports a pane, however its type fields are
+    /// filled in: a glazed door type on a niche is not glass.
+    #[test]
+    fn a_glazed_door_type_on_a_kind_without_a_leaf_reports_no_pane() {
+        let m = model();
+        let mut niche = opening(OpeningKind::Niche, "niche", 0.6, 0.9, 1.0);
+        niche.door_type = Some(DoorType { operation: DoorOperation::Swing, leaves: 1, leaf: LeafKind::HalfGlazed, ..DoorType::default() });
+        assert!(panes(&m, &niche).is_empty(), "a niche has no glass to report");
+        niche.door_type = Some(DoorType { operation: DoorOperation::Swing, leaves: 1, leaf: LeafKind::Glazed, ..DoorType::default() });
+        assert!(panes(&m, &niche).is_empty(), "a niche has no glass to report");
+        let mut cased = opening(OpeningKind::CasedOpening, "cased", 0.9, 2.1, 0.0);
+        cased.door_type = Some(DoorType { operation: DoorOperation::Swing, leaves: 1, leaf: LeafKind::HalfGlazed, ..DoorType::default() });
+        assert!(panes(&m, &cased).is_empty(), "a cased opening has no leaf to glaze");
+        // A door of the same fixture still reports its pane.
+        let mut door = opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0);
+        with_leaf(&mut door, LeafKind::HalfGlazed);
+        assert_eq!(panes(&m, &door).len(), 1, "a half-glazed door still reports its pane");
+    }
+
+    /// A half-glazed door reports nothing without a usable host or with hostile numbers, and always
+    /// reports the same list when called twice on the same model: the leaf kind must never be a way
+    /// past `panes`'s refusals.
+    #[test]
+    fn a_half_glazed_leaf_reports_nothing_without_a_usable_host() {
+        let m = model();
+        let half = |o: Opening| {
+            let mut o = o;
+            with_leaf(&mut o, LeafKind::HalfGlazed);
+            o
+        };
+        let sane = half(opening(OpeningKind::Door, "hinged", 0.9, 2.1, 0.0));
+        assert!(panes(&m, &half(Opening { host: ArchId(99), ..sane.clone() })).is_empty(), "a pane on a missing wall");
+        let collapsed = ArchModel::default();
+        assert!(panes(&collapsed, &sane).is_empty(), "a point-length wall has no direction");
+        for hostile in [f64::NAN, f64::INFINITY, 0.0] {
+            assert!(panes(&m, &half(Opening { width: hostile, ..sane.clone() })).is_empty(), "the width {hostile} has no pane");
+            assert!(panes(&m, &half(Opening { height: hostile, ..sane.clone() })).is_empty(), "the height {hostile} has no pane");
+        }
+        assert!(panes(&m, &half(Opening { sill: f64::NAN, ..sane.clone() })).is_empty(), "a non-finite sill has no pane");
+        // The answer is a pure function of the model and the opening.
+        let first = panes(&m, &sane);
+        let again = panes(&m, &sane);
+        assert_eq!(first, again, "`panes` is deterministic");
+        assert_eq!(first, panes(&m.clone(), &sane), "`panes` reads no session state");
+        assert!(!first.is_empty(), "a sane half-glazed door reports its pane");
     }
 }
