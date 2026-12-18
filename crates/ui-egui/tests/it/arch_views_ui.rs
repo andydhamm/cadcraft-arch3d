@@ -11,8 +11,9 @@ fn app() -> CadApp {
 }
 
 fn harness(app: CadApp) -> Harness<'static, CadApp> {
-    let mut h =
-        Harness::builder().with_size(vec2(1200.0, 900.0)).build_ui_state(|ui, app: &mut CadApp| cadcraft_ui_egui::right_palettes(app, ui), app);
+    let mut h = Harness::builder()
+        .with_size(vec2(1200.0, 900.0))
+        .build_ui_state(|ui, app: &mut CadApp| cadcraft_ui_egui::palettes::right_palettes(app, ui), app);
     h.run_steps(3);
     h
 }
