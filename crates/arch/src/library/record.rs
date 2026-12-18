@@ -425,4 +425,70 @@ mod tests {
         let out = serde_json::to_value(&rec).unwrap();
         assert!(out.get("profile").is_none(), "profile should be skipped when None");
     }
+
+    /// Every phase 30 symbol type has a folder and a layer of its own, whatever the category, and
+    /// an unknown one falls back rather than being refused.
+    #[test]
+    fn phase_30_symbol_types_have_folders_and_layers() {
+        for (symbol_type, folder) in [
+            ("device", "Outlets and switches"),
+            ("mechanical", "Mechanical"),
+            ("knob", "Knobs"),
+            ("hinge", "Hinges"),
+            ("latch", "Latches"),
+            ("door-hardware", "Door hardware"),
+        ] {
+            assert_eq!(folder_for("Lighting and electrical", symbol_type), folder, "{symbol_type}");
+            assert_eq!(folder_for("Furniture", symbol_type), folder, "{symbol_type} in any category");
+        }
+        assert_eq!(layer_for("Lighting and electrical", "device"), "E-POWR");
+        assert_eq!(layer_for("Furniture", "mechanical"), "M-EQPM");
+        assert_eq!(layer_for("Appliances and plumbing fixtures", "device"), "E-POWR");
+        assert_eq!(layer_for("Appliances and plumbing fixtures", "mechanical"), "M-EQPM");
+        assert_eq!(folder_for("Cabinet parts", "spaceship"), "Other");
+        assert_eq!(layer_for("Cabinet parts", "spaceship"), "I-FURN");
+    }
+
+    /// A record carrying all four phase 30 blocks and its `of` survives a JSON round trip, spelled
+    /// in camelCase, with every block still inside the ranges the spec states.
+    #[test]
+    fn item_record_settings_and_of_round_trip() {
+        let rec = ItemRecord {
+            id: "user:my-outlet".into(),
+            name: "My outlet".into(),
+            category: Category::LightingAndElectrical.name().into(),
+            kind: ItemKind::Device,
+            symbol_type: "device".into(),
+            device: Some(super::settings::DeviceSettings { style: "decorator".into(), gangs: 3, ports: vec!["data".into(), "usb".into()] }),
+            hardware: Some(super::settings::HardwareSettings { finish: "brass".into(), size: Some([0.1, 0.02, 0.02]) }),
+            light: Some(super::settings::LightSettings {
+                kind: "spot".into(),
+                lumens: 900.0,
+                kelvin: 3000.0,
+                cone: Some(45.0),
+                falloff: None,
+                ies: Some("spot.ies".into()),
+            }),
+            of: Some("device:duplex".into()),
+            licence: "MIT".into(),
+            redistributable: redistributable("MIT"),
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&rec).unwrap();
+        assert_eq!(json["kind"], serde_json::json!("device"));
+        assert_eq!(json["device"]["style"], serde_json::json!("decorator"));
+        assert_eq!(json["device"]["gangs"], serde_json::json!(3));
+        assert_eq!(json["device"]["ports"], serde_json::json!(["data", "usb"]));
+        assert_eq!(json["hardware"]["finish"], serde_json::json!("brass"));
+        assert_eq!(json["hardware"]["size"], serde_json::json!([0.1, 0.02, 0.02]));
+        assert_eq!(json["light"]["cone"], serde_json::json!(45.0));
+        assert!(json["light"].get("falloff").is_none(), "an absent falloff is skipped");
+        assert_eq!(json["of"], serde_json::json!("device:duplex"));
+        assert_eq!(json["redistributable"], serde_json::json!(true));
+        let back: ItemRecord = serde_json::from_value(json).unwrap();
+        assert_eq!(back, rec);
+        assert!(rec.device.as_ref().is_some_and(|d| d.validate().is_ok()));
+        assert!(rec.hardware.as_ref().is_some_and(|h| h.validate().is_ok()));
+        assert!(rec.light.as_ref().is_some_and(|l| l.validate().is_ok()));
+    }
 }

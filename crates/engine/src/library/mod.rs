@@ -1136,4 +1136,20 @@ mod tests {
             .is_err()
         );
     }
+
+    /// A user item added in memory takes its `redistributable` from its licence, and removing one
+    /// leaves the sorted index intact.
+    #[test]
+    fn user_items_are_marked_redistributable_from_their_licence() {
+        let mut lib = Library::with_user_dir(None);
+        lib.add_user_item(ItemRecord { id: "user:mit".into(), name: "MIT part".into(), licence: "MIT".into(), ..Default::default() });
+        lib.add_user_item(ItemRecord { id: "user:nc".into(), name: "NC part".into(), licence: "CC-BY-NC-4.0".into(), ..Default::default() });
+        assert!(lib.item("user:mit").expect("the MIT item").redistributable);
+        assert!(!lib.item("user:nc").expect("the NC item").redistributable);
+        assert_eq!(lib.items().iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["user:mit", "user:nc"]);
+        assert!(lib.remove_user_item("user:mit"));
+        assert!(!lib.remove_user_item("user:nothing"), "removing what is not there");
+        assert!(lib.item("user:mit").is_none());
+        assert!(lib.item("user:nc").is_some());
+    }
 }

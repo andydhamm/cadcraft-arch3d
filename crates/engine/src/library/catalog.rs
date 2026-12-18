@@ -2046,4 +2046,30 @@ mod tests {
             assert!(item_type(&DOOR_ITEM_TYPES, style).is_some(), "no item type for door style {style}");
         }
     }
+
+    /// A catalog entry keeps the phase 30 settings blocks it carries, and every record builder marks
+    /// `redistributable` from its licence: an entry with none is refused, so it never loads.
+    #[test]
+    fn entry_record_sets_redistributable_and_keeps_settings() {
+        let base = json!({"id": "d:outlet", "name": "Outlet", "category": "Lighting and electrical", "source": "me",
+            "file": "outlet.glb", "symbolType": "device", "placement": "wall", "licence": "CC0-1.0",
+            "device": {"style": "decorator", "gangs": 3, "ports": ["data", "usb"]},
+            "hardware": {"finish": "brass", "size": [0.1, 0.02, 0.02]}});
+        let r = entry_record(&base, "installed:x").expect("a device entry");
+        assert!(r.redistributable, "CC0-1.0 ships with the app");
+        assert_eq!((r.catalog.as_str(), r.read_only, r.kind), ("installed:x", true, ItemKind::Symbol));
+        assert_eq!(r.folder, "Outlets and switches");
+        let device = r.device.as_ref().expect("the device settings");
+        assert_eq!((device.style.as_str(), device.gangs), ("decorator", 3));
+        assert!(device.validate().is_ok());
+        assert!(r.hardware.as_ref().is_some_and(|h| h.validate().is_ok()));
+
+        // A licence that does not ship with the app is carried, but marked as such.
+        let mut gpl = base.clone();
+        gpl["licence"] = json!("GPL-3.0");
+        assert!(!entry_record(&gpl, "installed:x").expect("an entry").redistributable);
+        // No licence anywhere is refused, so the item never loads.
+        let none = json!({"id": "d:outlet", "name": "Outlet", "category": "Lighting and electrical", "source": "me", "file": "outlet.glb"});
+        assert!(entry_record(&none, "installed:x").is_err());
+    }
 }

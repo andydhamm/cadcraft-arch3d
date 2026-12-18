@@ -174,4 +174,46 @@ mod tests {
         let spot = LightSettings { kind: "spot".into(), cone: Some(45.0), falloff: Some(180.0), ..Default::default() };
         assert!(spot.validate().is_ok());
     }
+
+    /// The edge cases the range and name checks must hold: bounds inclusive, empty and wrongly
+    /// cased names refused, non-finite numbers refused, and the angles checked only when a light
+    /// record carries them.
+    #[test]
+    fn settings_hold_their_bounds_on_edge_cases() {
+        let mut d = DeviceSettings { style: "decorator".into(), gangs: 4, ports: Vec::new() };
+        assert!(d.validate().is_ok(), "no ports at all is fine: {d:?}");
+        d.ports = vec!["data".into(), "phone".into(), "coax".into(), "hdmi".into(), "usb".into(), "data".into()];
+        assert!(d.validate().is_ok(), "six ports: {d:?}");
+        d.ports.push("usb".into());
+        assert!(d.validate().is_err(), "a seventh port is taken");
+        d.ports = vec![String::new()];
+        assert!(d.validate().is_err(), "an empty port name is taken");
+        d.ports = vec!["DATA".into()];
+        assert!(d.validate().is_err(), "a port name matches exactly");
+        d.style = String::new();
+        assert!(d.validate().is_err(), "an empty style is taken");
+
+        // A hardware size: both bounds inclusive, below, above, negative and non-finite refused.
+        assert!(HardwareSettings { finish: "bronze".into(), size: Some([0.001, 5.0, 0.001]) }.validate().is_ok());
+        assert!(HardwareSettings { finish: "brass".into(), size: Some([0.000_999_9, 0.1, 0.1]) }.validate().is_err());
+        assert!(HardwareSettings { finish: "brass".into(), size: Some([0.1, 5.000_1, 0.1]) }.validate().is_err());
+        assert!(HardwareSettings { finish: "brass".into(), size: Some([-0.1, 0.1, 0.1]) }.validate().is_err());
+        assert!(HardwareSettings { finish: "brass".into(), size: Some([0.1, f64::INFINITY, 0.1]) }.validate().is_err());
+        assert!(HardwareSettings { finish: "brass".into(), size: Some([0.1, f64::NEG_INFINITY, 0.1]) }.validate().is_err());
+        assert!(HardwareSettings { finish: "black".into(), size: None }.validate().is_ok());
+        assert!(HardwareSettings { finish: " chrome".into(), size: None }.validate().is_err(), "a finish matches exactly");
+
+        // A light: zero, negative and non-finite flux or temperature refused, the bounds inclusive,
+        // and the photometric file name is not a number.
+        let ok = |s: LightSettings| s.validate().is_ok();
+        assert!(!ok(LightSettings { lumens: 0.0, ..Default::default() }));
+        assert!(!ok(LightSettings { lumens: -1.0, ..Default::default() }));
+        assert!(!ok(LightSettings { lumens: 1.0, kelvin: 999.999, ..Default::default() }));
+        assert!(!ok(LightSettings { lumens: 1.0, kelvin: f64::NAN, ..Default::default() }));
+        assert!(ok(LightSettings { lumens: 1.0, kelvin: 1_000.0, ..Default::default() }));
+        assert!(ok(LightSettings { lumens: 200_000.0, kelvin: 20_000.0, ..Default::default() }));
+        assert!(!ok(LightSettings { kind: "spot".into(), cone: Some(f64::NAN), ..Default::default() }));
+        assert!(!ok(LightSettings { kind: "spot".into(), falloff: Some(0.999), ..Default::default() }));
+        assert!(ok(LightSettings { kind: "spot".into(), cone: Some(1.0), falloff: Some(180.0), ies: Some(String::new()), ..Default::default() }));
+    }
 }
