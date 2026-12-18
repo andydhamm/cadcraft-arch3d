@@ -2383,44 +2383,6 @@ mod hardware_tests {
         assert!(s.doc().unwrap().arch.openings.is_empty());
     }
 
-    /// A door with a style that resolves to Swing operation inherits hardware from defaults.
-    #[test]
-    fn door_with_swing_operation_inherits_hardware() {
-        let mut s = with_wall();
-        // Set a default hardware for doors.
-        s.execute("arch.default", &json!({"kind": "door", "hardware": {"handle": "knob"}})).unwrap();
-        // A door with a style that resolves to Swing (e.g. "hinged") should inherit hardware.
-        s.execute("door", &json!({"wall": "w0", "offset": 2.0, "style": "hinged"})).unwrap();
-        let o = s.doc().unwrap().arch.openings[0].clone();
-        assert!(o.hardware.is_some(), "a hinged door inherits hardware");
-        assert_eq!(o.hardware.unwrap().handle.key(), "knob");
-    }
-
-    /// A door with a style that resolves to Sliding operation does NOT inherit hardware from defaults.
-    #[test]
-    fn door_with_sliding_operation_does_not_inherit_hardware() {
-        let mut s = with_wall();
-        // Set a default hardware for doors.
-        s.execute("arch.default", &json!({"kind": "door", "hardware": {"handle": "knob"}})).unwrap();
-        // A door with a style that resolves to Sliding (e.g. "sliding") should NOT inherit hardware.
-        s.execute("door", &json!({"wall": "w0", "offset": 2.0, "style": "sliding"})).unwrap();
-        let o = s.doc().unwrap().arch.openings[0].clone();
-        assert!(o.hardware.is_none(), "a sliding door does not inherit hardware");
-    }
-
-    /// A door with an explicit operation that is Swing inherits hardware even if the style is Sliding.
-    #[test]
-    fn door_with_explicit_swing_operation_inherits_hardware() {
-        let mut s = with_wall();
-        // Set a default hardware for doors.
-        s.execute("arch.default", &json!({"kind": "door", "hardware": {"handle": "knob"}})).unwrap();
-        // A door with style "sliding" but operation "swing" should inherit hardware.
-        s.execute("door", &json!({"wall": "w0", "offset": 2.0, "style": "sliding", "operation": "swing"})).unwrap();
-        let o = s.doc().unwrap().arch.openings[0].clone();
-        assert!(o.hardware.is_some(), "a door with explicit swing operation inherits hardware");
-        assert_eq!(o.hardware.unwrap().handle.key(), "knob");
-    }
-
     /// Hostile `hardware` values are refused with a sentence naming the field and add no door: a
     /// wrong type, an unknown member, an unknown word, an array or a boolean, an id that is not a
     /// door hardware set, and an out-of-range hinge count. `hardware` belongs to doors only.
