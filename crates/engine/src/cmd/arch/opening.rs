@@ -838,11 +838,14 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     d.touch_arch();
 
     let (operation, leaves, sashes, computed_mark) = match placed_ty {
-        OpeningType::Door(dt) => (json!(dt.operation.name()), json!(dt.leaves), Value::Null, json!(door_mark(&dt, wall_exterior))),
-        OpeningType::Window(wt) => (json!(wt.operation.name()), Value::Null, json!(wt.sashes), json!(window_mark(&wt))),
-        OpeningType::None => (Value::Null, Value::Null, Value::Null, Value::Null),
+        OpeningType::Door(dt) => (json!(dt.operation.name()), json!(dt.leaves), Value::Null, Some(door_mark(&dt, wall_exterior))),
+        OpeningType::Window(wt) => (json!(wt.operation.name()), Value::Null, json!(wt.sashes), Some(window_mark(&wt))),
+        OpeningType::None => (Value::Null, Value::Null, Value::Null, None),
     };
-    let mark = reply_mark_override.unwrap_or(computed_mark);
+    let mark = match reply_mark_override.or(computed_mark) {
+        Some(m) => Value::String(m),
+        None => Value::Null,
+    };
     let mut row = json!({
         "id": opening_label(id),
         "handle": handle_json(opening_handle(id)),
