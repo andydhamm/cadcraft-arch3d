@@ -160,13 +160,16 @@ fn projection_spec(o: &Opening) -> Option<ProjectionSpec> {
     Some(ProjectionSpec { depth, side_angle, panels, ..Default::default() })
 }
 
-/// The opening's two ends on the host wall's centre line, in the wall's own start → end order: the
-/// same pair [`crate::projecting`] builds the projection from.
+/// The opening's two ends on the host wall's **exterior** face — the right side of start → end,
+/// where a projecting window stands — in the order whose left normal points out of the wall: the
+/// same pair [`crate::projecting`] builds the projection from, so a reported pane is a pane the
+/// builder made.
 fn projection_ends(o: &Opening, wall: &Wall) -> (Vec2, Vec2) {
     let dir = (wall.end - wall.start).normalized();
+    let out = Vec2::new(dir.y, -dir.x) * (wall.thickness / 2.0).abs();
     let centre = wall.start + dir * o.offset;
     let half = (o.width / 2.0).max(0.0);
-    (centre - dir * half, centre + dir * half)
+    (centre + dir * half + out, centre - dir * half + out)
 }
 
 /// The panes of a projecting window: one per panel of the projection's plan chain, on the line the
@@ -663,19 +666,38 @@ mod tests {
         for p in &panes {
             assert!(p.centre.iter().all(|v| v.is_finite()), "pane centre: {:?}", p.centre);
             assert!(p.width > 0.0 && p.height > 0.0, "pane size: {:?}", (p.width, p.height));
-            assert!(p.centre[1] > 0.0, "a bay's panes stand out from the wall: {:?}", p.centre);
+            assert!(p.centre[1] < 0.0, "a bay's panes stand out from the exterior face: {:?}", p.centre);
         }
-        // The middle pane runs parallel to the wall, one depth out; each side panel runs at the side
-        // angle, so its middle is half the run along the wall and half the depth out.
-        let run = 0.6 / 60.0f64.to_radians().tan();
+        // The middle pane runs parallel to the wall on the centre line; each side panel runs at the
+        // side angle, so its middle is half the depth out from the exterior face.
         assert!((panes[1].centre[0] - 5.0).abs() < 1e-9, "the centre panel is on the centre line");
-        assert!((panes[1].centre[1] - 0.6).abs() < 1e-9, "the centre panel is one depth out");
-        assert!((panes[0].centre[0] - (4.4 + run / 2.0)).abs() < 1e-9, "the first side panel's run");
-        assert!((panes[2].centre[1] - 0.6).abs() < 1e-9 || (panes[2].centre[1] - 0.3).abs() < 1e-9, "the last side panel's depth");
+        assert!((panes[1].centre[1] + (0.15 + 0.6)).abs() < 1e-6, "the centre panel is one depth out: {}", panes[1].centre[1]);
+        for k in [0usize, 2] {
+            assert!((panes[k].centre[1] + (0.15 + 0.3)).abs() < 1e-6, "side panel {k} is half the depth out: {}", panes[k].centre[1]);
+        }
         // Every pane is the glass height the builder gives it: the unit's height less its frame member.
         let glass_height = 1.5 - 2.0 * PANEL_FRAME;
         for p in &panes {
             assert!((p.height - glass_height).abs() < 1e-9, "pane height: {}", p.height);
+        }
+    }
+
+    /// A bay's centre panel runs parallel to the wall one projection depth out from the wall's
+    /// **exterior** face — the right side of start → end, y = -thickness/2 for a wall along +x —
+    /// and its two side panels run out at the side angle, half the depth out.
+    #[test]
+    fn bay_centre_pane_is_depth_out_from_the_exterior_face() {
+        let m = model();
+        let (depth, face) = (0.6, 0.15);
+        let o = projecting_window("bay", depth, 60.0, 3);
+        let found = panes(&m, &o);
+        assert_eq!(found.len(), 3, "a bay carries one pane per panel");
+        let centre = found[1];
+        assert!(centre.normal[0].abs() < 1e-9, "the centre panel runs parallel to the wall: {:?}", centre.normal);
+        assert!((centre.normal[1] + 1.0).abs() < 1e-9, "the centre panel faces out of the wall: {:?}", centre.normal);
+        assert!((centre.centre[1] + (face + depth)).abs() < 1e-6, "the centre panel is one depth out from the exterior face: {}", centre.centre[1]);
+        for p in &found {
+            assert!(p.centre[1] < -face, "a pane sits inside the exterior face: {:?}", p.centre);
         }
     }
 
@@ -690,11 +712,11 @@ mod tests {
         for (k, p) in panes.iter().enumerate() {
             assert!(p.centre.iter().all(|v| v.is_finite()), "sash {k} centre: {:?}", p.centre);
             assert!(p.width > 0.0 && p.height > 0.0, "sash {k} size: {:?}", (p.width, p.height));
-            assert!(p.centre[1] > 0.0, "sash {k} stands out from the wall: {:?}", p.centre);
+            assert!(p.centre[1] < 0.0, "sash {k} stands out from the exterior face: {:?}", p.centre);
         }
         let mid = panes[2].centre[1];
-        assert!(mid > 0.4, "the middle sash stands out by the projection's depth: {mid}");
-        assert!(panes[0].centre[1] < mid && panes[4].centre[1] < mid, "the ends of the arc are in by the middle");
+        assert!(mid < -0.4, "the middle sash stands out past the exterior face: {mid}");
+        assert!(panes[0].centre[1] > mid && panes[4].centre[1] > mid, "the ends of the arc are in by the middle");
         // Every sash of an evenly split arc is the same length.
         for p in &panes {
             assert!((p.width - panes[0].width).abs() < 1e-9, "the arc's panels are equal: {}", p.width);
@@ -704,7 +726,7 @@ mod tests {
     /// A projecting pane's centre is a point on the glass the 3D builder builds for it, so a probe
     /// there reports `glass` for a bay, a box and a bow alike.
     #[test]
-    fn every_projecting_pane_centre_probes_glass() {
+    fn projecting_pane_centres_probe_glass() {
         fn probe_pane(p: &Pane, glass: &[crate::mesh::Mesh]) -> bool {
             let tangent = [p.normal[1], -p.normal[0], 0.0];
             let along = (p.width / 4.0).min(0.02);
@@ -837,11 +859,12 @@ mod tests {
         let found = panes(&m, &projecting_window("box", depth, 90.0, 3));
         assert_eq!(found.len(), 3, "a box carries one pane per panel");
         let centre = found[1];
-        assert!((centre.centre[1] - depth).abs() < 1e-6, "the centre panel is one depth out: {}", centre.centre[1]);
-        assert!((centre.normal[1] - 1.0).abs() < 1e-6, "the centre panel runs along the wall: {:?}", centre.normal);
+        assert!((centre.centre[1] + (0.15 + depth)).abs() < 1e-6, "the centre panel is one depth out from the exterior face: {}", centre.centre[1]);
+        assert!((centre.normal[1] + 1.0).abs() < 1e-6, "the centre panel runs along the wall: {:?}", centre.normal);
         for k in [0usize, 2] {
             let side = found[k];
-            assert!(side.centre[1] > 0.0 && side.centre[1] < depth, "side panel {k} is in by half the depth: {}", side.centre[1]);
+            assert!(side.centre[1] < 0.0 && side.centre[1] > -(0.15 + depth), "side panel {k} is in by half the depth: {}", side.centre[1]);
+            assert!((side.centre[1] + (0.15 + depth / 2.0)).abs() < 1e-6, "side panel {k} is half the depth out: {}", side.centre[1]);
             assert!((side.width - depth).abs() < 1e-6, "side panel {k} is as long as the depth: {}", side.width);
         }
     }

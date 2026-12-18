@@ -112,13 +112,15 @@ pub fn projecting_meshes(o: &Opening, wall: Option<&Wall>, spec: &ProjectionSpec
     out
 }
 
-/// The opening's ends on the host wall's exterior face: the unit's own ends, in the wall's own
-/// start → end order.
+/// The opening's two ends on the host wall's **exterior** face — the right side of start → end,
+/// where a projecting window stands — in the order whose left normal points out of the wall, so
+/// the pair's own outward normal is the wall's exterior normal.
 fn ends(o: &Opening, wall: &Wall) -> (Vec2, Vec2) {
     let dir = (wall.end - wall.start).normalized();
+    let out = Vec2::new(dir.y, -dir.x) * (wall.thickness / 2.0).abs();
     let centre = wall.start + dir * o.offset;
     let half = (o.width / 2.0).max(0.0);
-    (centre - dir * half, centre + dir * half)
+    (centre + dir * half + out, centre - dir * half + out)
 }
 
 /// A closed prism over the plan band of `thickness` either side of the line `s` → `e`, from `z0`
@@ -223,6 +225,27 @@ mod tests {
         let collapsed = Wall { end: wall().start, ..wall() };
         assert!(projecting_meshes(&bay_window(), Some(&collapsed), &spec(), 0.0, None).is_empty());
         assert!(projecting_meshes(&bay_window(), None, &spec(), 0.0, None).is_empty());
+    }
+
+    /// A bay stands out from the wall's exterior face — the right side of start → end — whatever
+    /// way the wall runs: every solid lies on that side of the wall's centre plane, so the unit
+    /// never reaches into the room.
+    #[test]
+    fn projection_stands_on_the_exterior_side_for_both_wall_directions() {
+        let forward = wall();
+        let backward = Wall { id: ArchId(1), start: Vec2::new(10.0, 0.0), end: Vec2::ZERO, thickness: 0.3, height: 2.5, ..Default::default() };
+        // Offset 5.0 on either wall is the same point at x = 5; the exterior normal is (0, -1)
+        // along +x and (0, 1) along -x.
+        for (w, sign) in [(&forward, -1.0), (&backward, 1.0)] {
+            let o = bay_window();
+            let meshes = projecting_meshes(&o, Some(w), &spec(), 0.0, None);
+            assert!(!meshes.is_empty(), "the bay builds on a wall running {:?}", w.end - w.start);
+            for m in meshes.iter().filter(|m| m.material == "window-frame" || m.material == "window-glass") {
+                for p in m.positions.iter() {
+                    assert!(sign * (p[1] as f64) > 1e-9, "{} sits inside the wall at {:?}", m.material, p);
+                }
+            }
+        }
     }
 
     #[test]

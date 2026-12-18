@@ -315,15 +315,16 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
                     }
                 }
             }
-            // A bay, box or bow stands out from the wall's exterior face (the wall's left
-            // normal, as `projection::outward_normal` reads it), so its plan is drawn on top
-            // of the flat unit lines above.
+            // A bay, box or bow stands out from the wall's exterior face, the RIGHT side of
+            // start → end — the opposite of the wall's left normal — so the two ends are read
+            // off that face in the reversed order, whose left normal points out of the wall,
+            // and the seat line stays on the room side.
             if let OpeningType::Window(w) = o.opening_type() {
                 if w.projection != Projection::Flat {
-                    let a = wp(finished_start, half)?;
-                    let b = wp(finished_end, half)?;
-                    let seat_a = wp(finished_start, -half)?;
-                    let seat_b = wp(finished_end, -half)?;
+                    let a = wp(finished_end, -half)?;
+                    let b = wp(finished_start, -half)?;
+                    let seat_a = wp(finished_end, half)?;
+                    let seat_b = wp(finished_start, half)?;
                     push_projection(&mut polys, &w, a, b, seat_a, seat_b)?;
                 }
             }
@@ -910,16 +911,39 @@ mod tests {
     }
 
     /// A bay's plan reaches its depth past the wall's exterior face: the wall runs along +x at
-    /// y = 0 with a 0.2 m thickness, so the exterior face is at y = 0.1 and a 0.6 m bay tops
-    /// out at y = 0.7.
+    /// y = 0 with a 0.2 m thickness, so the exterior face is at y = -0.1 (the right side of
+    /// start → end) and a 0.6 m bay tops out at y = -0.7.
     #[test]
     fn a_bay_symbol_reaches_its_depth() {
         let mut m = ArchModel::default();
         let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
         let idx = opening_on(&mut m, h, 4.0, 2.4, OpeningKind::Window, "bay");
         let s = opening_symbol(&m, &m.openings[idx]).unwrap();
-        let reach = s.polylines.iter().flat_map(|p| p.iter()).map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
-        assert!((reach - 0.7).abs() < 1e-6, "the bay's plan reaches y = {reach}, not its 0.6 m depth past the face");
+        let reach = s.polylines.iter().flat_map(|p| p.iter()).map(|p| p.y).fold(f64::INFINITY, f64::min);
+        assert!((reach + 0.7).abs() < 1e-6, "the bay's plan reaches y = {reach}, not its 0.6 m depth past the exterior face");
+    }
+
+    /// A projecting window's plan outline lies outside the wall's exterior face — the right side of
+    /// start → end, whichever way the wall runs — and its seat line stays on the room face.
+    #[test]
+    fn plan_outline_lies_outside_the_exterior_face() {
+        let (depth, face) = (0.6, 0.1);
+        for (start, end) in [(Vec2::ZERO, Vec2::new(10.0, 0.0)), (Vec2::new(10.0, 0.0), Vec2::ZERO)] {
+            let mut m = ArchModel::default();
+            let h = test_wall(&mut m, start, end, 0.2);
+            let idx = opening_on(&mut m, h, 4.0, 2.4, OpeningKind::Window, "bay");
+            let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+            // The exterior normal of a wall along +x is (0, -1), and of one along -x is (0, 1).
+            let out = if start.x < end.x { (|p: &Vec2| -p.y) } else { (|p: &Vec2| p.y) };
+            let mut reach = (f64::NEG_INFINITY, f64::INFINITY);
+            for poly in &s.polylines {
+                for p in poly {
+                    reach = (reach.0.max(out(p)), reach.1.min(out(p)));
+                }
+            }
+            assert!((reach.0 - (face + depth)).abs() < 1e-6, "the bay's outline reaches {:?} past the exterior face", reach.0);
+            assert!((reach.1 + face).abs() < 1e-6, "the seat line is not on the room face: {:?}", reach.1);
+        }
     }
 
     /// A bow draws one outer line and one glass line per arc panel, over the flat unit lines in
