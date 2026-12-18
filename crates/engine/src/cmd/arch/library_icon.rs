@@ -6,7 +6,8 @@ use std::sync::{Mutex, OnceLock};
 
 use cadcraft_arch::library::{Category, ItemKind, ItemRecord};
 use cadcraft_arch3d::icon::{IconView, render_material, render_meshes, render_sphere, render_symbol, solid, thumbnail};
-use cadcraft_doc::arch::{Finish, FixtureKind, ImageRgba, fnv1a64_hex};
+use cadcraft_doc::arch::opening_type::OpeningType;
+use cadcraft_doc::arch::{Finish, FixtureKind, ImageRgba, OpeningKind, fnv1a64_hex};
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, always, bad};
@@ -149,6 +150,58 @@ fn colour_for(item: &ItemRecord) -> [u8; 3] {
     rgb
 }
 
+/// Parse an opening object id (`o0`, `o12`) into the numeric id carried by `Opening`.
+fn opening_id_number(id: &str) -> Option<u32> {
+    let digits = id.strip_prefix('o')?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// The string form of an opening's type: the same words the built-in item records use.
+fn opening_type_word(o: &cadcraft_doc::arch::Opening) -> String {
+    cadcraft_doc::arch::opening_type::canonical_style(&o.opening_type()).to_string()
+}
+
+/// A built-in item as the source for a placed door or window, with the object's size and type.
+fn object_item(lib: &Library, o: &cadcraft_doc::arch::Opening) -> Option<ItemRecord> {
+    let style = if o.style.trim().is_empty() { cadcraft_doc::arch::opening_type::default_style(o.kind) } else { o.style.trim() };
+    let wanted = match o.kind {
+        OpeningKind::Door => format!("door:{style}"),
+        OpeningKind::Window => format!("window:{style}"),
+        OpeningKind::GarageDoor => format!("garage:{style}"),
+        OpeningKind::CasedOpening => format!("door:{style}"),
+        OpeningKind::Niche => format!("door:{style}"),
+    };
+    let fallback = match o.kind {
+        OpeningKind::Window => "window:fixed",
+        _ => "door:hinged",
+    };
+    let mut item = lib.item(&wanted).or_else(|| lib.item(fallback))?.clone();
+    item.size = Some([o.width, 0.2, o.height]);
+    match o.opening_type() {
+        OpeningType::Door(_) => item.door_type = Some(opening_type_word(o)),
+        OpeningType::Window(_) => item.window_type = Some(opening_type_word(o)),
+        OpeningType::None => {}
+    }
+    Some(item)
+}
+
+/// The icon cache key for a placed object: the object's id, type words and size are part of it.
+fn object_icon_hash_for(object_id: &str, item: &ItemRecord, type_word: &str, view: &IconView) -> String {
+    let size = item.size.unwrap_or([0.0, 0.0, 0.0]);
+    let mut bytes = object_id.as_bytes().to_vec();
+    bytes.extend_from_slice(
+        format!(
+            "|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|v3",
+            object_id, item.id, type_word, size[0], size[1], size[2], view.size, view.yaw, view.pitch, view.zoom
+        )
+        .as_bytes(),
+    );
+    fnv1a64_hex(&bytes)
+}
+
 fn item_for_category<'a>(lib: &'a Library, category: &str) -> Result<&'a ItemRecord> {
     let mut items: Vec<&ItemRecord> = lib.items().iter().filter(|r| r.category == category).collect();
     if items.is_empty() {
@@ -195,7 +248,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Library", "Library Icon"])
             .enabled(always)
             .noundo()
-            .params("{item?: id | category?: \"Furniture\", cache?: true, size?: 128, yaw?: -30, pitch?: 25, zoom?: 1}"),
+            .params("{item?: id | category?: \"Furniture\" | object?: \"o0\", cache?: true, size?: 128, yaw?: -30, pitch?: 25, zoom?: 1}"),
     ]
 }
 
@@ -208,48 +261,71 @@ pub(crate) fn run_library_icon(s: &mut Session, p: &Value) -> Result<Value> {
     s.library.sync_io();
 
     let cache_flag = obj.get("cache").and_then(Value::as_bool).unwrap_or(true);
-    if obj.get("item").is_some() && obj.get("category").is_some() {
-        return Err(bad(CMD, "give only one of `item` or `category`"));
-    }
     let item_id = obj.get("item").and_then(Value::as_str);
     let category_id = obj.get("category").and_then(Value::as_str);
+    let object_id = obj.get("object").and_then(Value::as_str);
+    let given = item_id.is_some() as usize + category_id.is_some() as usize + object_id.is_some() as usize;
+    if given > 1 {
+        return Err(bad(CMD, "give only one of item, category or object"));
+    }
     let size = obj.get("size").and_then(Value::as_u64).unwrap_or(128) as u32;
     let yaw = obj.get("yaw").and_then(Value::as_f64).unwrap_or(-30.0);
     let pitch = obj.get("pitch").and_then(Value::as_f64).unwrap_or(25.0);
     let zoom = obj.get("zoom").and_then(Value::as_f64).unwrap_or(1.0);
     let view = IconView::new(size, yaw, pitch, zoom).map_err(|e| bad(CMD, e))?;
 
-    let source = match (item_id, category_id) {
-        (Some(id), None) => s.library.item(id).ok_or_else(|| bad(CMD, format!("no library item `{id}`")))?.clone(),
-        // One of the nine categories, or refused: only a real category with no items gets the grey icon.
-        (None, Some(name)) if Category::parse(name).is_none() => {
-            let names: Vec<&str> = Category::ALL.iter().map(|c| c.name()).collect();
-            return Err(bad(CMD, format!("unknown category `{name}`: one of {}", names.join(", "))));
-        }
-        (None, Some(name)) => match item_for_category(&s.library, name) {
-            Ok(item) => item.clone(),
-            Err(_) => {
-                let grey = empty_category_icon(name, &view);
-                let raw = match crate::library::library_io() {
-                    Some(reader) => (reader.encode_png)(&grey),
-                    None => grey.rgba.clone(),
-                };
-                let hash = fnv1a64_hex(format!("category:{}|{}|{}|{}|{}|v3", name, view.size, view.yaw, view.pitch, view.zoom).as_bytes());
-                return Ok(
-                    json!({ "item": name, "hash": hash, "png": crate::cmd::file::base64_encode(&raw), "cached": false, "size": view.size, "drawn": "image" }),
-                );
+    let mut object_key = String::new();
+    let source = if let Some(object_id) = object_id {
+        let Some(n) = opening_id_number(object_id) else {
+            return Err(bad(CMD, format!("no door or window {object_id}")));
+        };
+        let opening = s.doc()?.arch.openings.iter().find(|o| o.id.0 == n).cloned();
+        let Some(opening) = opening else {
+            return Err(bad(CMD, format!("no door or window {object_id}")));
+        };
+        let type_word = opening_type_word(&opening);
+        let Some(item) = object_item(&s.library, &opening) else {
+            return Err(bad(CMD, format!("no door or window {object_id}")));
+        };
+        object_key = object_icon_hash_for(object_id, &item, &type_word, &view);
+        item
+    } else {
+        match (item_id, category_id) {
+            (Some(id), None) => s.library.item(id).ok_or_else(|| bad(CMD, format!("no library item `{id}`")))?.clone(),
+            // One of the nine categories, or refused: only a real category with no items gets the grey icon.
+            (None, Some(name)) if Category::parse(name).is_none() => {
+                let names: Vec<&str> = Category::ALL.iter().map(|c| c.name()).collect();
+                return Err(bad(CMD, format!("unknown category `{name}`: one of {}", names.join(", "))));
             }
-        },
-        _ => return Err(bad(CMD, "give one of `item` or `category`")),
+            (None, Some(name)) => match item_for_category(&s.library, name) {
+                Ok(item) => item.clone(),
+                Err(_) => {
+                    let grey = empty_category_icon(name, &view);
+                    let raw = match crate::library::library_io() {
+                        Some(reader) => (reader.encode_png)(&grey),
+                        None => grey.rgba.clone(),
+                    };
+                    let hash = fnv1a64_hex(format!("category:{}|{}|{}|{}|{}|v3", name, view.size, view.yaw, view.pitch, view.zoom).as_bytes());
+                    return Ok(
+                        json!({ "item": name, "hash": hash, "png": crate::cmd::file::base64_encode(&raw), "cached": false, "size": view.size, "drawn": "image" }),
+                    );
+                }
+            },
+            _ => return Err(bad(CMD, "give one of item, category or object")),
+        }
     };
 
-    let hash = icon_hash_for(&s.library, &source, &view);
+    let hash = if object_id.is_some() { object_key } else { icon_hash_for(&s.library, &source, &view) };
+    let reply_id = match object_id {
+        Some(id) => id.to_string(),
+        None => source.id.clone(),
+    };
     let (png, drawn) = if cache_flag {
         let key = hash.clone();
         if let Ok(guard) = icon_cache().lock() {
             if let Some((existing, drawn)) = guard.get(&key) {
                 return Ok(json!({
-                    "item": source.id, "hash": key, "png": crate::cmd::file::base64_encode(existing), "cached": true, "size": view.size, "drawn": drawn
+                    "item": reply_id, "hash": key, "png": crate::cmd::file::base64_encode(existing), "cached": true, "size": view.size, "drawn": drawn
                 }));
             }
         }
@@ -277,7 +353,7 @@ pub(crate) fn run_library_icon(s: &mut Session, p: &Value) -> Result<Value> {
         (raw, drawn)
     };
 
-    Ok(json!({ "item": source.id, "hash": hash, "png": crate::cmd::file::base64_encode(&png), "cached": false, "size": view.size, "drawn": drawn }))
+    Ok(json!({ "item": reply_id, "hash": hash, "png": crate::cmd::file::base64_encode(&png), "cached": false, "size": view.size, "drawn": drawn }))
 }
 
 #[cfg(test)]
@@ -349,11 +425,10 @@ mod tests {
     fn every_window_style_draws_its_own_icon() {
         crate::library::testing::install_io();
         let mut s = crate::Session::new();
-        let pngs: std::collections::BTreeSet<String> = crate::library::catalog::WINDOW_STYLES
-            .iter()
-            .map(|style| drawn(&mut s, &format!("window:{style}"))["png"].as_str().unwrap().to_string())
-            .collect();
-        assert_eq!(pngs.len(), 10, "two window styles share an icon");
+        let styles = crate::library::catalog::WINDOW_STYLES;
+        let pngs: std::collections::BTreeSet<String> =
+            styles.iter().map(|style| drawn(&mut s, &format!("window:{style}"))["png"].as_str().unwrap().to_string()).collect();
+        assert_eq!(pngs.len(), styles.len(), "two window styles share an icon");
     }
 
     /// Every window style's icon is drawn from its opening: glass is there, the preview wall is not.
@@ -721,6 +796,38 @@ mod tests {
         let mut s = crate::Session::new();
         let err = run_library_icon(&mut s, &json!({"cache": false})).unwrap_err();
         assert!(err.to_string().contains("one of"));
+    }
+
+    #[test]
+    fn library_icon_draws_a_placed_window() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
+        s.execute("window", &json!({"wall": "w0", "offset": 5.0, "style": "casement"})).expect("window");
+        let object_id = {
+            let d = s.doc().expect("doc");
+            let o = d.arch.openings.iter().find(|o| matches!(o.kind, OpeningKind::Window)).expect("window opening");
+            format!("o{}", o.id.0)
+        };
+        let r = run_library_icon(&mut s, &json!({"object": object_id, "cache": false})).expect("object icon");
+        assert_eq!(r["item"], object_id);
+        assert_eq!(r["drawn"], "mesh");
+    }
+
+    #[test]
+    fn library_icon_refuses_two_sources() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let err = run_library_icon(&mut s, &json!({"item": "door:hinged", "category": "Furniture", "cache": false})).unwrap_err();
+        assert!(err.to_string().contains("give only one of item, category or object"), "{err}");
+    }
+
+    #[test]
+    fn library_icon_refuses_an_unknown_object() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let err = run_library_icon(&mut s, &json!({"object": "o9", "cache": false})).unwrap_err();
+        assert!(err.to_string().contains("no door or window o9"), "{err}");
     }
 
     #[test]
