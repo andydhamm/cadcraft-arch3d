@@ -2085,8 +2085,8 @@ mod tests {
         }
     }
 
-    /// A window row's `number` and `type` read the shared window mark, and windows of one size are
-    /// one row while a differently sized one opens its own.
+    /// A window row's `number` and `type` read the shared window mark, and windows of one type are
+    /// one row however their sizes spread: the mark comes from the type alone, never from a width.
     #[test]
     fn window_rows_group_by_the_shared_window_mark() {
         let mut model = ArchModel::default();
@@ -2110,13 +2110,81 @@ mod tests {
             ..Schedule::default()
         };
         let got = rows(&model, &schedule);
-        assert_eq!(got.len(), 2);
+        assert_eq!(got.len(), 1, "one window type is one row, whatever the sizes");
         assert_eq!(got[0].number, expected);
+        assert_eq!(got[0].count, 4);
+        assert_eq!(got[0].members, vec!["o0".to_string(), "o1".to_string(), "o2".to_string(), "o3".to_string()]);
+        assert_eq!(got[0].cells, vec![expected.clone(), "4".to_string(), expected.clone()]);
+        assert_ne!(got[0].number, "W01", "the number cell reads the mark, never a schedule number");
+    }
+
+    /// A grouped cabinet schedule's `number` cell is the cabinet's trade code, never its `C01`
+    /// schedule number, and one code is one row.
+    #[test]
+    fn grouped_cabinet_rows_read_the_trade_code_never_the_schedule_number() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        for _ in 0..3 {
+            cabinet_with_id(&mut model, _ as u32, 0, CabinetKind::Base, 0.6, 0.6, 0.8, Fronts::Doors, 2, 0);
+        }
+        let numbers = numbers(&model);
+        assert_eq!(numbers.get(&(ArchKind::Cabinet, ArchId(0))), Some(&"C01".to_string()));
+
+        let schedule = Schedule {
+            kind: ScheduleKind::Cabinet,
+            columns: vec!["number".into(), "count".into(), "type".into()],
+            group: ScheduleGroup::Type,
+            ..Schedule::default()
+        };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 1);
         assert_eq!(got[0].count, 3);
-        assert_eq!(got[0].cells, vec![expected.clone(), "3".to_string(), expected.clone()]);
-        assert_eq!(got[1].count, 1);
-        assert_eq!(got[1].members, vec!["o3".to_string()]);
-        assert_ne!(got[1].number, expected);
+        assert_eq!(got[0].number, cabinet_mark(&model, &model.cabinets[0]));
+        assert_ne!(got[0].number, "C01", "the number cell reads the trade code, not the schedule number");
+        assert_eq!(got[0].cells, vec![cabinet_mark(&model, &model.cabinets[0]), "3".to_string(), cabinet_mark(&model, &model.cabinets[0])]);
+    }
+
+    /// A grouped row's mark is read from the type alone: a zero-size door still carries the shared
+    /// door mark, never an empty one.
+    #[test]
+    fn grouped_rows_carry_the_mark_of_a_zero_size_door() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), exterior: false, ..Wall::default() });
+        for id in 0..2 {
+            opening_with_id(&mut model, id, 1, 0.0, 0.0, 0.0, OpeningKind::Door, "hinged");
+        }
+        let schedule = Schedule {
+            kind: ScheduleKind::Door,
+            columns: vec!["number".into(), "count".into(), "type".into()],
+            group: ScheduleGroup::Type,
+            ..Schedule::default()
+        };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].count, 2);
+        let mark = door_mark(&model, &model.openings[0]);
+        assert!(!mark.is_empty(), "a door mark is never empty, whatever the size");
+        assert_eq!(got[0].number, mark);
+        assert_eq!(got[0].cells, vec![mark.clone(), "2".to_string(), mark]);
+    }
+
+    /// The grouped path reads the `exterior` flag off the host wall, so an opening whose wall it
+    /// cannot read is never listed, while the numbering path still numbers it.
+    #[test]
+    fn grouped_rows_skip_an_opening_whose_host_wall_is_missing() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        let o = opening_with_id(&mut model, 0, 7, 1.4, 2.1, 0.0, OpeningKind::Door, "hinged");
+        assert!(numbers(&model).get(&(ArchKind::Opening, o)).is_some(), "the numbering path does not read the host wall");
+
+        let schedule = Schedule {
+            kind: ScheduleKind::Door,
+            columns: vec!["number".into(), "count".into(), "type".into()],
+            group: ScheduleGroup::Type,
+            ..Schedule::default()
+        };
+        assert!(rows(&model, &schedule).is_empty(), "an opening on a wall that cannot be read is not listed");
     }
 
     /// A niche is not one of the openings a door schedule lists: it carries no number and is never

@@ -816,6 +816,95 @@ mod tests {
 
     /// Two doors of one type on two walls carry the same shared mark on the door tag layer, each at
     /// its own object's handle and its own wall's face.
+    /// The exterior flag of the host wall is part of a door's shared mark, so every door tag reads
+    /// `opening_type::door_mark` with its own wall's flag.
+    #[test]
+    fn a_door_tag_reads_the_shared_mark_of_its_own_host_wall() {
+        let mut model = marked_model();
+        model.walls[0].exterior = true;
+        model.walls[1].exterior = false;
+        for (i, host) in [0, 1].into_iter().enumerate() {
+            model.openings.push(Opening {
+                id: ArchId(i as u32),
+                host: ArchId(host),
+                offset: 2.0,
+                width: 1.4,
+                height: 2.1,
+                kind: OpeningKind::Door,
+                ..Opening::default()
+            });
+        }
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        let mark_of = |opening: &Opening| match opening.opening_type() {
+            OpeningType::Door(t) => opening_type::door_mark(&t, model.wall(opening.host).map_or(true, |w| w.exterior)),
+            _ => String::new(),
+        };
+        let exterior = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(0))).expect("exterior door mark");
+        let interior = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(1))).expect("interior door mark");
+        assert!(!exterior.text.is_empty(), "a door mark is never empty");
+        assert_eq!(exterior.text, mark_of(&model.openings[0]));
+        assert_eq!(interior.text, mark_of(&model.openings[1]));
+        assert_eq!(exterior.layer, LAYER_DOOR_TAG);
+        assert_eq!(interior.layer, LAYER_DOOR_TAG);
+    }
+
+    /// A window's mark is read from its type alone, never from its size: windows of one type at
+    /// different widths carry the same mark on the glazing tag layer.
+    #[test]
+    fn a_window_tag_mark_does_not_depend_on_the_opening_size() {
+        let mut model = marked_model();
+        for (i, width) in [0.9, 1.2, 1.8].into_iter().enumerate() {
+            model.openings.push(Opening {
+                id: ArchId(i as u32),
+                host: ArchId(0),
+                offset: 2.0 + i as f64,
+                width,
+                height: 1.2,
+                sill: 0.9,
+                kind: OpeningKind::Window,
+                ..Opening::default()
+            });
+        }
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        let mark = |id: ArchId| -> String {
+            out.labels
+                .iter()
+                .find(|l| l.handle == opening_handle(id) && l.kind == PlanLabelKind::TypeMark)
+                .map(|l| l.text.clone())
+                .unwrap_or_default()
+        };
+        let expected = match model.openings[0].opening_type() {
+            OpeningType::Window(t) => opening_type::window_mark(&t),
+            _ => String::new(),
+        };
+        assert!(!expected.is_empty(), "a window mark is never empty");
+        for id in [ArchId(0), ArchId(1), ArchId(2)] {
+            assert_eq!(mark(id), expected, "the mark never reads the opening's width");
+        }
+        assert!(out.labels.iter().all(|l| l.at.is_finite()), "every drawn label lies at a finite point");
+    }
+
+    /// A cabinet's plan tag reads its trade code from `casework_mark`, never its `C01` schedule
+    /// number, however the numbering path numbers it.
+    #[test]
+    fn a_cabinet_tag_reads_the_trade_code_not_the_schedule_number() {
+        let mut model = marked_model();
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        let cab = out.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && l.kind == PlanLabelKind::TypeMark).expect("cabinet mark");
+        let code = crate::casework_mark::cabinet_mark(&model, &model.cabinets[0]);
+        let number = crate::schedule::numbers(&model).get(&(ArchKind::Cabinet, ArchId(4))).cloned().unwrap_or_default();
+        assert!(!code.is_empty(), "a cabinet always has a trade code");
+        assert_eq!(cab.text, code);
+        assert_eq!(number, "C01");
+        assert_ne!(cab.text, number, "the tag reads the trade code, not the schedule number");
+    }
+
     #[test]
     fn two_identical_doors_on_two_walls_tag_one_mark_each() {
         let mut model = marked_model();
