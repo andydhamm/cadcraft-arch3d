@@ -181,7 +181,9 @@ pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
     if prefix == "opening"
         && app.session.doc().is_ok_and(|d| {
             d.arch.openings.iter().any(|o| {
-                cadcraft_doc::arch::opening_label(o.id) == label && matches!(o.kind, cadcraft_doc::arch::OpeningKind::Door) && o.style == "hinged"
+                cadcraft_doc::arch::opening_label(o.id) == label
+                    && matches!(o.kind, cadcraft_doc::arch::OpeningKind::Door)
+                    && o.door_type().is_some_and(|d| d.operation == cadcraft_doc::arch::opening_type::DoorOperation::Swing)
             })
         })
     {

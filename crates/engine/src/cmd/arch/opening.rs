@@ -562,8 +562,16 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         OpeningKind::GarageDoor => (2.4, 2.1, 0.0),
         OpeningKind::Niche => (0.6, 0.9, 1.0),
     };
-    // A shower door is a frameless glass leaf, 0.7 x 1.9 unless sized.
-    let shower = kind == OpeningKind::Door && crate::cmd::str_param(p, "style").is_some_and(|st| st.trim().eq_ignore_ascii_case("shower"));
+    // 3b. Style, label and the seed's own style, read before the sizes: a shower door is a frameless
+    // glass leaf, 0.7 x 1.9 unless sized, and the style's resolved type says so — never its text.
+    let style = style_param(cmd, kind, p)?;
+    let label = label_param(cmd, p)?;
+    let seed = Opening::new(host, offset, def_width, def_height, kind);
+    let stored_style = seed.style.clone();
+    let shower = matches!(
+        style.as_deref().and_then(|s| type_for_style(kind, s, def_width)).or_else(|| type_for_style(kind, &stored_style, def_width)),
+        Some(OpeningType::Door(d)) if d.operation == DoorOperation::Shower
+    );
     let (def_width, def_height) = if shower { (0.7, 1.9) } else { (def_width, def_height) };
     let width = crate::cmd::size_param(cmd, p, "width", false)?.unwrap_or(def_width);
     let height = crate::cmd::size_param(cmd, p, "height", false)?.unwrap_or(def_height);
@@ -571,13 +579,9 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     let recess = crate::cmd::size_param(cmd, p, "recess", true)?.unwrap_or(0.0);
     let casing = crate::cmd::size_param(cmd, p, "casing", true)?.unwrap_or(0.0);
 
-    // 4. Style and type. The style name selects the table entry; a mark or explicit
-    // type fields then override individual fields. An omitted style keeps the kind
-    // default that `Opening::new` stores unless a type field changes the type.
-    let style = style_param(cmd, kind, p)?;
-    let label = label_param(cmd, p)?;
-    let seed = Opening::new(host, offset, width, height, kind);
-    let stored_style = seed.style.clone();
+    // 4. Type. The style name selects the table entry; a mark or explicit type fields then
+    // override individual fields. An omitted style keeps the kind default that `Opening::new`
+    // stores unless a type field changes the type.
     let mut ty = match &style {
         Some(s) => type_for_style(kind, s, width).ok_or_else(|| crate::cmd::bad(cmd, format!("unknown style `{s}` for {kind:?}")))?,
         None => type_for_style(kind, &stored_style, width).unwrap_or_else(|| default_type(kind)),

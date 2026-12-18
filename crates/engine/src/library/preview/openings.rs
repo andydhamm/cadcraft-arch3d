@@ -6,6 +6,7 @@
 
 use cadcraft_arch::library::{ItemKind, ItemRecord};
 use cadcraft_arch3d::{MaterialDef, Mesh};
+use cadcraft_doc::arch::opening_type::{OpeningType, Projection, WindowOperation, WindowType, type_for_style};
 use cadcraft_doc::arch::{ArchId, ArchModel, Level, Opening, OpeningKind, Plant, Wall};
 use cadcraft_geom::Vec2;
 
@@ -66,7 +67,7 @@ fn opening_preview(item: &ItemRecord) -> Result<Preview, String> {
         return Err(format!("`{}` has no opening meshes", item.id));
     }
     if is_window {
-        add_style_marks(&mut preview, item.style.as_deref().unwrap_or_default());
+        add_style_marks(&mut preview, preview_window_type(item).as_ref());
     }
     Ok(preview)
 }
@@ -112,10 +113,24 @@ fn arrow(from: [f64; 2], tip: [f64; 2]) -> [Mark; 3] {
     ]
 }
 
-/// The marks of a window of this `style` on the glass rectangle `[u0, u1, z0, z1]`: rails and
-/// mullions, sliding arrows and swing lines as elevations draw them. Empty for a style without
-/// marks, and for glass too small or not finite.
-pub(crate) fn style_marks(style: &str, glass: [f64; 4]) -> Vec<Mark> {
+/// The window type a name gives: the table's entry for it, read through the type API so that no
+/// behaviour is ever taken from a style's words.
+pub(crate) fn window_type_of(name: &str) -> Option<WindowType> {
+    match type_for_style(OpeningKind::Window, name.trim().to_lowercase().as_str(), 1.2)? {
+        OpeningType::Window(w) => Some(w),
+        _ => None,
+    }
+}
+
+/// The type a previewed window record places as: its own `windowType` first, its style's next.
+fn preview_window_type(item: &ItemRecord) -> Option<WindowType> {
+    item.window_type.as_deref().and_then(window_type_of).or_else(|| window_type_of(item.style.as_deref().unwrap_or_default()))
+}
+
+/// The marks of a window of this type on the glass rectangle `[u0, u1, z0, z1]`: rails and
+/// mullions, sliding arrows and swing lines as elevations draw them. Empty for a type with no
+/// operation to show, and for glass too small or not finite.
+fn type_marks(ty: &WindowType, glass: [f64; 4]) -> Vec<Mark> {
     let [left, right, bottom, top] = glass;
     if !glass.iter().all(|v| v.is_finite() && v.abs() <= MARK_MAX_GLASS_COORD) || right - left < MARK_MIN_GLASS || top - bottom < MARK_MIN_GLASS {
         return Vec::new();
@@ -130,33 +145,45 @@ pub(crate) fn style_marks(style: &str, glass: [f64; 4]) -> Vec<Mark> {
     let mullion = |u: f64| Mark::Bar { u0: u - MARK_BAR_HALF, u1: u + MARK_BAR_HALF, z0, z1 };
     let mullions = |shares: &[f64]| shares.iter().map(|s| mullion(u0 + s * w)).collect::<Vec<_>>();
     let up = || arrow([um, z0 + 0.2 * (zm - z0)], [um, z0 + 0.8 * (zm - z0)]);
-    match style.trim().to_lowercase().as_str() {
-        "single-hung" => std::iter::once(rail).chain(up()).collect(),
-        "double-hung" => {
-            let down = arrow([um, zm + 0.8 * (z1 - zm)], [um, zm + 0.2 * (z1 - zm)]);
-            std::iter::once(rail).chain(up()).chain(down).collect()
-        }
-        "slider" => {
-            let right_arrow = arrow([u0 + 0.2 * (um - u0), zm], [u0 + 0.8 * (um - u0), zm]);
-            std::iter::once(mullion(um)).chain(right_arrow).collect()
-        }
-        "casement" => vec![line([u0, zm], [u1, z0]), line([u0, zm], [u1, z1])],
-        "awning" => vec![line([um, z1], [u0, z0]), line([um, z1], [u1, z0])],
-        "bay" => mullions(&[0.25, 0.75]),
-        "box" => mullions(&[0.12, 0.88]),
-        "bow" => mullions(&[0.2, 0.4, 0.6, 0.8]),
-        _ => Vec::new(),
+    // A projecting window's glass is divided by its bays; otherwise its operation draws its own
+    // lines, as an elevation does.
+    match ty.projection {
+        Projection::Bay => mullions(&[0.25, 0.75]),
+        Projection::Box => mullions(&[0.12, 0.88]),
+        Projection::Bow => mullions(&[0.2, 0.4, 0.6, 0.8]),
+        _ => match ty.operation {
+            WindowOperation::SingleHung => std::iter::once(rail).chain(up()).collect(),
+            WindowOperation::DoubleHung => {
+                let down = arrow([um, zm + 0.8 * (z1 - zm)], [um, zm + 0.2 * (z1 - zm)]);
+                std::iter::once(rail).chain(up()).chain(down).collect()
+            }
+            WindowOperation::Slider => {
+                let right_arrow = arrow([u0 + 0.2 * (um - u0), zm], [u0 + 0.8 * (um - u0), zm]);
+                std::iter::once(mullion(um)).chain(right_arrow).collect()
+            }
+            WindowOperation::Casement => vec![line([u0, zm], [u1, z0]), line([u0, zm], [u1, z1])],
+            WindowOperation::Awning => vec![line([um, z1], [u0, z0]), line([um, z1], [u1, z0])],
+            _ => Vec::new(),
+        },
     }
 }
 
-/// Draw the style's marks on a window preview's glass; a preview without glass stays as it is.
-fn add_style_marks(preview: &mut Preview, style: &str) {
+/// The marks a window of this `style` gives on this glass; a name the table does not know draws
+/// nothing, so nothing is ever read out of the style's words.
+pub(crate) fn style_marks(style: &str, glass: [f64; 4]) -> Vec<Mark> {
+    window_type_of(style).map_or_else(Vec::new, |ty| type_marks(&ty, glass))
+}
+
+/// Draw the window type's marks on a window preview's glass; a preview without glass, or a type
+/// that has none to show, stays as it is.
+fn add_style_marks(preview: &mut Preview, ty: Option<&WindowType>) {
     let Some(glass) = preview.meshes.iter().find(|m| m.material == "window-glass") else {
         return;
     };
+    let Some(ty) = ty else { return };
     let bounds = glass.bounds();
     let yc = (bounds.min[1] + bounds.max[1]) / 2.0;
-    let marks = style_marks(style, [bounds.min[0], bounds.max[0], bounds.min[2], bounds.max[2]]);
+    let marks = type_marks(ty, [bounds.min[0], bounds.max[0], bounds.min[2], bounds.max[2]]);
     if marks.is_empty() {
         return;
     }
@@ -463,6 +490,27 @@ mod tests {
         let side = bounds.max[0] - bounds.min[0];
         assert!(side > 0.0, "soil has zero width");
         assert!(side < 10.0, "soil is unreasonably large: {} m", side);
+    }
+
+    /// A preview's marks are the type the record places as, never a word read out of its style:
+    /// the record's own `windowType` wins over its `style`, and a type with nothing to open draws
+    /// no mark however its style reads.
+    #[test]
+    fn preview_symbol_follows_the_window_type() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let positions = |window_type: &str, style: Option<&str>| {
+            let mut item = s.library.item("window:casement").expect("a window item").clone();
+            item.style = style.map(|s| s.to_string());
+            item.window_type = Some(window_type.to_string());
+            let preview = preview(&mut s.library, &item).expect("a preview").expect("a picture");
+            preview.meshes.iter().find(|m| m.material == "window-mark").map_or_else(Vec::new, |m| m.positions.clone())
+        };
+        let hung = positions("double-hung", None);
+        assert!(!hung.is_empty(), "a record with no style still draws the marks of the type it names");
+        assert_eq!(hung, positions("double-hung", Some("bow")), "the record's type wins over its style");
+        assert_ne!(hung, positions("bow", Some("single-hung")), "a bow is not drawn as a hung window");
+        assert!(positions("picture", None).is_empty(), "a type with nothing to open draws no mark");
     }
 
     /// Every style's marks stay on the glass of any legal size, and no mark is a zero-length stroke

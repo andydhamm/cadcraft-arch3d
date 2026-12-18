@@ -4,6 +4,7 @@
 //! read-only, with the reason, instead of pretending they can be changed.
 
 use cadcraft_doc::Handle;
+use cadcraft_doc::arch::opening_type::DoorOperation;
 use cadcraft_doc::arch::{
     ArchModel, DoorFunction, DoorHandle, DoorHardware, ElectricalKind, Finish, FixtureKind, OpeningKind, arch_handle, backsplash_handle,
     backsplash_label, cabinet_handle, cabinet_label, countertop_handle, countertop_label, electrical_handle, electrical_label, fixture_handle,
@@ -311,7 +312,8 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
             OpeningKind::Niche => "Niche",
         };
         let mut f = fields(o, OPENING, Some("opening.edit"));
-        if o.kind == OpeningKind::Door && o.style == "hinged" {
+        // The hardware rows belong to a door whose type swings, read from the model's type.
+        if o.kind == OpeningKind::Door && o.door_type().is_some_and(|d| d.operation == DoorOperation::Swing) {
             f.extend(door_hardware_rows(o));
         }
         return make(title, opening_label(o.id), f);
@@ -663,6 +665,25 @@ mod tests {
         assert!(describe(arch, arch_handle(ArchId(u32::MAX))).is_none(), "no wall of that id");
         assert!(describe(arch, opening_handle(ArchId(u32::MAX))).is_none(), "no opening of that id");
         assert!(describe(arch, cabinet_handle(ArchId(u32::MAX))).is_none(), "no cabinet of that id");
+    }
+
+    /// The hardware rows follow the door's own type, not the spelling of its style: a pocket door
+    /// that is told to swing shows them, and a hinged door of the sliding type shows none.
+    #[test]
+    fn hinged_hardware_rows_follow_the_door_type() {
+        let mut app = house();
+        app.run("door", json!({ "wall": "w0", "offset": 5.0, "width": 0.9, "height": 2.1, "style": "pocket", "operation": "swing" }))
+            .expect("a pocket door that swings");
+        let swinging = object(&app, cadcraft_doc::arch::opening_handle(ArchId(2)));
+        assert_eq!(swinging.title, "Door");
+        assert!(swinging.fields.iter().any(|f| f.key == "handle"), "a door whose type swings shows the hardware rows");
+
+        let mut app = house();
+        app.run("door", json!({ "wall": "w0", "offset": 5.0, "width": 0.9, "height": 2.1, "style": "hinged", "operation": "sliding" }))
+            .expect("a hinged door of the sliding type");
+        let quiet = object(&app, cadcraft_doc::arch::opening_handle(ArchId(2)));
+        assert_eq!(quiet.title, "Door");
+        assert!(!quiet.fields.iter().any(|f| f.key == "handle"), "the type decides, not the style");
     }
 
     /// A whole number typed into a row arrives as a float; a number a command's whole field cannot

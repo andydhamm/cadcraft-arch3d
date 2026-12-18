@@ -9,6 +9,7 @@
 //! build has the built-in and sample items only.
 
 use cadcraft_arch::library::{Category, ItemKind, ItemRecord, LightSettings, folder_for};
+use cadcraft_doc::arch::opening_type::{DoorOperation, OpeningKind, OpeningType, WindowOperation, type_for_style};
 use cadcraft_doc::arch::{CabinetKind, Finish, FixtureKind, FrontStyle, LightKind, LightMount, Placement, PlantForm};
 use serde_json::Value;
 
@@ -74,6 +75,18 @@ pub const FIXTURE_KINDS: [(&str, &str, FixtureKind); 23] = [
     ("sump-pump", "Sump pump", FixtureKind::SumpPump),
     ("electrical-panel", "Electrical panel", FixtureKind::ElectricalPanel),
 ];
+
+/// Whether the `door` command takes this style as a shower door: the style's own type says so,
+/// never the style's text.
+fn shower_door(style: &str, width: f64) -> bool {
+    matches!(type_for_style(OpeningKind::Door, style, width), Some(OpeningType::Door(d)) if d.operation == DoorOperation::Shower)
+}
+
+/// Whether the `window` command takes this style as a picture window: the style's own type says
+/// so, never the style's text.
+fn picture_window(style: &str, width: f64) -> bool {
+    matches!(type_for_style(OpeningKind::Window, style, width), Some(OpeningType::Window(w)) if w.operation == WindowOperation::Picture)
+}
 
 /// Most entries one catalog.json may hold.
 pub const MAX_CATALOG_ITEMS: usize = 20_000;
@@ -267,7 +280,7 @@ pub fn builtin_items() -> Vec<ItemRecord> {
         );
         r.style = Some(style.to_string());
         r.door_type = item_type(&DOOR_ITEM_TYPES, style).map(str::to_string);
-        r.size = Some(if style == "shower" { [0.7, 0.01, 1.9] } else { [0.9, 0.2, 2.1] });
+        r.size = Some(if shower_door(style, 0.9) { [0.7, 0.01, 1.9] } else { [0.9, 0.2, 2.1] });
         v.push(r);
     }
     for style in WINDOW_STYLES {
@@ -283,7 +296,7 @@ pub fn builtin_items() -> Vec<ItemRecord> {
         r.style = Some(style.to_string());
         r.window_type = item_type(&WINDOW_ITEM_TYPES, style).map(str::to_string);
         // A picture window is the wide one: its size tells it from a fixed window.
-        r.size = Some(if style == "picture" { [1.8, 0.2, 1.2] } else { [1.2, 0.2, 1.2] });
+        r.size = Some(if picture_window(style, 1.2) { [1.8, 0.2, 1.2] } else { [1.2, 0.2, 1.2] });
         v.push(r);
     }
     for sp in cadcraft_arch::plant::catalogue() {
