@@ -56,7 +56,7 @@ fn push_projection(polys: &mut Vec<Vec<Vec2>>, w: &WindowType, a: Vec2, b: Vec2,
         Projection::Bow => usize::from(w.sashes.max(2)),
         _ => ProjectionSpec::default().panels,
     };
-    let spec = ProjectionSpec {
+    let mut spec = ProjectionSpec {
         depth: w.projection_depth,
         // The shape is read from the side angle: 90 is square (a box), 0 is an arc (a bow).
         side_angle: match w.projection {
@@ -64,8 +64,11 @@ fn push_projection(polys: &mut Vec<Vec<Vec2>>, w: &WindowType, a: Vec2, b: Vec2,
             Projection::Bow => 0.0,
             Projection::Bay | Projection::Flat => w.side_angle,
         },
-        panels,
+        ..ProjectionSpec::default()
     };
+    // A bow splits its arc once per sash (the same rule the 3D panes use), so the plan's chord
+    // reaches the full projection depth instead of sagging inside it.
+    spec.panels = panels;
     let panels = projection_panels(&spec, a, b)?;
     // The unit's interior — the average of its points — is the side the glass faces.
     let mut sum = Vec2::ZERO;
