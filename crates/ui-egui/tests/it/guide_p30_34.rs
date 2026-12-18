@@ -153,9 +153,7 @@ fn guide_p30_34_expects_every_claim_the_spec_names() {
     assert!(
         expects.iter().any(|s| {
             let claim = expect_claim(s);
-            expect_path(s).contains("electrical")
-                && claim.is_some_and(|(k, v)| k == "equals" && v.is_number())
-                && claim.is_some_and(|(_, v)| v.as_u64() == Some(2))
+            expect_path(s).contains("electrical") && claim.is_some_and(|(k, v)| k == "equals" && v.is_number() && v.as_u64() == Some(2))
         }),
         "section 34 expects a two-gang plate, and the count is the number 2, not the word \"2\""
     );
