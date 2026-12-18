@@ -51,7 +51,8 @@ fn opening_preview(item: &ItemRecord) -> Result<Preview, String> {
     let sill = if is_window { WINDOW_SILL } else { 0.0 };
     // Keep the opening inside the wall whatever the record says.
     let width = if w.is_finite() { w.clamp(0.2, WALL_LENGTH - 0.4) } else { 0.9 };
-    let height = if h.is_finite() { h.clamp(0.2, WALL_HEIGHT - sill - 0.05) } else { 1.2 };
+    // 0.3 m below the wall top, so the header and the casing above the rough opening stay inside it.
+    let height = if h.is_finite() { h.clamp(0.2, (WALL_HEIGHT - sill - 0.3).max(0.2)) } else { 1.2 };
     let mut opening = Opening::new(host, WALL_LENGTH / 2.0, width, height, kind);
     opening.sill = sill;
     if let Some(style) = item.style.as_deref().filter(|s| !s.is_empty()) {
@@ -86,10 +87,14 @@ const MARK_MIN_GLASS: f64 = 0.2;
 const MARK_INSET: f64 = 0.02;
 /// Half the width of a rail or mullion.
 const MARK_BAR_HALF: f64 = 0.02;
-/// The width of a line mark.
-const MARK_LINE_WIDTH: f64 = 0.025;
+/// The width of a line mark. One thirty-second of a metre, so half of it is exact in an `f32`
+/// vertex and a stroke is exactly this wide across however it is aimed.
+const MARK_LINE_WIDTH: f64 = 0.03125;
 /// The depth of every mark across the wall.
 const MARK_DEPTH: f64 = 0.022;
+/// The largest coordinate a mark is drawn at. A preview window is never near it, and beyond it a
+/// value would overflow an `f32` vertex, so such glass draws no mark at all.
+const MARK_MAX_GLASS_COORD: f64 = 1000.0;
 /// How far an arrow's head reaches back and to each side.
 const MARK_HEAD: f64 = 0.06;
 
@@ -112,14 +117,16 @@ fn arrow(from: [f64; 2], tip: [f64; 2]) -> [Mark; 3] {
 /// marks, and for glass too small or not finite.
 pub(crate) fn style_marks(style: &str, glass: [f64; 4]) -> Vec<Mark> {
     let [left, right, bottom, top] = glass;
-    if !glass.iter().all(|v| v.is_finite()) || right - left < MARK_MIN_GLASS || top - bottom < MARK_MIN_GLASS {
+    if !glass.iter().all(|v| v.is_finite() && v.abs() <= MARK_MAX_GLASS_COORD) || right - left < MARK_MIN_GLASS || top - bottom < MARK_MIN_GLASS {
         return Vec::new();
     }
     let (u0, u1, z0, z1) = (left + MARK_INSET, right - MARK_INSET, bottom + MARK_INSET, top - MARK_INSET);
     let (w, h) = (u1 - u0, z1 - z0);
     let (um, zm) = (u0 + w / 2.0, z0 + h / 2.0);
     let line = |a: [f64; 2], b: [f64; 2]| Mark::Line { a, b };
-    let rail = Mark::Bar { u0, u1, z0: zm - MARK_BAR_HALF, z1: zm + MARK_BAR_HALF };
+    // A rail reaches across the whole glass, not the inset box: a hung window's meeting rail spans
+    // the glass the way an elevation draws it.
+    let rail = Mark::Bar { u0: left, u1: right, z0: zm - MARK_BAR_HALF, z1: zm + MARK_BAR_HALF };
     let mullion = |u: f64| Mark::Bar { u0: u - MARK_BAR_HALF, u1: u + MARK_BAR_HALF, z0, z1 };
     let mullions = |shares: &[f64]| shares.iter().map(|s| mullion(u0 + s * w)).collect::<Vec<_>>();
     let up = || arrow([um, z0 + 0.2 * (zm - z0)], [um, z0 + 0.8 * (zm - z0)]);
@@ -175,7 +182,7 @@ fn add_style_marks(preview: &mut Preview, style: &str) {
 fn push_stroke(mesh: &mut Mesh, a: [f64; 2], b: [f64; 2], near: f64, far: f64) {
     let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
     let length = dx.hypot(dz);
-    if !length.is_finite() || length <= 0.0 {
+    if !length.is_finite() || length <= 0.0 || !near.is_finite() || !far.is_finite() {
         return;
     }
     let along = [dx / length, 0.0, dz / length];
@@ -360,6 +367,78 @@ mod tests {
         crate::library::Library::with_user_dir(None)
     }
 
+    /// A hostile record size never crashes the preview and never puts geometry outside the wall.
+    #[test]
+    fn hostile_item_sizes_preview_inside_the_wall() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let sizes = [[1e300f64, 0.2, 1e300], [f64::INFINITY, 0.2, f64::INFINITY], [f64::NAN, 0.2, f64::NAN]];
+        for id in ["window:casement", "door:hinged"] {
+            let mut item = s.library.item(id).unwrap().clone();
+            for size in sizes {
+                item.size = Some(size);
+                let preview = preview(&mut s.library, &item).expect("a preview of a hostile size").expect("a hostile size still has a picture");
+                assert!(!preview.meshes.is_empty(), "{id} {size:?}: no meshes");
+                for mesh in &preview.meshes {
+                    let bounds = mesh.bounds();
+                    assert!(bounds.min[0] >= -WALL_LENGTH && bounds.max[0] <= WALL_LENGTH, "{id} {size:?}: {} leaves the wall", mesh.material);
+                    assert!(bounds.max[2] <= WALL_HEIGHT, "{id} {size:?}: {} is above the wall", mesh.material);
+                }
+                if id.starts_with("window:") {
+                    assert!(preview.meshes.iter().any(|m| m.material == "window-glass"), "{id} {size:?}: no glass");
+                }
+            }
+        }
+    }
+
+    /// Marks refuse glass that is not finite, not in order, or far larger than any window, so no
+    /// mark can leave the picture or overflow an `f32` vertex; a large but legal glass keeps them.
+    #[test]
+    fn style_marks_refuse_degenerate_glass() {
+        let empty = |style: &str, glass: [f64; 4]| style_marks(style, glass);
+        assert!(empty("casement", [f64::NAN, 1.0, 0.0, 1.0]).is_empty());
+        assert!(empty("casement", [f64::INFINITY, 1.0, 0.0, 1.0]).is_empty());
+        assert!(empty("casement", [-f64::INFINITY, 1.0, 0.0, 1.0]).is_empty());
+        assert!(empty("casement", [1.0, 0.0, 0.0, 1.0]).is_empty(), "right before left");
+        assert!(empty("casement", [0.0, 1.0, 1.0, 0.0]).is_empty(), "top below bottom");
+        assert!(empty("bay", [0.0, 1e6, 0.0, 1e6]).is_empty(), "absurd glass drew a mark");
+        let marks = style_marks("bow", [0.0, 2.0, 0.0, 2.0]);
+        assert_eq!(marks.len(), 4, "a legal large glass still draws its mullions");
+        for mark in &marks {
+            let Mark::Bar { u0, u1, z0, z1 } = *mark else { panic!("a bow mark is not a bar") };
+            for v in [u0, u1, z0, z1] {
+                assert!(v.is_finite() && v.abs() <= MARK_MAX_GLASS_COORD, "{v} is not a usable vertex");
+            }
+        }
+    }
+
+    /// A stroke of zero length or a non-finite depth adds no vertices, and an arrow between two
+    /// coincident points stays finite instead of dividing by zero.
+    #[test]
+    fn degenerate_strokes_and_arrows_add_no_geometry() {
+        let mut coincident = Mesh::new("window-mark", ArchId(0));
+        push_stroke(&mut coincident, [0.5, 0.5], [0.5, 0.5], -0.01, 0.01);
+        assert!(coincident.positions.is_empty(), "a zero-length stroke drew vertices");
+        let mut no_depth = Mesh::new("window-mark", ArchId(0));
+        push_stroke(&mut no_depth, [0.0, 0.0], [1.0, 1.0], f64::NAN, f64::NAN);
+        assert!(no_depth.positions.is_empty(), "a non-finite depth drew vertices");
+        let mut vertical = Mesh::new("window-mark", ArchId(0));
+        push_stroke(&mut vertical, [0.0, 0.0], [0.0, 1.0], -0.01, 0.01);
+        assert!(!vertical.positions.is_empty(), "a vertical stroke drew nothing");
+        let marks = arrow([0.5, 0.5], [0.5, 0.5]);
+        assert_eq!(marks.len(), 3);
+        for mark in &marks {
+            let Mark::Line { a, b } = *mark else { panic!("an arrow mark is not a line") };
+            for v in [a[0], a[1], b[0], b[1]] {
+                assert!(v.is_finite(), "a coincident arrow left {v}");
+            }
+        }
+        let shaft = arrow([0.0, 0.0], [10.0, 0.0]);
+        let Mark::Line { a, b } = shaft[0] else { panic!("the first mark is the shaft") };
+        assert_eq!(a, [0.0, 0.0]);
+        assert_eq!(b, [10.0, 0.0]);
+    }
+
     /// Every plant preview has soil, not just shrubs: trees and ground covers too.
     #[test]
     fn every_plant_preview_has_soil() {
@@ -384,5 +463,322 @@ mod tests {
         let side = bounds.max[0] - bounds.min[0];
         assert!(side > 0.0, "soil has zero width");
         assert!(side < 10.0, "soil is unreasonably large: {} m", side);
+    }
+
+    /// Every style's marks stay on the glass of any legal size, and no mark is a zero-length stroke
+    /// or a bar that is not ordered.
+    #[test]
+    fn style_marks_are_finite_and_within_the_glass_for_every_style() {
+        let glass = [-3.0, 3.0, 0.5, 2.5];
+        let [left, right, bottom, top] = glass;
+        for style in WINDOW_STYLES {
+            let marks = style_marks(style, glass);
+            assert_eq!(!marks.is_empty(), !matches!(style, "picture" | "fixed"), "{style}");
+            for mark in &marks {
+                match *mark {
+                    Mark::Bar { u0, u1, z0, z1 } => {
+                        assert!(u0 >= left && u1 <= right && z0 >= bottom && z1 <= top, "{style}: the bar leaves the glass");
+                        assert!(u1 > u0 && z1 > z0, "{style}: the bar is not ordered");
+                    }
+                    Mark::Line { a, b } => {
+                        assert!(a[0] >= left && a[0] <= right && b[0] >= left && b[0] <= right, "{style}: the line leaves the glass sideways");
+                        assert!(a[1] >= bottom && a[1] <= top && b[1] >= bottom && b[1] <= top, "{style}: the line leaves the glass vertically");
+                        assert!(a != b, "{style}: a zero-length line");
+                    }
+                }
+            }
+        }
+    }
+
+    /// An arrow's head is a fixed size however long its shaft is, and every one of its three marks
+    /// stays finite.
+    #[test]
+    fn an_arrow_head_is_the_same_size_however_long_its_shaft() {
+        let head_lengths = |marks: &[Mark]| {
+            marks
+                .iter()
+                .skip(1)
+                .map(|m| match *m {
+                    Mark::Line { a, b } => ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt(),
+                    Mark::Bar { .. } => f64::NAN,
+                })
+                .collect::<Vec<f64>>()
+        };
+        let short = arrow([0.0, 0.0], [0.1, 0.0]);
+        let long = arrow([0.0, 0.0], [5.0, 0.0]);
+        for (a, b) in head_lengths(&short).iter().zip(head_lengths(&long)) {
+            assert!((a - b).abs() < 1e-12, "the head grows with the shaft: {a} against {b}");
+            assert!((a - MARK_HEAD * std::f64::consts::SQRT_2).abs() < 1e-9, "head stroke {a}");
+        }
+        let Mark::Line { a, b } = short[0] else { panic!("the first mark is the shaft") };
+        assert_eq!(a, [0.0, 0.0]);
+        assert_eq!(b, [0.1, 0.0]);
+        for mark in &long {
+            let Mark::Line { a: start, .. } = *mark else { panic!("an arrow mark is not a line") };
+            assert!(start.iter().all(|v| v.is_finite()));
+        }
+        for mark in &long[1..] {
+            let Mark::Line { a: start, .. } = *mark else { panic!("a head stroke is not a line") };
+            assert_eq!(start, [5.0, 0.0], "a head stroke does not start at the tip");
+        }
+    }
+
+    /// A stroke is six closed faces of finite vertices, spanning exactly the depth it is given.
+    #[test]
+    fn a_stroke_is_six_faces_spanning_its_depth() {
+        let mut mesh = Mesh::new("window-mark", ArchId(0));
+        push_stroke(&mut mesh, [0.0, 0.0], [1.0, 2.0], -0.011, 0.011);
+        assert_eq!(mesh.positions.len(), 24, "six quads of four corners");
+        assert_eq!(mesh.normals.len(), 24);
+        assert_eq!(mesh.uvs.len(), 24);
+        assert_eq!(mesh.indices.len(), 36, "six quads of two triangles");
+        assert!(mesh.positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
+        assert!(mesh.normals.iter().all(|n| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1.0).abs() < 1e-5));
+        let (min_y, max_y) = mesh.positions.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p[1] as f64), hi.max(p[1] as f64)));
+        assert!((min_y + 0.011).abs() < 1e-6, "the stroke starts at {min_y}");
+        assert!((max_y - 0.011).abs() < 1e-6, "the stroke ends at {max_y}");
+    }
+
+    /// Every built-in door and window previews as an opening of its own meshes inside the preview
+    /// wall, and the wall itself is never in the picture.
+    #[test]
+    fn every_builtin_opening_item_previews_inside_its_wall() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let items: Vec<ItemRecord> = s.library.items().iter().filter(|r| r.kind == ItemKind::Door || r.kind == ItemKind::Window).cloned().collect();
+        assert!(items.len() >= 10, "the library should have doors and windows");
+        for item in &items {
+            let p = preview(&mut s.library, item).expect("a preview").expect("a picture");
+            assert!(!p.meshes.is_empty(), "{}: no meshes", item.id);
+            assert!(p.meshes.iter().all(|m| !m.material.starts_with("wall")), "{}: the wall is in the picture", item.id);
+            for mesh in &p.meshes {
+                let bounds = mesh.bounds();
+                assert!(bounds.min[0] >= -WALL_LENGTH && bounds.max[0] <= WALL_LENGTH, "{}: {} leaves the wall", item.id, mesh.material);
+                assert!(bounds.max[2] <= WALL_HEIGHT + 1e-3, "{}: {} is above the wall", item.id, mesh.material);
+            }
+        }
+    }
+
+    /// A style that is only whitespace draws nothing, and a style spelled with case and padding is
+    /// the same style as its canonical name.
+    #[test]
+    fn a_blank_style_draws_nothing_and_padding_changes_nothing() {
+        let glass = [0.0, 1.0, 0.0, 1.0];
+        for style in ["", " ", "\t", "   ", "  \n "] {
+            assert!(style_marks(style, glass).is_empty(), "{style:?} drew a mark");
+        }
+        assert_eq!(style_marks(" Casement ", glass), style_marks("casement", glass));
+        assert_eq!(style_marks("Double-Hung", glass), style_marks(" double-hung  ", glass));
+    }
+
+    /// A rail and a mullion are drawn with the same thickness, half of `MARK_BAR_HALF` either side
+    /// of their centre line, whatever the glass they are drawn on.
+    /// The line width is exact in an `f32` vertex, so a stroke stored in a mesh is exactly as wide
+    /// as the constant says, and not one ulp wider or narrower.
+    #[test]
+    fn mark_widths_are_exact_in_f32_vertices() {
+        assert_eq!(f64::from(MARK_LINE_WIDTH as f32), MARK_LINE_WIDTH, "the line width is not exact in f32");
+        let mut mesh = Mesh::new("window-mark", ArchId(0));
+        push_stroke(&mut mesh, [0.25, 0.5], [0.75, 0.5], -MARK_DEPTH / 2.0, MARK_DEPTH / 2.0);
+        let across = mesh.positions.iter().map(|p| p[2] as f64);
+        let (lo, hi) = across.clone().fold((f64::MAX, f64::MIN), |(l, h), v| (l.min(v), h.max(v)));
+        assert_eq!(lo, 0.5 - MARK_LINE_WIDTH / 2.0, "a horizontal stroke starts {lo} across");
+        assert_eq!(hi, 0.5 + MARK_LINE_WIDTH / 2.0, "a horizontal stroke ends {hi} across");
+    }
+
+    /// A hung window's meeting rail spans the whole glass however the glass is placed or sized, and
+    /// the mullions of a divided light stay inside it.
+    #[test]
+    fn a_hung_rail_spans_the_whole_glass() {
+        let glasses = [[0.0, 1.0, 0.0, 1.0], [-3.0, 3.0, 0.5, 2.5], [0.0, 2.0 * MARK_MIN_GLASS, 0.0, MARK_MIN_GLASS]];
+        for glass in glasses {
+            let [left, right, bottom, top] = glass;
+            for style in ["single-hung", "double-hung"] {
+                let rail = style_marks(style, glass)
+                    .into_iter()
+                    .find_map(|m| matches!(m, Mark::Bar { .. }).then_some(m))
+                    .unwrap_or_else(|| panic!("{style} on {glass:?} draws no rail"));
+                let Mark::Bar { u0, u1, z0, z1 } = rail else { panic!("a rail is not a bar") };
+                assert_eq!(u0, left, "{style} on {glass:?}: the rail does not start at the glass");
+                assert_eq!(u1, right, "{style} on {glass:?}: the rail does not reach the glass");
+                assert!(z0 >= bottom && z1 <= top, "{style} on {glass:?}: the rail leaves the glass");
+            }
+            for mark in style_marks("bow", glass) {
+                let Mark::Bar { u0, u1, .. } = mark else { panic!("a bow mark is not a bar") };
+                assert!(u0 >= left && u1 <= right, "{glass:?}: a mullion leaves the glass");
+            }
+        }
+    }
+
+    /// Whatever the record says, a hostile size leaves every mesh of the preview — the header and
+    /// the casing above the rough opening included — inside the wall.
+    #[test]
+    fn hostile_sizes_keep_the_header_inside_the_wall() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let huge = [1e300f64, 0.2, 1e300];
+        for id in ["window:casement", "window:double-hung", "door:hinged", "door:sliding"] {
+            let mut item = s.library.item(id).unwrap().clone();
+            item.size = Some(huge);
+            let preview = preview(&mut s.library, &item).expect("a preview of a huge size").expect("a huge size still has a picture");
+            assert!(!preview.meshes.is_empty(), "{id}: no meshes");
+            for mesh in &preview.meshes {
+                let bounds = mesh.bounds();
+                assert!(bounds.max[2] <= WALL_HEIGHT + 1e-9, "{id}: {} stands above the wall at {}", mesh.material, bounds.max[2]);
+                assert!(bounds.min[0] >= -WALL_LENGTH && bounds.max[0] <= WALL_LENGTH, "{id}: {} leaves the wall", mesh.material);
+            }
+        }
+    }
+
+    #[test]
+    fn a_rail_and_a_mullion_have_the_same_width() {
+        let glass = [0.0, 2.0, 0.0, 1.0];
+        let rail = style_marks("single-hung", glass)
+            .into_iter()
+            .find_map(|m| matches!(m, Mark::Bar { .. }).then_some(m))
+            .expect("a single-hung style draws a rail");
+        let mullion =
+            style_marks("box", glass).into_iter().find_map(|m| matches!(m, Mark::Bar { .. }).then_some(m)).expect("a box style draws mullions");
+        let Mark::Bar { u0: ru0, u1: ru1, z0: rz0, z1: rz1 } = rail else { panic!("a rail is not a bar") };
+        let Mark::Bar { u0: mu0, u1: mu1, .. } = mullion else { panic!("a mullion is not a bar") };
+        assert!((ru1 - ru0 - glass[1]).abs() < 1e-12, "a rail spans {}..{}", ru0, ru1);
+        assert!((rz1 - rz0 - 2.0 * MARK_BAR_HALF).abs() < 1e-12, "a rail is {rz0}..{rz1} tall");
+        assert!((mu1 - mu0 - 2.0 * MARK_BAR_HALF).abs() < 1e-12, "a mullion is {mu0}..{mu1} wide");
+    }
+
+    /// An arrow on a diagonal shaft keeps every mark, head included, inside the glass it is drawn
+    /// on, and its shaft ends exactly at its tip.
+    #[test]
+    fn a_diagonal_arrow_stays_inside_the_glass() {
+        let marks = arrow([0.2, 0.2], [0.8, 0.8]);
+        assert_eq!(marks.len(), 3);
+        for mark in &marks {
+            let Mark::Line { a, b } = *mark else { panic!("an arrow mark is not a line") };
+            for v in a.iter().chain(b.iter()) {
+                assert!((0.0..=1.0).contains(v), "an arrow mark leaves the glass at {v}");
+                assert!(v.is_finite(), "an arrow mark left {v}");
+            }
+        }
+        let Mark::Line { a, b } = marks[0] else { panic!("the first mark is the shaft") };
+        assert_eq!(a, [0.2, 0.2]);
+        assert_eq!(b, [0.8, 0.8]);
+    }
+
+    /// A glass with no width or no height at all is refused, and a glass whose inset would cross
+    /// itself (narrower than twice `MARK_INSET`) draws nothing rather than an inverted bar.
+    #[test]
+    fn a_glass_too_narrow_for_the_inset_draws_nothing() {
+        for glass in [
+            [0.0, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 2.0 * MARK_INSET, 0.0, 1.0],
+            [0.0, 2.0 * MARK_INSET - 0.001, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 2.0 * MARK_INSET - 0.001],
+        ] {
+            for style in ["casement", "single-hung", "slider", "bay"] {
+                assert!(style_marks(style, glass).is_empty(), "{style} drew a mark on {glass:?}");
+            }
+        }
+    }
+
+    /// A style name the table does not know draws nothing however it is spelled, and one it does
+    /// know ignores case and padding; every mark of every known style stays on the glass.
+    #[test]
+    fn an_unknown_style_spelling_draws_nothing_and_a_known_one_ignores_padding() {
+        let glass = [0.0, 1.0, 0.0, 1.0];
+        for style in ["casement!", "casement x", "casement door", "single hung", "doublehung", "slider/awning", "bay window", "0.5"] {
+            assert!(style_marks(style, glass).is_empty(), "{style:?} drew a mark");
+        }
+        for style in WINDOW_STYLES {
+            let padded = format!(" {style} \n");
+            let marks = style_marks(&padded, glass);
+            assert_eq!(marks.is_empty(), style_marks(style, glass).is_empty(), "{style}: padding changes the answer");
+            for mark in &marks {
+                let values: [f64; 4] = match *mark {
+                    Mark::Bar { u0, u1, z0, z1 } => [u0, u1, z0, z1],
+                    Mark::Line { a, b } => [a[0], a[1], b[0], b[1]],
+                };
+                assert!(values.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)), "{style}: a mark leaves the glass at {values:?}");
+            }
+        }
+    }
+
+    /// An arrow's head is symmetric about its shaft: both strokes start at the tip, and the middle
+    /// of their two ends is the base of the head, however the arrow is aimed.
+    #[test]
+    fn an_arrows_head_is_symmetric_about_its_shaft() {
+        let cases = [([0.0, 0.0], [1.0, 0.0]), ([0.2, 0.2], [0.8, 0.8]), ([1.0, 0.0], [0.0, 0.0]), ([0.0, 1.0], [0.0, -1.0])];
+        for (from, tip) in cases {
+            let marks = arrow(from, tip);
+            assert_eq!(marks.len(), 3);
+            let Mark::Line { a, b } = marks[0] else { panic!("the first mark is the shaft") };
+            assert_eq!(a, from, "the shaft does not start where the arrow starts");
+            assert_eq!(b, tip, "the shaft does not end at the tip");
+            let dx = tip[0] - from[0];
+            let dz = tip[1] - from[1];
+            let scale = MARK_HEAD / dx.hypot(dz);
+            let base = [tip[0] - dx * scale, tip[1] - dz * scale];
+            let mut ends = Vec::new();
+            for mark in &marks[1..] {
+                match *mark {
+                    Mark::Line { a: start, b } => {
+                        assert_eq!(start, tip, "a head stroke does not start at the tip");
+                        ends.push(b);
+                    }
+                    Mark::Bar { .. } => panic!("a head stroke is not a line"),
+                }
+            }
+            assert_eq!(ends.len(), 2);
+            let mid = [(ends[0][0] + ends[1][0]) / 2.0, (ends[0][1] + ends[1][1]) / 2.0];
+            for (want, got) in base.iter().zip(mid.iter()) {
+                assert!((want - got).abs() < 1e-12, "the head leans away from its shaft: {base:?} against {mid:?}");
+            }
+        }
+    }
+
+    /// A stroke is as wide as `MARK_LINE_WIDTH`: along its own direction it runs from its start to
+    /// its end, and sideways it takes half the width either side of that line.
+    #[test]
+    fn a_stroke_is_as_wide_as_the_line_width() {
+        let extent = |a: [f64; 2], b: [f64; 2]| {
+            let mut mesh = Mesh::new("window-mark", ArchId(0));
+            push_stroke(&mut mesh, a, b, -0.011, 0.011);
+            assert!(!mesh.positions.is_empty(), "a stroke of length {} drew nothing", (b[0] - a[0]).hypot(b[1] - a[1]));
+            let pick = |axis: usize, fold: fn(f64, f64) -> f64| {
+                mesh.positions.iter().map(|p| p[axis] as f64).fold(if fold == f64::max { f64::MIN } else { f64::MAX }, fold)
+            };
+            (pick(0, f64::min), pick(0, f64::max), pick(2, f64::min), pick(2, f64::max))
+        };
+        let half = MARK_LINE_WIDTH / 2.0;
+        let (xmin, xmax, zmin, zmax) = extent([0.0, 0.0], [1.0, 0.0]);
+        assert!(xmin.abs() < 1e-12 && (xmax - 1.0).abs() < 1e-12, "a horizontal stroke spans {xmin}..{xmax} along");
+        assert!((zmin + half).abs() < 1e-12 && (zmax - half).abs() < 1e-12, "a horizontal stroke is {zmin}..{zmax} across");
+        let (xmin, xmax, zmin, zmax) = extent([0.0, 0.0], [0.0, 1.0]);
+        assert!((xmin + half).abs() < 1e-12 && (xmax - half).abs() < 1e-12, "a vertical stroke is {xmin}..{xmax} across");
+        assert!(zmin.abs() < 1e-12 && (zmax - 1.0).abs() < 1e-12, "a vertical stroke spans {zmin}..{zmax} along");
+    }
+
+    /// Glass just above `MARK_MIN_GLASS` still draws its marks, all of them finite and inside it:
+    /// a rail with its arrow and the four mullions of a bow stay on the glass.
+    #[test]
+    fn glass_just_above_the_minimum_still_draws_inside_it() {
+        let side = MARK_MIN_GLASS + 1e-9;
+        let glass = [0.0, side, 0.0, side];
+        let hung = style_marks("single-hung", glass);
+        assert!(!hung.is_empty(), "a single hung of the smallest legal glass draws nothing");
+        let bow = style_marks("bow", glass);
+        assert_eq!(bow.iter().filter(|m| matches!(*m, Mark::Bar { .. })).count(), 4, "a bow of the smallest legal glass does not draw four mullions");
+        for (style, marks) in [("single-hung", hung), ("bow", bow)] {
+            for mark in &marks {
+                let values: [f64; 4] = match *mark {
+                    Mark::Bar { u0, u1, z0, z1 } => {
+                        assert!(u1 > u0 && z1 > z0, "{style}: the bar is not ordered on {glass:?}");
+                        [u0, u1, z0, z1]
+                    }
+                    Mark::Line { a, b } => [a[0], a[1], b[0], b[1]],
+                };
+                assert!(values.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)), "{style}: a mark leaves {glass:?} at {values:?}");
+            }
+        }
     }
 }
