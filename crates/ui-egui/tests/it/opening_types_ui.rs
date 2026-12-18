@@ -381,7 +381,7 @@ fn mark_field_is_visible_without_scrolling_when_the_door_tool_starts() {
     // The opening tools live on the Architecture tab, which the Tool Sets do not show while
     // another tab is active: reach the tab first, as the guide does. Clicking the active tab
     // again changes nothing.
-    let tab = h.query_all_by_label("Architecture").min_by_key(|n| n.rect().center().y).expect("the Architecture tab");
+    let tab = h.query_all_by_label("Architecture").min_by(|a, b| a.rect().center().y.total_cmp(&b.rect().center().y)).expect("the Architecture tab");
     tab.click();
     h.run_steps(3);
 
