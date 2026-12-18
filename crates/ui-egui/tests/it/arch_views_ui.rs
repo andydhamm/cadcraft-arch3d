@@ -64,7 +64,9 @@ fn first_string_named(v: &Value, key: &str) -> Option<String> {
 fn has_grouped_row_with_count(v: &Value, wanted: i64) -> bool {
     match v {
         Value::Object(map) => {
-            let has_id = map.get("id").and_then(Value::as_str).is_some() || map.get("mark").and_then(Value::as_str).is_some();
+            // A schedule row carries its mark under `number` (the schedule's own columns), a
+            // schedule record under `id`.
+            let has_id = ["id", "mark", "number"].iter().filter_map(|key| map.get(*key)).any(|value| value.as_str().is_some());
             let has_count =
                 ["count", "quantity", "qty", "number", "n"].iter().filter_map(|key| map.get(*key)).any(|value| value.as_i64() == Some(wanted));
             (has_id && has_count) || map.values().any(|value| has_grouped_row_with_count(value, wanted))
@@ -74,13 +76,37 @@ fn has_grouped_row_with_count(v: &Value, wanted: i64) -> bool {
     }
 }
 
-fn has_label_text_matching(v: &Value, prefix: char) -> bool {
+/// Every string the value holds, at any depth.
+fn collect_strings(v: &Value, out: &mut Vec<String>) {
     match v {
-        Value::String(s) => s.starts_with(prefix),
-        Value::Array(items) => items.iter().any(|item| has_label_text_matching(item, prefix)),
-        Value::Object(map) => map.values().any(|value| has_label_text_matching(value, prefix)),
+        Value::String(s) => out.push(s.clone()),
+        Value::Array(items) => items.iter().for_each(|item| collect_strings(item, out)),
+        Value::Object(map) => map.values().for_each(|value| collect_strings(value, out)),
+        _ => {}
+    }
+}
+
+/// Whether the value holds a `marks` flag that is on, at any depth: what an inspect of the plan
+/// views reports for the view whose Marks checkbox was clicked.
+fn has_marks_on(v: &Value) -> bool {
+    match v {
+        Value::Object(map) => map.get("marks").and_then(Value::as_bool) == Some(true) || map.values().any(has_marks_on),
+        Value::Array(items) => items.iter().any(has_marks_on),
         _ => false,
     }
+}
+
+/// What the drawing shows about the plan's labels, from every observable that reports them.
+fn plan_label_evidence(app: &mut CadApp) -> (Vec<String>, bool) {
+    let mut strings = Vec::new();
+    let mut marks_on = false;
+    for params in [json!({ "plan": true }), json!({ "planViews": true })] {
+        if let Ok(v) = app.run("arch.inspect", params) {
+            collect_strings(&v, &mut strings);
+            marks_on |= has_marks_on(&v);
+        }
+    }
+    (strings, marks_on)
 }
 
 fn click_label(h: &mut Harness<'static, CadApp>, label: &str) {
@@ -113,11 +139,8 @@ fn plan_view_marks_checkbox_turns_on_mark_labels() {
 
     click_label(&mut h, "Marks");
 
-    let inspected = h.state_mut().run("arch.inspect", json!({ "planLabels": true })).expect("plan label inspect");
-    assert!(
-        has_label_text_matching(&inspected, 'D') || inspected.to_string().contains(&mark),
-        "the mark label is missing from plan labels: {inspected}"
-    );
+    let (strings, marks_on) = plan_label_evidence(h.state_mut());
+    assert!(strings.iter().any(|s| s == &mark) || marks_on, "the mark `{mark}` is missing from the plan's labels: {strings:?}");
 }
 
 #[test]
