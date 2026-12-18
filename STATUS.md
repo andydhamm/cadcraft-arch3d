@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-18 19:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-18 20:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 50 of 52 segments merged · 12 of 15 acceptance checks**
 
-19,482 workspace tests passing at the last merge · 2159 segments merged in all · 0 of 19 seats working
+19,514 workspace tests passing at the last merge · 2163 segments merged in all · 0 of 19 seats working
 
 ## Phases
 
@@ -41,7 +41,7 @@ Updated 2026-12-18 19:45 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 12 / 15 | 37.8 h so far · expected done Dec 18 21:13–Dec 19 06:03 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 12 / 15 | 38.0 h so far · expected done Dec 18 21:28–Dec 19 06:18 UTC |
 
 ## Phase 31 segments
 
@@ -56,6 +56,10 @@ Updated 2026-12-18 19:45 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 18 19:49 | `harden-p30-guide-29-material-library` | merged | 19,514 pass | qwen4-ws5 |
+| Dec 18 19:49 | `harden-p31-fix-saved-bay-depth` | merged | 19,514 pass | darwin-ws3 |
+| Dec 18 19:49 | `harden-p31-fix-panelled-face` | merged | 19,514 pass | qwen4-ws5 |
+| Dec 18 19:49 | `harden-p31-fix-word-matching` | merged | 19,514 pass | darwin-ws3 |
 | Dec 18 19:02 | `p31-fix-one-mark-label` | refused | 19,483 pass | qwen4-ws5 |
 | Dec 18 18:02 | `harden-p30-guide-34-your-own-items` | merged | 19,482 pass | qwen4-ws5 |
 | Dec 18 18:02 | `p31-fix-saved-bay-depth` | merged | 19,482 pass | qwen4-ws2 |
@@ -64,10 +68,6 @@ Updated 2026-12-18 19:45 UTC. This page and the card in the README are regenerat
 | Dec 18 16:37 | `p31-fix-bow-plan-panels` | merged | 19,470 pass | qwen4-ws2 |
 | Dec 18 16:03 | `harden-p31-fix-casement-sashes` | merged | 19,463 pass | qwen4-ws5 |
 | Dec 18 15:12 | `p31-fix-half-glazed-pane` | merged | 19,439 pass | qwen4-ws2 |
-| Dec 18 14:52 | `p31-fix-casement-sashes` | merged | 19,437 pass | qwen4-ws2 |
-| Dec 18 14:23 | `p31-fix-type-section-visible` | merged | 19,432 pass | qwen4-ws5 |
-| Dec 18 14:23 | `p31-fix-projection-side` | merged | 19,432 pass | qwen4-ws1 |
-| Dec 18 13:58 | `harden-p30-item-records` | merged | 19,427 pass | qwen4-ws5 |
 
 ## Seats active in the last hour
 
@@ -82,7 +82,7 @@ Updated 2026-12-18 19:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2143 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2143 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | idle | 189 |
 | mai-flash-b | mai-code-1.1-flash | idle | 143 |
@@ -90,5 +90,5 @@ Updated 2026-12-18 19:45 UTC. This page and the card in the README are regenerat
 | qwen4-ws1 | qwen4 | merging | 452 |
 | qwen4-ws2 | qwen4 | gate | 90 |
 | qwen4-ws5 | qwen4 | gate | 209 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1715 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1716 |
 | tturbo-mac2 | tturbo-ultraheretic | held | 1121 |
