@@ -20,8 +20,8 @@ use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use cadcraft_arch::opening::{ROUGH_ALLOWANCE, min_segment, place_opening, project_to_wall, validate_placement};
 use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::opening_type::{
-    DoorOperation, LeafKind, OpeningType, ParsedMark, Projection, WindowOperation, canonical_style, default_type, door_mark, location_error,
-    parse_mark, style_names, type_for_style, window_mark,
+    DoorOperation, DoorType, LeafKind, OpeningType, ParsedMark, Projection, WindowOperation, canonical_style, default_type, door_mark,
+    location_error, parse_mark, style_names, type_for_style, window_mark,
 };
 use cadcraft_doc::arch::{
     ArchModel, Grille, Hinge, MAX_GRILLE_LITES, MAX_OPENINGS, Opening, OpeningKind, OpeningSides, OpeningTop, Swing, arch_handle, handle_json,
@@ -424,9 +424,9 @@ fn parse_mark_for_command(cmd: &'static str, kind: OpeningKind, mark: &str) -> R
     }
 }
 
-fn garage_overhead_mark(mark: &str) -> Option<(bool, OpeningType)> {
+fn garage_overhead_mark(mark: &str) -> Option<(bool, DoorType)> {
     let b = mark.as_bytes();
-    if b.len() < 7 || b.first().copied() != Some(b'D') {
+    if b.len() != 7 || b.first().copied() != Some(b'D') {
         return None;
     }
     let digit = |i: usize| b.get(i).copied().and_then(|c| c.checked_sub(b'0'));
@@ -446,16 +446,14 @@ fn garage_overhead_mark(mark: &str) -> Option<(bool, OpeningType)> {
     if !(1..=99).contains(&style_no) {
         return None;
     }
-    let mut ty = default_type(OpeningKind::GarageDoor);
-    if let OpeningType::Door(dt) = &mut ty {
-        dt.operation = DoorOperation::Overhead;
-        dt.leaves = leaves;
-        dt.leaves_set = true;
-        dt.style_no = style_no;
-    } else {
+    let OpeningType::Door(mut dt) = default_type(OpeningKind::GarageDoor) else {
         return None;
-    }
-    Some((location == 0, ty))
+    };
+    dt.operation = DoorOperation::Overhead;
+    dt.leaves = leaves;
+    dt.leaves_set = true;
+    dt.style_no = style_no;
+    Some((location == 0, dt))
 }
 
 fn door_operation_for_command(cmd: &'static str, kind: OpeningKind, ty: &OpeningType) -> Result<(), EngineError> {

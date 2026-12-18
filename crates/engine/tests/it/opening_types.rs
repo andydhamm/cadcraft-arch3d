@@ -445,6 +445,84 @@ fn door_leaf_and_style_number_round_trip_through_a_mark() {
     }
 }
 
+/// A type param given as `null` is absent: the kind default is placed and no label is stored.
+#[test]
+fn a_null_type_param_is_treated_as_absent() {
+    let mut s = walls();
+    let plain = s.execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 0.9, "height": 2.1})).expect("a plain door");
+    let nulls = s
+        .execute(
+            "door",
+            &json!({"wall": "w0", "offset": 5.0, "width": 0.9, "height": 2.1, "operation": null, "leaves": null, "leaf": null,
+                    "styleNumber": null, "label": null, "mark": null}),
+        )
+        .expect("a door with every type param null");
+    assert_eq!(row(&nulls)["mark"], row(&plain)["mark"], "a null type param places the kind default");
+    let d = s.doc().expect("doc");
+    assert_eq!(d.arch.openings[1].style, "hinged", "the kind default style is stored");
+    assert!(d.arch.openings[1].label.is_none(), "a null label stores none");
+    assert_eq!(d.arch.openings.len(), 2, "both doors are placed");
+}
+
+/// A type param that is neither a name nor an integer is refused naming the param and changes nothing.
+#[test]
+fn a_type_param_of_the_wrong_shape_is_refused_by_its_name() {
+    let mut s = walls();
+    let before = s.doc().expect("doc").arch_revision;
+    for (key, value) in [("operation", json!(6)), ("leaves", json!(10)), ("leaf", json!("roman")), ("styleNumber", json!("7"))] {
+        let mut p = json!({"wall": "w0", "offset": 2.0, "width": 0.9, "height": 2.1});
+        p.as_object_mut().expect("an object").insert(key.to_string(), value);
+        let e = s.execute("door", &p).unwrap_err();
+        let msg = format!("{e}");
+        assert!(msg.contains(key), "`{key}` refusal names the param: {msg}");
+        assert_eq!(s.doc().expect("doc").arch_revision, before, "`{key}` changes nothing");
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "`{key}` adds an opening");
+    }
+    for (key, value) in
+        [("operation", json!(6)), ("sashes", json!(0)), ("projection", json!("bay")), ("projectionDepth", json!("0.8")), ("sideAngle", json!(true))]
+    {
+        let mut p = json!({"wall": "w1", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9});
+        p.as_object_mut().expect("an object").insert(key.to_string(), value);
+        let e = s.execute("window", &p).unwrap_err();
+        let msg = format!("{e}");
+        assert!(msg.contains(key), "`{key}` refusal names the param: {msg}");
+        assert_eq!(s.doc().expect("doc").arch_revision, before, "`{key}` changes nothing");
+        assert_eq!(s.doc().expect("doc").arch.openings.is_empty(), "`{key}` adds an opening");
+    }
+}
+
+/// A window mark on a garage door is refused at digit 0, and the window stays the only opening.
+#[test]
+fn a_window_mark_on_a_garage_door_is_refused_at_the_letter() {
+    let mut s = walls();
+    let w = s.execute("window", &json!({"wall": "w0", "offset": 3.0, "width": 1.2, "height": 1.2, "sill": 0.9})).expect("a window");
+    let mark = mark_of(&w);
+    assert!(mark.starts_with('W'), "a window mark starts with W: {mark}");
+    let before = s.doc().expect("doc").arch_revision;
+    let e = s.execute("garagedoor", &json!({"wall": "w0", "offset": 6.0, "width": 2.4, "height": 2.1, "mark": mark})).unwrap_err();
+    let msg = format!("{e}");
+    assert!(msg.contains("digit 0"), "a window mark on a garage door is refused at digit 0: {msg}");
+    assert_eq!(s.doc().expect("doc").arch_revision, before, "a refusal changes nothing");
+    assert_eq!(s.doc().expect("doc").arch.openings.len(), 1, "a refusal adds no garage door");
+}
+
+/// A mark holds its own digits: one more character is refused and changes nothing.
+#[test]
+fn a_garage_door_mark_with_a_trailing_digit_is_refused() {
+    let mut s = walls();
+    let first = s
+        .execute("garagedoor", &json!({"wall": "w0", "offset": 2.0, "width": 2.4, "height": 2.1, "operation": "overhead", "leaves": 2}))
+        .expect("a two-leaf overhead garage door");
+    let mark = mark_of(&first);
+    assert!(mark.starts_with('D'), "a garage door mark starts with D: {mark}");
+    let before = s.doc().expect("doc").arch_revision;
+    let e = s.execute("garagedoor", &json!({"wall": "w0", "offset": 6.0, "width": 2.4, "height": 2.1, "mark": format!("{mark}9")})).unwrap_err();
+    let msg = format!("{e}");
+    assert!(!msg.is_empty(), "a mark with a trailing digit is refused: {msg}");
+    assert_eq!(s.doc().expect("doc").arch_revision, before, "a refusal changes nothing");
+    assert_eq!(s.doc().expect("doc").arch.openings.len(), 1, "a refusal adds no garage door");
+}
+
 #[test]
 fn moving_a_labelled_door_keeps_its_label() {
     let mut s = walls();
