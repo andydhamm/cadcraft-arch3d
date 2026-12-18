@@ -414,9 +414,11 @@ pub fn opening_type_section(app: &mut CadApp, ui: &mut egui::Ui) {
     }
     if let Some(message) = refusal {
         let font = crate::theme::small();
-        let galley = ui.painter().layout_no_wrap(message, font.clone(), FIELD_ERROR);
+        let galley = ui.painter().layout_no_wrap(message.clone(), font.clone(), FIELD_ERROR);
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), galley.size().y), Sense::hover());
-        ui.painter().galley(rect.min, galley, FIELD_ERROR);
+        // Painted as ordinary text, like the section's other strings, so the sentence reaches the
+        // interface's own texts and not only the shape list.
+        ui.painter().text(rect.min, egui::Align2::LEFT_TOP, message, font, FIELD_ERROR);
     }
 }
 
