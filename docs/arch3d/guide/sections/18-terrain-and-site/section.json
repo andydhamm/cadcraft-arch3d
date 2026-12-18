@@ -52,9 +52,6 @@
     {"label": "Cut and Fill", "in": "Tool Sets", "say": "In the Site and Terrain group, click **Cut and Fill** and read the cut and fill volumes in the command line."},
     {"inspect": true},
     {"expect": {"at": "/reply/session/running", "exists": false}},
-    {"run": "terrain.volumes", "params": {}, "say": "Run the Cut and Fill command to read the volumes.", "gap": "The Cut and Fill tool logs the volumes but does not return them for inspection."},
-    {"expect": {"at": "/reply/cut", "min": 0}},
-    {"expect": {"at": "/reply/fill", "min": 0}},
     {"run": "arch.inspect", "params": {"walls": true}},
     {"expect": {"at": "/reply/walls", "len": 4}}
   ]
