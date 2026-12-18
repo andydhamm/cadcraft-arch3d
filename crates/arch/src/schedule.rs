@@ -973,22 +973,25 @@ mod tests {
         assert_eq!(number_key("SB36"), u64::MAX);
         assert_eq!(number_key("T2484"), u64::MAX);
 
-        // Grouped rows order by each mark's lowest member id, never by a parsed code.
+        // Grouped rows order by each mark's lowest member id, never by the code text: the wider
+        // cabinet is made first, so its code ("B36", which sorts after "B24") must not reorder
+        // the rows. Two cabinets of different widths are two marks.
         let mut model = ArchModel::default();
         model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
-        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
-        opening_with_id(&mut model, 0, 1, 1.2, 1.2, 0.9, OpeningKind::Window, "SB36");
-        opening_with_id(&mut model, 1, 1, 0.6, 0.6, 0.9, OpeningKind::Window, "T2484");
+        cabinet_with_id(&mut model, 0, 0, CabinetKind::Base, 0.914, 0.6, 0.8, Fronts::Doors, 2, 0);
+        cabinet_with_id(&mut model, 1, 0, CabinetKind::Base, 0.61, 0.6, 0.8, Fronts::Doors, 2, 0);
         let schedule = Schedule {
-            kind: ScheduleKind::Window,
+            kind: ScheduleKind::Cabinet,
             columns: vec!["number".into(), "count".into()],
             group: ScheduleGroup::Type,
             ..Schedule::default()
         };
         let got = rows(&model, &schedule);
         assert_eq!(got.len(), 2);
-        assert_eq!(got[0].members, vec!["o0".to_string()]);
-        assert_eq!(got[1].members, vec!["o1".to_string()]);
+        assert_eq!(got[0].members, vec!["cb0".to_string()]);
+        assert_eq!(got[1].members, vec!["cb1".to_string()]);
+        // Ordered by member id, not by the mark: the first row's code sorts after the second's.
+        assert!(got[0].number > got[1].number, "{} sorts before {}", got[0].number, got[1].number);
     }
 
     #[test]
