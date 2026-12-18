@@ -339,7 +339,7 @@ fn remember_tool(ui: &egui::Ui, cmd: &str) {
 /// asks for a wall and then for an offset or one of its parameters.
 fn opening_tool_running(app: &CadApp) -> bool {
     let Some(prompt) = app.session.current_prompt() else { return false };
-    let text = prompt.accept.text.to_ascii_lowercase();
+    let text = prompt.text.to_ascii_lowercase();
     text.starts_with("select wall") || (text.contains("offset or") && text.contains("mark"))
 }
 
