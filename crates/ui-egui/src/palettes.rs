@@ -337,32 +337,38 @@ fn remember_tool(ui: &egui::Ui, cmd: &str) {
 /// Whether one of the three opening tools is running: the Type section belongs to a running
 /// command, not to a tab.
 fn opening_tool_running(app: &CadApp) -> bool {
-    let started = app.session.running_command().unwrap_or_default().to_string();
-    matches!(started.as_str(), "door" | "window" | "garagedoor")
+    let Some(prompt) = app.session.current_prompt() else { return false };
+    let text = prompt.text.to_ascii_lowercase();
+    text.starts_with("select wall") || (text.contains("offset or") && text.contains("mark"))
 }
 
-/// The mark text the field holds, committed on Enter or on focus loss. Returns the typed text and
-/// the command's refusal, if the machine answered one.
+/// A mark the type table cannot read, in the wording the parser gives it.
+fn mark_refusal(mark: &str) -> Option<String> {
+    use cadcraft_doc::arch::opening_type::parse_mark;
+    let mark = mark.trim();
+    if mark.is_empty() {
+        return None;
+    }
+    parse_mark(mark).err().map(|e| e.to_string())
+}
+
+/// The mark text the field holds. It is fed to the running opening machine the same way the
+/// command line feeds a keyword and its value, so the tool and the JSON path cannot disagree.
 fn mark_field(ui: &mut egui::Ui, app: &mut CadApp) -> (String, Option<String>) {
     let id = egui::Id::new(MARK_FIELD);
     let mut buf = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_default();
-    let before = buf.clone();
-    let response = ui.add_sized([ui.available_width() - 10.0, 20.0], egui::TextEdit::singleline(&mut buf).hint_text("D112101"));
-    if response.has_focus() {
-        ui.data_mut(|d| d.insert_temp(id, buf.clone()));
-        return (buf, None);
-    }
-    if buf == before {
-        return (buf, None);
-    }
-    // Feed the machine the same way the command line does: the keyword, then the text.
-    let send = |app: &mut CadApp, text: String| -> Option<String> {
-        app.session.input(cadcraft_engine::prompt::Input::Text(text)).ok().map(|_| None).unwrap_or_else(|e| Some(e.to_string()))
-    };
-    let refusal = send(app, "Mark".to_string());
-    let refusal = refusal.or_else(|| send(app, buf.clone()));
+    let sent_id = id.with("sent");
+    let last_sent = ui.data(|d| d.get_temp::<String>(sent_id)).unwrap_or_default();
+    prop_row(ui, "Mark", |ui| {
+        ui.add_sized([ui.available_width() - 10.0, 20.0], egui::TextEdit::singleline(&mut buf).hint_text("D112101"));
+    });
     ui.data_mut(|d| d.insert_temp(id, buf.clone()));
-    (buf, refusal)
+    if buf != last_sent {
+        ui.data_mut(|d| d.insert_temp(sent_id, buf.clone()));
+        let _ = app.session.input(cadcraft_engine::prompt::Input::Text("Mark".to_string()));
+        let _ = app.session.input(cadcraft_engine::prompt::Input::Text(buf.clone()));
+    }
+    (buf, mark_refusal(&buf))
 }
 
 /// What `mark` decodes into, for the section's read-only rows.
@@ -370,13 +376,13 @@ fn decoded_rows(mark: &str) -> Option<Vec<(String, String)>> {
     use cadcraft_doc::arch::opening_type::{ParsedMark, parse_mark};
     match parse_mark(mark).ok()? {
         ParsedMark::Door { ty, .. } => Some(vec![
-            ("Operation".to_string(), ty.operation.name()),
+            ("Operation".to_string(), ty.operation.name().to_string()),
             ("Leaves".to_string(), ty.leaves.to_string()),
-            ("Leaf".to_string(), ty.leaf.name()),
+            ("Leaf".to_string(), ty.leaf.name().to_string()),
         ]),
         ParsedMark::Window { ty } => Some(vec![
-            ("Operation".to_string(), ty.operation.name()),
-            ("Projection".to_string(), ty.projection.name()),
+            ("Operation".to_string(), ty.operation.name().to_string()),
+            ("Projection".to_string(), ty.projection.name().to_string()),
             ("Sashes".to_string(), ty.sashes.to_string()),
         ]),
     }

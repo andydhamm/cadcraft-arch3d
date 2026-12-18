@@ -285,6 +285,22 @@ impl Interactive for OpeningM {
                 self.host_point = Some(pt);
                 self.finish(s)
             }
+            // The Type section can send its Mark keyword before the wall is picked, so the tool
+            // can carry the mark into its first command call.
+            Input::Text(txt) if self.host.is_none() => {
+                if self.asking_mark {
+                    let mark = txt.trim().to_string();
+                    if !mark.is_empty() {
+                        self.mark = Some(mark);
+                    }
+                    self.asking_mark = false;
+                    return Ok(Step::Continue);
+                }
+                if txt.trim().eq_ignore_ascii_case("mark") {
+                    self.asking_mark = true;
+                }
+                Ok(Step::Continue)
+            }
             Input::Text(txt) if self.host.is_some() => {
                 if self.asking_mark {
                     // The mark is kept as it was typed. The command parses it and refuses one it
