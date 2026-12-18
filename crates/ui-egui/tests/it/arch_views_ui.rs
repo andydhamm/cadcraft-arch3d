@@ -21,7 +21,9 @@ fn harness(app: CadApp) -> Harness<'static, CadApp> {
 fn house_with_four_doors(app: &mut CadApp) -> String {
     app.run("wall", json!({ "points": [[0, 0], [8, 0], [8, 8], [0, 8], [0, 0]], "thickness": 0.2 })).expect("walls");
     app.run("roomdetect", json!({})).expect("rooms");
-    for offset in [2.0, 3.0, 4.0, 5.0] {
+    // 1.5 m apart, so the rough openings (the 0.12 m allowance on each side) stay inside
+    // `MIN_SEPARATION`; a 1.0 m spacing is refused as too close.
+    for offset in [1.0, 2.5, 4.0, 5.5] {
         // `wall` is the wall's string id (w0), not its index.
         app.run("door", json!({ "wall": "w0", "offset": offset, "width": 0.9, "height": 2.1 })).expect("door");
     }
