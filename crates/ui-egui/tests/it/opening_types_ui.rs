@@ -363,11 +363,12 @@ fn mark_field_is_visible_without_scrolling_when_the_door_tool_starts() {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    // The panel the Tool Sets paint into, i.e. the area a user can see without scrolling.
-    let visible = Rc::new(RefCell::new(Rect::INVALID));
+    // The panel the Tool Sets paint into, i.e. the area a user can see without scrolling. Filled in
+    // by the first frame, so no rect constant of a particular egui version is needed here.
+    let visible = Rc::new(RefCell::new(None));
     let mut h = egui_kittest::Harness::builder().with_size(vec2(400.0, 900.0)).build_ui_state(
         |ui, app: &mut CadApp| {
-            *visible.borrow_mut() = ui.max_rect();
+            *visible.borrow_mut() = Some(ui.max_rect());
             palettes::toolsets(app, ui)
         },
         app_with_house(),
@@ -378,7 +379,7 @@ fn mark_field_is_visible_without_scrolling_when_the_door_tool_starts() {
     h.query_all_by_label("Door").next().expect("the Door tool").click();
     h.run_steps(3);
 
-    let panel = *visible.borrow();
+    let panel = visible.borrow().expect("the Tool Sets painted a panel");
     let mark = mark_field!(&h);
     let r = mark.rect();
     assert!(panel.min.x <= r.min.x && r.max.x <= panel.max.x, "the Mark field is inside the panel horizontally: {r:?} in {panel:?}");
