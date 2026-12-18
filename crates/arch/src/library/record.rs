@@ -349,6 +349,37 @@ mod tests {
     }
 
     #[test]
+    fn item_record_with_door_type_window_type_mark_serde() {
+        let rec = ItemRecord {
+            id: "door:hinged".into(),
+            name: "Hinged door".into(),
+            category: "Doors and windows".into(),
+            folder: "Doors".into(),
+            kind: ItemKind::Door,
+            symbol_type: "door".into(),
+            style: Some("hinged".into()),
+            door_type: Some("swing".into()),
+            window_type: None,
+            mark: Some("D011101".into()),
+            licence: "CC0-1.0".into(),
+            source: "built in".into(),
+            author: "CADCraft".into(),
+            catalog: "builtin".into(),
+            read_only: true,
+            redistributable: true,
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&rec).unwrap();
+        assert_eq!(json["doorType"], "swing");
+        assert!(json.get("windowType").is_none());
+        assert_eq!(json["mark"], "D011101");
+        let back: ItemRecord = serde_json::from_value(json).unwrap();
+        assert_eq!(back.door_type, Some("swing".into()));
+        assert_eq!(back.window_type, None);
+        assert_eq!(back.mark, Some("D011101".into()));
+    }
+
+    #[test]
     fn item_kind_device_and_hardware_round_trip() {
         for (kind, name) in [(ItemKind::Device, "device"), (ItemKind::Hardware, "hardware")] {
             let json = serde_json::to_value(kind).unwrap();

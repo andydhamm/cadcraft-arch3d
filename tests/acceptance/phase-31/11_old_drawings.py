@@ -35,6 +35,18 @@ PORTAL = os.path.join(TMP, 'portal.dxf')
 open(PORTAL, 'w', encoding='utf-8').write('\n'.join(text))
 
 
+def _saved_styles(path):
+    """Opening id ("o3") -> the style SAVED in the file's CADCRAFT_ARCH record. Opening migrates the appended names
+    ("hinged double") to the base name with the count in the leaves, so the table is read by the saved name."""
+    import re
+    # The record's JSON is split into DXF group-code 1 chunks: rejoin them by dropping each "\n  1\n" break.
+    blob = re.sub(r'\n *1\n', '', open(path, encoding='utf-8', errors='strict').read())
+    return {'o%s' % m.group(1): m.group(2) for m in re.finditer(r'\{"id":(\d+),"host":\d+,[^{}]*?"style":"([^"]+)"', blob)}
+
+
+SAVED_EVERY = _saved_styles(EVERY)
+
+
 def _open(path, what):
     rc, rr, so, se = run([TY_INSPECT, NOTES], file=path, expect_ok=False)
     bad = errors(se)
@@ -52,10 +64,10 @@ def _open(path, what):
 
 # 0. The three drawings open (true today) and hold what the README says.
 EW, EO, _ = _open(EVERY, "phase-30-every-style.dxf")
-if len(EO) != 22 or sorted({o.get('style') for o in EO.values()}) != sorted(
+if len(EO) != 22 or len(SAVED_EVERY) != 22 or sorted(set(SAVED_EVERY.values())) != sorted(
         ['hinged', 'hinged double', 'sliding', 'pocket', 'pocket double', 'bifold', 'bifold double', 'fixed', 'sectional',
          'one-piece', 'single-hung', 'double-hung', 'slider', 'casement', 'picture', 'bay', 'box', 'bow', 'awning']):
-    fail(f"every-style holds 22 openings of the phase-30 styles: {sorted((i, o.get('style')) for i, o in EO.items())}")
+    fail(f"every-style holds 22 openings of the phase-30 styles (saved names): {sorted(SAVED_EVERY.items())}; opened {sorted((i, o.get('style')) for i, o in EO.items())}")
 SW, SO, _ = _open(SHOW, "phase-30-showcase.dxf")
 if not any(o.get('kind') == 'door' for o in SO.values()) or not any(o.get('kind') == 'window' for o in SO.values()):
     fail(f"the showcase holds doors and windows: {sorted({(o.get('kind'), o.get('style')) for o in SO.values()})}")
@@ -65,9 +77,9 @@ if len(PO) != 22:
 print(f"ok: set-up, every-style ({len(EO)} openings), the showcase ({len(SO)}) and the 'portal' copy open")
 
 
-def _expected(o, walls):
-    """(fields, mark) the table gives a saved opening, or None for a niche."""
-    k, s, w = o.get('kind'), o.get('style'), num(o.get('width'), 'width')
+def _expected(o, walls, saved=None):
+    """(fields, mark) the table gives a saved opening (by its saved style name), or None for a niche."""
+    k, s, w = o.get('kind'), (saved or {}).get(o.get('id'), o.get('style')), num(o.get('width'), 'width')
     if k == 'niche':
         return None
     if k == 'window':
@@ -92,10 +104,10 @@ def _expected(o, walls):
     return (op, leaves, leaf, 1), ty_door_mark(ext, op, leaves, leaf)
 
 
-def _same(name, walls, ops):
+def _same(name, walls, ops, saved=None):
     n = 0
     for oid, o in sorted(ops.items()):
-        want = _expected(o, walls)
+        want = _expected(o, walls, saved)
         if want is None:
             continue
         fields, mark = want
@@ -111,7 +123,7 @@ def _same(name, walls, ops):
 
 
 # 1. Every opening of every-style takes the table's type.
-n = _same("every-style", EW, EO)
+n = _same("every-style", EW, EO, SAVED_EVERY)
 print(f"ok: every-style, {n} doors, garage doors and windows typed by the table")
 
 # 2. They are drawn as their types say: the old slider has two panes, the old bay window projects.
