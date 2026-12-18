@@ -10,7 +10,7 @@ use cadcraft_doc::arch::opening_type::Projection;
 use cadcraft_doc::arch::{DoorOperation, Hinge, Opening, OpeningKind, OpeningType, Swing, WindowOperation, WindowType};
 use cadcraft_geom::Vec2;
 
-use crate::projection::{DEFAULT_BOW_PANELS, ProjectionSpec, projection_panels};
+use crate::projection::{ProjectionSpec, projection_panels};
 
 /// A circular arc about `centre` in the (`dir`, `perp`) frame: `segs` segments of radius `r`
 /// from angle `start` through `sweep`. `None` when a point is not finite.
@@ -58,7 +58,8 @@ fn push_projection(polys: &mut Vec<Vec<Vec2>>, w: &WindowType, a: Vec2, b: Vec2,
             Projection::Bow => 0.0,
             Projection::Bay | Projection::Flat => w.side_angle,
         },
-        panels: DEFAULT_BOW_PANELS,
+        // `panels` is the default, `DEFAULT_BOW_PANELS`.
+        ..ProjectionSpec::default()
     };
     let panels = projection_panels(&spec, a, b)?;
     // The unit's interior — the average of its points — is the side the glass faces.
@@ -420,6 +421,7 @@ pub fn poché_gaps(model: &ArchModel, host: ArchId) -> Vec<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::projection::DEFAULT_BOW_PANELS;
     use crate::{ArchModel, Wall};
     use cadcraft_geom::Vec2;
 
@@ -920,15 +922,18 @@ mod tests {
         assert!((reach - 0.7).abs() < 1e-6, "the bay's plan reaches y = {reach}, not its 0.6 m depth past the face");
     }
 
-    /// A bow draws one outer line and one glass line per arc panel, over the four flat unit
-    /// lines in the wall and the seat line on the room side.
+    /// A bow draws one outer line and one glass line per arc panel, over the flat unit lines in
+    /// the wall (the four frame lines and one glass line per sash) and the seat line on the
+    /// room side.
     #[test]
     fn a_bow_symbol_has_one_line_per_panel() {
         let mut m = ArchModel::default();
         let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
         let idx = opening_on(&mut m, h, 3.0, 1.2, OpeningKind::Window, "bow");
         let s = opening_symbol(&m, &m.openings[idx]).unwrap();
-        assert_eq!(s.polylines.len(), 4 + 2 * DEFAULT_BOW_PANELS + 1, "{:?}", s.polylines);
+        let sashes = m.openings[idx].window_type().map(|w| w.sashes as usize).unwrap_or(1);
+        let unit = 4 + sashes;
+        assert_eq!(s.polylines.len(), unit + 2 * DEFAULT_BOW_PANELS + 1, "{:?}", s.polylines);
         assert!(s.polylines.iter().all(|p| p.len() == 2), "{:?}", s.polylines);
     }
 
