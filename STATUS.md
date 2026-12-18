@@ -1,8 +1,8 @@
 # arch3d build status
 
-Updated 2026-12-18 19:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-18 19:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 31 of 31: Doors, windows and cabinets know what they are — 50 of 51 segments merged · 12 of 15 acceptance checks**
+**Phase 31 of 31: Doors, windows and cabinets know what they are — 50 of 52 segments merged · 12 of 15 acceptance checks**
 
 19,482 workspace tests passing at the last merge · 2159 segments merged in all · 0 of 19 seats working
 
@@ -41,20 +41,22 @@ Updated 2026-12-18 19:00 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 12 / 15 | 37.0 h so far · expected done Dec 18 19:44–Dec 19 04:09 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 12 / 15 | 37.3 h so far · expected done Dec 18 20:43–Dec 19 05:33 UTC |
 
 ## Phase 31 segments
 
-50 merged, 3 replaced, 1 merging
+50 merged, 3 replaced, 2 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p31-fix-one-mark-label` | Tool Sets shows one Mark field | merging | qwen4-ws5 |
+| `p31-fix-one-mark-label` | Tool Sets shows one Mark field | gate | qwen4-ws2 |
+| `upstream-sync-4ebce2d9f` | merge upstream upstream/main up to 4ebce2d9f (37 commits) | gate | qwen4-ws5 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 18 19:02 | `p31-fix-one-mark-label` | refused | 19,483 pass | qwen4-ws5 |
 | Dec 18 18:02 | `harden-p30-guide-34-your-own-items` | merged | 19,482 pass | qwen4-ws5 |
 | Dec 18 18:02 | `p31-fix-saved-bay-depth` | merged | 19,482 pass | qwen4-ws2 |
 | Dec 18 17:29 | `p31-fix-panelled-face` | merged | 19,471 pass | qwen4-ws2 |
@@ -66,7 +68,6 @@ Updated 2026-12-18 19:00 UTC. This page and the card in the README are regenerat
 | Dec 18 14:23 | `p31-fix-type-section-visible` | merged | 19,432 pass | qwen4-ws5 |
 | Dec 18 14:23 | `p31-fix-projection-side` | merged | 19,432 pass | qwen4-ws1 |
 | Dec 18 13:58 | `harden-p30-item-records` | merged | 19,427 pass | qwen4-ws5 |
-| Dec 18 13:09 | `upstream-sync-059c46f59` | merged | 19,405 pass | qwen4-ws5 |
 
 ## Seats active in the last hour
 
@@ -83,11 +84,11 @@ Updated 2026-12-18 19:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-d | sonnet | held | 232 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2143 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
-| mai-flash | mai-code-1.1-flash | down | 189 |
-| mai-flash-b | mai-code-1.1-flash | canary | 143 |
+| mai-flash | mai-code-1.1-flash | idle | 189 |
+| mai-flash-b | mai-code-1.1-flash | idle | 143 |
 | mai-flash-esc | mai-code-1.1-flash | idle | 221 |
-| qwen4-ws1 | qwen4 | idle | 449 |
-| qwen4-ws2 | qwen4 | idle | 88 |
-| qwen4-ws5 | qwen4 | idle | 209 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1715 |
+| qwen4-ws1 | qwen4 | gate | 449 |
+| qwen4-ws2 | qwen4 | gate | 88 |
+| qwen4-ws5 | qwen4 | gate | 209 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1715 |
 | tturbo-mac2 | tturbo-ultraheretic | held | 1121 |
