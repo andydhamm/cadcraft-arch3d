@@ -241,7 +241,7 @@ fn projection_panes(wall: &Wall, o: &Opening, base: f64) -> Vec<Pane> {
 
 /// The leaf boxes of `o` in the closed position, one per leaf solid the mesh builder makes.
 pub fn leaf_boxes(model: &ArchModel, o: &Opening) -> Vec<LeafBox> {
-    if !o.offset.is_finite() || !(o.width.is_finite() && o.width > 1e-9) || !o.height.is_finite() || !o.sill.is_finite() {
+    if !o.offset.is_finite() || !(o.width.is_finite() && o.width > 1e-9) || !(o.height.is_finite() && o.height > 1e-9) || !o.sill.is_finite() {
         return Vec::new();
     }
     let Some(wall) = model.walls.iter().find(|w| w.id == o.host) else { return Vec::new() };
