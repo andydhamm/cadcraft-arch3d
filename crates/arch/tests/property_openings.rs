@@ -16,8 +16,8 @@ use cadcraft_arch::symbol::{opening_symbol, poché_gaps};
 use cadcraft_arch::wall::wall_bounds;
 use cadcraft_arch::{ArchModel, Wall};
 use cadcraft_doc::ArchId;
-use cadcraft_doc::arch::opening_type::{default_type, type_for_style};
-use cadcraft_doc::arch::{Hinge, Opening, OpeningKind, Projection, Swing};
+use cadcraft_doc::arch::opening_type::{Projection, default_type, type_for_style};
+use cadcraft_doc::arch::{Hinge, Opening, OpeningKind, Swing};
 use cadcraft_geom::Vec2;
 
 /// `validate_placement` for a style name: the type the style table gives it, else the kind's default.
