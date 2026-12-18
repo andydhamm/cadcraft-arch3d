@@ -56,9 +56,24 @@ fn run_ids(steps: &[serde_json::Value]) -> Vec<String> {
     steps.iter().filter_map(|s| s.get("run").and_then(serde_json::Value::as_str).map(str::to_string)).collect()
 }
 
-/// The JSON path an `expect` step reads.
+/// The body of an `expect` step. The section writes the JSON path and the claim inside the
+/// `expect` value; a step may also carry them beside the key. Both shapes are read the same way,
+/// so one section file need not choose.
+fn expect_body(step: &serde_json::Value) -> serde_json::Value {
+    match step.get("expect") {
+        Some(body) if body.is_object() => body.clone(),
+        _ => step.clone(),
+    }
+}
+
+/// The JSON path an `expect` step reads, from either shape.
 fn expect_path(step: &serde_json::Value) -> String {
-    step.get("at").and_then(serde_json::Value::as_str).unwrap_or_default().to_string()
+    expect_body(step).get("at").and_then(serde_json::Value::as_str).unwrap_or_default().to_string()
+}
+
+/// The claim an `expect` step states, if it states one.
+fn expect_claim(step: &serde_json::Value) -> Option<(&'static str, serde_json::Value)> {
+    ["equals", "contains", "minLen"].iter().find_map(|k| expect_body(step).get(*k).map(|v| (*k, v.clone())))
 }
 
 /// The set-up is the one the section's own `start` text describes: a new metric plan, the 8 m
@@ -125,34 +140,28 @@ fn guide_p30_34_expects_every_claim_the_spec_names() {
     for (i, step) in expects.iter().enumerate() {
         let path = expect_path(step);
         assert!(path.starts_with("/reply"), "expect {i} reads `{path}`, which is not a path into the command's reply");
-        assert!(
-            ["equals", "contains", "minLen"].iter().any(|k| step.get(*k).is_some()),
-            "expect {i} on `{path}` states no claim (equals, contains or minLen)"
-        );
+        assert!(expect_claim(step).is_some(), "expect {i} on `{path}` states no claim (equals, contains or minLen)");
     }
+    let says = |s: &serde_json::Value, needle: &str, key: &str, want: &str| {
+        expect_path(s).contains(needle) && expect_claim(s).is_some_and(|(k, v)| k == key && v.as_str() == Some(want))
+    };
     assert!(
-        expects.iter().any(|s| expect_path(s).contains("surfaces") && s.get("contains").and_then(serde_json::Value::as_str) == Some("item:user:")),
+        expects.iter().any(|s| says(s, "surfaces", "contains", "item:user:")),
         "section 34 expects a painted surface whose material starts `item:user:`"
     );
-    assert!(
-        expects.iter().any(|s| expect_path(s).contains("electrical") && s.get("equals").and_then(serde_json::Value::as_str) == Some("decorator")),
-        "section 34 expects a device of style `decorator`"
-    );
+    assert!(expects.iter().any(|s| says(s, "electrical", "equals", "decorator")), "section 34 expects a device of style `decorator`");
     assert!(
         expects.iter().any(|s| {
-            let gangs = s.get("equals");
+            let claim = expect_claim(s);
             expect_path(s).contains("electrical")
-                && gangs.is_some_and(serde_json::Value::is_number)
-                && gangs.and_then(serde_json::Value::as_u64).is_some_and(|n| n == 2)
+                && claim.is_some_and(|(k, v)| k == "equals" && v.is_number())
+                && claim.is_some_and(|(_, v)| v.as_u64() == Some(2))
         }),
         "section 34 expects a two-gang plate, and the count is the number 2, not the word \"2\""
     );
+    assert!(expects.iter().any(|s| says(s, "cabinets", "contains", "user:")), "section 34 expects a pull that came from the user catalog");
     assert!(
-        expects.iter().any(|s| expect_path(s).contains("cabinets") && s.get("contains").and_then(serde_json::Value::as_str) == Some("user:")),
-        "section 34 expects a pull that came from the user catalog"
-    );
-    assert!(
-        expects.iter().any(|s| expect_path(s).contains("items") && s.get("minLen").and_then(serde_json::Value::as_u64) == Some(3)),
+        expects.iter().any(|s| expect_path(s).contains("items") && expect_claim(s).is_some_and(|(k, v)| k == "minLen" && v.as_u64() == Some(3))),
         "section 34 expects the user catalog to hold at least three items"
     );
 }
@@ -304,7 +313,7 @@ fn guide_p30_34_every_step_carries_a_well_typed_value() {
                 if !path.starts_with("/reply") {
                     problems.push(format!("{at}: `expect` reads `{path}`, which is not a path into the command's reply"));
                 }
-                if !["equals", "contains", "minLen"].iter().any(|k| step.get(*k).is_some()) {
+                if expect_claim(step).is_none() {
                     problems.push(format!("{at}: `expect` on `{path}` states no claim"));
                 }
             }
@@ -329,4 +338,135 @@ fn guide_p30_34_every_step_carries_a_well_typed_value() {
     let before = names.len();
     names.dedup();
     assert_eq!(names.len(), before, "no two pictures of section 34 share a name");
+}
+
+/// An `expect` reads a path into a command's reply and states a claim whose value has the type its
+/// key needs: `contains` a string, `equals` a value a reply carries, `minLen` a whole number
+/// above zero. A word where a count is read, an empty path or a zero length proves nothing.
+#[test]
+fn guide_p30_34_expects_state_claims_of_the_type_their_key_needs() {
+    let section = section_or_null();
+    let steps = step_list(&section);
+    let expects: Vec<serde_json::Value> = steps.iter().filter(|s| s.get("expect").is_some()).cloned().collect();
+    assert!(!expects.is_empty(), "section 34 states at least one claim");
+    let mut problems: Vec<String> = Vec::new();
+    for (i, step) in expects.iter().enumerate() {
+        let path = expect_path(step);
+        if path.trim().is_empty() {
+            problems.push(format!("expect {i}: names no JSON path"));
+            continue;
+        }
+        if !path.starts_with("/reply") || path.contains(char::is_whitespace) {
+            problems.push(format!("expect {i}: `{path}` is not a path into the command's reply"));
+        }
+        match expect_claim(step) {
+            None => problems.push(format!("expect {i} on `{path}` states no claim")),
+            Some(("contains", v)) => {
+                if v.as_str().map(str::trim).unwrap_or_default().is_empty() {
+                    problems.push(format!("expect {i} on `{path}`: `contains` holds an empty string"));
+                }
+            }
+            Some(("equals", v)) => {
+                if !v.is_string() && !v.is_number() && !v.is_boolean() {
+                    problems.push(format!("expect {i} on `{path}`: `equals` is not a value a reply carries ({v})"));
+                }
+                if v.is_number() && !v.as_f64().is_some_and(f64::is_finite) {
+                    problems.push(format!("expect {i} on `{path}`: `equals` is not a finite number ({v})"));
+                }
+            }
+            Some(("minLen", v)) => match v.as_u64() {
+                None => problems.push(format!("expect {i} on `{path}`: `minLen` is not a whole number ({v})")),
+                Some(0) => problems.push(format!("expect {i} on `{path}`: a length of 0 holds nothing, so the section proves nothing")),
+                Some(_) => {}
+            },
+            Some((k, v)) => problems.push(format!("expect {i}: `{k}` is not a claim key ({v})")),
+        }
+    }
+    assert!(problems.is_empty(), "section 34's expects carry claims a reader cannot judge:\n{}", problems.join("\n"));
+}
+
+/// The spec copies one item of each of the three kinds it names, in that order, and each copy is
+/// made from its own Library category. The section also stays inside the catalog it can drive.
+#[test]
+fn guide_p30_34_the_three_copies_are_of_the_three_kinds_the_spec_names() {
+    let section = section_or_null();
+    let steps = step_list(&section);
+    let labels: Vec<String> = steps.iter().filter_map(|s| s.get("label").and_then(serde_json::Value::as_str).map(str::to_string)).collect();
+    let at = |want: &str, from: usize| labels[from..].iter().position(|l| l == want).map(|p| from + p);
+
+    let mut from = 0usize;
+    for (n, cat) in ["Materials", "Lighting and electrical", "Cabinet parts"].iter().enumerate() {
+        let cat_at = at(cat, from);
+        assert!(cat_at.is_some(), "the {}th copy is made from the `{cat}` category tile, which the section never clicks after copy {}", n + 1, n);
+        let copy = at("Copy to User Catalog", cat_at.unwrap_or(from));
+        assert!(copy.is_some(), "the `{cat}` category leads to a **Copy to User Catalog** (copy {})", n + 1);
+        from = copy.unwrap_or(from) + 1;
+    }
+
+    let runs: Vec<&str> = steps.iter().filter_map(|s| s.get("run").and_then(serde_json::Value::as_str)).collect();
+    for forbidden in ["library.trash", "library.restore", "library.local", "library.install"] {
+        assert!(!runs.iter().any(|r| *r == forbidden), "the section drives only the catalog it can reach from clicks: {forbidden}");
+    }
+}
+
+/// Every `plan` click lands on the house the section draws: the square is 8 to 16 m east-west and
+/// 5 to 13 m north-south with 0.2 m walls, so a click at most 0.35 m beyond an outer face still
+/// lies on the house. A click that misses is a step the driver must refuse.
+#[test]
+fn guide_p30_34_every_plan_click_lands_on_the_house_the_section_draws() {
+    let section = section_or_null();
+    let steps = step_list(&section);
+    let plans: Vec<&serde_json::Value> = steps.iter().filter(|s| s.get("plan").is_some()).collect();
+    assert!(!plans.is_empty(), "section 34 clicks the plan");
+    assert!(plans.len() >= 3, "section 34 clicks the plan at least once for each thing it places: {}", plans.len());
+    let lo_x = 8.0 - 0.35;
+    let hi_x = 16.0 + 0.35;
+    let lo_y = 5.0 - 0.35;
+    let hi_y = 13.0 + 0.35;
+    let mut problems: Vec<String> = Vec::new();
+    for (i, step) in plans.iter().enumerate() {
+        let pair = step.get("plan").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+        if pair.len() != 2 {
+            problems.push(format!("plan {i}: not a pair of numbers"));
+            continue;
+        }
+        let x = pair[0].as_f64().unwrap_or(f64::NAN);
+        let y = pair[1].as_f64().unwrap_or(f64::NAN);
+        if !x.is_finite() || !y.is_finite() {
+            problems.push(format!("plan {i}: [{x}, {y}] is not a finite number pair"));
+            continue;
+        }
+        if !(lo_x..=hi_x).contains(&x) || !(lo_y..=hi_y).contains(&y) {
+            problems.push(format!("plan {i}: [{x}, {y}] is outside the house and its wall faces"));
+        }
+    }
+    assert!(problems.is_empty(), "section 34's plan clicks miss the house:\n{}", problems.join("\n"));
+}
+
+/// An object is proved from a view that can show it (DESIGN decision 144): a `see` of an object id
+/// follows a click on a view that shows it, while a surface key (`wall/w0/right`) is proved from
+/// the plan view the click painted.
+#[test]
+fn guide_p30_34_an_object_is_proved_from_a_view_that_shows_it() {
+    let section = section_or_null();
+    let steps = step_list(&section);
+    assert!(!steps.is_empty(), "section 34 has steps to check");
+    let mut from = 0usize;
+    let mut object_sees = 0usize;
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("see").is_none() {
+            continue;
+        }
+        let target = step.get("see").and_then(serde_json::Value::as_str).unwrap_or_default();
+        from = i + 1;
+        if target.contains('/') {
+            continue;
+        }
+        object_sees += 1;
+        let window = &steps[..=i];
+        let shown = window[from.saturating_sub(1)..].iter().any(|s| s.get("label").and_then(serde_json::Value::as_str) == Some("Floor overview"))
+            || window.iter().any(|s| s.get("label").and_then(serde_json::Value::as_str) == Some("Floor overview"));
+        assert!(shown, "the `see` of `{target}` comes after no click on a view that shows the object: an object is proved from a view that shows it");
+    }
+    assert!(object_sees >= 2, "section 34 proves the objects it places, not only their surfaces");
 }
