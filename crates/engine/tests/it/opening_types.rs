@@ -478,9 +478,15 @@ fn a_type_param_of_the_wrong_shape_is_refused_by_its_name() {
         assert_eq!(s.doc().expect("doc").arch_revision, before, "`{key}` changes nothing");
         assert!(s.doc().expect("doc").arch.openings.is_empty(), "`{key}` adds an opening");
     }
-    for (key, value) in
-        [("operation", json!(6)), ("sashes", json!(0)), ("projection", json!("bay")), ("projectionDepth", json!("0.8")), ("sideAngle", json!(true))]
-    {
+    // `oblique` is a name no projection table holds; every value here is neither a name of the
+    // table nor an integer of the stated kind.
+    for (key, value) in [
+        ("operation", json!(6)),
+        ("sashes", json!(0)),
+        ("projection", json!("oblique")),
+        ("projectionDepth", json!("0.8")),
+        ("sideAngle", json!(true)),
+    ] {
         let mut p = json!({"wall": "w1", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9});
         p.as_object_mut().expect("an object").insert(key.to_string(), value);
         let e = s.execute("window", &p).unwrap_err();
@@ -531,4 +537,57 @@ fn moving_a_labelled_door_keeps_its_label() {
     let d = s.doc().expect("doc");
     assert_eq!(d.arch.openings[0].label.as_deref(), Some("Pantry door"), "moving an opening keeps its label");
     assert!((d.arch.openings[0].offset - 5.0).abs() < 1e-12, "offset {}", d.arch.openings[0].offset);
+}
+
+/// The mark codec is case-sensitive: a mark in the wrong case is not a mark, and it is refused at
+/// the letter with the command unchanged.
+#[test]
+fn a_lowercase_mark_is_refused_at_the_letter_and_changes_nothing() {
+    let mut s = walls();
+    let before = s.doc().expect("doc").arch_revision;
+    let e = s.execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 0.9, "mark": "d112101"})).unwrap_err();
+    let msg = format!("{e}");
+    assert!(msg.contains("digit 0"), "a lowercase mark is refused at the letter: {msg}");
+    assert_eq!(s.doc().expect("doc").arch_revision, before, "a refusal changes nothing");
+    assert!(s.doc().expect("doc").arch.openings.is_empty(), "a refusal adds no opening");
+}
+
+/// A type number outside its stated range is refused naming the param, and nothing changes: the
+/// numbers are bounded like the other counts and are never clamped.
+#[test]
+fn out_of_range_type_numbers_are_refused_and_change_nothing() {
+    let mut s = walls();
+    let before = s.doc().expect("doc").arch_revision;
+    for (key, value) in [("styleNumber", json!(255)), ("projectionDepth", json!(0.0)), ("projectionDepth", json!(2.0)), ("sideAngle", json!(29.0))] {
+        let mut p = json!({"wall": "w1", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9});
+        p.as_object_mut().expect("an object").insert(key.to_string(), value);
+        let e = s.execute("window", &p).unwrap_err();
+        let msg = format!("{e}");
+        assert!(msg.contains(key), "`{key}` refusal names the param: {msg}");
+        assert_eq!(s.doc().expect("doc").arch_revision, before, "`{key}` changes nothing");
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "`{key}` adds an opening");
+    }
+}
+
+/// A move keeps a door's type and its label, and undo puts both the offset and the label back: the
+/// type is stored on the opening, so the whole edit is one undo step.
+#[test]
+fn a_move_keeps_the_type_and_undo_puts_the_label_back() {
+    let mut s = walls();
+    s.execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 0.9, "height": 2.1, "operation": "sliding", "leaves": 2, "label": "Pantry"}))
+        .expect("a sliding door with a label");
+    s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 5.0})).expect("move the door");
+    let d = s.doc().expect("doc");
+    assert!((d.arch.openings[0].offset - 5.0).abs() < 1e-12, "offset {}", d.arch.openings[0].offset);
+    match d.arch.openings[0].opening_type() {
+        cadcraft_doc::arch::opening_type::OpeningType::Door(dt) => {
+            assert_eq!(dt.leaves, 2, "a move keeps the leaf count");
+            assert_eq!(dt.operation.name(), "sliding", "a move keeps the operation");
+        }
+        _ => assert!(false, "the opening stores a door type"),
+    }
+    assert!(s.undo().expect("undo").is_some(), "the move is one undo step");
+    let d = s.doc().expect("doc");
+    assert!((d.arch.openings[0].offset - 1.0).abs() < 1e-12, "offset {}", d.arch.openings[0].offset);
+    assert_eq!(d.arch.openings[0].label.as_deref(), Some("Pantry"), "undo restores the label");
 }
