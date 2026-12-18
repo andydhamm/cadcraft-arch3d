@@ -336,6 +336,27 @@ fn opening_tool_running(app: &CadApp) -> bool {
     matches!(app.session.active_command_id(), Some("door" | "window" | "garagedoor"))
 }
 
+/// The Mark row of the Type section. The label is painted once, beside the field, and is not a
+/// widget of its own: the field carries the accessible name, so the Tool Sets hold exactly one
+/// widget labelled "Mark" and a script that clicks that label reaches the field it means.
+fn mark_row(ui: &mut egui::Ui, buf: &mut String) {
+    let t = Tokens::get();
+    let label = crate::i18n::t("Mark");
+    ui.horizontal(|ui| {
+        let mut job = egui::text::LayoutJob::simple(label.to_string(), crate::theme::body(), t.text_dim, 106.0);
+        job.halign = egui::Align::RIGHT;
+        let galley = ui.painter().layout_job(job);
+        let (lr, _) = ui.allocate_exact_size(vec2(118.0, galley.size().y.max(22.0)), Sense::hover());
+        ui.painter().galley(pos2(lr.right() - 6.0, lr.center().y - galley.size().y / 2.0), galley, t.text_dim);
+        ui.label_inputs_by(lr.id, |ui| {
+            let field = ui.add_sized([ui.available_width() - 10.0, 20.0], egui::TextEdit::singleline(buf).hint_text("D112101"));
+            // egui's own `Role` has no text-box variant (those live under `egui::accesskit::Role`),
+            // so the field is described with the role it is addressed by: its label.
+            field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
+        });
+    });
+}
+
 /// What the field refuses in `mark`, before any wall is picked: the type table's own sentence for a
 /// mark it cannot read, plus the one part of the codec the table's reader leaves to the wall — a
 /// door or window mark's first digit is the location, which is interior (0) or exterior (1) and
@@ -367,14 +388,7 @@ fn mark_field(ui: &mut egui::Ui, app: &mut CadApp) -> (String, Option<String>) {
     let mut buf = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_default();
     let sent_id = id.with("sent");
     let last_sent = ui.data(|d| d.get_temp::<String>(sent_id)).unwrap_or_default();
-    prop_row(ui, "Mark", |ui| {
-        let field = ui.add_sized([ui.available_width() - 10.0, 20.0], egui::TextEdit::singleline(&mut buf).hint_text("D112101"));
-        // The field carries its row's name, so a script that looks for "Mark" in the Tool Sets can
-        // click and type into the field itself and not only into the label beside it. egui's own
-        // `Role` has no text-box variant (those live under `egui::accesskit::Role`), so the field
-        // is described with the role it is addressed by: the label of its row.
-        field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, crate::i18n::t("Mark")));
-    });
+    mark_row(ui, &mut buf);
     // Read the refusal before `buf` is moved out of this function.
     let refusal = mark_refusal(&buf);
     ui.data_mut(|d| d.insert_temp(id, buf.clone()));
