@@ -331,14 +331,28 @@ fn opening_tool_running(app: &CadApp) -> bool {
     matches!(app.session.active_command_id(), Some("door" | "window" | "garagedoor"))
 }
 
-/// A mark the type table cannot read, in the wording the parser gives it.
+/// What the field refuses in `mark`, before any wall is picked: the type table's own sentence for a
+/// mark it cannot read, plus the one part of the codec the table's reader leaves to the wall — a
+/// door or window mark's first digit is the location, which is interior (0) or exterior (1) and
+/// nothing else. A mark naming any other digit is refused here, in the wording the command would
+/// give it, so the reader sees it under the field instead of at the wall click.
 fn mark_refusal(mark: &str) -> Option<String> {
     use cadcraft_doc::arch::opening_type::parse_mark;
     let mark = mark.trim();
     if mark.is_empty() {
         return None;
     }
-    parse_mark(mark).err().map(|e| e.to_string())
+    if let Err(e) = parse_mark(mark) {
+        return Some(e.to_string());
+    }
+    let b = mark.as_bytes();
+    if b.first().copied() == Some(b'D')
+        && let Some(digit) = b.get(1).copied().and_then(|c| c.checked_sub(b'0'))
+        && !matches!(digit, 0 | 1)
+    {
+        return Some(format!("mark `{mark}` names location digit {digit}, which is interior (0) or exterior (1)."));
+    }
+    None
 }
 
 /// The mark text the field holds. It is fed to the running opening machine the same way the

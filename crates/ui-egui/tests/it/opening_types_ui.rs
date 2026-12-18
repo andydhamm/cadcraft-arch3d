@@ -73,6 +73,12 @@ fn edit_with(s: &mut Session, id: &str, keys: &[&str], value: Value) -> Option<S
     None
 }
 
+/// The mark `arch.inspect` reports for the drawing's first opening.
+fn echoed_mark(s: &mut Session) -> String {
+    let v = s.execute("arch.inspect", &json!({ "openings": true })).expect("inspect");
+    v["openings"][0]["mark"].as_str().expect("the opening carries a mark").to_string()
+}
+
 /// The door mark the `door` command accepts on the house's wall, found by asking it: a refused mark
 /// places nothing (decision 12), so the first mark of that shape that places a door is the one the
 /// type table holds. A door mark is `D` followed by six digits (the command says so in its own
@@ -80,7 +86,13 @@ fn edit_with(s: &mut Session, id: &str, keys: &[&str], value: Value) -> Option<S
 /// exterior, and the rest are the type's codes. Their ranges are the type table's (the model's, not
 /// this test's), so the shape is swept here and the command decides: this proves the round trip
 /// rather than one digit's meaning.
-fn a_mark_the_door_accepts(s: &mut Session) -> String {
+///
+/// A mark whose own decode is a plain door's mark is skipped: the sweep hands back both the mark it
+/// typed and the mark the command reports for it, and only a mark that differs from the plain one
+/// can prove that a mark reached the model at all.
+fn a_mark_the_door_accepts(s: &mut Session) -> (String, String) {
+    s.execute("door", &json!({ "wall": "w0", "offset": 0.6, "width": 0.9 })).expect("a plain door");
+    let plain = echoed_mark(s);
     let mut tried = 0usize;
     let mut refused = Vec::new();
     for location in 0..=9u8 {
@@ -90,8 +102,15 @@ fn a_mark_the_door_accepts(s: &mut Session) -> String {
                     for style in 0..=27u8 {
                         let mark = format!("D{location}{operation}{leaves}{leaf}{style:02}");
                         tried += 1;
-                        match s.execute("door", &json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "mark": mark.clone() })) {
-                            Ok(_) => return mark,
+                        // Eight places along the 10 m wall, so the marked doors do not overlap.
+                        let offset = 0.6 + (tried % 8) as f64 * 1.2;
+                        match s.execute("door", &json!({ "wall": "w0", "offset": offset, "width": 0.9, "mark": mark.clone() })) {
+                            Ok(_) => {
+                                let echoed = echoed_mark(s);
+                                if echoed != plain {
+                                    return (mark, echoed);
+                                }
+                            }
                             Err(e) => {
                                 if refused.len() < 6 {
                                     refused.push(e.to_string());
@@ -111,7 +130,7 @@ fn a_mark_the_door_accepts(s: &mut Session) -> String {
 #[test]
 fn door_tool_places_by_mark() {
     let mut s = house();
-    let mark = a_mark_the_door_accepts(&mut s);
+    let (mark, _echoed) = a_mark_the_door_accepts(&mut s);
 
     assert_eq!(openings(&s), 1, "the mark placed one opening");
     let door = opening(&s, 0);
@@ -330,11 +349,14 @@ fn door_tool_shows_a_mark_field_in_tool_sets() {
     assert!(!texts.iter().any(|t| t == "Mark"), "another tool shows no Mark field; painted: {texts:?}");
 }
 
-/// A mark typed in the Tool Sets is the mark of the door the tool places.
+/// A mark typed in the Tool Sets is the mark of the door the tool places: the same mark placed
+/// through the `door` command decodes into the very mark the tool's door carries, and that mark is
+/// not the one a plain door carries (the sweep hands it back), so a tool that dropped the mark
+/// would show a different door.
 #[test]
 fn typing_a_mark_places_a_door_of_that_type() {
     // A door mark the type table holds, found by asking the command (decision 12).
-    let mark = a_mark_the_door_accepts(&mut house());
+    let (mark, echoed) = a_mark_the_door_accepts(&mut house());
     let mut app = app_with_house();
     app.start("door");
     let mut h = harness(app);
@@ -344,7 +366,7 @@ fn typing_a_mark_places_a_door_of_that_type() {
     session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))])).expect("the wall");
     session.input(cadcraft_engine::prompt::Input::Text("3.0".to_string())).expect("offset");
     let placed = inspected_mark(&mut h);
-    assert_eq!(placed, mark, "the door carries the mark that was typed");
+    assert_eq!(placed, echoed, "the door carries the mark `{mark}` decoded into");
 }
 
 /// A mark the command cannot read is answered with the command's own sentence under the field, and
