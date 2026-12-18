@@ -17,7 +17,8 @@ use serde_json::Value;
 pub const DOOR_STYLES: [&str; 5] = ["hinged", "sliding", "pocket", "bifold", "shower"];
 
 /// The window styles the `window` command accepts (`crates/engine/src/cmd/arch/opening.rs`).
-pub const WINDOW_STYLES: [&str; 10] = ["single-hung", "double-hung", "slider", "casement", "picture", "bay", "box", "bow", "awning", "fixed"];
+pub const WINDOW_STYLES: [&str; 11] =
+    ["single-hung", "double-hung", "slider", "casement", "picture", "bay", "box", "bow", "awning", "fixed", "hopper"];
 
 /// The type each built-in door item carries, looked up by its style. Phase 31 gives every opening
 /// item a type of its own instead of a style name that other code reads for words; the table is
@@ -26,7 +27,7 @@ pub const DOOR_ITEM_TYPES: [(&str, &str); 5] =
     [("hinged", "swing"), ("sliding", "slide"), ("pocket", "pocket"), ("bifold", "bifold"), ("shower", "swing")];
 
 /// The type each built-in window item carries, looked up by its style.
-pub const WINDOW_ITEM_TYPES: [(&str, &str); 10] = [
+pub const WINDOW_ITEM_TYPES: [(&str, &str); 11] = [
     ("single-hung", "single-hung"),
     ("double-hung", "double-hung"),
     ("slider", "slider"),
@@ -37,6 +38,7 @@ pub const WINDOW_ITEM_TYPES: [(&str, &str); 10] = [
     ("bow", "bow"),
     ("awning", "awning"),
     ("fixed", "fixed"),
+    ("hopper", "hopper"),
 ];
 
 /// The type a style is listed under, or `None` when the style has no entry. The table is a `const`
@@ -2020,5 +2022,18 @@ mod tests {
         assert_eq!(item_type(&WINDOW_ITEM_TYPES, "unknown"), None);
         assert_eq!(item_type(&DOOR_ITEM_TYPES, ""), None);
         assert_eq!(item_type(&WINDOW_ITEM_TYPES, ""), None);
+    }
+
+    #[test]
+    fn window_hopper_is_a_builtin_item() {
+        let items = builtin_items();
+        let r = items.iter().find(|r| r.id == "window:hopper").expect("window:hopper item");
+        assert_eq!(r.window_type.as_deref(), Some("hopper"));
+        assert!(WINDOW_STYLES.contains(&"hopper"));
+
+        let mut s = Session::new();
+        let mut wall = json!({"points": [[0.0, 0.0], [10.0, 0.0]]});
+        s.execute("wall", &wall).expect("wall");
+        assert!(s.execute("window", &json!({"wall": "w0", "offset": 5.0, "style": "hopper"})).is_ok());
     }
 }
