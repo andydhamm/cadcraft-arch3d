@@ -335,10 +335,11 @@ fn remember_tool(ui: &egui::Ui, cmd: &str) {
 }
 
 /// Whether one of the three opening tools is running: the Type section belongs to a running
-/// command, not to a tab.
+/// command, not to a tab. The machine's own prompts are the tell — a door, window or garage door
+/// asks for a wall and then for an offset or one of its parameters.
 fn opening_tool_running(app: &CadApp) -> bool {
     let Some(prompt) = app.session.current_prompt() else { return false };
-    let text = prompt.accept.text.to_ascii_lowercase();
+    let text = prompt.text.to_ascii_lowercase();
     text.starts_with("select wall") || (text.contains("offset or") && text.contains("mark"))
 }
 
