@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-18 02:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-18 03:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 32 of 37 segments merged · 6 of 15 acceptance checks**
 
-19,188 workspace tests passing at the last merge · 2123 segments merged in all · 0 of 19 seats working
+19,212 workspace tests passing at the last merge · 2124 segments merged in all · 0 of 19 seats working
 
 ## Phases
 
@@ -41,7 +41,7 @@ Updated 2026-12-18 02:45 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 6 / 15 | 20.8 h so far · expected done Dec 18 06:26–Dec 19 04:20 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 6 / 15 | 21.0 h so far · expected done Dec 18 06:41–Dec 19 04:35 UTC |
 
 ## Phase 31 segments
 
@@ -57,6 +57,7 @@ Updated 2026-12-18 02:45 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 18 02:50 | `harden-p31-cmd-type-params-impl` | merged | 19,212 pass | qwen4-ws5 |
 | Dec 18 02:06 | `p31-fix-inspect-types` | merged | 19,188 pass | qwen4-ws2 |
 | Dec 18 01:35 | `p31-projecting-3d` | refused | 19,194 pass | qwen4-ws1 |
 | Dec 18 01:05 | `harden-p31-icons-from-geometry` | merged | 19,185 pass | qwen4-ws5 |
@@ -68,7 +69,6 @@ Updated 2026-12-18 02:45 UTC. This page and the card in the README are regenerat
 | Dec 17 21:58 | `p31-ui-types` | merged | 19,131 pass | qwen4-ws2 |
 | Dec 17 21:58 | `p31-window-sashes` | merged | 19,131 pass | qwen4-ws1 |
 | Dec 17 21:24 | `p31-plan-tag-mark` | merged | 19,119 pass | qwen4-ws5 |
-| Dec 17 20:31 | `harden-p30-paint-electrical` | merged | 19,116 pass | qwen4-ws5 |
 
 ## Seats active in the last hour
 
