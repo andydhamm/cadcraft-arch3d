@@ -2294,4 +2294,98 @@ mod tests {
         assert!(!got[0].cells[2].contains("NaN"), "{}", got[0].cells[2]);
         assert!(!got[0].cells[2].contains("inf"), "{}", got[0].cells[2]);
     }
+
+    /// The `type` cell of a door row reads the shared mark of that row's own door, with the exterior
+    /// flag of its own host wall, and never a word taken from the style text.
+    #[test]
+    fn the_door_type_cell_reads_the_shared_mark_of_its_own_host_wall() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(0), base_level: 0, exterior: true, ..Wall::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, exterior: false, ..Wall::default() });
+        // Different widths, so the numbering path gives each door its own number and its own row.
+        opening_with_id(&mut model, 0, 0, 1.4, 2.1, 0.0, OpeningKind::Door, "hinged");
+        opening_with_id(&mut model, 1, 1, 1.6, 2.1, 0.0, OpeningKind::Door, "hinged");
+
+        let schedule = Schedule { kind: ScheduleKind::Door, columns: vec!["number".into(), "count".into(), "type".into()], ..Schedule::default() };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 2, "two doors of two sizes are two rows");
+
+        let mark_of = |o: &Opening, exterior: bool| match o.opening_type() {
+            OpeningType::Door(t) => opening_type::door_mark(&t, exterior),
+            OpeningType::Window(t) => opening_type::window_mark(&t),
+            OpeningType::None => String::new(),
+        };
+        let exterior_row = got.iter().find(|r| r.members == vec!["o0".to_string()]);
+        let interior_row = got.iter().find(|r| r.members == vec!["o1".to_string()]);
+        assert!(exterior_row.is_some(), "the door on the exterior wall is listed");
+        assert!(interior_row.is_some(), "the door on the interior wall is listed");
+        let exterior_type = exterior_row.map_or(String::new(), |r| r.cells[2].clone());
+        let interior_type = interior_row.map_or(String::new(), |r| r.cells[2].clone());
+        assert!(!exterior_type.is_empty(), "a door row always reads a mark");
+        assert!(!interior_type.is_empty(), "a door row always reads a mark");
+        assert_eq!(exterior_type, mark_of(&model.openings[0], true), "the mark reads its own host wall");
+        assert_eq!(interior_type, mark_of(&model.openings[1], false), "the mark reads its own host wall");
+        assert!(!exterior_type.contains("hinged"), "the mark is never a word of the style text");
+        assert!(!interior_type.contains("hinged"), "the mark is never a word of the style text");
+    }
+
+    /// Grouping reads the mark, never a width: two doors of one type at two widths are one row whose
+    /// `width` cell the members disagree on and whose `number` is the mark.
+    #[test]
+    fn grouped_rows_of_one_type_at_two_widths_are_one_row_whose_width_varies() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(0), base_level: 0, exterior: false, ..Wall::default() });
+        opening_with_id(&mut model, 0, 0, 1.4, 2.1, 0.0, OpeningKind::Door, "hinged");
+        opening_with_id(&mut model, 1, 0, 1.6, 2.1, 0.0, OpeningKind::Door, "hinged");
+
+        let schedule = Schedule {
+            kind: ScheduleKind::Door,
+            columns: vec!["number".into(), "count".into(), "width".into(), "type".into()],
+            group: ScheduleGroup::Type,
+            ..Schedule::default()
+        };
+        let got = rows(&model, &schedule);
+        assert_eq!(got.len(), 1, "one type is one row however the widths spread");
+        assert_eq!(got[0].count, 2);
+        assert_eq!(got[0].members, vec!["o0".to_string(), "o1".to_string()]);
+        let mark = door_mark(&model, &model.openings[0]);
+        assert!(!mark.is_empty(), "a door mark is never empty");
+        assert_eq!(got[0].cells, vec![mark.clone(), "2".to_string(), "varies".to_string(), mark]);
+        assert_ne!(got[0].number, "D01", "the number cell reads the mark, never a schedule number");
+    }
+
+    /// Every grouped kind numbers its rows with the mark of its own kind — a door mark, a window
+    /// mark and a cabinet trade code — and never with a `D01` / `W01` / `C01` schedule number.
+    #[test]
+    fn every_grouped_kind_numbers_its_rows_with_the_mark_of_its_own_kind() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(0), base_level: 0, exterior: false, ..Wall::default() });
+        opening_with_id(&mut model, 0, 0, 1.4, 2.1, 0.0, OpeningKind::Door, "hinged");
+        opening_with_id(&mut model, 1, 0, 0.9, 1.2, 0.9, OpeningKind::Window, "sliding");
+        cabinet_with_id(&mut model, 2, 0, CabinetKind::Base, 0.6, 0.6, 0.8, Fronts::Doors, 2, 0);
+
+        let columns = vec!["number".to_string(), "count".to_string()];
+        let grouped = |kind| Schedule { kind, columns: columns.clone(), group: ScheduleGroup::Type, ..Schedule::default() };
+
+        let doors = rows(&model, &grouped(ScheduleKind::Door));
+        assert_eq!(doors.len(), 1);
+        assert!(!doors[0].number.is_empty(), "a door mark is never empty");
+        assert_eq!(doors[0].number, door_mark(&model, &model.openings[0]));
+        assert_ne!(doors[0].number, "D01", "a door row is never numbered by schedule number");
+
+        let windows = rows(&model, &grouped(ScheduleKind::Window));
+        assert_eq!(windows.len(), 1);
+        assert!(!windows[0].number.is_empty(), "a window mark is never empty");
+        assert_eq!(windows[0].number, window_mark(&model, &model.openings[1]));
+        assert_ne!(windows[0].number, "W01", "a window row is never numbered by schedule number");
+
+        let cabinets = rows(&model, &grouped(ScheduleKind::Cabinet));
+        assert_eq!(cabinets.len(), 1);
+        assert!(!cabinets[0].number.is_empty(), "a cabinet always has a trade code");
+        assert_eq!(cabinets[0].number, cabinet_mark(&model, &model.cabinets[0]));
+        assert_ne!(cabinets[0].number, "C01", "a cabinet row is never numbered by schedule number");
+    }
 }
