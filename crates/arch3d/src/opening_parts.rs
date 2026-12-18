@@ -441,8 +441,10 @@ mod tests {
     #[test]
     fn the_reported_panes_are_the_ones_the_sash_builder_builds() {
         let m = model();
-        for (style, op) in
-            [("double-hung", WindowOperation::DoubleHung), ("slider", WindowOperation::Slider), ("casement", WindowOperation::Casement)]
+        // The casement carries the two sashes phase-31 check 04 places: how many panels a window that
+        // opens is split into is the type's data, not a width rule, so the case must say two.
+        for (style, op, sashes) in
+            [("double-hung", WindowOperation::DoubleHung, 1u8), ("slider", WindowOperation::Slider, 1), ("casement", WindowOperation::Casement, 2)]
         {
             let o = Opening {
                 kind: OpeningKind::Window,
@@ -450,7 +452,7 @@ mod tests {
                 width: 2.4,
                 height: 1.4,
                 sill: 0.9,
-                window_type: Some(WindowType { operation: op, ..WindowType::default() }),
+                window_type: Some(WindowType { operation: op, sashes, ..WindowType::default() }),
                 ..opening(OpeningKind::Window, style, 2.4, 1.4, 0.9)
             };
             let reported = panes(&m, &o);
