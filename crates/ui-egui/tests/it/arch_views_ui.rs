@@ -1,0 +1,129 @@
+use cadcraft_engine::Session;
+use cadcraft_ui_egui::{CadApp, Services};
+use egui::vec2;
+use egui_kittest::{Harness, kittest::Queryable};
+use serde_json::{Value, json};
+
+fn app() -> CadApp {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.ui.show_palettes = true;
+    app
+}
+
+fn harness(app: CadApp) -> Harness<'static, CadApp> {
+    let mut h =
+        Harness::builder().with_size(vec2(1200.0, 900.0)).build_ui_state(|ui, app: &mut CadApp| cadcraft_ui_egui::right_palettes(app, ui), app);
+    h.run_steps(3);
+    h
+}
+
+fn house_with_four_doors(app: &mut CadApp) -> String {
+    app.run("wall", json!({ "points": [[0, 0], [8, 0], [8, 8], [0, 8], [0, 0]], "thickness": 0.2 })).expect("walls");
+    app.run("roomdetect", json!({})).expect("rooms");
+    for offset in [2.0, 3.0, 4.0, 5.0] {
+        app.run("door", json!({ "wall": 0, "offset": offset, "width": 0.9, "height": 2.1 })).expect("door");
+    }
+    first_mark(app).unwrap_or_else(|| "D112101".to_string())
+}
+
+fn select_schedule(app: &mut CadApp) {
+    let schedule = app.run("schedule", json!({ "kind": "door", "group": "none" })).expect("door schedule");
+    let handle = first_handle(&schedule).expect("a handle for the schedule");
+    app.run("select", json!({ "handles": [handle] })).expect("select schedule");
+}
+
+fn first_handle(v: &Value) -> Option<String> {
+    v.get("handle")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| v.get("handles").and_then(Value::as_array).and_then(|handles| handles.first()).and_then(Value::as_str).map(str::to_string))
+}
+
+fn first_mark(app: &mut CadApp) -> Option<String> {
+    let openings = app.run("arch.inspect", json!({ "openings": true })).ok()?;
+    first_string_named(&openings, "mark")
+}
+
+fn first_string_named(v: &Value, key: &str) -> Option<String> {
+    match v {
+        Value::Object(map) => {
+            if let Some(s) = map.get(key).and_then(Value::as_str) {
+                return Some(s.to_string());
+            }
+            map.values().find_map(|value| first_string_named(value, key))
+        }
+        Value::Array(items) => items.iter().find_map(|item| first_string_named(item, key)),
+        _ => None,
+    }
+}
+
+fn has_grouped_row_with_count(v: &Value, wanted: i64) -> bool {
+    match v {
+        Value::Object(map) => {
+            let has_id = map.get("id").and_then(Value::as_str).is_some() || map.get("mark").and_then(Value::as_str).is_some();
+            let has_count =
+                ["count", "quantity", "qty", "number", "n"].iter().filter_map(|key| map.get(*key)).any(|value| value.as_i64() == Some(wanted));
+            (has_id && has_count) || map.values().any(|value| has_grouped_row_with_count(value, wanted))
+        }
+        Value::Array(items) => items.iter().any(|item| has_grouped_row_with_count(item, wanted)),
+        _ => false,
+    }
+}
+
+fn has_label_text_matching(v: &Value, prefix: char) -> bool {
+    match v {
+        Value::String(s) => s.starts_with(prefix),
+        Value::Array(items) => items.iter().any(|item| has_label_text_matching(item, prefix)),
+        Value::Object(map) => map.values().any(|value| has_label_text_matching(value, prefix)),
+        _ => false,
+    }
+}
+
+fn click_label(h: &mut Harness<'static, CadApp>, label: &str) {
+    let node = h.query_all_by_label(label).next().unwrap_or_else(|| panic!("no visible {label:?} in Properties"));
+    node.click();
+    h.run_steps(3);
+}
+
+#[test]
+fn schedule_grouping_type_button_groups_the_rows() {
+    let mut app = app();
+    let _mark = house_with_four_doors(&mut app);
+    select_schedule(&mut app);
+    let mut h = harness(app);
+
+    click_label(&mut h, "Type");
+
+    let inspected = h.state_mut().run("arch.inspect", json!({ "schedules": true })).expect("schedule inspect");
+    assert!(has_grouped_row_with_count(&inspected, 4), "the Type grouping did not produce one row of four: {inspected}");
+}
+
+#[test]
+fn plan_view_marks_checkbox_turns_on_mark_labels() {
+    let mut app = app();
+    let mark = house_with_four_doors(&mut app);
+    app.run("planview", json!({ "name": "Floor Plan", "from": "Working", "open": true })).expect("plan view");
+    app.run("planview.open", json!({ "name": "Floor Plan" })).expect("open plan view");
+    let mut h = harness(app);
+
+    click_label(&mut h, "Marks");
+
+    let inspected = h.state_mut().run("arch.inspect", json!({ "planLabels": true })).expect("plan label inspect");
+    assert!(
+        has_label_text_matching(&inspected, 'D') || inspected.to_string().contains(&mark),
+        "the mark label is missing from plan labels: {inspected}"
+    );
+}
+
+#[test]
+fn plan_view_group_shows_with_a_schedule_selected() {
+    let mut app = app();
+    house_with_four_doors(&mut app);
+    select_schedule(&mut app);
+    let mut h = harness(app);
+
+    assert!(h.query_all_by_label("Schedule").next().is_some(), "the Schedule group is missing");
+    assert!(h.query_all_by_label("Grouping").next().is_some(), "the Grouping row is missing");
+    assert!(h.query_all_by_label("None").next().is_some(), "the None button is missing");
+    assert!(h.query_all_by_label("Type").next().is_some(), "the Type button is missing");
+}

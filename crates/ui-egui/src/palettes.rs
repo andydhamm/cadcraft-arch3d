@@ -13,6 +13,8 @@ use crate::theme::Tokens;
 mod arch_fields;
 #[cfg(test)]
 mod arch_fields_tests;
+/// Rows for schedules and plan views in the Properties palette.
+mod arch_views;
 /// The Architecture tab.
 pub mod architecture;
 mod described;
@@ -1139,6 +1141,7 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     properties_header(app, ui);
     let sel = app.session.selection();
+    arch_views::schedule_section(app, ui, &sel);
     let uid = app.session.state().ok().map(|st| st.uid);
     let Ok(d) = app.session.doc() else { return };
     ui.add_space(4.0);
@@ -1294,6 +1297,7 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
             crate::plotstyles::open_from(app, ui.ctx(), table.as_deref(), new_for, back.as_deref());
         }
         report_bad(app, bad);
+        arch_views::plan_view_section(app, ui);
         return;
     }
     // Selected objects: common + geometry for a single object.
@@ -1315,6 +1319,7 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
         {
             app.session.echo(e);
         }
+        arch_views::plan_view_section(app, ui);
         return;
     };
     // What the palette works out from the selection is kept while the drawing and the selection
@@ -1873,6 +1878,7 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
     if let Some(p) = att_set {
         let _ = app.run("attedit", p);
     }
+    arch_views::plan_view_section(app, ui);
 }
 
 #[cfg(test)]
