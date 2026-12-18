@@ -6,8 +6,11 @@
 //! generated symbols follow the one-source-of-truth rule.
 
 use super::{ArchId, ArchModel};
-use cadcraft_doc::arch::{DoorOperation, Hinge, Opening, OpeningKind, OpeningType, Swing, WindowOperation};
+use cadcraft_doc::arch::opening_type::Projection;
+use cadcraft_doc::arch::{DoorOperation, Hinge, Opening, OpeningKind, OpeningType, Swing, WindowOperation, WindowType};
 use cadcraft_geom::Vec2;
+
+use crate::projection::{ProjectionSpec, projection_panels};
 
 /// A circular arc about `centre` in the (`dir`, `perp`) frame: `segs` segments of radius `r`
 /// from angle `start` through `sweep`. `None` when a point is not finite.
@@ -36,6 +39,53 @@ pub struct Symbol {
 const PI: f64 = std::f64::consts::PI;
 const MAX_POLYLINES: usize = 64;
 const MAX_POINTS: usize = 128;
+
+/// How far a projecting window's glass line sits inside its panel's outer line, in metres.
+const GLASS_SET_IN: f64 = 0.02;
+
+/// A projecting window's plan geometry, drawn on top of the flat unit lines: one outer line and
+/// one glass line per panel from [`projection_panels`], the two side returns back to the wall
+/// face (the chain's end panels), and the seat line on the room side.
+///
+/// `a` and `b` are the opening's finished ends on the wall's exterior face; `seat_a` and
+/// `seat_b` are the same ends on the room side. `None` when the projection has no panels.
+fn push_projection(polys: &mut Vec<Vec<Vec2>>, w: &WindowType, a: Vec2, b: Vec2, seat_a: Vec2, seat_b: Vec2) -> Option<()> {
+    let spec = ProjectionSpec {
+        depth: w.projection_depth,
+        // The shape is read from the side angle: 90 is square (a box), 0 is an arc (a bow).
+        side_angle: match w.projection {
+            Projection::Box => 90.0,
+            Projection::Bow => 0.0,
+            Projection::Bay | Projection::Flat => w.side_angle,
+        },
+        // `panels` is the default, `DEFAULT_BOW_PANELS`.
+        ..ProjectionSpec::default()
+    };
+    let panels = projection_panels(&spec, a, b)?;
+    // The unit's interior — the average of its points — is the side the glass faces.
+    let mut sum = Vec2::ZERO;
+    for &(s, e) in &panels {
+        sum = sum + s + e;
+    }
+    let count = (panels.len() * 2) as f64;
+    let inner = Vec2::new(sum.x / count, sum.y / count);
+    for &(s, e) in &panels {
+        polys.push(vec![s, e]);
+        let d = e - s;
+        let n = Vec2::new(-d.y, d.x);
+        let len = n.len();
+        if !(len > 1e-9) {
+            return None;
+        }
+        let nx = n.x / len;
+        let ny = n.y / len;
+        let side = if nx * (inner.x - s.x) + ny * (inner.y - s.y) >= 0.0 { 1.0 } else { -1.0 };
+        let g = Vec2::new(nx * side * GLASS_SET_IN, ny * side * GLASS_SET_IN);
+        polys.push(vec![s + g, e + g]);
+    }
+    polys.push(vec![seat_a, seat_b]);
+    Some(())
+}
 
 /// Build the 2D plan symbol for `o` in world space.
 ///
@@ -265,6 +315,18 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
                     }
                 }
             }
+            // A bay, box or bow stands out from the wall's exterior face (the wall's left
+            // normal, as `projection::outward_normal` reads it), so its plan is drawn on top
+            // of the flat unit lines above.
+            if let OpeningType::Window(w) = o.opening_type() {
+                if w.projection != Projection::Flat {
+                    let a = wp(finished_start, half)?;
+                    let b = wp(finished_end, half)?;
+                    let seat_a = wp(finished_start, -half)?;
+                    let seat_b = wp(finished_end, -half)?;
+                    push_projection(&mut polys, &w, a, b, seat_a, seat_b)?;
+                }
+            }
         }
         OpeningKind::GarageDoor => {
             let n = 4usize;
@@ -359,6 +421,7 @@ pub fn poché_gaps(model: &ArchModel, host: ArchId) -> Vec<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::projection::DEFAULT_BOW_PANELS;
     use crate::{ArchModel, Wall};
     use cadcraft_geom::Vec2;
 
@@ -844,6 +907,50 @@ mod tests {
         let gaps = poché_gaps(&m, h);
         assert_eq!(gaps.len(), 1, "{gaps:?}");
         assert!((gaps[0].0 - 6.49).abs() < 1e-9 && (gaps[0].1 - 7.51).abs() < 1e-9, "{gaps:?}");
+    }
+
+    /// A bay's plan reaches its depth past the wall's exterior face: the wall runs along +x at
+    /// y = 0 with a 0.2 m thickness, so the exterior face is at y = 0.1 and a 0.6 m bay tops
+    /// out at y = 0.7.
+    #[test]
+    fn a_bay_symbol_reaches_its_depth() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = opening_on(&mut m, h, 4.0, 2.4, OpeningKind::Window, "bay");
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        let reach = s.polylines.iter().flat_map(|p| p.iter()).map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
+        assert!((reach - 0.7).abs() < 1e-6, "the bay's plan reaches y = {reach}, not its 0.6 m depth past the face");
+    }
+
+    /// A bow draws one outer line and one glass line per arc panel, over the flat unit lines in
+    /// the wall (the four frame lines and one glass line per sash) and the seat line on the
+    /// room side.
+    #[test]
+    fn a_bow_symbol_has_one_line_per_panel() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = opening_on(&mut m, h, 3.0, 1.2, OpeningKind::Window, "bow");
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        let sashes = m.openings[idx].window_type().map(|w| w.sashes as usize).unwrap_or(1);
+        let unit = 4 + sashes;
+        assert_eq!(s.polylines.len(), unit + 2 * DEFAULT_BOW_PANELS + 1, "{:?}", s.polylines);
+        assert!(s.polylines.iter().all(|p| p.len() == 2), "{:?}", s.polylines);
+    }
+
+    /// A flat window's symbol stays inside the wall's poché: nothing projects.
+    #[test]
+    fn flat_windows_stay_inside_the_wall() {
+        for style in ["fixed", "picture", "slider", "casement", "awning", "hopper", "single-hung", "double-hung"] {
+            let mut m = ArchModel::default();
+            let h = test_wall(&mut m, Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2);
+            let idx = opening_on(&mut m, h, 3.0, 1.0, OpeningKind::Window, style);
+            let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+            for poly in &s.polylines {
+                for p in poly {
+                    assert!(p.y.abs() <= 0.1 + 1e-9, "{style}: {p:?} is outside the wall's poché");
+                }
+            }
+        }
     }
 
     #[test]
