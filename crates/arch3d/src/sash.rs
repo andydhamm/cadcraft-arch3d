@@ -27,7 +27,7 @@ pub struct SashBox {
 }
 
 /// One glass pane, in the opening's (u, z) coordinates.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SashPane {
     /// Center u.
     pub centre_u: f64,
@@ -613,5 +613,67 @@ mod tests {
                 assert!(mesh.is_manifold(), "window mesh {} is not closed", mesh.material);
             }
         }
+    }
+
+    /// The spec's meeting rail: the lower sash's top rail and the upper sash's bottom rail are both
+    /// at the unit's mid-height, which the two reported panes say in numbers (each pane stops
+    /// `MEMBER` short of it, because its meeting rail sits between it and the mid-height).
+    #[test]
+    fn the_two_hung_sashes_meet_at_the_units_mid_height() {
+        let glass = GlassRect::new(-0.55, 0.55, 0.95, 2.35);
+        let mid = (glass.z0 + glass.z1) / 2.0;
+        let (boxes, panes) = crate::sash::build(&window("double-hung", 1.2, 1.5, 0.9, WindowOperation::DoubleHung), &glass, "window", 0.0);
+        assert_eq!(panes.len(), 2, "a double-hung carries two sashes");
+        let (lower, upper) = (panes[0], panes[1]);
+        assert!((lower.centre_z + lower.height / 2.0 + MEMBER - mid).abs() < 1e-9, "lower meeting rail at {}", lower.centre_z);
+        assert!((upper.centre_z - upper.height / 2.0 - MEMBER - mid).abs() < 1e-9, "upper meeting rail at {}", upper.centre_z);
+        // The rails themselves meet there: a rail of each sash ends or starts at the mid-height.
+        let meeting = |z0, z1| boxes.iter().filter(|b| b.material == "window-sash" && (b.z0 - z0).abs() < 1e-9 && (b.z1 - z1).abs() < 1e-9).count();
+        assert!(meeting(mid, glass.z1 - MEMBER) >= 1, "the lower sash has a top rail under the mid-height");
+        assert!(meeting(mid + MEMBER, glass.z1) >= 1, "the upper sash has a bottom rail over the mid-height");
+    }
+
+    /// A style text outside [`SASH_STYLES`] names no operation, so the window glazes as one plain
+    /// pane whatever the stored type says — and the same style with no stored type builds the same
+    /// plain pane, which is what keeps a command-built window and a loaded one identical.
+    #[test]
+    fn an_unknown_style_builds_a_plain_pane_whatever_the_type_says() {
+        let glass = GlassRect::new(-0.55, 0.55, 0.95, 2.35);
+        let mut typed = window("kitchen window", 1.2, 1.5, 0.9, WindowOperation::DoubleHung);
+        let (boxes, panes) = crate::sash::build(&typed, &glass, "window", 0.0);
+        assert!(!boxes.iter().any(|b| b.material == "window-sash"), "a style that names no operation builds no members");
+        assert_eq!(panes.len(), 1, "one plain pane");
+        assert_eq!(
+            panes[0],
+            SashPane { centre_u: 0.0, centre_z: (glass.z0 + glass.z1) / 2.0, width: glass.u1 - glass.u0, height: glass.z1 - glass.z0, off: 0.0 }
+        );
+
+        typed.window_type = None;
+        let (b_boxes, b_panes) = crate::sash::build(&typed, &glass, "window", 0.0);
+        assert_eq!(b_boxes.len(), boxes.len(), "the same style stores no type either");
+        assert_eq!(b_panes, panes);
+    }
+
+    /// A picture window glazes edge to edge, but a frame width that cannot widen it (NaN, infinite,
+    /// zero or negative) leaves the glass rectangle exactly as it came: widening it with such a
+    /// value would poison the pane and every box built from it.
+    #[test]
+    fn a_picture_window_keeps_the_glass_it_was_given_when_the_frame_width_is_hostile() {
+        let glass = GlassRect::new(-0.55, 0.55, 0.95, 2.35);
+        for fw in [f64::NAN, f64::INFINITY, 0.0, -0.05] {
+            let mut o = window("picture", 1.2, 1.5, 0.9, WindowOperation::Picture);
+            o.frame_width = fw;
+            let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.0);
+            assert_eq!(panes.len(), 1, "{fw} frame width");
+            assert!(panes[0].width.is_finite() && panes[0].width > 0.0, "{fw} frame width pane");
+            assert!(panes[0].height.is_finite() && panes[0].height > 0.0, "{fw} frame width pane");
+            for b in &boxes {
+                assert!(b.u0.is_finite() && b.u1.is_finite() && b.z0.is_finite() && b.z1.is_finite(), "{fw} frame width box");
+            }
+        }
+        let mut o = window("picture", 1.2, 1.5, 0.9, WindowOperation::Picture);
+        o.frame_width = 0.05;
+        let (_, panes) = crate::sash::build(&o, &glass, "window", 0.0);
+        assert!((panes[0].width - (glass.u1 - glass.u0 + 0.1)).abs() < 1e-12, "the glass reaches the frame line");
     }
 }
