@@ -2325,4 +2325,76 @@ mod tests {
         let o = model(&s).openings.first().cloned().expect("the door was placed");
         assert_eq!(o.style, "hinged", "the placed door has the item's style");
     }
+
+    /// edited_light validates lumens and kelvin ranges through LightSettings::validate.
+    #[test]
+    fn edited_light_validates_lumens_and_kelvin_ranges() {
+        let mut s = session();
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [2.0, 2.0] }));
+        // Set a valid light first
+        run(&mut s, EDIT, json!({ "id": "f0", "light": { "lumens": 800, "kelvin": 2700 } }));
+
+        // lumens out of range (0 is too low, 200001 is too high)
+        let e = refused(&mut s, EDIT, json!({ "id": "f0", "light": { "lumens": 0 } }));
+        assert!(e.contains("lumens"), "{e}");
+
+        let e = refused(&mut s, EDIT, json!({ "id": "f0", "light": { "lumens": 200001 } }));
+        assert!(e.contains("lumens"), "{e}");
+
+        // kelvin out of range (999 is too low, 20001 is too high)
+        let e = refused(&mut s, EDIT, json!({ "id": "f0", "light": { "kelvin": 999 } }));
+        assert!(e.contains("kelvin"), "{e}");
+
+        let e = refused(&mut s, EDIT, json!({ "id": "f0", "light": { "kelvin": 20001 } }));
+        assert!(e.contains("kelvin"), "{e}");
+
+        // Boundary values are accepted
+        run(&mut s, EDIT, json!({ "id": "f0", "light": { "lumens": 1, "kelvin": 1000 } }));
+        run(&mut s, EDIT, json!({ "id": "f0", "light": { "lumens": 200000, "kelvin": 20000 } }));
+    }
+
+    /// edited_light validates cone and falloff ranges through LightSettings::validate.
+    #[test]
+    fn edited_light_validates_cone_and_falloff_ranges() {
+        let mut s = session();
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [2.0, 2.0] }));
+        // Set a valid spot light first
+        run(&mut s, EDIT, json!({ "id": "f0", "light": { "kind": "spot", "cone": 60, "falloff": 90 } }));
+
+        // cone out of range (0 is too low, 181 is too high)
+        let e = refused(&mut s, EDIT, json!({ "id": "f0", "light": { "cone": 0 } }));
+        assert!(e.contains("cone"), "{e}");
+
+        let e = refused(&mut s, EDIT, json!({ "id": "f0", "light": { "cone": 181 } }));
+        assert!(e.contains("cone"), "{e}");
+
+        // falloff out of range (0 is too low, 181 is too high)
+        let e = refused(&mut s, EDIT, json!({ "id": "f0", "light": { "falloff": 0 } }));
+        assert!(e.contains("falloff"), "{e}");
+
+        let e = refused(&mut s, EDIT, json!({ "id": "f0", "light": { "falloff": 181 } }));
+        assert!(e.contains("falloff"), "{e}");
+
+        // Boundary values are accepted
+        run(&mut s, EDIT, json!({ "id": "f0", "light": { "cone": 1, "falloff": 180 } }));
+    }
+
+    /// edited_light validates that kind is "point" or "spot".
+    #[test]
+    fn edited_light_validates_kind_is_point_or_spot() {
+        let mut s = session();
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [2.0, 2.0] }));
+        run(&mut s, EDIT, json!({ "id": "f0", "light": { "kind": "point" } }));
+
+        // Invalid kind
+        let e = refused(&mut s, EDIT, json!({ "id": "f0", "light": { "kind": "area" } }));
+        assert!(e.contains("kind"), "{e}");
+
+        let e = refused(&mut s, EDIT, json!({ "id": "f0", "light": { "kind": "strip" } }));
+        assert!(e.contains("kind"), "{e}");
+
+        // Valid kinds
+        run(&mut s, EDIT, json!({ "id": "f0", "light": { "kind": "spot" } }));
+        run(&mut s, EDIT, json!({ "id": "f0", "light": { "kind": "point" } }));
+    }
 }
