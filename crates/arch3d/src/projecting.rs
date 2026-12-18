@@ -64,7 +64,8 @@ pub fn projecting_meshes(o: &Opening, wall: Option<&Wall>, spec: &ProjectionSpec
     if !d.is_finite() || !(d.len() > 1e-9) {
         return Vec::new();
     }
-    let Some(chain) = projection_chain(spec, (ends(o, wall).0), (ends(o, wall).1)) else { return Vec::new() };
+    let (s0, e0) = ends(o, wall);
+    let Some(chain) = projection_chain(spec, s0, e0) else { return Vec::new() };
     if chain.len() < 3 || !base.is_finite() {
         return Vec::new();
     }
@@ -79,7 +80,7 @@ pub fn projecting_meshes(o: &Opening, wall: Option<&Wall>, spec: &ProjectionSpec
     // The panels: a frame member and a sheet of glass on each panel's plan line.
     let mut frames = Mesh::new("window-frame", o.id);
     let mut glass = Mesh::new("window-glass", o.id);
-    for &(s, e) in &projection_panels(spec, (ends(o, wall).0), (ends(o, wall).1)).unwrap_or_default() {
+    for &(s, e) in &projection_panels(spec, s0, e0).unwrap_or_default() {
         push_band(&mut frames, s, e, PANEL_FRAME, frame_z0, head, o.id);
         push_band(&mut glass, s, e, PANEL_GLASS, frame_z0 + PANEL_FRAME, head - PANEL_FRAME, o.id);
     }
@@ -98,7 +99,7 @@ pub fn projecting_meshes(o: &Opening, wall: Option<&Wall>, spec: &ProjectionSpec
     // The sill follows the panels' own lines, under the seat board.
     let sill_top = seat_top - SEAT_T;
     let mut sill = Mesh::new("window-sill", o.id);
-    for &(s, e) in &projection_panels(spec, (ends(o, wall).0), (ends(o, wall).1)).unwrap_or_default() {
+    for &(s, e) in &projection_panels(spec, s0, e0).unwrap_or_default() {
         push_band(&mut sill, s, e, SILL_BAND, sill_top - SILL_T, sill_top, o.id);
     }
     if !sill.positions.is_empty() {
