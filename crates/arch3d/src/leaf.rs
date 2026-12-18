@@ -720,7 +720,7 @@ mod tests {
             // Leaf coordinates: u across from the origin, v up. v = 0.10 is inside the bottom rail.
             let at = |u: f64, v: f64| [f.origin.x + u, f.origin.y + (f.thickness / 2.0 - inset), f.origin.z + v];
             assert!(in_wood(wood, at(0.45, 0.10)), "{height}: the bottom rail stands at the full thickness");
-            assert!(in_wood(wood, at(f.origin.x * 0.0 + 0.06, 1.5 * height)), "{height}: the left stile stands at the full thickness");
+            assert!(in_wood(wood, at(STILE / 2.0, 0.75 * height)), "{height}: the left stile stands at the full thickness");
         }
     }
 
@@ -741,17 +741,17 @@ mod tests {
             assert!((bs.min[axis] - bp.min[axis]).abs() < 1e-4, "axis {axis}: the outline does not move");
         }
 
-        // Across the leaf: a field of less than MIN_FIELD is refused, so the members are all there
-        // is, and at MIN_FIELD both fields are built.
-        let inside = |width: f64| 2.0 * (width - STILE) >= MIN_FIELD;
-        for width in [0.24f64, 0.28] {
+        // Across the leaf: a field narrower than MIN_FIELD is refused, so the members are all
+        // there is, and with room for both fields the leaf is five members and two fields.
+        let inside = |width: f64| width - 2.0 * STILE >= MIN_FIELD;
+        for width in [0.24f64, 0.34] {
             let leaf = LeafFrame { width, ..f };
             let parts = leaf_meshes(&leaf, LeafKind::Panelled, "door", 53);
             assert_eq!(parts.len(), 1);
             assert_eq!(
                 parts[0].1.triangle_count(),
-                if inside(width) { 6 * 12 } else { 4 * 12 },
-                "width {width}: four members plus one field below the mid rail and one above it"
+                if inside(width) { 7 * 12 } else { 12 },
+                "width {width}: five members and two fields, or one slab box"
             );
         }
     }
@@ -812,6 +812,114 @@ mod tests {
         let reach = wood.positions.iter().map(|p| depth(p).abs()).fold(0.0f64, f64::max);
         assert!((reach - half).abs() < 1e-3, "the members stand at the full thickness: {reach}");
         assert!(wood.positions.iter().any(|p| (depth(p).abs() - field_half).abs() < 2e-3), "the fields sit {RECESS} back from each face");
+    }
+
+    /// A panelled leaf is exactly the members its layout defines plus its fields: two stiles, three
+    /// rails and two fields on a leaf tall enough for a mid rail, two stiles, two rails and one
+    /// field on a shorter one, and one box when there is no room for a field at all.
+    #[test]
+    fn a_panelled_leaf_is_exactly_its_members_and_fields() {
+        let tall = leaf_meshes(&frame(2.1), LeafKind::Panelled, "door", 61);
+        assert_eq!(tall.len(), 1);
+        assert_eq!(tall[0].1.triangle_count(), 7 * 12, "two stiles, three rails, two fields");
+
+        let short = leaf_meshes(&frame(1.2), LeafKind::Panelled, "door", 61);
+        assert_eq!(short.len(), 1);
+        assert_eq!(short[0].1.triangle_count(), 5 * 12, "two stiles, two rails, one field");
+
+        let no_room = leaf_meshes(&LeafFrame { width: 0.2, ..frame(2.1) }, LeafKind::Panelled, "door", 61);
+        assert_eq!(no_room.len(), 1);
+        assert_eq!(no_room[0].1.triangle_count(), 12, "no room for a field, so one slab box");
+
+        for parts in [tall, short, no_room] {
+            let wood = wood_mesh(&parts);
+            assert!(wood.is_manifold(), "every member and field is a closed box");
+            assert!(wood.positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
+        }
+    }
+
+    /// On a leaf thick enough to hold the recess on both faces the panel field sits back from each
+    /// face by exactly [`RECESS`] and nothing else: every vertex lies on a face or on a recessed
+    /// field, and a probe just inside either face finds leaf over a member and air over a field.
+    #[test]
+    fn the_panel_recess_is_the_stated_recess_on_a_leaf_that_can_hold_it() {
+        for thickness in [0.024f64, 0.032, 0.045] {
+            let f = LeafFrame { thickness, ..frame(2.1) };
+            let parts = leaf_meshes(&f, LeafKind::Panelled, "door", 62);
+            let wood = wood_mesh(&parts);
+            let face = thickness / 2.0;
+            let field_face = face - RECESS;
+            assert!(field_face > GLASS / 2.0, "{thickness}: the recess fits inside the leaf");
+            let depth = |y: f32| (y as f64 - 2.0).abs();
+            for p in &wood.positions {
+                let d = depth(p[1]);
+                assert!(
+                    (d - face).abs() < 1e-6 || (d - field_face).abs() < 1e-6,
+                    "{thickness}: a vertex at depth {d} is neither the face nor the recessed field"
+                );
+            }
+            let reach = wood.positions.iter().map(|p| depth(p[1])).fold(0.0f64, f64::max);
+            assert!((reach - face).abs() < 1e-6, "{thickness}: the members stand at the face");
+
+            // A probe 3 mm inside either face: leaf over a member, air over a field.
+            let inset = 0.003;
+            assert!(face - inset > field_face, "{thickness}: the probe clears the recessed field");
+            let (u_member, v_member) = (STILE / 2.0, 0.5 * f.height);
+            let (u_field, v_field) = (0.5 * f.width, 0.5 * (BOTTOM_RAIL + (MID_RAIL_AT * f.height - MID_RAIL / 2.0)));
+            for side in [-1.0f64, 1.0] {
+                let at = |u: f64, v: f64| [f.origin.x + u, f.origin.y + side * (face - inset), f.origin.z + v];
+                assert!(in_wood(wood, at(u_member, v_member)), "{thickness}: leaf over the member at {side}");
+                assert!(!in_wood(wood, at(u_field, v_field)), "{thickness}: air over the field at {side}");
+            }
+        }
+    }
+
+    /// The spec keeps the leaf's outer box unchanged: a panelled leaf and the slab of the same leaf
+    /// have the same extents and the same minimum corner, at every size that has room for a field.
+    #[test]
+    fn a_panelled_leaf_keeps_the_slabs_outer_box_at_every_size_that_fits() {
+        for width in [0.30f64, 0.9, 1.2] {
+            for height in [0.40f64, 1.2, 2.1, 2.0e6] {
+                let f = LeafFrame { width, height, ..frame(2.1) };
+                let panel = leaf_meshes(&f, LeafKind::Panelled, "door", 63);
+                let slab = leaf_meshes(&f, LeafKind::Slab, "door", 63);
+                assert_eq!(panel.len(), 1, "{width} x {height}: a panelled leaf");
+                assert_eq!(slab.len(), 1);
+                let (bp, bs) = (panel[0].1.bounds(), slab[0].1.bounds());
+                for axis in 0..3 {
+                    let (ea, eb) = (bs.max[axis] - bs.min[axis], bp.max[axis] - bp.min[axis]);
+                    assert!((ea - eb).abs() < 1e-3, "{width} x {height} axis {axis}: panel {eb} vs slab {ea}");
+                    assert!((bp.min[axis] - bs.min[axis]).abs() < 1e-3, "{width} x {height} axis {axis}: the outline does not move");
+                }
+                assert!(panel[0].1.is_manifold(), "{width} x {height}");
+            }
+        }
+    }
+
+    /// Degenerate and hostile sizes never leave a mesh that is not closed: a frame with no size, a
+    /// negative size, NaN or infinity is rejected outright, and every frame that passes is built
+    /// from closed boxes with finite positions and no glass at all.
+    #[test]
+    fn a_sweep_of_degenerate_and_hostile_panelled_sizes() {
+        let rejected = [(0.0f64, 2.1), (-0.9, 2.1), (0.9, 0.0), (0.9, -2.1), (f64::NAN, 2.1), (0.9, f64::INFINITY)];
+        for (width, height) in rejected {
+            let f = LeafFrame { width, height, ..frame(2.1) };
+            assert!(leaf_meshes(&f, LeafKind::Panelled, "door", 64).is_empty(), "{width} x {height}");
+            assert!(leaf_panes(&f, LeafKind::Panelled).is_empty(), "{width} x {height}");
+        }
+
+        let built = [(0.001f64, 2.1), (0.24, 0.32), (0.30, 0.40), (1.0e6, 2.0e6)];
+        for (width, height) in built {
+            let f = LeafFrame { width, height, ..frame(2.1) };
+            let parts = leaf_meshes(&f, LeafKind::Panelled, "door", 64);
+            assert!(!parts.is_empty(), "{width} x {height}");
+            for (_, mesh) in &parts {
+                assert!(mesh.is_manifold(), "{width} x {height}");
+                assert!(!mesh.positions.is_empty());
+                assert!(mesh.positions.iter().all(|p| p.iter().all(|v| v.is_finite())), "{width} x {height}");
+            }
+            assert!(leaf_panes(&f, LeafKind::Panelled).is_empty(), "{width} x {height}: a panelled leaf has no glass");
+        }
     }
 
     /// The wood mesh of the leaf, for the probes above.
