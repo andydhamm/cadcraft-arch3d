@@ -3,7 +3,7 @@
 //! Both lists are written from the same numbers [`crate::openings::opening_meshes`] builds its
 //! glass and leaf solids from, so a pane centre probes `glass` and a leaf box centre probes `leaf`.
 
-use cadcraft_arch::projection::{ProjectionSpec, outward_normal, projection_panels};
+use cadcraft_arch::projection::{MIN_CENTRE_PANEL, ProjectionSpec, outward_normal, projection_panels};
 use cadcraft_doc::arch::{LeafKind, Opening, OpeningKind, OpeningTop, OpeningType};
 use cadcraft_doc::{ArchModel, Wall};
 use cadcraft_geom::Vec2;
@@ -149,8 +149,19 @@ pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
     out
 }
 
+/// The most a bay's side panel may run along the wall, in metres, so the centre panel keeps at least
+/// [`MIN_CENTRE_PANEL`] of the unit's width.
+fn max_side_run(width: f64) -> f64 {
+    ((width - MIN_CENTRE_PANEL) / 2.0).max(0.0)
+}
+
 /// The [`ProjectionSpec`] of `o`, from its stored window type's projection: a box stands square to the
 /// wall and a bow splits its arc into `sashes` panels. `None` for a window that does not project.
+///
+/// A bay's side panels never run past the middle of the unit: a drawing saved before types existed is
+/// typed through the style table (a 0.6 m depth at 45 degrees), and on a narrow unit that run reaches
+/// the centre, where the two outer corners meet and the centre panel collapses to a point. Such a bay
+/// keeps its depth and its centre panel — the side panels run only as far as the centre panel is left.
 fn projection_spec(o: &Opening) -> Option<ProjectionSpec> {
     let w = match o.window_type() {
         Some(w) => w,
@@ -167,14 +178,24 @@ fn projection_spec(o: &Opening) -> Option<ProjectionSpec> {
         _ => return None,
     };
     let depth = if w.projection_depth.is_finite() && w.projection_depth > 1e-9 { w.projection_depth } else { default.depth };
+    // A bay's side panels stop where the centre panel is left, so the centre panel keeps a real width
+    // and stands the full depth out, parallel to the wall.
+    let side_angle = if side_angle.is_finite() && side_angle.is_sign_positive() && side_angle < 90.0 && depth.is_finite() && depth > 0.0 {
+        let run = depth / side_angle.to_radians().tan();
+        let limit = max_side_run(o.width);
+        if run.is_finite() && run > limit && limit > 0.0 { limit.atan2(depth).to_degrees() } else { side_angle }
+    } else {
+        side_angle
+    };
     // A non-default base keeps this literal compiling when another segment adds a field.
     Some(ProjectionSpec { depth, side_angle, panels, ..Default::default() })
 }
 
-/// The opening's two ends on the host wall's **exterior** face — the right side of start → end,
-/// where a projecting window stands — in the order whose left normal points out of the wall: the
-/// same pair [`crate::projecting`] builds the projection from, so a reported pane is a pane the
-/// builder made.
+/// The opening's two ends on the host wall's **exterior** face — the right side of start → end, at
+/// `+thickness / 2` along `(dir.y, -dir.x)`, where a projecting window stands — in the order whose
+/// left normal points out of the wall: the same pair [`crate::projecting`] builds the projection
+/// from, so a reported pane is a pane the builder made. A pane of the projection is measured from
+/// this face, never from the wall's centre plane.
 fn projection_ends(o: &Opening, wall: &Wall) -> (Vec2, Vec2) {
     let dir = (wall.end - wall.start).normalized();
     let out = Vec2::new(dir.y, -dir.x) * (wall.thickness / 2.0).abs();
@@ -739,13 +760,35 @@ mod tests {
         // side angle, so its middle is half the depth out from the exterior face.
         assert!((panes[1].centre[0] - 5.0).abs() < 1e-9, "the centre panel is on the centre line");
         assert!((panes[1].centre[1] + (0.15 + 0.6)).abs() < 1e-6, "the centre panel is one depth out: {}", panes[1].centre[1]);
+        // This bay's side panels run 0.346 m along the wall, short of the limit, so their middle is
+        // half the depth out.
+        let run = 0.6 / 60.0f64.to_radians().tan();
         for k in [0usize, 2] {
-            assert!((panes[k].centre[1] + (0.15 + 0.3)).abs() < 1e-6, "side panel {k} is half the depth out: {}", panes[k].centre[1]);
+            assert!((panes[k].centre[1] + (0.15 + run / 2.0)).abs() < 1e-6, "side panel {k} is half the depth out: {}", panes[k].centre[1]);
         }
         // Every pane is the glass height the builder gives it: the unit's height less its frame member.
         let glass_height = 1.5 - 2.0 * PANEL_FRAME;
         for p in &panes {
             assert!((p.height - glass_height).abs() < 1e-9, "pane height: {}", p.height);
+        }
+    }
+
+    /// A bay saved before types existed is typed through the style table — a 0.6 m depth at 45
+    /// degrees — and on a 1.2 m unit that run reaches the middle of the unit, where the centre panel
+    /// collapses. The bay still carries three panes and its centre pane stands the full depth out,
+    /// parallel to the wall, one depth beyond the exterior face.
+    #[test]
+    fn a_narrow_bay_keeps_its_centre_pane_at_the_full_depth() {
+        let m = model();
+        let (depth, face) = (0.6, 0.15);
+        let found = panes(&m, &projecting_window("bay", depth, 45.0, 3));
+        assert_eq!(found.len(), 3, "a bay carries one pane per panel");
+        let centre = found[1];
+        assert!((centre.normal[1] + 1.0).abs() < 1e-9, "the centre panel runs parallel to the wall: {:?}", centre.normal);
+        assert!((centre.centre[1] + (face + depth)).abs() < 1e-6, "the centre pane stands one depth beyond the exterior face: {}", centre.centre[1]);
+        assert!(centre.width >= MIN_CENTRE_PANEL - 1e-9, "the centre panel keeps a real width: {}", centre.width);
+        for p in &found {
+            assert!(p.centre[1] < -face, "a pane sits inside the exterior face: {:?}", p.centre);
         }
     }
 
@@ -954,16 +997,31 @@ mod tests {
     fn a_box_projection_reports_its_side_panels_at_half_depth() {
         let m = model();
         let depth = 0.5;
+        let (width, face) = (1.2, 0.15);
         let found = panes(&m, &projecting_window("box", depth, 90.0, 3));
         assert_eq!(found.len(), 3, "a box carries one pane per panel");
         let centre = found[1];
-        assert!((centre.centre[1] + (0.15 + depth)).abs() < 1e-6, "the centre panel is one depth out from the exterior face: {}", centre.centre[1]);
+        assert!((centre.centre[1] + (face + depth)).abs() < 1e-6, "the centre panel is one depth out from the exterior face: {}", centre.centre[1]);
         assert!((centre.normal[1] + 1.0).abs() < 1e-6, "the centre panel runs along the wall: {:?}", centre.normal);
+        // A box's side panels are square to the wall, so they run no distance along it and their
+        // middle is half the depth out; each is as long as the depth.
         for k in [0usize, 2] {
             let side = found[k];
-            assert!(side.centre[1] < 0.0 && side.centre[1] > -(0.15 + depth), "side panel {k} is in by half the depth: {}", side.centre[1]);
-            assert!((side.centre[1] + (0.15 + depth / 2.0)).abs() < 1e-6, "side panel {k} is half the depth out: {}", side.centre[1]);
+            assert!(side.centre[1] < 0.0 && side.centre[1] > -(face + depth), "side panel {k} is in by half the depth: {}", side.centre[1]);
+            assert!((side.centre[1] + (face + depth / 2.0)).abs() < 1e-6, "side panel {k} is half the depth out: {}", side.centre[1]);
             assert!((side.width - depth).abs() < 1e-6, "side panel {k} is as long as the depth: {}", side.width);
+        }
+        // A bay whose side panels would run past the middle of the unit keeps its centre panel: the
+        // run is limited, so the centre panel is the code's minimum width and the sides are steeper.
+        let bay = panes(&m, &projecting_window("bay", depth, 45.0, 3));
+        assert_eq!(bay.len(), 3, "a narrow bay still carries three panes");
+        let run = (width - MIN_CENTRE_PANEL) / 2.0;
+        assert!((bay[1].centre[1] + (face + depth)).abs() < 1e-6, "the centre pane stands one depth out: {}", bay[1].centre[1]);
+        assert!((bay[1].width - MIN_CENTRE_PANEL).abs() < 1e-6, "the centre panel is the minimum width: {}", bay[1].width);
+        for k in [0usize, 2] {
+            let side = bay[k];
+            assert!((side.centre[1] + (face + depth / 2.0)).abs() < 1e-6, "side panel {k} is half the depth out: {}", side.centre[1]);
+            assert!((side.width - run.hypot(depth)).abs() < 1e-6, "side panel {k} runs the limited run: {}", side.width);
         }
     }
 }
