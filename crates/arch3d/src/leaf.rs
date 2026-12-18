@@ -96,10 +96,13 @@ impl LeafFrame {
         if !ok {
             return None;
         }
-        let up = self.along.cross(self.normal).normalized();
-        if up.len() < 0.5 {
+        // A zero cross (along parallel to normal) must be rejected before normalising: a zero
+        // vector normalises to NaN, which every length guard below would silently accept.
+        let cross = self.along.cross(self.normal);
+        if cross.len() < 0.5 {
             return None;
         }
+        let up = cross.normalized();
         Some(if up.z < 0.0 { -up } else { up })
     }
 
@@ -207,7 +210,10 @@ pub fn leaf_meshes(f: &LeafFrame, leaf: LeafKind, prefix: &str, id: u32) -> Vec<
     for m in &l.members {
         push_box(&mut wood, f, up, (m.u0, m.u1), (m.v0, m.v1), (-half, half));
     }
-    let field_half = (f.thickness - 2.0 * RECESS) / 2.0;
+    // A leaf thinner than twice the recess would give its fields a negative thickness and they
+    // would vanish without a trace; keep them positive and inside the leaf's own thickness so a
+    // panel field is always a closed box.
+    let field_half = ((f.thickness - 2.0 * RECESS) / 2.0).max(GLASS / 2.0).min(f.thickness / 2.0);
     for r in &l.fields {
         push_box(&mut wood, f, up, (r.u0, r.u1), (r.v0, r.v1), (-field_half, field_half));
     }
@@ -351,5 +357,124 @@ mod tests {
         assert!(leaf_meshes(&frame(2.1), LeafKind::None, "d", 3).is_empty());
         let bad = LeafFrame { width: f64::NAN, ..frame(2.1) };
         assert!(leaf_meshes(&bad, LeafKind::Slab, "d", 3).is_empty());
+    }
+
+    /// `along` parallel to `normal` leaves no up direction: the cross product is zero and must be
+    /// rejected, never normalised to NaN.
+    #[test]
+    fn a_leaf_with_parallel_or_zero_axes_gives_no_meshes() {
+        let parallel = LeafFrame { along: Vec3::new(1.0, 0.0, 0.0), normal: Vec3::new(1.0, 0.0, 0.0), ..frame(2.1) };
+        let anti = LeafFrame { along: Vec3::new(1.0, 0.0, 0.0), normal: Vec3::new(-1.0, 0.0, 0.0), ..frame(2.1) };
+        let zero = LeafFrame { normal: Vec3::new(0.0, 0.0, 0.0), ..frame(2.1) };
+        let kinds = [LeafKind::Slab, LeafKind::Panelled, LeafKind::Glazed, LeafKind::HalfGlazed];
+        for f in [parallel, anti, zero] {
+            for kind in kinds {
+                let parts = leaf_meshes(&f, kind, "door", 11);
+                assert!(parts.is_empty(), "{kind:?} must be rejected, not built from NaN");
+                assert!(leaf_panes(&f, kind).is_empty(), "{kind:?} panes");
+            }
+        }
+    }
+
+    /// Hostile sizes: non-finite, negative and zero dimensions are rejected outright.
+    #[test]
+    fn hostile_sizes_give_no_meshes_and_no_panes() {
+        let cases = [
+            LeafFrame { origin: Vec3::new(f64::NAN, 0.0, 0.0), ..frame(2.1) },
+            LeafFrame { along: Vec3::new(f64::INFINITY, 0.0, 0.0), ..frame(2.1) },
+            LeafFrame { width: f64::INFINITY, ..frame(2.1) },
+            LeafFrame { height: f64::NEG_INFINITY, ..frame(2.1) },
+            LeafFrame { thickness: f64::NAN, ..frame(2.1) },
+            LeafFrame { width: -0.9, height: -2.1, ..frame(2.1) },
+            LeafFrame { thickness: 0.0, ..frame(2.1) },
+        ];
+        for f in cases {
+            for kind in [LeafKind::Slab, LeafKind::Panelled, LeafKind::Glazed] {
+                let parts = leaf_meshes(&f, kind, "door", 12);
+                assert!(parts.is_empty(), "{kind:?} with a hostile frame");
+                assert!(leaf_panes(&f, kind).is_empty(), "{kind:?} panes");
+            }
+        }
+    }
+
+    /// A leaf thinner than twice the recess must still build its panel fields as closed boxes
+    /// rather than dropping them, and the field stays inside the leaf's own thickness.
+    #[test]
+    fn a_leaf_thinner_than_the_recess_keeps_its_panel_fields() {
+        let thin = LeafFrame { thickness: 0.01, ..frame(2.1) };
+        let parts = leaf_meshes(&thin, LeafKind::Panelled, "door", 13);
+        assert_eq!(parts.len(), 1, "no glass in a panelled leaf");
+        let mesh = &parts[0].1;
+        assert!(mesh.triangle_count() > 4 * 12, "the panel fields must be built, got {}", mesh.triangle_count());
+        assert!(mesh.is_manifold());
+        let reach = mesh.positions.iter().map(|p| (p[1] - 2.0).abs()).fold(0.0f32, f32::max);
+        assert!((reach - 0.005).abs() < 1e-4, "nothing sticks out past the leaf faces: {reach}");
+    }
+
+    /// The panes `leaf_panes` reports are the glass mesh `leaf_meshes` builds: same size, same
+    /// bottom hinge-side corner, on the leaf's mid-plane.
+    #[test]
+    fn panes_match_the_glass_mesh() {
+        let f = frame(2.1);
+
+        let glazed = leaf_meshes(&f, LeafKind::Glazed, "door", 14);
+        let glass = mesh_of(&glazed, "door-glass").expect("glass");
+        let panes = leaf_panes(&f, LeafKind::Glazed);
+        assert_eq!(panes.len(), 1);
+        let b = glass.bounds();
+        let p = panes[0];
+        assert!((p.width - (b.max[0] - b.min[0])).abs() < 1e-4, "width {} vs {}", p.width, b.max[0] - b.min[0]);
+        assert!((p.height - (b.max[2] - b.min[2])).abs() < 1e-4, "height {} vs {}", p.height, b.max[2] - b.min[2]);
+        assert!((p.thickness - GLASS).abs() < 1e-9, "pane thickness {}", p.thickness);
+        assert!(
+            (p.origin.x - b.min[0]).abs() < 1e-4 && (p.origin.z - b.min[2]).abs() < 1e-4,
+            "pane origin {} {} vs {} {}",
+            p.origin.x,
+            p.origin.z,
+            b.min[0],
+            b.min[2]
+        );
+        assert!((p.origin.y - 2.0).abs() < 1e-9, "the pane sits on the mid-plane");
+        assert!((b.min[2] - 0.20).abs() < 1e-4, "glass starts at the bottom rail");
+
+        let half = leaf_meshes(&f, LeafKind::HalfGlazed, "door", 15);
+        let glass = mesh_of(&half, "door-glass").expect("glass");
+        let panes = leaf_panes(&f, LeafKind::HalfGlazed);
+        assert_eq!(panes.len(), 1);
+        let b = glass.bounds();
+        let p = panes[0];
+        assert!((p.width - (b.max[0] - b.min[0])).abs() < 1e-4);
+        assert!((p.height - (b.max[2] - b.min[2])).abs() < 1e-4);
+        assert!((b.min[2] - (0.5 * 2.1 + MID_RAIL / 2.0)).abs() < 1e-4, "glass starts above the mid rail");
+    }
+
+    /// Legal but awkward sizes: a leaf narrower than two stiles falls back to a slab, and a very
+    /// large but finite leaf stays closed and deterministic.
+    #[test]
+    fn awkward_sizes_stay_closed_and_deterministic() {
+        let narrow = LeafFrame { width: 0.2, ..frame(2.1) };
+        for kind in [LeafKind::Panelled, LeafKind::Glazed, LeafKind::HalfGlazed] {
+            let parts = leaf_meshes(&narrow, kind, "door", 16);
+            assert_eq!(parts.len(), 1, "{kind:?} has no room for a field or a pane, so it is a slab");
+            assert!(!parts[0].1.positions.is_empty(), "{kind:?}");
+            assert!(parts[0].1.is_manifold(), "{kind:?}");
+        }
+
+        let big = LeafFrame { width: 1.2e6, height: 2.4e6, thickness: 0.06, ..frame(2.1) };
+        let parts = leaf_meshes(&big, LeafKind::Panelled, "door", 17);
+        assert!(!parts.is_empty());
+        for (_, mesh) in &parts {
+            assert!(mesh.is_manifold());
+            assert!(mesh.positions.iter().all(|p| p.iter().all(|v| v.is_finite())), "every position finite");
+        }
+        let b = parts[0].1.bounds();
+        assert!((b.max[0] - b.min[0] - 1.2e6 as f32).abs() < 1.0, "width {}", b.max[0] - b.min[0]);
+        assert!((b.max[2] - b.min[2] - 2.4e6 as f32).abs() < 1.0, "height {}", b.max[2] - b.min[2]);
+
+        let again = leaf_meshes(&big, LeafKind::Panelled, "door", 17);
+        for ((_, a), (_, c)) in parts.iter().zip(&again) {
+            assert_eq!(a.positions, c.positions);
+            assert_eq!(a.indices, c.indices);
+        }
     }
 }
