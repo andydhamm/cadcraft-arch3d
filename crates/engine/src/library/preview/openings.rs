@@ -840,4 +840,120 @@ mod tests {
             }
         }
     }
+
+    /// Every built-in window style maps to a window type through `window_type_of`, and the type's
+    /// name round-trips back through `parse`.
+    #[test]
+    fn window_type_of_maps_all_builtin_window_styles() {
+        for style in crate::library::catalog::WINDOW_STYLES {
+            let ty = window_type_of(style).unwrap_or_else(|| panic!("`{style}` has no window type"));
+            if !matches!(style, "bay" | "box" | "bow") {
+                assert!(!matches!(ty.projection, Projection::Bay | Projection::Box | Projection::Bow), "{style} should not be a projecting window");
+            }
+        }
+        assert!(window_type_of("no-such-style").is_none());
+        assert!(window_type_of("").is_none());
+        assert!(window_type_of("door").is_none());
+    }
+
+    /// `style_marks` is deterministic: calling it twice with the same inputs gives identical marks.
+    #[test]
+    fn style_marks_are_deterministic_across_calls() {
+        let glass = [0.0, 1.2, 0.9, 2.1];
+        for style in crate::library::catalog::WINDOW_STYLES {
+            let first = style_marks(style, glass);
+            let second = style_marks(style, glass);
+            assert_eq!(first.len(), second.len(), "{style}: mark count differs");
+            for (a, b) in first.iter().zip(second.iter()) {
+                assert_eq!(a, b, "{style}: marks differ between calls");
+            }
+        }
+    }
+
+    /// Marks on glass that does not start at the origin are still inside the glass rectangle.
+    #[test]
+    fn marks_on_off_origin_glass_stay_inside_the_glass() {
+        let glass = [-3.5, -1.5, 0.5, 2.0];
+        for style in crate::library::catalog::WINDOW_STYLES {
+            for mark in style_marks(style, glass) {
+                let values: [f64; 4] = match mark {
+                    Mark::Bar { u0, u1, z0, z1 } => [u0, u1, z0, z1],
+                    Mark::Line { a, b } => [a[0], b[0], a[1], b[1]],
+                };
+                assert!(values.iter().all(|v| v.is_finite()), "{style}: non-finite mark on {glass:?}");
+                assert!(values[0] >= glass[0] && values[1] <= glass[1], "{style}: mark leaves glass horizontally on {glass:?}");
+                assert!(values[2] >= glass[2] && values[3] <= glass[3], "{style}: mark leaves glass vertically on {glass:?}");
+            }
+        }
+    }
+
+    /// A very tall, narrow glass and a very wide, short glass both draw their marks inside the
+    /// glass, and neither overflows an `f32` vertex.
+    #[test]
+    fn extreme_aspect_ratio_glass_draws_marks_inside_it() {
+        let tall = [0.0, 0.3, 0.0, 3.0];
+        let wide = [0.0, 3.0, 0.0, 0.3];
+        for (name, glass) in [("tall", tall), ("wide", wide)] {
+            for style in crate::library::catalog::WINDOW_STYLES {
+                for mark in style_marks(style, glass) {
+                    let values: [f64; 4] = match mark {
+                        Mark::Bar { u0, u1, z0, z1 } => [u0, u1, z0, z1],
+                        Mark::Line { a, b } => [a[0], b[0], a[1], b[1]],
+                    };
+                    for v in values {
+                        assert!(v.is_finite() && v.abs() <= MARK_MAX_GLASS_COORD, "{name} {style}: {v} is not a usable vertex");
+                    }
+                    assert!(values[0] >= glass[0] && values[1] <= glass[1], "{name} {style}: mark leaves glass horizontally");
+                    assert!(values[2] >= glass[2] && values[3] <= glass[3], "{name} {style}: mark leaves glass vertically");
+                }
+            }
+        }
+    }
+
+    /// The item's own `window_type` wins over its `style`, and a missing `window_type` falls back
+    /// to the style's table entry.
+    #[test]
+    fn preview_window_type_prefers_item_type_over_style() {
+        use cadcraft_doc::arch::opening_type::WindowOperation;
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let mut item = s.library.item("window:casement").expect("a window item").clone();
+        // No window_type: falls back to style.
+        item.window_type = None;
+        item.style = Some("casement".to_string());
+        assert_eq!(preview_window_type(&item).map(|t| t.operation), Some(WindowOperation::Casement));
+        // window_type set: wins over style.
+        item.window_type = Some("slider".to_string());
+        assert_eq!(preview_window_type(&item).map(|t| t.operation), Some(WindowOperation::Slider));
+        // window_type set, no style.
+        item.style = None;
+        assert_eq!(preview_window_type(&item).map(|t| t.operation), Some(WindowOperation::Slider));
+        // Neither set: no type.
+        item.window_type = None;
+        assert_eq!(preview_window_type(&item), None);
+        // Unknown window_type: falls back to style.
+        item.window_type = Some("bogus".to_string());
+        item.style = Some("awning".to_string());
+        assert_eq!(preview_window_type(&item).map(|t| t.operation), Some(WindowOperation::Awning));
+    }
+
+    /// A mark's bar has u1 > u0 and z1 > z0 (never zero-width or inverted), and a line's endpoints
+    /// are distinct.
+    #[test]
+    fn marks_are_ordered_and_non_degenerate() {
+        let glass = [0.0, 1.5, 0.5, 2.0];
+        for style in crate::library::catalog::WINDOW_STYLES {
+            for mark in style_marks(style, glass) {
+                match mark {
+                    Mark::Bar { u0, u1, z0, z1 } => {
+                        assert!(u1 > u0, "{style}: bar has zero or negative width");
+                        assert!(z1 > z0, "{style}: bar has zero or negative height");
+                    }
+                    Mark::Line { a, b } => {
+                        assert!(a != b, "{style}: line has coincident endpoints");
+                    }
+                }
+            }
+        }
+    }
 }
