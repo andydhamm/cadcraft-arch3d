@@ -51,7 +51,8 @@ fn opening_preview(item: &ItemRecord) -> Result<Preview, String> {
     let sill = if is_window { WINDOW_SILL } else { 0.0 };
     // Keep the opening inside the wall whatever the record says.
     let width = if w.is_finite() { w.clamp(0.2, WALL_LENGTH - 0.4) } else { 0.9 };
-    let height = if h.is_finite() { h.clamp(0.2, WALL_HEIGHT - sill - 0.05) } else { 1.2 };
+    // 0.3 m below the wall top, so the header and the casing above the rough opening stay inside it.
+    let height = if h.is_finite() { h.clamp(0.2, (WALL_HEIGHT - sill - 0.3).max(0.2)) } else { 1.2 };
     let mut opening = Opening::new(host, WALL_LENGTH / 2.0, width, height, kind);
     opening.sill = sill;
     if let Some(style) = item.style.as_deref().filter(|s| !s.is_empty()) {
@@ -86,8 +87,9 @@ const MARK_MIN_GLASS: f64 = 0.2;
 const MARK_INSET: f64 = 0.02;
 /// Half the width of a rail or mullion.
 const MARK_BAR_HALF: f64 = 0.02;
-/// The width of a line mark.
-const MARK_LINE_WIDTH: f64 = 0.025;
+/// The width of a line mark. One thirty-second of a metre, so half of it is exact in an `f32`
+/// vertex and a stroke is exactly this wide across however it is aimed.
+const MARK_LINE_WIDTH: f64 = 0.03125;
 /// The depth of every mark across the wall.
 const MARK_DEPTH: f64 = 0.022;
 /// The largest coordinate a mark is drawn at. A preview window is never near it, and beyond it a
@@ -122,7 +124,9 @@ pub(crate) fn style_marks(style: &str, glass: [f64; 4]) -> Vec<Mark> {
     let (w, h) = (u1 - u0, z1 - z0);
     let (um, zm) = (u0 + w / 2.0, z0 + h / 2.0);
     let line = |a: [f64; 2], b: [f64; 2]| Mark::Line { a, b };
-    let rail = Mark::Bar { u0, u1, z0: zm - MARK_BAR_HALF, z1: zm + MARK_BAR_HALF };
+    // A rail reaches across the whole glass, not the inset box: a hung window's meeting rail spans
+    // the glass the way an elevation draws it.
+    let rail = Mark::Bar { u0: left, u1: right, z0: zm - MARK_BAR_HALF, z1: zm + MARK_BAR_HALF };
     let mullion = |u: f64| Mark::Bar { u0: u - MARK_BAR_HALF, u1: u + MARK_BAR_HALF, z0, z1 };
     let mullions = |shares: &[f64]| shares.iter().map(|s| mullion(u0 + s * w)).collect::<Vec<_>>();
     let up = || arrow([um, z0 + 0.2 * (zm - z0)], [um, z0 + 0.8 * (zm - z0)]);
@@ -569,6 +573,63 @@ mod tests {
 
     /// A rail and a mullion are drawn with the same thickness, half of `MARK_BAR_HALF` either side
     /// of their centre line, whatever the glass they are drawn on.
+    /// The line width is exact in an `f32` vertex, so a stroke stored in a mesh is exactly as wide
+    /// as the constant says, and not one ulp wider or narrower.
+    #[test]
+    fn mark_widths_are_exact_in_f32_vertices() {
+        assert_eq!(f64::from(MARK_LINE_WIDTH as f32), MARK_LINE_WIDTH, "the line width is not exact in f32");
+        let mut mesh = Mesh::new("window-mark", ArchId(0));
+        push_stroke(&mut mesh, [0.25, 0.5], [0.75, 0.5], -MARK_DEPTH / 2.0, MARK_DEPTH / 2.0);
+        let across = mesh.positions.iter().map(|p| p[2] as f64);
+        let (lo, hi) = across.clone().fold((f64::MAX, f64::MIN), |(l, h), v| (l.min(v), h.max(v)));
+        assert_eq!(lo, 0.5 - MARK_LINE_WIDTH / 2.0, "a horizontal stroke starts {lo} across");
+        assert_eq!(hi, 0.5 + MARK_LINE_WIDTH / 2.0, "a horizontal stroke ends {hi} across");
+    }
+
+    /// A hung window's meeting rail spans the whole glass however the glass is placed or sized, and
+    /// the mullions of a divided light stay inside it.
+    #[test]
+    fn a_hung_rail_spans_the_whole_glass() {
+        let glasses = [[0.0, 1.0, 0.0, 1.0], [-3.0, 3.0, 0.5, 2.5], [0.0, 2.0 * MARK_MIN_GLASS, 0.0, MARK_MIN_GLASS]];
+        for glass in glasses {
+            let [left, right, bottom, top] = glass;
+            for style in ["single-hung", "double-hung"] {
+                let rail = style_marks(style, glass)
+                    .into_iter()
+                    .find_map(|m| matches!(m, Mark::Bar { .. }).then_some(m))
+                    .unwrap_or_else(|| panic!("{style} on {glass:?} draws no rail"));
+                let Mark::Bar { u0, u1, z0, z1 } = rail else { panic!("a rail is not a bar") };
+                assert_eq!(u0, left, "{style} on {glass:?}: the rail does not start at the glass");
+                assert_eq!(u1, right, "{style} on {glass:?}: the rail does not reach the glass");
+                assert!(z0 >= bottom && z1 <= top, "{style} on {glass:?}: the rail leaves the glass");
+            }
+            for mark in style_marks("bow", glass) {
+                let Mark::Bar { u0, u1, .. } = mark else { panic!("a bow mark is not a bar") };
+                assert!(u0 >= left && u1 <= right, "{glass:?}: a mullion leaves the glass");
+            }
+        }
+    }
+
+    /// Whatever the record says, a hostile size leaves every mesh of the preview — the header and
+    /// the casing above the rough opening included — inside the wall.
+    #[test]
+    fn hostile_sizes_keep_the_header_inside_the_wall() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let huge = [1e300f64, 0.2, 1e300];
+        for id in ["window:casement", "window:double-hung", "door:hinged", "door:sliding"] {
+            let mut item = s.library.item(id).unwrap().clone();
+            item.size = Some(huge);
+            let preview = preview(&mut s.library, &item).expect("a preview of a huge size").expect("a huge size still has a picture");
+            assert!(!preview.meshes.is_empty(), "{id}: no meshes");
+            for mesh in &preview.meshes {
+                let bounds = mesh.bounds();
+                assert!(bounds.max[2] <= WALL_HEIGHT + 1e-9, "{id}: {} stands above the wall at {}", mesh.material, bounds.max[2]);
+                assert!(bounds.min[0] >= -WALL_LENGTH && bounds.max[0] <= WALL_LENGTH, "{id}: {} leaves the wall", mesh.material);
+            }
+        }
+    }
+
     #[test]
     fn a_rail_and_a_mullion_have_the_same_width() {
         let glass = [0.0, 2.0, 0.0, 1.0];
