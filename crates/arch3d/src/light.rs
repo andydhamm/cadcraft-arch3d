@@ -1557,4 +1557,97 @@ mod tests {
         // Above the emitting face (the samples point down) there is nothing.
         assert_eq!(direct_illuminance(&light, Vec3::new(1.0, 2.0, 3.0), up()), 0.0);
     }
+
+    /// A furnishing with non-finite lumens or kelvin adds no scene light, but valid values do.
+    #[test]
+    fn furnishing_scene_light_skips_non_finite_lumens_and_kelvin() {
+        let mut m = ArchModel::default();
+        m.push_furnishing(cadcraft_doc::arch::Furnishing {
+            item: "lamp".into(),
+            size: [0.4, 0.4, 1.0],
+            at: [2.0, 2.0],
+            light: Some(cadcraft_doc::arch::FurnishingLight { lumens: f64::NAN, ..Default::default() }),
+            ..Default::default()
+        });
+        assert!(scene_lights(&m).is_empty(), "NaN lumens should not add a light");
+
+        m.furnishings[0].light = Some(cadcraft_doc::arch::FurnishingLight { lumens: f64::INFINITY, ..Default::default() });
+        assert!(scene_lights(&m).is_empty(), "Infinity lumens should not add a light");
+
+        m.furnishings[0].light = Some(cadcraft_doc::arch::FurnishingLight { kelvin: f64::NAN, ..Default::default() });
+        assert!(scene_lights(&m).is_empty(), "NaN kelvin should not add a light");
+
+        m.furnishings[0].light = Some(cadcraft_doc::arch::FurnishingLight { kelvin: f64::INFINITY, ..Default::default() });
+        assert!(scene_lights(&m).is_empty(), "Infinity kelvin should not add a light");
+
+        // Valid values add a light
+        m.furnishings[0].light = Some(cadcraft_doc::arch::FurnishingLight::default());
+        assert_eq!(scene_lights(&m).len(), 1, "valid light should be added");
+    }
+
+    /// A spot furnishing light with no cone specified uses the default 60-degree cone.
+    #[test]
+    fn furnishing_spot_light_with_default_cone() {
+        let mut m = ArchModel::default();
+        m.push_furnishing(cadcraft_doc::arch::Furnishing {
+            item: "lamp".into(),
+            size: [0.4, 0.4, 1.0],
+            at: [2.0, 2.0],
+            light: Some(cadcraft_doc::arch::FurnishingLight { kind: "spot".into(), ..Default::default() }),
+            ..Default::default()
+        });
+        let lights = scene_lights(&m);
+        assert_eq!(lights.len(), 1);
+        assert_eq!(lights[0].kind, LightKind::Spot);
+        // Default cone is 60 degrees, so half-angle is 30 degrees
+        assert!((lights[0].cos_inner - 30f64.to_radians().cos()).abs() < 1e-9, "inner: {}", lights[0].cos_inner);
+        assert!((lights[0].cos_outer - 30f64.to_radians().cos()).abs() < 1e-9, "outer: {}", lights[0].cos_outer);
+    }
+
+    /// A spot furnishing light with a cone but no falloff uses the cone as the falloff.
+    #[test]
+    fn furnishing_spot_light_with_cone_but_no_falloff() {
+        let mut m = ArchModel::default();
+        m.push_furnishing(cadcraft_doc::arch::Furnishing {
+            item: "lamp".into(),
+            size: [0.4, 0.4, 1.0],
+            at: [2.0, 2.0],
+            light: Some(cadcraft_doc::arch::FurnishingLight { kind: "spot".into(), cone: Some(90.0), ..Default::default() }),
+            ..Default::default()
+        });
+        let lights = scene_lights(&m);
+        assert_eq!(lights.len(), 1);
+        assert_eq!(lights[0].kind, LightKind::Spot);
+        // Cone is 90 degrees, so half-angle is 45 degrees
+        assert!((lights[0].cos_inner - 45f64.to_radians().cos()).abs() < 1e-9, "inner: {}", lights[0].cos_inner);
+        // Falloff defaults to cone, so same as inner
+        assert!((lights[0].cos_outer - 45f64.to_radians().cos()).abs() < 1e-9, "outer: {}", lights[0].cos_outer);
+    }
+
+    /// A furnishing with a zero-height box still gets a finite light point.
+    #[test]
+    fn furnishing_light_point_for_zero_height_box() {
+        let mut m = ArchModel::default();
+        m.push_furnishing(cadcraft_doc::arch::Furnishing {
+            item: "lamp".into(),
+            size: [0.4, 0.4, 0.0],
+            at: [2.0, 2.0],
+            light: Some(cadcraft_doc::arch::FurnishingLight::default()),
+            ..Default::default()
+        });
+        let p = furnishing_light_point(&m, &m.furnishings[0]);
+        assert!(p.is_some(), "zero-height furnishing should still have a light point");
+        let p = p.unwrap();
+        assert!((p.x - 2.0).abs() < 1e-9, "x: {}", p.x);
+        assert!((p.y - 2.0).abs() < 1e-9, "y: {}", p.y);
+        assert!(p.z.is_finite(), "z should be finite: {}", p.z);
+    }
+
+    /// A furnishing without a light has no light point.
+    #[test]
+    fn furnishing_light_point_returns_none_without_light() {
+        let mut m = ArchModel::default();
+        m.push_furnishing(cadcraft_doc::arch::Furnishing { item: "chair".into(), size: [0.4, 0.4, 1.0], at: [2.0, 2.0], ..Default::default() });
+        assert!(furnishing_light_point(&m, &m.furnishings[0]).is_none());
+    }
 }
