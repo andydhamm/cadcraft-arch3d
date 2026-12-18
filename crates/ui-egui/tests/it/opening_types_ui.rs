@@ -355,6 +355,47 @@ fn typing_a_mark_places_a_door_of_that_type() {
     assert_eq!(placed, echoed, "the door carries the mark `{mark}` decoded into");
 }
 
+/// The Type section is drawn first inside the Tool Sets, so its Mark label is in the panel's
+/// visible rect the moment the door tool starts: at the default window size it is not below every
+/// tool group, where a scroll would hide it (phase-31 check 13).
+#[test]
+fn mark_field_is_visible_without_scrolling_when_the_door_tool_starts() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    // The panel the Tool Sets paint into, i.e. the area a user can see without scrolling.
+    let visible = Rc::new(RefCell::new(Rect::INVALID));
+    let mut h = egui_kittest::Harness::builder().with_size(vec2(400.0, 900.0)).build_ui_state(
+        |ui, app: &mut CadApp| {
+            *visible.borrow_mut() = ui.max_rect();
+            palettes::toolsets(app, ui)
+        },
+        app_with_house(),
+    );
+    h.run_steps(3);
+
+    // The Door tool, started from the Tool Sets as the guide does.
+    h.query_all_by_label("Door").next().expect("the Door tool").click();
+    h.run_steps(3);
+
+    let panel = *visible.borrow();
+    let mark = mark_field!(&h);
+    let r = mark.rect();
+    assert!(panel.min.x <= r.min.x && r.max.x <= panel.max.x, "the Mark field is inside the panel horizontally: {r:?} in {panel:?}");
+    assert!(panel.min.y <= r.min.y && r.max.y <= panel.max.y, "the Mark field is in view without scrolling: {r:?} in {panel:?}");
+    assert!(r.center().y < panel.center().y, "the Type section comes before the tool groups: {r:?}");
+
+    // And it works where it is: a typed mark places a door of that type.
+    let (typed, echoed) = a_mark_the_door_accepts(&mut house());
+    type_mark(&mut h, &typed);
+    {
+        let session = &mut h.state_mut().session;
+        session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))])).expect("the wall");
+        session.input(cadcraft_engine::prompt::Input::Text("3.0".to_string())).expect("offset");
+    }
+    assert_eq!(inspected_mark(&mut h), echoed, "the door carries the mark `{typed}` decoded into");
+}
+
 /// A mark the command cannot read is answered with the command's own sentence under the field, and
 /// places nothing.
 #[test]
