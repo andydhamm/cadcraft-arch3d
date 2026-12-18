@@ -194,7 +194,7 @@ fn object_icon_hash_for(object_id: &str, item: &ItemRecord, type_word: &str, vie
     let mut bytes = object_id.as_bytes().to_vec();
     bytes.extend_from_slice(
         format!(
-            "|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|v3",
+            "|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|v3",
             object_id, item.id, type_word, size[0], size[1], size[2], view.size, view.yaw, view.pitch, view.zoom
         )
         .as_bytes(),
