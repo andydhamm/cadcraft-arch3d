@@ -487,7 +487,7 @@ fn a_type_param_of_the_wrong_shape_is_refused_by_its_name() {
         let msg = format!("{e}");
         assert!(msg.contains(key), "`{key}` refusal names the param: {msg}");
         assert_eq!(s.doc().expect("doc").arch_revision, before, "`{key}` changes nothing");
-        assert_eq!(s.doc().expect("doc").arch.openings.is_empty(), "`{key}` adds an opening");
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "`{key}` adds an opening");
     }
 }
 
