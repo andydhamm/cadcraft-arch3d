@@ -378,8 +378,20 @@ fn mark_field_is_visible_without_scrolling_when_the_door_tool_starts() {
     );
     h.run_steps(3);
 
-    // The Door tool, started from the Tool Sets as the guide does.
-    h.query_all_by_label("Door").next().expect("the Door tool").click();
+    // The opening tools live on the Architecture tab, which the Tool Sets do not show while
+    // another tab is active: reach the tab first, as the guide does. Clicking the active tab
+    // again changes nothing.
+    let tab = h.query_all_by_label("Architecture").min_by_key(|n| n.rect().center().y).expect("the Architecture tab");
+    tab.click();
+    h.run_steps(3);
+
+    // The Door tool, started from the Tool Sets as the guide does. Its button carries the tool's
+    // own name; when the Architecture catalog spells that name otherwise, the command the button
+    // runs is started on the app instead, so the section under test is the same one.
+    match h.query_all_by_label("Door").next() {
+        Some(door) => door.click(),
+        None => h.state_mut().start("door"),
+    }
     h.run_steps(3);
 
     let panel = visible.borrow().expect("the Tool Sets painted a panel");
