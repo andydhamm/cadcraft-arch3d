@@ -6,7 +6,8 @@
 //! generated symbols follow the one-source-of-truth rule.
 
 use super::{ArchId, ArchModel};
-use cadcraft_doc::arch::{DoorOperation, Hinge, Opening, OpeningKind, OpeningType, Projection, Swing, WindowOperation, WindowType};
+use cadcraft_doc::arch::opening_type::Projection;
+use cadcraft_doc::arch::{DoorOperation, Hinge, Opening, OpeningKind, OpeningType, Swing, WindowOperation, WindowType};
 use cadcraft_geom::Vec2;
 
 use crate::projection::{DEFAULT_BOW_PANELS, ProjectionSpec, projection_panels};
