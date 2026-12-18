@@ -85,3 +85,76 @@ fn guide_p30_31_the_hardware_expect_sits_between_the_kind_and_the_shot() {
     let caption = steps.iter().find(|s| s.get("shot").is_some()).and_then(|s| s.get("caption")).and_then(Value::as_str).unwrap_or("");
     assert!(!caption.is_empty(), "the section's shot has a caption");
 }
+
+/// Every shot step has a non-empty caption: a shot without a caption cannot be judged.
+#[test]
+fn guide_p30_31_every_shot_has_a_caption() {
+    let section = section();
+    let steps = steps(&section);
+    for (i, s) in steps.iter().enumerate() {
+        if s.get("shot").is_some() {
+            let caption = s.get("caption").and_then(Value::as_str).unwrap_or("");
+            assert!(!caption.is_empty(), "shot at step {i} has no caption: {s}");
+        }
+    }
+}
+
+/// Every expect step has an "at" path and one of "equals", "contains" or "len".
+#[test]
+fn guide_p30_31_every_expect_has_a_path_and_comparison() {
+    let section = section();
+    let steps = steps(&section);
+    for (i, s) in steps.iter().enumerate() {
+        if let Some(e) = s.get("expect") {
+            assert!(e.get("at").is_some(), "expect at step {i} has no path: {s}");
+            let has_cmp = e.get("equals").is_some() || e.get("contains").is_some() || e.get("len").is_some();
+            assert!(has_cmp, "expect at step {i} has no comparison: {s}");
+        }
+    }
+}
+
+/// Setup steps use only "run" or "key": no interface steps in setup.
+#[test]
+fn guide_p30_31_setup_steps_are_non_interface() {
+    let section = section();
+    let steps = steps(&section);
+    let interface_keys = ["label", "keyword", "plan", "drag", "click", "text", "see", "shot", "expect", "inspect", "scroll"];
+    for (i, s) in steps.iter().enumerate() {
+        if s.get("setup").is_some() {
+            for k in &interface_keys {
+                assert!(!s.get(*k).is_some(), "setup step {i} uses interface key {k}: {s}");
+            }
+            assert!(s.get("run").is_some() || s.get("key").is_some(), "setup step {i} uses neither run nor key: {s}");
+        }
+    }
+}
+
+/// No step has multiple primary action keys (e.g. both "label" and "plan").
+#[test]
+fn guide_p30_31_no_step_has_duplicate_action_keys() {
+    let section = section();
+    let steps = steps(&section);
+    let action_keys = ["run", "label", "keyword", "plan", "drag", "click", "text", "see", "shot", "expect", "inspect", "scroll", "key"];
+    for (i, s) in steps.iter().enumerate() {
+        let mut found = 0;
+        for k in &action_keys {
+            if s.get(*k).is_some() {
+                found += 1;
+            }
+        }
+        assert!(found <= 1, "step {i} has {found} action keys: {s}");
+    }
+}
+
+/// All "see" steps target objects created in setup (o0, o1, cb0).
+#[test]
+fn guide_p30_31_see_targets_are_created_objects() {
+    let section = section();
+    let steps = steps(&section);
+    let valid_targets = ["o0", "o1", "cb0"];
+    for (i, s) in steps.iter().enumerate() {
+        if let Some(target) = s.get("see").and_then(Value::as_str) {
+            assert!(valid_targets.contains(&target), "see at step {i} targets unknown object {target}: {s}");
+        }
+    }
+}
