@@ -713,4 +713,385 @@ mod tests {
         let mark = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(6))).expect("door mark");
         assert_eq!(mark.text, "D112101");
     }
+
+    /// A model whose walls carry ids matching their positions, so the plan geometry lookup and
+    /// `ArchModel::wall` agree, and one cabinet on level 0.
+    fn marked_model() -> ArchModel {
+        let mut model = ArchModel::default();
+        model.levels = vec![
+            cadcraft_doc::arch::Level { index: 0, name: "L0".into(), ..Default::default() },
+            cadcraft_doc::arch::Level { index: 1, name: "L1".into(), ..Default::default() },
+        ];
+        for id in [0, 1] {
+            model.walls.push(Wall {
+                id: ArchId(id),
+                start: Vec2::new(0.0, 0.0),
+                end: Vec2::new(10.0, 0.0),
+                thickness: 0.2,
+                base_level: id,
+                exterior: false,
+                ..Wall::default()
+            });
+        }
+        model.cabinets.push(Cabinet { id: ArchId(4), position: Vec2::new(1.0, 1.0), width: 0.6, depth: 0.6, height: 0.8, ..Cabinet::default() });
+        model
+    }
+
+    /// Every mark tag reads the shared mark of its own object: a door, a window, a garage door and
+    /// a cased opening through `Opening::opening_type`, the cabinet through
+    /// `casework_mark::cabinet_mark`, and a niche — which has no mark — is never tagged.
+    #[test]
+    fn every_mark_label_is_the_shared_mark_of_its_object() {
+        let mut model = marked_model();
+        let openings = [
+            (ArchId(0), OpeningKind::Door, 1.4, 2.1, 0.0),
+            (ArchId(1), OpeningKind::Window, 0.9, 1.2, 0.9),
+            (ArchId(2), OpeningKind::GarageDoor, 2.4, 2.1, 0.0),
+            (ArchId(3), OpeningKind::CasedOpening, 0.9, 2.1, 0.0),
+        ];
+        for (id, kind, width, height, sill) in openings {
+            model.openings.push(Opening { id, host: ArchId(0), offset: 2.0 + id.0 as f64, width, height, sill, kind, ..Opening::default() });
+        }
+        model.openings.push(Opening {
+            id: ArchId(5),
+            host: ArchId(0),
+            offset: 9.0,
+            width: 0.6,
+            height: 0.9,
+            sill: 1.0,
+            kind: OpeningKind::Niche,
+            ..Opening::default()
+        });
+
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(5))), "a niche carries no mark");
+
+        for (id, layer) in [(ArchId(0), LAYER_DOOR_TAG), (ArchId(1), LAYER_WINDOW_TAG), (ArchId(2), LAYER_DOOR_TAG), (ArchId(3), LAYER_DOOR_TAG)] {
+            let label = out.labels.iter().find(|l| l.handle == opening_handle(id) && l.kind == PlanLabelKind::TypeMark).expect("mark");
+            assert_eq!(label.layer, layer, "the opening on handle {:?} is tagged on the wrong layer", id);
+            let expected = match model.openings.iter().find(|o| o.id == id).map(|o| o.opening_type()) {
+                Some(OpeningType::Door(t)) => opening_type::door_mark(&t, false),
+                Some(OpeningType::Window(t)) => opening_type::window_mark(&t),
+                _ => String::new(),
+            };
+            assert!(!expected.is_empty(), "the opening on handle {:?} has no shared mark", id);
+            assert_eq!(label.text, expected, "the tag does not read the shared mark of its object");
+        }
+
+        let cab = out.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && l.kind == PlanLabelKind::TypeMark).expect("cabinet mark");
+        let expected = crate::casework_mark::cabinet_mark(&model, &model.cabinets[0]);
+        assert!(!expected.is_empty(), "a cabinet always has a trade code");
+        assert_eq!(cab.text, expected);
+        assert!(out.labels.iter().all(|l| l.at.is_finite()));
+    }
+
+    /// A wall thickness past the drawing distance puts every tag off to infinity: nothing is drawn
+    /// for its openings, and no label ever sits at a non-finite point.
+    #[test]
+    fn a_huge_wall_thickness_draws_no_tag() {
+        let mut model = test_model();
+        model.walls[0].thickness = f64::MAX;
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut out);
+
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(0))), "a door of infinite wall thickness is not tagged");
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(1))), "a window of infinite wall thickness is not tagged");
+        assert!(out.labels.iter().any(|l| l.handle == opening_handle(ArchId(2))), "the other wall still tags its door");
+        assert!(out.labels.iter().all(|l| l.at.is_finite()));
+    }
+
+    /// A cabinet deeper than the drawing distance puts its mark off to infinity: it is not drawn.
+    #[test]
+    fn a_huge_cabinet_depth_draws_no_mark() {
+        let mut model = test_model();
+        model.cabinets[0].depth = f64::MAX;
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        assert!(!out.labels.iter().any(|l| l.layer == LAYER_CASE_TAG), "a cabinet beyond the drawing distance is not tagged");
+        assert!(out.labels.iter().all(|l| l.at.is_finite()));
+    }
+
+    /// Two doors of one type on two walls carry the same shared mark on the door tag layer, each at
+    /// its own object's handle and its own wall's face.
+    /// The exterior flag of the host wall is part of a door's shared mark, so every door tag reads
+    /// `opening_type::door_mark` with its own wall's flag.
+    #[test]
+    fn a_door_tag_reads_the_shared_mark_of_its_own_host_wall() {
+        let mut model = marked_model();
+        model.walls[0].exterior = true;
+        model.walls[1].exterior = false;
+        for (i, host) in [0, 1].into_iter().enumerate() {
+            model.openings.push(Opening {
+                id: ArchId(i as u32),
+                host: ArchId(host),
+                offset: 2.0,
+                width: 1.4,
+                height: 2.1,
+                kind: OpeningKind::Door,
+                ..Opening::default()
+            });
+        }
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        let mark_of = |opening: &Opening| match opening.opening_type() {
+            OpeningType::Door(t) => opening_type::door_mark(&t, model.wall(opening.host).map_or(true, |w| w.exterior)),
+            _ => String::new(),
+        };
+        let exterior = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(0))).expect("exterior door mark");
+        let interior = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(1))).expect("interior door mark");
+        assert!(!exterior.text.is_empty(), "a door mark is never empty");
+        assert_eq!(exterior.text, mark_of(&model.openings[0]));
+        assert_eq!(interior.text, mark_of(&model.openings[1]));
+        assert_eq!(exterior.layer, LAYER_DOOR_TAG);
+        assert_eq!(interior.layer, LAYER_DOOR_TAG);
+    }
+
+    /// A window's mark is read from its type alone, never from its size: windows of one type at
+    /// different widths carry the same mark on the glazing tag layer.
+    #[test]
+    fn a_window_tag_mark_does_not_depend_on_the_opening_size() {
+        let mut model = marked_model();
+        for (i, width) in [0.9, 1.2, 1.8].into_iter().enumerate() {
+            model.openings.push(Opening {
+                id: ArchId(i as u32),
+                host: ArchId(0),
+                offset: 2.0 + i as f64,
+                width,
+                height: 1.2,
+                sill: 0.9,
+                kind: OpeningKind::Window,
+                ..Opening::default()
+            });
+        }
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        let mark = |id: ArchId| -> String {
+            out.labels
+                .iter()
+                .find(|l| l.handle == opening_handle(id) && l.kind == PlanLabelKind::TypeMark)
+                .map(|l| l.text.clone())
+                .unwrap_or_default()
+        };
+        let expected = match model.openings[0].opening_type() {
+            OpeningType::Window(t) => opening_type::window_mark(&t),
+            _ => String::new(),
+        };
+        assert!(!expected.is_empty(), "a window mark is never empty");
+        for id in [ArchId(0), ArchId(1), ArchId(2)] {
+            assert_eq!(mark(id), expected, "the mark never reads the opening's width");
+        }
+        assert!(out.labels.iter().all(|l| l.at.is_finite()), "every drawn label lies at a finite point");
+    }
+
+    /// A cabinet's plan tag reads its trade code from `casework_mark`, never its `C01` schedule
+    /// number, however the numbering path numbers it.
+    #[test]
+    fn a_cabinet_tag_reads_the_trade_code_not_the_schedule_number() {
+        let mut model = marked_model();
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        let cab = out.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && l.kind == PlanLabelKind::TypeMark).expect("cabinet mark");
+        let code = crate::casework_mark::cabinet_mark(&model, &model.cabinets[0]);
+        let number = crate::schedule::numbers(&model).get(&(ArchKind::Cabinet, ArchId(4))).cloned().unwrap_or_default();
+        assert!(!code.is_empty(), "a cabinet always has a trade code");
+        assert_eq!(cab.text, code);
+        assert_eq!(number, "C01");
+        assert_ne!(cab.text, number, "the tag reads the trade code, not the schedule number");
+    }
+
+    #[test]
+    fn two_identical_doors_on_two_walls_tag_one_mark_each() {
+        let mut model = marked_model();
+        for (i, host) in [ArchId(0), ArchId(1)].into_iter().enumerate() {
+            model.openings.push(Opening {
+                id: ArchId(i as u32),
+                host,
+                offset: 2.0,
+                width: 1.4,
+                height: 2.1,
+                kind: OpeningKind::Door,
+                ..Opening::default()
+            });
+        }
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        let first = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(0))).expect("first door mark");
+        let second = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(1))).expect("second door mark");
+        assert_eq!(first.kind, PlanLabelKind::TypeMark);
+        assert_eq!(second.kind, PlanLabelKind::TypeMark);
+        assert_eq!(first.layer, LAYER_DOOR_TAG);
+        assert_eq!(second.layer, LAYER_DOOR_TAG);
+        assert!(!first.text.is_empty(), "a door mark is never empty");
+        assert_eq!(first.text, second.text, "one type is one mark on either wall");
+        assert!((first.at.x - 2.0).abs() < 1e-9, "door on wall 0 x: {}", first.at.x);
+        assert!((second.at.x - 2.0).abs() < 2e-9, "door on wall 1 x: {}", second.at.x);
+    }
+
+    /// An opening placed before the wall start is ordinary geometry: its mark is drawn beside that
+    /// point, finite and never at an infinite coordinate.
+    #[test]
+    fn a_negative_opening_offset_tags_the_mark_at_a_finite_point() {
+        let mut model = test_model();
+        model.walls[0].exterior = false;
+        model.openings[0].offset = -1.0;
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        let mark = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(0))).expect("door mark");
+        assert!((mark.at.x - (-1.0)).abs() < 1e-9, "door mark x: {}", mark.at.x);
+        // Marks off: 0.35 m past a face that already sits 0.1 m out on a 0.2 m wall.
+        assert!((mark.at.y - (-0.45)).abs() < 1e-9, "door mark y: {}", mark.at.y);
+        assert!(out.labels.iter().all(|l| l.at.is_finite()), "every drawn label lies at a finite point");
+    }
+
+    /// The plan tag follows the cabinet's rotation: half a turn puts the mark on the other side of
+    /// the cabinet's footprint, still 0.25 m below the number when both tags are on.
+    #[test]
+    fn a_cabinet_rotated_half_a_turn_tags_its_mark_on_the_far_side() {
+        let mut model = test_model();
+        model.cabinets[0].rotation = std::f64::consts::PI;
+        let mut marks = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut marks);
+        let mark = marks.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && l.kind == PlanLabelKind::TypeMark).expect("cabinet mark");
+        assert!((mark.at.x - 1.0).abs() < 1e-9, "cabinet mark x: {}", mark.at.x);
+        assert!((mark.at.y - 0.7).abs() < 1e-9, "cabinet mark y: {}", mark.at.y);
+
+        let mut both = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut both);
+        let number = both.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && l.kind == PlanLabelKind::ScheduleNumber).expect("cabinet number");
+        let mark_both = both.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && l.kind == PlanLabelKind::TypeMark).expect("cabinet mark");
+        assert!((mark_both.at.x - number.at.x).abs() < 1e-9, "the mark stays in the same column: {}", mark_both.at.x);
+        assert!((mark_both.at.y - (number.at.y - 0.25)).abs() < 1e-9, "the mark stays 0.25 m below the number: {}", mark_both.at.y);
+    }
+
+    /// A door whose size is hostile still carries its mark in plan: the tag reads the shared type
+    /// mark, never a width, so a `NaN` size draws no less a mark than a normal one.
+    #[test]
+    fn a_door_of_non_finite_size_still_tags_its_shared_mark() {
+        let mut model = test_model();
+        model.walls[0].exterior = false;
+        model.openings[0].width = f64::NAN;
+        model.openings[0].height = f64::NAN;
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+
+        let mark = out.labels.iter().find(|l| l.handle == opening_handle(ArchId(0))).expect("door mark");
+        assert!(!mark.text.is_empty(), "a door mark is never empty, whatever its size");
+        assert!((mark.at.x - 5.0).abs() < 1e-9, "door mark x: {}", mark.at.x);
+        // Marks off: 0.35 m past the wall face, which sits 0.1 m out on a 0.2 m wall.
+        assert!((mark.at.y - (-0.45)).abs() < 1e-9, "door mark y: {}", mark.at.y);
+        assert!(out.labels.iter().all(|l| l.at.is_finite()), "every drawn label lies at a finite point");
+    }
+
+    /// A wall's thickness decides how far its marks sit from its face: at half the drawing distance
+    /// they are still inside the cap, and at twice it they are past the cap and not drawn at all.
+    #[test]
+    fn a_wall_thickness_beyond_the_cap_draws_no_marks() {
+        let thick = |thickness: f64| {
+            let mut model = test_model();
+            model.walls[0].thickness = thickness;
+            let mut out = PlanAnnotation::default();
+            schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut out);
+            out
+        };
+
+        let at_half = thick(MAX_PLAN_TAG_DISTANCE * 0.5);
+        let door = at_half.labels.iter().find(|l| l.handle == opening_handle(ArchId(0))).expect("door mark at half the cap");
+        assert!(door.at.is_finite(), "a mark inside the cap is finite");
+        assert!(door.at.y.abs() <= MAX_PLAN_TAG_DISTANCE, "the mark stays within the drawing distance");
+
+        let past = thick(MAX_PLAN_TAG_DISTANCE * 2.0);
+        assert!(!past.labels.iter().any(|l| l.handle == opening_handle(ArchId(0))), "a mark past the cap is not drawn");
+        assert!(!past.labels.iter().any(|l| l.handle == opening_handle(ArchId(1))), "a window mark past the cap is not drawn");
+        assert!(past.labels.iter().all(|l| l.at.is_finite()), "every drawn label lies at a finite point");
+    }
+
+    /// A label show left at its default turns both switches off, so a model of doors, windows and a
+    /// cabinet draws no tag at all.
+    #[test]
+    fn a_default_label_show_draws_no_tags() {
+        let model = test_model();
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow::default(), &mut out);
+        let texts: Vec<&str> = out.labels.iter().map(|l| l.text.as_str()).collect();
+        assert!(out.labels.is_empty(), "a default show draws no tag: {:?}", texts);
+    }
+
+    /// A thicker wall pushes every tag further out — the mark sits 0.35 m past the face, and with
+    /// both tags on the mark is 0.25 m past the number however thick the wall is.
+    #[test]
+    fn the_mark_follows_the_wall_face_and_stays_quarter_metre_past_the_number() {
+        let mut model = test_model();
+        model.walls[0].thickness = 0.4;
+
+        let mut marks = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut marks);
+        let door = marks.labels.iter().find(|l| l.handle == opening_handle(ArchId(0))).expect("door mark");
+        assert!((door.at.y - (-0.55)).abs() < 1e-9, "door mark y: {}", door.at.y);
+
+        let mut both = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut both);
+        let number =
+            both.labels.iter().find(|l| l.handle == opening_handle(ArchId(0)) && l.kind == PlanLabelKind::ScheduleNumber).expect("door number");
+        let mark = both.labels.iter().find(|l| l.handle == opening_handle(ArchId(0)) && l.kind == PlanLabelKind::TypeMark).expect("door mark");
+        assert!((number.at.y - (-0.55)).abs() < 1e-9, "door number y: {}", number.at.y);
+        assert!((mark.at.y - (number.at.y - 0.25)).abs() < 1e-9, "the mark is 0.25 m past the number: {}", mark.at.y);
+        assert!(door.at.is_finite() && number.at.is_finite() && mark.at.is_finite(), "every tag is at a finite point");
+    }
+
+    /// An opening whose host wall the model cannot read is never tagged: with no wall there is no
+    /// face to sit beside, and nothing is drawn for it.
+    #[test]
+    fn an_opening_on_a_wall_the_model_cannot_read_draws_no_tag() {
+        let mut model = test_model();
+        model.openings.push(Opening {
+            id: ArchId(9),
+            host: ArchId(7),
+            offset: 1.0,
+            width: 0.9,
+            height: 2.1,
+            kind: OpeningKind::Door,
+            ..Opening::default()
+        });
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut out);
+        assert!(!out.labels.iter().any(|l| l.handle == opening_handle(ArchId(9))), "an opening without a readable host wall draws no tag");
+        assert!(out.labels.iter().all(|l| l.at.is_finite()), "every drawn label lies at a finite point");
+    }
+
+    /// A cabinet of no depth still tags at its own position, with the mark in the same column and
+    /// 0.25 m below the number when both tags are on.
+    #[test]
+    fn a_zero_depth_cabinet_tags_at_its_own_position() {
+        let mut model = test_model();
+        model.cabinets[0].depth = 0.0;
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut out);
+        let number = out.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && l.kind == PlanLabelKind::ScheduleNumber).expect("cabinet number");
+        let mark = out.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && l.kind == PlanLabelKind::TypeMark).expect("cabinet mark");
+        assert!((number.at.x - 1.0).abs() < 1e-9, "cabinet number x: {}", number.at.x);
+        assert!((number.at.y - 1.0).abs() < 1e-9, "cabinet number y: {}", number.at.y);
+        assert!((mark.at.x - number.at.x).abs() < 1e-9, "the mark stays in the same column: {}", mark.at.x);
+        assert!((mark.at.y - 0.75).abs() < 1e-9, "cabinet mark y: {}", mark.at.y);
+    }
+
+    /// A rotation past a full turn is ordinary finite geometry: the cabinet is still tagged, one half
+    /// depth from its centre, at a finite point inside the drawing distance.
+    #[test]
+    fn a_cabinet_rotated_past_a_full_turn_still_tags_a_finite_point() {
+        let mut model = test_model();
+        model.cabinets[0].rotation = std::f64::consts::TAU * 8.0 + 0.5;
+        let mut out = PlanAnnotation::default();
+        schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut out);
+        assert!(out.labels.iter().any(|l| l.layer == LAYER_CASE_TAG), "a rotated cabinet is still tagged");
+        assert!(out.labels.iter().all(|l| l.at.is_finite()), "every drawn label lies at a finite point");
+        assert!(out.labels.iter().all(|l| l.at.x.abs() <= MAX_PLAN_TAG_DISTANCE && l.at.y.abs() <= MAX_PLAN_TAG_DISTANCE));
+    }
 }
