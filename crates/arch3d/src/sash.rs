@@ -1341,14 +1341,18 @@ mod tests {
                 assert!(b.u0 >= glass.u0 - 1e-9 && b.u1 <= glass.u1 + 1e-9, "a member leaves the glass: {b:?}");
             }
             // A stile is a member that spans the whole glass height. One that does not stand on a
-            // glass edge belongs to an inner panel face, so it sits on that face's mullion line.
+            // glass edge belongs to an inner panel face, so it sits on that face's mullion line: the
+            // stile is matched against every boundary, since a panel's inner stile belongs to the
+            // boundary beside it and not to the one this loop happens to be on.
+            let boundaries: Vec<f64> = (1..3).map(|k| glass.u0 + step * k as f64).collect();
             let stile = |x: &SashBox| (x.z0 - glass.z0).abs() < 1e-9 && (x.z1 - glass.z1).abs() < 1e-9;
-            for b in &boxes {
-                if b.material == "window-sash" && stile(b) && b.u0 > glass.u0 + 1e-9 && b.u1 < glass.u1 - 1e-9 {
-                    assert!(
-                        (b.u0 - left).abs() < 1e-9 || (b.u1 - left).abs() < 1e-9 || (b.u0 - right).abs() < 1e-9 || (b.u1 - right).abs() < 1e-9,
-                        "an inner stile sits off its mullion face: {b:?}"
-                    );
+            for s in &boxes {
+                if s.material == "window-sash" && stile(s) && s.u0 > glass.u0 + 1e-9 && s.u1 < glass.u1 - 1e-9 {
+                    let on_face = boundaries.iter().any(|&k| {
+                        let (l, r) = (k - MULLION_W / 2.0, k + MULLION_W / 2.0);
+                        (s.u0 - l).abs() < 1e-9 || (s.u1 - l).abs() < 1e-9 || (s.u0 - r).abs() < 1e-9 || (s.u1 - r).abs() < 1e-9
+                    });
+                    assert!(on_face, "an inner stile sits off its mullion face: {s:?}");
                 }
             }
             // And every mullion face carries a stile from one side or the other.
@@ -1691,6 +1695,71 @@ mod tests {
                     assert!(c.off == 0.02, "{n} sashes at {width} m: a column left the glass plane: {c:?}");
                     assert!(c.rect.u0.is_finite() && c.rect.u1.is_finite(), "{n} sashes at {width} m: a column is not finite: {c:?}");
                 }
+            }
+        }
+    }
+
+    /// The stored window type decides the split whatever the opening's kind says: a door-kind opening
+    /// carrying a four-sash window type is still cut into four panels with three mullions, each on its
+    /// own column boundary. The type is the data the split follows; the kind names the host.
+    #[test]
+    fn the_stored_type_decides_the_split_whatever_the_opening_kind_says() {
+        let glass = GlassRect::new(-1.2, 1.2, 0.95, 2.35);
+        let mut o = window("casement", 2.4, 1.4, 0.95, WindowOperation::Casement);
+        o.kind = OpeningKind::Door;
+        o.window_type = Some(WindowType { operation: WindowOperation::Casement, sashes: 4, ..Default::default() });
+
+        assert_eq!(panel_count(&o), 4, "the stored type carries four sashes");
+        let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.02);
+        assert_eq!(panes.len(), 4, "four sashes give four panes whatever the kind says");
+        let mullions: Vec<&SashBox> = boxes.iter().filter(|b| b.material == "window-mullion").collect();
+        assert_eq!(mullions.len(), 3, "three mullions between four panels");
+        let step = (glass.u1 - glass.u0) / 4.0;
+        for (i, m) in mullions.iter().enumerate() {
+            let boundary = glass.u0 + step * (i + 1) as f64;
+            assert!(((m.u0 + m.u1) / 2.0 - boundary).abs() < 1e-12, "mullion {i} is off its column boundary: {m:?}");
+            assert!(m.u0 >= glass.u0 && m.u1 <= glass.u1, "mullion {i} leaves the glass: {m:?}");
+        }
+        for p in &panes {
+            assert!(p.width > 0.0 && p.height > 0.0, "every panel of the door-kind opening keeps glass: {p:?}");
+            assert!(p.centre_u.is_finite() && p.centre_z.is_finite(), "every panel of the door-kind opening is finite: {p:?}");
+        }
+    }
+
+    /// Glass wider than a finite number carries an infinite width: the builder's finiteness guard
+    /// rejects it before any member or pane is emitted, and the mullion lines it would cut are not
+    /// finite either, so nothing poisoned reaches the scene.
+    #[test]
+    fn glass_wider_than_a_finite_number_builds_nothing() {
+        let glass = GlassRect::new(-1.0e308, 1.0e308, 0.0, 1.0);
+        let o = window_with_sashes("casement", 2.0e308, 1.0, 0.0, WindowOperation::Casement, 3);
+        assert_eq!(panel_count(&o), 3, "the count still follows the type whatever the glass is wide");
+        for u in mullion_us(&o, &glass) {
+            assert!(!u.is_finite(), "a mullion line of glass of infinite width is not finite: {u}");
+        }
+        let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.02);
+        assert!(boxes.is_empty(), "no member from glass of infinite width: {boxes:?}");
+        assert!(panes.is_empty(), "no pane from glass of infinite width: {panes:?}");
+    }
+
+    /// Every mullion sits exactly on the boundary between its two columns: one less than the sashes,
+    /// each on the glass divided at that boundary, none leaving the glass, and one pane per panel.
+    #[test]
+    fn every_mullion_sits_on_the_boundary_of_its_two_columns() {
+        let glass = GlassRect::new(-1.2, 1.2, 0.95, 2.35);
+        for n in 2..=9u32 {
+            let o = window_with_sashes("hopper", 2.4, 1.4, 0.95, WindowOperation::Hopper, n);
+            let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.02);
+            let mullions: Vec<&SashBox> = boxes.iter().filter(|b| b.material == "window-mullion").collect();
+            assert_eq!(mullions.len(), n as usize - 1, "{n} sashes carry {n} minus 1 mullions");
+            assert_eq!(panes.len(), n as usize, "{n} sashes give {n} panes");
+            let step = (glass.u1 - glass.u0) / n as f64;
+            for (i, m) in mullions.iter().enumerate() {
+                let boundary = glass.u0 + step * (i + 1) as f64;
+                assert!(((m.u0 + m.u1) / 2.0 - boundary).abs() < 1e-12, "{n} sashes mullion {i} is off its boundary: {m:?}");
+                assert!((m.u1 - m.u0 - MULLION_W).abs() < 1e-12, "{n} sashes mullion {i} is not mullion wide: {m:?}");
+                assert!(m.u0 > glass.u0 && m.u1 < glass.u1, "{n} sashes mullion {i} leaves the glass: {m:?}");
+                assert!((m.off - 0.02).abs() < 1e-12, "{n} sashes mullion {i} left the glass plane: {m:?}");
             }
         }
     }
