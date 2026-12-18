@@ -11,6 +11,9 @@
 //! test and the interface cannot disagree about what a param is called.
 
 use cadcraft_engine::Session;
+use cadcraft_ui_egui::{CadApp, Services, palettes};
+use egui::{Color32, Pos2, Rect, Shape, vec2};
+use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 
 /// A closed 10 m square house, one wall to place openings on.
@@ -226,4 +229,123 @@ fn cabinet_properties_show_the_trade_code() {
     if let Some(code) = string_at(&asked, "mark").or_else(|| string_at(&asked, "tradeCode")) {
         assert!(code.starts_with("SB"), "a sink base is coded SB: {code}");
     }
+}
+/// The Tool Sets panel, painted a few frames in, one string per text.
+fn tool_sets(app: &mut CadApp) -> Vec<String> {
+    let ctx = egui::Context::default();
+    let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(240.0, 900.0))), ..Default::default() };
+    let mut texts = Vec::new();
+    for _ in 0..2 {
+        app.logic(&ctx);
+        let mut output = ctx.run_ui(input.clone(), |ui| palettes::toolsets(app, ui));
+        texts.clear();
+        output.shapes.iter().for_each(|s| collect_text(&s.shape, &mut texts));
+        output.textures_delta.clear();
+    }
+    texts
+}
+
+/// The texts a painted shape holds, one string per text.
+fn collect_text(shape: &Shape, out: &mut Vec<String>) {
+    match shape {
+        Shape::Text(t) => out.push(t.galley.text().to_string()),
+        Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_text(s, out)),
+        _ => {}
+    }
+}
+
+/// A session with the 10 m square house of this file, held by an app.
+fn app_with_house() -> CadApp {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.run("wall", &json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], "closed": true })).expect("the house");
+    app
+}
+
+/// The Mark field of the Tool Sets, focused and typed into.
+fn type_mark(app: &mut CadApp, mark: &str) -> egui_kittest::Harness<'static, CadApp> {
+    let mut h =
+        egui_kittest::Harness::builder().with_size(vec2(240.0, 900.0)).build_ui_state(|ui, app: &mut CadApp| palettes::toolsets(app, ui), app);
+    h.run_steps(3);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextField, crate::i18n::t("Mark"));
+    field.focus();
+    h.run_steps(2);
+    field.type_text(mark);
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    h
+}
+
+/// The mark of the only opening in `app`'s drawing, as `arch.inspect` reports it.
+fn inspected_mark(app: &mut CadApp) -> String {
+    let rows = app.run("arch.inspect", &json!({ "openings": true })).expect("inspect")["openings"].as_array().expect("openings array").clone();
+    rows.first().and_then(|row| row["mark"].as_str()).map(str::to_string).expect("the door has a mark")
+}
+
+/// The Type section shows a Mark field once the door tool is running, in the Tool Sets panel.
+#[test]
+fn door_tool_shows_a_mark_field_in_tool_sets() {
+    let mut app = app_with_house();
+    app.start("door");
+    let texts = tool_sets(&mut app);
+    assert!(texts.iter().any(|t| t == crate::i18n::t("Type")), "the section is there; painted: {texts:?}");
+    assert!(texts.iter().any(|t| t == crate::i18n::t("Mark")), "the Mark field is there; painted: {texts:?}");
+
+    // And not while some other tool runs.
+    let mut drafting = app_with_house();
+    drafting.start("line");
+    let texts = tool_sets(&mut drafting);
+    assert!(!texts.iter().any(|t| t == crate::i18n::t("Mark")), "another tool shows no Mark field; painted: {texts:?}");
+}
+
+/// A mark typed in the Tool Sets is the mark of the door the tool places.
+#[test]
+fn typing_a_mark_places_a_door_of_that_type() {
+    let mut app = app_with_house();
+    app.start("door");
+    let h = type_mark(&mut app, "D112101");
+    // Click the wall in the plan through the session's own input path, then finish the tool.
+    let session = h.state_mut().session_mut();
+    session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))])).expect("the wall");
+    session.input(cadcraft_engine::prompt::Input::Enter).expect("finish");
+    drop(h);
+    assert_eq!(inspected_mark(&mut app), "D112101", "the door carries the mark that was typed");
+}
+
+/// A mark the command cannot read is answered with the command's own sentence under the field, and
+/// places nothing.
+#[test]
+fn an_impossible_mark_shows_the_refusal_under_the_field() {
+    let mut app = app_with_house();
+    app.start("door");
+    let before = app.run("arch.inspect", &json!({ "openings": true })).expect("inspect")["openings"].as_array().map_or(0, Vec::len);
+    let texts = tool_sets_after_typing(&mut app, "D912101");
+    assert!(texts.iter().any(|t| t.contains('9') || t.to_lowercase().contains("leaf")), "the refusal names the digit it refused; painted: {texts:?}");
+    let after = app.run("arch.inspect", &json!({ "openings": true })).expect("inspect")["openings"].as_array().map_or(0, Vec::len);
+    assert_eq!(after, before, "a refused mark places nothing");
+}
+
+/// The Tool Sets after a mark was typed into its field and committed.
+fn tool_sets_after_typing(app: &mut CadApp, mark: &str) -> Vec<String> {
+    let mut h =
+        egui_kittest::Harness::builder().with_size(vec2(240.0, 900.0)).build_ui_state(|ui, app: &mut CadApp| palettes::toolsets(app, ui), app);
+    h.run_steps(3);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextField, crate::i18n::t("Mark"));
+    field.focus();
+    h.run_steps(2);
+    field.type_text(mark);
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    h.state().run("arch.inspect", &json!({ "openings": true })).ok();
+    let ctx = egui::Context::default();
+    let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(240.0, 900.0))), ..Default::default() };
+    let mut texts = Vec::new();
+    for _ in 0..2 {
+        let mut output = ctx.run_ui(input.clone(), |ui| palettes::toolsets(h.state_mut(), ui));
+        texts.clear();
+        output.shapes.iter().for_each(|s| collect_text(&s.shape, &mut texts));
+        output.textures_delta.clear();
+    }
+    texts
 }

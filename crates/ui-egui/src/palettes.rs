@@ -25,6 +25,16 @@ pub mod quickcalc;
 
 pub(crate) type Tool = (Icon, &'static str, &'static str);
 
+/// The tool the Type section belongs to, remembered from the last Tool Sets click so the section
+/// shows only while one of the opening tools runs.
+const OPENING_TOOL: &str = "toolsets_opening_tool";
+
+/// Where the Type section keeps the text of its Mark field.
+const MARK_FIELD: &str = "toolsets_mark_field";
+
+/// Colour a refusal under the Mark field is painted in.
+const FIELD_ERROR: Color32 = Color32::from_rgb(226, 96, 96);
+
 /// Tool Sets groups: (name, large tools, small tools).
 pub const DRAFTING: &[(&str, &[Tool], &[Tool])] = &[
     (
@@ -275,6 +285,8 @@ pub fn toolsets(app: &mut CadApp, ui: &mut egui::Ui) {
                     let (sr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
                     ui.painter().hline(sr.x_range().shrink(6.0), sr.center().y, Stroke::new(1.0, t.border));
                 }
+                ui.add_space(6.0);
+                opening_type_section(app, ui);
             });
         });
         if let Some((cmd, shown)) = tool_visible {
@@ -295,6 +307,7 @@ pub fn toolsets(app: &mut CadApp, ui: &mut egui::Ui) {
             }
         }
         if let Some(c) = clicked {
+            remember_tool(ui, c);
             app.cmd.buffer.clear();
             app.start(c);
         }
@@ -315,6 +328,81 @@ pub const MODELING: &[(&str, &[Tool], &[Tool])] = &[
     ("Boolean", &[(Icon::Join, "union", "Union"), (Icon::Trim, "subtract", "Subtract"), (Icon::Region, "intersect", "Intersect")], &[]),
     ("View", &[(Icon::Orbit, "3dorbit", "Orbit"), (Icon::ZoomExtents, "zoom.extents", "Zoom Extents")], &[]),
 ];
+
+/// Remember which tool the Tool Sets started, so [`opening_type_section`] knows when to show.
+fn remember_tool(ui: &egui::Ui, cmd: &str) {
+    ui.data_mut(|d| d.insert_temp(egui::Id::new(OPENING_TOOL), cmd.to_string()));
+}
+
+/// Whether one of the three opening tools is running: the Type section belongs to a running
+/// command, not to a tab.
+fn opening_tool_running(app: &CadApp) -> bool {
+    let started = app.session.running_command().unwrap_or_default().to_string();
+    matches!(started.as_str(), "door" | "window" | "garagedoor")
+}
+
+/// The mark text the field holds, committed on Enter or on focus loss. Returns the typed text and
+/// the command's refusal, if the machine answered one.
+fn mark_field(ui: &mut egui::Ui, app: &mut CadApp) -> (String, Option<String>) {
+    let id = egui::Id::new(MARK_FIELD);
+    let mut buf = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_default();
+    let before = buf.clone();
+    let response = ui.add_sized([ui.available_width() - 10.0, 20.0], egui::TextEdit::singleline(&mut buf).hint_text("D112101"));
+    if response.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, buf.clone()));
+        return (buf, None);
+    }
+    if buf == before {
+        return (buf, None);
+    }
+    // Feed the machine the same way the command line does: the keyword, then the text.
+    let send = |app: &mut CadApp, text: String| -> Option<String> {
+        app.session.input(cadcraft_engine::prompt::Input::Text(text)).ok().map(|_| None).unwrap_or_else(|e| Some(e.to_string()))
+    };
+    let refusal = send(app, "Mark".to_string());
+    let refusal = refusal.or_else(|| send(app, buf.clone()));
+    ui.data_mut(|d| d.insert_temp(id, buf.clone()));
+    (buf, refusal)
+}
+
+/// What `mark` decodes into, for the section's read-only rows.
+fn decoded_rows(mark: &str) -> Option<Vec<(String, String)>> {
+    use cadcraft_doc::arch::opening_type::{ParsedMark, parse_mark};
+    match parse_mark(mark).ok()? {
+        ParsedMark::Door { ty, .. } => Some(vec![
+            ("Operation".to_string(), ty.operation.name()),
+            ("Leaves".to_string(), ty.leaves.to_string()),
+            ("Leaf".to_string(), ty.leaf.name()),
+        ]),
+        ParsedMark::Window { ty } => Some(vec![
+            ("Operation".to_string(), ty.operation.name()),
+            ("Projection".to_string(), ty.projection.name()),
+            ("Sashes".to_string(), ty.sashes.to_string()),
+        ]),
+    }
+}
+
+/// The Type section of the Tool Sets while a door, window or garage-door tool runs: a Mark field,
+/// the command's refusal under it, and the type the mark decodes into. Nothing is stored here —
+/// the field feeds the running machine, which is the one place the mark is read.
+pub fn opening_type_section(app: &mut CadApp, ui: &mut egui::Ui) {
+    if !opening_tool_running(app) {
+        return;
+    }
+    section_header(ui, "Type");
+    let (mark, refusal) = mark_field(ui, app);
+    for (label, value) in decoded_rows(mark.trim()).unwrap_or_default() {
+        prop_row(ui, &label, |ui| {
+            value_box(ui, &value, false, true);
+        });
+    }
+    if let Some(message) = refusal {
+        let font = crate::theme::small();
+        let galley = ui.painter().layout_no_wrap(message, font.clone(), FIELD_ERROR);
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), galley.size().y), Sense::hover());
+        ui.painter().galley(rect.min, galley, FIELD_ERROR);
+    }
+}
 
 fn section_header(ui: &mut egui::Ui, title: &str) -> Rect {
     let t = Tokens::get();
