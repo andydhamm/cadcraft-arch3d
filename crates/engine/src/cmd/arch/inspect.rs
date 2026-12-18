@@ -79,16 +79,16 @@ fn insert_opening_type_fields(o: &cadcraft_doc::Opening, exterior: bool, obj: &m
             obj.insert("leaves".to_string(), json!(d.leaves));
             obj.insert("leaf".to_string(), json!(d.leaf.name()));
             obj.insert("styleNumber".to_string(), json!(d.style_no));
-            obj.insert("mark".to_string(), json!(cadcraft_doc::arch::door_mark(&d, exterior)));
+            obj.insert("mark".to_string(), json!(cadcraft_doc::arch::opening_type::door_mark(&d, exterior)));
         }
         OpeningType::Window(w) => {
             obj.insert("operation".to_string(), json!(w.operation.name()));
             obj.insert("projection".to_string(), json!(w.projection.name()));
             obj.insert("sashes".to_string(), json!(w.sashes));
             obj.insert("styleNumber".to_string(), json!(w.style_no));
-            obj.insert("projectionDepth".to_string(), json!(w.depth));
+            obj.insert("projectionDepth".to_string(), json!(w.projection_depth));
             obj.insert("sideAngle".to_string(), json!(w.side_angle));
-            obj.insert("mark".to_string(), json!(cadcraft_doc::arch::window_mark(&w)));
+            obj.insert("mark".to_string(), json!(cadcraft_doc::arch::opening_type::window_mark(&w)));
         }
     }
     obj.insert("label".to_string(), json!(o.label));
