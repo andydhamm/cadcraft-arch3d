@@ -630,6 +630,45 @@ mod tests {
         }
     }
 
+    /// An awning or a hopper splits its glass by the type's `sashes` and never by its width: two
+    /// sashes cut a wide glass side by side with a mullion between them, and one sash keeps the whole
+    /// glass whether it is narrow or wide.
+    #[test]
+    fn an_awning_and_a_hopper_split_wide_glass_and_not_narrow() {
+        for op in [WindowOperation::Awning, WindowOperation::Hopper] {
+            let style = if op == WindowOperation::Awning { "awning" } else { "hopper" };
+            let m = model();
+            let glass = GlassRect::new(-1.15, 1.15, 0.95, 2.35);
+
+            // Two sashes on the wide glass: two panels side by side and one mullion between them.
+            let wide = window_with_sashes(style, 2.4, 1.4, 0.95, op, 2);
+            let scene = scene_with(&m, wide.clone());
+            let (boxes, panes) = crate::sash::build(&wide, &glass, "window", 0.0);
+            assert_eq!(panes.len(), 2, "{style} splits its wide glass into two panels");
+            assert_eq!(panes[0].centre_z, panes[1].centre_z, "{style} panels are side by side");
+            assert!(panes[0].centre_u < panes[1].centre_u, "{style} panels run along the wall");
+            assert_eq!(boxes.iter().filter(|b| b.material == "window-mullion").count(), 1, "{style} carries one mullion");
+            let reported = crate::opening_parts::panes(&m, &wide);
+            assert_eq!(reported.len(), 2, "{style} reports two panes");
+            for p in &reported {
+                assert_eq!(probe_pane(&scene, p).as_deref(), Some("glass"), "{style} panel is glass");
+            }
+
+            // One sash: the same wide glass stays one panel, so the count is the type's data and not
+            // the width, and a narrow glass keeps one panel of its own.
+            let wide_one = window_with_sashes(style, 2.4, 1.4, 0.95, op, 1);
+            let (wide_one_boxes, one_panes) = crate::sash::build(&wide_one, &glass, "window", 0.0);
+            assert_eq!(one_panes.len(), 1, "{style} keeps one panel for one sash at any width");
+            assert!(!wide_one_boxes.iter().any(|b| b.material == "window-mullion"), "{style} has no mullion for one panel");
+            assert!(one_panes[0].width > panes[0].width, "the one-sash {style} takes the whole glass");
+
+            let narrow = window_with_sashes(style, 0.9, 1.4, 0.95, op, 1);
+            let (narrow_boxes, narrow_panes) = crate::sash::build(&narrow, &GlassRect::new(-0.4, 0.4, 0.95, 2.35), "window", 0.0);
+            assert_eq!(narrow_panes.len(), 1, "{style} keeps one panel for narrow glass");
+            assert!(!narrow_boxes.iter().any(|b| b.material == "window-mullion"), "{style} has no mullion for one panel");
+        }
+    }
+
     /// A window that opens carries one panel per sash of its type, whatever the glass is wide: the
     /// panel count is the type's data, so a wide one-sash casement is not cut in two.
     #[test]
@@ -690,6 +729,35 @@ mod tests {
         let mullions = boxes.iter().filter(|b| b.material == "window-mullion").count();
         assert_eq!(mullions, 2, "two mullions between three panels");
         assert_eq!(panes.len(), 3, "one pane per panel");
+    }
+
+    /// The width no longer decides the split. At the widths that used to mark the boundary — just
+    /// below it, exactly at it and just above it — a one-sash casement keeps one panel and a two-sash
+    /// one splits into two panels with a mullion, so the type's `sashes` is the only input.
+    #[test]
+    fn the_casement_panel_split_takes_strictly_above_the_split_width() {
+        let m = model();
+        for width in [0.98, 1.0, 1.02, 1.2, 2.4] {
+            let glass = GlassRect::new(-width / 2.0 + 0.05, width / 2.0 - 0.05, 0.95, 2.35);
+
+            let one = window_with_sashes("casement", width, 1.4, 0.95, WindowOperation::Casement, 1);
+            let (one_boxes, one_panes) = crate::sash::build(&one, &glass, "window", 0.0);
+            assert_eq!(one_panes.len(), 1, "a {width} m one-sash casement keeps one panel");
+            assert!(!one_boxes.iter().any(|b| b.material == "window-mullion"), "a {width} m one-sash casement carries no mullion");
+
+            let two = window_with_sashes("casement", width, 1.4, 0.95, WindowOperation::Casement, 2);
+            let (two_boxes, two_panes) = crate::sash::build(&two, &glass, "window", 0.0);
+            assert_eq!(two_panes.len(), 2, "a {width} m two-sash casement splits into two panels");
+            assert!(two_panes[0].centre_u < two_panes[1].centre_u, "the {width} m panels are side by side");
+            assert_eq!(two_boxes.iter().filter(|b| b.material == "window-mullion").count(), 1, "the {width} m unit carries one mullion");
+
+            let scene = scene_with(&m, two.clone());
+            let reported = crate::opening_parts::panes(&m, &two);
+            assert_eq!(reported.len(), 2, "the {width} m unit reports two panes");
+            for p in &reported {
+                assert_eq!(probe_pane(&scene, p).as_deref(), Some("glass"), "each {width} m panel is glass");
+            }
+        }
     }
 
     /// A single-hung's upper light is fixed, so its pane is wider than a double-hung's upper sash
