@@ -1615,6 +1615,35 @@ mod tests {
         assert_eq!(hinged.size, Some([0.9, 0.2, 2.1]), "other doors must be 0.9 x 0.2 x 2.1");
     }
 
+    /// A shower door item's size is derived from its type, not its name.
+    #[test]
+    fn shower_door_size_comes_from_type() {
+        let items = builtin_items();
+        let shower = items.iter().find(|r| r.id == "door:shower").expect("door:shower item");
+        // The type for "shower" is DoorOperation::Shower.
+        assert!(shower_door("shower", 0.9), "the style resolves to a shower door");
+        assert_eq!(shower.size, Some([0.7, 0.01, 1.9]), "the size matches the shower type");
+    }
+
+    /// A picture window item's size is derived from its type, not its name.
+    #[test]
+    fn picture_window_size_comes_from_type() {
+        let items = builtin_items();
+        let picture = items.iter().find(|r| r.id == "window:picture").expect("window:picture item");
+        // The type for "picture" is WindowOperation::Picture.
+        assert!(picture_window("picture", 1.2), "the style resolves to a picture window");
+        assert_eq!(picture.size, Some([1.8, 0.2, 1.2]), "the size matches the picture type");
+    }
+
+    /// A fixed window item's size is NOT derived from the picture window logic.
+    #[test]
+    fn fixed_window_size_is_not_picture_window_size() {
+        let items = builtin_items();
+        let fixed = items.iter().find(|r| r.id == "window:fixed").expect("window:fixed item");
+        assert!(!picture_window("fixed", 1.2), "fixed is not a picture window");
+        assert_eq!(fixed.size, Some([1.2, 0.2, 1.2]), "fixed uses the default window size");
+    }
+
     #[test]
     fn sample_light_source_geometry_is_not_light_settings() {
         let base = json!({

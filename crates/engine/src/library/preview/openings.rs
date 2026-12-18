@@ -527,6 +527,49 @@ mod tests {
         assert_eq!(marks("picture", None), 0, "a type with nothing to open draws no mark");
     }
 
+    /// A window preview uses the marks of its `window_type` even if its `style` is empty or unknown.
+    #[test]
+    fn preview_uses_window_type_when_style_is_empty() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let mut item = s.library.item("window:casement").expect("a window item").clone();
+        item.style = None;
+        item.window_type = Some("double-hung".to_string());
+        let preview = preview(&mut s.library, &item).expect("a preview").expect("a picture");
+        let marks = preview.meshes.iter().find(|m| m.material == "window-mark");
+        assert!(marks.is_some(), "a window with a type but no style draws its type's marks");
+        // A double-hung draws marks (rail and arrows), so it has positions.
+        assert!(!marks.unwrap().positions.is_empty(), "the marks are those of a double-hung");
+    }
+
+    /// A window preview with an unknown `window_type` falls back to its `style`'s type.
+    #[test]
+    fn preview_falls_back_to_style_when_window_type_is_unknown() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let mut item = s.library.item("window:casement").expect("a window item").clone();
+        item.style = Some("casement".to_string());
+        item.window_type = Some("bogus-type".to_string());
+        let preview = preview(&mut s.library, &item).expect("a preview").expect("a picture");
+        let marks = preview.meshes.iter().find(|m| m.material == "window-mark");
+        assert!(marks.is_some(), "a window with an unknown type falls back to its style");
+        // A casement draws marks (two lines), so it has positions.
+        assert!(!marks.unwrap().positions.is_empty(), "the marks are those of a casement");
+    }
+
+    /// A window preview with neither `window_type` nor `style` draws no marks.
+    #[test]
+    fn preview_draws_no_marks_without_type_or_style() {
+        crate::library::testing::install_io();
+        let mut s = crate::Session::new();
+        let mut item = s.library.item("window:casement").expect("a window item").clone();
+        item.style = None;
+        item.window_type = None;
+        let preview = preview(&mut s.library, &item).expect("a preview").expect("a picture");
+        let marks = preview.meshes.iter().find(|m| m.material == "window-mark");
+        assert!(marks.is_none(), "a window with no type or style draws no marks");
+    }
+
     /// Every style's marks stay on the glass of any legal size, and no mark is a zero-length stroke
     /// or a bar that is not ordered.
     #[test]
