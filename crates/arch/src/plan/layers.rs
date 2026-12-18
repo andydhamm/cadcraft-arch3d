@@ -2,9 +2,10 @@
 //! commands that create no layer) may lack them, and a plan view's layer rules can only hide a
 //! layer that exists, so opening a view creates every one of these first.
 
-use cadcraft_doc::arch::{ArchModel, Placement, PlanKind};
+use cadcraft_doc::arch::{ArchModel, OpeningKind, Placement, PlanKind};
 
 use crate::casework::{cabinet_layer, fixture_layer};
+use crate::plan::tags::{LAYER_CASE_TAG, LAYER_DOOR_TAG, LAYER_WINDOW_TAG};
 use crate::site::north_arrow;
 
 /// Most names returned.
@@ -12,6 +13,10 @@ const MAX_NAMES: usize = 4096;
 
 /// Every layer the plan can draw `model`'s objects on, for a plan of `kind`: deduplicated without
 /// regard to case (the first spelling is kept), sorted, at most 4096. Empty names are skipped.
+///
+/// A plan tag is written on its own tag layer, not on the object's layer, so the tag layers are
+/// listed beside the objects that carry a tag: without them a view whose layers were created before
+/// the tags could show has no layer to draw them on, and the tag is in the data and not on the plan.
 pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut add = |name: &str| {
@@ -24,6 +29,12 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
     }
     for o in &model.openings {
         add(&o.layer);
+        match o.kind {
+            OpeningKind::Window => add(LAYER_WINDOW_TAG),
+            // A niche carries no tag at all.
+            OpeningKind::Niche => {}
+            _ => add(LAYER_DOOR_TAG),
+        }
     }
     if !model.rooms.is_empty() {
         add("A-ROOM");
@@ -68,6 +79,9 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
     }
     for c in &model.cabinets {
         add(cabinet_layer(c.kind));
+    }
+    if !model.cabinets.is_empty() {
+        add(LAYER_CASE_TAG);
     }
     for f in &model.fixtures {
         add(fixture_layer(f.kind));
@@ -173,6 +187,29 @@ mod tests {
         assert!(has(&l, "C-ROAD"));
         assert!(has(&l, "L-PLNT"));
         assert!(has(&l, "E-LITE"));
+    }
+
+    /// A plan tag is written on its own tag layer, so the layer is created with the objects that
+    /// carry a tag: a door and a cabinet, and no glazing tag for a door.
+    #[test]
+    fn layers_in_use_carries_the_tag_layers() {
+        let mut m = ArchModel::default();
+        assert!(!has(&layers_in_use(&m, PlanKind::Floor), "A-DOOR-IDEN"));
+        m.openings.push(cadcraft_doc::arch::Opening {
+            id: cadcraft_doc::ArchId(0),
+            host: cadcraft_doc::ArchId(0),
+            offset: 1.0,
+            width: 0.9,
+            height: 2.1,
+            kind: OpeningKind::Door,
+            ..Default::default()
+        });
+        m.cabinets.push(cadcraft_doc::arch::Cabinet::default());
+        let l = layers_in_use(&m, PlanKind::Floor);
+        for n in ["A-DOOR-IDEN", "A-FLOR-CASE-IDEN"] {
+            assert!(has(&l, n), "{n} in {l:?}");
+        }
+        assert!(!has(&l, "A-GLAZ-IDEN"), "a door draws no glazing tag");
     }
 
     #[test]

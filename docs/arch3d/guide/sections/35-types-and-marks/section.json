@@ -8,7 +8,6 @@
   "steps": [
     {"run": "home.new", "setup": true},
     {"key": "Escape", "setup": true},
-    {"key": "Escape", "setup": true},
     {"run": "wall", "params": {"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
     {"run": "wall", "params": {"points": [[12, 5], [12, 13]], "thickness": 0.12, "exterior": false}, "setup": true},
     {"run": "roomdetect", "setup": true},
@@ -35,6 +34,7 @@
     {"label": "Marks", "in": "Properties", "say": "In the plan view's Properties, turn on the **Marks** label."},
     {"run": "arch.inspect", "params": {"planLabels": true}},
     {"expect": {"at": "/reply/planLabels/0/text", "equals": "D112101"}},
+    {"plan": [12, 11.2], "say": "Click the fourth door to show that the plan is live after the mark label is turned on."},
     {"shot": "marks", "caption": "The plan carries the type mark D112101 beside the fourth door."}
   ]
 }

@@ -417,6 +417,35 @@ fn mark_field_is_visible_without_scrolling_when_the_door_tool_starts() {
     assert_eq!(inspected_mark(&mut h), echoed, "the door carries the mark `{typed}` decoded into");
 }
 
+/// While the door tool runs the Tool Sets hold exactly one widget labelled "Mark" — the field's own
+/// label — and it is in view without scrolling. A step that clicks the label must not have to
+/// choose between two of them.
+#[test]
+fn tool_sets_has_exactly_one_mark_label() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    // The panel the Tool Sets paint into, i.e. the area a user can see without scrolling.
+    let visible = Rc::new(RefCell::new(None));
+    let painted = Rc::clone(&visible);
+    let mut h = egui_kittest::Harness::builder().with_size(vec2(240.0, 900.0)).build_ui_state(
+        move |ui, app: &mut CadApp| {
+            *painted.borrow_mut() = Some(ui.max_rect());
+            palettes::toolsets(app, ui)
+        },
+        app_with_house(),
+    );
+    h.state_mut().start("door");
+    h.run_steps(3);
+
+    let marks: Vec<Rect> = h.query_all_by_label("Mark").map(|w| w.rect()).collect();
+    assert_eq!(marks.len(), 1, "the Tool Sets hold exactly one widget labelled \"Mark\": {marks:?}");
+    let panel = visible.borrow().expect("the Tool Sets painted a panel");
+    let r = marks[0];
+    assert!(panel.min.x <= r.min.x && r.max.x <= panel.max.x, "the Mark field is inside the panel horizontally: {r:?} in {panel:?}");
+    assert!(panel.min.y <= r.min.y && r.max.y <= panel.max.y, "the Mark field is in view without scrolling: {r:?} in {panel:?}");
+}
+
 /// A mark the command cannot read is answered with the command's own sentence under the field, and
 /// places nothing.
 #[test]
