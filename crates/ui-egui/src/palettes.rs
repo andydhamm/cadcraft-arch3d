@@ -338,7 +338,7 @@ fn remember_tool(ui: &egui::Ui, cmd: &str) {
 /// command, not to a tab.
 fn opening_tool_running(app: &CadApp) -> bool {
     let Some(prompt) = app.session.current_prompt() else { return false };
-    let text = prompt.text.to_ascii_lowercase();
+    let text = prompt.accept.text.to_ascii_lowercase();
     text.starts_with("select wall") || (text.contains("offset or") && text.contains("mark"))
 }
 
@@ -362,13 +362,15 @@ fn mark_field(ui: &mut egui::Ui, app: &mut CadApp) -> (String, Option<String>) {
     prop_row(ui, "Mark", |ui| {
         ui.add_sized([ui.available_width() - 10.0, 20.0], egui::TextEdit::singleline(&mut buf).hint_text("D112101"));
     });
+    // Read the refusal before `buf` is moved out of this function.
+    let refusal = mark_refusal(&buf);
     ui.data_mut(|d| d.insert_temp(id, buf.clone()));
     if buf != last_sent {
         ui.data_mut(|d| d.insert_temp(sent_id, buf.clone()));
         let _ = app.session.input(cadcraft_engine::prompt::Input::Text("Mark".to_string()));
         let _ = app.session.input(cadcraft_engine::prompt::Input::Text(buf.clone()));
     }
-    (buf, mark_refusal(&buf))
+    (buf, refusal)
 }
 
 /// What `mark` decodes into, for the section's read-only rows.
