@@ -247,7 +247,7 @@ pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (V
         // A unit whose panels were all dropped by the usable-area filter carries no mullion either:
         // the glass is not there to be divided, so the members would float with nothing between them.
         for u in mullion_us(o, glass) {
-            if kept.is_empty() {
+            if kept == 0 {
                 break;
             }
             boxes.push(mullion(u, glass, glass_off, o.frame_depth, prefix));
@@ -1281,7 +1281,10 @@ mod tests {
         let glass = GlassRect::new(-0.55, 0.55, 0.95, 2.35);
         let one = panel_count(&window_with_sashes("casement", 1.1, 1.4, 0.95, WindowOperation::Casement, 0));
         assert_eq!(one, 1, "a zero sash count is one panel");
-        assert!(mullion_us(&window_with_sashes("casement", 1.1, 1.4, 0.95, WindowOperation::Casement, 0)).is_empty(), "one panel carries no mullion");
+        assert!(
+            mullion_us(&window_with_sashes("casement", 1.1, 1.4, 0.95, WindowOperation::Casement, 0), &glass).is_empty(),
+            "one panel carries no mullion"
+        );
 
         let (boxes, panes) = crate::sash::build(&window_with_sashes("casement", 1.1, 1.4, 0.95, WindowOperation::Casement, 0), &glass, "window", 0.0);
         assert_eq!(panes.len(), 1, "one panel is one pane");
@@ -1407,5 +1410,73 @@ mod tests {
                 assert!(!boxes.iter().any(|b| b.material == "window-mullion"), "{style} carries no mullion at {sashes} sashes");
             }
         }
+    }
+
+    /// The panel columns are cut by the type's `sashes` alone: three panels whatever the glass width,
+    /// the outer ones reaching the glass edges and each inner face leaving exactly a mullion between
+    /// neighbours, straddling the column boundary.
+    #[test]
+    fn panels_of_splits_by_sashes_alone_and_leaves_a_mullion_gap_between_neighbours() {
+        let glass = GlassRect::new(-0.6, 0.6, 1.0, 2.4);
+        let three = panels_of(&window("casement", 0.2, 1.4, 1.0, WindowOperation::Casement), &glass, 0.02);
+        assert_eq!(three.len(), 3, "three sashes are three panels whatever the glass width");
+        let (first, middle, last) = (&three[0], &three[1], &three[2]);
+        assert!((first.rect.u0 - glass.u0).abs() < 1e-12, "the first panel starts at the glass edge: {}", first.rect.u0);
+        assert!((last.rect.u1 - glass.u1).abs() < 1e-12, "the last panel ends at the glass edge: {}", last.rect.u1);
+        for p in &three {
+            assert!(p.rect.u0 >= glass.u0 - 1e-12 && p.rect.u1 <= glass.u1 + 1e-12, "a panel leaves the glass: {p:?}");
+            assert!((p.off - 0.02).abs() < 1e-12, "a panel left the glass plane: {}", p.off);
+        }
+        let gap = middle.rect.u0 - first.rect.u1;
+        assert!((gap - MULLION_W).abs() < 1e-12, "the first pair does not leave a mullion gap: {}", gap);
+        let gap = last.rect.u0 - middle.rect.u1;
+        assert!((gap - MULLION_W).abs() < 1e-12, "the second pair does not leave a mullion gap: {}", gap);
+        // Each gap straddles its own column boundary, so the mullion sits between the panels.
+        let step = (glass.u1 - glass.u0) / 3.0;
+        assert!(((first.rect.u1 + middle.rect.u0) / 2.0 - (glass.u0 + step)).abs() < 1e-12, "the first mullion is not on the first boundary");
+        assert!(((middle.rect.u1 + last.rect.u0) / 2.0 - (glass.u0 + 2.0 * step)).abs() < 1e-12, "the second mullion is not on the second boundary");
+    }
+
+    /// The usable-area filter is what drops a panel, not a width rule: on glass too narrow for a
+    /// three-sash unit every panel still keeps some glass, so all three are kept and the mullions are
+    /// emitted between them.
+    #[test]
+    fn the_usable_filter_keeps_three_panels_on_narrow_glass_and_drops_only_what_has_no_area() {
+        let narrow = GlassRect::new(-0.2, 0.2, 0.95, 2.35);
+        let o = window_with_sashes("casement", 0.4, 1.4, 0.95, WindowOperation::Casement, 3);
+        let kept = panel_panels(&o, &narrow, 0.0);
+        assert_eq!(kept.len(), 3, "every panel of a three-sash unit keeps some glass at 0.4 m");
+        for p in &kept {
+            assert!(p.rect.u1 - p.rect.u0 > 1e-9 && p.rect.z1 - p.rect.z0 > 1e-9, "a kept panel has no area: {p:?}");
+        }
+        assert_eq!(mullion_us(&o, &narrow).len(), 2, "two mullions between three panels");
+
+        // A panel with no area at all — glass narrower than one column — is dropped, and the whole
+        // unit is dropped when no panel keeps glass.
+        let sliver = GlassRect::new(-0.001, 0.001, 0.95, 2.35);
+        assert!(panel_panels(&o, &sliver, 0.0).is_empty(), "a sliver keeps no panel");
+        let (boxes, panes) = crate::sash::build(&o, &sliver, "window", 0.0);
+        assert!(panes.is_empty(), "a sliver reports no pane: {panes:?}");
+        assert!(!boxes.iter().any(|b| b.material == "window-mullion"), "a sliver builds no mullion");
+    }
+
+    /// A count past the maximum reads the same through the document accessor and the reported panes as
+    /// the bound itself, and every clamped panel probes as glass in the built scene.
+    #[test]
+    fn a_count_past_the_maximum_reads_the_clamp_through_the_model() {
+        let m = model();
+        let nine = window_with_sashes("casement", 3.0, 1.4, 1.0, WindowOperation::Casement, 9);
+        let many = window_with_sashes("casement", 3.0, 1.4, 1.0, WindowOperation::Casement, 40);
+        assert_eq!(panel_count(&nine), panel_count(&many), "a count past the maximum reads as the bound");
+        let scene = scene_with(&m, nine.clone());
+
+        let reported = crate::opening_parts::panes(&m, &nine);
+        assert_eq!(reported.len(), 9, "nine sashes are nine panels");
+        assert_eq!(crate::opening_parts::panes(&m, &many).len(), 9, "a count past the bound reports the same panels");
+        for p in &reported {
+            assert!(p.width > 0.0 && p.height > 0.0 && p.width.is_finite(), "every clamped panel has area: {p:?}");
+            assert_eq!(probe_pane(&scene, p).as_deref(), Some("glass"), "a clamped panel probes as glass");
+        }
+        assert!(scene.meshes.iter().any(|x| x.material == "window-mullion"), "the clamped unit carries its mullions");
     }
 }
