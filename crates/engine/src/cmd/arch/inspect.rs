@@ -12,9 +12,9 @@ use cadcraft_arch::room::room_at;
 use cadcraft_arch::symbol::opening_symbol;
 use cadcraft_arch::wall::wall_layer_polygons;
 use cadcraft_doc::arch::{
-    ArchKind, ArchModel, Camera3d, CameraKind, FurnishingHost, LevelKind, OpeningKind, Railing, RailingStyle, Roof, RoofEdge, RoofEdgeKind,
-    RoofPlane, RoomType, Stair, StairShape, arch_handle, cabinet_label, furnishing_handle, furnishing_label, handle_json, opening_handle,
-    railing_handle, railing_label, roof_handle, roof_label, room_handle, room_label, stair_handle, stair_label, wall_label,
+    ArchKind, ArchModel, Camera3d, CameraKind, FurnishingHost, LevelKind, OpeningKind, OpeningType, Railing, RailingStyle, Roof, RoofEdge,
+    RoofEdgeKind, RoofPlane, RoomType, Stair, StairShape, arch_handle, cabinet_label, furnishing_handle, furnishing_label, handle_json,
+    opening_handle, railing_handle, railing_label, roof_handle, roof_label, room_handle, room_label, stair_handle, stair_label, wall_label,
 };
 use cadcraft_doc::{ArchId, Drawing, Handle};
 use std::f64::consts::PI;
@@ -65,138 +65,32 @@ fn normalized_point(v: Value) -> Value {
     if v.is_null() || is_finite_point(&v) { v } else { json!([0.0, 0.0, 0.0]) }
 }
 
-/// A stable two-digit style number derived from the style name. The exact table lives with the type
-/// producer; `arch.inspect` reports a number so readers can tell two styles apart.
-fn opening_style_number(style: &str) -> u8 {
-    let mut sum = 0u8;
-    for b in style.bytes() {
-        sum = sum.wrapping_add(b);
-    }
-    sum % 100
-}
-
-fn opening_operation(o: &cadcraft_doc::Opening) -> &'static str {
-    let style = o.style.to_lowercase();
-    match o.kind {
-        OpeningKind::Door => {
-            if style.contains("sliding") {
-                "sliding"
-            } else if style.contains("pocket") {
-                "pocket"
-            } else if style.contains("bifold") || style.contains("bi-fold") {
-                "bifold"
-            } else {
-                "swing"
-            }
-        }
-        OpeningKind::GarageDoor => {
-            if style.contains("rolling") {
-                "rolling"
-            } else {
-                "sectional"
-            }
-        }
-        OpeningKind::Window => {
-            if style.contains("slider") || style.contains("sliding") {
-                "slider"
-            } else if style.contains("casement") {
-                "casement"
-            } else if style.contains("awning") {
-                "awning"
-            } else if style.contains("fixed") || style.contains("picture") {
-                "fixed"
-            } else {
-                "hung"
-            }
-        }
-        OpeningKind::CasedOpening | OpeningKind::Niche => "cased",
-    }
-}
-
-fn opening_leaf_count(o: &cadcraft_doc::Opening) -> usize {
-    if matches!(o.kind, OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening) && o.width.is_finite() && o.width >= 1.2 {
-        2
-    } else {
-        1
-    }
-}
-
-fn opening_leaf_kind(o: &cadcraft_doc::Opening) -> &'static str {
-    if opening_leaf_count(o) >= 2 { "double" } else { "single" }
-}
-
-fn opening_projection(o: &cadcraft_doc::Opening) -> &'static str {
-    let style = o.style.to_lowercase();
-    if style.contains("bay") || style.contains("box") || style.contains("bow") { "projecting" } else { "flat" }
-}
-
-fn opening_sash_count(o: &cadcraft_doc::Opening) -> usize {
-    if matches!(o.kind, OpeningKind::Window) && o.width.is_finite() && o.width >= 1.8 { 2 } else { 1 }
-}
-
-fn opening_operation_code(operation: &str) -> u8 {
-    match operation {
-        "swing" => 1,
-        "sliding" => 2,
-        "pocket" => 3,
-        "bifold" => 4,
-        "sectional" => 5,
-        "rolling" => 6,
-        "slider" => 2,
-        "casement" => 3,
-        "awning" => 4,
-        "fixed" => 1,
-        "hung" => 2,
-        _ => 0,
-    }
-}
-
-fn opening_projection_code(projection: &str) -> u8 {
-    match projection {
-        "flat" => 0,
-        "projecting" => 2,
-        _ => 0,
-    }
-}
-
-fn opening_mark(o: &cadcraft_doc::Opening, exterior: bool) -> Value {
-    if matches!(o.kind, OpeningKind::Niche) {
-        return Value::Null;
-    }
-    let style = opening_style_number(&o.style);
-    let location = if exterior { 2 } else { 1 };
-    let mark = match o.kind {
-        OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening => {
-            format!("D{:02}{:02}{:02}{:02}", location, opening_operation_code(opening_operation(o)), opening_leaf_count(o) % 100, style)
-        }
-        OpeningKind::Window => {
-            format!("W{:02}{:02}{:02}{:02}", location, opening_projection_code(opening_projection(o)), opening_sash_count(o) % 100, style)
-        }
-        OpeningKind::Niche => return Value::Null,
-    };
-    json!(mark)
-}
-
-/// Add the phase-31 type fields to one opening row. Niche rows are deliberately left unchanged.
+/// Add the phase-31 type fields to one opening row, read from the opening's [`OpeningType`] and never
+/// from the style text, a width or a word. A niche row is deliberately left unchanged.
+///
+/// `exterior` is the host wall's flag; the mark names the wall the opening sits in.
 fn insert_opening_type_fields(o: &cadcraft_doc::Opening, exterior: bool, obj: &mut JsonMap<String, Value>) {
     if matches!(o.kind, OpeningKind::Niche) {
         return;
     }
-    let operation = opening_operation(o);
-    obj.insert("operation".to_string(), json!(operation));
-    if matches!(o.kind, OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening) {
-        obj.insert("leaves".to_string(), json!(opening_leaf_count(o)));
-        obj.insert("leaf".to_string(), json!(opening_leaf_kind(o)));
-        obj.insert("styleNumber".to_string(), json!(format!("{:02}", opening_style_number(&o.style))));
+    match o.opening_type() {
+        OpeningType::Door(d) => {
+            obj.insert("operation".to_string(), json!(d.operation.name()));
+            obj.insert("leaves".to_string(), json!(d.leaves));
+            obj.insert("leaf".to_string(), json!(d.leaf.name()));
+            obj.insert("styleNumber".to_string(), json!(d.style_no));
+            obj.insert("mark".to_string(), json!(cadcraft_doc::arch::door_mark(&d, exterior)));
+        }
+        OpeningType::Window(w) => {
+            obj.insert("operation".to_string(), json!(w.operation.name()));
+            obj.insert("projection".to_string(), json!(w.projection.name()));
+            obj.insert("sashes".to_string(), json!(w.sashes));
+            obj.insert("styleNumber".to_string(), json!(w.style_no));
+            obj.insert("projectionDepth".to_string(), json!(w.depth));
+            obj.insert("sideAngle".to_string(), json!(w.side_angle));
+            obj.insert("mark".to_string(), json!(cadcraft_doc::arch::window_mark(&w)));
+        }
     }
-    if matches!(o.kind, OpeningKind::Window) {
-        obj.insert("projection".to_string(), json!(opening_projection(o)));
-        obj.insert("sashes".to_string(), json!(opening_sash_count(o)));
-        obj.insert("styleNumber".to_string(), json!(format!("{:02}", opening_style_number(&o.style))));
-        obj.insert("projectionDepth".to_string(), json!(0.0));
-        obj.insert("sideAngle".to_string(), json!(90.0));
-    }
-    obj.insert("mark".to_string(), opening_mark(o, exterior));
     obj.insert("label".to_string(), json!(o.label));
     obj.insert("exterior".to_string(), json!(exterior));
 }
@@ -454,7 +348,7 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
             obj.insert("kind".to_string(), json!(kind_label(o.kind)));
             obj.insert("style".to_string(), json!(o.style));
             let host_wall = d.arch.wall(o.host);
-            insert_opening_type_fields(o, host_wall.is_some_and(|w| w.exterior), &mut obj);
+            insert_opening_type_fields(o, host_wall.map_or(true, |w| w.exterior), &mut obj);
             obj.insert("number".to_string(), json!(schedule_numbers.get(&(ArchKind::Opening, o.id))));
             obj.insert("offset".to_string(), json!(o.offset));
             obj.insert("width".to_string(), json!(o.width));
@@ -6503,17 +6397,24 @@ mod tests {
     fn inspect_reports_door_type_fields_and_mark() {
         let mut s = session_with(|m| {
             let wid = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, height: 2.7, ..Wall::default() });
-            m.push_opening(Opening::new(wid, 3.0, 0.9, 2.1, OpeningKind::Door));
+            m.push_opening(Opening {
+                host: wid,
+                offset: 3.0,
+                width: 0.9,
+                height: 2.1,
+                style: "hinged".into(),
+                kind: OpeningKind::Door,
+                ..Opening::default()
+            });
         });
         let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
         let o = &v["openings"][0];
         assert_eq!(o["kind"], "door");
-        assert!(o["operation"].as_str().is_some_and(|op| !op.is_empty()), "operation must name the opening's operation: {o:?}");
-        assert!(o["leaves"].as_i64().is_some_and(|n| n >= 1), "leaves must count the leaf or leaves: {o:?}");
-        assert!(o["leaf"].as_str().is_some_and(|l| !l.is_empty()), "leaf must name the leaf kind: {o:?}");
-        assert!(o["styleNumber"].is_string() || o["styleNumber"].is_number(), "styleNumber must be reported: {o:?}");
-        let mark = o["mark"].as_str().expect("a door carries a mark");
-        assert!(mark.starts_with('D'), "a door mark starts with D: {mark}");
+        assert_eq!(o["operation"], "swing", "the type table names the operation: {o:?}");
+        assert_eq!(o["leaves"], 1, "a 0.9 m door carries one leaf: {o:?}");
+        assert_eq!(o["leaf"], "slab", "leaf names the leaf kind: {o:?}");
+        assert_eq!(o["styleNumber"], 1, "styleNumber is the table's own number: {o:?}");
+        assert_eq!(o["mark"], "D111101", "the mark is the doc's door mark: {o:?}");
         assert!(o["label"].is_null(), "an unlabelled opening reports a null label");
         assert!(o["label"].as_object().is_none());
         assert!(o.get("label").is_some(), "the label key is present either way");
@@ -6526,19 +6427,26 @@ mod tests {
     fn inspect_reports_window_type_fields() {
         let mut s = session_with(|m| {
             let wid = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, height: 2.7, ..Wall::default() });
-            m.push_opening(Opening::new(wid, 3.0, 1.8, 1.2, OpeningKind::Window));
+            m.push_opening(Opening {
+                host: wid,
+                offset: 3.0,
+                width: 1.8,
+                height: 1.2,
+                style: "double-hung".into(),
+                kind: OpeningKind::Window,
+                ..Opening::default()
+            });
         });
         let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
         let o = &v["openings"][0];
         assert_eq!(o["kind"], "window");
-        assert!(o["operation"].as_str().is_some_and(|op| !op.is_empty()), "operation: {o:?}");
-        assert!(o["projection"].as_str().is_some_and(|p| !p.is_empty()), "projection: {o:?}");
-        assert!(o["sashes"].as_i64().is_some_and(|n| n >= 1), "sashes must count the sashes: {o:?}");
-        assert!(o["styleNumber"].is_string() || o["styleNumber"].is_number(), "styleNumber: {o:?}");
+        assert_eq!(o["operation"], "double-hung", "operation: {o:?}");
+        assert_eq!(o["projection"], "flat", "projection: {o:?}");
+        assert_eq!(o["sashes"], 2, "sashes must count the sashes: {o:?}");
+        assert_eq!(o["mark"], "W20201", "the mark is the doc's window mark: {o:?}");
+        assert!(o["styleNumber"].is_number(), "styleNumber is a number: {o:?}");
         assert!(o["projectionDepth"].as_f64().is_some_and(f64::is_finite), "projectionDepth must be a finite number: {o:?}");
         assert!(o["sideAngle"].as_f64().is_some_and(f64::is_finite), "sideAngle must be a finite number: {o:?}");
-        let mark = o["mark"].as_str().expect("a window carries a mark");
-        assert!(mark.starts_with('W'), "a window mark starts with W: {mark}");
         assert!(o["label"].is_null());
         assert!(o["exterior"].is_boolean());
     }
@@ -6625,5 +6533,122 @@ mod tests {
             assert!(leaf["height"].as_f64().is_some_and(|h| h > 0.0), "a leaf has a height: {leaf:?}");
             assert!(leaf["thickness"].as_f64().is_some_and(|t| t > 0.0), "a leaf has a thickness: {leaf:?}");
         }
+    }
+
+    /// A door's reported type is the one the doc's style table gives for its style, not a reading of
+    /// the style text: a 0.9 m `hinged` door on an interior wall is a swing door of one slab leaf,
+    /// carrying the table's own style number and the doc's mark.
+    #[test]
+    fn inspect_reports_the_table_type_of_a_hinged_door() {
+        let mut s = session_with(|m| {
+            let wid = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, ..Wall::default() });
+            m.push_opening(Opening {
+                host: wid,
+                offset: 3.0,
+                width: 0.9,
+                height: 2.1,
+                style: "hinged".into(),
+                kind: OpeningKind::Door,
+                ..Opening::default()
+            });
+        });
+        let v = exec(&mut s, "arch.inspect", &json!({ "openings": true, "walls": true }));
+        let o = &v["openings"][0];
+        assert_eq!(o["operation"], "swing");
+        assert_eq!(o["leaves"], 1, "0.9 m is under the 1.2 m two-leaf width");
+        assert_eq!(o["leaf"], "slab");
+        assert_eq!(o["styleNumber"], 1);
+        assert_eq!(o["mark"], "D111101");
+        assert_eq!(o["exterior"], false, "the host wall is an interior one");
+        assert_eq!(v["walls"][0]["exterior"], false);
+    }
+
+    /// The mark is the doc's, not a format of this command's: the same style at two widths gives the
+    /// two leaves' marks, and the wall the opening sits in is the mark's interior/exterior digit.
+    #[test]
+    fn inspect_mark_is_the_doc_door_mark() {
+        let mut s = session_with(|m| {
+            let inside = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, ..Wall::default() });
+            let outside =
+                m.push_wall(Wall { start: Vec2::new(0.0, 4.0), end: Vec2::new(10.0, 4.0), thickness: 0.2, exterior: true, ..Wall::default() });
+            m.push_opening(Opening {
+                host: inside,
+                offset: 2.0,
+                width: 0.9,
+                height: 2.1,
+                style: "hinged".into(),
+                kind: OpeningKind::Door,
+                ..Opening::default()
+            });
+            m.push_opening(Opening {
+                host: inside,
+                offset: 6.0,
+                width: 1.4,
+                height: 2.1,
+                style: "hinged".into(),
+                kind: OpeningKind::Door,
+                ..Opening::default()
+            });
+            m.push_opening(Opening {
+                host: outside,
+                offset: 2.0,
+                width: 0.9,
+                height: 2.1,
+                style: "hinged".into(),
+                kind: OpeningKind::Door,
+                ..Opening::default()
+            });
+        });
+        let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        let rows = v["openings"].as_array().expect("openings array");
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["mark"], "D111101", "one leaf on an interior wall");
+        assert_eq!(rows[1]["mark"], "D112101", "two leaves on an interior wall");
+        assert_eq!(rows[1]["leaves"], 2);
+        assert_eq!(rows[2]["mark"], "D211101", "the same door in an exterior wall");
+    }
+
+    /// A window row's operation, projection, sash count, projection depth, side angle and mark all
+    /// come from the type its style names: a double-hung window and a bay window are different types
+    /// of the same width.
+    #[test]
+    fn inspect_window_fields_come_from_its_type() {
+        let mut s = session_with(|m| {
+            let wid = m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, ..Wall::default() });
+            m.push_opening(Opening {
+                host: wid,
+                offset: 2.0,
+                width: 1.2,
+                height: 1.2,
+                style: "double-hung".into(),
+                kind: OpeningKind::Window,
+                ..Opening::default()
+            });
+            m.push_opening(Opening {
+                host: wid,
+                offset: 6.0,
+                width: 1.2,
+                height: 1.2,
+                style: "bay".into(),
+                kind: OpeningKind::Window,
+                ..Opening::default()
+            });
+        });
+        let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
+        let rows = v["openings"].as_array().expect("openings array");
+        assert_eq!(rows.len(), 2);
+        let hung = &rows[0];
+        assert_eq!(hung["operation"], "double-hung");
+        assert_eq!(hung["projection"], "flat");
+        assert_eq!(hung["sashes"], 2);
+        assert_eq!(hung["mark"], "W20201");
+        assert!(hung["projectionDepth"].as_f64().is_some_and(f64::is_finite), "{hung:?}");
+        assert!(hung["sideAngle"].as_f64().is_some_and(f64::is_finite), "{hung:?}");
+        let bay = &rows[1];
+        assert_eq!(bay["operation"], "fixed");
+        assert_eq!(bay["projection"], "bay");
+        assert_eq!(bay["sashes"], 3);
+        assert_eq!(bay["mark"], "W71301");
+        assert!(bay["projectionDepth"].as_f64().is_some_and(|d| *d > 0.0), "a projecting window has a depth: {bay:?}");
     }
 }
