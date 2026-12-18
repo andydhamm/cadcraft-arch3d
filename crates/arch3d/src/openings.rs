@@ -1956,6 +1956,94 @@ mod tests {
         assert_eq!(clean_ring(&[Vec2::new(0.0, 0.0)], 1e-9).len(), 1, "a single point is kept as it came");
     }
 
+    /// A garage-door opening on the fixture wall: `width` across, `height` tall, no casing or sill.
+    fn garage_opening(id: u32, width: f64, height: f64) -> Opening {
+        Opening {
+            id: ArchId(id),
+            host: ArchId(1),
+            offset: 5.0,
+            width,
+            height,
+            sill: 0.0,
+            frame_width: 0.05,
+            frame_depth: 0.1,
+            casing_width: 0.0,
+            casing_depth: 0.0,
+            sill_depth: 0.0,
+            style: "garage".to_string(),
+            kind: OpeningKind::GarageDoor,
+            ..Default::default()
+        }
+    }
+
+    /// The phase-31 leaf builder is what the garage branch calls: a sectional leaf kind gives four
+    /// closed section prisms under one `garage-leaf` material (48 triangles), a one-piece kind one
+    /// panel (12), and every vertex of either stays inside the host wall's thickness band.
+    #[test]
+    fn a_garage_door_leaf_follows_the_sectional_builder() {
+        let model = wall_model();
+        let wm = walls_map(&model);
+        let wall = &model.walls[0];
+        let dir = (wall.end - wall.start).normalized();
+        let normal = Vec2::new(-dir.y, dir.x);
+        let center = wall.start + dir * 5.0;
+        let half_t = wall.thickness / 2.0;
+
+        let mut sectional = garage_opening(104, 3.0, 2.2);
+        let mut dt = sectional.door_type().expect("a garage door carries a door type");
+        dt.leaf = LeafKind::HalfGlazed;
+        sectional.door_type = Some(dt);
+        let meshes = opening_meshes(&wm, &sectional, None);
+        let sections: Vec<&Mesh> = meshes.iter().filter(|m| m.material == "garage-leaf").collect();
+        assert_eq!(sections.len(), 4, "a sectional leaf is four sections, got {}", sections.len());
+        assert_eq!(sections.iter().map(|m| m.triangle_count()).sum::<usize>(), 4 * 12, "sectional leaf triangles");
+
+        let mut panel = garage_opening(104, 3.0, 2.2);
+        let mut one = panel.door_type().expect("a garage door carries a door type");
+        one.leaf = LeafKind::Glazed;
+        panel.door_type = Some(one);
+        let meshes = opening_meshes(&wm, &panel, None);
+        let leaf: Vec<&Mesh> = meshes.iter().filter(|m| m.material == "garage-leaf").collect();
+        assert_eq!(leaf.len(), 1, "a one-piece leaf is one panel, got {}", leaf.len());
+        assert_eq!(leaf[0].triangle_count(), 12, "one-piece leaf triangles");
+
+        for m in sections.iter().chain(leaf.iter()) {
+            for p in &m.positions {
+                let n = (Vec2::new(p[0] as f64, p[1] as f64) - center).dot(normal);
+                assert!(n.abs() <= half_t + 1e-6, "garage leaf vertex {} left the wall band", n);
+            }
+        }
+    }
+
+    /// A garage door taller than its host wall is clamped to the wall top and still gives finite
+    /// in-band components; a hostile width or height never emits a non-finite vertex.
+    #[test]
+    fn a_garage_door_with_hostile_leaf_dimensions_stays_safe() {
+        let model = band_wall(0.3);
+        let wm = walls_map(&model);
+        let wall = &model.walls[0];
+        let dir = (wall.end - wall.start).normalized();
+        let normal = Vec2::new(-dir.y, dir.x);
+        let center = wall.start + dir * 5.0;
+        let half_t = wall.thickness / 2.0;
+        let hostile = [
+            garage_opening(105, 3.0, 6.0),
+            Opening { width: f64::NAN, ..garage_opening(105, 3.0, 6.0) },
+            Opening { width: f64::INFINITY, ..garage_opening(105, 3.0, 6.0) },
+            Opening { height: f64::INFINITY, ..garage_opening(105, 3.0, 6.0) },
+        ];
+        for o in &hostile {
+            for m in opening_meshes(&wm, o, None) {
+                assert!(!m.positions.is_empty(), "mesh {} is empty", m.material);
+                for p in &m.positions {
+                    assert!(p[0].is_finite() && p[1].is_finite() && p[2].is_finite(), "non-finite vertex in {}", m.material);
+                    let n = (Vec2::new(p[0] as f64, p[1] as f64) - center).dot(normal);
+                    assert!(n.abs() <= half_t + 1e-6, "vertex of {} leaves the wall band (n={})", m.material, n);
+                }
+            }
+        }
+    }
+
     /// A window whose top follows the roof, with no roof to follow, must fall back to the square
     /// components rather than build nothing: its glass and frame still exist and stay finite.
     #[test]
