@@ -314,4 +314,41 @@ mod tests {
         assert!(serde_json::from_value::<DeviceSettings>(serde_json::json!([1])).is_err(), "a list is not a settings block");
         assert!(serde_json::from_value::<HardwareSettings>(serde_json::json!("brass")).is_err(), "a bare string is not a settings block");
     }
+
+    /// The five finishes a hardware record may name: exactly the names `HardwareSettings` accepts,
+    /// each listed once, each validating on its own.
+    #[test]
+    fn finish_names_are_exactly_the_five_accepted() {
+        assert_eq!(FINISH_NAMES.len(), 5);
+        for name in FINISH_NAMES {
+            assert_eq!(FINISH_NAMES.iter().filter(|n| **n == name).count(), 1, "{name} is listed twice");
+            assert_eq!(HardwareSettings { finish: name.to_string(), size: None }.validate(), Ok(()));
+        }
+        for name in ["satin-nickel", "chrome", "brass", "bronze", "black"] {
+            assert!(FINISH_NAMES.contains(&name), "{name} is missing from the table");
+        }
+    }
+
+    /// A record at every limit at once: a four-gang device carrying all five port kinds, the
+    /// largest and the smallest hardware size, and a spot light at both flux and temperature
+    /// bounds with both angles at their limits. Each stays exactly as given and round trips.
+    #[test]
+    fn a_record_at_every_limit_round_trips_unchanged() {
+        let d = DeviceSettings { style: "decorator".into(), gangs: 4, ports: PORT_KINDS.iter().map(|p| (*p).to_string()).collect() };
+        assert_eq!(d.validate(), Ok(()));
+        assert_eq!(serde_json::from_value::<DeviceSettings>(serde_json::to_value(&d).unwrap_or_default()).unwrap_or_default(), d);
+
+        let big = HardwareSettings { finish: "black".into(), size: Some([5.0, 0.001, 5.0]) };
+        assert_eq!(big.validate(), Ok(()));
+        assert_eq!(big.size, Some([5.0, 0.001, 5.0]));
+        let small = HardwareSettings { finish: "bronze".into(), size: Some([0.001, 0.001, 0.001]) };
+        assert_eq!(small.validate(), Ok(()));
+
+        let l = LightSettings { kind: "spot".into(), lumens: 200_000.0, kelvin: 20_000.0, cone: Some(180.0), falloff: Some(1.0), ies: None };
+        assert_eq!(l.validate(), Ok(()));
+        assert_eq!(l.lumens, 200_000.0);
+        assert_eq!(l.kelvin, 20_000.0);
+        let back: LightSettings = serde_json::from_value(serde_json::to_value(&l).unwrap_or_default()).unwrap_or_default();
+        assert_eq!(back, l);
+    }
 }

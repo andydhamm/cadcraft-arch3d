@@ -220,6 +220,7 @@ pub fn ifc_class_for(category: &str, symbol_type: &str) -> &'static str {
 mod tests {
     use super::*;
     use crate::library::settings;
+    use crate::library::settings;
 
     #[test]
     fn category_names_and_order() {
@@ -545,5 +546,43 @@ mod tests {
         }
         let back: ItemRecord = serde_json::from_value(json).unwrap_or_default();
         assert_eq!(back, plain);
+    }
+
+    /// Every phase 30 block stays out of a record's JSON until it is set, and each block reads as
+    /// the default the spec names: a device of one `toggle` gang with no ports, a hardware item of
+    /// `satin-nickel` with no size of its own and a `point` light of 800 lm at 2700 K.
+    #[test]
+    fn phase_30_blocks_stay_absent_until_set() {
+        let rec = ItemRecord {
+            id: "user:x".into(),
+            name: "X".into(),
+            licence: "CC0-1.0".into(),
+            redistributable: redistributable("CC0-1.0"),
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&rec).unwrap_or_default();
+        for k in ["material", "device", "hardware", "light", "of"] {
+            assert!(json.get(k).is_none(), "{k} should be skipped when None");
+        }
+        assert!(rec.redistributable, "CC0-1.0 ships with the app");
+        assert_eq!(settings::DeviceSettings::default(), settings::DeviceSettings { style: "toggle".into(), gangs: 1, ports: Vec::new() });
+        assert_eq!(settings::HardwareSettings::default().finish, "satin-nickel");
+        assert_eq!(settings::HardwareSettings::default().size, None);
+        assert_eq!(
+            settings::LightSettings::default(),
+            settings::LightSettings { kind: "point".into(), lumens: 800.0, kelvin: 2700.0, ..Default::default() }
+        );
+
+        let mut set = rec.clone();
+        set.device = Some(settings::DeviceSettings::default());
+        set.hardware = Some(settings::HardwareSettings::default());
+        set.light = Some(settings::LightSettings::default());
+        let json = serde_json::to_value(&set).unwrap_or_default();
+        assert!(json.get("device").is_some() && json.get("hardware").is_some() && json.get("light").is_some(), "{json}");
+        assert_eq!(json["device"]["gangs"], serde_json::json!(1));
+        assert_eq!(json["light"]["lumens"], serde_json::json!(800.0));
+        assert_eq!(json["hardware"]["finish"], serde_json::json!("satin-nickel"));
+        let back: ItemRecord = serde_json::from_value(json).unwrap_or_default();
+        assert_eq!(back, set);
     }
 }
