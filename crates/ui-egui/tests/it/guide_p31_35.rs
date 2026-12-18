@@ -109,6 +109,21 @@ fn guide_p31_section_follows_phase_31_rules() {
     assert!(all_steps.iter().filter(|step| step.get("expect").is_some()).count() >= 3);
     assert!(interface_steps(&all_steps).len() >= 3, "the section has too few interface steps for the reader");
     assert!(all_steps.iter().all(|step| !has_gap(step)), "the section carries a gap step; the guide holds none");
+    // The setup ends at the door schedule; everything after it is done through the interface, so no
+    // step outside setup runs a command that is not a probe.
+    for step in all_steps.iter().skip_while(|step| step.get("setup") == Some(&json!(true))) {
+        if let Some(id) = step.get("run").and_then(Value::as_str) {
+            assert_eq!(command_id(id), "arch.inspect", "a step outside setup runs {id}");
+        }
+    }
+    // The three things the section teaches are all present: the mark typed into the Door tool, the
+    // schedule grouped by type, and the plan view's mark tags.
+    assert!(all_steps.iter().any(|step| step.get("text").and_then(Value::as_str) == Some("D112101")), "the section never types the mark");
+    assert!(all_steps.iter().any(|step| step.get("params").is_some_and(|p| p.get("schedules").is_some())), "the section never reads the schedules");
+    assert!(
+        all_steps.iter().any(|step| step.get("params").is_some_and(|p| p.get("planLabels").is_some())),
+        "the section never reads the plan labels"
+    );
     for step in &all_steps {
         if let Some(why) = setup_break(step) {
             panic!("{why}");
