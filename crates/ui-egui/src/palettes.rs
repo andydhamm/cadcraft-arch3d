@@ -25,6 +25,12 @@ pub mod quickcalc;
 
 pub(crate) type Tool = (Icon, &'static str, &'static str);
 
+/// Where the Type section keeps the text of its Mark field.
+const MARK_FIELD: &str = "toolsets_mark_field";
+
+/// Colour a refusal under the Mark field is painted in.
+const FIELD_ERROR: Color32 = Color32::from_rgb(226, 96, 96);
+
 /// Tool Sets groups: (name, large tools, small tools).
 pub const DRAFTING: &[(&str, &[Tool], &[Tool])] = &[
     (
@@ -275,6 +281,8 @@ pub fn toolsets(app: &mut CadApp, ui: &mut egui::Ui) {
                     let (sr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
                     ui.painter().hline(sr.x_range().shrink(6.0), sr.center().y, Stroke::new(1.0, t.border));
                 }
+                ui.add_space(6.0);
+                opening_type_section(app, ui);
             });
         });
         if let Some((cmd, shown)) = tool_visible {
@@ -315,6 +323,101 @@ pub const MODELING: &[(&str, &[Tool], &[Tool])] = &[
     ("Boolean", &[(Icon::Join, "union", "Union"), (Icon::Trim, "subtract", "Subtract"), (Icon::Region, "intersect", "Intersect")], &[]),
     ("View", &[(Icon::Orbit, "3dorbit", "Orbit"), (Icon::ZoomExtents, "zoom.extents", "Zoom Extents")], &[]),
 ];
+
+/// Whether one of the three opening tools is running: the Type section belongs to a running
+/// command, not to a tab. The session names the command it is running, so no prompt wording is read
+/// here and the section cannot disagree with the machine's own prompts.
+fn opening_tool_running(app: &CadApp) -> bool {
+    matches!(app.session.active_command_id(), Some("door" | "window" | "garagedoor"))
+}
+
+/// What the field refuses in `mark`, before any wall is picked: the type table's own sentence for a
+/// mark it cannot read, plus the one part of the codec the table's reader leaves to the wall — a
+/// door or window mark's first digit is the location, which is interior (0) or exterior (1) and
+/// nothing else. A mark naming any other digit is refused here, in the wording the command would
+/// give it, so the reader sees it under the field instead of at the wall click.
+pub fn mark_refusal(mark: &str) -> Option<String> {
+    use cadcraft_doc::arch::opening_type::parse_mark;
+    let mark = mark.trim();
+    if mark.is_empty() {
+        return None;
+    }
+    if let Err(e) = parse_mark(mark) {
+        return Some(e.to_string());
+    }
+    let b = mark.as_bytes();
+    if b.first().copied() == Some(b'D')
+        && let Some(digit) = b.get(1).copied().and_then(|c| c.checked_sub(b'0'))
+        && !matches!(digit, 0 | 1)
+    {
+        return Some(format!("mark `{mark}` names location digit {digit}, which is interior (0) or exterior (1)."));
+    }
+    None
+}
+
+/// The mark text the field holds. It is fed to the running opening machine the same way the
+/// command line feeds a keyword and its value, so the tool and the JSON path cannot disagree.
+fn mark_field(ui: &mut egui::Ui, app: &mut CadApp) -> (String, Option<String>) {
+    let id = egui::Id::new(MARK_FIELD);
+    let mut buf = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_default();
+    let sent_id = id.with("sent");
+    let last_sent = ui.data(|d| d.get_temp::<String>(sent_id)).unwrap_or_default();
+    prop_row(ui, "Mark", |ui| {
+        let field = ui.add_sized([ui.available_width() - 10.0, 20.0], egui::TextEdit::singleline(&mut buf).hint_text("D112101"));
+        // The field carries its row's name, so a script that looks for "Mark" in the Tool Sets can
+        // click and type into the field itself and not only into the label beside it. egui's own
+        // `Role` has no text-box variant (those live under `egui::accesskit::Role`), so the field
+        // is described with the role it is addressed by: the label of its row.
+        field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, crate::i18n::t("Mark")));
+    });
+    // Read the refusal before `buf` is moved out of this function.
+    let refusal = mark_refusal(&buf);
+    ui.data_mut(|d| d.insert_temp(id, buf.clone()));
+    if buf != last_sent {
+        ui.data_mut(|d| d.insert_temp(sent_id, buf.clone()));
+        let _ = app.session.input(cadcraft_engine::prompt::Input::Text("Mark".to_string()));
+        let _ = app.session.input(cadcraft_engine::prompt::Input::Text(buf.clone()));
+    }
+    (buf, refusal)
+}
+
+/// What `mark` decodes into, for the section's read-only rows.
+fn decoded_rows(mark: &str) -> Option<Vec<(String, String)>> {
+    use cadcraft_doc::arch::opening_type::{ParsedMark, parse_mark};
+    match parse_mark(mark).ok()? {
+        ParsedMark::Door { ty, .. } => Some(vec![
+            ("Operation".to_string(), ty.operation.name().to_string()),
+            ("Leaves".to_string(), ty.leaves.to_string()),
+            ("Leaf".to_string(), ty.leaf.name().to_string()),
+        ]),
+        ParsedMark::Window { ty } => Some(vec![
+            ("Operation".to_string(), ty.operation.name().to_string()),
+            ("Projection".to_string(), ty.projection.name().to_string()),
+            ("Sashes".to_string(), ty.sashes.to_string()),
+        ]),
+    }
+}
+
+/// The Type section of the Tool Sets while a door, window or garage-door tool runs: a Mark field,
+/// the command's refusal under it, and the type the mark decodes into. Nothing is stored here —
+/// the field feeds the running machine, which is the one place the mark is read.
+pub fn opening_type_section(app: &mut CadApp, ui: &mut egui::Ui) {
+    if !opening_tool_running(app) {
+        return;
+    }
+    section_header(ui, "Type");
+    let (mark, refusal) = mark_field(ui, app);
+    for (label, value) in decoded_rows(mark.trim()).unwrap_or_default() {
+        prop_row(ui, &label, |ui| {
+            value_box(ui, &value, false, true);
+        });
+    }
+    if let Some(message) = refusal {
+        // A label widget, so the sentence is both painted in the error colour and reachable as an
+        // accessible text of the Tool Sets.
+        ui.colored_label(FIELD_ERROR, message);
+    }
+}
 
 fn section_header(ui: &mut egui::Ui, title: &str) -> Rect {
     let t = Tokens::get();

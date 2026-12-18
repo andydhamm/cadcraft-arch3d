@@ -44,7 +44,7 @@ enum NumTarget {
 ///
 /// Stage 1: select a host wall (pick an arch handle, or click near a wall's centre line).
 /// Stage 2: specify the offset (as a point or number) and optionally set
-/// `width`/`height`/`sill`/`hinge`/`swing` via keywords.
+/// `width`/`height`/`sill`/`mark`/`hinge`/`swing` via keywords.
 ///
 /// The machine delegates to the JSON command on finish, so the whole interaction is
 /// one undo step and there is a single implementation path.
@@ -60,6 +60,12 @@ pub struct OpeningM {
     sill: Option<f64>,
     hinge: Option<&'static str>,
     swing: Option<&'static str>,
+    /// The mark typed at the `Mark` prompt, kept exactly as it was typed: the command decodes it
+    /// into the opening's own type and refuses one it cannot read (decision 12 — refuse, never
+    /// invent a type).
+    mark: Option<String>,
+    /// Waiting for the mark's text, as `num_target` waits for a number.
+    asking_mark: bool,
     num_target: Option<NumTarget>,
 }
 
@@ -84,8 +90,22 @@ impl OpeningM {
             sill: None,
             hinge: None,
             swing: None,
+            mark: None,
+            asking_mark: false,
             num_target: None,
         }
+    }
+
+    /// The mark the machine sends with the command, or `None` when none was typed.
+    pub fn mark(&self) -> Option<&str> {
+        self.mark.as_deref()
+    }
+
+    /// Set the mark the machine sends with the command; `None`, or text with nothing in it, clears
+    /// it. A mark the command cannot read is refused by the command itself, never here, so the
+    /// machine keeps exactly what was typed.
+    pub fn set_mark(&mut self, mark: Option<String>) {
+        self.mark = mark.filter(|m| !m.trim().is_empty());
     }
 
     /// Toggle the hinge value between `"left"` and `"right"`.
@@ -159,6 +179,10 @@ impl OpeningM {
         if let Some(s) = self.swing {
             map.insert("swing".to_string(), json!(s));
         }
+        // Only when a mark was typed: the command decodes it into the opening's own type.
+        if let Some(mark) = &self.mark {
+            map.insert("mark".to_string(), json!(mark));
+        }
         s.execute(self.id, &Value::Object(map)).map(|_| Step::Done)
     }
 }
@@ -176,6 +200,9 @@ impl Interactive for OpeningM {
             return Prompt::new("Select wall:", Accept::POINT);
         }
         // Stage 2: specify offset or params.
+        if self.asking_mark {
+            return Prompt::new("Specify mark:", Accept::TEXT);
+        }
         if let Some(target) = self.num_target {
             let msg = match target {
                 NumTarget::Width => "Specify width:".to_string(),
@@ -184,8 +211,8 @@ impl Interactive for OpeningM {
             };
             return Prompt::new(msg, Accept::TEXT);
         }
-        Prompt::new("Specify offset or [Width/Height/Sill/Hinge/Swing]:", Accept::POINT)
-            .kw(&["Width", "Height", "Sill", "Hinge", "Swing"])
+        Prompt::new("Specify offset or [Width/Height/Sill/Mark/Hinge/Swing]:", Accept::POINT)
+            .kw(&["Width", "Height", "Sill", "Mark", "Hinge", "Swing"])
             .base_opt(self.host_point)
     }
 
@@ -258,7 +285,34 @@ impl Interactive for OpeningM {
                 self.host_point = Some(pt);
                 self.finish(s)
             }
+            // The Type section can send its Mark keyword before the wall is picked, so the tool
+            // can carry the mark into its first command call.
+            Input::Text(txt) if self.host.is_none() => {
+                if self.asking_mark {
+                    let mark = txt.trim().to_string();
+                    if !mark.is_empty() {
+                        self.mark = Some(mark);
+                    }
+                    self.asking_mark = false;
+                    return Ok(Step::Continue);
+                }
+                if txt.trim().eq_ignore_ascii_case("mark") {
+                    self.asking_mark = true;
+                }
+                Ok(Step::Continue)
+            }
             Input::Text(txt) if self.host.is_some() => {
+                if self.asking_mark {
+                    // The mark is kept as it was typed. The command parses it and refuses one it
+                    // cannot read: nothing is placed then, the tool keeps running and the session
+                    // echoes the refusal, so the sentence reaches the interface.
+                    let mark = txt.trim().to_string();
+                    if !mark.is_empty() {
+                        self.mark = Some(mark);
+                    }
+                    self.asking_mark = false;
+                    return Ok(Step::Continue);
+                }
                 if self.num_target.is_some() {
                     return self.parse_number(&txt);
                 }
@@ -277,6 +331,10 @@ impl Interactive for OpeningM {
                     }
                     "sill" => {
                         self.num_target = Some(NumTarget::Sill);
+                        Ok(Step::Continue)
+                    }
+                    "mark" => {
+                        self.asking_mark = true;
                         Ok(Step::Continue)
                     }
                     "hinge" => {
@@ -2469,9 +2527,4 @@ mod hardware_tests {
         assert_eq!(restored["finish"].as_str(), Some("bronze"));
         assert_eq!(restored["hinges"].as_u64(), Some(2));
     }
-}
-
-/// The style names a kind offers, in table order.
-pub(crate) fn valid_styles(kind: OpeningKind) -> Vec<&'static str> {
-    style_names(kind)
 }
