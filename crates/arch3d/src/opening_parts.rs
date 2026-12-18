@@ -227,7 +227,8 @@ mod tests {
     use super::*;
     use crate::Scene3d;
     use crate::probe::probe;
-    use cadcraft_doc::arch::{DoorOperation, DoorType, LeafKind, OpeningKind, WindowOperation, WindowType, type_for_style};
+    use cadcraft_doc::arch::opening_type::type_for_style;
+    use cadcraft_doc::arch::{DoorOperation, DoorType, LeafKind, OpeningKind, WindowOperation, WindowType};
     use cadcraft_doc::{ArchId, Wall};
 
     fn model() -> ArchModel {
@@ -616,7 +617,7 @@ mod tests {
     /// A projecting window carries its projection in its window type: depth, side angle and the
     /// panels a bow's arc is split into. The projection itself is the type table's entry for `name`
     /// ("bay", "box" or "bow"), so no doc-crate `Projection` variant is named here.
-    fn projecting_window(name: &str, depth: f64, side_angle: f64, sashes: usize) -> Opening {
+    fn projecting_window(name: &str, depth: f64, side_angle: f64, sashes: u8) -> Opening {
         let from_table = match type_for_style(OpeningKind::Window, name, 1.2) {
             Some(OpeningType::Window(w)) => w,
             _ => WindowType::default(),
