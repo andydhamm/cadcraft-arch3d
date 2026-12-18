@@ -177,8 +177,23 @@ fn guide_p30_29_minimum_steps_and_shots() -> Result<(), String> {
     if breaks.is_empty() { Ok(()) } else { Err(breaks.join("\n")) }
 }
 
-/// Every shot follows a see step that proves what the shot shows (phase 27 and 29 picture rules:
-/// the subject must be proved before the shot, not after).
+/// Whether a shot's subject is the interface rather than the model: the Library panel and the
+/// material editor under it are their shot's subject, and there is no model geometry to `see`
+/// (decision 144 lets a shot opt out in words its caption carries).
+fn panel_shot(step: &Value) -> bool {
+    let caption = step.get("caption").and_then(Value::as_str).unwrap_or_default().to_lowercase();
+    caption.contains("library") || caption.contains("editor")
+}
+
+/// The target of the nearest `see` within the last 5 steps before step `i`, if there is one.
+fn see_before(steps: &[Value], i: usize) -> Option<&str> {
+    (i.saturating_sub(5)..i).rev().find_map(|j| steps[j].get("see").and_then(Value::as_str))
+}
+
+/// Every shot of the model follows a step that proves what the shot shows (phase 27 and 29 picture
+/// rules: the subject is proved before the shot, not after). A shot whose subject is the Library
+/// panel or the material editor has no model geometry to see and says so in its caption instead,
+/// which `guide_p30_29_panel_shot_captions` pins.
 #[test]
 fn guide_p30_29_shots_follow_sees() -> Result<(), String> {
     let section = section()?;
@@ -186,20 +201,12 @@ fn guide_p30_29_shots_follow_sees() -> Result<(), String> {
 
     let mut breaks = Vec::new();
     for (i, step) in steps.iter().enumerate() {
-        if let Some(shot) = step.get("shot") {
-            // Look backwards for a see step within the last 5 steps.
-            let mut found_see = false;
-            for j in (i.saturating_sub(5)..i).rev() {
-                if let Some(see_target) = steps[j].get("see").and_then(Value::as_str) {
-                    // The see step should be for a target that makes sense for this shot.
-                    // (We just check there is a see nearby; the exact target match is checked elsewhere.)
-                    found_see = true;
-                    break;
-                }
-            }
-            if !found_see {
-                breaks.push(format!("shot at step {i} ({shot}) has no see step within 5 steps before it"));
-            }
+        let Some(shot) = step.get("shot").and_then(Value::as_str) else { continue };
+        if panel_shot(step) {
+            continue;
+        }
+        if see_before(steps, i).is_none() {
+            breaks.push(format!("shot at step {i} ({shot}) has no see step within 5 steps before it"));
         }
     }
     if breaks.is_empty() { Ok(()) } else { Err(breaks.join("\n")) }
@@ -352,6 +359,202 @@ fn guide_p30_29_ends_with_a_built_in_and_a_user_material() -> Result<(), String>
     }
     if floor_repainted {
         breaks.push("floor (surfaces/8) was repainted with a user material; it should keep the built-in tile".to_string());
+    }
+    if breaks.is_empty() { Ok(()) } else { Err(breaks.join("\n")) }
+}
+
+/// The spec states the section has no gap: no step carries a `gap` note, and neither a caption nor
+/// a reader line names one (decision 105 keeps the gap list short, but this section owes none).
+#[test]
+fn guide_p30_29_no_gap_step() -> Result<(), String> {
+    let section = section()?;
+    let steps = section.get("steps").and_then(Value::as_array).ok_or("section 29 has no steps")?;
+
+    let mut breaks = Vec::new();
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("gap").is_some() {
+            breaks.push(format!("step {i} is a gap step: {step}"));
+        }
+        for key in ["say", "caption"] {
+            if let Some(text) = step.get(key).and_then(Value::as_str) {
+                if text.to_lowercase().contains("gap") {
+                    breaks.push(format!("step {i}: {key} names a gap: {text:?}"));
+                }
+            }
+        }
+    }
+    if breaks.is_empty() { Ok(()) } else { Err(breaks.join("\n")) }
+}
+
+/// The hidden setup is exactly what the spec says and nothing else: `home.new`, the 8 m square
+/// house and `roomdetect`; every setup step comes before the first reader step. The wall's four
+/// points are the corners of an 8 m square, no two of them the same point, and the wall is
+/// closed, 0.2 m thick and exterior.
+#[test]
+fn guide_p30_29_setup_builds_only_the_square_house() -> Result<(), String> {
+    let section = section()?;
+    let steps = section.get("steps").and_then(Value::as_array).ok_or("section 29 has no steps")?;
+
+    let mut breaks = Vec::new();
+    let mut setup: Vec<usize> = Vec::new();
+    let mut runs: Vec<&str> = Vec::new();
+    let mut wall: Option<&Value> = None;
+    for (i, step) in steps.iter().enumerate() {
+        if step.get("setup") != Some(&Value::Bool(true)) {
+            continue;
+        }
+        setup.push(i);
+        if let Some(cmd) = step.get("run").and_then(Value::as_str) {
+            runs.push(cmd);
+            if cmd == "wall" {
+                wall = step.get("params");
+            }
+        }
+    }
+    if !setup.iter().enumerate().all(|(n, &i)| i == n) {
+        breaks.push(format!("the setup steps are not the first steps of the section: {setup:?}"));
+    }
+    if runs != ["home.new", "wall", "roomdetect"] {
+        breaks.push(format!("the setup runs {runs:?}, not home.new, wall and roomdetect"));
+    }
+    let Some(params) = wall else {
+        breaks.push("the setup does not run the wall command".to_string());
+        return Err(breaks.join("\n"));
+    };
+    if params.get("closed") != Some(&Value::Bool(true)) {
+        breaks.push("the wall is not closed".to_string());
+    }
+    if params.get("exterior") != Some(&Value::Bool(true)) {
+        breaks.push("the wall is not marked exterior".to_string());
+    }
+    if params.get("thickness").and_then(Value::as_f64) != Some(0.2) {
+        breaks.push(format!("the wall's thickness is {}, not 0.2", params.get("thickness")));
+    }
+
+    let points = params.get("points").and_then(Value::as_array).ok_or("the wall step has no points")?;
+    let mut corners: Vec<[f64; 2]> = Vec::new();
+    for p in points {
+        let corner = p.as_array().and_then(|a| {
+            let x = a.first()?.as_f64()?;
+            let y = a.get(1)?.as_f64()?;
+            Some([x, y])
+        });
+        match corner {
+            Some(v) => corners.push(v),
+            None => breaks.push(format!("wall point {p} is not a pair of numbers")),
+        }
+    }
+    if corners.len() == 4 {
+        for i in 0..4 {
+            let (a, b) = (corners[i], corners[(i + 1) % 4]);
+            if a == b {
+                breaks.push(format!("corners {a:?} and {b:?} are the same point"));
+            }
+            let side = (((a[0] - b[0]).abs()).powi(2) + ((a[1] - b[1]).abs()).powi(2)).sqrt();
+            if (side - 8.0).abs() > 1e-9 {
+                breaks.push(format!("the side {a:?} to {b:?} is {side}, not 8.0 m"));
+            }
+        }
+    } else {
+        breaks.push(format!("the house has {} corners, not 4", corners.len()));
+    }
+    if breaks.is_empty() { Ok(()) } else { Err(breaks.join("\n")) }
+}
+
+/// The picture rule for model shots, tightened: a shot whose subject is the model has a `see`
+/// within the last 5 steps, and what it sees names a surface (a room or a wall), not a keyword.
+#[test]
+fn guide_p30_29_model_shots_prove_their_subject() -> Result<(), String> {
+    let section = section()?;
+    let steps = section.get("steps").and_then(Value::as_array).ok_or("section 29 has no steps")?;
+
+    let mut model_shots = 0usize;
+    let mut breaks = Vec::new();
+    for (i, step) in steps.iter().enumerate() {
+        let Some(shot) = step.get("shot").and_then(Value::as_str) else { continue };
+        if panel_shot(step) {
+            continue;
+        }
+        model_shots += 1;
+        match see_before(steps, i) {
+            None => breaks.push(format!("shot {shot} at step {i} has no see step before it")),
+            Some(target) => {
+                if !(target.starts_with("room/") || target.starts_with("wall/")) {
+                    breaks.push(format!("shot {shot} at step {i} sees {target:?}, which is not a surface"));
+                }
+            }
+        }
+    }
+    if model_shots < 3 {
+        breaks.push(format!("only {model_shots} shots of the model, need at least 3"));
+    }
+    if breaks.is_empty() { Ok(()) } else { Err(breaks.join("\n")) }
+}
+
+/// A shot whose subject is the Library panel or the material editor says so in its caption, so a
+/// reader knows why no model geometry is proved for it.
+#[test]
+fn guide_p30_29_panel_shot_captions() -> Result<(), String> {
+    let section = section()?;
+    let steps = section.get("steps").and_then(Value::as_array).ok_or("section 29 has no steps")?;
+
+    let mut panel = 0usize;
+    let mut breaks = Vec::new();
+    for (i, step) in steps.iter().enumerate() {
+        let Some(shot) = step.get("shot").and_then(Value::as_str) else { continue };
+        if !panel_shot(step) {
+            continue;
+        }
+        panel += 1;
+        let caption = step.get("caption").and_then(Value::as_str).unwrap_or_default().to_lowercase();
+        if !caption.contains("library") && !caption.contains("editor") {
+            breaks.push(format!("the panel shot {shot} at step {i} does not say what it shows: {caption:?}"));
+        }
+    }
+    if panel == 0 {
+        breaks.push("the section never shows the Library or the material editor".to_string());
+    }
+    if breaks.is_empty() { Ok(()) } else { Err(breaks.join("\n")) }
+}
+
+/// Every expect of a user material follows the click that painted it: the wall the reader clicked
+/// in the 3D view is the surface the expect names, and the material expect follows that surface
+/// expect. A user material with no click behind it is a claim the section did not make.
+#[test]
+fn guide_p30_29_user_material_expects_follow_their_paint() -> Result<(), String> {
+    let section = section()?;
+    let steps = section.get("steps").and_then(Value::as_array).ok_or("section 29 has no steps")?;
+
+    let mut checked = 0usize;
+    let mut breaks = Vec::new();
+    for (i, step) in steps.iter().enumerate() {
+        let Some(expect) = step.get("expect") else { continue };
+        if expect.get("contains").and_then(Value::as_str) != Some("item:user:") {
+            continue;
+        }
+        // The 3D click that painted the surface, within the last 10 steps.
+        let painted = (i.saturating_sub(10)..i).rev().find_map(|j| {
+            let s = &steps[j];
+            (s.get("click") == Some(&Value::Bool(true))).then(|| s.get("see").and_then(Value::as_str)).flatten()
+        });
+        let Some(target) = painted else {
+            breaks.push(format!("the user-material expect at step {i} has no 3D click before it"));
+            continue;
+        };
+        // The surface expect naming that wall, within the four steps before the material expect.
+        let named = (i.saturating_sub(4)..i).rev().any(|j| {
+            steps[j].get("expect").is_some_and(|e| {
+                e.get("at").and_then(Value::as_str).is_some_and(|at| at.ends_with("/surface"))
+                    && e.get("equals").and_then(Value::as_str) == Some(target)
+            })
+        });
+        if !named {
+            breaks.push(format!("no surface expect naming {target} before the user-material expect at step {i}"));
+        }
+        checked += 1;
+    }
+    if checked < 2 {
+        breaks.push(format!("only {checked} user-material expects; the section paints two user materials"));
     }
     if breaks.is_empty() { Ok(()) } else { Err(breaks.join("\n")) }
 }
