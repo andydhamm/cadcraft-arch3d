@@ -2347,6 +2347,311 @@ mod tests {
         assert!(s.doc().expect("doc").arch.openings.is_empty(), "a refused bay must add no opening");
     }
 
+    /// The bay's own numbers are refused, never clamped, whatever their shape: a wrong type, a value
+    /// out of range or a huge one is a bad-params error naming the param, and nothing is placed.
+    #[test]
+    fn bay_numbers_are_refused_by_range_and_type_not_clamped() {
+        let mut s = session_with_wall();
+        let rev = s.doc().expect("doc").arch_revision;
+        let bad: Vec<Value> = vec![
+            json!({"projectionDepth": 0.0}),
+            json!({"projectionDepth": 0.29}),
+            json!({"projectionDepth": 1.21}),
+            json!({"projectionDepth": -1.2}),
+            json!({"projectionDepth": 1e6}),
+            json!({"projectionDepth": "deep"}),
+            json!({"projectionDepth": true}),
+            json!({"projectionDepth": [1.2]}),
+            json!({"projectionDepth": {"metres": 1.2}}),
+            json!({"sideAngle": 0.0}),
+            json!({"sideAngle": 29.9}),
+            json!({"sideAngle": 61.0}),
+            json!({"sideAngle": 1e6}),
+            json!({"sideAngle": "corner"}),
+        ];
+        for extra in bad {
+            let mut p = json!({"wall": "w0", "offset": 3.0, "width": 1.0, "projection": "bay"});
+            if let (Some(base), Some(add)) = (p.as_object_mut(), extra.as_object()) {
+                for (k, v) in add {
+                    base.insert(k.clone(), v.clone());
+                }
+            }
+            let key = if extra.get("projectionDepth").is_some() { "projectionDepth" } else { "sideAngle" };
+            let e = s.execute("window", &p).expect_err(&format!("{extra}"));
+            assert!(matches!(e, EngineError::BadParams { .. }), "{extra}: {e:?}");
+            assert!(e.to_string().contains(key), "{extra}: expected {key} in the refusal, got {e}");
+            assert!(s.doc().expect("doc").arch.openings.is_empty(), "{extra}: nothing may be placed");
+            assert_eq!(s.doc().expect("doc").arch_revision, rev, "{extra}: a refusal bumps nothing");
+        }
+    }
+
+    /// Only a word the projection table knows can turn the window into a bay: an unknown one is
+    /// refused with the list of names and adds no opening.
+    #[test]
+    fn an_unknown_projection_word_is_refused_with_the_names() {
+        let mut s = session_with_wall();
+        let e = s.execute("window", &json!({"wall": "w0", "offset": 3.0, "projection": "bay-window"})).expect_err("unknown projection");
+        let msg = e.to_string();
+        assert!(msg.contains("projection"), "names the param: {msg}");
+        assert!(msg.contains("not `bay-window`"), "quotes the word: {msg}");
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "an unknown projection adds no opening");
+    }
+
+    /// `null` for either number is the same as leaving it out: no check runs, the bay is placed and
+    /// its stored type keeps the Bay projection.
+    #[test]
+    fn null_bay_numbers_are_left_out_of_the_check() {
+        let mut s = session_with_wall();
+        let r = s
+            .execute("window", &json!({"wall": "w0", "offset": 3.0, "projection": "bay", "projectionDepth": null, "sideAngle": null}))
+            .expect("a bay with null numbers");
+        assert_eq!(r["openings"].as_array().map_or(0, Vec::len), 1);
+        let o = s.doc().expect("doc").arch.opening(ArchId(0)).expect("o0");
+        assert!(matches!(o.opening_type(), OpeningType::Window(w) if w.projection == Projection::Bay), "the type is stored");
+    }
+
+    /// The refusal is a bad-params error that leaves the drawing exactly as it was, and `fit` does not
+    /// rescue it: decision 12 — refuse, never clamp.
+    #[test]
+    fn a_bay_refusal_is_a_bad_params_error_and_leaves_the_drawing_alone() {
+        let mut s = session_with_wall();
+        let rev = s.doc().expect("doc").arch_revision;
+        let e = s
+            .execute(
+                "window",
+                &json!({"wall": "w0", "offset": 3.0, "width": 1.0, "fit": true, "projection": "bay", "projectionDepth": 1.2, "sideAngle": 30.0}),
+            )
+            .expect_err("the undersized bay must be refused");
+        assert!(matches!(e, EngineError::BadParams { .. }), "{e:?}");
+        assert!(e.to_string().contains("projectionDepth"), "names projectionDepth: {e}");
+        let d = s.doc().expect("doc");
+        assert!(d.arch.openings.is_empty(), "a refused bay must add no opening");
+        assert_eq!(d.arch_revision, rev, "a refusal bumps nothing");
+    }
+
+    /// The check reads the type and the width, never where on the wall the opening sits: the same
+    /// refusal comes at either end of the wall, and nothing is placed at either.
+    #[test]
+    fn the_bay_refusal_is_the_same_at_either_end_of_the_wall() {
+        let mut s = session_with_wall();
+        for offset in [0.6, 9.4] {
+            let e = s
+                .execute(
+                    "window",
+                    &json!({"wall": "w0", "offset": offset, "width": 1.0, "projection": "bay", "projectionDepth": 1.2, "sideAngle": 30.0}),
+                )
+                .expect_err("refused at either end");
+            assert!(e.to_string().contains("projectionDepth"), "offset {offset}: {e}");
+            assert!(s.doc().expect("doc").arch.openings.is_empty(), "offset {offset}: nothing may be placed");
+        }
+    }
+
+    /// Only a window whose resolved type is a Bay is checked: the same two numbers on a slider (the
+    /// default window) are stored on its type and place the opening.
+    #[test]
+    fn bay_numbers_on_a_slider_window_are_stored_not_checked() {
+        let mut s = session_with_wall();
+        let r = s
+            .execute("window", &json!({"wall": "w0", "offset": 3.0, "projectionDepth": 1.2, "sideAngle": 30.0}))
+            .expect("a slider takes the two numbers");
+        assert_eq!(r["openings"].as_array().map_or(0, Vec::len), 1);
+        let o = s.doc().expect("doc").arch.opening(ArchId(0)).expect("o0");
+        assert!(
+            matches!(o.opening_type(), OpeningType::Window(w) if w.projection != Projection::Bay && (w.projection_depth - 1.2).abs() < 1e-12 && (w.side_angle - 30.0).abs() < 1e-12),
+            "the type keeps what was asked, and no bay check ran"
+        );
+    }
+
+    /// The check follows the projection type, not the style's words: a casement given a Bay
+    /// projection is checked and refused, while the same style with the same numbers and no
+    /// projection places on the same wall.
+    #[test]
+    fn the_bay_check_follows_the_projection_type_not_the_style_name() {
+        let mut s = session_with_wall();
+        s.execute("window", &json!({"wall": "w0", "offset": 3.0, "style": "casement", "projectionDepth": 1.2, "sideAngle": 30.0}))
+            .expect("a casement window places with the two numbers");
+        let r = s.execute(
+            "window",
+            &json!({"wall": "w0", "offset": 6.0, "width": 1.0, "style": "casement", "projection": "bay", "projectionDepth": 1.2, "sideAngle": 30.0}),
+        );
+        assert!(r.is_err(), "a casement turned into a bay is checked like any other bay");
+        let d = s.doc().expect("doc");
+        assert_eq!(d.arch.openings.len(), 1, "only the placed casement is stored");
+        let o = d.arch.opening(ArchId(0)).expect("o0");
+        assert!((o.offset - 3.0).abs() < 1e-9, "the stored casement keeps its place");
+    }
+
+    /// The projection rule runs before the placement rules: on a short wall a 0.3 m bay cannot leave
+    /// its centre panel, so the refusal names `projectionDepth`, while the same opening as a plain
+    /// window places on the same wall.
+    #[test]
+    fn the_projection_rule_answers_before_the_placement_rules() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [2.0, 0.0]], "thickness": 0.2})).expect("a short wall");
+        let plain = s.execute("window", &json!({"wall": "w0", "offset": 1.0, "width": 0.3}));
+        assert!(plain.is_ok(), "the wall and the width are fine on their own: {:?}", plain.err());
+        let e = s
+            .execute("window", &json!({"wall": "w0", "offset": 1.0, "width": 0.3, "projection": "bay", "projectionDepth": 1.2, "sideAngle": 30.0}))
+            .expect_err("a 0.3 m bay cannot leave its centre panel");
+        assert!(e.to_string().contains("projectionDepth"), "the projection rule answers first: {e}");
+        let d = s.doc().expect("doc");
+        assert_eq!(d.arch.openings.len(), 1, "only the plain window is stored");
+        assert!((d.arch.openings[0].offset - 1.0).abs() < 1e-9);
+    }
+
+    /// The bay's own numbers are refused, never clamped, whatever their shape: a wrong type, a value
+    /// out of range or a huge one is a bad-params error naming the param, and nothing is placed.
+    #[test]
+    fn bay_numbers_are_refused_by_range_and_type_not_clamped() {
+        let mut s = session_with_wall();
+        let rev = s.doc().expect("doc").arch_revision;
+        let bad: Vec<Value> = vec![
+            json!({"projectionDepth": 0.0}),
+            json!({"projectionDepth": 0.29}),
+            json!({"projectionDepth": 1.21}),
+            json!({"projectionDepth": -1.2}),
+            json!({"projectionDepth": 1e6}),
+            json!({"projectionDepth": "deep"}),
+            json!({"projectionDepth": true}),
+            json!({"projectionDepth": [1.2]}),
+            json!({"projectionDepth": {"metres": 1.2}}),
+            json!({"sideAngle": 0.0}),
+            json!({"sideAngle": 29.9}),
+            json!({"sideAngle": 61.0}),
+            json!({"sideAngle": 1e6}),
+            json!({"sideAngle": "corner"}),
+            json!({"sideAngle": null_is_not_a_value()}),
+        ];
+        for extra in bad {
+            let mut p = json!({"wall": "w0", "offset": 3.0, "width": 1.0, "projection": "bay"});
+            if let (Some(base), Some(add)) = (p.as_object_mut(), extra.as_object()) {
+                for (k, v) in add {
+                    base.insert(k.clone(), v.clone());
+                }
+            }
+            let e = s.execute("window", &p).expect_err(&format!("{extra}"));
+            assert!(matches!(e, EngineError::BadParams { .. }), "{extra}: {e:?}");
+            let key = if extra.as_object().is_some_and(|m| m.contains_key("projectionDepth")) { "projectionDepth" } else { "sideAngle" };
+            assert!(e.to_string().contains(key), "{extra}: expected {key} in the refusal, got {e}");
+            assert!(s.doc().expect("doc").arch.openings.is_empty(), "{extra}: nothing may be placed");
+            assert_eq!(s.doc().expect("doc").arch_revision, rev, "{extra}: a refusal bumps nothing");
+        }
+    }
+
+    /// Only a word the projection table knows can turn the window into a bay: an unknown one is
+    /// refused with the list of names and adds no opening.
+    #[test]
+    fn an_unknown_projection_word_is_refused_with_the_names() {
+        let mut s = session_with_wall();
+        let e = s.execute("window", &json!({"wall": "w0", "offset": 3.0, "projection": "bay-window"})).expect_err("unknown projection");
+        let msg = e.to_string();
+        assert!(msg.contains("projection"), "names the param: {msg}");
+        assert!(msg.contains("not `bay-window`"), "quotes the word: {msg}");
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "an unknown projection adds no opening");
+    }
+
+    /// `null` for either number is the same as leaving it out: no check runs, the bay is placed and
+    /// its stored type keeps the Bay projection.
+    #[test]
+    fn null_bay_numbers_are_left_out_of_the_check() {
+        let mut s = session_with_wall();
+        let r = s
+            .execute("window", &json!({"wall": "w0", "offset": 3.0, "projection": "bay", "projectionDepth": null, "sideAngle": null}))
+            .expect("a bay with null numbers");
+        assert_eq!(r["openings"].as_array().map_or(0, Vec::len), 1);
+        let o = s.doc().expect("doc").arch.opening(ArchId(0)).expect("o0");
+        assert!(matches!(o.opening_type(), OpeningType::Window(w) if w.projection == Projection::Bay), "the type is stored");
+    }
+
+    /// The refusal is a bad-params error that leaves the drawing exactly as it was, and `fit` does not
+    /// rescue it: decision 12 — refuse, never clamp.
+    #[test]
+    fn a_bay_refusal_is_a_bad_params_error_and_leaves_the_drawing_alone() {
+        let mut s = session_with_wall();
+        let rev = s.doc().expect("doc").arch_revision;
+        let e = s
+            .execute(
+                "window",
+                &json!({"wall": "w0", "offset": 3.0, "width": 1.0, "fit": true, "projection": "bay", "projectionDepth": 1.2, "sideAngle": 30.0}),
+            )
+            .expect_err("the undersized bay must be refused");
+        assert!(matches!(e, EngineError::BadParams { .. }), "{e:?}");
+        assert!(e.to_string().contains("projectionDepth"), "names projectionDepth: {e}");
+        let d = s.doc().expect("doc");
+        assert!(d.arch.openings.is_empty(), "a refused bay must add no opening");
+        assert_eq!(d.arch_revision, rev, "a refusal bumps nothing");
+    }
+
+    /// The check reads the type, never where on the wall the opening sits: the same refusal comes at
+    /// either end of the wall, and nothing is placed at either.
+    #[test]
+    fn the_bay_refusal_is_the_same_at_either_end_of_the_wall() {
+        let mut s = session_with_wall();
+        for offset in [0.6, 9.4] {
+            let e = s
+                .execute(
+                    "window",
+                    &json!({"wall": "w0", "offset": offset, "width": 1.0, "projection": "bay", "projectionDepth": 1.2, "sideAngle": 30.0}),
+                )
+                .expect_err("refused at either end");
+            assert!(e.to_string().contains("projectionDepth"), "offset {offset}: {e}");
+            assert!(s.doc().expect("doc").arch.openings.is_empty(), "offset {offset}: nothing may be placed");
+        }
+    }
+
+    /// Only a window whose resolved type is a Bay is checked: the same two numbers on a slider (the
+    /// default window) are stored on its type and place the opening.
+    #[test]
+    fn bay_numbers_on_a_slider_window_are_stored_not_checked() {
+        let mut s = session_with_wall();
+        let r = s
+            .execute("window", &json!({"wall": "w0", "offset": 3.0, "projectionDepth": 1.2, "sideAngle": 30.0}))
+            .expect("a slider takes the two numbers");
+        assert_eq!(r["openings"].as_array().map_or(0, Vec::len), 1);
+        let o = s.doc().expect("doc").arch.opening(ArchId(0)).expect("o0");
+        assert!(
+            matches!(o.opening_type(), OpeningType::Window(w) if w.projection != Projection::Bay && (w.projection_depth - 1.2).abs() < 1e-12 && (w.side_angle - 30.0).abs() < 1e-12),
+            "the type keeps what was asked, and no bay check ran"
+        );
+    }
+
+    /// The check follows the projection type, not the style's words: a casement given a Bay
+    /// projection is checked and refused, while the same style with the same numbers and no
+    /// projection places on the same wall.
+    #[test]
+    fn the_bay_check_follows_the_projection_type_not_the_style_name() {
+        let mut s = session_with_wall();
+        s.execute("window", &json!({"wall": "w0", "offset": 3.0, "style": "casement", "projectionDepth": 1.2, "sideAngle": 30.0}))
+            .expect("a casement window places with the two numbers");
+        let r = s.execute(
+            "window",
+            &json!({"wall": "w0", "offset": 6.0, "width": 1.0, "style": "casement", "projection": "bay", "projectionDepth": 1.2, "sideAngle": 30.0}),
+        );
+        assert!(r.is_err(), "a casement turned into a bay is checked like any other bay");
+        let d = s.doc().expect("doc");
+        assert_eq!(d.arch.openings.len(), 1, "only the placed casement is stored");
+        let o = d.arch.opening(ArchId(0)).expect("o0");
+        assert!((o.offset - 3.0).abs() < 1e-9, "the stored casement keeps its place");
+    }
+
+    /// The projection rule runs before the placement rules: on a short wall a 0.3 m bay cannot leave
+    /// its centre panel, so the refusal names `projectionDepth`, while the same opening as a plain
+    /// window places on the same wall.
+    #[test]
+    fn the_projection_rule_answers_before_the_placement_rules() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [2.0, 0.0]], "thickness": 0.2})).expect("a short wall");
+        let plain = s.execute("window", &json!({"wall": "w0", "offset": 1.0, "width": 0.3}));
+        assert!(plain.is_ok(), "the wall and the width are fine on their own: {:?}", plain.err());
+        let e = s
+            .execute("window", &json!({"wall": "w0", "offset": 1.0, "width": 0.3, "projection": "bay", "projectionDepth": 1.2, "sideAngle": 30.0}))
+            .expect_err("a 0.3 m bay cannot leave its centre panel");
+        assert!(e.to_string().contains("projectionDepth"), "the projection rule answers first: {e}");
+        let d = s.doc().expect("doc");
+        assert_eq!(d.arch.openings.len(), 1, "only the plain window is stored");
+        assert!((d.arch.openings[0].offset - 1.0).abs() < 1e-9);
+    }
+
     #[test]
     fn door_fixed_style_with_hinge_and_swing() {
         let mut s = session_with_wall();
