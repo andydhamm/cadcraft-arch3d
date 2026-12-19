@@ -1026,3 +1026,21 @@ unit's centre; each edit is one statement and passes on the old single pane too)
 - phase-17/p17lib.inc and phase-17/09_grilles_doors.py: the grille windows are `style: "fixed"` (one pane), so the 2 x 2
   grille's bars are the only bars in the glass.
 
+### Outcome
+
+- Done 12-19: 15/15 phase-31 checks at the checkpoint on 8b083c485; 56 segments merged (the plan's 27 and 29 from six
+  fix cycles), with 2 upstream syncs.
+- Fix cycles 1 to 4 (operator): inspect's panes and leaves, the projection's side of the wall, casement and bow panel
+  counts, the saved bay's depth, panelled and half-glazed leaves, the Mark field and the schedule and Marks steps the
+  guide clicks. No check was revised.
+- Fix cycle 5: the last causes of 03 and 05 lay outside the segments' files, so the operator landed them (0bd62af21):
+  the real build calls `projecting_meshes`, swing lines stand in front of the projection, a bay's own depth and side
+  angle go through `validate_projection` (refused, naming projectionDepth), and door glass sits in the leaf mid-plane.
+- Fix cycle 6: one segment reads `Projection::Bay` (check 14 caught the operator's name comparison); the operator fixed
+  check 13 and section 35 (a87b0fd43): Enter places the door after the wall click, the Marks expect reads
+  `labels/2/text`, the check inspects `plan: true`, the section brings Properties forward, and `section_breaks` replays
+  every section (the phase-31 exclusion made check 13's replay part vacuous).
+- Beside the phase: phase-30 check 12 selects `--test ifc_step_grammar` (its name filter ran no test); guide section 13
+  gained `section_13_breaks`; `parse_arch` keeps a v2 payload's openings again (`version < 2`, broken since 55dc0bb8f).
+- Still open: dual-swing leaves follow the width like swing (not stated by the brief); box and bow projections are
+  clamped, not refused; guide section 13's 41 steps. This was the brief's last phase.
