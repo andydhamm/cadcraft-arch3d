@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-19 10:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-19 10:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 32 of 32: Phase 32**
 
@@ -42,7 +42,7 @@ Updated 2026-12-19 10:30 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | — |  · expected done Dec 19 14:03–Feb 03 06:58 UTC |
+| 32 | Phase 32 | pending | — |  · expected done Dec 19 14:17–Feb 03 07:13 UTC |
 
 ## Phase 32 segments
 
@@ -79,7 +79,7 @@ none yet
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2163 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2163 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | held | 189 |
 | mai-flash-b | mai-code-1.1-flash | held | 143 |
