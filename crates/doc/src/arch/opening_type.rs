@@ -1348,4 +1348,77 @@ mod tests {
         let m = window_mark(&t);
         assert!(parse_mark(&m).is_ok(), "{m}");
     }
+
+    #[test]
+    fn style_names_for_each_kind() {
+        assert_eq!(style_names(OpeningKind::Door).len(), 13);
+        assert_eq!(style_names(OpeningKind::GarageDoor).len(), 3);
+        assert_eq!(style_names(OpeningKind::CasedOpening).len(), 1);
+        assert_eq!(style_names(OpeningKind::Window).len(), 11);
+        assert_eq!(style_names(OpeningKind::Niche).len(), 0);
+        assert!(style_names(OpeningKind::Door).contains(&"hinged"));
+        assert!(style_names(OpeningKind::Door).contains(&"hinged double"));
+        assert!(style_names(OpeningKind::Window).contains(&"bay"));
+        assert!(style_names(OpeningKind::Window).contains(&"box"));
+        assert!(style_names(OpeningKind::Window).contains(&"bow"));
+    }
+
+    #[test]
+    fn default_style_for_each_kind() {
+        assert_eq!(default_style(OpeningKind::Door), "hinged");
+        assert_eq!(default_style(OpeningKind::GarageDoor), "garage");
+        assert_eq!(default_style(OpeningKind::CasedOpening), "cased");
+        assert_eq!(default_style(OpeningKind::Window), "fixed");
+        assert_eq!(default_style(OpeningKind::Niche), "niche");
+    }
+
+    #[test]
+    fn type_for_style_with_nan_width() {
+        let t = type_for_style(OpeningKind::Door, "hinged", f64::NAN);
+        assert!(t.is_some());
+        if let Some(OpeningType::Door(d)) = t {
+            assert_eq!(d.operation, DoorOperation::Swing);
+            assert_eq!(d.leaves, 1);
+        } else {
+            assert!(false, "expected door type");
+        }
+        let t2 = type_for_style(OpeningKind::Window, "fixed", f64::NAN);
+        assert!(t2.is_some());
+    }
+
+    #[test]
+    fn leaves_by_width_with_nan_width() {
+        for op in DoorOperation::ALL {
+            let n = leaves_by_width(op, f64::NAN);
+            assert!(n >= 0 && n <= 4, "{:?}: {}", op, n);
+        }
+    }
+
+    #[test]
+    fn opening_type_with_nan_width() {
+        let o = Opening::new(crate::arch::ArchId(0), 0.0, f64::NAN, 2.1, OpeningKind::Door);
+        let t = o.opening_type();
+        if let OpeningType::Door(d) = t {
+            assert!(d.leaves >= 1 && d.leaves <= 4);
+        } else {
+            assert!(false, "expected door type");
+        }
+    }
+
+    #[test]
+    fn canonical_style_for_none() {
+        assert_eq!(canonical_style(&OpeningType::None), "niche");
+    }
+
+    #[test]
+    fn set_type_and_retrieve() {
+        let mut o = Opening::new(crate::arch::ArchId(0), 0.0, 0.9, 2.1, OpeningKind::Door);
+        let t = DoorType { operation: DoorOperation::Pocket, leaves: 1, leaf: LeafKind::Slab, style_no: 5, leaves_set: true };
+        o.set_type(OpeningType::Door(t));
+        assert_eq!(o.door_type(), Some(t));
+        let wt = WindowType { operation: WindowOperation::Casement, ..WindowType::default() };
+        let mut w = Opening::new(crate::arch::ArchId(0), 0.0, 1.0, 1.2, OpeningKind::Window);
+        w.set_type(OpeningType::Window(wt));
+        assert_eq!(w.window_type(), Some(wt));
+    }
 }
