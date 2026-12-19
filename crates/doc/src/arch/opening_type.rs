@@ -1287,7 +1287,7 @@ mod tests {
         assert_eq!(back_d, door);
 
         let win = OpeningType::Window(WindowType {
-            operation: WindowOperation::Bay,
+            operation: WindowOperation::Fixed,
             projection: Projection::Bay,
             sashes: 3,
             style_no: 12,
@@ -1297,6 +1297,71 @@ mod tests {
         let json_w = serde_json::to_string(&win).unwrap();
         let back_w: OpeningType = serde_json::from_str(&json_w).unwrap();
         assert_eq!(back_w, win);
+    }
+
+    #[test]
+    fn window_type_check_box_vs_bay_sashes() {
+        // Box requires exactly 3 sashes
+        let box_2 = WindowType { projection: Projection::Box, sashes: 2, ..WindowType::default() };
+        assert!(box_2.check().is_err());
+        assert_eq!(box_2.check().err().unwrap().field, "sashes");
+
+        let box_4 = WindowType { projection: Projection::Box, sashes: 4, ..WindowType::default() };
+        assert!(box_4.check().is_err());
+        assert_eq!(box_4.check().err().unwrap().field, "sashes");
+
+        let box_3 = WindowType { projection: Projection::Box, sashes: 3, ..WindowType::default() };
+        assert!(box_3.check().is_ok());
+
+        // Bow requires 4..=9 sashes
+        let bow_3 = WindowType { projection: Projection::Bow, sashes: 3, ..WindowType::default() };
+        assert!(bow_3.check().is_err());
+        assert_eq!(bow_3.check().err().unwrap().field, "sashes");
+
+        let bow_10 = WindowType { projection: Projection::Bow, sashes: 10, ..WindowType::default() };
+        assert!(bow_10.check().is_err());
+        assert_eq!(bow_10.check().err().unwrap().field, "sashes");
+
+        let bow_4 = WindowType { projection: Projection::Bow, sashes: 4, ..WindowType::default() };
+        assert!(bow_4.check().is_ok());
+
+        let bow_9 = WindowType { projection: Projection::Bow, sashes: 9, ..WindowType::default() };
+        assert!(bow_9.check().is_ok());
+    }
+
+    #[test]
+    fn leaves_by_width_edge_cases() {
+        // NaN width should not panic and should return a valid leaf count (likely 1 or 2 depending on impl, but definitely not panic)
+        let nan_width = f64::NAN;
+        let leaves_nan = leaves_by_width(DoorOperation::Swing, nan_width);
+        assert!(leaves_nan >= 1 && leaves_nan <= 4);
+
+        // Infinity width
+        let inf_width = f64::INFINITY;
+        let leaves_inf = leaves_by_width(DoorOperation::Swing, inf_width);
+        assert_eq!(leaves_inf, 2); // >= 1.2 is true for infinity
+
+        // Negative width
+        let neg_width = -1.0;
+        let leaves_neg = leaves_by_width(DoorOperation::Swing, neg_width);
+        assert_eq!(leaves_neg, 1); // < 1.2
+
+        // Bifold boundary: > 0.9
+        assert_eq!(leaves_by_width(DoorOperation::Bifold, 0.9), 1);
+        assert_eq!(leaves_by_width(DoorOperation::Bifold, 0.91), 2);
+
+        // Swing boundary: >= 1.2
+        assert_eq!(leaves_by_width(DoorOperation::Swing, 1.19), 1);
+        assert_eq!(leaves_by_width(DoorOperation::Swing, 1.2), 2);
+    }
+
+    #[test]
+    fn opening_type_none_round_trip() {
+        let t = OpeningType::None;
+        let json = serde_json::to_string(&t).unwrap();
+        assert_eq!(json, "null");
+        let back: OpeningType = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, OpeningType::None);
     }
 
     #[test]
