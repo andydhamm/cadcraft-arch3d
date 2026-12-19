@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-19 06:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-19 07:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 55 of 56 segments merged · 13 of 15 acceptance checks**
 
@@ -41,15 +41,15 @@ Updated 2026-12-19 06:45 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 13 / 15 | 48.8 h so far · expected done Dec 19 08:36–Dec 19 09:52 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 13 / 15 | 49.0 h so far · expected done Dec 19 08:50–Dec 19 10:07 UTC |
 
 ## Phase 31 segments
 
-55 merged, 3 replaced, 3 abandoned, 1 gate
+55 merged, 3 replaced, 3 abandoned, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p31-fix-bay-check-by-type` | The bay depth refusal reads the window's projection type, not its name | gate | qwen4-ws5 |
+| `p31-fix-bay-check-by-type` | The bay depth refusal reads the window's projection type, not its name | merging | qwen4-ws5 |
 
 ## Recent merges
 
@@ -81,13 +81,13 @@ Updated 2026-12-19 06:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | held | 2151 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2151 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | held | 189 |
 | mai-flash-b | mai-code-1.1-flash | held | 143 |
 | mai-flash-esc | mai-code-1.1-flash | held | 221 |
-| qwen4-ws1 | qwen4 | gate | 480 |
-| qwen4-ws2 | qwen4 | gate | 128 |
-| qwen4-ws5 | qwen4 | gate | 239 |
+| qwen4-ws1 | qwen4 | merging | 481 |
+| qwen4-ws2 | qwen4 | merging | 129 |
+| qwen4-ws5 | qwen4 | idle | 240 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1736 |
 | tturbo-mac2 | tturbo-ultraheretic | held | 1121 |
