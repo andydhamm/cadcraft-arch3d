@@ -80,6 +80,12 @@ struct Layout {
 }
 
 impl LeafFrame {
+    /// A leaf box standing at `origin` — the bottom of its hinge-side edge, on the leaf's mid-plane
+    /// — with `along` across it, `normal` through it, and the given size in metres.
+    pub fn new(origin: Vec3, along: Vec3, normal: Vec3, width: f64, height: f64, thickness: f64) -> Self {
+        LeafFrame { origin, along, normal, width, height, thickness }
+    }
+
     /// The up direction, or `None` when the frame is degenerate or not finite.
     fn up(&self) -> Option<Vec3> {
         let ok = self.origin.is_finite()

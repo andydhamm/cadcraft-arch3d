@@ -801,14 +801,7 @@ fn leaf_frames(center: Vec2, dir: Vec2, normal: Vec2, parts: &[LeafPart]) -> Vec
         .iter()
         .map(|p| {
             let corner = center + dir * p.u0 + normal * p.off;
-            crate::leaf::LeafFrame {
-                origin: Vec3::new(corner.x, corner.y, p.z0),
-                along,
-                normal: across,
-                width: (p.u1 - p.u0).max(0.0),
-                height: (p.z1 - p.z0).max(0.0),
-                thickness: p.depth,
-            }
+            crate::leaf::LeafFrame::new(Vec3::new(corner.x, corner.y, p.z0), along, across, (p.u1 - p.u0).max(0.0), (p.z1 - p.z0).max(0.0), p.depth)
         })
         .collect()
 }
@@ -2164,8 +2157,9 @@ mod tests {
         Some([a.x.min(b.x), a.x.max(b.x), a.y.min(b.y), a.y.max(b.y), part.z0, part.z1])
     }
 
-    /// The heights at which a ray straight up (along +y) through (`x`, `z`) crosses a triangle of
-    /// `mesh`.
+    /// The heights at which a ray straight up (along +y) from `from` through (`x`, `z`) crosses a
+    /// triangle of `mesh`. The origin stands below the whole scene, so the parity of the crossings
+    /// below a point is read from outside every solid.
     fn ray_heights(mesh: &Mesh, x: f64, z: f64) -> Vec<f64> {
         let at = |k: usize| {
             let v = mesh.positions[k];
@@ -2174,6 +2168,7 @@ mod tests {
         let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
         let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
         let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let from = -1.0e3;
         let d = [0.0f64, 1.0, 0.0];
         let mut out = Vec::new();
         for tri in mesh.indices.chunks(3) {
@@ -2184,7 +2179,7 @@ mod tests {
             if det.abs() < 1e-12 {
                 continue;
             }
-            let tv = sub([x, 0.0, z], a);
+            let tv = sub([x, from, z], a);
             let u = dot(tv, pv) / det;
             if !(0.0..=1.0).contains(&u) {
                 continue;
@@ -2194,7 +2189,9 @@ mod tests {
             if v < 0.0 || u + v > 1.0 {
                 continue;
             }
-            out.push(a[1] + dot(e2, qv) / det);
+            // `t` is measured along the ray from its own origin, so the crossing height is the
+            // origin's plus `t`, never a triangle vertex's y.
+            out.push(from + dot(e2, qv) / det);
         }
         out.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         out
