@@ -1116,7 +1116,7 @@ mod first_drawing_tests {
         let mut app = app_with_a_missing_template();
         app.open_path(std::path::Path::new("no-such-folder/launch.dwg"));
         assert!(app.opening.busy(), "the launch file is being read");
-        first_drawing(&mut app, None);
+        first_drawing(&mut app);
         assert_eq!(app.session.docs.len(), 1, "a blank drawing stands in until the file arrives");
         assert!(app.status.is_none(), "the template was not tried: {:?}", app.status);
     }
@@ -1124,7 +1124,7 @@ mod first_drawing_tests {
     #[test]
     fn a_start_with_no_file_still_begins_from_the_template_and_says_when_it_cannot() {
         let mut app = app_with_a_missing_template();
-        first_drawing(&mut app, None);
+        first_drawing(&mut app);
         assert_eq!(app.session.docs.len(), 1, "a blank drawing when the template cannot be read");
         assert!(app.status.is_some(), "the unreadable template is reported");
     }
