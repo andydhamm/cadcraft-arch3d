@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-19 14:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-19 15:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 32 of 32: Phase 32 — 0 of 1 segments merged**
 
-19,695 workspace tests passing at the last merge · 2182 segments merged in all · 0 of 15 seats working
+19,698 workspace tests passing at the last merge · 2183 segments merged in all · 0 of 16 seats working
 
 ## Phases
 
@@ -42,7 +42,7 @@ Updated 2026-12-19 14:45 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | — | 3.2 h so far · expected done Dec 19 14:51–Jan 10 23:00 UTC |
+| 32 | Phase 32 | pending | — | 3.4 h so far · expected done Dec 19 15:05–Jan 10 23:14 UTC |
 
 ## Phase 32 segments
 
@@ -56,6 +56,7 @@ Updated 2026-12-19 14:45 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 19 14:58 | `harden-p24-guide-09-ceilings` | merged | 19,698 pass | tturbo-mac |
 | Dec 19 13:51 | `harden-p31-opening-types` | merged | 19,695 pass | darwin-ws3 |
 | Dec 19 12:32 | `harden-p31-ui-types` | merged | 19,669 pass | qwen4-ws5 |
 | Dec 19 11:33 | `upstream-sync-4ebce2d9f-v2` | merged | 19,659 pass | qwen4-ws2 |
@@ -67,7 +68,6 @@ Updated 2026-12-19 14:45 UTC. This page and the card in the README are regenerat
 | Dec 19 03:48 | `p31-fix-half-glazed-glass` | merged | 19,552 pass | qwen4-ws2 |
 | Dec 19 02:59 | `harden-p31-fix-panelled-leaf-built` | merged | 19,550 pass | qwen4-ws5 |
 | Dec 19 02:25 | `harden-p31-fix-guide-35-schedule-type` | merged | 19,544 pass | qwen4-ws5 |
-| Dec 19 02:02 | `p31-fix-bay-panes-match-glass` | merged | 19,533 pass | qwen4-ws5 |
 
 ## Seats active in the last hour
 
@@ -82,9 +82,10 @@ Updated 2026-12-19 14:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2167 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2167 |
+| qwen4-mac2 | qwen4 | canary | 0 |
 | qwen4-ws1 | qwen4 | gate | 483 |
 | qwen4-ws2 | qwen4 | gate | 132 |
 | qwen4-ws5 | qwen4 | idle | 247 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1749 |
-| tturbo-mac2 | tturbo-ultraheretic | held | 1121 |
+| tturbo-mac2 | tturbo-ultraheretic | removed | 1121 |
