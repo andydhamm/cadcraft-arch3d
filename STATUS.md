@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-19 01:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-19 02:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 31 of 31: Doors, windows and cabinets know what they are — 53 of 54 segments merged · 12 of 15 acceptance checks**
 
@@ -41,7 +41,7 @@ Updated 2026-12-19 01:45 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 12 / 15 | 43.8 h so far · expected done Dec 19 02:42–Dec 19 08:26 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 12 / 15 | 44.0 h so far · expected done Dec 19 02:58–Dec 19 08:41 UTC |
 
 ## Phase 31 segments
 
@@ -86,8 +86,8 @@ Updated 2026-12-19 01:45 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | held | 189 |
 | mai-flash-b | mai-code-1.1-flash | held | 143 |
 | mai-flash-esc | mai-code-1.1-flash | held | 221 |
-| qwen4-ws1 | qwen4 | gate | 457 |
-| qwen4-ws2 | qwen4 | gate | 94 |
-| qwen4-ws5 | qwen4 | agent | 219 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1725 |
+| qwen4-ws1 | qwen4 | merging | 458 |
+| qwen4-ws2 | qwen4 | idle | 95 |
+| qwen4-ws5 | qwen4 | gate | 220 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1725 |
 | tturbo-mac2 | tturbo-ultraheretic | held | 1121 |
