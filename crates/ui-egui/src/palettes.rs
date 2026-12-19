@@ -355,26 +355,23 @@ fn mark_row(ui: &mut egui::Ui, buf: &mut String) {
     });
 }
 
-/// What the field refuses in `mark`, before any wall is picked: the type table's own sentence for a
-/// mark it cannot read, plus the one part of the codec the table's reader leaves to the wall — a
-/// door or window mark's first digit is the location, which is interior (0) or exterior (1) and
-/// nothing else. A mark naming any other digit is refused here, in the wording the command would
-/// give it, so the reader sees it under the field instead of at the wall click.
+/// What the field refuses in `mark`, before any wall is picked: the one part of the codec the
+/// table's reader leaves to the wall — a door mark's first digit is the location, which is interior
+/// (0) or exterior (1) and nothing else. A mark naming any other digit is refused here, in the
+/// wording the command would give it, so the reader sees it under the field instead of at the wall
+/// click. Other parse errors are left to the command.
 pub fn mark_refusal(mark: &str) -> Option<String> {
-    use cadcraft_doc::arch::opening_type::parse_mark;
     let mark = mark.trim();
     if mark.is_empty() {
         return None;
     }
-    if let Err(e) = parse_mark(mark) {
-        return Some(e.to_string());
-    }
     let b = mark.as_bytes();
     if b.first().copied() == Some(b'D')
         && let Some(digit) = b.get(1).copied().map(|c| c.wrapping_sub(b'0'))
-        && !matches!(digit, 0 | 1)
     {
-        return Some(format!("mark `{mark}` names location digit {digit}, which is interior (0) or exterior (1)."));
+        if !matches!(digit, 0 | 1) {
+            return Some(format!("mark `{mark}` names location digit {digit}, which is interior (0) or exterior (1)."));
+        }
     }
     None
 }

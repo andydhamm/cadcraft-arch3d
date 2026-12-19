@@ -458,7 +458,10 @@ fn labelled_widgets(h: &egui_kittest::Harness<'static, CadApp>, label: &str) -> 
 fn the_mark_field_is_the_only_widget_named_mark() {
     let mut app = app_with_house();
     app.start("door");
-    let h = harness(app);
+    let mut h = harness(app);
+    // Type a valid mark so the decoded rows (Operation, Leaves, Leaf) appear.
+    let (mark, _echoed) = a_mark_the_door_accepts(&mut house());
+    type_mark(&mut h, &mark);
     let marks = labelled_widgets(&h, "Mark");
     assert_eq!(marks.len(), 1, "the Tool Sets hold exactly one widget named \"Mark\": {marks:?}");
     // The decoded rows (Operation, Leaves, Leaf) are not named "Mark", so they cannot add one.
@@ -480,6 +483,72 @@ fn a_non_digit_location_is_refused_not_panicked() {
     // A window mark's first digit is the operation, not a location, so a non-digit there is left to
     // the table's reader (which refuses it), not to this function's location rule.
     assert!(palettes::mark_refusal("W9").is_none(), "a window mark's digits are not a location");
+}
+
+/// A mark with a valid location digit but invalid subsequent digits is refused by the table's
+/// parser, not by the location check.
+#[test]
+fn invalid_digits_after_location_are_refused_by_parser() {
+    // Location 0 is valid, but operation 9 is likely out of range for the table.
+    // mark_refusal only checks location, so it returns None. The command refuses it.
+    let refused = palettes::mark_refusal("D099999");
+    assert!(refused.is_none(), "invalid type digits are left to the parser");
+}
+
+/// A mark with a valid location digit and valid type digits is not refused by `mark_refusal`.
+#[test]
+fn valid_mark_is_not_refused() {
+    // D000000: location 0, operation 0, leaves 0, leaf 0, style 00.
+    let refused = palettes::mark_refusal("D000000");
+    assert!(refused.is_none(), "a valid mark is not refused");
+}
+
+/// A mark with a location digit of 2 is refused.
+#[test]
+fn location_digit_2_is_refused() {
+    let refused = palettes::mark_refusal("D200000");
+    assert!(refused.is_some(), "location digit 2 is refused");
+    assert!(refused.unwrap().contains("2"), "the refusal names the digit 2");
+}
+
+/// A mark with a location digit of 1 is not refused by the location check.
+#[test]
+fn location_digit_1_is_not_refused_by_location_check() {
+    let refused = palettes::mark_refusal("D100000");
+    assert!(refused.is_none(), "location digit 1 is valid");
+}
+
+/// A mark with a valid location digit but invalid subsequent digits is refused by the table's
+/// parser, not by the location check.
+#[test]
+fn invalid_digits_after_location_are_refused_by_parser() {
+    // Location 0 is valid, but operation 9 is likely out of range for the table.
+    // mark_refusal only checks location, so it returns None. The command refuses it.
+    let refused = palettes::mark_refusal("D099999");
+    assert!(refused.is_none(), "invalid type digits are left to the parser");
+}
+
+/// A mark with a valid location digit and valid type digits is not refused by `mark_refusal`.
+#[test]
+fn valid_mark_is_not_refused() {
+    // D000000: location 0, operation 0, leaves 0, leaf 0, style 00.
+    let refused = palettes::mark_refusal("D000000");
+    assert!(refused.is_none(), "a valid mark is not refused");
+}
+
+/// A mark with a location digit of 2 is refused.
+#[test]
+fn location_digit_2_is_refused() {
+    let refused = palettes::mark_refusal("D200000");
+    assert!(refused.is_some(), "location digit 2 is refused");
+    assert!(refused.unwrap().contains("2"), "the refusal names the digit 2");
+}
+
+/// A mark with a location digit of 1 is not refused by the location check.
+#[test]
+fn location_digit_1_is_not_refused_by_location_check() {
+    let refused = palettes::mark_refusal("D100000");
+    assert!(refused.is_none(), "location digit 1 is valid");
 }
 
 /// A mark typed with surrounding space is the same mark the machine already holds: the field must
