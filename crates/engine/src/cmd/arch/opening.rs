@@ -820,7 +820,7 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         // The clamp in arch3d's projection_spec stays for drawings saved before types existed.
         if p.get("projectionDepth").is_some_and(|v| !v.is_null()) || p.get("sideAngle").is_some_and(|v| !v.is_null()) {
             if let OpeningType::Window(wt) = &ty {
-                if wt.projection.name() == "bay" {
+                if wt.projection == Projection::Bay {
                     let spec =
                         cadcraft_arch::projection::ProjectionSpec { depth: wt.projection_depth, side_angle: wt.side_angle, ..Default::default() };
                     cadcraft_arch::projection::validate_projection(&spec, Vec2::new(0.0, 0.0), Vec2::new(width, 0.0))
@@ -2332,6 +2332,19 @@ mod tests {
         // Just outside the boundaries are refused.
         assert!(s.execute("window", &json!({"wall": "w0", "offset": 6.0, "roofOffset": -0.001})).is_err());
         assert!(s.execute("window", &json!({"wall": "w0", "offset": 6.0, "roofOffset": 1.001})).is_err());
+    }
+
+    /// A bay's depth and side angle are checked against the window's projection type, never against
+    /// the style's words: a 1.2 m deep bay with a 30° side angle cannot leave its centre panel on a
+    /// 1.0 m opening, so the command refuses naming `projectionDepth` and places nothing.
+    #[test]
+    fn bay_depth_refusal_reads_the_projection_type() {
+        let mut s = session_with_wall();
+        let r =
+            s.execute("window", &json!({"wall": "w0", "offset": 3.0, "width": 1.0, "projection": "bay", "projectionDepth": 1.2, "sideAngle": 30.0}));
+        let err = r.expect_err("a 1.2 m deep bay on a 1.0 m opening must be refused");
+        assert!(err.to_string().contains("projectionDepth"), "expected projectionDepth in the refusal, got: {err}");
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "a refused bay must add no opening");
     }
 
     #[test]
