@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-19 13:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-19 14:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 32 of 32: Phase 32 — 0 of 1 segments merged**
 
-19,669 workspace tests passing at the last merge · 2181 segments merged in all · 0 of 19 seats working · PAUSED
+19,695 workspace tests passing at the last merge · 2182 segments merged in all · 0 of 19 seats working
 
 ## Phases
 
@@ -42,7 +42,7 @@ Updated 2026-12-19 13:45 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | — | 2.2 h so far · expected done Dec 19 13:51–Jan 10 22:00 UTC |
+| 32 | Phase 32 | pending | — | 2.4 h so far · expected done Dec 19 14:06–Jan 10 22:14 UTC |
 
 ## Phase 32 segments
 
@@ -56,6 +56,7 @@ Updated 2026-12-19 13:45 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 19 13:51 | `harden-p31-opening-types` | merged | 19,695 pass | darwin-ws3 |
 | Dec 19 12:32 | `harden-p31-ui-types` | merged | 19,669 pass | qwen4-ws5 |
 | Dec 19 11:33 | `upstream-sync-4ebce2d9f-v2` | merged | 19,659 pass | qwen4-ws2 |
 | Dec 19 10:56 | `harden-p31-fix-bay-check-by-type` | merged | 19,609 pass | qwen4-ws5 |
@@ -67,7 +68,6 @@ Updated 2026-12-19 13:45 UTC. This page and the card in the README are regenerat
 | Dec 19 02:59 | `harden-p31-fix-panelled-leaf-built` | merged | 19,550 pass | qwen4-ws5 |
 | Dec 19 02:25 | `harden-p31-fix-guide-35-schedule-type` | merged | 19,544 pass | qwen4-ws5 |
 | Dec 19 02:02 | `p31-fix-bay-panes-match-glass` | merged | 19,533 pass | qwen4-ws5 |
-| Dec 19 01:31 | `p31-fix-panelled-leaf-built` | merged | 19,532 pass | qwen4-ws5 |
 
 ## Seats active in the last hour
 
