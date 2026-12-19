@@ -371,7 +371,7 @@ pub fn mark_refusal(mark: &str) -> Option<String> {
     }
     let b = mark.as_bytes();
     if b.first().copied() == Some(b'D')
-        && let Some(digit) = b.get(1).copied().and_then(|c| c.checked_sub(b'0'))
+        && let Some(digit) = b.get(1).copied().map(|c| c.wrapping_sub(b'0'))
         && !matches!(digit, 0 | 1)
     {
         return Some(format!("mark `{mark}` names location digit {digit}, which is interior (0) or exterior (1)."));
@@ -390,10 +390,13 @@ fn mark_field(ui: &mut egui::Ui, app: &mut CadApp) -> (String, Option<String>) {
     // Read the refusal before `buf` is moved out of this function.
     let refusal = mark_refusal(&buf);
     ui.data_mut(|d| d.insert_temp(id, buf.clone()));
-    if buf != last_sent {
+    // The machine reads the mark trimmed, so a buffer that differs from the last sent one only by
+    // surrounding space is the same mark: sending it again would hand the machine a value it has
+    // already taken. Send the keyword and its value once, in the order the command line does.
+    if buf.trim() != last_sent.trim() {
         ui.data_mut(|d| d.insert_temp(sent_id, buf.clone()));
         let _ = app.session.input(cadcraft_engine::prompt::Input::Text("Mark".to_string()));
-        let _ = app.session.input(cadcraft_engine::prompt::Input::Text(buf.clone()));
+        let _ = app.session.input(cadcraft_engine::prompt::Input::Text(buf.trim().to_string()));
     }
     (buf, refusal)
 }
