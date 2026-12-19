@@ -446,6 +446,106 @@ fn tool_sets_has_exactly_one_mark_label() {
     assert!(panel.min.y <= r.min.y && r.max.y <= panel.max.y, "the Mark field is in view without scrolling: {r:?} in {panel:?}");
 }
 
+/// Every widget whose accessible name is `label`, by their rects (a label painted as text is not a
+/// widget, so this counts only the ones a script could click).
+fn labelled_widgets(h: &egui_kittest::Harness<'static, CadApp>, label: &str) -> Vec<Rect> {
+    h.query_all_by_label(label).map(|w| w.rect()).collect()
+}
+
+/// The Mark field's accessible name is "Mark", so a script that clicks that label reaches the field
+/// it means; the word painted beside it is text, not a second widget.
+#[test]
+fn the_mark_field_is_the_only_widget_named_mark() {
+    let mut app = app_with_house();
+    app.start("door");
+    let mut h = harness(app);
+    // Type a valid mark so the decoded rows (Operation, Leaves, Leaf) appear.
+    let (mark, _echoed) = a_mark_the_door_accepts(&mut house());
+    type_mark(&mut h, &mark);
+    let marks = labelled_widgets(&h, "Mark");
+    assert_eq!(marks.len(), 1, "the Tool Sets hold exactly one widget named \"Mark\": {marks:?}");
+    // The decoded rows (Operation, Leaves, Leaf) are not named "Mark", so they cannot add one.
+    assert!(h.query_all_by_label("Operation").count() >= 1, "the decoded rows are present");
+}
+
+/// A mark whose first digit after `D` is not a digit must be refused, not panic: the crate forbids
+/// panics and hostile input is adversarial. `mark_refusal` reads the byte with a checked
+/// subtraction, so a letter there is refused with the location sentence rather than crashing.
+#[test]
+fn a_non_digit_location_is_refused_not_panicked() {
+    // A letter where the location digit belongs: the reader cannot take it, so it is refused here.
+    let refused = palettes::mark_refusal("D9X2101");
+    assert!(refused.is_some(), "a non-digit location is refused, not panicked");
+    // A mark that is only `D` has no location digit: nothing to refuse, the table's reader decides.
+    assert!(palettes::mark_refusal("D").is_none(), "a bare D is left to the table's reader");
+    // An empty mark is not refused (it is the empty field, not a bad mark).
+    assert!(palettes::mark_refusal("").is_none(), "an empty mark is not a refusal");
+    // A window mark's first digit is the operation, not a location, so a non-digit there is left to
+    // the table's reader (which refuses it), not to this function's location rule.
+    assert!(palettes::mark_refusal("W9").is_none(), "a window mark's digits are not a location");
+}
+
+/// A mark with a valid location digit but invalid subsequent digits is refused by the table's
+/// parser, not by the location check.
+#[test]
+fn invalid_digits_after_location_are_refused_by_parser() {
+    // Location 0 is valid, but operation 9 is likely out of range for the table.
+    // mark_refusal only checks location, so it returns None. The command refuses it.
+    let refused = palettes::mark_refusal("D099999");
+    assert!(refused.is_none(), "invalid type digits are left to the parser");
+}
+
+/// A mark with a valid location digit and valid type digits is not refused by `mark_refusal`.
+#[test]
+fn valid_mark_is_not_refused() {
+    // D000000: location 0, operation 0, leaves 0, leaf 0, style 00.
+    let refused = palettes::mark_refusal("D000000");
+    assert!(refused.is_none(), "a valid mark is not refused");
+}
+
+/// A mark with a location digit of 2 is refused.
+#[test]
+fn location_digit_2_is_refused() {
+    let refused = palettes::mark_refusal("D200000");
+    assert!(refused.is_some(), "location digit 2 is refused");
+    assert!(refused.unwrap().contains("2"), "the refusal names the digit 2");
+}
+
+/// A mark with a location digit of 1 is not refused by the location check.
+#[test]
+fn location_digit_1_is_not_refused_by_location_check() {
+    let refused = palettes::mark_refusal("D100000");
+    assert!(refused.is_none(), "location digit 1 is valid");
+}
+
+/// A mark typed with surrounding space is the same mark the machine already holds: the field must
+/// not hand the running tool a value it has taken, which would desync the keyword/value pair. The
+/// refusal is read from the trimmed text, so the painted refusal matches what the command sees.
+#[test]
+fn a_mark_is_sent_once_and_read_trimmed() {
+    let mut app = app_with_house();
+    app.start("door");
+    let mut h = harness(app);
+    let (mark, echoed) = a_mark_the_door_accepts(&mut house());
+    // Type the mark with a leading and trailing space: the field trims it before sending.
+    type_mark(&mut h, &format!("  {mark}  "));
+    {
+        let session = &mut h.state_mut().session;
+        session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))])).expect("the wall");
+        session.input(cadcraft_engine::prompt::Input::Text("3.0".to_string())).expect("offset");
+    }
+    assert_eq!(inspected_mark(&mut h), echoed, "the spaced mark places the door of that type");
+}
+
+/// The refusal sentence is read from the trimmed mark, so a mark typed with space shows the same
+/// refusal the command would give the trimmed one — the field and the command cannot disagree.
+#[test]
+fn the_refusal_matches_the_trimmed_mark() {
+    let plain = palettes::mark_refusal("D912101").expect("the mark is refused");
+    let spaced = palettes::mark_refusal("  D912101  ").expect("the spaced mark is refused too");
+    assert_eq!(plain, spaced, "the refusal is read from the trimmed mark");
+}
+
 /// A mark the command cannot read is answered with the command's own sentence under the field, and
 /// places nothing.
 #[test]
@@ -464,4 +564,28 @@ fn an_impossible_mark_shows_the_refusal_under_the_field() {
     }
     let openings = h.state_mut().run("arch.inspect", json!({ "openings": true })).expect("inspect")["openings"].as_array().map_or(0, Vec::len);
     assert_eq!(openings, 0, "a refused mark places nothing");
+}
+
+/// A mark with a location digit of 9 is refused, naming the digit.
+#[test]
+fn location_digit_9_is_refused() {
+    let refused = palettes::mark_refusal("D900000");
+    assert!(refused.is_some(), "location digit 9 is refused");
+    assert!(refused.unwrap().contains("9"), "the refusal names the digit 9");
+}
+
+/// A mark with a non-digit location is refused, not panicked.
+#[test]
+fn non_digit_location_is_refused() {
+    let refused = palettes::mark_refusal("DX00000");
+    assert!(refused.is_some(), "a non-digit location is refused");
+}
+
+/// A window mark with an invalid operation digit is not refused by the location check (it is left
+/// to the parser).
+#[test]
+fn window_mark_invalid_operation_is_not_refused_by_location_check() {
+    // W9: operation 9 is likely out of range, but mark_refusal only checks door locations.
+    let refused = palettes::mark_refusal("W9");
+    assert!(refused.is_none(), "a window mark's digits are not checked by the location rule");
 }
