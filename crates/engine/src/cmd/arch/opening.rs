@@ -2653,7 +2653,7 @@ mod tests {
     fn the_bay_rule_reads_the_width_the_call_gave_it() {
         let mut refused: Vec<f64> = Vec::new();
         let mut placed: Vec<f64> = Vec::new();
-        for width in [0.8, 1.0, 1.5, 2.0, 3.0, 4.0] {
+        for width in [0.8, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0] {
             let mut s = session_with_wall();
             match s.execute(
                 "window",
@@ -2671,6 +2671,80 @@ mod tests {
             refused.iter().copied().fold(f64::NEG_INFINITY, f64::max) < placed.iter().copied().fold(f64::INFINITY, f64::min),
             "the refusal is by width alone: refused {refused:?}, placed {placed:?}"
         );
+    }
+
+    /// The projection rule answers by the width alone and never by a word (decision 12): once a width
+    /// leaves its centre panel, every wider opening does too, so the widths that place form one
+    /// suffix of the list and the refusals all name `projectionDepth`.
+    #[test]
+    fn the_projection_rule_is_monotone_in_width() {
+        let widths = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+        let mut placed: Vec<(f64, bool)> = Vec::new();
+        for width in widths {
+            let mut s = session_with_wall();
+            let r = s.execute(
+                "window",
+                &json!({"wall": "w0", "offset": 5.0, "width": width, "projection": "bay", "projectionDepth": 1.2, "sideAngle": 30.0}),
+            );
+            match r {
+                Ok(_) => placed.push((width, true)),
+                Err(e) => {
+                    assert!(e.to_string().contains("projectionDepth"), "width {width}: {e}");
+                    assert!(s.doc().expect("doc").arch.openings.is_empty(), "width {width}: a refusal stores no opening");
+                    placed.push((width, false));
+                }
+            }
+        }
+        let first_placed = placed.iter().find(|(_, ok)| *ok).map(|(w, _)| *w);
+        for (width, ok) in &placed {
+            if let Some(first) = first_placed {
+                assert_eq!(*ok, *width >= first, "width {width} must place once {first} does");
+            }
+        }
+    }
+
+    /// A bay wide enough to leave its centre panel places, and the depth and side angle it was given
+    /// are stored on its own type; one undo removes it.
+    #[test]
+    fn a_wide_bay_places_and_keeps_its_numbers_on_its_type() {
+        let mut s = session_with_wall();
+        let r =
+            s.execute("window", &json!({"wall": "w0", "offset": 5.0, "width": 2.0, "projection": "bay", "projectionDepth": 1.2, "sideAngle": 60.0}));
+        assert!(r.is_ok(), "a 60 degree bay leaves its centre panel: {:?}", r.err());
+        let d = s.doc().expect("doc");
+        let o = d.arch.opening(ArchId(0)).expect("o0");
+        assert!(
+            matches!(
+                o.opening_type(),
+                OpeningType::Window(w) if w.projection == Projection::Bay && (w.projection_depth - 1.2).abs() < 1e-12 && (w.side_angle - 60.0).abs() < 1e-12
+            ),
+            "the type keeps the numbers it was given: {:?}",
+            o.opening_type()
+        );
+        assert_eq!(s.undo().expect("undo"), Some("Window".to_string()));
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "one undo removes the bay");
+    }
+
+    /// A refusal by the projection rule disturbs nothing: the openings already on the wall keep their
+    /// places, no revision is bumped, and every width the rule refuses leaves the drawing as it was.
+    #[test]
+    fn an_undersized_bay_leaves_the_wall_and_the_revision_untouched() {
+        let mut s = session_with_wall();
+        s.execute("window", &json!({"wall": "w0", "offset": 2.0, "width": 1.2})).expect("a plain window first");
+        let rev = s.doc().expect("doc").arch_revision;
+        let before = s.doc().expect("doc").arch.openings.clone();
+        for width in [0.8, 1.0, 1.5, 2.0, 3.0, 4.0] {
+            let e = s
+                .execute(
+                    "window",
+                    &json!({"wall": "w0", "offset": 6.0, "width": width, "projection": "bay", "projectionDepth": 1.2, "sideAngle": 30.0}),
+                )
+                .expect_err(&format!("width {width}"));
+            assert!(matches!(e, EngineError::BadParams { .. }), "width {width}: {e:?}");
+            assert!(e.to_string().contains("projectionDepth"), "width {width}: {e}");
+            assert_eq!(s.doc().expect("doc").arch_revision, rev, "width {width}: a refusal bumps nothing");
+            assert_eq!(s.doc().expect("doc").arch.openings, before, "width {width}: a refusal changes nothing");
+        }
     }
 
     #[test]
