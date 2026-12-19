@@ -488,8 +488,7 @@ pub fn location_error(mark: &str, wall: &str, wall_is_exterior: bool) -> String 
 }
 
 /// The type an opening carries, if any.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum OpeningType {
     /// A door type.
     Door(DoorType),
@@ -498,6 +497,101 @@ pub enum OpeningType {
     /// Untyped.
     #[default]
     None,
+}
+
+impl Serialize for OpeningType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        match self {
+            OpeningType::Door(d) => {
+                use serde::ser::SerializeStruct;
+                let mut state = serializer.serialize_struct("OpeningType", 2)?;
+                state.serialize_field("kind", "door")?;
+                state.serialize_field("type", d)?;
+                state.end()
+            }
+            OpeningType::Window(w) => {
+                use serde::ser::SerializeStruct;
+                let mut state = serializer.serialize_struct("OpeningType", 2)?;
+                state.serialize_field("kind", "window")?;
+                state.serialize_field("type", w)?;
+                state.end()
+            }
+            OpeningType::None => serializer.serialize_none(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for OpeningType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::{self, MapAccess, Visitor};
+        use std::fmt;
+
+        struct OpeningTypeVisitor;
+
+        impl<'de> Visitor<'de> for OpeningTypeVisitor {
+            type Value = OpeningType;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a door type, a window type, or null")
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(OpeningType::None)
+            }
+
+            fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                deserializer.deserialize_map(OpeningTypeVisitor)
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut kind: Option<String> = None;
+                let mut ty: Option<serde_json::Value> = None;
+
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "kind" => {
+                            kind = Some(map.next_value()?);
+                        }
+                        "type" => {
+                            ty = Some(map.next_value()?);
+                        }
+                        _ => {
+                            let _: serde_json::Value = map.next_value()?;
+                        }
+                    }
+                }
+
+                match (kind.as_deref(), ty) {
+                    (Some("door"), Some(v)) => {
+                        let d: DoorType = serde_json::from_value(v).map_err(de::Error::custom)?;
+                        Ok(OpeningType::Door(d))
+                    }
+                    (Some("window"), Some(v)) => {
+                        let w: WindowType = serde_json::from_value(v).map_err(de::Error::custom)?;
+                        Ok(OpeningType::Window(w))
+                    }
+                    _ => Err(de::Error::custom("invalid OpeningType")),
+                }
+            }
+        }
+
+        deserializer.deserialize_option(OpeningTypeVisitor)
+    }
 }
 
 /// One row of the style table: a style name and the type it stands for.
@@ -1725,5 +1819,39 @@ mod tests {
         assert!(json.contains("\"kind\":\"window\""));
         let back: OpeningType = serde_json::from_str(&json).unwrap_or_default();
         assert_eq!(back, t);
+    }
+
+    #[test]
+    fn opening_type_none_deserializes_from_null() {
+        let back: OpeningType = serde_json::from_str("null").unwrap_or_default();
+        assert_eq!(back, OpeningType::None);
+    }
+
+    #[test]
+    fn opening_type_door_deserializes_from_tagged_object() {
+        let json = r#"{"kind":"door","type":{"operation":"swing","leaves":1,"leaf":"slab","style_no":1,"leaves_set":true}}"#;
+        let back: OpeningType = serde_json::from_str(json).unwrap_or_default();
+        assert_eq!(
+            back,
+            OpeningType::Door(DoorType { operation: DoorOperation::Swing, leaves: 1, leaf: LeafKind::Slab, style_no: 1, leaves_set: true })
+        );
+    }
+
+    #[test]
+    fn opening_type_window_deserializes_from_tagged_object() {
+        let json =
+            r#"{"kind":"window","type":{"operation":"fixed","projection":"flat","sashes":1,"style_no":1,"projection_depth":0.6,"side_angle":45.0}}"#;
+        let back: OpeningType = serde_json::from_str(json).unwrap_or_default();
+        assert_eq!(
+            back,
+            OpeningType::Window(WindowType {
+                operation: WindowOperation::Fixed,
+                projection: Projection::Flat,
+                sashes: 1,
+                style_no: 1,
+                projection_depth: 0.6,
+                side_angle: 45.0
+            })
+        );
     }
 }
