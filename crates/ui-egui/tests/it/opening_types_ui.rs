@@ -589,3 +589,66 @@ fn window_mark_invalid_operation_is_not_refused_by_location_check() {
     let refused = palettes::mark_refusal("W9");
     assert!(refused.is_none(), "a window mark's digits are not checked by the location rule");
 }
+
+/// Whitespace-only marks are not refused (they are the empty field, not a bad mark).
+#[test]
+fn whitespace_only_mark_is_not_refused() {
+    assert!(palettes::mark_refusal("   ").is_none(), "spaces are not a refusal");
+    assert!(palettes::mark_refusal("\t").is_none(), "a tab is not a refusal");
+    assert!(palettes::mark_refusal(" \t ").is_none(), "mixed whitespace is not a refusal");
+}
+
+/// A mark with surrounding whitespace is trimmed before the location check, so the refusal names
+/// the trimmed mark.
+#[test]
+fn mark_with_surrounding_whitespace_is_trimmed() {
+    assert!(palettes::mark_refusal("  D000000  ").is_none(), "a trimmed valid mark is not refused");
+    let refused = palettes::mark_refusal("  D900000  ").expect("a trimmed invalid mark is refused");
+    assert!(refused.contains("D900000"), "the refusal names the trimmed mark: {refused}");
+    assert!(refused.contains("9"), "the refusal names the digit 9: {refused}");
+}
+
+/// When no opening tool runs, the Type section is not drawn: the Tool Sets paint no "Type" or
+/// "Mark" text.
+#[test]
+fn no_type_section_when_no_opening_tool_runs() {
+    let mut app = app_with_house();
+    // No tool running at all.
+    let texts = tool_sets(&mut app);
+    assert!(!texts.iter().any(|t| t == "Type"), "no tool: no Type section; painted: {texts:?}");
+    assert!(!texts.iter().any(|t| t == "Mark"), "no tool: no Mark field; painted: {texts:?}");
+
+    // A non-opening tool running.
+    app.start("wall");
+    let texts = tool_sets(&mut app);
+    assert!(!texts.iter().any(|t| t == "Type"), "wall tool: no Type section; painted: {texts:?}");
+    assert!(!texts.iter().any(|t| t == "Mark"), "wall tool: no Mark field; painted: {texts:?}");
+}
+
+/// The Type section is drawn before the tool groups, so its "Type" header appears before the
+/// first group name in the painted text order.
+#[test]
+fn type_section_is_drawn_before_tool_groups() {
+    let mut app = app_with_house();
+    app.start("door");
+    let texts = tool_sets(&mut app);
+    let type_pos = texts.iter().position(|t| t == "Type");
+    // The first tool group on the Architecture tab is "Wall".
+    let wall_pos = texts.iter().position(|t| t == "Wall");
+    assert!(type_pos.is_some(), "the Type section is drawn; painted: {texts:?}");
+    assert!(wall_pos.is_some(), "the Wall group is drawn; painted: {texts:?}");
+    assert!(type_pos.unwrap() < wall_pos.unwrap(), "Type is drawn before Wall: {texts:?}");
+}
+
+/// A very long mark is handled correctly: the location digit is checked, and the rest is left to
+/// the table's parser.
+#[test]
+fn a_very_long_mark_is_handled() {
+    // A valid location digit, very long rest.
+    let long = format!("D0{}", "0".repeat(1000));
+    assert!(palettes::mark_refusal(&long).is_none(), "a very long valid mark is not refused");
+    // An invalid location digit, very long rest.
+    let long = format!("D9{}", "0".repeat(1000));
+    let refused = palettes::mark_refusal(&long).expect("a very long invalid mark is refused");
+    assert!(refused.contains("9"), "the refusal names the digit 9");
+}
