@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-19 08:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-19 09:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 32 of 32: Phase 32**
 
@@ -42,7 +42,7 @@ Updated 2026-12-19 08:45 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | — |  · expected done Dec 19 12:17–Feb 03 05:13 UTC |
+| 32 | Phase 32 | pending | — |  · expected done Dec 19 12:32–Feb 03 05:28 UTC |
 
 ## Phase 32 segments
 
@@ -79,13 +79,13 @@ none yet
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2157 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2158 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | held | 189 |
 | mai-flash-b | mai-code-1.1-flash | held | 143 |
 | mai-flash-esc | mai-code-1.1-flash | held | 221 |
-| qwen4-ws1 | qwen4 | gate | 481 |
-| qwen4-ws2 | qwen4 | gate | 129 |
+| qwen4-ws1 | qwen4 | idle | 482 |
+| qwen4-ws2 | qwen4 | gate | 130 |
 | qwen4-ws5 | qwen4 | held | 242 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1738 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1739 |
 | tturbo-mac2 | tturbo-ultraheretic | held | 1121 |
