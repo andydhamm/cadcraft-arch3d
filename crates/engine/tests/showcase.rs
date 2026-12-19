@@ -67,11 +67,13 @@ fn boold(v: &Value, key: &str, default: bool) -> bool {
 
 /// Any field of `v` rendered as a string (String or Number), else "".
 fn field_text(v: &Value, key: &str) -> String {
-    v.get(key).map_or_default(|x| match x {
-        Value::String(s) => s.clone(),
-        Value::Number(n) => n.to_string(),
-        _ => String::new(),
-    })
+    v.get(key)
+        .map(|x| match x {
+            Value::String(s) => s.clone(),
+            Value::Number(n) => n.to_string(),
+            _ => String::new(),
+        })
+        .unwrap_or_default()
 }
 
 /// The room's identity as the rows' "room" field is expected to carry it.
