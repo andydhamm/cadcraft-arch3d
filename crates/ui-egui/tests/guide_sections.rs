@@ -2766,12 +2766,12 @@ fn is_roof_inspect_08(step: &Value) -> bool {
 }
 
 /// The `expect` objects right after step `i`, in order.
-fn expects_after_08(steps: &[Value], i: usize) -> Vec<serde_json::Map<String, Value>> {
+fn expects_after_08(steps: &[Value], i: usize) -> Vec<&serde_json::Map<String, Value>> {
     steps
         .iter()
         .skip(i.saturating_add(1))
         .take_while(|s| step_kind(s).as_deref() == Some("expect"))
-        .filter_map(|s| s.get("expect").and_then(Value::as_object).cloned())
+        .filter_map(|s| s.get("expect").and_then(Value::as_object))
         .collect()
 }
 
