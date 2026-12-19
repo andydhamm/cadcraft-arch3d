@@ -166,7 +166,7 @@ fn max_side_run(width: f64) -> f64 {
 /// typed through the style table (a 0.6 m depth at 45 degrees), and on a narrow unit that run reaches
 /// the centre, where the two outer corners meet and the centre panel collapses to a point. Such a bay
 /// keeps its depth and its centre panel — the side panels run only as far as the centre panel is left.
-fn projection_spec(o: &Opening) -> Option<ProjectionSpec> {
+pub(crate) fn projection_spec(o: &Opening) -> Option<ProjectionSpec> {
     let w = match o.window_type() {
         Some(w) => w,
         None => return None,
@@ -200,7 +200,7 @@ fn projection_spec(o: &Opening) -> Option<ProjectionSpec> {
 /// left normal points out of the wall: the same pair [`crate::projecting`] builds the projection
 /// from, so a reported pane is a pane the builder made. A pane of the projection is measured from
 /// this face, never from the wall's centre plane.
-fn projection_ends(o: &Opening, wall: &Wall) -> (Vec2, Vec2) {
+pub(crate) fn projection_ends(o: &Opening, wall: &Wall) -> (Vec2, Vec2) {
     let dir = (wall.end - wall.start).normalized();
     let out = Vec2::new(dir.y, -dir.x) * (wall.thickness / 2.0).abs();
     let centre = wall.start + dir * o.offset;
@@ -1253,6 +1253,98 @@ mod tests {
         let scene = scene_with(&m, o);
         let hit = probe(&scene, cadcraft_geom::Vec3::new(pane.centre[0], pane.centre[1], pane.centre[2]));
         assert_eq!(hit.map(|h| h.part).as_deref(), Some("glass"), "pane centre should probe glass");
+    }
+
+    fn model_020() -> ArchModel {
+        let mut m = ArchModel::default();
+        m.walls.push(Wall {
+            id: ArchId(1),
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(10.0, 0.0),
+            thickness: 0.2,
+            height: 2.5,
+            ..Default::default()
+        });
+        m
+    }
+
+    fn projecting_window_020(name: &str, width: f64, depth: f64, side_angle: f64, sashes: u8) -> Opening {
+        let from_table = match type_for_style(OpeningKind::Window, name, width) {
+            Some(OpeningType::Window(w)) => w,
+            _ => WindowType::default(),
+        };
+        Opening {
+            id: ArchId(101),
+            host: ArchId(1),
+            offset: 2.0,
+            width,
+            height: 1.5,
+            sill: 0.75,
+            frame_width: 0.05,
+            frame_depth: 0.1,
+            style: name.to_string(),
+            kind: OpeningKind::Window,
+            window_type: Some(WindowType {
+                operation: from_table.operation,
+                projection: from_table.projection,
+                projection_depth: depth,
+                side_angle,
+                sashes,
+                ..WindowType::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn projecting_glass(o: &Opening, m: &ArchModel) -> Vec<crate::mesh::Mesh> {
+        let spec = projection_spec(o).unwrap_or_default();
+        crate::projecting::projecting_meshes(o, Some(&m.walls[0]), &spec, 0.0, None)
+            .into_iter()
+            .filter(|mesh| mesh.material == "window-glass")
+            .collect()
+    }
+
+    /// Does a reported pane centre sit in the glass, or within one millimetre of it? A pane centre is
+    /// on the glass sheet, so the eight nearby points cover an edge-grazing centre.
+    fn pane_is_inside_or_within_one_mm_of_glass(p: &Pane, glass: &[crate::mesh::Mesh]) -> bool {
+        let tangent = [p.normal[1], -p.normal[0], 0.0];
+        let step = 1e-3;
+        let candidates = [
+            [p.centre[0], p.centre[1], p.centre[2]],
+            [p.centre[0] + tangent[0] * step, p.centre[1] + tangent[1] * step, p.centre[2]],
+            [p.centre[0] - tangent[0] * step, p.centre[1] - tangent[1] * step, p.centre[2]],
+            [p.centre[0], p.centre[1], p.centre[2] + step],
+            [p.centre[0], p.centre[1], p.centre[2] - step],
+            [p.centre[0] + tangent[0] * step, p.centre[1] + tangent[1] * step, p.centre[2] + step],
+            [p.centre[0] + tangent[0] * step, p.centre[1] + tangent[1] * step, p.centre[2] - step],
+            [p.centre[0] - tangent[0] * step, p.centre[1] - tangent[1] * step, p.centre[2] + step],
+            [p.centre[0] - tangent[0] * step, p.centre[1] - tangent[1] * step, p.centre[2] - step],
+        ];
+        candidates.into_iter().any(|c| {
+            let point = cadcraft_geom::Vec3::new(c[0], c[1], c[2]);
+            glass.iter().any(|mesh| crate::probe::part_of(mesh) == "glass" && crate::probe::probe_mesh(mesh, point))
+        })
+    }
+
+    #[test]
+    fn every_reported_pane_centre_is_inside_built_glass() {
+        let m = model_020();
+        for (name, width, depth, side_angle, sashes) in
+            [("bay", 1.2f64, 0.6, 60.0, 3u8), ("bay", 2.0, 0.6, 60.0, 3), ("box", 1.2, 0.5, 90.0, 3), ("bow", 1.2, 0.5, 0.0, 5)]
+        {
+            let o = projecting_window_020(name, width, depth, side_angle, sashes);
+            let found = panes(&m, &o);
+            assert!(!found.is_empty(), "{name} {width} reports no panes");
+            let glass = projecting_glass(&o, &m);
+            assert!(!glass.is_empty(), "{name} {width} builds glass");
+            for (k, p) in found.iter().enumerate() {
+                assert!(
+                    pane_is_inside_or_within_one_mm_of_glass(p, &glass),
+                    "{name} {width} pane {k} centre {:?} is not in the built glass",
+                    p.centre
+                );
+            }
+        }
     }
 
     /// A glazed door reports one pane spanning the full height of the leaf.

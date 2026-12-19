@@ -15,6 +15,7 @@ use cadcraft_doc::{ArchId, Wall};
 use cadcraft_geom::Vec2;
 
 use crate::mesh::Mesh;
+use crate::opening_parts::{projection_ends, projection_spec};
 
 /// Thickness (metres) of a projecting panel's frame member.
 pub const PANEL_FRAME: f64 = 0.05;
@@ -53,8 +54,10 @@ pub fn roof_material(finish: Option<&str>) -> String {
 /// seat board, the head board, the sill band and the roof.
 ///
 /// `base` is the host wall's bottom elevation and `finish` the house roof's covering finish (the
-/// name the roof's material carries), if it has one. `None` when the opening is not a window, its
-/// host is missing or degenerate, or the projection cannot be drawn.
+/// name the roof's material carries), if it has one. `spec` is the caller's fallback for a projection
+/// whose stored type cannot be read; a bay, box or bow builds from the same spec and end points
+/// [`crate::opening_parts::panes`] reports. `None` when the opening is not a window, its host is
+/// missing or degenerate, or the projection cannot be drawn.
 pub fn projecting_meshes(o: &Opening, wall: Option<&Wall>, spec: &ProjectionSpec, base: f64, finish: Option<&str>) -> Vec<Mesh> {
     let Some(wall) = wall else { return Vec::new() };
     if o.kind != OpeningKind::Window || !matches!(wall.id, _) {
@@ -64,7 +67,9 @@ pub fn projecting_meshes(o: &Opening, wall: Option<&Wall>, spec: &ProjectionSpec
     if !d.is_finite() || !(d.len() > 1e-9) {
         return Vec::new();
     }
-    let (s0, e0) = ends(o, wall);
+    let resolved = projection_spec(o);
+    let spec = resolved.as_ref().unwrap_or(spec);
+    let (s0, e0) = projection_ends(o, wall);
     let Some(chain) = projection_chain(spec, s0, e0) else { return Vec::new() };
     if chain.len() < 3 || !base.is_finite() {
         return Vec::new();
@@ -110,17 +115,6 @@ pub fn projecting_meshes(o: &Opening, wall: Option<&Wall>, spec: &ProjectionSpec
     push_plate(&mut out, &chain, &roof_material(finish), head + ROOF_ABOVE_HEAD, head + ROOF_ABOVE_HEAD + ROOF_T, o.id);
     out.retain(|m| !m.positions.is_empty());
     out
-}
-
-/// The opening's two ends on the host wall's **exterior** face — the right side of start → end,
-/// where a projecting window stands — in the order whose left normal points out of the wall, so
-/// the pair's own outward normal is the wall's exterior normal.
-fn ends(o: &Opening, wall: &Wall) -> (Vec2, Vec2) {
-    let dir = (wall.end - wall.start).normalized();
-    let out = Vec2::new(dir.y, -dir.x) * (wall.thickness / 2.0).abs();
-    let centre = wall.start + dir * o.offset;
-    let half = (o.width / 2.0).max(0.0);
-    (centre + dir * half + out, centre - dir * half + out)
 }
 
 /// A closed prism over the plan band of `thickness` either side of the line `s` → `e`, from `z0`
