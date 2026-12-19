@@ -1232,4 +1232,23 @@ mod arch_tests {
         let any_arch = entries(&app).iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id.starts_with(ARCH)));
         assert!(!any_arch, "no arch entry among the drafting ones");
     }
+
+    /// A hardware id chosen on a window is hostile input — the menu only offers it for a door whose
+    /// type swings — so it runs the window's own edit, which refuses it, and changes nothing.
+    #[test]
+    fn a_hardware_entry_chosen_on_a_window_changes_nothing() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
+        app.run("window", json!({ "wall": "w0", "offset": 5.0, "width": 1.0, "height": 1.2 })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
+        let before = app.session.doc().unwrap().arch.openings[0].clone();
+
+        choose(&mut app, &format!("{ARCH}hardware:opening:o0:hardware:door-passage-lever"));
+
+        let after = app.session.doc().unwrap();
+        assert_eq!(after.arch.openings.len(), 1, "the window is still there");
+        assert_eq!(after.arch.openings[0].kind, cadcraft_doc::arch::OpeningKind::Window);
+        assert_eq!(after.arch.openings[0].width, before.width, "the refused hardware left the size alone");
+        assert!(app.session.selection().len() == 1, "the selection is untouched");
+    }
 }
