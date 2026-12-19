@@ -1374,3 +1374,43 @@ fn script_home_new_leaves_the_start_page_and_opens_the_3d_panel() {
     assert_eq!(reply["ui"]["showThreeD"], true, "{reply}");
     assert!(open_panels(reply)["view3d"], "{reply}");
 }
+
+/// Guide section 35 replayed the way phase-31 check 13 replays it: every picture and expectation
+/// step left out, the `say`, `caption` and `setup` keys dropped, and the check's own top-level
+/// keys. A section replays the same with or without its pictures: the click on the door schedule
+/// right after the plan click on the fourth door still selects the schedule, so its Properties show
+/// the Grouping value Type.
+#[test]
+fn guide_section_35_replays_without_its_pictures() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/arch3d/guide/sections/35-types-and-marks/section.json");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+    let section: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{} is not JSON: {e}", path.display()));
+    let steps: Vec<Value> = section["steps"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| s.get("shot").is_none() && s.get("expect").is_none())
+        .map(|mut s| {
+            if let Some(o) = s.as_object_mut() {
+                for key in ["say", "caption", "setup"] {
+                    o.remove(key);
+                }
+            }
+            s
+        })
+        .collect();
+    let mut script =
+        json!({"size": [1600, 900], "render": false, "host": "native", "profile": null, "measurement": "metric", "launch": "none", "steps": steps});
+    for key in ["measurement", "launch", "profile", "host"] {
+        if let Some(v) = section.get(key) {
+            script[key] = v.clone();
+        }
+    }
+    let result = run_script(&script, None).expect("the script runs");
+    let results = result["steps"].as_array().expect("step results");
+    assert_eq!(results.len(), steps.len(), "one result per step");
+    for (i, (step, got)) in steps.iter().zip(results).enumerate() {
+        assert_eq!(got["ok"], true, "step {i} {step} failed: {}", got["error"]);
+    }
+}

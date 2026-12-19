@@ -116,7 +116,7 @@ fn guide_p31_section_follows_phase_31_rules() {
     }
     // The three things the section teaches are all present: the mark typed into the Door tool, the
     // schedule grouped by type, and the plan view's mark tags.
-    assert!(all_steps.iter().any(|step| step.get("text").and_then(Value::as_str) == Some("D112101")), "the section never types the mark");
+    assert!(all_steps.iter().any(|step| step.get("text").and_then(Value::as_str) == Some("D112201")), "the section never types the mark");
     assert!(all_steps.iter().any(|step| step.get("params").is_some_and(|p| p.get("schedules").is_some())), "the section never reads the schedules");
     assert!(all_steps.iter().any(|step| step.get("params").is_some_and(|p| p.get("plan").is_some())), "the section never reads the plan");
     for step in &all_steps {
@@ -442,8 +442,8 @@ fn the_marks_picture_is_proved_by_plan_labels_before_the_final_click() {
     assert_eq!(all.get(at + 1).and_then(|s| s.get("run").and_then(Value::as_str)), Some("arch.inspect"));
     assert_eq!(all.get(at + 1).and_then(|s| s.get("params")).and_then(|p| p.get("plan")), Some(&json!(true)));
     let expect = all.get(at + 2).and_then(|s| s.get("expect")).and_then(Value::as_object);
-    assert_eq!(expect.and_then(|e| e.get("at").and_then(Value::as_str)), Some("/reply/plan/labels"));
-    assert_eq!(expect.and_then(|e| e.get("contains").and_then(Value::as_str)), Some("D112101"));
+    assert_eq!(expect.and_then(|e| e.get("at").and_then(Value::as_str)), Some("/reply/plan/labels/2/text"));
+    assert_eq!(expect.and_then(|e| e.get("equals").and_then(Value::as_str)), Some("D112101"));
     assert!(all.get(at + 3).and_then(|s| s.get("plan").and_then(Value::as_array)).is_some(), "no plan click proves the marks picture");
     assert_eq!(all.get(at + 4).and_then(|s| s.get("shot").and_then(Value::as_str)), Some("marks"));
 }

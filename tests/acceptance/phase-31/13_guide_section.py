@@ -60,7 +60,7 @@ print(f"ok: the guide test replays {NAME} clean")
 
 # 3. Replayed through the UI driver, it makes what it teaches.
 steps += [{'run': 'arch.inspect', 'params': {'walls': True, 'levels': True, 'openings': True, 'cabinets': True, 'schedules': True}},
-          {'run': 'arch.inspect', 'params': {'plan': 'Floor Plan'}}]
+          {'run': 'arch.inspect', 'params': {'plan': True}}]
 top = {k: sec[k] for k in ('measurement', 'launch', 'profile', 'host') if k in sec}
 r, out, _ = ui_script(steps, timeout=850, **top)
 all_ok(r, steps, 0, NAME)
@@ -80,6 +80,6 @@ if not grouped:
          f"{[(s.get('kind'), [x.get('number') for x in s.get('rows') or []]) for s in insp.get('schedules') or []]}")
 labels = [l for l in ((plan or {}).get('plan') or {}).get('labels') or [] if isinstance(l, dict) and l.get('kind') == 'typeMark']
 if not labels:
-    fail(f"{NAME}: the Floor Plan shows typeMark labels after the section")
+    fail(f"{NAME}: the plan on screen shows typeMark labels after the section")
 print(f"ok: {NAME} leaves {typed[0].get('mark')}, a schedule grouped by type and {len(labels)} mark tags")
 print("PASS 13")
