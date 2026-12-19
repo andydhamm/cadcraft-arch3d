@@ -835,4 +835,57 @@ mod tests {
         );
         assert_eq!(display(&row("on", json!(1), Bool), 2, 3), "1", "a switch holding a number shows the number");
     }
+
+    /// The wall's rows are all read-only but the Gable End toggle, so an edit of any other key
+    /// queues no command: a field with no edit command is read-only, never written by the palette.
+    #[test]
+    fn the_walls_only_editable_row_is_the_gable_toggle() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], "closed": true })).expect("a wall");
+        let obj = object(&app, cadcraft_doc::arch::arch_handle(ArchId(0)));
+        assert_eq!(obj.title, "Wall");
+        assert_eq!(obj.id, "w0");
+        let editable: Vec<&str> = obj.fields.iter().filter_map(|f| f.command.map(|_| f.key)).collect();
+        assert_eq!(editable, ["gable"], "only the Gable End toggle is editable");
+        assert!(edit_call(&obj, "thickness", json!(0.2)).is_none(), "a read-only row queues nothing");
+        assert!(edit_call(&obj, "toCeiling", json!(true)).is_none(), "a read-only switch queues nothing");
+        let (cmd, params) = edit_call(&obj, "gable", json!(true)).expect("the gable edits");
+        assert_eq!(cmd, "wall.gable");
+        assert_eq!(params, json!({ "wall": "w0", "gable": true }), "the toggle's own parameters");
+    }
+
+    /// Kinds the drawing holds none of describe as `None` at their own base handle, so the palette
+    /// draws no empty section for them.
+    #[test]
+    fn describe_leaves_out_kinds_the_drawing_holds_none_of() {
+        let app = house();
+        let arch = &app.session.doc().expect("a drawing").arch;
+        for h in [
+            roof_handle(ArchId(0)),
+            stair_handle(ArchId(0)),
+            railing_handle(ArchId(0)),
+            foundation_handle(ArchId(0)),
+            countertop_handle(ArchId(0)),
+            backsplash_handle(ArchId(0)),
+            electrical_handle(ArchId(0)),
+            light_handle(ArchId(0)),
+            tray_handle(ArchId(0)),
+            soffit_handle(ArchId(0)),
+            molding_line_handle(ArchId(0)),
+            fixture_handle(ArchId(0)),
+            furnishing_handle(ArchId(0)),
+            plant_handle(ArchId(0)),
+        ] {
+            assert!(describe(arch, h).is_none(), "no object of that kind is stored: {h:?}");
+        }
+    }
+
+    /// A plain number row shows four decimals, so what is shown reads back through the same parser.
+    #[test]
+    fn a_plain_number_row_shows_four_decimals() {
+        let row = ArchField { key: "underside", label: "Underside", value: json!(2.5), input: Number, command: None };
+        assert_eq!(display(&row, 2, 3), "2.5000");
+        let zero = ArchField { key: "hinges", label: "Hinges", value: json!(0), input: Number, command: None };
+        assert_eq!(display(&zero, 2, 3), "0.0000");
+    }
 }
