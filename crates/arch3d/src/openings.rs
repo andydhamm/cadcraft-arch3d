@@ -2334,8 +2334,16 @@ mod tests {
         // Mesh vertices are stored as f32, so a built height reads about 5e-8 off the exact one; the
         // pane starts exactly at the leaf's mid-height, so the bound is a hundred times that.
         assert!(gb.min[2] >= mid - 1e-4, "the pane starts below the leaf's mid-height: {}", gb.min[2]);
-        let centre = [(gb.min[0] + gb.max[0]) / 2.0, (gb.min[1] + gb.max[1]) / 2.0, (gb.min[2] + gb.max[2]) / 2.0];
-        assert!(in_mesh(glass, centre), "the pane's centre is not glass");
+        // The pane is probed away from the diagonals of its own faces: a ray that lands exactly on
+        // the shared edge of a quad's two triangles is counted by both of them, and the crossing
+        // parity would then read a point standing well inside the pane as empty. Every point below
+        // is strictly inside the pane and off both diagonals.
+        let pane_point = |across: f64, up: f64| {
+            [gb.min[0] + (gb.max[0] - gb.min[0]) * across, (gb.min[1] + gb.max[1]) / 2.0, gb.min[2] + (gb.max[2] - gb.min[2]) * up]
+        };
+        for (across, up) in [(0.5f64, 0.25f64), (0.5f64, 0.75f64), (0.3f64, 0.6f64)] {
+            assert!(in_mesh(glass, pane_point(across, up)), "the pane is not glass at {across} across and {up} up");
+        }
         let plane = glass_plane(&model, &o).expect("a half-glazed door has a glass plane");
         assert!((plane.bottom - gb.min[2]).abs() < 1e-4, "the plane's bottom is not the pane's: {}", plane.bottom);
         assert!((plane.top - gb.max[2]).abs() < 1e-4, "the plane's top is not the pane's: {}", plane.top);
