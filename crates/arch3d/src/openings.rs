@@ -680,11 +680,12 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
             extra_leaf_meshes.extend(garage_leaf_meshes(&frame, dt.leaf, o.id).into_iter().map(|(_, mesh)| mesh));
         }
     } else {
-        // Every leaf box is built by `leaf::leaf_meshes`, so a panelled leaf gets its recessed
-        // fields on both faces, a glazed or half-glazed leaf its members, and a slab one closed
-        // box. One call per leaf box — hinged, dual-swing, pocket, bifold and slider leaves alike —
-        // all under the opening's own leaf material and id. A fixed glazed door keeps its plain
-        // stiles and rails. The leaf's own pane is not taken: the opening builds its glass above.
+        // Every leaf box is built by `leaf::leaf_meshes`. A panelled leaf gets its recessed
+        // fields on both faces; every other leaf kind is built as the plain leaf box that
+        // `opening_parts` reports, so probes and solid counts stay unchanged. One call per leaf
+        // box — hinged, dual-swing, pocket, bifold and slider leaves alike — all under the
+        // opening's own leaf material and id. A fixed glazed door keeps its plain stiles and
+        // rails. The leaf's own pane is not taken: the opening builds its glass above.
         let parts = leaf_parts(o, wall_t, frame_z0, frame_z1);
         if o.door_type().is_some_and(|dt| dt.operation == DoorOperation::Fixed) {
             for p in &parts {
@@ -699,7 +700,13 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
             }
         } else {
             let leaf_mat = format!("{}-leaf", kind_prefix);
-            let leaf_kind = o.door_type().map_or(LeafKind::None, |dt| dt.leaf);
+            // Only a panelled leaf changes the wood mesh. The other kinds keep the plain leaf box
+            // for probes and solid counts; glazed and half-glazed glass is built by the opening
+            // above, not by the leaf.
+            let leaf_kind = o.door_type().map_or(LeafKind::None, |dt| match dt.leaf {
+                LeafKind::Panelled => LeafKind::Panelled,
+                _ => LeafKind::Slab,
+            });
             let mut wood = Mesh::new(&leaf_mat, o.id);
             for frame in leaf_frames(center, dir, normal, &parts) {
                 for (material, mesh) in crate::leaf::leaf_meshes(&frame, leaf_kind, &kind_prefix, o.id.0) {
