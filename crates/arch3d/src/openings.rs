@@ -2298,4 +2298,221 @@ mod tests {
             }
         }
     }
+
+    /// A hinged door whose stored type carries `leaf`, so the model must build that leaf kind rather
+    /// than whatever the style text implies.
+    fn leaf_kind_door(leaf: LeafKind) -> Opening {
+        let mut o = door_opening();
+        let mut dt = o.door_type().expect("the hinged fixture carries a door type");
+        dt.leaf = leaf;
+        o.door_type = Some(dt);
+        o
+    }
+
+    /// The `door-leaf` mesh the model builds for `o`, and the leaf parts it is built from.
+    fn door_leaf(o: &Opening) -> (Mesh, Vec<LeafPart>) {
+        let model = wall_model();
+        let wall = &model.walls[0];
+        let meshes = opening_meshes(&walls_map(&model), o, None);
+        let leaf = meshes.iter().find(|m| m.material == "door-leaf").cloned().expect("the door builds a door-leaf mesh");
+        let parts = leaf_parts(o, wall.thickness, o.sill, (o.sill + o.height).min(wall.height));
+        (leaf, parts)
+    }
+
+    /// The spec invariant the fix promises: a panelled leaf keeps the slab's outer box exactly — the
+    /// members alone set the outline — and gains its recessed fields inside it, under the same part
+    /// name and the opening's own id.
+    #[test]
+    fn a_panelled_leaf_occupies_the_same_box_as_a_slab_leaf() {
+        let slab = door_leaf(&leaf_kind_door(LeafKind::Slab));
+        let panel = door_leaf(&leaf_kind_door(LeafKind::Panelled));
+        let (bs, bp) = (slab.0.bounds(), panel.0.bounds());
+        for axis in 0..3 {
+            let (ea, eb) = (bs.max[axis] - bs.min[axis], bp.max[axis] - bp.min[axis]);
+            assert!((ea - eb).abs() < 1e-4, "axis {axis}: panel {eb} vs slab {ea}");
+            assert!((bp.min[axis] - bs.min[axis]).abs() < 1e-4, "axis {axis}: the outline does not move");
+        }
+        assert_eq!(slab.0.triangle_count(), 12, "a slab leaf is one closed box per part");
+        assert_eq!(panel.0.triangle_count(), 7 * 12, "two stiles, three rails and two fields");
+        assert_eq!(panel.0.object, slab.0.object, "the leaf keeps the opening's id");
+        assert!(slab.0.is_manifold() && panel.0.is_manifold(), "both leaves are closed solids");
+        assert!(panel.0.positions.len() > slab.0.positions.len(), "the fields add vertices");
+    }
+
+    /// The whole point of the fix, read off the meshes the model builds: every vertex of the leaf
+    /// stands either on a face or on a field [`crate::leaf::RECESS`] back from it, on both faces
+    /// alike, and nothing leaves the leaf's own thickness.
+    #[test]
+    fn a_panelled_leaf_is_recessed_on_both_faces_in_the_model() {
+        let model = wall_model();
+        let o = leaf_kind_door(LeafKind::Panelled);
+        let wall = &model.walls[0];
+        let dir = (wall.end - wall.start).normalized();
+        let normal = Vec2::new(-dir.y, dir.x);
+        let leaf = opening_meshes(&walls_map(&model), &o, None)
+            .iter()
+            .find(|m| m.material == "door-leaf")
+            .cloned()
+            .expect("the panelled door builds a leaf");
+        let part =
+            leaf_parts(&o, wall.thickness, o.sill, (o.sill + o.height).min(wall.height)).into_iter().next().expect("a hinged door has one leaf part");
+        let mid = wall.start + dir * o.offset + normal * part.off;
+        let depth_of = |p: &[f32; 3]| (Vec2::new(p[0] as f64, p[1] as f64) - mid).dot(normal);
+        let face = part.depth / 2.0;
+        let reach = leaf.positions.iter().map(|p| depth_of(p).abs()).fold(0.0f64, f64::max);
+        assert!((reach - face).abs() < 1e-4, "the members stand at the leaf's faces: {reach} vs {face}");
+        let field = face - crate::leaf::RECESS;
+        assert!(field > 0.0, "the recess fits inside the leaf: {field}");
+        for sign in [-1.0f64, 1.0] {
+            assert!(leaf.positions.iter().any(|p| (depth_of(p) - sign * field).abs() < 1e-4), "no panel field {sign} back from a face");
+        }
+    }
+
+    /// A glazed or half-glazed leaf keeps its glass where it is today: the opening still builds the
+    /// pane on the frame plane, and the leaf stays the plain box its parts ask for, so no second
+    /// pane is built over it.
+    #[test]
+    fn a_glazed_and_a_half_glazed_leaf_keep_the_openings_glass() {
+        for leaf in [LeafKind::Glazed, LeafKind::HalfGlazed] {
+            let o = leaf_kind_door(leaf);
+            let model = wall_model();
+            let wall = &model.walls[0];
+            let meshes = opening_meshes(&walls_map(&model), &o, None);
+            assert!(has_glass(&o), "{leaf:?} has glass");
+            assert!(meshes.iter().any(|m| m.material == "door-glass"), "{leaf:?}: the opening still builds the pane");
+            let (wood, parts) = door_leaf(&o);
+            assert_eq!(parts.len(), 1, "{leaf:?}: a hinged door has one leaf part");
+            assert_eq!(wood.triangle_count(), parts.len() * 12, "{leaf:?}: the leaf stays one box per part, not leaf members");
+            for m in &meshes {
+                assert!(m.is_manifold(), "{leaf:?}: {} is not a closed solid", m.material);
+            }
+            assert!(wall.thickness > 0.0, "the fixture wall has a thickness");
+        }
+    }
+
+    /// A sliding door runs its leaves on two tracks a leaf thickness plus [`SLIDING_TRACK_GAP`]
+    /// apart, both inside the wall band: the merged leaf mesh carries every member of both leaves
+    /// and spans exactly the band between the two tracks.
+    #[test]
+    fn a_two_leaf_sliding_door_builds_both_leaves_on_their_tracks() {
+        let model = wall_model();
+        let mut o = leaf_kind_door(LeafKind::Panelled);
+        if let Some(mut dt) = o.door_type() {
+            dt.operation = DoorOperation::Sliding;
+            dt.leaves = 2;
+            o.door_type = Some(dt);
+        }
+        let wall = &model.walls[0];
+        let dir = (wall.end - wall.start).normalized();
+        let normal = Vec2::new(-dir.y, dir.x);
+        let centre = wall.start + dir * o.offset;
+        let meshes = opening_meshes(&walls_map(&model), &o, None);
+        let leaf = meshes.iter().find(|m| m.material == "door-leaf").cloned().expect("the sliding door builds a leaf");
+        let parts = leaf_parts(&o, wall.thickness, o.sill, (o.sill + o.height).min(wall.height));
+        assert_eq!(parts.len(), 2, "a sliding door of two leaves has two parts");
+        assert_eq!(leaf.triangle_count(), 2 * 7 * 12, "two leaves of five members and two fields each");
+        assert!(leaf.is_manifold(), "the merged leaf is a closed solid set");
+        let half_t = wall.thickness / 2.0;
+        for p in &leaf.positions {
+            let n = (Vec2::new(p[0] as f64, p[1] as f64) - centre).dot(normal);
+            assert!(n.abs() <= half_t + 1e-6, "a leaf vertex {n} left the wall band");
+        }
+        let (lo, hi) =
+            parts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.off - p.depth / 2.0), b.max(p.off + p.depth / 2.0)));
+        let b = leaf.bounds();
+        assert!(((b.max[1] - b.min[1]) as f64 - (hi - lo)).abs() < 1e-4, "the leaves span {} vs the parts' {}", b.max[1] - b.min[1], hi - lo);
+        assert!(
+            (parts[1].off - parts[0].off - (parts[0].depth + SLIDING_TRACK_GAP)).abs() < 1e-9,
+            "the two tracks sit one leaf thickness plus the gap apart"
+        );
+    }
+
+    /// A recess the model cannot honour — huge in either direction, infinite, or non-finite — must
+    /// clamp the leaf inside the wall band instead of pushing it through a face, and never emit a
+    /// non-finite vertex.
+    #[test]
+    fn a_panelled_door_with_a_hostile_recess_stays_inside_the_wall_band() {
+        let model = band_wall(0.3);
+        let wall = &model.walls[0];
+        let dir = (wall.end - wall.start).normalized();
+        let normal = Vec2::new(-dir.y, dir.x);
+        let centre = wall.start + dir * 5.0;
+        let half_t = wall.thickness / 2.0;
+        for recess in [0.05f64, -0.05, 1.0e6, -1.0e6, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            let mut o = leaf_kind_door(LeafKind::Panelled);
+            o.recess = recess;
+            let meshes = opening_meshes(&walls_map(&model), &o, None);
+            for m in &meshes {
+                assert!(!m.positions.is_empty(), "{} is empty", m.material);
+                for p in &m.positions {
+                    assert!(p[0].is_finite() && p[1].is_finite() && p[2].is_finite(), "non-finite vertex in {}", m.material);
+                    let n = (Vec2::new(p[0] as f64, p[1] as f64) - centre).dot(normal);
+                    assert!(n.abs() <= half_t + 1e-6, "a vertex of {} left the wall band (n={})", m.material, n);
+                }
+            }
+            if recess.is_finite() {
+                assert!(meshes.iter().any(|m| m.material == "door-leaf"), "recess {recess}: the panelled leaf is still built");
+            }
+        }
+    }
+
+    /// [`leaf_frames`] hands [`crate::leaf::leaf_meshes`] the box each leaf part stands in: the
+    /// frame's origin, axes, size and thickness are the part's, and the slab box it builds lands
+    /// exactly on the part's own box in the model, for every leaf of a four-leaf door.
+    #[test]
+    fn leaf_frames_place_each_leaf_box_where_the_parts_put_it() {
+        let model = wall_model();
+        let mut o = leaf_kind_door(LeafKind::Slab);
+        if let Some(mut dt) = o.door_type() {
+            dt.leaves = MAX_LEAVES as _;
+            o.door_type = Some(dt);
+        }
+        let wall = &model.walls[0];
+        let dir = (wall.end - wall.start).normalized();
+        let normal = Vec2::new(-dir.y, dir.x);
+        let centre = wall.start + dir * o.offset;
+        let parts = leaf_parts(&o, wall.thickness, o.sill, (o.sill + o.height).min(wall.height));
+        assert_eq!(parts.len(), MAX_LEAVES, "the stored type carries four leaves");
+        let frames = leaf_frames(centre, dir, normal, &parts);
+        assert_eq!(frames.len(), parts.len(), "one frame per leaf part");
+        for (frame, part) in frames.iter().zip(&parts) {
+            let want = centre + dir * part.u0 + normal * part.off;
+            assert!(
+                (frame.origin.x - want.x).abs() < 1e-9 && (frame.origin.y - want.y).abs() < 1e-9 && (frame.origin.z - part.z0).abs() < 1e-9,
+                "the frame stands on the part's hinge-side corner"
+            );
+            assert!((frame.width - (part.u1 - part.u0)).abs() < 1e-9, "the frame carries the part's width");
+            assert!((frame.height - (part.z1 - part.z0)).abs() < 1e-9, "the frame carries the part's height");
+            assert!((frame.thickness - part.depth).abs() < 1e-9, "the frame carries the leaf's depth");
+            assert!((frame.along.len() - 1.0).abs() < 1e-9 && (frame.normal.len() - 1.0).abs() < 1e-9, "the frame's axes are unit");
+            let built = crate::leaf::leaf_meshes(frame, LeafKind::Slab, "door", o.id.0);
+            assert_eq!(built.len(), 1, "a slab leaf is one mesh");
+            let b = built[0].1.bounds();
+            let mut e = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+            for u in [part.u0, part.u1] {
+                for off in [part.off - part.depth / 2.0, part.off + part.depth / 2.0] {
+                    let p = centre + dir * u + normal * off;
+                    e = (e.0.min(p.x), e.1.max(p.x), e.2.min(p.y), e.3.max(p.y));
+                }
+            }
+            assert!(
+                (b.min[0] as f64 - e.0).abs() < 1e-4 && (b.max[0] as f64 - e.1).abs() < 1e-4,
+                "the box's x range {}..{} vs {}..{}",
+                b.min[0],
+                b.max[0],
+                e.0,
+                e.1
+            );
+            assert!(
+                (b.min[1] as f64 - e.2).abs() < 1e-4 && (b.max[1] as f64 - e.3).abs() < 1e-4,
+                "the box's y range {}..{} vs {}..{}",
+                b.min[1],
+                b.max[1],
+                e.2,
+                e.3
+            );
+            assert!((b.min[2] as f64 - part.z0).abs() < 1e-4 && (b.max[2] as f64 - part.z1).abs() < 1e-4, "the box's z range");
+            assert!(built[0].1.is_manifold(), "every leaf box is a closed solid");
+        }
+    }
 }

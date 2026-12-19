@@ -17,8 +17,9 @@ const STILE: f64 = 0.12;
 const BOTTOM_RAIL: f64 = 0.20;
 /// Height of a mid rail.
 const MID_RAIL: f64 = 0.12;
-/// How far a panel field sits back from each face.
-const RECESS: f64 = 0.008;
+/// How far a panel field sits back from each face. Crate-internal so the opening's tests can read
+/// the recess the leaf meshes must honour in the model.
+pub(crate) const RECESS: f64 = 0.008;
 /// Thickness of a glass pane.
 const GLASS: f64 = 0.006;
 /// A panelled leaf taller than this gets a mid rail.
