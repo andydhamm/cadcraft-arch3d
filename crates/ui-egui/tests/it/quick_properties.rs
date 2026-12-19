@@ -27,8 +27,8 @@ fn text_typed_in_one_drawing_never_reaches_another() {
     let mut app = CadApp::new(Session::default(), Services::default());
     app.run("qpmode", json!({ "on": true })).unwrap();
     app.run("text", json!({ "at": [0, 0], "text": "First", "height": 1 })).unwrap();
-    let handle = texts(&app)[0].0.clone();
-    app.run("select", json!({ "handles": [handle] })).unwrap();
+    let first_handle = texts(&app)[0].0.clone();
+    app.run("select", json!({ "handles": [first_handle] })).unwrap();
     let first = app.session.active;
     // Quick Properties' Layer and Linetype boxes have no accessible name yet, which this test
     // does not cover.
@@ -47,17 +47,18 @@ fn text_typed_in_one_drawing_never_reaches_another() {
     h.run_steps(1);
     field(&h, "First").type_text("Typed");
     h.run_steps(2);
-    // Meanwhile a script or an agent opens another drawing and selects a text there with the
-    // same handle (handles repeat across drawings).
+    // Meanwhile a script or an agent opens another drawing and selects a text there. The two
+    // drawings do not number their objects alike, so the selection takes the second one's own.
     h.state_mut().run("new", json!({})).unwrap();
     h.state_mut().run("text", json!({ "at": [0, 0], "text": "Second", "height": 1 })).unwrap();
-    h.state_mut().run("select", json!({ "handles": [handle] })).unwrap();
+    let handle = texts(h.state())[0].0.clone();
+    h.state_mut().run("select", json!({ "handles": [handle.clone()] })).unwrap();
     h.run_steps(3);
     // Enter, as the field had focus: the second drawing keeps its text.
     h.key_press(Key::Enter);
     h.run_steps(3);
-    assert_eq!(texts(h.state()), [(handle.clone(), "Second".to_string())]);
+    assert_eq!(texts(h.state()), [(handle, "Second".to_string())]);
     h.state_mut().run("document.switch", json!({ "index": first })).unwrap();
     h.run_steps(3);
-    assert_eq!(texts(h.state()), [(handle, "First".to_string())]);
+    assert_eq!(texts(h.state()), [(first_handle, "First".to_string())]);
 }
