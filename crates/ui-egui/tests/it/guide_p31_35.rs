@@ -118,10 +118,7 @@ fn guide_p31_section_follows_phase_31_rules() {
     // schedule grouped by type, and the plan view's mark tags.
     assert!(all_steps.iter().any(|step| step.get("text").and_then(Value::as_str) == Some("D112101")), "the section never types the mark");
     assert!(all_steps.iter().any(|step| step.get("params").is_some_and(|p| p.get("schedules").is_some())), "the section never reads the schedules");
-    assert!(
-        all_steps.iter().any(|step| step.get("params").is_some_and(|p| p.get("planLabels").is_some())),
-        "the section never reads the plan labels"
-    );
+    assert!(all_steps.iter().any(|step| step.get("params").is_some_and(|p| p.get("plan").is_some())), "the section never reads the plan");
     for step in &all_steps {
         if let Some(why) = setup_break(step) {
             panic!("{why}");
@@ -279,6 +276,67 @@ fn the_phase_31_rules_survive_a_json_round_trip() {
         assert_eq!(setup_break(&back), setup_break(&step), "{shown} changed over a round trip");
         assert!(setup_break(&back).is_some(), "{shown} must break");
     }
+}
+
+/// Whether a step changes the model the reader looks at: a click on a widget, a typed value, a plan
+/// click or a keyword. A picture taken after one of these differs from the one before it.
+fn changes_the_model(step: &Value) -> bool {
+    step.get("label").is_some() || step.get("text").is_some() || step.get("plan").is_some() || step.get("keyword").is_some()
+}
+
+/// Section 35 replays to its end: the setup ends at the door schedule, every step the reader does is
+/// answered by the interface, the schedule's Grouping value is clicked where it is drawn, the plan
+/// view's labels are read from the plan, and each of its three pictures is taken after the change
+/// that puts a new subject in it.
+#[test]
+fn guide_section_35_replays_to_its_end() {
+    let all = steps(&read_section());
+    // Nothing the reader does is setup, and the setup does not run after it.
+    let count = all.iter().filter(|s| s.get("setup") == Some(&json!(true))).count();
+    assert!(count > 0 && all[..count].iter().all(|s| s.get("setup") == Some(&json!(true))));
+
+    // The door schedule is clicked in the plan, and the Properties row it shows is the Grouping
+    // value Type, drawn by `schedule_section` for the schedule the click selects.
+    let click = all
+        .iter()
+        .position(|s| s.get("plan").and_then(Value::as_array).is_some_and(|p| p[0].as_f64() == Some(10.0)))
+        .expect("the section clicks the door schedule");
+    let after = &all[click + 1];
+    assert_eq!(after.get("label").and_then(Value::as_str), Some("Type"), "no Type widget follows the schedule click");
+    assert_eq!(after.get("in").and_then(Value::as_str), Some("Properties"));
+
+    // The schedule is read after its group is set, and the plan view's labels from the plan itself.
+    let probes: Vec<&Value> = all.iter().filter(|s| s.get("run").and_then(Value::as_str) == Some("arch.inspect")).collect();
+    assert!(probes.iter().any(|s| s.get("params").is_some_and(|p| p.get("schedules").is_some())));
+    let plan = probes.iter().find(|s| s.get("params").is_some_and(|p| p.get("plan").is_some())).expect("the section never reads the plan");
+    assert_eq!(plan.get("params").and_then(|p| p.get("plan")), Some(&json!(true)));
+    assert!(all.iter().filter(|s| s.get("expect").is_some()).count() >= 3, "the section proves too little with expect steps");
+    let expect_at_plan_labels = all.iter().any(|s| {
+        s.get("expect")
+            .and_then(Value::as_object)
+            .and_then(|e| e.get("at").and_then(Value::as_str))
+            .is_some_and(|at| at.starts_with("/reply/plan/labels"))
+    });
+    assert!(expect_at_plan_labels, "the mark is not read from /reply/plan/labels");
+
+    // The three pictures, in order, each after a step that changes what the plan shows.
+    let shots: Vec<&Value> = all.iter().filter(|s| s.get("shot").is_some()).collect();
+    assert_eq!(shots.len(), 3, "the section holds {} shots", shots.len());
+    let mut previous_shot = 0usize;
+    for shot in &shots {
+        let name = shot.get("shot").and_then(Value::as_str).expect("a shot name");
+        let at = all.iter().position(|s| std::ptr::eq(s, *shot)).expect("the shot step");
+        assert!(at > previous_shot);
+        let between = &all[previous_shot..at];
+        assert!(between.iter().any(changes_the_model), "the shot {name:?} repeats the picture before it: nothing changes the model");
+        previous_shot = at;
+    }
+    assert!(all.iter().any(|s| s.get("shot").and_then(Value::as_str) == Some("placed")));
+    assert!(all.iter().any(|s| s.get("shot").and_then(Value::as_str) == Some("grouped")));
+    assert!(all.iter().any(|s| s.get("shot").and_then(Value::as_str) == Some("marks")));
+    // The section ends on its last picture, so the reader is not left mid-tool.
+    assert!(all.iter().any(|s| s.get("key").and_then(Value::as_str) == Some("Escape") || s.get("label").is_some()));
+    assert!(count < all.len() && all.len() > count, "the section is {all:#?} steps");
 }
 
 /// Every shot of the section is a stem named once, with a prose caption of at least twelve

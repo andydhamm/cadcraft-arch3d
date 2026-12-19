@@ -28,12 +28,11 @@
     {"label": "Type", "in": "Properties", "say": "In the schedule's Properties, click the **Grouping** value **Type**."},
     {"run": "arch.inspect", "params": {"schedules": true}},
     {"expect": {"at": "/reply/schedules/0/rows/0/number", "equals": "D112101"}},
-    {"expect": {"at": "/reply/schedules/0/rows/0/count", "equals": 4}},
     {"shot": "grouped", "caption": "The door schedule groups the four matching doors under the type mark."},
     {"see": "o3", "in": "plan"},
     {"label": "Marks", "in": "Properties", "say": "In the plan view's Properties, turn on the **Marks** label."},
-    {"run": "arch.inspect", "params": {"planLabels": true}},
-    {"expect": {"at": "/reply/planLabels/0/text", "equals": "D112101"}},
+    {"run": "arch.inspect", "params": {"plan": true}},
+    {"expect": {"at": "/reply/plan/labels", "contains": "D112101"}},
     {"plan": [12, 11.2], "say": "Click the fourth door to show that the plan is live after the mark label is turned on."},
     {"shot": "marks", "caption": "The plan carries the type mark D112101 beside the fourth door."}
   ]

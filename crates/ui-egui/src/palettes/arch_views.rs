@@ -19,9 +19,11 @@ const PLAN_LABELS: [(&str, &str); 6] = [
     ("Marks", "marks"),
 ];
 
-/// Shows the Schedule grouping row when exactly one schedule table is selected.
+/// Shows the Schedule grouping row when the selection holds a schedule table.
 ///
-/// Returns `true` when the group was drawn, so callers can keep the schedule's labels unique.
+/// The schedule is resolved from the selection by handle, so a schedule picked in the plan shows the
+/// row like one picked from the table list. Returns `true` when the group was drawn, so callers can
+/// keep the schedule's labels unique.
 pub(crate) fn schedule_section(app: &mut CadApp, ui: &mut egui::Ui, selection: &[Handle]) -> bool {
     let Some(id) = selected_schedule_id(app, selection) else {
         return false;
@@ -50,7 +52,8 @@ pub(crate) fn plan_view_section(app: &mut CadApp, ui: &mut egui::Ui) {
     let Some(name) = active_plan_view_name(app) else {
         return;
     };
-    let labels = app.run("arch.inspect", json!({ "planLabels": true })).map(|v| label_flags(&v)).unwrap_or_default();
+    // The plan view's own answer says which labels it draws; `arch.inspect` has no `planLabels` key.
+    let labels = app.run("arch.inspect", json!({ "plan": true })).map(|v| plan_label_flags(&v)).unwrap_or_default();
     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
         group_header(ui, "Plan View");
         for (label, flag) in PLAN_LABELS {
@@ -90,16 +93,19 @@ fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
 }
 
 fn selected_schedule_id(app: &mut CadApp, selection: &[Handle]) -> Option<String> {
-    let [handle] = selection else {
-        return None;
-    };
-    let kind = app.session.doc().ok()?.entity(*handle).map(|e| e.kind.type_name().to_ascii_lowercase())?;
-    if !kind.contains("table") && !kind.contains("schedule") {
-        return None;
-    }
+    let handle = selection.first()?;
     let hex = handle.hex();
     let inspected = app.run("arch.inspect", json!({ "schedules": true })).ok()?;
-    matching_schedule_id(&inspected, &hex).or_else(|| first_schedule_id(&inspected))
+    // A schedule picked in the plan carries its proxy handle and no entity of its own that names it,
+    // so the handle is matched against the inspected rows first.
+    if let Some(id) = matching_schedule_id(&inspected, &hex) {
+        return Some(id);
+    }
+    let kind = app.session.doc().ok()?.entity(*handle).map(|e| e.kind.type_name().to_ascii_lowercase())?;
+    if kind.contains("table") || kind.contains("schedule") {
+        return first_schedule_id(&inspected);
+    }
+    None
 }
 
 fn edit_schedule_group(app: &mut CadApp, id: &str, group: &str) {
@@ -151,10 +157,57 @@ fn find_object_with_active_name(v: &Value) -> Option<String> {
     }
 }
 
-fn label_flags(v: &Value) -> Vec<String> {
+/// The plan view's label flags, from `arch.inspect {plan}`: a flag the annotation set holds as on,
+/// or one a generated label of that kind proves is on.
+fn plan_label_flags(v: &Value) -> Vec<String> {
     let mut out = Vec::new();
     collect_true_flags(v, &mut out);
+    for kind in plan_label_kinds(v) {
+        if let Some(flag) = label_flag_for_kind(&kind)
+            && !out.iter().any(|held| held == flag)
+        {
+            out.push(flag.to_string());
+        }
+    }
     out
+}
+
+/// The kinds of the plan annotation's labels, wherever the probe nests them.
+fn plan_label_kinds(v: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    collect_label_kinds(v, &mut out);
+    out
+}
+
+fn collect_label_kinds(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Object(map) => {
+            if let Some(items) = map.get("labels").and_then(Value::as_array) {
+                for item in items {
+                    if let Some(kind) = item.get("kind").and_then(Value::as_str) {
+                        out.push(kind.to_string());
+                    }
+                    collect_label_kinds(item, out);
+                }
+            }
+            map.values().for_each(|value| collect_label_kinds(value, out));
+        }
+        Value::Array(items) => items.iter().for_each(|item| collect_label_kinds(item, out)),
+        _ => {}
+    }
+}
+
+/// The `planview.edit` flag a generated plan label kind proves is on.
+fn label_flag_for_kind(kind: &str) -> Option<&'static str> {
+    match kind {
+        "roomName" => Some("name"),
+        "roomArea" => Some("area"),
+        "roomDimensions" => Some("dimensions"),
+        "roomCeiling" => Some("ceiling"),
+        "roomNumber" | "scheduleNumber" | "doorTag" | "windowTag" => Some("numbers"),
+        "typeMark" => Some("marks"),
+        _ => None,
+    }
 }
 
 fn collect_true_flags(v: &Value, out: &mut Vec<String>) {
