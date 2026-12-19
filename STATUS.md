@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-19 13:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-19 13:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 32 of 32: Phase 32 — 0 of 1 segments merged**
 
-19,669 workspace tests passing at the last merge · 2181 segments merged in all · 0 of 19 seats working
+19,669 workspace tests passing at the last merge · 2181 segments merged in all · 0 of 19 seats working · PAUSED
 
 ## Phases
 
@@ -42,7 +42,7 @@ Updated 2026-12-19 13:30 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | — | 1.9 h so far · expected done Dec 19 13:35–Jan 10 21:44 UTC |
+| 32 | Phase 32 | pending | — | 2.2 h so far · expected done Dec 19 13:51–Jan 10 22:00 UTC |
 
 ## Phase 32 segments
 
@@ -87,8 +87,8 @@ Updated 2026-12-19 13:30 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | held | 189 |
 | mai-flash-b | mai-code-1.1-flash | held | 143 |
 | mai-flash-esc | mai-code-1.1-flash | held | 221 |
-| qwen4-ws1 | qwen4 | gate | 482 |
-| qwen4-ws2 | qwen4 | gate | 131 |
+| qwen4-ws1 | qwen4 | gate | 483 |
+| qwen4-ws2 | qwen4 | gate | 132 |
 | qwen4-ws5 | qwen4 | idle | 247 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1748 |
-| tturbo-mac2 | tturbo-ultraheretic | down | 1121 |
+| tturbo-mac2 | tturbo-ultraheretic | held | 1121 |
