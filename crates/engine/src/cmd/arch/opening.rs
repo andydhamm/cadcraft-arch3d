@@ -815,6 +815,19 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
                 explicit_type_field_given = true;
             }
         }
+        // A bay given its own depth or side angle must leave its centre panel at least
+        // MIN_CENTRE_PANEL wide; it is refused, naming projectionDepth, instead of being clamped.
+        // The clamp in arch3d's projection_spec stays for drawings saved before types existed.
+        if p.get("projectionDepth").is_some_and(|v| !v.is_null()) || p.get("sideAngle").is_some_and(|v| !v.is_null()) {
+            if let OpeningType::Window(wt) = &ty {
+                if wt.projection.name() == "bay" {
+                    let spec =
+                        cadcraft_arch::projection::ProjectionSpec { depth: wt.projection_depth, side_angle: wt.side_angle, ..Default::default() };
+                    cadcraft_arch::projection::validate_projection(&spec, Vec2::new(0.0, 0.0), Vec2::new(width, 0.0))
+                        .map_err(|e| crate::cmd::bad(cmd, e.0))?;
+                }
+            }
+        }
     }
 
     door_operation_for_command(cmd, kind, &ty)?;

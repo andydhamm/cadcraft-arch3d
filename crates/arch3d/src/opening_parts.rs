@@ -151,14 +151,18 @@ fn max_side_run(width: f64) -> f64 {
     ((width - MIN_CENTRE_PANEL) / 2.0).max(0.0)
 }
 
-/// The [`ProjectionSpec`] of `o`, from its stored window type's projection: a box stands square to the
-/// wall and a bow splits its arc into `sashes` panels. `None` for a window that does not project.
+/// The [`ProjectionSpec`] of a window, from its stored window type's projection: a box stands square to
+/// the wall and a bow splits its arc into `sashes` panels. `None` for a window that does not project,
+/// and for any opening that is not a window.
 ///
 /// A bay's side panels never run past the middle of the unit: a drawing saved before types existed is
 /// typed through the style table (a 0.6 m depth at 45 degrees), and on a narrow unit that run reaches
 /// the centre, where the two outer corners meet and the centre panel collapses to a point. Such a bay
 /// keeps its depth and its centre panel — the side panels run only as far as the centre panel is left.
 pub(crate) fn projection_spec(o: &Opening) -> Option<ProjectionSpec> {
+    if o.kind != OpeningKind::Window {
+        return None;
+    }
     let w = match o.window_type() {
         Some(w) => w,
         None => return None,
@@ -209,6 +213,9 @@ fn projection_panes(wall: &Wall, o: &Opening, base: f64) -> Vec<Pane> {
     let Some(panels) = projection_panels(&spec, a, b) else { return Vec::new() };
     let (z0, z1) = ((base + o.sill) + PANEL_FRAME, (base + o.sill + o.height) - PANEL_FRAME);
     if !(z1 > z0) {
+        return Vec::new();
+    }
+    if !crate::projecting::projecting_meshes(o, Some(wall), &spec, base, None).iter().any(|m| m.material == "window-glass") {
         return Vec::new();
     }
     // The projection stands out on the outward side of the wall the panels run along, so a panel's

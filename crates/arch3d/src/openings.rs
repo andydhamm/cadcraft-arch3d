@@ -56,17 +56,42 @@ pub fn has_glass(o: &Opening) -> bool {
 /// Both [`opening_meshes`], [`glass_plane`] and the pane list read these numbers.
 ///
 /// A half-glazed door's rectangle is the upper half of the frame's glass ([`half_glazed`]); the
-/// leaf is solid below it. Every other opening keeps the whole rectangle.
+/// leaf is solid below it. Every other opening keeps the whole rectangle. A glazed or half-glazed
+/// leaf carries its glass on the leaf's own mid-plane ([`leaf_glass_off`]); any other glass is
+/// centred on the frame's depth.
 pub(crate) fn flat_glass(o: &Opening, wall_t: f64, base: f64, top: f64) -> (GlassRect, f64) {
     let frame_z0 = base + o.sill;
     let frame_z1 = (base + o.sill + o.height).min(top);
     let fw = o.frame_width;
-    let off = band_offset(o.recess - wall_t / 2.0 + o.frame_depth / 2.0, GLASS_T, wall_t);
+    let off =
+        leaf_glass_off(o, wall_t, frame_z0, frame_z1).unwrap_or_else(|| band_offset(o.recess - wall_t / 2.0 + o.frame_depth / 2.0, GLASS_T, wall_t));
     let (mut z0, mut z1) = (frame_z0 + fw, frame_z1 - fw);
     if half_glazed(o) {
         z0 = (z0 + z1) / 2.0;
     }
     (GlassRect::new(-o.width / 2.0 + fw, o.width / 2.0 - fw, z0, z1), off)
+}
+
+/// The offset from the wall centre plane of the leaf a door's glass is set in: a hinged, dual-swing,
+/// pocket or bifold door whose leaf is glazed or half-glazed carries its pane on its leaves'
+/// mid-plane, inside the leaf, so the glass and the solid part of the leaf share one plane (a
+/// half-glazed leaf is glass above and leaf below at the same depth). `None` for every other opening
+/// (windows, shower, sliding and fixed doors, slab and panelled leaves), whose glass stays on the
+/// frame plane, and when the leaves do not all stand on one plane.
+fn leaf_glass_off(o: &Opening, wall_t: f64, frame_z0: f64, frame_z1: f64) -> Option<f64> {
+    if o.kind != OpeningKind::Door {
+        return None;
+    }
+    let dt = o.door_type()?;
+    if !matches!(dt.leaf, LeafKind::Glazed | LeafKind::HalfGlazed) {
+        return None;
+    }
+    if !matches!(dt.operation, DoorOperation::Swing | DoorOperation::DualSwing | DoorOperation::Pocket | DoorOperation::Bifold) {
+        return None;
+    }
+    let parts = leaf_parts(o, wall_t, frame_z0, frame_z1);
+    let first = parts.first()?.off;
+    (first.is_finite() && parts.iter().all(|p| (p.off - first).abs() < 1e-9)).then_some(first)
 }
 
 /// Whether `o` is a door whose leaf is glazed in its upper half only, so [`flat_glass`] gives it a
@@ -482,6 +507,18 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
     let kind_is_window = matches!(o.kind, OpeningKind::Window);
     let shaped_init = if kind_is_window && o.top != OpeningTop::Square { shaped_parts(o, wall, dir, base, roof_top, "window") } else { None };
     let shaped = shaped_init.is_some();
+    // A bay, box or bow window stands out from the wall's exterior face and is built by
+    // [`crate::projecting`]: its panels, seat board, sill band and lean-to roof carry the opening's
+    // glass and sill, so the flat glass, sashes and exterior sill the wall plane would build are
+    // left out. The spec is the one [`crate::opening_parts`] reports its panes from, so a reported
+    // pane is a built pane. The wall's own hole is cut from the opening's dimensions either way, so
+    // the projection keeps its daylight. The house roof's covering finish is not an opening's
+    // input, so the projection carries the plain roof material.
+    let projecting = (kind_is_window && !shaped).then(|| crate::opening_parts::projection_spec(o)).flatten().and_then(|spec| {
+        let meshes = crate::projecting::projecting_meshes(o, Some(*wall), &spec, base, None);
+        (!meshes.is_empty()).then_some((spec, meshes))
+    });
+    let projecting_spec = projecting.as_ref().map(|(spec, _)| spec);
     let (shaped_meshes, shaped_header) = shaped_init.unzip();
     let shaped_header = shaped_header.flatten();
     let mut meshes: BTreeMap<String, Mesh> = shaped_meshes.unwrap_or_default();
@@ -626,8 +663,10 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
     }
 
     // Grilles and glass: the bars sit in the same glass plane and are inserted
-    // before the glass mesh so a probe on the glass centre reports the grille.
-    if has_glass(o) && !shaped {
+    // before the glass mesh so a probe on the glass centre reports the grille. A projecting
+    // window's glass, frames, seat and roof are built by `crate::projecting`; its flat wall-plane
+    // glass and sash members are left out.
+    if has_glass(o) && !shaped && projecting_spec.is_none() {
         let (glass_rect, glass_off) = flat_glass(o, wall_t, base, top);
         // A glass rectangle with a non-finite number or no extent glazes nothing: `sash::build`
         // refuses it and `push_box` rejects a zero-length pane, so a hostile opening does no sash or
@@ -736,8 +775,9 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
         }
     }
 
-    // Exterior sill (for windows) or sill on selected side(s).
-    if is_window && sd > 0.0 {
+    // Exterior sill (for windows) or sill on selected side(s). A projection carries its own sill
+    // band under its panels, so the wall plane's sill is left out for one.
+    if is_window && sd > 0.0 && projecting_spec.is_none() {
         let right_off = band_offset(o.recess - wall_t / 2.0, 0.04, wall_t);
         let left_off = band_offset(o.recess + wall_t / 2.0, 0.04, wall_t);
         let mut side_sill = |side: &str, off: f64, material: &str| {
@@ -788,6 +828,11 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
     if !extra_leaf_meshes.is_empty() {
         let insert_at = ordered.iter().position(|m| part_rank(&m.material) > leaf_rank).unwrap_or(ordered.len());
         ordered.splice(insert_at..insert_at, extra_leaf_meshes);
+    }
+    // A projection's own solids: panels, seat board, sill band and roof, all closed prisms tagged
+    // with the opening's id, so a probe reads their parts from their materials.
+    if let Some((_spec, meshes)) = projecting {
+        ordered.extend(meshes);
     }
     // Door hardware comes last, one closed mesh per box: every box has the same material, and the
     // boxes overlap, so merging them would break the probe's crossing parity.
@@ -866,6 +911,100 @@ fn box_between(a: Vec2, b: Vec2, z0: f64, z1: f64, depth: f64, material: &str, i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The part a probe reports at `p`, in the scene the incremental build makes for `model` — the
+    /// path the 3D view, `probe` and the checks all read.
+    fn probe_part(model: &ArchModel, p: [f64; 3]) -> Option<String> {
+        let (cache, _) = crate::incremental::SceneCache::new(model);
+        crate::probe::probe(cache.scene(), cadcraft_geom::Vec3::new(p[0], p[1], p[2])).map(|h| h.part)
+    }
+
+    /// A projecting window of `style`: a 2.4 × 1.2 unit at sill 0.9, with the projection, depth,
+    /// side angle and sashes taken from the style table's entry for the name and then set on the
+    /// opening.
+    fn projecting_window(style: &str, depth: f64, side_angle: f64, sashes: u8) -> Opening {
+        let from_table = match cadcraft_doc::arch::opening_type::type_for_style(OpeningKind::Window, style, 2.4) {
+            Some(cadcraft_doc::arch::OpeningType::Window(w)) => w,
+            _ => cadcraft_doc::arch::WindowType::default(),
+        };
+        let mut o = window_opening();
+        o.width = 2.4;
+        o.height = 1.2;
+        o.sill = 0.9;
+        o.style = style.to_string();
+        o.window_type = Some(cadcraft_doc::arch::WindowType {
+            operation: from_table.operation,
+            projection: from_table.projection,
+            projection_depth: depth,
+            side_angle,
+            sashes,
+            ..cadcraft_doc::arch::WindowType::default()
+        });
+        o
+    }
+
+    /// A 10 m exterior wall 0.2 m thick running along +x at y = 0, with `o` on it — the shape a
+    /// check probes a projection in.
+    fn projecting_model(o: &Opening) -> ArchModel {
+        let mut model = ArchModel::default();
+        model.walls.push(Wall {
+            id: ArchId(1),
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(10.0, 0.0),
+            thickness: 0.2,
+            height: 2.5,
+            ..Default::default()
+        });
+        model.openings.push(o.clone());
+        model
+    }
+
+    /// A bay, a box and a five-sash bow are built by the real 3D build, not only by the projection
+    /// helper: every pane the reported list names is built glass in the model, the seat board is
+    /// under the projection 0.3 m out from the wall, and the lean-to roof is over it just above the
+    /// head. The wall's own hole stays cut, so each projection keeps its daylight.
+    #[test]
+    fn projecting_windows_are_built_in_the_model() {
+        for (style, depth, side_angle, sashes) in [("bay", 0.6f64, 60.0f64, 3u8), ("box", 0.5, 90.0, 3), ("bow", 0.5, 0.0, 5)] {
+            let o = projecting_window(style, depth, side_angle, sashes);
+            let model = projecting_model(&o);
+            let panes = crate::opening_parts::panes(&model, &o);
+            assert!(!panes.is_empty(), "{style}: no panes reported");
+            for (k, p) in panes.iter().enumerate() {
+                assert_eq!(probe_part(&model, p.centre).as_deref(), Some("glass"), "{style}: pane {k} at {:?} is not built glass", p.centre);
+            }
+            // The projection stands out on the exterior face, y < 0 for a wall running along +x.
+            let (out, head) = (-(model.walls[0].thickness / 2.0 + 0.3), o.sill + o.height);
+            assert_eq!(probe_part(&model, [o.offset, out, o.sill - 0.01]).as_deref(), Some("seat"), "{style}: no seat board under the projection");
+            let roof_z = head + crate::projecting::ROOF_ABOVE_HEAD + crate::projecting::ROOF_T / 2.0;
+            assert_eq!(probe_part(&model, [o.offset, out, roof_z]).as_deref(), Some("roof"), "{style}: no roof over the projection");
+        }
+    }
+
+    /// A flat window is untouched by the projection branch: its glass stands in the wall's thickness
+    /// band, its mesh is built as today, and no projection part — seat board or roof — is made for
+    /// it.
+    #[test]
+    fn flat_window_glass_is_unchanged() {
+        let mut o = window_opening();
+        o.window_type = Some(cadcraft_doc::arch::WindowType {
+            operation: cadcraft_doc::arch::WindowOperation::Casement,
+            ..cadcraft_doc::arch::WindowType::default()
+        });
+        let model = projecting_model(&o);
+        let panes = crate::opening_parts::panes(&model, &o);
+        assert_eq!(panes.len(), 1, "a flat casement carries one pane");
+        let half_t = model.walls[0].thickness / 2.0;
+        assert!(panes[0].centre[1].abs() <= half_t, "the pane left the wall band: {}", panes[0].centre[1]);
+        assert_eq!(probe_part(&model, panes[0].centre).as_deref(), Some("glass"), "the flat window's glass is built");
+        let wm: BTreeMap<ArchId, &Wall> = model.walls.iter().map(|w| (w.id, w)).collect();
+        let meshes = opening_meshes(&wm, &o, None);
+        assert!(meshes.iter().any(|m| m.material == "window-glass"), "the flat window's glass mesh is built");
+        for m in &meshes {
+            assert!(!m.material.contains("-seat") && !m.material.contains("-headboard"), "{} is a projection part", m.material);
+            assert!(!m.material.starts_with("window-roof"), "{} is a projection roof", m.material);
+        }
+    }
 
     #[test]
     fn sash_sorts_with_the_frame_and_seat_with_the_sill() {
@@ -2373,6 +2512,56 @@ mod tests {
         assert!(in_mesh(glass, p), "a quarter of the way up a glazed door is no longer glass");
     }
 
+    /// The glass of a hinged glazed or half-glazed door stands inside its leaf, on the leaf's
+    /// mid-plane, so the leaf's lower half and its pane share one plane: at the pane's own depth a
+    /// half-glazed door is glass above its middle and leaf below it. `glass_plane` and the pane list
+    /// read the same offset. A sliding door's glass stays off its leaves, and a window's where it was.
+    #[test]
+    fn door_glass_stands_in_its_leaf_plane() {
+        let model = wall_model();
+        let wall = &model.walls[0];
+        let dir = (wall.end - wall.start).normalized();
+        let normal = Vec2::new(-dir.y, dir.x);
+        for leaf in [LeafKind::Glazed, LeafKind::HalfGlazed] {
+            let o = leaf_kind_door(leaf);
+            let part = leaf_parts(&o, wall.thickness, o.sill, (o.sill + o.height).min(wall.height))
+                .into_iter()
+                .next()
+                .expect("a hinged door has one leaf part");
+            let meshes = opening_meshes(&walls_map(&model), &o, None);
+            let glass = meshes.iter().find(|m| m.material == "door-glass").expect("the door builds its pane");
+            let wood = meshes.iter().find(|m| m.material == "door-leaf").expect("the door builds its leaf");
+            let mid = wall.start + dir * o.offset;
+            let depth_of = |p: &[f32; 3]| (Vec2::new(p[0] as f64, p[1] as f64) - mid).dot(normal);
+            for p in &glass.positions {
+                let d = depth_of(p) - part.off;
+                assert!(d.abs() <= part.depth / 2.0 + 1e-6, "{leaf:?}: a glass vertex is {d} m off the leaf's mid-plane");
+            }
+            let plane = glass_plane(&model, &o).expect("a glazed door has a glass plane");
+            let plane_off = (Vec2::new(plane.centre.x, plane.centre.y) - mid).dot(normal);
+            assert!((plane_off - part.off).abs() < 1e-9, "{leaf:?}: the glass plane is {plane_off}, the leaf's mid-plane {}", part.off);
+            if leaf == LeafKind::HalfGlazed {
+                // At the pane's depth, a point in the lower half is leaf and never glass.
+                let gb = glass.bounds();
+                let lb = wood.bounds();
+                let (x, y) = (plane.centre.x, plane.centre.y);
+                let z = lb.min[2] + (gb.min[2] - lb.min[2]) * 0.5;
+                assert!(in_mesh(wood, [x, y, z]), "{leaf:?}: the lower half at the pane's depth is not leaf");
+                assert!(!in_mesh(glass, [x, y, z]), "{leaf:?}: the lower half at the pane's depth is glass");
+            }
+        }
+        // A sliding pair runs on two tracks; its glass stays where it was, off both leaves.
+        let mut sliding = leaf_kind_door(LeafKind::Glazed);
+        if let Some(mut dt) = sliding.door_type() {
+            dt.operation = DoorOperation::Sliding;
+            dt.leaves = 2;
+            sliding.door_type = Some(dt);
+        }
+        assert!(leaf_glass_off(&sliding, wall.thickness, 0.0, 2.1).is_none(), "a sliding door's glass is not moved");
+        assert!(leaf_glass_off(&window_opening(), wall.thickness, 0.9, 2.1).is_none(), "a window's glass is not moved");
+        assert!(leaf_glass_off(&leaf_kind_door(LeafKind::Slab), wall.thickness, 0.0, 2.1).is_none(), "a slab door has no glass to move");
+    }
+
     /// A window whose top follows the roof, with no roof to follow, must fall back to the square
     /// components rather than build nothing: its glass and frame still exist and stay finite.
     #[test]
@@ -2460,9 +2649,9 @@ mod tests {
         }
     }
 
-    /// A glazed or half-glazed leaf keeps its glass where it is today: the opening still builds the
-    /// pane on the frame plane, and the leaf stays the plain box its parts ask for, so no second
-    /// pane is built over it.
+    /// A glazed or half-glazed leaf keeps the opening's glass: the opening still builds the pane (on
+    /// the leaf's mid-plane, see [`leaf_glass_off`]), and the leaf stays the plain box its parts ask
+    /// for, so no second pane is built over it.
     #[test]
     fn a_glazed_and_a_half_glazed_leaf_keep_the_openings_glass() {
         for leaf in [LeafKind::Glazed, LeafKind::HalfGlazed] {

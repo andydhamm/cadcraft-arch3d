@@ -60,7 +60,7 @@ pub fn roof_material(finish: Option<&str>) -> String {
 /// missing or degenerate, or the projection cannot be drawn.
 pub fn projecting_meshes(o: &Opening, wall: Option<&Wall>, spec: &ProjectionSpec, base: f64, finish: Option<&str>) -> Vec<Mesh> {
     let Some(wall) = wall else { return Vec::new() };
-    if o.kind != OpeningKind::Window || !matches!(wall.id, _) {
+    if o.kind != OpeningKind::Window {
         return Vec::new();
     }
     let d = wall.end - wall.start;
@@ -82,11 +82,14 @@ pub fn projecting_meshes(o: &Opening, wall: Option<&Wall>, spec: &ProjectionSpec
     }
 
     let mut out: Vec<Mesh> = Vec::new();
-    // The panels: a frame member and a sheet of glass on each panel's plan line.
+    // The panels: a sill rail and a head rail per panel, with the sheet of glass standing between
+    // them. A frame member over the panel's whole height would bury the 6 mm glass inside a solid
+    // slab on the same line, so the model would hold no glazing a probe could read (`glass`).
     let mut frames = Mesh::new("window-frame", o.id);
     let mut glass = Mesh::new("window-glass", o.id);
     for &(s, e) in &projection_panels(spec, s0, e0).unwrap_or_default() {
-        push_band(&mut frames, s, e, PANEL_FRAME, frame_z0, head, o.id);
+        push_band(&mut frames, s, e, PANEL_FRAME, frame_z0, frame_z0 + PANEL_FRAME, o.id);
+        push_band(&mut frames, s, e, PANEL_FRAME, head - PANEL_FRAME, head, o.id);
         push_band(&mut glass, s, e, PANEL_GLASS, frame_z0 + PANEL_FRAME, head - PANEL_FRAME, o.id);
     }
     if !frames.positions.is_empty() {

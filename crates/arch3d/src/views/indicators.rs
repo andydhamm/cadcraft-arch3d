@@ -72,10 +72,15 @@ pub(crate) fn opening_box(model: &ArchModel, o: &Opening, ov: Option<&OrthoView>
         if k.abs() < MIN_FACING {
             return None;
         }
-        if k > 0.0 {
-            face = [-normal[0], -normal[1]];
-        }
         lift = LIFT;
+        if k > 0.0 {
+            // The viewer looks at the exterior face, the right side of start -> end. A bay, box or
+            // bow window stands out on that side, so its indicators go in front of the whole
+            // projection (its panels, seat, sill band and roof), not on the wall face behind it,
+            // where the built projection would hide them. Their (s, z) stay a flat window's.
+            face = [-normal[0], -normal[1]];
+            lift += projection_reach(o, wall).unwrap_or(0.0);
+        }
     }
     if !(o.offset.is_finite() && o.width.is_finite() && o.height.is_finite() && o.sill.is_finite()) || o.width <= 0.0 || o.height <= 0.0 {
         return None;
@@ -89,6 +94,33 @@ pub(crate) fn opening_box(model: &ArchModel, o: &Opening, ov: Option<&OrthoView>
         z: [bottom, bottom + o.height],
         start: [sx, sy],
     })
+}
+
+/// How far (metres) the solids of a projecting window stand out past its host wall's exterior face,
+/// measured from the solids [`crate::projecting::projecting_meshes`] builds for it, so the frontmost
+/// panel, the sill band and the roof all count. `None` for an opening that does not project (a door,
+/// a flat window) or whose projection builds nothing.
+fn projection_reach(o: &Opening, wall: &Wall) -> Option<f64> {
+    if o.kind != OpeningKind::Window {
+        return None;
+    }
+    let spec = crate::opening_parts::projection_spec(o)?;
+    let d = wall.end - wall.start;
+    let len = d.len();
+    if !(len.is_finite() && len > 1e-9) {
+        return None;
+    }
+    // The exterior side: the right of start -> end, where `crate::projecting` builds the unit. Only
+    // the plan position of the solids is read, so the base elevation does not matter here.
+    let out = [d.y / len, -d.x / len];
+    let reach = crate::projecting::projecting_meshes(o, Some(wall), &spec, 0.0, None)
+        .iter()
+        .flat_map(|m| m.positions.iter())
+        .map(|p| (f64::from(p[0]) - wall.start.x) * out[0] + (f64::from(p[1]) - wall.start.y) * out[1])
+        .filter(|v| v.is_finite())
+        .fold(f64::NEG_INFINITY, f64::max);
+    let past_face = reach - wall.thickness / 2.0;
+    (past_face.is_finite() && past_face > 0.0).then_some(past_face)
 }
 
 /// The swing lines in `(s, z)` of a box `s0..s1 × z0..z1`: hinge jamb at `s0` when `hinge_start`.
@@ -699,6 +731,43 @@ mod tests {
         assert_eq!(l.len(), 2, "{l:?}");
         let casement = oriented(&l, |p| near(p, 6.55, 1.5));
         assert_eq!(casement.len(), 2, "{l:?}");
+    }
+
+    /// A bay, a box and a bow are built in front of the wall's exterior face, so their indicators
+    /// are placed in front of the whole projection: seen from outside, each casement keeps its two
+    /// swing lines, at the same (s, z) as a flat casement's.
+    #[test]
+    fn projecting_casements_keep_their_swing_lines_in_front_of_the_projection() {
+        let (_, ov) = south();
+        for (style, depth) in [("bay", 0.6), ("box", 0.5), ("bow", 0.9)] {
+            let from_table = match cadcraft_doc::arch::opening_type::type_for_style(OpeningKind::Window, style, 0.9) {
+                Some(OpeningType::Window(w)) => w,
+                _ => WindowType::default(),
+            };
+            let mut m = base();
+            let mut o = Opening::new(ArchId(0), 7.0, 0.9, 1.2, OpeningKind::Window);
+            o.style = style.into();
+            o.window_type = Some(WindowType {
+                operation: WindowOperation::Casement,
+                projection: from_table.projection,
+                projection_depth: depth,
+                side_angle: from_table.side_angle,
+                sashes: 1,
+                ..WindowType::default()
+            });
+            o.sill = 0.9;
+            m.push_opening(o.clone());
+            let reach = projection_reach(&o, &m.walls[0]).expect("the projection builds solids");
+            assert!(reach > 0.3, "{style}: the projection stands {reach} m out");
+            let l = lines_of(&m, &ov);
+            assert_eq!(l.len(), 2, "{style}: {l:?}");
+            let casement = oriented(&l, |p| near(p, 6.55, 1.5));
+            assert_eq!(casement.len(), 2, "{style}: {l:?}");
+            assert!(casement.iter().all(|x| (x.1[0] - 7.45).abs() < 1e-6), "{style}: {l:?}");
+        }
+        // A flat window never reaches past its wall face.
+        let flat = Opening::new(ArchId(0), 7.0, 0.9, 1.2, OpeningKind::Window);
+        assert!(projection_reach(&flat, &base().walls[0]).is_none());
     }
 
     #[test]
