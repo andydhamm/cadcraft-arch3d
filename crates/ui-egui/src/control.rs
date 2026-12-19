@@ -12,13 +12,16 @@
 //! - `engine.commands`: every command with menu path, aliases, params and enablement
 //! - `drawing.inspect {entities?, limit?}`: drawing summary and entities (verifies agent work)
 //! - `ui.inspect`: UI state, canvas rect, view, performance
-//! - `ui.elements {label?, role?, focused?}`: observed visible controls and actual egui focus
+//! - `ui.elements {label?, role?, focused?, in?}`: every widget of the last frame (egui's AccessKit
+//!   tree, [`crate::a11y_tree`]) with its panel, and actual egui focus
 //! - `ui.menu.list`: the menu tree; `ui.menu.invoke {command}`: like choosing a menu item
 //! - `ui.pointer {x, y, space?: "world"|"screen", button?: left|right, action?: click|move}`
 //! - `ui.click {x, y, shift?, ctrl?}`, `ui.move {x, y}`: real egui pointer input in screen points
+//! - `ui.scroll {x, y, lines?|dy?}`: wheel at a point; `ui.input {events}`: raw events
+//! - `ui.wait {frames?, idle?}`: reply after the queued input and `frames` painted frames
 //! - `ui.key {key, cmd?, shift?, alt?}`, `ui.text {text}`: synthetic keyboard input
 //! - `ui.set {...UiState fields}`, `ui.resize {width, height}`
-//! - `ui.screenshot {path?}`: PNG of the window; `ui.render {path?, width?, height?, fit?, window?,
+//! - `ui.screenshot {path?, inline?}`: PNG of the window (inline: `pngBase64` in the reply); `ui.render {path?, width?, height?, fit?, window?,
 //!   background?, plot_style?}`: headless render of the drawing (no window needed; fits the drawing
 //!   unless `fit` is false or a `window` is given; on the dark canvas unless `background` is
 //!   `white`, `paper` or `#rrggbb`; `plot_style` names a plot style table, which plots on white
@@ -119,7 +122,14 @@ impl Drop for PendingReply {
 
 pub enum Outcome {
     Done(Value),
-    Screenshot { path: Option<String> },
+    /// `inline`: the reply carries the PNG (`pngBase64`, `width`, `height`, `bytes`) and no file
+    /// is written.
+    Screenshot {
+        path: Option<String>,
+        inline: bool,
+    },
+    /// The app keeps the request's reply sender and answers in a later frame (`ui.wait`).
+    Deferred,
 }
 
 #[derive(Clone)]
@@ -170,39 +180,73 @@ fn widgets(ctx: &egui::Context) -> Vec<Widget> {
     ctx.data_mut(|data| data.get_temp::<Vec<Widget>>(widgets_id()).unwrap_or_default())
 }
 
-fn widget_json(widget: &Widget, focused: Option<egui::Id>) -> Value {
-    json!({
-        "id": format!("{:016x}", widget.id.value()), "label": widget.label, "role": widget.role,
-        "rect": widget.rect, "enabled": widget.enabled, "visible": widget.visible,
-        "selected": widget.selected, "focused": focused == Some(widget.id),
-    })
-}
-
 fn focus_json(ctx: &egui::Context) -> Value {
     let focused = ctx.memory(|memory| memory.focused());
     let observed = widgets(ctx);
     let widget = observed.iter().find(|widget| focused == Some(widget.id));
+    // The element tree names every widget; a recorded one only where the tree has no node for it.
+    let named = focused.and_then(|id| crate::a11y_tree::label_of(ctx, id));
+    let (label, role) = match (&named, widget) {
+        (Some((label, role)), _) => (Some(label.clone()), Some(role.clone())),
+        (None, Some(widget)) => (Some(widget.label.clone()), Some(widget.role.to_owned())),
+        (None, None) => (None, None),
+    };
     json!({
         "id": focused.map(|id| format!("{:016x}", id.value())),
-        "label": widget.map(|widget| &widget.label),
-        "role": widget.map(|widget| widget.role),
+        "label": label,
+        "role": role,
         "keyboardInput": crate::framework::widget_has_keyboard(ctx),
     })
 }
 
-fn elements(ctx: &egui::Context, params: &Value) -> Value {
-    let focused = ctx.memory(|memory| memory.focused());
-    Value::Array(
-        widgets(ctx)
-            .iter()
-            .filter(|widget| {
-                params.get("label").and_then(Value::as_str).is_none_or(|label| widget.label == label)
-                    && params.get("role").and_then(Value::as_str).is_none_or(|role| widget.role == role)
-                    && params.get("focused").and_then(Value::as_bool).is_none_or(|value| value == (focused == Some(widget.id)))
+/// `ui.elements`: every widget of the last frame's element tree (egui's AccessKit tree, see
+/// [`crate::a11y_tree`]) and the recorded widgets the tree has no node for, filtered by `label`,
+/// `role`, `focused` and `in` (a region, see [`crate::regions`]). Each with the region its centre
+/// is in (`panel`) and whether that centre is inside the window and a region (`visible`).
+fn elements(app: &CadApp, ctx: &egui::Context, params: &Value) -> Result<Value, String> {
+    let focused = ctx.memory(|memory| memory.focused()).map(|id| id.value());
+    let label = params.get("label").and_then(Value::as_str);
+    let role = params.get("role").and_then(Value::as_str);
+    let want_focused = params.get("focused").and_then(Value::as_bool);
+    let size = ctx.content_rect().size();
+    let regions = crate::regions::Regions::new(&inspect(app, ctx), &cmdline_state(app), [size.x, size.y]);
+    let inside = match params.get("in").and_then(Value::as_str) {
+        Some(panel) => Some(regions.panel_rect(panel)?),
+        None => None,
+    };
+    let window = regions.window();
+    let entry =
+        |id: u64, label: &str, role: &str, value: Option<&str>, rect: egui::Rect, enabled: bool, selected: Option<bool>, seen: Option<bool>| {
+            let centre = rect.center();
+            let panel = regions.of(centre);
+            json!({
+                "id": format!("{id:016x}"), "label": label, "role": role, "value": value,
+                "rect": [rect.left(), rect.top(), rect.width(), rect.height()], "enabled": enabled,
+                "visible": seen.unwrap_or(true) && window.contains(centre) && panel.is_some(), "selected": selected,
+                "focused": focused == Some(id), "panel": panel, "source": if seen.is_none() { "tree" } else { "recorded" },
             })
-            .map(|widget| widget_json(widget, focused))
-            .collect(),
-    )
+        };
+    let keep = |id: u64, r: &str, rect: egui::Rect| {
+        role.is_none_or(|want| want == r)
+            && want_focused.is_none_or(|want| want == (focused == Some(id)))
+            && inside.is_none_or(|area| area.contains(rect.center()))
+    };
+    let tree = crate::a11y_tree::elements(ctx, label, 4096);
+    let in_tree: std::collections::HashSet<u64> = tree.iter().map(|e| e.id).collect();
+    let mut out: Vec<Value> = tree
+        .iter()
+        .filter(|e| keep(e.id, &e.role, e.rect))
+        .map(|e| entry(e.id, &e.label, &e.role, e.value.as_deref(), e.rect, e.enabled, e.selected, None))
+        .collect();
+    for widget in widgets(ctx) {
+        let id = widget.id.value();
+        let rect = egui::Rect::from_min_size(egui::pos2(widget.rect[0], widget.rect[1]), egui::vec2(widget.rect[2], widget.rect[3]));
+        if in_tree.contains(&id) || label.is_some_and(|l| widget.label != l) || !keep(id, widget.role, rect) {
+            continue;
+        }
+        out.push(entry(id, &widget.label, widget.role, None, rect, widget.enabled, widget.selected, Some(widget.visible)));
+    }
+    Ok(Value::Array(out))
 }
 
 fn ok(v: Value) -> Outcome {
@@ -244,19 +288,34 @@ const METHODS: &[(&str, &str, &str)] = &[
         "",
         "UI state, canvas rect, view, cursor and snap, performance, keyboard focus, workspaceView (workspace, panels with groups and rects).",
     ),
-    ("ui.elements", "{label?, role?, focused?}", "Observed visible controls with their egui id, rectangle, state and focus."),
+    (
+        "ui.elements",
+        "{label?, role?, focused?, in?}",
+        "Every widget of the last frame (egui's accessibility tree): egui id, label, role, value, rectangle, state, focus, panel.",
+    ),
     ("ui.menu.list", "", "The menu tree."),
     ("ui.menu.invoke", "{command}", "Invoke a menu item like a click (interactive)."),
     ("ui.pointer", "{x, y, space?, button?, action?}", "Click or move in the drawing area (world coordinates by default). Right button = Enter."),
     ("ui.click", "{x, y, button?, shift?, ctrl?}", "Real egui click in screen points."),
     ("ui.move", "{x, y}", "Real egui pointer move in screen points."),
     ("ui.drag", "{x, y, to: [x, y], button?}", "Real press, move and release."),
+    ("ui.scroll", "{x, y, lines? | dy?}", "Move the pointer to (x, y) and turn the wheel: lines (negative scrolls further down a list) or points."),
+    ("ui.input", "{events: [...]}", "Raw input events, one pointer event per frame: move, press, release, wheel, key, text, gone."),
+    (
+        "ui.wait",
+        "{frames?, idle?}",
+        "Reply once queued input has been through a frame, then after `frames` more painted frames (and, with idle, nothing building).",
+    ),
     ("ui.key", "{key, cmd?, shift?, alt?}", "Synthetic key press."),
     ("ui.text", "{text}", "Synthetic text input."),
     ("ui.set", "UiState fields", "Change UI state: palettes, toolbars, command line, theme…"),
     ("ui.resize", "{width, height}", "Resize the window."),
     ("ui.focus", "", "Activate the native window."),
-    ("ui.screenshot", "{path?}", "PNG of the window (needs a presented frame)."),
+    (
+        "ui.screenshot",
+        "{path? | inline?}",
+        "PNG of the window (needs a presented frame); with inline, the PNG comes back as pngBase64 like ui.render.",
+    ),
     ("ui.render", "{path?, width?, height?, fit?, window?, background?, plot_style?}", "Headless render of the drawing; replies pngBase64."),
     ("app.open", "{path}", "Open a drawing."),
     ("app.save", "{path?}", "Save the drawing (Save As with a path)."),
@@ -365,6 +424,8 @@ pub fn inspect(app: &CadApp, ctx: &egui::Context) -> Value {
         "focus": focus_json(ctx),
         "canvasRect": app.canvas.rect.map(|c| json!([c.left(), c.top(), c.width(), c.height()])),
         "window": [r.width(), r.height()],
+        "pixelsPerPoint": ctx.pixels_per_point(),
+        "pointer": ctx.input(|i| i.pointer.latest_pos()).map(|p| [p.x, p.y]),
         "view": view.map(|v| json!({"center": [v.center.x, v.center.y], "height": v.height})),
         "drag": drag,
         "lastDrag": last_drag,
@@ -420,7 +481,13 @@ fn handle_request(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -
             let Some(id) = s("command").or(s("id")) else { return err("missing `command`") };
             let params = p.get("params").cloned().unwrap_or(json!({}));
             let params = if params.is_null() { json!({}) } else { params };
-            wrap(app.run(id, params))
+            // `quiet`: the command adds no line to the history, pass or fail (the guide's hidden steps).
+            let before = app.session.log.len();
+            let reply = app.run(id, params);
+            if p.get("quiet").and_then(Value::as_bool) == Some(true) {
+                app.session.log.truncate(before);
+            }
+            wrap(reply)
         }
         "ui.menu.invoke" => {
             let Some(id) = s("command").or(s("id")) else { return err("missing `command`") };
@@ -492,7 +559,7 @@ fn handle_request(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -
         "engine.commands" => ok(all_commands(app)),
         "drawing.inspect" | "document.inspect" => wrap(app.session.execute("drawing.inspect", p).map_err(|e| e.to_string())),
         "ui.inspect" => ok(inspect(app, ctx)),
-        "ui.elements" => ok(elements(ctx, p)),
+        "ui.elements" => wrap(elements(app, ctx, p)),
         "ui.focus" => {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             ok(Value::Null)
@@ -570,6 +637,44 @@ fn handle_request(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -
             app.synthetic.push(egui::Event::PointerButton { pos: to, button, pressed: false, modifiers });
             ok(Value::Null)
         }
+        "ui.scroll" => {
+            let (Some(x), Some(y)) = (f("x"), f("y")) else { return err("missing x/y") };
+            match wheel(egui::pos2(x as f32, y as f32), p) {
+                Ok(events) => {
+                    app.synthetic.extend(events);
+                    ok(Value::Null)
+                }
+                Err(e) => err(e),
+            }
+        }
+        "ui.input" => {
+            let Some(list) = p.get("events").and_then(Value::as_array).filter(|a| a.len() <= 256) else {
+                return err("missing `events`, a list of at most 256 input events");
+            };
+            let mut events = Vec::with_capacity(list.len());
+            for (i, event) in list.iter().enumerate() {
+                match input_events(event) {
+                    Ok(more) => events.extend(more),
+                    Err(e) => return err(format!("event {i}: {e}")),
+                }
+            }
+            let n = events.len();
+            app.synthetic.extend(events);
+            ok(json!({"queued": n}))
+        }
+        "ui.wait" => {
+            let frames = match p.get("frames") {
+                None | Some(Value::Null) => 1,
+                Some(v) => match v.as_u64().filter(|n| *n <= 600) {
+                    Some(n) => n as u32,
+                    None => return err("frames must be a whole number from 0 to 600"),
+                },
+            };
+            let idle = p.get("idle").and_then(Value::as_bool).unwrap_or(false);
+            app.waits.push(crate::Wait::new(req.reply.clone(), frames, idle));
+            ctx.request_repaint();
+            Outcome::Deferred
+        }
         "ui.key" => {
             let Some(key) = s("key").and_then(key_from) else { return err("unknown key") };
             let b = |k: &str| p.get(k).and_then(Value::as_bool).unwrap_or(false);
@@ -622,7 +727,11 @@ fn handle_request(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -
             if let Some(Err(e)) = s("path").map(cadcraft_engine::file_access::check_write) {
                 return err(e);
             }
-            Outcome::Screenshot { path: s("path").map(str::to_string) }
+            let inline = p.get("inline").and_then(Value::as_bool).unwrap_or(false);
+            if inline && s("path").is_some() {
+                return err("ui.screenshot takes `path` or `inline`, not both");
+            }
+            Outcome::Screenshot { path: s("path").map(str::to_string), inline }
         }
         "ui.render" => {
             let w = f("width").unwrap_or(1600.0).clamp(16.0, 8192.0) as u32;
@@ -687,6 +796,77 @@ fn handle_request(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -
         "ping" => ok(json!("pong")),
         other => err(format!("unknown method `{other}`; `control.methods` lists them (docs/control-protocol.md)")),
     }
+}
+
+fn pointer_button(v: Option<&Value>) -> Result<egui::PointerButton, String> {
+    match v.and_then(Value::as_str) {
+        None | Some("left" | "primary") => Ok(egui::PointerButton::Primary),
+        Some("right" | "secondary") => Ok(egui::PointerButton::Secondary),
+        Some("middle") => Ok(egui::PointerButton::Middle),
+        Some(other) => Err(format!("unknown button {other:?}")),
+    }
+}
+
+fn screen_point(v: Option<&Value>) -> Result<egui::Pos2, String> {
+    let a = v.and_then(Value::as_array).filter(|a| a.len() == 2).ok_or("needs [x, y]")?;
+    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite() && x.abs() < 1e6).ok_or("needs two finite numbers");
+    Ok(egui::pos2(n(0)? as f32, n(1)? as f32))
+}
+
+/// The pointer move and wheel event of `ui.scroll` (and a `wheel` input event) at `pos`: `lines`
+/// wheel lines or `dy` points; negative scrolls further down a list.
+fn wheel(pos: egui::Pos2, p: &Value) -> Result<Vec<egui::Event>, String> {
+    let amount = |k: &str| p.get(k).and_then(Value::as_f64).filter(|v| v.is_finite() && v.abs() <= 10_000.0);
+    let (unit, dy) = match (amount("lines"), amount("dy")) {
+        (Some(lines), None) => (egui::MouseWheelUnit::Line, lines),
+        (None, Some(dy)) => (egui::MouseWheelUnit::Point, dy),
+        _ => return Err("scroll needs either `lines` or `dy`, a finite number".into()),
+    };
+    Ok(vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::MouseWheel {
+            unit,
+            source: egui::MouseWheelSource::Unknown,
+            delta: egui::vec2(0.0, dy as f32),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ])
+}
+
+/// One entry of `ui.input`: `{"move": [x, y]}`, `{"press" | "release": [x, y], "button"?}`,
+/// `{"wheel": [x, y], "lines" | "dy"}`, `{"key": name, "pressed": bool}`, `{"text": s}` or
+/// `{"gone": true}`.
+pub(crate) fn input_events(event: &Value) -> Result<Vec<egui::Event>, String> {
+    let modifiers = egui::Modifiers {
+        shift: event.get("shift").and_then(Value::as_bool).unwrap_or(false),
+        ctrl: event.get("ctrl").and_then(Value::as_bool).unwrap_or(false),
+        ..Default::default()
+    };
+    if let Some(at) = event.get("move") {
+        return Ok(vec![egui::Event::PointerMoved(screen_point(Some(at))?)]);
+    }
+    for (key, pressed) in [("press", true), ("release", false)] {
+        if let Some(at) = event.get(key) {
+            let pos = screen_point(Some(at))?;
+            return Ok(vec![egui::Event::PointerButton { pos, button: pointer_button(event.get("button"))?, pressed, modifiers }]);
+        }
+    }
+    if let Some(at) = event.get("wheel") {
+        return wheel(screen_point(Some(at))?, event);
+    }
+    if let Some(name) = event.get("key").and_then(Value::as_str) {
+        let key = key_from(name).ok_or_else(|| format!("unknown key {name:?}"))?;
+        let pressed = event.get("pressed").and_then(Value::as_bool).ok_or("a key event needs `pressed`")?;
+        return Ok(vec![egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers }]);
+    }
+    if let Some(text) = event.get("text").and_then(Value::as_str) {
+        return Ok(vec![egui::Event::Text(text.chars().take(4096).collect())]);
+    }
+    if event.get("gone").and_then(Value::as_bool) == Some(true) {
+        return Ok(vec![egui::Event::PointerGone]);
+    }
+    Err("not an input event (move, press, release, wheel, key, text, gone)".into())
 }
 
 /// The `window` of a `ui.render` request: two finite corners [[x0, y0], [x1, y1]] around an area
@@ -893,6 +1073,22 @@ fn save_pathless_screenshot(img: &image::RgbaImage, token: u64) -> std::io::Resu
 /// private per-process directory, created exclusively with owner-only permissions; concurrent
 /// requests (even from two app instances with the same per-process token) cannot collide or
 /// follow a pre-created symlink.
+/// The reply to a captured `ui.screenshot`: the PNG inline (`inline`), else [`save_screenshot`].
+pub fn screenshot_reply(image: &egui::ColorImage, path: Option<&str>, inline: bool, token: u64) -> Value {
+    if !inline {
+        return save_screenshot(image, path, token);
+    }
+    let [w, h] = image.size;
+    let mut buf = Vec::with_capacity(w.saturating_mul(h).saturating_mul(4));
+    for c in &image.pixels {
+        buf.extend_from_slice(&c.to_array());
+    }
+    match image::RgbaImage::from_raw(w as u32, h as u32, buf) {
+        Some(img) => inline_screenshot(&img, token),
+        None => json!({"ok": false, "error": "bad image", "request": token}),
+    }
+}
+
 pub fn save_screenshot(image: &egui::ColorImage, path: Option<&str>, token: u64) -> Value {
     let [w, h] = image.size;
     let Some(len) = w.checked_mul(h).and_then(|pixels| pixels.checked_mul(4)) else {
@@ -1125,6 +1321,29 @@ mod tests {
     }
 
     #[test]
+    fn an_inline_screenshot_reply_has_ui_renders_shape_and_writes_no_file() {
+        let image = egui::ColorImage::filled([6, 4], egui::Color32::from_rgb(10, 20, 30));
+        let reply = screenshot_reply(&image, None, true, 7);
+        assert_eq!(reply["ok"], true, "{reply}");
+        let r = &reply["result"];
+        assert!(r["pngBase64"].is_string() && r["path"].is_null(), "{reply}");
+        assert_eq!((r["width"].as_u64(), r["height"].as_u64()), (Some(6), Some(4)));
+        let png = cadcraft_engine::cmd::file::base64_decode(r["pngBase64"].as_str().unwrap_or_default()).expect("base64");
+        assert_eq!(png.len() as u64, r["bytes"].as_u64().unwrap_or_default());
+        let back = image::load_from_memory(&png).expect("a PNG").to_rgba8();
+        assert_eq!(back.get_pixel(3, 2).0, [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn a_screenshot_takes_a_path_or_inline_not_both() {
+        let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+        let (req, _rx) = ControlRequest::new("ui.screenshot", json!({"path": "x.png", "inline": true}));
+        assert!(matches!(handle(&mut app, &egui::Context::default(), &req), Outcome::Done(v) if v["ok"] == false));
+        let (req, _rx) = ControlRequest::new("ui.screenshot", json!({"inline": true}));
+        assert!(matches!(handle(&mut app, &egui::Context::default(), &req), Outcome::Screenshot { path: None, inline: true }));
+    }
+
+    #[test]
     fn render_reply_has_base64_width_height_and_keeps_old_keys() {
         let r = render_reply(b"abc", 7, 5, Some("x.png"), false);
         assert_eq!(r["pngBase64"], "YWJj");
@@ -1191,7 +1410,7 @@ mod tests {
         let (req, _rx) = ControlRequest::new("ui.render", params);
         match handle(&mut app, &egui::Context::default(), &req) {
             Outcome::Done(v) => v,
-            Outcome::Screenshot { .. } => panic!("ui.render must not take a screenshot"),
+            Outcome::Screenshot { .. } | Outcome::Deferred => panic!("ui.render answers at once"),
         }
     }
 

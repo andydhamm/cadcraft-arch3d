@@ -18,6 +18,7 @@ pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
 };
 
 #[cfg(not(target_arch = "wasm32"))]
+pub mod a11y_tree;
 pub mod agents;
 pub mod aliasdlg;
 pub mod animation;
@@ -85,6 +86,7 @@ mod plan_see;
 mod plan_tabs;
 pub mod plotstyles;
 pub mod quick;
+pub mod regions;
 pub mod save_changed;
 pub mod save_loss;
 pub mod shortcut_menus;
@@ -414,6 +416,8 @@ pub struct CadApp {
     /// Admitted `ui.screenshot` requests, including completed-but-undrained ones.
     pub(crate) shots: capture::Shots,
     pub synthetic: Vec<egui::Event>,
+    /// `ui.wait` requests waiting for their frames ([`Wait`]).
+    pub(crate) waits: Vec<Wait>,
     /// Paste commands waiting for the system clipboard ([`clipboard::defer`]).
     pub(crate) paste: clipboard::Paste,
     /// Keys, text and clipboard events a floating panel's own OS window left over, with the
@@ -543,6 +547,7 @@ impl CadApp {
             capture_identity_epoch: 0,
             shots: capture::Shots::default(),
             synthetic: Vec::new(),
+            waits: Vec::new(),
             paste: clipboard::Paste::default(),
             forwarded: Vec::new(),
             forwarded_modifiers: None,
@@ -1265,6 +1270,8 @@ impl CadApp {
         if self.restore_modifiers.is_some() {
             ctx.request_repaint();
         }
+        // The element tree `ui.elements` reads, kept only while something can ask for it.
+        a11y_tree::want_for_app(ctx, self.wants_element_tree());
         // A long AutoLISP routine runs one bounded slice per frame, including hidden web/native
         // ticks; it must not depend on a paint or `RequestPaintWhileHidden`.
         // An agent's routine keeps its folders from its first slice on, also when the request that
@@ -1285,6 +1292,16 @@ impl CadApp {
             request_paint_while_hidden(ctx);
         }
         capture::request_hidden_paint(self, ctx);
+    }
+
+    /// Whether the element tree of each frame is kept ([`a11y_tree`]): while the control port or the
+    /// agent link can ask for it.
+    fn wants_element_tree(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        let agents = self.agents.status().port.is_some();
+        #[cfg(target_arch = "wasm32")]
+        let agents = false;
+        self.control_rx.is_some() || agents
     }
 
     /// Queue keys typed in a floating panel's own OS window (craft-ui's
@@ -1337,25 +1354,50 @@ impl CadApp {
         } else if let Some(modifiers) = self.restore_modifiers.take() {
             raw.events.insert(0, egui::Event::ModifiersChanged(modifiers));
         }
+        raw.events.extend(self.take_synthetic_batch());
+    }
+
+    /// The next batch of synthetic input for the frame's `RawInput` (what [`Self::raw_input_hook`]
+    /// puts in): one pointer event, or the keys and text up to the first key release, with the
+    /// pointer position and modifiers they need. Empty while the last batch waits for a real `ui`
+    /// pass. A host that feeds egui itself (a test harness) calls this before each frame.
+    pub fn take_synthetic_batch(&mut self) -> Vec<egui::Event> {
+        let mut out = Vec::new();
         if self.synthetic_injected || self.synthetic.is_empty() {
-            return;
+            return out;
         }
         let n = match self.synthetic.first() {
             Some(egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. }) => 1,
             _ => self.synthetic.iter().position(|e| matches!(e, egui::Event::Key { pressed: false, .. })).map_or(self.synthetic.len(), |i| i + 1),
         };
         if let Some(egui::Event::PointerMoved(p) | egui::Event::PointerButton { pos: p, .. }) = self.synthetic.first() {
-            raw.events.push(egui::Event::PointerMoved(*p));
+            out.push(egui::Event::PointerMoved(*p));
         }
         // A synthetic click holds its Shift/Ctrl (Shift+click a grip); the next move lets go.
         match self.synthetic.first() {
-            Some(egui::Event::PointerButton { modifiers, .. }) => raw.events.push(egui::Event::ModifiersChanged(*modifiers)),
-            Some(egui::Event::PointerMoved(_)) => raw.events.push(egui::Event::ModifiersChanged(egui::Modifiers::default())),
+            Some(egui::Event::PointerButton { modifiers, .. }) => out.push(egui::Event::ModifiersChanged(*modifiers)),
+            Some(egui::Event::PointerMoved(_)) => out.push(egui::Event::ModifiersChanged(egui::Modifiers::default())),
             _ => {}
         }
         let n = n.min(self.synthetic.len());
-        raw.events.extend(self.synthetic.drain(..n));
+        out.extend(self.synthetic.drain(..n));
         self.synthetic_injected = true;
+        out
+    }
+
+    /// Answer the `ui.wait` requests whose frames have passed, at the end of a settled frame: a
+    /// wait starts counting once every queued synthetic event has been through a real pass.
+    fn settle_waits(&mut self, ctx: &egui::Context) {
+        if self.waits.is_empty() {
+            return;
+        }
+        let input_done = self.synthetic.is_empty() && !self.synthetic_injected;
+        let idle = input_done && !self.session.lisp_busy() && !self.opening.busy() && !self.canvas.building();
+        let frames = self.ui_frames;
+        self.waits.retain_mut(|wait| !wait.settle(input_done, idle, frames));
+        if !self.waits.is_empty() {
+            ctx.request_repaint();
+        }
     }
 
     /// Lay out the whole window. This is the only place with a real UI pass.
@@ -1389,6 +1431,7 @@ impl CadApp {
         if !craft_ui::runtime::frame::will_rerun(&ctx) {
             self.ui_frames = self.ui_frames.saturating_add(1);
             capture::issue(self, &ctx);
+            self.settle_waits(&ctx);
         }
     }
 
@@ -1590,7 +1633,9 @@ impl CadApp {
             control::Outcome::Done(v) => {
                 let _ = reply.send(v);
             }
-            control::Outcome::Screenshot { path } => capture::admit(self, ctx, path, reply),
+            control::Outcome::Screenshot { path, inline } => capture::admit_shot(self, ctx, path, inline, reply),
+            // The request keeps its reply sender (`ui.wait`): answered in a later frame.
+            control::Outcome::Deferred => {}
         }
         // Input the agent queued, or a LISP routine it started that goes on in later frames' slices,
         // stays held to its folders.
@@ -1601,6 +1646,35 @@ impl CadApp {
         // see that transition even if a later command returns to the same drawing.
         capture::note_identity(self, ctx);
         ctx.request_repaint();
+    }
+}
+
+/// A `ui.wait` request: answered once queued input has been through a frame and `frames` more
+/// settled frames have been painted (with `idle`, also once nothing is building).
+pub(crate) struct Wait {
+    reply: std::sync::mpsc::Sender<ControlResponse>,
+    frames: u32,
+    idle: bool,
+    /// The settled frame count when the queued input was all through, once it is.
+    from: Option<u64>,
+}
+
+impl Wait {
+    pub(crate) fn new(reply: std::sync::mpsc::Sender<ControlResponse>, frames: u32, idle: bool) -> Self {
+        Self { reply, frames, idle, from: None }
+    }
+
+    /// True once answered (or nobody waits for the answer any more).
+    fn settle(&mut self, input_done: bool, idle: bool, frames: u64) -> bool {
+        if self.from.is_none() && input_done {
+            self.from = Some(frames);
+        }
+        let Some(from) = self.from else { return false };
+        if frames.saturating_sub(from) < u64::from(self.frames) || (self.idle && !idle) {
+            return false;
+        }
+        let _ = self.reply.send(serde_json::json!({"ok": true, "result": {"uiFrames": frames, "waited": frames - from}}));
+        true
     }
 }
 

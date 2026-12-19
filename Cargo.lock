@@ -1065,6 +1065,7 @@ dependencies = [
  "egui_extras",
  "egui_kittest",
  "image",
+ "kittest",
  "log",
  "naga",
  "rfd 0.18.0",

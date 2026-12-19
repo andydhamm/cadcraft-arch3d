@@ -12,7 +12,7 @@ fn call(app: &mut CadApp, method: &str, params: Value) -> Value {
     let (req, _reply) = ControlRequest::new(method, params);
     match handle(app, &egui::Context::default(), &req) {
         Outcome::Done(v) => v,
-        Outcome::Screenshot { .. } => Value::Null,
+        Outcome::Screenshot { .. } | Outcome::Deferred => Value::Null,
     }
 }
 
@@ -92,7 +92,7 @@ fn workspace_view_reports_plan_level_and_level_tab() {
     let (req, _reply) = ControlRequest::new("ui.inspect", json!({}));
     let reply = match handle(h.state_mut(), &ctx, &req) {
         Outcome::Done(v) => v,
-        Outcome::Screenshot { .. } => Value::Null,
+        Outcome::Screenshot { .. } | Outcome::Deferred => Value::Null,
     };
     let view = &reply["result"]["workspaceView"];
     assert_eq!(view["planLevel"], 0, "{reply}");
@@ -128,7 +128,7 @@ fn workspace_view_reports_multiple_plan_tabs() {
     let (req, _reply) = ControlRequest::new("ui.inspect", json!({}));
     let reply = match handle(h.state_mut(), &ctx, &req) {
         Outcome::Done(v) => v,
-        Outcome::Screenshot { .. } => Value::Null,
+        Outcome::Screenshot { .. } | Outcome::Deferred => Value::Null,
     };
     let view = &reply["result"]["workspaceView"];
     let tabs = view["planTabs"].as_array().cloned().unwrap_or_default();
@@ -159,7 +159,7 @@ fn workspace_view_reports_pinned_plan_level() {
     let (req, _reply) = ControlRequest::new("ui.inspect", json!({}));
     let reply = match handle(h.state_mut(), &ctx, &req) {
         Outcome::Done(v) => v,
-        Outcome::Screenshot { .. } => Value::Null,
+        Outcome::Screenshot { .. } | Outcome::Deferred => Value::Null,
     };
     let view = &reply["result"]["workspaceView"];
     assert_eq!(view["levelTab"]["text"], "Upper Plan");
@@ -188,7 +188,7 @@ fn workspace_view_switches_active_tab() {
     let (req, _reply) = ControlRequest::new("ui.inspect", json!({}));
     let reply = match handle(h.state_mut(), &ctx, &req) {
         Outcome::Done(v) => v,
-        Outcome::Screenshot { .. } => Value::Null,
+        Outcome::Screenshot { .. } | Outcome::Deferred => Value::Null,
     };
     assert_eq!(reply["result"]["workspaceView"]["levelTab"]["text"], "View 2");
     assert!(h.state_mut().run("planview.open", json!({"name": "View 1"})).is_ok());
@@ -196,7 +196,7 @@ fn workspace_view_switches_active_tab() {
     let (req, _reply) = ControlRequest::new("ui.inspect", json!({}));
     let reply = match handle(h.state_mut(), &ctx, &req) {
         Outcome::Done(v) => v,
-        Outcome::Screenshot { .. } => Value::Null,
+        Outcome::Screenshot { .. } | Outcome::Deferred => Value::Null,
     };
     assert_eq!(reply["result"]["workspaceView"]["levelTab"]["text"], "View 1", "active tab switched");
 }

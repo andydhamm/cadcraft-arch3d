@@ -162,6 +162,8 @@ impl CaptureGeometry {
 struct Shot {
     token: u64,
     path: Option<String>,
+    /// Reply with the PNG itself (`pngBase64`), as `ui.render` does, and write no file.
+    inline: bool,
     reply: Sender<Value>,
     deadline: Instant,
     ready_at: Instant,
@@ -309,10 +311,17 @@ pub(crate) fn note_identity(app: &mut CadApp, ctx: &egui::Context) {
     observe(app, geometry.surface, identity);
 }
 
+/// [`admit_shot`] of a request that writes a file.
+#[cfg(test)]
+pub(crate) fn admit(app: &mut CadApp, ctx: &egui::Context, path: Option<String>, reply: Sender<Value>) {
+    admit_shot(app, ctx, path, false, reply);
+}
+
 /// Admit one `ui.screenshot` request without issuing it. Counts queued, in-flight and
 /// completed-but-undrained requests and reserves the expected raw image bytes before any capture.
-/// The reservation is the admission estimate; issuance re-bases it on the settled pass.
-pub(crate) fn admit(app: &mut CadApp, ctx: &egui::Context, path: Option<String>, reply: Sender<Value>) {
+/// The reservation is the admission estimate; issuance re-bases it on the settled pass. With
+/// `inline` the reply carries the PNG and no file is written.
+pub(crate) fn admit_shot(app: &mut CadApp, ctx: &egui::Context, path: Option<String>, inline: bool, reply: Sender<Value>) {
     note_identity(app, ctx);
     let token = next_token(&mut app.shots);
     let Some(geometry) = app.capture_geometry else {
@@ -349,6 +358,7 @@ pub(crate) fn admit(app: &mut CadApp, ctx: &egui::Context, path: Option<String>,
     app.shots.requests.push(Shot {
         token,
         path,
+        inline,
         reply,
         deadline: now + DEADLINE,
         ready_at: now + READY_DELAY,
@@ -523,7 +533,7 @@ pub(crate) fn drain(app: &mut CadApp, ctx: &egui::Context) {
                         ),
                     )
                 } else {
-                    crate::control::save_screenshot(&image, shot.path.as_deref(), shot.token)
+                    crate::control::screenshot_reply(&image, shot.path.as_deref(), shot.inline, shot.token)
                 };
                 let _ = shot.reply.send(reply);
             }

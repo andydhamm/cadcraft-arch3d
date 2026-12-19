@@ -311,6 +311,7 @@ fn control_call(h: &mut App, method: &str, params: Value) -> Value {
             _ => failed(reply.get("error").and_then(Value::as_str).unwrap_or("the control method failed")),
         },
         Outcome::Screenshot { .. } => failed("that method takes a screenshot; use the shot step"),
+        Outcome::Deferred => failed("that method answers in a later frame; the runner cannot wait for it"),
     }
 }
 

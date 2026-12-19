@@ -14,7 +14,7 @@ fn call(app: &mut CadApp, ctx: &egui::Context, method: &str, params: Value) -> V
             assert_eq!(v["ok"], true, "{v}");
             v["result"].clone()
         }
-        Outcome::Screenshot { .. } => Value::Null,
+        Outcome::Screenshot { .. } | Outcome::Deferred => Value::Null,
     }
 }
 
