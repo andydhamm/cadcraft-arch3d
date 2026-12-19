@@ -457,6 +457,9 @@ fn section_breaks(name: &str, section: &Value, out: Option<&Path>) -> Vec<String
     if name == SECTION_13 {
         breaks.extend(section_13_breaks(section));
     }
+    if name == SECTION_08 {
+        breaks.extend(section_08_breaks(section));
+    }
     breaks.extend(replay_breaks(section, out));
     breaks
 }
@@ -2703,6 +2706,317 @@ fn hostile_step_helpers_never_panic() {
     assert_eq!(expect_step(&[good.clone()], "/reply/n", "len", &json!(4)), Some(0));
     assert_eq!(expect_step(&[good.clone()], "/reply/n", "equals", &json!(4)), None);
     assert_eq!(expect_step(&[good.clone()], "/reply/m", "len", &json!(4)), None);
+}
+
+// ---------------------------------------------------------------------------
+// Harden `p24-guide-08-roofs`: section 08 builds a hip roof with Roof Automatic,
+// changes its pitch and overhang through the command-line keywords, then adds one
+// hand-placed roof plane with Roof Plane. The generic rules and the replay prove
+// its steps succeed; these pin what the phase-24 spec asked of this section, which
+// no generic rule checks: the standard start, the reference line, the two roof
+// tools clicked by label (never run as a command), each tool click proved running,
+// the pitch and overhang chosen by keyword and typed as values, and the roof plane
+// count proved after each change (1, then 1, then 2). `section_breaks` runs this
+// check for section 08, so the guide test reports it as well.
+// ---------------------------------------------------------------------------
+
+/// The folder of section 08.
+const SECTION_08: &str = "08-roofs";
+/// The reference the phase-24 spec gave section 08, word for word.
+const SECTION_08_REFERENCE: &str = "Chief Architect X18 Reference Manual: Roofs (CHIEF-REFERENCE.md section 3, phase 4)";
+/// The corners of the standard 8 m house the spec gives every section's setup.
+const SECTION_08_CORNERS: [[f64; 2]; 4] = [[8.0, 5.0], [16.0, 5.0], [16.0, 13.0], [8.0, 13.0]];
+/// The house's inner faces: the x of the west and east walls, then the y of the south and north walls.
+const SECTION_08_FACES: [[f64; 2]; 2] = [[8.1, 15.9], [5.1, 12.9]];
+/// Commands that place what section 08 teaches: no step may run them, in setup or outside it.
+const SECTION_08_TAUGHT: [&str; 2] = ["roofauto", "roofplane"];
+/// The roof-plane eave clicks must be at least this far outside the house, so the plane sits outside the automatic roof.
+const SECTION_08_OUTSIDE: f64 = 0.3;
+
+/// Whether `v` holds the number `want`, written as an integer or a float.
+fn is_number_08(v: Option<&Value>, want: f64) -> bool {
+    v.and_then(Value::as_f64).is_some_and(|x| x == want)
+}
+
+/// Whether `step` is a setup step.
+fn is_setup_08(step: &Value) -> bool {
+    step.get("setup") == Some(&Value::Bool(true))
+}
+
+/// Whether `step` runs `wall` with the standard house's params: its four corners, closed, 0.2 m
+/// thick and exterior.
+fn is_standard_house_08(step: &Value) -> bool {
+    let params = step.get("params").cloned().unwrap_or_default();
+    let points = params.get("points").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let same_corners = points.len() == SECTION_08_CORNERS.len()
+        && points
+            .iter()
+            .zip(SECTION_08_CORNERS)
+            .all(|(point, [x, y])| point.as_array().is_some_and(|xy| xy.len() == 2 && is_number_08(xy.first(), x) && is_number_08(xy.get(1), y)));
+    text_of(step, "run") == "wall"
+        && same_corners
+        && params.get("closed") == Some(&Value::Bool(true))
+        && is_number_08(params.get("thickness"), 0.2)
+        && params.get("exterior") == Some(&Value::Bool(true))
+}
+
+/// Whether `step` runs `arch.inspect` with the `roofs` flag.
+fn is_roof_inspect_08(step: &Value) -> bool {
+    text_of(step, "run") == "arch.inspect" && step.get("params").and_then(|p| p.get("roofs")) == Some(&Value::Bool(true))
+}
+
+/// The `expect` objects right after step `i`, in order.
+fn expects_after_08(steps: &[Value], i: usize) -> Vec<&serde_json::Map<String, Value>> {
+    steps
+        .iter()
+        .skip(i.saturating_add(1))
+        .take_while(|s| step_kind(s).as_deref() == Some("expect"))
+        .filter_map(|s| s.get("expect").and_then(Value::as_object))
+        .collect()
+}
+
+/// The value of `op` in the first of `expects` that checks pointer `at` with it.
+fn expect_value_08<'a>(expects: &[&'a serde_json::Map<String, Value>], at: &str, op: &str) -> Option<&'a Value> {
+    expects.iter().copied().find(|e| e.get("at").and_then(Value::as_str) == Some(at) && e.contains_key(op)).and_then(|e| e.get(op))
+}
+
+/// Whether `expects` prove the roof plane count is `want`.
+fn proves_roof_count_08(expects: &[&serde_json::Map<String, Value>], want: f64) -> bool {
+    is_number_08(expect_value_08(expects, "/reply/roofs", "len"), want)
+}
+
+/// Whether a plan point is outside the house on the south side, far enough that the porch roof
+/// plane sits outside the automatic hip roof.
+fn is_outside_south_08(point: Option<(f64, f64)>) -> bool {
+    point.is_some_and(|(x, y)| x > SECTION_08_FACES[0][0] && x < SECTION_08_FACES[0][1] && y < SECTION_08_FACES[1][0] - SECTION_08_OUTSIDE)
+}
+
+/// Why section 08 does not hold to its phase-24 spec; empty when it does. Reads the section only,
+/// so any value a section file may carry is answered with problems, never a panic.
+fn section_08_breaks(section: &Value) -> Vec<String> {
+    let steps = section_steps(section);
+    let mut breaks = Vec::new();
+    if text_of(section, "reference") != SECTION_08_REFERENCE {
+        breaks.push(format!("the reference is not the one the spec gives: {SECTION_08_REFERENCE:?}"));
+    }
+    // The standard start: home.new, two Escapes, the 8 m house, all in setup.
+    let escape = |i: usize| steps.get(i).is_some_and(|s| is_setup_08(s) && step_kind(s).as_deref() == Some("key") && text_of(s, "key") == "Escape");
+    let starts = steps.first().is_some_and(|s| is_setup_08(s) && text_of(s, "run") == "home.new") && escape(1) && escape(2);
+    if !starts {
+        breaks.push("the setup does not start with home.new and two Escape keys".to_owned());
+    }
+    if !steps.iter().any(|s| is_setup_08(s) && is_standard_house_08(s)) {
+        breaks.push("the setup does not draw the spec's 8 m house".to_owned());
+    }
+    // What the section teaches is done with the roof tools, never by a command.
+    for step in &steps {
+        for (id, _) in commands_of(step) {
+            if SECTION_08_TAUGHT.contains(&id.as_str()) {
+                let place = if is_setup_08(step) { "setup" } else { "a step" };
+                breaks.push(format!("{place} runs {id} instead of using the roof tool"));
+            }
+        }
+    }
+    // The two Roof Automatic clicks and the one Roof Plane click, all outside setup.
+    let auto = label_step_indices(&steps, "Roof Automatic").into_iter().filter(|&i| !is_setup_08(&steps[i])).collect::<Vec<_>>();
+    let plane = label_step_indices(&steps, "Roof Plane").into_iter().filter(|&i| !is_setup_08(&steps[i])).collect::<Vec<_>>();
+    if auto.len() < 2 {
+        breaks.push(format!("the section clicks Roof Automatic {} time(s), not 2", auto.len()));
+    }
+    if plane.len() != 1 {
+        breaks.push(format!("the section clicks Roof Plane {} time(s), not 1", plane.len()));
+    }
+    // Each Roof Automatic click after the first is proved running by an inspect and an expect.
+    // The first click builds the roof instantly, so the tool is not running afterwards.
+    for (n, &i) in auto.iter().enumerate() {
+        if n == 0 {
+            continue;
+        }
+        let click = n + 1;
+        let after = |k: usize| steps.get(i + k);
+        let running = after(2)
+            .and_then(|s| s.get("expect"))
+            .is_some_and(|e| e.get("at").and_then(Value::as_str) == Some("/reply/session/running") && e.get("equals") == Some(&json!("roofauto")));
+        if after(1).and_then(step_kind).as_deref() != Some("inspect") || !running {
+            breaks.push(format!("Roof Automatic click {click} is not followed by an inspect and an expect that roofauto is running"));
+        }
+    }
+    // The pitch and overhang are chosen by clicking their keywords and typed as values.
+    let pitch = label_step_indices(&steps, "Pitch");
+    let overhang = label_step_indices(&steps, "Overhang");
+    if pitch.is_empty() {
+        breaks.push("the section never clicks the Pitch keyword".to_owned());
+    }
+    if overhang.is_empty() {
+        breaks.push("the section never clicks the Overhang keyword".to_owned());
+    }
+    // Each keyword click is followed by a text step typing a value.
+    for (name, clicks) in [("Pitch", &pitch), ("Overhang", &overhang)] {
+        for &i in clicks {
+            let typed = (i + 1..steps.len().min(i + 6)).find(|&j| step_kind(&steps[j]).as_deref() == Some("text"));
+            let value = typed.and_then(|j| steps[j].get("text")).and_then(Value::as_str);
+            let is_value = value.is_some_and(|t| !t.trim().is_empty() && t.trim().parse::<f64>().is_ok());
+            if !is_value {
+                breaks.push(format!("the {name} keyword is not followed by a text step typing a number"));
+            }
+        }
+    }
+    // The roof plane click: proved running, three plan clicks (two eave ends outside the house,
+    // one rise point), then a roof inspect proving two planes.
+    if let Some(&i) = plane.first() {
+        let after = |k: usize| steps.get(i + k);
+        let running = after(2)
+            .and_then(|s| s.get("expect"))
+            .is_some_and(|e| e.get("at").and_then(Value::as_str) == Some("/reply/session/running") && e.get("equals") == Some(&json!("roofplane")));
+        if after(1).and_then(step_kind).as_deref() != Some("inspect") || !running {
+            breaks.push("Roof Plane is not followed by an inspect and an expect that roofplane is running".to_owned());
+        }
+        let eave1 = after(3).and_then(step_point);
+        let eave2 = after(4).and_then(step_point);
+        if !is_outside_south_08(eave1) || !is_outside_south_08(eave2) {
+            breaks.push("the roof plane's eave clicks are not both outside the house on the south side".to_owned());
+        }
+        let end = steps.len();
+        let proved = (i + 5..end).find(|&j| is_roof_inspect_08(&steps[j])).is_some_and(|j| proves_roof_count_08(&expects_after_08(&steps, j), 2.0));
+        if !proved {
+            breaks.push("the roof plane does not prove two roof planes".to_owned());
+        }
+    }
+    // The roof count is proved after the first automatic roof (1) and after the change (1).
+    if !auto.is_empty() {
+        let first = auto[0];
+        let proved1 = (first + 1..steps.len())
+            .find(|&j| is_roof_inspect_08(&steps[j]))
+            .is_some_and(|j| proves_roof_count_08(&expects_after_08(&steps, j), 1.0));
+        if !proved1 {
+            breaks.push("the first automatic roof is not proved by a roof inspect that expects one roof plane".to_owned());
+        }
+    }
+    if auto.len() >= 2 {
+        let second = auto[1];
+        let proved2 = (second + 1..steps.len())
+            .find(|&j| is_roof_inspect_08(&steps[j]))
+            .is_some_and(|j| proves_roof_count_08(&expects_after_08(&steps, j), 1.0));
+        if !proved2 {
+            breaks.push("the changed roof is not proved by a roof inspect that expects one roof plane".to_owned());
+        }
+    }
+    breaks
+}
+
+/// Section 08, read from disk.
+fn read_section_08() -> Value {
+    read_section(Path::new(SECTIONS).join(SECTION_08)).expect("read 08-roofs/section.json")
+}
+
+/// Section 08 with its steps replaced by `steps`.
+fn with_steps_08(section: &Value, steps: Vec<Value>) -> Value {
+    let mut changed = section.clone();
+    changed["steps"] = Value::Array(steps);
+    changed
+}
+
+#[test]
+fn section_08_builds_a_hip_roof_then_a_roof_plane_with_the_tools() {
+    let section = read_section_08();
+    assert_eq!(section_08_breaks(&section), Vec::<String>::new(), "section 08 breaks its phase-24 spec");
+    let steps = section_steps(&section);
+    let auto = label_step_indices(&steps, "Roof Automatic").into_iter().filter(|&i| !is_setup_08(&steps[i])).collect::<Vec<_>>();
+    let plane = label_step_indices(&steps, "Roof Plane").into_iter().filter(|&i| !is_setup_08(&steps[i])).collect::<Vec<_>>();
+    assert_eq!(auto.len(), 2, "two Roof Automatic clicks outside setup");
+    assert_eq!(plane.len(), 1, "one Roof Plane click outside setup");
+    // Nothing places a roof by command, anywhere.
+    assert!(steps.iter().flat_map(commands_of).all(|(id, _)| !SECTION_08_TAUGHT.contains(&id.as_str())), "a step places a roof by command");
+}
+
+#[test]
+fn section_08_json_round_trip_keeps_its_phase_24_invariants() {
+    let path = Path::new(SECTIONS).join(SECTION_08).join("section.json");
+    let raw = std::fs::read_to_string(&path).expect("read section 08 text");
+    let again: Value = serde_json::from_str(&raw).expect("section 08 text reparses");
+    assert_eq!(again, read_section_08(), "a round trip changed section 08");
+    let written = serde_json::to_string_pretty(&again).expect("section 08 writes back");
+    let back: Value = serde_json::from_str(&written).expect("the written section 08 reparses");
+    assert_eq!(back, again, "writing section 08 out and back changed it");
+    assert_eq!(section_08_breaks(&back), Vec::<String>::new(), "the round trip broke a phase-24 invariant");
+}
+
+#[test]
+fn section_08_rules_catch_each_regression() {
+    let section = read_section_08();
+    let steps = section_steps(&section);
+    let auto = label_step_indices(&steps, "Roof Automatic");
+    let plane = label_step_indices(&steps, "Roof Plane");
+    assert!(auto.len() >= 2, "section 08 has two Roof Automatic clicks to break");
+    assert_eq!(plane.len(), 1, "section 08 has one Roof Plane click to break");
+    let caught = |what: &str, changed: Value, phrase: &str| {
+        let breaks = section_08_breaks(&changed);
+        assert!(breaks.iter().any(|b| b.contains(phrase)), "{what}: expected a problem with {phrase:?}, got {breaks:?}");
+    };
+
+    // A roof placed in setup does the reader's job.
+    let mut s = steps.clone();
+    s.insert(4, json!({"run": "roofauto", "params": {"pitchRise": 6}, "setup": true}));
+    caught("a roof placed in setup", with_steps_08(&section, s), "setup runs roofauto");
+
+    // The same through a control step that types the command.
+    let mut s = steps.clone();
+    s.insert(4, json!({"control": "cmdline.input", "params": {"text": "roofplane"}, "setup": true}));
+    caught("a roof plane typed in setup", with_steps_08(&section, s), "setup runs roofplane");
+
+    // A New Home Plan click in place of home.new and the two Escapes.
+    let mut s = steps.clone();
+    let _start: Vec<Value> = s.splice(0..3, [json!({"label": "New Home Plan", "setup": true})]).collect();
+    caught("a changed start", with_steps_08(&section, s), "home.new and two Escape keys");
+
+    // A house with other corners.
+    let mut s = steps.clone();
+    if let Some(i) = s.iter().position(is_standard_house_08) {
+        s[i]["params"]["points"] = json!([[0, 0], [8, 0], [8, 8], [0, 8]]);
+    }
+    caught("another house", with_steps_08(&section, s), "8 m house");
+
+    // The second Roof Automatic click no longer proves the tool is running.
+    let mut s = steps.clone();
+    s.remove(auto[1] + 2);
+    caught("a dropped running expect", with_steps_08(&section, s), "Roof Automatic click 2 is not followed");
+
+    // The roof plane's first eave click moves inside the house.
+    let mut s = steps.clone();
+    s[plane[0] + 3]["plan"] = json!([12, 9]);
+    caught("an eave click inside the house", with_steps_08(&section, s), "eave clicks are not both outside");
+
+    // The final roof inspect no longer counts two planes.
+    let mut s = steps.clone();
+    let len = steps.iter().rposition(|s| is_roof_inspect_08(s)).expect("a roof inspect");
+    let expect = (len + 1..s.len()).find(|&j| s[j].get("expect").is_some()).expect("the count expect");
+    s.remove(expect);
+    caught("a dropped plane count", with_steps_08(&section, s), "does not prove two roof planes");
+
+    // Another reference.
+    let mut changed = section.clone();
+    changed["reference"] = json!("Some other manual");
+    caught("another reference", changed, "reference");
+}
+
+#[test]
+fn section_08_rules_answer_hostile_sections_with_problems() {
+    let hostile = [
+        Value::Null,
+        json!([]),
+        json!({}),
+        json!({"steps": null}),
+        json!({"steps": "steps"}),
+        json!({"reference": 7, "steps": [null, 1, "a", {}, [], {"label": null}]}),
+        json!({"steps": [{"label": "Roof Automatic"}]}),
+        json!({"steps": [{"label": "Roof Automatic"}, {"inspect": true}, {"expect": "not an object"}, {"text": 3}, {"plan": [1e308, -1e308]}]}),
+        json!({"steps": [{"label": "Roof Automatic", "setup": "yes"}, {"inspect": true}, {"expect": {"at": "/reply/session/running"}}, {"text": ""}, {"plan": []}, {"run": "arch.inspect", "params": {"roofs": "yes"}}]}),
+        json!({"steps": [{"run": "arch.inspect", "params": {"roofs": true}}, {"expect": {"at": "/reply/roofs/0/at/0", "min": 8.1, "max": "8.5"}}]}),
+    ];
+    for section in hostile {
+        let breaks = section_08_breaks(&section);
+        assert!(!breaks.is_empty(), "a hostile section passed: {section}");
+    }
 }
 
 /// An `expect` checks the step before it: as the first step of a section it is a rule
