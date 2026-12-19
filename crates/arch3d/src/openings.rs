@@ -54,12 +54,29 @@ pub fn has_glass(o: &Opening) -> bool {
 /// The flat (square-top) glass rectangle of `o` on a wall of thickness `wall_t` whose span is
 /// `base..top`, in the opening's `(u, z)` coordinates, and its offset from the wall centre plane.
 /// Both [`opening_meshes`], [`glass_plane`] and the pane list read these numbers.
+///
+/// A half-glazed door's rectangle is the upper half of the frame's glass ([`half_glazed`]); the
+/// leaf is solid below it. Every other opening keeps the whole rectangle.
 pub(crate) fn flat_glass(o: &Opening, wall_t: f64, base: f64, top: f64) -> (GlassRect, f64) {
     let frame_z0 = base + o.sill;
     let frame_z1 = (base + o.sill + o.height).min(top);
     let fw = o.frame_width;
     let off = band_offset(o.recess - wall_t / 2.0 + o.frame_depth / 2.0, GLASS_T, wall_t);
-    (GlassRect::new(-o.width / 2.0 + fw, o.width / 2.0 - fw, frame_z0 + fw, frame_z1 - fw), off)
+    let (mut z0, mut z1) = (frame_z0 + fw, frame_z1 - fw);
+    if half_glazed(o) {
+        z0 = (z0 + z1) / 2.0;
+    }
+    (GlassRect::new(-o.width / 2.0 + fw, o.width / 2.0 - fw, z0, z1), off)
+}
+
+/// Whether `o` is a door whose leaf is glazed in its upper half only, so [`flat_glass`] gives it a
+/// pane over the upper half and the leaf stays solid below. Read from the door type, never the
+/// style text. A window, a shower door and any other leaf kind answer `false`.
+pub(crate) fn half_glazed(o: &Opening) -> bool {
+    if matches!(o.kind, OpeningKind::Window) {
+        return false;
+    }
+    o.door_type().is_some_and(|d| d.operation != DoorOperation::Shower && d.leaf == LeafKind::HalfGlazed)
 }
 
 /// One solid of a door leaf in the closed position, in the opening's `(u, z)` coordinates.
@@ -2207,6 +2224,12 @@ mod tests {
     /// Whether a point stands in leaf material: a closed solid is entered and left the same number
     /// of times, so an odd count of crossings below the point reads as material.
     fn in_leaf(mesh: &Mesh, point: [f64; 3]) -> bool {
+        in_mesh(mesh, point)
+    }
+
+    /// Whether a point stands in the material of any closed solid mesh: a solid is entered and left
+    /// the same number of times, so an odd count of crossings below the point reads as material.
+    fn in_mesh(mesh: &Mesh, point: [f64; 3]) -> bool {
         ray_heights(mesh, point[0], point[2]).iter().filter(|h| **h < point[1]).count() % 2 == 1
     }
 
@@ -2279,6 +2302,75 @@ mod tests {
         let (points, leaf) = leaf_probe(&o);
         assert_eq!(points.len(), 270, "9 by 15 points on each face");
         assert!(points.iter().all(|p| in_leaf(&leaf, *p)), "a slab leaf is solid at every probe point");
+    }
+
+    /// A hinged half-glazed door is glazed over its upper half only: five points down the leaf's
+    /// centre line in the lower half stand in leaf and never in glass, the pane's own centre stands
+    /// in glass, and the pane starts at or above the leaf's mid-height.
+    #[test]
+    fn half_glazed_door_has_no_glass_in_its_lower_half() {
+        let model = wall_model();
+        let wm = walls_map(&model);
+        let mut o = door_opening();
+        o.style = "hinged".to_string();
+        if let Some(mut dt) = o.door_type() {
+            dt.leaf = LeafKind::HalfGlazed;
+            o.door_type = Some(dt);
+        }
+        assert!(half_glazed(&o), "a half-glazed door is half glazed");
+        let meshes = opening_meshes(&wm, &o, None);
+        let leaf = meshes.iter().find(|m| m.material == "door-leaf").expect("a half-glazed door keeps its leaf");
+        let glass = meshes.iter().find(|m| m.material == "door-glass").expect("a half-glazed door keeps its pane");
+        let lb = leaf.bounds();
+        let gb = glass.bounds();
+        let mid = (lb.min[2] + lb.max[2]) / 2.0;
+        let (lx, ly) = ((lb.min[0] + lb.max[0]) / 2.0, (lb.min[1] + lb.max[1]) / 2.0);
+        for i in 0..5 {
+            let z = lb.min[2] + (mid - lb.min[2]) * ((i as f64 + 0.5) / 5.0);
+            let p = [lx, ly, z];
+            assert!(in_mesh(leaf, p), "lower-half point at z={z} is not in the leaf");
+            assert!(!in_mesh(glass, p), "lower-half point at z={z} is in the glass");
+        }
+        // Mesh vertices are stored as f32, so a built height reads about 5e-8 off the exact one; the
+        // pane starts exactly at the leaf's mid-height, so the bound is a hundred times that.
+        assert!(gb.min[2] >= mid - 1e-4, "the pane starts below the leaf's mid-height: {}", gb.min[2]);
+        // The pane is probed away from the diagonals of its own faces: a ray that lands exactly on
+        // the shared edge of a quad's two triangles is counted by both of them, and the crossing
+        // parity would then read a point standing well inside the pane as empty. Every point below
+        // is strictly inside the pane and off both diagonals.
+        let pane_point = |across: f64, up: f64| {
+            [gb.min[0] + (gb.max[0] - gb.min[0]) * across, (gb.min[1] + gb.max[1]) / 2.0, gb.min[2] + (gb.max[2] - gb.min[2]) * up]
+        };
+        for (across, up) in [(0.5f64, 0.25f64), (0.5f64, 0.75f64), (0.3f64, 0.6f64)] {
+            assert!(in_mesh(glass, pane_point(across, up)), "the pane is not glass at {across} across and {up} up");
+        }
+        let plane = glass_plane(&model, &o).expect("a half-glazed door has a glass plane");
+        assert!((plane.bottom - gb.min[2]).abs() < 1e-4, "the plane's bottom is not the pane's: {}", plane.bottom);
+        assert!((plane.top - gb.max[2]).abs() < 1e-4, "the plane's top is not the pane's: {}", plane.top);
+    }
+
+    /// A fully glazed door is unchanged: its pane covers the leaf's whole height, and a point at a
+    /// quarter of that height still stands in glass.
+    #[test]
+    fn glazed_door_glass_is_unchanged() {
+        let model = wall_model();
+        let wm = walls_map(&model);
+        let mut o = door_opening();
+        o.style = "hinged".to_string();
+        if let Some(mut dt) = o.door_type() {
+            dt.leaf = LeafKind::Glazed;
+            o.door_type = Some(dt);
+        }
+        assert!(!half_glazed(&o), "a fully glazed door is not half glazed");
+        let meshes = opening_meshes(&wm, &o, None);
+        let leaf = meshes.iter().find(|m| m.material == "door-leaf").expect("a glazed door keeps its leaf");
+        let glass = meshes.iter().find(|m| m.material == "door-glass").expect("a glazed door keeps its pane");
+        let (lb, gb) = (leaf.bounds(), glass.bounds());
+        assert!((gb.min[2] - lb.min[2]).abs() < 1e-9, "the pane's bottom moved: {}", gb.min[2]);
+        assert!((gb.max[2] - lb.max[2]).abs() < 1e-9, "the pane's top moved: {}", gb.max[2]);
+        let z = lb.min[2] + (lb.max[2] - lb.min[2]) * 0.25;
+        let p = [(gb.min[0] + gb.max[0]) / 2.0, (gb.min[1] + gb.max[1]) / 2.0, z];
+        assert!(in_mesh(glass, p), "a quarter of the way up a glazed door is no longer glass");
     }
 
     /// A window whose top follows the roof, with no roof to follow, must fall back to the square
