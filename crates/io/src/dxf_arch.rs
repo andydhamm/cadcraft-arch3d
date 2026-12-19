@@ -3666,6 +3666,47 @@ mod tests {
             assert_eq!(fresh, cadcraft_doc::ArchId(2), "v{v} reused an opening id");
         }
     }
+
+    /// Every version gate in [`parse_arch`] sits on the version that introduced its collection:
+    /// a payload of that version keeps it and the one before drops it. The older tests for the
+    /// camera, view, site and light gates read models that held none of them, so an off-by-one
+    /// gate (`<=` for `<`, which cost v2 its openings) would have passed them.
+    #[test]
+    fn each_version_gate_sits_on_the_version_that_added_its_collection() {
+        use cadcraft_doc::arch::{ArchView, Camera3d, LightFixture, Plant, SiteLocation, Terrain};
+        let mut m = one_wall_model();
+        m.cameras.push(Camera3d { name: "Front".into(), ..Default::default() });
+        m.active_camera = Some("Front".into());
+        m.push_view(ArchView { name: "South".into(), ..ArchView::default() }).expect("a default elevation is a valid view");
+        m.site = Some(SiteLocation { latitude: 45.0, ..SiteLocation::default() });
+        m.terrain = Some(Terrain {
+            boundary: vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0), Vec2::new(0.0, 10.0)],
+            points: vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 2.0)],
+            ..Terrain::default()
+        });
+        m.plants.push(Plant { species: "Red Oak".into(), position: Vec2::new(5.0, 5.0), ..Plant::default() });
+        m.lights.push(LightFixture::new(cadcraft_doc::ArchId(0), "Recessed pot light", Vec2::new(2.0, 1.0)));
+        m.next_light_id = 1;
+        // The current version keeps all of it, so every drop below is the gate's doing.
+        let all = parse_arch(&arch_chunks(&m).expect("the model writes a record").join("")).expect("v9 reads back");
+        assert_eq!((all.cameras.len(), all.views.len(), all.plants.len(), all.lights.len()), (1, 1, 1, 1));
+        assert!(all.site.is_some() && all.terrain.is_some() && all.active_camera.is_some());
+
+        let text = |v: u32| crate::dxf_ext::json_chunks(&serde_json::json!({ "version": v, "model": m }).to_string()).join("");
+        for v in 1..=9u32 {
+            let back = parse_arch(&text(v)).expect("every supported version must parse");
+            let kept = |since: u32| v >= since;
+            assert_eq!(!back.cameras.is_empty(), kept(6), "v{v} cameras");
+            assert_eq!(back.active_camera.is_some(), kept(6), "v{v} active camera");
+            assert_eq!(!back.views.is_empty(), kept(7), "v{v} views");
+            assert_eq!(back.site.is_some(), kept(8), "v{v} site");
+            assert_eq!(back.terrain.is_some(), kept(8), "v{v} terrain");
+            assert_eq!(!back.plants.is_empty(), kept(8), "v{v} plants");
+            assert_eq!(!back.lights.is_empty(), kept(9), "v{v} lights");
+            // Rooms and levels carry no gate: a payload of any version keeps what it holds.
+            assert_eq!(back.walls.len(), 1, "v{v} lost its wall");
+        }
+    }
 }
 
 /// `wall_ring` is the single place hostile wall data can turn into a non-finite ring:
