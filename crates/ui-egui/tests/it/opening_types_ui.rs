@@ -630,6 +630,7 @@ fn no_type_section_when_no_opening_tool_runs() {
 #[test]
 fn type_section_is_drawn_before_tool_groups() {
     let mut app = app_with_house();
+    app.ui.toolset_tab = "Architecture".into();
     app.start("door");
     let texts = tool_sets(&mut app);
     let type_pos = texts.iter().position(|t| t == "Type");
