@@ -183,7 +183,7 @@ pub(crate) fn parse_arch(text: &str) -> Option<ArchModel> {
         return None;
     }
     let mut model = p.model;
-    if p.version <= 2 {
+    if p.version < 2 {
         model.openings.clear();
     }
     if p.version <= 3 {
@@ -3539,6 +3539,134 @@ mod tests {
         assert_eq!(first.len(), 1, "{first:?}");
         assert!(second.is_empty(), "{second:?}");
         assert_eq!(m, once, "the second pass edited the model");
+    }
+
+    /// A model whose walls are degenerate (zero length, zero thickness), coincident, collinear and
+    /// at huge-but-finite coordinates, and whose room is named with the characters the payload
+    /// escaping has to survive, comes back out of `arch_chunks`/`parse_arch` byte for byte equal.
+    #[test]
+    fn a_hostile_but_finite_model_round_trips_unchanged() {
+        let mut m = ArchModel::default();
+        // Zero length and zero thickness: refused by validation and by the writer's proxies, but
+        // perfectly storable data, so the record must carry it unchanged.
+        m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0), 0.2));
+        m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(5.0, 0.0), 0.0));
+        // Coincident and collinear with the wall above.
+        m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(5.0, 0.0), 0.2));
+        m.push_wall(Wall::new(Vec2::new(5.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        // Huge but finite.
+        m.push_wall(Wall::new(Vec2::new(1e15, 1e15), Vec2::new(1e15 + 10.0, 1e15), 0.2));
+        m.push_room(Room {
+            polygon: vec![Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(0.0, 3.0)],
+            name: "back\\slash and \\U+0041".into(),
+            ..Room::default()
+        });
+        let w0 = m.walls[0].id;
+        m.push_opening(Opening::new(w0, 1.0, 0.9, 2.1, OpeningKind::Door));
+        let want = m.clone();
+
+        let text = arch_chunks(&m).expect("a model with walls must write a record").join("");
+        let back = parse_arch(&text).expect("the record must read back");
+        assert_eq!(back, want);
+        assert_eq!(back.rooms[0].name, "back\\slash and \\U+0041", "the escaped name changed");
+        assert!(back.walls.iter().all(|w| w.start.is_finite() && w.end.is_finite()));
+    }
+
+    /// Every chunk is at most 250 characters, holds no DXF `\U+` escape (which another reader would
+    /// read as one character instead of six) and no bare backslash pair, and the chunks rejoined in
+    /// order are the exact JSON the writer produced.
+    #[test]
+    fn chunks_are_short_and_hold_no_dxf_escape() {
+        let mut m = one_wall_model();
+        m.push_room(Room {
+            polygon: vec![Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(4.0, 3.0), Vec2::new(0.0, 3.0)],
+            name: "Kitchen \\ back \\U+0041 \\\\ end".into(),
+            ..Room::default()
+        });
+        let chunks = arch_chunks(&m).expect("a model with walls must write a record");
+        assert!(chunks.len() >= 2, "the payload should need several chunks: {}", chunks.len());
+        for c in &chunks {
+            assert!(c.chars().count() <= 250, "chunk of {} characters is over the XRECORD limit", c.chars().count());
+            assert!(!c.contains("\\U+"), "a chunk carries a DXF unicode escape: {c}");
+        }
+        let text = chunks.concat();
+        let back = parse_arch(&text).expect("the chunks must rejoin into a readable payload");
+        assert_eq!(back, m);
+        assert_eq!(back.rooms[0].name, "Kitchen \\ back \\U+0041 \\\\ end");
+    }
+
+    /// The version field is read as an unsigned integer or not at all: a missing, `null`, string,
+    /// floating point or negative version is refused rather than read as 0.
+    #[test]
+    fn parse_arch_refuses_a_version_it_cannot_read() {
+        for bad in [
+            r#"{"model":{"walls":[]}}"#,
+            r#"{"version":null,"model":{"walls":[]}}"#,
+            r#"{"version":"9","model":{"walls":[]}}"#,
+            r#"{"version":9.5,"model":{"walls":[]}}"#,
+            r#"{"version":-1,"model":{"walls":[]}}"#,
+            r#"{"version":true,"model":{"walls":[]}}"#,
+            r#"{"version":[]}"#,
+        ] {
+            assert!(parse_arch(bad).is_none(), "{bad} must be refused");
+        }
+        // A version the record understands is still read with the rest of its range.
+        assert!(parse_arch(r#"{"version":9,"model":{"walls":[]}}"#).is_some());
+    }
+
+    /// The wall cap is checked before anything else: one wall past [`cadcraft_doc::MAX_WALLS`] is
+    /// refused, the cap itself is accepted.
+    #[test]
+    fn parse_arch_refuses_more_walls_than_the_cap() {
+        let cap = cadcraft_doc::MAX_WALLS;
+        let mut m = ArchModel::default();
+        for i in 0..(cap + 1) {
+            m.push_wall(Wall::new(Vec2::new(i as f64 * 12.0, 0.0), Vec2::new(i as f64 * 12.0 + 10.0, 0.0), 0.2));
+        }
+        let text = arch_chunks(&m).expect("an oversized model still serialises").join("");
+        assert!(parse_arch(&text).is_none(), "{} walls must be refused", cap + 1);
+
+        let mut at_cap = ArchModel::default();
+        for i in 0..cap {
+            at_cap.push_wall(Wall::new(Vec2::new(i as f64 * 12.0, 0.0), Vec2::new(i as f64 * 12.0 + 10.0, 0.0), 0.2));
+        }
+        let text = arch_chunks(&at_cap).expect("a model at the cap serialises").join("");
+        let back = parse_arch(&text).expect("a model at the cap must be accepted");
+        assert_eq!(back.walls.len(), cap);
+    }
+
+    /// Each old version clears exactly the collections it predates (openings up to v2, roofs up to
+    /// v3, stairs and railings up to v4, as `parse_arch` reads them) and keeps the ones it already
+    /// had. The id counters come through unchanged: a counter only has to be above the ids in use,
+    /// and nothing rewinds one, so a migrated model hands out fresh ids instead of reusing old ones.
+    #[test]
+    fn an_old_version_clears_only_the_collections_it_predates() {
+        let mut m = one_wall_model();
+        let w0 = m.walls[0].id;
+        m.push_opening(Opening::new(w0, 1.0, 0.9, 2.1, OpeningKind::Door));
+        m.push_opening(Opening::new(w0, 3.0, 1.2, 1.5, OpeningKind::Window));
+        m.push_roof(Roof::default());
+        m.push_stair(Stair::default());
+        m.push_railing(Railing::default());
+        let counters = (m.next_opening_id, m.next_roof_id, m.next_stair_id, m.next_railing_id);
+        assert_eq!(counters, (2, 1, 1, 1));
+
+        let text = |v: u32| crate::dxf_ext::json_chunks(&serde_json::json!({ "version": v, "model": m }).to_string()).join("");
+        for v in 1..=9u32 {
+            let mut back = parse_arch(&text(v)).expect("every supported version must parse");
+            // (count kept, first version that keeps it) per collection.
+            let want = |n: usize, since: u32| if v >= since { n } else { 0 };
+            assert_eq!(back.openings.len(), want(2, 2), "v{v} openings");
+            assert_eq!(back.roofs.len(), want(1, 4), "v{v} roofs");
+            assert_eq!(back.stairs.len(), want(1, 5), "v{v} stairs");
+            assert_eq!(back.railings.len(), want(1, 5), "v{v} railings");
+            assert_eq!(back.walls.len(), 1, "v{v} lost its wall");
+            assert_eq!((back.next_opening_id, back.next_roof_id, back.next_stair_id, back.next_railing_id), counters, "v{v} changed an id counter");
+            let stale: Vec<String> = back.validate().into_iter().filter(|s| s.contains("next id")).collect();
+            assert!(stale.is_empty(), "v{v} left a stale counter: {stale:?}");
+            let fresh = back.push_opening(Opening::new(w0, 5.0, 0.9, 2.1, OpeningKind::Door));
+            assert_eq!(fresh, cadcraft_doc::ArchId(2), "v{v} reused an opening id");
+        }
     }
 }
 
