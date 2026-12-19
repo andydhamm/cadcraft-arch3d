@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-19 08:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-19 08:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 32 of 32: Phase 32**
 
@@ -79,13 +79,13 @@ none yet
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2155 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2156 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | held | 189 |
 | mai-flash-b | mai-code-1.1-flash | held | 143 |
 | mai-flash-esc | mai-code-1.1-flash | held | 221 |
 | qwen4-ws1 | qwen4 | gate | 481 |
 | qwen4-ws2 | qwen4 | gate | 129 |
-| qwen4-ws5 | qwen4 | down | 242 |
+| qwen4-ws5 | qwen4 | held | 242 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1737 |
 | tturbo-mac2 | tturbo-ultraheretic | held | 1121 |
