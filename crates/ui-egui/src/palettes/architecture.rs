@@ -320,4 +320,23 @@ mod tests {
             }
         }
     }
+
+    /// The opening and casework tools the phase-31 spec names are all on the tab, in the groups a
+    /// user finds them in.
+    #[test]
+    fn the_tab_offers_the_opening_and_casework_tools() {
+        let commands: Vec<&str> = ARCHITECTURE.iter().flat_map(|(_, large, small)| large.iter().chain(small.iter()).map(|(_, id, _)| *id)).collect();
+        for id in ["door", "window", "garagedoor", "opening.edit", "cabinet", "niche"] {
+            assert!(commands.contains(&id), "the tab offers {id}");
+        }
+    }
+
+    /// No group name is repeated, so the menu and the Tool Sets can key a group by its name.
+    #[test]
+    fn every_architecture_group_name_is_unique() {
+        let mut seen = std::collections::HashSet::new();
+        for (name, _, _) in ARCHITECTURE {
+            assert!(seen.insert(name), "the group {name} is named twice");
+        }
+    }
 }
