@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-19 10:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-19 10:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 32 of 32: Phase 32**
 
-19,585 workspace tests passing at the last merge · 2177 segments merged in all · 0 of 19 seats working
+19,590 workspace tests passing at the last merge · 2178 segments merged in all · 0 of 19 seats working
 
 ## Phases
 
@@ -42,7 +42,7 @@ Updated 2026-12-19 10:00 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | — |  · expected done Dec 19 13:32–Feb 03 06:28 UTC |
+| 32 | Phase 32 | pending | — |  · expected done Dec 19 13:47–Feb 03 06:43 UTC |
 
 ## Phase 32 segments
 
@@ -53,6 +53,7 @@ none yet
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 19 10:04 | `harden-p31-fix-type-section-visible` | merged | 19,590 pass | tturbo-mac |
 | Dec 19 09:28 | `harden-p31-style-table` | merged | 19,585 pass | tturbo-mac |
 | Dec 19 08:36 | `harden-p31-fix-one-mark-label` | merged | 19,578 pass | darwin-ws3 |
 | Dec 19 07:30 | `p31-fix-bay-check-by-type` | merged | 19,558 pass | qwen4-ws2 |
@@ -64,7 +65,6 @@ none yet
 | Dec 19 01:31 | `p31-fix-guide-35-schedule-type` | merged | 19,532 pass | qwen4-ws2 |
 | Dec 18 23:36 | `harden-p30-guide-allow-sections` | merged | 19,529 pass | tturbo-mac |
 | Dec 18 23:36 | `harden-p31-arch3d-rules-from-type` | merged | 19,529 pass | darwin-ws3 |
-| Dec 18 23:01 | `p31-fix-one-mark-label` | merged | 19,521 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -79,7 +79,7 @@ none yet
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2161 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2162 |
 | kimi-k31 | k3.1-pro-highspeed | held | 111 |
 | mai-flash | mai-code-1.1-flash | held | 189 |
 | mai-flash-b | mai-code-1.1-flash | held | 143 |
@@ -87,5 +87,5 @@ none yet
 | qwen4-ws1 | qwen4 | idle | 482 |
 | qwen4-ws2 | qwen4 | gate | 130 |
 | qwen4-ws5 | qwen4 | gate | 243 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1741 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1742 |
 | tturbo-mac2 | tturbo-ultraheretic | held | 1121 |
