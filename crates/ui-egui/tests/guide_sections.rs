@@ -454,6 +454,9 @@ fn section_breaks(name: &str, section: &Value, out: Option<&Path>) -> Vec<String
     breaks.extend(drag_breaks(name, section));
     breaks.extend(setup_breaks(name, section));
     breaks.extend(phase31_setup_breaks(name, section));
+    if name == SECTION_13 {
+        breaks.extend(section_13_breaks(section));
+    }
     breaks.extend(replay_breaks(section, out));
     breaks
 }
@@ -2741,6 +2744,301 @@ fn section_01_json_round_trip_preserves_the_phase_24_invariants() {
     );
     for name in ["room-detected", "gable-roof", "finished-house"] {
         assert!(steps.iter().any(|st| step_kind(st) == Some("shot".to_owned()) && text_of(st, "shot") == name), "no shot {name}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Harden `p24-guide-13-fixtures-and-appliances`: section 13 places a sink, a toilet and a range
+// with the Fixture tool. The generic rules and the replay prove that its steps succeed; these pin
+// what the phase-24 spec asked of this section, which no generic rule checks: the standard start,
+// no placement in setup (the phase-30 setup rule does not cover a planned section), each Fixture
+// click proved running, chosen by keyword and placed by a click inside the house, each placement
+// proved against a wall by a tight min and max, and the last inspect naming every kind.
+// `section_breaks` runs this check for section 13, so the guide test reports it as well.
+// ---------------------------------------------------------------------------
+
+/// The folder of section 13.
+const SECTION_13: &str = "13-fixtures-and-appliances";
+/// The reference the phase-24 spec gave section 13, word for word.
+const SECTION_13_REFERENCE: &str = "Chief Architect X18 Reference Manual: Library; Cabinets (CHIEF-REFERENCE.md sections 6.1, 6.2 and 7.2)";
+/// The corners of the standard 8 m house the spec gives every section's setup.
+const SECTION_13_CORNERS: [[f64; 2]; 4] = [[8.0, 5.0], [16.0, 5.0], [16.0, 13.0], [8.0, 13.0]];
+/// The house's inner faces: the x of the west and east walls, then the y of the south and north walls.
+const SECTION_13_FACES: [[f64; 2]; 2] = [[8.1, 15.9], [5.1, 12.9]];
+/// The farthest an expect may let a fixture's position be from the inner face it backs onto.
+const SECTION_13_REACH: f64 = 0.6;
+/// Commands that place what section 13 teaches: no step may run them, in setup or outside it.
+const SECTION_13_TAUGHT: [&str; 2] = ["fixture", "library.place"];
+
+/// Whether `v` holds the number `want`, written as an integer or a float.
+fn is_number(v: Option<&Value>, want: f64) -> bool {
+    v.and_then(Value::as_f64).is_some_and(|x| x == want)
+}
+
+/// Whether `step` is a setup step.
+fn is_setup(step: &Value) -> bool {
+    step.get("setup") == Some(&Value::Bool(true))
+}
+
+/// Whether `step` runs `wall` with the standard house's params: its four corners, closed, 0.2 m
+/// thick and exterior.
+fn is_standard_house(step: &Value) -> bool {
+    let params = step.get("params").cloned().unwrap_or_default();
+    let points = params.get("points").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let same_corners = points.len() == SECTION_13_CORNERS.len()
+        && points
+            .iter()
+            .zip(SECTION_13_CORNERS)
+            .all(|(point, [x, y])| point.as_array().is_some_and(|xy| xy.len() == 2 && is_number(xy.first(), x) && is_number(xy.get(1), y)));
+    text_of(step, "run") == "wall"
+        && same_corners
+        && params.get("closed") == Some(&Value::Bool(true))
+        && is_number(params.get("thickness"), 0.2)
+        && params.get("exterior") == Some(&Value::Bool(true))
+}
+
+/// Whether `step` runs `arch.inspect` with the `fixtures` flag.
+fn is_fixture_inspect(step: &Value) -> bool {
+    text_of(step, "run") == "arch.inspect" && step.get("params").and_then(|p| p.get("fixtures")) == Some(&Value::Bool(true))
+}
+
+/// The `expect` objects right after step `i`, in order.
+fn expects_after(steps: &[Value], i: usize) -> Vec<&serde_json::Map<String, Value>> {
+    steps
+        .iter()
+        .skip(i.saturating_add(1))
+        .take_while(|s| step_kind(s).as_deref() == Some("expect"))
+        .filter_map(|s| s.get("expect").and_then(Value::as_object))
+        .collect()
+}
+
+/// The value of `op` in the first of `expects` that checks pointer `at` with it.
+fn expect_value<'a>(expects: &[&'a serde_json::Map<String, Value>], at: &str, op: &str) -> Option<&'a Value> {
+    expects.iter().copied().find(|e| e.get("at").and_then(Value::as_str) == Some(at) && e.contains_key(op)).and_then(|e| e.get(op))
+}
+
+/// Whether `expects` bound fixture `n` against a wall: a min and a max on one of its coordinates,
+/// both within [`SECTION_13_REACH`] of the same inner face, so a loose expect cannot pass for proof.
+fn backs_onto_a_wall(expects: &[&serde_json::Map<String, Value>], n: usize) -> bool {
+    (0..2).any(|k| {
+        let at = format!("/reply/fixtures/{n}/at/{k}");
+        let min = expect_value(expects, &at, "min").and_then(Value::as_f64);
+        let max = expect_value(expects, &at, "max").and_then(Value::as_f64);
+        let (Some(min), Some(max)) = (min, max) else {
+            return false;
+        };
+        min <= max && SECTION_13_FACES[k].iter().any(|face| (min - face).abs() <= SECTION_13_REACH && (max - face).abs() <= SECTION_13_REACH)
+    })
+}
+
+/// Why section 13 does not hold to its phase-24 spec; empty when it does. Reads the section only,
+/// so any value a section file may carry is answered with problems, never a panic.
+fn section_13_breaks(section: &Value) -> Vec<String> {
+    let steps = section_steps(section);
+    let mut breaks = Vec::new();
+    if text_of(section, "reference") != SECTION_13_REFERENCE {
+        breaks.push(format!("the reference is not the one the spec gives: {SECTION_13_REFERENCE:?}"));
+    }
+    // The standard start: home.new, two Escapes, the 8 m house, all in setup.
+    let escape = |i: usize| steps.get(i).is_some_and(|s| is_setup(s) && step_kind(s).as_deref() == Some("key") && text_of(s, "key") == "Escape");
+    let starts = steps.first().is_some_and(|s| is_setup(s) && text_of(s, "run") == "home.new") && escape(1) && escape(2);
+    if !starts {
+        breaks.push("the setup does not start with home.new and two Escape keys".to_owned());
+    }
+    if !steps.iter().any(|s| is_setup(s) && is_standard_house(s)) {
+        breaks.push("the setup does not draw the spec's 8 m house".to_owned());
+    }
+    // What the section teaches is done with the Fixture tool, never by a command.
+    for step in &steps {
+        for (id, _) in commands_of(step) {
+            if SECTION_13_TAUGHT.contains(&id.as_str()) {
+                let place = if is_setup(step) { "setup" } else { "a step" };
+                breaks.push(format!("{place} runs {id} instead of using the Fixture tool"));
+            }
+        }
+    }
+    // Each Fixture click: proved running, a kind clicked at the prompt, a click inside the house,
+    // then a fixture inspect whose expects put that fixture against a wall.
+    let clicks: Vec<usize> = label_step_indices(&steps, "Fixture").into_iter().filter(|&i| !is_setup(&steps[i])).collect();
+    let mut kinds = Vec::new();
+    for (n, &i) in clicks.iter().enumerate() {
+        let click = n + 1;
+        let after = |k: usize| steps.get(i + k);
+        let kind_after = |k: usize| after(k).and_then(step_kind);
+        let running = after(2)
+            .and_then(|s| s.get("expect"))
+            .is_some_and(|e| e.get("at").and_then(Value::as_str) == Some("/reply/session/running") && e.get("equals") == Some(&json!("fixture")));
+        if kind_after(1).as_deref() != Some("inspect") || !running {
+            breaks.push(format!("Fixture click {click} is not followed by an inspect and an expect that fixture is running"));
+        }
+        let keyword = after(3).filter(|s| step_kind(s).as_deref() == Some("keyword")).and_then(|s| s.get("keyword")).and_then(Value::as_str);
+        match keyword {
+            Some(word) if !word.trim().is_empty() => kinds.push(word.trim().to_lowercase()),
+            _ => breaks.push(format!("Fixture click {click} does not choose its kind by clicking a keyword by name")),
+        }
+        let point = after(4).and_then(step_point);
+        let inside = point.is_some_and(|(x, y)| {
+            x > SECTION_13_FACES[0][0] && x < SECTION_13_FACES[0][1] && y > SECTION_13_FACES[1][0] && y < SECTION_13_FACES[1][1]
+        });
+        if !inside {
+            breaks.push(format!("Fixture click {click} does not place by a plan click inside the house: {point:?}"));
+        }
+        let end = clicks.get(n + 1).copied().unwrap_or(steps.len());
+        let proved = (i + 5..end).find(|&j| is_fixture_inspect(&steps[j])).is_some_and(|j| backs_onto_a_wall(&expects_after(&steps, j), n));
+        if !proved {
+            breaks.push(format!("fixture {n} has no min and max expect that put it against a wall"));
+        }
+    }
+    // The job: a sink, a toilet and a range or a refrigerator.
+    if clicks.len() < 3 {
+        breaks.push(format!("the section places {} fixture(s) with the Fixture tool, not 3", clicks.len()));
+    }
+    for (want, name) in [(&["sink"][..], "sink"), (&["toilet"][..], "toilet"), (&["range", "refrigerator"][..], "range or refrigerator")] {
+        if !kinds.iter().any(|k| want.contains(&k.as_str())) {
+            breaks.push(format!("the section places no {name}"));
+        }
+    }
+    // The last fixture inspect proves every fixture and its kind, in order.
+    let last = clicks.last().map_or(0, |&i| i + 5);
+    let final_expects = (last..steps.len()).rev().find(|&j| is_fixture_inspect(&steps[j])).map(|j| expects_after(&steps, j)).unwrap_or_default();
+    if !is_number(expect_value(&final_expects, "/reply/fixtures", "len"), clicks.len() as f64) {
+        breaks.push(format!("the last fixture inspect does not prove {} fixtures", clicks.len()));
+    }
+    for (n, kind) in kinds.iter().enumerate() {
+        let named = expect_value(&final_expects, &format!("/reply/fixtures/{n}/kind"), "equals").and_then(Value::as_str);
+        if named.map(str::to_lowercase).as_deref() != Some(kind.as_str()) {
+            breaks.push(format!("the last fixture inspect does not prove fixture {n} is a {kind}"));
+        }
+    }
+    breaks
+}
+
+/// Section 13, read from disk.
+fn read_section_13() -> Value {
+    read_section(Path::new(SECTIONS).join(SECTION_13)).expect("read 13-fixtures-and-appliances/section.json")
+}
+
+/// Section 13 with its steps replaced by `steps`.
+fn with_steps(section: &Value, steps: Vec<Value>) -> Value {
+    let mut changed = section.clone();
+    changed["steps"] = Value::Array(steps);
+    changed
+}
+
+/// The index of the first `expect` step checking `op` on pointer `at`, whatever its value.
+fn expect_index(steps: &[Value], at: &str, op: &str) -> Option<usize> {
+    steps.iter().position(|s| s.get("expect").and_then(|e| e.get("at")).and_then(Value::as_str) == Some(at) && s["expect"].get(op).is_some())
+}
+
+#[test]
+fn section_13_places_a_sink_a_toilet_and_a_range_with_the_fixture_tool() {
+    let section = read_section_13();
+    assert_eq!(section_13_breaks(&section), Vec::<String>::new(), "section 13 breaks its phase-24 spec");
+    let steps = section_steps(&section);
+    let clicks: Vec<usize> = label_step_indices(&steps, "Fixture").into_iter().filter(|&i| !is_setup(&steps[i])).collect();
+    assert_eq!(clicks.len(), 3, "three Fixture clicks outside setup");
+    let kinds: Vec<&str> = clicks.iter().map(|&i| text_of(&steps[i + 3], "keyword")).collect();
+    assert_eq!(kinds, ["sink", "toilet", "range"], "the kinds the section chooses, in order");
+    // Nothing places a fixture by command, anywhere.
+    assert!(steps.iter().flat_map(commands_of).all(|(id, _)| !SECTION_13_TAUGHT.contains(&id.as_str())), "a step places a fixture by command");
+}
+
+#[test]
+fn section_13_json_round_trip_keeps_its_phase_24_invariants() {
+    let path = Path::new(SECTIONS).join(SECTION_13).join("section.json");
+    let raw = std::fs::read_to_string(&path).expect("read section 13 text");
+    let again: Value = serde_json::from_str(&raw).expect("section 13 text reparses");
+    assert_eq!(again, read_section_13(), "a round trip changed section 13");
+    let written = serde_json::to_string_pretty(&again).expect("section 13 writes back");
+    let back: Value = serde_json::from_str(&written).expect("the written section 13 reparses");
+    assert_eq!(back, again, "writing section 13 out and back changed it");
+    assert_eq!(section_13_breaks(&back), Vec::<String>::new(), "the round trip broke a phase-24 invariant");
+}
+
+#[test]
+fn section_13_rules_catch_each_regression() {
+    let section = read_section_13();
+    let steps = section_steps(&section);
+    let clicks = label_step_indices(&steps, "Fixture");
+    assert!(clicks.len() >= 3, "section 13 has three Fixture clicks to break");
+    let caught = |what: &str, changed: Value, phrase: &str| {
+        let breaks = section_13_breaks(&changed);
+        assert!(breaks.iter().any(|b| b.contains(phrase)), "{what}: expected a problem with {phrase:?}, got {breaks:?}");
+    };
+
+    // A sink placed in setup does the reader's job.
+    let mut s = steps.clone();
+    s.insert(4, json!({"run": "fixture", "params": {"kind": "sink", "at": [10, 12.5]}, "setup": true}));
+    caught("a fixture placed in setup", with_steps(&section, s), "setup runs fixture");
+
+    // The same through a control step that types the command.
+    let mut s = steps.clone();
+    s.insert(4, json!({"control": "cmdline.input", "params": {"text": "fixture"}, "setup": true}));
+    caught("a fixture typed in setup", with_steps(&section, s), "setup runs fixture");
+
+    // A New Home Plan click in place of home.new and the two Escapes.
+    let mut s = steps.clone();
+    let _start: Vec<Value> = s.splice(0..3, [json!({"label": "New Home Plan", "setup": true})]).collect();
+    caught("a changed start", with_steps(&section, s), "home.new and two Escape keys");
+
+    // A house with other corners.
+    let mut s = steps.clone();
+    if let Some(i) = s.iter().position(is_standard_house) {
+        s[i]["params"]["points"] = json!([[0, 0], [8, 0], [8, 8], [0, 8]]);
+    }
+    caught("another house", with_steps(&section, s), "8 m house");
+
+    // The second Fixture click no longer proves the tool is running.
+    let mut s = steps.clone();
+    s.remove(clicks[1] + 2);
+    caught("a dropped running expect", with_steps(&section, s), "Fixture click 2 is not followed");
+
+    // The first placement clicks outside the house.
+    let mut s = steps.clone();
+    s[clicks[0] + 4]["plan"] = json!([17.5, 12.5]);
+    caught("a click outside the house", with_steps(&section, s), "Fixture click 1 does not place");
+
+    // A min loosened so far that it no longer shows the sink against the north wall.
+    let mut s = steps.clone();
+    let min = expect_index(&s, "/reply/fixtures/0/at/1", "min").expect("the sink's min expect");
+    s[min]["expect"]["min"] = json!(0);
+    caught("a loose expect", with_steps(&section, s), "fixture 0 has no min and max");
+
+    // A lavatory in place of the range leaves no kitchen appliance.
+    let mut s = steps.clone();
+    s[clicks[2] + 3]["keyword"] = json!("lavatory");
+    caught("no appliance", with_steps(&section, s), "places no range or refrigerator");
+
+    // The last inspect no longer counts the fixtures.
+    let mut s = steps.clone();
+    let len = expect_index(&s, "/reply/fixtures", "len").expect("the count expect");
+    s.remove(len);
+    caught("a dropped count", with_steps(&section, s), "does not prove 3 fixtures");
+
+    // Another reference.
+    let mut changed = section.clone();
+    changed["reference"] = json!("Some other manual");
+    caught("another reference", changed, "reference");
+}
+
+#[test]
+fn section_13_rules_answer_hostile_sections_with_problems() {
+    let hostile = [
+        Value::Null,
+        json!([]),
+        json!({}),
+        json!({"steps": null}),
+        json!({"steps": "steps"}),
+        json!({"reference": 7, "steps": [null, 1, "a", {}, [], {"label": null}]}),
+        json!({"steps": [{"label": "Fixture"}]}),
+        json!({"steps": [{"label": "Fixture"}, {"inspect": true}, {"expect": "not an object"}, {"keyword": 3}, {"plan": [1e308, -1e308]}]}),
+        json!({"steps": [{"label": "Fixture", "setup": "yes"}, {"inspect": true}, {"expect": {"at": "/reply/session/running"}}, {"keyword": ""}, {"plan": []}, {"run": "arch.inspect", "params": {"fixtures": "yes"}}]}),
+        json!({"steps": [{"run": "arch.inspect", "params": {"fixtures": true}}, {"expect": {"at": "/reply/fixtures/0/at/0", "min": 8.1, "max": "8.5"}}]}),
+    ];
+    for section in hostile {
+        let breaks = section_13_breaks(&section);
+        assert!(!breaks.is_empty(), "a hostile section passed: {section}");
+        assert!(breaks.iter().any(|b| b.contains("not 3")), "a hostile section must report too few fixtures: {section} {breaks:?}");
     }
 }
 
