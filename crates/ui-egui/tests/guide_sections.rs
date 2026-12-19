@@ -2826,8 +2826,12 @@ fn section_08_breaks(section: &Value) -> Vec<String> {
     if plane.len() != 1 {
         breaks.push(format!("the section clicks Roof Plane {} time(s), not 1", plane.len()));
     }
-    // Each Roof Automatic click is proved running by an inspect and an expect.
+    // Each Roof Automatic click after the first is proved running by an inspect and an expect.
+    // The first click builds the roof instantly, so the tool is not running afterwards.
     for (n, &i) in auto.iter().enumerate() {
+        if n == 0 {
+            continue;
+        }
         let click = n + 1;
         let after = |k: usize| steps.get(i + k);
         let running = after(2)
@@ -2875,7 +2879,7 @@ fn section_08_breaks(section: &Value) -> Vec<String> {
         let end = steps.len();
         let proved = (i + 5..end).find(|&j| is_roof_inspect_08(&steps[j])).is_some_and(|j| proves_roof_count_08(&expects_after_08(&steps, j), 2.0));
         if !proved {
-            breaks.push("the roof plane is not proved by a roof inspect that expects two roof planes".to_owned());
+            breaks.push("the roof plane does not prove two roof planes".to_owned());
         }
     }
     // The roof count is proved after the first automatic roof (1) and after the change (1).
