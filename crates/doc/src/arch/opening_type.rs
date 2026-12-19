@@ -184,7 +184,7 @@ coded_enum!(
 );
 
 /// Why a door or window type is impossible.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct TypeError {
     /// The offending field: `operation`, `leaves`, `leaf`, `style`, `projection`,
     /// `sashes`, `projectionDepth` or `sideAngle`.
@@ -247,7 +247,7 @@ impl DoorType {
             let (lo, hi) = match op {
                 DoorOperation::Overhead => (1, 1),
                 DoorOperation::Shower => (1, 2),
-                _ => (0, 4),
+                _ => (1, 4),
             };
             if !(lo..=hi).contains(&self.leaves) {
                 return Err(TypeError::new("leaves", format!("a {} door has {lo} to {hi} leaves, not {}", op.name(), self.leaves)));
@@ -488,7 +488,7 @@ pub fn location_error(mark: &str, wall: &str, wall_is_exterior: bool) -> String 
 }
 
 /// The type an opening carries, if any.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum OpeningType {
     /// A door type.
     Door(DoorType),
@@ -497,6 +497,101 @@ pub enum OpeningType {
     /// Untyped.
     #[default]
     None,
+}
+
+impl Serialize for OpeningType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        match self {
+            OpeningType::Door(d) => {
+                use serde::ser::SerializeStruct;
+                let mut state = serializer.serialize_struct("OpeningType", 2)?;
+                state.serialize_field("kind", "door")?;
+                state.serialize_field("type", d)?;
+                state.end()
+            }
+            OpeningType::Window(w) => {
+                use serde::ser::SerializeStruct;
+                let mut state = serializer.serialize_struct("OpeningType", 2)?;
+                state.serialize_field("kind", "window")?;
+                state.serialize_field("type", w)?;
+                state.end()
+            }
+            OpeningType::None => serializer.serialize_none(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for OpeningType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::{self, MapAccess, Visitor};
+        use std::fmt;
+
+        struct OpeningTypeVisitor;
+
+        impl<'de> Visitor<'de> for OpeningTypeVisitor {
+            type Value = OpeningType;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a door type, a window type, or null")
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(OpeningType::None)
+            }
+
+            fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                deserializer.deserialize_map(OpeningTypeVisitor)
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut kind: Option<String> = None;
+                let mut ty: Option<serde_json::Value> = None;
+
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "kind" => {
+                            kind = Some(map.next_value()?);
+                        }
+                        "type" => {
+                            ty = Some(map.next_value()?);
+                        }
+                        _ => {
+                            let _: serde_json::Value = map.next_value()?;
+                        }
+                    }
+                }
+
+                match (kind.as_deref(), ty) {
+                    (Some("door"), Some(v)) => {
+                        let d: DoorType = serde_json::from_value(v).map_err(de::Error::custom)?;
+                        Ok(OpeningType::Door(d))
+                    }
+                    (Some("window"), Some(v)) => {
+                        let w: WindowType = serde_json::from_value(v).map_err(de::Error::custom)?;
+                        Ok(OpeningType::Window(w))
+                    }
+                    _ => Err(de::Error::custom("invalid OpeningType")),
+                }
+            }
+        }
+
+        deserializer.deserialize_option(OpeningTypeVisitor)
+    }
 }
 
 /// One row of the style table: a style name and the type it stands for.
@@ -1224,9 +1319,11 @@ mod tests {
     #[test]
     fn parse_mark_door_all_leaves_values() {
         for leaves in 0..=9u8 {
+            // D01...101 is Exterior, Swing, Slab, Style 01.
+            // Swing requires 1..=4 leaves.
             let m = format!("D01{}101", leaves);
             let result = parse_mark(&m);
-            if leaves == 0 || (1..=4).contains(&leaves) {
+            if (1..=4).contains(&leaves) {
                 assert!(result.is_ok(), "{m}: {}", result.err().map(|e| e.to_string()).unwrap_or_default());
             } else {
                 assert!(result.is_err(), "{m} should be invalid");
@@ -1246,6 +1343,119 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn door_type_check_leaves_zero_only_for_none() {
+        let t_none = DoorType { operation: DoorOperation::None, leaves: 0, leaf: LeafKind::None, style_no: 1, leaves_set: false };
+        assert!(t_none.check().is_ok());
+
+        let t_swing_0 = DoorType { operation: DoorOperation::Swing, leaves: 0, leaf: LeafKind::Slab, style_no: 1, leaves_set: false };
+        assert!(t_swing_0.check().is_err());
+
+        let t_swing_1 = DoorType { operation: DoorOperation::Swing, leaves: 1, leaf: LeafKind::Slab, style_no: 1, leaves_set: false };
+        assert!(t_swing_1.check().is_ok());
+    }
+
+    #[test]
+    fn window_type_check_sashes_bounds() {
+        let t_0 = WindowType { sashes: 0, ..WindowType::default() };
+        assert!(t_0.check().is_err());
+
+        let t_10 = WindowType { sashes: 10, ..WindowType::default() };
+        assert!(t_10.check().is_err());
+
+        let t_1 = WindowType { sashes: 1, ..WindowType::default() };
+        assert!(t_1.check().is_ok());
+
+        let t_9 = WindowType { sashes: 9, ..WindowType::default() };
+        assert!(t_9.check().is_ok());
+    }
+
+    #[test]
+    fn opening_type_serde_round_trip_complex() {
+        let door =
+            OpeningType::Door(DoorType { operation: DoorOperation::Overhead, leaves: 1, leaf: LeafKind::Sectional, style_no: 5, leaves_set: true });
+        let json_d = serde_json::to_string(&door).unwrap();
+        let back_d: OpeningType = serde_json::from_str(&json_d).unwrap();
+        assert_eq!(back_d, door);
+
+        let win = OpeningType::Window(WindowType {
+            operation: WindowOperation::Fixed,
+            projection: Projection::Bay,
+            sashes: 3,
+            style_no: 12,
+            projection_depth: 0.8,
+            side_angle: 45.0,
+        });
+        let json_w = serde_json::to_string(&win).unwrap();
+        let back_w: OpeningType = serde_json::from_str(&json_w).unwrap();
+        assert_eq!(back_w, win);
+    }
+
+    #[test]
+    fn window_type_check_box_vs_bay_sashes() {
+        // Box requires exactly 3 sashes
+        let box_2 = WindowType { projection: Projection::Box, sashes: 2, ..WindowType::default() };
+        assert!(box_2.check().is_err());
+        assert_eq!(box_2.check().err().unwrap().field, "sashes");
+
+        let box_4 = WindowType { projection: Projection::Box, sashes: 4, ..WindowType::default() };
+        assert!(box_4.check().is_err());
+        assert_eq!(box_4.check().err().unwrap().field, "sashes");
+
+        let box_3 = WindowType { projection: Projection::Box, sashes: 3, ..WindowType::default() };
+        assert!(box_3.check().is_ok());
+
+        // Bow requires 4..=9 sashes
+        let bow_3 = WindowType { projection: Projection::Bow, sashes: 3, ..WindowType::default() };
+        assert!(bow_3.check().is_err());
+        assert_eq!(bow_3.check().err().unwrap().field, "sashes");
+
+        let bow_10 = WindowType { projection: Projection::Bow, sashes: 10, ..WindowType::default() };
+        assert!(bow_10.check().is_err());
+        assert_eq!(bow_10.check().err().unwrap().field, "sashes");
+
+        let bow_4 = WindowType { projection: Projection::Bow, sashes: 4, ..WindowType::default() };
+        assert!(bow_4.check().is_ok());
+
+        let bow_9 = WindowType { projection: Projection::Bow, sashes: 9, ..WindowType::default() };
+        assert!(bow_9.check().is_ok());
+    }
+
+    #[test]
+    fn leaves_by_width_edge_cases() {
+        // NaN width should not panic and should return a valid leaf count (likely 1 or 2 depending on impl, but definitely not panic)
+        let nan_width = f64::NAN;
+        let leaves_nan = leaves_by_width(DoorOperation::Swing, nan_width);
+        assert!(leaves_nan >= 1 && leaves_nan <= 4);
+
+        // Infinity width
+        let inf_width = f64::INFINITY;
+        let leaves_inf = leaves_by_width(DoorOperation::Swing, inf_width);
+        assert_eq!(leaves_inf, 2); // >= 1.2 is true for infinity
+
+        // Negative width
+        let neg_width = -1.0;
+        let leaves_neg = leaves_by_width(DoorOperation::Swing, neg_width);
+        assert_eq!(leaves_neg, 1); // < 1.2
+
+        // Bifold boundary: > 0.9
+        assert_eq!(leaves_by_width(DoorOperation::Bifold, 0.9), 1);
+        assert_eq!(leaves_by_width(DoorOperation::Bifold, 0.91), 2);
+
+        // Swing boundary: >= 1.2
+        assert_eq!(leaves_by_width(DoorOperation::Swing, 1.19), 1);
+        assert_eq!(leaves_by_width(DoorOperation::Swing, 1.2), 2);
+    }
+
+    #[test]
+    fn opening_type_none_round_trip() {
+        let t = OpeningType::None;
+        let json = serde_json::to_string(&t).unwrap();
+        assert_eq!(json, "null");
+        let back: OpeningType = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, OpeningType::None);
     }
 
     #[test]
@@ -1420,5 +1630,228 @@ mod tests {
         let mut w = Opening::new(crate::arch::ArchId(0), 0.0, 1.0, 1.2, OpeningKind::Window);
         w.set_type(OpeningType::Window(wt));
         assert_eq!(w.window_type(), Some(wt));
+    }
+
+    #[test]
+    fn swing_door_with_zero_leaves_is_invalid() {
+        // The spec says "leaves 0 iff operation none", so a swing door must have at least 1 leaf.
+        let t = DoorType { operation: DoorOperation::Swing, leaves: 0, leaf: LeafKind::Slab, style_no: 1, leaves_set: true };
+        assert!(t.check().is_err(), "swing door with 0 leaves must be rejected");
+        let e = t.check().err().unwrap_or_default();
+        assert_eq!(e.field, "leaves");
+    }
+
+    #[test]
+    fn dual_swing_and_pocket_and_bifold_with_zero_leaves_are_invalid() {
+        for op in [DoorOperation::DualSwing, DoorOperation::Pocket, DoorOperation::Bifold] {
+            let t = DoorType { operation: op, leaves: 0, leaf: LeafKind::Slab, style_no: 1, leaves_set: true };
+            assert!(t.check().is_err(), "{op:?} with 0 leaves must be rejected");
+            let e = t.check().err().unwrap_or_default();
+            assert_eq!(e.field, "leaves");
+        }
+    }
+
+    #[test]
+    fn fixed_door_with_zero_leaves_is_invalid() {
+        let t = DoorType { operation: DoorOperation::Fixed, leaves: 0, leaf: LeafKind::Glazed, style_no: 1, leaves_set: true };
+        assert!(t.check().is_err(), "fixed door with 0 leaves must be rejected");
+        let e = t.check().err().unwrap_or_default();
+        assert_eq!(e.field, "leaves");
+    }
+
+    #[test]
+    fn sliding_door_with_zero_leaves_is_invalid() {
+        let t = DoorType { operation: DoorOperation::Sliding, leaves: 0, leaf: LeafKind::Glazed, style_no: 1, leaves_set: true };
+        assert!(t.check().is_err(), "sliding door with 0 leaves must be rejected");
+        let e = t.check().err().unwrap_or_default();
+        assert_eq!(e.field, "leaves");
+    }
+
+    #[test]
+    fn cased_opening_with_one_leaf_is_invalid() {
+        // Operation None requires leaves 0 and leaf None.
+        let t = DoorType { operation: DoorOperation::None, leaves: 1, leaf: LeafKind::None, style_no: 1, leaves_set: true };
+        assert!(t.check().is_err(), "cased opening with 1 leaf must be rejected");
+        let e = t.check().err().unwrap_or_default();
+        assert_eq!(e.field, "leaves");
+    }
+
+    #[test]
+    fn parse_mark_swing_zero_leaves_reports_leaves_digit() {
+        // D010101: exterior, swing, 0 leaves, slab, style 01 -> swing needs >=1 leaf
+        let e = parse_mark("D010101").err();
+        assert_eq!(e.as_ref().map(|e| (e.digit, e.field)), Some((3, "leaves")));
+    }
+
+    #[test]
+    fn parse_mark_dual_swing_zero_leaves_reports_leaves_digit() {
+        // D020101: exterior, dual-swing, 0 leaves, slab, style 01
+        let e = parse_mark("D020101").err();
+        assert_eq!(e.as_ref().map(|e| (e.digit, e.field)), Some((3, "leaves")));
+    }
+
+    #[test]
+    fn door_type_check_style_no_out_of_bounds() {
+        let t = DoorType { operation: DoorOperation::Swing, leaves: 1, leaf: LeafKind::Slab, style_no: 0, leaves_set: true };
+        assert!(t.check().is_err());
+        let e = t.check().err().unwrap_or_default();
+        assert_eq!(e.field, "style");
+
+        let t2 = DoorType { operation: DoorOperation::Swing, leaves: 1, leaf: LeafKind::Slab, style_no: 100, leaves_set: true };
+        assert!(t2.check().is_err());
+        let e2 = t2.check().err().unwrap_or_default();
+        assert_eq!(e2.field, "style");
+    }
+
+    #[test]
+    fn window_type_check_side_angle_non_bay() {
+        // Side angle is ignored for non-bay projections, so invalid angles should pass check.
+        let t = WindowType {
+            operation: WindowOperation::Fixed,
+            projection: Projection::Flat,
+            sashes: 1,
+            style_no: 1,
+            projection_depth: 0.6,
+            side_angle: 100.0,
+        };
+        assert!(t.check().is_ok());
+
+        let t2 = WindowType {
+            operation: WindowOperation::Fixed,
+            projection: Projection::Box,
+            sashes: 3,
+            style_no: 1,
+            projection_depth: 0.6,
+            side_angle: 100.0,
+        };
+        assert!(t2.check().is_ok());
+    }
+
+    #[test]
+    fn window_type_check_projection_depth_nan() {
+        let t = WindowType {
+            operation: WindowOperation::Fixed,
+            projection: Projection::Flat,
+            sashes: 1,
+            style_no: 1,
+            projection_depth: f64::NAN,
+            side_angle: 45.0,
+        };
+        assert!(t.check().is_err());
+        let e = t.check().err().unwrap_or_default();
+        assert_eq!(e.field, "projectionDepth");
+    }
+
+    #[test]
+    fn opening_type_none_serialization() {
+        let t = OpeningType::None;
+        let json = serde_json::to_string(&t).unwrap_or_default();
+        assert_eq!(json, "null");
+        let back: OpeningType = serde_json::from_str(&json).unwrap_or_default();
+        assert_eq!(back, OpeningType::None);
+    }
+
+    #[test]
+    fn parse_mark_control_characters() {
+        assert!(parse_mark("D\0\0\0\0\0\0").is_err());
+        assert!(parse_mark("W\0\0\0\0\0").is_err());
+        assert!(parse_mark("D\n12101").is_err());
+    }
+
+    #[test]
+    fn opening_type_none_serializes_to_null() {
+        let t = OpeningType::None;
+        let json = serde_json::to_string(&t).unwrap_or_default();
+        assert_eq!(json, "null");
+        let back: OpeningType = serde_json::from_str(&json).unwrap_or_default();
+        assert_eq!(back, OpeningType::None);
+    }
+
+    #[test]
+    fn opening_type_door_serializes_with_tag() {
+        let t = OpeningType::Door(DoorType { operation: DoorOperation::Swing, leaves: 1, leaf: LeafKind::Slab, style_no: 1, leaves_set: true });
+        let json = serde_json::to_string(&t).unwrap_or_default();
+        assert!(json.contains("\"kind\":\"door\""));
+        assert!(json.contains("\"operation\":\"swing\""));
+        let back: OpeningType = serde_json::from_str(&json).unwrap_or_default();
+        assert_eq!(back, t);
+    }
+
+    #[test]
+    fn opening_type_window_serializes_with_tag() {
+        let t = OpeningType::Window(WindowType {
+            operation: WindowOperation::Fixed,
+            projection: Projection::Flat,
+            sashes: 1,
+            style_no: 1,
+            projection_depth: 0.6,
+            side_angle: 45.0,
+        });
+        let json = serde_json::to_string(&t).unwrap_or_default();
+        assert!(json.contains("\"kind\":\"window\""));
+        assert!(json.contains("\"operation\":\"fixed\""));
+        let back: OpeningType = serde_json::from_str(&json).unwrap_or_default();
+        assert_eq!(back, t);
+    }
+
+    #[test]
+    fn opening_type_door_serializes_as_door_type() {
+        let t = OpeningType::Door(DoorType { operation: DoorOperation::Swing, leaves: 1, leaf: LeafKind::Slab, style_no: 1, leaves_set: true });
+        let json = serde_json::to_string(&t).unwrap_or_default();
+        assert!(json.contains("\"operation\":\"swing\""));
+        assert!(json.contains("\"kind\":\"door\""));
+        let back: OpeningType = serde_json::from_str(&json).unwrap_or_default();
+        assert_eq!(back, t);
+    }
+
+    #[test]
+    fn opening_type_window_serializes_as_window_type() {
+        let t = OpeningType::Window(WindowType {
+            operation: WindowOperation::Fixed,
+            projection: Projection::Flat,
+            sashes: 1,
+            style_no: 1,
+            projection_depth: 0.6,
+            side_angle: 45.0,
+        });
+        let json = serde_json::to_string(&t).unwrap_or_default();
+        assert!(json.contains("\"operation\":\"fixed\""));
+        assert!(json.contains("\"kind\":\"window\""));
+        let back: OpeningType = serde_json::from_str(&json).unwrap_or_default();
+        assert_eq!(back, t);
+    }
+
+    #[test]
+    fn opening_type_none_deserializes_from_null() {
+        let back: OpeningType = serde_json::from_str("null").unwrap_or_default();
+        assert_eq!(back, OpeningType::None);
+    }
+
+    #[test]
+    fn opening_type_door_deserializes_from_tagged_object() {
+        let json = r#"{"kind":"door","type":{"operation":"swing","leaves":1,"leaf":"slab","style_no":1,"leaves_set":true}}"#;
+        let back: OpeningType = serde_json::from_str(json).unwrap_or_default();
+        assert_eq!(
+            back,
+            OpeningType::Door(DoorType { operation: DoorOperation::Swing, leaves: 1, leaf: LeafKind::Slab, style_no: 1, leaves_set: true })
+        );
+    }
+
+    #[test]
+    fn opening_type_window_deserializes_from_tagged_object() {
+        let json =
+            r#"{"kind":"window","type":{"operation":"fixed","projection":"flat","sashes":1,"style_no":1,"projection_depth":0.6,"side_angle":45.0}}"#;
+        let back: OpeningType = serde_json::from_str(json).unwrap_or_default();
+        assert_eq!(
+            back,
+            OpeningType::Window(WindowType {
+                operation: WindowOperation::Fixed,
+                projection: Projection::Flat,
+                sashes: 1,
+                style_no: 1,
+                projection_depth: 0.6,
+                side_angle: 45.0
+            })
+        );
     }
 }
