@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-19 03:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-19 04:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 31 of 31: Doors, windows and cabinets know what they are — 54 of 57 segments merged · 12 of 15 acceptance checks**
+**Phase 31 of 31: Doors, windows and cabinets know what they are — 55 of 57 segments merged · 12 of 15 acceptance checks**
 
-19,550 workspace tests passing at the last merge · 2173 segments merged in all · 0 of 19 seats working
+19,552 workspace tests passing at the last merge · 2174 segments merged in all · 0 of 19 seats working
 
 ## Phases
 
@@ -41,22 +41,22 @@ Updated 2026-12-19 03:45 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 12 / 15 | 45.8 h so far · expected done Dec 19 07:52–Dec 19 10:10 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 12 / 15 | 46.0 h so far · expected done Dec 19 06:24–Dec 19 07:45 UTC |
 
 ## Phase 31 segments
 
-54 merged, 3 replaced, 2 gate, 1 abandoned, 1 merging
+55 merged, 3 replaced, 1 abandoned, 1 escalate, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p31-fix-projecting-built` | The 3D model builds bay, box and bow windows with projecting::projecting_meshes | gate | qwen4-ws1 |
-| `p31-fix-half-glazed-glass` | A half-glazed door's glass is in its upper half only | merging | qwen4-ws2 |
+| `p31-fix-projecting-built` | The 3D model builds bay, box and bow windows with projecting::projecting_meshes | escalate |  |
 | `p31-fix-guide-35-replay-settles` | Guide 35 replays clean through the UI driver without its picture steps | gate | qwen4-ws2 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 19 03:48 | `p31-fix-half-glazed-glass` | merged | 19,552 pass | qwen4-ws2 |
 | Dec 19 02:59 | `harden-p31-fix-panelled-leaf-built` | merged | 19,550 pass | qwen4-ws5 |
 | Dec 19 02:25 | `harden-p31-fix-guide-35-schedule-type` | merged | 19,544 pass | qwen4-ws5 |
 | Dec 19 02:02 | `p31-fix-bay-panes-match-glass` | merged | 19,533 pass | qwen4-ws5 |
@@ -68,7 +68,6 @@ Updated 2026-12-19 03:45 UTC. This page and the card in the README are regenerat
 | Dec 18 22:27 | `p31-fix-one-mark-label` | refused | 19,520 pass | tturbo-mac |
 | Dec 18 21:46 | `p31-fix-one-mark-label` | refused | 19,521 pass | qwen4-ws1 |
 | Dec 18 21:09 | `harden-p30-guide-31-hardware` | merged | 19,519 pass | tturbo-mac |
-| Dec 18 21:09 | `harden-p24-guide-18-terrain-and-site` | merged | 19,519 pass | tturbo-mac |
 
 ## Seats active in the last hour
 
@@ -88,8 +87,8 @@ Updated 2026-12-19 03:45 UTC. This page and the card in the README are regenerat
 | mai-flash | mai-code-1.1-flash | held | 189 |
 | mai-flash-b | mai-code-1.1-flash | held | 143 |
 | mai-flash-esc | mai-code-1.1-flash | held | 221 |
-| qwen4-ws1 | qwen4 | gate | 470 |
-| qwen4-ws2 | qwen4 | gate | 102 |
-| qwen4-ws5 | qwen4 | gate | 230 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1730 |
+| qwen4-ws1 | qwen4 | gate | 472 |
+| qwen4-ws2 | qwen4 | gate | 104 |
+| qwen4-ws5 | qwen4 | idle | 231 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1730 |
 | tturbo-mac2 | tturbo-ultraheretic | held | 1121 |
