@@ -2,7 +2,7 @@
 //! Validates the section JSON structure, required steps, and parameters.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn section_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("repo root").join("docs/arch3d/guide/sections/09-ceilings/section.json")
@@ -18,7 +18,7 @@ fn steps(section: &serde_json::Value) -> &[serde_json::Value] {
 }
 
 fn step_kinds(section: &serde_json::Value) -> Vec<String> {
-    steps(section).iter().map(|s| s.keys().next().cloned().unwrap_or_default()).collect()
+    steps(section).iter().map(|s| s.as_object().unwrap().keys().next().cloned().unwrap_or_default()).collect()
 }
 
 #[test]
