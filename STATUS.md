@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-19 07:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-19 08:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 32 of 32: Phase 32**
 
@@ -86,6 +86,6 @@ none yet
 | mai-flash-esc | mai-code-1.1-flash | held | 221 |
 | qwen4-ws1 | qwen4 | gate | 481 |
 | qwen4-ws2 | qwen4 | gate | 129 |
-| qwen4-ws5 | qwen4 | gate | 241 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1736 |
+| qwen4-ws5 | qwen4 | down | 242 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1737 |
 | tturbo-mac2 | tturbo-ultraheretic | held | 1121 |
