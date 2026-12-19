@@ -184,7 +184,7 @@ coded_enum!(
 );
 
 /// Why a door or window type is impossible.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct TypeError {
     /// The offending field: `operation`, `leaves`, `leaf`, `style`, `projection`,
     /// `sashes`, `projectionDepth` or `sideAngle`.
@@ -1478,5 +1478,73 @@ mod tests {
         // D020101: exterior, dual-swing, 0 leaves, slab, style 01
         let e = parse_mark("D020101").err();
         assert_eq!(e.as_ref().map(|e| (e.digit, e.field)), Some((3, "leaves")));
+    }
+
+    #[test]
+    fn door_type_check_style_no_out_of_bounds() {
+        let t = DoorType { operation: DoorOperation::Swing, leaves: 1, leaf: LeafKind::Slab, style_no: 0, leaves_set: true };
+        assert!(t.check().is_err());
+        let e = t.check().err().unwrap_or_default();
+        assert_eq!(e.field, "style");
+
+        let t2 = DoorType { operation: DoorOperation::Swing, leaves: 1, leaf: LeafKind::Slab, style_no: 100, leaves_set: true };
+        assert!(t2.check().is_err());
+        let e2 = t2.check().err().unwrap_or_default();
+        assert_eq!(e2.field, "style");
+    }
+
+    #[test]
+    fn window_type_check_side_angle_non_bay() {
+        // Side angle is ignored for non-bay projections, so invalid angles should pass check.
+        let t = WindowType {
+            operation: WindowOperation::Fixed,
+            projection: Projection::Flat,
+            sashes: 1,
+            style_no: 1,
+            projection_depth: 0.6,
+            side_angle: 100.0,
+        };
+        assert!(t.check().is_ok());
+
+        let t2 = WindowType {
+            operation: WindowOperation::Fixed,
+            projection: Projection::Box,
+            sashes: 3,
+            style_no: 1,
+            projection_depth: 0.6,
+            side_angle: 100.0,
+        };
+        assert!(t2.check().is_ok());
+    }
+
+    #[test]
+    fn window_type_check_projection_depth_nan() {
+        let t = WindowType {
+            operation: WindowOperation::Fixed,
+            projection: Projection::Flat,
+            sashes: 1,
+            style_no: 1,
+            projection_depth: f64::NAN,
+            side_angle: 45.0,
+        };
+        assert!(t.check().is_err());
+        let e = t.check().err().unwrap_or_default();
+        assert_eq!(e.field, "projectionDepth");
+    }
+
+    #[test]
+    fn opening_type_none_serialization() {
+        let t = OpeningType::None;
+        let json = serde_json::to_string(&t).unwrap_or_default();
+        assert_eq!(json, "null");
+        let back: OpeningType = serde_json::from_str(&json).unwrap_or_default();
+        assert_eq!(back, OpeningType::None);
+    }
+
+    #[test]
+    fn parse_mark_control_characters() {
+        assert!(parse_mark("D\0\0\0\0\0\0").is_err());
+        assert!(parse_mark("W\0\0\0\0\0").is_err());
+        assert!(parse_mark("D\n12101").is_err());
     }
 }
