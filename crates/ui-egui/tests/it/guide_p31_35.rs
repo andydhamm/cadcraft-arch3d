@@ -404,3 +404,65 @@ fn the_setup_steps_come_first_and_end_at_the_door_schedule() {
         assert!(!has_gap(step), "step {i} carries a gap step");
     }
 }
+
+/// The section text holds no non-JSON numeric literals; JSON has no NaN or Infinity, and the guide
+/// must not smuggle one in as prose that a parser could mistake for a value.
+#[test]
+fn the_section_text_holds_no_non_json_numeric_literals() {
+    let text = std::fs::read_to_string(SECTION).expect("read the phase-31 section");
+    for bad in ["NaN", "-NaN", "Infinity", "-Infinity", "nan", "inf"] {
+        assert!(!text.contains(bad), "the section text carries {bad:?}");
+    }
+}
+
+/// The Grouping value Type is clicked where the schedule's Properties draws it, and the next probe
+/// and picture prove that the click changed the schedule rather than merely taking another picture.
+#[test]
+fn the_grouping_click_is_followed_by_the_schedule_probe_and_grouped_picture() {
+    let all = steps(&read_section());
+    let at = all.iter().position(|s| s.get("label").and_then(Value::as_str) == Some("Type")).expect("the section never clicks Type");
+    assert_eq!(all.get(at + 1).and_then(|s| s.get("run").and_then(Value::as_str)), Some("arch.inspect"));
+    assert_eq!(
+        all.get(at + 1).and_then(|s| s.get("params")).and_then(|p| p.get("schedules")),
+        Some(&json!(true)),
+        "the schedule is not probed after the Grouping click"
+    );
+    let expect = all.get(at + 2).and_then(|s| s.get("expect")).and_then(Value::as_object);
+    assert_eq!(expect.and_then(|e| e.get("at").and_then(Value::as_str)), Some("/reply/schedules/0/rows/0/number"));
+    assert_eq!(expect.and_then(|e| e.get("equals").and_then(Value::as_str)), Some("D112101"));
+    assert_eq!(all.get(at + 3).and_then(|s| s.get("shot").and_then(Value::as_str)), Some("grouped"));
+}
+
+/// The Marks label is read from the plan itself, proved from `/reply/plan/labels`, and only then
+/// does the final plan click take the marks picture.
+#[test]
+fn the_marks_picture_is_proved_by_plan_labels_before_the_final_click() {
+    let all = steps(&read_section());
+    let at = all.iter().position(|s| s.get("label").and_then(Value::as_str) == Some("Marks")).expect("the section never clicks Marks");
+    assert_eq!(all.get(at + 1).and_then(|s| s.get("run").and_then(Value::as_str)), Some("arch.inspect"));
+    assert_eq!(all.get(at + 1).and_then(|s| s.get("params")).and_then(|p| p.get("plan")), Some(&json!(true)));
+    let expect = all.get(at + 2).and_then(|s| s.get("expect")).and_then(Value::as_object);
+    assert_eq!(expect.and_then(|e| e.get("at").and_then(Value::as_str)), Some("/reply/plan/labels"));
+    assert_eq!(expect.and_then(|e| e.get("contains").and_then(Value::as_str)), Some("D112101"));
+    assert!(all.get(at + 3).and_then(|s| s.get("plan").and_then(Value::as_array)).is_some(), "no plan click proves the marks picture");
+    assert_eq!(all.get(at + 4).and_then(|s| s.get("shot").and_then(Value::as_str)), Some("marks"));
+}
+
+/// Every picture is taken after a step the reader does that can change what is shown: a widget
+/// click, a typed value, a plan click or a keyword. Read-only probes and `see` steps alone do not
+/// make a new picture.
+#[test]
+fn every_picture_follows_an_interface_change() {
+    let all = steps(&read_section());
+    let mut previous_shot = 0usize;
+    for shot in all.iter().filter(|s| s.get("shot").is_some()) {
+        let name = shot.get("shot").and_then(Value::as_str).expect("a shot name");
+        let at = all.iter().position(|s| std::ptr::eq(s, *shot)).expect("the shot step");
+        let between = &all[previous_shot..at];
+        assert!(
+            between.iter().any(|s| s.get("label").is_some() || s.get("plan").is_some() || s.get("text").is_some() || s.get("keyword").is_some()),
+            "the shot {name:?} follows only a read-only or non-model step"
+        );
+        previous_shot = at;
+    }
+}
