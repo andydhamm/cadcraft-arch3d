@@ -653,3 +653,55 @@ fn a_very_long_mark_is_handled() {
     let refused = palettes::mark_refusal(&long).expect("a very long invalid mark is refused");
     assert!(refused.contains("9"), "the refusal names the digit 9");
 }
+
+/// An offset off the end of the 10 m house wall — before its start, past its end, and an absurd
+/// one — is refused with the command's own sentence (decision 12: refuse, never clamp), so nothing
+/// is placed and the drawing keeps no opening.
+#[test]
+fn an_offset_off_the_wall_is_refused_and_places_nothing() {
+    let mut s = house();
+    for offset in [-3.0, 11.0, 99.0, 1.0e30] {
+        let refused = s.execute("door", &json!({ "wall": "w0", "offset": offset, "width": 0.9 }));
+        assert!(refused.is_err(), "an offset of {offset} is off the wall: {:?}", refused.ok());
+    }
+    assert_eq!(openings(&s), 0, "a refused offset places nothing");
+}
+
+/// `opening.edit` of an id that is no opening — a wall, an id that was never placed, an empty id,
+/// a name that is not an id — is refused with a sentence and changes nothing.
+#[test]
+fn an_opening_edit_of_no_such_object_is_refused() {
+    let mut s = house();
+    for id in ["w0", "o9", "", "no-such-thing"] {
+        let refused = s.execute("opening.edit", &json!({ "id": id, "width": 1.0 }));
+        assert!(refused.is_err(), "`{id}` is no opening");
+        assert!(!refused.unwrap_err().to_string().is_empty(), "the refusal of `{id}` says something");
+    }
+    assert_eq!(openings(&s), 0, "a refused edit places nothing");
+}
+
+/// A window on a wall that does not exist, and one whose offset is before the wall's start, are
+/// refused and place nothing.
+#[test]
+fn a_window_of_impossible_params_places_nothing() {
+    let mut s = house();
+    let no_wall = s.execute("window", &json!({ "wall": "w9", "offset": 5.0, "width": 1.0, "height": 1.2 }));
+    assert!(no_wall.is_err(), "there is no wall `w9`: {:?}", no_wall.ok());
+    let before = s.execute("window", &json!({ "wall": "w0", "offset": -1.0, "width": 1.0, "height": 1.2 }));
+    assert!(before.is_err(), "an offset before the wall's start is refused: {:?}", before.ok());
+    assert_eq!(openings(&s), 0, "nothing is placed");
+}
+
+/// `cabinet.edit` of an id that is no cabinet is refused, and a placed cabinet still edits.
+#[test]
+fn a_cabinet_edit_of_no_such_object_is_refused() {
+    let mut s = Session::new();
+    for id in ["cb9", "w0", ""] {
+        let refused = s.execute("cabinet.edit", &json!({ "id": id, "width": 0.6 }));
+        assert!(refused.is_err(), "`{id}` is no cabinet");
+        assert!(!refused.unwrap_err().to_string().is_empty(), "the refusal of `{id}` says something");
+    }
+    s.execute("cabinet", &json!({ "kind": "base", "at": [1.0, 1.0], "width": 0.6 })).expect("a base cabinet");
+    assert!(s.execute("cabinet.edit", &json!({ "id": "cb0", "width": 0.9 })).is_ok(), "the placed cabinet edits");
+    assert_eq!(openings(&s), 0, "casework is not an opening");
+}
