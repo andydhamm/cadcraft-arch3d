@@ -860,7 +860,11 @@ fn main() -> eframe::Result {
                 apple_events::poll(&inbox, &mut app, &cc.egui_ctx);
                 inbox
             };
-            first_drawing(&mut app, defaults_error.take());
+            // The sample and the named files, then the first drawing unless Home Design's start page shows.
+            let failed = cadcraft_ui_egui::start_page::open_at_start(&mut app, &cadcraft_ui_egui::start_page::StartArgs { sample, files: &files });
+            if let Some(message) = failed.first() {
+                app.set_status(message);
+            }
             if let Some(server) = &instance {
                 let ctx = cc.egui_ctx.clone();
                 server.set_wake(move || ctx.request_repaint());
@@ -891,30 +895,6 @@ fn main() -> eframe::Result {
     // shown: pass false and an unclean record survives for the next launch to report.
     nightly_session::finish_once(&nightly_watch, false);
     result
-}
-
-/// The drawing a start with no file of its own opens on.
-///
-/// From the default template when the profile names one (QNEWTEMPLATE, restored before this), and
-/// a template that cannot be read leaves a blank drawing and says why. While a file named on the
-/// launch line is still being read, no template is read first: a slow template (a network path)
-/// would keep the window from appearing, and the file is the drawing the launch asked for. The
-/// blank drawing in the units the profile asks for (MEASUREINIT) stands in until it arrives.
-fn first_drawing(app: &mut cadcraft_ui_egui::CadApp, defaults_error: Option<String>) {
-    if app.session.docs.is_empty()
-        && !app.opening.busy()
-        && let Err(e) = app.session.execute("new", &serde_json::json!({}))
-    {
-        // The status line holds one message: the defaults file's own problem is kept in it.
-        app.set_status(match defaults_error {
-            Some(first) => format!("{first}; {e}"),
-            None => e.to_string(),
-        });
-    }
-    if app.session.docs.is_empty() {
-        let metric = app.session.settings.measureinit;
-        app.session.new_drawing(metric);
-    }
 }
 
 #[cfg(test)]

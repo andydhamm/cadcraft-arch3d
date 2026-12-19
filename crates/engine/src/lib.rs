@@ -31,6 +31,7 @@ pub mod grips;
 mod guard;
 pub mod keyboard;
 pub mod launch_defaults;
+pub mod library;
 pub mod lisp;
 pub mod mtext_edit;
 pub mod pointmod;
