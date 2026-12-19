@@ -74,8 +74,6 @@ struct Payload {
     model: ArchModel,
 }
 
-/// JSON chunks (≤ 250 characters) for the architectural XRECORD.
-///
 /// Whether a saved camera is safe to keep: finite pose, a valid look, and a `saved` copy that is
 /// itself valid and has no `saved` of its own (so nesting is bounded to one level).
 fn camera_ok(c: &cadcraft_doc::arch::Camera3d, top: bool) -> bool {
