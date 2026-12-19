@@ -4,7 +4,7 @@
 //! glass and leaf solids from, so a pane centre probes `glass` and a leaf box centre probes `leaf`.
 
 use cadcraft_arch::projection::{MIN_CENTRE_PANEL, ProjectionSpec, outward_normal, projection_panels};
-use cadcraft_doc::arch::{LeafKind, Opening, OpeningKind, OpeningTop, OpeningType};
+use cadcraft_doc::arch::{Opening, OpeningKind, OpeningTop, OpeningType};
 use cadcraft_doc::{ArchModel, Wall};
 use cadcraft_geom::Vec2;
 
@@ -39,16 +39,9 @@ pub struct LeafBox {
     pub thickness: f64,
 }
 
-/// Whether `o`'s door leaf is glazed only above its middle. Read from the door type, never the
-/// style text, so the pane [`panes`] reports and the glass [`crate::openings::opening_meshes`]
-/// builds for a `LeafKind::HalfGlazed` leaf are the same glass.
-fn half_glazed(o: &Opening) -> bool {
-    o.door_type().is_some_and(|d| d.leaf == LeafKind::HalfGlazed)
-}
-
-/// The panes of `o`: one per sash pane for windows, one for glazed doors — over the upper half of
-/// the glass rectangle for a half-glazed leaf, over all of it for a fully glazed one — none
-/// otherwise, with a missing or degenerate host wall, or with a hostile offset,
+/// The panes of `o`: one per sash pane for windows, one for a glazed door — the glass rectangle
+/// [`crate::openings::flat_glass`] gives it, which is the upper half of the frame for a half-glazed
+/// leaf — none otherwise, with a missing or degenerate host wall, or with a hostile offset,
 /// width, height or sill — the same numbers [`leaf_boxes`] refuses.
 pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
     if !has_glass(o)
@@ -118,15 +111,14 @@ pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
         let (_, panes) = crate::sash::build(o, &glass_rect, "window", glass_off);
         panes
     } else if matches!(o.kind, OpeningKind::Door) {
-        // Glazed door: one pane at the glass plane. A half-glazed leaf is glazed only above its
-        // middle, so its pane is the upper half of the glass rectangle and its centre sits in the
-        // leaf's upper half; a fully glazed leaf keeps the whole of it.
-        let (gz0, gz1) = if half_glazed(o) { ((glass_rect.z0 + glass_rect.z1) / 2.0, glass_rect.z1) } else { (glass_rect.z0, glass_rect.z1) };
+        // Glazed door: one pane at the glass plane, the rectangle `flat_glass` gives it. A half-glazed
+        // leaf's rectangle is already the upper half of the frame's glass — the same one the builder
+        // meshes — so halving it here again would report a pane a quarter of the unit's height.
         vec![crate::sash::SashPane {
             centre_u: (glass_rect.u0 + glass_rect.u1) / 2.0,
-            centre_z: (gz0 + gz1) / 2.0,
+            centre_z: (glass_rect.z0 + glass_rect.z1) / 2.0,
             width: glass_rect.u1 - glass_rect.u0,
-            height: gz1 - gz0,
+            height: glass_rect.z1 - glass_rect.z0,
             off: glass_off,
             ..Default::default()
         }]

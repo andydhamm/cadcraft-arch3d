@@ -2331,12 +2331,14 @@ mod tests {
             assert!(in_mesh(leaf, p), "lower-half point at z={z} is not in the leaf");
             assert!(!in_mesh(glass, p), "lower-half point at z={z} is in the glass");
         }
-        assert!(gb.min[2] >= mid - 1e-9, "the pane starts below the leaf's mid-height: {}", gb.min[2]);
+        // Mesh vertices are stored as f32, so a built height reads about 5e-8 off the exact one; the
+        // pane starts exactly at the leaf's mid-height, so the bound is a hundred times that.
+        assert!(gb.min[2] >= mid - 1e-4, "the pane starts below the leaf's mid-height: {}", gb.min[2]);
         let centre = [(gb.min[0] + gb.max[0]) / 2.0, (gb.min[1] + gb.max[1]) / 2.0, (gb.min[2] + gb.max[2]) / 2.0];
         assert!(in_mesh(glass, centre), "the pane's centre is not glass");
         let plane = glass_plane(&model, &o).expect("a half-glazed door has a glass plane");
-        assert!((plane.bottom - gb.min[2]).abs() < 1e-9, "the plane's bottom is not the pane's: {}", plane.bottom);
-        assert!((plane.top - gb.max[2]).abs() < 1e-9, "the plane's top is not the pane's: {}", plane.top);
+        assert!((plane.bottom - gb.min[2]).abs() < 1e-4, "the plane's bottom is not the pane's: {}", plane.bottom);
+        assert!((plane.top - gb.max[2]).abs() < 1e-4, "the plane's top is not the pane's: {}", plane.top);
     }
 
     /// A fully glazed door is unchanged: its pane covers the leaf's whole height, and a point at a
