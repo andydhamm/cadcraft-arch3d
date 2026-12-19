@@ -247,7 +247,7 @@ impl DoorType {
             let (lo, hi) = match op {
                 DoorOperation::Overhead => (1, 1),
                 DoorOperation::Shower => (1, 2),
-                _ => (0, 4),
+                _ => (1, 4),
             };
             if !(lo..=hi).contains(&self.leaves) {
                 return Err(TypeError::new("leaves", format!("a {} door has {lo} to {hi} leaves, not {}", op.name(), self.leaves)));
@@ -1420,5 +1420,63 @@ mod tests {
         let mut w = Opening::new(crate::arch::ArchId(0), 0.0, 1.0, 1.2, OpeningKind::Window);
         w.set_type(OpeningType::Window(wt));
         assert_eq!(w.window_type(), Some(wt));
+    }
+
+    #[test]
+    fn swing_door_with_zero_leaves_is_invalid() {
+        // The spec says "leaves 0 iff operation none", so a swing door must have at least 1 leaf.
+        let t = DoorType { operation: DoorOperation::Swing, leaves: 0, leaf: LeafKind::Slab, style_no: 1, leaves_set: true };
+        assert!(t.check().is_err(), "swing door with 0 leaves must be rejected");
+        let e = t.check().err().unwrap_or_default();
+        assert_eq!(e.field, "leaves");
+    }
+
+    #[test]
+    fn dual_swing_and_pocket_and_bifold_with_zero_leaves_are_invalid() {
+        for op in [DoorOperation::DualSwing, DoorOperation::Pocket, DoorOperation::Bifold] {
+            let t = DoorType { operation: op, leaves: 0, leaf: LeafKind::Slab, style_no: 1, leaves_set: true };
+            assert!(t.check().is_err(), "{op:?} with 0 leaves must be rejected");
+            let e = t.check().err().unwrap_or_default();
+            assert_eq!(e.field, "leaves");
+        }
+    }
+
+    #[test]
+    fn fixed_door_with_zero_leaves_is_invalid() {
+        let t = DoorType { operation: DoorOperation::Fixed, leaves: 0, leaf: LeafKind::Glazed, style_no: 1, leaves_set: true };
+        assert!(t.check().is_err(), "fixed door with 0 leaves must be rejected");
+        let e = t.check().err().unwrap_or_default();
+        assert_eq!(e.field, "leaves");
+    }
+
+    #[test]
+    fn sliding_door_with_zero_leaves_is_invalid() {
+        let t = DoorType { operation: DoorOperation::Sliding, leaves: 0, leaf: LeafKind::Glazed, style_no: 1, leaves_set: true };
+        assert!(t.check().is_err(), "sliding door with 0 leaves must be rejected");
+        let e = t.check().err().unwrap_or_default();
+        assert_eq!(e.field, "leaves");
+    }
+
+    #[test]
+    fn cased_opening_with_one_leaf_is_invalid() {
+        // Operation None requires leaves 0 and leaf None.
+        let t = DoorType { operation: DoorOperation::None, leaves: 1, leaf: LeafKind::None, style_no: 1, leaves_set: true };
+        assert!(t.check().is_err(), "cased opening with 1 leaf must be rejected");
+        let e = t.check().err().unwrap_or_default();
+        assert_eq!(e.field, "leaves");
+    }
+
+    #[test]
+    fn parse_mark_swing_zero_leaves_reports_leaves_digit() {
+        // D010101: exterior, swing, 0 leaves, slab, style 01 -> swing needs >=1 leaf
+        let e = parse_mark("D010101").err();
+        assert_eq!(e.as_ref().map(|e| (e.digit, e.field)), Some((3, "leaves")));
+    }
+
+    #[test]
+    fn parse_mark_dual_swing_zero_leaves_reports_leaves_digit() {
+        // D020101: exterior, dual-swing, 0 leaves, slab, style 01
+        let e = parse_mark("D020101").err();
+        assert_eq!(e.as_ref().map(|e| (e.digit, e.field)), Some((3, "leaves")));
     }
 }
