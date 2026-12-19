@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-19 01:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-19 01:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 31 of 31: Doors, windows and cabinets know what they are — 51 of 54 segments merged · 12 of 15 acceptance checks**
+**Phase 31 of 31: Doors, windows and cabinets know what they are — 53 of 54 segments merged · 12 of 15 acceptance checks**
 
-19,529 workspace tests passing at the last merge · 2168 segments merged in all · 0 of 19 seats working
+19,532 workspace tests passing at the last merge · 2170 segments merged in all · 0 of 19 seats working
 
 ## Phases
 
@@ -41,22 +41,22 @@ Updated 2026-12-19 01:30 UTC. This page and the card in the README are regenerat
 | 28 | Drag to move | done | 6 / 6 | 21.3 h |
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
-| 31 | Doors, windows and cabinets know what they are | building | 12 / 15 | 43.5 h so far · expected done Dec 19 05:06–Dec 19 13:36 UTC |
+| 31 | Doors, windows and cabinets know what they are | building | 12 / 15 | 43.8 h so far · expected done Dec 19 02:42–Dec 19 08:26 UTC |
 
 ## Phase 31 segments
 
-51 merged, 3 replaced, 2 merging, 1 abandoned, 1 gate
+53 merged, 3 replaced, 1 abandoned, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p31-fix-panelled-leaf-built` | The 3D model builds door leaves with leaf::leaf_meshes | merging | qwen4-ws5 |
-| `p31-fix-bay-panes-match-glass` | Reported window panes are where the glass is built | gate | qwen4-ws5 |
-| `p31-fix-guide-35-schedule-type` | Guide 35: the schedule's Grouping value Type can be clicked | merging | qwen4-ws2 |
+| `p31-fix-bay-panes-match-glass` | Reported window panes are where the glass is built | merging | qwen4-ws5 |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 19 01:31 | `p31-fix-panelled-leaf-built` | merged | 19,532 pass | qwen4-ws5 |
+| Dec 19 01:31 | `p31-fix-guide-35-schedule-type` | merged | 19,532 pass | qwen4-ws2 |
 | Dec 18 23:36 | `harden-p30-guide-allow-sections` | merged | 19,529 pass | tturbo-mac |
 | Dec 18 23:36 | `harden-p31-arch3d-rules-from-type` | merged | 19,529 pass | darwin-ws3 |
 | Dec 18 23:01 | `p31-fix-one-mark-label` | merged | 19,521 pass | qwen4-ws1 |
@@ -67,8 +67,6 @@ Updated 2026-12-19 01:30 UTC. This page and the card in the README are regenerat
 | Dec 18 20:46 | `p31-fix-one-mark-label` | refused | 19,515 pass | qwen4-ws2 |
 | Dec 18 20:15 | `p31-fix-one-mark-label` | refused | 19,515 pass | qwen4-ws1 |
 | Dec 18 19:49 | `harden-p30-guide-29-material-library` | merged | 19,514 pass | qwen4-ws5 |
-| Dec 18 19:49 | `harden-p31-fix-saved-bay-depth` | merged | 19,514 pass | darwin-ws3 |
-| Dec 18 19:49 | `harden-p31-fix-panelled-face` | merged | 19,514 pass | qwen4-ws5 |
 
 ## Seats active in the last hour
 
@@ -90,6 +88,6 @@ Updated 2026-12-19 01:30 UTC. This page and the card in the README are regenerat
 | mai-flash-esc | mai-code-1.1-flash | held | 221 |
 | qwen4-ws1 | qwen4 | gate | 457 |
 | qwen4-ws2 | qwen4 | gate | 94 |
-| qwen4-ws5 | qwen4 | gate | 217 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1724 |
+| qwen4-ws5 | qwen4 | agent | 219 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1725 |
 | tturbo-mac2 | tturbo-ultraheretic | held | 1121 |
