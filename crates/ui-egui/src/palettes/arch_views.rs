@@ -19,6 +19,9 @@ const PLAN_LABELS: [(&str, &str); 6] = [
     ("Marks", "marks"),
 ];
 
+/// The schedule grouping values the Properties palette offers, as (label, command value).
+const SCHEDULE_GROUPS: [(&str, &str); 2] = [("None", "none"), ("Type", "type")];
+
 /// Shows the Schedule grouping row when the selection holds a schedule table.
 ///
 /// The schedule is resolved from the selection by handle, so a schedule picked in the plan shows the
@@ -33,11 +36,10 @@ pub(crate) fn schedule_section(app: &mut CadApp, ui: &mut egui::Ui, selection: &
         group_header(ui, "Schedule");
         row(ui, "Grouping", |ui| {
             ui.horizontal(|ui| {
-                if selectable(ui, "None") {
-                    edit_schedule_group(app, &id, "none");
-                }
-                if selectable(ui, "Type") {
-                    edit_schedule_group(app, &id, "type");
+                for (label, group) in SCHEDULE_GROUPS {
+                    if selectable(ui, label) {
+                        edit_schedule_group(app, &id, group);
+                    }
                 }
             });
         });
@@ -93,19 +95,36 @@ fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
 }
 
 fn selected_schedule_id(app: &mut CadApp, selection: &[Handle]) -> Option<String> {
-    let handle = selection.first()?;
-    let hex = handle.hex();
+    if selection.is_empty() {
+        return None;
+    }
     let inspected = app.run("arch.inspect", json!({ "schedules": true })).ok()?;
-    // A schedule picked in the plan carries its proxy handle and no entity of its own that names it,
-    // so the handle is matched against the inspected rows first.
-    if let Some(id) = matching_schedule_id(&inspected, &hex) {
-        return Some(id);
+    // A schedule picked in the plan can carry its proxy handle, while a table selected from the
+    // drawing has an entity kind. Any selected handle may be the schedule, not only the first one.
+    let doc = app.session.doc().ok();
+    let mut fallback = None;
+    if let Some(d) = doc {
+        for handle in selection {
+            if fallback.is_none() {
+                let kind = d.entity(*handle).map(|e| e.kind.type_name().to_ascii_lowercase());
+                if kind.is_some_and(|kind| is_schedule_entity_kind(&kind)) {
+                    fallback = first_schedule_id(&inspected);
+                }
+            }
+        }
     }
-    let kind = app.session.doc().ok()?.entity(*handle).map(|e| e.kind.type_name().to_ascii_lowercase())?;
-    if kind.contains("table") || kind.contains("schedule") {
-        return first_schedule_id(&inspected);
-    }
-    None
+    let handles: Vec<String> = selection.iter().map(|handle| handle.hex().to_string()).collect();
+    schedule_id_for_handles(&inspected, handles.into_iter(), fallback)
+}
+
+/// Whether an entity kind name identifies the entity that stores a schedule table.
+fn is_schedule_entity_kind(kind: &str) -> bool {
+    kind.contains("table") || kind.contains("schedule")
+}
+
+/// The first inspected schedule whose row holds one of `handles`, else the entity fallback.
+fn schedule_id_for_handles(inspected: &Value, mut handles: impl Iterator<Item = String>, fallback: Option<String>) -> Option<String> {
+    handles.find_map(|handle| matching_schedule_id(inspected, &handle)).or(fallback)
 }
 
 fn edit_schedule_group(app: &mut CadApp, id: &str, group: &str) {
@@ -263,5 +282,64 @@ fn value_contains_string(v: &Value, needle: &str) -> bool {
         Value::Array(items) => items.iter().any(|item| value_contains_string(item, needle)),
         Value::Object(map) => map.values().any(|value| value_contains_string(value, needle)),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn schedule_grouping_values_are_unique_and_include_type() {
+        let labels: Vec<&str> = SCHEDULE_GROUPS.iter().map(|(label, _)| *label).collect();
+        let groups: Vec<&str> = SCHEDULE_GROUPS.iter().map(|(_, group)| *group).collect();
+        assert_eq!(labels.len(), groups.len());
+        assert!(labels.windows(2).all(|pair| pair[0] != pair[1]), "schedule grouping labels are not unique: {labels:?}");
+        assert!(groups.windows(2).all(|pair| pair[0] != pair[1]), "schedule grouping values are not unique: {groups:?}");
+        assert!(SCHEDULE_GROUPS.contains(&("Type", "type")));
+        assert!(SCHEDULE_GROUPS.contains(&("None", "none")));
+    }
+
+    #[test]
+    fn selected_schedule_resolves_from_any_selected_handle() {
+        let inspected = json!({
+            "schedules": [
+                {"id": "sc0", "handle": "0x0001"},
+                {"id": "sc1", "handle": "0x0002"}
+            ]
+        });
+        let handles = vec!["0x0000".to_string(), "0x0002".to_string()];
+        assert_eq!(schedule_id_for_handles(&inspected, handles.into_iter(), Some("sc9".to_string())), Some("sc1".to_string()));
+        assert_eq!(schedule_id_for_handles(&inspected, Vec::<String>::new().into_iter(), Some("sc9".to_string())), Some("sc9".to_string()));
+    }
+
+    #[test]
+    fn schedule_entity_kind_matching_accepts_table_and_schedule_only() {
+        assert!(is_schedule_entity_kind("table"));
+        assert!(is_schedule_entity_kind("archtable"));
+        assert!(is_schedule_entity_kind("schedule"));
+        assert!(is_schedule_entity_kind("archschedule"));
+        assert!(!is_schedule_entity_kind("wall"));
+        assert!(!is_schedule_entity_kind("insert"));
+        assert!(!is_schedule_entity_kind(""));
+    }
+
+    #[test]
+    fn malformed_schedule_inspection_never_matches_or_panics() {
+        for inspected in [
+            json!(null),
+            json!(7),
+            json!("sc0"),
+            json!([]),
+            json!({"schedules": [{"id": "scx", "handle": "0x1"}]}),
+            json!({"schedules": [{"id": "sc0", "handle": 7}]}),
+        ] {
+            let handles = vec!["0x1".to_string()];
+            assert_eq!(schedule_id_for_handles(&inspected, handles.into_iter(), None), None);
+        }
+        let inspected = json!({"schedules": [{"id": "sc0", "handle": "0x1"}]});
+        let handles = vec!["0x1".to_string()];
+        assert_eq!(schedule_id_for_handles(&inspected, handles.into_iter(), None), Some("sc0".to_string()));
     }
 }

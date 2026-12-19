@@ -404,3 +404,135 @@ fn the_setup_steps_come_first_and_end_at_the_door_schedule() {
         assert!(!has_gap(step), "step {i} carries a gap step");
     }
 }
+
+/// The section text holds no non-JSON numeric literals; JSON has no NaN or Infinity, and the guide
+/// must not smuggle one in as prose that a parser could mistake for a value.
+#[test]
+fn the_section_text_holds_no_non_json_numeric_literals() {
+    let text = std::fs::read_to_string(SECTION).expect("read the phase-31 section");
+    for bad in ["NaN", "-NaN", "Infinity", "-Infinity", "nan", "inf"] {
+        assert!(!text.contains(bad), "the section text carries {bad:?}");
+    }
+}
+
+/// The Grouping value Type is clicked where the schedule's Properties draws it, and the next probe
+/// and picture prove that the click changed the schedule rather than merely taking another picture.
+#[test]
+fn the_grouping_click_is_followed_by_the_schedule_probe_and_grouped_picture() {
+    let all = steps(&read_section());
+    let at = all.iter().position(|s| s.get("label").and_then(Value::as_str) == Some("Type")).expect("the section never clicks Type");
+    assert_eq!(all.get(at + 1).and_then(|s| s.get("run").and_then(Value::as_str)), Some("arch.inspect"));
+    assert_eq!(
+        all.get(at + 1).and_then(|s| s.get("params")).and_then(|p| p.get("schedules")),
+        Some(&json!(true)),
+        "the schedule is not probed after the Grouping click"
+    );
+    let expect = all.get(at + 2).and_then(|s| s.get("expect")).and_then(Value::as_object);
+    assert_eq!(expect.and_then(|e| e.get("at").and_then(Value::as_str)), Some("/reply/schedules/0/rows/0/number"));
+    assert_eq!(expect.and_then(|e| e.get("equals").and_then(Value::as_str)), Some("D112101"));
+    assert_eq!(all.get(at + 3).and_then(|s| s.get("shot").and_then(Value::as_str)), Some("grouped"));
+}
+
+/// The Marks label is read from the plan itself, proved from `/reply/plan/labels`, and only then
+/// does the final plan click take the marks picture.
+#[test]
+fn the_marks_picture_is_proved_by_plan_labels_before_the_final_click() {
+    let all = steps(&read_section());
+    let at = all.iter().position(|s| s.get("label").and_then(Value::as_str) == Some("Marks")).expect("the section never clicks Marks");
+    assert_eq!(all.get(at + 1).and_then(|s| s.get("run").and_then(Value::as_str)), Some("arch.inspect"));
+    assert_eq!(all.get(at + 1).and_then(|s| s.get("params")).and_then(|p| p.get("plan")), Some(&json!(true)));
+    let expect = all.get(at + 2).and_then(|s| s.get("expect")).and_then(Value::as_object);
+    assert_eq!(expect.and_then(|e| e.get("at").and_then(Value::as_str)), Some("/reply/plan/labels"));
+    assert_eq!(expect.and_then(|e| e.get("contains").and_then(Value::as_str)), Some("D112101"));
+    assert!(all.get(at + 3).and_then(|s| s.get("plan").and_then(Value::as_array)).is_some(), "no plan click proves the marks picture");
+    assert_eq!(all.get(at + 4).and_then(|s| s.get("shot").and_then(Value::as_str)), Some("marks"));
+}
+
+/// Every picture is taken after a step the reader does that can change what is shown: a widget
+/// click, a typed value, a plan click or a keyword. Read-only probes and `see` steps alone do not
+/// make a new picture.
+#[test]
+fn every_picture_follows_an_interface_change() {
+    let all = steps(&read_section());
+    let mut previous_shot = 0usize;
+    for shot in all.iter().filter(|s| s.get("shot").is_some()) {
+        let name = shot.get("shot").and_then(Value::as_str).expect("a shot name");
+        let at = all.iter().position(|s| std::ptr::eq(s, shot)).expect("the shot step");
+        let between = &all[previous_shot..at];
+        assert!(
+            between.iter().any(|s| s.get("label").is_some() || s.get("plan").is_some() || s.get("text").is_some() || s.get("keyword").is_some()),
+            "the shot {name:?} follows only a read-only or non-model step"
+        );
+        previous_shot = at;
+    }
+}
+
+/// The steps the reader does are a label, a plan click or a drag, and a setup step of any of those
+/// kinds is never one of them.
+#[test]
+fn interface_steps_count_the_reader_and_never_a_setup_step() {
+    let all = steps(&read_section());
+    let counted = interface_steps(&all);
+    assert!(!counted.is_empty(), "the section holds no interface steps");
+    assert!(counted.iter().all(|step| step.get("setup") != Some(&json!(true))), "a setup step is counted as a step the reader does");
+    // The same filter written out here gives the same count.
+    let explicit: Vec<&Value> = all
+        .iter()
+        .filter(|step| step.get("setup") != Some(&json!(true)))
+        .filter(|step| step.get("label").is_some() || step.get("plan").is_some() || step.get("drag").is_some())
+        .collect();
+    assert_eq!(counted.len(), explicit.len(), "the counted steps differ from the filter");
+    // A setup step of each counted kind is left out.
+    assert!(
+        interface_steps(&[
+            json!({"setup": true, "label": "Door"}),
+            json!({"setup": true, "plan": [1.0, 2.0]}),
+            json!({"setup": true, "drag": {"to": [3.0, 4.0]}})
+        ])
+        .is_empty()
+    );
+    // A step of no counted kind is not one the reader does.
+    assert!(interface_steps(&[json!({"say": "wait"}), json!({"run": "arch.inspect", "params": {"openings": true}})]).is_empty());
+}
+
+/// The command id is folded and stripped of decoration the same way for every shape it can arrive
+/// in, and folding it twice changes nothing.
+#[test]
+fn command_id_folds_case_and_strips_decoration_once() {
+    for (name, id) in [
+        ("Door", "door"),
+        ("door", "door"),
+        ("ARCH.INSPECT", "arch.inspect"),
+        ("_Schedule.Edit", "schedule.edit"),
+        ("'planview", "planview"),
+        ("  wall  ", "wall"),
+        ("door..", "door"),
+        ("Door.Tool", "door.tool"),
+    ] {
+        assert_eq!(command_id(name), id, "{name:?}");
+    }
+    for name in ["Door", "ARCH.INSPECT", "--", "..", "", "  ", "-", ".", "door999"] {
+        let once = command_id(name);
+        assert_eq!(command_id(&once), once, "folding {name:?} twice changed {once:?}");
+    }
+}
+
+/// A gap note is a gap whatever it holds, and a step with no such key holds none; a step that is not
+/// an object carries none and never panics.
+#[test]
+fn a_gap_note_is_a_gap_whatever_it_holds() {
+    for note in [json!(null), json!(0), json!(""), json!([]), json!({"why": "file dialog"})] {
+        let step = json!({"setup": true, "run": "door", "gap": note});
+        assert!(has_gap(&step), "{note} is a gap note");
+    }
+    for step in [json!({}), json!(null), json!(7), json!([]), json!({"run": "door"}), json!({"label": "Type"}), json!({"gap": null, "setup": true})] {
+        let shown = step.to_string();
+        if shown.contains("gap") {
+            assert!(has_gap(&step), "{shown} carries a gap key");
+        } else {
+            assert!(!has_gap(&step), "{shown} carries no gap key");
+        }
+    }
+    // The section the reader walks holds no gap step.
+    assert!(steps(&read_section()).iter().all(|step| !has_gap(step)));
+}
