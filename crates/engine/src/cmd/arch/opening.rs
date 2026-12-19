@@ -2532,7 +2532,8 @@ mod tests {
         );
         assert_eq!(s.doc().expect("doc").arch_revision, rev);
         s.execute("window", &json!({"wall": "w0", "offset": 6.0, "width": 1.2})).expect("a plain window");
-        assert_eq!(s.undo().expect("undo"), Some("Place Window".to_string()), "only the placed window is undone");
+        // The undo name is the command's own title, exactly as the hardware round trip pins for `opening.edit`.
+        assert_eq!(s.undo().expect("undo"), Some("Window".to_string()), "only the placed window is undone");
         let d = s.doc().expect("doc");
         assert!(d.arch.openings.is_empty(), "the refusal left no opening for undo");
         assert_eq!(d.arch_revision, rev, "undo returns the drawing to the revision it had");
@@ -2558,20 +2559,118 @@ mod tests {
         assert_eq!(s.doc().expect("doc").arch_revision, rev, "a refused projection bumps nothing");
     }
 
-    /// A refusal creates no save-time layer: `A-GLAZ` appears when a window is placed, never when the
-    /// projection rule refuses one.
+    /// A refusal changes nothing at all: it stores no opening and leaves the layer list exactly as it
+    /// was (`A-GLAZ` is already in a fresh drawing's list, so its presence proves nothing).
     #[test]
     fn a_refused_bay_creates_no_glazing_layer() {
         let mut s = session_with_wall();
+        let layers_before: Vec<String> = s.doc().expect("doc").layers.iter().map(|l| l.name.clone()).collect();
         let e = s
             .execute("window", &json!({"wall": "w0", "offset": 3.0, "width": 1.0, "projection": "bay", "projectionDepth": 1.2, "sideAngle": 30.0}))
             .expect_err("the undersized bay is refused");
         assert!(e.to_string().contains("projectionDepth"), "{e}");
         let d = s.doc().expect("doc");
         assert!(d.arch.openings.is_empty());
-        assert!(!d.layers.iter().any(|l| l.name == "A-GLAZ"), "a refused bay must create no layer");
+        let layers_after: Vec<String> = d.layers.iter().map(|l| l.name.clone()).collect();
+        assert_eq!(layers_before, layers_after, "a refusal must change no layer");
         s.execute("window", &json!({"wall": "w0", "offset": 6.0, "width": 1.2})).expect("a plain window");
-        assert!(s.doc().expect("doc").layers.iter().any(|l| l.name == "A-GLAZ"), "a placed window creates the layer");
+        assert!(s.doc().expect("doc").layers.iter().any(|l| l.name == "A-GLAZ"), "a placed window has the glazing layer");
+    }
+
+    /// The id parser both the opening command and `arch.opening.move` read their ids with: each space
+    /// takes its own prefixes and a bare number, trims the string, and refuses an empty or
+    /// unparseable id rather than guessing one.
+    #[test]
+    fn parse_arch_id_takes_the_spaces_own_prefixes() {
+        for (id, want) in [("o0", "o0"), ("O7", "o7"), ("w3", "o3"), ("W11", "o11"), ("12", "o12"), (" o5 ", "o5")] {
+            assert_eq!(parse_arch_id(id, "opening").map(|i| opening_label(i)), Ok(want.to_string()), "`{id}` in the opening space");
+        }
+        for (id, want) in [("w0", "w0"), ("W9", "w9"), ("4", "w4"), (" 6 ", "w6")] {
+            assert_eq!(parse_arch_id(id, "wall").map(|i| wall_label(i)), Ok(want.to_string()), "`{id}` in the wall space");
+        }
+        // The spaces are not interchangeable: the wall space takes no `o` prefix.
+        assert!(parse_arch_id("o0", "wall").is_err(), "the wall space takes no `o` prefix");
+        for bad in ["", "   ", "w", "o", "abc", "w0x", "o1.5"] {
+            assert!(parse_arch_id(bad, "opening").is_err(), "`{bad}` in the opening space");
+            assert!(parse_arch_id(bad, "wall").is_err(), "`{bad}` in the wall space");
+        }
+    }
+
+    /// `label` is free text that changes nothing the command decides: it is stored as typed, an
+    /// omitted `label` and a `null` one both leave the opening unlabelled, and a value that is not a
+    /// string of at most 200 characters is refused naming the param (decision 12 — never clamped).
+    #[test]
+    fn label_is_free_text_with_its_own_limit() {
+        let mut s = session_with_wall();
+        s.execute("window", &json!({"wall": "w0", "offset": 2.0, "label": "Kitchen window"})).expect("a labelled window");
+        s.execute("window", &json!({"wall": "w0", "offset": 4.0, "label": null})).expect("a null label");
+        s.execute("window", &json!({"wall": "w0", "offset": 6.0})).expect("a window with no label");
+        let long = "x".repeat(200);
+        s.execute("window", &json!({"wall": "w0", "offset": 8.0, "label": long.clone()})).expect("200 characters");
+        let d = s.doc().expect("doc");
+        assert_eq!(
+            d.arch.openings.iter().map(|o| o.label.as_deref()).collect::<Vec<_>>(),
+            vec![Some("Kitchen window"), None, None, Some(long.as_str())],
+            "the label is stored as typed and nothing else changes it"
+        );
+        for bad in [json!(5), json!(true), json!([]), json!({}), json!("x".repeat(201))] {
+            let e = s.execute("window", &json!({"wall": "w0", "offset": 1.0, "label": bad.clone()})).unwrap_err();
+            assert!(format!("{e:?}").contains("label"), "{bad}: {e:?}");
+        }
+        assert_eq!(s.doc().expect("doc").arch.openings.len(), 4, "a refused label places nothing");
+    }
+
+    /// `styleNumber` is a digit of the mark, read as a number in its own range and never as a word:
+    /// the stored type keeps it, an out-of-range number and a wrong type are refused naming the
+    /// param, and nothing is placed.
+    #[test]
+    fn style_number_is_a_number_in_its_own_range() {
+        let mut s = session_with_wall();
+        s.execute("door", &json!({"wall": "w0", "offset": 2.0, "width": 0.9, "styleNumber": 12})).expect("door style 12");
+        s.execute("window", &json!({"wall": "w0", "offset": 5.0, "styleNumber": 1})).expect("window style 1");
+        let d = s.doc().expect("doc");
+        assert!(
+            matches!(d.arch.openings[0].opening_type(), OpeningType::Door(dt) if dt.style_no == 12),
+            "the door keeps the style number it was given"
+        );
+        assert!(
+            matches!(d.arch.openings[1].opening_type(), OpeningType::Window(wt) if wt.style_no == 1),
+            "the window keeps the style number it was given"
+        );
+        for cmd in ["door", "window"] {
+            for bad in [json!(0), json!(100), json!("12"), json!(1.5), json!(true)] {
+                let e = s.execute(cmd, &json!({"wall": "w0", "offset": 8.0, "styleNumber": bad.clone()})).unwrap_err();
+                assert!(format!("{e:?}").contains("styleNumber"), "{cmd} {bad}: {e:?}");
+            }
+        }
+        assert_eq!(s.doc().expect("doc").arch.openings.len(), 2, "a refused styleNumber places nothing");
+    }
+
+    /// The bay rule reads the width the call gave it, not the wall: the same depth and side angle on
+    /// the same wall is refused on a narrow opening and places on a wide one, and every refusal names
+    /// `projectionDepth` (decision 12 — the rule answers by the type's numbers, never by a word).
+    #[test]
+    fn the_bay_rule_reads_the_width_the_call_gave_it() {
+        let mut refused: Vec<f64> = Vec::new();
+        let mut placed: Vec<f64> = Vec::new();
+        for width in [0.8, 1.0, 1.5, 2.0, 3.0, 4.0] {
+            let mut s = session_with_wall();
+            match s.execute(
+                "window",
+                &json!({"wall": "w0", "offset": 5.0, "width": width, "projection": "bay", "projectionDepth": 1.2, "sideAngle": 30.0}),
+            ) {
+                Ok(_) => placed.push(width),
+                Err(e) => {
+                    assert!(e.to_string().contains("projectionDepth"), "width {width}: {e}");
+                    refused.push(width);
+                }
+            }
+        }
+        assert!(!refused.is_empty() && !placed.is_empty(), "refused {refused:?}, placed {placed:?}");
+        assert!(
+            refused.iter().copied().fold(f64::NEG_INFINITY, f64::max) < placed.iter().copied().fold(f64::INFINITY, f64::min),
+            "the refusal is by width alone: refused {refused:?}, placed {placed:?}"
+        );
     }
 
     #[test]
