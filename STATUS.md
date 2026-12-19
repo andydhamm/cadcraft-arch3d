@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-19 22:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-19 22:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 32 of 32: Phase 32 — 1 of 2 segments merged**
 
@@ -42,7 +42,7 @@ Updated 2026-12-19 22:00 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | — | 10.4 h so far · expected done Dec 20 02:10–Jan 12 05:38 UTC |
+| 32 | Phase 32 | pending | — | 10.9 h so far · expected done Dec 20 02:52–Jan 13 09:01 UTC |
 
 ## Phase 32 segments
 
@@ -86,5 +86,5 @@ Updated 2026-12-19 22:00 UTC. This page and the card in the README are regenerat
 | qwen4-mac2 | qwen4 | idle | 0 |
 | qwen4-ws1 | qwen4 | gate | 488 |
 | qwen4-ws2 | qwen4 | gate | 138 |
-| qwen4-ws5 | qwen4 | idle | 247 |
+| qwen4-ws5 | qwen4 | down | 247 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1752 |
