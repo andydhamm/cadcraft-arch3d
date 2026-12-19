@@ -123,7 +123,7 @@ fn is_schedule_entity_kind(kind: &str) -> bool {
 }
 
 /// The first inspected schedule whose row holds one of `handles`, else the entity fallback.
-fn schedule_id_for_handles(inspected: &Value, handles: impl Iterator<Item = String>, fallback: Option<String>) -> Option<String> {
+fn schedule_id_for_handles(inspected: &Value, mut handles: impl Iterator<Item = String>, fallback: Option<String>) -> Option<String> {
     handles.find_map(|handle| matching_schedule_id(inspected, &handle)).or(fallback)
 }
 
