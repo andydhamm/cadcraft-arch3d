@@ -634,11 +634,11 @@ fn type_section_is_drawn_before_tool_groups() {
     app.start("door");
     let texts = tool_sets(&mut app);
     let type_pos = texts.iter().position(|t| t == "Type");
-    // The first tool group on the Architecture tab is "Wall".
-    let wall_pos = texts.iter().position(|t| t == "Wall");
+    // The first tool group on the Architecture tab is "Walls".
+    let wall_pos = texts.iter().position(|t| t == "Walls");
     assert!(type_pos.is_some(), "the Type section is drawn; painted: {texts:?}");
-    assert!(wall_pos.is_some(), "the Wall group is drawn; painted: {texts:?}");
-    assert!(type_pos.unwrap() < wall_pos.unwrap(), "Type is drawn before Wall: {texts:?}");
+    assert!(wall_pos.is_some(), "the Walls group is drawn; painted: {texts:?}");
+    assert!(type_pos.unwrap() < wall_pos.unwrap(), "Type is drawn before Walls: {texts:?}");
 }
 
 /// A very long mark is handled correctly: the location digit is checked, and the rest is left to
