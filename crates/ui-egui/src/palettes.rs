@@ -90,6 +90,7 @@ pub const DRAFTING: &[(&str, &[Tool], &[Tool])] = &[
             (Icon::Erase, "erase", "Erase"),
             (Icon::Lengthen, "lengthen", "Lengthen"),
             (Icon::MatchProp, "matchprop", "Match Properties"),
+            (Icon::List, "rename", "Rename Drawing Objects..."),
         ],
     ),
     (
