@@ -489,6 +489,7 @@ pub fn location_error(mark: &str, wall: &str, wall_is_exterior: bool) -> String 
 
 /// The type an opening carries, if any.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
 pub enum OpeningType {
     /// A door type.
     Door(DoorType),
@@ -1546,5 +1547,41 @@ mod tests {
         assert!(parse_mark("D\0\0\0\0\0\0").is_err());
         assert!(parse_mark("W\0\0\0\0\0").is_err());
         assert!(parse_mark("D\n12101").is_err());
+    }
+
+    #[test]
+    fn opening_type_none_serializes_to_null() {
+        let t = OpeningType::None;
+        let json = serde_json::to_string(&t).unwrap_or_default();
+        assert_eq!(json, "null");
+        let back: OpeningType = serde_json::from_str(&json).unwrap_or_default();
+        assert_eq!(back, OpeningType::None);
+    }
+
+    #[test]
+    fn opening_type_door_serializes_as_door_type() {
+        let t = OpeningType::Door(DoorType { operation: DoorOperation::Swing, leaves: 1, leaf: LeafKind::Slab, style_no: 1, leaves_set: true });
+        let json = serde_json::to_string(&t).unwrap_or_default();
+        assert!(json.contains("\"operation\":\"swing\""));
+        assert!(!json.contains("\"Door\""));
+        let back: OpeningType = serde_json::from_str(&json).unwrap_or_default();
+        assert_eq!(back, t);
+    }
+
+    #[test]
+    fn opening_type_window_serializes_as_window_type() {
+        let t = OpeningType::Window(WindowType {
+            operation: WindowOperation::Fixed,
+            projection: Projection::Flat,
+            sashes: 1,
+            style_no: 1,
+            projection_depth: 0.6,
+            side_angle: 45.0,
+        });
+        let json = serde_json::to_string(&t).unwrap_or_default();
+        assert!(json.contains("\"operation\":\"fixed\""));
+        assert!(!json.contains("\"Window\""));
+        let back: OpeningType = serde_json::from_str(&json).unwrap_or_default();
+        assert_eq!(back, t);
     }
 }
