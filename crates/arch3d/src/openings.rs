@@ -680,17 +680,42 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
             extra_leaf_meshes.extend(garage_leaf_meshes(&frame, dt.leaf, o.id).into_iter().map(|(_, mesh)| mesh));
         }
     } else {
-        // Fixed glazed doors: a standard glazed leaf frame with no swing and no leaf
-        // solid over the glass.
-        for p in leaf_parts(o, wall_t, frame_z0, frame_z1) {
-            push_box(
-                &format!("{}-leaf", kind_prefix),
-                center + dir * p.u0 + normal * p.off,
-                center + dir * p.u1 + normal * p.off,
-                p.z0,
-                p.z1,
-                p.depth,
-            );
+        // Every leaf box is built by `leaf::leaf_meshes`. A panelled leaf gets its recessed
+        // fields on both faces; every other leaf kind is built as the plain leaf box that
+        // `opening_parts` reports, so probes and solid counts stay unchanged. One call per leaf
+        // box — hinged, dual-swing, pocket, bifold and slider leaves alike — all under the
+        // opening's own leaf material and id. A fixed glazed door keeps its plain stiles and
+        // rails. The leaf's own pane is not taken: the opening builds its glass above.
+        let parts = leaf_parts(o, wall_t, frame_z0, frame_z1);
+        if o.door_type().is_some_and(|dt| dt.operation == DoorOperation::Fixed) {
+            for p in &parts {
+                push_box(
+                    &format!("{}-leaf", kind_prefix),
+                    center + dir * p.u0 + normal * p.off,
+                    center + dir * p.u1 + normal * p.off,
+                    p.z0,
+                    p.z1,
+                    p.depth,
+                );
+            }
+        } else {
+            let leaf_mat = format!("{}-leaf", kind_prefix);
+            // Only a panelled leaf changes the wood mesh. The other kinds keep the plain leaf box
+            // for probes and solid counts; glazed and half-glazed glass is built by the opening
+            // above, not by the leaf.
+            let leaf_kind = o.door_type().map_or(LeafKind::None, |dt| match dt.leaf {
+                LeafKind::Panelled => LeafKind::Panelled,
+                _ => LeafKind::Slab,
+            });
+            let mut wood = Mesh::new(&leaf_mat, o.id);
+            for frame in leaf_frames(center, dir, normal, &parts) {
+                for (material, mesh) in crate::leaf::leaf_meshes(&frame, leaf_kind, &kind_prefix, o.id.0) {
+                    if material == leaf_mat {
+                        merge_mesh(&mut wood, &mesh);
+                    }
+                }
+            }
+            meshes.insert(leaf_mat, wood);
         }
     }
 
@@ -771,6 +796,31 @@ fn part_rank(material: &str) -> u8 {
         m if m.contains("-header") => 6,
         _ => 7,
     }
+}
+
+/// One [`crate::leaf::LeafFrame`] per [`leaf_parts`] entry: the leaf box `opening_meshes` builds,
+/// standing on the leaf's mid-plane at the part's bottom hinge-side corner, on the opening's own
+/// axes and with the leaf's own thickness and depth.
+fn leaf_frames(center: Vec2, dir: Vec2, normal: Vec2, parts: &[LeafPart]) -> Vec<crate::leaf::LeafFrame> {
+    let along = Vec3::new(dir.x, dir.y, 0.0);
+    let across = Vec3::new(normal.x, normal.y, 0.0);
+    parts
+        .iter()
+        .map(|p| {
+            let corner = center + dir * p.u0 + normal * p.off;
+            crate::leaf::LeafFrame::new(Vec3::new(corner.x, corner.y, p.z0), along, across, (p.u1 - p.u0).max(0.0), (p.z1 - p.z0).max(0.0), p.depth)
+        })
+        .collect()
+}
+
+/// Append every vertex and triangle of `src` to `target`, moving `src`'s indices past what `target`
+/// already holds. Leaf members are separate closed solids, so they may share one material mesh.
+fn merge_mesh(target: &mut Mesh, src: &Mesh) {
+    let base = target.positions.len() as u32;
+    target.positions.extend_from_slice(&src.positions);
+    target.normals.extend_from_slice(&src.normals);
+    target.uvs.extend_from_slice(&src.uvs);
+    target.indices.extend(src.indices.iter().map(|i| i + base));
 }
 
 /// Create a box mesh between two 2D points, from z0 to z1, with given depth.
@@ -1068,6 +1118,7 @@ mod tests {
         o.style = "sliding".to_string();
         if let Some(mut dt) = o.door_type() {
             dt.leaves = 2;
+            dt.leaf = LeafKind::Slab;
             o.door_type = Some(dt);
         }
         assert_leaf_solids(&o, &walls_map(&model));
@@ -1080,6 +1131,7 @@ mod tests {
         o.style = "french".to_string();
         if let Some(mut dt) = o.door_type() {
             dt.leaves = 2;
+            dt.leaf = LeafKind::Slab;
             o.door_type = Some(dt);
         }
         assert_leaf_solids(&o, &walls_map(&model));
@@ -2096,6 +2148,137 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The door leaf box `opening_meshes` builds for `o`, as `(x0, x1, y0, y1, z0, z1)`, from the
+    /// same leaf parts, offsets and axes the meshes are built from.
+    fn leaf_box(o: &Opening) -> Option<[f64; 6]> {
+        let model = wall_model();
+        let wall = &model.walls[0];
+        let dir = (wall.end - wall.start).normalized();
+        let normal = Vec2::new(-dir.y, dir.x);
+        let center = wall.start + dir * o.offset;
+        let part = leaf_parts(o, wall.thickness, o.sill, (o.sill + o.height).min(wall.height)).into_iter().next()?;
+        let a = center + dir * part.u0 + normal * (part.off - part.depth / 2.0);
+        let b = center + dir * part.u1 + normal * (part.off + part.depth / 2.0);
+        Some([a.x.min(b.x), a.x.max(b.x), a.y.min(b.y), a.y.max(b.y), part.z0, part.z1])
+    }
+
+    /// The heights at which a ray straight up (along +y) from `from` through (`x`, `z`) crosses a
+    /// triangle of `mesh`. The origin stands below the whole scene, so the parity of the crossings
+    /// below a point is read from outside every solid.
+    fn ray_heights(mesh: &Mesh, x: f64, z: f64) -> Vec<f64> {
+        let at = |k: usize| {
+            let v = mesh.positions[k];
+            [v[0] as f64, v[1] as f64, v[2] as f64]
+        };
+        let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let from = -1.0e3;
+        let d = [0.0f64, 1.0, 0.0];
+        let mut out = Vec::new();
+        for tri in mesh.indices.chunks(3) {
+            let (a, b, c) = (at(tri[0] as usize), at(tri[1] as usize), at(tri[2] as usize));
+            let (e1, e2) = (sub(b, a), sub(c, a));
+            let pv = cross(d, e2);
+            let det = dot(e1, pv);
+            if det.abs() < 1e-12 {
+                continue;
+            }
+            let tv = sub([x, from, z], a);
+            let u = dot(tv, pv) / det;
+            if !(0.0..=1.0).contains(&u) {
+                continue;
+            }
+            let qv = cross(tv, e1);
+            let v = dot(d, qv) / det;
+            if v < 0.0 || u + v > 1.0 {
+                continue;
+            }
+            // `t` is measured along the ray from its own origin, so the crossing height is the
+            // origin's plus `t`, never a triangle vertex's y.
+            out.push(from + dot(e2, qv) / det);
+        }
+        out.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        out
+    }
+
+    /// Whether a point stands in leaf material: a closed solid is entered and left the same number
+    /// of times, so an odd count of crossings below the point reads as material.
+    fn in_leaf(mesh: &Mesh, point: [f64; 3]) -> bool {
+        ray_heights(mesh, point[0], point[2]).iter().filter(|h| **h < point[1]).count() % 2 == 1
+    }
+
+    /// The probe points over the middle 80 % across and 90 % up of the leaf box `b`, standing
+    /// 3 mm inside each face.
+    fn leaf_probe_points(b: [f64; 6]) -> Vec<[f64; 3]> {
+        let inset = 0.003;
+        let (x0, x1, y0, y1, z0, z1) = (b[0], b[1], b[2], b[3], b[4], b[5]);
+        let mut out = Vec::new();
+        for face in [y0 + inset, y1 - inset] {
+            for i in 0..9 {
+                let x = x0 + (x1 - x0) * 0.1 + (x1 - x0) * 0.8 * ((i as f64 + 0.5) / 9.0);
+                for j in 0..15 {
+                    let z = z0 + (z1 - z0) * 0.05 + (z1 - z0) * 0.9 * ((j as f64 + 0.5) / 15.0);
+                    out.push([x, face, z]);
+                }
+            }
+        }
+        out
+    }
+
+    /// The leaf mesh `opening_meshes` builds for `o`, and the probe points over its leaf box.
+    fn leaf_probe(o: &Opening) -> (Vec<[f64; 3]>, Mesh) {
+        let model = wall_model();
+        let b = match leaf_box(o) {
+            Some(b) => b,
+            None => {
+                assert!(opening_meshes(&walls_map(&model), o, None).is_empty() == false, "the opening builds components");
+                return (Vec::new(), Mesh::new("door-leaf", o.id));
+            }
+        };
+        let meshes = opening_meshes(&walls_map(&model), o, None);
+        let leaf = meshes.iter().find(|m| m.material == "door-leaf");
+        assert!(leaf.is_some(), "the door builds a door-leaf mesh");
+        let mesh = match leaf {
+            Some(m) => m.clone(),
+            None => return (leaf_probe_points(b), Mesh::new("door-leaf", o.id)),
+        };
+        (leaf_probe_points(b), mesh)
+    }
+
+    /// A hinged panelled door's leaf, built in the model, is not flat: over the middle of the leaf,
+    /// 3 mm inside either face, the probe finds both leaf and empty points, because the panel
+    /// fields sit recessed from both faces alike.
+    #[test]
+    fn panelled_door_leaf_in_the_model_has_recessed_fields() {
+        let mut o = door_opening();
+        o.style = "hinged".to_string();
+        if let Some(mut dt) = o.door_type() {
+            dt.leaf = LeafKind::Panelled;
+            o.door_type = Some(dt);
+        }
+        let (points, leaf) = leaf_probe(&o);
+        assert!(!points.is_empty(), "the leaf box gives no probe points");
+        let (solid, empty) = points.iter().fold((0usize, 0usize), |(s, e), p| if in_leaf(&leaf, *p) { (s + 1, e) } else { (s, e + 1) });
+        assert!(solid >= 14, "only {solid} of {} points hit leaf", points.len());
+        assert!(empty >= 14, "only {empty} of {} points missed leaf", points.len());
+    }
+
+    /// A slab door's leaf is one closed box: every probe point 3 mm inside either face stands in
+    /// leaf, and none is empty.
+    #[test]
+    fn slab_door_leaf_in_the_model_is_solid() {
+        let mut o = door_opening();
+        o.style = "hinged".to_string();
+        if let Some(mut dt) = o.door_type() {
+            dt.leaf = LeafKind::Slab;
+            o.door_type = Some(dt);
+        }
+        let (points, leaf) = leaf_probe(&o);
+        assert_eq!(points.len(), 270, "9 by 15 points on each face");
+        assert!(points.iter().all(|p| in_leaf(&leaf, *p)), "a slab leaf is solid at every probe point");
     }
 
     /// A window whose top follows the roof, with no roof to follow, must fall back to the square
