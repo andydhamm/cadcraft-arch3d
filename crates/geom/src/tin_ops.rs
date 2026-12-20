@@ -266,7 +266,7 @@ fn point_of(s: &ContourSegment, key: (i64, i64)) -> Vec2 {
 fn walk_line(
     segs: &[ContourSegment],
     endpoints: &HashMap<(i64, i64), Vec<usize>>,
-    used: &mut Vec<bool>,
+    used: &mut [bool],
     i: usize,
     start_key: (i64, i64),
 ) -> ContourLine {
@@ -299,7 +299,7 @@ fn walk_line(
 fn walk_loop(
     segs: &[ContourSegment],
     endpoints: &HashMap<(i64, i64), Vec<usize>>,
-    used: &mut Vec<bool>,
+    used: &mut [bool],
     i: usize,
     start_key: (i64, i64),
 ) -> ContourLine {

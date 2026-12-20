@@ -47,19 +47,22 @@ fn push_symbol(out: &mut Vec<(String, String, Vec<Tag>)>, layer: &str, sym: &Sta
         }
         out.push(("LWPOLYLINE".into(), layer.into(), marked(tags, line.role.name())));
     }
-    if let Some(l) = &sym.label {
-        if out.len() < MAX_STAIR_PROXIES && l.at.is_finite() && l.angle.is_finite() && l.height.is_finite() {
-            let tags = vec![
-                Tag::f(10, l.at.x),
-                Tag::f(20, l.at.y),
-                Tag::f(30, 0.0),
-                Tag::f(40, l.height),
-                Tag::s(1, &l.text),
-                Tag::f(50, l.angle.to_degrees()),
-                Tag::s(7, "Standard"),
-            ];
-            out.push(("TEXT".into(), layer.into(), marked(tags, "label")));
-        }
+    if let Some(l) = &sym.label
+        && out.len() < MAX_STAIR_PROXIES
+        && l.at.is_finite()
+        && l.angle.is_finite()
+        && l.height.is_finite()
+    {
+        let tags = vec![
+            Tag::f(10, l.at.x),
+            Tag::f(20, l.at.y),
+            Tag::f(30, 0.0),
+            Tag::f(40, l.height),
+            Tag::s(1, &l.text),
+            Tag::f(50, l.angle.to_degrees()),
+            Tag::s(7, "Standard"),
+        ];
+        out.push(("TEXT".into(), layer.into(), marked(tags, "label")));
     }
 }
 

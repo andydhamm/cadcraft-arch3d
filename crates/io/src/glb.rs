@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use cadcraft_arch3d::{MaterialDef, Mesh, Scene3d, texture};
+use cadcraft_arch3d::{Mesh, Scene3d, texture};
 use cadcraft_color::{Color, Rgb};
 use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::Finish;
@@ -363,44 +363,26 @@ fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
 
     for m in &written_meshes {
         if let Some(def) = scene.materials.get(&m.material) {
-            if let Some(tex) = &def.texture {
-                if let Some(image) = scene.textures.get(tex) {
-                    if image.is_valid() {
-                        let key = tex.clone();
-                        if !texture_seen.contains_key(&key) {
-                            if let Ok(bytes) = crate::png::encode_rgba8(image.width, image.height, &image.rgba) {
-                                add_png(
-                                    &mut pngs,
-                                    &mut png_index,
-                                    &mut texture_order,
-                                    &mut texture_seen,
-                                    key.clone(),
-                                    bytes,
-                                    texture_image_name(&key),
-                                );
-                            }
-                        }
-                    }
+            if let Some(tex) = &def.texture
+                && let Some(image) = scene.textures.get(tex)
+                && image.is_valid()
+            {
+                let key = tex.clone();
+                if !texture_seen.contains_key(&key)
+                    && let Ok(bytes) = crate::png::encode_rgba8(image.width, image.height, &image.rgba)
+                {
+                    add_png(&mut pngs, &mut png_index, &mut texture_order, &mut texture_seen, key.clone(), bytes, texture_image_name(&key));
                 }
             }
-            if let Some(tex) = &def.normal_texture {
-                if let Some(image) = scene.textures.get(tex) {
-                    if image.is_valid() {
-                        let key = tex.clone();
-                        if !texture_seen.contains_key(&key) {
-                            if let Ok(bytes) = crate::png::encode_rgba8(image.width, image.height, &image.rgba) {
-                                add_png(
-                                    &mut pngs,
-                                    &mut png_index,
-                                    &mut texture_order,
-                                    &mut texture_seen,
-                                    key.clone(),
-                                    bytes,
-                                    texture_image_name(&key),
-                                );
-                            }
-                        }
-                    }
+            if let Some(tex) = &def.normal_texture
+                && let Some(image) = scene.textures.get(tex)
+                && image.is_valid()
+            {
+                let key = tex.clone();
+                if !texture_seen.contains_key(&key)
+                    && let Ok(bytes) = crate::png::encode_rgba8(image.width, image.height, &image.rgba)
+                {
+                    add_png(&mut pngs, &mut png_index, &mut texture_order, &mut texture_seen, key.clone(), bytes, texture_image_name(&key));
                 }
             }
         }
@@ -445,32 +427,28 @@ fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
                 },
             });
             if let Some(d) = def {
-                if let Some(tex) = &d.texture {
-                    if let Some(image) = scene.textures.get(tex) {
-                        if image.is_valid() {
-                            if let Some(index) = png_index.get(tex) {
-                                mat["pbrMetallicRoughness"] = json!({
-                                    "baseColorTexture": { "index": *index },
-                                    "baseColorFactor": base_factor(d.base_color, [1.0; 4]),
-                                    "metallicFactor": d.metallic as f64,
-                                    "roughnessFactor": d.roughness as f64,
-                                });
-                            }
-                        }
-                    }
+                if let Some(tex) = &d.texture
+                    && let Some(image) = scene.textures.get(tex)
+                    && image.is_valid()
+                    && let Some(index) = png_index.get(tex)
+                {
+                    mat["pbrMetallicRoughness"] = json!({
+                        "baseColorTexture": { "index": *index },
+                        "baseColorFactor": base_factor(d.base_color, [1.0; 4]),
+                        "metallicFactor": d.metallic as f64,
+                        "roughnessFactor": d.roughness as f64,
+                    });
                 }
-                if let Some(tex) = &d.normal_texture {
-                    if let Some(image) = scene.textures.get(tex) {
-                        if image.is_valid() {
-                            if let Some(index) = png_index.get(tex) {
-                                let mut normal = json!({ "index": *index });
-                                if d.normal_scale != 1.0 {
-                                    normal["scale"] = json!(d.normal_scale as f64);
-                                }
-                                mat["normalTexture"] = normal;
-                            }
-                        }
+                if let Some(tex) = &d.normal_texture
+                    && let Some(image) = scene.textures.get(tex)
+                    && image.is_valid()
+                    && let Some(index) = png_index.get(tex)
+                {
+                    let mut normal = json!({ "index": *index });
+                    if d.normal_scale != 1.0 {
+                        normal["scale"] = json!(d.normal_scale as f64);
                     }
+                    mat["normalTexture"] = normal;
                 }
             } else {
                 let textured =
@@ -727,7 +705,7 @@ fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
 /// arch3d scene into glTF's Y-up convention, mapping (x, y, z) to (x, z, -y).
 /// Stored as (x, y, z, w); the angle is -π/2, so the axis (1,0,0) scaled by
 /// sin(-π/4) ≈ -0.7071068 with w = cos(-π/4) ≈ 0.7071068.
-const ROOT_ROTATION: [f64; 4] = [-0.7071068, 0.0, 0.0, 0.7071068];
+const ROOT_ROTATION: [f64; 4] = [-std::f64::consts::FRAC_1_SQRT_2, 0.0, 0.0, std::f64::consts::FRAC_1_SQRT_2];
 
 /// Matte reddish roof albedo, as a 0..=1 `f64` triple.
 const ROOF_ALBEDO: [f64; 3] = [151.0 / 255.0, 84.0 / 255.0, 74.0 / 255.0];
@@ -808,10 +786,7 @@ fn extents3(v: &[[f32; 3]]) -> ([f32; 3], [f32; 3]) {
 /// Serialize a `Value` to a `String`. `serde_json::to_string` never fails for a
 /// `Value`, so the fallback is defensive only.
 fn json_string(v: Value) -> String {
-    match serde_json::to_string(&v) {
-        Ok(s) => s,
-        Err(_) => String::new(),
-    }
+    serde_json::to_string(&v).unwrap_or_default()
 }
 
 /// The parsed JSON chunk of the GLB for `scene` (shared by other modules' tests).
@@ -1029,7 +1004,7 @@ mod tests {
 
     /// Read the JSON chunk of a GLB byte slice and parse it.
     fn glb_json_chunk(bytes: &[u8]) -> Value {
-        let json_len = le32(&bytes, 12) as usize;
+        let json_len = le32(bytes, 12) as usize;
         glb_json(bytes, 20, json_len)
     }
 
@@ -1068,7 +1043,7 @@ mod tests {
                     assert_eq!(m[i]["name"], format!("wall-w{}", i + 1));
                 }
             }
-            _ => assert!(false, "json['meshes'] is not an array"),
+            _ => panic!("json['meshes'] is not an array"),
         }
     }
 
@@ -1084,7 +1059,7 @@ mod tests {
                 assert_eq!(a[1].as_f64().unwrap_or(f64::NAN), 0.0);
                 assert_eq!(a[2].as_f64().unwrap_or(f64::NAN), 0.0);
             }
-            _ => assert!(false, "min is not an array"),
+            _ => panic!("min is not an array"),
         }
         match &pos["max"] {
             Value::Array(a) => {
@@ -1093,7 +1068,7 @@ mod tests {
                 assert_eq!(a[1].as_f64().unwrap_or(f64::NAN), 0.0);
                 assert_eq!(a[2].as_f64().unwrap_or(f64::NAN), 1.0);
             }
-            _ => assert!(false, "max is not an array"),
+            _ => panic!("max is not an array"),
         }
     }
 
@@ -1104,17 +1079,17 @@ mod tests {
         match &json["accessors"] {
             Value::Array(accs) => {
                 for acc in accs {
-                    if let Some(t) = acc["type"].as_str() {
-                        if t == "SCALAR" {
-                            match acc["count"].as_u64() {
-                                Some(count) => assert!(count % 3 == 0, "indices count {count} is not a multiple of 3"),
-                                _ => assert!(false, "no count on SCALAR accessor"),
-                            }
+                    if let Some(t) = acc["type"].as_str()
+                        && t == "SCALAR"
+                    {
+                        match acc["count"].as_u64() {
+                            Some(count) => assert!(count % 3 == 0, "indices count {count} is not a multiple of 3"),
+                            _ => panic!("no count on SCALAR accessor"),
                         }
                     }
                 }
             }
-            _ => assert!(false, "accessors is not an array"),
+            _ => panic!("accessors is not an array"),
         }
     }
 
@@ -1202,8 +1177,8 @@ mod tests {
                 ..Default::default()
             },
         );
-        scene.textures.insert("finish:brick".to_string(), ImageRgba { width: 8, height: 8, rgba: vec![255; 8 * 8 * 4], ..Default::default() });
-        scene.textures.insert("finish:brick:normal".to_string(), ImageRgba { width: 8, height: 8, rgba: vec![128; 8 * 8 * 4], ..Default::default() });
+        scene.textures.insert("finish:brick".to_string(), ImageRgba { width: 8, height: 8, rgba: vec![255; 8 * 8 * 4] });
+        scene.textures.insert("finish:brick:normal".to_string(), ImageRgba { width: 8, height: 8, rgba: vec![128; 8 * 8 * 4] });
 
         let mut item = wall_mesh();
         item.material = "paint:room/r0/floor".to_string();
@@ -1218,15 +1193,15 @@ mod tests {
                 ..Default::default()
             },
         );
-        scene.textures.insert("item:test-mat".to_string(), ImageRgba { width: 8, height: 8, rgba: vec![200; 8 * 8 * 4], ..Default::default() });
-        scene.textures.insert("test-mat:normal".to_string(), ImageRgba { width: 8, height: 8, rgba: vec![64; 8 * 8 * 4], ..Default::default() });
+        scene.textures.insert("item:test-mat".to_string(), ImageRgba { width: 8, height: 8, rgba: vec![200; 8 * 8 * 4] });
+        scene.textures.insert("test-mat:normal".to_string(), ImageRgba { width: 8, height: 8, rgba: vec![64; 8 * 8 * 4] });
         scene.meshes = vec![brick, item];
 
         let json = glb_json_chunk(&write(&scene));
         let names: Vec<&str> = json["images"].as_array().unwrap().iter().map(|v| v["name"].as_str().unwrap()).collect();
         assert!(names.starts_with(&["brick", "brick-normal"]));
-        assert!(names.iter().any(|&name| name == "test-mat"));
-        assert!(names.iter().any(|&name| name == "test-mat-normal"));
+        assert!(names.contains(&"test-mat"));
+        assert!(names.contains(&"test-mat-normal"));
         let brick_mat = json["materials"].as_array().unwrap().iter().find(|m| m["name"] == "wall-brick").unwrap();
         assert_eq!(brick_mat["normalTexture"]["index"], 1);
         assert_eq!(brick_mat["normalTexture"]["scale"], 1.5);
@@ -1733,10 +1708,10 @@ mod tests {
         let total = le32(&bytes, 8);
         assert_eq!(total as usize, bytes.len());
         let json = glb_json_chunk(&bytes);
-        assert_eq!(json["meshes"].as_array().and_then(|a| Some(a.len())), Some(0));
-        assert_eq!(json["scenes"][0]["nodes"].as_array().and_then(|a| Some(a.len())), Some(0));
+        assert_eq!(json["meshes"].as_array().map(|a| a.len()), Some(0));
+        assert_eq!(json["scenes"][0]["nodes"].as_array().map(|a| a.len()), Some(0));
         // No root node when the scene is empty.
-        assert_eq!(json["nodes"].as_array().and_then(|a| Some(a.len())), Some(0));
+        assert_eq!(json["nodes"].as_array().map(|a| a.len()), Some(0));
         let json_len = le32(&bytes, 12) as usize;
         let json_pad = (4 - json_len % 4) % 4;
         let bin_start = 12 + 8 + json_len + json_pad;
@@ -1874,7 +1849,7 @@ mod tests {
         for p in rgba.chunks_exact_mut(4) {
             p[3] = 255;
         }
-        scene.textures.insert("sym:demo:t0".to_string(), ImageRgba { width: 2, height: 2, rgba, ..Default::default() });
+        scene.textures.insert("sym:demo:t0".to_string(), ImageRgba { width: 2, height: 2, rgba });
         let bytes = write(&scene);
         let json = glb_json_chunk(&bytes);
         let image_names: Vec<&str> = json["images"].as_array().unwrap().iter().map(|i| i["name"].as_str().unwrap()).collect();
@@ -2297,10 +2272,10 @@ mod tests {
         let root = root_node(&json).expect("root node");
         assert_eq!(root["name"], "arch3d-root");
         let rot = root["rotation"].as_array().unwrap();
-        assert_eq!(rot[0].as_f64().unwrap(), -0.7071068);
+        assert_eq!(rot[0].as_f64().unwrap(), -std::f64::consts::FRAC_1_SQRT_2);
         assert_eq!(rot[1].as_f64().unwrap(), 0.0);
         assert_eq!(rot[2].as_f64().unwrap(), 0.0);
-        assert_eq!(rot[3].as_f64().unwrap(), 0.7071068);
+        assert_eq!(rot[3].as_f64().unwrap(), std::f64::consts::FRAC_1_SQRT_2);
         let children = root["children"].as_array().unwrap();
         assert_eq!(children.len(), 1);
         assert_eq!(children[0].as_u64().unwrap(), 1);

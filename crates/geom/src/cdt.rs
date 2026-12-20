@@ -7,6 +7,7 @@
 //! removes the triangles it crosses and retriangulates the polygon on each side of it. Every step
 //! scans the triangles (brute force), which is fine at terrain sizes.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 
 use crate::tin::{MAX_TIN_POINTS, Tin, TinError, in_circumcircle, triangulate};
@@ -313,7 +314,8 @@ impl Work {
         let (pp, pq, pr) = (self.xy(p), self.xy(q), self.xy(r));
         let area = (pq - pp).cross(pr - pp);
         let scale = (pq - pp).dot(pq - pp).max((pr - pp).dot(pr - pp));
-        if !(area.abs() > 1e-12 * scale) {
+        // Not clearly off the line, NaN included.
+        if area.abs().partial_cmp(&(1e-12 * scale)) != Some(Ordering::Greater) {
             return None;
         }
         Some(if area > 0.0 { [p, q, r] } else { [p, r, q] })
@@ -372,7 +374,7 @@ fn third(tri: [usize; 3], a: usize, b: usize) -> Option<usize> {
 fn crossing(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Option<(f64, f64)> {
     let (r, s) = (b - a, d - c);
     let denom = r.cross(s);
-    if !(denom.abs() > 1e-12 * r.dot(r).sqrt() * s.dot(s).sqrt()) {
+    if denom.abs().partial_cmp(&(1e-12 * r.dot(r).sqrt() * s.dot(s).sqrt())) != Some(Ordering::Greater) {
         return None; // parallel
     }
     let ac = c - a;

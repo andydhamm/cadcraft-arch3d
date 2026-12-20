@@ -38,7 +38,7 @@ pub fn read_glb(bytes: &[u8]) -> Result<SymbolMesh, String> {
         return Err("the file contains no triangles".into());
     }
     recentre(&mut parts)?;
-    Ok(SymbolMesh { key: fnv1a64_hex(bytes), parts, textures, ..Default::default() })
+    Ok(SymbolMesh { key: fnv1a64_hex(bytes), parts, textures })
 }
 
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
@@ -65,7 +65,7 @@ fn split_chunks(bytes: &[u8]) -> Result<(Value, &[u8]), String> {
     while at < bytes.len() {
         let len = u32_at(bytes, at).ok_or("truncated chunk header")? as usize;
         let kind = u32_at(bytes, at + 4).ok_or("truncated chunk header")?;
-        if len % 4 != 0 {
+        if !len.is_multiple_of(4) {
             return Err("glTF chunk length is not a multiple of 4".into());
         }
         let start = at + 8;
@@ -89,7 +89,7 @@ fn split_chunks(bytes: &[u8]) -> Result<(Value, &[u8]), String> {
 fn check_extensions(json: &Value) -> Result<(), String> {
     let Some(req) = json.get("extensionsRequired") else { return Ok(()) };
     let list = req.as_array().ok_or("extensionsRequired is not an array")?;
-    for e in list {
+    if let Some(e) = list.iter().next() {
         let name = e.as_str().ok_or("extensionsRequired entry is not a string")?;
         return Err(match name {
             "KHR_draco_mesh_compression" => "KHR_draco_mesh_compression (Draco) is not supported".into(),
@@ -360,12 +360,12 @@ impl<'a> Reader<'a> {
         };
         m.metallic = factor("metallicFactor", 1.0)?;
         m.roughness = factor("roughnessFactor", 1.0)?;
-        if let Some(bt) = pbr.get("baseColorTexture") {
-            if opt_usize(bt, "texCoord")?.unwrap_or(0) == 0 {
-                let ti = opt_usize(bt, "index")?.ok_or("baseColorTexture has no index")?;
-                let tex = arr(self.json, "textures").get(ti).ok_or("texture index out of range")?;
-                m.image = opt_usize(tex, "source")?;
-            }
+        if let Some(bt) = pbr.get("baseColorTexture")
+            && opt_usize(bt, "texCoord")?.unwrap_or(0) == 0
+        {
+            let ti = opt_usize(bt, "index")?.ok_or("baseColorTexture has no index")?;
+            let tex = arr(self.json, "textures").get(ti).ok_or("texture index out of range")?;
+            m.image = opt_usize(tex, "source")?;
         }
         Ok(m)
     }
@@ -430,7 +430,7 @@ impl<'a> Reader<'a> {
             }
             None => (0..u32::try_from(n).map_err(|_| "too many vertices".to_string())?).collect(),
         };
-        if indices.len() % 3 != 0 {
+        if !indices.len().is_multiple_of(3) {
             return Err("index count is not a multiple of 3".into());
         }
         if indices.iter().any(|i| *i as usize >= n) {
@@ -499,7 +499,6 @@ impl<'a> Reader<'a> {
             metallic: mat.metallic,
             roughness: mat.roughness,
             texture,
-            ..Default::default()
         });
         Ok(())
     }
@@ -561,11 +560,11 @@ mod tests {
 
     fn glb(json: &Value, bin: &[u8]) -> Vec<u8> {
         let mut j = json.to_string().into_bytes();
-        while j.len() % 4 != 0 {
+        while !j.len().is_multiple_of(4) {
             j.push(b' ');
         }
         let mut b = bin.to_vec();
-        while b.len() % 4 != 0 {
+        while !b.len().is_multiple_of(4) {
             b.push(0);
         }
         let mut total = 12 + 8 + j.len();
@@ -597,7 +596,7 @@ mod tests {
 
     impl Builder {
         fn view(&mut self, bytes: &[u8]) -> usize {
-            while self.bin.len() % 4 != 0 {
+            while !self.bin.len().is_multiple_of(4) {
                 self.bin.push(0);
             }
             self.views.push(json!({"buffer": 0, "byteOffset": self.bin.len(), "byteLength": bytes.len()}));
@@ -899,7 +898,7 @@ mod tests {
         assert!(read_glb(&bad).is_err());
         // A JSON chunk whose length is not a multiple of 4.
         let mut j = br#"{"asset":{"version":"2.0"}}"#.to_vec();
-        assert!(j.len() % 4 != 0);
+        assert!(!j.len().is_multiple_of(4));
         let mut out = Vec::new();
         out.extend_from_slice(b"glTF");
         out.extend_from_slice(&2u32.to_le_bytes());
@@ -1001,7 +1000,7 @@ mod tests {
     fn refuses_position_accessor_with_wrong_type() {
         let mut b = Builder::default();
         let bytes: Vec<u8> = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0].iter().flat_map(|f| f.to_le_bytes()).collect();
-        let bv = b.view(&bytes);
+        let _bv = b.view(&bytes);
         let acc = b.acc(&bytes, 5126, 3, "VEC2", json!({}));
         let g = b.finish(json!({
             "nodes": [{"mesh": 0}],

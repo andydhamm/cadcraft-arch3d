@@ -3,7 +3,7 @@
 
 use crate::ifc::Ctx;
 use crate::step::P;
-use cadcraft_doc::arch::{ArchId, CabinetKind};
+use cadcraft_doc::arch::CabinetKind;
 
 /// Emit cabinets, orphaned countertops/backsplashes and fixtures.
 pub(crate) fn emit(ctx: &mut Ctx<'_>) {
@@ -167,7 +167,7 @@ mod tests {
     use super::*;
     use crate::ifc::IfcOptions;
     use cadcraft_arch3d::{ArchId, Mesh, Scene3d};
-    use cadcraft_doc::Drawing;
+
     use cadcraft_doc::arch::{ArchModel, Level};
 
     fn export(model: &ArchModel) -> String {
@@ -270,7 +270,7 @@ mod tests {
         model.backsplashes.push(Backsplash { id: ArchId(2), counter: Some(CounterRef::Countertop(ArchId(1))), level: 0, ..Backsplash::default() });
 
         let mut scene = Scene3d::default();
-        let mut box_mesh = Mesh {
+        let box_mesh = Mesh {
             positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
             indices: vec![0, 1, 2, 0, 2, 3],
             object: cabinet,
@@ -299,7 +299,7 @@ mod tests {
         model.levels = vec![Level::default()];
         model.countertops.push(cadcraft_doc::arch::Countertop { id: ArchId(4), level: 0, ..cadcraft_doc::arch::Countertop::default() });
         let mut scene = Scene3d::default();
-        let mut m = Mesh {
+        let m = Mesh {
             positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
             indices: vec![0, 1, 2, 0, 2, 3],
             object: ArchId(4),

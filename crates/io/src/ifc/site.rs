@@ -5,9 +5,9 @@
 //! (road/driveway/sidewalk) as `IfcGeographicElement`s placed in the site.
 
 use super::Ctx;
-use crate::step::{P, StepHeader};
-use cadcraft_arch3d::{Mesh, Scene3d};
-use cadcraft_doc::arch::{ArchId, ArchModel, SiteLocation};
+use crate::step::P;
+use cadcraft_arch3d::Mesh;
+use cadcraft_doc::arch::ArchModel;
 
 /// `IfcSite`'s `RefLatitude`, `RefLongitude` and `RefElevation` from the model's site location:
 /// latitude and longitude as `IfcCompoundPlaneAngleMeasure` lists (degrees, minutes, seconds,
@@ -92,7 +92,8 @@ pub(super) fn emit(ctx: &mut Ctx) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadcraft_doc::arch::{ArchModel, SiteLocation};
+    use cadcraft_arch3d::Scene3d;
+    use cadcraft_doc::arch::{ArchId, ArchModel, SiteLocation};
 
     #[test]
     fn site_references_are_signed_compound_angles() {

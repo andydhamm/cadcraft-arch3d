@@ -508,7 +508,7 @@ mod tests {
         let wall = inst.iter().find(|(_, (e, _))| e == "IFCWALL").map(|(n, _)| *n);
         let holder = inst.values().find(|(e, _)| e == "IFCRELCONTAINEDINSPATIALSTRUCTURE").map(|(_, p)| refs_in(p));
         let (Some(wall), Some(base), Some(holder)) = (wall, storey_of(0), holder) else {
-            return assert!(false, "missing wall, storey or containment");
+            panic!("missing wall, storey or containment");
         };
         assert!(holder.contains(&wall) && holder.contains(&base), "the wall is contained in its base level's storey");
         // Its body runs from the base floor (0) to the upper ceiling (4.2 + 2.4).
@@ -525,7 +525,7 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + json_len]).unwrap_or_default();
         let meshes = json["meshes"].as_array().cloned().unwrap_or_default();
         let at = meshes.iter().position(|m| m["name"] == "wall-w0" || m["name"] == "wall-w1");
-        let Some(at) = at else { return assert!(false, "no wall node: {json}") };
+        let Some(at) = at else { panic!("no wall node: {json}") };
         let acc = meshes[at]["primitives"][0]["attributes"]["POSITION"].as_u64().unwrap_or(u64::MAX) as usize;
         let max_z = json["accessors"][acc]["max"][2].as_f64().unwrap_or(f64::NAN);
         assert!((max_z - 6.6).abs() < 1e-3, "GLB wall box top {max_z}");
@@ -562,10 +562,10 @@ mod tests {
         let upper_storey =
             inst.iter().find(|(_, (e, p))| e == "IFCBUILDINGSTOREY" && p.starts_with(&format!("'{}'", global_id("storey/1")))).map(|(n, _)| *n);
         let (Some(wall), Some(upper)) = (wall, upper_storey) else {
-            return assert!(false, "missing wall or upper storey");
+            panic!("missing wall or upper storey");
         };
         let containment = inst.values().find(|(e, _)| e == "IFCRELCONTAINEDINSPATIALSTRUCTURE").map(|(_, p)| refs_in(p));
-        let Some(c) = containment else { return assert!(false, "no containment") };
+        let Some(c) = containment else { panic!("no containment") };
         assert!(c.contains(&wall) && c.contains(&upper), "the wall is contained in the upper storey");
     }
 
@@ -622,10 +622,10 @@ mod tests {
         let mid_storey =
             inst.iter().find(|(_, (e, p))| e == "IFCBUILDINGSTOREY" && p.starts_with(&format!("'{}'", global_id("storey/1")))).map(|(n, _)| *n);
         let (Some(wall), Some(mid)) = (wall, mid_storey) else {
-            return assert!(false, "missing wall or mid storey");
+            panic!("missing wall or mid storey");
         };
         let containment = inst.values().find(|(e, _)| e == "IFCRELCONTAINEDINSPATIALSTRUCTURE").map(|(_, p)| refs_in(p));
-        let Some(c) = containment else { return assert!(false, "no containment") };
+        let Some(c) = containment else { panic!("no containment") };
         assert!(c.contains(&wall) && c.contains(&mid), "the wall is contained in its base level's storey (mid)");
     }
 

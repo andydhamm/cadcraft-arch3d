@@ -155,7 +155,6 @@ mod tests {
             material: material.into(),
             object: ArchId(id),
             level_elevation: 0.0,
-            ..Mesh::default()
         }
     }
 
@@ -275,7 +274,7 @@ mod tests {
         let mut image = ImageRgba { width: 2, height: 1, ..Default::default() };
         image.rgba = vec![200, 100, 50, 255, 100, 50, 150, 255];
         let mut m = ArchModel::default();
-        m.symbols.insert(KEY.into(), SymbolMesh { key: KEY.into(), parts: vec![plain, textured], textures: vec![image], ..Default::default() });
+        m.symbols.insert(KEY.into(), SymbolMesh { key: KEY.into(), parts: vec![plain, textured], textures: vec![image] });
         for k in 0..2u32 {
             let at = [f64::from(k) * 2.0, 1.0];
             m.furnishings.push(Furnishing { id: ArchId(k), symbol: KEY.into(), at, size: [1.0, 1.0, 1.0], ..Default::default() });
@@ -474,7 +473,6 @@ mod tests {
             material: "test".into(),
             object: ArchId(0),
             level_elevation: 0.0,
-            ..Mesh::default()
         }];
         let obj = write_obj(&s, "x.mtl");
         assert!(obj.contains("v 0 0 0"), "non-finite values become 0: {obj}");

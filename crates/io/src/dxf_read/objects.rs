@@ -299,11 +299,11 @@ impl<'a> Objects<'a> {
                 .take(MAX_OBJECTS)
                 .collect();
             let g = Group { name: name.clone(), description: t.s(300).unwrap_or_default(), selectable: t.i(71).unwrap_or(1) != 0, members };
-            if let Some(&i) = by_name.get(&key) {
-                if let Some(slot) = d.groups.get_mut(i) {
-                    *slot = g;
-                    continue;
-                }
+            if let Some(&i) = by_name.get(&key)
+                && let Some(slot) = d.groups.get_mut(i)
+            {
+                *slot = g;
+                continue;
             }
             by_name.insert(key, d.groups.len());
             d.groups.push(g);

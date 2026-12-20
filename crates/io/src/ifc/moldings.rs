@@ -54,7 +54,7 @@ pub(super) fn emit(ctx: &mut Ctx) {
 mod tests {
     use super::super::{IfcOptions, write_model};
     use cadcraft_arch3d::{Mesh, Scene3d};
-    use cadcraft_doc::arch::{ArchId, ArchModel, Level, MoldingKind, MoldingLine, Room};
+    use cadcraft_doc::arch::{ArchId, ArchModel, Level, MoldingLine, Room};
     use cadcraft_geom::Vec2;
 
     fn square(material: &str, object: u32) -> Mesh {

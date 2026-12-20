@@ -206,7 +206,7 @@ mod tests {
 
     #[test]
     fn niche_is_a_recess_not_a_door() {
-        let mut m = model(&[OpeningKind::Niche]);
+        let m = model(&[OpeningKind::Niche]);
         let text = export(&m);
         assert_eq!(text.matches("=IFCOPENINGELEMENT(").count(), 1, "{text}");
         assert_eq!(text.matches("=IFCRELVOIDSELEMENT(").count(), 1, "{text}");

@@ -26,7 +26,7 @@ pub(super) fn emit(ctx: &mut Ctx) {
         let params = vec![
             P::str(global_id(&format!("deck/{n}"))),
             P::Null,
-            P::str(&format!("deck-r{n}")),
+            P::str(format!("deck-r{n}")),
             P::Null,
             P::str("DECK"),
             P::Ref(placement),

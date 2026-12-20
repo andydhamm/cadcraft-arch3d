@@ -443,7 +443,6 @@ mod tests {
             horizontal: vec![0.0],
             candela: vec![1200.0, 800.0, 50.0],
             lumens: -1.0,
-            ..Default::default()
         };
         let half = 30.0_f64.to_radians();
         let mut pot =
@@ -485,7 +484,6 @@ mod tests {
             horizontal: vec![0.0],
             candela: vec![0.0, 0.0],
             lumens: -1.0,
-            ..Default::default()
         };
         let half = 30.0_f64.to_radians();
         let mut pot =
@@ -505,7 +503,6 @@ mod tests {
             horizontal: vec![0.0],
             candela: vec![1000.0, 500.0],
             lumens: -1.0,
-            ..Default::default()
         };
         let mut panel = scene_light(10, LightKind::Area, Vec3::new(2.0, 1.5, 2.4), Vec3::new(0.0, 0.0, -1.0), candela, [1.0, 1.0, 1.0], 1.0, 0.0);
         panel.size = [0.6, 0.6];

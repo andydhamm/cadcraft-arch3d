@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn light_proxy_round_trip_no_lights() {
-        let mut d = cadcraft_doc::Drawing::default();
+        let d = cadcraft_doc::Drawing::default();
         // No lights at all
         let text = crate::write_dxf(&d);
         assert_eq!(text.matches(LIGHT_PROXY_MARKER).count(), 0, "no markers when no lights");

@@ -1,5 +1,5 @@
 use cadcraft_geom::Vec2;
-use cadcraft_geom::skeleton::{Skeleton, SkeletonError, check, roof_skeleton};
+use cadcraft_geom::skeleton::{Skeleton, check, roof_skeleton};
 
 /// Helper to generate a simple convex polygon (square).
 fn square(size: f64) -> Vec<Vec2> {
@@ -205,43 +205,8 @@ fn interior_arcs_are_shared_by_exactly_two_faces() {
         }
     }
 
-    // Now, identify which arcs are "interior".
-    // An arc is interior if it is not an edge of the input polygon.
-    // Input polygon edges connect input vertices (indices < ring_vertex_count).
-    // But skeleton arcs can connect input vertices too (e.g. if a vertex moves along an edge? No, vertices move along bisectors).
-    // Actually, the skeleton arcs are the ridges/valleys.
-    // The "boundary" of the skeleton is the input polygon.
-    // So any arc connecting two input vertices that is NOT an input edge?
-    // Or simply: any arc that is not part of the input polygon boundary.
-
-    // Let's collect input edges.
-    let ring_vertices = ring_vertex_count(&skel);
-    let mut input_edges: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
-    for ring in &skel.rings {
-        let n = ring.len();
-        for i in 0..n {
-            let a = i; // Assuming ring 0 vertices are 0..n-1, ring 1 are n.. etc.
-            // Wait, node indices for ring vertices are sequential across rings.
-            // We need to map ring/edge to node indices.
-            // This is complex.
-        }
-    }
-
-    // Alternative: Just check that all arcs in `skel.arcs` are shared by exactly 2 faces,
-    // EXCEPT those that are on the boundary.
-    // How to identify boundary arcs?
-    // Boundary arcs are those that lie on the input polygon edges? No, skeleton arcs are internal.
-    // The input polygon edges are NOT skeleton arcs.
-    // So ALL skeleton arcs should be shared by exactly 2 faces?
-    // Let's verify this hypothesis.
-
+    // A straight skeleton lies inside the polygon, so every arc of it bounds exactly two faces.
     for (key, count) in &arc_face_counts {
-        // If an arc is in skel.arcs, it should be shared by 2 faces.
-        // But some arcs might be on the boundary if the skeleton touches the boundary?
-        // In a straight skeleton, the skeleton is internal.
-        // So all arcs should be shared by 2 faces.
-
-        // Check if this arc is in skel.arcs
         let is_skel_arc = skel.arcs.iter().any(|&(a, b)| {
             let k = if a < b { (a, b) } else { (b, a) };
             k == *key

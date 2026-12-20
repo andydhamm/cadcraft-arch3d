@@ -14,6 +14,7 @@
 //! in the plane (X, Y); each point's Z rides along for elevation queries and contour extraction,
 //! not for choosing the triangulation itself — the usual convention for a terrain TIN.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 
 use crate::{Vec2, Vec3};
@@ -233,7 +234,7 @@ fn fill_to_hull(xy: &[Vec2], triangles: &mut Vec<[usize; 3]>) -> Vec<[usize; 3]>
         let ear = boundary.iter().find_map(|&(u, v)| {
             let [w] = outs.get(&v)?.as_slice() else { return None };
             let w = *w;
-            if ins.get(&v) != Some(&1) || w == u || !(orient(p(u), p(v), p(w)) < 0.0) {
+            if ins.get(&v) != Some(&1) || w == u || orient(p(u), p(v), p(w)).partial_cmp(&0.0) != Some(Ordering::Less) {
                 return None;
             }
             let blocked = boundary.iter().map(|e| e.0).any(|q| {

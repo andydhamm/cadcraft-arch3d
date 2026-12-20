@@ -9,7 +9,9 @@
 //! Nothing in this module is wired into the reader or the writer yet; that is the next
 //! segment.
 
-use cadcraft_doc::{ArchModel, Wall};
+use cadcraft_doc::ArchModel;
+#[cfg(test)]
+use cadcraft_doc::Wall;
 use cadcraft_geom::Vec2;
 use craft_dxf::Tag;
 use serde::{Deserialize, Serialize};
@@ -239,10 +241,10 @@ pub(crate) fn parse_arch(text: &str) -> Option<ArchModel> {
     }
 
     // If active_camera points to a dropped camera, clear it
-    if let Some(ref name) = model.active_camera {
-        if !model.cameras.iter().any(|c| &c.name == name) {
-            model.active_camera = None;
-        }
+    if let Some(ref name) = model.active_camera
+        && !model.cameras.iter().any(|c| &c.name == name)
+    {
+        model.active_camera = None;
     }
 
     // Validate the model to drop invalid views and enforce caps, matching the
@@ -376,7 +378,7 @@ pub(crate) fn proxy_polylines(m: &ArchModel) -> Vec<Vec<Tag>> {
             }
             t.push(Tag::s(1001, crate::dxf_ext::APP));
             t.push(Tag::s(1000, ARCH_PROXY_MARKER));
-            t.push(Tag::s(1000, &w.id.to_string()));
+            t.push(Tag::s(1000, w.id.to_string()));
             Some(t)
         })
         .collect()
@@ -412,7 +414,7 @@ pub(crate) fn proxy_opening_polylines(m: &ArchModel) -> Vec<(String, Vec<Tag>)> 
             if c.is_empty() || !c.iter().all(|p| p.is_finite()) {
                 continue;
             }
-            let closed = c.first().map_or(false, |f| c.last() == Some(f));
+            let closed = c.first().is_some_and(|f| c.last() == Some(f));
             let mut t = Vec::new();
             t.push(Tag::i(90, i64::try_from(c.len()).unwrap_or_default()));
             t.push(Tag::i(70, if closed { 1 } else { 0 }));
@@ -474,7 +476,7 @@ pub(crate) fn proxy_view_entities(m: &ArchModel) -> Vec<(String, String, Vec<Tag
         for dim in &g.dims {
             let a = view.placed(dim.a);
             let b = view.placed(dim.b);
-            let mut line_tags = line(a, b);
+            let line_tags = line(a, b);
             out.push(("LINE".into(), ARCH_ANNO_DIMS_LAYER.to_string(), line_tags));
 
             let at = view.placed(dim.at);
@@ -526,7 +528,7 @@ pub(crate) fn proxy_room_polylines(m: &ArchModel) -> Vec<Vec<Tag>> {
             }
             t.push(Tag::s(1001, crate::dxf_ext::APP));
             t.push(Tag::s(1000, ARCH_ROOM_MARKER));
-            t.push(Tag::s(1000, &cadcraft_doc::arch::room_label(r.id)));
+            t.push(Tag::s(1000, cadcraft_doc::arch::room_label(r.id)));
             Some(t)
         })
         .collect()
@@ -563,7 +565,7 @@ pub(crate) fn proxy_roof_polylines(m: &ArchModel) -> Vec<Vec<Tag>> {
                     t.push(Tag::f(20, e.b.y));
                     t.push(Tag::s(1001, crate::dxf_ext::APP));
                     t.push(Tag::s(1000, ARCH_ROOF_MARKER));
-                    t.push(Tag::s(1000, &cadcraft_doc::arch::roof_label(roof.id)));
+                    t.push(Tag::s(1000, cadcraft_doc::arch::roof_label(roof.id)));
                     Some(t)
                 })
                 .collect::<Vec<_>>()
@@ -589,8 +591,8 @@ mod tests {
         // or we want specific test edges.
         if let Some(roof) = d.arch.roofs.first_mut() {
             roof.edges = vec![
-                RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(4.0, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45, ..Default::default() },
-                RoofEdge { kind: RoofEdgeKind::Eave, a: Vec2::new(0.0, 0.0), b: Vec2::new(10.0, 0.0), za: 2.4, zb: 2.4, ..Default::default() },
+                RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(4.0, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45 },
+                RoofEdge { kind: RoofEdgeKind::Eave, a: Vec2::new(0.0, 0.0), b: Vec2::new(10.0, 0.0), za: 2.4, zb: 2.4 },
             ];
         }
         d
@@ -676,13 +678,12 @@ mod tests {
                 on: true,
                 turbidity: 4.5,
                 stars: true,
-                moon: cadcraft_doc::arch::MoonLook { lux: 0.5, azimuth: 180.0, elevation: 45.0, ..Default::default() },
-                ..Default::default()
+                moon: cadcraft_doc::arch::MoonLook { lux: 0.5, azimuth: 180.0, elevation: 45.0 },
             },
             backdrop: None,
             light_set: Some("Day".into()),
             cutaway: true,
-            clip: Some(cadcraft_doc::arch::ClipBox { min: [0.0, 0.0, 0.0], max: [100.0, 100.0, 50.0], ..Default::default() }),
+            clip: Some(cadcraft_doc::arch::ClipBox { min: [0.0, 0.0, 0.0], max: [100.0, 100.0, 50.0] }),
             near_clip: Some(0.5),
             ..Default::default()
         };
@@ -699,7 +700,7 @@ mod tests {
         assert_eq!(back.look.sky.moon.lux, 0.5);
         assert_eq!(back.look.light_set, Some("Day".into()));
         assert!(back.look.cutaway);
-        assert_eq!(back.look.clip, Some(cadcraft_doc::arch::ClipBox { min: [0.0, 0.0, 0.0], max: [100.0, 100.0, 50.0], ..Default::default() }));
+        assert_eq!(back.look.clip, Some(cadcraft_doc::arch::ClipBox { min: [0.0, 0.0, 0.0], max: [100.0, 100.0, 50.0] }));
         assert_eq!(back.look.near_clip, Some(0.5));
     }
 
@@ -723,10 +724,7 @@ mod tests {
     #[test]
     fn arch_chunks_roundtrips_a_model() {
         let m = one_wall_model();
-        let chunks = match arch_chunks(&m) {
-            Some(c) => c,
-            None => Vec::new(),
-        };
+        let chunks = arch_chunks(&m).unwrap_or_default();
         assert!(!chunks.is_empty(), "a one-wall model must write a non-empty XRECORD");
         let text = chunks.join("");
         assert_eq!(parse_arch(&text), Some(m));
@@ -740,7 +738,7 @@ mod tests {
     #[test]
     fn look_is_default_for_models_without_it() {
         // A model serialized before phase 19 (no look field) should parse with default look
-        let mut m = one_wall_model();
+        let m = one_wall_model();
         let json = serde_json::json!({ "version": 8, "model": m }).to_string();
         let text = crate::dxf_ext::json_chunks(&json).join("");
         let parsed = parse_arch(&text).expect("a v8 payload without look must parse");
@@ -782,7 +780,7 @@ mod tests {
         for (i, name) in ["a", "b", "c", "d"].iter().enumerate() {
             let rgbe: Vec<u8> = (0..1024 * 512 * 4).map(|k| ((k * 7 + i * 31) % 251) as u8).collect();
             total += rgbe.len();
-            d.arch.hdr_images.insert((*name).to_string(), ImageRgbe { width: 1024, height: 512, rgbe, ..Default::default() });
+            d.arch.hdr_images.insert((*name).to_string(), ImageRgbe { width: 1024, height: 512, rgbe });
         }
         assert_eq!((d.arch.hdr_images.len(), total), (MAX_HDR_IMAGES, MAX_HDR_BYTES));
         let back = read_dxf(write_dxf(&d).as_bytes()).unwrap();
@@ -797,7 +795,7 @@ mod tests {
         // house wrote 9.6 MB, and an 8 MiB limit here reopened it with no walls, rooms or furnishings at all.
         let mut d = Drawing::new_metric();
         d.arch.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
-        let image = cadcraft_doc::arch::ImageRgba { width: 1024, height: 768, rgba: vec![200; 1024 * 768 * 4], ..Default::default() };
+        let image = cadcraft_doc::arch::ImageRgba { width: 1024, height: 768, rgba: vec![200; 1024 * 768 * 4] };
         d.arch.images.insert("material-big".into(), image.clone());
         let payload: usize = arch_chunks(&d.arch).map(|c| c.iter().map(String::len).sum()).unwrap_or(0);
         assert!(payload > 8 << 20, "the test payload is {payload} bytes");
@@ -818,10 +816,7 @@ mod tests {
             map.remove("levels");
             map.remove("types");
         }
-        let text: String = match serde_json::to_string(&serde_json::json!({ "version": 1, "model": obj.clone() })) {
-            Ok(t) => t,
-            Err(_) => String::new(),
-        };
+        let text: String = serde_json::to_string(&serde_json::json!({ "version": 1, "model": obj.clone() })).unwrap_or_default();
         assert!(!text.is_empty());
         assert!(parse_arch(&text).is_some());
     }
@@ -1146,7 +1141,7 @@ mod tests {
         garage.style = "garage".into();
         let garage_id = d.arch.push_opening(garage);
 
-        let snap = d.arch.clone();
+        let _snap = d.arch.clone();
         let text = write_dxf(&d);
         let back = read_dxf(text.as_bytes()).unwrap();
 
@@ -1174,7 +1169,7 @@ mod tests {
         let wid = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
 
         // Opening with NaN offset should be skipped or handled without panic
-        let mut o = Opening::new(wid, f64::NAN, 0.9, 2.1, OpeningKind::Door);
+        let o = Opening::new(wid, f64::NAN, 0.9, 2.1, OpeningKind::Door);
         m.push_opening(o);
 
         // Valid opening
@@ -1878,14 +1873,7 @@ mod tests {
                 eave_z: 2.4,
                 ..Default::default()
             }],
-            edges: vec![RoofEdge {
-                kind: RoofEdgeKind::Ridge,
-                a: Vec2::new(4.0, 4.0),
-                b: Vec2::new(6.0, 4.0),
-                za: 4.45,
-                zb: 4.45,
-                ..Default::default()
-            }],
+            edges: vec![RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(4.0, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45 }],
             ..Roof::default()
         });
 
@@ -1964,8 +1952,8 @@ mod tests {
             pitch_rise: 6.0,
             pitch_run: 12.0,
             edges: vec![
-                RoofEdge { kind: RoofEdgeKind::Eave, a: Vec2::new(0.0, 0.0), b: Vec2::new(10.0, 0.0), za: 2.4, zb: 2.4, ..Default::default() },
-                RoofEdge { kind: RoofEdgeKind::Eave, a: Vec2::new(0.0, 0.0), b: Vec2::new(0.0, 8.0), za: 2.4, zb: 2.4, ..Default::default() },
+                RoofEdge { kind: RoofEdgeKind::Eave, a: Vec2::new(0.0, 0.0), b: Vec2::new(10.0, 0.0), za: 2.4, zb: 2.4 },
+                RoofEdge { kind: RoofEdgeKind::Eave, a: Vec2::new(0.0, 0.0), b: Vec2::new(0.0, 8.0), za: 2.4, zb: 2.4 },
             ],
             ..Roof::default()
         });
@@ -1981,16 +1969,9 @@ mod tests {
             pitch_rise: 6.0,
             pitch_run: 12.0,
             edges: vec![
-                RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(f64::NAN, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45, ..Default::default() },
-                RoofEdge {
-                    kind: RoofEdgeKind::Ridge,
-                    a: Vec2::new(4.0, f64::INFINITY),
-                    b: Vec2::new(6.0, 4.0),
-                    za: 4.45,
-                    zb: 4.45,
-                    ..Default::default()
-                },
-                RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(4.0, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45, ..Default::default() },
+                RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(f64::NAN, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45 },
+                RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(4.0, f64::INFINITY), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45 },
+                RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(4.0, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45 },
             ],
             ..Roof::default()
         });
@@ -2005,21 +1986,14 @@ mod tests {
             level: 0,
             pitch_rise: 6.0,
             pitch_run: 12.0,
-            edges: vec![RoofEdge {
-                kind: RoofEdgeKind::Ridge,
-                a: Vec2::new(4.0, 4.0),
-                b: Vec2::new(6.0, 4.0),
-                za: 4.45,
-                zb: 4.45,
-                ..Default::default()
-            }],
+            edges: vec![RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(4.0, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45 }],
             ..Roof::default()
         });
         m.push_roof(Roof {
             level: 1,
             pitch_rise: 4.0,
             pitch_run: 12.0,
-            edges: vec![RoofEdge { kind: RoofEdgeKind::Hip, a: Vec2::new(0.0, 0.0), b: Vec2::new(5.0, 5.0), za: 2.4, zb: 3.0, ..Default::default() }],
+            edges: vec![RoofEdge { kind: RoofEdgeKind::Hip, a: Vec2::new(0.0, 0.0), b: Vec2::new(5.0, 5.0), za: 2.4, zb: 3.0 }],
             ..Roof::default()
         });
         let polys = proxy_roof_polylines(&m);
@@ -2035,21 +2009,14 @@ mod tests {
             level: 0,
             pitch_rise: 6.0,
             pitch_run: 12.0,
-            edges: vec![RoofEdge {
-                kind: RoofEdgeKind::Ridge,
-                a: Vec2::new(4.0, 4.0),
-                b: Vec2::new(6.0, 4.0),
-                za: 4.45,
-                zb: 4.45,
-                ..Default::default()
-            }],
+            edges: vec![RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(4.0, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45 }],
             ..Roof::default()
         });
         d.arch.push_roof(Roof {
             level: 1,
             pitch_rise: 4.0,
             pitch_run: 12.0,
-            edges: vec![RoofEdge { kind: RoofEdgeKind::Hip, a: Vec2::new(0.0, 0.0), b: Vec2::new(5.0, 5.0), za: 2.4, zb: 3.0, ..Default::default() }],
+            edges: vec![RoofEdge { kind: RoofEdgeKind::Hip, a: Vec2::new(0.0, 0.0), b: Vec2::new(5.0, 5.0), za: 2.4, zb: 3.0 }],
             ..Roof::default()
         });
 
@@ -2070,14 +2037,7 @@ mod tests {
         let mut m = ArchModel::default();
         let mut edges = Vec::new();
         for i in 0..(cadcraft_doc::arch::MAX_ROOF_EDGES + 10) {
-            edges.push(RoofEdge {
-                kind: RoofEdgeKind::Ridge,
-                a: Vec2::new(i as f64, 0.0),
-                b: Vec2::new((i + 1) as f64, 0.0),
-                za: 2.4,
-                zb: 2.4,
-                ..Default::default()
-            });
+            edges.push(RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(i as f64, 0.0), b: Vec2::new((i + 1) as f64, 0.0), za: 2.4, zb: 2.4 });
         }
         m.push_roof(Roof { level: 0, pitch_rise: 6.0, pitch_run: 12.0, edges, ..Roof::default() });
         let polys = proxy_roof_polylines(&m);
@@ -2283,7 +2243,7 @@ mod tests {
     /// A version-2 payload (which predates rooms) parses with an empty rooms vector.
     #[test]
     fn v2_payload_parses_with_empty_rooms() {
-        let mut m = one_wall_model();
+        let m = one_wall_model();
         let json = serde_json::json!({ "version": 2, "model": m }).to_string();
         let text = crate::dxf_ext::json_chunks(&json).join("");
         let parsed = parse_arch(&text).expect("a version-2 payload must still parse");
@@ -2317,7 +2277,7 @@ mod tests {
 
         let polys = proxy_polylines(&m);
         // Coincident walls may merge or produce separate rings depending on the solver
-        assert!(polys.len() >= 1, "coincident walls should produce at least one proxy");
+        assert!(!polys.is_empty(), "coincident walls should produce at least one proxy");
 
         for tags in &polys {
             let vertex_count = tags.iter().find(|t| t.code == 90).map(|t| t.i64()).unwrap_or(0);
@@ -2605,7 +2565,7 @@ mod tests {
     /// A v5 payload missing the stairs and railings fields still parses (they default to empty).
     #[test]
     fn v5_payload_missing_stairs_railings_fields() {
-        let mut m = one_wall_model();
+        let m = one_wall_model();
         let json = serde_json::json!({ "version": 5, "model": m }).to_string();
         let text = crate::dxf_ext::json_chunks(&json).join("");
         let parsed = parse_arch(&text).expect("a v5 payload without stairs/railings fields must parse");
@@ -2969,12 +2929,11 @@ mod tests {
             v.get("walls").and_then(|walls| walls.get(0)).and_then(serde_json::Value::as_object).is_some_and(|map| map.contains_key("finish")),
             "a current record must serialize its finish key"
         );
-        if let Some(walls) = v.get_mut("walls") {
-            if let Some(first) = walls.get_mut(0) {
-                if let Some(map) = first.as_object_mut() {
-                    map.remove("finish");
-                }
-            }
+        if let Some(walls) = v.get_mut("walls")
+            && let Some(first) = walls.get_mut(0)
+            && let Some(map) = first.as_object_mut()
+        {
+            map.remove("finish");
         }
         let model: ArchModel = serde_json::from_value(v).unwrap();
         assert_eq!(model.walls[0].finish, None, "an older record without the finish key must read None");
@@ -3100,15 +3059,15 @@ mod tests {
         let wid = d.arch.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
 
         // Zero width
-        let mut o1 = Opening::new(wid, 1.0, 0.0, 2.1, OpeningKind::Door);
+        let o1 = Opening::new(wid, 1.0, 0.0, 2.1, OpeningKind::Door);
         d.arch.push_opening(o1);
 
         // Zero height
-        let mut o2 = Opening::new(wid, 3.0, 0.9, 0.0, OpeningKind::Window);
+        let o2 = Opening::new(wid, 3.0, 0.9, 0.0, OpeningKind::Window);
         d.arch.push_opening(o2);
 
         // Negative width
-        let mut o3 = Opening::new(wid, 5.0, -1.0, 2.1, OpeningKind::Door);
+        let o3 = Opening::new(wid, 5.0, -1.0, 2.1, OpeningKind::Door);
         d.arch.push_opening(o3);
 
         let text = write_dxf(&d);
@@ -3128,19 +3087,19 @@ mod tests {
         d.ensure_layer("A-DOOR");
         let wid = d.arch.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
 
-        let mut o1 = Opening::new(wid, f64::NAN, 0.9, 2.1, OpeningKind::Door);
+        let o1 = Opening::new(wid, f64::NAN, 0.9, 2.1, OpeningKind::Door);
         d.arch.push_opening(o1);
 
-        let mut o2 = Opening::new(wid, 2.0, f64::NAN, 2.1, OpeningKind::Door);
+        let o2 = Opening::new(wid, 2.0, f64::NAN, 2.1, OpeningKind::Door);
         d.arch.push_opening(o2);
 
-        let mut o3 = Opening::new(wid, 4.0, 0.9, f64::NAN, OpeningKind::Door);
+        let o3 = Opening::new(wid, 4.0, 0.9, f64::NAN, OpeningKind::Door);
         d.arch.push_opening(o3);
 
         let text = write_dxf(&d);
         let back = read_dxf(text.as_bytes());
         assert!(back.is_ok(), "NaN openings must not crash the reader");
-        let back = back.unwrap();
+        let _back = back.unwrap();
 
         // Depending on implementation, these might be dropped or kept.
         // The key is no panic.
